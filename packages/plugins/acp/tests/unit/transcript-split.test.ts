@@ -1,3 +1,4 @@
+import { realClock } from '../support/clock.ts';
 /**
  * A message longer than a record holds is written as several records, but only AFTER the whole message is masked (a secret
  * across the cut is redacted, not left in two halves that each look harmless), and every piece has a stable id of its own.
@@ -74,7 +75,7 @@ describe('a long message is masked whole, then split (F7)', () => {
       },
     } as unknown as StatePort;
     let retry: (() => void) | undefined;
-    const files = new TranscriptFiles(held, mask, {
+    const files = new TranscriptFiles(realClock, held, mask, {
       after: (_ms, run) => {
         retry = run;
         return () => undefined;
@@ -98,7 +99,7 @@ describe('a long message is masked whole, then split (F7)', () => {
 
   test('a secret that straddles the cut is redacted, in no piece, and the pieces are the masked message', async () => {
     const { written, state } = disk();
-    const files = new TranscriptFiles(state, masking);
+    const files = new TranscriptFiles(realClock, state, masking);
     // The secret begins 10 characters before the first piece would end.
     const text = `${'a'.repeat(MAX_RECORD_TEXT - 10)}${SECRET}${'b'.repeat(100)}`;
     await files.append('f', [said(text, 7)]);
@@ -114,7 +115,7 @@ describe('a long message is masked whole, then split (F7)', () => {
 
   test('a message that fits is one record, as before, with no piece mark', async () => {
     const { written, state } = disk();
-    const files = new TranscriptFiles(state, masking);
+    const files = new TranscriptFiles(realClock, state, masking);
     await files.append('f', [said('short', 3)]);
     expect(written).toEqual([said('short', 3) as unknown as Piece]);
   });
@@ -126,13 +127,13 @@ describe('every piece has a stable id, and the resume marker waits for the whole
   for (const failedPiece of [0, 1]) {
     test(`abandoning piece ${failedPiece} cannot commit the block or a later seq before its gap is durable`, async () => {
       const { events, written, state, control } = disk();
-      const files = new TranscriptFiles(state, masking, { after: () => () => undefined, maxTries: 1 });
+      const files = new TranscriptFiles(realClock, state, masking, { after: () => () => undefined, maxTries: 1 });
       control.failOn = entry => entry.piece?.index === failedPiece || entry.kind === 'gap';
       await files.append('f', [said(long, 9), said('later', 10)]);
       files.stop();
       expect(events.filter(event => event.startsWith('high:'))).toEqual([]);
       expect(written.some(piece => piece.seq === 10)).toBe(false);
-      const restarted = new TranscriptFiles(state, masking);
+      const restarted = new TranscriptFiles(realClock, state, masking);
       expect(await restarted.highSeq('f')).toBe(0);
     });
   }
@@ -140,12 +141,12 @@ describe('every piece has a stable id, and the resume marker waits for the whole
   test('a last piece without its first cannot advance recovery', async () => {
     const { state, written } = disk();
     written.push({ kind: 'assistant', text: 'tail', seq: 9, piece: { index: 1, of: 2 } });
-    expect(await new TranscriptFiles(state, masking).highSeq('f')).toBe(0);
+    expect(await new TranscriptFiles(realClock, state, masking).highSeq('f')).toBe(0);
   });
 
   test('each piece carries the block’s number and its place in it', async () => {
     const { written, state } = disk();
-    const files = new TranscriptFiles(state, masking);
+    const files = new TranscriptFiles(realClock, state, masking);
     await files.append('f', [said(long, 9)]);
     await files.settled('f');
     expect(written.map(piece => [piece.seq, piece.piece])).toEqual([
@@ -156,7 +157,7 @@ describe('every piece has a stable id, and the resume marker waits for the whole
 
   test('the high seq is kept only once the last piece is in the file', async () => {
     const { events, state, control } = disk();
-    const files = new TranscriptFiles(state, masking, { delaysMs: [1], maxTries: 50 });
+    const files = new TranscriptFiles(realClock, state, masking, { delaysMs: [1], maxTries: 50 });
     // The last piece is refused at first: the block is not durable, so the marker must not move.
     let refusals = 3;
     control.failOn = entry => entry.piece?.index === 1 && refusals-- > 0;
@@ -169,13 +170,13 @@ describe('every piece has a stable id, and the resume marker waits for the whole
 
   test('a first piece in the file with the last missing does not count as the block’s seq', async () => {
     const { state } = disk();
-    const files = new TranscriptFiles(state, masking);
+    const files = new TranscriptFiles(realClock, state, masking);
     const name = files.nameOf(ferretId('f-split'), 's');
     await files.append(name, [said('x'.repeat(10), 4)]);
     const first = { ...said('x', 9), piece: { index: 0, of: 2 } } as unknown as AcpRecord;
     const onlyFirst = disk();
     onlyFirst.written.push(first as unknown as Piece);
-    const reading = new TranscriptFiles(onlyFirst.state, masking);
+    const reading = new TranscriptFiles(realClock, onlyFirst.state, masking);
     expect(await reading.highSeq(name)).toBe(0);
   });
 });

@@ -49,7 +49,7 @@ export default implementDaemon(manifest, {
       clock: kernel.clock,
       redaction: kernel.redaction,
       log: kernel.log.child('acp'),
-      transcripts: new TranscriptFiles(kernel.state, kernel.redaction, {
+      transcripts: new TranscriptFiles(kernel.clock, kernel.state, kernel.redaction, {
         after: (ms, run) => kernel.clock.after(milliseconds(ms), run),
       }),
       pending: new PendingTurns(kernel.state),

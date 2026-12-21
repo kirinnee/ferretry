@@ -114,6 +114,7 @@ function fromFile(
 export function createAcpTranslator({ own }: { readonly own: boolean }): Translator<never> {
   return {
     harness: 'acp',
+    toolIds: 'opaque',
     translate: ({ input, cursor }) =>
       input.source === 'transcript'
         ? fromFile(input, cursor, own)

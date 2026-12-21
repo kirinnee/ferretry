@@ -1,7 +1,15 @@
-import { createHash } from 'node:crypto';
-import type { Cancel } from '@ferretry/kernel/contract';
+import { createHash, createHmac, randomBytes } from 'node:crypto';
+import type { Cancel, Clock } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
 import type { FerretId, Redaction, StatePort } from '@ferretry/kernel/contract';
-import { ACP_HIGH_SEQ, ACP_PENDING, type AcpRecord, ACP_TRANSCRIPTS, MAX_RECORD_TEXT } from '../../contract/index.ts';
+import {
+  ACP_HIGH_SEQ,
+  ACP_PENDING,
+  ACP_TOOL_IDS,
+  type AcpRecord,
+  ACP_TRANSCRIPTS,
+  MAX_RECORD_TEXT,
+} from '../../contract/index.ts';
 import { maskDeepAsync, scopeText } from '../lib/scrub.ts';
 
 /** How much of the end of a transcript one read takes: a turn's records are near the end. */
@@ -89,6 +97,7 @@ export class TranscriptFiles {
   readonly #prepared = new WeakMap<AcpRecord, { whole: Said; index: number }>();
 
   constructor(
+    private readonly clock: Clock,
     private readonly state: StatePort,
     private readonly redaction: Redaction,
     private readonly retry: TranscriptRetry = {},
@@ -112,6 +121,16 @@ export class TranscriptFiles {
 
   nameOf(ferret: FerretId, sessionId: string): string {
     return `${ferret}.${createHash('sha256').update(sessionId).digest('hex').slice(0, 16)}`;
+  }
+
+  /** Persist before spawn, so a crash never leaves a stored call whose salt was only in memory. A new ferret has no pairs to lose. */
+  async toolIds(ferret: FerretId): Promise<{ correlate: (id: string) => string; reset: boolean }> {
+    const saved = await this.state.read(ACP_TOOL_IDS, ferret).catch(() => undefined);
+    const previous = saved?.ok ? saved.value?.salt : undefined;
+    const salt = previous ?? randomBytes(16).toString('hex');
+    const reset = previous === undefined && (await this.latest(ferret)) !== undefined;
+    if (previous === undefined) await this.state.write(ACP_TOOL_IDS, { salt }, ferret);
+    return { correlate: id => createHmac('sha256', salt).update(id, 'utf8').digest('hex').slice(0, 32), reset };
   }
 
   /**
@@ -164,7 +183,7 @@ export class TranscriptFiles {
       const gap = { missing: 0, bytes: 0 };
       held.gap = gap;
       // Counted in `held.gap` until it is written (its numbers are filled in then); a later loss starts another.
-      held.records.push({ v: 1, at: at ?? new Date().toISOString(), kind: 'gap', missing: 0, bytes: 0 });
+      held.records.push({ v: 1, at: at ?? this.clock.now(), kind: 'gap', missing: 0, bytes: 0 });
       held.drained ??= Promise.withResolvers<void>();
     }
     held.gap.missing += missing;
@@ -218,10 +237,18 @@ export class TranscriptFiles {
           // Abandon the whole remaining block, and make its gap durable BEFORE a later seq can commit.
           const dropped = [held.records.shift() as AcpRecord];
           if (isSaid(record) && record.piece !== undefined) {
+            let expected = record.piece.index + 1;
             while (held.records[0] !== undefined) {
               const next = held.records[0] as AcpRecord;
-              if (!isSaid(next) || next.piece === undefined || next.seq !== record.seq) break;
+              if (
+                !isSaid(next) ||
+                next.piece?.index !== expected ||
+                next.piece.of !== record.piece.of ||
+                next.seq !== record.seq
+              )
+                break;
               dropped.push(held.records.shift() as AcpRecord);
+              expected += 1;
             }
           }
           const bytes = dropped.reduce((sum, entry) => sum + sizeOf(entry), 0);
@@ -240,11 +267,7 @@ export class TranscriptFiles {
           void this.#flush(name);
         };
         if (this.retry.after !== undefined) held.retry = this.retry.after(pause, run);
-        else {
-          const timer = setTimeout(run, pause);
-          timer.unref?.();
-          held.retry = () => clearTimeout(timer);
-        }
+        else held.retry = this.clock.after(milliseconds(pause), run);
         return;
       }
       if (record.kind === 'gap' && (held.gap?.missing ?? 0) > 0) continue;
@@ -262,7 +285,11 @@ export class TranscriptFiles {
   /** The record masked whole; `undefined` when the masker cannot be used (nothing is then written: fail closed). */
   async #mask(record: AcpRecord): Promise<AcpRecord | undefined> {
     try {
-      return await this.redaction.read(async scope => (await maskDeepAsync(record, scopeText(scope))) as AcpRecord);
+      return await this.redaction.read(async scope => {
+        const masked = (await maskDeepAsync(record, scopeText(scope))) as AcpRecord;
+        // These ids were derived from the original in the runner, before either scrubber: never redact the opaque key again.
+        return 'id' in record ? ({ ...masked, id: record.id } as AcpRecord) : masked;
+      });
     } catch {
       return undefined;
     }

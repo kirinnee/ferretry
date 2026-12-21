@@ -335,7 +335,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
   // Every tool id of this ferret is keyed by ONE salt that its checkpoint keeps; a checkpoint without one gets one now.
   const salt = checkpoint.salt ?? (deps.mintSalt ?? ((): string => randomBytes(16).toString('hex')))();
   checkpoint = { ...checkpoint, salt };
-  const correlate = correlationOf(salt);
+  const correlate = deps.translator.toolIds === 'opaque' ? (id: string): string => id : correlationOf(salt);
 
   // Progress an input left without a row to carry it: saved once, after {@link CHECKPOINT_COALESCE_MS}, or by `flush`.
   let dirty = false;

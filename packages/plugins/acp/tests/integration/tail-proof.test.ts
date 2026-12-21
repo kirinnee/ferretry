@@ -10,11 +10,12 @@ import { createTailProcess } from '../../../../core/ferrets/tail/lib/process.ts'
 import { literalMasker } from '../../../../core/ferrets/tests/unit/daemon/tail/masking.ts';
 import { sqliteDouble } from '../../../../core/ferrets/tests/unit/daemon/tail-log/support.ts';
 import { memoryFiles } from '../../../../core/ferrets/tests/unit/tail/support.ts';
-import { acpTranscriptEntries, type AcpRecord, RESTART_CUT_OFF } from '../../contract/index.ts';
+import { ACP_TOOL_IDS, acpTranscriptEntries, type AcpRecord, RESTART_CUT_OFF } from '../../contract/index.ts';
 import { FRESH_VIEW, reduce, type SessionEvent, type SessionView } from '../../daemon/lib/session.ts';
 import { transcriptEntries as dshEntries } from '../../../dsh/daemon/lib/transcript.ts';
 import { transcriptEntries as ferretryEntries } from '../../../ferretry-harness/daemon/lib/transcript.ts';
 import { acpTailImplementation, ferretryAcpTailImplementation } from '../../tail/index.ts';
+import { FERRET, world as runnerWorld, until } from '../support/world.ts';
 
 const AT = '2026-05-01T10:00:00.000Z';
 const FILE = '/h/state/acp/transcripts/F1.0123456789abcdef.jsonl';
@@ -143,6 +144,119 @@ const READERS = [
 ] as const;
 
 describe('the ACP record file through the real Tail host', () => {
+  test('a new salt is durable before spawn; a lost or unreadable saved salt is replaced with an explicit pairing gap', async () => {
+    const runner = await runnerWorld();
+    const writing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const write = runner.state.write.bind(runner.state);
+    runner.state.write = async (...args) => {
+      if (args[0] === ACP_TOOL_IDS) {
+        writing.resolve();
+        await release.promise;
+      }
+      await write(...args);
+    };
+    try {
+      const starting = runner.runner.start(await runner.spec());
+      await writing.promise;
+      expect(runner.started()).toEqual([]);
+      release.resolve();
+      const start = await starting;
+      if (!start.ok) throw new Error('fixture refused');
+      await runner.runner.deliver(start.value.handle, { text: 'first' });
+      await until(async () => (await runner.runner.look(start.value.handle))?.atPrompt === true);
+      await runner.runner.stop(start.value.handle, 'now');
+      const saved = await runner.state.read(ACP_TOOL_IDS, FERRET);
+      expect(saved.ok && saved.value?.salt).toMatch(/^[0-9a-f]{32}$/u);
+      for (const damaged of [false, true]) {
+        await runner.state.remove(ACP_TOOL_IDS, FERRET);
+        const read = runner.state.read.bind(runner.state);
+        runner.state.read = async (...args) => {
+          if (args[0] === ACP_TOOL_IDS && damaged) throw new Error('unreadable');
+          return await read(...args);
+        };
+        const next = await runner.runner.start(await runner.spec());
+        if (!next.ok) throw new Error('reset refused');
+        await runner.runner.deliver(next.value.handle, { text: 'reset' });
+        await until(async () => (await runner.runner.look(next.value.handle))?.atPrompt === true);
+        await runner.runner.stop(next.value.handle, 'now');
+        runner.state.read = read;
+        expect((await runner.records()).some(row => row.kind === 'gap' && row.reason === 'tool-ids-reset')).toBe(true);
+      }
+    } finally {
+      release.resolve();
+      await runner.runner.shutdown();
+      await runner.done();
+    }
+  });
+
+  test('original tool ids stay distinct and paired through both runner scrubbers, a new Vault mask, restart and the real Tail', async () => {
+    const first = 'fixture-id-first-canary';
+    const second = 'fixture-id-second-canary';
+    const later = 'fixture-id-later-canary';
+    const vault: string[] = [first, second];
+    const runner = await runnerWorld(undefined, vault);
+    const call = (id: string) => ({ update: { sessionUpdate: 'tool_call', toolCallId: id, title: 'fixture' } });
+    const result = (id: string) => ({
+      update: { sessionUpdate: 'tool_call_update', toolCallId: id, status: 'completed', rawOutput: 'ok' },
+      meta: { app: APP },
+    });
+    try {
+      const start = await runner.runner.start(
+        await runner.spec(
+          {
+            prompts: [
+              [
+                call(first),
+                call(second),
+                call(later),
+                { wait: 100 },
+                result(first),
+                result(second),
+                result(later),
+                { end: 'end_turn' },
+              ],
+            ],
+          },
+          {
+            mcpServers: [{ name: 'fixture', command: '/fixture', args: [], env: { ONE: first, TWO: second } }],
+          },
+        ),
+      );
+      if (!start.ok) throw new Error('fixture agent refused');
+      await runner.runner.deliver(start.value.handle, { text: 'test' });
+      await until(async () => (await runner.records()).filter(row => row.kind === 'tool').length === 3);
+      vault.push(later);
+      await until(async () => (await runner.runner.look(start.value.handle))?.atPrompt === true);
+      await runner.runner.stop(start.value.handle, 'now');
+      const records = await runner.records();
+      const calls = records.filter(row => row.kind === 'tool');
+      expect(new Set(calls.map(row => row.id)).size).toBe(3);
+      for (const row of calls) expect(row.id).toMatch(/^[0-9a-f]{32}$/u);
+      expect(records.filter(row => row.kind === 'tool-update').map(row => row.id)).toEqual(calls.map(row => row.id));
+      expect(records.filter(row => row.kind === 'app').map(row => row.id)).toEqual(calls.map(row => row.id));
+      expect(JSON.stringify(records)).not.toMatch(/fixture-id/u);
+      const tail = world('ferretry-acp-v1', 'ferretry-free');
+      tail.files.append(FILE, lines(records));
+      await tail.attach();
+      const rows = await tail.rows();
+      expect(rows.filter(row => row.kind === 'tool-call').map(row => row.tool?.id)).toEqual(calls.map(row => row.id));
+      expect(rows.filter(row => row.kind === 'tool-result').map(row => row.tool?.id)).toEqual(
+        calls.flatMap(row => [row.id, row.id]),
+      );
+      const restarted = runner.restarted();
+      const again = await restarted.start(await runner.spec({ prompts: [[call(first), { end: 'end_turn' }]] }));
+      if (!again.ok) throw new Error('restart refused');
+      await restarted.deliver(again.value.handle, { text: 'again' });
+      await until(async () => (await restarted.look(again.value.handle))?.atPrompt === true);
+      await restarted.stop(again.value.handle, 'now');
+      expect((await restarted.records(FERRET, 200)).filter(row => row.kind === 'tool').at(-1)?.id).toBe(calls[0]?.id);
+    } finally {
+      await runner.runner.shutdown();
+      await runner.done();
+    }
+  });
+
   for (const [who, format, reader, harness] of READERS) {
     test(`${who}: the entries shown today, through a restart in the middle, none lost and none doubled`, async () => {
       const records = written(EVENTS);

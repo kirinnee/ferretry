@@ -229,6 +229,7 @@ export const AcpRecordSchema = z.discriminatedUnion('kind', [
     kind: z.literal('gap'),
     missing: Count,
     bytes: Count,
+    reason: z.literal('tool-ids-reset').optional(),
     seq: Seq.optional(),
   }),
   z.strictObject({
@@ -368,6 +369,18 @@ export const ACP_HIGH_SEQ = defineState({
   format: 1,
   schema: z.strictObject({ seq: Seq }),
   onDamaged: { narrower: 'a damaged marker reads as no recorded seq; the transcript tail is read as well' },
+});
+
+/** The runner's per-ferret opaque tool-id salt, private JSON (0600), durable before any child can emit an id. */
+export const ACP_TOOL_IDS = defineState({
+  name: 'tool-ids',
+  path: 'tool-ids/*.json',
+  store: 'json',
+  format: 1,
+  schema: z.strictObject({ salt: z.string().regex(/^[0-9a-f]{32}$/u) }),
+  onDamaged: {
+    narrower: 'a missing salt is replaced before startup; earlier tool pairing is explicitly marked as a gap',
+  },
 });
 
 /**

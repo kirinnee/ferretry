@@ -128,6 +128,8 @@ interface Live {
   extensionAsk: string | undefined;
   /** Masks the values this agent was handed (R5) in everything the runner writes from what the agent says. */
   readonly scrub: Scrubber;
+  readonly correlateTool: (id: string) => string;
+  toolIdsReset: boolean;
   readonly queue: string[];
   /** While the pending-turn marker is being kept, ahead of the prompt: a cancel must not overtake the prompt it cancels. */
   sending: Promise<void> | undefined;
@@ -363,6 +365,9 @@ export class AcpRunner implements Runner, AcpApi {
       log.warn('an ACP start was refused: the daemon is stopping', { ferret: spec.ferret });
       return err('unavailable');
     }
+    // Durable BEFORE spawn: the child can emit immediately, including during resume. A failed save starts no child.
+    const toolIds = await this.deps.transcripts.toolIds(spec.ferret).catch(() => undefined);
+    if (toolIds === undefined) return err('unavailable');
     // Snapshot what spawn will receive: Placement owns only the trusted wrapper before the approved command.
     const placedCommand = Object.freeze([...placed.value]);
     const [program, ...args] = placedCommand;
@@ -409,6 +414,8 @@ export class AcpRunner implements Runner, AcpApi {
       extensionsInFlight: 0,
       extensionAsk: undefined,
       scrub: scrubber(secretValues(opened.value)),
+      correlateTool: toolIds.correlate,
+      toolIdsReset: toolIds.reset,
       queue: [],
       sending: undefined,
       replaying: false,
@@ -626,15 +633,23 @@ export class AcpRunner implements Runner, AcpApi {
     }
     const at = this.deps.clock.now();
     const update = SessionUpdateSchema.safeParse(envelope.data.update);
-    if (update.success)
+    if (update.success) {
+      const opaque =
+        'toolCallId' in update.data && typeof update.data.toolCallId === 'string'
+          ? live.correlateTool(update.data.toolCallId)
+          : undefined;
       this.#record(live, {
         t: 'update',
-        update: live.scrub.deep(update.data) as typeof update.data,
+        update: {
+          ...(live.scrub.deep(update.data) as typeof update.data),
+          ...(opaque === undefined ? {} : { toolCallId: opaque }),
+        },
         at,
         ...(meta.seq === undefined ? {} : { seq: meta.seq }),
         // An app rides on a tool call's own update; on any other kind it is not read.
         ...(meta.app !== undefined && 'toolCallId' in update.data ? { app: meta.app } : {}),
       });
+    }
     // A compaction is its own record, whatever kind of update carried it (an agent names it in `_meta`, not in a standard update).
     if (meta.compaction !== undefined)
       this.#record(live, {
@@ -648,11 +663,24 @@ export class AcpRunner implements Runner, AcpApi {
   #record(live: Live, event: SessionEvent): void {
     const next = reduce(live.view, event);
     live.view = next.view;
-    if (live.transcript !== undefined && next.records.length > 0)
-      void this.deps.transcripts.append(
-        live.transcript,
-        next.records.map(record => live.scrub.record(record)),
-      );
+    if (live.transcript !== undefined && next.records.length > 0) {
+      const records = next.records.map(record => {
+        const masked = live.scrub.record(record);
+        return 'id' in record ? ({ ...masked, id: record.id } as typeof record) : masked;
+      });
+      if (live.toolIdsReset) {
+        records.unshift({
+          v: 1,
+          at: this.deps.clock.now(),
+          kind: 'gap',
+          missing: 0,
+          bytes: 0,
+          reason: 'tool-ids-reset',
+        });
+        live.toolIdsReset = false;
+      }
+      void this.deps.transcripts.append(live.transcript, records);
+    }
   }
 
   // ── prompts ─────────────────────────────────────────────────────────────────────────────────────────────────────

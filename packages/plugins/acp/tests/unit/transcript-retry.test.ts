@@ -1,3 +1,4 @@
+import { realClock } from '../support/clock.ts';
 import { describe, expect, test } from 'bun:test';
 import type { Redaction, StatePort } from '@ferretry/kernel/contract';
 import type { AcpRecord } from '../../contract/index.ts';
@@ -36,7 +37,7 @@ const until = async (done: () => boolean): Promise<void> => {
 describe('a record the runner cannot write is held and tried again, never lost without a word', () => {
   test('held in order while the disk refuses, and in the file, in order, once it takes writes: no gap when nothing was given up', async () => {
     const { written, control, state } = disk();
-    const files = new TranscriptFiles(state, plain, { delaysMs: [5] });
+    const files = new TranscriptFiles(realClock, state, plain, { delaysMs: [5] });
     control.refusing = true;
     control.code = 'ENOSPC';
     await files.append('f', [said('one')]);
@@ -53,7 +54,7 @@ describe('a record the runner cannot write is held and tried again, never lost w
 
   test('what cannot be held is counted, and ONE gap record says how much once writes work again, in its place', async () => {
     const { written, control, state } = disk();
-    const files = new TranscriptFiles(state, plain, { delaysMs: [5], maxHeldBytes: 200 });
+    const files = new TranscriptFiles(realClock, state, plain, { delaysMs: [5], maxHeldBytes: 200 });
     control.refusing = true;
     await files.append('f', [said('first')]);
     for (const word of ['x'.repeat(150), 'y'.repeat(150), 'z'.repeat(150)]) await files.append('f', [said(word)]);
@@ -78,7 +79,7 @@ describe('a record the runner cannot write is held and tried again, never lost w
         return await (state.append as unknown as (...args: unknown[]) => Promise<void>)(file, entry);
       },
     } as unknown as StatePort;
-    const files = new TranscriptFiles(poisoned, plain, { delaysMs: [1], maxTries: 3 });
+    const files = new TranscriptFiles(realClock, poisoned, plain, { delaysMs: [1], maxTries: 3 });
     await files.append('f', [said('poison'), said('after')]);
     await until(() => written.length === 2);
     expect(written.map(record => record.kind)).toEqual(['gap', 'assistant']);
@@ -94,7 +95,7 @@ describe('a record the runner cannot write is held and tried again, never lost w
         return await fn({ text: (value: string) => value } as never);
       },
     };
-    const files = new TranscriptFiles(state, flaky, { delaysMs: [5] });
+    const files = new TranscriptFiles(realClock, state, flaky, { delaysMs: [5] });
     await files.append('f', [said('one')]);
     expect(written).toEqual([]);
     expect(files.failing('f')).toBe('masks unavailable');
@@ -104,7 +105,7 @@ describe('a record the runner cannot write is held and tried again, never lost w
 
   test('an append that works leaves the file not failing', async () => {
     const { written, state } = disk();
-    const files = new TranscriptFiles(state, plain);
+    const files = new TranscriptFiles(realClock, state, plain);
     await files.append('f', [said('one', 3)]);
     expect(written).toHaveLength(1);
     expect(files.failing('f')).toBeUndefined();
@@ -156,7 +157,7 @@ describe('one retry timer per file, and a gap that cannot be written is not forg
         },
       } as unknown as StatePort;
       const clock = timers();
-      const files = new TranscriptFiles(held, plain, { after: clock.after, maxTries: 1, maxHeldBytes: 1 });
+      const files = new TranscriptFiles(realClock, held, plain, { after: clock.after, maxTries: 1, maxHeldBytes: 1 });
       const pending = files.append('f', [said('first')]);
       await entered.promise;
       const added = files.append('f', [said('second')]);
@@ -186,7 +187,7 @@ describe('one retry timer per file, and a gap that cannot be written is not forg
       },
     } as unknown as StatePort;
     const clock = timers();
-    const files = new TranscriptFiles(held, plain, { after: clock.after });
+    const files = new TranscriptFiles(realClock, held, plain, { after: clock.after });
     const first = files.append('f', [said('one')]);
     await entered.promise;
     const second = files.append('f', [said('two')]);
@@ -209,7 +210,7 @@ describe('one retry timer per file, and a gap that cannot be written is not forg
       },
     } as unknown as StatePort;
     const clock = timers();
-    const files = new TranscriptFiles(counting, plain, { after: clock.after, delaysMs: [5] });
+    const files = new TranscriptFiles(realClock, counting, plain, { after: clock.after, delaysMs: [5] });
     control.refusing = true;
     await files.append('f', [said('one')]);
     expect(clock.live()).toBe(1);
@@ -230,7 +231,7 @@ describe('one retry timer per file, and a gap that cannot be written is not forg
   test('a gap that exhausts its tries keeps its counts and the failure status until a gap write succeeds', async () => {
     const { written, control, state } = disk();
     const clock = timers();
-    const files = new TranscriptFiles(state, plain, {
+    const files = new TranscriptFiles(realClock, state, plain, {
       after: clock.after,
       delaysMs: [5],
       maxTries: 2,

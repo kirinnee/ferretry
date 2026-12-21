@@ -108,7 +108,9 @@ function meaning(record: AcpRecord, own: boolean, at: Instant): Omit<Interpreted
       return {
         gap: true,
         row: note(
-          `${record.missing} record${record.missing === 1 ? '' : 's'} of this conversation (about ${Math.ceil(record.bytes / 1024)} KiB) could not be written to its log`,
+          record.reason === 'tool-ids-reset'
+            ? 'Tool pairing was reset because its saved correlation salt could not be read; earlier calls may not pair with later results'
+            : `${record.missing} record${record.missing === 1 ? '' : 's'} of this conversation (about ${Math.ceil(record.bytes / 1024)} KiB) could not be written to its log`,
         ),
       };
     case 'usage':

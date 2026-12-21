@@ -1,3 +1,4 @@
+import { realClock } from '../support/clock.ts';
 import { describe, expect, test } from 'bun:test';
 import type { Redaction, StatePort } from '@ferretry/kernel/contract';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
@@ -46,7 +47,7 @@ const huge = (): AcpRecord => ({ v: 1, at: NOW, kind: 'user', text: 'x'.repeat(1
 
 describe('the highest recorded seq', () => {
   test('survives a tail of more than 1 MiB that holds no numbered record', async () => {
-    const files = new TranscriptFiles(boundedState(), hide);
+    const files = new TranscriptFiles(realClock, boundedState(), hide);
     const name = files.nameOf(FERRET, 'sess-1');
     await files.append(name, [numbered(1), numbered(2), numbered(7)]);
     await files.append(name, [huge()]);
@@ -57,7 +58,7 @@ describe('the highest recorded seq', () => {
   });
 
   test('never goes down, and a transcript with no numbered record reads 0', async () => {
-    const files = new TranscriptFiles(boundedState(), hide);
+    const files = new TranscriptFiles(realClock, boundedState(), hide);
     const name = files.nameOf(FERRET, 'sess-2');
     expect(await files.highSeq(name)).toBe(0);
     await files.append(name, [numbered(5)]);
@@ -67,10 +68,10 @@ describe('the highest recorded seq', () => {
 
   test('a restarted reader (a new TranscriptFiles on the same state) reads the same number', async () => {
     const state = boundedState();
-    const first = new TranscriptFiles(state, hide);
+    const first = new TranscriptFiles(realClock, state, hide);
     const name = first.nameOf(FERRET, 'sess-3');
     await first.append(name, [numbered(4)]);
     await first.append(name, [huge()]);
-    expect(await new TranscriptFiles(state, hide).highSeq(name)).toBe(4);
+    expect(await new TranscriptFiles(realClock, state, hide).highSeq(name)).toBe(4);
   });
 });
