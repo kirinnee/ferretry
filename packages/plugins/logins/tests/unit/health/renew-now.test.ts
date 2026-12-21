@@ -488,6 +488,77 @@ describe('renewNow: no token anywhere', () => {
 });
 
 describe('renewNow review regressions', () => {
+  it('keeps the reporter exception for a stable run, including launches completed before the request', async () => {
+    const h = build(CX, { refresh: async () => 'advanced' });
+    h.readings.set('cx', h.codex(DAY, 7 * DAY));
+    (await h.leases.holdLaunch('cx'))();
+    const answer = h.health.renewNow('cx', 'f1');
+    (await h.leases.holdLaunch('another-login'))();
+    should(await answer).eql({ outcome: 'renewed' });
+    should(h.asked).eql([{ id: 'cx', except: 'f1' }]);
+  });
+
+  for (const stage of ['load', 'find', 'read'] as const)
+    it(`refuses a completed relaunch during the initial ${stage}, before exempting the reporter`, async () => {
+      let open: () => void = () => undefined;
+      const gate = new Promise<void>(resolve => {
+        open = resolve;
+      });
+      const h = build(CX, {
+        refresh: async () => 'advanced',
+        override: {
+          store: {
+            load: async () => {
+              if (stage === 'load') await gate;
+              return {};
+            },
+            save: async () => undefined,
+          },
+          find: async () => {
+            if (stage === 'find') await gate;
+            return { id: 'cx', harness: 'codex', owned: true };
+          },
+          read: async () => {
+            if (stage === 'read') await gate;
+            return { observation: { kind: 'alive' } };
+          },
+        },
+      });
+      const answer = h.health.renewNow('cx', 'f1');
+      await tick();
+      (await h.leases.holdLaunch('cx'))();
+      open();
+      should(await answer).eql({ outcome: 'refused', why: 'busy' });
+      should(h.asked).eql([]);
+      should(h.leases.refreshing('cx')).be.false();
+    });
+
+  it('refuses a launch requested while the floor save is pending', async () => {
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      open = resolve;
+    });
+    const h = build(CX, {
+      refresh: async () => 'advanced',
+      override: {
+        store: {
+          load: async () => ({}),
+          save: async () => {
+            await gate;
+          },
+        },
+      },
+    });
+    h.readings.set('cx', h.codex(DAY, 7 * DAY));
+    const answer = h.health.renewNow('cx', 'f1');
+    await tick();
+    const launch = h.leases.holdLaunch('cx');
+    open();
+    should(await answer).eql({ outcome: 'refused', why: 'busy' });
+    (await launch)();
+    should(h.leases.refreshing('cx')).be.false();
+  });
+
   it('refuses a launch that begins and ends while the roster is being read', async () => {
     const h = build(CX, {
       override: {
@@ -508,6 +579,21 @@ describe('renewNow review regressions', () => {
     should(h.refreshes).eql([]);
     await answer;
   });
+
+  for (const count of [1, undefined])
+    it(`reports busy when launch history changes during a roster read answering ${String(count)}`, async () => {
+      const h = build(CX, {
+        override: {
+          liveFerrets: async () => {
+            (await h.leases.holdLaunch('cx'))();
+            return count;
+          },
+        },
+      });
+      h.readings.set('cx', h.codex(DAY, 7 * DAY));
+      should(await h.health.renewNow('cx', 'f1')).eql({ outcome: 'refused', why: 'busy' });
+      should(h.refreshes).eql([]);
+    });
 
   it('keeps the ten-minute floor across daemon restarts, sign-in and removal', async () => {
     let saved = {};

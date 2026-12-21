@@ -652,9 +652,10 @@ export function foldCodexRefresh(
 
 /**
  * What one renewal came to, closed: `advanced` (the file moved), `unchanged` (the harness ran and judged nothing due, or the
- * call joined another refresh), `refused` (the provider refused the refresh token), `unavailable` (the harness could not be run).
+ * call joined another refresh), `refused` (the provider refused the refresh token), `unavailable` (the harness could not be run),
+ * `not_owned` (the resolved store is not available and owned by Ferretry).
  */
-export type RenewOutcome = 'advanced' | 'unchanged' | 'refused' | 'unavailable';
+export type RenewOutcome = 'advanced' | 'unchanged' | 'refused' | 'unavailable' | 'not_owned';
 
 /** One observed Codex refresh as a {@link RenewOutcome}. A transient failure is a refresh that ran and moved nothing. */
 function renewOutcomeOf(observation: CodexRefreshObservation): RenewOutcome {
@@ -940,8 +941,9 @@ export class CredentialStatusService {
    * refresh came to, as one closed word: it never says why, and never carries output. A call that joins a refresh already
    * running (a person's Check now) did not run one itself and reports `unchanged`.
    */
-  async renewCodex(subject: CredentialSubject, signal?: AbortSignal): Promise<RenewOutcome> {
+  async renewCodex(subject: CredentialSubject, signal?: AbortSignal, canStart?: () => boolean): Promise<RenewOutcome> {
     signal?.throwIfAborted();
+    if (subject.resolution.store !== 'ferretry' || 'unavailable' in subject.resolution) return 'not_owned';
     const resolution = stored(subject.resolution);
     if (resolution === undefined || !isHarness(resolution, 'codex')) return 'unavailable';
     let outcome: RenewOutcome = 'unchanged';
@@ -949,7 +951,7 @@ export class CredentialStatusService {
     // A deadline-scoped renewal must never adopt work whose child it cannot cancel. No new refresh is started.
     if (joined && signal !== undefined) return 'unavailable';
     const running = this.#flight.run(subject.id, async () => {
-      const refreshed = await this.#codexRefresh(subject.id, resolution, signal);
+      const refreshed = await this.#codexRefresh(subject.id, resolution, signal, canStart);
       outcome = renewOutcomeOf(refreshed.observation);
       // The view is decided from the facts the refresh JUST read: no further read of the sign-in file.
       return await refreshStep(signal, () => this.#view(subject, false, refreshed.local));
@@ -998,10 +1000,13 @@ export class CredentialStatusService {
     id: string,
     resolution: StoredCredentialResolution,
     signal?: AbortSignal,
+    canStart?: () => boolean,
   ): Promise<{ readonly observation: CodexRefreshObservation; readonly local: LocalCredentialFacts }> {
     // Every read here is FRESH: the refresh is judged by the file before and after, and a kept answer
     // could hide the very write that proves it worked.
     const before = await refreshStep(signal, () => this.#codexLocal(resolution, true));
+    // No await from this guard through the adapter's spawn. A launch even REQUESTED while we held the lease refuses it.
+    if (canStart?.() === false) throw new Error('a launch crossed the renewal request');
     // The canonical file's directory IS a Codex home: the refresh rewrites the one file every runtime
     // links to, which is what makes an explicit refresh safe now (§9.1).
     const home = isHarness(resolution, 'codex') ? dirname(resolution.canonicalFile) : '';

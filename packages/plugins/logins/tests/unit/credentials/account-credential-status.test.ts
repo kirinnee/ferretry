@@ -949,6 +949,18 @@ describe('CredentialStatusService', () => {
   });
 
   describe('renewCodex: the refresher’s renewal', () => {
+    it('refuses host and unavailable resolutions before reading or refreshing their store', async () => {
+      for (const resolution of [
+        { ...CODEX, store: 'host' as const },
+        { harness: 'codex' as const, store: 'ferretry' as const, unavailable: 'cannot resolve' },
+      ]) {
+        const world = harness();
+        should(await new CredentialStatusService(world.ports).renewCodex(subject(resolution))).equal('not_owned');
+        should(world.reads).eql([]);
+        should(world.calls.refresh).equal(0);
+      }
+    });
+
     it('should run the harness refresh and NOTHING else, and say advanced when the file moved', async () => {
       const world = harness({
         refresh: async () => {

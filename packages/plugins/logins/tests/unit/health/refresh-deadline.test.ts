@@ -18,7 +18,20 @@ const tick = async () => {
 };
 const never = <T>(): Promise<T> => new Promise(() => undefined);
 
-function setup(stall: 'catalog' | 'before' | 'poll' | 'after' | 'head' | 'headWrite' | 'view' | 'write' | 'kill') {
+function setup(
+  stall:
+    | 'catalog'
+    | 'before'
+    | 'poll'
+    | 'after'
+    | 'head'
+    | 'headWrite'
+    | 'view'
+    | 'write'
+    | 'kill'
+    | 'host'
+    | 'unavailable',
+) {
   const clock = fixedClock('2026-12-21T20:00:00Z');
   const leases = new RefreshLeases(clock);
   let reads = 0;
@@ -85,7 +98,14 @@ function setup(stall: 'catalog' | 'before' | 'poll' | 'after' | 'head' | 'headWr
     catalog: {
       entries: async () => {
         if (stall === 'catalog') await gate;
-        return { entries: [entry] };
+        // The door approved the owned login, but its next catalog read sees an edit.
+        const resolution =
+          stall === 'host'
+            ? { harness: 'codex', store: 'host', canonicalFile: '/test/host/auth.json' }
+            : stall === 'unavailable'
+              ? { harness: 'codex', store: 'ferretry', unavailable: 'store unavailable' }
+              : entry.resolution;
+        return { entries: [{ ...entry, resolution }] };
       },
     },
     status,
@@ -94,7 +114,7 @@ function setup(stall: 'catalog' | 'before' | 'poll' | 'after' | 'head' | 'headWr
     {
       logins: async () => [{ id: 'cx', harness: 'codex' }],
       find: async () => ({ id: 'cx', harness: 'codex', owned: true }),
-      read: async () => ({ observation: { kind: 'alive' } }),
+      read: async () => ({ observation: { kind: 'alive' }, expiresAt: clock.nowMs() + 1_000 }),
       liveFerrets: async () => 0,
       refresh: (...args) => credentials.renewAhead(...args),
       store: { load: async () => ({}), save: async () => undefined },
@@ -107,6 +127,48 @@ function setup(stall: 'catalog' | 'before' | 'poll' | 'after' | 'head' | 'headWr
 }
 
 describe('end-to-end refresh deadline', () => {
+  for (const ownership of ['host', 'unavailable'] as const) {
+    it(`refuses a login now resolving to ${ownership} at the unattended renewal boundary`, async () => {
+      const h = setup(ownership);
+      const answer = h.health.renewNow('cx', 'reporter');
+      await tick();
+      h.end();
+      await h.clock.advance(250);
+      await tick();
+      should(h.counts().spawned).equal(0);
+      should(await answer).eql({ outcome: 'refused', why: 'not_owned' });
+      should(h.leases.refreshing('cx')).be.false();
+    });
+
+    it(`the loop also refuses a login now resolving to ${ownership}`, async () => {
+      const h = setup(ownership);
+      await h.health.pass(new AbortController().signal);
+      await tick();
+      h.end();
+      await h.clock.advance(250);
+      await tick();
+      should(h.counts().spawned).equal(0);
+      should(h.leases.refreshing('cx')).be.false();
+    });
+  }
+
+  for (const stage of ['catalog', 'before'] as const)
+    it(`refuses a launch requested during the pre-spawn ${stage} read`, async () => {
+      const h = setup(stage);
+      const answer = h.health.renewNow('cx', 'reporter');
+      await tick();
+      const launch = h.leases.holdLaunch('cx');
+      h.unstall();
+      await tick();
+      h.end();
+      await h.clock.advance(250);
+      await tick();
+      should(h.counts().spawned).equal(0);
+      should(await answer).eql({ outcome: 'refused', why: 'busy' });
+      (await launch)();
+      should(h.leases.refreshing('cx')).be.false();
+    });
+
   for (const stage of ['catalog', 'before'] as const)
     it(`prevents a late spawn after a stalled ${stage}`, async () => {
       const h = setup(stage);

@@ -28,7 +28,7 @@ export interface HealthDeps {
   readonly catalog: Pick<FleetCredentialCatalog, 'entries' | 'entry'>;
   readonly status: Pick<CredentialStatusService, 'healthRead'>;
   /** Renews one login with its harness's own command, to its end, and says what it came to (`renewAhead`): shares the per-credential lock. */
-  readonly renew: (id: string, signal: AbortSignal) => Promise<RenewOutcome>;
+  readonly renew: (id: string, signal: AbortSignal, canStart?: () => boolean) => Promise<RenewOutcome>;
   /** Drops the kept logins list, so the next read shows the counter and ended level just stored. */
   readonly forgetLists: () => void;
   /** Where the counter and ended level are kept (an adapter over the kernel's state port, built by `build`). */
@@ -112,7 +112,7 @@ export function registerHealth(context: LoginsDaemonContext, deps: HealthDeps): 
           ? undefined
           : { id: entry.id, harness: entry.resolution.harness, owned: ownedStore(entry) };
       },
-      refresh: (id, signal) => deps.renew(id, signal),
+      refresh: (id, signal, canStart) => deps.renew(id, signal, canStart),
       marks: {
         ended: async (loginId, signIn, reason) => {
           await ferrets()?.markLoginEnded?.(loginId, signIn, reason);

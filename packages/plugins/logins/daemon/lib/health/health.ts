@@ -92,9 +92,9 @@ export interface LoginHealthPorts {
   /**
    * Runs the harness's own renewal for the login to its end (callers never await it inside the job) and says what it came to,
    * as one closed word. No token, no output crosses this port. Abort prevents a late spawn, and a started child must be
-   * confirmed stopped before this resolves.
+   * confirmed stopped before this resolves. `canStart`, when supplied, must still hold at the synchronous spawn boundary.
    */
-  refresh(id: string, signal: AbortSignal): Promise<RenewOutcome>;
+  refresh(id: string, signal: AbortSignal, canStart?: () => boolean): Promise<RenewOutcome>;
   /** Ferrets' marks. Absent where Ferrets is not there or cannot do it. They may throw: that is counted, never fatal. */
   readonly marks?: {
     ended?(loginId: string, signIn: number, reason: string): Promise<void>;
@@ -533,14 +533,19 @@ export class LoginHealth {
    * Runs the harness's refresh to its end under a lease the caller already holds, records what it came to, lets the login go,
    * and reads it once more for its new expiry. The loop starts it and returns; the renew-now door awaits it. Never throws.
    */
-  async #refreshToEnd(login: HealthLogin, reading: HealthReading, release: () => void): Promise<RenewOutcome> {
+  async #refreshToEnd(
+    login: HealthLogin,
+    reading: HealthReading,
+    release: () => void,
+    canStart?: () => boolean,
+  ): Promise<RenewOutcome> {
     // This deadline includes the catalog, status flight, store reads/writes and child. Cancellation is cooperative:
     // the port returns only after a late spawn is prevented or an existing child is confirmed stopped.
     const controller = new AbortController();
     const cancel = this.options.clock.after(milliseconds(30_000), () => controller.abort());
     let outcome: RenewOutcome;
     try {
-      outcome = await this.ports.refresh(login.id, controller.signal);
+      outcome = await this.ports.refresh(login.id, controller.signal, canStart);
     } catch {
       outcome = 'unavailable';
     } finally {
@@ -577,6 +582,7 @@ export class LoginHealth {
    * its end here (the caller awaits it). Never throws; only the login's NAME is logged.
    */
   async renewNow(id: string, reporter: string): Promise<RenewNowAnswer> {
+    const launchVersion = this.options.leases.launchVersion(id);
     await this.load();
     const refused = (why: RenewNowWhy): RenewNowAnswer => ({ outcome: 'refused', why });
     const found = await this.#within(() => this.ports.find(id), PORT_DEADLINE_MS).catch(() => undefined);
@@ -602,7 +608,7 @@ export class LoginHealth {
           decided.answer = { outcome: 'needs_you' };
         } else {
           decided.reading = reading;
-          decided.answer = await this.#admit(login, reporter, generation, decided);
+          decided.answer = await this.#admit(login, reporter, generation, launchVersion, decided);
         }
         return false;
       })
@@ -612,7 +618,12 @@ export class LoginHealth {
       });
     const { answer, reading, release } = decided;
     if (answer !== undefined) return answer;
-    return await this.#runNow(login, reading as HealthReading, release as () => void);
+    return await this.#runNow(
+      login,
+      reading as HealthReading,
+      release as () => void,
+      () => this.options.leases.launchVersion(id) === launchVersion,
+    );
   }
 
   /**
@@ -623,20 +634,22 @@ export class LoginHealth {
     login: HealthLogin,
     reporter: string,
     generation: number,
+    launchVersion: number,
     out: { release?: () => void },
   ): Promise<RenewNowAnswer | undefined> {
     const refused = (why: RenewNowWhy): RenewNowAnswer => ({ outcome: 'refused', why });
+    // Only the run that reported this failure may be exempted, never a relaunch during the request's initial reads.
+    if (this.options.leases.launchVersion(login.id) !== launchVersion) return refused('busy');
     const last = this.#held?.[login.id]?.renewNowAt;
     if (last !== undefined && this.options.clock.nowMs() - last < RENEW_NOW_FLOOR_MS) return refused('floor');
     if (this.#blocked(login.id, generation, true)) return refused('busy');
-    const launchVersion = this.options.leases.launchVersion(login.id);
     const asked = await this.#within(() => this.ports.liveFerrets(login.id, reporter), PORT_DEADLINE_MS).catch(
       () => undefined,
     );
-    if (asked === undefined || asked.timedOut || asked.value !== 0) return refused('others_live');
     // Re-check after the await: another login's start may have taken the cap, or a start may have begun on this one.
     if (this.#blocked(login.id, generation, true) || this.options.leases.launchVersion(login.id) !== launchVersion)
       return refused('busy');
+    if (asked === undefined || asked.timedOut || asked.value !== 0) return refused('others_live');
     const release = this.options.leases.tryHoldRefresh(login.id);
     if (release === undefined) return refused('busy');
     this.#refreshing.add(login.id);
@@ -648,6 +661,7 @@ export class LoginHealth {
       // Never spend a floor skip that a restart could forget. A slow or failed save refuses without spawning.
       const saved = await this.#within(() => this.#persist(), PORT_DEADLINE_MS);
       if (saved.timedOut || !saved.value) return refused('busy');
+      if (this.options.leases.launchVersion(login.id) !== launchVersion) return refused('busy');
       out.release = release;
       return undefined;
     } finally {
@@ -659,8 +673,14 @@ export class LoginHealth {
   }
 
   /** The renew-now door's refresh, awaited: what it came to, in the door's closed words. */
-  async #runNow(login: HealthLogin, reading: HealthReading, release: () => void): Promise<RenewNowAnswer> {
-    const outcome = await this.#refreshToEnd(login, reading, release);
+  async #runNow(
+    login: HealthLogin,
+    reading: HealthReading,
+    release: () => void,
+    canStart: () => boolean,
+  ): Promise<RenewNowAnswer> {
+    const outcome = await this.#refreshToEnd(login, reading, release, canStart);
+    if (outcome === 'not_owned') return { outcome: 'refused', why: 'not_owned' };
     // The re-read after the refresh may have found the login ended for good (a refused refresh token).
     if (this.#held?.[login.id]?.ended !== undefined) return { outcome: 'ended' };
     if (outcome === 'advanced') return { outcome: 'renewed' };
