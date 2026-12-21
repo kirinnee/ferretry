@@ -91,6 +91,10 @@ import { type PointerPage, performPointerAct, pointerActParam } from '../pages/p
 import type { PushNumberPage } from '../challenges/push-number-read.ts';
 import { BrowserCapture, type CaptureFrameEvent, withheldPageStatus } from './capture/index.ts';
 import { CastRearm } from './cast-rearm.ts';
+import { readFaviconVia } from './adapters/favicon-read.ts';
+import type { SeenIcons } from './adapters/favicon-seen.ts';
+import { openIconWatch } from './adapters/favicon-watch.ts';
+import { FaviconCache, type FaviconReading, iconOfPage } from './favicon.ts';
 import { browserPageId } from '../pages/page-id.ts';
 
 const endpoint = process.argv[2];
@@ -361,6 +365,11 @@ function watch(page: Page, key: string): void {
     'response',
     guarded(response => logOf(networks, key, () => newNetworkLog(page)).responded(response.request(), response)),
   );
+  // What Chrome fetched for the page's own tab icon is read from its own DevTools record (favicon-seen.ts) on a session of its own
+  // (favicon-watch.ts: network emulation's bare Network.enable must not lift its buffer cap); the worker asks the network for nothing.
+  void openIconWatch(page.context(), page)
+    .then(seen => void seenIcons.set(page, seen))
+    .catch(() => undefined);
   page.on(
     'response',
     guarded(response => {
@@ -624,6 +633,27 @@ async function pageSession(page: Page): Promise<CDPSession> {
   return await session;
 }
 
+const faviconCaches = new WeakMap<Page, FaviconCache>();
+const seenIcons = new WeakMap<Page, SeenIcons>();
+/** What is known of the page's icon right now (never waits for a look): none for a blank, internal or still-loading page. */
+function faviconOf(page: Page): FaviconReading {
+  const address = page.url();
+  if (!/^https?:/.test(address) || pageStates.get(page)?.state === 'loading') return {};
+  const seen = seenIcons.get(page);
+  const loaderId = seen?.loaderId();
+  if (seen === undefined || loaderId === undefined) return {};
+  let cache = faviconCaches.get(page);
+  if (cache === undefined) {
+    cache = new FaviconCache(Date.now);
+    faviconCaches.set(page, cache);
+  }
+  // The reading belongs to one committed document at one address: a navigation makes a new key, so it is never shown for another.
+  return cache.of(
+    `${loaderId}\n${address}`,
+    async () => await readFaviconVia(await cdpOf(page), within, seen, loaderId),
+  );
+}
+
 /** The page's CDP session, as the acts that need DevTools directly see it. */
 async function cdpOf(
   page: Page,
@@ -787,6 +817,7 @@ async function snapshot(focus: Page, extra: Readonly<Record<string, unknown>> = 
           url: displayUrl(item.url() || 'about:blank', item),
           title: capture.masks(item).text(title).slice(0, MAX_TITLE_CHARS),
           ...challenge,
+          ...iconOfPage(capture.binaryHeld(item), () => faviconOf(item)),
         };
       } catch {
         return { ...identity, url: 'about:blank', title: '[capture withheld]' };

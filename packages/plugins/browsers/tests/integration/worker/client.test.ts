@@ -50,6 +50,33 @@ afterEach(async () => {
   await Promise.all(started.splice(0).map(client => client.close().catch(() => undefined)));
 });
 
+describe('browser worker client — page icons', () => {
+  it('should show a later page of an origin the icon this identity last showed for it, and only for its own profile pages', async () => {
+    // Arrange
+    const { IconMemory } = await import('../../../daemon/worker/icon-memory.ts');
+    const memory = new IconMemory();
+    const client = await connect({ endpoint: 'icons', icons: memory });
+
+    // Act
+    const first = await client.location();
+    const later = await client.location('later');
+    const incognito = await client.location('incognito');
+
+    // Assert
+    should(first.pages[0]?.favicon).startWith('data:image/png;base64,');
+    should(later.pages[0]?.favicon).equal(first.pages[0]?.favicon);
+    should(later.pages[0]?.faviconWhy).be.undefined();
+    // A page that is not attested to be in the profile gets nothing from the memory.
+    should(incognito.pages[0]?.favicon).be.undefined();
+    should(incognito.pages[0]?.faviconWhy).equal('unavailable');
+  });
+
+  it('should show the reason and no icon when it has no icon memory', async () => {
+    const client = await connect({ endpoint: 'icons' });
+    should((await client.location('later')).pages[0]?.faviconWhy).equal('unavailable');
+  });
+});
+
 describe('browser worker client — lifecycle', () => {
   it('should keep delivering closes and act results when a close listener throws', async () => {
     const client = await connect();

@@ -86,6 +86,60 @@ describe('browser worker snapshots', () => {
     ]);
   });
 
+  describe('a page’s tab icon', () => {
+    const PNG16 =
+      'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAAXNSR0IArs4c6QAAAA1JREFUOBFjYBgFoyEAAANwAAHMUuwtAAAAAElFTkSuQmCC';
+    const icon = `data:image/png;base64,${PNG16}`;
+    const favicons = (pages: Record<string, unknown>[]) => {
+      const normalized = normalizeWorkerSnapshot(snapshotReply({ pages }));
+      return normalized.ok ? normalized.value.pages.map(item => [item.favicon, item.faviconWhy]) : 'refused';
+    };
+
+    it('should keep an icon the worker checked and the reason a page has none', () => {
+      should(
+        favicons([
+          { ...page('p0'), favicon: icon },
+          { ...page('p1'), faviconWhy: 'too-large' },
+        ]),
+      ).deepEqual([
+        [icon, undefined],
+        [undefined, 'too-large'],
+      ]);
+    });
+
+    it('should show no icon and no reason for a page the worker withheld it from, whatever else the page carries', () => {
+      should(
+        favicons([
+          { ...page('p0'), favicon: icon, faviconWithheld: true },
+          { ...page('p1'), faviconWhy: 'unavailable', faviconWithheld: true },
+          { ...page('p2'), favicon: icon, faviconWithheld: false },
+        ]),
+      ).deepEqual([
+        [undefined, undefined],
+        [undefined, undefined],
+        [icon, undefined],
+      ]);
+    });
+
+    it('should drop anything that is not exactly a checked raster data URL, and never fail the status for it', () => {
+      should(
+        favicons([
+          { ...page('p0'), favicon: 'data:image/svg+xml;base64,PHN2Zy8+' },
+          { ...page('p1'), favicon: 'https://tracker.example/icon.png' },
+          { ...page('p2'), favicon: 'data:image/png;base64,AAAA' },
+          { ...page('p3'), favicon: `${icon}"><script>1</script>` },
+          { ...page('p4'), favicon: 42, faviconWhy: '<b>' },
+        ]),
+      ).deepEqual([
+        [undefined, undefined],
+        [undefined, undefined],
+        [undefined, undefined],
+        [undefined, undefined],
+        [undefined, undefined],
+      ]);
+    });
+  });
+
   it('should substitute a blank URL for a tab the worker described without one', () => {
     // Arrange: kteam emitted an empty string here, which the wire schema rejects outright.
     const reply = snapshotReply({ pages: [{ id: 'p1', title: 'new tab' }] });

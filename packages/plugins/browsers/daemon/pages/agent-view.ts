@@ -7,11 +7,28 @@ import type { BrowserActionResult, BrowserStatus } from '../../contract/wire/bro
  */
 
 /**
+ * A page without its tab icon. The icon is a picture for the person's tab strip: a ferret reads titles and addresses, and
+ * a few KiB of base64 per page in its context would be noise, and a page a sealed value covers must not name its site by
+ * its icon either.
+ */
+export function withoutFavicon<T extends object>(page: T): T {
+  const { favicon: _icon, faviconWhy: _why, ...rest } = page as T & { favicon?: unknown; faviconWhy?: unknown };
+  return rest as T;
+}
+
+const bare = (status: BrowserStatus): BrowserStatus =>
+  ({ ...status, pages: status.pages.map(withoutFavicon) }) as BrowserStatus;
+
+/**
  * The session status limited to the ferret's own pages. When the page in view is a person's, the ferret is shown its own
  * latest page in its place (its address and title as the page list holds them), never the person's; a ferret with no page
  * of its own is shown none.
  */
 export function ferretStatus(status: BrowserStatus, owned: ReadonlySet<string>): BrowserStatus {
+  return bare(limited(status, owned));
+}
+
+function limited(status: BrowserStatus, owned: ReadonlySet<string>): BrowserStatus {
   if (status.state !== 'running' || !('activePageId' in status)) {
     return { ...status, pages: status.pages.filter(page => owned.has(page.id)) } as BrowserStatus;
   }
@@ -50,6 +67,6 @@ export function ferretAnswer(answer: BrowserActionResult, owned: ReadonlySet<str
   return {
     ...answer,
     status,
-    result: { ...answer.result, pages: answer.result.pages.filter(page => owned.has(page.id)) },
+    result: { ...answer.result, pages: answer.result.pages.filter(page => owned.has(page.id)).map(withoutFavicon) },
   } as BrowserActionResult;
 }
