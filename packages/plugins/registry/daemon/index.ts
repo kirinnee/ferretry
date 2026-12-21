@@ -4,6 +4,7 @@ import { RegistryPublicIntake } from './lib/registry-installs/public-intake.ts';
 import { PublicGitHubReader } from './adapters/public-github-reader.ts';
 import { GitHubIntake } from './lib/share/github.ts';
 import { publicInstallRoutes } from './lib/routes/public-installs.ts';
+import { linkOpenRoutes } from './lib/routes/link-open.ts';
 import { implementDaemon, type DaemonHalf } from '@ferretry/kernel/manifest';
 import { auditKind } from '@ferretry/core-gate/contract';
 import { milliseconds } from '@ferretry/std';
@@ -379,6 +380,7 @@ export default implementDaemon(manifest, {
         exportRegistry: async id => await registries.exportRegistry(id, {}),
         make: makeSite,
       }),
+      ...linkOpenRoutes(installs),
       ...registryFindRoutes(find),
       ...sharedRegistryRoutes({ registries }),
       ...registryMemberRoutes({ members }),
@@ -514,7 +516,7 @@ export default implementDaemon(manifest, {
           approvedParts: (kind: string) => installs.approvedParts(kind),
           installs: async () =>
             (await installs.list()).installs.flatMap(install =>
-              install.provenance.source === 'public'
+              install.provenance.source !== 'registry'
                 ? []
                 : [
                     RegistryInstallSummarySchema.parse({

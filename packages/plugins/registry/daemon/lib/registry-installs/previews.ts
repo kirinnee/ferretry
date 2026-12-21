@@ -29,6 +29,7 @@ export interface HeldPreview {
   readonly allowOlder: boolean;
   /** A verified signature does not widen the kinds allowed through a public address. */
   readonly publicDoor?: true;
+  readonly mcpUse?: import('../boundary.ts').RegistryMcpUse;
   readonly placeholders: readonly string[];
   /** Bind the plan to the install it reviewed; null means the destination had no committed install. */
   readonly predecessorInstallId: RegistryInstallId | null;

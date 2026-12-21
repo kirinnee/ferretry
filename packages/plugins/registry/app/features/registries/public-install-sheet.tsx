@@ -3,11 +3,14 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@ferretry/app/ui';
 import {
   RegistryItemNameSchema,
+  revealHidden,
   type RegistryInstallPreview,
   type RegistryInstalled,
   type RegistryInstallTarget,
+  type RegistryInstallScope,
   type RegistryPublicLocator,
   type RegistryPublicOpened,
+  LINK_REVIEW_ENDED_SENTENCE,
 } from '../../../contract/wire/index.ts';
 import type { DaemonConnection } from '../../lib/machine.ts';
 import { useDaemonClient } from '../../lib/client-context.tsx';
@@ -36,6 +39,7 @@ import {
 import { applyRegistryInstall } from './registry-installs-api.ts';
 import { MarkedText } from './registry-review-view.tsx';
 import { openPublicItem, previewPublicItem } from './public-installs-api.ts';
+import { previewDownload } from './link-open-api.ts';
 import {
   CODE_REGISTRY_NOTE,
   PUBLIC_LISTING_NOTE,
@@ -272,26 +276,38 @@ export function PublicInstallSheet({ connection, host, initial, onClose }: Publi
 }
 
 /** Mount only for an item that needs a destination. MCP never mounts these project/runtime readers. */
-function PublicTargetStep({
+export function PublicTargetStep({
   connection,
   host,
   createClient,
   machine,
+  scopes,
   onTarget,
 }: {
   readonly connection: DaemonConnection;
   readonly host: InstallHost | undefined;
   readonly createClient: RegistryClientFactory;
   readonly machine: boolean;
+  readonly scopes?: readonly RegistryInstallScope[];
   readonly onTarget: (target: RegistryInstallTarget) => void;
 }) {
-  const projects = useTargetProjects(host, connection);
-  const runtimes = useTargetRuntimes(host, connection, createClient, true);
+  const projects = useTargetProjects(host, connection, scopes === undefined || scopes.includes('project'));
+  const runtimes = useTargetRuntimes(
+    host,
+    connection,
+    createClient,
+    scopes === undefined || scopes.includes('runtime'),
+  );
   const [draft, setDraft] = useState<TargetDraft>({});
   const options: TargetOptions = {
-    projects: projects.map(project => ({ root: project.path, label: project.name })),
-    runtimes,
-    machine,
+    projectAllowed: scopes === undefined || scopes.includes('project'),
+    runtimeAllowed: scopes === undefined || scopes.includes('runtime'),
+    projects:
+      scopes !== undefined && !scopes.includes('project')
+        ? []
+        : projects.map(project => ({ root: project.path, label: project.name })),
+    runtimes: scopes !== undefined && !scopes.includes('runtime') ? [] : runtimes,
+    machine: machine && (scopes === undefined || scopes.includes('machine')),
   };
   const problem = targetProblem(draft, options);
   return (
@@ -315,7 +331,7 @@ function PublicTargetStep({
   );
 }
 
-function PublicReview({
+export function PublicReview({
   connection,
   createClient,
   locator,
@@ -328,7 +344,7 @@ function PublicReview({
 }: {
   readonly connection: DaemonConnection;
   readonly createClient: RegistryClientFactory;
-  readonly locator: RegistryPublicLocator;
+  readonly locator: RegistryPublicLocator | { readonly openedId: string; readonly expiresAt: string };
   readonly target: RegistryInstallTarget;
   readonly name: string;
   readonly isMcp: boolean;
@@ -344,8 +360,10 @@ function PublicReview({
   const [landed, setLanded] = useState<RegistryInstalled | null>(null);
   const serial = useRef(0);
   const applying = useRef(false);
+  const olderAccepted = useRef(false);
   const run = useCallback(
-    async (replaceEdited = false): Promise<void> => {
+    async (replaceEdited = false, allowOlder = olderAccepted.current): Promise<void> => {
+      olderAccepted.current = allowOlder;
       const mine = ++serial.current;
       setBusy(true);
       setPreview(null);
@@ -354,11 +372,19 @@ function PublicReview({
       setSecrets(undefined);
       try {
         const client = await createClient(connection);
-        const result = await previewPublicItem(client, {
-          public: locator,
-          target,
-          ...(replaceEdited ? { replaceEdited: true } : {}),
-        });
+        const result =
+          'openedId' in locator
+            ? await previewDownload(client, {
+                openedId: locator.openedId,
+                target,
+                ...(replaceEdited ? { replaceEdited: true } : {}),
+                ...(allowOlder ? { allowOlder: true } : {}),
+              })
+            : await previewPublicItem(client, {
+                public: locator,
+                target,
+                ...(replaceEdited ? { replaceEdited: true } : {}),
+              });
         if (mine !== serial.current) return;
         setPreview(result);
         if (result.secrets.length > 0) {
@@ -366,7 +392,14 @@ function PublicReview({
           if (mine === serial.current) setSecrets(names);
         }
       } catch (error) {
-        if (mine === serial.current) setFailure(installRefusal(error, true));
+        if (mine === serial.current) {
+          const failure = installRefusal(error, true);
+          setFailure(
+            'openedId' in locator && failure.previewAgain
+              ? { ...failure, sentence: LINK_REVIEW_ENDED_SENTENCE }
+              : failure,
+          );
+        }
       } finally {
         if (mine === serial.current) setBusy(false);
       }
@@ -405,6 +438,16 @@ function PublicReview({
       closeLabel="Close public review"
       onClose={onClose}
     >
+      {'openedId' in locator && landed === null ? (
+        <p className="m-0 text-cell text-muted" data-link-review-end="">
+          Review ends at {new Date(locator.expiresAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.
+        </p>
+      ) : null}
+      {'openedId' in locator && landed === null ? (
+        <p className="m-0 text-meta text-muted">
+          The signer chose this name. The fingerprint identifies the signing machine.
+        </p>
+      ) : null}
       {landed !== null ? (
         <section className="flex min-w-0 flex-col gap-sm" role="status" data-public-installed="">
           <p className="m-0 break-words text-cell font-semibold text-ok">{landed.install.provenance.name}</p>
@@ -430,20 +473,11 @@ function PublicReview({
       ) : (
         <>
           {preview?.provenance.source === 'public' ? (
-            <>
-              <p className="m-0 text-cell text-warn" data-public-listing-note="">
-                {PUBLIC_LISTING_NOTE}
-              </p>
-            </>
-          ) : null}
-          {branchNote === undefined ? null : <p className="m-0 break-words text-cell text-muted">{branchNote}</p>}
-          {isMcp && preview !== null && failure === null ? (
-            <p className="m-0 text-cell text-muted" data-public-mcp-note="">
-              {preview?.replaces === undefined
-                ? PUBLIC_MCP_REVIEW_NOTE
-                : 'Your runtime choices for this server stay as they are.'}
+            <p className="m-0 text-cell text-warn" data-public-listing-note="">
+              {PUBLIC_LISTING_NOTE}
             </p>
           ) : null}
+          {branchNote === undefined ? null : <p className="m-0 break-words text-cell text-muted">{branchNote}</p>}
           {queryOmitted && !preview?.review.some(entry => entry.text === QUERY_OMITTED_NOTE) ? (
             <p className="m-0 text-meta text-muted">{QUERY_OMITTED_NOTE}</p>
           ) : null}
@@ -456,6 +490,11 @@ function PublicReview({
           {failure?.editedOffered ? (
             <Button type="button" className="min-h-11" disabled={busy} onClick={() => void run(true)}>
               Review replacing my edits
+            </Button>
+          ) : null}
+          {'openedId' in locator && failure?.olderOffered ? (
+            <Button type="button" className="min-h-11" disabled={busy} onClick={() => void run(false, true)}>
+              Review the older version anyway
             </Button>
           ) : null}
           {preview === null ? (
@@ -480,10 +519,30 @@ function PublicReview({
                     : pickBinding(current, placeholder, choice),
                 )
               }
-              state={installState(preview, picks, busy || failure !== null)}
+              state={installState(
+                preview,
+                picks,
+                busy || failure !== null || (isMcp && preview.replaces !== undefined && preview.mcpUse === undefined),
+              )}
               busy={busy}
               busyLabel={applying.current ? 'Installing…' : 'Reading…'}
               onInstall={() => void install()}
+              showExpiry={!('openedId' in locator)}
+              beforeInstall={
+                isMcp ? (
+                  <p className="m-0 text-cell text-muted" data-public-mcp-note="">
+                    {preview.mcpUse?.everywhere || preview.mcpUse?.profiles.length
+                      ? 'This server is on for ' +
+                        (preview.mcpUse.everywhere
+                          ? 'every ferret'
+                          : preview.mcpUse.profiles.map(revealHidden).join(', ')) +
+                        '. New ferrets use this version.'
+                      : preview.replaces === undefined || preview.mcpUse !== undefined
+                        ? PUBLIC_MCP_REVIEW_NOTE
+                        : 'This machine cannot tell who has this server on. Read the review again after updating Ferretry.'}
+                  </p>
+                ) : undefined
+              }
             />
           )}
         </>

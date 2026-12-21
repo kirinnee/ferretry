@@ -3,6 +3,7 @@ import { GITHUB_HOSTS } from './contract/github.ts';
 import { githubRoutesDeclaration } from './manifest/github.ts';
 import { publicInstallRoutesDeclaration } from './manifest/public-install.ts';
 import { siteRoutesDeclaration } from './manifest/sites.ts';
+import { linkOpenRoutesDeclaration } from './manifest/link-open.ts';
 import { Credentials, GatePort } from '@ferretry/core-gate/contract';
 import { VaultPort, SealedDocumentsPort } from '@ferretry/core-vault/contract';
 import { RegistryLinkKeys, RegistryInstallPrefs, RegistryFindIndexState, RegistrySites } from './contract/storage.ts';
@@ -95,6 +96,7 @@ export default definePlugin({
       ...githubRoutesDeclaration,
       ...publicInstallRoutesDeclaration,
       ...siteRoutesDeclaration,
+      ...linkOpenRoutesDeclaration,
       route('POST /v1/registry-installs/machine/preview', {
         naturallyIdempotent: 'only holds a bounded, expiring review for its caller; it never applies any part',
         minimum: 'operator',
@@ -901,6 +903,7 @@ export default definePlugin({
       // Daemon-less on purpose: a share link lands here, and what is shared with this browser spans daemons.
       screen('join', { path: '/join', daemonless: true }),
       screen('shared', { path: '/shared', daemonless: true }),
+      screen('get', { path: '/get', daemonless: true }),
     ],
   },
 

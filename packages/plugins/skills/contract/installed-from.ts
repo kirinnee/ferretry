@@ -45,4 +45,10 @@ const publicOrigin = z.strictObject({
     .optional(),
 });
 
-export const InstalledFromSchema = z.discriminatedUnion('source', [registryOrigin, publicOrigin]);
+const linkOrigin = registryOrigin.omit({ registryId: true, registryName: true }).extend({
+  source: z.literal('link'),
+  linkId: text,
+  kind: z.enum(['skill', 'mcp']),
+});
+
+export const InstalledFromSchema = z.discriminatedUnion('source', [registryOrigin, publicOrigin, linkOrigin]);

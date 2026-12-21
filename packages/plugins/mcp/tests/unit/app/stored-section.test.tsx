@@ -60,12 +60,13 @@ const uses = (calls: Call[]) => calls.filter(call => call.route === 'POST /v1/mc
 describe('Stored, not on', () => {
   it('lists only what is not on, with where it came from, and shows the command only once asked', async () => {
     const { root } = await settings(
-      listed([server('acme', { origin: 'Team tools' }), server('busy', { everywhere: true })]),
+      listed([server('acme', { origin: 'Team tools\u202e' }), server('busy', { everywhere: true })]),
     );
     expect(
       [...root.querySelectorAll('[data-mcp-stored-row]')].map(row => row.getAttribute('data-mcp-stored-row')),
     ).toEqual(['acme']);
     expect(text(root, '[data-mcp-stored-row="acme"]')).toContain('Team tools');
+    expect(text(root, '[data-mcp-stored-row="acme"]')).not.toContain('\u202e');
     expect(root.querySelector('[data-mcp-stored-row="acme"] code')).toBeNull();
     await click(root, '[data-mcp-turn-on="acme"]');
     const shown = text(root, '[data-mcp-stored-row="acme"]');

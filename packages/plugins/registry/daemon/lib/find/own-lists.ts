@@ -21,6 +21,7 @@ export function findInstalledFacts({ installs }: RegistryInstallList): readonly 
       }
       continue;
     }
+    if (provenance.source === 'link') continue;
     const match = `registry:${provenance.registryId}/${provenance.itemId}`;
     const held = facts.get(match);
     if (held === undefined || Number(held.version) < provenance.version)

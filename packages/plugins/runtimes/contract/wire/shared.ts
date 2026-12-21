@@ -159,8 +159,14 @@ const publicOrigin = z.strictObject({
     .optional(),
 });
 
+const linkOrigin = registryOrigin.omit({ registryId: true, registryName: true }).extend({
+  source: z.literal('link'),
+  linkId: NonEmptyStringSchema,
+  kind: z.enum(['skill', 'mcp']),
+});
+
 /** Where an installed item came from. No Registry import crosses this boundary. */
-export const RegistryProvenanceSchema = z.discriminatedUnion('source', [registryOrigin, publicOrigin]);
+export const RegistryProvenanceSchema = z.discriminatedUnion('source', [registryOrigin, publicOrigin, linkOrigin]);
 export type RegistryProvenance = z.infer<typeof RegistryProvenanceSchema>;
 
 // ─── Vault ───────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -34,3 +34,18 @@ test('a registry origin names its registry, and an owner-added server has no ori
   expect(originLine(origin)).toBe('Team tools');
   expect(originLine(undefined)).toBeUndefined();
 });
+
+test('a stored download names its signer with the fingerprint, without claiming registry membership', () => {
+  const origin = InstalledFromSchema.parse({
+    source: 'link',
+    publisher: `fy_daemon_${'p'.repeat(43)}`,
+    publisherName: 'Ines',
+    linkId: `lnk_${'l'.repeat(22)}`,
+    itemId: `itm_${'i'.repeat(22)}`,
+    kind: 'mcp',
+    name: 'weather',
+    version: 1,
+    digest: `sha256:${'a'.repeat(64)}`,
+  });
+  expect(originLine(origin)).toBe('From a link, signed by Ines (pppppppppp)');
+});

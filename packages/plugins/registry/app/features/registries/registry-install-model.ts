@@ -140,6 +140,8 @@ export function fileSummary(opened: OpenedRegistryFile): string {
 // ── Where it lands ───────────────────────────────────────────────────────────────────────────────
 
 export interface TargetOptions {
+  readonly projectAllowed?: boolean;
+  readonly runtimeAllowed?: boolean;
   readonly machine?: boolean;
   readonly machineOnly?: boolean;
   readonly projects: readonly { readonly root: string; readonly label: string }[];
