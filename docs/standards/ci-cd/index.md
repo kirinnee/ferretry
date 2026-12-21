@@ -1051,6 +1051,27 @@ CI compares it.
 **Accountability and a cost guard, not a security boundary.** An agent can type a trailer by hand. What a false proof hides is
 caught by the Ready run (unit, lint, typecheck) or by the train.
 
+## Affected selection and the node proof
+
+**`scripts/ci/affected.ts` selects test files, not packages, in every tier** (unit, integration, SIT and the repository's script
+tests). A test runs when its own import closure holds a changed file, when its checked `// scope-deps:` declaration names one, or
+when it has a doubt it cannot resolve. It is built on the same pieces as the Quick and perf scopes (`perf-scope.ts`'s `reachOf`,
+`scope-readers.ts`, the `scope-deps` declaration), so a computed `import()` must declare its inputs (see "Changed-plugin scope")
+or the test always runs.
+
+- **Fail closed.** No merge-base, an empty diff, a path that is not plain, a `package.json`, a `ports-pending` record, `bun.lock`,
+  `bunfig.*`, `Taskfile.yaml`, `nix/` and every other path outside `packages/`, `scripts/` and the inert list: the whole tier runs
+  and the output says why. A changed manifest counts as a change of every `generated/` file, because the generated registries are
+  built from manifests and are not in git.
+- **Unit tier readers.** A unit test that reads the source tree by path (`scope-readers.ts`) always runs unless it declares its inputs.
+  The integration and SIT tiers do NOT apply that rule: it marks 90% of integration seconds as readers (every fixture path is anchored
+  on `import.meta.dir`) and would select the whole tier. **That is a declared GAP**, with the same two Quick has (a process a test
+  spawns that loads code the test never imports; a path built from plain strings). The root run is the net until the result cache lands.
+- **Script tests always run** (3.7% of the suite): the repository's own tools read and spawn the whole tree.
+- **Measured** on the 51 node PRs of trains 14-17 against train 17's tree: the 37 PRs it can scope run a median 45% of the suite's seconds
+  (mean 58%); the other 14 are `bun.lock` (11), `bunfig`, a `ports-pending` record and `nix/`, which stay FULL until the lockfile
+  is keyed per package.
+
 ## Release gating
 
 **`Release` waits on `CI` and nothing else.** It fires on the `workflow_run` of `CI` on `main`
