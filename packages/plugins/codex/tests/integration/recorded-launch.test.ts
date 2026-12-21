@@ -158,3 +158,57 @@ describe('a launch whose record could not be committed proves nothing until a la
     expect(await restarted.recordedLaunch?.(FERRET)).toMatchObject({ channel: 'typed', rollout: { position: 0 } });
   });
 });
+
+describe('a launch whose pane is being stopped proves nothing, from the moment the stop begins', () => {
+  // `FerretsService.stopHeld` kills the pane BEFORE it publishes `stopped`, so for that interval Ferrets still says
+  // working or idle while the transcript's last call belongs to a process that is gone: the record must already say so.
+  const stoppingRunner = (box: ReturnType<typeof world>['box'], onStop: () => Promise<void>) =>
+    ({ ...box.runner, stop: onStop }) as typeof box.runner;
+
+  test('a read taken while the pane is being killed is answered nothing', async () => {
+    const { box, harness, recorded } = world();
+    await harness.start(box.spec('f1'), box.runner, ENV);
+    expect(await recorded()).toMatchObject({ channel: 'typed', launchId: expect.any(String) });
+    let during: unknown = 'not read';
+    await harness.stop(
+      FERRET,
+      '%1' as never,
+      stoppingRunner(box, async () => {
+        during = await recorded();
+      }),
+      'now',
+    );
+    expect(during).toBeUndefined();
+  });
+
+  test('and after the pane is dead, until Ferrets has published stopped (a read in that gap)', async () => {
+    const { box, harness, recorded } = world();
+    await harness.start(box.spec('f1'), box.runner, ENV);
+    await harness.stop(FERRET, '%1' as never, box.runner, 'now');
+    expect(await recorded()).toBeUndefined();
+  });
+
+  test('a stop that fails still leaves the launch unproved (nothing says the pane is alive)', async () => {
+    const { box, harness, recorded } = world();
+    await harness.start(box.spec('f1'), box.runner, ENV);
+    await expect(
+      harness.stop(
+        FERRET,
+        '%1' as never,
+        stoppingRunner(box, async () => {
+          throw new Error('tmux gone');
+        }),
+        'now',
+      ),
+    ).rejects.toThrow('tmux gone');
+    expect(await recorded()).toBeUndefined();
+  });
+
+  test('a later launch that commits makes the answer current again', async () => {
+    const { box, harness, recorded } = world();
+    await harness.start(box.spec('f1'), box.runner, ENV);
+    await harness.stop(FERRET, '%1' as never, box.runner, 'now');
+    await harness.start(box.spec('f1'), box.runner, ENV);
+    expect(await recorded()).toMatchObject({ channel: 'typed', rollout: { position: 0 } });
+  });
+});
