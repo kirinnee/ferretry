@@ -957,7 +957,7 @@ describe('FerretSettingsService: round 10, the holes an edge-triggered queue lef
   });
 
   test('r10 #2c: step 0 ok, the ferret stops before step 1: no further control is sent, and nothing says applied', async () => {
-    const { rig, service } = world();
+    const { rig } = world();
     rig.combine = false;
     // The stop lands in the look at the confirmation dialog that follows the model switch.
     rig.confirmOpen = false;
