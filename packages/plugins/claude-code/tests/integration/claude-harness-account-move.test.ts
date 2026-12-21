@@ -262,7 +262,7 @@ describe('moving a Claude ferret onto another Claude login', () => {
     await harness.resume(spec({ account: B }), runner(), { names: [] } as never, SOURCE);
     expect(resumedId()).toBe(NEW_ID);
     // The first send after the move: typed once into the pane...
-    const sent = await harness.deliver(ferret, '%7', { id: 'm1', text: 'hello after the move' } as never);
+    const sent = await harness.deliver(ferret, '%7' as never, { id: 'm1', text: 'hello after the move' } as never);
     expect(sent.status).toBe('delivered');
     expect(typed.filter(call => call.includes('-l'))).toHaveLength(1);
     // ...and Claude writes it into the conversation it resumed, the COPY. The confirmation read finds it on that first look.
@@ -272,7 +272,7 @@ describe('moving a Claude ferret onto another Claude login', () => {
     );
     expect((await harness.transcript.read(ferret)).map(entry => entry.text)).toContain('hello after the move');
     // A repeat of the same send is not typed again.
-    await harness.deliver(ferret, '%7', { id: 'm1', text: 'hello after the move' } as never);
+    await harness.deliver(ferret, '%7' as never, { id: 'm1', text: 'hello after the move' } as never);
     expect(typed.filter(call => call.includes('-l'))).toHaveLength(1);
   });
 
