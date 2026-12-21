@@ -53,6 +53,7 @@ const has = (selector: string) => document.querySelector(selector) !== null;
 const PROPOSAL: SettingsProposal = {
   from: 'laptop',
   receivedAt: '2026-12-18T10:00:00.000Z' as SettingsProposal['receivedAt'],
+  revision: '11111111-1111-4111-8111-111111111111',
   files: [{ collection: 'projects', text: 'consent:\n  merge: always\n' }],
 };
 
@@ -373,6 +374,8 @@ describe('ProposalCard', () => {
     expect(text('[data-settings-proposal="finished"]')).toContain('Project settings: applied.');
     expect(calls.map(call => call.route).filter(route => route === WRITE || route === CLEAR)).toEqual([WRITE, CLEAR]);
     expect(applied).toBe(1);
+    // It names the revision the owner reviewed, so a newer proposal is never cleared by this Apply.
+    expect(calls.find(call => call.route === CLEAR)?.query).toEqual({ revision: PROPOSAL.revision });
     await mounted.unmount();
   });
 
@@ -458,14 +461,50 @@ describe('ProposalCard', () => {
     await failing.unmount();
   });
 
-  test('a failed clean-up after applying quotes the refusal and leaves the proposal there', async () => {
+  test('Apply or Discard of an older proposal keeps the newer one that arrived meanwhile, and shows it', async () => {
+    const NEWER: SettingsProposal = {
+      ...PROPOSAL,
+      from: 'tablet',
+      receivedAt: '2026-12-18T10:05:00.000Z' as SettingsProposal['receivedAt'],
+      revision: '22222222-2222-4222-8222-222222222222',
+    };
+    for (const act of ['apply', 'discard'] as const) {
+      let reads = 0;
+      const calls: Call[] = [];
+      const mounted = await mount(
+        <ProposalCard
+          client={held(calls, {
+            // The first read is what the owner reviewed; once it is answered a newer one is held.
+            [HELD]: () => ({ proposal: reads++ === 0 ? PROPOSAL : NEWER }),
+            [CLEAR]: { proposal: NEWER },
+          })}
+          projectId={MINE}
+        />,
+      );
+      await settleUntil(() => has(`[data-settings-proposal-${act}]`), act, interact);
+      await press(`[data-settings-proposal-${act}]`);
+      await settleUntil(() => has('[data-settings-proposal="tablet"]'), 'the newer proposal', interact);
+      expect(text('[data-settings-proposal] h2')).toBe('Settings from tablet, waiting for you');
+      expect(has('[data-settings-proposal="finished"]')).toBe(false);
+      await mounted.unmount();
+    }
+  });
+
+  test('a failed clean-up after applying quotes the refusal, leaves the proposal there and still tells the screen to read again once', async () => {
+    let applied = 0;
     const mounted = await mount(
-      <ProposalCard client={held([], { [CLEAR]: refusal(500, 'could not clear') })} projectId={MINE} />,
+      <ProposalCard
+        client={held([], { [CLEAR]: refusal(500, 'could not clear') })}
+        projectId={MINE}
+        onApplied={() => (applied += 1)}
+      />,
     );
     await settleUntil(() => has('[data-settings-proposal-apply]'), 'apply', interact);
     await press('[data-settings-proposal-apply]');
     await settleUntil(() => has('[data-settings-proposal-error]'), 'the refusal', interact);
     expect(text('[data-settings-proposal-error]')).toContain('could not clear');
+    // The writes were made, so the Loops panel must read them whatever the clean-up said.
+    expect(applied).toBe(1);
     await mounted.unmount();
   });
 

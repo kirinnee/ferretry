@@ -414,6 +414,64 @@ describe('the Settings screen', () => {
     await mounted.unmount();
   });
 
+  it('reads the Loops panel again when copied settings were applied, without a remount', async () => {
+    const LOOPS_PATH = `loop-projects/${ID}.yaml`;
+    const HELD = 'GET /v1/projects/:id/settings-proposal';
+    const PUT = 'PUT /v1/config/file';
+    let loops = '';
+    const proposal = {
+      from: 'laptop',
+      receivedAt: '2026-12-18T10:00:00.000Z',
+      revision: '11111111-1111-4111-8111-111111111111',
+      files: [{ collection: 'loop-projects', text: 'review:\n  rounds: 2\n' }],
+    };
+    const runtime = {
+      surfaces: ['loops'].map(id => ({ id })),
+      listedSurfaces: () => [{ id: 'loops' }],
+      standing: () => ({ state: 'allowed' }),
+      subscribe: () => () => undefined,
+      version: () => 0,
+      appHook: () => undefined,
+    };
+    const client = scripted({
+      'GET /v1/projects': [PROJECT],
+      [FILE]: (call: Call) =>
+        call.query?.path === LOOPS_PATH
+          ? { path: LOOPS_PATH, exists: loops !== '', text: loops, etag: loops === '' ? 'absent' : 'e2' }
+          : { path: 'x', exists: false, text: '', etag: 'absent' },
+      [PUT]: (call: Call) => {
+        loops = (call.body as { text: string }).text;
+        return { outcome: 'applied' };
+      },
+      [HELD]: { proposal },
+      'DELETE /v1/projects/:id/settings-proposal': { proposal: null },
+      [WATCH]: { projects: [watchRow] },
+      [TOOLS]: { packages: [], installs: [] },
+      [SWITCH]: SWITCH_OFF,
+      'GET /v1/runtimes': { format: 'present', runtimes: [] },
+      'GET /v1/runtimes/machine': { defaultRuntime: '' },
+      'GET /v1/worktrees': { worktrees: [], managedRoot: '/w' },
+    });
+    const mounted = await mount(
+      <ShellContext.Provider value={{ runtime } as never}>
+        <RouterProvider>
+          <ProjectSettings client={client} daemon="d" project={PROJECT} onNavigate={() => undefined} />
+        </RouterProvider>
+      </ShellContext.Provider>,
+    );
+    const c = mounted.container;
+    await settleUntil(() => lineOf(c, 'loops') !== null, 'the Loops reading', interact);
+    expect(lineOf(c, 'loops')?.textContent).toBe('No file yet. The defaults apply.');
+    await settleUntil(() => c.querySelector('[data-settings-proposal-apply]') !== null, 'the proposal', interact);
+    await interact(() => c.querySelector('[data-settings-proposal-apply]')?.dispatchEvent(clickEvent()));
+    await settleUntil(
+      () => lineOf(c, 'loops')?.textContent === 'Sets review.',
+      'the Loops reading to follow the write',
+      interact,
+    );
+    await mounted.unmount();
+  });
+
   it('hides a domain this daemon turned off, and one its inventory does not hold at all', async () => {
     const mounted = await mount(screen({ ...all, loops: 'off', tools: 'missing', board: 'missing' }));
     const c = mounted.container;

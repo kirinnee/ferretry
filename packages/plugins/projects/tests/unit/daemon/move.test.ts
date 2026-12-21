@@ -316,7 +316,7 @@ describe('POST /v1/projects/:id/move', () => {
 
   test('a repository found again in the new folder keeps its account', async () => {
     const { registry, old, store } = await setup();
-    await registry.recordRepos(old, [{ path: 'app' }, { path: 'gone' }], true);
+    await registry.recordRepos(old, [{ path: 'app', remote: 'https://github.com/o/app' }, { path: 'gone' }], true);
     await store.update(file => ({
       ...file,
       projects: file.projects.map(project =>
