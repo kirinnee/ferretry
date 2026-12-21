@@ -14,13 +14,11 @@ import {
   LOGIN_LABEL_MAX_LENGTH,
   LOGIN_USERNAME_MAX_LENGTH,
   LoginPasswordSchema,
-  MAX_SIGN_INS,
   parseTotpInput,
   type PutAccountRequest,
   suggestedLoginId,
 } from '../../../contract/routes/index.ts';
 import type { AccountDirectory, AccountDraft, AccountListing } from '../accounts.ts';
-import { SecretStoreError } from '../seal.ts';
 import { type ImportFile, ImportFileRefused, type ImportRow, readImportFile, seedUsable } from './formats.ts';
 
 /**
@@ -244,8 +242,7 @@ export class AccountImports {
         };
         const account = await directory.applyAccount(draft, handle, change);
         if (row.host !== undefined) {
-          if (Object.keys(draft.signIns).length >= MAX_SIGN_INS)
-            throw new SecretStoreError('full', `this daemon already keeps ${String(MAX_SIGN_INS)} sign-ins`);
+          // The store's own check (at most 512 sign-ins) judges the whole change before anything is written.
           draft.signIns[directory.freshSignInId(draft)] = {
             account: account.key,
             place: { kind: 'site', domains: [row.host], match: [] },
@@ -298,8 +295,7 @@ export class AccountImports {
     try {
       return readImportFile(text, IMPORT_MAX_ROWS);
     } catch (error) {
-      if (error instanceof ImportFileRefused) throw new ImportRefused(400, error.code, error.message);
-      throw error;
+      throw error instanceof ImportFileRefused ? new ImportRefused(400, error.code, error.message) : error;
     }
   }
 

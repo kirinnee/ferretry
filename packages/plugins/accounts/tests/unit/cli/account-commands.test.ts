@@ -35,6 +35,7 @@ function rig(fail?: Error) {
       'hint',
       'defaultSet',
       'defaultRemove',
+      'importFile',
     ]),
     signIns: group('signIns', [
       'list',
@@ -89,6 +90,7 @@ describe('fy account verbs', () => {
     await run(verbs, 'account hint', ['github.com'], { json: true });
     await run(verbs, 'account default set', ['github.com', 'GITHUB_WORK'], { project: 'ferretry' });
     await run(verbs, 'account default rm', ['github.com'], { folder: '~/scratch' });
+    await run(verbs, 'account import', ['export.csv']);
 
     should(reached.map(entry => entry[0])).eql([
       'accounts.list',
@@ -102,6 +104,7 @@ describe('fy account verbs', () => {
       'accounts.hint',
       'accounts.defaultSet',
       'accounts.defaultRemove',
+      'accounts.importFile',
     ]);
     should(reached[0]?.[1]).eql({ json: true });
     should(reached[1]?.[1]).equal('SUDO_KIRIN_BOX');

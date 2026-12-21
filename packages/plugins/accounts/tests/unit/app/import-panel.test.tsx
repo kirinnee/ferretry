@@ -5,7 +5,7 @@
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ImportPanel } from '../../../app/features/accounts/import-panel.tsx';
-import { initialChoice, requestOf } from '../../../app/lib/account-import.ts';
+import { importFailureWords, initialChoice, requestOf } from '../../../app/lib/account-import.ts';
 import type { ImportPreview } from '../../../contract/routes/index.ts';
 import { type Mounted, mount, must } from '../../support/app/dom.ts';
 import { click, settle } from '../../support/app/dom-form.ts';
@@ -122,6 +122,11 @@ describe('the import panel', () => {
     await settle();
     expect(fake.calls.at(-1)?.route).toBe('DELETE /v1/accounts/imports/:id');
     expect(view.container.querySelector('[data-accounts-import-open]')).not.toBeNull();
+  });
+
+  it("should give the daemon's own words for a refusal and a fixed sentence for anything else", () => {
+    expect(importFailureWords(new Error('That import is gone.'))).toBe('That import is gone.');
+    expect(importFailureWords('boom')).toBe('The import could not be finished. Nothing was saved.');
   });
 
   it('should refuse to build a request for nothing ticked', () => {
