@@ -71,6 +71,33 @@ export const AttachSchema = z.object({
 export const FerretOnlySchema = z.object({ ferretId: FerretNameSchema });
 export const ReadSchema = z.object({ ferretId: FerretNameSchema, epoch: count, after: count });
 
+/** A page of old rows: 1 to 50 of them. `before` is a log version (never a host's own count); `null` asks for the newest. */
+export const PageSchema = z.object({
+  ferretId: FerretNameSchema,
+  before: z
+    .union([z.strictObject({ epoch: count, seq: count }), z.strictObject({ recordId: z.string().min(1).max(512) })])
+    .nullable(),
+  max: z.number().int().min(1).max(50),
+});
+const CursorSchema = z.union([
+  z.strictObject({ epoch: count, seq: count }),
+  z.strictObject({ recordId: z.string().min(1).max(512) }),
+]);
+/** The rows after a version or a record id: 1 to 50 of them. */
+export const AfterSchema = z.object({
+  ferretId: FerretNameSchema,
+  after: CursorSchema,
+  max: z.number().int().min(1).max(50),
+});
+/** The line of a transcript file that STARTS at `offset`; `identity` is the file's (16 hex), never a path. */
+export const AroundSchema = z.object({
+  ferretId: FerretNameSchema,
+  identity: z.string().regex(/^[0-9a-f]{16}$/u),
+  offset: count,
+  before: z.number().int().min(1).max(25),
+  after: z.number().int().min(0).max(25),
+});
+export const RecordRequestSchema = z.object({ ferretId: FerretNameSchema, recordId: z.string().min(1).max(512) });
 /** The longest masked screen a look may carry: the live readout's status window is 4,096 characters; this leaves room and no more. */
 export const LOOK_TEXT_MAX = 16 * 1024;
 /** A look older than this when the host gets it is refused: the next one is newer, and an old one must not wait ahead of a file read. */
@@ -107,6 +134,31 @@ export type ResumeWire = {
   readonly unreadable?: string[];
 };
 export type ReadWire = { readonly records: WireRecord[]; readonly gapBefore: boolean };
+/**
+ * The rows before a version, oldest first (the newest `max` of them), and what lies below them: `more`, `start` (the very first
+ * record) or `gone` (nothing below, but the log does not begin at its first record: swept or rebuilt, NOT the beginning).
+ * `head` is the log's newest version now, so a caller sees an epoch move; `null`: the log holds nothing.
+ */
+export type PageWire = {
+  readonly records: WireRecord[];
+  readonly below: 'more' | 'start' | 'gone';
+  readonly head: HeadWire | null;
+};
+export type AfterWire = {
+  readonly records: WireRecord[];
+  readonly above: 'more' | 'head';
+  readonly head: HeadWire | null;
+};
+/** `hit`: the first record of the line at the place, or `null` when the log holds no line that starts there (then no rows). */
+export type AroundWire = {
+  readonly records: WireRecord[];
+  readonly hit: string | null;
+  readonly below: 'more' | 'start' | 'gone';
+  readonly above: 'more' | 'head';
+  readonly head: HeadWire | null;
+};
+/** One record whole, or `null` when that id was never stored. A cut text says so in the record's own `clipped`. */
+export type RecordWire = { readonly record: WireRecord | null };
 export type RegistersWire = { readonly ferretId: string; readonly registers: string };
 /** The page of a reset: nothing, because a reset says "you missed items", and the mirror fetches what it needs by version. */
 type ResetPage = { readonly records: WireRecord[] };
@@ -158,6 +210,26 @@ export interface TailsApi extends BusApi {
     readonly 'tails.read': {
       readonly request: z.infer<typeof ReadSchema>;
       readonly response: ReadWire;
+      readonly effect: 'none';
+    };
+    readonly 'tails.page': {
+      readonly request: z.infer<typeof PageSchema>;
+      readonly response: PageWire;
+      readonly effect: 'none';
+    };
+    readonly 'tails.after': {
+      readonly request: z.infer<typeof AfterSchema>;
+      readonly response: AfterWire;
+      readonly effect: 'none';
+    };
+    readonly 'tails.around': {
+      readonly request: z.infer<typeof AroundSchema>;
+      readonly response: AroundWire;
+      readonly effect: 'none';
+    };
+    readonly 'tails.record': {
+      readonly request: z.infer<typeof RecordRequestSchema>;
+      readonly response: RecordWire;
       readonly effect: 'none';
     };
   } & TailsSendApi['methods'];

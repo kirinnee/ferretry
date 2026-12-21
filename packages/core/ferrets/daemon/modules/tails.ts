@@ -76,7 +76,13 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
     },
   });
   const stopRoster = roster.onChange(() => looks.keep(new Set(roster.list().map(item => item.ferretId))));
-  const mirror = createTailMirror({ newId, clock: kernel.clock });
+  // Old rows are read from the host's log, which lives where the ferret does: a ferret placed on a linked machine has its log
+  // there, and the mirror says so in words rather than answering from this machine's log (which holds nothing of it).
+  const mirror = createTailMirror({
+    newId,
+    clock: kernel.clock,
+    onThisMachine: ferret => registry.get(ferret as FerretId)?.machine === undefined,
+  });
   // A tail send: the Tail host announces an attempt and this puts it on the channel (the Mailbox registers how).
   const delivery = createTailDeliveryListener({ newId });
   const supervisor = createTailSupervisor({
@@ -108,6 +114,10 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
     port: {
       tailFeed: mirror.feed,
       tailView: ferret => mirror.view(ferret),
+      tailPage: (ferret, before, max) => mirror.page(ferret, before, max),
+      tailAfter: (ferret, after, max) => mirror.after(ferret, after, max),
+      tailAround: (ferret, place, before, after) => mirror.around(ferret, place, before, after),
+      tailRecord: (ferret, recordId) => mirror.record(ferret, recordId),
       registerTailDelivery: handler => delivery.register(handler),
     },
   };

@@ -58,11 +58,15 @@ describe('the Tail host program', () => {
     if ('refused' in built) throw new Error(built.refused);
     expect(Object.keys(built.methods).sort()).toEqual(
       [
+        'tails.after',
+        'tails.around',
         'tails.attach',
         'tails.delivered',
         'tails.detach',
         'tails.look',
+        'tails.page',
         'tails.read',
+        'tails.record',
         'tails.resume',
         'tails.send',
       ].sort(),
