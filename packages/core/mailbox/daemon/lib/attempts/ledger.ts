@@ -116,6 +116,11 @@ export interface AttemptLedgerDeps {
   /** Told of a result or proof the ledger cannot place. Never an error and never a reason to send again. */
   readonly onAnomaly?: (note: string) => void;
   readonly cohortLimit?: number;
+  /**
+   * How long a handed attempt waits for its channel's settlement before the ledger runs the same recovery a restart runs
+   * (the evidence rules: proven, proven absent, or not confirmed; never a blind retry). Defaults to 60 s.
+   */
+  readonly settleWindowMs?: number;
   /** Native composition requires exact keys; unresolved native words still reserve compatible typed records. */
   readonly nativeKeysOnly?: true;
   /** FIFO may be enabled only for a harness whose typed transcript ordering was verified. */
@@ -149,6 +154,9 @@ const COULD_NOT_TELL = 'could not tell whether the message left';
 const PROVEN_ABSENT = 'proven absent';
 const WORDS_UNTRUSTED = 'too many unanswered messages to tell which one this is';
 const COHORT_LIMIT = 256;
+/** Twice the Tail send lane's own 30 s deadline: a settlement later than this is lost, not slow. */
+const SETTLE_WINDOW_MS = 60_000;
+const NO_SETTLEMENT = 'the channel did not report back whether it took the message';
 const DRAINED_SOURCE = 'the harness stopped and its transcript was read to the end';
 
 /**
@@ -163,6 +171,10 @@ const DRAINED_SOURCE = 'the harness stopped and its transcript was read to the e
  */
 export class AttemptLedger {
   private readonly timers = new Map<string, Cancel>();
+  /** One settlement deadline per handed attempt; its recovery is the restart's recovery. */
+  private readonly handedTimers = new Map<string, Cancel>();
+  /** The gate was seen closed since the last time handed attempts were recovered. */
+  private gateWasDown = false;
   /** Proofs that came before the ack that makes them matchable, oldest first. */
   private readonly seen: CachedProof[] = [];
   /** Acked sends waiting for the harness to show them, oldest first. */
@@ -222,6 +234,8 @@ export class AttemptLedger {
     for (const stop of this.unsubscribe) stop();
     for (const cancel of this.timers.values()) cancel();
     this.timers.clear();
+    for (const cancel of this.handedTimers.values()) cancel();
+    this.handedTimers.clear();
   }
 
   /** Makes a send, or says where an earlier one with the same id stands: the same id is never a second message. */
@@ -243,11 +257,55 @@ export class AttemptLedger {
 
   /** Hands over every send held while the gate was closed. Call it when the gate opens. */
   async release(): Promise<void> {
-    await this.run(() =>
-      this.eachPending(async entry => {
+    await this.run(async () => {
+      // A host link that went away and came back cannot be trusted to still owe a settlement: recover like a restart.
+      const open = this.deps.gate?.open() !== false;
+      const cycled = open && this.gateWasDown;
+      this.gateWasDown = !open;
+      if (cycled) await this.eachPending(entry => this.recoverHanded(entry));
+      await this.eachPending(async entry => {
         if (lastAttempt(entry)?.phase === 'prepared') await this.hand(entry);
-      }),
+      });
+    });
+  }
+
+  /** The same recovery an explicit `recover()` gives a handed attempt. A settlement that came meanwhile is left alone. */
+  private async recoverHanded(entry: SendEntry): Promise<void> {
+    const last = lastAttempt(entry);
+    if (last?.phase !== 'handed') return;
+    await this.unknown(await this.move(entry, last.n, 'unknown', { reason: NO_SETTLEMENT }));
+  }
+
+  private armHanded(sendId: string, n: number, afterMs: number): void {
+    this.cancelHanded(sendId);
+    this.handedTimers.set(
+      sendId,
+      this.deps.clock.after(milliseconds(Math.max(0, afterMs)), () =>
+        this.events.enqueue(() => this.settlementDue(sendId, n)),
+      ),
     );
+  }
+
+  private cancelHanded(sendId: string): void {
+    this.handedTimers.get(sendId)?.();
+    this.handedTimers.delete(sendId);
+  }
+
+  private async settlementDue(sendId: string, n: number): Promise<void> {
+    await this.run(async () => {
+      const entry = await this.deps.store.get(sendId);
+      if (entry !== undefined && lastAttempt(entry)?.n === n) await this.recoverHanded(entry);
+    }, true);
+  }
+
+  /** A handed attempt found on disk (a restart, or a write that failed after its append) gets its deadline from its own time. */
+  private async armHandedFromDisk(): Promise<void> {
+    for (const entry of await this.deps.store.pending()) {
+      const last = lastAttempt(entry);
+      if (last?.phase !== 'handed' || this.handedTimers.has(entry.sendId)) continue;
+      const due = epochMs(last.handedAt ?? last.at) + (this.deps.settleWindowMs ?? SETTLE_WINDOW_MS);
+      this.armHanded(entry.sendId, last.n, Number.isFinite(due) ? due - this.deps.clock.nowMs() : 0);
+    }
   }
 
   /** After a restart: carries every unfinished send on from what is on disk, never from a guess (S-2, S-6). */
@@ -527,14 +585,22 @@ export class AttemptLedger {
       this.wordBarrier = { at: this.now(), ...(processIdentity === undefined ? {} : { processIdentity }) };
       await this.deps.store.putGroup([], order, this.wordBarrier); // Persist loss of word attribution BEFORE bytes may leave.
     }
-    const handed = await this.move(entry, n, 'handed', {
-      handedOrder: order,
-      processId,
-      ...(processIdentity === undefined ? {} : { processIdentity }),
-      handedAt: this.now(),
-      orderedTyped: this.deps.process?.orderedTyped ?? false,
-      words: this.wordsUntrusted === null ? words : null,
-    });
+    // The deadline is armed BEFORE the append: a write that fails after it committed still leaves a handed attempt on disk.
+    this.armHanded(entry.sendId, n, this.deps.settleWindowMs ?? SETTLE_WINDOW_MS);
+    let handed: SendEntry;
+    try {
+      handed = await this.move(entry, n, 'handed', {
+        handedOrder: order,
+        processId,
+        ...(processIdentity === undefined ? {} : { processIdentity }),
+        handedAt: this.now(),
+        orderedTyped: this.deps.process?.orderedTyped ?? false,
+        words: this.wordsUntrusted === null ? words : null,
+      });
+    } catch (error) {
+      this.armHanded(entry.sendId, n, 0); // no bytes left; the recovery tick asks the evidence whether the append stood.
+      throw error;
+    }
     try {
       await this.deps.port.deliver({
         sendId: entry.sendId,
@@ -1096,6 +1162,7 @@ export class AttemptLedger {
         }
         this.dirty = snapshot.proofs.length > 0;
         this.restored = true;
+        await this.armHandedFromDisk();
       }
       this.insideEvent = event;
       try {
@@ -1163,6 +1230,7 @@ export class AttemptLedger {
         : moved.value;
     await this.deps.store.put(value);
     this.dirty = true;
+    if (to !== 'handed') this.cancelHanded(entry.sendId);
     if (to === 'unconfirmed') {
       this.awaited.delete(entry.sendId);
       this.cancel(entry.sendId);

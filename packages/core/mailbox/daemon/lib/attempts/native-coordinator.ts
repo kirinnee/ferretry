@@ -121,6 +121,10 @@ export class NativeCoordinator implements TailRouting {
     } catch {
       return (await this.mailboxAvailable(ferret)) ? undefined : await this.holdTail(ferret, row);
     }
+    if ((await graph.store.get(row.sendId)) === undefined) {
+      const full = graph.store.refusal?.(bytes);
+      if (full !== undefined) throw new SendRefused(full);
+    }
     const accepted = await graph.ownership.accept(row, true);
     this.remember(cell, [accepted.record]);
     if (accepted.record.owner !== 'tail') {

@@ -1,4 +1,5 @@
 import { MAX_STATE_TAIL_BYTES, type StatePort } from '@ferretry/kernel/contract';
+import { ok } from '@ferretry/std';
 import { AttemptsFile } from '../../contract/attempts.state.ts';
 import { KeyedSerialExecutor } from '../../contract/serial.ts';
 import { lastAttempt } from '../lib/attempts/rules.ts';
@@ -130,8 +131,19 @@ export class AttemptStores {
     // any prepared/handed attempt can reach the executor. A failure evicts this promise and the next send retries.
     await this.deps.state.makeDurable(AttemptsFile, ferret);
     live(handle);
-    const read = await this.deps.state.checkedRecords(AttemptsFile, { name: ferret, maxBytes: MAX_STATE_TAIL_BYTES });
-    if (!read.ok || (read.value !== undefined && read.value.unreadable - Number(read.value.tornTail === true) !== 0))
+    let read = await this.deps.state.checkedRecords(AttemptsFile, { name: ferret, maxBytes: MAX_STATE_TAIL_BYTES });
+    if (!read.ok && ((await this.deps.state.version(AttemptsFile, ferret))?.size ?? 0) > MAX_STATE_TAIL_BYTES) {
+      // An intact file past the checked-read limit (no writer of this version makes one): read it whole once, check it
+      // the same way, and let the open rewrite it from the live sends. It is never reported as merely unreadable.
+      const whole = await this.deps.state.records(AttemptsFile, ferret);
+      read = ok({
+        records: whole.records,
+        unreadable: whole.unreadable,
+        ...(whole.tornTail === true ? { tornTail: true as const } : {}),
+      });
+    }
+    if (!read.ok) throw new Error(`the attempt ledger could not be read: ${read.error.sentence}`);
+    if (read.value !== undefined && read.value.unreadable - Number(read.value.tornTail === true) !== 0)
       throw new Error('the attempt ledger has unreadable records');
     live(handle);
     let durable = true;

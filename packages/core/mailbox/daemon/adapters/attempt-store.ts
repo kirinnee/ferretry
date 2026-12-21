@@ -1,4 +1,4 @@
-import type { StatePort } from '@ferretry/kernel/contract';
+import { MAX_STATE_TAIL_BYTES, type StatePort } from '@ferretry/kernel/contract';
 import type { TailDeliveryRequest } from '@ferretry/core-ferrets/contract';
 import type { Instant } from '@ferretry/std';
 import { AttemptsFile, type AttemptLine } from '../../contract/attempts.state.ts';
@@ -21,6 +21,29 @@ export interface AttemptStoreOptions {
 
 const KEEP_FINISHED = 200;
 const SLACK_LINES = 200;
+/**
+ * The writer never produces a file the reader refuses. Reading stops at MAX_STATE_TAIL_BYTES (64 MiB), so: past
+ * COMPACT_AT the file is rewritten from the live sends; no append may take it past FILE_MAX; and a NEW send is accepted
+ * only while the unresolved sends (which keep their prose while a claim is open) leave ACCEPT_LIVE bytes for their own moves.
+ */
+export const COMPACT_AT = 40 * 1024 * 1024;
+export const FILE_MAX = 56 * 1024 * 1024;
+export const ACCEPT_LIVE = 24 * 1024 * 1024;
+if (!(ACCEPT_LIVE < COMPACT_AT && COMPACT_AT < FILE_MAX && FILE_MAX < MAX_STATE_TAIL_BYTES))
+  throw new Error('byte bounds');
+
+export const FULL_SENTENCE =
+  'too many long unanswered messages are waiting for this ferret; wait for them to be answered, then send again';
+
+/** The store holds as much unanswered text as it safely can. The caller tells the person; nothing was written. */
+export class AttemptStoreFull extends Error {
+  constructor() {
+    super(FULL_SENTENCE);
+    this.name = 'AttemptStoreFull';
+  }
+}
+
+const encodedBytes = (value: unknown): number => Buffer.byteLength(JSON.stringify(value), 'utf8') + 1;
 const RECORDS_LIMIT = 1024;
 
 const rememberRecord = (records: Set<string>, recordId: string): void => {
@@ -40,6 +63,9 @@ const rememberEntry = (records: Set<string>, entry: SendEntry): void => {
  */
 export class AttemptStateStore implements AttemptStore {
   private queue: Promise<unknown> = Promise.resolve();
+  /** Encoded bytes of each live entry's newest line, and of the file as it stands. */
+  private readonly sizes = new Map<string, number>();
+  private bytes = 0;
 
   private constructor(
     private readonly state: AttemptState,
@@ -72,8 +98,10 @@ export class AttemptStateStore implements AttemptStore {
     let sourceGapThrough = 0;
     const proofs = new Map<string, BufferedProof>();
     const consumedRecords = new Set<string>();
+    let bytes = 0;
     for await (const line of records ?? state.lines(AttemptsFile, ferret)) {
       lines += 1;
+      bytes += encodedBytes(line);
       if ('entries' in line && line.wordsUntrusted !== undefined) wordsUntrusted = line.wordsUntrusted;
       if ('entries' in line) {
         if (line.wordBarrier !== undefined) wordBarrier = line.wordBarrier;
@@ -111,12 +139,47 @@ export class AttemptStateStore implements AttemptStore {
       consumedRecords,
       options,
     );
+    store.bytes = bytes;
+    for (const entry of entries.values()) store.sizes.set(entry.sendId, encodedBytes(entry));
     await store.serial(() => store.compact());
     return store;
   }
 
   put(entry: SendEntry): Promise<void> {
-    return this.serial(() => this.save(this.withExecution(entry)));
+    return this.serial(() => {
+      const next = this.withExecution(entry);
+      if (!this.entries.has(next.sendId) && this.refusal(encodedBytes(next)) !== undefined)
+        throw new AttemptStoreFull();
+      return this.save(next);
+    });
+  }
+
+  /** Why a NEW send of this many encoded bytes cannot be taken now; absent when it can. */
+  refusal(bytes: number): string | undefined {
+    // Each send writes its whole entry several times (prepared, handed, acked...); leave room for those moves.
+    return this.liveBytes() + bytes * 4 > ACCEPT_LIVE ? FULL_SENTENCE : undefined;
+  }
+
+  private liveBytes(): number {
+    let total = 0;
+    for (const size of this.sizes.values()) total += size;
+    return total;
+  }
+
+  /** Room for one more line: rewrite when the file would pass COMPACT_AT; refuse the append past FILE_MAX. */
+  private async reserve(bytes: number): Promise<void> {
+    if (this.bytes + bytes > COMPACT_AT) {
+      try {
+        await this.compact(true);
+      } catch (error) {
+        if (this.bytes + bytes > FILE_MAX) throw error;
+      }
+    }
+    if (this.bytes + bytes > FILE_MAX) throw new AttemptStoreFull();
+  }
+
+  private appended(bytes: number): void {
+    this.bytes += bytes;
   }
 
   pendingProjections(): Promise<readonly SendEntry[]> {
@@ -179,9 +242,13 @@ export class AttemptStateStore implements AttemptStore {
   }
 
   private async save(entry: SendEntry): Promise<void> {
+    const size = encodedBytes(entry);
+    await this.reserve(size);
     await this.state.append(AttemptsFile, entry, this.ferret);
     this.entries.delete(entry.sendId);
     this.entries.set(entry.sendId, entry);
+    this.sizes.set(entry.sendId, size);
+    this.appended(size);
     rememberEntry(this.consumedRecords, entry);
     this.lines += 1;
     try {
@@ -229,7 +296,11 @@ export class AttemptStateStore implements AttemptStore {
 
   updateProofs(add: readonly BufferedProof[], remove: readonly string[]): Promise<void> {
     return this.serial(async () => {
-      await this.state.append(AttemptsFile, { entries: [], addProofs: add, removeProofs: remove }, this.ferret);
+      const line = { entries: [], addProofs: add, removeProofs: remove };
+      const size = encodedBytes(line);
+      await this.reserve(size);
+      await this.state.append(AttemptsFile, line, this.ferret);
+      this.appended(size);
       const next = new Map(this.proofs.map(proof => [proof.recordId, proof]));
       for (const recordId of remove) next.delete(recordId);
       for (const proof of add) next.set(proof.recordId, proof);
@@ -248,20 +319,21 @@ export class AttemptStateStore implements AttemptStore {
   ): Promise<void> {
     return this.serial(async () => {
       entries = entries.map(entry => this.withExecution(entry));
-      await this.state.append(
-        AttemptsFile,
-        {
-          entries: [...entries],
-          ...(wordsUntrusted === undefined ? {} : { wordsUntrusted }),
-          ...(wordBarrier === undefined ? {} : { wordBarrier }),
-          ...(proofGapUntil === undefined ? {} : { proofGapUntil }),
-          ...(sourceGapThrough === undefined ? {} : { sourceGapThrough }),
-        },
-        this.ferret,
-      );
+      const line = {
+        entries: [...entries],
+        ...(wordsUntrusted === undefined ? {} : { wordsUntrusted }),
+        ...(wordBarrier === undefined ? {} : { wordBarrier }),
+        ...(proofGapUntil === undefined ? {} : { proofGapUntil }),
+        ...(sourceGapThrough === undefined ? {} : { sourceGapThrough }),
+      };
+      const size = encodedBytes(line);
+      await this.reserve(size);
+      await this.state.append(AttemptsFile, line, this.ferret);
+      this.appended(size);
       for (const entry of entries) {
         this.entries.delete(entry.sendId);
         this.entries.set(entry.sendId, entry);
+        this.sizes.set(entry.sendId, encodedBytes(entry));
         rememberEntry(this.consumedRecords, entry);
       }
       if (wordsUntrusted !== undefined) this.wordsUntrusted = wordsUntrusted;
@@ -284,31 +356,41 @@ export class AttemptStateStore implements AttemptStore {
   }
 
   /** Replaces the file with the live sends once it has grown far past them, dropping the oldest finished ones. */
-  private async compact(): Promise<void> {
-    if (this.lines <= this.entries.size + this.slackLines) return;
+  private async compact(force = false): Promise<void> {
+    if (!force && this.lines <= this.entries.size + this.slackLines && this.bytes <= COMPACT_AT) return;
     const finished = [...this.entries.values()].filter(
       entry => isFinished(entry) && entry.words === undefined && entry.projectionPending !== true,
     );
-    const drop = finished.slice(0, Math.max(0, finished.length - this.keepFinished));
-    const kept = [...this.entries.values()].filter(entry => !drop.includes(entry));
+    const header = {
+      entries: [],
+      wordsUntrusted: this.wordsUntrusted,
+      wordBarrier: this.wordBarrier,
+      proofGapUntil: this.proofGapUntil,
+      sourceGapThrough: this.sourceGapThrough,
+      proofs: this.proofs,
+      consumedRecords: [...this.consumedRecords],
+    };
+    const headerBytes = encodedBytes(header);
+    const sizeOf = (entry: SendEntry): number => this.sizes.get(entry.sendId) ?? encodedBytes(entry);
+    // Oldest finished sends go first: beyond the keep count, and then, while the live set is still too large, beyond it.
+    const drop = new Set(finished.slice(0, Math.max(0, finished.length - this.keepFinished)));
+    let total = headerBytes;
+    for (const entry of this.entries.values()) if (!drop.has(entry)) total += sizeOf(entry);
+    for (const entry of finished) {
+      if (total <= COMPACT_AT / 2) break;
+      if (!drop.has(entry)) {
+        drop.add(entry);
+        total -= sizeOf(entry);
+      }
+    }
+    const kept = [...this.entries.values()].filter(entry => !drop.has(entry));
     // A JSONL file is replaced with an ARRAY of its lines (the port's own rule), whatever one line's shape is.
-    await this.state.write(
-      AttemptsFile,
-      [
-        {
-          entries: [],
-          wordsUntrusted: this.wordsUntrusted,
-          wordBarrier: this.wordBarrier,
-          proofGapUntil: this.proofGapUntil,
-          sourceGapThrough: this.sourceGapThrough,
-          proofs: this.proofs,
-          consumedRecords: [...this.consumedRecords],
-        },
-        ...kept,
-      ] as never,
-      this.ferret,
-    );
-    for (const gone of drop) this.entries.delete(gone.sendId);
+    await this.state.write(AttemptsFile, [header, ...kept] as never, this.ferret);
+    for (const gone of drop) {
+      this.entries.delete(gone.sendId);
+      this.sizes.delete(gone.sendId);
+    }
     this.lines = kept.length + 1;
+    this.bytes = total;
   }
 }

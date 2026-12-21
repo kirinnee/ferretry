@@ -4,6 +4,8 @@ import type { SendEntry } from './rules.ts';
 export interface NativeStore extends AttemptStore {
   pendingProjections(): Promise<readonly SendEntry[]>;
   acknowledgeProjection(expected: SendEntry): Promise<boolean>;
+  /** Why a new send of this many encoded bytes cannot be taken now (too much unanswered text is held); absent when it can. */
+  refusal?(bytes: number): string | undefined;
 }
 
 /** A committed Main ownership return wins over a stale prepared/handed line left by an interrupted attempt write. */
