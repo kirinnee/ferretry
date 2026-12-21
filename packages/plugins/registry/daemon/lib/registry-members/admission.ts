@@ -16,19 +16,22 @@
  * 3. Room: the publisher's members and keys, the member's own keys, the member's registries. A refusal for
  *    room LEAVES THE CODE LIVE.
  * 4. The share's own hourly count of successful joins and redeems. Also leaves the code live.
- * 5. Burn the code (single use) or count one use (multi use).
+ * 5. Burn the code (single use). A SHARING code (multi use) spends nothing here: it checks that a place is left under its cap,
+ *    counting the joins already in flight, and adds one success to its hourly count. The exchange is counted when the join
+ *    COMMITS ({@link exchanged}), so a join that is refused or fails never spends one.
  * 6. Reserve the key's slot.
  *
  * A REDEEM runs the same order for the code, then the Q5 rules (owner decision): a single-use code is burned
  * BEFORE it is compared with the redeeming browser's member, so a refusal still leaves it spent and the owner
- * is told; a multi-use code counts a use only when the redeem adds a registry, and a different member's
- * browser is refused without counting.
+ * is told; a sharing code spends nothing on a redeem, and a different member's browser is refused without counting.
  */
 import {
   REGISTRY_MAX_KEYS_PER_MEMBER,
   REGISTRY_MAX_MEMBER_KEYS,
   REGISTRY_MAX_MEMBERS,
   REGISTRY_SHARE_MAX_REGISTRIES,
+  REGISTRY_SHARE_HISTORY_MAX,
+  REGISTRY_SHARE_USED_MAX,
   type RegistryShareRefusal,
   type RegistryShareState,
   MEMBER_JOINS_PER_HOUR,
@@ -235,15 +238,34 @@ function roomProblem(
   return undefined;
 }
 
-/** The share with one use spent: a single-use code is burned, a sharing one counts an exchange toward its cap, if it has one. */
-function spent(share: StoredShare, now: number, succeeded: boolean): StoredShare {
-  const used = share.used + 1;
-  const done = share.uses.kind === 'single' || (share.uses.cap !== undefined && used >= share.uses.cap);
+const instant = (ms: number): string => new Date(ms).toISOString();
+
+/** The share with one more success on its hourly count; a sharing code spends nothing here (see {@link exchanged}). */
+const counted = (share: StoredShare, now: number): StoredShare => ({
+  ...share,
+  successes: [...recentSuccesses(share, now), now].slice(-MEMBER_JOINS_PER_HOUR),
+});
+
+/** The single-use share burned at admission (the contract's step 5): spent, and when it stopped. */
+function burned(share: StoredShare, now: number, succeeded: boolean): StoredShare {
+  const spent = succeeded ? counted(share, now) : share;
+  return { ...spent, used: share.used + 1, state: 'spent', endedAt: instant(now) };
+}
+
+/**
+ * The sharing code with one exchange COUNTED, called when its join commits and not before: a join that is refused or
+ * fails spends nothing. The count stops at the largest number the file holds and the history keeps only the latest few,
+ * so a code with no cap that thousands of people exchange can never write a document the schema refuses. The code is spent
+ * when the cap is reached, and says when.
+ */
+export function exchanged(share: StoredShare, use: StoredShare['usedBy'][number], now: number): StoredShare {
+  const used = Math.min(share.used + 1, REGISTRY_SHARE_USED_MAX);
+  const done = share.uses.kind === 'multi' && share.uses.cap !== undefined && used >= share.uses.cap;
   return {
     ...share,
     used,
-    state: done ? 'spent' : 'live',
-    successes: succeeded ? [...recentSuccesses(share, now), now].slice(-MEMBER_JOINS_PER_HOUR) : share.successes,
+    usedBy: [...share.usedBy, use].slice(-REGISTRY_SHARE_HISTORY_MAX),
+    ...(done ? { state: 'spent' as const, endedAt: instant(now) } : {}),
   };
 }
 
@@ -256,6 +278,14 @@ const withShare = (shares: SharesDocument, next: StoredShare): SharesDocument =>
 export function admitJoin(probe: Probe): JoinAdmission {
   const share = liveShare(probe);
   if ('ok' in share) return share;
+  // A sharing code counts an exchange when its join COMMITS, so the joins already in flight hold their places: the cap is never
+  // passed, and a join that fails gives its place back. The code stays live, because the places may free up.
+  if (
+    share.uses.kind === 'multi' &&
+    share.uses.cap !== undefined &&
+    share.used + probe.pending.filter(held => held.shareId === share.shareId).length >= share.uses.cap
+  )
+    return refused(probe, 'share_refused', 'spent');
   const member = probe.members.members.find(entry => entry.memberId === share.memberId);
   // A code made for a member who has since gone cannot make a browser of them: it is refused and left alone,
   // because ending the member ended their shares and this one only survives a failed write.
@@ -273,7 +303,10 @@ export function admitJoin(probe: Probe): JoinAdmission {
     return refused(probe, 'members_full', 'hourly');
   return {
     ok: true,
-    shares: withShare(probe.shares, spent(share, probe.now, true)),
+    shares: withShare(
+      probe.shares,
+      share.uses.kind === 'multi' ? counted(share, probe.now) : burned(share, probe.now, true),
+    ),
     reservation: {
       kind: 'join',
       reservationId: probe.reservationId,
@@ -322,9 +355,9 @@ export function admitRedeem(probe: Probe, memberId: string): RedeemAdmission {
   if (mismatch) {
     // Single use: BURN FIRST, then compare. Whatever the answer, nobody else can use this code.
     return refused(probe, mismatchRefusal, mismatchReason, {
-      shares: withShare(probe.shares, spent(share, probe.now, false)),
+      shares: withShare(probe.shares, burned(share, probe.now, false)),
       crossMember: { shareId: share.shareId, memberId, shareMemberId: share.memberId },
     });
   }
-  return { ok: true, shares: withShare(probe.shares, spent(share, probe.now, true)), reservation };
+  return { ok: true, shares: withShare(probe.shares, burned(share, probe.now, true)), reservation };
 }

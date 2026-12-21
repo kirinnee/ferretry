@@ -234,7 +234,7 @@ describe('RegistryMembersPanel', () => {
       await view.unmount();
     });
 
-    it('removes every identity one code made after asking, one by one, and leaves the code alone', async () => {
+    it('removes every identity one code made with ONE call to the machine, and reads the lists again', async () => {
       let listed = 0;
       const { view, fake } = await open({
         'GET /v1/registry-members': () => {
@@ -242,16 +242,56 @@ describe('RegistryMembersPanel', () => {
           return { members: listed === 1 ? [one, two] : [] };
         },
         'GET /v1/registry-shares': () => ({ shares: [code()] }),
-        [`DELETE /v1/registry-members/${MEMBER_A}`]: () => ({ memberId: MEMBER_A, keysRemoved: 2, sharesEnded: 0 }),
-        [`DELETE /v1/registry-members/${MEMBER_B}`]: () => ({ memberId: MEMBER_B, keysRemoved: 2, sharesEnded: 0 }),
+        [`DELETE /v1/registry-shares/${SHARE_1}/members`]: () => ({ shareId: SHARE_1, removed: 3, failed: [] }),
       });
       await tap('[data-members-remove-all]');
       expect(q('[data-members-confirm]')?.textContent).toContain('Remove all 2 identities made by “workshop”?');
       expect(fake.calls.some(call => call.method === 'DELETE')).toBe(false);
       await tap('[data-members-confirm-yes]');
       const deleted = fake.calls.filter(call => call.method === 'DELETE').map(call => call.path);
-      expect(deleted).toEqual([`/v1/registry-members/${MEMBER_A}`, `/v1/registry-members/${MEMBER_B}`]);
-      expect(q('[data-members-note]')?.textContent).toContain('2 identities made by “workshop” removed.');
+      // The machine finds the people itself, so one made after this list loaded is removed too: the answer says 3, not 2.
+      expect(deleted).toEqual([`/v1/registry-shares/${SHARE_1}/members`]);
+      expect(q('[data-members-note]')?.textContent).toContain('3 identities made by “workshop” removed.');
+      expect(q('[data-members-person="workshop 1"]')).toBeNull();
+      await view.unmount();
+    });
+
+    it('says which removals failed, still reads the lists again, and never says everything was removed', async () => {
+      let listed = 0;
+      const { view } = await open({
+        'GET /v1/registry-members': () => {
+          listed += 1;
+          return { members: listed === 1 ? [one, two] : [two] };
+        },
+        'GET /v1/registry-shares': () => ({ shares: [code()] }),
+        [`DELETE /v1/registry-shares/${SHARE_1}/members`]: () => ({
+          shareId: SHARE_1,
+          removed: 1,
+          failed: [{ memberId: MEMBER_B, message: 'The machine could not save that removal. Try again.' }],
+        }),
+      });
+      await tap('[data-members-remove-all]');
+      await tap('[data-members-confirm-yes]');
+      expect(q('[data-members-note]')?.textContent).toContain('1 identity made by “workshop” removed.');
+      expect(text()).toContain('1 could not be removed');
+      expect(text()).toContain('Try again');
+      expect(q('[data-members-person="workshop 2"]')).not.toBeNull();
+      expect(q('[data-members-person="workshop 1"]')).toBeNull();
+      await view.unmount();
+    });
+
+    it('shows how many people a code has had, and that only the latest are listed once the history is full', async () => {
+      const latest = Array.from({ length: 50 }, (_, index) => ({
+        clientName: `Browser ${String(index)}`,
+        keyId: `mk_${String(index).padStart(22, 'A')}`,
+        at: '2026-10-31T09:01:00.000Z',
+      }));
+      const { view } = await open({
+        'GET /v1/registry-members': () => ({ members: [] }),
+        'GET /v1/registry-shares': () => ({ shares: [code({ uses: { kind: 'multi' }, used: 400, usedBy: latest })] }),
+      });
+      expect(q('[data-members-share]')?.textContent).toContain('400 people so far');
+      expect(q('[data-members-used-by]')?.textContent).toContain('and 350 earlier');
       await view.unmount();
     });
 

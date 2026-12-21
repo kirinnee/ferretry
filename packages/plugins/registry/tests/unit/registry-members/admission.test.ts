@@ -564,7 +564,7 @@ describe('admitJoin: spending the code', () => {
     should(probe.shares.shares[0]?.state).equal('live');
   });
 
-  it('should count one use of a multi-use code and keep it live below its cap', () => {
+  it('should add one success to the hourly count of a multi-use code and spend none of its uses', () => {
     // Arrange
     const share = storedShare(1, { uses: { kind: 'multi', cap: 3 }, used: 1, successes: [T0 - 5] });
     const probe = probeOf({ shares: sharesDoc(share) });
@@ -575,22 +575,34 @@ describe('admitJoin: spending the code', () => {
     // Assert
     const after = shareOf(result.shares, 1);
     should(after.state).equal('live');
-    should(after.used).equal(2);
+    should(after.used).equal(1);
     should(after.successes).eql([T0 - 5, T0]);
   });
 
-  it('should spend a multi-use code at its cap', () => {
+  it('should refuse a multi-use code whose last place is held by a join in flight, and leave the code live', () => {
     // Arrange
     const share = storedShare(1, { uses: { kind: 'multi', cap: 3 }, used: 2 });
-    const probe = probeOf({ shares: sharesDoc(share) });
+    const probe = { ...probeOf({ shares: sharesDoc(share) }), pending: [joinReservation(1, 4)] };
 
     // Act
-    const result = admitJoin(probe);
+    const result = refusedOf(admitJoin(probe));
 
     // Assert
-    const after = shareOf(result.shares, 1);
+    should(result.reason).equal('spent');
+    should(result.leftLive).be.true();
+    should(result.shares).equal(probe.shares);
+  });
+
+  it('should burn a single-use code at admission and say when it stopped', () => {
+    // Arrange
+    const probe = probeOf({ shares: sharesDoc(storedShare(1)) });
+
+    // Act
+    const after = shareOf(admitJoin(probe).shares, 1);
+
+    // Assert
     should(after.state).equal('spent');
-    should(after.used).equal(3);
+    should(after.endedAt).equal(iso(T0));
   });
 
   it('should name the member by the stored label when the member exists', () => {

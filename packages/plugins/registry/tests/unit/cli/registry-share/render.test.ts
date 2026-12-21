@@ -74,6 +74,21 @@ describe('rendering the shares list', () => {
     should(text).containEql(`  used by Safari (${OTHER_KEY_ID}) at ${LATER}`);
   });
 
+  it('should count a busy sharing link by its whole count and say that only the latest uses are listed', () => {
+    const latest = Array.from({ length: 50 }, (_, index) => ({
+      clientName: `Browser ${String(index)}`,
+      keyId: KEY_ID,
+      at: AT,
+    }));
+    const text = renderShareList(
+      shareList([shareView({ uses: { kind: 'multi' }, used: 400, usedBy: latest })]),
+      registries,
+    );
+    should(text).containEql('400 people so far, no limit on people');
+    should(text).containEql('  … and 350 earlier uses are not listed');
+    should(text.split('\n').filter(line => line.includes('used by '))).have.length(50);
+  });
+
   it('should say a sharing link has no time limit or no limit on people, when it has none', () => {
     const { expiresAt: _none, ...noTime } = shareView({ uses: { kind: 'multi', cap: 5 } });
     const timeless = renderShareList(shareList([noTime]), registries);

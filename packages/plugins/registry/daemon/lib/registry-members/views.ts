@@ -35,6 +35,7 @@ export function shareView(share: StoredShare, now: number): RegistryShareView {
     uses: share.uses,
     state: shareState(share, now),
     ...(share.newPasskey === true ? { newPasskey: true } : {}),
+    used: share.used,
     usedBy: share.usedBy.map(entry => ({ clientName: entry.clientName, keyId: entry.keyId, at: entry.at })),
   };
 }

@@ -218,11 +218,10 @@ describe('ShareController.share minting', () => {
     should(screen.text).not.containEql('can read everything');
   });
 
-  it('should mint a sharing link by time alone, by people alone, or by both', async () => {
+  it('should mint a sharing link by time alone (with the usual cap of 50, never unlimited), by people alone, or by both', async () => {
     const first = build();
     await first.controller.share(['Team tools'], { ...forSam, expires: '30d', multi: true });
-    should(first.sharing.calls[0]).match({ request: { uses: { kind: 'multi' }, expiresIn: '30d' } });
-    should(first.sharing.calls[0]).not.have.property('request.uses.cap');
+    should(first.sharing.calls[0]).match({ request: { uses: { kind: 'multi', cap: 50 }, expiresIn: '30d' } });
     const alone = build();
     await alone.controller.share(['Team tools'], { member: 'Sam', multi: true, cap: '25' });
     should(alone.sharing.calls[0]).match({ request: { uses: { kind: 'multi', cap: 25 } } });

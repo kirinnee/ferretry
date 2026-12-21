@@ -53,6 +53,7 @@ export function shareView(change: Record<string, unknown> = {}): RegistryShareVi
     expiresAt: '2026-10-31T10:00:00.000Z',
     uses: { kind: 'single' },
     state: 'live',
+    used: Array.isArray(change.usedBy) ? change.usedBy.length : 0,
     usedBy: [],
     ...change,
   });

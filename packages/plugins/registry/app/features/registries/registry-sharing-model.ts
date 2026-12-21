@@ -12,6 +12,7 @@
 import {
   REGISTRY_SHARE_EXPIRIES,
   REGISTRY_SHARE_EXPIRY_SECONDS,
+  REGISTRY_SHARE_HISTORY_MAX,
   REGISTRY_SHARE_MULTI_CAP_DEFAULT,
   REGISTRY_SHARE_MULTI_CAP_MAX,
   type RegistryMemberKeyView,
@@ -368,8 +369,10 @@ export interface ShareRow {
   readonly state: RegistryShareState;
   /** "for Bob · 1 day · unused · ends Nov 1, 09:12" */
   readonly line: string;
-  /** Who used it, newest last: `“Firefox on a Mac” Oct 31`. */
+  /** Who used it, newest last: `“Firefox on a Mac” Oct 31`. Only the latest few are kept. */
   readonly usedBy: readonly string[];
+  /** How many earlier exchanges are not listed, once the kept history is full. */
+  readonly earlier: number;
   readonly canEnd: boolean;
 }
 
@@ -377,7 +380,7 @@ export interface ShareRow {
 export function shareRow(share: RegistryShareView, nowMs: number, timeZone?: string): ShareRow {
   const state = effectiveShareState(share, nowMs);
   const when = (instant: string): string => formatWhen(instant, { time: true, ...(timeZone ? { timeZone } : {}) });
-  const used = share.usedBy.length;
+  const used = share.used;
   const length = shareLength(share);
   const status =
     state === 'live'
@@ -399,6 +402,7 @@ export function shareRow(share: RegistryShareView, nowMs: number, timeZone?: str
     state,
     line: parts.join(' · '),
     usedBy: share.usedBy.map(use => `“${use.clientName}” ${formatWhen(use.at, { ...(timeZone ? { timeZone } : {}) })}`),
+    earlier: share.usedBy.length >= REGISTRY_SHARE_HISTORY_MAX ? share.used - share.usedBy.length : 0,
     canEnd: state === 'live',
   };
 }
@@ -520,6 +524,10 @@ export function removeCodeIdentitiesConfirm(code: RegistryShareView, count: numb
 
 export const codeIdentitiesRemovedNote = (code: string, removed: number): string =>
   `${removed === 1 ? '1 identity' : `${String(removed)} identities`} made by “${code}” removed.`;
+
+/** What to say when some removals failed: how many, and that asking again finishes them. Never "all removed". */
+export const codeIdentitiesFailedSentence = (failed: number): string =>
+  `${String(failed)} could not be removed. Try again to finish.`;
 
 export interface ConfirmWords {
   readonly title: string;

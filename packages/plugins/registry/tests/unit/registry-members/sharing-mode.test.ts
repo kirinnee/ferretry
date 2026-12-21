@@ -6,7 +6,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { StoredShare } from '../../../daemon/lib/registry-members/document.ts';
-import { admitJoin, admitRedeem, shareState } from '../../../daemon/lib/registry-members/admission.ts';
+import { admitJoin, admitRedeem, exchanged, shareState } from '../../../daemon/lib/registry-members/admission.ts';
 import { pruneShares } from '../../../daemon/lib/registry-members/prune.ts';
 import { memberView, shareView } from '../../../daemon/lib/registry-members/views.ts';
 import {
@@ -15,6 +15,7 @@ import {
   T0,
   iso,
   joinOf,
+  keyId,
   keysOf,
   memberId,
   membersDoc,
@@ -25,6 +26,7 @@ import {
   registryId,
   rig,
   shareId,
+  shareOf,
   sharesDoc,
   singleFor,
   storedMember,
@@ -71,17 +73,27 @@ describe('admitJoin through a sharing code', () => {
     // Arrange
     let shares = sharesDoc(sharing({ uses: { kind: 'multi', cap: 2 } }));
 
-    // Act
+    // Act: a join counts when it COMMITS, so each admitted one holds its place until then.
     const one = admitJoin({ ...probeOf({ shares }), reservationId: 'rsvAAAAAAAAAAAAAAAAAAB' });
     shares = one.shares;
-    const two = admitJoin({ ...probeOf({ shares }), reservationId: 'rsvAAAAAAAAAAAAAAAAAAC' });
-    const three = refusedOf(admitJoin({ ...probeOf({ shares: two.shares }), reservationId: RSV }));
+    const two = admitJoin({ ...probeOf({ shares }), reservationId: 'rsvAAAAAAAAAAAAAAAAAAC', pending: [joinOf(one)] });
+    const three = refusedOf(
+      admitJoin({ ...probeOf({ shares: two.shares }), reservationId: RSV, pending: [joinOf(one), joinOf(two)] }),
+    );
+    const done = exchanged(
+      exchanged(shareOf(shares, 1), { clientName: 'A', keyId: keyId(1), at: iso(T0) }, T0),
+      { clientName: 'B', keyId: keyId(2), at: iso(T0) },
+      T0,
+    );
 
     // Assert
     should(one.shares.shares[0]?.state).equal('live');
-    should(two.shares.shares[0]?.state).equal('spent');
-    should(two.shares.shares[0]?.used).equal(2);
+    should(two.shares.shares[0]?.state).equal('live');
     should(three.reason).equal('spent');
+    should(three.leftLive).be.true();
+    should(done.state).equal('spent');
+    should(done.used).equal(2);
+    should(done.endedAt).equal(iso(T0));
   });
 
   it('should never spend a code that has no cap, and keep it live while it has no time limit', () => {

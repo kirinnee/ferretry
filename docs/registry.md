@@ -1257,8 +1257,9 @@ step, the code is found, room is checked (a refusal for room leaves the code liv
 
 **Already a member?** The browser signs in first, then spends the new code inside its session. A
 single-use code is burned whatever happens next; one made for a different member, or for a new member, is
-refused and the owner is told (owner decision Q5). A multi-use code counts a use only when it adds a
-registry, so reopening a workshop link costs nothing (a sharing code works differently, below). Q5 is enforced for a browser that signs in first; a
+refused and the owner is told (owner decision Q5). A multi-use (sharing) code spends nothing on a redeem, so
+reopening a workshop link costs nothing, and a member it was not made for is refused without telling the owner
+(below). Q5 is enforced for a browser that signs in first; a
 browser that joins instead becomes whichever member the code names, once it has proved one of that person's passkeys (or the owner marked the invite for a new passkey), which is what the code and the person allowed.
 
 **What a member can reach** is a **separate route table**, `/v1/shared/*`: their own summary, the signed
@@ -1283,9 +1284,32 @@ both, and ppl who are all registered won't count against the limit."_ A **sharin
   numbered ("workshop 1", "workshop 2", the next free number if the owner already holds that name; `exchangeName`),
   with its own browsers and passkeys, listed under the code that made it (`viaShareId` on the member). No proof is
   asked, because nobody is being claimed. The owner can rename or remove each one alone, like any person.
-- **The limits.** A number of exchanges (`cap`, 2 to 200) and/or a time limit (15 minutes to 30 days); the mint refuses a
-  code with neither (`Give the code a time limit or a number of exchanges.`), and "no time limit" exists only beside a cap.
-  An exchange counts when it makes an identity, so a cap of 30 means 30 identities.
+- **The limits.** A number of exchanges (`cap`, 2 to 200) and/or a time limit (15 minutes to 30 days). The mint refuses a
+  code with neither, and "no time limit" exists only on a sharing code that has a cap: the API refuses a single-use invite
+  with no time limit too, because that would be a forever invite for one named person (the app never makes one). The CLI's
+  `--multi` takes a cap of 50 when none is given, and needs `--expires` or `--cap`; it is never silently unlimited.
+- **An exchange counts when its join COMMITS.** A join that is refused or fails (a browser key already registered here, a
+  registry taken away meanwhile, a failed write of the member) spends nothing. Admission only checks that the cap has a
+  place left, counting the joins already in flight, so the cap is never passed; a place is held for up to 30 seconds or
+  until its join commits or fails, and a code whose last places are all held answers like a spent one while it stays live.
+  So a cap of 30 means at most 30 identities, and a stranger who cannot finish a join cannot use the cap up. The one thing
+  admission does count is the hourly limit (60 an hour per code), which is what limits a stranger. A join whose
+  identity could not be written after the use was saved stays counted (burn first), as a single-use code does.
+- **The counters are bounded.** A code's count stops at 1,000,000 and its history keeps the latest 50 exchanges (the whole
+  count is `used` on the share's view), so a busy code with a time limit and no cap can never write a share file the
+  schema refuses, and the lists the owner reads (the app's Members screen, `fy registry shares`) load however many people
+  exchanged it. The app and the CLI say how many earlier uses are not listed. A time-only code has no cap: its limits are
+  the 60 an hour, the 128 members and 512 browsers of the publisher, and its time limit or End code.
+- **A name another invitation holds is never taken.** An identity's name is the code's name and the next free number; a
+  user ID a live named invitation holds for someone who has not joined, or a join in flight holds, counts as taken. A
+  lookup of a user ID (`GET /v1/registry-members?name=`) answers the person an invitation reserved it for before a member
+  that happens to hold it.
+- **When a code stops.** A code that is spent or ended records when (`endedAt`), and the sweep forgets it 30 days after
+  THAT (or after its expiry), never from its last use: a code with no time limit can sit idle for months and still take its
+  last exchange, and ending an old code keeps it listed as ended until the normal sweep. While any code is live the agent
+  browser refuses to act on the app's pages (Never show it to an agent, docs/pairing.md), so a 30 day code or a capped code
+  with no time limit keeps agents off the app until it is spent, ended or over; spending or ending it closes that
+  interval at once, whichever act did.
 - **Registered people do not count.** A browser that already belongs here and opens the code inside its own session
   (`POST /v1/shared/redeem`) is recognised and spends nothing when its member either was made by this very code or
   already holds every registry it gives. It is given nothing (a registry the owner took from it stays taken). Any
@@ -1293,8 +1317,12 @@ both, and ppl who are all registered won't count against the limit."_ A **sharin
   a code for strangers never widens an existing person. A browser whose storage was cleared has no key to prove, so
   it exchanges again as a new identity and counts once more.
 - **End code** (`DELETE /v1/registry-shares/:shareId`) stops new exchanges and leaves every identity it made. The owner
-  removes one identity (`DELETE /v1/registry-members/:memberId`, it does not end the code) or all of one code's, which
-  the app does one removal at a time after one confirmation.
+  removes one identity (`DELETE /v1/registry-members/:memberId`, it does not end the code) or all of one code's
+  (`DELETE /v1/registry-shares/:shareId/members`, after one confirmation). **Remove all runs on the daemon**, in the
+  queue the joins run in: it removes every identity the code made at that moment, including one made after the list the
+  app loaded, and refuses any join of that code that was admitted but has not committed. It reports how many went and
+  each person who could not be removed, keeps going past a failure, and asking again finishes the ones that failed. The
+  app reads its lists again from the answer and never says everything was removed when something was not.
 - **An identity left with no browser** because its passkey window closed without one is removed by the sweep and frees
   its place and its name; a person the owner invited by name stays, as before.
 - **Removed people lose access, not their copies.** When a removed person's browser is refused, its installed copies on a
@@ -1483,6 +1511,7 @@ SHA-256 of a code is stored.
 - **Sweep.** Passkey-less keys are removed when their 600 s window closes and idle keys after 90 days; a timer
   adapter calls the pure sweep every minute.
 - **Owner routes**, all `sharing.use`: `POST/GET /v1/registry-shares`, `DELETE /v1/registry-shares/:shareId`,
+  `DELETE /v1/registry-shares/:shareId/members` (remove every identity a sharing code made, run on the daemon),
   `PUT|DELETE /v1/registry-shares/:shareId/new-passkey` (the D8 mark, above),
   `GET /v1/registry-members`, `PATCH|DELETE /v1/registry-members/:memberId`, and `DELETE` of one browser or one
   registry of a member. A ferret may list and nothing else. Minting needs a fresh `share-registry` passkey from a

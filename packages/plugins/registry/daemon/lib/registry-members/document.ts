@@ -19,7 +19,9 @@ import {
   REGISTRY_MAX_KEYS_PER_MEMBER,
   REGISTRY_MAX_MEMBER_KEYS,
   REGISTRY_MAX_MEMBERS,
+  REGISTRY_SHARE_HISTORY_MAX,
   REGISTRY_SHARE_MAX_REGISTRIES,
+  REGISTRY_SHARE_USED_MAX,
   REGISTRY_SHARES_LISTED_MAX,
   RegistryMemberIdSchema,
   RegistryMemberKeyIdSchema,
@@ -132,14 +134,19 @@ const StoredShareSchema = z.strictObject({
   /** Absent for a code with no time limit; it then has a cap on exchanges (or a single use). */
   expiresAt: InstantSchema.optional(),
   uses: RegistryShareUsesSchema,
-  /** How many uses are spent. A single-use share has 0 or 1. */
-  used: z.number().int().min(0).max(1_000),
+  /**
+   * How many uses are spent: a single-use share has 0 or 1; a sharing code counts an exchange only when its join COMMITS.
+   * It stops at the largest number the schema holds, so a busy code can never write a document the schema refuses.
+   */
+  used: z.number().int().min(0).max(REGISTRY_SHARE_USED_MAX),
   state: RegistryShareStateSchema,
+  /** When the code stopped taking uses (spent or ended). A forgotten code is judged from this, never from an old use. */
+  endedAt: InstantSchema.optional(),
   /** The owner marked this invite "They need a new passkey" (D8). Only the owner sets it; a single-use code takes it to its end. */
   newPasskey: z.boolean().optional(),
   usedBy: z
     .array(z.strictObject({ clientName: MemberClientNameSchema, keyId: RegistryMemberKeyIdSchema, at: InstantSchema }))
-    .max(1_000),
+    .max(REGISTRY_SHARE_HISTORY_MAX),
   /** When this share's last successful joins and redeems happened, in ms, for its hourly count. */
   successes: z.array(z.number().int().min(0)).max(SHARE_SUCCESS_WINDOW_MAX),
 });

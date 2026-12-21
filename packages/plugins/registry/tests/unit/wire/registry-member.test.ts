@@ -4,7 +4,10 @@ import * as member from '../../../contract/wire/registry-member.ts';
 import {
   REGISTRY_SHARE_EXPIRIES,
   REGISTRY_SHARE_EXPIRY_SECONDS,
+  REGISTRY_SHARE_HISTORY_MAX,
+  REGISTRY_SHARE_USED_MAX,
   RegistryShareCodeSchema,
+  RegistryShareIdentitiesRemovedSchema,
   RegistryShareMintRequestSchema,
   RegistryShareMintResponseSchema,
   RegistryShareViewSchema,
@@ -39,6 +42,7 @@ const view = {
   expiresAt: AT,
   uses: { kind: 'single' },
   state: 'live',
+  used: 0,
   usedBy: [],
 } as const;
 
@@ -94,8 +98,9 @@ describe('minting a share', () => {
     ).toBe(true);
     // Neither: it would live for ever and take anybody.
     expect(RegistryShareMintRequestSchema.safeParse(sharing).success).toBe(false);
-    // A single-use code is itself a cap of one exchange, so it needs no time limit.
-    expect(RegistryShareMintRequestSchema.safeParse(noExpiry).success).toBe(true);
+    // A single-use code with no time limit is a forever invite for a named person: the app never makes one, so the API refuses it.
+    expect(RegistryShareMintRequestSchema.safeParse(noExpiry).success).toBe(false);
+    expect(RegistryShareMintRequestSchema.safeParse(request).success).toBe(true);
   });
 
   it('makes a sharing code name the CODE, never a member who is already here', () => {
@@ -576,5 +581,39 @@ describe('a person’s user ID', () => {
 
   it('names the refusal for a taken ID', () => {
     expect(member.REGISTRY_SHARE_REFUSALS).toContain('member_exists');
+  });
+});
+
+describe('a busy sharing code, as the owner’s list shows it', () => {
+  const entry = (n: number) => ({ clientName: 'Chrome', keyId: `mk_${String(n).padStart(22, 'A')}`, at: AT });
+
+  it('counts exchanges up to the number the share file holds, and lists only the latest few', () => {
+    expect(RegistryShareViewSchema.safeParse({ ...view, used: REGISTRY_SHARE_USED_MAX }).success).toBe(true);
+    expect(RegistryShareViewSchema.safeParse({ ...view, used: REGISTRY_SHARE_USED_MAX + 1 }).success).toBe(false);
+    const latest = Array.from({ length: REGISTRY_SHARE_HISTORY_MAX }, (_, n) => entry(n));
+    expect(RegistryShareViewSchema.safeParse({ ...view, used: 900, usedBy: latest }).success).toBe(true);
+    expect(RegistryShareViewSchema.safeParse({ ...view, used: 900, usedBy: [...latest, entry(99)] }).success).toBe(
+      false,
+    );
+  });
+
+  it('answers “remove all of a code” with how many went and who could not', () => {
+    const failed = { memberId: MEMBER, message: 'The machine could not save that removal. Try again.' };
+    expect(RegistryShareIdentitiesRemovedSchema.safeParse({ shareId: SHARE, removed: 3, failed: [] }).success).toBe(
+      true,
+    );
+    expect(
+      RegistryShareIdentitiesRemovedSchema.safeParse({ shareId: SHARE, removed: 0, failed: [failed] }).success,
+    ).toBe(true);
+    expect(RegistryShareIdentitiesRemovedSchema.safeParse({ shareId: SHARE, removed: 129, failed: [] }).success).toBe(
+      false,
+    );
+    expect(
+      RegistryShareIdentitiesRemovedSchema.safeParse({
+        shareId: SHARE,
+        removed: 1,
+        failed: [{ ...failed, message: '' }],
+      }).success,
+    ).toBe(false);
   });
 });

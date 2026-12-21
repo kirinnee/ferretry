@@ -1,6 +1,7 @@
 import { QrEncodeError } from '@ferretry/std/qr';
 import {
   REGISTRY_SHARE_EXPIRIES,
+  REGISTRY_SHARE_MULTI_CAP_DEFAULT,
   REGISTRY_SHARE_MULTI_CAP_MAX,
   type RegistryShareExpiry,
   type RegistryShareMintRequest,
@@ -105,8 +106,9 @@ export class ShareController {
       registryIds: ids,
       member: member.target,
       ...(expiresIn === undefined ? {} : { expiresIn }),
+      // A sharing link is never silently unlimited: with no --cap it takes the usual 50.
       uses:
-        options.multi === true ? { kind: 'multi', ...(limit === undefined ? {} : { cap: limit }) } : { kind: 'single' },
+        options.multi === true ? { kind: 'multi', cap: limit ?? REGISTRY_SHARE_MULTI_CAP_DEFAULT } : { kind: 'single' },
     };
     // The warning comes BEFORE the link exists: once minted, the link is live and cannot be taken back unseen.
     if (member.warning !== undefined)

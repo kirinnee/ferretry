@@ -77,6 +77,13 @@ export const REGISTRY_SHARE_EXPIRY_SECONDS: Readonly<Record<RegistryShareExpiry,
 /** A sharing code's cap: how many browsers may exchange it for an identity before it ends. */
 export const REGISTRY_SHARE_MULTI_CAP_DEFAULT = 50;
 export const REGISTRY_SHARE_MULTI_CAP_MAX = 200;
+/**
+ * The largest "how many exchanged this code" a share file holds. A busy code with no cap saturates here and stays valid:
+ * a counter the schema refuses would break every later write of the shares, the owner's controls included.
+ */
+export const REGISTRY_SHARE_USED_MAX = 1_000_000;
+/** How many of a code's latest exchanges are kept and listed. The whole count is `used`; the history is a window of it. */
+export const REGISTRY_SHARE_HISTORY_MAX = 50;
 /** How many registries one share may grant. */
 export const REGISTRY_SHARE_MAX_REGISTRIES = 64;
 /** Live (unspent, unexpired) shares at once. */
@@ -394,8 +401,8 @@ export const RegistryShareMintRequestSchema = z
     newPasskey: z.boolean().optional(),
   })
   .refine(
-    request => request.expiresIn !== undefined || request.uses.kind === 'single' || request.uses.cap !== undefined,
-    'Give the code a time limit or a number of exchanges.',
+    request => request.expiresIn !== undefined || (request.uses.kind === 'multi' && request.uses.cap !== undefined),
+    'Give the code a time limit. Only a sharing code may go without one, and then it needs a number of exchanges.',
   )
   .refine(
     request => request.uses.kind === 'single' || !('kind' in request.member && request.member.kind === 'existing'),
@@ -419,10 +426,12 @@ export const RegistryShareViewSchema = z.strictObject({
   state: RegistryShareStateSchema,
   /** The owner marked this invite "They need a new passkey" (D8). Absent when they did not. */
   newPasskey: z.boolean().optional(),
-  /** Who used it, newest last: the browser's own name for itself and when. A multi-use code lists each. */
+  /** How many exchanges the code has made so far (a refused join never counts). It stops at {@link REGISTRY_SHARE_USED_MAX}. */
+  used: z.number().int().min(0).max(REGISTRY_SHARE_USED_MAX),
+  /** Who used it, newest last: the browser's own name and when. Only the latest {@link REGISTRY_SHARE_HISTORY_MAX} are listed; `used` is the whole count. */
   usedBy: z
     .array(z.strictObject({ clientName: MemberClientNameSchema, keyId: RegistryMemberKeyIdSchema, at: InstantSchema }))
-    .max(REGISTRY_SHARE_MULTI_CAP_MAX),
+    .max(REGISTRY_SHARE_HISTORY_MAX),
 });
 export type RegistryShareView = z.infer<typeof RegistryShareViewSchema>;
 
@@ -494,6 +503,20 @@ export const RegistryMemberRevokedSchema = z.strictObject({
   sharesEnded: z.number().int().min(0).max(REGISTRY_SHARES_LISTED_MAX),
 });
 export type RegistryMemberRevoked = z.infer<typeof RegistryMemberRevokedSchema>;
+
+/**
+ * `DELETE /v1/registry-shares/:shareId/members`: every identity a sharing code made, removed by the daemon (not one call per
+ * row the app happened to load), so an identity made a moment ago goes too. A failure is named and the rest still go; asking
+ * again finishes what failed.
+ */
+export const RegistryShareIdentitiesRemovedSchema = z.strictObject({
+  shareId: RegistryShareIdSchema,
+  removed: z.number().int().min(0).max(REGISTRY_MAX_MEMBERS),
+  failed: z
+    .array(z.strictObject({ memberId: RegistryMemberIdSchema, message: z.string().min(1).max(200) }))
+    .max(REGISTRY_MAX_MEMBERS),
+});
+export type RegistryShareIdentitiesRemoved = z.infer<typeof RegistryShareIdentitiesRemovedSchema>;
 
 /** `DELETE /v1/registry-members/:memberId/keys/:keyId`: one browser of a person removed. */
 export const RegistryMemberKeyRemovedSchema = z.strictObject({

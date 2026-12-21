@@ -18,6 +18,7 @@ import {
   endShare,
   listMembers,
   listShares,
+  removeCodeIdentities,
   removeMemberBrowser,
   renameMember,
   revokeMember,
@@ -38,6 +39,7 @@ import {
   MEMBERS_EMPTY,
   MEMBERS_NOTE,
   MEMBERS_TITLE,
+  codeIdentitiesFailedSentence,
   codeIdentitiesRemovedNote,
   ENDING_KEEPS_NOTE,
   identitiesLine,
@@ -137,6 +139,7 @@ export function RegistryMembersPanel({
     setFailure(null);
     setNote(null);
     try {
+      // `work` may set a failure of its own (a bulk act that did part of its job); it is set before the note is.
       setNote(await work());
       reload();
     } catch (error) {
@@ -280,13 +283,15 @@ export function RegistryMembersPanel({
                     onCancelRemoveAll={() => setRemovingAll(null)}
                     onRemoveAll={() =>
                       void act(async () => {
-                        const client = await createClient(connection);
-                        let removed = 0;
-                        for (const person of identitiesOf(share, members)) {
-                          await revokeMember(client, person.memberId);
-                          removed += 1;
-                        }
-                        return codeIdentitiesRemovedNote(share.memberLabel, removed);
+                        // The machine finds the people (not the list this screen happened to load) and says what it did.
+                        const done = await removeCodeIdentities(await createClient(connection), share.shareId);
+                        if (done.failed.length > 0)
+                          setFailure({
+                            sentence: codeIdentitiesFailedSentence(done.failed.length),
+                            previewAgain: false,
+                            sharingOff: false,
+                          });
+                        return codeIdentitiesRemovedNote(share.memberLabel, done.removed);
                       })
                     }
                     onEnd={() =>
@@ -604,6 +609,7 @@ function ShareRowView({
       {row.usedBy.length === 0 ? null : (
         <span className="break-words text-meta text-muted" data-members-used-by="">
           Used by {row.usedBy.join(', ')}
+          {row.earlier === 0 ? '' : ` and ${String(row.earlier)} earlier`}
         </span>
       )}
       {sharing ? (

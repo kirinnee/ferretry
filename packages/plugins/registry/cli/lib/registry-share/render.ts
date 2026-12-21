@@ -1,4 +1,5 @@
 import {
+  REGISTRY_SHARE_HISTORY_MAX,
   type RegistryMemberRegistryRemoved,
   type RegistryMemberKeyRemoved,
   type RegistryMemberList,
@@ -27,8 +28,8 @@ function usesText(share: RegistryShareView): string {
   if (share.uses.kind === 'single') return 'single use';
   // Sharing mode: every use is one person who made their own identity with it.
   return share.uses.cap === undefined
-    ? `${plural(share.usedBy.length, 'person')} so far, no limit on people`
-    : `${share.usedBy.length} of ${share.uses.cap} people so far`;
+    ? `${share.used === 1 ? '1 person' : `${String(share.used)} people`} so far, no limit on people`
+    : `${share.used} of ${share.uses.cap} people so far`;
 }
 
 /** The sentence for a share that may still be used, or how it ended. */
@@ -46,6 +47,9 @@ export function renderShareList(list: RegistryShareList, registries: readonly Ow
       [
         `${share.shareId} · ${share.memberLabel} (${share.memberId}) · ${stateText(share)}`,
         `${INDENT}${registryNames(share.registryIds, registries)} · ${usesText(share)}`,
+        ...(share.usedBy.length >= REGISTRY_SHARE_HISTORY_MAX
+          ? [`${INDENT}… and ${String(share.used - share.usedBy.length)} earlier uses are not listed`]
+          : []),
         ...share.usedBy.map(use => `${INDENT}used by ${use.clientName} (${use.keyId}) at ${use.at}`),
       ].join('\n'),
     )

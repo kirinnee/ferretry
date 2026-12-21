@@ -3113,10 +3113,13 @@ The publisher answers with exactly one sealed outcome, then `session-end` and `4
      constant time against a dummy when nothing is live); check it is live; check room — the publisher's
      128 members and 512 keys, the member's own 200 keys, and this SHARE's hourly count of successful
      joins and redeems (60). **A refusal for room or the hourly count leaves the code live**, as a full pairing does.
-     Then burn the code (single use) or count one use (multi use), and reserve the key's slot.
+     Then burn the code (single use), or (a sharing code) check that a place is left under its cap counting the joins in
+     flight and add one success to its hourly count, and reserve the key's slot.
   3. Then **persist** the member and the key. Only after the write succeeds does the publisher seal
-     `joined`. A write that fails refuses, and the code stays spent: the owner sees the share as used with
-     no key behind it, and mints another.
+     `joined`. A write that fails refuses, and a single-use code stays spent: the owner sees the share as used with
+     no key behind it, and mints another. A sharing code's exchange is counted here, when the join commits, and not
+     before: a join that is refused or fails before its use is saved (a key already registered, a registry gone)
+     spends nothing, and the count and the history stay inside the share file's bounds.
      So two concurrent joins cannot both spend one code, and nothing a stranger sends can spend one at all.
 - **`joined.response` is `MemberJoinedResponseSchema`, whole**, `carriers` included, for the reason
   `paired.response` is whole. It has no field for a key, a proof or a fingerprint.
