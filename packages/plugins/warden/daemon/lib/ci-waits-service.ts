@@ -19,6 +19,7 @@ import {
   decodeCiMemory,
   encodeCiMemory,
   failedNames,
+  greenOnBase,
   recordSamples,
   topLeadOf,
   waitsOf,
@@ -167,7 +168,7 @@ export class WardenCiWaits {
   /**
    * The base rule: a check failing on enough open pull requests of one base is read on the base, and told once, to the top
    * lead, if it fails there too. An episode is one base head and one check (never a pull request): it ends only when a COMPLETE
-   * read of the base says that head no longer fails the check, so a read that did not answer ends nothing.
+   * read of the base says that check is green, so a read that did not answer, and a check that is running again, end nothing.
    */
   private async baseLook(look: {
     readonly failing: readonly Failing[];
@@ -198,10 +199,11 @@ export class WardenCiWaits {
       }
       look.read.add(scope);
       const onBase = failedNames(answer.checks);
-      // An episode told for this base head stands while that head still fails the check, whatever the pull requests do.
+      // An episode stands until that check is GREEN on a complete read of the base: failing, running, queued or missing keeps it,
+      // whatever the pull requests do.
       for (const key of open) {
-        const [, , , sha, ...name] = key.split('|');
-        if (sha === answer.sha && onBase.has(name.join('|'))) look.live.add(key);
+        const [, , , , ...name] = key.split('|');
+        if (!greenOnBase(answer, name.join('|'))) look.live.add(key);
       }
       for (const check of candidates.filter(name => onBase.has(name))) {
         const key = `${scope}|${answer.sha}|${check}`;
@@ -209,7 +211,7 @@ export class WardenCiWaits {
         if (look.told.has(key)) continue;
         const failed = answer.checks.find(each => each.name === check && each.status === 'failed');
         const since = failed?.end ?? failed?.start ?? failed?.createdAt ?? '';
-        if (await this.tellBase(first.pull, first.pull.base, check, since, key, entries, look.byId))
+        if (await this.tellBase(first.pull, first.pull.base, check, since, answer.sha, key, entries, look.byId))
           await look.remember(key);
       }
     }
@@ -225,6 +227,7 @@ export class WardenCiWaits {
     base: string,
     check: string,
     since: string,
+    sha: string,
     key: string,
     entries: readonly Failing[],
     byId: ReadonlyMap<string, WardenSessionView>,
@@ -242,7 +245,7 @@ export class WardenCiWaits {
     const outcome = await this.ports.lead({
       sessionId,
       causeKey: key,
-      still: { project: pull.project, repo: pull.repo, base, check },
+      still: { project: pull.project, repo: pull.repo, base, sha, check },
       cause: { kind: 'ci_wait', why: { code: 'base_broken', check, repo: repoOf(pull), base, since } },
     });
     if (outcome === 'unsent') return false;

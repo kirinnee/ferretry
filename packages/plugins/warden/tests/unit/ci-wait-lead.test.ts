@@ -30,7 +30,13 @@ const view = (id: string, parent?: string): WardenSessionView => {
   return { ...base, config: { ...base.config, ...(parent === undefined ? {} : { parent }) } };
 };
 
-const STILL: LeadStill = { project: 'p', repo: { owner: 'o', name: 'r' }, base: 'main', check: 'unit' };
+const STILL: LeadStill = {
+  project: 'p',
+  repo: { owner: 'o', name: 'r' },
+  base: 'main',
+  sha: 'b'.repeat(40),
+  check: 'unit',
+};
 
 function teller(fleet: readonly WardenSessionView[], nudgeFails = false, still: 'none' | boolean | 'throws' = 'none') {
   const nudges: { lead: string; message: string; sendId?: string }[] = [];

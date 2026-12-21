@@ -162,11 +162,15 @@ export function waitsOf(
     const samples = history[historyKey(repo, check.name)];
     const key = (kind: string): string => `${kind}|${repo}#${number}|${sha}|${check.name}`;
     if (check.status === 'running') {
+      // No GitHub start, no verdict: a running check that GitHub gave no start has no running time.
+      if (check.start === undefined) continue;
       const usual = usualOf(samples, 'run');
-      const ran = now - Date.parse(check.start ?? '');
+      const ran = now - Date.parse(check.start);
       if (usual !== undefined && usual > 0 && ran >= HUNG_FACTOR * usual)
         waits.push({ kind: 'hung', check: check.name, key: key('hung'), runMs: ran, usualMs: usual });
     } else if (check.status === 'queued') {
+      // A queued check GitHub gave no creation time has no wait to measure.
+      if (check.createdAt === undefined) continue;
       const usual = usualOf(samples, 'queued');
       const waited = now - Date.parse(check.createdAt);
       if (usual !== undefined && waited > usual)
@@ -176,9 +180,13 @@ export function waitsOf(
   return waits;
 }
 
-/** Whether `check` fails on a base, as one complete read of it says; any other answer is no. */
-export const failsOnBase = (read: CiRunsRead, check: string): boolean =>
-  read.kind === 'read' && failedNames(read.checks).has(check);
+/** Whether `check` fails on THAT head of a base, as one complete read of it says; another head, or any other answer, is no. */
+export const failsOnBase = (read: CiRunsRead, check: string, sha: string): boolean =>
+  read.kind === 'read' && read.sha === sha && failedNames(read.checks).has(check);
+
+/** Whether one complete read of a base says `check` is green; a check that is failing, running, queued or not there is not. */
+export const greenOnBase = (read: Extract<CiRunsRead, { kind: 'read' }>, check: string): boolean =>
+  read.checks.some(each => each.name === check && each.status === 'passed');
 
 /** The names of the checks that failed: skipped, cancelled, queued and running ones are never a failure. */
 export const failedNames = (checks: readonly CiCheckTiming[]): ReadonlySet<string> =>

@@ -245,6 +245,22 @@ describe('newestPerCheck', () => {
     ]);
   });
 
+  test('a queued check run of another CI has no creation time: GitHub gave none, and the answer’s own clock is never put there', () => {
+    const [job_, queued, started] = newestPerCheck(
+      [
+        run(1, { name: 'queued', trigger: 'check', status: 'queued', live: true, createdAt: NOW }),
+        run(2, { name: 'started', trigger: 'check', status: 'running', live: true, start: at(10), createdAt: at(10) }),
+        run(3, { name: 'job', status: 'queued', live: true, createdAt: at(5) }),
+      ],
+      NOW_MS,
+    );
+    expect(job_?.createdAt).toBe(at(5));
+    expect(queued?.name).toBe('queued');
+    expect(queued?.createdAt).toBeUndefined();
+    expect(started?.createdAt).toBe(at(10));
+    expect(CiCheckTimingSchema.safeParse(queued).success).toBe(true);
+  });
+
   test('of two runs that ran the later start wins; equal starts go to the higher id', () => {
     const checks = newestPerCheck(
       [

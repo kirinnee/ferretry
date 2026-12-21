@@ -6,6 +6,7 @@ import {
   encodeCiMemory,
   failedNames,
   failsOnBase,
+  greenOnBase,
   githubNow,
   MAX_SAMPLES,
   MAX_TOLD,
@@ -110,6 +111,17 @@ describe('a check that waits (by the clock of GitHub only)', () => {
     should(waitsOf('o/r', 7, SHA, [], history)).eql([]);
   });
 
+  it('should give no verdict for a check GitHub gave no creation time (a queued check run of another CI), and never use the daemon clock for it', () => {
+    const bare = (name: string, status: 'queued' | 'running', more: Partial<CiCheckTiming> = {}): CiCheckTiming =>
+      Object.fromEntries(
+        Object.entries(check(name, status, more)).filter(([key]) => key !== 'createdAt'),
+      ) as unknown as CiCheckTiming;
+    should(waits(bare('build', 'queued'), clock(99 * MIN))).eql([]);
+    should(waits(bare('integration', 'running'), clock(99 * MIN))).eql([]);
+    should(waits(bare('integration', 'running', { start: at(0) }), clock(20 * MIN))).have.length(1);
+    should(githubNow([bare('build', 'queued')])).be.undefined();
+  });
+
   it('should note a check queued past its usual wait, and only that', () => {
     const slow = check('build', 'queued', { createdAt: at(0) });
     should(waits(slow, clock(20 * MIN))).eql([
@@ -152,9 +164,19 @@ describe('the time of GitHub in a read', () => {
 
   it('should say a base still fails a check only on a complete read that names it failed', () => {
     const read = { kind: 'read', sha: SHA, checks: [check('unit', 'failed'), check('lint', 'passed')] } as const;
-    should(failsOnBase(read, 'unit')).be.true();
-    should(failsOnBase(read, 'lint')).be.false();
-    should(failsOnBase({ kind: 'unknown', why: 'paused' }, 'unit')).be.false();
+    should(failsOnBase(read, 'unit', SHA)).be.true();
+    should(failsOnBase(read, 'lint', SHA)).be.false();
+    should(failsOnBase(read, 'unit', 'c'.repeat(40))).be.false();
+    should(failsOnBase({ kind: 'unknown', why: 'paused' }, 'unit', SHA)).be.false();
+  });
+
+  it('should say a base is green for a check only when that check PASSED: failing, running, queued or missing is not green', () => {
+    const read = {
+      kind: 'read',
+      sha: SHA,
+      checks: [check('a', 'passed'), check('b', 'failed'), check('c', 'running'), check('d', 'queued')],
+    } as const;
+    should(['a', 'b', 'c', 'd', 'e'].map(name => greenOnBase(read, name))).eql([true, false, false, false, false]);
   });
 });
 

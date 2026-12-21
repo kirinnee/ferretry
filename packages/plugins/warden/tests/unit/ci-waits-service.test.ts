@@ -303,7 +303,13 @@ describe('a broken base', () => {
       kind: 'ci_wait',
       why: { code: 'base_broken', check: 'unit', repo: 'o/r', base: 'main', since: at(5 * MIN) },
     });
-    should(w.told[0]?.still).eql({ project: 'p', repo: { owner: 'o', name: 'r' }, base: 'main', check: 'unit' });
+    should(w.told[0]?.still).eql({
+      project: 'p',
+      repo: { owner: 'o', name: 'r' },
+      base: 'main',
+      sha: BASE_SHA,
+      check: 'unit',
+    });
     should(w.stored().told).eql([`base|o/r|main|${BASE_SHA}|unit`]);
   });
 
@@ -461,7 +467,7 @@ describe('a broken base', () => {
     should(w.told.map(each => each.sessionId)).eql(['a1']);
   });
 
-  it('should end an episode only on a complete read of the base that is green, never on one that did not answer', async () => {
+  it('should end an episode only when that check is GREEN on a complete read: unread, failing, running, missing or on a newer head all keep it', async () => {
     const broken = world({ fleet, pulls, reads: reads(read([check('unit', 'failed')], BASE_SHA)) });
     await broken.look();
     const key = `base|o/r|main|${BASE_SHA}|unit`;
@@ -482,6 +488,27 @@ describe('a broken base', () => {
       reads: { ...quiet, 'branch:main': read([check('unit', 'failed')], 'c'.repeat(40)) },
     });
     await moved.look();
+    const again = world({
+      fleet,
+      pulls,
+      memory: broken.stored(),
+      reads: { ...quiet, 'branch:main': read([check('unit', 'running'), check('lint', 'passed')], BASE_SHA) },
+    });
+    await again.look();
+    const missing = world({
+      fleet,
+      pulls,
+      memory: broken.stored(),
+      reads: { ...quiet, 'branch:main': read([check('lint', 'passed')], BASE_SHA) },
+    });
+    await missing.look();
+    const fixed = world({
+      fleet,
+      pulls,
+      memory: broken.stored(),
+      reads: { ...quiet, 'branch:main': read([check('unit', 'passed')], 'c'.repeat(40)) },
+    });
+    await fixed.look();
     const green = world({
       fleet,
       pulls,
@@ -492,7 +519,10 @@ describe('a broken base', () => {
 
     should(silent.stored().told).eql([key]);
     should(stillRed.stored().told).eql([key]);
-    should(moved.stored().told).eql([]);
+    should(moved.stored().told).eql([key]);
+    should(again.stored().told).eql([key]);
+    should(missing.stored().told).eql([key]);
+    should(fixed.stored().told).eql([]);
     should(green.stored().told).eql([]);
     should(green.told).eql([]);
   });

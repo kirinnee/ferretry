@@ -135,11 +135,16 @@ export function pruneLeadTold(memory: LeadToldMemory, nowMs: number): LeadToldMe
   );
 }
 
-/** What must still be true at the moment a report is delivered: a check failing on a base, read again then. Else the report is dropped. */
+/**
+ * What must still be true at the moment a report is delivered: a check failing on THIS head of a base, read again then. A base that
+ * moved on, is green or cannot be read drops the report.
+ */
 export interface LeadStill {
   readonly project: string;
   readonly repo: { readonly owner: string; readonly name: string };
   readonly base: string;
+  /** The base head the report was written about. */
+  readonly sha: string;
   readonly check: string;
 }
 
@@ -150,6 +155,7 @@ const isStill = (value: unknown): value is LeadStill =>
   typeof value.repo.owner === 'string' &&
   typeof value.repo.name === 'string' &&
   typeof value.base === 'string' &&
+  typeof value.sha === 'string' &&
   typeof value.check === 'string';
 
 /** What a service asks the teller to say. */

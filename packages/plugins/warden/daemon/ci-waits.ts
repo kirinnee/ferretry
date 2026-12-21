@@ -50,14 +50,15 @@ export async function openPulls(board: BoardApi | undefined): Promise<readonly C
 }
 
 /**
- * Whether a base still fails the check a report was written about, read again at the moment of delivery: a complete read that
- * says so is yes; a green one, one that did not answer and Pulls being off are no (the report is then dropped).
+ * Whether a base still fails the check a report was written about, on the SAME head, read again at the moment of delivery: a
+ * complete read that says so is yes; a green one, a base that moved on, one that did not answer and Pulls being off are no
+ * (the report is then dropped).
  */
 export const stillFailingOnBase =
   (pulls: () => PullsApi | undefined) =>
   async (still: LeadStill): Promise<boolean> => {
     const read = await pulls()?.ciRuns(still.project, still.repo, { branch: still.base });
-    return read !== undefined && failsOnBase(read, still.check);
+    return read !== undefined && failsOnBase(read, still.check, still.sha);
   };
 
 /** Pulls' own read of one head's checks (newest run per check, skipped and cancelled copies ignored); Pulls off: it did not answer. */

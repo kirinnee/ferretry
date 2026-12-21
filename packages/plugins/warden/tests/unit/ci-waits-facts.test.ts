@@ -146,7 +146,7 @@ describe('the checks of a head, through Pulls', () => {
 });
 
 describe('whether a base still fails the check, at the moment of delivery', () => {
-  const still = { project: PROJECT, repo: { owner: 'o', name: 'r' }, base: 'main', check: 'unit' };
+  const still = { project: PROJECT, repo: { owner: 'o', name: 'r' }, base: 'main', sha: 'b'.repeat(40), check: 'unit' };
   const answering = (answer: unknown): (() => PullsApi) => {
     const calls: unknown[] = [];
     const port = {
@@ -157,6 +157,12 @@ describe('whether a base still fails the check, at the moment of delivery', () =
     } as unknown as PullsApi;
     return Object.assign(() => port, { calls });
   };
+
+  it('should be no for a base that moved on: the report is about an older head', async () => {
+    const pulls = answering({ kind: 'read', sha: 'c'.repeat(40), checks: [check('unit', 'failed')] });
+
+    should(await stillFailingOnBase(pulls)(still)).be.false();
+  });
 
   it('should be yes only on a complete read of the base that names the check failed', async () => {
     const pulls = answering({ kind: 'read', sha: 'b'.repeat(40), checks: [check('unit', 'failed')] });
