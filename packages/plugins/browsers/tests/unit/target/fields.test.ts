@@ -67,6 +67,55 @@ const nodesDescribed = (session: FakeSession): number =>
 const insertions = (world: FakeWorld): number =>
   [...world.sessions.values()].reduce((sum, session) => sum + session.count('Input.insertText'), 0);
 
+describe('password-change account evidence in the worker write', () => {
+  for (const accounts of [[], [1], [0, 1], undefined])
+    it(`refuses changed, missing or ambiguous account evidence ${JSON.stringify(accounts)}`, async () => {
+      const { world } = loginWorld();
+      const facts = { ...(await observed(world, ['#pw'])), sessionAccount: 'octo' };
+      const session = world.session('page-target');
+      const send = session.send.bind(session);
+      session.send = async (method, params = {}) => {
+        if (method === 'Runtime.evaluate' && String(params.expression).includes('accountNames'))
+          return { result: { value: accounts } };
+        return await send(method, params);
+      };
+      should(await typeInputFields(world.subject, facts, [{ field: '#pw', text: SECRET }], true)).equal(
+        'target_changed',
+      );
+      should(insertions(world)).equal(0);
+      should(session.count('Input.dispatchKeyEvent')).equal(0);
+    });
+
+  for (const changedAt of [1, 2, 3])
+    it(`rechecks account evidence before each insert and submission (change at ${changedAt})`, async () => {
+      const { world } = loginWorld();
+      const facts = { ...(await observed(world, ['#user', '#pw'])), sessionAccount: 'octo' };
+      const session = world.session('page-target');
+      const send = session.send.bind(session);
+      let checks = 0;
+      session.send = async (method, params = {}) => {
+        if (method === 'Runtime.evaluate' && String(params.expression).includes('accountNames')) {
+          should(typeof params.contextId).equal('number');
+          return { result: { value: ++checks >= changedAt ? [] : [0] } };
+        }
+        return await send(method, params);
+      };
+      should(
+        await typeInputFields(
+          world.subject,
+          facts,
+          [
+            { field: '#user', text: 'octo' },
+            { field: '#pw', text: SECRET },
+          ],
+          true,
+        ),
+      ).equal(changedAt === 1 ? 'target_changed' : 'uncertain');
+      should(insertions(world)).equal(changedAt - 1);
+      should(session.count('Input.dispatchKeyEvent')).equal(0);
+    });
+});
+
 describe('observeInputFields', () => {
   it('describes the page and each field from what the browser reports', async () => {
     const { world } = loginWorld();

@@ -42,3 +42,23 @@ it('leaves multiple account sessions and editable identity statements ambiguous'
     ),
   ).eql([]);
 });
+
+it('refuses conflicting identities in named session areas even with one shared sign-out', () => {
+  for (const area of ['nav', 'div role="region"', 'div role="menu"', 'div role="navigation"']) {
+    const tag = area.split(' ')[0];
+    should(accounts(`${session('octo')}<${area} aria-label="Session"><p>Signed in as other-person</p></${tag}>`)).eql(
+      [],
+    );
+  }
+  should(accounts(`${session('octo')}<nav aria-label="Account"><p>Signed in as octo</p></nav>`)).eql([]);
+});
+
+it('keeps unrelated, hidden and editable statements outside conflicting session evidence', () => {
+  for (const extra of [
+    '<article><p>Signed in as other-person</p></article>',
+    '<nav aria-label="Help"><p>Signed in as other-person</p></nav>',
+    '<nav aria-label="Account" style="display:none"><p>Signed in as other-person</p></nav>',
+    '<nav aria-label="Session"><p contenteditable="true">Signed in as other-person</p></nav>',
+  ])
+    should(accounts(`${session('octo')}${extra}`)).eql([0]);
+});

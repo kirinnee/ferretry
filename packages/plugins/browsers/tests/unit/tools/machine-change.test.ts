@@ -370,7 +370,14 @@ describe('the page seam (changePageOf)', () => {
             })),
           },
         },
-      type: async (_ferret: unknown, _target: unknown, typedValues: unknown, submit: boolean) => {
+      type: async (
+        _ferret: unknown,
+        _target: unknown,
+        typedValues: unknown,
+        submit: boolean,
+        expected: { sessionAccount?: string },
+      ) => {
+        if (liveFacts.change?.kind === 'form') should(expected.sessionAccount).equal('octo');
         wrote.push({ typedValues, submit });
         return over.type ?? 'typed';
       },
@@ -440,7 +447,7 @@ describe('the page seam (changePageOf)', () => {
   it('preserves uncertain outcomes and refuses stale selectors or a snapshot from another read', async () => {
     for (const type of ['uncertain', 'target_changed']) {
       const w = seam({ type });
-      const original = await w.page.read();
+      const original = await w.page.read(['octo']);
       should(await w.page.type(original as RecoverySnapshot, [{ selector: '#new', text: NEW }], true)).equal(
         type === 'uncertain' ? 'uncertain' : 'refused',
       );

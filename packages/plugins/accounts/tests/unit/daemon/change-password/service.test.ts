@@ -59,6 +59,52 @@ describe('a ferret asks', () => {
 });
 
 describe('the owner answers', () => {
+  it('returns the saved outcome before the cap, without spending another request, only for its caller and account', async () => {
+    const options = { cap: true };
+    const w = world(options);
+    await w.service.ask('f', GITHUB);
+    await w.service.answer(w.service.cards()[0]?.id as never, 'yes');
+    await settle(() => w.told.length > 0);
+    options.cap = false;
+    should((await w.service.ask('other-ferret', GITHUB)).status).equal('stopped');
+    should((await w.service.ask('f', 'missing')).status).equal('stopped');
+    should(await w.service.ask('f', 'GitHub work')).eql({
+      status: 'changed',
+      account: { id: GITHUB, label: 'GitHub work' },
+      host: 'github.com',
+    });
+    const next = await w.service.ask('f', GITHUB);
+    should(next.status === 'stopped' && next.why).match(/10 times/u);
+  });
+
+  it('returns a pending attempt outcome after live sign-in eligibility ends, then gates a new attempt', async () => {
+    for (const gate of ['sign-in', 'never', 'password', 'key'] as const) {
+      const options = {
+        list: listing(),
+        switchOf: 'ask-first' as 'ask-first' | 'never',
+        verify: async () => ({
+          status: 'stopped' as const,
+          step: 'password' as const,
+          why: 'verification failed',
+          typed: true,
+        }),
+      };
+      const w = world(options);
+      await w.service.ask('f', GITHUB);
+      await w.service.answer(w.service.cards()[0]?.id as never, 'yes');
+      await settle(() => w.told.length > 0);
+      if (gate === 'sign-in') options.list = { ...listing(), signIns: [] };
+      if (gate === 'never') options.switchOf = 'never';
+      if (gate === 'password') options.list = listing([account({ fields: { password: false } })]);
+      if (gate === 'key') options.list = listing([account({ key: undefined })]);
+      const ended = await w.service.ask('f', GITHUB);
+      should(ended.status === 'stopped' && ended.why).match(/verification failed/u);
+      const next = await w.service.ask('f', GITHUB);
+      should(next.status === 'stopped' && next.why).not.match(/verification failed/u);
+      should(w.raised).have.length(1);
+    }
+  });
+
   it('should change nothing on a no, and tell the ferret once', async () => {
     const w = world();
     await w.service.ask('ferret-1', 'GitHub work');
