@@ -6,7 +6,7 @@
 import type { Task, TaskId, TaskView } from '../../../contract/index.ts';
 import { gatherDerivation, type SweepScope, sweepViews } from './derive.ts';
 import { BoardIndex, taskCategory } from './graph.ts';
-import type { BoardScope, BoardStore } from './ports.ts';
+import type { BoardScope, BoardSnapshot, BoardStore } from './ports.ts';
 import { compareViews, isOpenOnBoard } from './query.ts';
 import { listedIndex, openWorking } from './working-index.ts';
 
@@ -50,10 +50,15 @@ export class BoardReads {
   async sweepBoard(
     signal?: AbortSignal,
     scope: SweepScope = 'open',
-  ): Promise<{ readonly views: readonly TaskView[] } & Snapshot> {
-    const { cards } = scope === 'open' ? await openWorking(this.ports.store) : await this.ports.store.read();
+  ): Promise<{ readonly views: readonly TaskView[] } & Snapshot & Pick<BoardSnapshot, 'quarantined'>> {
+    const snapshot = scope === 'open' ? await openWorking(this.ports.store) : await this.ports.store.read();
+    const { cards } = snapshot;
     const index = await this.indexOf(cards, scope === 'open');
-    return { views: await sweepViews(cards, index, scope, this.ports, signal), cards };
+    return {
+      views: await sweepViews(cards, index, scope, this.ports, signal),
+      cards,
+      quarantined: snapshot.quarantined,
+    };
   }
 
   /** Every open orphaned task in board order: `sweepBoard`'s one read, narrowed. */

@@ -36,6 +36,12 @@ export interface FocusTask {
   readonly card: TaskView;
 }
 
+/** One open dependency and its target, derived together from the board's sweep snapshot. */
+export interface CardWait {
+  readonly card: TaskView;
+  readonly target: TaskView;
+}
+
 /**
  * What the app and other plugins read and write through Board. There is NO `answer` here and no way for a task to ask
  * (#1552): a task is read-only status; the agenda asks, and answering an ask moves its linked tasks.
@@ -54,6 +60,8 @@ export interface BoardApi {
    * caller works cannot make it skip or repeat another (paging with `cardsPage` can). Not limited to a page.
    */
   orphanedCards(): Promise<OrphanedTasks>;
+  /** Daemon-only wait-list read: every open card/target pair, without pagination that could falsely close a wait. */
+  cardWaits(): Promise<readonly CardWait[]>;
   /**
    * The task a ferret works on (its focus), or `undefined` when it has none, the task is
    * not on this machine, or it is gone. A daemon-side read of the ferret's own task, answered whatever the task's
