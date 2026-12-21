@@ -129,6 +129,7 @@ interface Fake {
     failEnd: boolean;
     failPush: boolean;
     failFlow: boolean;
+    resumed: boolean;
   };
   pass(): Promise<void>;
 }
@@ -149,6 +150,7 @@ function fake(): Fake {
     failEnd: false,
     failPush: false,
     failFlow: false,
+    resumed: false,
   };
   let nextAsk = 1;
   let nextFlow = 1;
@@ -175,7 +177,7 @@ function fake(): Fake {
       if (state.failFlow) throw new Error('the harness would not start');
       flows.push({ op: 'start', loginId, restart });
       nextFlow += 1;
-      return { flowId: `f${nextFlow}`, state: 'awaiting' };
+      return { flowId: `f${nextFlow}`, state: 'awaiting', resumed: state.resumed };
     },
     status: async flowId => {
       flows.push({ op: 'status', flowId });
@@ -335,6 +337,16 @@ describe('AskAhead: one Request, silent first, one buzz', () => {
 });
 
 describe('AskAhead: a Claude login’s own sign-in is kept ready', () => {
+  it('never cancels a flow resumed from the owner', async () => {
+    const f = fake();
+    f.state.resumed = true;
+    f.logins.push(expiring('a', 20 * MIN));
+    await f.pass();
+    f.logins.length = 0;
+    await f.pass();
+    should(f.flows.filter(flow => flow.op === 'cancel')).eql([]);
+  });
+
   it('starts it once, picks it up as it stands, and cancels it when the login leaves the list (signed in elsewhere)', async () => {
     const f = fake();
     f.logins.push(expiring('a', 20 * MIN));
@@ -355,7 +367,7 @@ describe('AskAhead: a Claude login’s own sign-in is kept ready', () => {
     await f.pass();
     should(f.flows.filter(flow => flow.op === 'start')).eql([
       { op: 'start', loginId: 'a', restart: false },
-      { op: 'start', loginId: 'a', restart: true },
+      { op: 'start', loginId: 'a', restart: false },
     ]);
     should(f.raised).have.length(1);
     should(f.pushes).eql([]);
