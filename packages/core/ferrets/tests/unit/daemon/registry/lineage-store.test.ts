@@ -155,6 +155,76 @@ describe('the lineage store over its sqlite table', () => {
     expect((await loadLineage(down, index)).ok).toBe(false);
     expect(index.size()).toBe(0);
   });
+
+  test('oversized pages shrink at the same cursor and retain the smaller size for later pages', async () => {
+    const rows = Array.from({ length: 1_101 }, (_, at) => row(`f${String(at).padStart(6, '0')}`));
+    const calls: [string | undefined, number][] = [];
+    const store = {
+      page: async (after: string | undefined, limit: number) => {
+        calls.push([after, limit]);
+        const max = after === undefined ? 500 : 100;
+        return limit > max
+          ? { ok: false as const, error: { kind: 'too-large' as const, bytes: 300_000, cap: 262_144 } }
+          : { ok: true as const, value: rows.filter(row => after === undefined || row.id > after).slice(0, limit) };
+      },
+    };
+    const index = new LineageIndex();
+    expect(await loadLineage(store, index)).toEqual({ ok: true, value: rows.length });
+    expect(index.size()).toBe(rows.length);
+    expect(calls.slice(0, 6)).toEqual([
+      [undefined, 1_000],
+      [undefined, 500],
+      ['f000499', 500],
+      ['f000499', 250],
+      ['f000499', 125],
+      ['f000499', 62],
+    ]);
+    expect(calls.slice(6).every(([, limit]) => limit === 62)).toBe(true);
+  });
+
+  test('an oversized 50-row page follows the existing failure path with a bounded retry count', async () => {
+    const failure = { ok: false as const, error: { kind: 'too-large' as const, bytes: 300_000, cap: 262_144 } };
+    const sizes: number[] = [];
+    const index = new LineageIndex();
+    expect(
+      await loadLineage(
+        {
+          page: async (_after, limit) => {
+            sizes.push(limit);
+            return failure;
+          },
+        },
+        index,
+      ),
+    ).toEqual(failure);
+    expect(sizes).toEqual([1_000, 500, 250, 125, 62, 50]);
+    expect(index.size()).toBe(0);
+  });
+
+  test('a page can become oversized after its database upgrade finishes', async () => {
+    let calls = 0;
+    const sleeps: number[] = [];
+    const index = new LineageIndex();
+    const store = {
+      page: async (_after: string | undefined, limit: number) => {
+        calls++;
+        if (calls === 1) return { ok: false as const, error: { kind: 'upgrading' as const } };
+        if (limit > 500)
+          return { ok: false as const, error: { kind: 'too-large' as const, bytes: 300_000, cap: 262_144 } };
+        return { ok: true as const, value: [row('kept', { archived: true })] };
+      },
+    };
+    expect(
+      await loadLineage(store, index, {
+        sleep: async ms => {
+          sleeps.push(ms);
+        },
+      }),
+    ).toEqual({ ok: true, value: 1 });
+    expect(index.isArchived(id('kept'))).toBe(true);
+    expect(sleeps).toEqual([500]);
+    expect(calls).toBe(3);
+  });
 });
 
 describe('a store that cannot answer', () => {
