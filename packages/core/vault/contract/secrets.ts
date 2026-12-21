@@ -99,6 +99,8 @@ export type SecretUseCommand = z.output<typeof SecretUseRequestSchema>;
  * names injected variables whose snapshot must join the Vault's existing output redactor, including after rotation.
  */
 export interface SecretUseBoundary {
+  /** An in-process bound executable: preserve this canonical identity through spawn, without another lookup. */
+  readonly program?: string;
   verify(): Promise<boolean>;
   holds(): boolean;
   readonly secretVariables: readonly string[];

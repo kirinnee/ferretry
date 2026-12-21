@@ -96,6 +96,8 @@ export interface PathsPort {
 /** A shell shim's installed executable and its trusted, absolute identity verifier. No executable was run to bind it. */
 export interface BoundProgram {
   readonly program: string;
+  /** A supported script installation runs under its separately bound runtime, with this canonical entry point. */
+  readonly args?: readonly string[];
   readonly check: { readonly argv: readonly string[]; readonly expected: string };
   verify(): Promise<boolean>;
 }

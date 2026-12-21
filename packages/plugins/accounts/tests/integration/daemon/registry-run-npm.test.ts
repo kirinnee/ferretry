@@ -188,7 +188,9 @@ beforeAll(async () => {
     accounts: { listing: async () => listing },
     choice: { of: async () => ({ defaults: {} }) },
     switchOf: () => 'auto',
-    authority: { acquire: async () => ({ lease: { check: async () => true, holds: () => true, claim: () => true } }) },
+    authority: {
+      acquire: async () => ({ lease: { registry, check: async () => true, holds: () => true, claim: () => true } }),
+    },
     token: async () => {
       tokenReads++;
       return TOKEN;

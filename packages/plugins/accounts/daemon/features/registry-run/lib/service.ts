@@ -1,6 +1,6 @@
 import { publishableArchive } from './archive.ts';
 import type { SecretUseBoundary, SecretUseCommand, SecretUseResult } from '@ferretry/core-vault/contract';
-import { type AccountId, type AccountList, type SignInSummary, placeHosts } from '../../../../contract/routes/index.ts';
+import { type AccountId, type AccountList, type SignInSummary, placeKeys } from '../../../../contract/routes/index.ts';
 import {
   DEFAULT_REGISTRY,
   type RegistryRunRequest,
@@ -16,6 +16,7 @@ import { refusedArgument } from './guard.ts';
 
 export interface RegistryProgram {
   readonly path: string;
+  readonly args?: readonly string[];
   readonly searchPath: string;
   verify(): Promise<boolean>;
 }
@@ -88,7 +89,7 @@ export class RegistryRunService {
       }
       await folder.writeFile('npmrc', npmrcText(registry, npmTokenVariable(0)), 0o600);
       await folder.writeFile('global-npmrc', '', 0o600);
-      if (!(await authorization.lease.check()))
+      if (authorization.lease.registry !== registry || !(await authorization.lease.check()))
         return refused('The registry approval changed or ended, so nothing ran.');
       const token = await this.deps.token(signIn.account).catch(() => undefined);
       if (token === undefined || token === '' || token.includes('${secret'))
@@ -103,15 +104,25 @@ export class RegistryRunService {
         [npmTokenVariable(0)]: token,
       };
       const boundary: SecretUseBoundary = {
+        program: program.path,
         secretVariables: [npmTokenVariable(0)],
         verify: async () =>
-          (await authorization.lease.check()) && (await program.verify()) && authorization.lease.holds(),
-        holds: authorization.lease.claim,
+          authorization.lease.registry === registry &&
+          (await authorization.lease.check()) &&
+          (await program.verify()) &&
+          authorization.lease.holds(),
+        holds: () => authorization.lease.registry === registry && authorization.lease.claim(),
       };
       const outcome = await this.deps.use(
         ferret,
         {
-          command: [program.path, ...args, '--ignore-scripts=true', `--registry=https://${registry}/`],
+          command: [
+            program.path,
+            ...(program.args ?? []),
+            ...args,
+            '--ignore-scripts=true',
+            `--registry=https://${registry}/`,
+          ],
           cwd: folder.path,
           secrets: [],
           env,
@@ -155,7 +166,7 @@ export class RegistryRunService {
         each.method.kind === 'password' &&
         each.via === undefined &&
         each.place.kind === 'site' &&
-        placeHosts(each.place).includes(registry),
+        placeKeys(each.place).includes(registry),
     );
     const picked = pickSignIn({
       key: registry,

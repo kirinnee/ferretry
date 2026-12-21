@@ -3,6 +3,7 @@ import { SignInIdSchema } from './account-ids.ts';
 import { AccountRefSchema, PlaceSchema } from './accounts.ts';
 import { InstantSchema } from './foreign.ts';
 import { IdentityKeySchema } from './identity-links.ts';
+import { LoginDomainSchema } from './login-entries.ts';
 
 /**
  * THE SIGN-IN TREE OF ONE BROWSER PROFILE (W1-6). "GitHub signs in with Google" has always been a link on the account;
@@ -44,6 +45,8 @@ export type SignInTree = z.infer<typeof SignInTreeSchema>;
 /** The ordered chain a login for one site runs: root first, the site last, and which of those still need a sign-in. */
 export const SignInChainSchema = z.strictObject({
   profile: IdentityKeySchema,
+  /** Constrained registry use only: the exact credential destination the owner must approve. */
+  registry: LoginDomainSchema.optional(),
   /** The root's sign-in: the ONE key its approval is asked under. */
   root: SignInIdSchema,
   /** The site's own sign-in, the last node. */

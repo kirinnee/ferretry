@@ -68,8 +68,8 @@ function world(overrides: Partial<RegistryRunDeps> = {}) {
     choice: { of: async () => ({ defaults: {} }) },
     switchOf: () => 'auto',
     authority: {
-      acquire: async () => ({
-        lease: { check: async () => authorized, holds: () => authorized, claim: () => authorized },
+      acquire: async (_ferret, _signIn, _label, registry) => ({
+        lease: { registry, check: async () => authorized, holds: () => authorized, claim: () => authorized },
       }),
     },
     token: async () => {
@@ -106,6 +106,44 @@ const run = (tool: 'npm' | 'docker' = 'npm', args = ['publish', '/work/package.t
   RegistryRunRequestSchema.parse({ tool, args });
 
 describe('constrained npm account use', () => {
+  test('association-only hosts never select a token, and a lease for another host never admits a run', async () => {
+    const associated = world({
+      accounts: {
+        listing: async () => ({
+          ...LISTING,
+          signIns: LISTING.signIns.map(si => ({
+            ...si,
+            place: { kind: 'site' as const, domains: ['login.example'], match: ['registry.npmjs.org'] },
+          })),
+        }),
+      },
+    });
+    expect(await associated.service.run('f1', run('npm', ['whoami']))).toMatchObject({ status: 'refused' });
+    expect(associated.reads()).toBe(0);
+    const wrongLease = world({
+      authority: {
+        acquire: async () => ({
+          lease: { registry: 'elsewhere.example', check: async () => true, holds: () => true, claim: () => true },
+        }),
+      },
+    });
+    expect(await wrongLease.service.run('f1', run('npm', ['whoami']))).toMatchObject({ status: 'refused' });
+    expect(wrongLease.reads()).toBe(0);
+  });
+
+  test('carries the bound Node and canonical npm entry point to Vault', async () => {
+    const w = world({
+      program: async () => ({
+        path: '/installed/node',
+        args: ['/installed/npm-cli.js'],
+        searchPath: '/installed',
+        verify: async () => true,
+      }),
+    });
+    expect(await w.service.run('f1', run('npm', ['whoami']))).toMatchObject({ status: 'ran' });
+    expect(w.calls[0]?.command.slice(0, 3)).toEqual(['/installed/node', '/installed/npm-cli.js', 'whoami']);
+  });
+
   test('hands only the authenticated tarball step to Vault and writes references, never the token', async () => {
     const w = world();
     const answer = await w.service.run('f1', run());

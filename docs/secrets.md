@@ -3226,7 +3226,7 @@ the shell and language runners are; a run request that is resent while it is sti
 
 **What works.** Run `fy account run npm -- whoami`, `ping`, or
 `fy account run npm -- publish /absolute/prepared.tgz`. The token is the password of an **API key** account whose
-site exactly matches the registry host (default `registry.npmjs.org`). Name another host with `--registry <host>`
+credential-destination domain exactly matches the registry host (default `registry.npmjs.org`). Site-association metadata never authorizes sending a token. Name another host with `--registry <host>`
 on `fy account run`. The result contains the program's masked output, never a credential.
 
 **Prepare first, without the token.** Run package preparation, lifecycle hooks and `npm pack` in the normal working
@@ -3238,11 +3238,16 @@ Supported publish options are `--tag <tag>`, `--access public|restricted`, `--js
 Queries accept only `--json`. Every other command, option, alias or abbreviated spelling is refused.
 
 **Who decides, at use.** Never refuses without opening a token. Ask first raises a just-in-time request for the calling
-ferret and registry sign-in. Use automatically also requires the approved rule to cover that exact registry and the
+ferret and registry sign-in. Its card names only the exact registry host receiving the token, and both its grant and
+the final spawn lease carry that host. A yes for one host cannot authorize another host on the same saved sign-in.
+Use automatically also requires the approved rule to cover that exact registry and the
 ferret's **stamped project**, with its current revision, proof, account pins and lifetime still valid. A folder or a
 caller-supplied project never grants that scope. An automatic rule outside that scope refuses; the owner can approve
 the right scope or choose Ask first. Vault's existing use executor opens the masking lease, mints the opaque child
 environment, and captures bounded output. This constrained child gets no daemon environment or configured recipes.
+For a standard Node/npm installation (`bin/npm` links to `lib/node_modules/npm/bin/npm-cli.js`), the kernel binds both
+the canonical script and the same installation's Node runtime. Vault preserves that executable identity through spawn;
+the script's `/usr/bin/env` shebang never selects another Node from PATH. Other script layouts fail closed.
 
 **Revocation.** The approval is checked again after preparation, after Vault opens its mask source and after program
 lookup, immediately before spawn. A synchronous final check makes a revoke or ferret stop win over an asynchronous
@@ -3266,4 +3271,3 @@ No token, child environment or internal exception is included.
   before delivery; prove the installed helper, Docker Hub's canonical key and saved credential types with a real client.
 - A same-user process can inspect the running npm child's environment, as the general use boundary already declares.
   Masking does not protect against transformed output or an approved program deliberately exfiltrating a credential.
-- Ask first's existing card still says browser profile `registry`; it authorizes this registry sign-in for that ferret.

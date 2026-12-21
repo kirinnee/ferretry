@@ -3,6 +3,7 @@ import { basename, dirname, isAbsolute } from 'node:path';
 import {
   isPackageProgramPath,
   type CheckedDirectory,
+  type BoundProgram,
   type DirectoryRefusal,
   type PathsPort,
 } from '../contract/ports.ts';
@@ -16,7 +17,7 @@ export async function bindProgram(
   fs: Pick<HostFs, 'realpath' | 'identity' | 'writable'>,
   path: string,
   install?: { readonly executable: string; readonly client: string; readonly daemon: string },
-) {
+): Promise<BoundProgram | undefined> {
   const trusted = async (named: string, ownClient = false) => {
     if (!isAbsolute(named)) return undefined;
     const real = await fs.realpath(named);
@@ -65,6 +66,25 @@ export async function bindProgram(
     return { real, file };
   };
   try {
+    // npm's standard Node installation is a bin/npm symlink to this entry point, not a native executable.
+    // Bind both files under the same immutable install prefix; never let /usr/bin/env choose Node from PATH.
+    const resolved = await fs.realpath(path);
+    const npmEntry = '/lib/node_modules/npm/bin/npm-cli.js';
+    if (basename(path) === 'npm' && resolved.endsWith(npmEntry)) {
+      const script = await bindProgram(fs, resolved);
+      const runtime = await bindProgram(fs, `${resolved.slice(0, -npmEntry.length)}/bin/node`);
+      if (script === undefined || runtime === undefined || basename(runtime.program) !== 'node') return undefined;
+      const shell = (argv: readonly string[]) => argv.map(word => `'${word.replaceAll("'", "'\\''")}'`).join(' ');
+      return {
+        program: runtime.program,
+        args: [script.program],
+        check: {
+          argv: ['/bin/sh', '-c', `${shell(runtime.check.argv)} && printf '\\n' && ${shell(script.check.argv)}`],
+          expected: `${runtime.check.expected}\n${script.check.expected}`,
+        },
+        verify: async () => (await runtime.verify()) && (await script.verify()),
+      };
+    }
     const bound = await trusted(path, true);
     if (bound === undefined) return undefined;
     const file = { ...bound.file };

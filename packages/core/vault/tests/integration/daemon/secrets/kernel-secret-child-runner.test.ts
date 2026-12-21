@@ -69,6 +69,28 @@ function machine(child: Partial<ChildHandle> | 'throw', locator?: ProgramLocator
 }
 
 describe('the secret child runner', () => {
+  test('preserves the bound runtime without a second program lookup and refuses a changed command', async () => {
+    let looked = false;
+    const w = machine(
+      {},
+      {
+        locate: async () => {
+          looked = true;
+          return { program: '/other/node' };
+        },
+      },
+    );
+    const boundary = { program: '/installed/node', secretVariables: [], verify: async () => true, holds: () => true };
+    const spec = { ...SPEC, command: ['/installed/node', '/installed/npm-cli.js', 'whoami'], boundary };
+    expect(await w.runner.run(spec)).toMatchObject({ outcome: 'exited', program: '/installed/node' });
+    expect(looked).toBe(false);
+    expect(w.started[0]?.args).toEqual(['/installed/npm-cli.js', 'whoami']);
+    expect(await w.runner.run({ ...spec, command: ['/other/node'] })).toEqual(SPAWN_FAILED);
+    expect(w.started).toHaveLength(1);
+    expect(await w.runner.run({ ...spec, boundary: { ...boundary, verify: async () => false } })).toEqual(SPAWN_FAILED);
+    expect(w.started).toHaveLength(1);
+  });
+
   test('a child that exits is its exit code and its raw output, started without stdin and with only the handle as environment', async () => {
     const { runner, started } = machine({ stdout: stream('ok\n'), stderr: stream('warn'), exited: Promise.resolve(3) });
     expect(await runner.run(SPEC)).toEqual({

@@ -45,7 +45,12 @@ export class KernelSecretChildRunner implements SecretChildRunner {
     if (program === undefined) return { outcome: 'spawn_failed', stdout: '', stderr: '', truncated: false };
     let ran: { readonly program?: string; readonly replaceable?: true };
     try {
-      const found = await this.locator.locate(program, spec.cwd, spec.path);
+      if (spec.boundary?.program !== undefined && spec.boundary.program !== program)
+        return { outcome: 'spawn_failed', stdout: '', stderr: '', truncated: false };
+      const found =
+        spec.boundary?.program === undefined
+          ? await this.locator.locate(program, spec.cwd, spec.path)
+          : { program: spec.boundary.program };
       ran = found === undefined ? {} : { program: found.program, ...(found.replaceable ? { replaceable: true } : {}) };
     } catch {
       return { outcome: 'spawn_failed', stdout: '', stderr: '', truncated: false };

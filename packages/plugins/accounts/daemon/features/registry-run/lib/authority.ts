@@ -4,7 +4,7 @@ import {
   type SignInChain,
   type SignInRuleRecord,
   type SignInSummary,
-  placeHosts,
+  placeKeys,
   signInRuleEffective,
 } from '../../../../contract/routes/index.ts';
 import type { RegistryRunResult } from '../../../../contract/registry-run.ts';
@@ -13,6 +13,7 @@ import type { SignInRuleService } from '../../../lib/sign-in-rules/service.ts';
 import { scopeCovers } from '../../../lib/sign-in-grants/matcher.ts';
 
 export interface RegistryLease {
+  readonly registry: string;
   check(): Promise<boolean>;
   holds(): boolean;
   /** Spend one use at the final synchronous spawn gate. A lease can be claimed only once. */
@@ -42,10 +43,18 @@ export class RegistryAuthority {
     if (setting === 'never') return { status: 'refused', why: 'This account is set to Never for ferrets.' };
     const chain: SignInChain = {
       profile: 'registry',
+      registry,
       root: signIn.id,
       target: signIn.id,
       needs: [signIn.id],
-      nodes: [{ signIn: signIn.id, account: { id: signIn.account, label }, place: signIn.place, signedIn: false }],
+      nodes: [
+        {
+          signIn: signIn.id,
+          account: { id: signIn.account, label },
+          place: { kind: 'site', domains: [registry], match: [] },
+          signedIn: false,
+        },
+      ],
     };
     // Stamp before any I/O. A revoke wins over an in-flight check even if a later yes replaces it.
     const live = this.deps.grants.lease(ferret, chain);
@@ -92,6 +101,7 @@ export class RegistryAuthority {
             record => record.body.id === rule.body.id && record.body.revision === rule.body.revision && covers(record),
           ));
     const lease: RegistryLease = {
+      registry,
       holds,
       claim: () => {
         if (claimed || !holds()) return false;
@@ -122,7 +132,7 @@ export class RegistryAuthority {
               each.method.kind === 'password' &&
               each.via === undefined &&
               each.place.kind === 'site' &&
-              placeHosts(each.place).includes(registry),
+              placeKeys(each.place).includes(registry),
           );
         if (
           rule !== undefined &&
