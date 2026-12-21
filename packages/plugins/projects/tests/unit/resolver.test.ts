@@ -114,7 +114,7 @@ describe('the ownership decision table: one row per line, each in both list orde
           decided.account.kind === 'unlisted'
             ? { kind: 'unlisted', project: decided.account.project.id }
             : decided.account;
-        expect(account).toEqual(row.account);
+        expect(account as unknown).toEqual(row.account);
         if (row.claimants !== undefined)
           expect(decided.claimants.map(each => each.id).toSorted()).toEqual([...row.claimants].toSorted() as never);
         // The project-only reader says the same.
