@@ -411,7 +411,7 @@ for (const fate of ['accepted', 'unaccounted'] as const)
       }),
     );
     w.reading({ readable: true, inputs: [] });
-    w.now(4_001);
+    w.now(34_001);
     Object.assign(w.ports.terminal, { heldAt: async () => 'composer' });
     let presses = 0;
     Object.assign(w.ports.attempts, {

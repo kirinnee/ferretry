@@ -35,7 +35,9 @@ const lineCount = (folder: MemoryStateFolder): number =>
 it('retains a post-hand source gap through compaction and a checked reopen', async () => {
   const { state } = world();
   const store = await AttemptStateStore.open(state, subject);
-  const prepared = open('invented-gap');
+  const started = startAttempt(newEntry('invented-gap', 'Invented words.', ['typed']), at);
+  if (!started.ok) throw new Error(started.error);
+  const prepared = started.value;
   const result = moveAttempt(prepared, 1, 'handed', at);
   if (!result.ok) throw new Error(result.error);
   const entry = {
