@@ -735,21 +735,20 @@ export class WardenAutoMoveService {
         minHeadroomPercent: settings.minHeadroomPercent,
       });
       const [first] = untriedFirst(ranked.ready, failedTargets(memory, subject));
-      if (first === undefined)
-        return await this.holdAndTell(
-          subject,
-          memory,
-          nowMs,
-          'no_target',
-          `Not moved although ${because}: no login could take it. ${triedLine(ranked.tried)} ${stayPutWords(subject, config, nowMs)}`,
-          {
-            kind: 'cannot_move',
-            from: subject.agent,
-            because,
-            why: { code: 'no_login', tried: triedLine(ranked.tried) },
-            ...resetFacts(subject, config, nowMs),
-          },
-        );
+      if (first === undefined) {
+        const detail = `Not moved although ${because}: no login could take it. ${triedLine(ranked.tried)} ${stayPutWords(subject, config, nowMs)}`;
+        const cause: LeadCause = {
+          kind: 'cannot_move',
+          from: subject.agent,
+          because,
+          why: { code: 'no_login', tried: triedLine(ranked.tried) },
+          ...resetFacts(subject, config, nowMs),
+        };
+        // The owner already heard this episode that no login is left (a failed move): once an episode, across both ways.
+        return exhaustedTold(memory, subject)
+          ? await this.holdAndLead(subject, memory, nowMs, 'no_target', detail, cause)
+          : await this.holdAndTell(subject, memory, nowMs, 'no_target', detail, cause);
+      }
       target = first;
       reading = noFreshReading(first, facts);
     }
@@ -1165,8 +1164,11 @@ export class WardenAutoMoveService {
     askId?: string,
     approved = false,
   ): Promise<Considered> {
+    // A pause that names a login (the Warden's rotation, or an approved move that was refused) holds that login alone.
+    // A pause that names none (the ferret itself was the trouble) holds every Warden move, never an owner's Yes to a login
+    // the pause does not name.
     const paused = sessionMemory(memory, subject.id).retry?.to;
-    if (retryPending(memory, subject, nowMs) && (paused === undefined || paused === target.wrapper))
+    if (retryPending(memory, subject, nowMs) && (paused === undefined ? true : paused === target.wrapper))
       return { memory, moved: false, refused: 'The move will be checked again after the normal sweep pause.' };
     // The approval path owns its one report. Carry structured refusals back instead of sending a second one here.
     const heldCause = async (reason: string, detail: string, cause: LeadCause, owner: boolean): Promise<Considered> => {
@@ -1274,12 +1276,15 @@ export class WardenAutoMoveService {
       let next = rotate
         ? failedOnto(memory, subject, target.wrapper, nowMs, config)
         : retryableMoveRefusal(error)
-          ? retryLater(memory, subject, nowMs, config)
+          ? retryLater(memory, subject, nowMs, config, approved ? target.wrapper : undefined)
           : withSession(memory, subject.id, entry => ({ ...entry, held: autoMoveHoldKey(subject, 'failed') }));
-      const another = rotate && (await this.hasUntried(subject, config, failedTargets(next, subject)));
-      const detail = `Tried to move it from ${subject.agent} to ${target.wrapper} because ${because}, and the move did not take: ${failureMessage(error)}.${another ? ' The Warden will try another login.' : ''}`;
-      // The owner hears of it only when no other login is left to try.
-      if (!another && !exhaustedTold(next, subject)) {
+      // Unknown (the logins could not be read) is not "none left": it says nothing and the next sweep rotates on.
+      const another = rotate ? await this.hasUntried(subject, config, failedTargets(next, subject)) : false;
+      const detail = `Tried to move it from ${subject.agent} to ${target.wrapper} because ${because}, and the move did not take: ${failureMessage(error)}.${another === false ? '' : ' The Warden will try another login.'}`;
+      // The owner, and the lead, hear of it only when no other login is left to try: once an episode.
+      const exhausted = another === false;
+      const toldBefore = exhaustedTold(next, subject);
+      if (exhausted && !toldBefore) {
         next = markExhaustedTold(next, subject.id);
         await this.tell(subject, `Moving ${subject.id} failed`, detail);
         await this.listFailed(subject.id, detail);
@@ -1291,7 +1296,8 @@ export class WardenAutoMoveService {
         why: { code: 'move_refused', to: target.wrapper, reason: failureMessage(error) },
         ...resetFacts(subject, config, nowMs),
       };
-      if (!approved)
+      // One report an episode: a rotating move marks the owner told, and that same flag keeps the lead's one report one.
+      if (!approved && exhausted && (!toldBefore || !rotate))
         await this.toLead(
           subject.id,
           `${autoMoveHoldKey(subject, 'failed')}>${target.wrapper}:${episodeOf(subject, nowMs)}`,
@@ -1326,14 +1332,14 @@ export class WardenAutoMoveService {
     return { memory: moved, action: { ...base, outcome: 'done', detail }, moved: true };
   }
 
-  /** Whether a ready login has not yet failed this ferret. Facts that cannot be read prove none. */
+  /** Whether a ready login has not yet failed this ferret; `undefined` when the facts cannot be read (unknown, not "none"). */
   private async hasUntried(
     subject: AutoMoveSubject,
     config: WardenConfig,
     failed: readonly string[],
-  ): Promise<boolean> {
+  ): Promise<boolean | undefined> {
     const facts = await this.ports.facts().catch(() => undefined);
-    if (facts === undefined) return false;
+    if (facts === undefined) return undefined;
     const { ready } = rankMoveTargets({
       source: subject,
       facts,

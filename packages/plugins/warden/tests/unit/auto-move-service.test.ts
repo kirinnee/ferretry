@@ -2835,4 +2835,107 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     should(it_.attempted).deepEqual(['claude-b-wrapper']);
     should(it_.ledger().sessions.s1?.failedMoves).be.undefined();
   });
+
+  it('lets the owner approve ANOTHER login within the pause of an approved move that failed to a rotating refusal', async () => {
+    // Arrange: asked first (nothing marked); the approved move to B is refused as unavailable.
+    const attempted: string[] = [];
+    const it_ = subject({
+      facts: async () => three([]),
+      move: () => {
+        const to = it_.nextTarget();
+        attempted.push(to);
+        if (to === 'claude-b-wrapper') throw new MovePreflightRefusal({ code: 'unavailable', reason: 'not now' });
+      },
+    });
+    await it_.sweep();
+    const first = await it_.approve();
+    should(first).have.property('refused');
+    should(it_.ledger().sessions.s1?.failedMoves).be.undefined();
+
+    // Act: a valid Yes to C, inside the pause.
+    const proposal = it_.recorded.proposed.at(-1);
+    const { because: _because, reading: _reading, ...asked } = proposal as NonNullable<typeof proposal>;
+    const second = await it_.service.approve({ ...asked, to: 'claude-c-wrapper' }, config(), NOW + 1, 'A1');
+
+    // Assert
+    should(second).equal('moved');
+    should(attempted).deepEqual(['claude-b-wrapper', 'claude-c-wrapper']);
+  });
+
+  it('still pauses the SAME approved login after its rotating refusal', async () => {
+    let attempts = 0;
+    const it_ = subject({
+      facts: async () => three([]),
+      move: () => {
+        if (++attempts === 1) throw new MovePreflightRefusal({ code: 'unavailable', reason: 'not now' });
+      },
+    });
+    await it_.sweep();
+    should(await it_.approve()).have.property('refused');
+    should(await it_.approve(config(), NOW + 1)).have.property('refused');
+    should(attempts).equal(1);
+    should(await it_.approve(config(), NOW + 10 * MINUTE)).equal('moved');
+  });
+
+  it('tells the owner nothing, and keeps rotating, when the logins cannot be read after a failed try', async () => {
+    let unreadable = false;
+    const attempted: string[] = [];
+    const it_ = subject({
+      facts: async () => {
+        if (unreadable) throw new Error('logins did not answer');
+        return three();
+      },
+      move: () => {
+        const to = it_.nextTarget();
+        attempted.push(to);
+        if (to === 'claude-b-wrapper') {
+          unreadable = true;
+          throw new Error('the relaunch failed');
+        }
+      },
+    });
+    await it_.sweep();
+    should(it_.recorded.notices).be.empty();
+    should(it_.recorded.leads).be.empty();
+    unreadable = false;
+
+    await it_.sweep(NOW + 20 * MINUTE);
+
+    should(attempted).deepEqual(['claude-b-wrapper', 'claude-c-wrapper']);
+    should(it_.recorded.notices).be.empty();
+    should(it_.recorded.leads).be.empty();
+  });
+
+  it('tells the owner at most once an episode, even when a later sweep finds no login to take it', async () => {
+    let alone = false;
+    const lonely = facts({
+      runtimes: [runtime('claude-a')],
+      credentials: [credential('claude-a-login', { allowAutoMove: true })],
+      tools: [tool('claude', true)],
+    });
+    const it_ = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']), {
+      facts: async () => (alone ? lonely : three()),
+    });
+    await it_.sweep();
+    await it_.sweep(NOW + 20 * MINUTE);
+    should(it_.recorded.notices).have.length(1);
+    alone = true;
+
+    await it_.sweep(NOW + 3 * HOUR);
+
+    should(it_.recorded.notices).have.length(1);
+    should(it_.listed).have.length(1);
+  });
+
+  it('reports a failed try to the lead only once no login is left, one report an episode', async () => {
+    const it_ = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']));
+    await it_.sweep();
+    should(it_.recorded.leads).be.empty();
+
+    await it_.sweep(NOW + 20 * MINUTE);
+    should(it_.recorded.leads).have.length(1);
+
+    for (let hour = 1; hour <= 4; hour++) await it_.sweep(NOW + 20 * MINUTE + hour * 2 * HOUR);
+    should(it_.recorded.leads).have.length(1);
+  });
 });

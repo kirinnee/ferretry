@@ -87,11 +87,17 @@ export function retryLater(
   subject: AutoMoveSubject,
   nowMs: number,
   config: WardenConfig,
+  /** An approved move's pause is about the login the owner approved: their Yes to another login does not wait. */
+  to?: string,
 ): AutoMoveMemory {
   return withSession(memory, subject.id, entry => ({
     ...entry,
     held: autoMoveHoldKey(subject, 'retry'),
-    retry: { key: autoMoveHoldKey(subject, 'retry'), after: nowMs + sweepIntervalMs(config) },
+    retry: {
+      key: autoMoveHoldKey(subject, 'retry'),
+      after: nowMs + sweepIntervalMs(config),
+      ...(to === undefined ? {} : { to }),
+    },
   }));
 }
 

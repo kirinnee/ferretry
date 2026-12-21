@@ -73,4 +73,62 @@ proofScenario('limits-5', 'a move fails once', () => {
     should(agent).equal(attempted[1]);
     expectOwnerHeard(subject, none());
   });
+
+  proofTest(
+    'should tell the owner nothing when the logins cannot be read on the failing try, and still rotate',
+    async () => {
+      // Arrange: the move onto the first login fails, and the logins cannot be read right then.
+      let clock = NOW;
+      let agent = 'claude-a-wrapper';
+      let ledger: unknown;
+      let unreadable = false;
+      const attempted: string[] = [];
+      const subject = harness({
+        config: enabled({ autoMove: { ...DEFAULT_WARDEN_CONFIG.autoMove, enabled: true } }),
+        fleet: [ferretOn(agent)],
+        now: () => clock,
+        autoMove: {
+          approvals: async () => ({ open: 0, rejected: false }),
+          facts: async () => {
+            if (unreadable) throw new Error('the logins did not answer');
+            return pack;
+          },
+          launchOf: async () => ({ model: 'exact-model' }),
+          agentOf: async () => agent,
+          ownerHold: async () => undefined,
+          blockingJobs: async () => [],
+          stopJobs: async () => ({ stopped: [], survivors: [] }),
+          move: async (_sessionId, request) => {
+            attempted.push(request.agent);
+            if (attempted.length === 1) {
+              unreadable = true;
+              throw new Error('the relaunch failed');
+            }
+            agent = request.agent;
+          },
+          resume: async () => {},
+          emit: async () => {},
+          journal: { record: () => {} },
+          ledger: {
+            read: async () => ledger,
+            write: async next => {
+              ledger = next;
+            },
+          },
+        },
+      });
+      await subject.service.run({ force: false });
+      expectOwnerHeard(subject, none());
+
+      // Act: the logins answer again at the next look after the pause.
+      unreadable = false;
+      clock += 60 * 60_000;
+      await subject.service.run({ force: false });
+
+      // Assert: unknown is not "none left": nothing was said, and the next login took it.
+      should(attempted).have.length(2);
+      should(agent).equal(attempted[1]);
+      expectOwnerHeard(subject, none());
+    },
+  );
 });
