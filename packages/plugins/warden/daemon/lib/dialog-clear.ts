@@ -95,6 +95,11 @@ export interface DialogClearPorts {
   nudge(sessionId: string, text: string): void;
   sleep(ms: number): Promise<void>;
   /**
+   * Whether the owner of this clearer is still armed: asked right before EVERY key (inside the guarded key when the launch is
+   * bound), so a clear already under way presses nothing once disarming starts. Absent: always armed.
+   */
+  armed?(): boolean;
+  /**
    * What can be proved of an interactive ferret's screen right now (`interactive-gate.ts`). Absent: nothing can, so a
    * ferret the owner drives is never pressed. Never asked for an autonomous ferret.
    */
@@ -117,8 +122,14 @@ export class WardenDialogClear {
 
   constructor(private readonly ports: DialogClearPorts) {}
 
-  /** Clear what a rule knows how to clear; answer what is left to tell. */
-  clear(dialogs: readonly WatchedDialog[]): Promise<DialogClearResult> {
+  /**
+   * Clear what a rule knows how to clear; answer what is left to tell.
+   *
+   * `standing` is every dialog that still stands, when `dialogs` is only some of them (a caller that clears one screen at a time):
+   * the receipt of each standing screen that is not in `dialogs` is KEPT, never dropped, so a clear of one screen cannot make the
+   * next look key another again. A receipt of a screen in neither is forgotten, as before. Absent: `dialogs` is everything standing.
+   */
+  clear(dialogs: readonly WatchedDialog[], standing: readonly WatchedDialog[] = dialogs): Promise<DialogClearResult> {
     return this.queue.run(async () => {
       const rules = await this.ports.rules();
       const memory = await this.ports.memory.read();
@@ -195,6 +206,11 @@ export class WardenDialogClear {
           cleared += 1;
         }
       }
+      const handled = new Set(dialogs.map(each => each.sessionId));
+      for (const each of standing) {
+        const kept = memory[each.sessionId];
+        if (!handled.has(each.sessionId) && kept !== undefined) next[each.sessionId] = kept;
+      }
       if (JSON.stringify(next) !== JSON.stringify(memory)) await this.ports.memory.write(next);
       return { toTell, cleared };
     });
@@ -217,7 +233,13 @@ export class WardenDialogClear {
   ): Promise<'sent' | 'failed' | 'stale'> {
     // The gate is asked again immediately before EVERY key of a ferret the owner drives, not once per press.
     let handedOver = false;
+    let disarmed = false;
+    const armed = (): boolean => {
+      if (this.ports.armed?.() === false) disarmed = true;
+      return !disarmed;
+    };
     const send = async (key: FormKey, stillOn: (frame: ClearFrame) => boolean): Promise<boolean> => {
+      if (!armed()) return false;
       if (driven && stateAllows(await this.screenStateOf(sessionId)) !== 'press') {
         handedOver = true;
         return false;
@@ -231,6 +253,8 @@ export class WardenDialogClear {
           : {
               launch,
               confirm: async () => {
+                // Inside the guard, the last look before the key is typed.
+                if (!armed()) return false;
                 const allowed = stateAllows(await this.screenStateOf(sessionId)) === 'press';
                 if (!allowed) handedOver = true;
                 return allowed;
@@ -238,7 +262,8 @@ export class WardenDialogClear {
             },
       );
     };
-    const failed = (): 'failed' | 'stale' => (handedOver ? 'stale' : 'failed');
+    // A refusal because the owner of this clearer disarmed is no failed attempt: nothing is remembered and nobody is told.
+    const failed = (): 'failed' | 'stale' => (handedOver || disarmed ? 'stale' : 'failed');
     const frame = await this.ports.frame(sessionId);
     if (frame === undefined || !blocksAs(rule, dialog, frame) || !frameShows(rule, dialog, frame)) return 'stale';
     const launch = frame.launch;
