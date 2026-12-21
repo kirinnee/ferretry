@@ -24,7 +24,14 @@ function subject(options: { readonly pane?: 'alive' | 'gone' | 'stubborn' } = {}
     leadFails: false,
     answers: undefined as Outcome | undefined,
     asked: [] as { ferret: string; launch: string; reason: string }[],
-    holdsRead: [] as { ferret: string; stopped: boolean }[],
+    holdsRead: [] as { ferret: string; stopped: boolean; launch: string }[],
+    /** Runs while the permission is read (the call number, from 1): the world moves on during the awaits. */
+    onAllowed: undefined as ((call: number) => void) | undefined,
+    /** Runs while the hold is read. */
+    onHold: undefined as (() => void) | undefined,
+    /** The live path's stop is still running at the grace tick and SETTLES before the queued retry: Ferrets answers without `confirm`. */
+    settlesInStop: false,
+    allowedCalls: 0,
     confirmed: [] as boolean[],
     told: [] as LeadRequest[],
     journal: [] as string[],
@@ -33,11 +40,16 @@ function subject(options: { readonly pane?: 'alive' | 'gone' | 'stubborn' } = {}
     inQueue: undefined as (() => void) | undefined,
   };
   const check: WardenStopCheck = new WardenStopCheck({
-    allowed: async () => world.allowed,
+    allowed: async () => {
+      world.allowedCalls += 1;
+      world.onAllowed?.(world.allowedCalls);
+      return world.allowed;
+    },
     look: async () => world.look,
     launchedSince: (_ferret, ms) => (world.relaunchedAt ?? Number.NEGATIVE_INFINITY) > ms,
-    held: async (ferret, stopped) => {
-      world.holdsRead.push({ ferret, stopped });
+    held: async (ferret, stopped, launch) => {
+      world.holdsRead.push({ ferret, stopped, launch });
+      world.onHold?.();
       if (world.holdFails) throw new Error('unreadable');
       return world.hold;
     },
@@ -55,7 +67,9 @@ function subject(options: { readonly pane?: 'alive' | 'gone' | 'stubborn' } = {}
       return world.pane === 'stubborn' ? 'survived' : 'stopped';
     },
     stopIf: async () => {
-      throw new Error('a finished stop is never stopped again through the live-ferret path');
+      if (!world.settlesInStop) throw new Error('a finished stop is never stopped again through the live-ferret path');
+      world.look = 'ended';
+      return 'stopped';
     },
     lead: async request => {
       if (world.leadFails) throw new Error('mailbox down');
@@ -84,7 +98,7 @@ describe('the stop check after a stop that only looks finished', () => {
     // Assert
     should(world.asked).deepEqual([{ ferret: 'a', launch: 'pane-7', reason: STOP_CHECK_SURVIVOR_REASON }]);
     should(world.secondStops).equal(1);
-    should(world.holdsRead).deepEqual([{ ferret: 'a', stopped: true }]);
+    should(world.holdsRead).deepEqual([{ ferret: 'a', stopped: true, launch: 'pane-7' }]);
     should(world.journal).containEql('fleet.warden_stop_check_survivor_ended');
     should(world.told).deepEqual([]);
   });
@@ -271,5 +285,66 @@ describe('the stop check after a stop that only looks finished', () => {
     should(world.secondStops).equal(1);
     check.stopping('a', 'stop', 'pane-7');
     should(check.watching).equal(0);
+  });
+
+  it('should end a pane that is still alive when the stop settled between the grace tick and its queued retry', async () => {
+    // Arrange — the registry said live at the grace tick; Ferrets' conditional stop then found it already stopped and returned
+    // without asking `confirm`, which is no retry at all.
+    const { world, check, pass } = subject();
+    world.look = 'live';
+    world.settlesInStop = true;
+    check.stopping('a', 'stop', 'pane-7');
+
+    // Act
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+
+    // Assert — the pane was proved and ended through the guarded survivor path, and nothing was journalled as checked.
+    should(world.asked).deepEqual([{ ferret: 'a', launch: 'pane-7', reason: STOP_CHECK_SURVIVOR_REASON }]);
+    should(world.secondStops).equal(1);
+    should(world.journal).deepEqual(['fleet.warden_stop_check_survivor_ended']);
+    check.stopping('a', 'stop', 'pane-7');
+    should(check.watching).equal(0);
+  });
+
+  it('should leave a pane a person holds when the stop settled before its queued retry', async () => {
+    const { world, check, pass } = subject();
+    world.look = 'live';
+    world.settlesInStop = true;
+    world.hold = 'someone has its own screen open';
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+
+    should(world.secondStops).equal(0);
+    should(world.journal).containEql('fleet.warden_stop_check_held');
+  });
+
+  it('should not end the pane when the permission is taken back while the hold is being read', async () => {
+    const { world, check, pass } = subject();
+    world.onHold = () => {
+      world.allowed = false;
+    };
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+
+    should(world.secondStops).equal(0);
+    should(world.confirmed).deepEqual([false]);
+    should(world.told).deepEqual([]);
+  });
+
+  it('should not end the pane when a newer stop of the ferret is heard while the permission is read last', async () => {
+    const { world, check, pass } = subject();
+    // Calls: 1 the check, 2 the last look's early read, 3 the final read before the launch is spent.
+    world.onAllowed = call => {
+      if (call === 3) check.stopping('a', 'stop', 'pane-8');
+    };
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+
+    should(world.secondStops).equal(0);
+    should(check.watching).equal(1);
   });
 });

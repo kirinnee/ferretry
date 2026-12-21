@@ -202,6 +202,26 @@ describe('the stop check after a stop', () => {
   });
 });
 
+describe('the stop check and a permission taken back', () => {
+  it('should not stop a survivor when the permission is taken back while the hold is being read', async () => {
+    // Arrange
+    const { world, check, pass, stop } = subject();
+    stop('a');
+    world.onHold = () => {
+      world.allowed = false;
+    };
+
+    // Act
+    pass(afterGrace);
+    await check.check();
+
+    // Assert
+    should(world.stops).deepEqual([]);
+    should(world.states.get('a')).equal('live');
+    should(world.told).deepEqual([]);
+  });
+});
+
 describe('the stop check and a person at the ferret', () => {
   it('should leave a ferret a person holds alone, and tell the lead once', async () => {
     // Arrange

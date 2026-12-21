@@ -33,7 +33,7 @@ function register({
     },
     launchedSince: (ferret, ms) => late.liveness.launchedSince(ferret, ms),
     // Asked again inside Ferrets' queue for the ferret, so it is bounded: an unreadable surface or a slow one is held.
-    held: async (ferret, stopped) => await boundedHold(ladderHeld(ferret, stopped)),
+    held: async (ferret, stopped, launch) => await boundedHold(ladderHeld(ferret, stopped, launch)),
     endSurvivor: async (ferret, launch, reason, confirm) => await endSurvivor(ferret, launch, reason, confirm),
     stopIf: async (ferret, launch, reason, confirm) => await stopIf(ferret, launch, reason, confirm),
     lead: async request => await late.leadTeller.tell(request),

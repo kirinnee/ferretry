@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
@@ -15,6 +16,14 @@ import { fakeKernel, wardenConfig } from '../support/kernel.ts';
  */
 
 const TICK = 5_000;
+
+/** Ferrets whose `stubborn` ferret runs in a real tmux pane handle, which is what a watched launch looks like on a machine. */
+class PaneFerrets extends FakeFerrets {
+  override launchOf(ferret: FerretId): string {
+    const launch = super.launchOf(ferret);
+    return ferret === 'stubborn' ? launch.replace('pane-stubborn-', '%') : launch;
+  }
+}
 
 type Surfaces =
   | 'clear'
@@ -38,7 +47,7 @@ function world(
     config: wardenConfig(options.config ?? { enabled: true }),
     start: '2026-12-19T18:00:00.000Z',
   });
-  const ferrets = new FakeFerrets();
+  const ferrets = new PaneFerrets();
   ferrets.add({ id: ferretId('boss'), mode: 'auto', state: 'working' });
   for (const id of ['good', 'stubborn'])
     ferrets.add({ id: ferretId(id), mode: 'auto', state: 'working', parent: ferretId('boss') });
@@ -102,6 +111,7 @@ function world(
   };
   return {
     ferrets,
+    subsystem,
     disarm,
     /** A lead's stop: `ferret.stop_intent` for each, then the stop of each (the Warden hears the hook). A rejected one is the caller's to see. */
     stopAll: async (...ids: readonly string[]): Promise<void> => {
@@ -229,6 +239,34 @@ describe('a survivor somebody is looking at', () => {
       // Assert
       should(stopsOf(w, 'stubborn')).have.length(1);
       should((await w.ferrets.get(ferretId('stubborn')))?.state).equal('working');
+      w.disarm();
+    });
+  }
+});
+
+describe('a pane a finished stop left alive, somebody is looking at', () => {
+  /** The stop FINISHED (the record is `stopped`) but its pane lives on, so only the launch the hook named can say where. */
+  const survivor = async (surfaces: Surfaces) => {
+    const w = world({ surfaces, failures: 0 });
+    await w.stopAll('stubborn');
+    w.ferrets.leavePane(ferretId('stubborn'));
+    return w;
+  };
+
+  it('should end the pane when nobody is looking at it', async () => {
+    const w = await survivor('clear');
+    await w.pass(STOP_CHECK_GRACE_MS + 4 * TICK);
+    should(w.ferrets.survivorStops).have.length(1);
+    should(w.ferrets.paneAlive(ferretId('stubborn'))).equal(false);
+    w.disarm();
+  });
+
+  for (const surfaces of ['console-open', 'console-unreadable'] as const) {
+    it(`should leave the pane alone while its own screen reads ${surfaces}`, async () => {
+      const w = await survivor(surfaces);
+      await w.pass(STOP_CHECK_GRACE_MS + 10 * TICK);
+      should(w.ferrets.survivorStops).have.length(0);
+      should(w.ferrets.paneAlive(ferretId('stubborn'))).equal(true);
       w.disarm();
     });
   }

@@ -204,17 +204,21 @@ export function createWardenShared(host: WardenHost) {
       sessionId,
     );
   };
-  /** Anything of the owner's: Accounts' hold, then every surface. Whatever cannot be proved clear is held. */
-  const ladderHeld = async (id: string, stopped = false): Promise<string | undefined> => {
+  /**
+   * Anything of the owner's: Accounts' hold, then every surface. Whatever cannot be proved clear is held. A `stopped` ferret
+   * has no pane handle in its record, so its own screen is read FOR THE LAUNCH the caller watched (`watched`): a person viewing
+   * that pane holds it, and an unreadable reading is held too.
+   */
+  const ladderHeld = async (id: string, stopped = false, watched?: string): Promise<string | undefined> => {
     const held = await ownerHeld(id, stopped);
     if (held !== undefined) return held;
     if (terminals() === undefined) return 'whether it has a terminal open could not be read (Terminals did not answer)';
     const viewers = await sideTerminalViewers(terminals(), id as FerretId);
     if (viewers === undefined) return 'whether it has a terminal open could not be read';
     if (viewers > 0) return 'someone has a terminal of it open';
-    const watchers = stopped
-      ? 0
-      : await ownPaneViewers(terminals(), id as FerretId, async ferret => await ferrets.handle(ferret));
+    const watchers = await ownPaneViewers(terminals(), id as FerretId, async ferret =>
+      stopped ? watched : await ferrets.handle(ferret),
+    );
     if (watchers === undefined) return 'whether someone has its own screen open could not be read';
     if (watchers > 0) return 'someone has its own screen open';
     // GAP(warden): whether a browser page was HANDED to the owner is not on any port the Warden reads, so a ferret holding one is left alone.

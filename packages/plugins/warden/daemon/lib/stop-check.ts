@@ -72,9 +72,10 @@ export interface StopCheckPorts {
   launchedSince(ferret: string, ms: number): boolean;
   /**
    * Why a person's hands are on the ferret (so it must not be stopped), or `undefined`. A check that cannot be made, a
-   * surface that cannot be read and a read that takes too long all answer a reason (fail closed).
+   * surface that cannot be read and a read that takes too long all answer a reason (fail closed). `launch` is the watched
+   * launch (its pane handle): a stopped record has none, so the pane's own screen is read FOR THAT LAUNCH.
    */
-  held(ferret: string, stopped: boolean): Promise<string | undefined>;
+  held(ferret: string, stopped: boolean, launch: string): Promise<string | undefined>;
   /**
    * The Warden's stop through Ferrets, recorded as a Warden act, ONLY while the ferret is still in `launch`: `confirm` is
    * asked inside Ferrets' queue for that ferret right before the stop, and a `false` leaves the ferret untouched.
@@ -181,8 +182,9 @@ export class WardenStopCheck {
     // Everything above awaited. The stop is CONDITIONAL on the launch the original stop was of, and Ferrets asks `confirm`
     // inside that ferret's own queue right before acting: everything is judged again there, with nothing able to
     // complete in between.
-    const said: { verdict?: Verdict } = {};
+    const said: { verdict?: Verdict; asked: boolean } = { asked: false };
     const confirm = async (): Promise<boolean> => {
+      said.asked = true;
       said.verdict = await this.again(ferret, watch, flight);
       return said.verdict === undefined;
     };
@@ -192,6 +194,13 @@ export class WardenStopCheck {
       outcome = await this.ports.stopIf(ferret, watch.launch, STOP_CHECK_REASON, confirm);
     } catch (error) {
       failure = reasonOf(error);
+    }
+    // Ferrets answered `stopped` WITHOUT asking `confirm`: the stop that was still running settled before this retry was
+    // queued, so no retry was attempted and the pane was never proved gone. Verify it through the guarded survivor path, for
+    // the same watch (a newer stop or a launch heard meanwhile ended the flight: then there is nothing to do).
+    if (failure === undefined && outcome === 'stopped' && !said.asked) {
+      if (flight.superseded) return;
+      return await this.survivor(ferret, watch, flight);
     }
     // Ferrets has answered: a `confirm` still reading (it ran past Ferrets' deadline) can no longer spend this launch, and one whose yes
     // was dropped did not stop it, so a later stop of the same launch is watched again.
@@ -277,10 +286,12 @@ export class WardenStopCheck {
     if ((await this.ports.look(ferret)) !== expected || this.ports.launchedSince(ferret, watch.at))
       return { kind: 'quiet' };
     const held = await this.ports
-      .held(ferret, expected === 'ended')
+      .held(ferret, expected === 'ended', watch.launch)
       .catch(() => 'whether a person holds it could not be checked');
     if (held !== undefined) return { kind: 'held', why: held };
-    // A newer stop or a launch may have been heard while the reads above awaited.
+    // The permission is judged AGAIN at the decision itself: the owner may have taken it back (or the Warden been switched
+    // off) while the reads above awaited. Then a newer stop or a launch may have been heard during that read too.
+    if (!(await this.ports.allowed().catch(() => false))) return { kind: 'quiet' };
     if (flight.superseded) return { kind: 'quiet' };
     this.spent.set(ferret, watch.launch);
     for (const oldest of this.spent.keys()) {
