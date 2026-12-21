@@ -1,5 +1,5 @@
 /**
- * A list row says it is a ferret's wait on a harness prompt (`harnessPrompt: 'dialog' | 'permission'`, the card its chat draws), made from the raise key by the ONE
+ * A list row says it is a ferret's wait on a harness prompt (`harnessPrompt: true` and `harnessPromptKind`, the card its chat draws), made from the raise key by the ONE
  * rule (`harnessPromptKindOfKey`), so a chat surface that has only rows (the Agenda line) can leave that wait out. Over the REAL
  * store and over the stub that stands in for it.
  */
@@ -29,8 +29,15 @@ const KEYS = {
 } as const;
 
 const flagged = (
-  rows: readonly { readonly title: string; readonly harnessPrompt?: 'permission' | 'dialog' | undefined }[],
-) => Object.fromEntries(rows.map(row => [row.title, row.harnessPrompt]));
+  rows: readonly {
+    readonly title: string;
+    readonly harnessPrompt?: true | undefined;
+    readonly harnessPromptKind?: 'permission' | 'dialog' | undefined;
+  }[],
+) =>
+  Object.fromEntries(
+    rows.map(row => [row.title, row.harnessPrompt === true ? `true:${row.harnessPromptKind}` : undefined]),
+  );
 
 test('the real store flags a dialog or permission wait, and no other ask', async () => {
   const rig = await asksRig({});
@@ -43,10 +50,10 @@ test('the real store flags a dialog or permission wait, and no other ask', async
   const page = await view.find({ state: ['open'] });
 
   expect(flagged(page.rows)).toEqual({
-    dialog: 'dialog',
-    permission: 'permission',
+    dialog: 'true:dialog',
+    permission: 'true:permission',
     prompt: undefined,
-    warden: 'dialog',
+    warden: 'true:dialog',
     other: undefined,
     plain: undefined,
   });
@@ -61,10 +68,10 @@ test('the stub flags them the same way', async () => {
   const page = await view.find({ state: ['open'] });
 
   expect(flagged(page.rows)).toEqual({
-    dialog: 'dialog',
-    permission: 'permission',
+    dialog: 'true:dialog',
+    permission: 'true:permission',
     prompt: undefined,
-    warden: 'dialog',
+    warden: 'true:dialog',
     other: undefined,
   });
 });

@@ -146,7 +146,8 @@ describe('the agenda line above the composer', () => {
     from: 'ferret-1',
     raiser: 'conversation',
     raisedBy: 'daemon',
-    harnessPrompt: 'dialog' as const,
+    harnessPrompt: true as const,
+    harnessPromptKind: 'dialog' as const,
     at: '2026-12-09T10:00:00.000Z',
   });
 

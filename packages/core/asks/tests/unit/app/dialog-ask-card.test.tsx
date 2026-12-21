@@ -14,6 +14,8 @@ import {
   harnessPromptFlag,
   harnessPromptKindOfAsk,
   harnessPromptKindOfKey,
+  isHarnessPromptAsk,
+  isHarnessPromptKey,
 } from '../../../contract/v2/index.ts';
 import { CHOICE, world } from './support.ts';
 
@@ -85,8 +87,23 @@ describe('which asks are a harness prompt wait', () => {
     expect(harnessPromptKindOfKey(undefined)).toBeUndefined();
   });
 
+  it('keeps the yes/no rule beside the kind: the same asks, the same keys', () => {
+    expect(isHarnessPromptKey(`conversation.prompt:p:dialog:${hash}`)).toBe(true);
+    expect(isHarnessPromptKey(`conversation.prompt:p:prompt:${hash}`)).toBe(false);
+    expect(isHarnessPromptKey('f.mxkpfrbl-1dcb94eb.warden-dialog:abc123')).toBe(true);
+    expect(isHarnessPromptKey(null)).toBe(false);
+    expect(isHarnessPromptAsk({ sourceRef: `standing:conversation:conversation.prompt:p:permission:${hash}` })).toBe(
+      true,
+    );
+    expect(isHarnessPromptAsk({ sourceRef: 'standing:budget:budget.paid-call-blocked:1' })).toBe(false);
+    expect(isHarnessPromptAsk({})).toBe(false);
+  });
+
   it('flags a row only for a wait the daemon raised', () => {
-    expect(harnessPromptFlag('daemon', `conversation.prompt:p:dialog:${hash}`)).toEqual({ harnessPrompt: 'dialog' });
+    expect(harnessPromptFlag('daemon', `conversation.prompt:p:dialog:${hash}`)).toEqual({
+      harnessPrompt: true,
+      harnessPromptKind: 'dialog',
+    });
     expect(harnessPromptFlag('agent', `conversation.prompt:p:dialog:${hash}`)).toEqual({});
     expect(harnessPromptFlag('daemon', null)).toEqual({});
   });
