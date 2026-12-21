@@ -4,11 +4,14 @@ import type { CallContext } from '@ferretry/kernel/contract';
 import type { GateApi, OwnerValues, OwnerValueSubject } from '@ferretry/core-gate/contract';
 import { deviceStanding, ownerStanding } from '@ferretry/core-gate/contract/testing';
 import { SecretOwnerReveal, secretRevealRoute } from '../../../daemon/lib/secrets/owner-reveal.ts';
-import type { SecretDirectory } from '../../../daemon/lib/secrets/vault.ts';
+import type { SecretSubsystem } from '../../../daemon/lib/runtime/mounts/secrets.ts';
 import type { SecretCipherPort, SecretDocumentStore, SecretVaultDocument } from '../../../daemon/lib/secrets/types.ts';
 import { scopedKey, type SecretTarget } from '../../../contract/index.ts';
 
-type DirectoryNeverReveals = 'reveal' extends keyof SecretDirectory ? false : true;
+type DirectoryNeverReveals =
+  Extract<keyof SecretSubsystem['directory'], 'values' | 'fill' | 'open' | 'reveal' | 'export'> extends never
+    ? true
+    : false;
 const neverReveals: DirectoryNeverReveals = true;
 function world() {
   let document: SecretVaultDocument | undefined;
