@@ -119,6 +119,8 @@ export class WorkService {
   constructor(
     private readonly ports: WorkPorts,
     private readonly host: WorkHost,
+    /** Told after a move INTO `work` (any path: triage's route, discovery, plans, spec): the topic's own word is asked once there. */
+    private readonly workStarted?: (task: Task, caller: BoardCaller) => Promise<void>,
   ) {}
 
   /**
@@ -284,6 +286,7 @@ export class WorkService {
     if ((fanning || (admitting && queued)) && !replayed) await this.host.settleAfterWrite();
     if (replayed || next === undefined) return this.repeated((await this.answerOf(stamp))?.answer);
     await this.host.afterWrite(caller, next.task, [next.task.projectId]);
+    if (request.stage === 'work' && next.task.work?.stage === 'work') await this.workStarted?.(next.task, caller);
     return next.response;
   }
 

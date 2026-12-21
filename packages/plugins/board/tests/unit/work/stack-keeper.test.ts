@@ -241,6 +241,35 @@ describe('StackKeeper.retargetNotes', () => {
     ]);
   });
 
+  test('a lower task revised since its merge (spec v2, only a merged v1 PR) tells nobody to retarget, and keeps the wait', async () => {
+    const revised = merged({
+      work: { kind: 'make', stage: 'work', spec: workSpecOf({ version: 2, markdown: '## Goal\n\nrevised\n' }) },
+      links: links('b', { ...pr(1, 'merged'), specVersion: 1 } as PrLink),
+    });
+    const { keeper, calls } = rig([revised, upper()]);
+
+    const noted = await keeper.retargetNotes(new BoardIndex([revised, upper()], MACHINE));
+
+    expect(noted).toEqual([]);
+    expect(calls).toEqual([]);
+  });
+
+  test('names only the open PRs of the spec that stands when it tells the lead where to retarget', async () => {
+    const stale = { ...pr(7), specVersion: 1 } as PrLink;
+    const current = { ...pr(2), specVersion: 2 } as PrLink;
+    const revisedUpper = upper({
+      work: { kind: 'make', stage: 'work', spec: workSpecOf({ version: 2, markdown: '## Goal\n\nrevised\n' }) },
+      links: links(null, stale, current),
+    });
+    const { keeper, calls } = rig([merged(), revisedUpper]);
+
+    await keeper.retargetNotes(new BoardIndex([merged(), revisedUpper], MACHINE));
+
+    expect((calls[0]?.request as { text: string } | undefined)?.text).toBe(
+      `Retarget https://github.com/o/r/pull/2 onto ${INTEGRATION_BRANCH}: &F1 merged.`,
+    );
+  });
+
   test('a task with no open PR is told "its PR", and a merge with no sha is keyed by its url', async () => {
     const lower = merged({ links: links('b', { ...pr(1, 'merged'), mergeSha: null } as PrLink) });
     const { keeper, calls } = rig([lower, upper({ links: links(null) })]);

@@ -41,6 +41,7 @@ const MAX_ASK_BODY_LENGTH = 64_000;
 /** What a task's ask asks of the owner beside its buttons: the buttons move the task; the ferret closes it. */
 const TASK_ASK_HOW_TO_RESOLVE = "Answer the task's ask here (its buttons move the task); reply to talk it over.";
 import { taskVisibility } from './visibility.ts';
+import { livePrs } from '../../../contract/pr-selection.ts';
 
 /** Where an option leads, or why it leads nowhere on this board. */
 type GateOutcomeLane = { readonly ok: true; readonly lane: Lane } | { readonly ok: false; readonly message: string };
@@ -319,7 +320,7 @@ export const tryItVerdict = (task: TryItFacts, gate: Pick<TaskGate, 'options'>):
   if (task.kind === 'chore') return { kind: 'nothing', why: 'it is internal work, with nothing a person sees' };
   if ((task.howToTest?.trim() ?? '') === '') return { kind: 'nothing', why: 'it has no steps to try' };
   if (saysNothingToTry(task.howToTest)) return { kind: 'nothing', why: 'its steps say there is nothing to try' };
-  const merged = task.links.prs.filter(pr => pr.state === 'merged');
+  const merged = livePrs(task).filter(pr => pr.state === 'merged');
   if (merged.length > 0 && merged.every(pr => pr.changes === 'docs-tests')) {
     return { kind: 'nothing', why: 'its PRs change only docs and tests' };
   }

@@ -8,7 +8,7 @@ import { DaemonCallError } from '@ferretry/app';
 import {
   type RegistryFindAnswer,
   RegistryFindAnswerSchema,
-  type RegistryFindOpen,
+  type RegistryFindOpened,
   RegistryFindOpenedSchema,
 } from '../../../contract/index.ts';
 import type { RegistryClient } from '../../lib/registry-client.ts';
@@ -46,10 +46,9 @@ export function refusalOf(error: unknown): FindRefusal {
 
 /**
  * `GET /v1/registry-find/:id`: which EXISTING review sheet a row opens, and with which references. The engine says so; the
- * app never works it out from a list's name or an item's text. A row with no target, or one this app does not draw
- * (`public-item`), is not guessed at: it says it cannot be reviewed from here.
+ * app never works it out from a list's name or an item's text. The opened row carries the exact version that a public
+ * review asks for, even when the earlier search result has changed.
  */
-export async function readFindOpening(client: RegistryClient, id: string): Promise<RegistryFindOpen | undefined> {
-  const opened = await client.request(`/v1/registry-find/${encodeURIComponent(id)}`, RegistryFindOpenedSchema);
-  return opened.open;
+export async function readFindOpening(client: RegistryClient, id: string): Promise<RegistryFindOpened> {
+  return await client.request(`/v1/registry-find/${encodeURIComponent(id)}`, RegistryFindOpenedSchema);
 }

@@ -50,7 +50,7 @@ describe('one wrapper per server', () => {
     const { wrappers, launcher } = rig();
     await wrappers.endpoint(request('linear', 'f1'));
     await wrappers.endpoint(request('linear', 'f1', 'https://linear2.example.test/mcp'));
-    expect(launcher.processes[0]!.killed).toBe(true);
+    expect(launcher.processes[0]!.killed).toBeGreaterThan(0);
     expect(launcher.processes[1]!.ofType('configure')[0]?.upstream).toBe('https://linear2.example.test/mcp');
   });
 
@@ -80,7 +80,7 @@ describe('one wrapper per server', () => {
     await wrappers.endpoint(request('slack', 'f1'));
     wrappers.stopAll();
     await settle();
-    expect(launcher.processes.map(process => process.killed)).toEqual([true, true]);
+    expect(launcher.processes.map(process => process.killed > 0)).toEqual([true, true]);
     expect(wrappers.status('linear')).toBeUndefined();
   });
 });

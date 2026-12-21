@@ -38,7 +38,7 @@ for (const kind of ['host', 'test'] as const) {
     seed(`${line}bad\n{"format":1,"n":`);
     expect(await port.checkedRecords(Log, { name: 'a', maxBytes: 1024 })).toEqual({
       ok: true,
-      value: { records: [{ n: 1 }], unreadable: 2 },
+      value: { records: [{ n: 1 }], unreadable: 2, tornTail: true },
     });
     seed('{"format":99}\n{"format":1,"n":"bad"}\n');
     expect(await port.checkedRecords(Log, { name: 'a', maxBytes: 1024 })).toEqual({

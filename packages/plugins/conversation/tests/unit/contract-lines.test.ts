@@ -119,6 +119,11 @@ describe('the send ledger file is the daemon’s own record, not the wire view',
 
     expect(lines).toHaveLength(4);
     for (const line of lines) expect(SendLineSchema.parse(line)).toEqual(line as never);
+    expect(lines[0]).toMatchObject({ messageComplete: true });
+    expect(SendLineSchema.safeParse({ ...(lines[0] as object), messageComplete: false }).success).toBe(false);
+    const legacy = { ...(lines[0] as Record<string, unknown>) };
+    delete legacy.messageComplete;
+    expect(SendLineSchema.safeParse(legacy).success).toBe(true);
     expect(lines.at(-1)).toMatchObject({ sendId: 'k2', fate: 'withdrawn', reason: 'the pane refused it', at: AT });
   });
 

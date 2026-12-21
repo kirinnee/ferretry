@@ -20,6 +20,7 @@ function half(provided: MailboxHost | 'unavailable') {
     kernel: {
       log: { error: (message: string) => errors.push(message), warn: () => undefined },
       lifecycle: { onStop: () => undefined },
+      jobs: { add: () => undefined },
       redaction: {},
     },
   } as never) as unknown as {

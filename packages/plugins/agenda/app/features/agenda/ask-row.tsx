@@ -14,6 +14,8 @@ const KIND_LABEL: Readonly<Record<AskRow['type'], string>> = {
   reply: 'Question',
   form: 'Form',
   input: 'Secure entry',
+  topic: 'Topic',
+  agenda: 'Agenda',
 };
 
 /** The words that say where a row stands beside its title. */
