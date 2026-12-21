@@ -15,7 +15,7 @@ function register({
   pulse,
   late,
 }: Pick<WardenContext, 'kernel' | 'asks' | 'nowMs' | 'pulse'> & {
-  readonly late: Pick<WardenBindings, 'autoMove' | 'leadTeller' | 'service' | 'syncMachineReading'>;
+  readonly late: Pick<WardenBindings, 'autoMove' | 'leadTeller' | 'service' | 'runService' | 'syncMachineReading'>;
 }) {
   // A flag is announced when it first appears (not on every sweep that still sees it).
   let flagged = new Set<string>();
@@ -52,7 +52,7 @@ function register({
         pulse.begin();
         try {
           await late.syncMachineReading();
-          const view = await late.service.run(options);
+          const view = await late.runService.run(options);
           void drainLeadReports();
           announce(view);
           pulse.end(true);

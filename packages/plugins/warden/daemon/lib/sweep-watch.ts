@@ -5,7 +5,9 @@
  * Progress is a completed step: a page or a ferret the sweep finished with ({@link SweepPulse.step}), or an intentional wait it
  * announced first ({@link SweepPulse.wait}: the revive wave gap). A step that began and never ended is not progress. A sweep with
  * no progress for five minutes is ONE owner notice under a standing key, raised again at the next look if the write failed or took
- * too long, and closed only once a sweep has completed successfully afterwards.
+ * too long (it then counts as "maybe raised" and is raised again while the sweep stays quiet), and closed only once a sweep has
+ * completed successfully afterwards. A daemon starts as "maybe raised" too, so the first sweep that completes resolves a notice the
+ * last run may have left.
  */
 import type { MachineAgendaPort } from './machine-notices.ts';
 import { pacificClockOf } from './time.ts';
@@ -113,28 +115,48 @@ export interface SweepWatchPorts {
 }
 
 export class SweepWatch {
-  /** How many sweeps had finished when the notice went up; `undefined` while there is none. */
+  /**
+   * How many sweeps had finished when the notice MAY have been raised: the daemon starts with it set (a notice left by the last run may
+   * stand, and only a sweep can say it is over), and every raise attempt sets it BEFORE it writes, whether the write then lands, fails
+   * or is late. The first sweep that completes after it resolves the notice.
+   */
   private raisedAfter: number | undefined;
+  /** Whether a raise is KNOWN to have landed; false keeps the watch raising while the sweep stays quiet. */
+  private standing = false;
+  /** Counts raise attempts, so a resolve that outlives its own look can tell a notice was raised after it began. */
+  private raiseGeneration = 0;
 
-  constructor(private readonly ports: SweepWatchPorts) {}
+  constructor(private readonly ports: SweepWatchPorts) {
+    this.raisedAfter = ports.pulse.finished();
+  }
 
   async look(): Promise<void> {
-    if (this.raisedAfter !== undefined) {
-      if (this.ports.pulse.finished() <= this.raisedAfter) return;
+    if (!this.ports.armed()) return;
+    const finished = this.ports.pulse.finished();
+    if (this.raisedAfter !== undefined && finished > this.raisedAfter) {
+      const generation = this.raiseGeneration;
       const closed = await this.write(async () => {
         await this.ports.notices.resolve(SWEEP_STUCK_REF, 'A sweep completed.');
+        // A resolve that finishes late may have closed a notice raised after it began: that one is said again at the next look.
+        if (generation !== this.raiseGeneration) this.standing = false;
       });
-      if (closed) {
+      if (!closed) {
+        this.ports.journal('warden.sweep_stuck_close_failed', {});
+        return;
+      }
+      if (generation === this.raiseGeneration) {
         this.raisedAfter = undefined;
+        this.standing = false;
         this.ports.journal('warden.sweep_stuck_closed', {});
-      } else this.ports.journal('warden.sweep_stuck_close_failed', {});
-      return;
+      }
     }
+    if (this.standing) return;
     const quietMs = this.ports.pulse.quietMs();
     if (quietMs === undefined || quietMs < SWEEP_QUIET_MS) return;
-    const finished = this.ports.pulse.finished();
     const since = pacificClockOf(this.ports.nowMs() - quietMs);
     const minutes = SWEEP_QUIET_MS / 60_000;
+    this.raiseGeneration += 1;
+    this.raisedAfter = finished;
     const raised = await this.write(async () => {
       await this.ports.notices.raiseOrUpdate(
         SWEEP_STUCK_REF,
@@ -150,7 +172,7 @@ export class SweepWatch {
       );
     });
     if (raised) {
-      this.raisedAfter = finished;
+      this.standing = true;
       this.ports.journal('warden.sweep_stuck_raised', { quietMs });
     } else this.ports.journal('warden.sweep_stuck_raise_failed', {});
   }

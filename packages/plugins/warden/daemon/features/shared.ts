@@ -95,6 +95,8 @@ export interface WardenBindings {
   stuckLadder: WardenStuckLadder;
   wardenBoard: () => ReturnType<typeof boardReader> | undefined;
   service: WardenSweepService;
+  /** The same sweep over ports that report each step to the watch; only the loop's `run()` uses it (`070-sweep.feature.ts`). */
+  runService: WardenSweepService;
   builtInRules: ReturnType<typeof builtInDialogRules>;
   dialogProposals: StateMachineMembers;
   dialogLearn: ReturnType<typeof dialogLearnService>;

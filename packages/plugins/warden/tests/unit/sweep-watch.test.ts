@@ -18,7 +18,8 @@ function world() {
   const pulse = new SweepPulse(() => clock.mono);
   const writes: string[] = [];
   const raised: MachineRaise[] = [];
-  const fail = { raise: false, resolve: false, hang: false };
+  const fail = { raise: false, resolve: false, hang: false, hangResolve: false };
+  const lateResolves: (() => void)[] = [];
   const timers: { at: number; action: () => void; live: boolean }[] = [];
   const state = { armed: true };
   const journal: string[] = [];
@@ -32,6 +33,10 @@ function world() {
         raised.push(request);
       },
       resolve: async ref => {
+        if (fail.hangResolve)
+          await new Promise<void>(resolve => {
+            lateResolves.push(resolve);
+          });
         if (fail.resolve) throw new Error('the agenda refused');
         writes.push(`resolve ${ref}`);
       },
@@ -54,7 +59,7 @@ function world() {
   const fire = (): void => {
     for (const timer of timers) if (timer.live && timer.at <= clock.mono) timer.action();
   };
-  return { pulse, watch, writes, raised, fail, state, journal, advance, fire, clock };
+  return { pulse, watch, writes, raised, fail, state, journal, advance, fire, clock, lateResolves };
 }
 
 describe('the sweep pulse', () => {
@@ -259,6 +264,79 @@ describe('the sweep watch', () => {
     w.advance(SWEEP_QUIET_MS);
     await w.watch.look();
     should(w.writes).eql([`raise ${SWEEP_STUCK_REF}`, `resolve ${SWEEP_STUCK_REF}`, `raise ${SWEEP_STUCK_REF}`]);
+  });
+
+  it('should resolve a notice the last daemon run left, at the first sweep that completes, when this one never raised any', async () => {
+    const w = world();
+    await w.watch.look();
+    should(w.writes).eql([]);
+    w.pulse.begin();
+    w.pulse.step();
+    w.pulse.end(true);
+    await w.watch.look();
+    await w.watch.look();
+    should(w.writes).eql([`resolve ${SWEEP_STUCK_REF}`]);
+  });
+
+  it('should treat a raise that failed as maybe raised: raise again while quiet, and resolve it at the next good sweep', async () => {
+    const w = world();
+    w.pulse.begin();
+    w.advance(SWEEP_QUIET_MS);
+    w.fail.raise = true;
+    await w.watch.look();
+    await w.watch.look();
+    should(w.journal).eql(['warden.sweep_stuck_raise_failed', 'warden.sweep_stuck_raise_failed']);
+    // The raise may have landed before it threw (the agenda raised it, its record then failed): a good sweep must close it.
+    w.pulse.end(true);
+    await w.watch.look();
+    should(w.writes).eql([`resolve ${SWEEP_STUCK_REF}`]);
+  });
+
+  it('should treat a raise that came too late as maybe raised: raised again while quiet, resolved at the next good sweep', async () => {
+    const w = world();
+    w.pulse.begin();
+    w.advance(SWEEP_QUIET_MS);
+    w.fail.hang = true;
+    const look = w.watch.look();
+    w.advance(SWEEP_NOTICE_TIMEOUT_MS);
+    w.fire();
+    await look;
+    w.fail.hang = false;
+    await w.watch.look();
+    await w.watch.look();
+    should(w.writes).eql([`raise ${SWEEP_STUCK_REF}`]);
+    w.pulse.end(true);
+    await w.watch.look();
+    should(w.writes.at(-1)).equal(`resolve ${SWEEP_STUCK_REF}`);
+  });
+
+  it('should say the notice again when a resolve that timed out lands AFTER a newer raise (a raise generation)', async () => {
+    const w = world();
+    w.pulse.begin();
+    w.advance(SWEEP_QUIET_MS);
+    await w.watch.look();
+    w.pulse.end(true);
+    // The first resolve is slow: its look gives up, the resolve itself is still in the air.
+    w.fail.hangResolve = true;
+    const closing = w.watch.look();
+    w.advance(SWEEP_NOTICE_TIMEOUT_MS);
+    w.fire();
+    await closing;
+    should(w.journal.at(-1)).equal('warden.sweep_stuck_close_failed');
+    // The next look resolves, and the sweep hangs again at once: a newer notice is raised.
+    w.fail.hangResolve = false;
+    w.pulse.begin();
+    w.advance(SWEEP_QUIET_MS);
+    await w.watch.look();
+    should(w.writes.filter(line => line.startsWith('raise'))).have.length(2);
+    // Now the old resolve lands: it may have closed the newer notice, so it is raised once more at the next look.
+    for (const release of w.lateResolves) release();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await w.watch.look();
+    should(w.writes.filter(line => line.startsWith('raise'))).have.length(3);
+    // And a notice that nothing outran is left alone.
+    await w.watch.look();
+    should(w.writes.filter(line => line.startsWith('raise'))).have.length(3);
   });
 
   it('should write nothing once disarming has started: not the notice, not its close', async () => {
