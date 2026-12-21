@@ -181,7 +181,6 @@ test('the next update sweeps only a probe home whose marker proves the updater A
     expect([...(await sweepProbeHomes(dir))].sort()).toEqual([
       'fy-update-probe-both-gone',
       'fy-update-probe-no-marker-old',
-      'fy-update-probe-unrecorded-old',
     ]);
     expect((await readdir(dir)).sort()).toEqual([
       'fy-update-probe-a-file',
@@ -194,6 +193,7 @@ test('the next update sweeps only a probe home whose marker proves the updater A
       'fy-update-probe-starting',
       'fy-update-probe-unreadable',
       'fy-update-probe-unrecorded-new',
+      'fy-update-probe-unrecorded-old',
       'kept-other',
     ]);
     expect(await readFile(join(elsewhere, 'precious'), 'utf8')).toBe('mine');
@@ -229,6 +229,7 @@ test("the probe's folder: made private and reused, and an occupied name (open fo
   };
   const freshFolders = async (base: string): Promise<string[]> => (await readdir(base)).filter(found => found !== name);
   const occupations: [string, (base: string) => Promise<void>][] = [
+    ['a private unwritable folder', async base => await mkdir(join(base, name), { mode: 0o500 })],
     [
       'an open folder',
       async base => {
@@ -282,6 +283,51 @@ async function updaterOf(
     { env: { ...process.env }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' },
   );
 }
+
+test('a completed probe ends before the updater continues, without signalling a numeric PID', async () => {
+  const h = await fixture('healthy');
+  const scratch = join(h.root, 'tmp');
+  await mkdir(scratch);
+  const result = join(h.root, 'result.json');
+  const release = join(h.root, 'release');
+  const updater = Bun.spawn(
+    [
+      process.execPath,
+      '-e',
+      `import { verifyIsolatedDaemon } from ${JSON.stringify(join(import.meta.dir, '../../../src/adapters/update/isolated-probe.ts'))};
+     import { writeFile } from 'node:fs/promises';
+     const signals = [];
+     const spawn = Bun.spawn;
+     Bun.spawn = (...args) => {
+       const child = spawn(...args);
+       const kill = child.kill.bind(child);
+       child.kill = signal => { signals.push(signal); return kill(signal); };
+       return child;
+     };
+     const began = Date.now();
+     await verifyIsolatedDaemon(${JSON.stringify(h.path)}, '1.3.0', 5_000, ${JSON.stringify(process.env.PATH ?? '')}, ${JSON.stringify(scratch)});
+     await writeFile(${JSON.stringify(result)}, JSON.stringify({ signals, elapsedMs: Date.now() - began }));
+     while (!(await Bun.file(${JSON.stringify(release)}).exists())) await Bun.sleep(25);`,
+    ],
+    { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' },
+  );
+  try {
+    await until('the updater finished its probe', async () => await Bun.file(result).exists(), 20);
+    const report = await Bun.file(result).json();
+    expect(report.signals).toEqual([]);
+    const seen = await Bun.file(h.seen).json();
+    // The updater is still alive: this is the boundary before it may commit/restart the real daemon.
+    expect(alive(updater.pid)).toBe(true);
+    expect(alive(seen.pid)).toBe(false);
+    expect(await Bun.file(join(seen.env.HOME, 'probe.json')).exists()).toBe(false);
+    console.info(
+      `probe completion while updater alive: ${String(report.elapsedMs)} ms, ${String(report.signals.length)} outgoing signals`,
+    );
+  } finally {
+    await writeFile(release, 'exit');
+    await updater.exited;
+  }
+}, 60_000);
 
 test('an updater killed during the probe: the probe ends with its parent, and its home is swept by the next update, not before', async () => {
   const h = await fixture('no-record');
