@@ -194,10 +194,17 @@ export class PulledItems {
         ...state,
         blocked: {
           ...state.blocked,
-          [request.publisher]: known ?? {
-            name: request.name,
-            at: new Date(this.deps.now()).toISOString() as RegistryBlockedPublisher['at'],
-          },
+          [request.publisher]:
+            known ??
+            // PENDING until reconciliation confirms it: every plugin of this publisher counts as not yet parked, in the SAME
+            // write as the block, so a count write that fails later still reads as "not fully blocked" after a reload.
+            withPending(
+              {
+                name: request.name,
+                at: new Date(this.deps.now()).toISOString() as RegistryBlockedPublisher['at'],
+              },
+              pluginsOf(installs, request.publisher),
+            ),
         },
       };
       if (known === undefined) await this.deps.store.write(next);
@@ -229,12 +236,6 @@ export class PulledItems {
   }
 
   /**
-   * Parks every code plugin that is withdrawn or from a blocked publisher, with the reason, and releases the rest. A plugin
-   * the person already removed is passed over. Answers how many plugins are parked now and how many could NOT be settled
-   * (their provider failed to hold or release them): never silently, because a plugin that should be parked and is not
-   * keeps running. The record already says what must be true, so the next pass and boot try those again.
-   */
-  /**
    * Drops each withdrawal an install's own committed record says a strictly newer verified list lifted. The decision is read
    * from the install ledger (`listedAtRevision`), which is written in the SAME write as the install, so it survives anything
    * that stops between that write and this one.
@@ -257,6 +258,12 @@ export class PulledItems {
     return next;
   }
 
+  /**
+   * Parks every code plugin that is withdrawn or from a blocked publisher, with the reason, and releases the rest. A plugin
+   * the person already removed is passed over. Answers how many plugins are parked now and how many could NOT be settled
+   * (their provider failed to hold or release them): never silently, because a plugin that should be parked and is not
+   * keeps running. The record already says what must be true, so the next pass and boot try those again.
+   */
   async #reconcile(
     installs: readonly RegistryInstallRecord[],
     state: RegistryPullsState,
@@ -314,6 +321,18 @@ export class PulledItems {
     return next;
   }
 }
+
+/** How many code plugins the installs from this publisher carry: all of them are unconfirmed when a block is first written. */
+function pluginsOf(installs: readonly RegistryInstallRecord[], publisher: string): number {
+  return installs
+    .filter(record => record.provenance.source !== 'public' && record.provenance.publisher === publisher)
+    .reduce((sum, record) => sum + (record.parts ?? []).filter(receipt => receipt.part.kind === 'plugin').length, 0);
+}
+
+const withPending = <E extends { readonly name: string; readonly at: RegistryBlockedPublisher['at'] }>(
+  entry: E,
+  pending: number,
+): E & { readonly incomplete?: number } => (pending === 0 ? entry : { ...entry, incomplete: pending });
 
 function blockedList(state: RegistryPullsState): RegistryBlockedPublisher[] {
   return Object.entries(state.blocked)

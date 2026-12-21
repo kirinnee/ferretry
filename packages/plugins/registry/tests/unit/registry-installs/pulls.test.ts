@@ -324,6 +324,32 @@ describe('a publisher withdraws an installed item', () => {
     expect((await subject.items.list()).blocked.every(entry => entry.incomplete === undefined)).toBe(true);
   });
 
+  test('a block records its parking as pending in the same write, so a failed count write still reads as not fully blocked', async () => {
+    const subject = fixture();
+    await installPlugin(subject);
+    const write = subject.pulls.write.bind(subject.pulls);
+    let writes = 0;
+    subject.pulls.write = async state => {
+      writes += 1;
+      if (writes > 1) throw new Error('disk full');
+      await write(state);
+    };
+    await expect(subject.items.block({ publisher: identity.daemonId, name: 'kirin-box' })).rejects.toThrow('disk full');
+    // The first write is the block itself, and it already says one plugin is not confirmed parked.
+    const listed = await subject.items.list();
+    expect(listed.blocked.map(entry => [entry.publisher, entry.incomplete])).toEqual([[identity.daemonId, 1]]);
+    subject.pulls.write = write;
+    expect(await subject.items.settle()).toEqual({ parked: 1, incomplete: 0 });
+    expect((await subject.items.list()).blocked[0]?.incomplete).toBeUndefined();
+  });
+
+  test('a block of a publisher with no plugin installed has nothing pending', async () => {
+    const subject = fixture();
+    const answer = await subject.items.block({ publisher: other.daemonId, name: 'other-box' });
+    expect(answer.blocked[0]?.incomplete).toBeUndefined();
+    expect(subject.pulls.state.blocked[other.daemonId]?.incomplete).toBeUndefined();
+  });
+
   test('a block that could not park every plugin says so, and a later pass finishes it', async () => {
     const subject = fixture();
     await installPlugin(subject);
