@@ -102,6 +102,14 @@ interface Install {
   readonly expiry?: 'never' | { readonly every: string };
   readonly selfMaintaining?: boolean;
   readonly timeLeft?: readonly string[];
+  /** The Registry revision this install selected (a 64-hex package hash); the global summary may say otherwise. */
+  readonly revision?: string;
+  /** What the GLOBAL package summary says, when it differs from what this install's selected revision says. */
+  readonly global?: {
+    readonly expiry?: 'never' | { readonly every: string };
+    readonly timeLeft?: readonly string[];
+    readonly selfMaintaining?: boolean;
+  };
 }
 
 const answerOf = (installs: readonly Install[]): ToolListAnswer => ({
@@ -112,9 +120,11 @@ const answerOf = (installs: readonly Install[]): ToolListAnswer => ({
       flake: { ref: `github:example/${name}`, lock: `sha256-${'A'.repeat(43)}=` },
       setup: { kind: 'token' as const },
       secrets: [],
-      expiry: first.expiry ?? { every: '12h' },
-      ...(first.timeLeft === undefined ? {} : { timeLeft: { command: [...first.timeLeft] } }),
-      selfMaintaining: first.selfMaintaining ?? false,
+      expiry: first.global?.expiry ?? first.expiry ?? { every: '12h' },
+      ...((first.global?.timeLeft ?? first.timeLeft) === undefined
+        ? {}
+        : { timeLeft: { command: [...((first.global?.timeLeft ?? first.timeLeft) as readonly string[])] } }),
+      selfMaintaining: first.global?.selfMaintaining ?? first.selfMaintaining ?? false,
       skillFiles: 1,
       installs: installs.filter(install => install.tool === name).length,
       pending: false,
@@ -132,6 +142,8 @@ const answerOf = (installs: readonly Install[]): ToolListAnswer => ({
     setup: 'token' as const,
     expiry: install.expiry ?? { every: '12h' },
     selfMaintaining: install.selfMaintaining ?? false,
+    ...(install.timeLeft === undefined ? {} : { timeLeft: { command: [...install.timeLeft] } }),
+    ...(install.revision === undefined ? {} : { packageRevision: install.revision }),
     secrets: [],
   })),
 });
@@ -544,5 +556,145 @@ describe('the order: after the agent logins, in the same pass', () => {
     const health = new LoginHealth(ports, { clock, leases: new RefreshLeases(clock), groups: [group] });
     await health.pass(new AbortController().signal);
     should(order).eql(['logins', 'read', 'tools', 'time-left']);
+  });
+});
+
+const REV_OLD = 'a'.repeat(64);
+const REV_NEW = 'b'.repeat(64);
+
+describe('each install is read by ITS selected Registry revision', () => {
+  it('the global package says it never expires, but an installed revision does: that install is still marked needs_you', async () => {
+    const h = build([
+      {
+        tool: 'aws',
+        revision: REV_OLD,
+        expiry: { every: '12h' },
+        timeLeft: ['aws-old-time-left'],
+        global: { expiry: 'never' },
+      },
+    ]);
+    h.answers.set('aws', String(2 * 3600));
+    await h.pass();
+    should(h.state()?.state).equal('needs_you');
+    should(h.state()?.skip).be.undefined();
+  });
+
+  it('the global package is self-maintaining, but the installed revision is not: it is still watched', async () => {
+    const h = build([
+      { tool: 'aws', revision: REV_OLD, timeLeft: ['t'], selfMaintaining: false, global: { selfMaintaining: true } },
+    ]);
+    h.answers.set('aws', String(2 * 3600));
+    await h.pass();
+    should(h.state()?.state).equal('needs_you');
+  });
+
+  it('the argv comes from the same revision as the expiry, and the run is bound to that revision', async () => {
+    const h = build([
+      {
+        tool: 'aws',
+        revision: REV_OLD,
+        timeLeft: ['aws-old-time-left'],
+        global: { timeLeft: ['aws-new-time-left'] },
+      },
+    ]);
+    await h.pass();
+    should(h.runs).have.length(1);
+    should(h.runs[0]?.argv).eql(['aws-old-time-left']);
+    should(h.runs[0]).have.property('expect').eql({ packageRevision: REV_OLD });
+  });
+
+  it('an install on the stored package binds its run to "no selected revision"', async () => {
+    const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
+    await h.pass();
+    should(h.runs[0]).have.property('expect').eql({});
+  });
+
+  it('two projects on different revisions of one tool each run their own command and get their own verdict', async () => {
+    const h = build([
+      { tool: 'aws', project: 'p1', revision: REV_OLD, expiry: { every: '12h' }, timeLeft: ['old-cmd'] },
+      { tool: 'aws', project: 'p2', revision: REV_NEW, expiry: 'never', timeLeft: undefined },
+    ]);
+    h.answers.set('aws', String(2 * 3600));
+    await h.pass();
+    should(h.runs.map(run => [run.project, run.argv, run.expect])).eql([
+      ['p1', ['old-cmd'], { packageRevision: REV_OLD }],
+    ]);
+    should(h.state('p1/aws/work')?.state).equal('needs_you');
+    should(h.state('p2/aws/work')?.state).equal('skipped');
+    should(h.state('p2/aws/work')?.skip).equal('never_expires');
+  });
+});
+
+describe('the WHOLE reading is bounded by the pass’s remaining time', () => {
+  it('a read that never answers is cut at the deadline: unknown, said by name, and the pass ends', async () => {
+    const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
+    h.answers.set('aws', 'hang');
+    let done = false;
+    const pass = h.pass().then(() => {
+      done = true;
+    });
+    await tick();
+    await h.clock.advance(TOOLS_BUDGET_MS - 1);
+    await tick();
+    should(done).be.false();
+    await h.clock.advance(1);
+    await pass;
+    should(done).be.true();
+    should(h.state()?.state).equal('unknown');
+    should(h.warns.some(warn => warn.includes('aws · work'))).be.true();
+  });
+
+  it('a read that starts late gets only what is left of the budget', async () => {
+    const h = build([
+      { tool: 'a1', timeLeft: ['t'] },
+      { tool: 'a2', timeLeft: ['t'] },
+    ]);
+    h.answers.set('a1', 'hang');
+    h.answers.set('a2', 'hang');
+    const first = h.pass();
+    await tick();
+    await h.clock.advance(TOOLS_BUDGET_MS);
+    await first;
+    // the budget is spent: a2 was never started this pass
+    should(h.runs.map(run => run.tool)).eql(['a1']);
+  });
+
+  it('the worker lane is free after a cut: the next pass checks the next tool while the cut read is still pending', async () => {
+    const h = build([
+      { tool: 'a1', timeLeft: ['t'] },
+      { tool: 'a2', timeLeft: ['t'] },
+    ]);
+    h.answers.set('a1', 'hang');
+    const first = h.pass();
+    await tick();
+    await h.clock.advance(TOOLS_BUDGET_MS);
+    await first;
+    h.answers.set('a2', '21600');
+    await h.pass();
+    should(h.runs.map(run => run.tool)).eql(['a1', 'a2']);
+    should(h.state('p1/a2/work')?.state).equal('ok');
+    should(h.state('p1/a1/work')?.state).equal('unknown');
+  });
+
+  it('at most one read per install is in flight: a cut read is not doubled by the next pass, and its late answer is kept', async () => {
+    const h = build([{ tool: 'aws', timeLeft: ['t'] }]);
+    h.answers.set('aws', 'hang');
+    const first = h.pass();
+    await tick();
+    await h.clock.advance(TOOLS_BUDGET_MS);
+    await first;
+    const second = h.pass();
+    await tick();
+    should(h.runs).have.length(1);
+    await h.clock.advance(TOOLS_BUDGET_MS);
+    await second;
+    should(h.runs).have.length(1);
+    should(h.state()?.state).equal('unknown');
+    for (const release of h.open.splice(0))
+      release({ ran: true, exitCode: 0, signal: null, stdout: '21600', stderr: '', truncated: false });
+    await tick();
+    await h.pass();
+    should(h.runs).have.length(1);
+    should(h.state()?.state).equal('ok');
   });
 });

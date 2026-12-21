@@ -3,12 +3,13 @@ import { buildAhead } from '../../daemon/lib/build-ahead.ts';
 import { bundleContents } from '../../daemon/lib/bundle/contents.ts';
 import { installApproval } from '../../daemon/lib/need-install.ts';
 import { ToolRunService } from '../../daemon/lib/run-service.ts';
+import type { ToolPackage } from '../../contract/index.ts';
 import { ID_A, ID_B, LOCK, NOW, PROJECTS, manifest, skill, world } from './support.ts';
 
 /** A person kept an explicit revision while the stored default is another complete package. */
-async function selectedWorld() {
+async function selectedWorld(olderOver: Partial<ToolPackage> = {}) {
   const w = world();
-  const older = manifest({ bin: 'aws-old', setup: { kind: 'none' }, secrets: [] });
+  const older = manifest({ bin: 'aws-old', setup: { kind: 'none' }, secrets: [], ...olderOver });
   const revision = installApproval(older, skill()).packageHash;
   w.packages.archived.set(`aws/${revision}`, { package: older, skill: skill() });
   const current = manifest({
@@ -100,4 +101,17 @@ test('a portable export refuses a project changed between its manifest and skill
     return result;
   };
   await expect(w.service.packageFiles('aws', 'ferretry')).rejects.toThrow('changed');
+});
+
+test('an install row carries the renewal facts of ITS selected revision, and names that revision', async () => {
+  const w = await selectedWorld({ expiry: { every: '6h' }, timeLeft: { command: ['aws-old-time-left'] } });
+  const row = (await w.service.list('ferretry')).installs[0]!;
+  expect(row.expiry).toEqual({ every: '6h' });
+  expect(row.timeLeft).toEqual({ command: ['aws-old-time-left'] });
+  expect(row.packageRevision).toBe(w.revision);
+  // a project on the stored package names no revision
+  w.installs.files.set(ID_B, { tools: { aws: { installs: { work: { secrets: {}, signIn: 'ok', addedAt: NOW } } } } });
+  const other = (await w.service.list('liftoff')).installs[0]!;
+  expect(other.timeLeft).toEqual({ command: ['aws-time-left'] });
+  expect(Object.hasOwn(other, 'packageRevision')).toBe(false);
 });

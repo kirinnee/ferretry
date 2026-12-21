@@ -629,3 +629,17 @@ test('a command prepared from a replaced package is refused before its secrets a
   expect(p.asked).toEqual([]);
   expect(p.spawned).toEqual([]);
 });
+
+test('a command bound to a revision the install no longer selects is refused before its secrets are opened', async () => {
+  const p = probe();
+  const result = await runToolCommand(p.deps, command({ expect: { packageRevision: 'a'.repeat(64) } }));
+  expect(result).toEqual({ ran: false, refused: 'aws · work changed while this run was prepared; run it again' });
+  expect(p.asked).toEqual([]);
+  expect(p.spawned).toEqual([]);
+});
+
+test('a command bound to "no selected revision" runs while the install still selects none', async () => {
+  const p = probe();
+  const result = await runToolCommand(p.deps, command({ expect: {} }));
+  expect(result.ran).toBe(true);
+});
