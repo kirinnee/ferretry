@@ -109,6 +109,17 @@ describe('reading one exact version again', () => {
     expect((read as { itemName: string }).itemName).toMatch(/^mcp-weather-[0-9a-f]{16}$/u);
     expect(asked).toHaveLength(2);
   });
+  test('never takes a publication date from a site: only the official MCP Registry dates its own entries', async () => {
+    const lineWith = (meta: unknown) => page([serverLine('io.example/weather', '1.2.3', {}, meta)]);
+    const at = async (meta: unknown) =>
+      readSiteEntry(fakeWeb({ [LIST_URL]: lineWith(meta) }).web, site, 'io.example/weather', '1.2.3');
+    for (const meta of [
+      { [OFFICIAL]: { status: 'active', publishedAt: '2020-01-01T00:00:00Z' } },
+      { [OFFICIAL]: { status: 'active', publishedAt: 'last tuesday' } },
+      { [OFFICIAL]: { status: 'active' } },
+    ])
+      expect(await at(meta)).not.toHaveProperty('publishedAt');
+  });
   test('a name and version the site no longer lists is said, not guessed', async () => {
     const { web } = fakeWeb({ [LIST_URL]: page([server()]) });
     expect(await readSiteEntry(web, site, 'io.example/weather', '9.9.9')).toMatchObject({ kind: 'changed' });

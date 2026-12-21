@@ -6,7 +6,7 @@ import { COPY_PRIVACY, COPY_REMOVE_NOTE } from '../../lib/saved-copies.ts';
 import { revealHidden } from '../../../contract/wire/index.ts';
 import { formatWhen } from '../registries/registry-sharing-model.ts';
 import type { SharedRegistryView } from './shared-controller.ts';
-import { savedCopyAge, savedCopySize } from './shared-screens-model.ts';
+import { savedCopyAge, savedCopySize, stoppedAnsweringLine } from './shared-screens-model.ts';
 import { secondTicker, useClock } from './use-clock.ts';
 
 const wallClock = (): Date => new Date();
@@ -20,6 +20,7 @@ export function SavedCopyInfo({
   privacy = true,
   now = wallClock,
   compact = false,
+  copiesKeepWorking = false,
 }: {
   readonly view: SharedRegistryView;
   readonly publisherLabel: string;
@@ -30,6 +31,8 @@ export function SavedCopyInfo({
   readonly now?: () => Date;
   /** Add skills keeps only a thin last-answer line; management belongs to Subscriptions. */
   readonly compact?: boolean;
+  /** The person has something installed from this publisher: say, when it is not answering, that it keeps working. */
+  readonly copiesKeepWorking?: boolean;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [problem, setProblem] = useState<string | undefined>();
@@ -68,9 +71,11 @@ export function SavedCopyInfo({
     >
       <div className="flex min-w-0 flex-wrap items-center gap-xs">
         <p className="m-0 min-w-0 flex-1 break-words text-cell text-fg" role="status" data-saved-copy-status="">
-          {view.offline === true
-            ? `${revealHidden(publisherLabel)} last answered ${savedCopyAge(copy.checkedAt, clock)}.`
-            : 'Saved on this browser'}
+          {view.offline !== true
+            ? 'Saved on this browser'
+            : copiesKeepWorking
+              ? stoppedAnsweringLine(revealHidden(publisherLabel), formatWhen(copy.checkedAt))
+              : `${revealHidden(publisherLabel)} last answered ${savedCopyAge(copy.checkedAt, clock)}.`}
         </p>
         {view.offline !== true || onAgain === undefined ? null : (
           <Button type="button" size="sm" variant="ghost" onClick={onAgain}>

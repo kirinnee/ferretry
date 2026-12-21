@@ -12,4 +12,6 @@ export * from './shared-registry-review.ts';
 export * from './shared-registry.ts';
 export * from './public-install.ts';
 export * from './registry-site.ts';
+export * from './registry-pulls.ts';
 export * from './link-open.ts';
+export * from './safety-signals.ts';

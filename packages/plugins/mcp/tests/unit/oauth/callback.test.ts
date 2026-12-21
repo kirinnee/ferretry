@@ -3,6 +3,7 @@ import should from 'should';
 import { type CallbackCheck, checkCallback, pwaRedirectUri } from '../../../daemon/lib/oauth/callback.ts';
 
 const EXPECTED = {
+  mode: 'pwa' as const,
   redirectUri: 'https://ferretry.example.test/oauth/mcp-callback',
   state: 'the-flow-state-0123456789abcdef',
   issuer: 'https://auth.example.com/tenant',
@@ -194,7 +195,7 @@ describe('checkCallback — an address that is not the callback says what it is'
   });
 
   it('on a paste-way sign-in, says the page it ends on fails to load and is the one to paste', () => {
-    const loopback = { ...FLOW, redirectUri: 'http://localhost:49152/callback' };
+    const loopback = { ...FLOW, mode: 'paste' as const, redirectUri: 'http://localhost:49152/callback' };
     should(reason(checkCallback(CONSENT, loopback))).equal(
       'This is mcp-site.example’s page, not the address Ferretry waits for. Finish signing in there; the page it ends on will fail to load — paste that page’s address here.',
     );
@@ -216,12 +217,42 @@ describe('checkCallback — an address that is not the callback says what it is'
   });
 
   it('when the provider refuses the address on this computer too, points at no button the paste way lacks', () => {
-    const loopback = { ...FLOW, redirectUri: 'http://localhost:49152/callback' };
+    const loopback = { ...FLOW, mode: 'paste' as const, redirectUri: 'http://localhost:49152/callback' };
     const failed = `${loopback.redirectUri}?error=unauthorized_client&state=${FLOW.state}`;
     const said = reason(checkCallback(failed, loopback));
     should(said).equal(
       'abcdproject.auth-host.example does not let Ferretry sign in from an address on this computer either, so Ferretry cannot sign in to it.',
     );
     should(said).not.match(/paste method|localhost/iu);
+  });
+});
+
+describe('checkCallback — the sentence follows the flow’s own mode, not the address’s host', () => {
+  /** A PWA served on this computer (`bun run dev`, `vite preview`): app-address mode over a loopback address. */
+  const LOCAL_PWA = {
+    ...EXPECTED,
+    mode: 'pwa' as const,
+    redirectUri: 'http://localhost:4173/oauth/mcp-callback/0123456789abcdef',
+  };
+  const CONSENT = `https://mcp.example.net/oauth/consent?authorization_id=${CODE}`;
+
+  it('on a PWA served on localhost, a refused app address still points at “Use the paste method instead”', () => {
+    const failed = `${LOCAL_PWA.redirectUri}?error=unauthorized_client&state=${LOCAL_PWA.state}`;
+    should(reason(checkCallback(failed, LOCAL_PWA))).equal(
+      'auth.example.com does not let Ferretry sign in from this app address. Choose “Use the paste method instead” on this sheet to sign in through an address on this computer.',
+    );
+  });
+
+  it('on a PWA served on localhost, a provider’s page says Ferretry sends you back by itself', () => {
+    should(reason(checkCallback(CONSENT, LOCAL_PWA))).equal(
+      'This is mcp.example.net’s page, not the address Ferretry waits for. Finish signing in there; when it says done, it sends you back to Ferretry by itself.',
+    );
+  });
+
+  it('on a paste-way flow, the paste sentences hold whatever the address looks like', () => {
+    const paste = { ...LOCAL_PWA, mode: 'paste' as const };
+    const failed = `${paste.redirectUri}?error=unauthorized_client&state=${paste.state}`;
+    should(reason(checkCallback(failed, paste))).match(/either, so Ferretry cannot sign in to it/u);
+    should(reason(checkCallback(CONSENT, paste))).match(/paste that page’s address here/u);
   });
 });

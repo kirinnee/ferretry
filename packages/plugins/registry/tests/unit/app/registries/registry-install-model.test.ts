@@ -4,6 +4,7 @@ import type { SecretList } from '../../../../app/lib/secrets.ts';
 import { DaemonCallError } from '@ferretry/app';
 import should from 'should';
 import {
+  ageLine,
   bindableSecretNames,
   bindingNote,
   fileItemRows,
@@ -24,6 +25,7 @@ import {
   toTarget,
   unchosenPlaceholders,
   unpickBinding,
+  waitLine,
   withdrawnNote,
 } from '../../../../app/features/registries/registry-install-model.ts';
 import { crypto, mcpItem, newIdentity, signedFile, skillItem, SKILL_ITEM_ID } from '../support/registry-files.ts';
@@ -246,6 +248,43 @@ describe('Install', () => {
     should(installRequest(preview, { ACME_TOKEN: 'MY', ACME_REGION: null })).eql({
       previewId: PREVIEW_ID,
       secretBindings: { ACME_TOKEN: 'MY', ACME_REGION: null },
+    });
+  });
+});
+
+describe('safety signals in the model', () => {
+  const NOW = Date.parse('2026-12-21T12:00:00.000Z');
+  const DAY = 86_400_000;
+  const at = (ms: number) => new Date(ms).toISOString();
+  it('says the age, yellow only under 3 days, and "Age unknown" when no trusted source gave a date', () => {
+    should(ageLine(installPreview({ publishedAt: at(NOW - 2 * DAY) }), NOW)).eql({
+      text: 'Published 2 days ago',
+      fresh: true,
+    });
+    should(ageLine(installPreview({ publishedAt: at(NOW - 3 * DAY) }), NOW)).eql({
+      text: 'Published 3 days ago',
+      fresh: false,
+    });
+    // Unknown is yellow only when the item waits as if it were new.
+    should(ageLine(installPreview(), NOW)).eql({ text: 'Age unknown', fresh: false });
+    should(ageLine(installPreview({ waitsUntil: at(NOW + 3 * DAY) }), NOW)).eql({ text: 'Age unknown', fresh: true });
+  });
+  it('words the install button for a waiting item, and for none that is not waiting', () => {
+    should(waitLine(installPreview({ waitsUntil: at(NOW + 2 * DAY) }), NOW)).equal('Opens in 2 days');
+    should(waitLine(installPreview({ waitsUntil: at(NOW - 1) }), NOW)).be.null();
+    should(waitLine(installPreview(), NOW)).be.null();
+  });
+  it('sends install before the wait only when asked and only for an item that waits', () => {
+    const waiting = installPreview({ waitsUntil: at(NOW + DAY), secrets: [] });
+    should(installRequest(waiting, {}, true)).eql({
+      previewId: PREVIEW_ID,
+      secretBindings: {},
+      installBeforeWait: true,
+    });
+    should(installRequest(waiting, {})).eql({ previewId: PREVIEW_ID, secretBindings: {} });
+    should(installRequest(installPreview({ secrets: [] }), {}, true)).eql({
+      previewId: PREVIEW_ID,
+      secretBindings: {},
     });
   });
 });

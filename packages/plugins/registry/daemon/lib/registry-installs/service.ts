@@ -59,6 +59,7 @@ import {
   registryItemReview,
   registryItemWarnings,
   registrySecretPlaceholders,
+  stillWaiting,
   installHarnessFacts,
   installHarnessOfKey,
   newDiffBudget,
@@ -87,6 +88,8 @@ import {
 } from '../project-mcp-document.ts';
 import { type EditedHashes, editedView, editedWords, hasEdits, NO_EDITS, sameEdits } from './edited.ts';
 import { conservativeChanges } from './conservative-changes.ts';
+import { observationKeyOf, safetySignals, type InventoryItem } from './safety.ts';
+import { FirstSeenLedger, type FirstSeenStore } from './first-seen.ts';
 import {
   mcpAsInstalled,
   setupOfProjectEntry,
@@ -103,6 +106,9 @@ import {
   withPref,
 } from './prefs.ts';
 import { RegistryPreviews, type HeldPreview } from './previews.ts';
+import { carriesCode, withWithdrawn } from '../pulls/service.ts';
+import { knownWithdrawal, withFloor } from '../pulls/decision.ts';
+import { EMPTY_REGISTRY_PULLS, type RegistryPullsState, type RegistryPullsStore } from '../pulls/state.ts';
 import { RegistryOpenedLinks } from './opened-links.ts';
 import type { RegistryLinkOpenRequest, RegistryLinkOpened, RegistryLinkInstallPreviewRequest } from '../boundary.ts';
 import { provenanceVersion } from '../../../contract/wire/provenance-words.ts';
@@ -127,7 +133,19 @@ export interface RegistryInstallServiceDeps {
   readonly store: RegistryInstallStore;
   /** Stay and skip: what the person chose about future versions. Apart from the store, which stays at version 1. */
   readonly prefs: RegistryInstallPrefsStore;
+  /**
+   * When this daemon first saw an item nobody dated (its own state file): the 3-day wait counts from there, so it ends.
+   * Absent means every look is a first look.
+   */
+  readonly firstSeen?: FirstSeenStore;
   readonly parts?: RegistryPartInstalls;
+  /** Withdrawn items and blocked publishers. Without it nothing is withdrawn or blocked. */
+  readonly pulls?: RegistryPullsStore;
+  /**
+   * Called inside the install's own turn once an install from a registry list is committed, so a withdrawal the list has
+   * explicitly lifted is recorded and its hold released. A failure here never undoes the install.
+   */
+  readonly relisted?: () => Promise<void>;
   readonly publicReader?: RegistryPublicReader;
   /** Registered targets, independent of Skills and MCP being enabled. */
   packageTargets?(): Promise<{
@@ -143,6 +161,11 @@ export interface RegistryInstallServiceDeps {
     ItemRuntime,
     'runtimes' | 'profiles' | 'storedComponent' | 'propose' | 'apply' | 'installRegistryItem' | 'mcpUse'
   >;
+  /**
+   * Every skill and MCP setup this machine has from any path (registry installs, hand-made, project files): kind and
+   * name only. Used for the look-alike check; absent means only the install records are compared.
+   */
+  inventory?(): Promise<readonly InventoryItem[]>;
   /** The NAMES of the secrets this machine holds. Never a value. */
   secretNames(): Promise<ReadonlySet<string>>;
   now(): number;
@@ -227,6 +250,7 @@ const UNBOUND_NOTE = (placeholder: string): string =>
 export class RegistryInstallService {
   readonly #previews: RegistryPreviews;
   readonly #openedLinks: RegistryOpenedLinks;
+  readonly #firstSeen: FirstSeenLedger | undefined;
   /** Applies and removes take turns: each reads the state, writes files, and writes the state back. */
   #turn: Promise<unknown> = Promise.resolve();
 
@@ -236,6 +260,7 @@ export class RegistryInstallService {
   ) {
     this.#previews = previews;
     this.#openedLinks = new RegistryOpenedLinks(deps);
+    this.#firstSeen = deps.firstSeen === undefined ? undefined : new FirstSeenLedger(deps.firstSeen);
   }
 
   /** The live committed source; reading it never exposes a provider's staged writes. */
@@ -260,8 +285,16 @@ export class RegistryInstallService {
   async list(): Promise<RegistryInstallList> {
     const state = await this.deps.store.read();
     const { prefs, damaged } = await this.#readPrefsForList();
+    // A damaged pulls file hides nothing: the list is complete, and shows no withdrawals until it is restored.
+    const pulls = await this.deps.pulls?.read().catch(() => EMPTY_REGISTRY_PULLS);
     return {
-      installs: await Promise.all(state.installs.map(record => this.#view(record, prefs.installs[record.installId]))),
+      installs: await Promise.all(
+        state.installs.map(async record =>
+          pulls === undefined
+            ? await this.#view(record, prefs.installs[record.installId])
+            : withWithdrawn(await this.#view(record, prefs.installs[record.installId]), pulls),
+        ),
+      ),
       ...(damaged === undefined ? {} : { note: damaged }),
     };
   }
@@ -323,6 +356,7 @@ export class RegistryInstallService {
       target: record.target,
       destination: record.destination,
       ...(record.parts !== undefined && (await this.#parts().removed(record.parts)) ? { removed: true as const } : {}),
+      ...(record.parts?.some(receipt => receipt.part.kind === 'plugin') === true ? { codePlugin: true as const } : {}),
       secretBindings: record.secretBindings,
       ...(pref?.hold === undefined ? {} : { hold: pref.hold }),
       ...(pref?.skippedVersion === undefined ? {} : { skippedVersion: pref.skippedVersion }),
@@ -340,6 +374,15 @@ export class RegistryInstallService {
     }
   }
 
+  /** What the machine has by kind and name, or nothing when it cannot be read: a signal must never block a review. */
+  async #inventory(): Promise<readonly InventoryItem[]> {
+    try {
+      return (await this.deps.inventory?.()) ?? [];
+    } catch {
+      return [];
+    }
+  }
+
   /** Verify in the contract's order and answer the review. Writes nothing, changes no state. */
   async preview(
     scope: RegistryInstallScope,
@@ -353,8 +396,14 @@ export class RegistryInstallService {
     // 1. The signature: the manifest was signed by the machine it names.
     const manifest = await verifySignedRegistryManifest(this.deps.crypto, request.signedManifest);
     if (!manifest.ok) return refuse('registry_signature_invalid', manifest.reason);
+    // 1b. A withdrawn item cannot be installed again, whatever version is asked for.
+    if (manifest.value.withdrawn.some(entry => entry.itemId === item.itemId))
+      return refuse(
+        'registry_item_withdrawn',
+        `${item.name} was withdrawn by the publisher, so it cannot be installed again.`,
+      );
     // 2. The item is exactly the version, kind, name and bytes the manifest lists, or one the signed list offers.
-    const digest = await this.#verifiedDigest(request, manifest.value);
+    const { digest, publishedAt } = await this.#verifiedDigest(request, manifest.value);
     const provenance: RegistryProvenance = {
       source: 'registry',
       publisher: manifest.value.publisher,
@@ -367,7 +416,16 @@ export class RegistryInstallService {
       version: item.itemVersion,
       digest,
     };
-    return await this.#preparePreview(scope, request, caller, item, provenance, manifest.value.revision, publicDoor);
+    return await this.#preparePreview(
+      scope,
+      request,
+      caller,
+      item,
+      provenance,
+      manifest.value.revision,
+      publicDoor,
+      publishedAt,
+    );
   }
 
   /** Fetches a public locator through the daemon's guarded reader, then uses the ordinary review and transaction. */
@@ -392,7 +450,16 @@ export class RegistryInstallService {
         caller,
         { fetchedFrom: read.fetchedFrom, ...(read.queryOmitted === true ? { queryOmitted: true } : {}) },
       );
-    return await this.#preparePreview(scope, request, caller, read.item, read.provenance, 0, { review: read.review });
+    return await this.#preparePreview(
+      scope,
+      request,
+      caller,
+      read.item,
+      read.provenance,
+      0,
+      { review: read.review },
+      read.publishedAt,
+    );
   }
 
   async openPublic(locator: RegistryPublicLocator): Promise<RegistryPublicOpened> {
@@ -415,9 +482,17 @@ export class RegistryInstallService {
     caller: RegistryCaller,
   ): Promise<RegistryInstallPreview> {
     const held = this.#openedLinks.get(request.openedId, caller.id);
-    return await this.#preparePreview(scope, request, caller, held.bundle.item, held.provenance, 0, {
-      expiresAt: held.expiresAt,
-    });
+    return await this.#preparePreview(
+      scope,
+      request,
+      caller,
+      held.bundle.item,
+      held.provenance,
+      0,
+      { expiresAt: held.expiresAt },
+      // The publisher's own machine signed when it issued this copy: the nearest thing a link has to a publish date.
+      held.bundle.signedLink.link.issuedAt,
+    );
   }
 
   async #preparePreview(
@@ -433,6 +508,7 @@ export class RegistryInstallService {
       readonly queryOmitted?: true;
       readonly expiresAt?: number;
     },
+    publishedAt?: string,
   ): Promise<RegistryInstallPreview> {
     const fetched = publicDoor?.fetchedFrom === undefined ? undefined : sourceAddress(publicDoor.fetchedFrom);
     const queryOmitted =
@@ -451,7 +527,7 @@ export class RegistryInstallService {
     const state = await this.deps.store.read();
     const allowOlder = request.allowOlder === true;
     // 3–5. The publisher pin, the revision, the version.
-    const judged = judgeProvenance(state, provenance, revision, target, allowOlder);
+    const judged = await this.#judge(state, item, provenance, revision, target, allowOlder);
     // 6. The bundle's own rules for this kind and this target.
     await this.#bundleRules(item, target, publicDoor !== undefined);
     // 7. The target is one this machine knows.
@@ -477,6 +553,22 @@ export class RegistryInstallService {
       parts?.parts.some(part => part.view.trustedSourceOnly === true)
     )
       refuse('registry_not_installable', 'This part requires a trusted source; install it from a registry you joined.');
+    // A signed export reached through the public door keeps the public wait: the door decides, not the signature.
+    const throughPublicDoor = provenance.source === 'registry' && publicDoor !== undefined;
+    const observation = observationKeyOf(provenance, throughPublicDoor, publishedAt);
+    const signals = safetySignals({
+      provenance,
+      itemKind: item.kind,
+      installed: state.installs,
+      inventory: await this.#inventory(),
+      publicDoor: throughPublicDoor,
+      publishedAt,
+      // An undated public item waits 3 days from when THIS daemon first saw that exact source, item, version and digest.
+      ...(observation === undefined || this.#firstSeen === undefined
+        ? {}
+        : { firstSeenAt: await this.#firstSeen.observe(await this.#hash(observation), this.deps.now()) }),
+      now: this.deps.now(),
+    });
     const placeholders = [
       ...new Set([
         ...registrySecretPlaceholders(item),
@@ -499,6 +591,7 @@ export class RegistryInstallService {
         provenance,
         revision,
         ...(publicDoor === undefined ? {} : { publicDoor: true }),
+        ...(signals.waitsUntil === undefined ? {} : { waitsUntil: signals.waitsUntil }),
         ...(mcpUse === undefined ? {} : { mcpUse }),
         target,
         allowOlder,
@@ -517,6 +610,8 @@ export class RegistryInstallService {
       ...(mcpUse === undefined ? {} : { mcpUse }),
       target,
       destination: resolved.destination.words,
+      ...(signals.publishedAt === undefined ? {} : { publishedAt: signals.publishedAt }),
+      ...(signals.waitsUntil === undefined ? {} : { waitsUntil: signals.waitsUntil }),
       review: [
         ...(publicDoor?.review ?? registryItemReview(item)),
         ...(fetched === undefined ? [] : [{ label: 'Fetched from', text: fetched.url, document: false }]),
@@ -540,6 +635,7 @@ export class RegistryInstallService {
               },
             ]),
         ...registryItemWarnings(item),
+        ...signals.warnings,
         ...(parts?.parts.flatMap(part => part.view.warnings) ?? []),
       ],
       ...(replaces === undefined
@@ -594,6 +690,11 @@ export class RegistryInstallService {
           'That preview ran out of time. Preview the item again and look it over.',
         );
       const held = lookup.preview;
+      if (stillWaiting(held.waitsUntil, this.deps.now()) && request.installBeforeWait !== true)
+        return refuse(
+          'registry_waiting',
+          'This public item is under 3 days old, so it waits. Nothing was installed. Choose "Download now" to get it before then.',
+        );
       if (held.target.scope !== scope)
         return refuse(
           'registry_preview_unknown',
@@ -605,7 +706,9 @@ export class RegistryInstallService {
       this.#bindingsAreValid(held, request.secretBindings, names);
       // The machine may have moved on since the review: judge again against what is true now.
       const state = await this.deps.store.read();
-      const judged = judgeProvenance(state, held.provenance, held.revision, held.target, held.allowOlder);
+      // The write boundary: what was true at the review (not withdrawn, publisher not blocked) is judged again against what
+      // is true NOW, in the same queue a block and a withdrawal report take their turn in.
+      const judged = await this.#judge(state, held.item, held.provenance, held.revision, held.target, held.allowOlder);
       if (held.predecessorInstallId !== (judged.replaces?.installId ?? null))
         refuse('registry_install_conflict', 'This changed since you read it. Open it again.');
       await this.#bundleRules(held.item, held.target, held.publicDoor === true);
@@ -633,6 +736,7 @@ export class RegistryInstallService {
           key: resolved.destination.key,
           files: written.files,
           secretBindings: request.secretBindings,
+          ...(held.provenance.source === 'registry' ? { listedAtRevision: held.revision } : {}),
           ...(parts === undefined ? {} : { parts: [...parts] }),
           ...(held.item.kind === 'tool' || held.item.kind === 'plugin' ? { package: held.item.package } : {}),
           ...(resolved.root === undefined ? {} : { root: resolved.root }),
@@ -667,7 +771,21 @@ export class RegistryInstallService {
             );
       this.#previews.consume(held.previewId);
       await this.#dropPrefs(replaces?.installId);
-      return result;
+      // The install already says which list it came from; this only finishes the withdrawal record. If that fails the install
+      // stands, the person is told, and the next start finishes it from the install's own record.
+      const unfinished = await this.deps.relisted?.().then(
+        () => false,
+        () => true,
+      );
+      return unfinished === true
+        ? {
+            ...result,
+            notes: [
+              ...result.notes,
+              'The publisher’s withdrawal could not be lifted yet. It is finished when this machine starts again, and the plugin stays stopped until then.',
+            ],
+          }
+        : result;
     });
   }
 
@@ -710,12 +828,15 @@ export class RegistryInstallService {
    * the list is for this registry at this revision, and the item is exactly a version it offers — a retired
    * version is not on the list, so it is refused here.
    */
-  async #verifiedDigest(request: RegistryInstallPreviewRequest, manifest: SharedRegistryManifest): Promise<string> {
+  async #verifiedDigest(
+    request: RegistryInstallPreviewRequest,
+    manifest: SharedRegistryManifest,
+  ): Promise<{ readonly digest: string; readonly publishedAt: string }> {
     const { item } = request;
     const current = manifest.items.find(candidate => candidate.itemId === item.itemId);
     if (current === undefined || current.version === item.itemVersion) {
       const line = await verifyRegistryItem(this.deps.crypto, manifest, item);
-      return line.ok ? line.value.digest : refuse('registry_item_mismatch', line.reason);
+      return line.ok ? line.value : refuse('registry_item_mismatch', line.reason);
     }
     if (request.signedVersions === undefined)
       return refuse(
@@ -729,11 +850,48 @@ export class RegistryInstallService {
       request.signedVersions,
       item,
     );
-    if (offered.ok) return offered.value.digest;
+    if (offered.ok) return offered.value;
     return refuse(
       offered.refusal === 'signature_invalid' ? 'registry_signature_invalid' : 'registry_item_mismatch',
       offered.reason,
     );
+  }
+
+  /**
+   * Steps 3–5 against the whole truth this machine holds: the install ledger AND what it knows of pulled items. The revision
+   * floor is the newer of the two records, a withdrawal it already knows refuses the item unless a newer signed list brought
+   * it back, and a publisher the person blocked brings no new code plugin. Used by the review and again by the write.
+   */
+  async #judge(
+    state: RegistryInstallState,
+    item: RegistryReviewItem,
+    provenance: RegistryProvenance,
+    revision: number,
+    target: RegistryInstallTarget,
+    allowOlder: boolean,
+  ): Promise<ReturnType<typeof judgeProvenance>> {
+    const pulls = await this.#pullsOf(item, provenance);
+    if (knownWithdrawal(pulls, provenance, revision))
+      refuse(
+        'registry_item_withdrawn',
+        `${item.name} was withdrawn by the publisher, so it cannot be installed again.`,
+      );
+    const blocked =
+      provenance.source === 'public' || !carriesCode(item) ? undefined : pulls.blocked[provenance.publisher];
+    if (blocked !== undefined)
+      refuse(
+        'registry_publisher_blocked',
+        `You blocked plugins from ${blocked.name}, so ${item.name} was not installed. Unblock them in Settings › Registries to install it.`,
+      );
+    return judgeProvenance(withFloor(state, pulls), provenance, revision, target, allowOlder);
+  }
+
+  /** The pulls record. A damaged one refuses a code plugin rather than guesses; anything else is judged without it. */
+  async #pullsOf(item: RegistryReviewItem, provenance: RegistryProvenance): Promise<RegistryPullsState> {
+    if (this.deps.pulls === undefined || provenance.source === 'public') return EMPTY_REGISTRY_PULLS;
+    return carriesCode(item)
+      ? await this.deps.pulls.read()
+      : await this.deps.pulls.read().catch(() => EMPTY_REGISTRY_PULLS);
   }
 
   /** The recorded path every file of a skill at this destination starts with. */
@@ -1479,6 +1637,11 @@ export class RegistryInstallService {
 
   async #hash(text: string): Promise<string> {
     return hexOf(await this.deps.crypto.sha256(new TextEncoder().encode(text)));
+  }
+
+  /** Runs `work` in the one queue installs, removals, withdrawal reports and blocks all take their turn in. */
+  exclusive<T>(work: () => Promise<T>): Promise<T> {
+    return this.#inTurn(work);
   }
 
   async #inTurn<T>(work: () => Promise<T>): Promise<T> {

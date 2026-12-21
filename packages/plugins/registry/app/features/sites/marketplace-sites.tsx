@@ -1,15 +1,16 @@
 /** One pasted address, followed by the public sites this machine reads for Find. */
 import { useEffect, useId, useRef, useState } from 'react';
 import { Badge, Button, Loading, readPress } from '@ferretry/app/ui';
-import { REGISTRY_SITE_ADDRESS_MAX, type RegistrySite } from '../../../contract/wire/registry-site.ts';
+import { REGISTRY_SITE_ADDRESS_MAX, type RegistrySite, type SiteOffers } from '../../../contract/wire/registry-site.ts';
 import { useDaemonClient } from '../../lib/client-context.tsx';
 import type { DaemonConnection } from '../../lib/machine.ts';
 import { relativeWords } from '../../shell.ts';
 import { FailureLine } from '../registries/registry-parts.tsx';
 import type { RegistryClientFactory } from '../registries/registries-api.ts';
 import { secondTicker, useClock } from '../shared/use-clock.ts';
-import { addSite, listSites, removeSite } from './sites-api.ts';
+import { addSite, listSites, removeSite, siteOffers } from './sites-api.ts';
 import { siteFailure } from './sites-model.ts';
+import { WillInstallList } from './will-install-list.tsx';
 
 const now = (): Date => new Date();
 type Read =
@@ -38,6 +39,8 @@ export function MarketplaceSites({
   /** The address the daemon refused: Add stays grey until the address changes. */
   const [refused, setRefused] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  /** What the pasted address offers, read once and shown before it is added. */
+  const [offers, setOffers] = useState<SiteOffers | null>(null);
   const clock = useClock(now, secondTicker, read.kind === 'ready' && read.sites.length > 0);
   useEffect(() => {
     void revision;
@@ -70,9 +73,14 @@ export function MarketplaceSites({
     setFailure(null);
     try {
       const client = await createClient(connection);
+      if (id === undefined && offers === null) {
+        setOffers(await siteOffers(client, address));
+        return;
+      }
       if (id === undefined) {
         await addSite(client, address);
         setAddress('');
+        setOffers(null);
       } else {
         await removeSite(client, id);
         setRemoving(null);
@@ -120,20 +128,50 @@ export function MarketplaceSites({
             onChange={event => {
               setAddress(event.target.value);
               setFailure(null);
+              setOffers(null);
             }}
             data-site-address=""
           />
-          <Button
-            type="submit"
-            variant="primary"
-            busy={busy === 'add'}
-            busyLabel="Adding…"
-            disabled={busy !== null || address.trim() === '' || address === refused}
-            data-site-add=""
-          >
-            Add
-          </Button>
+          {offers === null ? (
+            <Button
+              type="submit"
+              variant="primary"
+              busy={busy === 'add'}
+              busyLabel="Reading…"
+              disabled={busy !== null || address.trim() === '' || address === refused}
+              data-site-add=""
+            >
+              See what it offers
+            </Button>
+          ) : null}
         </div>
+        {offers === null ? null : (
+          <>
+            <WillInstallList offers={offers} />
+            {offers.added ? (
+              <p className="m-0 text-cell text-muted" data-site-already="">
+                This site is already added.
+              </p>
+            ) : null}
+            <div className="flex flex-wrap gap-xs">
+              {offers.added ? null : (
+                <Button
+                  type="submit"
+                  variant="primary"
+                  busy={busy === 'add'}
+                  busyLabel="Adding…"
+                  disabled={busy !== null}
+                  data-site-confirm=""
+                >
+                  Add this list
+                </Button>
+              )}
+              <Button type="button" disabled={busy !== null} onClick={() => setOffers(null)} data-site-cancel="">
+                {offers.added ? 'Close' : 'Cancel'}
+              </Button>
+            </div>
+          </>
+        )}
         {failure === null ? null : <FailureLine sentence={failure} />}
       </form>
       <div className="flex flex-wrap items-center gap-xs">
