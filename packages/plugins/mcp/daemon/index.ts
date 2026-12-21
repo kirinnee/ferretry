@@ -635,10 +635,7 @@ export default implementDaemon(manifest, {
       },
       subscribers: {
         // A ferret that ended holds no wrapper credential any more (a stopped one is given a new one when it starts again).
-        'ferrets.changed': payload => {
-          const { ferret, state, gone } = payload as { ferret: string; state?: string; gone?: true };
-          if (gone === true || state === 'stopped') wrappers.revokeFerret(ferret);
-        },
+        'ferrets.changed': wrapping.ferretChanged,
       },
       hooks: {
         'ferret.changed': async ({ ferret, change }) => {

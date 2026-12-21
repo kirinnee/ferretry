@@ -115,6 +115,7 @@ export class WrapperLane {
   /** Pending while a wrapper is being ended on purpose (a sign-out): a start waits for it, so none starts beside the old one. */
   private ending: Promise<void> | undefined;
   private unconfirmed = false;
+  private retiring: Promise<boolean> | undefined;
 
   constructor(private readonly deps: WrapperLaneDeps) {
     this.port = deps.restored?.port;
@@ -151,9 +152,10 @@ export class WrapperLane {
   }
 
   /** The ferret ended (or its launch no longer holds this server): its credential stops opening anything. */
-  revoke(ferret: string, digest?: string): void {
+  revoke(ferret: string, digest?: string, version?: Pick<LaneGrant, 'launchId'>): void {
     for (const grant of this.grants.values()) {
       if (grant.ferret !== ferret || (digest !== undefined && grant.digest !== digest)) continue;
+      if (version !== undefined && grant.launchId !== version.launchId) continue;
       this.grants.delete(grant.digest);
       this.child?.send({ type: 'revoke', digest: grant.digest });
       this.deps.onChange?.();
@@ -315,6 +317,16 @@ export class WrapperLane {
     this.child = undefined;
   }
 
+  /** A changed upstream retires this lane permanently; a bounded refusal never authorizes a replacement. */
+  retire(): Promise<boolean> {
+    this.stopped = true;
+    this.retiring ??= this.signedOut().then(ended => {
+      if (!ended) this.retiring = undefined;
+      return ended;
+    });
+    return this.retiring;
+  }
+
   private start(): Promise<number | undefined> {
     const attempt = (async (): Promise<number | undefined> => {
       await this.ending;
@@ -372,6 +384,7 @@ export class WrapperLane {
       this.deps.onChange?.();
     }
     for (const grant of this.grants.values()) if (!grant.moved) child.send({ type: 'grant', digest: grant.digest });
+    child.send({ type: 'granted' });
     await this.pushToken();
     if (moved) this.deps.onBehind?.('moved');
     else if (healed) this.deps.onBehind?.('unparked');

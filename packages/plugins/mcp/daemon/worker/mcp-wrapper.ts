@@ -36,6 +36,7 @@ function emit(event: McpWrapperEvent): void {
 
 async function run(): Promise<void> {
   let proxy: WrapperProxy | undefined;
+  let granted = false;
   const handle = async (line: string): Promise<void> => {
     let parsed: unknown;
     try {
@@ -69,7 +70,18 @@ async function run(): Promise<void> {
           idleTimeout: IDLE_SECONDS,
           // A chunked body is read whole before any size check of ours: the server refuses it past the limit as it arrives.
           maxRequestBodySize: WRAPPER_MAX_BODY_BYTES,
-          fetch: request => own.handle(request),
+          // Listening precedes replay: a still-valid credential must not provoke the harness's own OAuth with a 401.
+          fetch: request =>
+            granted
+              ? own.handle(request)
+              : new Response(
+                  JSON.stringify({
+                    jsonrpc: '2.0',
+                    id: null,
+                    error: { code: -32_000, message: 'Ferretry is restoring this server. Reconnect shortly.' },
+                  }),
+                  { status: 503, headers: { 'content-type': 'application/json', 'retry-after': '1' } },
+                ),
         });
       } catch (error) {
         // The port is held by another process: say so (the daemon starts on another port) and leave. Nothing was handed over yet.
@@ -85,6 +97,7 @@ async function run(): Promise<void> {
     if (proxy === undefined) return;
     if (message.type === 'grant') proxy.grant(message.digest);
     else if (message.type === 'revoke') proxy.revoke(message.digest);
+    else if (message.type === 'granted') granted = true;
     else if (message.type === 'token') proxy.setToken(message.token, message.expiresAt);
     else proxy.unavailable(message.reason);
   };

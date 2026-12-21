@@ -56,6 +56,7 @@ export interface WrappersFeature {
   readonly wrappers: McpWrappers;
   readonly launch: McpLaunchWrappers;
   committed(ferret: string): Promise<void>;
+  ferretChanged(payload: unknown): Promise<void>;
   /** Says what the grants are checked against. Until it is called the sweep and the boot reconcile do nothing. */
   keep(keep: WrappersKeep): void;
   /** Restores the wrappers that still have a running ferret behind them (once, before the daemon listens). */
@@ -147,9 +148,11 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
     if (keeping === undefined) return;
     wrappers.heal();
     for (const [server, notice] of [...pendingBehind]) await announce(server, notice.reason).catch(() => undefined);
-    const grants = wrappers.grants();
-    if (grants.length === 0) return;
     const running = await keeping.running();
+    // The durable receipt is the authority even if the commit hook was missed. Promote before taking grant versions.
+    const affected = new Set(running.flatMap(current => promote(current)));
+    const attempts = launches.active(kernel.clock.nowMs());
+    const grants = wrappers.grants();
     const held = new Set(grants.map(grant => grant.ferret));
     const upstreams = new Map<string, string | undefined>();
     for (const server of new Set(grants.map(grant => grant.server))) {
@@ -166,11 +169,24 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
       running: new Set(running.map(ferret => ferret.id)),
       bound: await boundOf(running.filter(ferret => held.has(ferret.id))),
       upstreams,
+      attempts,
       launches: new Map(
         running.flatMap(ferret => (ferret.launchId === undefined ? [] : [[ferret.id, ferret.launchId] as const])),
       ),
     }))
-      wrappers.revokeGrant(ended.server, ended.ferret, ended.digest);
+      wrappers.revokeGrant(ended.server, ended.ferret, ended.digest, ended);
+    await ledger.settled();
+    for (const server of affected) await announce(server, 'moved');
+  };
+  const promote = (current: WrapperLaunch): readonly string[] => {
+    const committed = launches.commit(current);
+    if (committed === undefined) return [];
+    const affected = wrappers
+      .grants()
+      .filter(grant => grant.ferret === current.id)
+      .map(grant => grant.server);
+    wrappers.commit(current.id, committed.attempt, committed.launchId, committed.servers);
+    return affected;
   };
   const wrappers = new McpWrappers({
     onChange: () => ledger.changed(),
@@ -206,6 +222,22 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
   });
   return {
     wrappers,
+    ferretChanged: async payload => {
+      const { ferret, state, gone } = payload as { ferret: string; state?: string; gone?: true };
+      if (gone === true) {
+        launches.abandon(ferret);
+        wrappers.revokeFerret(ferret);
+      } else if (state === 'stopped') {
+        const grants = wrappers.grants().filter(grant => grant.ferret === ferret);
+        const current = (await keeping?.running())?.find(launch => launch.id === ferret)?.launchId;
+        const attempt = launches.active(kernel.clock.nowMs()).get(ferret);
+        for (const grant of grants) {
+          if (grant.launchId === undefined && grant.attempt !== undefined && grant.attempt === attempt) continue;
+          if (current !== undefined && grant.launchId === current) continue;
+          wrappers.revokeGrant(grant.server, ferret, grant.digest, grant);
+        }
+      }
+    },
     launch: {
       preparing: async subject => {
         const previous = (await keeping?.running())?.find(ferret => ferret.id === subject.ferret)?.launchId;
@@ -219,18 +251,9 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
     committed: async ferret => {
       const current = (await keeping?.running())?.find(launch => launch.id === ferret);
       if (current === undefined) return;
-      const committed = launches.commit(current);
-      if (committed !== undefined) {
-        const affected = new Set(
-          wrappers
-            .grants()
-            .filter(grant => grant.ferret === ferret)
-            .map(grant => grant.server),
-        );
-        wrappers.commit(ferret, committed.attempt, committed.launchId, committed.servers);
-        await ledger.settled();
-        for (const server of affected) await announce(server, 'moved');
-      }
+      const affected = new Set(promote(current));
+      await ledger.settled();
+      for (const server of affected) await announce(server, 'moved');
     },
     keep: next => {
       keeping = next;
