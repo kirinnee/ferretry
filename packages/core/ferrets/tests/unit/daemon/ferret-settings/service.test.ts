@@ -1071,6 +1071,19 @@ describe('FerretSettingsService: the request has an explicit life, and its slot 
     });
   });
 
+  it('a stop while the request is being admitted fails it as stopped: nothing is typed or queued, and the slot is free', async () => {
+    rig.onCheck = async () => {
+      rig.onCheck = undefined;
+      await service.observed({ ferret: SELF, state: 'stopped' });
+    };
+    await expect(service.change(SELF, 'f1', { model: 'haiku' }, 'r1')).rejects.toMatchObject({
+      failure: 'failed',
+      message: expect.stringContaining('ferret stopped'),
+    });
+    expect(rig.controlled).toEqual([]);
+    expect((await service.change(SELF, 'f1', { effort: 'low' }, 'r2')).outcome).toBe('applied');
+  });
+
   describe('after every terminal outcome the slot is free', () => {
     const nextWorks = async (): Promise<void> => {
       rig.refuse.clear();

@@ -9,11 +9,16 @@
  * ends at any moment in between finds the request waiting, and an apply that finds the pane busy looks once more after
  * putting the rest back, so no end of a turn is ever missed.
  *
- * ONE CHANGE AT A TIME. A ferret has at most one settings request, from the moment it is accepted until every step of it has
- * been applied, has failed, or the ferret stopped. While one is waiting or being applied a new one for that ferret is refused
- * at once. Requests are never folded, merged or replaced: every blocker in eight rounds of review came from joining a
+ * ONE CHANGE AT A TIME. A ferret has at most one settings request, from the moment it is accepted until it is DONE: every
+ * step applied, a step failed, it was refused while being admitted, it only held fast mode on, or the ferret stopped. While
+ * one is being admitted, waiting or being applied a new one for that ferret is refused at once. Requests are never folded, merged or replaced: every blocker in eight rounds of review came from joining a
  * request to one already waiting. The request applies whole and in its own order (model, then effort, then fast mode); a step
  * that fails fails the rest of THAT request with the step's reason.
+ *
+ * ONE LIFE, ONE RELEASER. A request has an explicit phase (`admitting` → `applying` | `queued` → `done`), never inferred from
+ * what is left to type: the slot is deleted only by the one path that makes a request `done`. An idle event meets a request
+ * that is still `admitting` and does nothing; a drain that puts steps back leaves it `queued` and keeps the slot; the caller
+ * releases only a request it never got past admission with.
  *
  * ONE ID PER REQUEST. A request id is checked once, against the runtime effect ledger's own lookup, before anything is held,
  * noticed, checked or written: an id the ledger holds is spent and is refused, so a finished id can neither replay an old
@@ -97,9 +102,16 @@ const isFailed = (outcome: Outcome): outcome is { readonly failed: unknown } =>
 const isQueued = (outcome: Outcome | 'held'): outcome is { readonly queued: readonly PlannedControl[] } =>
   typeof outcome === 'object' && 'queued' in outcome;
 
-/** The one settings request a ferret has: what is left of it, and the call (if any) still waiting to hear what became of it. */
+/**
+ * Where a request is: being admitted (id, validation, hold: nothing can be drained yet), applying (a drain holds its steps),
+ * queued (steps put back for the end of the turn) or done (the slot is gone).
+ */
+type Phase = 'admitting' | 'applying' | 'queued' | 'done';
+
+/** The one settings request a ferret has: where it is, what is left of it, and the call (if any) still waiting to hear what became of it. */
 interface Request {
   readonly caller: FerretId | undefined;
+  phase: Phase;
   /** The steps not typed yet, in order. Empty while a drain holds them, and once the request is over. */
   remaining: readonly PlannedControl[];
   waiter: ((outcome: Outcome) => void) | undefined;
@@ -140,12 +152,13 @@ export class FerretSettingsService {
     if (ferret === undefined) throw new RuntimeControlError('not_found', `no ferret ${target}`);
     // The ferret's one request is taken in the same tick it is looked for, so two calls cannot both pass.
     if (this.#requests.has(ferret)) throw new RuntimeControlError('refused', ALREADY_WAITING);
-    const request: Request = { caller, remaining: [], waiter: undefined, stopped: false };
+    const request: Request = { caller, phase: 'admitting', remaining: [], waiter: undefined, stopped: false };
     this.#requests.set(ferret, request);
     try {
       return await this.#change(target, ferret, request, change, requestId ?? this.ports.newRequestId());
     } finally {
-      this.#finish(ferret, request);
+      // Only a request that never got past admission (a refusal or a throw) is the caller's to release.
+      if (request.phase === 'admitting') this.#done(ferret, request);
     }
   }
 
@@ -168,6 +181,7 @@ export class FerretSettingsService {
     await this.#validate(caller, ferret, controls, held === undefined ? undefined : { action: 'fast', fast: true });
 
     const told = held === undefined ? true : await this.#hold(ferret, caller);
+    if (controls.length === 0) this.#done(ferret, request);
     const result = controls.length === 0 ? 'held' : await this.#apply(ferret, request, controls);
     if (result !== 'held' && isFailed(result)) throw result.failed;
     const waiting = isQueued(result) ? result.queued : [];
@@ -204,7 +218,7 @@ export class FerretSettingsService {
   async dropped(ferret: FerretId): Promise<void> {
     const request = this.#requests.get(ferret);
     if (request === undefined) return;
-    this.#requests.delete(ferret);
+    this.#done(ferret, request);
     request.stopped = true;
     const gone = request.remaining;
     request.remaining = [];
@@ -274,19 +288,23 @@ export class FerretSettingsService {
    * concurrent drain took gets its outcome from THAT drain.
    */
   async #apply(ferret: FerretId, request: Request, controls: readonly PlannedControl[]): Promise<Outcome> {
+    // A stop that came during admission already ended the request: nothing is written down for a ferret that is gone.
+    if (request.stopped) return { failed: new RuntimeControlError('failed', STOPPED) };
     const heard = new Promise<Outcome>(resolve => {
       request.waiter = resolve;
     });
+    request.phase = 'applying';
     request.remaining = controls;
     for (let round = 0; round < 2; round += 1) if ((await this.#drainOnce(ferret, request, false)) === 0) break;
     // What is still waiting for the pane is queued; what a concurrent drain holds is settled by that drain.
-    if (request.remaining.length > 0) this.#settle(request, { queued: request.remaining });
+    if (request.phase === 'queued') this.#settle(request, { queued: request.remaining });
     return await heard;
   }
 
-  /** The request is over when nothing of it is left to type; the ferret may then take a new one. */
-  #finish(ferret: FerretId, request: Request): void {
-    if (request.remaining.length === 0 && this.#requests.get(ferret) === request) this.#requests.delete(ferret);
+  /** The ONE release: the request is done and the ferret may take a new one (never another request's slot). */
+  #done(ferret: FerretId, request: Request): void {
+    request.phase = 'done';
+    if (this.#requests.get(ferret) === request) this.#requests.delete(ferret);
   }
 
   /** Tells the call waiting for the request what became of it; false when nobody waits (it is the journal's, then). */
@@ -316,6 +334,8 @@ export class FerretSettingsService {
    * steps were put back.
    */
   async #drainOnce(ferret: FerretId, request: Request, tellQueued: boolean): Promise<number> {
+    // A request still being admitted has nothing written down yet: it is its caller's, and no turn end can find it.
+    if (request.phase === 'admitting') return 0;
     const before = this.#lines.get(ferret) ?? Promise.resolve();
     const turn = before.then(async () => await this.#drainTaken(ferret, request, tellQueued));
     const end = turn.then(ended, ended);
@@ -324,7 +344,6 @@ export class FerretSettingsService {
       return await turn;
     } finally {
       if (this.#lines.get(ferret) === end) this.#lines.delete(ferret);
-      this.#finish(ferret, request);
     }
   }
 
@@ -332,6 +351,21 @@ export class FerretSettingsService {
     const taken = request.remaining;
     if (taken.length === 0) return 0;
     request.remaining = [];
+    request.phase = 'applying';
+    try {
+      return await this.#driveTaken(ferret, request, taken, tellQueued);
+    } finally {
+      // Whatever the drain did not put back is over, even when it threw: it is this drain's to end.
+      if (request.phase === 'applying') this.#done(ferret, request);
+    }
+  }
+
+  async #driveTaken(
+    ferret: FerretId,
+    request: Request,
+    taken: readonly PlannedControl[],
+    tellQueued: boolean,
+  ): Promise<number> {
     const applied: PlannedControl[] = [];
     let left: readonly PlannedControl[] = [];
     let failure: { readonly at: number; readonly error: unknown } | undefined;
@@ -356,6 +390,7 @@ export class FerretSettingsService {
       left = [];
     } else {
       request.remaining = left;
+      request.phase = 'queued';
       heard = tellQueued ? this.#settle(request, { queued: left }) : request.waiter !== undefined;
     }
     if (!heard) await this.#journalApplied(ferret, request, applied);

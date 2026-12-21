@@ -61,9 +61,13 @@ journalled as the caller that asked for it. A turn the turn watch reports twice 
 at again a few times (1 s apart) and then kept for the next turn end. A ferret that stops loses its request (it is in the
 daemon's memory, not on disk).
 
-**One change at a time.** A ferret has **one** settings request, from the moment it is accepted until every step of it has
-been applied, has failed, or the ferret stopped. While one is waiting or being applied, a new one for that ferret is
-**refused at once** (`a settings change is already waiting for this ferret; try again when it is applied`). Nothing is folded,
+**One change at a time.** A ferret has **one** settings request, from the moment it is accepted until it is **done**: every step
+applied, a step failed, it was refused while being admitted (a bad bundle, a spent id, a validation refusal), it only held
+fast mode on (no step to type), or the ferret stopped (the discard is recorded). The phase is explicit
+(`admitting` → `applying` | `queued` → `done`), never inferred from what is left to type, and one code path ends a request and
+frees the slot: a turn end that meets a request still being admitted does nothing, a drain that puts steps back leaves the
+request queued and the slot held, and the caller releases only a request that never got past admission. While one is being
+admitted, waiting or being applied, a new one for that ferret is **refused at once** (`a settings change is already waiting for this ferret; try again when it is applied`). Nothing is folded,
 merged or replaced: the request applies **whole and in its own order** (model, then effort, then fast mode), and a step that
 fails fails the rest of **that** request with the step's reason. Another ferret has its own request.
 
@@ -75,13 +79,15 @@ nothing is typed, the receipt is `held` and says so in one sentence, the owner g
 change goes ahead. Held asks are checked first, so a model with no fast mode is still refused in the harness's words.
 The hold sits at **the one runtime control every path goes through** (`FerretRuntimeControl.control`), not in the settings
 door: a ferret's `fast on` through the settings route, the `ferret_settings` tool **or the Runtimes write route**
-(`POST /v1/ferrets/:id/runtime`) is refused there (`409 runtime_control_refused`, a sentence naming the owner and the
-command) after the owner has been told; only a call with no ferret behind it applies it. The browser's own change is such a call.
+(`POST /v1/ferrets/:id/runtime`) is refused **at the runtime route** (`409 runtime_control_refused`, a sentence naming the owner and
+the command) after the owner has been told. The settings route and the `ferret_settings` tool do not answer 409 for it: they
+return a successful **held** receipt. Only a call with no ferret behind it applies it. The browser's own change is such a call.
 
 **A request id is one request, used once.** A call may name its request (`x-fy-request-id`). The id is checked **once, before
 anything else is done** — before the owner is told about a fast-on ask, before anything is checked or written, zero-control
 requests included — against the runtime's effect ledger (`FerretRuntimeControl.requestUsed`, asked with the request's first
-control id, which every request that did anything typed first): an id the ledger holds is refused with
+control id, which every request that typed anything typed first; a held-only request and a runtime no-op type nothing and so do
+not spend a ledger id): an id the ledger holds is refused with
 `request id <id> was already used; use a new id`, identical payload or not, so a finished id never replays an old effect and never
 conflicts. The settings service keeps no second record of spent ids. There is no retry-joining: a caller that is unsure whether
 its first call landed reads the ferret's state, or asks again under a new id.
