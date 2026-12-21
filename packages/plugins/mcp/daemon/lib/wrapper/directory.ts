@@ -48,11 +48,12 @@ export interface McpWrapperRestore {
   readonly url: string;
   readonly access: string;
   readonly port?: number;
-  readonly grants: readonly LaneGrant[];
+  readonly grants: readonly Omit<LaneGrant, 'version'>[];
 }
 
 /** One grant and its inspected version: the sweep can end that digest without touching a replacement. */
 export interface McpWrapperGrantView {
+  readonly version: number;
   readonly server: string;
   readonly ferret: string;
   readonly grantedAt: number;
@@ -68,18 +69,16 @@ export interface McpWrapperGrantView {
  */
 export class McpWrappers {
   private readonly lanes = new Map<string, WrapperLane>();
-  private readonly idleRetiring = new Set<string>();
 
   constructor(private readonly deps: McpWrappersDeps) {}
 
   /** The address the ferret calls the server at, or `undefined` when its wrapper is parked or cannot start. */
   async endpoint(request: McpWrapperRequest): Promise<string | undefined> {
     let lane = this.lanes.get(request.server);
-    if (lane !== undefined && (lane.upstream !== request.url || this.idleRetiring.has(request.server))) {
+    if (lane !== undefined && (lane.upstream !== request.url || lane.isStopped)) {
       if (!(await lane.retire())) return undefined;
       // Another caller may have completed this same retirement while we waited.
       if (this.lanes.get(request.server) !== lane) return await this.endpoint(request);
-      this.idleRetiring.delete(request.server);
       lane = undefined;
     }
     if (lane === undefined) lane = this.open(request.server, request.url, request.access);
@@ -113,7 +112,7 @@ export class McpWrappers {
   }
 
   /** One launch's grant on one server ends. */
-  revokeGrant(server: string, ferret: string, digest?: string, version?: Pick<LaneGrant, 'launchId'>): void {
+  revokeGrant(server: string, ferret: string, digest?: string, version?: Pick<LaneGrant, 'version'>): void {
     this.lanes.get(server)?.revoke(ferret, digest, version);
   }
 
@@ -124,6 +123,7 @@ export class McpWrappers {
         .grantList()
         .filter(grant => !grant.moved)
         .map(grant => ({
+          version: grant.version,
           server,
           ferret: grant.ferret,
           grantedAt: grant.grantedAt,
@@ -175,10 +175,8 @@ export class McpWrappers {
   async stopIdle(): Promise<void> {
     for (const [server, lane] of this.lanes)
       if (lane.grantList().length === 0) {
-        this.idleRetiring.add(server);
         if ((await lane.retire()) && this.lanes.get(server) === lane) {
           this.lanes.delete(server);
-          this.idleRetiring.delete(server);
         }
       }
     this.deps.onChange?.();
@@ -234,14 +232,13 @@ export class McpWrappers {
   stopAll(): void {
     for (const lane of this.lanes.values()) lane.stop();
     this.lanes.clear();
-    this.idleRetiring.clear();
   }
 
   private open(
     server: string,
     url: string,
     access: string,
-    restored?: { readonly port?: number; readonly grants: readonly LaneGrant[] },
+    restored?: { readonly port?: number; readonly grants: readonly Omit<LaneGrant, 'version'>[] },
   ): WrapperLane {
     const lane = new WrapperLane({
       upstream: url,

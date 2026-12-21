@@ -85,6 +85,19 @@ const call = async (address: string, body = '{"jsonrpc":"2.0","method":"tools/li
   });
 
 describe('the wrapper process', () => {
+  test('an incomplete replay exits after ten seconds even with stdin open; completed replay cancels that deadline', async () => {
+    const server = upstream(() => 'unused');
+    const stalled = await startWrapper(server.url, 0, true, false);
+    const completed = await startWrapper(server.url);
+    const completedAt = Date.now();
+    expect((await call(stalled.address)).status).toBe(503);
+    const result = await Promise.race([stalled.child.exited, Bun.sleep(11_000).then(() => 'still running')]);
+    expect(result).toBe(1);
+    await Bun.sleep(Math.max(0, 10_100 - (Date.now() - completedAt)));
+    expect(completed.child.exitCode).toBeNull();
+    expect((await call(completed.address)).status).toBe(401);
+  }, 15_000);
+
   test('a replacement answers 503 until restored grants are replayed, then accepts the same credential and rejects unknown ones', async () => {
     const token = tokenOf(5);
     const server = upstream(() => token);
