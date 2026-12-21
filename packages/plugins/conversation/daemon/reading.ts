@@ -332,7 +332,7 @@ export function buildReading(deps: {
     transcriptEvents: async (ferret, options) =>
       await guarded(async () => {
         await knownFerret(ferret);
-        return await reader.reads.transcriptEvents(ferret, options?.limit);
+        return await reader.reads.transcriptEvents(ferret, options?.limit, options?.strict);
       }),
     transcriptStamp: async ferret => await reader.stamp(ferret).catch(() => undefined),
     // The one shell call a ferret waits on, from the masked tail of its own transcript; any failure is "none" (Warden refuses).

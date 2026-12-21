@@ -150,8 +150,20 @@ interface FerretsApiAtBase {
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
 
-/** Preserve the pre-split surface; the approved trashPaths addition is exercised by the safe-trash tests. */
-const composedIsTheBaseInterface: Equal<FerretsApiAtBase, Omit<FerretsApi, 'trashPaths'>> = true;
+/** Pins the pre-split interface, excluding the additive trash methods (`trashPaths` is exercised by the safe-trash tests). */
+const composedIsTheBaseInterface: Equal<
+  FerretsApiAtBase,
+  Omit<
+    FerretsApi,
+    | 'trashPaths'
+    | 'worktreeTrashCandidates'
+    | 'checkWorktreeTrash'
+    | 'trashWorktree'
+    | 'listTrashed'
+    | 'restoreWorktree'
+    | 'purgeTrashed'
+  >
+> = true;
 
 test('FerretsApi is the interface it was before it was split into slices', () => {
   expect(composedIsTheBaseInterface).toBe(true);

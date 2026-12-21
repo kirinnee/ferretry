@@ -292,10 +292,17 @@ export class FakeRunner implements Runner {
     this.#named('formCapture', ferret);
     return this.#owns(handle, ferret) ? this.form : undefined;
   }
-  async formKey(handle: RunnerHandle, key: FormKey, ferret?: FerretId): Promise<void> {
+  async formKey(
+    handle: RunnerHandle,
+    key: FormKey,
+    ferret?: FerretId,
+    options?: Pick<RunnerStop, 'refuseOverPrompt'>,
+  ): Promise<void> {
     this.#named('formKey', ferret);
     this.#fail();
     if (!this.#owns(handle, ferret)) throw new FakeRunnerFailure({ kind: 'not_ready', why: 'exited' });
+    // This fake has no live screen to prove safe for an unattended stop.
+    if (options?.refuseOverPrompt === true) throw new FakeRunnerFailure({ kind: 'not_ready', why: 'dialog' });
     this.formKeys.push({ handle, key });
     this.onFormWrite({ key });
   }

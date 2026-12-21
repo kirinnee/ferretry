@@ -447,7 +447,13 @@ export interface Runner {
    * writes are (`kernel.act(terminal %n, 'keys')` by the runner itself, so a Vault hold types NOTHING). Rejects with a
    * {@link RunnerDeliveryFailure} as `deliver` does. Absent: the form cannot be driven.
    */
-  formKey?(handle: RunnerHandle, key: FormKey, ferret?: FerretId): Promise<void>;
+  formKey?(
+    handle: RunnerHandle,
+    key: FormKey,
+    ferret?: FerretId,
+    /** Must honor the existing unattended stop guard or refuse; never silently ignore this option. */
+    options?: Pick<RunnerStop, 'refuseOverPrompt'>,
+  ): Promise<void>;
   /**
    * Additive (live model switch): ONE row digit of {@link PICKER_KEYS} typed at the pane for a numbered model picker,
    * guarded exactly as {@link Runner.formKey} is. A SEPARATE member, never a widening of {@link FORM_KEYS}. Absent: a

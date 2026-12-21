@@ -48,6 +48,7 @@ class Pane {
   draft: string | undefined;
   /** Whether the fill's typing is drawn at all (a stalled pane draws it later, when the test says so). */
   draws = false;
+  typing = false;
   /** Whether an Enter submits the draft. */
   enterTakes = true;
   readonly typed: string[] = [];
@@ -78,6 +79,7 @@ class StrandedFerrets extends FakeFerrets {
           dead: false,
           promptReady: pane.draft === undefined,
           activeWork: false,
+          typing: pane.typing,
           ...(pane.draft === undefined ? {} : { draft: pane.draft }),
         }),
       heldAt: async text => ok(pane.draft !== undefined && pane.draft === text ? ('composer' as const) : undefined),
@@ -124,9 +126,9 @@ const settle = async (): Promise<void> => {
   for (let round = 0; round < 25; round += 1) await Bun.sleep(0);
 };
 
-async function rig(state: StatePort = memoryStatePort(CONVERSATION_STATE)) {
+async function rig(state: StatePort = memoryStatePort(CONVERSATION_STATE), mode: 'auto' | 'interactive' = 'auto') {
   const ferrets = new StrandedFerrets();
-  ferrets.add({ id: F1, state: 'idle' });
+  ferrets.add({ id: F1, state: 'idle', mode });
   ferrets.add({ id: F2, state: 'idle' });
   const clock = fixedClock(START);
   // The daemon half over the test's own state port, so the ledger can be read without asking the tracker to look.
@@ -251,4 +253,31 @@ describe('B187 a stranded direct send', () => {
     expect(ferrets.pane.typed).toHaveLength(typedBefore);
     await world.host.stop();
   });
+});
+
+test('an interactive ferrets own stranded send gets one Enter; a persons draft and a typing person get none', async () => {
+  for (const situation of ['ours', 'persons draft', 'person typing'] as const) {
+    const world = await rig(memoryStatePort(CONVERSATION_STATE), 'interactive');
+    try {
+      expect((await world.ferrets.get(F1))?.mode).toBe('interactive');
+      const row = await strandedSend(world, 'interactive-own');
+      const text = row?.matchText ?? MESSAGE;
+      await world.advance(11 * MINUTE);
+      world.ferrets.pane.draft = situation === 'persons draft' ? text + '\nMy unfinished draft' : text;
+      world.ferrets.pane.typing = situation === 'person typing';
+      const before = world.ferrets.pane.draft;
+      await world.advance(5 * MINUTE);
+      expect(world.ferrets.pane.submitted).toEqual(situation === 'ours' ? [text] : []);
+      if (situation === 'ours') {
+        expect(await world.stored('interactive-own')).toMatchObject({ fate: 'delivered' });
+        await world.advance(5 * MINUTE);
+        expect(world.ferrets.pane.submitted).toEqual([text]);
+      } else {
+        expect(world.ferrets.pane.draft).toBe(before);
+        expect((await world.stored('interactive-own'))?.fate).not.toBe('delivered');
+      }
+    } finally {
+      await world.host.stop();
+    }
+  }
 });
