@@ -59,7 +59,7 @@ export function parseTo(text: string): CopyRouteTo {
   return parsed.data;
 }
 
-export const fromText = (from: CopyRouteFrom): string =>
+const fromText = (from: CopyRouteFrom): string =>
   from.kind === 'command' ? `command:${from.program}` : `${from.kind}:${from.origin}`;
 export const toText = (to: CopyRouteTo): string =>
   to.kind === 'terminal'
