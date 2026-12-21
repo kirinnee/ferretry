@@ -115,15 +115,16 @@ describe('the machine speaks the ferret lines from its tail', () => {
     const gate = new Promise<void>(resolve => (open = resolve));
     const r = await rig({ gate });
     // 70 lines while the first is still being made: the voice's queue (64) refuses the last ones, so they are never said live.
-    r.feed.push(user(), said(Array.from({ length: 70 }, (_, index) => `<voice>Line ${index}.</voice>`).join(' ')));
+    r.feed.push(user(), said(Array.from({ length: 70 }, (_, index) => `<voice>${index}</voice>`).join(' ')));
     await r.run(400);
     open();
-    await r.run(240_000);
+    // Short lines and waits: every step here costs real time, and a unit test has 5 s of it.
+    await r.run(22_000);
     const live = r.spoken.length;
     expect(live).toBeLessThan(70);
     // The turn ends with the queue drained: the end-of-turn reading says exactly the refused lines, and nothing twice.
     r.feed.push(turn('end'));
-    await r.run(60_000);
+    await r.run(9_000);
     expect(r.spoken).toHaveLength(70);
     expect(new Set(r.spoken).size).toBe(70);
   });
