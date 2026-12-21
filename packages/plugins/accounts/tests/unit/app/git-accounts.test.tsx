@@ -6,6 +6,7 @@ import { list } from '../../support/app/accounts-fixtures.ts';
 import { mount, type Mounted } from '../../support/app/dom.ts';
 import { click, settle, typeInto } from '../../support/app/dom-form.ts';
 import { fakeClient } from '../../support/app/fake-client.ts';
+import { readGitAccounts } from '../../../app/features/accounts/accounts-api.ts';
 
 const mounted: Mounted[] = [];
 afterEach(async () => {
@@ -54,6 +55,47 @@ const surface = async (answer: unknown) => {
   await settle();
   return view;
 };
+
+it('passes quiet and owner-pressed read modes through to the Git listing', async () => {
+  const seen: (boolean | undefined)[] = [];
+  const client = {
+    call: async (_route: string, init?: { readonly quiet?: boolean }) => {
+      seen.push(init?.quiet);
+      return git;
+    },
+  };
+  await readGitAccounts(client as never, { quiet: true });
+  await readGitAccounts(client as never, { quiet: false });
+  await readGitAccounts(client as never);
+  expect(seen).toEqual([true, false, undefined]);
+});
+
+it('carries an owner-pressed Accounts retry to the Git read', async () => {
+  const seen: (boolean | undefined)[] = [];
+  let locked = true;
+  const client = {
+    call: async (route: string, init?: { readonly quiet?: boolean }) => {
+      if (route === 'GET /v1/accounts') {
+        if (locked && init?.quiet !== false)
+          throw Object.assign(new Error('step-up required'), { status: 403, code: 'grant_step_up_required' });
+        locked = false;
+        return list();
+      }
+      if (route === 'GET /v1/accounts/git-accounts') {
+        seen.push(init?.quiet);
+        return git;
+      }
+      throw new Error('unavailable');
+    },
+  };
+  const view = await mount(<AccountsSurface client={client as never} />);
+  mounted.push(view);
+  await settle();
+  await click(view.container.querySelector<HTMLElement>('[data-confirm-to-see] button'));
+  await settle();
+  expect(seen).toEqual([false]);
+  expect(view.container.querySelector('[data-accounts-git-row]')).not.toBeNull();
+});
 
 it('lists a Git account beside the saved ones, tagged Git, with its token facts and no value', async () => {
   const view = await surface(git);

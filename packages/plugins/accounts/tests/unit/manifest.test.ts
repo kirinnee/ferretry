@@ -14,6 +14,15 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
   allowed.some(each => JSON.stringify(each) === JSON.stringify(given));
 
 describe('accounts manifest', () => {
+  test('the combined Git listing is a person-only secrets.use read, like the existing listings', () => {
+    expect(routes.find(entry => entry.key === 'GET /v1/accounts/git-accounts')).toMatchObject({
+      minimum: 'operator',
+      caller: 'person',
+      capability: USE.secrets,
+      noStore: true,
+      audit: SKIP_READ,
+    });
+  });
   test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes, the archive and unarchive routes, the password generator and history routes, the health route, the Git accounts view route and the four copy-save routes", () => {
     expect(routes).toHaveLength(74);
   });

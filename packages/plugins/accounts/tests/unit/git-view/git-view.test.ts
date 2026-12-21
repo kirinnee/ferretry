@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
-import { ferret, testHost } from '@ferretry/kernel/testing';
+import { device, ferret, testHost } from '@ferretry/kernel/testing';
 import { implementDaemon, definePlugin } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 import {
@@ -106,6 +106,19 @@ async function host(plugins: readonly unknown[]) {
 }
 
 describe('GET /v1/accounts/git-accounts', () => {
+  it('shows Git accounts to a device with secrets.use and no configure grant', async () => {
+    const h = await host([accounts, taker(() => ({ available: true, accounts: [account] }))]);
+    try {
+      const read = await h.request('GET', '/v1/accounts/git-accounts', {
+        as: device('read-only-phone', ['secrets.use']),
+      });
+      expect(read.status).toBe(200);
+      expect(GitAccountsViewSchema.parse(read.json()).accounts[0]?.login).toBe('octo');
+      expect((await h.request('GET', '/v1/accounts/git-accounts', { as: device('no-secrets', []) })).status).toBe(403);
+    } finally {
+      await h.stop();
+    }
+  });
   it('answers what Git accounts gave, parsed by the strict schema', async () => {
     const h = await host([accounts, taker(() => ({ available: true, accounts: [account] }))]);
     try {
