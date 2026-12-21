@@ -565,7 +565,6 @@ export function buildBrowsers(
     close: machineWindow.close,
     control: machineWindow.control,
     pageOf: (ask, control) => changePageOf({ browser: pages, act: kernel.act, adapter: target.adapter })(ask, control),
-    guide: () => identityGuide,
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
   };
   const tools = new BrowserTools({

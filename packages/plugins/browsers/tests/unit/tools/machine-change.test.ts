@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { PageLifetime } from '../../../daemon/pages/lifetime.ts';
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { BrowserChangeValues, BrowserLoginFacts } from '../../../contract/port.ts';
@@ -107,17 +109,6 @@ function site(
       };
       return page;
     },
-    guide: () => ({
-      identityFor: async () => ({ none: true }),
-      names: async () => [],
-      next: async () => ({ do: 'none' }),
-      beginSignIn: async () => {
-        leases.push('begin');
-        return options.refuse === undefined
-          ? { release: () => void leases.push('release') }
-          : { refused: options.refuse };
-      },
-    }),
     sleep: async () => undefined,
   };
   return { ports, typed, opened, closed, leases };
@@ -245,7 +236,7 @@ describe('the change window', () => {
     const answer = await machineChange(w.ports, ask(values()));
     should(answer.status).equal('stopped');
     should(w.closed).eql(['win0']);
-    should(w.leases).eql(['begin', 'release']);
+    should(w.leases).eql([]);
   });
 });
 
@@ -328,36 +319,78 @@ describe('the fresh sign-in that proves it', () => {
 });
 
 describe('the page seam (changePageOf)', () => {
-  const ORIGIN = `https://${HOST}`;
-  const adapter = (over: { observe?: unknown; type?: string } = {}) => {
+  const ORIGIN = 'https://site.example';
+  function seam(over: { observe?: unknown; type?: string; top?: string; facts?: BrowserLoginFacts } = {}) {
     const wrote: unknown[] = [];
-    return {
-      wrote,
-      observe: async () => over.observe ?? { ok: true, facts: { kind: 'page', origin: ORIGIN, fields: [] } },
-      type: async (_ferret: string, _target: unknown, typedValues: unknown, submit: boolean) => {
+    const lifetime = new PageLifetime();
+    const liveFacts = over.facts ?? FORM;
+    const guarded = {
+      document: async () => 'doc',
+      host: async () => HOST,
+      origin: async () => over.top ?? ORIGIN,
+      login: async () => liveFacts,
+    };
+    const browser = {
+      pageLifetime: () => lifetime,
+      status: async () => ({ pages: [{ id: 'win0', identity: 'work' }] }),
+      actOnPage: async (
+        _session: unknown,
+        _page: unknown,
+        _action: unknown,
+        guard?: (page: typeof guarded) => Promise<unknown>,
+      ) => {
+        const after = await guard?.(guarded);
+        if (typeof after === 'function') await after(guarded);
+        return { result: {} };
+      },
+    };
+    const adapter = {
+      observe: async () =>
+        over.observe ?? {
+          ok: true,
+          facts: {
+            kind: 'page',
+            pageId: 'win0',
+            origin: ORIGIN,
+            secure: true,
+            navigationId: 'doc',
+            fields: [0, 1, 2].map(index => ({
+              fieldId: 'box' + String(index),
+              frameOrigin: ORIGIN,
+              field: { formActionOriginDigest: createHash('sha256').update(ORIGIN).digest('hex') },
+            })),
+          },
+        },
+      type: async (_ferret: unknown, _target: unknown, typedValues: unknown, submit: boolean) => {
         wrote.push({ typedValues, submit });
         return over.type ?? 'typed';
       },
     };
-  };
-  const pageWith = (a: ReturnType<typeof adapter>) =>
-    changePageOf({ browser: {} as never, act: (async () => ({ ok: true })) as never, adapter: a as never })(
+    const act = async (_target: unknown, _op: unknown, work: () => Promise<unknown>) => ({
+      ok: true,
+      value: await work(),
+    });
+    const page = changePageOf({ browser: browser as never, act: act as never, adapter: adapter as never })(
       { ferret: 'f1', page: 'win0', identity: 'work', host: HOST, url: URL_OK },
-      {} as RecoveryControl,
+      { lifetime, guard: () => undefined } as unknown as RecoveryControl,
     );
-
-  it("should write only through the page input target, re-finding the boxes on the window's own origin", async () => {
-    const a = adapter();
-    const result = await pageWith(a).type(
-      snapshot(FORM),
-      [
-        { selector: '#old', text: OLD },
-        { selector: '#new', text: NEW },
-      ],
-      true,
-    );
-    should(result).equal('typed');
-    should(a.wrote).eql([
+    return { page, wrote };
+  }
+  it('binds the original read and writes its exact document and nodes through the input target', async () => {
+    const w = seam();
+    const original = await w.page.read(['octo']);
+    should(original).not.be.undefined();
+    should(
+      await w.page.type(
+        original as RecoverySnapshot,
+        [
+          { selector: '#old', text: OLD },
+          { selector: '#new', text: NEW },
+        ],
+        true,
+      ),
+    ).equal('typed');
+    should(w.wrote).eql([
       {
         typedValues: [
           { field: 'box0', text: OLD },
@@ -366,25 +399,46 @@ describe('the page seam (changePageOf)', () => {
         submit: true,
       },
     ]);
+    await w.page.navigate(URL_OK);
+    should(await w.page.navigate('https://evil.example').catch(() => 'refused')).equal('refused');
   });
-
-  it('should refuse when the boxes cannot be found, or the page is no longer on this origin', async () => {
-    const lost = adapter({ observe: { ok: false, reason: 'target_gone' } });
-    should(await pageWith(lost).type(snapshot(FORM), [{ selector: '#new', text: NEW }], true)).equal('refused');
-    const moved = adapter({
-      observe: { ok: true, facts: { kind: 'page', origin: 'https://evil.example', fields: [] } },
-    });
-    should(await pageWith(moved).type(snapshot(FORM), [{ selector: '#new', text: NEW }], true)).equal('refused');
-    should(moved.wrote).eql([]);
+  it('refuses missing, foreign, unverified and replaced form destinations before typing', async () => {
+    for (const observe of [
+      { ok: false },
+      { ok: true, facts: { kind: 'secret' } },
+      { ok: true, facts: { kind: 'page', origin: 'https://evil.example' } },
+      { ok: true, facts: { kind: 'page', origin: ORIGIN, navigationId: 'replacement' } },
+      {
+        ok: true,
+        facts: {
+          kind: 'page',
+          origin: ORIGIN,
+          navigationId: 'doc',
+          secure: true,
+          fields: [0, 1, 2].map(() => ({ frameOrigin: ORIGIN, field: {} })),
+        },
+      },
+    ]) {
+      const w = seam({ observe });
+      should(await w.page.read(['octo'])).be.undefined();
+      should(await w.page.type(snapshot(FORM), [{ selector: '#new', text: NEW }], true)).equal('refused');
+      should(w.wrote).eql([]);
+    }
+    should(await seam({ top: 'https://evil.example' }).page.read()).be.undefined();
+    should(await seam({ facts: HOME }).page.read()).not.be.undefined();
   });
-
-  it('should tell an uncertain write from a refused one', async () => {
-    should(
-      await pageWith(adapter({ type: 'uncertain' })).type(snapshot(FORM), [{ selector: '#new', text: NEW }], true),
-    ).equal('uncertain');
-    should(
-      await pageWith(adapter({ type: 'target_changed' })).type(snapshot(FORM), [{ selector: '#new', text: NEW }], true),
-    ).equal('refused');
+  it('preserves uncertain outcomes and refuses stale selectors or a snapshot from another read', async () => {
+    for (const type of ['uncertain', 'target_changed']) {
+      const w = seam({ type });
+      const original = await w.page.read();
+      should(await w.page.type(original as RecoverySnapshot, [{ selector: '#new', text: NEW }], true)).equal(
+        type === 'uncertain' ? 'uncertain' : 'refused',
+      );
+      should(await w.page.type(original as RecoverySnapshot, [{ selector: '#unread', text: NEW }], true)).equal(
+        'refused',
+      );
+      should(await w.page.type(original as RecoverySnapshot, [], true)).equal('refused');
+    }
   });
 });
 
@@ -450,7 +504,7 @@ describe('a page that breaks under the machine', () => {
     const answer = await machineChange(broken, ask(values()));
     should(answer.status).equal('stopped');
     should(w.closed).eql(['win0']);
-    should(w.leases).eql(['begin', 'release']);
+    should(w.leases).eql([]);
   });
 });
 

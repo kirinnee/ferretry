@@ -359,8 +359,8 @@ export class PasswordChanges {
           const value = generatePassword(request, rng).value;
           seal = await this.deps.accounts.beginPending(account.id, host, value);
           pending = value;
-          if (!(await this.deps.accounts.holdPending(account.id, seal))) return undefined;
           made = true;
+          if (!(await this.deps.accounts.holdPending(account.id, seal))) return undefined;
           return (await authorized()) ? value : undefined;
         } catch {
           return undefined;

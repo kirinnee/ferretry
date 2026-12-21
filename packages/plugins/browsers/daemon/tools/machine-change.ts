@@ -3,7 +3,6 @@ import type {
   BrowserChangeAnswer,
   BrowserChangeStop,
   BrowserChangeValues,
-  BrowserIdentityGuide,
   BrowserLoginFacts,
   BrowserVerifyAnswer,
 } from '../../contract/port.ts';
@@ -64,7 +63,6 @@ export interface MachineChangePorts {
     },
     control: RecoveryControl,
   ) => ChangePage;
-  readonly guide: () => BrowserIdentityGuide | undefined;
   readonly sleep: (ms: number) => Promise<void>;
 }
 
@@ -83,7 +81,6 @@ const NO_CURRENT = 'the account holds no password to type as the current one';
 const NO_NEXT = 'no new password could be made that meets what the site allows';
 const NOT_TYPED = 'the page changed or could not be written to, so nothing was typed';
 const PARTLY = 'the page could not be written to cleanly: part of it may have been typed';
-const LEASE = 'another sign-in on this browser profile kept its turn too long';
 const FAILED = 'the machine could not finish in its own window';
 
 const stop = (step: string, why: string, typed = false, picture?: string, noForm = false): BrowserChangeStop => ({
@@ -137,7 +134,6 @@ const siteClear = (facts: BrowserLoginFacts, host: string): boolean =>
 async function inWindow<T extends { readonly status: string }>(
   ports: MachineChangePorts,
   ask: { readonly ferret: string; readonly profile: string; readonly host: string; readonly url: string },
-  incognito: boolean,
   work: (page: ChangePage) => Promise<T | BrowserChangeStop>,
 ): Promise<T | BrowserChangeStop> {
   const { ferret, profile, host, url } = ask;
@@ -149,15 +145,11 @@ async function inWindow<T extends { readonly status: string }>(
       identity: profile,
       url,
       boundOrigin: new URL(url).origin,
-      ...(incognito ? { incognito: true as const } : {}),
+      incognito: true,
     })
     .catch(() => undefined);
   if (opened === undefined) return stop('open', NO_PAGE);
-  const lease = incognito
-    ? { release: () => undefined }
-    : await ports.guide()?.beginSignIn?.({ ferret, page: opened.id });
   try {
-    if (lease !== undefined && 'refused' in lease) return stop('turn', LEASE);
     const page = ports.pageOf(
       { ferret, page: opened.id, identity: profile, host, url },
       ports.control(ferret, opened.id, opened.lifetime),
@@ -166,7 +158,6 @@ async function inWindow<T extends { readonly status: string }>(
   } catch {
     return stop('unknown', FAILED);
   } finally {
-    if (lease !== undefined && 'release' in lease) lease.release();
     await ports.close(ferret, opened.id).catch(() => undefined);
   }
 }
@@ -224,7 +215,6 @@ async function changeAt(
   const answer = await inWindow<{ readonly status: 'submitted' }>(
     ports,
     { ...ask, url, ferret: ask.ferret },
-    true,
     async page => {
       let snapshot = await settled(
         ports,

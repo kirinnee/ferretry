@@ -156,3 +156,35 @@ it('protects unresolved pending passwords on both sides of a merge', async () =>
     should(await w.vault.passwordFor(pending, 'pending')).equal('unresolved-password-1');
   }
 });
+
+describe('a verification holds its exact pending seal', () => {
+  it('blocks discard and owner promotion until the run releases its seal', async () => {
+    const w = world();
+    const before = await account(w);
+    const seal = await w.directory.beginPending('GITHUB', 'github.com', 'pending-password-1');
+    should(await w.directory.holdPending('GITHUB', 'wrong-seal')).be.false();
+    should(await w.directory.holdPending('GITHUB', seal)).be.true();
+    should(await w.directory.holdPending('GITHUB', seal)).be.false();
+    should(await w.directory.discardPending('GITHUB')).be.false();
+    should(await w.directory.promotePending('GITHUB')).be.false();
+    should(await w.directory.promotePending('GITHUB', 'wrong-seal')).be.false();
+    w.directory.releasePending('GITHUB', 'wrong-seal');
+    should(await w.directory.discardPending('GITHUB')).be.false();
+    should(await w.directory.promotePending('GITHUB', seal)).be.true();
+    w.directory.releasePending('GITHUB', seal);
+    should(w.index.accounts.accounts.GITHUB?.history?.map(old => old.seal)).eql([before.seals.password]);
+  });
+  it('refuses destructive edits while a pending password is unresolved', async () => {
+    const w = world();
+    await account(w);
+    await w.directory.beginPending('GITHUB', 'github.com', 'pending-password-1');
+    should(await w.directory.putAccount('GITHUB', { username: 'another-person' }).catch(() => 'refused')).equal(
+      'refused',
+    );
+    should(await w.directory.putAccount('GITHUB', { password: 'replacement-password' }).catch(() => 'refused')).equal(
+      'refused',
+    );
+    should(await w.directory.archive('GITHUB').catch(() => 'refused')).equal('refused');
+    should(await w.vault.passwordFor('GITHUB', 'current')).equal('old-password-1');
+  });
+});

@@ -415,7 +415,7 @@ describe('approval use is live', () => {
   });
   it('rechecks Never before releasing the current or newly made password', async () => {
     const released: unknown[] = [];
-    const options: Parameters<typeof world>[0] = {
+    const options: NonNullable<Parameters<typeof world>[0]> = {
       switchOf: 'ask-first',
       change: async values => {
         options.switchOf = 'never';
