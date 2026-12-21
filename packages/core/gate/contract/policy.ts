@@ -154,6 +154,7 @@ export const AUDIT_KIND_NAMES = [
   'grants.changed',
   'secrets.used',
   'secrets.revealed',
+  'accounts.exported',
   'secrets.changed',
   'registry.changed',
   'registry.exported',
@@ -281,6 +282,7 @@ export const STEP_UP_ACT_NAMES = [
   'approve-account-default',
   'relocate-ferret',
   'reveal-value',
+  'export-accounts',
 ] as const;
 export type StepUpActName = (typeof STEP_UP_ACT_NAMES)[number];
 
@@ -318,6 +320,7 @@ export const STEP_UP_ACTS = {
   approveAccountDefault: act('approve-account-default'),
   relocateFerret: act('relocate-ferret'),
   revealValue: act('reveal-value'),
+  exportAccounts: act('export-accounts'),
 } as const;
 export type StepUpAct = (typeof STEP_UP_ACTS)[keyof typeof STEP_UP_ACTS];
 
@@ -329,6 +332,7 @@ export const StepUpActSchema = z.enum(STEP_UP_ACT_NAMES).transform(name => polic
  */
 export const STEP_UP_ACTS_EVERY_CALLER = [
   STEP_UP_ACTS.revealValue,
+  STEP_UP_ACTS.exportAccounts,
   STEP_UP_ACTS.addTwoFactorKey,
   STEP_UP_ACTS.approveSignInRule,
   STEP_UP_ACTS.approvePasteRule,
@@ -357,6 +361,10 @@ const stage = <const P extends string>(prefix: P, words: string) =>
 
 /** The staged subjects every-caller acts are bound to (today's stage id schemas, same prefixes). */
 export const OwnerValueSubjectSchema = stage('rv', 'owner reveal');
+export const OwnerExportSubjectSchema = z.custom<`ax_${string}`>(
+  value => typeof value === 'string' && /^ax_[0-9a-f]{64}_[0-9a-f]{24}$/u.test(value),
+  'an export subject is a selection digest and one-use nonce',
+);
 export const TwoFactorStageIdSchema = stage('st', '2FA key');
 export const SignInRuleStageIdSchema = stage('srs', 'standing rule');
 export const PasteRuleStageIdSchema = stage('prs', 'paste rule');
@@ -379,6 +387,7 @@ export const PluginApprovalSubjectSchema = z.custom<`${string}@${string}`>(
 /** Today's `STEP_UP_SUBJECTS`: one kind of stage per every-caller act. */
 export const STEP_UP_SUBJECTS = {
   'reveal-value': OwnerValueSubjectSchema,
+  'export-accounts': OwnerExportSubjectSchema,
   'add-2fa-key': TwoFactorStageIdSchema,
   'approve-sign-in-rule': SignInRuleStageIdSchema,
   'approve-paste-rule': PasteRuleStageIdSchema,

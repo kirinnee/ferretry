@@ -1755,3 +1755,8 @@ for exactly one staged subject, even on an unlocked device and with `stepUpOnAct
 Only governed paired devices holding `fleet.configure` (Accounts) or `secrets.configure` (Vault)
 qualify; host admin tokens and ferret credentials are refused before a body read. See
 [the exception's six rules](secrets.md#the-owners-reveal-and-export).
+
+`export-accounts` stages the sorted account ids and the seed/recovery inclusion flags. Its `ax_…`
+subject contains their SHA-256 digest and a random single-use nonce. The digest is metadata only;
+it never enters audit or notifications. An export proof cannot reveal a field or export another
+selection, and revocation ends both outstanding reveal and export stages.

@@ -134,6 +134,7 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'approve-account-default': 'use this account automatically',
   'relocate-ferret': 'move a ferret to another machine',
   'reveal-value': 'reveal this one value',
+  'export-accounts': 'export exactly these accounts and included parts',
 };
 
 /**

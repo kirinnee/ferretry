@@ -1,6 +1,7 @@
 import { StateOwnerRevealBudget } from './adapters/owner-reveal-budget.ts';
 import { randomBytes as ownerValueRandomBytes } from 'node:crypto';
-import { OwnerValueDisclosed, type OwnerValueSubject } from '../contract/owner-values.ts';
+import { ownerValueSubject } from './lib/owner-value-subject.ts';
+import { OwnerValueDisclosed } from '../contract/owner-values.ts';
 import { OwnerValueStages } from './lib/owner-values.ts';
 import {
   ApiError,
@@ -225,16 +226,26 @@ export default implementDaemon(manifest, {
     const revealBudget = new StateOwnerRevealBudget(kernel.state);
     const ownerValues = new OwnerValueStages({
       now: () => kernel.clock.nowMs(),
-      newSubject: () => `rv_${ownerValueRandomBytes(12).toString('hex')}` as OwnerValueSubject,
+      newSubject: target => ownerValueSubject(target, ownerValueRandomBytes(12).toString('hex')),
       takeReveal: (device, now) => revealBudget.take(device, now),
       record: async (device, target, outcome) => {
-        await record({
-          event: auditKind('secrets.revealed'),
-          actor: { kind: 'device', deviceId: device },
-          subject: target.kind === 'account' ? target.account : target.name,
-          outcome,
-          detail: { act: 'reveal-value', ...target },
-        });
+        if (target.kind === 'export') {
+          for (const account of target.accounts)
+            await record({
+              event: auditKind('accounts.exported'),
+              actor: { kind: 'device', deviceId: device },
+              subject: account,
+              outcome,
+              detail: { act: 'export-accounts', seeds: target.seeds, recoveryCodes: target.recoveryCodes },
+            });
+        } else
+          await record({
+            event: auditKind('secrets.revealed'),
+            actor: { kind: 'device', deviceId: device },
+            subject: target.kind === 'account' ? target.account : target.name,
+            outcome,
+            detail: { act: 'reveal-value', ...target },
+          });
         if (outcome === 'succeeded') kernel.events.publish(OwnerValueDisclosed, { device, target });
       },
     });

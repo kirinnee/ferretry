@@ -10,8 +10,15 @@ import { z } from 'zod';
 import { cap, STEP_UP_ACTS, STEP_UP_REQUIRED_CODE, type StepUpSubjectOf } from './policy.ts';
 import { isFerretCall } from './standing.ts';
 
-export type OwnerValueSubject = StepUpSubjectOf<typeof STEP_UP_ACTS.revealValue>;
+export type OwnerValueAct = typeof STEP_UP_ACTS.revealValue | typeof STEP_UP_ACTS.exportAccounts;
+export type OwnerValueSubject = StepUpSubjectOf<OwnerValueAct>;
 export const OwnerValueTargetSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('export'),
+    accounts: z.array(z.string()).min(1).max(256),
+    seeds: z.boolean(),
+    recoveryCodes: z.boolean(),
+  }),
   z.strictObject({
     kind: z.literal('account'),
     account: z.string(),
@@ -30,7 +37,7 @@ export type OwnerValueTarget = z.infer<typeof OwnerValueTargetSchema>;
 /** No value may enter this port or its event. Gate owns the machine-wide budget and memory-only stages. */
 export interface OwnerValues {
   stage(device: string, target: OwnerValueTarget): OwnerValueSubject;
-  subjectOf(subject: string, device: string): OwnerValueSubject | undefined;
+  subjectOf(subject: string, device: string, act?: OwnerValueAct): OwnerValueSubject | undefined;
   consume(subject: OwnerValueSubject, device: string): Promise<void>;
   revoke(device: string): void;
   live(device: string): boolean;
@@ -56,12 +63,16 @@ export function ownerValueDevice(call: CallContext, capability: 'fleet' | 'secre
     arrivedOnHost(call.request, call.presentation?.adminToken === true) ||
     credential.principal.holder !== call.request.principal.holder
   )
-    throw new ApiError(403, 'Only a governed paired device can reveal a value.', 'owner_device_only');
+    throw new ApiError(403, 'Only a governed paired device can reveal or export values.', 'owner_device_only');
   if (
     call.presentation?.deviceGrants?.[capability].configure !== true ||
     call.governance.decide(cap(capability, 'configure')).allowed !== true
   )
-    throw new ApiError(403, `This device needs ${capability}.configure to reveal a value.`, 'owner_value_not_granted');
+    throw new ApiError(
+      403,
+      `This device needs ${capability}.configure to reveal or export values.`,
+      'owner_value_not_granted',
+    );
   return credential.principal.holder;
 }
 
@@ -73,13 +84,17 @@ export async function claimOwnerValue(
   target: OwnerValueTarget,
   capability: 'fleet' | 'secrets',
 ): Promise<PlainApiResponse | undefined> {
+  const act = target.kind === 'export' ? STEP_UP_ACTS.exportAccounts : STEP_UP_ACTS.revealValue;
   const subject = values.stage(device, target);
-  if (call.claimFreshStepUp?.(STEP_UP_ACTS.revealValue, subject) !== true)
+  if (call.claimFreshStepUp?.(act, subject) !== true)
     return jsonResponse(
       {
-        error: 'Confirm this reveal with your passkey.',
+        error:
+          target.kind === 'export'
+            ? 'Confirm this export with your passkey.'
+            : 'Confirm this reveal with your passkey.',
         code: STEP_UP_REQUIRED_CODE,
-        demand: { capability, axis: 'configure', act: STEP_UP_ACTS.revealValue, subject },
+        demand: { capability, axis: 'configure', act, subject },
       },
       403,
       { 'Cache-Control': 'no-store' },

@@ -8,6 +8,16 @@ export async function ownerValueAlert(
 ): Promise<void> {
   const { device, target } = event;
   const named = (await access.devices()).find(each => each.id === device);
+  if (target.kind === 'export') {
+    await access.buzz({
+      tag: 'owner-export',
+      title: 'Accounts were exported',
+      body: `${named?.name ?? device} exported ${target.accounts.slice(0, 3).join(', ')}${target.accounts.length > 3 ? ' and other selected accounts' : ''}`,
+      url: '/',
+      exceptDevice: device,
+    });
+    return;
+  }
   const field =
     target.kind === 'account'
       ? `${target.account} · ${target.fieldLabel ?? target.field}`

@@ -346,12 +346,12 @@ export function stepUpRoutes(
             value => StepUpOptionsSchema.parse(value),
           );
         }
-        if (body.act === STEP_UP_ACTS.revealValue) {
+        if (body.act === STEP_UP_ACTS.revealValue || body.act === STEP_UP_ACTS.exportAccounts) {
           const device = sessionDevice(context)?.deviceId;
           const bound =
             device === undefined || body.subject === undefined
               ? undefined
-              : ownerValues?.subjectOf(body.subject, device);
+              : ownerValues?.subjectOf(body.subject, device, body.act);
           if (bound === undefined)
             return errorResponse(404, 'That reveal expired or was already used.', 'stage_not_found');
           return answer(context, await service.stepUpOptions(caller(context), body.origin, body.act, bound), value =>

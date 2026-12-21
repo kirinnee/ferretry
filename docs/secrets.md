@@ -143,7 +143,7 @@ never-opening directory. Responses use `Cache-Control: no-store`. The app keeps 
 only in memory, hides them after 30 seconds, and copies only on an explicit tap; IndexedDB,
 Cache Storage and the service worker never store them. There is no CLI reveal or export verb.
 
-The stacked export slice streams Bitwarden-compatible CSV directly to the paired browser's download;
+Account export sends Bitwarden-compatible CSV directly to the paired browser's download;
 the daemon writes no plaintext file, including temporary files. Only selected accounts and
 explicitly selected seeds/recovery codes are included, and the passkey summary names exactly
 what is included. Sealed machine-to-machine export remains a separate operation.
@@ -3349,3 +3349,24 @@ command is not on the list the value reaches the tool's own output with only the
 in the way; programs that run code from their arguments (`git -c alias.x='!…'`, `sed` `e`, `find -exec`, `make`) are not blocked, only
 the shell and language runners are; a run request that is resent while it is still running is refused from an in-memory guard
 (nothing about a run, its output included, is written to disk by the kernel's receipts).
+
+## Export selected accounts
+
+`POST /v1/accounts/export` takes `{ accounts: [id, ...], seeds: false, recoveryCodes: false }`.
+A governed paired device needs `fleet.configure` before the body is read. Its passkey proves
+`export-accounts`, bound to the canonical selection digest and a single-use stage nonce;
+changing an account or either inclusion tick requires another proof. The sheet lists selected
+accounts and included fields before confirmation. Seeds and recovery codes start unchecked.
+
+The dedicated `AccountExport` holder reads only selected sealed entries under the account lock.
+It prepares UTF-8 CSV in memory and returns it as the no-store download response, with no plaintext
+state, temporary file or agent folder. The browser creates a download Blob and revokes its URL.
+The [Bitwarden individual-vault columns](https://bitwarden.com/help/condition-bitwarden-import/)
+carry login fields, notes and extra fields; an opted-in first TOTP seed includes its parameters
+in `login_totp`, further seeds go in custom fields, and opted-in recovery codes go in notes
+(including their used marks). A missing selected field refuses the whole export.
+
+CSV quoting preserves values, including formula-leading strings: this is a password-manager import
+file, not a spreadsheet. Once downloaded, the plaintext file belongs to the owner and the app cannot
+erase it. The export is audited per selected account by name and inclusion flags, never by value
+or selection digest, and the owner's other devices are alerted.

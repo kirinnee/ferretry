@@ -1,9 +1,11 @@
+import { STEP_UP_ACTS, type OwnerValueAct } from '../../contract/index.ts';
 import { ApiError } from '@ferretry/kernel/contract';
 import type { OwnerValues, OwnerValueSubject, OwnerValueTarget } from '../../contract/owner-values.ts';
 
 interface Stage {
   readonly device: string;
   readonly target: string;
+  readonly act: OwnerValueAct;
   readonly expires: number;
 }
 
@@ -25,7 +27,7 @@ export class OwnerValueStages implements OwnerValues {
   constructor(
     private readonly deps: {
       readonly now: () => number;
-      readonly newSubject: () => OwnerValueSubject;
+      readonly newSubject: (target: OwnerValueTarget) => OwnerValueSubject;
       readonly record: OwnerValues['record'];
       readonly takeReveal: (device: string, now: number) => Promise<boolean>;
     },
@@ -39,23 +41,29 @@ export class OwnerValueStages implements OwnerValues {
     for (const [id, stage] of this.stages) if (stage.device === device && stage.target === key) return id;
     if (this.stages.size >= 256)
       throw new ApiError(429, 'Too many reveals are waiting. Try again shortly.', 'reveal_stages_full');
-    const id = this.deps.newSubject();
-    this.stages.set(id, { device, target: key, expires: now + 300_000 });
+    const id = this.deps.newSubject(target);
+    const act = target.kind === 'export' ? STEP_UP_ACTS.exportAccounts : STEP_UP_ACTS.revealValue;
+    this.stages.set(id, { device, target: key, act, expires: now + 300_000 });
     return id;
   }
 
-  subjectOf(subject: string, device: string): OwnerValueSubject | undefined {
+  subjectOf(
+    subject: string,
+    device: string,
+    act: OwnerValueAct = STEP_UP_ACTS.revealValue,
+  ): OwnerValueSubject | undefined {
     const id = subject as OwnerValueSubject;
     const stage = this.stages.get(id);
-    return stage?.device === device && stage.expires > this.deps.now() ? id : undefined;
+    return stage?.device === device && stage.act === act && stage.expires > this.deps.now() ? id : undefined;
   }
 
   async consume(subject: OwnerValueSubject, device: string): Promise<void> {
-    if (this.subjectOf(subject, device) === undefined)
+    const stage = this.stages.get(subject);
+    if (stage === undefined || this.subjectOf(subject, device, stage.act) === undefined)
       throw new ApiError(409, 'That reveal expired or was already used. Start it again.', 'reveal_stage_gone');
     this.stages.delete(subject);
     const now = this.deps.now();
-    if (!(await this.deps.takeReveal(device, now)))
+    if (stage.act === STEP_UP_ACTS.revealValue && !(await this.deps.takeReveal(device, now)))
       throw new ApiError(
         429,
         'Ten values have already been revealed this hour. Try again after an hour.',
