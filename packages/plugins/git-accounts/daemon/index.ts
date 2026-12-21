@@ -387,10 +387,9 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           // A change made while the daemon was off is caught up a minute after it starts.
           backup.changed();
           merge.sweep();
-          const started = boot().catch(() =>
-            kernel.log.warn('git-accounts: the project keys were not brought back at boot'),
+          overrides.booted?.(
+            boot().catch(() => kernel.log.warn('git-accounts: the project keys were not brought back at boot')),
           );
-          overrides.booted?.(started);
         },
         provides: { gitAccounts: gitAccountsProvides(service, keyService, agents) },
       };
