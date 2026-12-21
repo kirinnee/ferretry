@@ -12,7 +12,7 @@ import { z } from 'zod';
 import { BoardInstantSchema, AskRefSchema, FerretRefSchema } from './refs.ts';
 import { DiscoveryOutcomeSchema, TrackedAssumptionsSchema } from './work/discovery.ts';
 import { WorkCardIdSchema, WorkKindSchema } from './work/kinds.ts';
-import { CardPhaseSchema, CardStageSchema } from './work/phases.ts';
+import { CARD_PHASES, CardPhaseSchema, CardStageSchema } from './work/phases.ts';
 import { TriageRecordSchema } from './work/triage.ts';
 import { WorkOwnerHoldSchema } from './work-round.ts';
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
@@ -239,10 +239,11 @@ export const WorkBlockSchema = z
   .superRefine((work, context) => {
     if (work.proof !== undefined && work.stage !== 'built')
       context.addIssue({ code: 'custom', message: 'a proof is live only on a built task', path: ['proof'] });
-    if (work.ownerHold !== undefined && work.stage !== 'stalled' && work.stage !== 'parked')
+    // A hold is the owner's to lift before the task goes back to a phase; a task that ENDED (dropped, superseded, failed) may carry it.
+    if (work.ownerHold !== undefined && (CARD_PHASES as readonly string[]).includes(work.stage))
       context.addIssue({
         code: 'custom',
-        message: 'an owner hold stands only on a stalled or parked task',
+        message: 'an owner hold does not stand on a task at a phase: only the owner sends a held task back',
         path: ['ownerHold'],
       });
   });

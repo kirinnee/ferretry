@@ -177,6 +177,7 @@ describe('a breaker trip stalls the task under a hold only the owner lifts', () 
     should(stored(world).work.stage).equal('work');
     should(stored(world).work.ownerHold).be.undefined();
     should(stored(world, 'F13').dropped).not.be.null();
+    should(stored(world, 'F13').work.stage).equal('dropped');
   });
 
   it('should keep the rule in the pure table: a held task needs the disposition to reach a phase', () => {
