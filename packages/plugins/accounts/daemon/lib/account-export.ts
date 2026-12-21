@@ -94,7 +94,7 @@ export class AccountExport {
         return row([
           '',
           account.favourite === true ? '1' : '0',
-          this.kind(account),
+          this.kind(account, seeds.length > 0 || uris.length > 0),
           account.label,
           notes.filter(note => note !== '').join('\n\n'),
           fields.join('\n'),
@@ -109,8 +109,11 @@ export class AccountExport {
     });
   }
 
-  private kind(account: AccountRecord): string {
-    return (account.kind === 'secure-note' || account.kind === 'recovery-codes') && account.seals.password === undefined
+  private kind(account: AccountRecord, hasLoginParts: boolean): string {
+    return (account.kind === 'secure-note' || account.kind === 'recovery-codes') &&
+      account.seals.password === undefined &&
+      account.username === undefined &&
+      !hasLoginParts
       ? 'note'
       : 'login';
   }

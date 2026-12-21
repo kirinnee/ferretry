@@ -186,3 +186,17 @@ test('selection is canonical, requires accounts and rejects duplicate or unknown
   for (const body of [{ accounts: [] }, { accounts: ['WORK', 'WORK'] }, { accounts: ['WORK'], seed: true }])
     expect(ExportAccountsRequestSchema.safeParse(body).success).toBe(false);
 });
+
+test('a note with an included TOTP seed uses a login row so importers retain that seed', async () => {
+  const { holder, directory } = await world();
+  await directory.putAccount('NOTE_SEED', {
+    label: 'Note with a key',
+    kind: 'secure-note',
+    note: { text: 'private note', private: true },
+  });
+  await plantSeed(directory, 'NOTE_SEED', SEED);
+  expect(csvRows(await holder.export(selection(['NOTE_SEED'], false)))[1]?.[2]).toBe('note');
+  const included = csvRows(await holder.export(selection(['NOTE_SEED'], true)))[1];
+  expect(included?.[2]).toBe('login');
+  expect(included?.[10]).toContain(SEED);
+});

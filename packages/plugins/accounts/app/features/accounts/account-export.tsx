@@ -21,7 +21,10 @@ export function AccountExportSheet({
   const [error, setError] = useState<string | null>(null);
   const request = useRef<AbortController | null>(null);
   const downloadUrl = useRef<string | null>(null);
+  const releaseTimer = useRef<number | null>(null);
   const cleanup = useCallback(() => {
+    if (releaseTimer.current !== null) window.clearTimeout(releaseTimer.current);
+    releaseTimer.current = null;
     request.current?.abort();
     request.current = null;
     if (downloadUrl.current !== null) URL.revokeObjectURL(downloadUrl.current);
@@ -67,7 +70,8 @@ export function AccountExportSheet({
       link.click();
       link.remove();
       // Let the browser take ownership of the download before releasing the app's object URL.
-      window.setTimeout(() => {
+      releaseTimer.current = window.setTimeout(() => {
+        releaseTimer.current = null;
         URL.revokeObjectURL(url);
         if (downloadUrl.current === url) downloadUrl.current = null;
       }, 1_000);
