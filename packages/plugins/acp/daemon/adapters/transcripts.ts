@@ -136,7 +136,8 @@ export class TranscriptFiles {
       await this.append(earlier, [
         { v: 1, at: this.clock.now(), kind: 'gap', missing: 0, bytes: 0, reason: 'tool-ids-reset' },
       ]);
-      if (this.failing(earlier) !== undefined) throw new Error('tool pairing gap could not be written');
+      if (this.#stopped || this.failing(earlier) !== undefined || (this.#held.get(earlier)?.records.length ?? 0) > 0)
+        throw new Error('tool pairing gap could not be written');
     }
     if (previous === undefined) await this.state.write(ACP_TOOL_IDS, { salt }, ferret);
     return { correlate: id => createHmac('sha256', salt).update(id, 'utf8').digest('hex').slice(0, 32) };

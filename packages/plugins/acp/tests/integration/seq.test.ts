@@ -107,7 +107,9 @@ describe('every record an update commits carries its seq', () => {
     await w.runner.deliver(start.value.handle, { text: 'go' });
     await until(async () => (await w.runner.look(start.value.handle))?.atPrompt === true);
     const records = await w.records();
-    expect(records.find(record => record.kind === 'app')).toMatchObject({ id: 'tc-1', seq: 2, app: APP });
+    const called = records.find(record => record.kind === 'tool');
+    expect(called?.id).toMatch(/^[0-9a-f]{32}$/u);
+    expect(records.find(record => record.kind === 'app')).toMatchObject({ id: called?.id, seq: 2, app: APP });
     expect(records.find(record => record.kind === 'compaction')).toEqual({
       v: 1,
       at: expect.any(String),
@@ -212,9 +214,12 @@ describe('a resume picks up where the transcript stops', () => {
     const journal = [...JOURNAL, { seq: 4, update: { ...tool, toolCallId: 'tc-2' } }];
     const after = w.restarted();
     const handle = await resumed(w, after, { journal });
-    await until(async () => (await w.records()).some(record => record.kind === 'tool' && record.id === 'tc-2'));
+    await until(async () => (await w.records()).some(record => record.kind === 'tool' && record.seq === 4));
     const records = await w.records();
-    expect(records.filter(record => record.kind === 'tool').map(record => record.id)).toEqual(['tc-1', 'tc-2']);
+    const calls = records.filter(record => record.kind === 'tool');
+    expect(calls.map(record => record.seq)).toEqual([1, 4]);
+    expect(new Set(calls.map(record => record.id)).size).toBe(2);
+    for (const call of calls) expect(call.id).toMatch(/^[0-9a-f]{32}$/u);
     expect(records.find(record => record.kind === 'assistant')).toMatchObject({ text: 'after the cut', seq: 3 });
     await after.stop(handle, 'now');
   });
