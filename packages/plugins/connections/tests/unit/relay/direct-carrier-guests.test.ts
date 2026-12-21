@@ -14,7 +14,7 @@ import {
   DIRECT_UPGRADES_PER_PEER,
   EVICTED_REASON,
   MAX_DIRECT_GUESTS_PER_PEER,
-  MAX_DIRECT_SESSIONS,
+  MAX_DIRECT_UNPROVEN_SESSIONS,
   MAX_DIRECT_UNPROVEN_PER_PEER,
 } from '../../../daemon/lib/relay/direct-carrier.ts';
 import { directCarrierSocketRoute } from '../../../daemon/lib/runtime/mounts/direct-carrier.ts';
@@ -113,10 +113,10 @@ describe('guests on the direct and tunnel carriers', () => {
       route.stop();
     });
 
-    test(`${carrier}: a full carrier ends the oldest guest for a newcomer instead of refusing it`, async () => {
+    test(`${carrier}: a full pending pool ends the oldest guest for a newcomer instead of refusing it`, async () => {
       const { route, arrive, guestFrom } = await rig();
       const guests = [];
-      for (let index = 0; index < MAX_DIRECT_SESSIONS; index += 1)
+      for (let index = 0; index < MAX_DIRECT_UNPROVEN_SESSIONS; index += 1)
         guests.push(await guestFrom(`198.51.100.${index}`, carrier));
       const device = await arrive('192.0.2.1', carrier);
       expect(device.closed).toBeUndefined();

@@ -19,6 +19,9 @@ import {
   DIRECT_GUESTS_PER_PEER,
   type DirectSession,
   EVICTED_REASON,
+  MAX_DIRECT_GUESTS_PER_PEER,
+  MAX_DIRECT_UNPROVEN_PER_PEER,
+  MAX_DIRECT_UNPROVEN_SESSIONS,
 } from '../../../daemon/lib/relay/direct-carrier.ts';
 import { directCarrierSocketRoute } from '../../../daemon/lib/runtime/mounts/direct-carrier.ts';
 
@@ -162,6 +165,33 @@ describe('real guests never cost a device or a member its upgrade, on direct and
     expect(first.closed).toEqual({ code: 4429, reason: EVICTED_REASON });
     expect((await arrive(nat, 'direct')).closed).toBeUndefined();
     await settle();
+    route.stop();
+  });
+
+  test('both caps full: guests are inside the global pending-socket cap, so no socket is held beyond it', async () => {
+    const { route, arrive, guest } = await rig();
+    const sockets: Socket[] = [];
+    const open = (): number => sockets.filter(socket => socket.closed === undefined).length;
+    // The per-address guest cap full on two addresses (MAX_DIRECT_GUESTS_PER_PEER each): four real guests, which the
+    // kernel's own pool of four holds. Each guest leaves its address's unproven count.
+    for (const nat of ['203.0.113.1', '203.0.113.2'])
+      for (let held = 0; held < MAX_DIRECT_GUESTS_PER_PEER; held += 1) sockets.push(await guest(nat, 'direct'));
+    expect(open()).toBe(2 * MAX_DIRECT_GUESTS_PER_PEER);
+    // The per-address unproven cap full on every address that follows, until the global cap is full too.
+    const addresses = MAX_DIRECT_UNPROVEN_SESSIONS / MAX_DIRECT_UNPROVEN_PER_PEER;
+    for (let address = 0; address < addresses; address += 1)
+      for (let held = 0; held < MAX_DIRECT_UNPROVEN_PER_PEER; held += 1) {
+        sockets.push(await arrive(`198.51.100.${address + 1}`, 'direct'));
+        expect(open()).toBeLessThanOrEqual(MAX_DIRECT_UNPROVEN_SESSIONS);
+      }
+    expect(open()).toBe(MAX_DIRECT_UNPROVEN_SESSIONS);
+    // Guests were the oldest, so they gave way; every newcomer was seated.
+    expect(
+      sockets.slice(0, 2 * MAX_DIRECT_GUESTS_PER_PEER).every(socket => socket.closed?.reason === EVICTED_REASON),
+    ).toBe(true);
+    // A guest from an address already at its guest cap: seated, and still nothing beyond the global cap.
+    sockets.push(await guest('203.0.113.1', 'direct'));
+    expect(open()).toBeLessThanOrEqual(MAX_DIRECT_UNPROVEN_SESSIONS);
     route.stop();
   });
 });

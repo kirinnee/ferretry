@@ -1229,18 +1229,40 @@ is never reported as proved, so its socket stays evictable. **A guest budget nev
 is only known from its first sealed record, so the direct and tunnel carriers admit every upgrade by the checks they
 always had (a per-address allowance of 30 a minute, 2 sockets per address that have not yet said who they are, and the
 carrier's total) and know nothing about guests there. Only when the first record says "guest" does the carrier apply
-guest bounds, and only to that guest: an address (an IPv6 /64 counts as one) is admitted at most 10 guests a minute and
+guest bounds, and only to that guest: one **network** (see below) is admitted at most 10 guests a minute and
 holds at most 2 at once, and a guest past either has its own socket closed at that moment, which hands its slot back.
 Past that, the guest is refused before the kernel does any admission work or seats it, so a refused guest displaces no
-seated guest. An admitted guest stops counting as one of the address's 2 not-yet-identified sockets, and a full carrier
-ends its oldest guest before it refuses anyone. **What this does not do:** a guest's upgrade is charged to its address's
+seated guest. An admitted guest stops counting as one of the address's 2 not-yet-identified sockets, but it **still counts in the
+carrier's total of 16 sockets that have not identified themselves**, so guests and unidentified sockets together never pass
+16, and a newcomer that finds the carrier full ends the oldest of them (guest or not) before it is refused.
+
+**Which address each limit reads, per carrier.** The two address-keyed families read different things, and the table says
+exactly what is built:
+
+| Carrier | Where the address comes from                                           | Upgrade allowance (30 a minute) and the 2 unidentified sockets per address                   | Guest window (10 a minute) and guests held (2)      | Guest request budget (30 a minute)    |
+| ------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------- | ------------------------------------- |
+| Direct  | the socket's own peer address, as the operating system reports it      | the **whole address**, so an IPv6 subscriber's /64 holds as many of each as it has addresses | the address's **network**: IPv4 whole, IPv6 its /64 | the same network                      |
+| Tunnel  | `CF-Connecting-IP` from the Cloudflare edge, read once at the listener | the **network**: IPv4 whole, IPv6 its /64 (the listener keys it before the carrier sees it)  | the same network                                    | the same network                      |
+| Relay   | none: the relay hides the peer                                         | not this daemon's (the relay's own allowance, see the declared gap below)                    | not applicable: guests have a pool of 2 sessions    | one shared source for the whole relay |
+
+An IPv4-mapped IPv6 address is read as the IPv4 address it carries wherever a network is taken. On the tunnel, a missing or
+garbled `CF-Connecting-IP` falls into one shared bucket, so those callers share every limit above. The network is taken by one
+function, `ipNetwork` in `@ferretry/std`, that the tunnel listener, the direct carrier's guest bounds and the guest budget all
+call. **What this does not do:** a guest's upgrade is charged to its address's
 30-a-minute allowance exactly as any other arrival's is, admitted or refused. Someone holding the link who makes 30
 connections in a minute from one address can therefore use up that address's allowance, and a paired device or a member
 behind the same NAT or proxy is then refused at the upgrade until the minute ends. That was already true of any caller
-at that address before guests existed, and this change leaves it as it was (the allowance is keyed by the address
-itself, not its /64). What it does guarantee: guests alone never exceed 10 admitted a minute and 2 held, so a few
+at that address before guests existed, and this change leaves it as it was (on the direct carrier the allowance is keyed by
+the whole address, on the tunnel by its network, as the table says). What it does guarantee: guests alone never exceed 10 admitted a minute and 2 held, so a few
 guests, or a full guest window, leave the rest of that allowance to the others. A guest session ends after 30 seconds with no request and after 2 minutes at most; it cannot renew, and
 the app opens a new one when it needs one.
+
+**Declared gap, pre-existing: guest traffic can fill an address's ordinary upgrade allowance.** The 30-a-minute upgrade
+allowance of one address (one network on the tunnel) existed before guests, and any unauthenticated client could already
+fill it with garbage upgrades, so guests add no new lockout. **Who it affects:** only devices and members behind the
+flooding address (the same NAT, proxy or network); nobody on another address is touched. **What to do:** pair or connect
+over another network, or use the relay, which has its own allowance. This change does not narrow it: the guest bounds above
+only keep guests from being the larger part of it.
 
 **Declared gap: the hosted relay cannot tell a guest from anyone else.** The relay worker assigns a slot and charges its
 arrival window before the daemon can see what kind of session it is, and it counts every byte against one daily
