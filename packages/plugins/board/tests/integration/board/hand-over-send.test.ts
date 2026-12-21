@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
-import { HandOverSender, MAX_ATTEMPTS } from '../../../daemon/adapters/hand-over-send.ts';
+import { HandOverSender, MAX_ATTEMPTS, backoffMs } from '../../../daemon/adapters/hand-over-send.ts';
+import { sendIdOf } from '../../../daemon/adapters/messages.ts';
 
 const FERRET = 'aniya-1';
-const KEY = 'work-next:F5:0';
+const KEY = 'work-next:F5:1';
 const ACCEPTED = '2026-12-20T10:00:00.000Z';
 
 interface Entry {
@@ -14,22 +15,30 @@ interface Entry {
 }
 
 /** A Conversation that keeps one send record and counts what was sent and retried. */
-const conversation = (options: { record?: Entry; refuse?: string; retried?: Entry } = {}) => {
+const conversation = (
+  options: { record?: Entry; refuse?: string; retried?: Entry; throws?: 'send' | 'record' | 'retry' } = {},
+) => {
   const calls = {
     sends: [] as { id: string; request: { sendId: string; message: string }; caller: unknown }[],
-    retries: 0,
+    retries: [] as string[],
   };
   let record = options.record;
   const api = {
     send: async (id: string, caller: unknown, request: { sendId: string; message: string }) => {
+      if (options.throws === 'send') throw new Error('the mailbox is down');
       calls.sends.push({ id, request, caller });
       if (options.refuse !== undefined) return { ok: false as const, error: { code: options.refuse, message: 'no' } };
       record ??= { fate: 'accepted', acceptedAt: ACCEPTED };
       return { ok: true as const, value: { disposition: 'delivered' } };
     },
-    sendRecord: async () => record,
-    retrySend: async () => {
-      calls.retries += 1;
+    sendRecord: async () => {
+      if (options.throws === 'record') throw new Error('the ledger is unreadable');
+      return record;
+    },
+    retrySend: async (_id: string, sendId: string) => {
+      if (options.throws === 'retry') throw new Error('the mailbox is down');
+      calls.retries.push(sendId);
+      if (options.refuse !== undefined) return { ok: false as const, error: { code: options.refuse, message: 'no' } };
       record = options.retried ?? { fate: 'accepted', acceptedAt: ACCEPTED };
       return { ok: true as const, value: record };
     },
@@ -37,106 +46,100 @@ const conversation = (options: { record?: Entry; refuse?: string; retried?: Entr
   return { api: api as never, calls };
 };
 
-const AT = Date.parse('2026-12-20T10:10:00.000Z');
-const sender = (api: unknown, now = AT) => {
+const sender = (api: unknown) => {
   const said: string[] = [];
-  return {
-    sender: new HandOverSender(
-      () => api as never,
-      () => now,
-      { warn: message => said.push(message) },
-    ),
-    said,
-  };
+  return { sender: new HandOverSender(() => api as never, { warn: message => said.push(message) }), said };
 };
 
-describe('the hand-over message of a unit’s next step (E6h item 7)', () => {
+describe('the hand-over message of a unit’s next step: a thin port over the Mailbox ledger', () => {
   test('is sent STRAIGHT to the helper as one durable send named by its key, and a new send is pending until Ferrets proves it', async () => {
     const { api, calls } = conversation();
-    expect(await sender(api).sender.send(FERRET, 'take F5', KEY)).toBe('pending');
+    expect(await sender(api).sender.send(FERRET, 'take F5', KEY)).toEqual({ fate: 'pending' });
     expect(calls.sends).toHaveLength(1);
     expect(calls.sends[0]?.id).toBe(FERRET);
-    expect(calls.sends[0]?.request.sendId).toBe(KEY);
+    expect(calls.sends[0]?.request.sendId).toBe(sendIdOf(KEY));
+    expect(calls.sends[0]?.request.message).toBe('take F5');
     expect(calls.sends[0]?.caller).toEqual({ kind: 'owner' });
   });
 
-  test('reads the fate Ferrets recorded: delivered ends it, accepted and queued are pending, a failed fate is failed, none is none', async () => {
+  test('reads the fate Ferrets recorded: delivered ends it, accepted and queued are pending, none is none', async () => {
     for (const [fate, expected] of [
-      ['delivered', 'delivered'],
-      ['accepted', 'pending'],
-      ['queued', 'pending'],
-      ['unaccounted', 'failed'],
-      ['timed_out', 'failed'],
-      ['cancelled', 'failed'],
+      ['delivered', { fate: 'delivered' }],
+      ['accepted', { fate: 'pending' }],
+      ['queued', { fate: 'pending' }],
     ] as const) {
       const { api } = conversation({ record: { fate, acceptedAt: ACCEPTED } });
-      expect(await sender(api).sender.fateOf(FERRET, KEY)).toBe(expected);
+      expect(await sender(api).sender.record(FERRET, KEY)).toEqual(expected);
     }
-    expect(await sender(conversation().api).sender.fateOf(FERRET, KEY)).toBe('none');
+    expect(await sender(conversation().api).sender.record(FERRET, KEY)).toEqual({ fate: 'none' });
   });
 
-  test('a helper Ferrets cannot find is gone, any other refusal is failed, and a thrown send is said and failed', async () => {
-    expect(await sender(conversation({ refuse: 'not_found' }).api).sender.send(FERRET, 'm', KEY)).toBe('gone');
-    expect(await sender(conversation({ refuse: 'busy' }).api).sender.send(FERRET, 'm', KEY)).toBe('failed');
-    const thrown = sender({
-      send: async () => {
-        throw new Error('boom');
-      },
+  test('a failed fate carries the instant the LEDGER’s own backoff allows the next retry, from its last attempt', async () => {
+    for (const fate of ['unaccounted', 'timed_out', 'cancelled']) {
+      const attemptAt = '2026-12-20T10:05:00.000Z';
+      const { api } = conversation({ record: { fate, attempt: 2, attemptAt, acceptedAt: ACCEPTED } });
+      expect(await sender(api).sender.record(FERRET, KEY)).toEqual({
+        fate: 'failed',
+        retryAt: Date.parse(attemptAt) + backoffMs(2),
+      });
+    }
+    const first = conversation({
+      record: { fate: 'timed_out', fateAt: '2026-12-20T10:01:00.000Z', acceptedAt: ACCEPTED },
     });
-    expect(await thrown.sender.send(FERRET, 'm', KEY)).toBe('failed');
-    expect(thrown.said[0]).toContain('boom');
-    expect(await sender(conversation().api).sender.send('not a ferret id !', 'm', KEY)).toBe('gone');
-  });
-
-  test('with Conversation off the message is held, said, and read as failed: it is retried when Conversation is back', async () => {
-    let api: unknown;
-    const send = new HandOverSender(
-      () => api as never,
-      () => AT,
-      { warn: () => undefined },
-    );
-    expect(await send.send(FERRET, 'm', KEY)).toBe('failed');
-    const restored = conversation();
-    api = restored.api;
-    expect(await send.retry(FERRET, KEY, { message: 'm', act: async effect => await effect() })).toBe('pending');
-    expect(restored.calls.sends.map(each => each.request)).toEqual([{ message: 'm', sendId: KEY }]);
-  });
-
-  test('a retry waits out its backoff, then asks the Mailbox once; a delivered or pending send is never retried', async () => {
-    const failed = { fate: 'unaccounted', attempt: 1, attemptAt: '2026-12-20T10:09:30.000Z', acceptedAt: ACCEPTED };
-    const early = conversation({ record: failed });
-    expect(await sender(early.api).sender.retry(FERRET, KEY)).toBe('failed');
-    expect(early.calls.retries).toBe(0);
-    const due = conversation({ record: failed });
-    expect(await sender(due.api, AT + 120_000).sender.retry(FERRET, KEY)).toBe('pending');
-    expect(due.calls.retries).toBe(1);
-    const delivered = conversation({ record: { fate: 'delivered', acceptedAt: ACCEPTED } });
-    expect(await sender(delivered.api, AT + 9e9).sender.retry(FERRET, KEY)).toBe('delivered');
-    const pending = conversation({ record: { fate: 'queued', acceptedAt: ACCEPTED } });
-    expect(await sender(pending.api, AT + 9e9).sender.retry(FERRET, KEY)).toBe('pending');
-    expect(delivered.calls.retries + pending.calls.retries).toBe(0);
-    expect(await sender(conversation().api).sender.retry(FERRET, KEY)).toBe('failed');
-  });
-
-  test('a send that failed the most times allowed is given up on: gone, never retried again', async () => {
-    const spent = conversation({
-      record: { fate: 'timed_out', attempt: MAX_ATTEMPTS, attemptAt: '2026-12-20T09:00:00.000Z', acceptedAt: ACCEPTED },
+    expect(await sender(first.api).sender.record(FERRET, KEY)).toEqual({
+      fate: 'failed',
+      retryAt: Date.parse('2026-12-20T10:01:00.000Z') + backoffMs(1),
     });
-    expect(await sender(spent.api).sender.retry(FERRET, KEY)).toBe('gone');
-    expect(spent.calls.retries).toBe(0);
+    const bare = conversation({ record: { fate: 'unaccounted', acceptedAt: ACCEPTED } });
+    expect(await sender(bare.api).sender.record(FERRET, KEY)).toEqual({
+      fate: 'failed',
+      retryAt: Date.parse(ACCEPTED) + backoffMs(1),
+    });
   });
 
-  test('a retry that Ferrets refuses reads as failed (or gone when the helper is not found); one that delivers reads delivered', async () => {
-    const failed = { fate: 'unaccounted', attempt: 1, attemptAt: '2026-12-20T09:00:00.000Z', acceptedAt: ACCEPTED };
-    const delivers = conversation({ record: failed, retried: { fate: 'delivered', acceptedAt: ACCEPTED } });
-    expect(await sender(delivers.api).sender.retry(FERRET, KEY)).toBe('delivered');
-    const again = conversation({ record: failed, retried: { fate: 'timed_out', acceptedAt: ACCEPTED } });
-    expect(await sender(again.api).sender.retry(FERRET, KEY)).toBe('failed');
-    const refused = (code: string) => ({
-      sendRecord: async () => failed,
-      retrySend: async () => ({ ok: false as const, error: { code, message: 'no' } }),
-    });
-    expect(await sender(refused('not_found')).sender.retry(FERRET, KEY)).toBe('gone');
-    expect(await sender(refused('busy')).sender.retry(FERRET, KEY)).toBe('failed');
+  test('the backoff doubles from a minute, and the attempts are the ledger’s: the MAX-th failed attempt is exhausted', async () => {
+    expect([1, 2, 3].map(backoffMs)).toEqual([60_000, 120_000, 240_000]);
+    const { api } = conversation({ record: { fate: 'timed_out', attempt: MAX_ATTEMPTS, acceptedAt: ACCEPTED } });
+    expect(await sender(api).sender.record(FERRET, KEY)).toEqual({ fate: 'exhausted' });
+  });
+
+  test('Conversation off, or a ledger that cannot be read, is UNKNOWN: never none, so nothing is sent again or given up on', async () => {
+    const off = new HandOverSender(() => undefined, { warn: () => undefined });
+    expect(await off.record(FERRET, KEY)).toEqual({ fate: 'unknown' });
+    expect(await off.send(FERRET, 'x', KEY)).toEqual({ fate: 'unknown' });
+    expect(await off.retrySend(FERRET, KEY)).toEqual({ fate: 'unknown' });
+    const { api } = conversation({ throws: 'record' });
+    const { sender: broken, said } = sender(api);
+    expect(await broken.record(FERRET, KEY)).toEqual({ fate: 'unknown' });
+    expect(said[0]).toContain('could not be read');
+  });
+
+  test('a ferret the Mailbox cannot find, or whose id is no id, can never be reached: exhausted', async () => {
+    const { api } = conversation({ refuse: 'not_found' });
+    expect(await sender(api).sender.send(FERRET, 'x', KEY)).toEqual({ fate: 'exhausted' });
+    expect(await sender(api).sender.retrySend(FERRET, KEY)).toEqual({ fate: 'exhausted' });
+    for (const call of [
+      (each: HandOverSender) => each.record('NOT AN ID', KEY),
+      (each: HandOverSender) => each.send('NOT AN ID', 'x', KEY),
+      (each: HandOverSender) => each.retrySend('NOT AN ID', KEY),
+    ])
+      expect(await call(sender(conversation().api).sender)).toEqual({ fate: 'exhausted' });
+  });
+
+  test('a send that threw is read back from the ledger, which says what really happened (the same key is one message)', async () => {
+    const { api } = conversation({ throws: 'send' });
+    const { sender: broken, said } = sender(api);
+    expect(await broken.send(FERRET, 'x', KEY)).toEqual({ fate: 'none' });
+    expect(said[0]).toContain('was not sent');
+  });
+
+  test('a retry asks the Mailbox to retry the SAME send, and answers what the ledger says afterwards; a throw reads back too', async () => {
+    const { api, calls } = conversation({ record: { fate: 'timed_out', attempt: 1, acceptedAt: ACCEPTED } });
+    expect(await sender(api).sender.retrySend(FERRET, KEY)).toEqual({ fate: 'pending' });
+    expect(calls.retries).toEqual([sendIdOf(KEY)]);
+    const { api: down } = conversation({ record: { fate: 'accepted', acceptedAt: ACCEPTED }, throws: 'retry' });
+    const { sender: broken, said } = sender(down);
+    expect(await broken.retrySend(FERRET, KEY)).toEqual({ fate: 'pending' });
+    expect(said[0]).toContain('retry');
   });
 });

@@ -114,3 +114,10 @@ describe('endCauseWord on a vanished terminal', () => {
     expect(endCauseWord({ kind: 'terminal_gone' })).toBe('Its terminal vanished');
   });
 });
+
+describe('the worktree of a ferret on a linked machine', () => {
+  it('is unknown: it stands in no checkout this machine knows', () => {
+    const linked = ferretOf('a', { folder: undefined, machine: 'h1', machineFolder: 'api' });
+    expect(worktreeFact(linked, [tree()])).toEqual({ kind: 'unknown' });
+  });
+});

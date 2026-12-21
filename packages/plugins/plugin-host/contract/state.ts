@@ -58,3 +58,37 @@ export const PLUGIN_APPROVED = defineState({
       'a damaged approval record reads as nothing approved, so no added plugin runs until the owner approves again',
   },
 });
+
+/** Download provenance survives a crash before Registry commits its receipt; it never grants execution approval. */
+export const RegistryPluginOriginSchema = z.strictObject({
+  id: PluginHostIdSchema,
+  publisher: z.string().min(1).max(256),
+  item: z.string().min(1).max(128),
+  version: z.number().int().positive(),
+  digest: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
+});
+export type RegistryPluginOrigin = z.infer<typeof RegistryPluginOriginSchema>;
+export const PLUGIN_REGISTRY_ORIGINS = defineState({
+  name: 'registry-origins',
+  path: 'plugin-host/registry-origins.json',
+  store: 'json',
+  format: 1,
+  schema: z.record(PluginHostIdSchema, RegistryPluginOriginSchema),
+  maxBytes: 1024 * 1024,
+  onDamaged: { narrower: 'a damaged origin record refuses registry writes and publishing until it is repaired' },
+});
+
+/**
+ * Plugins parked ON PURPOSE, with the sentence the owner reads (a publisher withdrew it; a publisher was blocked). A plugin
+ * here is never started, whatever its approval says, until the hold is released or the plugin is removed.
+ */
+export const PLUGIN_HOLDS = defineState({
+  name: 'holds',
+  path: 'plugin-host/holds.json',
+  store: 'json',
+  format: 1,
+  schema: z.record(PluginHostIdSchema, z.string().min(1).max(280)),
+  maxBytes: 1024 * 1024,
+  // An unreadable record starts nothing held: the narrower reading is the opposite, so a damaged file refuses every start.
+  onDamaged: { narrower: 'a damaged hold record is not trusted, so the daemon reports it and starts no held plugin' },
+});

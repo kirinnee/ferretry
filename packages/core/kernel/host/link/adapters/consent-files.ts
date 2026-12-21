@@ -3,12 +3,13 @@
  * `0600` through a temporary name, real paths as this machine resolves them, and whether each harness's sign-in file exists.
  */
 import { constants } from 'node:fs';
-import { type FileHandle, lstat, open, realpath, rename, rm, stat } from 'node:fs/promises';
+import { type FileHandle, open, realpath, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { milliseconds } from '@ferretry/std';
 import type { LinkHostLogin } from '../../../contract/host-link.ts';
 import type { TailImplementation } from '../../../contract/kernel.ts';
 import { systemClock } from '../../adapters/clock.ts';
+import { lockPrivateFile } from '../../adapters/private-file-lock.ts';
 import { harnessTranscriptRoots, makePrivateFolder } from '../../hosted/adapters/real.ts';
 import type { ConsentPlaces, ConsentStore } from '../lib/consent.ts';
 
@@ -17,10 +18,10 @@ const codeOf = (error: unknown): string | undefined => (error as NodeJS.ErrnoExc
 
 /** Far above 64 folders with the longest paths: a file past it is not one this command wrote. */
 const MAX_BYTES = 512 * 1024;
-/** How long a command waits for another's turn, and the age past which a turn was left by a command that died. */
+/** How long a command waits for another's turn. A command that died holds nothing: the kernel lets go of its lock. */
 const LOCK_WAIT_MS = 2_000;
-const LOCK_STALE_MS = 30_000;
 const LOCK_POLL_MS = 50;
+const LOCK_NAME = 'allow.json.lock';
 
 const untrusted = (path: string): Error =>
   new Error(`${path} is not this user's own private file, so nothing is allowed; fix it with chmod 600 or delete it.`);
@@ -51,46 +52,70 @@ async function readTrusted(path: string): Promise<string | undefined> {
   }
 }
 
-/** The next text's own file, made only when no other command holds it: making it is taking the turn. */
-async function takeTurn(lockPath: string): Promise<FileHandle> {
+/** The turn at the list: the shared OS lock on its own private file, polled for until `LOCK_WAIT_MS` is spent. */
+async function takeTurn(folder: string): Promise<() => void> {
   const clock = systemClock();
   const giveUp = clock.nowMs() + LOCK_WAIT_MS;
   for (;;) {
-    try {
-      return await open(lockPath, 'wx', 0o600);
-    } catch (error) {
-      if (codeOf(error) !== 'EEXIST') throw error;
-    }
-    const held = await lstat(lockPath).catch(nothing);
-    if (held !== undefined && clock.nowMs() - held.mtimeMs > LOCK_STALE_MS) await rm(lockPath, { force: true });
-    else if (clock.nowMs() >= giveUp)
+    const release = lockPrivateFile(folder, LOCK_NAME, 'consent list');
+    if (release !== undefined) return release;
+    if (clock.nowMs() >= giveUp)
       throw new Error('Another `fyd tails allow` or `deny` is running on this machine: try again.');
-    else await clock.sleep(milliseconds(LOCK_POLL_MS));
+    await clock.sleep(milliseconds(LOCK_POLL_MS));
   }
 }
 
 /** `allow.json` in `folder` (the host key's own). */
 export function consentStore(folder: string): ConsentStore {
   const path = join(folder, 'allow.json');
-  const lockPath = `${path}.tmp`;
+  const tempPath = `${path}.tmp`;
   return {
     read: async () => await readTrusted(path),
     lock: async () => {
       await makePrivateFolder(folder);
-      const next = await takeTurn(lockPath);
-      let held = true;
+      let unlock: (() => void) | undefined = await takeTurn(folder);
+      const end = (): void => {
+        const held = unlock;
+        unlock = undefined;
+        held?.();
+      };
+      // One commit per turn. It is claimed before anything is touched, so a turn that was let go of (its lock may now be
+      // another command's) or already committed can never reach the shared temporary name.
+      let committing: Promise<void> | undefined;
+      let finished = false;
+      const write = async (text: string): Promise<void> => {
+        try {
+          // Only the holder of the turn writes this name, so a left-over one is no one's: replace it, never trust it.
+          await rm(tempPath, { force: true });
+          const next = await open(tempPath, 'wx', 0o600);
+          try {
+            await next.writeFile(text);
+          } finally {
+            await next.close();
+          }
+          await rename(tempPath, path);
+        } catch (error) {
+          await rm(tempPath, { force: true }).catch(nothing);
+          throw error;
+        }
+      };
       return {
         commit: async text => {
-          await next.writeFile(text);
-          await next.close();
-          await rename(lockPath, path);
-          held = false;
+          if (finished || committing !== undefined)
+            throw new Error('This turn at allow.json is over, so nothing is written; take a new turn.');
+          committing = write(text);
+          try {
+            await committing;
+          } finally {
+            finished = true;
+            end();
+          }
         },
         release: async () => {
-          if (!held) return;
-          held = false;
-          await next.close();
-          await rm(lockPath, { force: true });
+          finished = true;
+          // The lock stays held until a commit already writing is done, so nobody else's turn overlaps its write.
+          await committing?.catch(nothing);
+          end();
         },
       };
     },

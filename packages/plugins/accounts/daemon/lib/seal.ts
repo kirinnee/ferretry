@@ -64,6 +64,15 @@ export interface AccountSealedStore {
    * after ANY writer's add, change or delete. Rejects when the Vault cannot name it, so the caller refuses.
    */
   identity(): Promise<string>;
+  /**
+   * ONE read of the sealed values answers the identity AND, only when `changed(identity)` is true, the plaintext of the named values (a name
+   * with no value is absent from the map). Both come from the same snapshot, so a scan costs one read cold or warm. Only the health holder
+   * calls it: the values never leave that closure.
+   */
+  snapshot(
+    names: readonly string[],
+    changed: (identity: string) => boolean,
+  ): Promise<{ readonly identity: string; readonly values?: ReadonlyMap<string, string> }>;
 }
 
 /** A source of values to mask (today's `RedactionValueSource`): what the Vault's redactor asks Accounts for. */

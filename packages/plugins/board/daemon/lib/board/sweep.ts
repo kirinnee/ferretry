@@ -11,7 +11,7 @@
  * 1. **A stale task's ferret is nudged**: `&F412 has had no activity for 3h in Implement. Move it, note
  *    why, block it, or drop it.` The assignee while it is alive; else the nearest live lead above it; the
  *    task's OWNER (its creator) only when nobody in that line is left, and an interactive session last of all
- *    ({@link noticeRecipient}). At most once per task per its lane's `staleAfter` whoever it goes to; never
+ *    ({@link noticeRecipient}). At most once per task per its lane's stale threshold whoever it goes to; never
  *    to a session that declared a wait; never for a waiting task (a waiting task is not stale, by
  *    derivation).
  * 2. **A dependent task's assignee is told it can go ahead** once its last blocker ships:
@@ -26,14 +26,10 @@
  * board message is the daemon's, never labelled, and never held. The ferret that finished tells its lead in
  * its own words, the board shows the state, and the task's history keeps every event.
  *
- * 3. **A helper whose ferret ended is closed**: a sub-card with no PR to ship, assigned to a ferret that is gone for
- *    longer than {@link HELPER_ENDED_GRACE_MS}, closes as "helper finished" (docs/board.md § Sub-cards close
- *    themselves). A sub-card whose ferret is merely idle, unreadable or the lead itself is never closed here.
- *
- * 4. **A task whose ferret ended goes back to its lead**: an open task in a working lane (`active` or `review`),
+ * 3. **A task whose ferret ended goes back to its lead**: an open task in a working lane (`active`),
  *    whose assignee is gone for longer than the grace, is assigned to the nearest live ancestor of that ferret,
  *    with `returned to <lead>: <ferret> finished` in its history (docs/board.md § A finished helper's task goes
- *    back to its lead). It sits behind rule 3: a helper that closes is not also returned.
+ *    back to its lead).
  *
  * The first sight of a task is a baseline: a daemon that boots onto a board with a thousand tasks says
  * nothing about any of them.
@@ -45,8 +41,8 @@ import {
   type TaskRef,
   type TaskView,
   formatTaskRef,
-  laneOf,
   type SweepFile,
+  workLaneName,
 } from '../../../contract/index.ts';
 import {
   taskStaleAfterMs,
@@ -56,10 +52,9 @@ import {
   type FerretRoster,
 } from './activity.ts';
 import { effectiveAssignee } from './authority.ts';
-import { blockerDone, taskCategory, type LaneSets } from './graph.ts';
+import { blockerDone, taskCategory } from './graph.ts';
 import { noticeRecipient } from './notice-route.ts';
-import { endedForGrace, lineageThrough, returnTarget } from './return-to-lead.ts';
-import { isHandedHelper, isPrFreeHelper, ownedByScheduler } from './sub-task-close.ts';
+import { lineageThrough, returnTarget } from './return-to-lead.ts';
 import type { BoardClock, BoardDiagnostics } from './ports.ts';
 
 /** How often the daemon sweeps the board. */
@@ -85,8 +80,6 @@ export interface SweepPlan {
   /** The memory to keep, before any nudge is recorded as sent. */
   readonly memory: SweepMemory;
   readonly nudges: readonly BoardNudge[];
-  /** The open helpers whose ferret ended with no PR to ship: they close. */
-  readonly closes: readonly TaskId[];
   /** The open tasks whose ferret ended and that have a live lead above it: they go back to that lead. */
   readonly returns: readonly TaskReturn[];
 }
@@ -100,7 +93,6 @@ interface TaskReturn {
 
 export interface SweepBoard {
   readonly views: readonly TaskView[];
-  readonly laneSets: LaneSets;
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -117,17 +109,11 @@ export const formatIdle = (ms: number): string => {
 
 /** The nudge a stale task's ferret is sent. */
 export const nudgeMessage = (task: Pick<TaskView, 'id'>, idleMs: number, lane: string): string =>
-  `${formatTaskRef(task)} has had no activity for ${formatIdle(idleMs)} in ${lane}. Move it, note why, block it, or drop it.`;
+  `${formatTaskRef(task)} has had no activity for ${formatIdle(idleMs)} in ${lane}. Note why, block it, or drop it.`;
 
 /** What a dependent task's assignee is told once its last blocker ships: `&F20 can go ahead: &F18 merged.` */
 const unblockedMessage = (task: Pick<TaskView, 'id'>, shipped: readonly string[]): string =>
   `${formatTaskRef(task)} can go ahead: ${shipped.join(', ')}.`;
-
-const laneName = (board: SweepBoard, task: Pick<TaskView, 'projectId'>, laneId: string): string => {
-  const laneSet = board.laneSets.get(task.projectId);
-  const lane = laneSet === undefined ? undefined : laneOf(laneSet, laneId);
-  return lane?.ok === true ? lane.value.name : laneId;
-};
 
 const refKey = (ref: TaskRef): string => `${ref.machineId ?? ''}/${ref.id}`;
 
@@ -135,8 +121,7 @@ const refKey = (ref: TaskRef): string => `${ref.machineId ?? ''}/${ref.id}`;
 // The plan
 // ---------------------------------------------------------------------------------------------------
 
-const isOpen = (view: TaskView, board: SweepBoard): boolean =>
-  view.dropped === null && taskCategory(view, board.laneSets) !== 'closed';
+const isOpen = (view: TaskView): boolean => view.dropped === null && taskCategory(view) !== 'closed';
 
 /** The task a ref names on this task's own machine; `undefined` for one elsewhere or not here. */
 const localView = (
@@ -150,7 +135,6 @@ const localView = (
 const shippedBlockers = (
   view: TaskView,
   previous: readonly string[],
-  board: SweepBoard,
   byId: ReadonlyMap<TaskId, TaskView>,
 ): readonly string[] => {
   const words: string[] = [];
@@ -163,9 +147,8 @@ const shippedBlockers = (
       continue;
     const blocker = localView(view, dependency.task, byId);
     if (blocker === undefined) continue;
-    if (!blockerDone(blocker, dependency.until, board.laneSets, blocker.shippedIn !== null, dependency.freedBy))
-      continue;
-    words.push(`${formatTaskRef(blocker)} ${laneName(board, blocker, blocker.laneId).toLowerCase()}`);
+    if (!blockerDone(blocker, dependency.until, blocker.shippedIn !== null, dependency.freedBy)) continue;
+    words.push(`${formatTaskRef(blocker)} ${workLaneName(blocker.laneId).toLowerCase()}`);
   }
   return words;
 };
@@ -177,28 +160,14 @@ const shippedBlockers = (
 const unblockNudge = (
   view: TaskView,
   mark: TaskMark | undefined,
-  board: SweepBoard,
   byId: ReadonlyMap<TaskId, TaskView>,
   roster: FerretRoster,
 ): BoardNudge | null => {
   if (mark === undefined || mark.blockedBy.length === 0 || view.blockedBy.length > 0) return null;
-  const shipped = shippedBlockers(view, mark.blockedBy, board, byId);
+  const shipped = shippedBlockers(view, mark.blockedBy, byId);
   const assignee = effectiveAssignee(view);
   if (shipped.length === 0 || presenceOf(roster, assignee) !== 'alive') return null;
   return { kind: 'unblocked', cardId: view.id, ferret: assignee, message: unblockedMessage(view, shipped) };
-};
-
-/**
- * Whether a task is a helper whose ferret has ended: a sub-card handed to another ferret (never the lead's own
- * bookkeeping), with no PR to ship, whose session is gone and untouched for the grace.
- */
-const helperEnded = (view: TaskView, roster: FerretRoster, nowMs: number, dispatching: boolean): boolean => {
-  return (
-    !ownedByScheduler(view, dispatching) &&
-    isHandedHelper(view) &&
-    isPrFreeHelper(view) &&
-    endedForGrace(view, roster, effectiveAssignee(view), nowMs)
-  );
 };
 
 /**
@@ -225,26 +194,21 @@ export const planSweep = (
   const seen: Record<string, TaskMark> = {};
   const nudged: Record<string, string> = {};
   const nudges: BoardNudge[] = [];
-  const closes: TaskId[] = [];
   const returns: TaskReturn[] = [];
   for (const view of board.views) {
-    if (!isOpen(view, board)) continue;
-    if (helperEnded(view, roster, nowMs, dispatching)) {
-      closes.push(view.id);
-      continue;
-    }
-    const lead = returnTarget(view, taskCategory(view, board.laneSets), roster, nowMs, dispatching);
+    if (!isOpen(view)) continue;
+    const lead = returnTarget(view, taskCategory(view), roster, nowMs, dispatching);
     if (lead !== null) {
       returns.push({ id: view.id, lead, from: effectiveAssignee(view) });
       continue;
     }
-    const unblocked = unblockNudge(view, memory.seen[view.id], board, byId, roster);
+    const unblocked = unblockNudge(view, memory.seen[view.id], byId, roster);
     if (unblocked !== null) nudges.push(unblocked);
     seen[view.id] = { blockedBy: view.blockedBy.map(refKey) };
     const last = memory.nudged[view.id];
     if (last !== undefined) nudged[view.id] = last;
     if (view.activity !== 'stale') continue;
-    const staleAfter = taskStaleAfterMs(view, board);
+    const staleAfter = taskStaleAfterMs(view);
     if (staleAfter === null || (last !== undefined && nowMs - Date.parse(last) < staleAfter)) continue;
     const ferret = nudgeRecipient(view, roster);
     if (ferret === null) continue;
@@ -253,10 +217,10 @@ export const planSweep = (
       kind: 'stale',
       cardId: view.id,
       ferret,
-      message: nudgeMessage(view, idle, laneName(board, view, view.laneId)),
+      message: nudgeMessage(view, idle, workLaneName(view.laneId)),
     });
   }
-  return { memory: { format: 1, sweptAt: now, nudged, seen }, nudges, closes, returns };
+  return { memory: { format: 1, sweptAt: now, nudged, seen }, nudges, returns };
 };
 
 // ---------------------------------------------------------------------------------------------------
@@ -281,10 +245,6 @@ export interface BoardSweepPorts {
     sweepBoard(signal?: AbortSignal): Promise<SweepBoard>;
     /** Whether dispatch is on (`work.dispatch`): only then does the scheduler own the holder of a Work task at work. Optional: a test board is off. */
     schedulerOwns?(): boolean;
-    /** Closes a helper whose ferret ended; `true` when it closed. */
-    closeEndedHelper(id: TaskId, cause?: string): Promise<boolean>;
-    /** Delivers the effects the board's writes left in its outbox (retries included); optional so a test board need not. */
-    drainEffects?(): Promise<unknown>;
     /**
      * Hands a task whose ferret ended to its live lead; `true` when it moved. `settle` holds the standing of the
      * sessions the return rests on and hands the task's write a fresh roster of them (see {@link FerretLivenessGuard}).
@@ -306,11 +266,10 @@ export interface BoardSweepPorts {
   readonly diagnostics: BoardDiagnostics;
 }
 
-/** What one tick did: the stale tasks nudged, the tasks whose assignee was told to go ahead, and helpers closed. */
+/** What one tick did: the stale tasks nudged, the tasks whose assignee was told to go ahead, and the tasks handed back to a lead. */
 export interface SweepReport {
   readonly nudged: readonly TaskId[];
   readonly unblocked: readonly TaskId[];
-  readonly closed: readonly TaskId[];
   readonly returned: readonly TaskId[];
 }
 
@@ -328,7 +287,7 @@ export class BoardSweep {
 
   /** A stopped tick (`signal`) ends at the next read or task instead of finishing the board. */
   async tick(signal?: AbortSignal): Promise<SweepReport> {
-    if (this.running) return { nudged: [], unblocked: [], closed: [], returned: [] };
+    if (this.running) return { nudged: [], unblocked: [], returned: [] };
     this.running = true;
     try {
       return await this.sweep(signal);
@@ -345,8 +304,6 @@ export class BoardSweep {
     ]);
     signal?.throwIfAborted();
     const now = this.ports.clock.now();
-    // The outbox first: what the last tick (or a crash) left undelivered goes out before this tick plans anything.
-    await this.ports.board.drainEffects?.();
     const plan = planSweep(memory, board, roster, now, this.ports.board.schedulerOwns?.() === true);
     const nudged: TaskId[] = [];
     const unblocked: TaskId[] = [];
@@ -360,15 +317,6 @@ export class BoardSweep {
           if (nudge.kind === 'unblocked' && previous !== undefined) seen[nudge.cardId] = previous;
           this.ports.diagnostics.warn(`could not nudge ${nudge.ferret} about &${nudge.cardId}: ${messageOf(error)}`);
         },
-      );
-    }
-    const closed: TaskId[] = [];
-    for (const id of plan.closes) {
-      await this.ports.board.closeEndedHelper(id, `sweep:${now}`).then(
-        done => {
-          if (done) closed.push(id);
-        },
-        (error: unknown) => this.ports.diagnostics.warn(`could not close helper &${id}: ${messageOf(error)}`),
       );
     }
     const returned: TaskId[] = [];
@@ -390,6 +338,6 @@ export class BoardSweep {
     });
     const marks = Object.fromEntries(nudged.map(id => [id, now]));
     await this.ports.memory.write({ ...plan.memory, seen, nudged: { ...plan.memory.nudged, ...marks } });
-    return { nudged, unblocked, closed, returned };
+    return { nudged, unblocked, returned };
   }
 }

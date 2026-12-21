@@ -127,6 +127,48 @@ export type WorkProof = z.infer<typeof WorkProofSchema>;
 export const WorkOriginSchema = z.strictObject({ kind: z.enum(['mitigation', 'scoping']), of: WorkCardIdSchema });
 export type WorkOrigin = z.infer<typeof WorkOriginSchema>;
 
+/** What a dispatcher intent does: launch a helper, hand a unit's next step to its idle agent, hand a parent to its lead, or stop what a failed task still holds. */
+export const WorkIntentKindSchema = z.enum(['start', 'continue', 'lead', 'stop']);
+export type WorkIntentKind = z.infer<typeof WorkIntentKindSchema>;
+
+/** The fact a refusal waits on: it is read as a wait that takes no place until THAT fact changes (or the config digest moves). */
+export const WorkRefusalCodeSchema = z.enum(['no-lead', 'no-folder', 'no-authority', 'start-refused']);
+export type WorkRefusalCode = z.infer<typeof WorkRefusalCodeSchema>;
+
+/** How an intent ended. A terminal outcome is never reopened: the next intent has the next id. */
+export const WorkIntentOutcomeSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('done') }),
+  z.strictObject({ kind: z.literal('cancelled'), why: z.string().min(1) }),
+  z.strictObject({ kind: z.literal('gave-up'), why: z.string().min(1) }),
+  /** `after` is the seq of the last history event when the refusal was written: a later move by a person clears it. */
+  z.strictObject({
+    kind: z.literal('refused'),
+    code: WorkRefusalCodeSchema,
+    why: z.string().min(1),
+    after: NonNegativeIntegerSchema,
+  }),
+]);
+export type WorkIntentOutcome = z.infer<typeof WorkIntentOutcomeSchema>;
+
+/**
+ * ONE durable per-task intent: what the dispatcher has decided to do, committed in the planner's own revision-guarded write (or the
+ * deadline sweep's fail), against the config it read. `key` is the one identity of every effect it makes (the start's request id, the
+ * hand-over's send id); `ferret` is the carrier, lead or holder it concerns; `attempt` and `nextAt` only pace the reconciler (the
+ * Mailbox owns a send's own attempts). No other row names an effect.
+ */
+export const WorkIntentSchema = z.strictObject({
+  id: NonNegativeIntegerSchema,
+  kind: WorkIntentKindSchema,
+  key: z.string().min(1),
+  ferret: z.string().min(1).optional(),
+  /** The digest of the work config (the switch and the caps) the decision read: a moved digest cancels the intent. */
+  config: z.string().min(1),
+  attempt: NonNegativeIntegerSchema,
+  nextAt: BoardInstantSchema.optional(),
+  outcome: WorkIntentOutcomeSchema.optional(),
+});
+export type WorkIntent = z.infer<typeof WorkIntentSchema>;
+
 export const WorkBlockSchema = z
   .strictObject({
     kind: WorkKindSchema,
@@ -162,28 +204,30 @@ export const WorkBlockSchema = z
      */
     topic: AskRefSchema.optional(),
     milestones: WorkMilestonesSchema.optional(),
+    /**
+     * When a quick task's helper signalled done while a pull request of it was still open. The Board records it so that done is
+     * not lost: the merge (or the close) of the LAST open PR then finishes the task (work/quick-path `quickDoneOwed`). Written only
+     * by the Board's own signal-done on a quick task; never by a person or a ferret.
+     */
+    doneSignalledAt: BoardInstantSchema.optional(),
     /** The live proof of a built task; absent while none runs (and on every task not yet built). */
     proof: WorkProofSchema.optional(),
-    /**
-     * How many times the scheduler has handed this task to a ferret (including continuations). Older rows use it as the
-     * initial request generation and launch count; new writes keep those independent below.
-     */
-    starts: NonNegativeIntegerSchema.optional(),
-    /** Request generation is independent of real helper launches (a failed reservation is retired without spending the cap). */
-    startGeneration: NonNegativeIntegerSchema.optional(),
-    /** Successful helper launches, used by the existing replacement cap; continuations and retired reservations add none. */
+    /** Successful hand-outs of the task to a ferret the scheduler chose (a helper launch or a lead taking it), the one count behind the replacement cap (a continuation, a refused or cancelled start adds none). */
     launches: NonNegativeIntegerSchema.optional(),
-    /** Durable hand-over intent, including attempts made while Conversation is unavailable. */
-    delivery: z
-      .object({
-        key: z.string(),
-        ferret: z.string(),
-        message: z.string(),
-        retries: NonNegativeIntegerSchema,
-        abandoned: z.literal(true).optional(),
-        attemptedAt: BoardInstantSchema,
-      })
+    /**
+     * The helpers the scheduler launched for this task that may still be live, as `{key, ferret}` pairs (the start key that launched the ferret),
+     * recorded in the step that launched each one and dropped once the ferret is gone. It is the board's own durable proof of what it launched,
+     * so the orphan sweep never depends on a reservation Ferrets has kept only seven days, and an open start owns only the ferret of ITS key.
+     */
+    helpers: z
+      .array(z.object({ key: z.string().min(1), ferret: z.string().min(1) }).strict())
+      .max(16)
       .optional(),
+    /**
+     * The dispatcher's ONE durable intent for this task: the latest it wrote. Open while it has no `outcome`. Written only by the
+     * planner (in its revision-guarded chain) and the deadline sweep, and closed only by the reconciler; see {@link WorkIntentSchema}.
+     */
+    intent: WorkIntentSchema.optional(),
   })
   .superRefine((work, context) => {
     if (work.proof !== undefined && work.stage !== 'built')

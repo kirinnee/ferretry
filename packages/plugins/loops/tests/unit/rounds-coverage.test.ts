@@ -14,7 +14,7 @@ import {
 import { builderPrompt, fixerPrompt, reviewerPrompt } from '../../daemon/lib/rounds/prompts.ts';
 import { buildRunVerbs } from '../../cli/lib/run-commands.ts';
 import type { CommandResult, RoundCommands } from '../../daemon/lib/rounds/ports.ts';
-import { HEAD_A, SPEC, digestOf, facts } from '../support/rounds-facts.ts';
+import { HEAD_A, SPEC, digestOf, facts, pr } from '../support/rounds-facts.ts';
 import { CONFIG, NEED, review, rig, type Rig } from '../support/rounds-rig.ts';
 import { world } from '../support/world.ts';
 
@@ -181,6 +181,36 @@ describe('the runner on rows that are not what it wrote', () => {
     const told = r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass');
     expect(told?.message).toContain('was NOT moved to built (the Board has no stage move yet)');
     expect(told?.message).toContain('1 finding(s) were code reading only and a verifier could not turn them');
+  });
+
+  describe('what the pass notice says of the pull request', () => {
+    const MINE = 'https://github.com/o/r/pull/9';
+    /** The notice the lead gets when the first round passes on HEAD_A, for a task whose live PRs are `prs`. */
+    const noticeFor = async (prs: ReturnType<typeof pr>[]): Promise<string> => {
+      const r = await rig(undefined, fakes => {
+        fakes.task = facts({ prs });
+      });
+      r.fakes.checks = { kind: 'read', checks: [{ name: 'lint', sha: HEAD_A, status: 'pass' }] };
+      await review(r, await toReviewing(r), 1, HEAD_A, 'ready');
+      await r.ticks(3);
+      return r.fakes.sent.find(each => each.sendId === 'round:F12:g1:1:pass')?.message ?? '';
+    };
+
+    test('names the run’s own PR when repository, branch and the checked head agree', async () => {
+      expect(await noticeFor([pr(MINE, { revision: HEAD_A })])).toContain(`Pull request: ${MINE}.`);
+    });
+
+    test('says there is no live PR when the task has none', async () => {
+      const notice = await noticeFor([]);
+      expect(notice).toContain('The task has no live pull request linked.');
+      expect(notice).not.toContain('none can be tied');
+    });
+
+    test('says which when the task HAS PRs and none can be tied to this run: it does not claim there are none', async () => {
+      const notice = await noticeFor([pr(MINE), pr('https://github.com/o/other/pull/8', { revision: HEAD_A })]);
+      expect(notice).toContain('2 live pull request link(s) but none can be tied to this run');
+      expect(notice).not.toContain('no live pull request');
+    });
   });
 
   test('a store failure that is not a reused request id is not dressed up as one', async () => {

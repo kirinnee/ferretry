@@ -13,20 +13,22 @@ import {
   Harnesses,
   StartDecide,
   type Harness,
+  type TailFileHarness,
   type LaunchSpec,
   type RunSpec,
   type Runner,
   type StartDecideInput,
 } from '@ferretry/core-ferrets/contract';
 import { FakeRunner, emptyChildEnvironment, sampleLaunchSpec } from '@ferretry/core-ferrets/contract/testing';
-import type { AcpApi, AcpRecord } from '@ferretry/plugin-acp/contract';
+import { ACP_RECORDS, type AcpApi, type AcpRecord } from '@ferretry/plugin-acp/contract';
+import { OPENCODE_TAIL_FORMAT } from '../../contract/index.ts';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import daemon from '../../daemon/index.ts';
 import { opencodeHarness } from '../../daemon/harness.ts';
 import { BUILT_IN_PROVIDER_ENVIRONMENT, BUILT_IN_PROVIDER_METADATA_ENVIRONMENT } from '../../daemon/lib/environment.ts';
 
 const Probe = definePort<{
-  harness(): Harness;
+  harness(): Harness & TailFileHarness;
   kernel(): KernelPorts;
   decide(input: StartDecideInput): Promise<{ allow: boolean; reason?: string }>;
 }>('harness-probe');
@@ -84,6 +86,8 @@ function fakeAcp(options: { session?: string | undefined; runs?: boolean } = {})
     async records(_ferret, limit) {
       return options.runs === true ? RECORDS.slice(-limit) : [];
     },
+    written: async () => undefined,
+    recordFile: async (ferret: string) => `/state/acp/transcripts/${ferret}.0123456789abcdef.jsonl`,
     draft: () => (options.runs === true ? { id: 'f1:1', text: 'wri' } : undefined),
   };
   return { api, trusted, environment };
@@ -447,6 +451,23 @@ describe('the pane route is unchanged byte for byte', () => {
 });
 
 describe('the ACP route', () => {
+  test('the Tail follows the ACP record file or the proved pane database, according to that ferret’s route', async () => {
+    const acp = await fixture({ acpRuns: true });
+    // It carries `settled`: the Tail asks it when the ferret leaves this file, so the runner's last queued record is in it first.
+    expect(await acp.harness.tailFile?.(acp.spec.ferret)).toEqual({
+      file: `/state/acp/transcripts/${acp.spec.ferret}.0123456789abcdef.jsonl`,
+      format: ACP_RECORDS,
+      settled: expect.any(Function),
+    });
+    await acp.host.stop();
+    const pane = await fixture();
+    await launched(pane, new FakeRunner());
+    expect(await pane.harness.tailFile?.(pane.spec.ferret)).toMatchObject({
+      format: OPENCODE_TAIL_FORMAT,
+      session: expect.stringMatching(/^ses_/u),
+    });
+    await pane.host.stop();
+  });
   test('a start runs `opencode acp` through the same wrapper and home, on the ACP runner, with no pane parts', async () => {
     const f = await fixture();
     const started = await launched(f, acpRunner());

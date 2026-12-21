@@ -37,7 +37,8 @@ export async function linkedTasks(facts: MergeGrantFacts, request: GrantRequest)
   if (gate === undefined) return { why: 'there is no board here to say which task this pull request belongs to' };
   if (gate.unreadable) return { why: 'a task on the board cannot be read, and it may link this pull request' };
   const linking: GrantTask[] = [];
-  for (const id of gate.unit) {
+  // Only the OPEN tasks that link the pull request: a closed child of the unit is finished work and never blocks a reviewed PR.
+  for (const id of gate.linking) {
     const task = await facts.task(id);
     if (task === undefined) return { why: `${id} cannot be read` };
     if (links(task, request)) linking.push(task);

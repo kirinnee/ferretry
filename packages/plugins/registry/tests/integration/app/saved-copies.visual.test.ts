@@ -61,6 +61,7 @@ beforeAll(async () => {
             target: body.target,
             publisher: { daemonId: manifest.value.publisher, name: manifest.value.publisherName, firstSeen: true },
             provenance: {
+              source: 'registry' as const,
               publisher: manifest.value.publisher,
               publisherName: manifest.value.publisherName,
               registryId: manifest.value.registryId,

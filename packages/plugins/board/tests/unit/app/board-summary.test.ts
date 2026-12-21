@@ -10,7 +10,7 @@ import {
   summarySections,
 } from '../../../app/lib/board-summary.ts';
 import { listRows } from '../../../app/lib/board-view.ts';
-import { COUNTS, boardTask, laneSetFor, laptop, originTask, PROJECT } from './board-support.ts';
+import { COUNTS, boardTask, laptop, originTask } from './board-support.ts';
 import { mergeBoardAt as mergeBoard } from './board-support.ts';
 
 const NOW = Date.parse('2026-08-01T10:00:00.000Z');
@@ -28,7 +28,6 @@ const rowsOf = (tasks: ReturnType<typeof boardTask>[]) =>
           machine: 'laptop',
           version: '4.110.0',
           cards: tasks,
-          laneSets: new Map([[PROJECT, laneSetFor()]]),
           counts: COUNTS,
           quarantined: [],
           laneCounts: new Map(),
@@ -63,7 +62,6 @@ describe('which section a card belongs to', () => {
     if (some === undefined) throw new Error('no card');
     expect(sectionOf(some, 'verify')).toBe('to-test');
     expect(sectionOf(some, 'active')).toBe('working');
-    expect(sectionOf(some, 'review')).toBe('working');
     expect(sectionOf(some, 'backlog')).toBeNull();
     expect(sectionOf(some, 'closed')).toBeNull();
     expect(sectionOf(some, null)).toBeNull();
@@ -73,13 +71,13 @@ describe('which section a card belongs to', () => {
 
 describe('the four sections', () => {
   const tasks = [
-    boardTask('F1', { laneId: 'tested', shippedIn: release(HOUR) }),
-    boardTask('F2', { laneId: 'implement' }),
-    boardTask('F3', { laneId: 'review' }),
-    boardTask('F4', { laneId: 'merged', lastTouchedAt: HOUR }),
-    boardTask('F5', { laneId: 'released', shippedIn: release(TWO_DAYS) }),
-    boardTask('F6', { laneId: 'todo' }),
-    boardTask('F7', { laneId: 'closed' }),
+    boardTask('F1', { laneId: 'proving', lane: 'proving', shippedIn: release(HOUR) }),
+    boardTask('F2', { laneId: 'doing', lane: 'doing' }),
+    boardTask('F3', { laneId: 'doing', lane: 'doing' }),
+    boardTask('F4', { laneId: 'built', lane: 'built', lastTouchedAt: HOUR }),
+    boardTask('F5', { laneId: 'built', lane: 'built', shippedIn: release(TWO_DAYS) }),
+    boardTask('F6', { laneId: 'new', lane: 'new' }),
+    boardTask('F7', { laneId: 'done', lane: 'done' }),
   ];
 
   it('orders them to-test, working, merged, released and drops backlog and closed', () => {
@@ -94,9 +92,9 @@ describe('the four sections', () => {
   it('narrows only merged and released by the window', () => {
     const stale = [
       ...tasks,
-      boardTask('F8', { laneId: 'merged', lastTouchedAt: OLD }),
-      boardTask('F9', { laneId: 'tested', shippedIn: release(OLD) }),
-      boardTask('F10', { laneId: 'implement', lastTouchedAt: OLD }),
+      boardTask('F8', { laneId: 'built', lane: 'built', lastTouchedAt: OLD }),
+      boardTask('F9', { laneId: 'proving', lane: 'proving', shippedIn: release(OLD) }),
+      boardTask('F10', { laneId: 'doing', lane: 'doing', lastTouchedAt: OLD }),
     ];
     expect(idsOf(stale, 'today')).toEqual([
       ['to-test', ['F1', 'F9']],
@@ -120,7 +118,8 @@ describe('the four sections', () => {
       polledAt: HOUR,
     });
     const merged = boardTask('F4', {
-      laneId: 'merged',
+      laneId: 'built',
+      lane: 'built',
       lastTouchedAt: OLD,
       links: { prs: [pr(1, HOUR), pr(2, null)], branch: null, commits: [], docs: [] },
     });
@@ -142,11 +141,11 @@ describe('the four sections', () => {
   });
 
   it('describes a quiet working card by its activity and when it was touched', () => {
-    const quiet = boardTask('F2', { laneId: 'implement', activity: 'stale', lastTouchedAt: TWO_DAYS });
+    const quiet = boardTask('F2', { laneId: 'doing', lane: 'doing', activity: 'stale', lastTouchedAt: TWO_DAYS });
     const rows = summarySections({ rows: rowsOf([quiet]), window: '7d', now: NOW })[0]?.rows;
     expect(rows?.[0]?.when).toBe('stale · touched 2d ago');
     const unknown = summarySections({
-      rows: rowsOf([boardTask('F3', { laneId: 'implement', activity: 'idle', lastTouchedAt: HOUR })]),
+      rows: rowsOf([boardTask('F3', { laneId: 'doing', lane: 'doing', activity: 'idle', lastTouchedAt: HOUR })]),
       window: '7d',
       now: NOW,
     })[0]?.rows[0];
@@ -154,7 +153,11 @@ describe('the four sections', () => {
   });
 
   it('says "ready to test" for a to-test card nothing has released, and "merged" with no time', () => {
-    const waiting = summarySections({ rows: rowsOf([boardTask('F1', { laneId: 'tested' })]), window: '7d', now: NOW });
+    const waiting = summarySections({
+      rows: rowsOf([boardTask('F1', { laneId: 'proving', lane: 'proving' })]),
+      window: '7d',
+      now: NOW,
+    });
     expect(waiting[0]?.rows[0]?.when).toBe('ready to test');
     expect(agoLabel(null, NOW)).toBeNull();
     expect(agoLabel(new Date(NOW).toISOString(), NOW)).toBe('just now');
@@ -162,11 +165,12 @@ describe('the four sections', () => {
 
   it('lists a closed card that shipped in the window, once, and never a dropped or unreleased one', () => {
     const closed = rowsOf([
-      boardTask('F20', { laneId: 'closed', shippedIn: release(HOUR) }),
-      boardTask('F21', { laneId: 'closed', shippedIn: release(OLD) }),
-      boardTask('F22', { laneId: 'closed' }),
+      boardTask('F20', { laneId: 'done', lane: 'done', shippedIn: release(HOUR) }),
+      boardTask('F21', { laneId: 'done', lane: 'done', shippedIn: release(OLD) }),
+      boardTask('F22', { laneId: 'done', lane: 'done' }),
       boardTask('F23', {
-        laneId: 'closed',
+        laneId: 'done',
+        lane: 'done',
         shippedIn: release(HOUR),
         dropped: { at: HOUR, reason: 'no' },
       }),
@@ -182,9 +186,14 @@ describe('the four sections', () => {
 describe('agent cards in the summary', () => {
   it('sits an agent card right under the human card it serves', () => {
     const tasks = [
-      originTask('F2', 'human', null, { laneId: 'implement', lastTouchedAt: '2026-08-01T09:30:00.000Z' }),
-      originTask('F3', 'human', null, { laneId: 'implement', lastTouchedAt: '2026-08-01T09:20:00.000Z' }),
-      originTask('F4', 'agent', { id: 'F2' }, { laneId: 'implement', lastTouchedAt: '2026-08-01T09:00:00.000Z' }),
+      originTask('F2', 'human', null, { laneId: 'doing', lane: 'doing', lastTouchedAt: '2026-08-01T09:30:00.000Z' }),
+      originTask('F3', 'human', null, { laneId: 'doing', lane: 'doing', lastTouchedAt: '2026-08-01T09:20:00.000Z' }),
+      originTask(
+        'F4',
+        'agent',
+        { id: 'F2' },
+        { laneId: 'doing', lane: 'doing', lastTouchedAt: '2026-08-01T09:00:00.000Z' },
+      ),
     ];
     const section = summarySections({ rows: rowsOf(tasks), window: '7d', now: NOW })[0];
     expect(section?.rows.map(row => [row.card.task.id, row.under === null])).toEqual([

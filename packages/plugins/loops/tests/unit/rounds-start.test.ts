@@ -198,9 +198,74 @@ describe('what the runner reads of a task', () => {
     expect(read.reviewTags).toEqual(['security']);
     expect(read.deadlineMs).toBe(Date.parse('2026-12-20T00:00:00.000Z'));
     expect(read.performance).toEqual({ params: ['latency'], mode: 'felt' });
-    const legacy = factsOf({ ...view, work: undefined } as never);
-    expect(legacy.stage).toBeUndefined();
-    expect(legacy.specApproved).toBe(false);
+  });
+});
+
+describe('the pull requests the runner reads of a task', () => {
+  const link = (url: string, over: object = {}) => ({
+    url,
+    repo: /github\.com\/([^/]+\/[^/]+)\//u.exec(url)?.[1],
+    state: 'open',
+    headRefName: 'work/x',
+    mergedAt: null,
+    ...over,
+  });
+  const view = (prs: object[]) => ({
+    id: 'F12',
+    projectId: 'unfiled',
+    owner: 'fy-lead',
+    links: { prs },
+    work: { kind: 'make', stage: 'work', spec: { version: 2, bytes: 3, markdown: 'abc' } },
+  });
+
+  test('every live PR is handed over with its repository and branch, none is chosen here', () => {
+    const read = factsOf(
+      view([
+        link('https://github.com/o/other/pull/8', { specVersion: 2 }),
+        link('https://github.com/o/r/pull/9', { specVersion: 2, changesRevision: 'a'.repeat(40) }),
+      ]) as never,
+    );
+    expect(read.prs).toEqual([
+      {
+        url: 'https://github.com/o/other/pull/8',
+        repo: 'o/other',
+        state: 'open',
+        headRef: 'work/x',
+        revision: undefined,
+      },
+      { url: 'https://github.com/o/r/pull/9', repo: 'o/r', state: 'open', headRef: 'work/x', revision: 'a'.repeat(40) },
+    ]);
+  });
+
+  test('a PR of a replaced spec version is history, not one of them', () => {
+    const read = factsOf(
+      view([
+        link('https://github.com/o/r/pull/3', { specVersion: 1 }),
+        link('https://github.com/o/r/pull/9', { specVersion: 2 }),
+      ]) as never,
+    );
+    expect(read.prs.map(each => each.url)).toEqual(['https://github.com/o/r/pull/9']);
+  });
+
+  test('the spec identity binds the Board version and the text: a same-text replacement is a different spec', () => {
+    const view = (version: number, markdown: string) => ({
+      id: 'F12',
+      projectId: 'unfiled',
+      links: { prs: [] },
+      work: {
+        kind: 'make',
+        stage: 'work',
+        spec: { version, bytes: markdown.length, markdown, approved: { via: 'none', at: 'x' } },
+      },
+    });
+    const digest = (version: number, markdown: string) => factsOf(view(version, markdown) as never).specDigest;
+    expect(digest(1, 'abc')).toBe(digest(1, 'abc'));
+    expect(digest(2, 'abc')).not.toBe(digest(1, 'abc'));
+    expect(digest(1, 'abd')).not.toBe(digest(1, 'abc'));
+    expect(digest(1, 'abc')).toStartWith('1:');
+    expect(
+      factsOf({ id: 'F12', projectId: 'unfiled', links: { prs: [] }, work: undefined } as never).specDigest,
+    ).toBeUndefined();
   });
 });
 

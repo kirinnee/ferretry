@@ -29,10 +29,8 @@ const MAY: DoneMay = { ask: true, stop: true };
 
 const task = (overrides: Partial<DoneTask> = {}): DoneTask => ({
   id: 'F1',
-  category: 'review',
+  category: 'active',
   prs: [{ number: 12, state: 'merged', mergedAtMs: NOW - 60 * 60_000 }],
-  docLinked: false,
-  complete: true,
   ...overrides,
 });
 
@@ -43,7 +41,6 @@ const ferret = (overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   handle: 'pane-1',
   state: 'idle',
   mode: 'auto',
-  reviewer: false,
   waiting: false,
   finished: false,
   idleSince: IDLE_SINCE,
@@ -53,9 +50,6 @@ const ferret = (overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   task: task(),
   ...overrides,
 });
-
-const reviewer = (overrides: Partial<DoneFerret> = {}): DoneFerret =>
-  ferret({ reviewer: true, task: task({ id: 'F2', prs: [], docLinked: true }), ...overrides });
 
 const episode = (overrides: Partial<DoneEpisode> = {}): DoneEpisode => ({
   launch: 'pane-1',
@@ -101,22 +95,7 @@ describe('doneVerdict: the task evidence', () => {
     should(verdict).eql({ suspect: { key: 'F1:closed', text: 'its task is closed' } });
   });
 
-  it('should find a reviewer whose task is in Review with a document linked', () => {
-    // Assert
-    should(doneVerdict(reviewer(), NOW)).eql({
-      suspect: { key: 'F2:review', text: 'its task is in Review with a document linked' },
-    });
-  });
-
   const refused: readonly (readonly [string, DoneFerret])[] = [
-    [
-      'a merge from before the task was last sent back',
-      ferret({ task: task({ sentBackAtMs: NOW - 30 * 60_000, category: 'active' }) }),
-    ],
-    [
-      'a merge at the very instant the task was sent back',
-      ferret({ task: task({ sentBackAtMs: NOW - 60 * 60_000, category: 'active' }) }),
-    ],
     ['a merge with no date', ferret({ task: task({ prs: [{ number: 12, state: 'merged' }], category: 'active' }) })],
     [
       'an open PR beside a merge',
@@ -145,18 +124,7 @@ describe('doneVerdict: the task evidence', () => {
         }),
       }),
     ],
-    ['a lane that is not known', ferret({ task: task({ category: undefined }) })],
-    ['a task whose history was not read in full', ferret({ task: task({ complete: false }) })],
     ['a task that is still open with no PR', ferret({ task: task({ category: 'active', prs: [] }) })],
-    ['a reviewer in Review with no document linked', reviewer({ task: task({ id: 'F2', prs: [], docLinked: false }) })],
-    [
-      'a reviewer whose task links an open PR (its own work, or the one it reviews: Board does not say which)',
-      reviewer({ task: task({ id: 'F2', docLinked: true, prs: [{ number: 13, state: 'open' }] }) }),
-    ],
-    [
-      'a ferret that is not a reviewer, in Review with a document linked',
-      ferret({ task: task({ id: 'F2', prs: [], docLinked: true }) }),
-    ],
     ['no task', ferret({ task: undefined })],
   ];
   for (const [name, subject] of refused) {
@@ -218,11 +186,6 @@ describe('decideDone: no episode', () => {
       do: 'ask',
       episode: { phase: 'asking', launch: 'pane-1', handle: 'pane-1', key: 'F1:pr:12', idleAt: Date.parse(IDLE_SINCE) },
     });
-  });
-
-  it('should ask a reviewer the same way: there is no direct stop', () => {
-    // Assert
-    should(decideDone(reviewer(), undefined, NOW, MAY)).containDeep({ do: 'ask', episode: { key: 'F2:review' } });
   });
 
   it('should do nothing for a ferret that does not look done, and for one that is gone', () => {

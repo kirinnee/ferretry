@@ -92,3 +92,57 @@ describe('the sweep reads the same pure rules as the plan', () => {
     expect(pastDeadline(task({ deadline: 'soon' as never }), LATER)).toBe(false);
   });
 });
+
+describe('the stop a failed task is owed is committed in the write that fails it (E6h-v2)', () => {
+  const STOP = { config: 'cfg' } as const;
+  const failed = (current: WorkTask, ...stop: [] | [undefined]) => {
+    const next = failWrite(current, LATER, stop.length === 0 ? STOP : undefined);
+    if (next === null) throw new Error('expected the task to fail');
+    return next;
+  };
+
+  test('a held task gets a stop intent naming its holder, in the SAME write that sets failed', () => {
+    const next = failed(task({ deadline: NOW }, { assignee: 'h-9' }));
+    expect(next.work?.stage).toBe('failed');
+    expect(next.work?.intent).toEqual({
+      id: 1,
+      kind: 'stop',
+      key: 'work-stop:F1:1',
+      ferret: 'h-9',
+      config: 'cfg',
+      attempt: 0,
+    });
+  });
+
+  test('an unheld make or watch task is owed one too (its rounds or timer are not a ferret the board holds); an unheld leaf is not', () => {
+    for (const kind of ['make', 'watch'] as const)
+      expect(failed(task({ kind, deadline: NOW })).work?.intent).toMatchObject({ kind: 'stop', key: 'work-stop:F1:1' });
+    expect(failed(task({ kind: 'find-out', deadline: NOW })).work?.intent).toBeUndefined();
+  });
+
+  test('with dispatch off (no stop config) nothing is written but the fail', () => {
+    expect(failed(task({ deadline: NOW }, { assignee: 'h-9' }), undefined).work?.intent).toBeUndefined();
+  });
+
+  test('a task that already holds an OPEN start, continue or lead intent has it SUPERSEDED by the stop it is owed (never lost behind it); an open stop is kept; a closed one is never reused: the next id', () => {
+    const open = { id: 2, kind: 'start', key: 'work:F1:2', config: 'old', attempt: 1 } as const;
+    expect(failed(task({ deadline: NOW, intent: open }, { assignee: 'h-9' })).work?.intent).toMatchObject({
+      id: 3,
+      kind: 'stop',
+      key: 'work-stop:F1:3',
+      ferret: 'h-9',
+    });
+    // a make task nobody holds, with a start open: the rounds' stop is still owed
+    expect(failed(task({ deadline: NOW, kind: 'make', intent: open }, { assignee: null })).work?.intent).toMatchObject({
+      id: 3,
+      kind: 'stop',
+    });
+    const stopping = { id: 4, kind: 'stop', key: 'work-stop:F1:4', config: 'old', attempt: 1 } as const;
+    expect(failed(task({ deadline: NOW, intent: stopping }, { assignee: 'h-9' })).work?.intent).toEqual(stopping);
+    const closed = { ...open, outcome: { kind: 'done' } } as const;
+    expect(failed(task({ deadline: NOW, intent: closed }, { assignee: 'h-9' })).work?.intent).toMatchObject({
+      id: 3,
+      key: 'work-stop:F1:3',
+    });
+  });
+});

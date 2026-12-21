@@ -4,7 +4,9 @@ import { type Mounted, must } from '@ferretry/app/testing';
 import { McpSettings } from '../../../app/views/servers-settings.tsx';
 import { linkSentence, storedRuns, storedVariables, turnedOnSentence } from '../../../app/lib/stored-model.ts';
 import type { McpStoredServer } from '../../../contract/stored.ts';
-import { type Answers, type Call, MCP, NOW, RUNTIMES, scriptedClient } from './mcp-fixtures.ts';
+import { harnessName } from '@ferretry/plugin-runtimes/contract';
+import { McpInventorySchema } from '../../../contract/index.ts';
+import { type Answers, type Call, MCP, mcpServer, NOW, RUNTIMES, scriptedClient } from './mcp-fixtures.ts';
 import { click, mountSettled, text } from './mcp-view-support.tsx';
 
 const ETAG = 'a'.repeat(64);
@@ -17,6 +19,7 @@ const server = (name: string, extra: Partial<McpStoredServer> = {}): McpStoredSe
   headers: [],
   everywhere: false,
   profiles: [],
+  pinned: false,
   ...extra,
 });
 const listed = (servers: McpStoredServer[], extra: Record<string, unknown> = {}) => ({
@@ -154,6 +157,96 @@ describe('Stored, not on', () => {
     await click(root, `[data-mcp-turn-off="${name}"]`);
     expect(uses(calls)[0]).toMatchObject({ params: { name }, body: { etag: ETAG, off: true } });
     expect(text(root, '[data-mcp-stored]')).toBe(`${name} is off. Running ferrets keep it until their next start.`);
+  });
+
+  describe('Always loaded', () => {
+    const rows = McpInventorySchema.parse({
+      problems: [],
+      servers: [
+        mcpServer({ id: 'docs-claude', name: 'docs', harness: 'claude-code' }),
+        mcpServer({ id: 'docs-codex', name: 'docs', harness: 'codex' }),
+        mcpServer({ id: 'docs-opencode', name: 'docs', harness: 'opencode' }),
+      ],
+    });
+    const pinning = (extra: Answers = {}, stored = listed([server('docs', { everywhere: true })])) =>
+      settings(stored, { 'GET /v1/mcp': rows, ...extra });
+    const row = (root: HTMLElement, harness: string): Element =>
+      must(
+        [...root.querySelectorAll('[data-context-mcp="docs"]')].find(node =>
+          node.textContent?.includes(`Harness${harnessName(harness)}`),
+        ),
+        `the ${harness} row`,
+      );
+    const switchOf = (root: HTMLElement, harness: string) =>
+      must(row(root, harness).querySelector<HTMLInputElement>('[data-mcp-pin] input'), 'the switch');
+
+    it('offers the switch where the harness has a setting for it, and names the one that has none', async () => {
+      const { root } = await pinning();
+      expect(switchOf(root, 'claude-code').checked).toBe(false);
+      expect(text(row(root, 'claude-code'), '[data-mcp-pin]')).toContain(
+        'Its tools are always in the ferret’s first message. Uses more of its memory. Applies to every ferret that has this server.',
+      );
+      expect(switchOf(root, 'codex')).toBeDefined();
+      expect(row(root, 'opencode').querySelector('[data-mcp-pin] input')).toBeNull();
+      expect(text(row(root, 'opencode'), '[data-mcp-pin-unsupported]')).toBe(
+        `${harnessName('opencode')} cannot always load a server’s tools.`,
+      );
+    });
+
+    it('writes the one key with the digest it was shown under, and shows the answer at once', async () => {
+      const { root, calls } = await pinning({
+        'POST /v1/mcp/stored/:name/use': { name: 'docs', everywhere: true, profiles: [], held: [] },
+      });
+      await click(row(root, 'claude-code') as HTMLElement, '[data-mcp-pin] input');
+      expect(uses(calls)[0]).toMatchObject({ params: { name: 'docs' }, body: { etag: ETAG, pinned: true } });
+      expect(switchOf(root, 'claude-code').checked).toBe(true);
+    });
+
+    it('shows a switch that is on as on, and turns it off', async () => {
+      const { root, calls } = await pinning(
+        { 'POST /v1/mcp/stored/:name/use': { name: 'docs', everywhere: true, profiles: [], held: [] } },
+        listed([server('docs', { everywhere: true, pinned: true })]),
+      );
+      expect(switchOf(root, 'codex').checked).toBe(true);
+      await click(row(root, 'codex') as HTMLElement, '[data-mcp-pin] input');
+      expect(uses(calls)[0]).toMatchObject({ body: { etag: ETAG, pinned: false } });
+    });
+
+    it('puts the switch back and says why when the machine refuses or holds the change', async () => {
+      const refused = await pinning({ 'POST /v1/mcp/stored/:name/use': new Error('This changed since you looked.') });
+      await click(row(refused.root, 'claude-code') as HTMLElement, '[data-mcp-pin] input');
+      expect(text(row(refused.root, 'claude-code'), '[data-mcp-pin] [role="alert"]')).toBe(
+        'This changed since you looked.',
+      );
+      expect(switchOf(refused.root, 'claude-code').checked).toBe(false);
+      await mounted?.unmount();
+
+      const held = await pinning({
+        'POST /v1/mcp/stored/:name/use': {
+          name: 'docs',
+          everywhere: true,
+          profiles: [],
+          held: ['Waiting for the owner.'],
+        },
+      });
+      await click(row(held.root, 'claude-code') as HTMLElement, '[data-mcp-pin] input');
+      expect(text(row(held.root, 'claude-code'), '[data-mcp-pin] [role="alert"]')).toBe('Waiting for the owner.');
+      expect(switchOf(held.root, 'claude-code').checked).toBe(false);
+    });
+
+    it('shows the state but no working checkbox to a device that may not change the fleet', async () => {
+      const { root } = await pinning({
+        'GET /v1/grants': {
+          capabilities: [{ capability: 'fleet', configure: false, configureRefusal: 'not-granted' }],
+        },
+      });
+      expect(switchOf(root, 'claude-code').disabled).toBe(true);
+    });
+
+    it('is not drawn for a server this machine does not store', async () => {
+      const { root } = await pinning({}, listed([]));
+      expect(root.querySelector('[data-mcp-pin], [data-mcp-pin-unsupported]')).toBeNull();
+    });
   });
 
   it('names the server and counts the profiles', () => {

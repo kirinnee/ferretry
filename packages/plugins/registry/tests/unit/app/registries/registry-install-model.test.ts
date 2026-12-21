@@ -4,6 +4,7 @@ import type { SecretList } from '../../../../app/lib/secrets.ts';
 import { DaemonCallError } from '@ferretry/app';
 import should from 'should';
 import {
+  ageLine,
   bindableSecretNames,
   bindingNote,
   fileItemRows,
@@ -24,6 +25,7 @@ import {
   toTarget,
   unchosenPlaceholders,
   unpickBinding,
+  waitLine,
   withdrawnNote,
 } from '../../../../app/features/registries/registry-install-model.ts';
 import { crypto, mcpItem, newIdentity, signedFile, skillItem, SKILL_ITEM_ID } from '../support/registry-files.ts';
@@ -250,6 +252,43 @@ describe('Install', () => {
   });
 });
 
+describe('safety signals in the model', () => {
+  const NOW = Date.parse('2026-12-21T12:00:00.000Z');
+  const DAY = 86_400_000;
+  const at = (ms: number) => new Date(ms).toISOString();
+  it('says the age, yellow only under 3 days, and "Age unknown" when no trusted source gave a date', () => {
+    should(ageLine(installPreview({ publishedAt: at(NOW - 2 * DAY) }), NOW)).eql({
+      text: 'Published 2 days ago',
+      fresh: true,
+    });
+    should(ageLine(installPreview({ publishedAt: at(NOW - 3 * DAY) }), NOW)).eql({
+      text: 'Published 3 days ago',
+      fresh: false,
+    });
+    // Unknown is yellow only when the item waits as if it were new.
+    should(ageLine(installPreview(), NOW)).eql({ text: 'Age unknown', fresh: false });
+    should(ageLine(installPreview({ waitsUntil: at(NOW + 3 * DAY) }), NOW)).eql({ text: 'Age unknown', fresh: true });
+  });
+  it('words the install button for a waiting item, and for none that is not waiting', () => {
+    should(waitLine(installPreview({ waitsUntil: at(NOW + 2 * DAY) }), NOW)).equal('Opens in 2 days');
+    should(waitLine(installPreview({ waitsUntil: at(NOW - 1) }), NOW)).be.null();
+    should(waitLine(installPreview(), NOW)).be.null();
+  });
+  it('sends install before the wait only when asked and only for an item that waits', () => {
+    const waiting = installPreview({ waitsUntil: at(NOW + DAY), secrets: [] });
+    should(installRequest(waiting, {}, true)).eql({
+      previewId: PREVIEW_ID,
+      secretBindings: {},
+      installBeforeWait: true,
+    });
+    should(installRequest(waiting, {})).eql({ previewId: PREVIEW_ID, secretBindings: {} });
+    should(installRequest(installPreview({ secrets: [] }), {}, true)).eql({
+      previewId: PREVIEW_ID,
+      secretBindings: {},
+    });
+  });
+});
+
 describe('installRefusal', () => {
   const refuse = (code: string, message = 'because') => installRefusal(new DaemonCallError(409, code, message));
   it('offers a new preview when it is gone or ran out', () => {
@@ -271,6 +310,23 @@ describe('installRefusal', () => {
     should(refuse('registry_install_conflict', 'SKILL.md was edited').sentence).match(/SKILL\.md was edited/u);
     should(refuse('registry_install_conflict', '  ').sentence).not.match(/ {2}$/u);
     should(refuse('registry_signature_invalid', 'detail').sentence).not.match(/detail/u);
+  });
+  it('says what to do when a READ cannot reach the machine, or a call is proved never to have left, and offers nothing else', () => {
+    const lost = new DaemonCallError(0, 'carrier', 'closed', undefined, true);
+    const unsent = new DaemonCallError(0, 'carrier', 'closed', undefined, true, undefined, 'unsent');
+    for (const offline of [installRefusal(lost, true), installRefusal(unsent)]) {
+      should(offline.sentence).equal('Your machine is offline. Connect it, then install.');
+      should([offline.previewAgain, offline.olderOffered, offline.editedOffered]).eql([false, false, false]);
+    }
+  });
+  it('never says to install again after a connection dropped DURING the install: it may have landed', () => {
+    const lost = new DaemonCallError(0, 'carrier', 'closed', undefined, true);
+    const unknown = new DaemonCallError(0, 'carrier', 'closed', undefined, true, undefined, 'unknown');
+    for (const refusal of [installRefusal(lost), installRefusal(unknown)]) {
+      should(refusal.sentence).match(/may already be installed/u);
+      should(refusal.sentence).not.match(/Connect it, then install/u);
+      should([refusal.previewAgain, refusal.olderOffered, refusal.editedOffered]).eql([false, false, false]);
+    }
   });
   it('words every refusal the installer can answer', () => {
     for (const code of [

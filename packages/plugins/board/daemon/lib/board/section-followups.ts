@@ -4,7 +4,7 @@
  * re-entrant. It cannot be dropped either: a caller that was answered must find the asks written (docs/board.md § Tasks
  * show progress). So a write leaves its follow-up here, and the outer boundary runs them in the order they were left.
  */
-import type { SerialRun } from '../lanes/serial.ts';
+import type { SerialRun } from '../projects/serial.ts';
 
 /** The follow-ups the writes of one held section left. */
 export type FollowUps = (() => Promise<void>)[];

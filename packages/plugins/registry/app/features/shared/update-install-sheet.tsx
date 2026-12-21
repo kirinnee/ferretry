@@ -203,7 +203,7 @@ export function UpdateInstallSheet({
     } catch (error) {
       if (mine !== asked.current) return;
       setPreview(null);
-      setFailure(installRefusal(error));
+      setFailure(installRefusal(error, true));
     } finally {
       if (mine === asked.current) setBusy(false);
     }
@@ -229,9 +229,9 @@ export function UpdateInstallSheet({
     })();
   });
 
-  const apply = async (): Promise<void> => {
+  const apply = async (beforeWait = false): Promise<void> => {
     if (preview === null) return;
-    const request = installRequest(preview, picks);
+    const request = installRequest(preview, picks, beforeWait);
     if (request === null) return;
     setBusy(true);
     setFailure(null);
@@ -312,7 +312,7 @@ export function UpdateInstallSheet({
             }
             state={state}
             busy={busy}
-            onInstall={() => void apply()}
+            onInstall={beforeWait => void apply(beforeWait)}
             label={confirmLabel(verb)}
             busyLabel={busyLabel(verb)}
           />

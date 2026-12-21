@@ -31,6 +31,15 @@ describe('boundConversation', () => {
     expect(asked).toEqual([{ home: '/home/agent-homes/fern', folder: '/work/fern', conversation: 'conv-fern' }]);
   });
 
+  test('cannot tell for a ferret on a linked machine, and asks no harness here', async () => {
+    const harness = new FakeHarness();
+    let asked = 0;
+    harness.hasConversation = async () => (++asked, true);
+    const linked = record({ folder: undefined, machine: 'h1', machineFolder: 'work' });
+    expect(await boundConversation(linked, harness)).toEqual({ id: 'conv-fern', present: undefined });
+    expect(asked).toBe(0);
+  });
+
   test('says absent only when the harness proves it', async () => {
     const harness = new FakeHarness();
     harness.hasConversation = async () => false;

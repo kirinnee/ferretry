@@ -34,8 +34,22 @@ const PAGES_AND_FILES: readonly PhoneTab[] = [
 ];
 const TABS = scene === 'pages-files' ? PAGES_AND_FILES : ROW_TABS;
 const choices: readonly NewTabChoice[] = [
-  { id: 'new-terminal', label: 'Terminal', panel: 'terminals.terminals', action: 'new-terminal' },
-  { id: 'new-browser', label: 'Browser', panel: 'browsers.browser', action: 'new-page' },
+  {
+    id: 'new-terminal',
+    label: 'New terminal',
+    panel: 'terminals.terminals',
+    panelId: 'terminals',
+    group: 'Live',
+    action: 'new-terminal',
+  },
+  {
+    id: 'new-browser',
+    label: 'New page',
+    panel: 'browsers.browser',
+    panelId: 'browser',
+    group: 'Live',
+    action: 'new-page',
+  },
 ];
 
 function Scene() {

@@ -12,8 +12,9 @@ import {
   type AcpLaunch,
   type Runner,
   type RunSpec,
+  type TailFileHarness,
 } from '@ferretry/core-ferrets/contract';
-import { acpHarnessReaders, type AcpApi } from '@ferretry/plugin-acp/contract';
+import { acpHarnessReaders, acpTailFile, type AcpApi } from '@ferretry/plugin-acp/contract';
 import { err, milliseconds, ok, seconds } from '@ferretry/std';
 import { ANTIGRAVITY_RELEASE_HOST, HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
 import { ANTIGRAVITY_HOME_ENV, ANTIGRAVITY_SETTABLE_NAMES, isolatedCommand } from './lib/environment.ts';
@@ -54,7 +55,7 @@ export function antigravityHarness(
   channel?: AntigravityChannelSource,
   /** Whether an ACP ferret can sign in through the host login link (`HOST_LOGIN_LINKED`); tests name it. */
   hostLoginLinked: boolean = HOST_LOGIN_LINKED,
-): Harness {
+): Harness & TailFileHarness {
   const protocol = antigravityProtocolFact(hostLoginLinked);
   const homes = antigravityHomes(kernel);
   /** The version `binary --version` prints, or `undefined` when it is not a working agy (a missing path is "not installed", not a failure). */
@@ -273,6 +274,8 @@ export function antigravityHarness(
       return acp()?.draft(ferret);
     },
     // Over ACP the transcript is Ferretry's own `acp-v1` record of the session; a pane's conversation is not readable (empty answers, not guesses).
+    // A pane ferret has no record file (and nothing else the Tail could read), so it has none here.
+    tailFile: ferret => acpTailFile(acp(), ferret),
     ...acpHarnessReaders(kernel, acp),
     // agy's own conversations live in each ferret's private home; none is the owner's own history to import.
     conversations: { list: async () => [] },

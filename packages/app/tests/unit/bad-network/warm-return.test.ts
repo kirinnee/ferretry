@@ -6,12 +6,12 @@ import {
   describeOrder,
   describeSockets,
   paintedFrom,
-  tailAnsweredAt,
+  currentConfirmedAt,
   warmKeys,
 } from '../../realworld/bad-network/warm-return.ts';
 import { renderWarmRoutes, renderWarmTable } from '../../realworld/bad-network/warm-tables.ts';
 
-const TAIL = 'GET /v1/ferrets/:ferretId/log-page';
+const TAIL = 'GET /v1/ferrets/:ferretId/conversation-rows';
 const answer = (route: string, endedAt: number): RouteEntry => ({
   route,
   startedAt: endedAt - 5,
@@ -21,17 +21,17 @@ const answer = (route: string, endedAt: number): RouteEntry => ({
 });
 
 describe('was the held chat drawn from the held copy', () => {
-  test('before the daemon answered the chat tail read: held', () => {
-    expect(paintedFrom(1000, [answer(TAIL, 1500)])).toStartWith('held (drawn before');
+  test('a stale sync snapshot mark proves the first drawn marker was held', () => {
+    expect(paintedFrom(1000, true)).toStartWith('held (drawn with');
   });
-  test('after the daemon answered it: not shown to be held, never claimed as held', () => {
-    expect(paintedFrom(2000, [answer(TAIL, 1500)])).toStartWith('not shown to be held');
+  test('without a stale mark the source is not claimed as held', () => {
+    expect(paintedFrom(2000, false)).toStartWith('not shown to be held');
   });
-  test('the tail read never answered: the page drew it from what it held', () => {
-    expect(paintedFrom(1000, [answer('GET /v1/grants', 10)])).toStartWith('held (the daemon had not answered');
+  test('without an observed provenance no held source is claimed', () => {
+    expect(paintedFrom(1000, undefined)).toStartWith('not shown to be held');
   });
   test('never drawn is said so', () => {
-    expect(paintedFrom(undefined, [])).toBe('the held chat was never drawn');
+    expect(paintedFrom(undefined, undefined)).toBe('the held chat was never drawn');
   });
 });
 
@@ -95,14 +95,14 @@ describe('which route answered when', () => {
       answer('GET /v1/grants', 4000),
     ];
     expect(describeOrder(routes, 0)).toBe(
-      'plugins 0.9 s (1 KB); ferrets/:ferretId/log-page 2.1 s (1 KB); grants 3.5 s (1 KB ×2)',
+      'plugins 0.9 s (1 KB); ferrets/:ferretId/conversation-rows 2.1 s (1 KB); grants 3.5 s (1 KB ×2)',
     );
   });
   test('says so when nothing was answered', () => {
     expect(describeOrder([], 0)).toBe('no request answered');
   });
-  test('the chat tail read’s time is the first answer after the navigation, or undefined when it never came', () => {
-    expect(tailAnsweredAt([answer(TAIL, 7000), answer(TAIL, 9000)], 1000)).toBe(6000);
-    expect(tailAnsweredAt([answer('GET /v1/grants', 10)], 0)).toBeUndefined();
+  test('the drawn conversation confirmation time is relative to navigation, or absent if not observed', () => {
+    expect(currentConfirmedAt(7000, 1000)).toBe(6000);
+    expect(currentConfirmedAt(undefined, 0)).toBeUndefined();
   });
 });

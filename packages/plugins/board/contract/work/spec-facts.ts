@@ -9,31 +9,26 @@
  * - a step is `no undo` unless its own lines say how to undo it (and none of them says there is none);
  * - an act spec whose `Steps` holds no readable step has one step with no undo;
  * - a `Decisions` row with no mark, a `(new)` mark anywhere in a row or a paragraph, or a paragraph that is not a row is `new`;
- * - a `Bound` that says "none" in any form (a list, a labelled line, a paragraph) is no bound.
+ * - a find-out's `Bound` is bounded only in the strict form (`bound-form.ts`): labelled `Time:` (and optional `Money:`) lines and nothing else.
  */
 import type { ApprovalInput, Autonomy, DecisionSource, Idea } from './approval.ts';
 import { DECISION_SOURCES } from './approval.ts';
 import type { RiskTag, WorkKind } from './kinds.ts';
-import { specFirstSectionWords, specSection, specSectionGroups } from './spec.ts';
+import { specFirstSectionWords, specSection, specSectionGroups, specSectionScan } from './spec.ts';
 
 /** A step that says there is no way back: "no undo", "undo: none", "irreversible", "cannot be undone". */
 const NO_UNDO =
   /\bno[ -]undo\b|\bundo\s*[:=—–-]?\s*(?:none|n\/a|nothing|no|impossible|not possible)\b|\birreversible\b|\bcannot be (?:undone|reversed)\b|\bcan(?:'|’)?t be (?:undone|reversed)\b/iu;
-/** A step that says how to undo it: an `undo` clause, a rollback, a revert or a restore. */
-const HAS_UNDO = /\b(?:undo|rollback|roll back|revert|restore)\b/iu;
-/** A bound written as "none" is no bound. */
+/**
+ * A step's own `Undo:` line and what follows it (to the end of its sentence). ONLY this says how to undo a step: a bare
+ * "rollback", "revert" or "restore" elsewhere in its words (a rollback policy named in a check) is no undo instruction.
+ */
+const UNDO_LINE = /\bundo\s*[:=—–-]\s*([^;\n]*?)(?:[.!](?=\s|$)|;|$)/giu;
+/** A section that says "none" (the `Proven check` of a make spec) says nothing. */
 const NO_BOUND = /^(?:none|n\/a|no bound|unbounded|unlimited|tbd)\b/iu;
-/** Words that are no limit at all: "until we know", "as needed", "open-ended", "unknown": the stop is left to nobody. */
-const VAGUE_BOUND =
-  /\buntil\s+(?:we|i|you|they|it|someone|somebody)\s+(?:know|knows|learn|learns|find|finds|understand|understands|figure|figures|decide|decides|are|is|have|has|get|gets)\b|\b(?:as\s+(?:long|much|little)\s+as\s+(?:needed|necessary|required)|as\s+needed|when\s+(?:done|finished)|open[- ]ended|unknown|to\s+be\s+(?:decided|determined|defined)|whatever\s+it\s+takes|no\s+limit)\b/iu;
-/** A quantity: a digit, a spelled number, or money. */
-const QUANTITY =
-  /[0-9$€£]|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve|twenty|thirty|dozen|half|single)\b/iu;
-/** A named stopping event: the bound ends when something concrete happens. */
-const STOP_EVENT = /\b(?:until|when|once|after|before|at)\s+(?:the|a|an|this|that|its|their|my|our)\s+\S+/iu;
 /** What an undo clause may hold and still say nothing: "TBD", "n/a", "unknown", "?", nothing at all. */
 const PLACEHOLDER =
-  /^(?:tbd|tba|todo|to\s+do|n\/?a|na|none|no|nothing|unknown|unsure|unclear|not\s+(?:known|sure|decided|yet\s+\w+)|to\s+be\s+(?:decided|determined|defined|confirmed|written)|\?+|-+|…|\.{2,}|)$/iu;
+  /^(?:tbd|tba|todo|to\s+do|n\/?a|na|none|no|nothing|unknown|unsure|unclear|not\s+(?:known|sure|decided|applicable|needed|required|relevant|possible|available|yet\s+\w+)|n\.\s?a\.?|to\s+be\s+(?:decided|determined|defined|confirmed|written)|\?+|-+|…|\.{2,}|)$/iu;
 /** An undo, rollback, revert or restore LABEL and what follows it, up to the end of its sentence. */
 const UNDO_CLAUSE = /\b(?:undo|rollback|roll back|revert|restore)\b\s*[:=—–-]\s*([^;\n]*?)(?:[.!](?=\s|$)|;|$)/giu;
 const SOURCES: readonly string[] = DECISION_SOURCES;
@@ -47,24 +42,32 @@ const NEW_MARK = /[([]\s*new\s*[)\]]/iu;
 const saysNoDecision = (words: string): boolean =>
   !NEW_MARK.test(words) && NO_DECISION.test(words.replace(/[*_`]/gu, '').trim());
 
-/** Whether a step's words say how to undo it: an undo word, no "no undo", and no undo clause left unresolved ("Undo: TBD"). */
+/** An undo clause that holds no instruction: a placeholder ("TBD", "not applicable") or no letter or digit at all (a lone dash). */
+const saysNothing = (text: string): boolean => PLACEHOLDER.test(text) || !/[\p{L}\p{N}]/u.test(text);
+
+/** What a clause says once its emphasis and closing stop are gone: a placeholder ("TBD") or an instruction. */
+const clauseWords = (clause: string | undefined): string =>
+  (clause ?? '')
+    .replace(/[*_`]/gu, '')
+    .trim()
+    .replace(/[.!]+$/u, '');
+
+/**
+ * Whether a step's words say how to undo it: its own `Undo:` line with a real instruction, no "no undo", and no undo,
+ * rollback, revert or restore clause left unresolved ("Undo: TBD", "Rollback: n/a").
+ */
 const undoable = (words: string): boolean => {
-  if (!HAS_UNDO.test(words) || NO_UNDO.test(words)) return false;
-  for (const clause of words.matchAll(UNDO_CLAUSE)) {
-    if (
-      PLACEHOLDER.test(
-        (clause[1] ?? '')
-          .replace(/[*_`]/gu, '')
-          .trim()
-          .replace(/[.!]+$/u, ''),
-      )
-    )
-      return false;
-  }
-  return true;
+  if (NO_UNDO.test(words)) return false;
+  const lines = [...words.matchAll(UNDO_LINE)];
+  if (lines.length === 0) return false;
+  return [...words.matchAll(UNDO_CLAUSE)].every(clause => !saysNothing(clauseWords(clause[1])));
 };
 
-/** The acts steps of an `act` spec: one per top-level item (its own lines decide its undo), one per prose line that says no undo. */
+/**
+ * The acts steps of an `act` spec: one per top-level item (its own lines decide its undo), one per prose line that says no undo,
+ * and one with no undo for any code-fenced line under `Steps` (a fenced step is not read as a step, so it can never show its
+ * undo: it asks the owner instead of vanishing).
+ */
 const stepsOf = (markdown: string): ApprovalInput['steps'] => {
   const read = specSectionGroups(markdown, 'Steps');
   if (read === undefined) return [];
@@ -73,7 +76,10 @@ const stepsOf = (markdown: string): ApprovalInput['steps'] => {
     return { undo: undoable(words) };
   });
   const hidden = read.prose.filter(line => NO_UNDO.test(line)).map(() => ({ undo: false }));
-  const steps = [...items, ...hidden];
+  const fenced = (specSectionScan(markdown, 'Steps') ?? []).some(line => line.fenced || line.delimiter)
+    ? [{ undo: false }]
+    : [];
+  const steps = [...items, ...hidden, ...fenced];
   // Steps that cannot be read as steps (a paragraph) are read as a step with no undo: the owner is asked.
   return steps.length === 0 && read.prose.length > 0 ? [{ undo: false }] : steps;
 };
@@ -99,29 +105,63 @@ const decisionsOf = (markdown: string): readonly DecisionSource[] => {
   ];
 };
 
-/** One line of a bound with its list marker, its emphasis and a leading label (`time:`, `money -`) taken off. */
-const boundValue = (line: string): string =>
-  line
-    .replace(/^\s*(?:[-*+]|[0-9]{1,9}[.)])\s+/u, '')
-    .replace(/[*_`]/gu, '')
-    .replace(/^[A-Za-z][A-Za-z ]{0,24}[:=]\s*/u, '')
-    .trim();
-
-/** One bound line is a real limit: a time, a count, a cost or a named stopping event, and not "none" or "until we know". */
-const isRealLimit = (value: string): boolean =>
-  value !== '' && !NO_BOUND.test(value) && !VAGUE_BOUND.test(value) && (QUANTITY.test(value) || STOP_EVENT.test(value));
+/** One labelled line: `Time: 20 minutes`, `money : none`. The label is case-insensitive; spaces around the colon and the line are fine. */
+const LABELLED_LINE = /^[ \t]*(time|money)[ \t]*:[ \t]*(.*?)[ \t]*$/iu;
+/** A positive number of minutes or hours (a decimal point, no other form): `20 minutes`, `1.5 hours`, `1 hour`. */
+const TIME_VALUE = /^([0-9]+(?:\.[0-9]+)?)[ \t]*(minutes?|hours?)$/iu;
+/** `none`, or an amount: a number then a three-letter currency code (`5 USD`), or a currency sign then a number (`$5`). */
+const MONEY_VALUE = /^(?:none|[0-9]+(?:\.[0-9]+)?[ \t]*[a-z]{3}|[$€£][ \t]*[0-9]+(?:\.[0-9]+)?)$/iu;
+const MINUTES_PER_HOUR = 60;
+const MICRO = 1e6;
 
 /**
- * The `Bound` section says a bound: at least one of its lines, read without list marker or label, is words that are not
- * "none". A list of "None" is no bound; a list with one real limit is bounded.
+ * THE CAP a find-out's `Bound` section states, or `undefined` when it is NOT bounded: the one set of Bound facts, read from the
+ * section scanner's own classification (`specSectionScan`) by every caller (the approval input, a write, a supersede), so no
+ * second reader can disagree about a fence or a comment.
+ *
+ * The section must be in the STRICT form (`bound-form.ts`): nothing but blank lines, whole-line comments and labelled lines,
+ * `Time: <number> <minutes|hours>` (required, positive) and optionally `Money: <amount>` or `Money: none`, at most one line per label.
+ * Everything else is NOT bounded: prose, a bullet or bold label, any line the scanner put in a code fence or read as a fence
+ * delimiter (a fence opened after a comment on the same line included), a line that holds a comment AND words, a second `Time` or
+ * `Money` line, a missing `Time`, a zero or a unit that is not minutes or hours. Label case and spaces around the colon and the
+ * line are accepted; nothing else is. The cap is canonical (`1 hour` and `60 minutes` are one cap), so two specs can be compared.
  */
-export const boundStatedIn = (markdown: string): boolean => {
-  const bound = specSection(markdown, 'Bound');
-  return bound !== undefined && bound.split('\n').map(boundValue).some(isRealLimit);
+const specBoundCap = (markdown: string): string | undefined => {
+  const lines = specSectionScan(markdown, 'Bound');
+  if (lines === undefined) return undefined;
+  const seen = new Map<string, string>();
+  for (const line of lines) {
+    if (line.fenced || line.delimiter) return undefined;
+    if (line.text.trim() === '') continue;
+    if (line.text !== line.source) return undefined;
+    const labelled = LABELLED_LINE.exec(line.text);
+    const label = labelled?.[1]?.toLowerCase();
+    const value = labelled?.[2] ?? '';
+    if (label === undefined || seen.has(label)) return undefined;
+    if (label === 'time') {
+      const time = TIME_VALUE.exec(value);
+      const amount = Number(time?.[1]);
+      if (time === null || amount <= 0) return undefined;
+      const minutes = (time[2] ?? '').toLowerCase().startsWith('h') ? amount * MINUTES_PER_HOUR : amount;
+      seen.set(label, String(Math.round(minutes * MICRO) / MICRO));
+    } else if (MONEY_VALUE.test(value)) seen.set(label, value.toLowerCase().replace(/[ \t]+/gu, ''));
+    else return undefined;
+  }
+  const time = seen.get('time');
+  return time === undefined ? undefined : `time=${time}m;money=${seen.get('money') ?? 'none'}`;
 };
 
-/** What the spec says its bound is, as written (blank edges trimmed), or `undefined` when it has no `Bound` section. */
-export const specBound = (markdown: string): string | undefined => specSection(markdown, 'Bound');
+/** Whether the `Bound` section is in the strict form (it states a cap). */
+export const boundStatedIn = (markdown: string): boolean => specBoundCap(markdown) !== undefined;
+
+/**
+ * Whether a replacement CROSSED the bound of the spec it replaces: the old spec stated a cap and the new one states none (no
+ * `Bound`, or not in the strict form) or a different one. A spec that stated no cap had no bound to cross.
+ */
+export const boundMoved = (before: string, after: string): boolean => {
+  const was = specBoundCap(before);
+  return was !== undefined && was !== specBoundCap(after);
+};
 
 /** What a spec says about the phases after it: whether it splits (a `Plans` section) and whether it has a proof check. */
 export const specPhaseFacts = (

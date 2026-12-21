@@ -4,6 +4,7 @@ import {
   type DialogInventory,
   type DialogNotice,
   type DialogNoticePort,
+  dialogNoticeRef,
   isTeachable,
   isTerminalStatus,
   permissionAsDialog,
@@ -11,6 +12,7 @@ import {
   type WardenFleetSession,
   WatchedDialogSchema,
   WARDEN_LABEL,
+  type WaitRead,
   type WatchedDialog,
 } from './lib/index.ts';
 
@@ -60,9 +62,7 @@ export async function ferretInventory(
 }
 
 /** The dialog notice port over the Warden's agenda: a plain notice on the ferret's own board, closed with its episode. */
-export function agendaDialogNotices(
-  agenda: Pick<AsksWardenAgenda, 'noticeOutcome' | 'resolveSource'>,
-): DialogNoticePort {
+export function agendaDialogNotices(agenda: Pick<AsksWardenAgenda, 'noticeOutcome' | 'closeNotice'>): DialogNoticePort {
   return {
     raise: async (notice: DialogNotice) => {
       const { write } = await agenda.noticeOutcome(notice.sessionId, {
@@ -77,7 +77,24 @@ export function agendaDialogNotices(
       return write === 'refreshed' ? 'unchanged' : write;
     },
     clear: async (sessionId, ref) => {
-      await agenda.resolveSource(sessionId, 'agent-raised', ref, 'The ferret is no longer at that dialog.');
+      await agenda.closeNotice(sessionId, ref);
     },
+  };
+}
+
+/**
+ * What one dialog's wait reads as over Asks, as two facts read APART: the state of the Warden's own notice for it (by its key, which
+ * still answers when the board search does not), and whether Conversation's ask for THIS dialog is open (the card Conversation draws for a
+ * `permission` prompt is `permission`, every other screen is a `dialog`). A failed ask read leaves `asked` undefined and cannot hide an
+ * owner's dismissal. It THROWS only when the notice cannot be read, which the watch takes as "unknown", never as an answer.
+ */
+export function dialogWait(
+  agenda: Pick<AsksWardenAgenda, 'conversationAskOpen' | 'noticeStanding'>,
+): (watched: WatchedDialog) => Promise<WaitRead> {
+  return async watched => {
+    const notice = await agenda.noticeStanding(watched.sessionId, dialogNoticeRef(watched.dialog.id));
+    const kind = watched.dialog.kind === 'permission' ? 'permission' : 'dialog';
+    const asked = await agenda.conversationAskOpen(watched.sessionId, kind, watched.dialog.id).catch(() => undefined);
+    return { asked, notice };
   };
 }

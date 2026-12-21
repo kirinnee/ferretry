@@ -37,6 +37,7 @@ import {
   verifyRemovalMetadata,
   removeRecordedMetadata,
   removeQuarantinedCheckout,
+  trashLockReason,
 } from './quarantine.ts';
 
 const OWNERSHIP_MARKER = 'worktree-owner';
@@ -482,7 +483,7 @@ export class ManagedWorktreeAdapter {
         }
         if (checkout?.repo) {
           try {
-            status = await this.gateway.status(here);
+            status = await this.gateway.status(here, input.automaticTrash);
           } catch (error) {
             gitErrors.push(`checkout status failed: ${message(error)}`);
           }
@@ -643,41 +644,51 @@ export class ManagedWorktreeAdapter {
             fresh.decision.blockers,
           ),
         async (pinnedCwd, checkoutIdentity) => {
-          await verifyWorktreeOccupancy(refreshed, input.refreshEvidence);
-          if (input.expectedHead !== undefined) {
-            const head = await this.gateway.head(pinnedCwd);
-            const branch = await this.gateway.attachedBranch(pinnedCwd);
-            const status = await this.gateway.status(pinnedCwd);
-            if (
-              head !== input.expectedHead ||
-              branch !== `refs/heads/${input.managed.branch}` ||
-              // Nothing new since the consent: the status must be exactly the one whose blockers were cleared (a clean one when none were), and complete.
-              status.truncated ||
-              fresh.live.status === undefined ||
-              JSON.stringify(status) !== JSON.stringify(fresh.live.status) ||
-              (input.expectedIdentity !== undefined && checkoutIdentity !== input.expectedIdentity.checkout)
-            )
-              throw new WorktreeRemovalRefusal('the reviewed checkout changed at the mutation boundary', [
-                {
-                  code: 'undetermined_evidence',
-                  message: 'the checkout identity, branch, head or files changed; refresh and review it again',
-                },
-              ]);
-          } else {
-            const status = await this.gateway.status(pinnedCwd);
-            if (JSON.stringify(status) !== JSON.stringify(fresh.live.status))
-              throw new WorktreeRemovalRefusal('the checkout status changed at the mutation boundary');
-          }
+          const verifyCheckout = async () => {
+            if (input.expectedHead !== undefined) {
+              const head = await this.gateway.head(pinnedCwd);
+              const branch = await this.gateway.attachedBranch(pinnedCwd);
+              const status = await this.gateway.status(pinnedCwd, input.automaticTrash);
+              if (
+                head !== input.expectedHead ||
+                branch !== `refs/heads/${input.managed.branch}` ||
+                // Nothing new since the consent: the status must be exactly the one whose blockers were cleared (a clean one when none were), and complete.
+                status.truncated ||
+                fresh.live.status === undefined ||
+                JSON.stringify(status) !== JSON.stringify(fresh.live.status) ||
+                (input.expectedIdentity !== undefined && checkoutIdentity !== input.expectedIdentity.checkout)
+              )
+                throw new WorktreeRemovalRefusal('the reviewed checkout changed at the mutation boundary', [
+                  {
+                    code: 'undetermined_evidence',
+                    message: 'the checkout identity, branch, head or files changed; refresh and review it again',
+                  },
+                ]);
+            } else {
+              const status = await this.gateway.status(pinnedCwd, input.automaticTrash);
+              if (JSON.stringify(status) !== JSON.stringify(fresh.live.status))
+                throw new WorktreeRemovalRefusal('the checkout status changed at the mutation boundary');
+            }
+            await verifyWorktreeOccupancy(refreshed, input.refreshEvidence);
+          };
+          await verifyCheckout();
           await input.recordRemovalIdentity?.(identity);
           const quarantine = quarantinePath(input.managed);
           try {
             await verifyRemovalMetadata(this.fileSystem, input.managed, identity);
+            const lock = input.retainQuarantine ? trashLockReason(input.managed) : undefined;
+            if (lock !== undefined) await this.gateway.lockForTrash(pinnedCwd, input.managed.path, lock);
             await this.fileSystem.quarantineRename(
               input.managed.path,
               quarantine,
               identity.checkout,
-              async () => await verifyRemovalMetadata(this.fileSystem, input.managed, identity),
+              async () => {
+                await verifyRemovalMetadata(this.fileSystem, input.managed, identity, true, false, lock);
+                await verifyCheckout();
+              },
+              input.retainQuarantine ? true : undefined,
             );
+            if (input.retainQuarantine) return;
             await verifyRemovalMetadata(this.fileSystem, input.managed, identity);
             const completed = await removeQuarantinedCheckout(
               this.fileSystem,

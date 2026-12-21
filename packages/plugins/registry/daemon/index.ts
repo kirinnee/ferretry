@@ -16,7 +16,14 @@ import {
   RegistryInstallSummarySchema,
   RegistryParts,
 } from '../contract/index.ts';
-import { RegistryLinkKeys, RegistryInstallPrefs, RegistryFindIndexState } from '../contract/storage.ts';
+import {
+  RegistryLinkKeys,
+  RegistryInstallPrefs,
+  RegistryFirstSeen,
+  RegistryFindIndexState,
+  RegistryPulls,
+  RegistrySites,
+} from '../contract/storage.ts';
 import { RegistryConfigFile, MEMBER_UNLOCK_DAYS } from '../contract/config.ts';
 import {
   documentStore,
@@ -26,6 +33,8 @@ import {
   membersDamage,
   registriesDamage,
   installsDamage,
+  sitesDamage,
+  firstSeenDamage,
 } from './adapters/state.ts';
 import { itemProviders } from './adapters/items.ts';
 import { FIND_INDEX_WORKER_URL, findIndexClient } from './adapters/find/index-client.ts';
@@ -62,14 +71,22 @@ import {
 } from './lib/registry-members/document.ts';
 import { ChallengeLedger } from './lib/member-passkeys/challenges.ts';
 import { RegistryInstallService } from './lib/registry-installs/service.ts';
+import { machineInventory } from './lib/registry-installs/safety.ts';
 import { RegistryPartInstalls } from './lib/registry-installs/parts.ts';
 import { RegistryApprovedReaders } from './lib/registry-installs/approved-readers.ts';
 import { RegistryInstallStateSchema, EMPTY_REGISTRY_INSTALL_STATE } from './lib/registry-installs/store.ts';
+import { EMPTY_FIRST_SEEN, FirstSeenStateSchema } from './lib/registry-installs/first-seen.ts';
 import { RegistryInstallPrefsStateSchema, EMPTY_REGISTRY_INSTALL_PREFS } from './lib/registry-installs/prefs.ts';
 import { sharedRegistryRoutes } from './lib/routes/shared-registries.ts';
 import { registryMemberRoutes } from './lib/routes/registry-members.ts';
 import { registryLinkRoutes } from './lib/routes/registry-links.ts';
 import { registryInstallRoutes } from './lib/routes/registry-installs.ts';
+import { registryPullsRoutes } from './lib/routes/registry-pulls.ts';
+import { PulledItems } from './lib/pulls/service.ts';
+import { EMPTY_REGISTRY_PULLS, RegistryPullsStateSchema } from './lib/pulls/state.ts';
+import { registrySiteRoutes } from './lib/routes/registry-sites.ts';
+import { EMPTY_SITES_DOCUMENT, RegistrySiteService, RegistrySitesDocumentSchema } from './lib/sites/service.ts';
+import { makeSite } from './lib/sites/make.ts';
 import type { AuditEntry } from './lib/audit.ts';
 import type { DocumentDamage } from './adapters/state.ts';
 
@@ -262,12 +279,38 @@ export default implementDaemon(manifest, {
       },
       audit,
     });
+    /** Set once Find is built: a site added or removed is read (or dropped) by the next sources check, at once. */
+    let sitesChanged = (): void => undefined;
+    const sites = new RegistrySiteService({
+      web: kernel.publicWeb,
+      store: documentStore(kernel.state, RegistrySites, RegistrySitesDocumentSchema, EMPTY_SITES_DOCUMENT, sitesDamage),
+      now,
+      changed: () => sitesChanged(),
+    });
+    const installStore = store(
+      'installs',
+      RegistryInstallStateSchema,
+      EMPTY_REGISTRY_INSTALL_STATE,
+      'install',
+      installsDamage('install', 'installs'),
+    );
+    const pullsStore = documentStore(
+      kernel.state,
+      RegistryPulls,
+      RegistryPullsStateSchema,
+      EMPTY_REGISTRY_PULLS,
+      installsDamage('pull', 'pulled items'),
+    );
+    const parts = new RegistryPartInstalls(kind => approvedReaders.provider(kind));
     const installs = new RegistryInstallService({
       crypto,
+      pulls: pullsStore,
+      relisted: async () => await pulls.relisted(),
       publicReader: new RegistryPublicIntake({
         crypto,
         web: kernel.publicWeb,
         github: new GitHubIntake(new PublicGitHubReader(kernel.publicWeb, now), now),
+        site: id => sites.site(id),
         list: id => {
           const source = ctx.hooks.provider(RegistryFindSources, id);
           const owner = ctx.hooks.declaredProvider(RegistryFindSources, id);
@@ -277,13 +320,7 @@ export default implementDaemon(manifest, {
             : { source, hosts: entry.networkHosts ?? [] };
         },
       }),
-      store: store(
-        'installs',
-        RegistryInstallStateSchema,
-        EMPTY_REGISTRY_INSTALL_STATE,
-        'install',
-        installsDamage('install', 'installs'),
-      ),
+      store: installStore,
       prefs: documentStore(
         kernel.state,
         RegistryInstallPrefs,
@@ -291,11 +328,19 @@ export default implementDaemon(manifest, {
         EMPTY_REGISTRY_INSTALL_PREFS,
         installsDamage('preference', 'preferences'),
       ),
+      firstSeen: documentStore(
+        kernel.state,
+        RegistryFirstSeen,
+        FirstSeenStateSchema,
+        EMPTY_FIRST_SEEN,
+        firstSeenDamage,
+      ),
       projectRoots: providers.projectRoots,
       mcpFiles: providers.mcpFiles,
       skillFiles: providers.skillFiles,
       runtimeSkills: providers.assets,
       fleet: providers.runtime,
+      inventory: async () => await machineInventory(providers.skills, providers.mcp),
       packageTargets: async () => ({
         projectRoots: ((await ctx.uses.projects.current()?.list()) ?? []).map(project => project.path),
         runtimes: ((await ctx.uses.runtimes.current()?.list()) ?? []).map(({ id, profile, harness }) => ({
@@ -305,10 +350,18 @@ export default implementDaemon(manifest, {
           harness,
         })),
       }),
-      parts: new RegistryPartInstalls(kind => approvedReaders.provider(kind)),
+      parts,
       secretNames: async () => new Set((await ctx.needs.vault.names()).map(secret => secret.name)),
       now,
       mint: prefix => `${prefix}_${toBase64Url(crypto.randomBytes(16))}`,
+    });
+    const pulls = new PulledItems({
+      crypto,
+      installs: installStore,
+      store: pullsStore,
+      parts,
+      exclusive: work => installs.exclusive(work),
+      now,
     });
     const approvedReaders = new RegistryApprovedReaders(
       () => ctx.hooks.providers(RegistryParts),
@@ -329,8 +382,15 @@ export default implementDaemon(manifest, {
         await findOwnLists({ registries: async () => await registries.list(), installs: () => installs.list() }),
       installed: async () => findInstalledFacts(await installs.list()),
       // A list whose plugin is off provides nothing, so its rows go.
-      lists: () =>
-        [...ctx.hooks.providers(RegistryFindSources)].map(([id, list]) => ({
+      lists: () => [
+        ...sites.lists().map(list => ({
+          id: list.address.id,
+          source: `site:${list.address.id}`,
+          name: list.name,
+          type: 'public' as const,
+          page: async (cursor: string | undefined, signal: AbortSignal) => await list.page(cursor, signal),
+        })),
+        ...[...ctx.hooks.providers(RegistryFindSources)].map(([id, list]) => ({
           id,
           source: `hook:${id}`,
           name: list.name,
@@ -338,10 +398,12 @@ export default implementDaemon(manifest, {
           ...(list.active === undefined ? {} : { active: () => list.active?.() ?? true }),
           page: async (cursor: string | undefined, signal: AbortSignal) => await list.page(cursor, signal),
         })),
+      ],
       now,
       after: findAfter,
     });
     findChanged = () => find.changed();
+    sitesChanged = () => find.start(undefined, true);
     kernel.lifecycle.onStop(async () => {
       await find.close();
       await findIndex.close();
@@ -349,12 +411,23 @@ export default implementDaemon(manifest, {
     const main = [
       ...buildGitHubRoutes(kernel),
       ...publicInstallRoutes(installs),
+      ...registrySiteRoutes({
+        list: async () => await sites.list(),
+        add: async address => await sites.add(address),
+        offers: async address => await sites.offers(address),
+        remove: async id => {
+          await sites.remove(id);
+        },
+        exportRegistry: async id => await registries.exportRegistry(id, {}),
+        make: makeSite,
+      }),
       ...linkOpenRoutes(installs),
       ...registryFindRoutes(find),
       ...sharedRegistryRoutes({ registries }),
       ...registryMemberRoutes({ members }),
       ...registryLinkRoutes({ links }),
       ...registryInstallRoutes(installs),
+      ...registryPullsRoutes(pulls),
     ];
     const routes = Object.fromEntries(main.map(route => [`${route.method} ${route.path}`, route.handle])) as Record<
       string,
@@ -407,6 +480,18 @@ export default implementDaemon(manifest, {
     for (const route of manifest.actions.memberRoutes)
       if (memberRoutes[route.key] === undefined)
         throw new TypeError(`Registries has no member handler for ${route.key}.`);
+    // A withdrawal or a block that could not park every plugin is finished here at boot, and again by the next report or block.
+    kernel.jobs.add({
+      id: 'registries-pulls-settle',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        const settled = await pulls.settle();
+        if (settled.incomplete > 0)
+          kernel.log.warn(
+            `${settled.incomplete} code plugin(s) could not be parked or released; they will be tried again.`,
+          );
+      },
+    });
     kernel.jobs.add({
       id: 'registries-load-members',
       schedule: { onceAfterStart: true },

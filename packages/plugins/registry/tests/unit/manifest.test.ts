@@ -5,8 +5,14 @@ const routes = manifest.actions.routes;
 const members = manifest.actions.memberRoutes;
 
 describe('registries manifest', () => {
-  test('declares registry and public review routes, three GitHub reads, two Find reads, and eleven member routes', () => {
-    expect(routes).toHaveLength(67);
+  test('declares registry and public review routes, three GitHub reads, two Find reads, five marketplace site routes, four pulled-item routes, six download link routes, and eleven member routes', () => {
+    expect(routes).toHaveLength(76);
+    expect(routes.filter(entry => entry.key.includes('/v1/registry-pulls')).map(entry => entry.key)).toEqual([
+      'GET /v1/registry-pulls',
+      'POST /v1/registry-pulls/withdrawn',
+      'POST /v1/registry-pulls/blocked',
+      'DELETE /v1/registry-pulls/blocked/:publisher',
+    ]);
     expect(routes.filter(entry => entry.key.startsWith('POST /v1/registry/github/')).map(entry => entry.key)).toEqual([
       'POST /v1/registry/github/resolve',
       'POST /v1/registry/github/list',

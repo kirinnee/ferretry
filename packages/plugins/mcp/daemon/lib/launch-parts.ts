@@ -304,7 +304,7 @@ export class McpLaunchParts implements LaunchPartSource {
           : { ...part, config: signedInConfig(server.url, server.names.variable, format, this.deps.client) },
       );
     }
-    // A pinned machine server is always loaded by a harness that has a tool search to leave it behind.
+    // A pinned machine server is always loaded by a harness that has a setting for it.
     for (const [at, part] of parts.entries())
       if (part.kind === 'mcp' && items.get(part.name)?.pinned === true) parts[at] = pinnedPart(part, spec.harness);
     // Codex also reads a repository's own `.codex/config.toml` over the home's, key by key, so every server written for it

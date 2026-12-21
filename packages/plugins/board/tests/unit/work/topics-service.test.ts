@@ -10,7 +10,7 @@ import {
 import type { BoardCaller } from '../../../daemon/lib/board/index.ts';
 import type { OpenAgenda } from '../../../daemon/lib/work/decision-cards.ts';
 import { TopicsService, type TopicsAsks, topicAskOf } from '../../../daemon/lib/work/topics-service.ts';
-import { FakeLanes, MemoryBoardStore, NAMES, NOW, PROJECT, lanes } from '../../support/board.ts';
+import { MemoryBoardStore, NAMES, NOW, PROJECT } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 
 const A1 = { ferret: 'lead', id: 'A1' };
@@ -106,7 +106,6 @@ const rig = (tasks: Task[], options: { failAnnounce?: boolean } = {}): Rig => {
           .slice(0, limit + 1),
     },
     store,
-    lanes: new FakeLanes(new Map([[PROJECT, lanes(PROJECT)]])),
     names: NAMES,
     changed: event => {
       if (options.failAnnounce === true) throw new Error('down');
@@ -273,8 +272,8 @@ describe('a split moves top tasks', () => {
     expect((await world.service.tree('A2')).tasks[0]!.waits).toEqual([{ kind: 'build-after', on: 'F4' }]);
   });
 
-  test('refuses what the rules refuse, an unknown task, a task another move took, and a task with no Work block', async () => {
-    const world = rig([...tasks(), make('F5', {}, {}), { ...make('F6', {}, { topic: A1 }), work: undefined }]);
+  test('refuses what the rules refuse, an unknown task, a task another move took', async () => {
+    const world = rig([...tasks(), make('F5', {}, {})]);
     expect(await refusal(world.service.move('A1', { to: 'A1', tasks: ['F1'] }, owner))).toContain('ANOTHER topic');
     expect(await refusal(world.service.move('A1', { to: 'A2', tasks: ['F404'] }, owner))).toBe(
       'not-found: there is no task &F404 on this machine',
@@ -282,7 +281,6 @@ describe('a split moves top tasks', () => {
     expect(await refusal(world.service.move('A99', { to: 'A2', tasks: ['F1'] }, owner))).toContain('not-found');
     expect(await refusal(world.service.move('A1', { to: 'A99', tasks: ['F1'] }, owner))).toContain('not-found');
     expect(await refusal(world.service.move('A1', { to: 'A2', tasks: ['F5'] }, owner))).toContain('is not on ^A1');
-    expect(await refusal(world.service.move('A1', { to: 'A2', tasks: ['F6'] }, owner))).toContain('is not on ^A1');
     // Another move took F1 between the check and the write.
     const racing = rig(tasks());
     const original = racing.store.write.bind(racing.store);

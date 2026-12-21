@@ -3,6 +3,7 @@ import { ApiError } from '@ferretry/kernel/contract';
 import { err, ok } from '@ferretry/std';
 import type { Finding, RoundRunRow, WatchRow } from '../../contract/index.ts';
 import type { RoundRecord } from '../../daemon/lib/round-store.ts';
+import type { DesignRecord } from '../../daemon/lib/rounds/design-store.ts';
 import { RoundDetailService, type DetailDeps } from '../../daemon/lib/rounds/detail-service.ts';
 import type { PendingEntry, StartIntent } from '../../daemon/lib/rounds/ledger.ts';
 import { Fakes } from '../support/rounds-rig.ts';
@@ -20,7 +21,9 @@ const fixture = () => {
     roles: [ROLE],
     starts: [] as StartIntent[],
     outbox: [] as PendingEntry[],
+    recorded: undefined as { round: number; head: string; reasons: string[] } | undefined,
     watch: null as WatchRow | null,
+    design: undefined as DesignRecord | undefined,
   };
   const deps: DetailDeps = {
     runs: { get: async () => state.run },
@@ -34,10 +37,18 @@ const fixture = () => {
       closedNeeds: async () => new Set(),
       verdicts: async () => [VERDICT],
       roles: async () => state.roles,
+      designs: { of: async () => state.design },
     } as unknown as DetailDeps['rounds'],
     ledger: {
       starts: async () => state.starts,
-      outboxOf: async () => state.outbox.map(entry => ({ ...entry, done: true, voided: null })),
+      decisionOf: async (_task: string, generation: number) =>
+        state.outbox.findLast(
+          entry =>
+            entry.generation === generation &&
+            entry.terminal &&
+            (entry.message.type === 'trip' || entry.message.type === 'pass' || entry.kind.startsWith('end:')),
+        ),
+      lastJudgement: async () => state.recorded,
     },
     board: fakes.board,
     git: fakes.git,
@@ -56,6 +67,83 @@ const fixture = () => {
 const outcome = async (r: ReturnType<typeof fixture>) => (await r.service.show('F12')).judge;
 
 describe('the read-only detail service', () => {
+  test('a design review that answered is the step-back row on the card, and a designing round says who is deciding', async () => {
+    const r = fixture();
+    expect((await r.service.show('F12')).stepBack).toBeNull();
+    r.state.round = { ...ROUND, state: 'designing' };
+    r.state.design = {
+      task: 'F12',
+      generation: 1,
+      round: 3,
+      ferret: null,
+      decision: null,
+      invariant: null,
+      why: null,
+      startedAt: 1,
+      headSha: 'a'.repeat(40),
+      visit: 1,
+      deadline: null,
+      answeredAt: null,
+      launchFailures: 0,
+    };
+    expect((await r.service.show('F12')).stepBack).toBeNull();
+    expect((await outcome(r))?.outcome).toBe('waiting');
+    expect(await outcome(r)).toMatchObject({ reason: 'the design reviewer is deciding: patch or redesign' });
+    r.state.design = {
+      task: 'F12',
+      generation: 1,
+      round: 3,
+      ferret: 'fy-design',
+      decision: 'redesign',
+      invariant: 'one owner per row',
+      why: 'three doors',
+      startedAt: 1,
+      headSha: 'a'.repeat(40),
+      visit: 1,
+      deadline: null,
+      answeredAt: 5,
+      launchFailures: 0,
+    };
+    expect((await r.service.show('F12')).stepBack).toEqual({
+      afterRound: 3,
+      decision: 'redesign',
+      invariant: 'one owner per row',
+      why: 'three doors',
+    });
+  });
+
+  test('a decision the runner has not applied is not shown once the head moved or the visit changed; an applied one always is', async () => {
+    const r = fixture();
+    const answered: DesignRecord = {
+      task: 'F12',
+      generation: 1,
+      round: 3,
+      ferret: 'fy-design',
+      decision: 'redesign',
+      invariant: 'one owner per row',
+      why: 'three doors',
+      startedAt: 1,
+      headSha: HEAD_A,
+      visit: 3,
+      deadline: null,
+      answeredAt: 5,
+      launchFailures: 0,
+    };
+    r.state.round = { ...ROUND, n: 3, state: 'designing' };
+    r.state.design = answered;
+    expect((await r.service.show('F12')).stepBack?.afterRound).toBe(3);
+    r.fakes.head = ok(HEAD_B);
+    expect((await r.service.show('F12')).stepBack).toBeNull();
+    r.fakes.head = ok(HEAD_A);
+    r.state.design = { ...answered, visit: 2 };
+    expect((await r.service.show('F12')).stepBack).toBeNull();
+    // Applied (the round closed on it): the decision is history, whatever the head is now.
+    r.state.design = answered;
+    r.state.round = { ...ROUND, n: 3, state: 'closed' };
+    r.fakes.head = ok(HEAD_B);
+    expect((await r.service.show('F12')).stepBack?.decision).toBe('redesign');
+  });
+
   test('validates ids, preserves watch errors and never writes; watch-only and restarted generations work', async () => {
     const r = fixture();
     await expect(r.service.show('nope')).rejects.toMatchObject({ status: 400 });
@@ -88,6 +176,20 @@ describe('the read-only detail service', () => {
     expect(r.fakes.started).toEqual([]);
     expect(r.fakes.asked.size).toBe(0);
     expect(r.fakes.ran).toEqual([]);
+  });
+
+  test('the last recorded another-round shows its round and head while an active run waits, and only then', async () => {
+    const r = fixture();
+    r.state.recorded = { round: 1, head: HEAD_B, reasons: ['a blocking need is open'] };
+    expect(await outcome(r)).toMatchObject({
+      outcome: 'another-round',
+      round: 1,
+      head: HEAD_B,
+      reasons: ['a blocking need is open'],
+      waiting: expect.any(String),
+    });
+    r.state.run = { ...RUN, state: 'stopped', reason: 'the lead stopped it' };
+    expect((await outcome(r))?.outcome).toBe('stopped');
   });
 
   test('a missing task, unapproved or superseded spec, bad spec and no checkpoint each say why judgement waits', async () => {

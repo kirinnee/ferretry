@@ -199,12 +199,6 @@ export function copilotHarness(
       return copilotRunnerFor(await channel.asked(runtime), channel.liveOn());
     },
     screenReader: copilotScreen,
-    // The file the Tail's roster reads for a pane ferret; an ACP ferret has no bound session and names none. NOT `transcriptStamp`:
-    // that would also hand today's live readout (turn watch, live activity, transcript-changed) a file it does not read for Copilot.
-    tailFile: async ferret => {
-      const stamp = await sessions.stamp(ferret);
-      return stamp === undefined ? undefined : { file: stamp.file };
-    },
     facts: COPILOT_FACTS,
     // Prepare a replacement before releasing the live pane, and refuse an Anthropic subscription.
     stagesRelaunch: true,

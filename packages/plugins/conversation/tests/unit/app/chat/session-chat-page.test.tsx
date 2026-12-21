@@ -750,16 +750,20 @@ describe('the issue line', () => {
     expect(refreshed).toBe(1);
   });
 
-  test('shows a separate session failure ALONGSIDE the unprovable-transcript notice, never instead of it', () => {
+  test('says a separate session failure INSIDE the unprovable-transcript notice, never instead of it and never as a second line', () => {
     const page = draw({
       refreshError: 'Conversation issue: Session: permission denied',
       session: unreadChatSession('shared'),
       transcriptUnbound: true,
     });
     expect(page.root.findAllByType(TranscriptUnboundNotice)).toHaveLength(1);
+    expect(page.root.findByType(TranscriptUnboundNotice).props.issue).toBe(
+      'Conversation issue: Session: permission denied',
+    );
     const issue = page.root.findAllByProps({ 'data-session-issue': '' });
     expect(issue).toHaveLength(1);
     expect(textOf(issue[0] as ReactTestInstance)).toBe('Conversation issue: Session: permission denied');
+    expect(issue[0]?.parent?.type).not.toBe('section');
   });
 
   test('disables the composer, and says why, for a ferret that was never read', () => {

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { launchContextWindow, launchWindow, resolveLaunchCompactAt } from '../../../daemon/lib/launch-compact-at.ts';
+import {
+  launchCompactAt,
+  launchContextWindow,
+  launchWindow,
+  resolveLaunchCompactAt,
+} from '../../../daemon/lib/launch-compact-at.ts';
 
 const facts = {
   defaultModel: 'small',
@@ -64,5 +69,31 @@ describe('resolveLaunchCompactAt (v4 resolveCompactAt)', () => {
 
   it('should drop an oversized own value to Auto rather than fall back to the login’s default', () => {
     expect(resolveLaunchCompactAt({ own: 500_000, accountDefault: 100_000, window: 128_000 })).toBeUndefined();
+  });
+});
+
+describe('launchCompactAt (the resolved trigger, else 1M for a model KNOWN to hold it: the Claude 400k screen)', () => {
+  it('should write 1M on Auto for a model whose window is known to be 1M or more, so Claude never offers its 400k screen', () => {
+    expect(launchCompactAt({ own: undefined, accountDefault: undefined, window: 1_000_000 })).toBe(1_000_000);
+    expect(launchCompactAt({ own: 'auto', accountDefault: 200_000, window: 1_000_000 })).toBe(1_000_000);
+    expect(launchCompactAt({ own: undefined, accountDefault: undefined, window: 2_000_000 })).toBe(1_000_000);
+  });
+
+  it('should write nothing on Auto for a window below 1M or unknown: Claude may not know it, so no window larger than it can hold', () => {
+    expect(launchCompactAt({ own: undefined, accountDefault: undefined, window: 999_999 })).toBeUndefined();
+    expect(launchCompactAt({ own: 'auto', accountDefault: undefined, window: 200_000 })).toBeUndefined();
+    expect(launchCompactAt({ own: undefined, accountDefault: undefined, window: undefined })).toBeUndefined();
+    expect(launchCompactAt({ own: undefined, accountDefault: 200_000, window: undefined })).toBeUndefined();
+  });
+
+  it('should let a resolved own value or login default win, written exactly as resolveLaunchCompactAt says', () => {
+    expect(launchCompactAt({ own: 300_000, accountDefault: 200_000, window: 1_000_000 })).toBe(300_000);
+    expect(launchCompactAt({ own: undefined, accountDefault: 200_000, window: 1_000_000 })).toBe(200_000);
+    expect(launchCompactAt({ own: undefined, accountDefault: 128_000, window: 128_000 })).toBe(128_000);
+  });
+
+  it('should fall an oversized value back to Auto, which on a known 1M window is 1M and on a smaller one nothing', () => {
+    expect(launchCompactAt({ own: 2_000_000, accountDefault: undefined, window: 1_000_000 })).toBe(1_000_000);
+    expect(launchCompactAt({ own: 500_000, accountDefault: 100_000, window: 128_000 })).toBeUndefined();
   });
 });

@@ -481,7 +481,7 @@ describe('board daemon half: archived boards and waits that are already there (W
     expect(emergency.json<{ error: string }>().error).toContain('is archived');
     expect(moved.status).toBe(403);
     expect((await store.childrenOf([first.id as never])).length).toBe(0);
-    expect((await store.get(first.id as never))?.work).toBeUndefined();
+    expect((await store.get(first.id as never))?.work.stage).toBe('triage');
     expect((await store.get(second.id as never))?.work?.stage).toBe('triage');
     state.archived = false;
     expect(

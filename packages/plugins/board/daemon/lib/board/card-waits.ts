@@ -1,7 +1,7 @@
 import type { CardWait } from '../../../contract/port.ts';
 import type { TaskId } from '../../../contract/refs.ts';
 import type { TaskView } from '../../../contract/wire.ts';
-import { taskCategory, type LaneSets } from './graph.ts';
+import { taskCategory } from './graph.ts';
 import { isOpenOnBoard } from './query.ts';
 import { BoardUnavailableError } from './errors.ts';
 
@@ -15,7 +15,6 @@ import { BoardUnavailableError } from './errors.ts';
 export async function cardWaits(
   snapshot: {
     readonly views: readonly TaskView[];
-    readonly laneSets: LaneSets;
     readonly quarantined: readonly unknown[];
   },
   load: (id: TaskId) => Promise<unknown>,
@@ -24,7 +23,7 @@ export async function cardWaits(
   const byId = new Map(snapshot.views.map(card => [JSON.stringify([card.machineId, card.id]), card]));
   const waits: CardWait[] = [];
   for (const card of snapshot.views) {
-    if (!isOpenOnBoard(taskCategory(card, snapshot.laneSets), card.dropped !== null)) continue;
+    if (!isOpenOnBoard(taskCategory(card), card.dropped !== null)) continue;
     for (const on of card.blockedBy) {
       const machineId = on.machineId ?? card.machineId;
       const target = byId.get(JSON.stringify([machineId, on.id]));

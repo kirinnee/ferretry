@@ -65,11 +65,11 @@ describe('the reader over tail records', () => {
     expect(reader.record(said('<voice>All green.</voice>', 'a2')).progress).toEqual([]);
   });
 
-  test('an untagged reply is read whole at the end of the turn', () => {
+  test('an untagged reply says nothing at the end of the turn: voice mode speaks only a <voice> block (review 4015, round 1)', () => {
     const reader = createTailReader(closed);
     reader.record(user());
     reader.record(said('Everything passed.', 'a1'));
-    expect(reader.record(turn('end')).reading).toBe('Everything passed.');
+    expect(reader.record(turn('end')).reading).toBe('');
     // The turn is over: a second end says nothing more.
     expect(reader.record(turn('end', 'x2')).reading).toBeUndefined();
   });
@@ -91,10 +91,10 @@ describe('the reader over tail records', () => {
   test('the end-of-turn reading is the reply after the last tool call, not the narration before it', () => {
     const reader = createTailReader(closed);
     reader.record(user());
-    reader.record(said('Let me look.', 'a1'));
+    reader.record(said('<voice>Let me look.</voice>', 'a1'));
     reader.record(call());
-    reader.record(said('It is fine.', 'a2'));
-    expect(reader.record(turn('end')).reading).toBe('It is fine.');
+    reader.record(said('<voice>It is fine.</voice>', 'a2'));
+    expect(reader.record(turn('end')).reading).toBe('<voice>It is fine.</voice>');
   });
 
   test('a turn-start record begins a turn like a person message, and a reset forgets all and waits for the next turn', () => {
@@ -110,12 +110,12 @@ describe('the reader over tail records', () => {
   test('only the `end` label ends a turn: any other turn label (interrupted, aborted, ...) reads nothing', () => {
     const reader = createTailReader(closed);
     reader.record(user());
-    reader.record(said('Plain untagged reply.'));
+    reader.record(said('<voice>Tagged reply.</voice>'));
     for (const text of ['aborted', 'interrupted', 'error', '', 'START'])
       expect(reader.record({ recordId: 'x9', kind: 'turn', text }).reading).toBeUndefined();
     // No label at all is no end either, and the real end still reads the reply once.
     expect(reader.record({ recordId: 'x9', kind: 'turn' }).reading).toBeUndefined();
-    expect(reader.record(turn('end')).reading).toBe('Plain untagged reply.');
+    expect(reader.record(turn('end')).reading).toBe('<voice>Tagged reply.</voice>');
   });
 
   test('a record without text, and a very long history, are handled', () => {
@@ -165,5 +165,16 @@ describe('a record that is too long', () => {
     reader.record(user());
     const text = `<voice>Kept.</voice> ${'filler words. '.repeat(1_400)}<voice>Never closed`;
     expect(reader.record(said(text)).lines.map(line => line.text)).toEqual(['Kept.']);
+  });
+
+  test('an error record is never read aloud, never part of the reply, and does not end or start a turn', () => {
+    const reader = createTailReader(closed);
+    const seen = [reader.record(user())];
+    seen.push(reader.record({ recordId: 'e1', kind: 'error', text: '<voice>BOOM.</voice>' }));
+    seen.push(reader.record(said('<voice>Back.</voice>')));
+    seen.push(reader.record(turn('end')));
+    expect(seen[1]?.lines).toEqual([]);
+    expect(JSON.stringify(seen)).not.toContain('BOOM');
+    expect(seen[2]?.lines.map(line => line.text)).toEqual(['Back.']);
   });
 });

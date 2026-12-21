@@ -25,6 +25,15 @@ describe('launchSettingsRecord', () => {
     expect(launchSettingsRecord({ ...BASE })).toEqual(record);
   });
 
+  it('keeps the login and the runtime by name, and a login moves no section', () => {
+    const named = launchSettingsRecord({ ...BASE, runtime: 'work', login: 'main' });
+
+    expect(named.login).toBe('main');
+    expect(named.runtime).toBe('work');
+    expect(launchSettingsRecord(BASE)).not.toHaveProperty('login');
+    expect(compareLaunchSettings(named, launchSettingsRecord(BASE))).toEqual({ kind: 'current' });
+  });
+
   it('moves the permission mode and the fixed layer when the mode changes, and nothing else', () => {
     const before = launchSettingsRecord(BASE);
     const after = launchSettingsRecord({ ...BASE, permissionMode: 'skip' });

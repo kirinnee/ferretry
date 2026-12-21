@@ -37,9 +37,9 @@ import {
   grantMissWords,
   type SignInField,
   SignInFieldSchema,
-  TASK_PLAN_SUMMARY_LINE_MAX_CHARS,
-  taskPlanKeysFitLine,
-} from './task-plan.ts';
+  RULE_SUMMARY_LINE_MAX_CHARS,
+  grantKeysFitLine,
+} from './grant-words.ts';
 
 export {
   type SignInRuleId,
@@ -145,7 +145,7 @@ export const SIGN_IN_RULE_ROOT_WARNING = 'Any ferret on this machine gets root w
 
 /**
  * The one red line on a rule that also types the 2FA code, verbatim: with it the password and the code both come from
- * this machine. The same sentence a task-plan line's code tick says ({@link AUTOMATED_CODE_WARNING}), never the
+ * this machine. The sentence a ticked code says ({@link AUTOMATED_CODE_WARNING}), never the
  * key-saving {@link LOGIN_TOTP_WARNING}, which is about a vault and is longer than a rule's single red block holds.
  */
 export const SIGN_IN_RULE_TOTP_WARNING = AUTOMATED_CODE_WARNING;
@@ -242,8 +242,8 @@ export const signInRuleSurfaceOf = (place: Pick<Place, 'kind'>): SignInRuleSurfa
  */
 export const signInRuleKeysFit = (surface: SignInRuleSurface, keys: readonly string[]): boolean =>
   surface === 'terminal'
-    ? keys.length === 1 && taskPlanKeysFitLine('terminal-sign-in', keys)
-    : taskPlanKeysFitLine('sign-in', keys);
+    ? keys.length === 1 && grantKeysFitLine('terminal-sign-in', keys)
+    : grantKeysFitLine('sign-in', keys);
 
 // ── The signed body ──────────────────────────────────────────────────────────────────────────────────
 
@@ -302,6 +302,7 @@ interface SignInRuleBodyFacts {
   readonly pins: Pick<SignInRulePins, 'placeKeys' | 'identities' | 'factor'>;
   readonly createdAt: string;
   readonly expiresAt: string;
+  readonly codes?: true | undefined;
 }
 
 /**
@@ -317,6 +318,7 @@ export const signInRuleBodyProblems = (body: SignInRuleBodyFacts): readonly stri
   const maxDays = maxSeconds / 86_400;
   return [
     ...(unique(body.fields) ? [] : ['a rule names each field once']),
+    ...(body.codes === true && !totp ? ['a rule is marked as making codes only when it types one'] : []),
     ...(totp === (body.pins.factor !== undefined) ? [] : ['a rule types a code exactly when it pins the 2FA key']),
     ...(totp && !body.fields.includes('password') ? ['a rule types a code only after its own password'] : []),
     // A page rule's `tool@host` key would put the password into a terminal; a terminal rule is one sudo, su or doas.
@@ -372,6 +374,8 @@ export const SignInRuleBodySchema = z
     createdAt: InstantSchema,
     expiresAt: InstantSchema,
     uses: z.number().int().min(1).max(SIGN_IN_RULE_MAX_USES).optional(),
+    /** W1-19: the owner's explicit choice, signed with the rule, that it types the seed's codes. Without it the code never fills. */
+    codes: z.literal(true).optional(),
     approvedBy: z.strictObject({ deviceId: PairedDeviceIdSchema }),
   })
   .superRefine((body, context) => {
@@ -498,7 +502,15 @@ export type SignInRuleRecord = z.infer<typeof SignInRuleRecordSchema>;
  * never a default. One rule per id and per sign-in.
  */
 export const SignInRulesDocumentSchema = z
-  .strictObject({ v: z.literal(1), rules: z.array(SignInRuleRecordSchema).max(SIGN_IN_RULE_MAX) })
+  .strictObject({
+    v: z.literal(1),
+    rules: z.array(SignInRuleRecordSchema).max(SIGN_IN_RULE_MAX),
+    /** Rules (id and revision) whose owner turned the codes off: kept apart from the record, so a lone edit never resumes them. */
+    codesOff: z
+      .array(z.strictObject({ id: SignInRuleIdSchema, revision: SignInRuleRevisionSchema }))
+      .max(SIGN_IN_RULE_MAX)
+      .optional(),
+  })
   .superRefine((document, context) => {
     if (!unique(document.rules.map(rule => rule.body.id)))
       context.addIssue({ code: 'custom', message: 'each rule id is used once', path: ['rules'] });
@@ -533,7 +545,10 @@ const earlier = (left: string, right: string | undefined): string =>
  */
 export function signInRuleEffective(record: SignInRuleRecord, now: number): SignInRuleEffective {
   const narrowed = record.narrowed;
-  const fields = record.body.fields.filter(field => field !== 'totp' || narrowed?.dropTotp !== true);
+  // The code fills only for a rule whose signed body carries the owner's explicit choice (W1-19) and never narrowed away.
+  const fields = record.body.fields.filter(
+    field => field !== 'totp' || (record.body.codes === true && narrowed?.dropTotp !== true),
+  );
   const expiresAt = earlier(record.body.expiresAt, narrowed?.expiresAt);
   const caps = [record.body.uses, narrowed?.uses].filter((cap): cap is number => cap !== undefined);
   const uses = caps.length === 0 ? undefined : Math.min(...caps);
@@ -606,7 +621,7 @@ export const SignInRuleViewSchema = z
     fields: z.array(SignInFieldSchema).min(1).max(3),
     totp: z.boolean(),
     /** The label of the 2FA key this rule's code comes from, when it types the code: the daemon's, never a value. */
-    codeKey: oneLine(TASK_PLAN_SUMMARY_LINE_MAX_CHARS).optional(),
+    codeKey: oneLine(RULE_SUMMARY_LINE_MAX_CHARS).optional(),
     scope: SignInRuleScopeSchema,
     createdAt: InstantSchema,
     expiresAt: InstantSchema,
@@ -721,7 +736,7 @@ type SignInRuleRowLabel = z.infer<typeof SignInRuleRowLabelSchema>;
 /** One fact of a rule as the owner reads it: a label and one line. */
 export const SignInRuleRowSchema = z.strictObject({
   label: SignInRuleRowLabelSchema,
-  value: oneLine(TASK_PLAN_SUMMARY_LINE_MAX_CHARS),
+  value: oneLine(RULE_SUMMARY_LINE_MAX_CHARS),
 });
 export type SignInRuleRow = z.infer<typeof SignInRuleRowSchema>;
 
@@ -772,9 +787,7 @@ const rowLine = (text: string): string => {
     .replaceAll(/[\p{Cc}\p{Cf}]+/gu, ' ')
     .replaceAll(/\s+/gu, ' ')
     .trim();
-  return flat.length <= TASK_PLAN_SUMMARY_LINE_MAX_CHARS
-    ? flat
-    : `${flat.slice(0, TASK_PLAN_SUMMARY_LINE_MAX_CHARS - 1)}…`;
+  return flat.length <= RULE_SUMMARY_LINE_MAX_CHARS ? flat : `${flat.slice(0, RULE_SUMMARY_LINE_MAX_CHARS - 1)}…`;
 };
 
 /**
@@ -887,7 +900,7 @@ export const SignInRuleStagedSchema = z
     account: AccountRefSchema,
     place: PlaceSchema,
     /** What the passkey does, in one plain line: the daemon's {@link signInRuleWords}, shown as it is. */
-    does: oneLine(TASK_PLAN_SUMMARY_LINE_MAX_CHARS),
+    does: oneLine(RULE_SUMMARY_LINE_MAX_CHARS),
     /** The facts it binds, label by label: the same words, shown as they are (the dialog's approved rows). */
     rows: z.array(SignInRuleRowSchema).min(5).max(9),
     fields: z.array(SignInFieldSchema).min(1).max(3),
@@ -1065,7 +1078,7 @@ const SIGN_IN_RULE_FACTORS_DOMAIN = 'ferretry.sign-in-rule.factors.v1';
 
 /**
  * What an `approve-sign-in-rule` proof is bound to: `sha256("ferretry.sign-in-rule.v1\0" + stage + "\0" +
- * sha256(canonical))`. The domain keeps it apart from every other bound act's subject (a task plan's, a 2FA seed's),
+ * sha256(canonical))`. The domain keeps it apart from every other bound act's subject (a 2FA seed's),
  * and the stage keeps one proof from committing another staging of the same body. Throws `RangeError` for a stage that
  * is not an `srs_` id or empty canonical text: nothing is ever bound to a malformed stage or to no bytes.
  */

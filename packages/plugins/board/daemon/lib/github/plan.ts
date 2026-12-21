@@ -13,16 +13,13 @@
 import {
   type BoardProjectId,
   type Task,
-  categoryOf,
   factsOf,
   formatTaskRef,
   type LaneCategory,
   type PrLink,
   UNFILED_PROJECT_ID,
-  workLaneCategory,
-  workLaneOfTask,
 } from '../../../contract/index.ts';
-import type { LaneSets } from '../board/index.ts';
+import { taskCategory } from '../board/graph.ts';
 import { livePrs, prHistory, prIdentity } from '../../../contract/pr-selection.ts';
 
 /** About once a minute while a repository has an open PR linked. */
@@ -66,19 +63,6 @@ export const jittered = (ms: number, random: number): number => Math.round(ms * 
 export const pollDelay = (open: boolean, random: number): number =>
   jittered(open ? POLL_OPEN_MS : POLL_IDLE_MS, random);
 
-/**
- * A task's lane category, or `null` when its board has no lanes or no such lane. A Work task stands in a Work lane (derived
- * from its stage, whatever lanes its project has), so its category is that lane's: the watcher reads a Work task as it is.
- */
-export const taskCategory = (task: Task, laneSets: LaneSets): LaneCategory | null => {
-  const work = workLaneOfTask(task);
-  if (work !== undefined) return workLaneCategory(work);
-  const laneSet = laneSets.get(task.projectId);
-  if (laneSet === undefined) return null;
-  const category = categoryOf(laneSet, task.laneId);
-  return category.ok ? category.value : null;
-};
-
 /** Whether GitHub can still change what a link caches. */
 export const needsPoll = (pr: PrLink): boolean =>
   pr.state === 'unknown' || pr.state === 'open' || (pr.state === 'merged' && pr.releasedIn === null);
@@ -89,25 +73,22 @@ export const needsPoll = (pr: PrLink): boolean =>
  * leaves `work`.
  */
 export const needsPollFor = (task: Task, pr: PrLink): boolean =>
-  needsPoll(pr) || (pr.state === 'merged' && task.work?.kind === 'make' && task.work.stage === 'work');
+  needsPoll(pr) || (pr.state === 'merged' && task.work.kind === 'make' && task.work.stage === 'work');
 
 /** The tasks the watcher may still write: not dropped, and not in a closed lane. */
-export const isWatched = (task: Task, laneSets: LaneSets): boolean =>
-  task.dropped === null && taskCategory(task, laneSets) !== 'closed';
+export const isWatched = (task: Task): boolean => task.dropped === null && taskCategory(task) !== 'closed';
 
 /**
  * Whether nothing GitHub says can change the task any more: it sits in a to-test lane (`verify`) and every PR it links
  * is final (merged with its release seen, or closed). A `shipped` task is NOT settled: it waits for the running
  * version to reach its release, which moves it on. The watcher leaves a settled task out of its walk.
  */
-export const isSettled = (task: Task, laneSets: LaneSets): boolean =>
-  taskCategory(task, laneSets) === 'verify' && !prHistory(task).some(needsPoll);
+export const isSettled = (task: Task): boolean => taskCategory(task) === 'verify' && !prHistory(task).some(needsPoll);
 
-const LINKABLE: ReadonlySet<LaneCategory | null> = new Set<LaneCategory | null>(['backlog', 'active', 'review']);
+const LINKABLE: ReadonlySet<LaneCategory> = new Set<LaneCategory>(['backlog', 'active']);
 
 /** Whether a PR may still be linked to a task automatically: it has not shipped yet. */
-export const isLinkable = (task: Task, laneSets: LaneSets): boolean =>
-  task.dropped === null && LINKABLE.has(taskCategory(task, laneSets));
+export const isLinkable = (task: Task): boolean => task.dropped === null && LINKABLE.has(taskCategory(task));
 
 /** A repository name as a key: GitHub ignores case in owner and repository names. */
 export const repoKey = (repo: string): string => repo.toLowerCase();
@@ -122,8 +103,8 @@ export const prKey = (repo: string, number: number): string => prIdentity(repo, 
 export const unfiledOnPurpose = (task: Task): boolean => factsOf(task).unfiledOnPurpose;
 
 /** Whether a task is an Unfiled task the daemon may refile: still open, and not put there on purpose. */
-export const isRefilable = (task: Task, laneSets: LaneSets): boolean =>
-  task.projectId === UNFILED_PROJECT_ID && isWatched(task, laneSets) && !unfiledOnPurpose(task);
+export const isRefilable = (task: Task): boolean =>
+  task.projectId === UNFILED_PROJECT_ID && isWatched(task) && !unfiledOnPurpose(task);
 
 export interface RefileTarget {
   readonly card: Task;
@@ -138,11 +119,10 @@ export interface RefileTarget {
  */
 export const refileTargets = (
   tasks: readonly Task[],
-  laneSets: LaneSets,
   owners: ReadonlyMap<string, { readonly id: BoardProjectId; readonly name: string }>,
 ): readonly RefileTarget[] =>
   tasks.flatMap(task => {
-    if (!isRefilable(task, laneSets)) return [];
+    if (!isRefilable(task)) return [];
     const pr = livePrs(task).find(link => owners.has(repoKey(link.repo)));
     const owner = pr === undefined ? undefined : owners.get(repoKey(pr.repo));
     if (pr === undefined || owner === undefined) return [];

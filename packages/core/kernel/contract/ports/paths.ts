@@ -67,7 +67,8 @@ export interface PathsPort {
    * Requires permissions.which. verify() rechecks the full identity, including nanosecond timestamps, before use.
    * The returned runtime command lets a shell shim recheck the same nanosecond identity immediately before exec.
    */
-  bindProgram(absolutePath: string): Promise<BoundProgram | undefined>;
+  /** With requireProof, only a missing path returns undefined; failed trust checks and filesystem errors throw. */
+  bindProgram(absolutePath: string, options?: { readonly requireProof: boolean }): Promise<BoundProgram | undefined>;
   /**
    * Today's harness-paths rule for ONE command: the operator's override variable (`FY_CLOUDFLARED`), else
    * {@link which}. Only for a manifest with `permissions.which` AND `override` listed, exactly, in

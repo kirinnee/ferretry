@@ -119,22 +119,22 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'loosen-security': 'make this machine ask for your passkey less often',
   'registry-install': 'install something from a shared registry',
   'share-registry': 'share a registry with someone',
+  'publish-code': 'Publish or export plugin code from this review',
   'share-link': 'publish one item as a link anyone holding it can install',
   'add-2fa-key': 'save automatic 2FA codes for an account',
   'allow-profile-targets': 'let paste rules paste into programs in your own profile',
-  'approve-task-plan': "let Ferretry sign in for a ferret with an account's password",
   'approve-sign-in-rule':
     "let Ferretry sign in for the ferrets a rule names with an account's password, until the rule ends",
   'resume-cut-off': 'bring back a ferret you cut off',
   'approve-paste-rule': 'let Ferretry paste a sealed copy for ferrets without asking, under this one paste rule',
   'show-terminals': 'show open terminals',
   'test-browser-proxy': 'test the browser proxy',
-  'show-sign-in-plans': 'show sign-in plans',
   'approve-connector': 'approve a Claude connector',
   'approve-sign-in-grant': 'let a ferret sign in',
   'approve-plugin': 'approve a plugin to run with your rights, exactly as you read it',
   'approve-account-default': 'use this account automatically',
   'relocate-ferret': 'move a ferret to another machine',
+  'approve-worker-proxy': 'let a worker hold a proxy sign-in in memory',
 };
 
 /**
@@ -142,6 +142,14 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
  * is always a change to that capability's settings.
  */
 export const stepUpAct = (demand: StepUpDemand): string => {
+  if (demand.act === 'approve-worker-proxy' && demand.subject !== undefined) {
+    try {
+      const [worker, proxy] = JSON.parse(demand.subject.slice(68)) as [string, string];
+      return `let worker “${worker}” hold the sign-in for proxy “${proxy}” in memory`;
+    } catch {
+      return ACCESS_ACTS[demand.act];
+    }
+  }
   if (demand.act !== undefined) return ACCESS_ACTS[demand.act];
   return demand.axis === 'use'
     ? USE_ACTS[demand.capability]

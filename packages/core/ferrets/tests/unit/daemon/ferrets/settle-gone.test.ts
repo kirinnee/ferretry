@@ -99,3 +99,26 @@ test("settleGone: a turn the runner proved a daemon restart cut off is the ferre
   );
   expect((await f.service.get(f.id))?.cause).toEqual({ kind: 'terminal_gone', explained });
 });
+
+/** A ferret on a linked machine: live here, no folder and no pane, naming this machine's runner key all the same. */
+async function linkedLive() {
+  const f = await handleless('working');
+  const held = f.registry.get(f.id);
+  if (held === undefined) throw new Error('the fixture ferret is not held');
+  const { folder: _folder, ...rest } = held;
+  f.registry.put({ ...rest, machine: 'h1', machineFolder: 'work', machineLedger: 'L1' });
+  return f;
+}
+
+test('settleGone: a ferret on a linked machine is never settled by this machine’s own proof', async () => {
+  const f = await linkedLive();
+  expect(await f.service.settleGone(f.id, undefined, EXITED, async () => true)).toBe(false);
+  expect(f.registry.get(f.id)?.state).toBe('working');
+  expect(f.registry.get(f.id)?.cause).toBeUndefined();
+});
+
+test('settleExited: a ferret on a linked machine is never settled by this machine’s own proof', async () => {
+  const f = await linkedLive();
+  expect(await f.service.settleExited(f.id, '%1', { status: 1 }, 'running', async () => true)).toBe(false);
+  expect(f.registry.get(f.id)?.state).toBe('working');
+});

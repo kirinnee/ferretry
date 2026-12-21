@@ -164,23 +164,6 @@ const object = (properties: Record<string, unknown>, required: readonly string[]
   additionalProperties: false,
 });
 
-/** Accounts' sign-in plan tool (`signin_plan`) and its old name `task_plan`: the same input under either name. */
-const signinPlanTool = (name: string, description: string): McpToolDefinition => ({
-  name,
-  description,
-  inputSchema: object(
-    {
-      lines: {
-        type: 'array',
-        description:
-          '{kind,uses,why} and: sign-in signIn|site,fields:[username,password,totp]; terminal-sign-in signIn|place; paste from,to',
-      },
-      expiresInSeconds: { type: 'integer' },
-    },
-    ['lines'],
-  ),
-});
-
 /** The tools, each with the wire tool it is. */
 const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
   {
@@ -816,23 +799,20 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'secure_paste',
     description:
-      'Paste sealed:<name> into your terminal or a page field, or save it as a secret, once allowed; then input_wait.',
+      "Paste sealed:<name> into your terminal or a page field, save it as a secret, or save it onto an account, once allowed; then input_wait (an account save is the owner's tap: ask again to learn where it stands).",
     inputSchema: object(
       {
         handle: { type: 'string' },
         to: {
           type: 'object',
           description:
-            '{"kind":"terminal","name":"dev"}, {"kind":"browser","name":"app","ref":"e3"} or {"kind":"secret","name":"VERCEL_TOKEN"}',
+            '{"kind":"terminal","name":"dev"}, {"kind":"browser","name":"app","ref":"e3"} or {"kind":"secret","name":"VERCEL_TOKEN","scope":"project"} (scope: machine, project or ferret, default your project else the machine; name may be left out for a page copy of a known site), or {"kind":"account","account":"STRIPE","field":"API key"} (a field on an account your project uses) or {"kind":"account","name":"Stripe"} (a NEW API key account for the copy\'s site)',
         },
         prompt: { type: 'string' },
       },
       ['handle', 'to', 'prompt'],
     ),
   },
-  signinPlanTool('signin_plan', 'Before your work, ask the owner once to pre-approve its sign-ins and pastes.'),
-  // The old name of signin_plan, on the same handler: an old instruction still works.
-  signinPlanTool('task_plan', 'Old name of signin_plan: ask the owner once to pre-approve sign-ins and pastes.'),
 ];
 
 const CONFIG_PATH = {

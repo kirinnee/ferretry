@@ -349,7 +349,6 @@ describe('FailureLine marks what it quotes', () => {
 describe('AddToRegistrySheet publishing with versions', () => {
   const target = { publish: { registryId: REGISTRY, itemId: ITEM } };
   const ITEM_PATH = `/v1/registry-items/${ITEM}`;
-  const tools = { changes: true, makeCurrent: true };
   const previewRoute = `POST /v1/registries/${REGISTRY}/items/preview`;
   const heads = (change: Record<string, unknown> = {}) => ({
     'GET /v1/registries': list(ownedRegistry()),
@@ -357,7 +356,7 @@ describe('AddToRegistrySheet publishing with versions', () => {
   });
 
   it('shows what changes from the current version before confirming', async () => {
-    const { view } = await open(heads({ changes: registryChanges() }), { ...target, versionTools: tools });
+    const { view } = await open(heads({ changes: registryChanges() }), target);
     await click(q('[data-registry-preview]'));
     expect(q('[data-changes-view]')?.getAttribute('aria-label')).toBe('What changes from the current version');
     expect(q('[data-change-flag="command"]')).not.toBeNull();
@@ -365,18 +364,11 @@ describe('AddToRegistrySheet publishing with versions', () => {
     await view.unmount();
   });
 
-  it('shows no changes without versions.1, and no changes for a first add', async () => {
-    const plain = await open(heads({ changes: registryChanges() }), target);
-    await click(q('[data-registry-preview]'));
-    expect(q('[data-changes-view]')).toBeNull();
-    await plain.view.unmount();
-    const first = await open(
-      {
-        'GET /v1/registries': list(ownedRegistry()),
-        [previewRoute]: () => itemPreview({ changes: registryChanges() }),
-      },
-      { versionTools: tools },
-    );
+  it('shows no changes for a first add', async () => {
+    const first = await open({
+      'GET /v1/registries': list(ownedRegistry()),
+      [previewRoute]: () => itemPreview({ changes: registryChanges() }),
+    });
     await click(q('[data-registry-preview]'));
     expect(q('[data-changes-view]')).toBeNull();
     await first.view.unmount();
@@ -395,7 +387,7 @@ describe('AddToRegistrySheet publishing with versions', () => {
           item: sharedItem(),
         }),
       },
-      { ...target, versionTools: tools },
+      target,
     );
     await click(q('[data-registry-preview]'));
     await settle();
@@ -411,7 +403,7 @@ describe('AddToRegistrySheet publishing with versions', () => {
   it('says it is the same and offers nothing when the same version is already current', async () => {
     const { view } = await open(
       { ...heads({ sameAsVersion: 3 }), [`GET ${ITEM_PATH}`]: () => sharedItem({ current: 3 }) },
-      { ...target, versionTools: tools },
+      target,
     );
     await click(q('[data-registry-preview]'));
     await settle();
@@ -420,7 +412,7 @@ describe('AddToRegistrySheet publishing with versions', () => {
     await view.unmount();
   });
 
-  it('keeps today’s sentence when the current version cannot be read, or versions.2 is off', async () => {
+  it('keeps today’s sentence when the current version cannot be read', async () => {
     const failing = await open(
       {
         ...heads({ sameAsVersion: 1 }),
@@ -428,20 +420,13 @@ describe('AddToRegistrySheet publishing with versions', () => {
           throw new DaemonCallError(500, 'x', 'x');
         },
       },
-      { ...target, versionTools: tools },
+      target,
     );
     await click(q('[data-registry-preview]'));
     await settle();
     expect(q('[data-registry-add-reason]')?.textContent).toContain('same as version 1');
     expect(q('[data-registry-make-current]')).toBeNull();
     await failing.view.unmount();
-    const off = await open(heads({ sameAsVersion: 1 }), {
-      ...target,
-      versionTools: { changes: true, makeCurrent: false },
-    });
-    await click(q('[data-registry-preview]'));
-    expect(q('[data-registry-make-current]')).toBeNull();
-    await off.view.unmount();
   });
 
   it('shows the refusal when making it current is refused, and can look again', async () => {
@@ -453,7 +438,7 @@ describe('AddToRegistrySheet publishing with versions', () => {
           throw new DaemonCallError(409, 'current_changed', 'moved');
         },
       },
-      { ...target, versionTools: tools },
+      target,
     );
     await click(q('[data-registry-preview]'));
     await settle();
@@ -469,7 +454,7 @@ describe('AddToRegistrySheet publishing with versions', () => {
         ...heads({ sameAsRetiredVersion: 2 }),
         [`POST /v1/registries/${REGISTRY}/items/${ITEM}/versions`]: () => ({ ...published, itemVersion: 4 }),
       },
-      { ...target, versionTools: tools },
+      target,
     );
     await click(q('[data-registry-preview]'));
     expect(q('[data-registry-same-as-retired="2"]')?.textContent).toContain('This is the content of retired version 2');
@@ -478,9 +463,5 @@ describe('AddToRegistrySheet publishing with versions', () => {
     expect(fake.calls.at(-1)?.path).toBe(`/v1/registries/${REGISTRY}/items/${ITEM}/versions`);
     expect(q('[data-registry-landed]')).not.toBeNull();
     await view.unmount();
-    const quiet = await open(heads({ sameAsRetiredVersion: 2 }), target);
-    await click(q('[data-registry-preview]'));
-    expect(q('[data-registry-same-as-retired]')).toBeNull();
-    await quiet.view.unmount();
   });
 });

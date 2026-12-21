@@ -130,7 +130,7 @@ describe('voice mode on a slow link (high performance mode) stays on the machine
     expect('banner' in state).toBe(false);
   });
 
-  test('its stream opens in class A (the smallest unit): a slow link is never a reason to leave the machine', async () => {
+  test('its stream opens clean, a detector-chosen slow link included (no setting of the person is a way to force class A), and stays on the machine (review 4015, round 1)', async () => {
     link('saver');
     const r = stub();
     const store = await press(r);
@@ -138,7 +138,7 @@ describe('voice mode on a slow link (high performance mode) stays on the machine
     mounted = await mount(slot(r, store));
     await interact(() => r.opened());
     expect(r.streams()).toBe(1);
-    expect(startsOf(r)[0]).toMatchObject({ class: 'a', purpose: 'chat' });
+    expect(startsOf(r)[0]).toMatchObject({ class: 'clean', purpose: 'chat' });
   });
 
   test('the mode turns on mid-call: the open stream is left alone (no close, no hand-off, no second stream)', async () => {

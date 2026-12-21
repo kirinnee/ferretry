@@ -110,7 +110,7 @@ export default implementDaemon(manifest, {
     const ferretView = async (id: string): Promise<FerretSkillsInventory | undefined> => {
       const ferret = await ferrets.get(id as FerretId);
       // A ferret on a harness this plugin has no skills layout for has no inventory here: never read as another harness.
-      if (ferret === undefined || !isSkillsHarnessKey(ferret.harness)) return undefined;
+      if (ferret?.folder === undefined || !isSkillsHarnessKey(ferret.harness)) return undefined;
       const work = {
         files: new RootSkillFiles(kernel.roots.root('work', { ferret: ferret.id }), ferret.folder),
         base: ferret.folder,
@@ -186,7 +186,7 @@ export default implementDaemon(manifest, {
         const view = await ferretView(ferret);
         if (view === undefined || !view.skills.some(skill => skill.path === path)) return undefined;
         const summary = await ferrets.get(ferret as FerretId);
-        if (summary === undefined) return undefined;
+        if (summary?.folder === undefined) return undefined;
         const work = {
           files: new RootSkillFiles(kernel.roots.root('work', { ferret: summary.id }), summary.folder),
           base: summary.folder,

@@ -77,7 +77,8 @@ export async function machine() {
   });
   const dial = async () => {
     const worker = await enrol(mode, 'rig');
-    const client = new WorkerClient(layer.open('relay' as CarrierKey));
+    const carrier = layer.open('relay' as CarrierKey);
+    const client = new WorkerClient(carrier);
     await client.open(identity.daemonId, worker, LINK);
     await client.data(hello);
     const far = workerPipe(client);
@@ -85,7 +86,7 @@ export async function machine() {
     const lanes = new LaneMux(far.pipe, sentence => {
       throw new Error(sentence);
     });
-    return { worker, client, pipe: lanes.lane('processes'), pump: far.pump };
+    return { worker, client, outbound: carrier.outbound, pipe: lanes.lane('processes'), pump: far.pump };
   };
   return { mode, registry, hub, layer, dial };
 }

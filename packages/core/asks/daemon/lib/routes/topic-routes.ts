@@ -14,6 +14,7 @@ import {
   AgendaReplaceSchema,
   AgendaReplyInputSchema,
   AskIdSchema,
+  ClosedCursorSchema,
   TopicCreateSchema,
   TopicReplaceSchema,
   TOPIC_OWNER_WRITE_HEADER,
@@ -107,9 +108,20 @@ export function topicRoutes(
       const parsed = AskIdSchema.safeParse(topic);
       if (!parsed.success) throw new NoEffectError(400, 'the topic is not an ask id', 'invalid');
       const before = queryValue(call.request, 'before');
-      const parsedBefore = before === undefined ? undefined : AskIdSchema.safeParse(before);
+      // The closed list goes on from a PLACE in the order it is shown in (`<instant>~A12`); every other list from an id.
+      const closed = queryValue(call.request, 'state') === 'closed';
+      const parsedBefore =
+        before === undefined
+          ? undefined
+          : closed
+            ? ClosedCursorSchema.safeParse(before)
+            : AskIdSchema.safeParse(before);
       if (parsedBefore !== undefined && !parsedBefore.success)
-        throw new NoEffectError(400, 'before is not an ask id', 'invalid');
+        throw new NoEffectError(
+          400,
+          closed ? 'before is not a closed-list place (<instant>~A12)' : 'before is not an ask id',
+          'invalid',
+        );
       const limit = queryValue(call.request, 'limit');
       if (limit !== undefined && !/^[1-9][0-9]{0,2}$/u.test(limit))
         throw new NoEffectError(400, 'limit is a whole number from 1', 'invalid');

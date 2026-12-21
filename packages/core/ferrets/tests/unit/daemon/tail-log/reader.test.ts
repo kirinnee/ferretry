@@ -50,6 +50,12 @@ describe('the tail log reader', () => {
     expect(tail).toEqual({ ok: true, value: { rows: [], gapBefore: false } });
   });
 
+  test('a row of the error kind is read like any other (an older reader refused it, so readers ship first)', async () => {
+    const { reader } = await seeded(1, { kind: 'error', body: '{"text":"rate limit"}' });
+    const page = await reader.page(ferret('oak'), 1, 0);
+    expect(page.ok && page.value.rows.map(row => row.kind)).toEqual(['error']);
+  });
+
   test('another epoch and another ferret read as empty, never as a neighbour', async () => {
     const { reader } = await seeded(3);
     expect(await reader.page(ferret('oak'), 2, 0)).toEqual({ ok: true, value: { rows: [], gapBefore: false } });
