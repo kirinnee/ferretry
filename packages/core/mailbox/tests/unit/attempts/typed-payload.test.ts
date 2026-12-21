@@ -1,121 +1,126 @@
 import { expect, test } from 'bun:test';
-import type { FerretTurnAuthor } from '@ferretry/core-ferrets/contract';
-import { parseSessionId, turnFileInstruction, type LedgerRecord } from '../../../contract/index.ts';
-import { preparedTypedPayload } from '../../../daemon/lib/attempts/typed-payload.ts';
 import { wordKey } from '../../../daemon/lib/attempts/words.ts';
-import type { SendEntry } from '../../../daemon/lib/attempts/rules.ts';
+import { flush, proofOf, rig, WINDOW_MS } from './support.ts';
 
-function world() {
-  const id = parseSessionId('invented-recipient');
-  let row: LedgerRecord | undefined = {
-    sendId: 'invented-send',
-    owner: 'tail',
-    acceptedAt: '2026-12-20T00:00:00.000Z',
-    acceptedTurn: 0,
-    path: 'native-inline',
-    fate: 'accepted',
-    message: 'Invented original prose.',
-    senderKind: 'agent',
-    fromName: 'Invented Sender',
-    passiveBlock: '\nInvented daemon notice.',
+const raw = 'Invented full prose with a secret-shaped example and several paragraphs.';
+const pointer = 'Read the invented turn file /invented/turn-004.md.';
+const maskedPointer = 'Read the invented turn file /invented/masked-turn.md.';
+const payload = { text: pointer, matchWords: wordKey(maskedPointer) };
+
+test('typed fallback persists its actual pointer and masked fingerprint before any hand', async () => {
+  let prepared = 0;
+  const r = rig({
+    prepareTyped: async () => {
+      prepared += 1;
+      return payload;
+    },
+  });
+  await r.ledger.send({
+    sendId: 'a',
+    text: raw,
+    matchWords: wordKey('Invented masked prose.'),
+    order: ['mcp-channel', 'typed'],
+  });
+  expect(r.port.requests[0]!.text).toBe(raw);
+  expect(prepared).toBe(0);
+  r.port.onRequest = async request => {
+    const saved = await r.store.get('a');
+    expect(request.text).toBe(pointer);
+    expect(saved!.attempts.at(-1)).toMatchObject({ typedText: pointer, typedWords: payload.matchWords });
+    expect(saved!.words).toBe(payload.matchWords);
+    expect(saved!.text).toBe(raw);
   };
-  const entry: SendEntry = { sendId: 'invented-send', text: row.message, order: ['typed'], attempts: [] };
-  const documents: Array<{ text: string; by: FerretTurnAuthor | undefined }> = [];
-  let writable = true;
-  let direct = false;
-  const pointer = turnFileInstruction('/invented/turns/turn-001.md');
-  const prepare = preparedTypedPayload(
-    {
-      list: async () => (row === undefined ? [] : [row]),
-      revise: async (_id, _sendId, patch) => {
-        if (!writable || row === undefined) return undefined;
-        row = { ...row, ...patch };
-        return row;
-      },
+  r.port.settle(r.port.requests[0]!, { result: 'refused', reason: 'invented missing native channel' });
+  await flush();
+  expect(prepared).toBe(1);
+  expect(r.port.requests).toHaveLength(2);
+  r.port.settle(r.port.requests[1]!, { result: 'acked' });
+  await flush();
+  r.texts.set('pointer-record', maskedPointer);
+  r.port.proof(proofOf('pointer-key', 'pointer-record'));
+  await flush();
+  expect((await r.ledger.status('a'))?.state).toBe('proven');
+  expect((await r.store.get('a'))!.attempts.at(-1)?.typedText).toBeUndefined();
+  r.ledger.dispose();
+});
+
+test('an acknowledged native attempt never prepares or types a fallback document', async () => {
+  let prepared = 0;
+  const r = rig({
+    prepareTyped: async () => {
+      prepared += 1;
+      return payload;
     },
-    async (_id, text, by) => {
-      documents.push({ text, by });
-      return { path: direct ? 'direct' : 'turn-file', typed: direct ? text : pointer, turn: 1 };
+  });
+  await r.ledger.send({ sendId: 'a', text: raw, order: ['mcp-channel', 'typed'] });
+  r.port.settle(r.port.requests[0]!, { result: 'acked', key: 'native-key' });
+  r.port.proof(proofOf('native-key', 'native-record'));
+  await flush();
+  expect(prepared).toBe(0);
+  expect(r.port.requests.map(request => request.text)).toEqual([raw]);
+  expect((await r.ledger.status('a'))?.state).toBe('proven');
+  r.ledger.dispose();
+});
+
+test('a failed document write leaves a prepared send and no bytes; release can prepare it once it succeeds', async () => {
+  let fail = true;
+  const r = rig({
+    prepareTyped: async () => {
+      if (fail) throw new Error('invented file failure');
+      return payload;
     },
-    async text => text.replace('Invented', '[masked]'),
-  );
-  return {
-    id,
-    entry,
-    pointer,
-    prepare,
-    documents,
-    row: () => row,
-    change: (patch: Partial<LedgerRecord>) => {
-      row = row === undefined ? undefined : { ...row, ...patch };
+  });
+  await expect(r.ledger.send({ sendId: 'a', text: raw, order: ['typed'] })).rejects.toThrow('invented file failure');
+  expect((await r.store.get('a'))?.attempts.at(-1)?.phase).toBe('prepared');
+  expect(r.port.requests).toHaveLength(0);
+  fail = false;
+  await r.ledger.release();
+  expect(r.port.requests.map(request => request.text)).toEqual([pointer]);
+  r.ledger.dispose();
+});
+
+test('a saved prepared pointer survives daemon recovery without writing a second document', async () => {
+  let identity: string | undefined;
+  let prepared = 0;
+  const deps = {
+    prepareTyped: async () => {
+      prepared += 1;
+      return payload;
     },
-    missing: () => {
-      row = undefined;
-    },
-    noWrite: () => {
-      writable = false;
-    },
-    direct: () => {
-      direct = true;
-    },
+    processIdentity: async () => identity,
   };
-}
-
-test('the prepared typed bytes are the reserved pointer, its masked fingerprint is separate, and the document retains prose and author', async () => {
-  const w = world();
-  const payload = await w.prepare(w.id, w.entry);
-  expect(payload).toEqual({ text: w.pointer, matchWords: wordKey(w.pointer) });
-  expect(w.documents).toEqual([
-    { text: 'Invented original prose.\nInvented daemon notice.', by: { kind: 'ferret', name: 'Invented Sender' } },
-  ]);
-  expect(w.row()).toMatchObject({
-    path: 'turn-file',
-    matchText: w.pointer,
-    turn: 1,
-    message: 'Invented original prose.',
-  });
+  const first = rig(deps);
+  await first.ledger.send({ sendId: 'a', text: raw, order: ['typed'] });
+  expect(first.port.requests).toHaveLength(0);
+  expect((await first.store.get('a'))?.attempts[0]?.typedText).toBe(pointer);
+  first.ledger.dispose();
+  identity = 'invented-ready-process';
+  const next = rig(deps, first.store);
+  await next.ledger.recover();
+  expect(prepared).toBe(1);
+  expect(next.port.requests.map(request => request.text)).toEqual([pointer]);
+  next.ledger.dispose();
 });
 
-test('restart after Main reserves the pointer reuses it before the attempt has saved typedText', async () => {
-  const w = world();
-  const first = await w.prepare(w.id, w.entry);
-  expect(await w.prepare(w.id, JSON.parse(JSON.stringify(w.entry)) as SendEntry)).toEqual(first);
-  expect(w.documents).toHaveLength(1);
+test('expiry keeps the actual typed pointer while its word claim survives; later proof drops both in one write', async () => {
+  const r = rig({ prepareTyped: async () => payload });
+  try {
+    await r.ledger.send({ sendId: 'a', text: raw, order: ['typed'] });
+    r.port.settle(r.port.requests[0]!, { result: 'acked' });
+    await flush();
+    await r.clock.advance(WINDOW_MS + 1);
+    await flush();
+    expect((await r.ledger.status('a'))?.state).toBe('unconfirmed');
+    expect((await r.store.get('a'))?.attempts[0]?.typedText).toBe(pointer);
+    r.texts.set('pointer-record', maskedPointer);
+    r.port.proof(proofOf('pointer-key', 'pointer-record'));
+    await flush();
+    const proven = (await r.store.get('a'))!;
+    expect(proven.attempts[0]?.phase).toBe('proven');
+    expect(proven.words).toBeUndefined();
+    expect(proven.text).toBeUndefined();
+    expect(proven.attempts[0]?.typedText).toBeUndefined();
+  } finally {
+    r.ledger.dispose();
+  }
 });
-
-test('inline typed payload keeps raw bytes and its real turn, but matches only the masked words', async () => {
-  const w = world();
-  w.direct();
-  w.change({ by: { kind: 'ferretry', feature: 'Invented Feature' } });
-  const payload = await w.prepare(w.id, w.entry);
-  expect(payload.text).toBe('Invented original prose.\nInvented daemon notice.');
-  expect(payload.matchWords).toBe(wordKey('[masked] original prose.\nInvented daemon notice.'));
-  expect(w.documents[0]?.by).toEqual({ kind: 'ferretry', feature: 'Invented Feature' });
-  expect(await w.prepare(w.id, w.entry)).toEqual(payload);
-  expect(w.documents).toHaveLength(1);
-});
-
-for (const state of ['missing', 'mailbox', 'cancelled'] as const)
-  test(`a ${state} row cannot reserve or return typed bytes`, async () => {
-    const w = world();
-    if (state === 'missing') w.missing();
-    else if (state === 'mailbox') w.change({ owner: 'mailbox' });
-    else w.change({ fate: 'cancelled' });
-    await expect(w.prepare(w.id, w.entry)).rejects.toThrow('no longer owns');
-    expect(w.documents).toEqual([]);
-  });
-
-test('a failed Main pointer write never returns bytes for a hand', async () => {
-  const w = world();
-  w.noWrite();
-  await expect(w.prepare(w.id, w.entry)).rejects.toThrow('could not be reserved');
-  expect(w.row()?.path).toBe('native-inline');
-});
-
-for (const senderKind of ['human', 'agent'] as const)
-  test(`a ${senderKind} without a name never acquires a guessed document author`, async () => {
-    const w = world();
-    w.change({ senderKind, fromName: undefined });
-    await w.prepare(w.id, w.entry);
-    expect(w.documents[0]?.by).toEqual(senderKind === 'agent' ? { kind: 'ferret' } : undefined);
-  });
