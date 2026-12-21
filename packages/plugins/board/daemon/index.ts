@@ -1,7 +1,6 @@
-import { ALLOW, type StateFileDef } from '@ferretry/kernel/contract';
+import { ALLOW, type ConfigFileDef, type StateFileDef } from '@ferretry/kernel/contract';
 import { implementDaemon, type ToolHandler } from '@ferretry/kernel/manifest';
 import { milliseconds, type Result } from '@ferretry/std';
-import type { ConfigFileDef } from '@ferretry/kernel/contract';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import {
   type BoardApi,
@@ -26,8 +25,7 @@ import { boardLaunchParts } from './launch-wiring.ts';
 import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
 import { boardAgendaContext } from './adapters/agenda-context.ts';
 import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
-import { cardWaits } from './lib/board/card-waits.ts';
-import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS } from './lib/board/index.ts';
+import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS, cardWaits } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
 import { topicRoutes } from './routes/topics.ts';
 import { workRoutes, workSubsystem } from './routes/work.ts';
