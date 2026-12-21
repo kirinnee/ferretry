@@ -1098,7 +1098,7 @@ code plugin from anyone, never guesses) apart from `installs.json`.
   the person edited is left and named in the result; a removal that fails is named and the rest go on. Every removal is the
   ordinary `DELETE`, so each is in the security log (names and ids only). **Declared gap:** a machine this browser is not
   paired with is not listed, and no machine lists another's installs.
-- **A registry that stopped answering.** Where the person has something installed from that publisher, its card says
+- **A registry that stopped answering.** Where the person has something installed from that publisher, its line says
   "‹publisher› has not answered since ‹time›. Your copies keep working." (or "‹publisher› is not answering. Your copies keep
   working." when no copy of its list was saved).
 - **Declared gaps.** A machine learns of a withdrawal only when a paired device reads the publisher's list, so a machine nobody
