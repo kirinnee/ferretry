@@ -33,7 +33,7 @@ async function world() {
         const document = await sealed.read();
         const identity = JSON.stringify(document) + generation;
         if (!changed(identity)) return { identity };
-        reads++;
+        if (names.length > 0) reads++;
         const entries = Object.fromEntries(
           names.flatMap(name => (document?.entries[name] === undefined ? [] : [[name, document.entries[name]!]])),
         );
@@ -106,7 +106,7 @@ describe('owner account health holder', () => {
     await w.health.read();
     const stats = w.stats();
     await w.health.read();
-    expect(w.stats()).toEqual(stats);
+    expect(w.stats()).toEqual({ ...stats, sealedReads: stats.sealedReads + 1 }); // one Vault read, nothing opened
     await w.directory.putAccount('B', { password: 'NEW-Synthetic!Password22' });
     expect((await w.health.read()).accounts.A?.reused).toEqual([]);
     expect((await w.health.read()).accounts.B?.strength).toBe('good');
@@ -239,7 +239,7 @@ describe('owner account health holder', () => {
     expect(scan.yields).toBeGreaterThan(before.yields);
     await w.health.read();
     expect(w.stats().reads).toBe(scan.reads);
-    expect(w.stats().sealedReads).toBe(scan.sealedReads);
+    expect(w.stats().sealedReads).toBe(scan.sealedReads + 1); // a warm scan still reads the Vault once (identity), and opens nothing
   });
 
   it('yields throughout a large account walk and comparisons', async () => {
