@@ -307,8 +307,12 @@ export class FakeRunner implements Runner {
   }
   readonly modelSwitchAnswers: { readonly handle: RunnerHandle; readonly requested: string }[] = [];
   /** What `answerModelSwitch` answers (a test sets it). */
-  modelSwitchOutcome: 'answered' | 'absent' = 'absent';
-  async answerModelSwitch(handle: RunnerHandle, requested: string, ferret?: FerretId): Promise<'answered' | 'absent'> {
+  modelSwitchOutcome: 'answered' | 'absent' | 'awaiting' = 'absent';
+  async answerModelSwitch(
+    handle: RunnerHandle,
+    requested: string,
+    ferret?: FerretId,
+  ): Promise<'answered' | 'absent' | 'awaiting'> {
     this.#named('answerModelSwitch', ferret);
     this.#fail();
     if (!this.#owns(handle, ferret)) throw new FakeRunnerFailure({ kind: 'not_ready', why: 'exited' });

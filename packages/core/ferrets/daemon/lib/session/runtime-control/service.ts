@@ -235,11 +235,14 @@ export class SessionRuntimeControlService implements SessionRuntimeSubsystem, Se
    * Types the plan's command, then lets the harness answer a question that command raised (Claude Code's "Switch model?", for
    * the model just asked for). That runs ONLY after Ferretry's own Submit went (the harness consumed the command, `handled-local`):
    * when typing failed or the command was read as a turn, no Submit of ours is proved, so a confirm on screen may be a
-   * person's own `/model` and is theirs to answer. The typing failure is thrown as it came.
+   * person's own `/model` and is theirs to answer. The typing failure is thrown as it came. A question the harness reports
+   * as still waiting is thrown as a failure too: the command went, but the switch is not done.
    */
   async #injectThenSettle(tmuxSession: string, plan: Extract<RuntimeSwitchPlan, { kind: 'inject' }>): Promise<void> {
     await this.#inject(tmuxSession, plan.command);
-    await this.ports.harness.afterInject?.(plan).catch(() => undefined);
+    const left = await this.ports.harness.afterInject?.(plan).catch(() => undefined);
+    // A question the harness raised and nobody answered: the pane sits on a modal, so the switch is NOT done.
+    if (left !== undefined) throw new SessionRuntimeError('failed', left.awaiting);
   }
 
   /**

@@ -44,9 +44,10 @@ export interface RuntimeSwitchPane {
   pickerKey(key: PickerKey): Promise<void>;
   /**
    * Answers the harness's own confirm after a model change Ferretry just typed, for `requested` ONLY, through the runner's
-   * guarded answer (`Runner.answerModelSwitch`). `absent` when no such confirm came. Absent member: the runner cannot.
+   * guarded answer (`Runner.answerModelSwitch`). `absent` when no such confirm came, `awaiting` when a confirm
+   * IS on the screen and was left unanswered. Absent member: the runner cannot.
    */
-  answerModelSwitch?(requested: string): Promise<'answered' | 'absent'>;
+  answerModelSwitch?(requested: string): Promise<'answered' | 'absent' | 'awaiting'>;
   /** Stops the ferret. */
   stop(): Promise<void>;
 }
@@ -212,8 +213,10 @@ export interface HarnessQuirkService {
   /**
    * Runs once after Ferretry typed an `inject` plan's command, whether or not the typing reported success: the harness may
    * ask a question about what was just typed (Claude Code's "Switch model?"). Best effort; a rejection is ignored.
+   * Resolves `{ awaiting }` — a sentence for the caller — when a question is STILL on the screen, unanswered: the typed
+   * command is then not done, and the control reports that sentence as a failure instead of a switch.
    */
-  afterInject?(plan: Extract<RuntimeSwitchPlan, { kind: 'inject' }>): Promise<void>;
+  afterInject?(plan: Extract<RuntimeSwitchPlan, { kind: 'inject' }>): Promise<{ readonly awaiting: string } | void>;
   /** Recover from a picker drive that threw part-way through. */
   recoverFromFailedDrive(session: string, driveFailure: unknown): Promise<PickerRecovery>;
   /** The message for the caller whose switch failed, once the outcome of stopping the pane is known. */

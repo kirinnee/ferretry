@@ -126,6 +126,10 @@ export function claudeFastModeFacts(view: FerretView, catalog: RuntimeModelCatal
   };
 }
 
+/** What the control says when Claude's confirm stands unanswered: where it is, and whose answer it needs. */
+const CONFIRM_AWAITING =
+  'a Switch model? confirm is waiting on the screen: Ferretry did not answer it, so the model is not switched until a person does';
+
 /** Nothing to recover: no picker is ever opened, so no drive fails part-way. */
 const RECOVERED: PickerRecovery = { kind: 'recovered' };
 
@@ -155,8 +159,11 @@ export function claudeRuntimeSwitchFor(pane: Pick<RuntimeSwitchPane, 'answerMode
     quirks: {
       ...QUIRKS,
       afterInject: async plan => {
-        if (plan.requestedModel === undefined) return;
-        await pane.answerModelSwitch?.(plan.requestedModel);
+        if (plan.requestedModel === undefined) return undefined;
+        const answer = await pane.answerModelSwitch?.(plan.requestedModel);
+        // The confirm is on the screen and was not the one proved for this model: Ferretry pressed nothing, so the switch
+        // is not done, and a person is told where it waits instead of being shown a success.
+        return answer === 'awaiting' ? { awaiting: CONFIRM_AWAITING } : undefined;
       },
     },
   };

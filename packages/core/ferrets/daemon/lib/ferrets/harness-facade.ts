@@ -432,7 +432,9 @@ export async function openHarness(
         if (press === undefined) return err({ refused: 'plugin_unavailable' });
         return await written(async () => await press(handle, key, ferret));
       },
-      answerModelSwitch: async (requested: string): Promise<Result<'answered' | 'absent', HarnessDeliveryFailure>> => {
+      answerModelSwitch: async (
+        requested: string,
+      ): Promise<Result<'answered' | 'absent' | 'awaiting', HarnessDeliveryFailure>> => {
         const found = pane();
         if (!found.ok) return found;
         const { handle, runner } = found.value;

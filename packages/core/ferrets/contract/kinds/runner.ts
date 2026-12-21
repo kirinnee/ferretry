@@ -323,11 +323,16 @@ export interface Runner {
    * Additive (ST-C): Claude Code's "Switch model? … 1. Yes, switch to <model> / 2. No, go back" confirm, which it draws after a
    * `/model` on a conversation whose cache would be lost, answered Yes through the same guarded binding as
    * {@link Runner.answerDevChannels} and ONLY for `requested`, the model a Ferretry-sent `/model` asked for: a screen naming
-   * another model, or one nobody asked for, is left alone. Watches boundedly: `answered` once it took its one key, `absent`
-   * when the screen named another model, the pane stayed idle, or the bound passed (nothing pressed). Rejects when the pane
-   * is gone. Absent: the confirm is left for a person.
+   * another model, or one nobody asked for, is left alone. Watches boundedly: `answered` once it took its one key, `awaiting`
+   * when the confirm IS on the screen but is not the one proved for `requested` (another model, or the model spelled in a
+   * form the proof does not equate): nothing was pressed and it still waits for a person, `absent` when no confirm was
+   * on the screen (the pane stayed idle, the bound passed, or the screen moved under the write). Rejects when the pane is gone.
    */
-  answerModelSwitch?(handle: RunnerHandle, requested: string, ferret?: FerretId): Promise<'answered' | 'absent'>;
+  answerModelSwitch?(
+    handle: RunnerHandle,
+    requested: string,
+    ferret?: FerretId,
+  ): Promise<'answered' | 'absent' | 'awaiting'>;
   /**
    * Additive (U3, today's `PaneScreenReader.text`): what the pane behind `handle` last showed, dead or alive, so a
    * harness can explain a start that failed ({@link Harness.startFailure}). It only reads, and the text is handed to the
