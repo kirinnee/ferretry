@@ -3,6 +3,7 @@ import should from 'should';
 import {
   DONE_ASK_MESSAGE,
   DONE_IDLE_MS,
+  DONE_PR_READ_MS,
   DONE_REPLY_MS,
   DONE_STOP_ATTEMPTS,
   buildLeadReport,
@@ -54,6 +55,20 @@ const ferret = (overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   task: task(),
   ...overrides,
 });
+
+const HEAD = 'a'.repeat(40);
+const MOVED = 'b'.repeat(40);
+
+/** A builder whose one PR is open, ready and green at HEAD (read a minute ago), its checkout on HEAD, pushed; its task in Review. */
+const waiting = (overrides: Partial<DoneFerret> = {}, pr: Partial<DoneTask['prs'][number]> = {}): DoneFerret =>
+  ferret({
+    work: 'pushed',
+    workHead: HEAD,
+    task: task({
+      prs: [{ number: 12, state: 'open', draft: false, checkedHead: HEAD, polledAtMs: NOW - 60_000, ...pr }],
+    }),
+    ...overrides,
+  });
 
 const reviewer = (overrides: Partial<DoneFerret> = {}): DoneFerret =>
   ferret({
@@ -143,7 +158,52 @@ describe('doneVerdict: the task evidence', () => {
     should(doneVerdict(reviewer({ work: 'unproven' }), NOW)).have.property('refuse');
   });
 
+  it('should find a builder whose one open PR is ready, green at its head and pushed, with its task in Review', () => {
+    // Assert: the head it passed at is in the key
+    should(doneVerdict(waiting(), NOW)).eql({
+      suspect: { key: `F1:ready:12:${HEAD}`, text: 'its PR #12 is ready and waits for its merge' },
+    });
+  });
+
+  it('should find a ready PR at the very edge of how old Board’s reading may be', () => {
+    // Assert
+    should(doneVerdict(waiting({}, { polledAtMs: NOW - DONE_PR_READ_MS }), NOW)).have.property('suspect');
+  });
+
+  const readyPr = { number: 12, state: 'open', draft: false, checkedHead: HEAD, polledAtMs: NOW - 60_000 } as const;
   const refused: readonly (readonly [string, DoneFerret])[] = [
+    ['a ready PR with a checkout that has nothing of its own', waiting({ work: 'none', workHead: undefined })],
+    [
+      'a ready PR with work that is not pushed, or could not be read',
+      waiting({ work: 'unproven', workHead: undefined }),
+    ],
+    ['a ready PR whose checkout is on another commit than the checks passed at', waiting({ workHead: MOVED })],
+    ['a ready PR whose checkout names no commit', waiting({ workHead: undefined })],
+    [
+      'a ready PR with no head the checks passed at, whatever the checkout names',
+      waiting({ workHead: undefined }, { checkedHead: undefined }),
+    ],
+    ['a checkout that names the head but is not proved pushed', waiting({ work: 'unproven' })],
+    ['a draft PR', waiting({}, { draft: true })],
+    ['a PR whose draft state is not known', waiting({}, { draft: undefined })],
+    ['a PR whose checks pass at no head commit Board could name', waiting({}, { checkedHead: undefined })],
+    ['a PR Board never read', waiting({}, { polledAtMs: undefined })],
+    ['a PR Board read too long ago', waiting({}, { polledAtMs: NOW - DONE_PR_READ_MS - 1 })],
+    ['a ready PR on a task that is not in Review', waiting({ task: task({ category: 'active', prs: [readyPr] }) })],
+    ['two open PRs', waiting({ task: task({ prs: [readyPr, { ...readyPr, number: 13 }] }) })],
+    ['a ready PR beside a closed one', waiting({ task: task({ prs: [readyPr, { number: 9, state: 'closed' }] }) })],
+    [
+      'a ready PR beside one of unknown state',
+      waiting({ task: task({ prs: [readyPr, { number: 9, state: 'unknown' }] }) }),
+    ],
+    [
+      'a ready PR on a task whose history was not read in full',
+      waiting({ task: task({ complete: false, prs: [readyPr] }) }),
+    ],
+    [
+      'a reviewer whose task links a ready PR and no review',
+      reviewer({ workHead: HEAD, task: task({ id: 'F2', docLinked: false, prs: [readyPr] }) }),
+    ],
     [
       'a merge from before the task was last sent back',
       ferret({ task: task({ sentBackAtMs: NOW - 30 * 60_000, category: 'active' }) }),
@@ -257,6 +317,29 @@ describe('decideDone: no episode', () => {
       do: 'ask',
       episode: { phase: 'asking', launch: 'pane-1', handle: 'pane-1', key: 'F1:pr:12', idleAt: Date.parse(IDLE_SINCE) },
     });
+  });
+
+  it('should ask a builder that waits for its merge, once, the same way', () => {
+    // Assert
+    should(decideDone(waiting(), undefined, NOW, MAY)).containDeep({
+      do: 'ask',
+      episode: { phase: 'asking', key: `F1:ready:12:${HEAD}` },
+    });
+  });
+
+  it('should ask a builder nothing when its work is not pushed', () => {
+    // Assert
+    should(decideDone(waiting({ work: 'unproven', workHead: undefined }), undefined, NOW, MAY)).eql({ do: 'none' });
+  });
+
+  it('should stop a builder asked about one head only while it is still on that head, never after a push', () => {
+    // Arrange
+    const asked = episode({ key: `F1:ready:12:${HEAD}` });
+
+    // Assert
+    should(decideDone(waiting(), asked, NOW, MAY)).containDeep({ do: 'stop' });
+    should(decideDone(waiting({ workHead: MOVED }, { checkedHead: MOVED }), asked, NOW, MAY)).eql({ do: 'none' });
+    should(decideDone(waiting({ work: 'unproven', workHead: undefined }), asked, NOW, MAY)).eql({ do: 'none' });
   });
 
   it('should ask a reviewer in Review with a document linked the same way', () => {

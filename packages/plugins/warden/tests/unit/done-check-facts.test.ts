@@ -69,11 +69,60 @@ describe('doneTaskOf', () => {
     should(task).eql({
       id: 'F7',
       category: 'review',
-      prs: [{ number: 12, state: 'merged', mergedAtMs: Date.parse('2026-12-20T10:00:00.000Z') }],
+      prs: [
+        {
+          number: 12,
+          state: 'merged',
+          mergedAtMs: Date.parse('2026-12-20T10:00:00.000Z'),
+          draft: undefined,
+          checkedHead: undefined,
+          polledAtMs: undefined,
+        },
+      ],
       sentBackAtMs: undefined,
       docLinked: true,
       complete: true,
     });
+  });
+
+  it('should read a PR as checked only at the head its checks passed at, and when Board last read it', () => {
+    // Arrange
+    const sha = 'a'.repeat(40);
+    const withPrs = (prs: unknown[]) => {
+      const base = focus();
+      (base.task.links as { prs: unknown[] }).prs = prs;
+      return doneTaskOf(base).prs;
+    };
+
+    // Assert
+    should(
+      withPrs([
+        {
+          number: 1,
+          state: 'open',
+          draft: false,
+          checks: 'passing',
+          checksRevision: sha,
+          polledAt: '2026-12-20T19:50:00.000Z',
+        },
+      ]),
+    ).eql([
+      {
+        number: 1,
+        state: 'open',
+        mergedAtMs: undefined,
+        draft: false,
+        checkedHead: sha,
+        polledAtMs: Date.parse('2026-12-20T19:50:00.000Z'),
+      },
+    ]);
+    should(withPrs([{ number: 1, state: 'open', draft: false, checks: 'passing' }])[0]?.checkedHead).be.undefined();
+    should(
+      withPrs([{ number: 1, state: 'open', draft: false, checks: 'failing', checksRevision: sha }])[0]?.checkedHead,
+    ).be.undefined();
+    should(
+      withPrs([{ number: 1, state: 'open', draft: true, checks: 'passing', checksRevision: sha, polledAt: null }])[0],
+    ).containDeep({ draft: true, polledAtMs: undefined });
   });
 
   it('should fold when Board last sent the task back from the history window with Board’s own rule', () => {
@@ -129,6 +178,7 @@ describe('doneTaskOf', () => {
 });
 
 const LIVE = {
+  head: 'a'.repeat(40),
   detached: false,
   upstream: 'origin/work',
   ahead: 0,
@@ -196,16 +246,16 @@ describe('workOf', () => {
 
   it('should say pushed when its own managed checkout lists it, clean and level with its upstream', async () => {
     // Assert
-    should(await ask(base())).equal('pushed');
+    should(await ask(base())).eql({ work: 'pushed', workHead: 'a'.repeat(40) });
   });
 
   it('should say it has no checkout of its own when the registry holds none for its folder, or only a removed one', async () => {
     // Assert
-    should(await ask(base({ managedWorktrees: async () => [] }))).equal('none');
-    should(await ask(base({ workFolder: async () => ({ folder: '/elsewhere' }) }))).equal('none');
+    should(await ask(base({ managedWorktrees: async () => [] }))).eql({ work: 'none' });
+    should(await ask(base({ workFolder: async () => ({ folder: '/elsewhere' }) }))).eql({ work: 'none' });
     should(
       await ask(base({ managedWorktrees: async () => [{ ...managed, removedAt: '2026-12-20T00:00:00.000Z' }] })),
-    ).equal('none');
+    ).eql({ work: 'none' });
   });
 
   const unproven: readonly (readonly [string, Record<string, unknown>])[] = [
@@ -242,7 +292,7 @@ describe('workOf', () => {
   for (const [name, change] of unproven)
     it(`should say unproven for ${name}`, async () => {
       // Assert
-      should(await ask(base(change))).equal('unproven');
+      should(await ask(base(change))).eql({ work: 'unproven' });
     });
 });
 
@@ -417,7 +467,7 @@ describe('doneFacts', () => {
     const facts = await doneFacts(d)(s, [s, view('lead')]);
 
     // Assert
-    should(facts?.work).equal('pushed');
+    should(facts).containDeep({ work: 'pushed', workHead: 'a'.repeat(40) });
   });
 
   it('should carry a declared wait, declared long work and a done signal, and read a missing mode as interactive', async () => {

@@ -45,30 +45,34 @@ export function livePushed(live: WorktreeLiveState): boolean {
  * it. Two registry rows, a listing cut short, a row that is missing, not this ferret's or not clean and level with its
  * upstream, or any read that throws or answers nothing is `unproven`: unknown is never "pushed".
  */
-export async function workOf(deps: Pick<DoneFactsDeps, 'ferrets'>, id: FerretId): Promise<DoneFerret['work']> {
+export async function workOf(
+  deps: Pick<DoneFactsDeps, 'ferrets'>,
+  id: FerretId,
+): Promise<Pick<DoneFerret, 'work' | 'workHead'>> {
+  const unproven = { work: 'unproven' } as const;
   try {
     const { managedWorktrees, repoWorktrees } = deps.ferrets;
-    if (managedWorktrees === undefined) return 'unproven';
+    if (managedWorktrees === undefined) return unproven;
     const folder = (await deps.ferrets.workFolder(id))?.folder;
-    if (folder === undefined) return 'unproven';
+    if (folder === undefined) return unproven;
     const owned = (await managedWorktrees.call(deps.ferrets)).filter(
       row => row.path === folder && row.removedAt === undefined,
     );
     const [own] = owned;
-    if (own === undefined) return 'none';
-    if (owned.length !== 1 || repoWorktrees === undefined) return 'unproven';
+    if (own === undefined) return { work: 'none' };
+    if (owned.length !== 1 || repoWorktrees === undefined) return unproven;
     const listing = await repoWorktrees.call(deps.ferrets, own.commonDirectory);
-    if (listing.truncated) return 'unproven';
+    if (listing.truncated) return unproven;
     const rows = listing.worktrees.filter(row => row.path === own.path);
     const [row] = rows;
     return rows.length === 1 &&
       row !== undefined &&
       row.ferrets?.some(ferret => ferret.id === id) === true &&
       livePushed(row.live)
-      ? 'pushed'
-      : 'unproven';
+      ? { work: 'pushed', workHead: row.live.head }
+      : unproven;
   } catch {
-    return 'unproven';
+    return unproven;
   }
 }
 
@@ -132,6 +136,9 @@ export function doneTaskOf(focus: WardenFocusTask): DoneTask {
       number: pr.number,
       state: pr.state,
       mergedAtMs: instantMs(pr.mergedAt ?? undefined),
+      draft: pr.draft,
+      checkedHead: pr.checks === 'passing' ? pr.checksRevision : undefined,
+      polledAtMs: instantMs(pr.polledAt ?? undefined),
     })),
     sentBackAtMs: sentBack,
     docLinked: task.links.docs.length > 0,
@@ -218,7 +225,7 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
     if (found === undefined || asked === undefined || handle === undefined) return undefined;
     const idleSince =
       found.state === 'idle' && session.state.turnState === 'your-turn' ? idleSinceOf(asked) : undefined;
-    const [pending, held, focus, work] = await Promise.all([
+    const [pending, held, focus, where] = await Promise.all([
       pendingOf(deps.conversation, id as FerretId),
       deps.held(id).catch(() => 'whether a person holds it could not be read'),
       deps.focusTask(id).catch(() => undefined),
@@ -236,7 +243,7 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
       waiting: found.waiting !== undefined,
       ...(found.working === undefined ? {} : { workingUntil: found.working.until }),
       finished: found.finishedAt !== undefined,
-      work,
+      ...where,
       ...(idleSince === undefined ? {} : { idleSince }),
       liveHelpers: liveHelpersOf(id, fleet),
       pending,

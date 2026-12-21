@@ -973,6 +973,129 @@ describe('the done check: state', () => {
   });
 });
 
+const HEAD = 'a'.repeat(40);
+const MOVED = 'b'.repeat(40);
+const READY_PR = (at: number) => ({
+  number: 31,
+  state: 'open',
+  draft: false,
+  checkedHead: HEAD,
+  polledAtMs: at,
+});
+const ready = (overrides: Partial<DoneFerret> = {}, at = START): DoneFerret =>
+  done('f1', {
+    work: 'pushed',
+    workHead: HEAD,
+    task: { id: 'T9', category: 'review', prs: [READY_PR(at)], docLinked: false, complete: true },
+    ...overrides,
+  });
+
+describe('the done check: a builder that waits for its merge', () => {
+  it('should ask, wait ten minutes, stop and tell its lead once, with its work pushed and on the head the checks passed at', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+
+    // Act
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    w.state.facts.f1 = ready({}, w.state.now - MIN);
+    await w.look();
+    await w.look();
+
+    // Assert
+    should(w.asked).have.length(1);
+    should(w.stopCalls).eql([
+      { id: 'f1', handle: 'pane-f1', reason: 'done: its PR #31 is ready and waits for its merge, no reply in 10 min' },
+    ]);
+    should(w.told).have.length(1);
+    should(w.told[0]).containDeep({ cause: { kind: 'finished', fact: 'its PR #31 is ready and waits for its merge' } });
+    should(JSON.stringify(w.state.memory.f1)).containEql(HEAD);
+  });
+
+  it('should not stop it when it pushed again after the question: the new head is another fact', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    w.state.facts.f1 = ready({
+      workHead: MOVED,
+      task: {
+        id: 'T9',
+        category: 'review',
+        prs: [{ ...READY_PR(w.state.now - MIN), checkedHead: MOVED }],
+        docLinked: false,
+        complete: true,
+      },
+    });
+
+    // Act
+    await w.look();
+
+    // Assert: nothing was tried, nothing was said
+    should(w.stopCalls).eql([]);
+    should(w.told).eql([]);
+  });
+
+  it('should not stop it when its checkout moved off the checked head inside the stop’s last read', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    w.state.facts.f1 = ready({}, w.state.now - MIN);
+    let reads = 0;
+    w.state.beforeFacts = () => {
+      if (++reads !== 2) return;
+      w.state.facts.f1 = ready({ workHead: MOVED }, w.state.now - MIN);
+    };
+
+    // Act
+    await w.look();
+
+    // Assert: tried, and refused inside the queue's own check
+    should(w.stopCalls).have.length(1);
+    should(w.stopped).eql([]);
+    should(w.told).eql([]);
+  });
+
+  it('should not stop it when its work turns unpushed inside the stop’s last read', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    w.state.facts.f1 = ready({}, w.state.now - MIN);
+    let reads = 0;
+    w.state.beforeFacts = () => {
+      if (++reads !== 2) return;
+      w.state.facts.f1 = ready({ work: 'unproven', workHead: undefined }, w.state.now - MIN);
+    };
+
+    // Act
+    await w.look();
+
+    // Assert
+    should(w.stopCalls).have.length(1);
+    should(w.stopped).eql([]);
+  });
+
+  it('should never stop it when Board’s reading of its PR goes stale before the stop', async () => {
+    // Arrange: the PR was last read when it was asked about, and not since
+    const w = world();
+    w.state.facts.f1 = ready();
+    await w.look();
+    w.advance(DONE_REPLY_MS + 10 * MIN);
+
+    // Act
+    await w.look();
+
+    // Assert
+    should(w.stopCalls).eql([]);
+  });
+});
+
 describe('the done check: the composer fence', () => {
   const reviewed = (w: ReturnType<typeof world>) => {
     w.state.facts.f1 = done('f1', { reviewer: true, task: REVIEW });
@@ -1096,6 +1219,32 @@ describe('what the done check never touches', () => {
     ['a ferret with no task', done('f1', { task: undefined })],
     ['a ferret whose facts could not be read', undefined],
     ['a ferret that said it is done', done('f1', { finished: true, task: undefined })],
+    ['a ready PR whose work is not pushed', ready({ work: 'unproven', workHead: undefined })],
+    ['a ready PR with no checkout of its own to prove pushed', ready({ work: 'none', workHead: undefined })],
+    [
+      'a draft PR',
+      ready({
+        task: {
+          id: 'T9',
+          category: 'review',
+          prs: [{ ...READY_PR(START), draft: true }],
+          docLinked: false,
+          complete: true,
+        },
+      }),
+    ],
+    [
+      'a PR whose checks are not at a head Board could name',
+      ready({
+        task: {
+          id: 'T9',
+          category: 'review',
+          prs: [{ ...READY_PR(START), checkedHead: undefined }],
+          docLinked: false,
+          complete: true,
+        },
+      }),
+    ],
     [
       'a reviewer whose screen a person holds',
       done('f1', { reviewer: true, held: 'someone has a terminal of it open', task: REVIEW }),

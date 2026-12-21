@@ -24,7 +24,9 @@ const IDLE_SINCE = '2026-12-20T19:50:00.000Z';
 const CREATED = { seq: 1, type: 'created', laneId: 'review', at: '2026-12-19T10:00:00.000Z', actor: { kind: 'owner' } };
 
 interface Options {
-  readonly pr?: 'merged' | 'open' | 'none';
+  readonly pr?: 'merged' | 'open' | 'none' | 'ready';
+  /** With a ready PR: its checkout is on another commit than the checks passed at, or Board stopped reading the PR. */
+  readonly drift?: 'checkout-moved' | 'stale-read';
   readonly reviewer?: boolean;
   /** What its composer holds: nothing (the default), or words somebody typed and did not send. */
   readonly composer?: 'empty' | 'typed';
@@ -113,6 +115,7 @@ function world(options: Options = {}) {
             tracked: 'managed',
             live: {
               detached: false,
+              head: options.drift === 'checkout-moved' ? 'd'.repeat(40) : 'b'.repeat(40),
               upstream: 'origin/work',
               ahead: options.work === 'ahead' ? 1 : 0,
               status: quiet,
@@ -130,13 +133,26 @@ function world(options: Options = {}) {
   const conversation = fakeConversation({ now: () => new Date(fake.clock.nowMs()).toISOString() as never });
   const passive = { answer: 'absent' as 'absent' | 'read' | 'unread' };
   Object.assign(conversation, { passiveRead: async () => passive.answer });
-  const prs =
+  /** Board's links as it would read them NOW: a ready PR is read again every few minutes unless the watcher stopped. */
+  const prsNow = () =>
     options.pr === 'none'
       ? []
       : [
-          options.pr === 'open'
-            ? { number: 77, state: 'open' }
-            : { number: 77, state: 'merged', mergedAt: '2026-12-20T10:00:00.000Z' },
+          options.pr === 'ready'
+            ? {
+                number: 77,
+                state: 'open',
+                draft: false,
+                checks: 'passing',
+                checksRevision: 'b'.repeat(40),
+                polledAt:
+                  options.drift === 'stale-read'
+                    ? new Date(Date.parse(START) - 20 * 60_000).toISOString()
+                    : new Date(fake.clock.nowMs()).toISOString(),
+              }
+            : options.pr === 'open'
+              ? { number: 77, state: 'open' }
+              : { number: 77, state: 'merged', mergedAt: '2026-12-20T10:00:00.000Z' },
         ];
   const history =
     options.sentBack === true
@@ -159,7 +175,7 @@ function world(options: Options = {}) {
         id: 'F11',
         laneId: options.sentBack === true ? 'plan' : 'review',
         history,
-        links: { prs, docs: options.reviewer === true ? ['https://example.test/review.md'] : [] },
+        links: { prs: prsNow(), docs: options.reviewer === true ? ['https://example.test/review.md'] : [] },
       },
       laneSet: {
         lanes: [
@@ -297,6 +313,64 @@ describe('a ferret that finished and never said so', () => {
       should(await questions(w)).eql([]);
       should(w.ferrets.stops).eql([]);
       should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).eql([]);
+    });
+  }
+});
+
+describe('a builder that waits for its merge', () => {
+  it('should be asked once and stopped, and its lead told once, when its one PR is ready, green at its head and its work pushed', async () => {
+    // Arrange
+    const w = world({ pr: 'ready', work: 'clean' });
+    await w.attach();
+
+    // Act
+    await w.pass(60 * 60);
+
+    // Assert
+    should(await questions(w)).have.length(1);
+    should(w.ferrets.stops).eql([
+      { ferret: 'f1', how: 'polite', reason: 'done: its PR #77 is ready and waits for its merge, no reply in 10 min' },
+    ]);
+    should(
+      (await w.typedTo('boss')).filter(text => text.includes('its PR #77 is ready and waits for its merge')),
+    ).have.length(1);
+  });
+
+  it('should never be stopped once it answered, "still working" on a server run, whatever it does after', async () => {
+    // Arrange
+    const w = world({ pr: 'ready', work: 'clean' });
+    await w.attach();
+    await w.pass(8 * 60);
+
+    // Act: it replied (a turn ended later), then sat idle for hours
+    w.replied();
+    await w.pass(3 * 60 * 60);
+
+    // Assert
+    should(await questions(w)).have.length(1);
+    should(w.ferrets.stops).eql([]);
+  });
+
+  const left: readonly (readonly [string, Parameters<typeof world>[0]])[] = [
+    ['a commit of its work not pushed', { work: 'ahead' }],
+    ['no checkout of its own to prove pushed', {}],
+    ['its checkout on another commit than the checks passed at', { work: 'clean', drift: 'checkout-moved' }],
+    ['Board no longer reading its PR', { work: 'clean', drift: 'stale-read' }],
+    ['words typed in its composer and not sent', { work: 'clean', composer: 'typed' }],
+    ['a held screen', { work: 'clean', held: true }],
+  ];
+  for (const [name, extra] of left) {
+    it(`should be left alone with ${name}`, async () => {
+      // Arrange
+      const w = world({ pr: 'ready', ...extra });
+      await w.attach();
+
+      // Act
+      await w.pass(60 * 60);
+
+      // Assert
+      should(w.ferrets.stops).eql([]);
+      should(await w.typedTo('boss')).eql([]);
     });
   }
 });

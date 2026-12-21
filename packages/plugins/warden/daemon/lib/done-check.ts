@@ -18,6 +18,12 @@
  * spent; a PR that is open, of unknown state or closed unmerged (a cached closed state cannot be proved still current)
  * refuses; a task whose lane or history cannot be read in full refuses.
  *
+ * A BUILDER that waits for its merge (case 2, "Done, waiting for merge") takes the same ask-once, ten-minute path: its one open PR
+ * is not a draft, its checks pass at the head commit Board read (recently), its checkout is on that very commit with nothing
+ * unpushed (read live), and its task is in Review. The head is part of the episode's key. GAPS (declared): "ready" is a
+ * non-draft PR with passing checks (no review state); the PR's head is Board's cached reading, not a fresh call to GitHub, and
+ * is cross-checked against the checkout's own HEAD.
+ *
  * A REVIEWER (case 6) is finished when its task is in Review with a document linked AND the PR it reviews is still open (an
  * unknown, closed or merged PR, or none, refuses) AND its own checkout, when it has one, is clean with nothing ahead of its
  * upstream (read live; unknown refuses). It then takes the same ask-once, ten-minute path. A reviewer that ran `signal done` is
@@ -50,6 +56,12 @@ export const DONE_CHECK_REF = 'warden:done-check';
 /** How long a ferret must sit idle at its prompt before it is looked at. */
 export const DONE_IDLE_MS = 5 * 60_000;
 
+/**
+ * How old Board's reading of a PR may be when the Warden trusts it as the PR's current head: Board rewrites it at once when
+ * the PR changes and refreshes an unchanged one every ten minutes, so an older one means its watcher is not looking.
+ */
+export const DONE_PR_READ_MS = 15 * 60_000;
+
 /** How long a ferret has to answer "are you done?" before it is stopped. */
 export const DONE_REPLY_MS = 10 * 60_000;
 
@@ -74,6 +86,12 @@ export interface DoneTask {
     readonly state: 'unknown' | 'open' | 'closed' | 'merged';
     /** When it merged (ms); `undefined` when it has not, or GitHub did not say. */
     readonly mergedAtMs?: number | undefined;
+    /** It is a draft; `undefined` when that is not known (an unknown is not "ready"). */
+    readonly draft?: boolean | undefined;
+    /** The PR's head commit its checks PASS at (Board's `checksRevision`, named only when GitHub's rollup was of the head); `undefined` otherwise. */
+    readonly checkedHead?: string | undefined;
+    /** When Board last read the PR from GitHub (ms); `undefined` when never or unreadable. */
+    readonly polledAtMs?: number | undefined;
   }[];
   /** When a person or a ferret last sent the task back (ms); `undefined` when never. */
   readonly sentBackAtMs?: number | undefined;
@@ -106,6 +124,8 @@ export interface DoneFerret {
    * (dirty, ahead, no upstream, or anything that could not be read).
    */
   readonly work: 'pushed' | 'none' | 'unproven';
+  /** The commit its checkout is on, read live with `work`; only a `pushed` checkout names one. */
+  readonly workHead?: string | undefined;
   /** When its turn ended and it sat at a POSITIVELY idle prompt (`your-turn`); `undefined` when it is not provably there. */
   readonly idleSince?: string;
   /** Live ferrets started under it, however deep. */
@@ -146,16 +166,53 @@ function reviewVerdict(task: DoneTask, work: DoneFerret['work']): DoneVerdict {
   };
 }
 
+/**
+ * A builder that waits for its PR to be merged (Case 2): its one open PR is not a draft, its checks pass at a head commit
+ * that Board read recently, its checkout is on that very commit with nothing unpushed, and its task is in Review. The head is
+ * in the key, so a push after the question is another fact and no stop follows the old one. A reviewer's open PR is the one it
+ * reviews: never its own work.
+ */
+function waitingVerdict(
+  task: DoneTask,
+  open: DoneTask['prs'],
+  ferret: Pick<DoneFerret, 'reviewer' | 'work' | 'workHead'>,
+  nowMs: number,
+): DoneVerdict {
+  const [pr] = open;
+  if (ferret.reviewer || pr === undefined || open.length !== 1) return refuse('its task has an open PR');
+  if (task.category !== 'review') return refuse('its task is not in Review');
+  if (pr.draft !== false) return refuse('its PR is a draft, or whether it is one is not known');
+  const head = pr.checkedHead;
+  if (head === undefined) return refuse('its PR’s checks do not pass at a head commit Board could name');
+  if (pr.polledAtMs === undefined || nowMs - pr.polledAtMs > DONE_PR_READ_MS)
+    return refuse('Board’s reading of its PR is not recent');
+  if (ferret.work !== 'pushed' || ferret.workHead !== head)
+    return refuse('its work is not pushed, or its checkout is not on the commit the PR’s checks passed at');
+  return {
+    suspect: {
+      key: `${task.id}:ready:${pr.number}:${head}`,
+      text: `its PR #${pr.number} is ready and waits for its merge`,
+    },
+  };
+}
+
 /** What the task shows, as a suspect, or why it shows nothing. */
-function taskVerdict(task: DoneTask, reviewer: boolean, work: DoneFerret['work']): DoneVerdict {
+function taskVerdict(
+  task: DoneTask,
+  ferret: Pick<DoneFerret, 'reviewer' | 'work' | 'workHead'>,
+  nowMs: number,
+): DoneVerdict {
+  const { reviewer, work } = ferret;
   if (!task.complete || task.category === undefined)
     return refuse('its task’s lane or history could not be read in full');
   // A reviewer's review is linked while the PR it reviews is still open: that PR is not its own work.
   if (reviewer && task.category === 'review' && task.docLinked) return reviewVerdict(task, work);
-  // A PR that can still change what the task is for, or a closed one whose state cannot be proved current.
-  if (task.prs.some(pr => pr.state === 'open' || pr.state === 'unknown')) return refuse('its task has an open PR');
+  // A PR of unknown state, or a closed one whose state cannot be proved current.
+  if (task.prs.some(pr => pr.state === 'unknown')) return refuse('a PR of its task is of unknown state');
   if (task.prs.some(pr => pr.state === 'closed'))
     return refuse('a PR of its task is closed and cannot be proved still closed');
+  const open = task.prs.filter(pr => pr.state === 'open');
+  if (open.length > 0) return waitingVerdict(task, open, ferret, nowMs);
   // Board's own rule (`mergedBefore`): a merge at or before the last send-back is spent.
   const current = task.prs
     .filter(pr => pr.state === 'merged' && pr.mergedAtMs !== undefined)
@@ -184,7 +241,7 @@ export function doneVerdict(ferret: DoneFerret, nowMs: number): DoneVerdict {
   if (ferret.pending !== 'none') return refuse('a message to it is unread or queued, or could not be read');
   if (ferret.held !== undefined) return refuse(ferret.held);
   if (ferret.task === undefined) return refuse('it has no task that could be read');
-  return taskVerdict(ferret.task, ferret.reviewer, ferret.work);
+  return taskVerdict(ferret.task, ferret, nowMs);
 }
 
 // ── the durable episode ──────────────────────────────────────────────────────────────────────────────────────────
