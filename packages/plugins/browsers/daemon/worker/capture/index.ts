@@ -1,9 +1,8 @@
 import type { BrowserContext, CDPSession, Page } from 'playwright-core';
-import { InputTargetFactsSchema } from '@ferretry/core-vault/contract';
 import type { BrowserElementTarget } from '../../../contract/wire/target.ts';
 import type { BrowserPageSummary } from '../../../contract/wire/browser.ts';
 import { browserElementOf, type BrowserScreenshotOptions } from '../../pages/page-acts.ts';
-import type { BrowserInputFacts } from '../../target/lib/contracts.ts';
+import { BrowserInputFactsSchema } from '../../target/lib/contracts.ts';
 import { CaptureFields, type CaptureRect, type CaptureScan } from './fields.ts';
 import { CapturePixels } from './pixels.ts';
 import { CaptureValues } from './values.ts';
@@ -108,14 +107,14 @@ export class BrowserCapture {
   }
 
   rememberInput(page: Page, params: Readonly<Record<string, unknown>>): void {
-    const facts = InputTargetFactsSchema.safeParse(params.expected);
+    const facts = BrowserInputFactsSchema.safeParse(params.expected);
     if (!facts.success || facts.data.kind !== 'page' || !Array.isArray(params.values)) return;
     const values = params.values.flatMap(value =>
       value !== null && typeof value === 'object' && typeof value.field === 'string' && typeof value.text === 'string'
         ? [{ field: value.field, text: value.text }]
         : [],
     );
-    this.of(page).remember(facts.data as BrowserInputFacts, values);
+    this.of(page).remember(facts.data, values);
   }
 
   async rememberType(page: Page, target: BrowserElementTarget, text: string): Promise<void> {
