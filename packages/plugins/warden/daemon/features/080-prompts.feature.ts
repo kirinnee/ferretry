@@ -112,7 +112,7 @@ function register({
     memory: new StateMachineMembers(kernel.state, DIALOG_WATCH_REF),
     notices: agendaDialogNotices(agenda),
     wait: dialogWait(agenda),
-    openNotices: async sessionId => await agenda.openDialogNotices(sessionId),
+    openNotices: async () => await agenda.openDialogNotices(),
     clear: dialogClear,
     prompts: commandPrompts,
     // A prompt of an autonomous ferret that Warden cannot answer and that has stood: its LEAD hears once (never an owner card).

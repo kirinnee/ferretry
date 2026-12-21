@@ -28,11 +28,11 @@ const PLAN = {
   escape: 'cancel',
 };
 
-function world() {
+function world(options: { readonly screen?: boolean } = {}) {
   const fake = fakeKernel({ config: wardenConfig({ enabled: true }), start: '2026-12-19T18:00:00.000Z' });
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('f1'), mode: 'interactive', state: 'idle' });
-  ferrets.setPrompt(ferretId('f1'), { dialog: PLAN } as never);
+  if (options.screen !== false) ferrets.setPrompt(ferretId('f1'), { dialog: PLAN } as never);
   const rig = wardenAsks();
   const state = { unreadable: false };
   // Asks that cannot be read: every search of a ferret's board fails (the Warden's own raise by key still works).
@@ -183,6 +183,19 @@ describe('one dialog wait is one Inbox item, through the real Warden registratio
 
     // Assert
     should(await w.inbox()).eql(['warden']);
+    w.stop();
+  });
+
+  it('should close the notice an earlier run left when no dialog stands anywhere now', async () => {
+    // Arrange
+    const w = world({ screen: false });
+    await w.olderNotice();
+
+    // Act
+    await w.look(4);
+
+    // Assert
+    should(await w.inbox()).eql([]);
     w.stop();
   });
 });

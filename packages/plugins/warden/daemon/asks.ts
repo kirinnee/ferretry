@@ -31,6 +31,9 @@ import { type MoveProposal, type MoveProposalWords, proposalKey, proposalOfKey }
 /** The reason the Warden closes a notice with: one that closed any other way was the owner's own decision. */
 const WARDEN_CLOSE_REASON = 'source-gone';
 
+/** A Warden dialog notice's raise key: `f.<ferret>.warden-dialog:<dialog id>`. */
+const DIALOG_NOTICE_KEY = /^f\.([A-Za-z0-9_-]+)\.warden-dialog:(.+)$/u;
+
 /** The plugin id Asks records as the raiser of Conversation's prompt asks. */
 const CONVERSATION_RAISER = 'conversation';
 
@@ -441,20 +444,23 @@ export class AsksWardenAgenda implements WardenAgendaPort {
   }
 
   /**
-   * The ids of the dialogs a ferret has an OPEN Warden dialog notice for (the notice's key is `f.<ferret>.warden-dialog:<dialog id>`),
-   * read from Asks by the key prefix and never from memory. THROWS when it cannot be read.
+   * Every OPEN Warden dialog notice on the machine (key `f.<ferret>.warden-dialog:<dialog id>`), read from Asks by the key prefix and
+   * never from memory. The row's `harnessPrompt` flag (Asks' one rule) picks those out of the Warden's per-ferret notices, so only they
+   * are read back. THROWS when it cannot be read.
    */
-  async openDialogNotices(sessionId: string): Promise<readonly string[]> {
-    const prefix = `f.${sessionId}.warden-dialog:`;
-    const rows = await findAll(this.asks, { keyPrefix: RaiseKeySchema.parse(prefix), state: ['open'] });
-    const keys = await Promise.all(
-      rows.map(async row => {
-        const full = await this.asks.show(row.id);
-        if (full === undefined) throw new Error('an open notice could not be read back');
-        return full.raiseKey ?? '';
-      }),
+  async openDialogNotices(): Promise<readonly { readonly sessionId: string; readonly dialogId: string }[]> {
+    const rows = (await findAll(this.asks, { keyPrefix: RaiseKeySchema.parse('f.'), state: ['open'] })).filter(
+      row => row.harnessPrompt !== undefined,
     );
-    return keys.filter(key => key.startsWith(prefix)).map(key => key.slice(prefix.length));
+    const found: { sessionId: string; dialogId: string }[] = [];
+    for (const row of rows) {
+      const full = await this.asks.show(row.id);
+      if (full === undefined) throw new Error('an open notice could not be read back');
+      const parsed = DIALOG_NOTICE_KEY.exec(full.raiseKey ?? '');
+      if (parsed?.[1] !== undefined && parsed[2] !== undefined)
+        found.push({ sessionId: parsed[1], dialogId: parsed[2] });
+    }
+    return found;
   }
 
   /** Closes the notice standing under `sourceRef` on a ferret's board (none standing is fine). Unlike {@link resolveSource} it THROWS when it cannot. */
