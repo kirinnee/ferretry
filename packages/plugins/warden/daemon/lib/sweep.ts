@@ -3103,10 +3103,13 @@ export class WardenSweepService {
       const flag = byId.get(step.sessionId);
       if (flag === undefined) continue;
       if (step.kind === 'unstick') {
-        // The screen that holds the queue is fixed first, by the fix that exists for it; delivery stays the queue's.
+        // A usage-limit menu is fixed first, by the existing move; delivery stays the queue's. A forced run with the
+        // Warden off re-checks but moves nothing, like the dialog look.
         const view = input.fleet.find(session => session.config.id === step.sessionId);
         const fixed =
-          view === undefined ? undefined : await this.ports.inboxFix?.fix(flag, view, input.config, this.ports.nowMs());
+          view === undefined || !input.config.enabled
+            ? undefined
+            : await this.ports.inboxFix?.fix(flag, view, input.config, this.ports.nowMs());
         if (fixed !== undefined) state = this.recordAction(state, fixed);
         const outcomes = await this.runUnstick(step.sessionId, step.cause);
         memory[step.sessionId] = { messageId: step.messageId, cause: step.cause, unstuckAt: input.at };

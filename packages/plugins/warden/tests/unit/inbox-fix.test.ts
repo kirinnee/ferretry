@@ -1,10 +1,10 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { type InboxFixPorts, inboxFixFor, WardenInboxFix } from '../../daemon/lib/inbox-fix.ts';
+import { type InboxFixPorts, WardenInboxFix } from '../../daemon/lib/inbox-fix.ts';
 import { defaultWardenConfig, type WatchedDialog, type WardenSessionView } from '../../daemon/lib/index.ts';
 
 /**
- * A queue stuck behind a screen is fixed by the fix that already exists for that screen, or not at all (design:
+ * A queue stuck behind a usage-limit menu is fixed by the move that already exists for it, or not at all (design:
  * messages.mdx, Case 2). Every refuse path leaves the screen and the login as they were.
  */
 
@@ -29,10 +29,8 @@ const watched = (kind: string): WatchedDialog => ({
 
 class Fake {
   dialog: WatchedDialog | undefined = watched('usage-limit');
-  held: string | undefined;
-  cleared = true;
   away = true;
-  throws: 'dialog' | 'held' | 'clear' | 'move' | undefined;
+  throws: 'dialog' | 'move' | undefined;
   readonly calls: string[] = [];
   readonly records: { type: string; data: Readonly<Record<string, string>> }[] = [];
   readonly ports: InboxFixPorts = {
@@ -40,16 +38,6 @@ class Fake {
       this.calls.push('dialog');
       if (this.throws === 'dialog') throw new Error('unreadable');
       return this.dialog;
-    },
-    held: async () => {
-      this.calls.push('held');
-      if (this.throws === 'held') throw new Error('unreadable');
-      return this.held;
-    },
-    clear: async () => {
-      this.calls.push('clear');
-      if (this.throws === 'clear') throw new Error('keys failed');
-      return this.cleared;
     },
     move: async subject => {
       this.calls.push(`move:${subject.agent}:${subject.trigger}`);
@@ -72,22 +60,6 @@ class Fake {
   outcome = (): string | undefined => this.records.at(-1)?.data.outcome;
 }
 
-describe('which fix a stuck queue gets', () => {
-  it('should move for a usage limit, clear any other screen, and leave a dead login to the sweep', () => {
-    should(inboxFixFor('dialog', 'usage-limit')).equal('move');
-    should(inboxFixFor('dialog', 'sign-in')).equal('clear');
-    should(inboxFixFor('dialog', 'directory-trust')).equal('clear');
-    should(inboxFixFor('dialog', 'permission')).equal('clear');
-    should(inboxFixFor('dialog', 'login-ended')).be.undefined();
-    should(inboxFixFor('dialog', undefined)).be.undefined();
-  });
-
-  it('should fix nothing for a queue that waits on anything but a dialog', () => {
-    for (const cause of ['draft_own', 'draft_unattributed', 'unreadable', 'launching', 'no_reason'] as const)
-      should(inboxFixFor(cause, 'sign-in')).be.undefined();
-  });
-});
-
 describe('WardenInboxFix', () => {
   it('should move a ferret behind a usage-limit menu by the existing move, and hand back its action', async () => {
     const fake = new Fake();
@@ -95,7 +67,7 @@ describe('WardenInboxFix', () => {
     should(action?.action).equal('failover');
     should(fake.calls).eql(['dialog', 'move:codex-a:rate_limited']);
     should(fake.records).eql([
-      { type: 'fleet.warden_inbox_fix', data: { sessionId: 'ryu', messageId: 'm1', outcome: 'moved', fix: 'move' } },
+      { type: 'fleet.warden_inbox_fix', data: { sessionId: 'ryu', messageId: 'm1', outcome: 'moved' } },
     ]);
   });
 
@@ -104,17 +76,6 @@ describe('WardenInboxFix', () => {
     fake.away = false;
     const action = await fake.fix.fix(flag, view(), config, NOW);
     should(action?.action).equal('failover');
-    should(fake.outcome()).equal('refused');
-  });
-
-  it('should clear another screen by the existing dialog clear, and say whether keys went', async () => {
-    const fake = new Fake();
-    fake.dialog = watched('directory-trust');
-    should(await fake.fix.fix(flag, view(), config, NOW)).be.undefined();
-    should(fake.calls).eql(['dialog', 'held', 'clear']);
-    should(fake.outcome()).equal('cleared');
-    fake.cleared = false;
-    await fake.fix.fix(flag, view(), config, NOW);
     should(fake.outcome()).equal('refused');
   });
 
@@ -134,29 +95,14 @@ describe('WardenInboxFix', () => {
     }
   });
 
-  it('should do nothing when no screen is shown, one nothing fixes, or a dead login put it up', async () => {
-    for (const dialog of [undefined, watched('login-ended')]) {
+  it('should do nothing when no screen is shown, or the screen is not a usage-limit menu', async () => {
+    for (const dialog of [undefined, watched('login-ended'), watched('sign-in'), watched('directory-trust')]) {
       const fake = new Fake();
       fake.dialog = dialog;
       await fake.fix.fix(flag, view(), config, NOW);
       should(fake.calls).eql(['dialog']);
       should(fake.outcome()).equal('skipped_no_known_screen');
     }
-  });
-
-  it('should press nothing a person holds, or whose hold cannot be read', async () => {
-    const held = new Fake();
-    held.dialog = watched('directory-trust');
-    held.held = 'someone has its own screen open';
-    await held.fix.fix(flag, view(), config, NOW);
-    should(held.calls).eql(['dialog', 'held']);
-    should(held.outcome()).equal('skipped_held');
-    const unread = new Fake();
-    unread.dialog = watched('directory-trust');
-    unread.throws = 'held';
-    await unread.fix.fix(flag, view(), config, NOW);
-    should(unread.calls).eql(['dialog', 'held']);
-    should(unread.outcome()).equal('failed');
   });
 
   it('should not move a ferret that records no login', async () => {
@@ -167,11 +113,10 @@ describe('WardenInboxFix', () => {
     should(fake.outcome()).equal('skipped_no_login');
   });
 
-  it('should be total: a read, a clear or a move that throws is a failed try, never a throw', async () => {
-    for (const throws of ['dialog', 'clear', 'move'] as const) {
+  it('should be total: a read or a move that throws is a failed try, never a throw', async () => {
+    for (const throws of ['dialog', 'move'] as const) {
       const fake = new Fake();
       fake.throws = throws;
-      if (throws === 'clear') fake.dialog = watched('directory-trust');
       should(await fake.fix.fix(flag, view(), config, NOW)).be.undefined();
       should(fake.outcome()).equal('failed');
     }

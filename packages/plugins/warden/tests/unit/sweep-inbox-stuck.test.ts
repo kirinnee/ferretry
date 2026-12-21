@@ -578,10 +578,9 @@ const behindSignIn = (): readonly QueuedMessage[] => [
   message('d2', 25, { waitReason: 'dialog' }),
 ];
 
-/** The fix over fake ports: what the screen is, whether a person holds it, and what the existing move answers. */
-const signInFix = (over: { held?: string; away?: boolean; kind?: string } = {}) => {
+/** The fix over fake ports: what the screen is, and what the existing move answers. */
+const signInFix = (over: { away?: boolean; kind?: string } = {}) => {
   const calls: string[] = [];
-  const clears: string[] = [];
   const fix = new WardenInboxFix({
     dialog: async sessionId => ({
       sessionId,
@@ -590,11 +589,6 @@ const signInFix = (over: { held?: string; away?: boolean; kind?: string } = {}) 
       mode: 'auto',
       dialog: { id: 'aaaaaaaaaaaaaaaa', harness: 'codex', kind: over.kind ?? 'usage-limit' },
     }),
-    held: async () => over.held,
-    clear: async watched => {
-      clears.push(watched.sessionId);
-      return true;
-    },
     move: async subject => {
       calls.push(`move:${subject.id}`);
       return {
@@ -611,7 +605,7 @@ const signInFix = (over: { held?: string; away?: boolean; kind?: string } = {}) 
     },
     record: () => undefined,
   });
-  return { fix, calls, clears };
+  return { fix, calls };
 };
 
 const withAgent = (): WardenFleetSession => {
@@ -679,18 +673,17 @@ describe('a queue stuck behind a usage-limit menu (WD-Q1)', () => {
     should(second.calls).be.empty();
   });
 
-  it('should leave a ferret a person holds alone, and fall back to the notice', async () => {
+  it('should leave any other screen to what already handles it, and fall back to the notice', async () => {
     let now = NOW;
     const stuckInbox = new FakeStuckInbox();
     stuckInbox.queues = { ryu: behindSignIn() };
-    const { fix, calls, clears } = signInFix({ held: 'someone has a terminal of it open', kind: 'directory-trust' });
+    const { fix, calls } = signInFix({ kind: 'directory-trust' });
     const subject = harness({ config: enabled(), fleet: [withAgent()], stuckInbox, inboxFix: fix, now: () => now });
     await subject.service.run({ force: false });
     now = NOW + 5 * MINUTE;
     await subject.service.run({ force: false });
 
     should(calls).be.empty();
-    should(clears).be.empty();
     should(subject.state().actions ?? []).be.empty();
     should(stuckInbox.notices.has('ryu')).be.true();
   });
@@ -713,5 +706,19 @@ describe('a queue stuck behind a usage-limit menu (WD-Q1)', () => {
       force: false,
     });
     should(other.calls).be.empty();
+  });
+
+  it('should move nothing on a forced run while the Warden is off, though it re-checks', async () => {
+    const forced = signInFix();
+    const stuckInbox = new FakeStuckInbox();
+    stuckInbox.queues = { ryu: behindSignIn() };
+    await harness({
+      config: enabled({ enabled: false }),
+      fleet: [withAgent()],
+      stuckInbox,
+      inboxFix: forced.fix,
+    }).service.run({ force: true });
+    should(forced.calls).be.empty();
+    should(stuckInbox.acts).eql(['delivery:ryu']);
   });
 });
