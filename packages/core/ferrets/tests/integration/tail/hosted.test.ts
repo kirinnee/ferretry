@@ -58,11 +58,16 @@ describe('the Tail host program', () => {
     if ('refused' in built) throw new Error(built.refused);
     expect(Object.keys(built.methods).sort()).toEqual(
       [
+        'tails.after',
+        'tails.around',
         'tails.attach',
         'tails.delivered',
         'tails.detach',
+        'tails.fence',
         'tails.look',
+        'tails.page',
         'tails.read',
+        'tails.record',
         'tails.resume',
         'tails.send',
       ].sort(),
@@ -206,8 +211,10 @@ describe('the Tail host program', () => {
     });
     if ('refused' in built) throw new Error(built.refused);
     const call = async (method: string, body: unknown) => await built.handlers[method]?.(body as never, {} as never);
+    const held = (await call('tails.resume', {})) as unknown as { value: { ledger: string } };
     const start = {
       ferretId: 'oak',
+      ledger: held.value.ledger,
       launch: 1,
       harness: 'fake',
       login: 'host',
@@ -223,7 +230,11 @@ describe('the Tail host program', () => {
       ok: true,
       value: { answer: 'refused', reason: 'that folder is not allowed on that machine' },
     });
-    expect(await call('tails.stop', { ferretId: 'oak', how: 'polite' })).toMatchObject({ ok: true });
+    expect(await call('tails.stop', { ferretId: 'oak', how: 'polite', ledger: start.ledger, launch: 1 })).toMatchObject(
+      {
+        ok: true,
+      },
+    );
     expect(await call('tails.resume', {})).toMatchObject({ ok: true, value: { launches: [] } });
     for (let turn = 0; turn < 40 && ticks === 0; turn += 1) await new Promise(resolve => setImmediate(resolve));
     expect(ticks).toBeGreaterThan(0);
@@ -253,8 +264,10 @@ describe('the Tail host program', () => {
     });
     if ('refused' in built) throw new Error(built.refused);
     const call = async (method: string, body: unknown) => await built.handlers[method]?.(body as never, {} as never);
+    const held = (await call('tails.resume', {})) as unknown as { value: { ledger: string } };
     const start = {
       ferretId: 'oak',
+      ledger: held.value.ledger,
       launch: 1,
       harness: 'fake',
       login: 'host',
@@ -279,7 +292,15 @@ describe('the Tail host program', () => {
         folder: { name: 'work', identity: '1:2:3' },
       },
     ]);
-    expect(await call('tails.stop', { ferretId: 'oak', how: 'now' })).toEqual({ ok: true, value: { answer: 'done' } });
+    // A start aimed at another ledger is not made: the daemon read records this machine no longer has.
+    expect(await call('tails.start', { ...start, ferretId: 'elm', ledger: 'someone-elses' })).toMatchObject({
+      ok: true,
+      value: { answer: 'refused' },
+    });
+    expect(await call('tails.stop', { ferretId: 'oak', how: 'now', ledger: start.ledger, launch: 1 })).toEqual({
+      ok: true,
+      value: { answer: 'done' },
+    });
     await built.stop();
   });
 

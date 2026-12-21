@@ -15,7 +15,7 @@ const half = (harness: string): FerretTailImplementation => ({
   },
 });
 
-const make = () => {
+const make = (halves = [half('claude-code'), half('codex')]) => {
   const db = sqliteDouble();
   const events: unknown[] = [];
   const process = createTailProcess({
@@ -23,7 +23,7 @@ const make = () => {
     clock: fixedClock(),
     boot: 'b1',
     files: memoryFiles(),
-    halves: [half('claude-code'), half('codex')],
+    halves,
     masker: literalMasker(),
     emit: event => events.push(event),
     send: { deliver: () => true, settled: () => undefined, proof: () => undefined },
@@ -49,4 +49,64 @@ describe('the Tail host process composition', () => {
     await process.stop();
     expect(db.raw.query('SELECT count(*) AS n FROM tail_log').get()).toEqual({ n: 0 });
   });
+});
+
+test('a half that declares a format is found by that format alone, never by a harness name', async () => {
+  const { process } = make([half('codex'), { ...half('acp'), format: 'acp-v1' }]);
+  const attach = process.handlers['tails.attach'];
+  const byFormat = await attach?.({ ferretId: 'oak', harness: 'kiro', file: '/h/a.jsonl', format: 'acp-v1' });
+  expect(byFormat?.ok).toBe(true);
+  const byName = await attach?.({ ferretId: 'elm', harness: 'acp', file: '/h/b.jsonl' });
+  expect(byName?.ok).toBe(false);
+  await process.stop();
+});
+
+test('a half with rows opens its database through the host’s source, found by its format', async () => {
+  const opened: string[] = [];
+  const rows = {
+    descriptor: {
+      session: { table: 's', key: 'id', columns: ['a'] },
+      messages: { table: 'm', session: 'sid', time: 't', key: ['id'], parent: 'id', columns: ['id'] },
+      parts: { table: 'p', session: 'sid', time: 't', key: ['mid', 'o'], parent: 'mid', columns: ['mid'] },
+    },
+    plan: () => ({ openMessages: [] }),
+    events: () => [],
+  };
+  const db = sqliteDouble();
+  const process = createTailProcess({
+    db,
+    clock: fixedClock(),
+    boot: 'b1',
+    files: memoryFiles(),
+    halves: [half('codex'), { ...half('opencode'), format: 'opencode-db', rows }],
+    masker: literalMasker(),
+    emit: () => undefined,
+    send: { deliver: () => true, settled: () => undefined, proof: () => undefined },
+    rows: file => {
+      opened.push(file);
+      return {
+        version: async () => ({ ok: false, error: 'missing' }),
+        poll: async () => ({ ok: false, error: 'missing' }),
+        close: async () => true,
+      };
+    },
+  });
+  const attached = await process.handlers['tails.attach']?.({
+    ferretId: 'oak',
+    harness: 'opencode',
+    file: '/h/opencode.db',
+    format: 'opencode-db',
+    session: 'ses_1',
+  });
+  expect(attached?.ok).toBe(true);
+  // A database named for a half with no rows is refused, as is any when the process has no reader.
+  const plain = await process.handlers['tails.attach']?.({
+    ferretId: 'elm',
+    harness: 'codex',
+    file: '/h/x.db',
+    session: 'ses_1',
+  });
+  expect(plain?.ok === false && plain.error.code === 'refused' && plain.error.reason).toBe('unknown-harness');
+  expect(opened).toEqual(['/h/opencode.db']);
+  await process.stop();
 });

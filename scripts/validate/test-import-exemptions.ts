@@ -40,6 +40,51 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  // The cutover proof must use the shipped translators, then Conversation's real live/page history and projection.
+  // Only this named integration test may reach these five tail composition entry points.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-conversation' &&
+    inside(edge) === 'tests/integration/daemon/producer-chat.test.ts' &&
+    ['claude-code', 'codex', 'copilot', 'opencode', 'acp'].some(
+      name =>
+        toPkg.name === `@ferretry/plugin-${name}` &&
+        resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tail/index.ts'),
+    ),
+  // The ACP record file's proof reads what the real fold writes with the real Tail host and today's readers (dsh's and Ferretry's own
+  // agent's) side by side: parity needs those exact files and no other part of any of them. Only this one test may; the route-switch test
+  // adds the real supervisor for the one case it proves (a file switch waits for the runner's last write).
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-acp' &&
+    ['tests/integration/tail-proof.test.ts', 'tests/integration/route-switch.test.ts'].includes(inside(edge)) &&
+    [
+      ['@ferretry/core-ferrets', 'tail/lib/process.ts'],
+      ['@ferretry/core-ferrets', 'tail/lib/supervisor.ts'],
+      ['@ferretry/core-ferrets', 'tests/unit/daemon/tail/masking.ts'],
+      ['@ferretry/core-ferrets', 'tests/unit/daemon/tail-log/support.ts'],
+      ['@ferretry/core-ferrets', 'tests/unit/tail/support.ts'],
+      ['@ferretry/plugin-dsh', 'daemon/lib/transcript.ts'],
+      ['@ferretry/plugin-ferretry-harness', 'daemon/lib/transcript.ts'],
+    ].some(
+      ([name, file]) =>
+        toPkg.name === name && resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file!),
+    ),
+  // What the chat is given for a gap in the ACP record file is the conversation's own projection of the real Tail host's records.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-acp' &&
+    inside(edge) === 'tests/integration/gap-rows.test.ts' &&
+    [
+      ['@ferretry/core-ferrets', 'tail/lib/process.ts'],
+      ['@ferretry/core-ferrets', 'tests/unit/daemon/tail/masking.ts'],
+      ['@ferretry/core-ferrets', 'tests/unit/daemon/tail-log/support.ts'],
+      ['@ferretry/core-ferrets', 'tests/unit/tail/support.ts'],
+      ['@ferretry/plugin-conversation', 'daemon/lib/tail/rows.ts'],
+    ].some(
+      ([name, file]) =>
+        toPkg.name === name && resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file!),
+    ),
   // One source-path regression needs the daemon's real redaction and Vault values to prove checkpoints stay safe.
   ({ edge, from, toPkg }) =>
     from === 'tests' &&

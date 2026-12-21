@@ -173,7 +173,7 @@ export function renderFerret(
 ): string[] {
   return [
     headline(view),
-    `  ${view.folder}`,
+    `  ${view.folder ?? `${view.machineFolder ?? ''} on a linked machine`}`,
     `  ${view.state} since ${view.stateAt}; started ${view.createdAt}`,
     ...detailLines(view, live),
     ...endedLines(view, lastWords),

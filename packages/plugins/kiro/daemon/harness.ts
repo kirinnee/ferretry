@@ -8,7 +8,7 @@ import {
   type TailFileHarness,
   type RunSpec,
 } from '@ferretry/core-ferrets/contract';
-import { acpHarnessReaders, type AcpApi } from '@ferretry/plugin-acp/contract';
+import { acpHarnessReaders, acpTailFile, type AcpApi } from '@ferretry/plugin-acp/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import { err, ok, seconds } from '@ferretry/std';
 import { HarnessConfigSchema, KIRO_SESSION_ID, type HarnessConfig } from '../contract/index.ts';
@@ -300,9 +300,11 @@ export function kiroHarness(
     // is on the ACP runner (a pane launch always binds once it has started): its transcript is Ferretry's own `acp-v1` record and its
     // draft the runner's memory. With no ACP runner on this daemon every ferret reads as a pane ferret.
     replyDraft: async ferret => ((await onAcp(ferret)) ? acp()?.draft(ferret) : undefined),
-    // The file the Tail's roster reads for a pane ferret; an ACP ferret has no binding and names none. NOT `transcriptStamp`: that
-    // would also hand today's live readout (turn watch, live activity, transcript-changed) a file it does not read for Kiro.
+    // The file the Tail's roster reads, by the ferret's own route and never both: the runner's record over ACP, the session's own
+    // in a pane. NOT `transcriptStamp`: that would also hand today's live readout (turn watch, live activity,
+    // transcript-changed) a file it does not read for Kiro.
     tailFile: async ferret => {
+      if (await onAcp(ferret)) return await acpTailFile(acp(), ferret);
       const stamp = await sessions.stamp(ferret);
       return stamp === undefined ? undefined : { file: stamp.file };
     },

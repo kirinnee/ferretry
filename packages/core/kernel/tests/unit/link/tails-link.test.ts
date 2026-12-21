@@ -233,7 +233,19 @@ describe('reading the words after `tails link`', () => {
 
   test('puts the key and the Tail host log in two folders under the home', () => {
     expect(tailsLinkFolder(HOME)).toBe(`${HOME}/state/tails-link`);
-    expect(tailsStateFolder(HOME)).toBe(`${HOME}/state/tails-link/tails`);
+    expect(tailsStateFolder(HOME, 'daemon-a', 'host-1')).toStartWith(`${HOME}/state/tails-link/tails/`);
+  });
+
+  test('gives every pairing its own state folder: a ledger, a runner socket and homes another daemon never reaches', () => {
+    const first = tailsStateFolder(HOME, 'daemon-a', 'host-1');
+    expect(tailsStateFolder(HOME, 'daemon-a', 'host-1')).toBe(first);
+    expect(tailsStateFolder(HOME, 'daemon-b', 'host-1')).not.toBe(first);
+    expect(tailsStateFolder(HOME, 'daemon-a', 'host-2')).not.toBe(first);
+    // Two fields that run together are not one: "a" + "bc" is not "ab" + "c".
+    expect(tailsStateFolder(HOME, 'a', 'bc')).not.toBe(tailsStateFolder(HOME, 'ab', 'c'));
+    // A unix socket path is short, and no id of either side is ever a path.
+    expect(`${tailsStateFolder(HOME, 'd'.repeat(200), 'h'.repeat(200))}/t.sock`.length).toBeLessThan(100);
+    expect(tailsStateFolder(HOME, '../x', '/..')).toStartWith(`${HOME}/state/tails-link/tails/`);
   });
 });
 
@@ -312,10 +324,13 @@ describe('`fyd tails link`', () => {
     expect(machine.saved.get(`${tailsLinkFolder(HOME)}/link.json`)).toBe(
       JSON.stringify({ url: URL, daemonId: rig.daemonId }),
     );
-    expect(machine.made).toEqual([tailsStateFolder(HOME)]);
+    expect(machine.made).toEqual([tailsStateFolder(HOME, rig.daemonId, 'host-1')]);
     expect(program.built).toEqual([
       {
-        environment: { STATE: tailsStateFolder(HOME), ROOTS: JSON.stringify(['/home/box/.claude']) },
+        environment: {
+          STATE: tailsStateFolder(HOME, rig.daemonId, 'host-1'),
+          ROOTS: JSON.stringify(['/home/box/.claude']),
+        },
         identity: expect.objectContaining({ kind: 'tails', owner: 'ferrets', instance: 'host-1' }),
         // A host that runs on its own machine says so: a plugin's service in it refuses what only the daemon's own host may do.
         linked: true,
@@ -538,7 +553,7 @@ describe('`fyd tails link`', () => {
     );
     await until(() => program.events.includes('start'), 'the host linked');
     const held = program.context()?.ferrets;
-    expect(made).toEqual([tailsStateFolder(HOME), 'swept']);
+    expect(made).toEqual([tailsStateFolder(HOME, rig.daemonId, 'host-1'), 'swept']);
     expect(await held?.alive('f1')).toBe(false);
     expect(await held?.start({ folder: { name: 'work' } } as never)).toEqual({ failed: '{"refused":"none"}' });
     expect(said.some(line => line.includes('could not be cleared'))).toBe(sweepFails);

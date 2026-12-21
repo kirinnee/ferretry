@@ -4,7 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import type { BuildHash } from '../../../contract/bus/index.ts';
 import { PRODUCT_BINARIES } from '../../binaries.ts';
 import { nodeFs } from '../../adapters/node-fs.ts';
-import { internalRootRelative } from '../../roots.ts';
+import { internalRootRelative, pluginStateFolder } from '../../roots.ts';
 import type { HostedAdapters } from '../lib/mount.ts';
 import { scopePlanner } from './scope.ts';
 import { nodeHostedSpawn } from './spawn.ts';
@@ -12,16 +12,19 @@ import { nodeHostedSpawn } from './spawn.ts';
 /**
  * The harness homes a transcript may live in on a machine: the user's own (shared in place), one per runtime under the state
  * home's fleet folder, and the private homes of the harnesses that keep one per ferret in their own plugin's `agent-homes`
- * (Copilot and Kiro; the one place that fact is named is `internalRootRelative`).
+ * (Copilot and Kiro; the one place that fact is named is `internalRootRelative`), and the one folder where the ACP runner keeps its
+ * append-only record files (`transcripts`, which the plugin's state file marks as followed); its pending turns, children and
+ * sequence files sit beside it and are not read.
  */
 export const harnessTranscriptRoots = (userHome: string, stateHome: string): readonly string[] => [
   join(userHome, '.claude'),
   join(userHome, '.codex'),
   join(stateHome, 'fleet', 'homes'),
-  ...(['copilot', 'kiro'] as const).flatMap(plugin => {
+  ...(['copilot', 'kiro', 'opencode'] as const).flatMap(plugin => {
     const below = internalRootRelative(plugin, 'agent-homes');
     return below === undefined ? [] : [join(stateHome, below)];
   }),
+  join(pluginStateFolder(stateHome, 'acp'), 'transcripts'),
 ];
 
 /** The hash a daemon and its hosts both echo for one release: a name for the release, never of its bytes (the bytes are proved separately). */

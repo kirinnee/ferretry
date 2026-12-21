@@ -4,7 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser } from 'playwright-core';
 import { sharedChromium } from '@ferretry/app/testing/browser';
-import { formatAppMarker, formatCallMarker } from '../../../contract/index.ts';
+import { logRow } from '../../support/chat-log-rows.ts';
 import { mcpScreenStyles } from './support/mcp-screen-styles.ts';
 import { mcpAppSceneBytes } from './support/mcp-app-scene-fixture.ts';
 import { mcpScreenTheme } from './support/mcp-screen-theme.ts';
@@ -22,10 +22,15 @@ const ref = {
   bytes: html.length,
 };
 const log = [
-  `[10:00:00] tool/tool-call: chart__show({})\n    ${formatCallMarker('screen-review')}`,
-  `[10:00:01] tool/tool-result: Revenue is 42. The text answer stays available.\n    ${formatCallMarker('screen-review')}`,
-  `[10:00:01] tool/tool-result: App from chart\n    ${formatAppMarker(ref, 'screen-review')}`,
-].join('\n');
+  logRow(1, 'tool-call', '{}', { tool: { id: 'screen-review', name: 'chart__show' } }),
+  logRow(2, 'tool-result', 'Revenue is 42. The text answer stays available.', {
+    tool: { id: 'screen-review', name: 'chart__show' },
+  }),
+  {
+    ...logRow(3, 'tool-result', '', { tool: { id: 'screen-review', name: 'chart__show' }, app: ref }),
+    text: undefined,
+  },
+];
 beforeAll(async () => {
   browser = await sharedChromium();
   const [css, js] = await Promise.all([mcpScreenStyles(), mcpAppSceneBytes('mcp-app-mount-scene')]);

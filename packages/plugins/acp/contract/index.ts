@@ -197,7 +197,14 @@ export const AppRefSchema = z.strictObject({
   prefersBorder: z.boolean().optional(),
 });
 export type AppRef = z.infer<typeof AppRefSchema>;
-const Text = z.string().max(256 * 1024);
+/** The most characters one record's words hold: a longer message is written as several records. */
+export const MAX_RECORD_TEXT = 256 * 1024;
+const Text = z.string().max(MAX_RECORD_TEXT);
+/** Where a record is in the message it was cut from (a message over {@link MAX_RECORD_TEXT} is several records): its place and how many there are. */
+const Piece = z.strictObject({
+  index: z.number().int().min(0).max(MAX_COUNT),
+  of: z.number().int().min(2).max(MAX_COUNT),
+});
 const Count = z.number().min(0).max(MAX_COUNT);
 
 /**
@@ -207,8 +214,32 @@ const Count = z.number().min(0).max(MAX_COUNT);
  */
 export const AcpRecordSchema = z.discriminatedUnion('kind', [
   z.strictObject({ v: z.literal(1), at: At, kind: z.literal('user'), text: Text, seq: Seq.optional() }),
-  z.strictObject({ v: z.literal(1), at: At, kind: z.literal('assistant'), text: Text, seq: Seq.optional() }),
-  z.strictObject({ v: z.literal(1), at: At, kind: z.literal('thought'), text: Text, seq: Seq.optional() }),
+  z.strictObject({
+    v: z.literal(1),
+    at: At,
+    kind: z.literal('assistant'),
+    text: Text,
+    seq: Seq.optional(),
+    piece: Piece.optional(),
+  }),
+  /** Records the runner could not write: how many, and about how many bytes. Written once the file takes writes again, in the place they were missing. */
+  z.strictObject({
+    v: z.literal(1),
+    at: At,
+    kind: z.literal('gap'),
+    missing: Count,
+    bytes: Count,
+    reason: z.literal('tool-ids-reset').optional(),
+    seq: Seq.optional(),
+  }),
+  z.strictObject({
+    v: z.literal(1),
+    at: At,
+    kind: z.literal('thought'),
+    text: Text,
+    seq: Seq.optional(),
+    piece: Piece.optional(),
+  }),
   z.strictObject({
     v: z.literal(1),
     at: At,
@@ -293,15 +324,25 @@ export const AcpRecordSchema = z.discriminatedUnion('kind', [
 ]);
 export type AcpRecord = z.infer<typeof AcpRecordSchema>;
 
-/** One transcript per ferret and ACP session, `<ferret>.<digest of the session id>`: the agent's own id never names a file. */
+/**
+ * One transcript per ferret and ACP session, `<ferret>.<digest of the session id>`: the agent's own id never names a file. In a
+ * folder of their own, which is all the Tail host may read of this plugin's state; it follows them (`outsideReader`): it only
+ * reads, a record is appended whole and masked before it is written, and a line counts at its newline.
+ */
 export const ACP_TRANSCRIPTS = defineState({
   name: 'transcripts',
-  path: '*.jsonl',
+  path: 'transcripts/*.jsonl',
   store: 'jsonl',
   format: 1,
   schema: AcpRecordSchema,
   onDamaged: 'subsystem',
+  outsideReader: 'tail',
 });
+
+/** The name of the record file's format to the Tail (`TailFile.format`): which `tail` half translates it. */
+export const ACP_RECORDS = 'acp-v1';
+/** The same records when Ferretry's own agent wrote them: a harness's code names this one, and its MCP Apps are then rows. */
+export const FERRETRY_ACP_RECORDS = 'ferretry-acp-v1';
 
 /**
  * `pending/<ferret>.json`: the one turn a ferret's agent is running, written before its prompt is sent and removed when the turn
@@ -328,6 +369,19 @@ export const ACP_HIGH_SEQ = defineState({
   format: 1,
   schema: z.strictObject({ seq: Seq }),
   onDamaged: { narrower: 'a damaged marker reads as no recorded seq; the transcript tail is read as well' },
+});
+
+/** The runner's per-ferret opaque tool-id salt, private JSON (0600), durable before any child can emit an id. */
+export const ACP_TOOL_IDS = defineState({
+  name: 'tool-ids',
+  path: 'tool-ids/*.json',
+  store: 'json',
+  maxBytes: 1_024,
+  format: 1,
+  schema: z.strictObject({ salt: z.string().regex(/^[0-9a-f]{32}$/u) }),
+  onDamaged: {
+    narrower: 'a missing salt is replaced before startup; earlier tool pairing is explicitly marked as a gap',
+  },
 });
 
 /**
@@ -388,6 +442,16 @@ export interface AcpApi {
   trustEnvironment(names: readonly string[]): void;
   /** The ACP session id of the ferret's running agent: the `harnessConversation` a harness records after a start or resume. */
   session(ferret: string): Promise<string | undefined>;
+  /**
+   * The absolute path of the record file the Tail reads for this ferret: the session its agent has open now, else the newest
+   * one it left; `undefined` for a ferret that never ran here. Only for a harness's `tailFile`: never shown, never logged.
+   */
+  recordFile(ferret: string): Promise<string | undefined>;
+  /**
+   * Resolves when nothing more will be written to `file` (a path `recordFile` named) for this ferret: the agent that had it open
+   * has ended and every record it asked for is in the file. Immediately for a file no agent is writing. The caller bounds the wait.
+   */
+  written(ferret: string, file: string): Promise<void>;
   /** The ferret's transcript records, oldest first, newest `limit` of them: for a harness to build its `TranscriptReader` from. */
   records(ferret: string, limit: number): Promise<readonly AcpRecord[]>;
   /**
@@ -411,6 +475,21 @@ export interface AcpApi {
   ): Promise<Result<unknown, RpcFailure>>;
 }
 export const AcpPort = definePort<AcpApi>('acp');
+
+/**
+ * A harness's `tailFile` for a ferret on this runner. No runner on this daemon, or no file yet: no tail. It carries `settled`: the
+ * Tail asks it when the ferret LEAVES this file, so the final reply still in the runner's write queue is in it before it is read.
+ */
+export async function acpTailFile(
+  acp: AcpApi | undefined,
+  ferret: string,
+  format: string = ACP_RECORDS,
+): Promise<{ readonly file: string; readonly format: string; readonly settled: () => Promise<void> } | undefined> {
+  const file = await acp?.recordFile(ferret);
+  return acp === undefined || file === undefined
+    ? undefined
+    : { file, format, settled: async () => await acp.written(ferret, file).catch(() => undefined) };
+}
 export * from './transcript-reader.ts';
 export * from './harness-entry.ts';
 export * from './harness-quirks.ts';

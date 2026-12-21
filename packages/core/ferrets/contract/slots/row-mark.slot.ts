@@ -11,6 +11,11 @@ export interface FerretListRowMarkSlotProps {
    * a ferret whose record names none, and then a mark that needs an account draws nothing. Additive and optional.
    */
   readonly login?: string;
+  /**
+   * Draw only when it matters: a mark that is a measure of use (Usage's quota) draws nothing while every figure it
+   * would show is below this percent, and a chip once one reaches it. Absent: the mark always draws. Additive and optional.
+   */
+  readonly minPercent?: number;
 }
 
 export function isFerretListRowMarkSlotProps(props: unknown): props is FerretListRowMarkSlotProps {

@@ -446,7 +446,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     {
       resolve: async reference => {
         const ferret = await ferrets.get(reference as FerretId).catch(() => undefined);
-        return ferret === undefined ? undefined : { id: ferret.id, cwd: ferret.folder };
+        return ferret?.folder === undefined ? undefined : { id: ferret.id, cwd: ferret.folder };
       },
     },
     { now: nowMs },
@@ -817,7 +817,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     {
       resolve: async reference => {
         const ferret = await ferrets.get(reference as FerretId).catch(() => undefined);
-        return ferret === undefined ? undefined : { id: ferret.id, cwd: ferret.folder };
+        return ferret?.folder === undefined ? undefined : { id: ferret.id, cwd: ferret.folder };
       },
     },
     { now: nowMs },

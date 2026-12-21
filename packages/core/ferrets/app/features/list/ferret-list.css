@@ -19,6 +19,31 @@
   align-items: center;
   gap: var(--gap-xs);
   padding: 0 0 var(--gap-xs);
+  container-type: inline-size;
+  /* The strip's own type size: the thresholds below are in this `em`, so a bigger theme asks for more room. */
+  font-size: var(--text-xs);
+}
+/* THE COUNTS GIVE WAY BY THE ROOM THE STRIP HAS, never by a fixed width: the three labels (about 8em of type) plus the counts (one to three
+   glyphs each, `data-sbar-digits`) plus the segments' own padding and the ⋯ beside them. When that does not fit, the counts hide (their
+   numbers stay in each button's accessible name, "All, 103", and its tooltip), so no label runs past its button and the selected pill
+   never crowds a neighbour. */
+@container (max-width: calc(9.8em + 116px)) {
+  .fy-sbar__filters[data-sbar-digits='1'] .fy-sbar__seg .fy-sbar__count {
+    display: none;
+  }
+}
+@container (max-width: calc(11.4em + 116px)) {
+  .fy-sbar__filters[data-sbar-digits='2'] .fy-sbar__seg .fy-sbar__count {
+    display: none;
+  }
+}
+@container (max-width: calc(13em + 116px)) {
+  .fy-sbar__filters[data-sbar-digits='3'] .fy-sbar__seg .fy-sbar__count {
+    display: none;
+  }
+}
+.fy-sbar__filters .fy-sbar__segment {
+  padding: 0;
 }
 .fy-sbar__segment {
   display: flex;
@@ -88,12 +113,13 @@
   padding: var(--gap-xs) 0 0;
   border-top: var(--stroke-control) solid var(--border);
 }
-/* The door fills the footer, at a finger's height: the list is a narrow column, and a small button floating in the middle of it
-   reads as unfinished (owner, 10 Dec 2026: "shouldn't buttons be balanced when it's small, full width"). */
+/* The door fills the footer: the list is a narrow column, and a small button floating in the middle of it reads as unfinished
+   (owner, 10 Dec 2026: "shouldn't buttons be balanced when it's small, full width"). Its height is the style's control height
+   (compact, owner 20 Dec 2026), which the touch floor lifts to a finger's height on a phone. */
 .fy-sbar__footer .kt-btn {
   flex: 1 1 auto;
   justify-content: center;
-  min-height: 44px;
+  min-height: max(var(--control-h), var(--target-min));
 }
 .fy-sbar__empty {
   margin: 0;
@@ -129,9 +155,11 @@
   display: grid;
   grid-template-columns: 12px minmax(0, 1fr);
   align-items: center;
-  column-gap: 8px;
-  /* Two lines tall, so the corner is a real curve: the inline padding grows with the radius (ROUND-SAFE GEOMETRY, tokens/base-style.css). */
-  padding: var(--gap-sm) max(var(--gap-sm), calc(var(--radius-control-max) * 0.5));
+  column-gap: var(--gap-sm);
+  /* ONE line by default: the status dot, the title and its marks. The block padding is one small step, never a second line's worth;
+     the inline padding still grows with the radius so the corner is a real curve (ROUND-SAFE GEOMETRY, tokens/base-style.css). */
+  padding: var(--gap-xs) max(var(--gap-sm), calc(var(--radius-control-max) * 0.5));
+  min-height: max(var(--control-h-sm-desktop), var(--target-min));
   border: var(--stroke-control) solid transparent;
   border-radius: var(--radius-control);
   color: var(--fg-soft);
@@ -149,6 +177,7 @@
 }
 .fy-sbar__title {
   display: flex;
+  grid-column: 2;
   min-width: 0;
   align-items: center;
   gap: 6px;
@@ -156,6 +185,7 @@
 /* A list row's name is small and plain, like any list row (owner, 10 Dec 2026: "the name is too big"). The open row and a ferret that
    waits on you stand out by their fill and their count, not by a bigger or bolder name. */
 .fy-sbar__name {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   font-size: var(--text-sm);
@@ -179,10 +209,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* The directory: mono, the quietest ink, truncated from the LEFT so a worktree's own name survives. */
+/* The folder suffix (drawn only when it is not the group's own folder): mono, the quietest ink, after the title, truncated from
+   the LEFT so a worktree's own name survives. The title keeps its room first. */
 .fy-sbar__dir {
-  grid-column: 2;
+  /* Never squeezed to a stub: it keeps its whole folder name up to 40% of the line, and the TITLE gives way (ellipsis). */
+  flex: 0 0 auto;
   min-width: 0;
+  max-width: 40%;
   overflow: hidden;
   color: var(--faint, var(--muted));
   direction: rtl;
@@ -192,10 +225,13 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* Marks other plugins draw on a row (Usage's quota): their own line, quiet, under the directory. */
+/* Marks other plugins draw on a row (Usage's quota chip, only when high): inline at the end of the title line. */
 .fy-sbar__marks {
-  grid-column: 2;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
   min-width: 0;
+  margin-left: auto;
   font-size: var(--text-2xs);
 }
 .fy-sbar__marks:empty,
@@ -260,6 +296,13 @@
   font-size: var(--text-2xs);
   font-weight: var(--weight-strong);
 }
+/* The question a ferret waits on, as an icon on the title line (its words are the tooltip). */
+.fy-sbar__ask-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--accent);
+}
 .fy-sbar__ask {
   min-width: 0;
   overflow: hidden;
@@ -290,64 +333,105 @@
     transition: none;
   }
 }
-/* The ⋯ button is drawn only where the host provides a row menu; always on a coarse pointer, on hover elsewhere. */
-.fy-sbar__more {
-  position: absolute;
-  top: 4px;
-  right: 4px;
-  min-width: 28px;
-  min-height: 28px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--muted);
-  opacity: 0;
+/* THE ROW'S LINE AND ITS CONTROLS. A row is its LINE (the link and the three buttons that sit at its right edge) and, under it, its
+   sub-ferrets' list. The buttons are positioned against the LINE, never the whole row, so a parent's buttons can never cover a child's
+   row, and a hover on the line (not on a child) reveals them. Each control that is drawn takes its own WIDTH from the right edge, in
+   the order ⋯, pin, chevron; the link reserves exactly those widths, so the title and its marks (count, question, outdated, usage)
+   always end before the controls begin and nothing is drawn under one. A desktop control is 24px (WCAG 2.5.8) with 2px between;
+   on touch all three are the full 44px floor. */
+.fy-sbar__line {
+  --w-more: calc(var(--target-min) + 2px);
+  --w-pin: calc(var(--target-min) + 2px);
+  /* The chevron's slot is sized from what it RENDERS: the icon, its gap and the count's glyphs at this theme's own count size (a row's
+     number is 1 to 3 glyphs: "9", "99", "99+"), never below the 24px target. `--branch-n` is the glyph count. */
+  --branch-n: 1;
+  --w-branch: max(calc(var(--target-min) + 2px), calc(18px + var(--text-2xs) * 0.8 * var(--branch-n) + 4px));
+  --sbar-more: 0;
+  --sbar-pin: 0;
+  --sbar-branch: 0;
+  position: relative;
 }
-.fy-sbar__row:hover > .fy-sbar__more,
-.fy-sbar__more:focus-visible {
-  opacity: 1;
+.fy-sbar__line:has(> .fy-sbar__more) {
+  --sbar-more: 1;
 }
-@media (pointer: coarse) {
-  .fy-sbar__session {
-    min-height: var(--target-floor, 44px);
-  }
-  .fy-sbar__more {
-    min-width: var(--target-floor, 44px);
-    min-height: var(--target-floor, 44px);
-    top: 0;
-    right: 0;
-    opacity: 1;
-  }
+.fy-sbar__line:has(> .fy-sbar__pin) {
+  --sbar-pin: 1;
 }
-
-/* SUB-FERRETS, THE PIN BUTTON AND DENSITY. */
-/* A ferret with sub-ferrets: its chevron and count sit at the row's right edge, always drawn; the ⋯ and pin buttons
-   hover over the title to its left. The sub-ferrets are an indented list under the row. */
-.fy-sbar__session[data-sbar-branch] {
-  padding-right: 44px;
+.fy-sbar__line:has(> .fy-sbar__branch) {
+  --sbar-branch: 1;
 }
+.fy-sbar__line > .fy-sbar__session {
+  padding-right: calc(
+    var(--sbar-more) *
+    var(--w-more) +
+    var(--sbar-pin) *
+    var(--w-pin) +
+    var(--sbar-branch) *
+    var(--w-branch) +
+    2px
+  );
+}
+.fy-sbar__more,
 .fy-sbar__branch,
 .fy-sbar__pin {
   position: absolute;
-  top: 4px;
+  top: 50%;
   display: inline-flex;
-  min-width: 28px;
-  min-height: 28px;
+  min-height: var(--target-min);
   align-items: center;
   justify-content: center;
   gap: 2px;
+  padding: 0;
   border: 0;
   border-radius: var(--radius-control);
   background: transparent;
   color: var(--muted);
   font-size: var(--text-2xs);
+  transform: translateY(-50%);
 }
-.fy-sbar__branch {
-  right: 4px;
+.fy-sbar__more {
+  right: 2px;
+  min-width: var(--target-min);
 }
 .fy-sbar__pin {
-  right: 32px;
+  right: calc(var(--sbar-more) * var(--w-more) + 2px);
+  min-width: var(--target-min);
+}
+.fy-sbar__branch {
+  right: calc(var(--sbar-more) * var(--w-more) + var(--sbar-pin) * var(--w-pin) + 2px);
+  min-width: var(--target-min);
+}
+.fy-sbar__line:has(> .fy-sbar__branch[data-sbar-digits='2']) {
+  --branch-n: 2;
+}
+.fy-sbar__line:has(> .fy-sbar__branch[data-sbar-digits='3']) {
+  --branch-n: 3;
+}
+/* A narrow row (Accessible's big type in a 220px drawer): the title keeps its minimum before the chevron's NUMBER does, so the number goes
+   (the chevron stays, and its accessible name keeps the count) and the slot shrinks back to the chevron alone. */
+.fy-sbar__row {
+  container-type: inline-size;
+  container-name: fy-row;
+}
+@container fy-row (max-width: 240px) {
+  .fy-sbar__branch > span {
+    display: none;
+  }
+  .fy-sbar__line:has(> .fy-sbar__branch) {
+    --w-branch: calc(var(--target-min) + 2px);
+  }
+}
+/* The ⋯ and the pin are drawn on hover (and always on a coarse pointer; a pinned ferret's pin always). */
+.fy-sbar__more,
+.fy-sbar__pin {
   opacity: 0;
+}
+.fy-sbar__line:hover > .fy-sbar__more,
+.fy-sbar__line:hover > .fy-sbar__pin,
+.fy-sbar__more:focus-visible,
+.fy-sbar__pin:focus-visible,
+.fy-sbar__pin[aria-pressed='true'] {
+  opacity: 1;
 }
 .fy-sbar__pin[aria-pressed='true'] {
   color: var(--accent);
@@ -356,64 +440,150 @@
 .fy-sbar__pin[aria-pressed='true'] svg {
   fill: currentColor;
 }
-.fy-sbar__row:hover > .fy-sbar__pin,
-.fy-sbar__pin:focus-visible,
-.fy-sbar__pin[aria-pressed='true'] {
-  opacity: 1;
-}
-/* Beats `.fy-sbar__list ul` (no padding), which would flatten the nesting. The hover rules above use `>` so a parent's
-   hover reveals its own buttons, never its sub-ferrets'. */
+/* Beats `.fy-sbar__list ul` (no padding), which would flatten the nesting. */
 .fy-sbar__list .fy-sbar__children {
   padding: 0 0 0 14px;
 }
 @media (pointer: coarse) {
+  .fy-sbar__line {
+    --w-more: var(--target-floor, 44px);
+    --w-pin: var(--target-floor, 44px);
+    --w-branch: max(var(--target-floor, 44px), calc(18px + var(--text-2xs) * 0.8 * var(--branch-n) + 4px));
+  }
+  .fy-sbar__session {
+    min-height: var(--target-floor, 44px);
+  }
+  .fy-sbar__more,
   .fy-sbar__branch,
   .fy-sbar__pin {
-    min-width: var(--target-floor, 44px);
     min-height: var(--target-floor, 44px);
     top: 0;
+    transform: none;
   }
-  .fy-sbar__branch {
+  .fy-sbar__more {
     right: 0;
-  }
-  .fy-sbar__pin {
-    right: var(--target-floor, 44px);
+    min-width: var(--target-floor, 44px);
     opacity: 1;
   }
-  .fy-sbar__session[data-sbar-branch] {
-    padding-right: var(--target-floor, 44px);
+  .fy-sbar__pin {
+    right: calc(var(--sbar-more) * var(--w-more));
+    opacity: 1;
   }
-  /* THE TRAILING BUTTONS SIT BESIDE THE TITLE, NEVER OVER IT. Each one the row draws (the chevron, the pin, the ⋯) takes
-     one 44px slot from the right edge, in that order from the left, and the title keeps clear of all of them: a long
-     title ends in its own ellipsis before the pin, and the ⋯ is no longer hidden under the text. */
-  .fy-sbar__row {
-    --sbar-more: 0;
-    --sbar-pin: 0;
-    --sbar-branch: 0;
+  .fy-sbar__branch {
+    right: calc(var(--sbar-more) * var(--w-more) + var(--sbar-pin) * var(--w-pin));
   }
-  .fy-sbar__row:has(> .fy-sbar__more) {
-    --sbar-more: 1;
+  /* The house touch floor: every control is 44px each way (design-system.css `:root button`, `--target-floor`), and the row reserves all of it so
+     the three targets stay separate. The title keeps its minimum by the size-aware rule below (the count and the chevron's number go first). */
+  @container fy-row (max-width: 300px) {
+    .fy-sbar__branch > span {
+      display: none;
+    }
+    .fy-sbar__line:has(> .fy-sbar__branch) {
+      --w-branch: var(--target-floor, 44px);
+    }
   }
-  .fy-sbar__row:has(> .fy-sbar__pin) {
-    --sbar-pin: 1;
+  .fy-sbar__line > .fy-sbar__session {
+    padding-right: calc(
+      var(--sbar-more) *
+      var(--w-more) +
+      var(--sbar-pin) *
+      var(--w-pin) +
+      var(--sbar-branch) *
+      var(--w-branch) +
+      2px
+    );
   }
-  .fy-sbar__row:has(> .fy-sbar__branch) {
-    --sbar-branch: 1;
-  }
-  .fy-sbar__row > .fy-sbar__session {
-    padding-right: calc(var(--target-floor, 44px) * (var(--sbar-more) + var(--sbar-pin) + var(--sbar-branch)) + 4px);
-  }
-  .fy-sbar__row > .fy-sbar__pin {
-    right: calc(var(--target-floor, 44px) * var(--sbar-more));
-  }
-  .fy-sbar__row > .fy-sbar__branch {
-    right: calc(var(--target-floor, 44px) * (var(--sbar-more) + var(--sbar-pin)));
-  }
+}
+/* WHAT FITS ON THE TITLE LINE: each part hides only when IT does not fit in the space the parts before it left. The title line is a
+   wrapping flex row exactly one line tall with the overflow clipped; a part that does not fit wraps to a second line that is
+   never seen. The parts are packed in PRIORITY order (`order`): the title (never narrower than about eight letters; it grows to take
+   what is left), the count, the QUESTION ("needs you", so it outlasts everything below it), the outdated mark, the browser-page
+   mark, the usage chip, and last the folder name. No fixed width decides any of it. A plugin's mark (the slot's wrappers draw no box of
+   their own) is one item of this line, so the browser mark and the usage chip wrap on their own. */
+.fy-sbar__title {
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  gap: 0 4px;
+  overflow: hidden;
+  /* ONE line: the line's height, not a fixed number of pixels. */
+  height: calc(var(--text-sm) * 1.5);
+}
+/* The HEAD is the title, its count and the question as ONE non-wrapping unit: the three always share the first line, and the title is the
+   one part that gives way (it ellipsizes), so the question never drops under it in any theme. Its basis (about eight letters) is what
+   the parts after it must leave, or they wrap out of the line. */
+.fy-sbar__head {
+  display: flex;
+  /* ONE line, like the title: the count wraps out of it (clipped, never seen) when the core would fall under its minimum. */
+  height: calc(var(--text-sm) * 1.5);
+  flex-wrap: wrap;
+  align-content: flex-start;
+  overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
+  /* About nine letters of title plus the count and the question: sized in the row's own type, so a bigger theme asks for more. */
+  flex: 1 1 calc(var(--text-sm) * 5 + 38px);
+  align-items: center;
+  gap: 4px;
+  order: 0;
+}
+/* The core: the title and the question. Its basis is about eight letters of title plus the question, so the count after it stays
+   only while the title keeps that much; when it does not, the count is the part that goes. */
+.fy-sbar__core {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 calc(var(--text-sm) * 5 + 18px);
+  align-items: center;
+  gap: 4px;
+}
+.fy-sbar__head > .fy-sbar__unread {
+  flex: none;
+}
+.fy-sbar__core > .fy-sbar__name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+  /* The title line is exactly 1.5 of this type tall; a theme with a taller body line (Accessible's 1.6) must not outgrow it. */
+  line-height: 1.5;
+}
+.fy-sbar__core > .fy-sbar__ask-mark {
+  flex: none;
+}
+.fy-outdated-mark {
+  order: 3;
+}
+.fy-sbar__marks,
+.fy-sbar__marks .fy-slot,
+.fy-sbar__marks .fy-panel {
+  display: contents;
+}
+/* In priority order after the outdated mark: Relocate's "Moved to", the Browser page mark, then everything else (the usage chip). */
+.fy-sbar__marks .fy-panel > * {
+  order: 6;
+}
+.fy-sbar__marks .fy-panel > [data-moved-to] {
+  order: 4;
+}
+/* The words of "Moved to <machine>" are the lowest mark but the folder: the icon (its accessible name carries the words) survives where they hide. */
+.fy-sbar__marks .fy-panel > [data-moved-to-text] {
+  order: 8;
+}
+.fy-sbar__marks .fy-panel > .fy-browser-opened-mark {
+  order: 5;
+}
+.fy-sbar__dir {
+  order: 9;
+}
+/* The browser-page mark is a dot in a row (its words are its accessible name and its tooltip): the compact mark fits where "Browser page" would not. */
+.fy-sbar__marks .fy-browser-opened-mark {
+  font-size: 0;
+  gap: 0;
 }
 /* DENSITY (the device's `density`): full is the list as drawn above. Compact drops the folder and the marks (the title,
    the ferret and what it asks stay); minimal is one line, the title and its badge. */
 [data-sbar-density='compact'] .fy-sbar__session {
-  padding-block: 3px;
+  padding-block: 2px;
 }
 [data-sbar-density='compact'] .fy-sbar__dir,
 [data-sbar-density='compact'] .fy-sbar__marks {

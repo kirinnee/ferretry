@@ -233,6 +233,29 @@ describe('TranscriptReadService.logs', () => {
 describe('TranscriptReadService.messages', () => {
   const five = [row(10), row(20), row(30), row(40), row(50)];
 
+  it('names the Tail source id for a 22-hex harness file token on fork message pages', async () => {
+    const reads = service({
+      rows: five,
+      context: { ...CONTEXT, provenance: { ...CONTEXT.provenance, file: '0123456789abcdef012345' } },
+    });
+    should((await reads.messages('s1', undefined, 2)).identity).equal('0123456789abcdef');
+  });
+
+  it('names only a proved opaque file identity, never a path', async () => {
+    const reads = service({
+      rows: five,
+      context: {
+        ...CONTEXT,
+        provenance: {
+          ...CONTEXT.provenance,
+          file: '0123456789abcdef',
+        },
+      },
+    });
+    should((await reads.messages('s1', undefined, 2)).identity).equal('0123456789abcdef');
+    should((await service({ rows: five }).messages('s1', undefined, 2)).identity).be.undefined();
+  });
+
   it('should serve the first page from the start and hand back a continuation', async () => {
     // Arrange
     const reads = service({ rows: five });
@@ -994,6 +1017,21 @@ describe('renderTranscript image markers', () => {
 });
 
 describe('TranscriptReadService.logs image markers', () => {
+  it('binds log and turn image markers to the source id of a 22-hex harness file token', async () => {
+    const reads = service({
+      tail: {
+        kind: 'read',
+        file: '0123456789abcdef012345',
+        events: [
+          { kind: 'turn', harness: 'claude', role: 'system', state: 'started' } as TranscriptEvent,
+          shot({ data: 'AAAA', mediaType: 'image/png' }, at(4096, 300)),
+        ],
+      },
+    });
+    for (const turn of [undefined, 0])
+      should(await reads.logs('s1', 50, turn)).containEql('[fy-image 0123456789abcdef@4096.300.0 image/png]');
+  });
+
   const mask = (text: string): string => text.replace(/\d{4}/gu, '####');
   const masking: TranscriptReadRedactor = {
     redact: async text => mask(text),

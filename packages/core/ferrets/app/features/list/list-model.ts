@@ -174,6 +174,8 @@ export type GroupOf = (folder: string) => FerretListGroupKey | null;
  * names it, else its normalised folder named by the folder's base name.
  */
 export const groupOf = (ferret: ListedFerret, provided?: GroupOf): FerretListGroupKey => {
+  // No folder here: the ferrets on linked machines file together, under a key no folder path can be.
+  if (ferret.folder === undefined) return { key: 'linked-machines', name: 'on linked machines' };
   const registered = provided?.(ferret.folder);
   if (registered !== null && registered !== undefined) return registered;
   const key = normalizeFolder(ferret.folder);
@@ -312,7 +314,8 @@ const HOME_PREFIX = /^\/(?:home|Users)\/[^/]+(?=\/|$)/u;
  * The row's directory line: the folder the ferret runs in, with a home directory shortened to `~`. The list truncates
  * it from the LEFT, so the worktree's own name — the part that differs — stays.
  */
-export const ferretDirectory = (ferret: ListedFerret): string => ferret.folder.replace(HOME_PREFIX, '~');
+export const ferretDirectory = (ferret: ListedFerret): string =>
+  ferret.folder?.replace(HOME_PREFIX, '~') ?? `${ferret.machineFolder ?? ''} on a linked machine`;
 
 /**
  * The focus names a folder this daemon does not know: no registered project covers it and no ferret files under it. A
@@ -323,6 +326,28 @@ export const scopeIsStale = (ferrets: readonly ListedFerret[], scoped: FerretLis
   scoped.scope !== null &&
   scoped.groupOf(scoped.scope) === null &&
   !ferrets.some(ferret => groupOf(ferret, scoped.groupOf).key === scoped.scope);
+
+/**
+ * THE ROW'S FOLDER SUFFIX. The group heading already names the project, so a row says where it runs only when that
+ * differs: `null` when the ferret runs in the group's own folder, else its folder's own name (a worktree: `list-compact`);
+ * the whole path is the row's tooltip. A name, not a path, because the suffix shares a narrow line with the title and a
+ * path cut to a stub says nothing. A row outside any group (Pinned, Needs you) has no project to repeat, so it too names
+ * its folder.
+ */
+export const folderSuffix = (
+  ferret: Pick<ListedFerret, 'folder' | 'machineFolder'>,
+  groupPath?: string,
+): string | null => {
+  // A ferret on a linked machine has no folder here: the folder's name there is all there is to say.
+  if (ferret.folder === undefined) return ferret.machineFolder ?? null;
+  const folder = normalizeFolder(ferret.folder);
+  if (groupPath === undefined) return folder === '' ? null : folderBaseName(folder);
+  if (folder === normalizeFolder(groupPath)) return null;
+  return folderBaseName(folder);
+};
+
+/** The quota a row mentions only when it matters: percent used (5-hour or weekly) at or above this. */
+export const QUOTA_CHIP_FROM_PERCENT = 50;
 
 /**
  * What a row says of a ferret on a machine that cannot be reached: "Unreachable since 3:42 PM" (the day too, when it was

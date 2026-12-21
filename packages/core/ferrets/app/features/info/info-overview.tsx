@@ -1,6 +1,7 @@
 /** Info › Overview: who this ferret is, where it works, where it came from. */
 
 import { GitBranch, Pencil } from 'lucide-react';
+import { ferretDirectory } from '../list/list-model.ts';
 import type { FerretSummary } from '../../../contract/index.ts';
 import { displayCallsign } from '../../lib/callsign.ts';
 import type { ClipboardWriter } from '../../ui.ts';
@@ -112,8 +113,14 @@ export function InfoOverview({
             <span data-info-project={project}>{projectName}</span>
           )}
         </InfoRow>
-        <InfoRow copy={ferret.folder} hint={INFO_HINT.folder} label="Folder" mono write={write}>
-          {ferret.folder}
+        <InfoRow
+          copy={ferret.folder ?? ferretDirectory(ferret)}
+          hint={INFO_HINT.folder}
+          label="Folder"
+          mono
+          write={write}
+        >
+          {ferret.folder ?? ferretDirectory(ferret)}
         </InfoRow>
         {tree.kind === 'worktree' ? (
           <InfoRow copy={tree.path} hint={INFO_HINT.worktree} label="Worktree" mono write={write}>

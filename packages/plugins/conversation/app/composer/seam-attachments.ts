@@ -74,6 +74,12 @@ export const loadTranscriptImageBlob = async (
 
 /** Why an image is not on screen, in words a reader can act on. Never echoes a daemon path or message. */
 export const transcriptImageErrorMessage = (error: unknown): string => {
+  if (
+    error !== null &&
+    typeof error === 'object' &&
+    (error as { readonly code?: unknown }).code === 'image_source_changed'
+  )
+    return 'in an earlier file of this conversation';
   const status =
     error !== null && typeof error === 'object' ? (error as { readonly status?: unknown }).status : undefined;
   if (status === 404) return 'no longer in the transcript';

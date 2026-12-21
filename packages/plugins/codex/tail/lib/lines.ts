@@ -2,6 +2,8 @@
 interface RolloutLine {
   readonly text: string;
   readonly offset: number;
+  /** The line's own bytes, its newline not counted. */
+  readonly length: number;
 }
 
 export interface SplitLines {
@@ -17,7 +19,7 @@ export function splitLines(bytes: Uint8Array): SplitLines {
   let begin = 0;
   for (let newline = bytes.indexOf(0x0a, begin); newline >= 0; newline = bytes.indexOf(0x0a, begin)) {
     const text = decoder.decode(bytes.subarray(begin, newline));
-    if (text.trim() !== '') lines.push({ text, offset: begin });
+    if (text.trim() !== '') lines.push({ text, offset: begin, length: newline - begin });
     begin = newline + 1;
   }
   return { lines, consumed: begin };

@@ -158,16 +158,7 @@ export const KEPT_ROUTES: readonly KeptRoute[] = [
       title: 'the roll-up is kept on the device and is no longer noStore, with its at-rest reason written beside it',
     },
   },
-  {
-    table: 'route',
-    key: 'GET /v1/ferrets/:ferretId/log-page',
-    reason:
-      'the transcript tail (the redacted transcript as the chat shows it, tool rows and the words of sent messages included; never a question, prompt, input request, attachment or image); the app holds it sealed per machine (AES-GCM, non-extractable key), wipes it on unpair, 4403, a changed standing and a grant refusal, and draws it before the daemon answers',
-    proof: {
-      file: 'packages/plugins/conversation/tests/unit/manifest.test.ts',
-      title: 'only the transcript tail is held on the device: no other Conversation read is keep:true (perf PR 5)',
-    },
-  },
+
   {
     table: 'route',
     key: 'GET /v1/ferrets/:ferretId/sends',
