@@ -333,3 +333,109 @@ describe('a pair the status would not show exactly as it is', () => {
     expect(lastSaved(ports)).toBe(JSON.stringify({ icons: {} }));
   });
 });
+
+describe('a page the worker withheld its icon from', () => {
+  const flush = async (): Promise<void> => {
+    for (let n = 0; n < 12; n += 1) await new Promise(resolve => setTimeout(resolve, 0));
+  };
+
+  it('neither persists a fresh icon nor falls back to a remembered one', async () => {
+    const ports = fake();
+    const memory = new IconMemory(ports);
+    memory.remember('https://a.test', ICON);
+    await flush();
+    const saves = ports.saves.length;
+    const withheld = { id: '1', url: 'https://a.test/login', incognito: false, faviconWithheld: true };
+    const out = (await withRememberedIcons(
+      { pages: [withheld, { ...withheld, id: '2', favicon: OTHER }] },
+      memory,
+    )) as {
+      pages: Record<string, unknown>[];
+    };
+    await flush();
+    expect(out.pages[0]).not.toHaveProperty('favicon');
+    expect(out.pages[0]).not.toHaveProperty('faviconWhy');
+    // Its own icon is not written (the stored one for the origin is left as it was).
+    expect(memory.recall('https://a.test')).toBe(ICON);
+    expect(ports.saves.length).toBe(saves);
+    expect(JSON.stringify(ports.saves)).not.toContain(OTHER);
+  });
+});
+
+describe('a save that fails', () => {
+  const profile = { incognito: false };
+  const flush = async (): Promise<void> => {
+    for (let n = 0; n < 20; n += 1) await new Promise(resolve => setTimeout(resolve, 2));
+  };
+  const SECRET = ICON.slice(42, 54);
+  const timers = (delaysMs: readonly number[]) => ({
+    delaysMs,
+    after: (ms: number, run: () => void) => void setTimeout(run, ms),
+  });
+
+  /** A port whose saves can be made to fail, remembering the last document that really got written. */
+  function flaky() {
+    const state = { fail: false, attempts: 0, file: undefined as unknown };
+    const ports: IconMemoryPorts = {
+      load: async () => undefined,
+      save: async document => {
+        state.attempts += 1;
+        if (state.fail) throw new Error('disk full');
+        state.file = document;
+      },
+    };
+    return { state, ports };
+  }
+
+  it('keeps the sanitized rewrite pending: another status for the same denied icon leaves the file clean', async () => {
+    const { state, ports } = flaky();
+    let learned = false;
+    const memory = new IconMemory(
+      ports,
+      async pairs => pairs.map(([, icon]) => !learned || !icon.includes(SECRET)),
+      timers([]),
+    );
+    await withRememberedIcons({ pages: [{ id: '1', url: 'https://a.test/', ...profile, favicon: ICON }] }, memory);
+    await flush();
+    expect(JSON.stringify(state.file)).toContain(ICON);
+    learned = true;
+    state.fail = true;
+    const denied = { pages: [{ id: '2', url: 'https://a.test/again', ...profile, favicon: ICON }] };
+    await withRememberedIcons(denied, memory);
+    await flush();
+    // The save failed: the file still holds it, and memory has already let go of it.
+    expect(JSON.stringify(state.file)).toContain(ICON);
+    expect(memory.recall('https://a.test')).toBeUndefined();
+    state.fail = false;
+    await withRememberedIcons(denied, memory);
+    await flush();
+    expect(JSON.stringify(state.file)).not.toContain(SECRET);
+    expect(JSON.stringify(state.file)).not.toContain('a.test');
+  });
+
+  it('is retried on its own after a delay, a bounded number of times', async () => {
+    const { state, ports } = flaky();
+    const memory = new IconMemory(ports, undefined, timers([1, 1]));
+    state.fail = true;
+    memory.remember('https://a.test', ICON);
+    await flush();
+    // One try and two retries, then it waits for the next status instead of looping.
+    expect(state.attempts).toBe(3);
+    state.fail = false;
+    memory.forget('https://nothing-here.test');
+    await flush();
+    expect(state.attempts).toBe(4);
+    expect(JSON.stringify(state.file)).toContain(ICON);
+  });
+
+  it('is retried by the timer and the file is written once the disk works again', async () => {
+    const { state, ports } = flaky();
+    const memory = new IconMemory(ports, undefined, timers([1, 1, 1]));
+    state.fail = true;
+    memory.remember('https://a.test', ICON);
+    await new Promise(resolve => setTimeout(resolve, 2));
+    state.fail = false;
+    await flush();
+    expect(JSON.stringify(state.file)).toContain(ICON);
+  });
+});

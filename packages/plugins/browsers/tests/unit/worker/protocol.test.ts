@@ -107,6 +107,20 @@ describe('browser worker snapshots', () => {
       ]);
     });
 
+    it('should show no icon and no reason for a page the worker withheld it from, whatever else the page carries', () => {
+      should(
+        favicons([
+          { ...page('p0'), favicon: icon, faviconWithheld: true },
+          { ...page('p1'), faviconWhy: 'unavailable', faviconWithheld: true },
+          { ...page('p2'), favicon: icon, faviconWithheld: false },
+        ]),
+      ).deepEqual([
+        [undefined, undefined],
+        [undefined, undefined],
+        [icon, undefined],
+      ]);
+    });
+
     it('should drop anything that is not exactly a checked raster data URL, and never fail the status for it', () => {
       should(
         favicons([

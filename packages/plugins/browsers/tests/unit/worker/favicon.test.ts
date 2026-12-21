@@ -316,6 +316,21 @@ describe('which addresses the page names, and which picture is taken from what C
   });
 });
 
+describe('what the worker says of a page whose context holds a sensitive value', () => {
+  it('is a withheld flag and no reading at all, and the reading is not even looked for', async () => {
+    const { iconOfPage } = await import('../../../daemon/worker/favicon.ts');
+    let looked = 0;
+    const reading = () => {
+      looked += 1;
+      return { favicon: 'data:image/png;base64,AAAA' };
+    };
+    expect(iconOfPage(true, reading)).toEqual({ faviconWithheld: true });
+    expect(looked).toBe(0);
+    expect(iconOfPage(false, reading)).toEqual({ favicon: 'data:image/png;base64,AAAA' });
+    expect(looked).toBe(1);
+  });
+});
+
 describe('the expression the worker runs inside the page', () => {
   it('resolves each explicit icon link on the document’s base, and names no implicit address', () => {
     expect(FAVICON_LOCATE).toContain('document.baseURI');

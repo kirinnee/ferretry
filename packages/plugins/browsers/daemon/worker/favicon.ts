@@ -179,6 +179,20 @@ export function dataIconReading(href: string): FaviconReading {
     : readingOfBytes(Uint8Array.from(Buffer.from(match[1] ?? '', 'base64')));
 }
 
+/** A page's icon reading as it crosses the worker boundary: `faviconWithheld` says the worker deliberately sent none (see {@link iconOfPage}). */
+export type FaviconAnswer = FaviconReading & { readonly faviconWithheld?: true };
+
+/**
+ * What the worker says of a page's icon. A page whose context holds ANY worker-local sensitive value (the capture masks: a
+ * password or one-time code typed in a native field) gets no icon at all, however valid, because the daemon's redaction only
+ * knows its own values and a checked picture is attacker-chosen text. The decision crosses the worker boundary as
+ * `faviconWithheld`, so the daemon neither persists nor falls back to a remembered icon for that page. The reading is not even
+ * looked for then.
+ */
+export function iconOfPage(holdsSensitive: boolean, reading: () => FaviconReading): FaviconAnswer {
+  return holdsSensitive ? { faviconWithheld: true } : reading();
+}
+
 /** What Chrome already fetched at one icon address, as the worker kept it. */
 export interface SeenIcon {
   /** The body (at most {@link FAVICON_MAX_BYTES} bytes), or none when it was larger. */

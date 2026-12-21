@@ -97,6 +97,8 @@ function faviconOf(page: Readonly<Record<string, unknown>>): {
   readonly favicon?: string;
   readonly faviconWhy?: FaviconWhy;
 } {
+  // The worker deliberately sent no icon for this page (a sensitive value is held in its context): whatever else it says, none.
+  if (page['faviconWithheld'] === true) return {};
   const favicon = faviconUrlOf(page['favicon']);
   if (favicon !== undefined) return { favicon };
   const why = faviconWhyOf(page['faviconWhy']);

@@ -27,8 +27,17 @@ import { FAVICON_MAX_URL_CHARS, faviconUrlOf } from './favicon.ts';
  */
 export const ICON_MEMORY_MAX_ORIGINS = 500;
 
+/** How long to wait before each retry of a save that failed; after the last one the rewrite stays pending until the next status touches the memory. */
+export const ICON_MEMORY_RETRY_MS = [1_000, 5_000, 30_000] as const;
+
 /** The redaction decision for pairs of (origin, icon): one verdict each, true when the status would show both unchanged. */
 export type IconAdmission = (pairs: readonly (readonly [string, string])[]) => Promise<readonly boolean[]>;
+
+/** How a failed save is tried again: the delays, and the clock that runs them (the daemon's `kernel.clock.after`; no timer without one). */
+export interface IconRetry {
+  readonly delaysMs: readonly number[];
+  after(delayMs: number, run: () => void): unknown;
+}
 
 /** Where the memory is kept: the file adapter in production, a fake in a test. */
 export interface IconMemoryPorts {
@@ -74,6 +83,8 @@ export class IconMemory {
   readonly #loaded: Promise<void>;
   #dirty = false;
   #saving = false;
+  #failures = 0;
+  #retrying = false;
 
   /**
    * `admit` is the redaction decision for origin / icon pairs: for each, true when the status would show both exactly as they
@@ -82,6 +93,7 @@ export class IconMemory {
   constructor(
     private readonly ports: IconMemoryPorts,
     private readonly admit: IconAdmission = async pairs => pairs.map(() => true),
+    private readonly retry: IconRetry = { delaysMs: ICON_MEMORY_RETRY_MS, after: () => undefined },
   ) {
     this.#loaded = this.#load();
   }
@@ -103,9 +115,9 @@ export class IconMemory {
 
   /** `origin` is forgotten (and so out of the file at the next save). */
   forget(origin: string): void {
-    if (!this.#icons.delete(origin)) return;
-    this.#dirty = true;
-    void this.#flush();
+    // Already gone from memory but a rewrite is still pending (a save failed): the file may still hold it, so try again now.
+    if (this.#icons.delete(origin)) this.#dirty = true;
+    if (this.#dirty) void this.#flush();
   }
 
   /** Resolves once the saved memory has been read (never rejects). */
@@ -165,9 +177,29 @@ export class IconMemory {
         entries.forEach(([origin, icon], index) => {
           if (verdicts[index] !== true && this.#icons.get(origin) === icon) this.#icons.delete(origin);
         });
-        await this.ports
+        const saved = await this.ports
           .save({ icons: Object.fromEntries(entries.filter((_entry, index) => verdicts[index] === true)) })
-          .catch(() => undefined);
+          .then(
+            () => true,
+            () => false,
+          );
+        if (saved) {
+          this.#failures = 0;
+          continue;
+        }
+        // The file was NOT rewritten, so what was dropped from memory may still be in it: the rewrite stays pending (dirty) until a
+        // save succeeds, retried after a growing delay a bounded number of times, and by any later status that touches the memory.
+        this.#dirty = true;
+        const delay = this.retry.delaysMs[this.#failures];
+        this.#failures += 1;
+        if (delay !== undefined && !this.#retrying) {
+          this.#retrying = true;
+          this.retry.after(delay, () => {
+            this.#retrying = false;
+            void this.#flush();
+          });
+        }
+        break;
       }
     } finally {
       this.#saving = false;
@@ -177,6 +209,7 @@ export class IconMemory {
 
 interface PageRecord {
   readonly url?: unknown;
+  readonly faviconWithheld?: unknown;
   readonly incognito?: unknown;
   readonly favicon?: unknown;
   readonly faviconWhy?: unknown;
@@ -197,6 +230,8 @@ export async function withRememberedIcons(raw: unknown, memory: IconMemory): Pro
 async function withRememberedIcon(item: unknown, memory: IconMemory): Promise<unknown> {
   if (typeof item !== 'object' || item === null) return item;
   const page = item as PageRecord;
+  // The worker withheld this page's icon (a sensitive value is held in its context): nothing is remembered, nothing is recalled.
+  if (page.faviconWithheld === true) return item;
   const origin = page.incognito === false ? originOf(page.url) : undefined;
   if (origin === undefined) return item;
   const own = faviconUrlOf(page.favicon);

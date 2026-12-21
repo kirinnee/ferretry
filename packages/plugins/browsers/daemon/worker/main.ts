@@ -94,7 +94,7 @@ import { CastRearm } from './cast-rearm.ts';
 import { readFaviconVia } from './adapters/favicon-read.ts';
 import type { SeenIcons } from './adapters/favicon-seen.ts';
 import { openIconWatch } from './adapters/favicon-watch.ts';
-import { FaviconCache, type FaviconReading } from './favicon.ts';
+import { FaviconCache, type FaviconReading, iconOfPage } from './favicon.ts';
 import { browserPageId } from '../pages/page-id.ts';
 
 const endpoint = process.argv[2];
@@ -817,7 +817,7 @@ async function snapshot(focus: Page, extra: Readonly<Record<string, unknown>> = 
           url: displayUrl(item.url() || 'about:blank', item),
           title: capture.masks(item).text(title).slice(0, MAX_TITLE_CHARS),
           ...challenge,
-          ...faviconOf(item),
+          ...iconOfPage(capture.masks(item).holdsAny(), () => faviconOf(item)),
         };
       } catch {
         return { ...identity, url: 'about:blank', title: '[capture withheld]' };
