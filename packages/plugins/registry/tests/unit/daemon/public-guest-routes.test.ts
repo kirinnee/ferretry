@@ -2,6 +2,7 @@ import { expect, it } from 'bun:test';
 import { publicGuestRoutes } from '../../../daemon/lib/registry-public/routes.ts';
 import { GuestBudget } from '../../../daemon/lib/registry-public/budget.ts';
 import { rig, SKILL_PATH } from '../shared-registries/support.ts';
+import { PublicReadBusy } from '../../../daemon/lib/shared-registries/refusal.ts';
 
 it('binds reads to one registry and stops at thirty requests per source', async () => {
   const r = await rig();
@@ -168,5 +169,60 @@ it('refuses an answer larger than a guest may be sent', async () => {
   await expect(route.handle(guestContext(id, 's') as never)).rejects.toMatchObject({
     status: 413,
     code: 'guest_response_too_large',
+  });
+});
+
+it('counts a guest answer in encoded bytes, not UTF-16 units, and refuses a source past its byte budget', async () => {
+  const r = await rig();
+  const { id } = await r.service.create({ name: 'Public' });
+  await r.service.setVisibility(id, 'public');
+  const registries = {
+    ...r.service,
+    publicRegistry: r.service.publicRegistry.bind(r.service),
+    publicManifestRevision: r.service.publicManifestRevision.bind(r.service),
+    publicManifest: async () => ({ manifest: { revision: 1 }, padding: '€'.repeat(1_500_000) }) as never,
+  };
+  const manifest = publicGuestRoutes({ budget: new GuestBudget(), now: () => 0, registries })[0]!;
+  // 1.5M euro signs are 1.5M UTF-16 units (under the 4 MiB cap by `length`) but 4.5M encoded bytes (over it).
+  await expect(manifest.handle(guestContext(id, 's') as never)).rejects.toMatchObject({
+    status: 413,
+    code: 'guest_response_too_large',
+  });
+  const small = {
+    ...registries,
+    publicManifest: async () => ({ manifest: { revision: 1 }, p: 'x'.repeat(3_000_000) }) as never,
+  };
+  const budget = new GuestBudget({
+    perSource: 1_000,
+    perRegistry: 1_000,
+    windowMs: 60_000,
+    maxSources: 16,
+    bytesPerSource: 5_000_000,
+  });
+  const routes = publicGuestRoutes({ budget, now: () => 0, registries: small });
+  expect((await routes[0]!.handle(guestContext(id, 's') as never)).status).toBe(200);
+  expect((await routes[0]!.handle(guestContext(id, 's') as never)).status).toBe(200);
+  await expect(routes[0]!.handle(guestContext(id, 's') as never)).rejects.toMatchObject({
+    status: 429,
+    code: 'guest_rate_limited',
+  });
+});
+
+it('tells a guest to retry when the registry is too busy to compute its answer', async () => {
+  const r = await rig();
+  const { id } = await r.service.create({ name: 'Public' });
+  await r.service.setVisibility(id, 'public');
+  const registries = {
+    ...r.service,
+    publicRegistry: r.service.publicRegistry.bind(r.service),
+    publicManifestRevision: r.service.publicManifestRevision.bind(r.service),
+    publicManifest: async () => {
+      throw new PublicReadBusy();
+    },
+  };
+  const manifest = publicGuestRoutes({ budget: new GuestBudget(), now: () => 0, registries: registries as never })[0]!;
+  await expect(manifest.handle(guestContext(id, 's') as never)).rejects.toMatchObject({
+    status: 503,
+    code: 'guest_busy',
   });
 });

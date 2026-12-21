@@ -51,3 +51,25 @@ it('names a direct IPv6 source by its /64, so one subscriber is one source howev
   expect(guestSourceOf(at('tunnel', 'tunnel') as never)).toBe('tunnel');
   expect(guestSourceOf({ arrival: { kind: 'carried', carrier: 'direct' } } as never)).toBe('direct');
 });
+
+it('holds a source and a registry to their encoded bytes, however few requests carry them', () => {
+  const budget = new GuestBudget({
+    perSource: 1_000,
+    perRegistry: 1_000,
+    windowMs: 60_000,
+    maxSources: 16,
+    bytesPerSource: 100,
+    bytesPerRegistry: 150,
+  });
+  expect(budget.take('r', 'a', 0)).toBe(true);
+  budget.charge('r', 'a', 100, 0);
+  // One source has had its bytes; another source of the same registry has not.
+  expect(budget.take('r', 'a', 1)).toBe(false);
+  expect(budget.take('r', 'b', 1)).toBe(true);
+  budget.charge('r', 'b', 60, 1);
+  // The registry as a whole is now past its own.
+  expect(budget.take('r', 'c', 2)).toBe(false);
+  expect(budget.take('other', 'c', 2)).toBe(true);
+  // A window that ended forgets its bytes.
+  expect(budget.take('r', 'a', 60_000)).toBe(true);
+});

@@ -11,13 +11,22 @@ export interface GuestBudgetLimits {
   readonly windowMs: number;
   /** The most sources remembered at once; past it every new source shares one overflow bucket. */
   readonly maxSources: number;
+  /**
+   * The most ENCODED bytes (UTF-8, not UTF-16 units) one source, and one registry across all sources, may be sent in a
+   * window. Absent: {@link DEFAULT_BYTE_LIMITS}. Requests are counted too, but one request can be 4 MiB.
+   */
+  readonly bytesPerSource?: number;
+  readonly bytesPerRegistry?: number;
 }
 const DEFAULT_LIMITS: GuestBudgetLimits = { perSource: 30, perRegistry: 120, windowMs: 60_000, maxSources: 1_024 };
+/** 16 MiB a minute to one source and 64 MiB a minute to one registry: a few large items, not a download loop. */
+const DEFAULT_BYTE_LIMITS = { bytesPerSource: 16 * 1024 * 1024, bytesPerRegistry: 64 * 1024 * 1024 };
 const OVERFLOW = '*overflow*';
 
 interface Window {
   at: number;
   count: number;
+  bytes: number;
 }
 
 export class GuestBudget {
@@ -33,14 +42,25 @@ export class GuestBudget {
     return this.#sources.size;
   }
 
-  /** Spends one request from the source's window and the registry's. Nothing is spent when either is used up. */
+  /**
+   * Spends one request from the source's window and the registry's. Nothing is spent when either is used up — requests
+   * or bytes already sent (see {@link charge}).
+   */
   take(registryId: string, source: string, now: number): boolean {
     const bySource = this.#window(this.#sources, source, now, true);
     const byRegistry = this.#window(this.#registries, registryId, now, false);
     if (bySource.count >= this.#limits.perSource || byRegistry.count >= this.#limits.perRegistry) return false;
+    if (bySource.bytes >= (this.#limits.bytesPerSource ?? DEFAULT_BYTE_LIMITS.bytesPerSource)) return false;
+    if (byRegistry.bytes >= (this.#limits.bytesPerRegistry ?? DEFAULT_BYTE_LIMITS.bytesPerRegistry)) return false;
     bySource.count += 1;
     byRegistry.count += 1;
     return true;
+  }
+
+  /** Counts the encoded bytes of an answer that was sent, against the source's window and the registry's. */
+  charge(registryId: string, source: string, bytes: number, now: number): void {
+    this.#window(this.#sources, source, now, true).bytes += bytes;
+    this.#window(this.#registries, registryId, now, false).bytes += bytes;
   }
 
   #window(map: Map<string, Window>, key: string, now: number, bounded: boolean): Window {
@@ -50,7 +70,7 @@ export class GuestBudget {
       for (const [other, window] of map) if (now - window.at >= this.#limits.windowMs) map.delete(other);
       if (map.size >= this.#limits.maxSources) return this.#window(map, OVERFLOW, now, false);
     }
-    const fresh = { at: now, count: 0 };
+    const fresh = { at: now, count: 0, bytes: 0 };
     map.set(key, fresh);
     return fresh;
   }

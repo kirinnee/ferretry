@@ -10,7 +10,7 @@ import {
 } from '@ferretry/kernel/contract';
 import { SharedRegistryItemIdSchema } from '../boundary.ts';
 import type { SharedRegistryService } from '../shared-registries/service.ts';
-import { RegistryRefusal } from '../shared-registries/refusal.ts';
+import { PublicReadBusy, RegistryRefusal } from '../shared-registries/refusal.ts';
 import { memberFailure } from '../registry-members/shared-routes.ts';
 import { guestSourceOf, type GuestBudget } from './budget.ts';
 
@@ -61,16 +61,21 @@ export function publicGuestRoutes(deps: {
       // on the registry file. A stranger past its budget costs a counter and nothing else.
       if (registryId === undefined || context.holder !== `guest:${registryId}`)
         throw new ApiError(404, 'there is no such registry', 'registry_unknown');
-      if (!deps.budget.take(registryId, guestSourceOf(context.request), deps.now()))
+      const source = guestSourceOf(context.request);
+      if (!deps.budget.take(registryId, source, deps.now()))
         throw new ApiError(429, 'Too many requests from here. Try again in a minute.', 'guest_rate_limited');
       if (!(await deps.registries.publicRegistry(registryId)))
         throw new ApiError(404, 'there is no such registry', 'registry_unknown');
       try {
         const response = await read(context, registryId);
-        if (response.body.length + (response.bytes?.byteLength ?? 0) > MAX_GUEST_RESPONSE_BYTES)
+        // ENCODED bytes, not UTF-16 units: a body of multi-byte text is longer on the wire than its `length`.
+        const sent = new TextEncoder().encode(response.body).byteLength + (response.bytes?.byteLength ?? 0);
+        if (sent > MAX_GUEST_RESPONSE_BYTES)
           throw new ApiError(413, 'That answer is larger than a public guest may be sent.', 'guest_response_too_large');
+        deps.budget.charge(registryId, source, sent, deps.now());
         return response;
       } catch (error) {
+        if (error instanceof PublicReadBusy) throw new ApiError(503, error.message, 'guest_busy');
         if (
           error instanceof RegistryRefusal &&
           (error.refusal === 'item_unknown' || error.refusal === 'item_withdrawn')

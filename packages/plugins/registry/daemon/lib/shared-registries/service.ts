@@ -130,12 +130,17 @@ import type {
   McpDirectory,
   SkillDirectory,
 } from './ports.ts';
-import { RegistryRefusal } from './refusal.ts';
+import { PublicReadBusy, RegistryRefusal } from './refusal.ts';
 import type { SkillTreePort } from './skill-source.ts';
 import { UndoLedger } from './undo-ledger.ts';
 /** How long a signed answer made for guests is reused: a cap, since every write drops them sooner. */
 const PUBLIC_ANSWER_TTL_MS = 60_000;
 const MAX_PUBLIC_ANSWERS = 256;
+/** How many cache misses a guest's reads may compute at once, and how many may wait; past both, a guest is told to retry. */
+const GUEST_READ_CONCURRENCY = 2;
+const GUEST_READ_QUEUE = 16;
+/** How many times a guest read is redone because a write superseded it before the answer was given. */
+const GUEST_READ_ATTEMPTS = 3;
 export interface SharedRegistryDeps {
   readonly guests?: { closeRegistry(registryId: string): void };
   readonly documents: RegistryDocumentStore;
@@ -613,8 +618,12 @@ export class SharedRegistryService {
     for (const registry of document.registries) if (registry.visibility === 'public') this.#publicIds.add(registry.id);
   }
 
+  /**
+   * Whether a guest may be seated for this registry, from the committed snapshot (see {@link #committed}): a handshake
+   * never reads and validates the registries file itself, so a flood of strangers costs one read a minute, not one each.
+   */
   async publicRegistry(registryId: string): Promise<boolean> {
-    return (await this.#document()).registries.some(
+    return (await this.#committed()).registries.some(
       registry => registry.id === registryId && registry.visibility === 'public',
     );
   }
@@ -1239,8 +1248,7 @@ export class SharedRegistryService {
     return parsed.data;
   }
 
-  async #public(registryId: string, itemId?: string): Promise<RegistryDocument> {
-    const document = await this.#document();
+  #publicIn(document: RegistryDocument, registryId: string, itemId?: string): RegistryDocument {
     const registry = document.registries.find(
       registry => registry.id === registryId && registry.visibility === 'public',
     );
@@ -1271,53 +1279,128 @@ export class SharedRegistryService {
     this.#publicAnswers.set(key, { at: this.deps.now(), signed });
   }
 
-  /** The revision a guest's manifest would be signed at, from a plain read: no write queue and no signing. */
+  /** The revision a guest's manifest would be signed at, from the committed snapshot: no write queue and no signing. */
   async publicManifestRevision(registryId: string): Promise<number> {
-    return findRegistry(await this.#public(registryId), registryId).revision;
+    const document = this.#publicIn(await this.#committed(), registryId);
+    return findRegistry(document, registryId).revision;
   }
 
   publicManifest(registryId: string): Promise<SignedRegistryManifest> {
     const key = `manifest:${registryId}`;
     const held = this.#publicAnswer<SignedRegistryManifest>(key);
     if (held !== undefined && this.publicRegistryNow(registryId)) return Promise.resolve(held);
-    return this.#serially(async () => {
-      const again = this.#publicAnswer<SignedRegistryManifest>(key);
-      if (again !== undefined && this.publicRegistryNow(registryId)) return again;
-      const generation = this.#documentGeneration;
+    return this.#guestRead(key, true, async document => {
       const identity = await this.#identity();
-      const document = await this.#public(registryId);
+      this.#publicIn(document, registryId);
       const chosen = new Set(document.items.filter(item => item.kind !== 'plugin').map(item => item.itemId));
-      const signed = await this.#signedManifest(
-        document,
-        identity,
-        findRegistry(document, registryId),
-        chosen,
-        'public',
-      );
-      this.#rememberPublicAnswer(key, generation, signed);
-      return signed;
+      return await this.#signedManifest(document, identity, findRegistry(document, registryId), chosen, 'public');
     });
   }
 
   async publicVersionsRevision(registryId: string, itemId: string): Promise<number> {
-    await this.#public(registryId, itemId);
-    return await this.versionsRevision(registryId, itemId);
+    const document = this.#publicIn(await this.#committed(), registryId, itemId);
+    return this.#versionsRevisionIn(document, registryId, itemId);
   }
 
-  async publicVersions(registryId: string, itemId: string): Promise<SignedRegistryItemVersions> {
-    await this.#public(registryId, itemId);
+  publicVersions(registryId: string, itemId: string): Promise<SignedRegistryItemVersions> {
     const key = `versions:${registryId}:${itemId}`;
     const held = this.#publicAnswer<SignedRegistryItemVersions>(key);
-    if (held !== undefined) return held;
-    const generation = this.#documentGeneration;
-    const signed = await this.signedVersions(registryId, itemId);
-    this.#rememberPublicAnswer(key, generation, signed);
-    return signed;
+    if (held !== undefined && this.publicRegistryNow(registryId)) return Promise.resolve(held);
+    return this.#guestRead(key, true, async document => {
+      const identity = await this.#identity();
+      this.#publicIn(document, registryId, itemId);
+      return await this.#signVersions(document, identity, registryId, itemId);
+    });
   }
 
-  async publicItem(registryId: string, itemId: string, version: number): Promise<SharedRegistryItem> {
-    await this.#public(registryId, itemId);
-    return await this.frozenItem(registryId, itemId, version);
+  /** One frozen version a guest asked for. Coalesced and bounded like the signed answers, never kept (an item is large). */
+  publicItem(registryId: string, itemId: string, version: number): Promise<SharedRegistryItem> {
+    return this.#guestRead(`item:${registryId}:${itemId}:${String(version)}`, false, async document => {
+      this.#publicIn(document, registryId, itemId);
+      return await this.#frozenIn(document, registryId, itemId, version);
+    });
+  }
+
+  // ── Guest reads ────────────────────────────────────────────────────────────────────────────────
+
+  #snapshot: { readonly generation: number; readonly at: number; readonly document: RegistryDocument } | undefined;
+  #snapshotRead: { readonly generation: number; readonly promise: Promise<RegistryDocument> } | undefined;
+  readonly #flights = new Map<string, Promise<unknown>>();
+  #guestReading = 0;
+  readonly #guestWaiting: Array<() => void> = [];
+
+  /**
+   * The registries as they were last committed, for everything a guest asks. A guest read is never a write: it does not
+   * take the owner's queue, and it does not read the file again for each stranger. The snapshot is the document for one
+   * write generation, dropped by every write and kept at most {@link PUBLIC_ANSWER_TTL_MS}; a miss is ONE read that every
+   * caller of that generation shares.
+   */
+  async #committed(): Promise<RegistryDocument> {
+    const generation = this.#documentGeneration;
+    const held = this.#snapshot;
+    if (held !== undefined && held.generation === generation && this.deps.now() - held.at < PUBLIC_ANSWER_TTL_MS)
+      return held.document;
+    if (this.#snapshotRead?.generation === generation) return await this.#snapshotRead.promise;
+    const promise = this.#document().then(
+      document => {
+        if (generation === this.#documentGeneration) this.#snapshot = { generation, at: this.deps.now(), document };
+        return document;
+      },
+      (error: unknown) => {
+        this.#snapshot = undefined;
+        throw error;
+      },
+    );
+    const read = { generation, promise };
+    this.#snapshotRead = read;
+    const done = (): void => {
+      if (this.#snapshotRead === read) this.#snapshotRead = undefined;
+    };
+    promise.then(done, done);
+    return await promise;
+  }
+
+  /** Runs one guest computation with at most {@link GUEST_READ_CONCURRENCY} at a time and {@link GUEST_READ_QUEUE} waiting. */
+  async #boundedGuestRead<T>(run: () => Promise<T>): Promise<T> {
+    if (this.#guestReading >= GUEST_READ_CONCURRENCY) {
+      if (this.#guestWaiting.length >= GUEST_READ_QUEUE) throw new PublicReadBusy();
+      // The finishing read hands its place straight to the next one, so the count never dips below what is running.
+      await new Promise<void>(resolve => this.#guestWaiting.push(resolve));
+    } else this.#guestReading += 1;
+    try {
+      return await run();
+    } finally {
+      const next = this.#guestWaiting.shift();
+      if (next === undefined) this.#guestReading -= 1;
+      else next();
+    }
+  }
+
+  /**
+   * A guest's cache miss, computed on the committed snapshot and never on the owner's write queue. Concurrent misses for
+   * the same answer at the same generation share ONE computation. An answer a write superseded while it was being made
+   * is discarded and made again from the new document, a few times at most; it is neither kept nor handed on.
+   */
+  async #guestRead<T>(key: string, remember: boolean, compute: (document: RegistryDocument) => Promise<T>): Promise<T> {
+    for (let attempt = 0; attempt < GUEST_READ_ATTEMPTS; attempt += 1) {
+      const generation = this.#documentGeneration;
+      const flightKey = `${String(generation)}|${key}`;
+      let flight = this.#flights.get(flightKey) as Promise<T> | undefined;
+      if (flight === undefined) {
+        const started: Promise<T> = this.#boundedGuestRead(async () => await compute(await this.#committed()));
+        flight = started;
+        this.#flights.set(flightKey, started);
+        const settled = (): void => {
+          if (this.#flights.get(flightKey) === started) this.#flights.delete(flightKey);
+        };
+        started.then(settled, settled);
+      }
+      const value = await flight;
+      if (generation !== this.#documentGeneration) continue;
+      if (remember) this.#rememberPublicAnswer(key, generation, value);
+      return value;
+    }
+    throw new PublicReadBusy();
   }
 
   // ── What a member reads ────────────────────────────────────────────────────────────────────────
@@ -1337,7 +1420,10 @@ export class SharedRegistryService {
    * not offer the item (it never listed it, or withdrew it).
    */
   async versionsRevision(registryId: string, itemId: string): Promise<number> {
-    const document = await this.#document();
+    return this.#versionsRevisionIn(await this.#document(), registryId, itemId);
+  }
+
+  #versionsRevisionIn(document: RegistryDocument, registryId: string, itemId: string): number {
     const registry = findRegistry(document, registryId);
     const entry = findEntry(registry, itemId);
     if (entry.withdrawnAt !== undefined)
@@ -1352,7 +1438,17 @@ export class SharedRegistryService {
   signedVersions(registryId: string, itemId: string): Promise<SignedRegistryItemVersions> {
     return this.#serially(async () => {
       const identity = await this.#identity();
-      const document = await this.#writable();
+      return await this.#signVersions(await this.#writable(), identity, registryId, itemId);
+    });
+  }
+
+  async #signVersions(
+    document: RegistryDocument,
+    identity: RegistrySigningIdentity,
+    registryId: string,
+    itemId: string,
+  ): Promise<SignedRegistryItemVersions> {
+    {
       const registry = findRegistry(document, registryId);
       const entry = findEntry(registry, itemId);
       const item = itemOf(document, itemId);
@@ -1387,12 +1483,20 @@ export class SharedRegistryService {
       if (!signed.ok) throw new RegistryRefusal('store_damaged', signed.reason);
       this.#ledger.noteSigned(registry.id, registry.revision);
       return signed.value;
-    });
+    }
   }
 
   /** One frozen version of a live item, checked against the digests the document lists for it. */
   async frozenItem(registryId: string, itemId: string, version: number): Promise<SharedRegistryItem> {
-    const document = await this.#document();
+    return await this.#frozenIn(await this.#document(), registryId, itemId, version);
+  }
+
+  async #frozenIn(
+    document: RegistryDocument,
+    registryId: string,
+    itemId: string,
+    version: number,
+  ): Promise<SharedRegistryItem> {
     const entry = findEntry(findRegistry(document, registryId), itemId);
     const item = itemOf(document, itemId);
     if (entry.withdrawnAt !== undefined)
@@ -1483,6 +1587,7 @@ export class SharedRegistryService {
       );
     await this.deps.documents.write(next);
     this.#documentGeneration += 1;
+    this.#snapshot = undefined;
     this.#publicAnswers.clear();
     this.#rememberPublic(next);
   }
