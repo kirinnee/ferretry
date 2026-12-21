@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { UnifiedRecord } from '../../../../contract/index.ts';
-import { maskRecord } from '../../../../daemon/lib/tail/conversation.ts';
+import { correlationOf, maskRecord } from '../../../../daemon/lib/tail/conversation.ts';
 
 test('an app with only resource domains masks its words and preserves omitted connection permissions', () => {
   const record: UnifiedRecord = {
@@ -16,7 +16,11 @@ test('an app with only resource domains masks its words and preserves omitted co
       csp: { resourceDomains: ['https://invented-sensitive.example.test'] },
     },
   };
-  const masked = maskRecord({ longest: 18, mask: text => text.replaceAll('invented-sensitive', 'hidden') }, record);
+  const masked = maskRecord(
+    { longest: 18, mask: text => text.replaceAll('invented-sensitive', 'hidden') },
+    record,
+    correlationOf('invented-correlation-salt'),
+  );
   expect(masked.app).toEqual({
     server: 'hidden-server',
     tool: 'hidden-tool',
