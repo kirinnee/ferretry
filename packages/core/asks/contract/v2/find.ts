@@ -88,6 +88,8 @@ export const AskRowSchema = z.strictObject({
   harnessPrompt: z.literal(true).optional(),
   /** With `harnessPrompt`: which card its chat draws (`harnessPromptKindOfKey`). */
   harnessPromptKind: z.enum(['permission', 'dialog']).optional(),
+  /** With `harnessPrompt`: the prompt's own id, the one the card's panel reports (`harnessPromptIdOfKey`); absent when the key names none. */
+  harnessPromptId: z.string().max(200).optional(),
 });
 export type AskRow = z.infer<typeof AskRowSchema>;
 

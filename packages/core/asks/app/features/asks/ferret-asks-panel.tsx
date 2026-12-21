@@ -12,7 +12,7 @@ import { useAppHook, useHarnessPromptCards } from '@ferretry/app';
 import { AGENDA_PLUGIN, AGENDA_PROVIDES } from './agenda-on.ts';
 import { readBoard, type AsksClient } from './asks-api.ts';
 import { AsksList } from './asks-list.tsx';
-import { harnessCardShowsAsk, harnessPromptKindOfAsk } from '../../../contract/v2/index.ts';
+import { harnessCardShowsAsk, harnessPromptIdOfAsk, harnessPromptKindOfAsk } from '../../../contract/v2/index.ts';
 import type { WaitingAsk } from './asks-model.ts';
 import { useAsks } from './use-asks.ts';
 
@@ -49,7 +49,10 @@ function Waiting({
   // A ferret parked on a permission prompt or a harness dialog has that card in its chat while the card is shown there; its
   // ask stays in the Inbox, and stays here whenever the card is not shown (plugin off or blocked, prompt unreadable).
   const shown = (asks: readonly WaitingAsk[]): readonly WaitingAsk[] =>
-    asks.filter(ask => !harnessCardShowsAsk(harnessPromptKindOfAsk(ask.item), cards));
+    asks.filter(
+      ask =>
+        !harnessCardShowsAsk({ kind: harnessPromptKindOfAsk(ask.item), id: harnessPromptIdOfAsk(ask.item) }, cards),
+    );
   // Nothing to answer: the chat is the chat, with no empty box above its composer.
   if (view.read.status === 'ready' && shown(view.read.asks).length === 0 && view.read.unread.length === 0) return null;
   if (view.read.status === 'loading') return null;

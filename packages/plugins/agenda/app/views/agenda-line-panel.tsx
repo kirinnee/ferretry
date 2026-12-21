@@ -54,7 +54,9 @@ function AgendaLine({ runtime, ferret }: { readonly runtime: AgendaRuntime; read
   // shown (its plugin off or blocked, the prompt unreadable) leaves the wait counted: the line is then the owner's only notice.
   const cards = useHarnessPromptCards(ferret);
   if (modeRead !== true || list.held) return null;
-  const rows = list.rows.filter(row => !harnessCardShowsAsk(row.harnessPromptKind, cards));
+  const rows = list.rows.filter(
+    row => !harnessCardShowsAsk({ kind: row.harnessPromptKind, id: row.harnessPromptId }, cards),
+  );
   const waiting = needsYouFerrets(rows)[0];
   const open = groupAsks(rows).length;
   if (open === 0) return null;

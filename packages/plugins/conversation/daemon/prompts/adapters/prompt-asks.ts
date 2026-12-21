@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { type AsksApiV2, AskIdSchema } from '@ferretry/core-asks/contract/v2';
-import type { PromptWaitRecord } from '../../../contract/wire-prompt.ts';
+import type { PromptAskRef, PromptWaitRecord } from '../../../contract/wire-prompt.ts';
 import {
   nameOfFerret,
   promptEntry,
@@ -15,8 +15,11 @@ import {
 
 /** What every prompt card's raise key starts with (Asks' chat panel reads `conversation.prompt:p:<kind>:` to skip a card the chat already has). */
 const PROMPT_KEY_PREFIX = 'conversation.prompt:';
-/** A prompt card's raise key: one card per wait occurrence, for life (a wait that comes back is a new occurrence). */
-const promptKeyOf = (entry: string): string => `${PROMPT_KEY_PREFIX}${entry}`;
+/**
+ * A prompt card's raise key: one card per wait occurrence, for life (a wait that comes back is a new occurrence), ending in the
+ * prompt's own id, which is how the chat tells whether the card it shows is for THIS wait (Asks' `harnessPromptIdOfKey`).
+ */
+const promptKeyOf = (entry: string, ref: PromptAskRef): string => `${PROMPT_KEY_PREFIX}${entry}:${ref.prompt}`;
 /** A request id is the act it is: one close of one card is one request. */
 const closeRequest = (id: string): string => `p-close-${id}`;
 
@@ -186,7 +189,7 @@ export class PromptAsks {
     };
     const raised = await this.asks.raise(raise, {
       requestId: `p-raise-${entry}-${createHash('sha256').update(JSON.stringify(raise)).digest('hex').slice(0, 16)}`,
-      raiseKey: promptKeyOf(entry),
+      raiseKey: promptKeyOf(entry, ref),
     });
     await this.#save(id, { ...record, ask: { id: raised, entry } });
     return true;
@@ -216,7 +219,7 @@ export class PromptAsks {
     if (!record.waiting) return;
     const ref = promptRefOfKey(record.key);
     if (ref === undefined) return;
-    const key = promptKeyOf(promptEntry(id, ref, record.occurrence));
+    const key = promptKeyOf(promptEntry(id, ref, record.occurrence), ref);
     for (const task of (await this.asks.find({ key, state: ['open'] })).rows)
       await this.asks.close(task.id, { reason: 'withdrawn' }, { requestId: closeRequest(task.id) });
   }

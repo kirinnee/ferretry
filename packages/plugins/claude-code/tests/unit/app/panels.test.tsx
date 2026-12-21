@@ -305,12 +305,12 @@ describe('what Ferrets records', () => {
 });
 
 describe('the report that a harness card is shown (what the chat’s asks surfaces read)', () => {
-  const shownFor = (): readonly string[] => harnessPromptCardsOf(FERRET);
+  const shownFor = (): readonly string[] => harnessPromptCardsOf(FERRET).map(card => `${card.kind}/${card.prompt}`);
 
   it('is on for exactly as long as the permission card is drawn, then off when the ferret has moved on', async () => {
     const client = daemon([{ turnState: 'needs-input', permissionRequest: PERMISSION }, { turnState: 'working' }]);
     await draw(client, 'permission-request');
-    expect(shownFor()).toEqual(['permission']);
+    expect(shownFor()).toEqual([`permission/${ID}`]);
 
     await interact(() => client.wake());
     await settle();
@@ -320,12 +320,27 @@ describe('the report that a harness card is shown (what the chat’s asks surfac
 
   it('is on for the dialog card, under the dialog kind, and off once the panel leaves', async () => {
     await draw(daemon([{ turnState: 'needs-input', dialog: DIALOG }]), 'harness-dialog');
-    expect(shownFor()).toEqual(['dialog']);
+    expect(shownFor()).toEqual([`dialog/${DIALOG.id}`]);
 
     await view?.unmount();
     view = null;
 
     expect(shownFor()).toEqual([]);
+  });
+
+  it('follows the prompt: a second dialog of the ferret replaces the first one’s report, never adds to it', async () => {
+    const next = { ...DIALOG, id: 'fedcba9876543210' };
+    const client = daemon([
+      { turnState: 'needs-input', dialog: DIALOG },
+      { turnState: 'needs-input', dialog: next },
+    ]);
+    await draw(client, 'harness-dialog');
+    expect(shownFor()).toEqual([`dialog/${DIALOG.id}`]);
+
+    await interact(() => client.wake());
+    await settle();
+
+    expect(shownFor()).toEqual(['dialog/fedcba9876543210']);
   });
 
   it('is never on when the prompt read failed or says nothing is asked: no card is drawn, so none is reported', async () => {
