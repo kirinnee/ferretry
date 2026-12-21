@@ -198,7 +198,7 @@ export interface WardenLeadTellerPorts {
   /** Whether the exact existing owner item still covers this incident. Unknown counts as absent. */
   ownerItemExists?(key: string): Promise<boolean>;
   /** A quiet notice for the owner. `rejected`: it was refused. Total. */
-  noteOwner(notice: LeadOwnerNotice): Promise<'created' | 'unchanged' | 'refreshed' | 'rejected'>;
+  noteOwner(notice: LeadOwnerNotice): Promise<'created' | 'unchanged' | 'refreshed' | 'rejected' | 'offline'>;
   /** What was told, kept in the Warden's state. */
   readonly memory: { read(): Promise<unknown>; write(memory: LeadToldMemory): Promise<void> };
   journal: { record(type: string, data: Readonly<Record<string, unknown>>): void };
@@ -210,6 +210,9 @@ export type LeadOutcome = 'lead' | 'owner' | 'already' | 'unsent' | 'pending' | 
 
 /** The way a service reaches the teller: one request, nothing thrown. */
 export type TellLead = (request: LeadRequest) => Promise<LeadOutcome>;
+
+/** Warden refused a send before handing anything to Mailbox. */
+export class OfflineSend extends Error {}
 
 /**
  * Type one message to a lead through the ordinary send path, and journal who was told (or that they could not be).
@@ -227,10 +230,14 @@ export async function sendToLead(
   },
 ): Promise<boolean> {
   const { sessionId, lead, anomalyKind } = told;
-  const typed = await ports.nudge(lead, told.message, told.sendId).then(
-    () => true,
-    () => false,
-  );
+  let typed: boolean;
+  try {
+    await ports.nudge(lead, told.message, told.sendId);
+    typed = true;
+  } catch (error) {
+    if (error instanceof OfflineSend) throw error;
+    typed = false;
+  }
   ports.journal.record(typed ? 'fleet.warden_lead_told' : 'fleet.warden_lead_unreached', {
     sessionId,
     lead,
@@ -514,7 +521,7 @@ export class WardenLeadTeller {
     const previous = memory[key];
     // This row came from the serialized plan; restoring it gives back a claim no recipient saw.
     const release = async (): Promise<void> => {
-      if (previous !== undefined) await remember(previous);
+      if (previous !== undefined) await remember(previous, true);
     };
     // A fallback whose write was interrupted keeps saying why it is one.
     const unreadBy = unreadNow ?? previous?.unreadBy;
@@ -522,7 +529,7 @@ export class WardenLeadTeller {
       unreadBy !== undefined || (previous?.pending === true && previous.to === 'owner')
         ? undefined
         : leadOf(payload.sessionId, new Map(fleet.map(session => [session.config.id, session])));
-    const remember = async (record: LeadToldRecord): Promise<boolean> => {
+    const remember = async (record: LeadToldRecord, silent = false): Promise<boolean> => {
       try {
         const write = this.chain.then(async () => {
           const current = parseLeadToldMemory(await this.ports.memory.read());
@@ -535,11 +542,12 @@ export class WardenLeadTeller {
         this.chain = write.catch(() => undefined);
         return await write;
       } catch {
-        this.ports.journal.record('fleet.warden_lead_unsent', {
-          sessionId: payload.sessionId,
-          anomalyKind: payload.anomalyKind,
-          why: 'remember',
-        });
+        if (!silent)
+          this.ports.journal.record('fleet.warden_lead_unsent', {
+            sessionId: payload.sessionId,
+            anomalyKind: payload.anomalyKind,
+            why: 'remember',
+          });
         return false;
       }
     };
@@ -577,15 +585,21 @@ export class WardenLeadTeller {
         await release();
         return 'unsent';
       }
-      if (
-        await sendToLead(this.ports, {
+      let sent: boolean;
+      try {
+        sent = await sendToLead(this.ports, {
           sessionId: payload.sessionId,
           lead,
           message,
           anomalyKind: payload.anomalyKind,
           sendId,
-        })
-      ) {
+        });
+      } catch (error) {
+        if (!(error instanceof OfflineSend)) throw error;
+        await release();
+        return 'unsent';
+      }
+      if (sent) {
         await remember({ at, to: 'lead', lead, payload });
         return 'lead';
       }
@@ -625,6 +639,10 @@ export class WardenLeadTeller {
     }
     const written =
       notice === undefined ? 'unchanged' : await this.ports.noteOwner(notice).catch((): 'rejected' => 'rejected');
+    if (written === 'offline') {
+      await release();
+      return 'unsent';
+    }
     const to = written === 'rejected' ? 'unsent' : 'owner';
     const noted = unreadBy === undefined ? 'fleet.warden_lead_owner_noted' : 'fleet.warden_lead_unread';
     this.ports.journal.record(written === 'rejected' ? 'fleet.warden_lead_unsent' : noted, {

@@ -171,6 +171,10 @@ export class SweepWatch {
         },
         [SWEEP_STUCK_REF],
       );
+      // The raise LANDED, maybe long after its look gave up: a healthy sweep may have resolved the key in between and forgotten the
+      // marker, which would leave this notice open for good. The marker is put back to what it was when the raise began, so the
+      // next look sees a sweep finished since and resolves the key again.
+      this.raisedAfter ??= finished;
     });
     if (raised) {
       this.standing = true;

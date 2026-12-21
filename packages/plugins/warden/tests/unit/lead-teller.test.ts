@@ -1436,3 +1436,43 @@ it('returns an owner fallback claim when connectivity fails during its write', a
   should(h.notes).eql([]);
   should(h.stored()).eql(before);
 });
+
+it('drops a pending base report with a receipt when a fresh judgement proves it false', async () => {
+  const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+  const still = { project: 'p', repo: { owner: 'o', name: 'r' }, base: 'main', sha: 'a', check: 'test' };
+  await h.teller.tell(request({ still }));
+  Object.assign(h.ports, { stillTrue: async () => false });
+  await h.teller.reconcile();
+  should(h.nudges).eql([]);
+  should(Object.values(h.stored())[0]?.payload?.unresolved).equal(false);
+});
+it('an explicit offline send refusal returns the teller claim without a failed-send journal', async () => {
+  const { OfflineSend } = await import('../../daemon/lib/lead-teller.ts');
+  const h = harness([view({ id: 'child', parent: 'boss' }), view({ id: 'boss' })]);
+  await h.teller.tell(request({ cause: { kind: 'prompt_stuck', why: { code: 'standing' } } }));
+  const before = structuredClone(h.stored());
+  const events: string[] = [];
+  h.ports.journal.record = type => {
+    events.push(type);
+  };
+  h.ports.nudge = async () => {
+    throw new OfflineSend('internet offline');
+  };
+  await h.teller.reconcile();
+  should(h.stored()).eql(before);
+  should(events).eql([]);
+});
+
+it('an owner fallback refused offline at its final Warden boundary returns its claim silently', async () => {
+  const h = harness([view({ id: 'child' })]);
+  await h.teller.tell(request());
+  const before = structuredClone(h.stored());
+  const events: string[] = [];
+  h.ports.journal.record = type => {
+    events.push(type);
+  };
+  Object.assign(h.ports, { noteOwner: async () => 'offline' });
+  await h.teller.reconcile();
+  should(h.stored()).eql(before);
+  should(events).eql([]);
+});

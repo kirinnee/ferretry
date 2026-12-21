@@ -18,8 +18,11 @@ function world() {
   const pulse = new SweepPulse(() => clock.mono);
   const writes: string[] = [];
   const raised: MachineRaise[] = [];
-  const fail = { raise: false, resolve: false, hang: false, hangResolve: false };
+  const fail = { raise: false, resolve: false, hang: false, hangResolve: false, delayRaise: false };
   const lateResolves: (() => void)[] = [];
+  const lateRaises: (() => void)[] = [];
+  /** The notice as the agenda would hold it: raised by a raise, closed by a resolve. */
+  const board = { open: false };
   const timers: { at: number; action: () => void; live: boolean }[] = [];
   const state = { armed: true };
   const journal: string[] = [];
@@ -28,8 +31,13 @@ function world() {
     notices: {
       raiseOrUpdate: async (ref, request) => {
         if (fail.hang) return await new Promise<never>(() => undefined);
+        if (fail.delayRaise)
+          await new Promise<void>(resolve => {
+            lateRaises.push(resolve);
+          });
         if (fail.raise) throw new Error('the agenda refused');
         writes.push(`raise ${ref}`);
+        board.open = true;
         raised.push(request);
       },
       resolve: async ref => {
@@ -39,6 +47,7 @@ function world() {
           });
         if (fail.resolve) throw new Error('the agenda refused');
         writes.push(`resolve ${ref}`);
+        board.open = false;
       },
     },
     armed: () => state.armed,
@@ -59,7 +68,7 @@ function world() {
   const fire = (): void => {
     for (const timer of timers) if (timer.live && timer.at <= clock.mono) timer.action();
   };
-  return { pulse, watch, writes, raised, fail, state, journal, advance, fire, clock, lateResolves };
+  return { pulse, watch, writes, raised, fail, state, journal, advance, fire, clock, lateResolves, lateRaises, board };
 }
 
 describe('the sweep pulse', () => {
@@ -308,6 +317,36 @@ describe('the sweep watch', () => {
     w.pulse.end(true);
     await w.watch.look();
     should(w.writes.at(-1)).equal(`resolve ${SWEEP_STUCK_REF}`);
+  });
+
+  it('should close a notice whose raise committed AFTER a healthy sweep resolved its key, at the next healthy look', async () => {
+    const w = world();
+    w.pulse.begin();
+    w.advance(SWEEP_QUIET_MS);
+    // The raise is slow: its look gives up at the timeout; the raise itself is still in the air.
+    w.fail.delayRaise = true;
+    const look = w.watch.look();
+    w.advance(SWEEP_NOTICE_TIMEOUT_MS);
+    w.fire();
+    await look;
+    should(w.journal).eql(['warden.sweep_stuck_raise_failed']);
+    // A healthy sweep completes and resolves the key (nothing is open yet).
+    w.fail.delayRaise = false;
+    w.pulse.end(true);
+    await w.watch.look();
+    should(w.writes).eql([`resolve ${SWEEP_STUCK_REF}`]);
+    // Now the delayed raise commits: the notice is open for a sweep that is healthy.
+    for (const release of w.lateRaises) release();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    should(w.board.open).be.true();
+    // Later healthy looks resolve it again, once.
+    await w.watch.look();
+    should(w.board.open).be.false();
+    const resolves = w.writes.filter(line => line.startsWith('resolve')).length;
+    await w.watch.look();
+    await w.watch.look();
+    should(w.writes.filter(line => line.startsWith('resolve'))).have.length(resolves);
+    should(w.board.open).be.false();
   });
 
   it('should say the notice again when a resolve that timed out lands AFTER a newer raise (a raise generation)', async () => {

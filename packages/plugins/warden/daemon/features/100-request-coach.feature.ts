@@ -36,8 +36,10 @@ function register({
           return current.enabled && current.mayActAlone.nudge;
         },
         ownerHold: ladderHeld,
-        nudge: async (sessionId, message) =>
-          await sayNowOrTakeBack(remedies.nudgeReceipt, conversation, sessionId, message),
+        nudge: async (sessionId, message) => {
+          if ((await late.outage?.offlineNow().catch(() => false)) === true) return 'offline';
+          return await sayNowOrTakeBack(remedies.nudgeReceipt, conversation, sessionId, message);
+        },
       },
       {
         memory: new StateMachineMembers(kernel.state, REQUEST_COACH_REF),

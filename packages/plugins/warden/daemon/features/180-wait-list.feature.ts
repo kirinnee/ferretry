@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { readWaitList, StateWaitList } from '../adapters/wait-list.ts';
-import { sendToLead } from '../lib/lead-teller.ts';
+import { OfflineSend, sendToLead } from '../lib/lead-teller.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
 import { WardenWaitList } from '../lib/wait-list-service.ts';
 import { scalars } from './shared.ts';
@@ -35,32 +35,36 @@ export default {
       mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
       send: async (lead, message, sendId) => {
         let refused = false;
-        let offline = false;
-        const sent = await sendToLead(
-          {
-            journal,
-            nudge: async () => {
-              if (stopping() || (await boundedHold(ladderHeld(lead))) !== undefined) {
-                // Warden's own refusal, before Mailbox is asked: nothing was sent.
-                refused = true;
-                throw new Error('wait recipient held');
-              }
-              if ((await late.outage?.offlineNow().catch(() => false)) === true) {
-                offline = true;
-                throw new Error('internet offline');
-              }
-              const sent = await conversation.send(
-                lead as FerretId,
-                { kind: 'warden', delivery: 'live-lead' },
-                { message, sendId, label: 'action' },
-              );
-              refused = !sent.ok && KEPT_NOTHING.has(sent.error.code);
-              if (!sent.ok || sent.value.fate !== 'delivered') throw new Error('wait notice has no passive receipt');
+        let sent: boolean;
+        try {
+          sent = await sendToLead(
+            {
+              journal,
+              nudge: async () => {
+                const held = stopping() || (await boundedHold(ladderHeld(lead))) !== undefined;
+                if ((await late.outage?.offlineNow().catch(() => false)) === true)
+                  throw new OfflineSend('internet offline');
+                if (held) {
+                  // Warden's own refusal, before Mailbox is asked: nothing was sent.
+                  refused = true;
+                  throw new Error('wait recipient held');
+                }
+                const sent = await conversation.send(
+                  lead as FerretId,
+                  { kind: 'warden', delivery: 'live-lead' },
+                  { message, sendId, label: 'action' },
+                );
+                refused = !sent.ok && KEPT_NOTHING.has(sent.error.code);
+                if (!sent.ok || sent.value.fate !== 'delivered') throw new Error('wait notice has no passive receipt');
+              },
             },
-          },
-          { sessionId: lead, lead, message, sendId, anomalyKind: 'wait_list' },
-        );
-        return sent ? 'sent' : offline ? 'offline' : refused ? 'refused' : 'unknown';
+            { sessionId: lead, lead, message, sendId, anomalyKind: 'wait_list' },
+          );
+        } catch (error) {
+          if (error instanceof OfflineSend) return 'offline';
+          throw error;
+        }
+        return sent ? 'sent' : refused ? 'refused' : 'unknown';
       },
       memory: new StateWaitList(kernel.state),
       unled: message => journal.record('warden.wait_list_unled', { message }),

@@ -927,3 +927,33 @@ it('the final send port can report an outage without consuming a wait-list claim
   expect(w.memory()).toEqual({});
   expect(w.sent).toEqual([]);
 });
+
+it('r1-5 leaves unled history and journal untouched if masking discovers the outage', async () => {
+  const w = world();
+  w.set({ ...snapshot(), fleet: [a, b] });
+  w.ports.held = async () => 'held';
+  let down = false;
+  Object.assign(w.ports, { offlineNow: async () => down });
+  w.ports.mask = async text => {
+    down = true;
+    return text;
+  };
+  await w.look();
+  expect(w.memory()).toEqual({});
+  expect(w.unled).toEqual([]);
+});
+
+it('r1-5 an outage give-back write failure does not become a failed look journal', async () => {
+  const w = world();
+  let down = false;
+  Object.assign(w.ports, { offlineNow: async () => down });
+  w.ports.send = async () => {
+    down = true;
+    w.ports.memory.write = async () => {
+      throw Error('disk refused rollback');
+    };
+    return 'offline';
+  };
+  await expect(w.look()).resolves.toBeUndefined();
+  expect(w.sent).toEqual([]);
+});

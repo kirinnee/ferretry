@@ -3,7 +3,7 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { StateLeadTold } from '../adapters/index.ts';
 import { stillFailingOnBase } from '../ci-waits.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
-import { WardenLeadTeller } from '../lib/lead-teller.ts';
+import { OfflineSend, WardenLeadTeller } from '../lib/lead-teller.ts';
 import { type WardenContext, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -28,6 +28,7 @@ function register({
       // Accounts' owner hold includes handed-over surfaces and pending owner input. Unknown is held, never typed blind.
       if (host.accounts?.()?.ownerHold?.(lead) !== false)
         throw new Error('lead surface held or hold check unavailable');
+      if ((await late.outage?.offlineNow().catch(() => false)) === true) throw new OfflineSend('internet offline');
       const sent = await conversation.send(
         lead as FerretId,
         { kind: 'warden', delivery: 'live-lead' },
@@ -40,16 +41,19 @@ function register({
     stillTrue: stillFailingOnBase(() => host.pulls?.()),
     passiveRead: async (lead, sendId) => (await conversation.passiveRead?.(lead as FerretId, sendId)) ?? 'absent',
     mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
-    noteOwner: async notice =>
-      (
+    noteOwner: async notice => {
+      const why = await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(notice.why));
+      if ((await late.outage?.offlineNow().catch(() => false)) === true) return 'offline';
+      return (
         await agenda.noticeOutcome(notice.sessionId, {
           sourceRef: notice.sourceRef,
           subject: notice.subject,
-          why: await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(notice.why)),
+          why,
           context: 'Warden could not deliver this notice to a live autonomous lead.',
           howToResolve: 'Nothing to answer. Read the notice before deciding whether to act on it.',
         })
-      ).write,
+      ).write;
+    },
     ownerItemExists: async key =>
       (await asks.find({ key: RaiseKeySchema.parse(key), state: ['open'], limit: 1 })).rows.length > 0,
     memory: leadMemory,

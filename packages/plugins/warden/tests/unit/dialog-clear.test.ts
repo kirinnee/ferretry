@@ -1310,7 +1310,7 @@ it('skips a dialog key if connectivity fails during its frame read', async () =>
   should(h.memory()).eql({});
 });
 
-it('a guarded prompt hint is checked after acquiring the harness and never queued for later', async () => {
+it('a guarded prompt hint preserves immediate delivery and queue fallback', async () => {
   for (const allow of [false, true])
     for (const accepts of [false, true]) {
       const trace: string[] = [];
@@ -1337,7 +1337,13 @@ it('a guarded prompt hint is checked after acquiring the harness and never queue
       );
       pane.nudge('f1', 'try again');
       await new Promise(resolve => setImmediate(resolve));
-      should(trace).eql(allow ? ['harness', 'guard', 'deliver'] : ['harness', 'guard']);
+      should(trace).eql(
+        allow
+          ? accepts
+            ? ['harness', 'guard', 'deliver']
+            : ['harness', 'guard', 'deliver', 'guard', 'queue']
+          : ['harness', 'guard'],
+      );
     }
 });
 
@@ -1400,4 +1406,225 @@ it('connectivity is rechecked after the interactive hold read, before a dialog k
   await h.clear.clear([watched(screen, 'claude', 'interactive')]);
   expect(pane.state.pressed).toEqual([]);
   expect(h.memory()).toEqual({});
+});
+
+it('r1-3 probes outside the dialog conditional confirmation budget', async () => {
+  const screen = SCREENS[0]!;
+  const pane = fakePane(screen);
+  let inKey = false;
+  let probes = 0;
+  const h = stand(
+    {
+      ...pane.ports,
+      frame: async () => ({ ...(await pane.ports.frame())!, launch: 'L1' }),
+      key: async (id, key, _still, only) => {
+        inKey = true;
+        try {
+          if (!(await only!.confirm())) return false;
+          return await pane.ports.key(id, key);
+        } finally {
+          inKey = false;
+        }
+      },
+    },
+    BUILT_IN,
+    {
+      offlineNow: async () => {
+        if (inKey) probes++;
+        return false;
+      },
+      screenState: async () => 'idle',
+    },
+  );
+  await h.clear.clear([watched(screen)]);
+  expect(probes).toBe(0);
+  expect(pane.state.pressed).toEqual(['Escape']);
+});
+it('r1-7 keeps the automatic hint queued when online immediate delivery fails', async () => {
+  const trace: string[] = [];
+  const pane = ferretClearPane(
+    {
+      harness: async () =>
+        ({
+          deliver: async () => {
+            trace.push('deliver');
+            return { ok: false };
+          },
+          queue: async () => {
+            trace.push('queue');
+          },
+        }) as never,
+      prompt: async () => undefined,
+    },
+    async () => true,
+  );
+  pane.nudge('f1', 'try again');
+  await new Promise(resolve => setImmediate(resolve));
+  expect(trace).toEqual(['deliver', 'queue']);
+});
+
+it('the pane adapter binds captures and conditional keys to the current live launch', async () => {
+  const pressed: string[] = [];
+  let launch: string | undefined = 'L1';
+  let change = false;
+  let captureOk = true;
+  let confirm = true;
+  const seam = {
+    capture: async () => {
+      if (change) launch = 'L2';
+      return captureOk ? { ok: true, value: { visible: 'dialog', blocking: 'dialog' } } : { ok: false };
+    },
+    keyOnly: async (key: string, only: { confirm(): Promise<boolean> }) => {
+      if (!(await only.confirm())) return { ok: false };
+      pressed.push(key);
+      return { ok: true };
+    },
+  };
+  const pane = ferretClearPane({
+    harness: async () => ({ form: seam }) as never,
+    handle: async () => launch as never,
+    prompt: async () => undefined,
+  });
+  expect(await pane.frame('f1')).toEqual({ visible: 'dialog', blocking: 'dialog', launch: 'L1' });
+  expect(await pane.key('f1', 'Escape', () => true, { launch: 'L1', confirm: async () => confirm })).toBe(true);
+  confirm = false;
+  expect(await pane.key('f1', 'Escape', () => true, { launch: 'L1', confirm: async () => confirm })).toBe(false);
+  change = true;
+  expect(await pane.frame('f1')).toBeUndefined();
+  launch = undefined;
+  expect(await pane.frame('f1')).toBeUndefined();
+  launch = 'L1';
+  change = false;
+  captureOk = false;
+  expect(await pane.frame('f1')).toBeUndefined();
+  expect(pressed).toEqual(['Escape']);
+});
+it('the pane adapter refuses a required conditional key when the host has no keyOnly', async () => {
+  const pane = ferretClearPane({ harness: async () => ({ form: {} }) as never, prompt: async () => undefined });
+  expect(await pane.key('f1', 'Escape', () => true, { launch: 'L1', required: true, confirm: async () => true })).toBe(
+    false,
+  );
+  expect(await pane.key('f1', 'Escape', () => true, { launch: 'L1', confirm: async () => false })).toBe(false);
+});
+
+describe('one receipt per dialog: a clear of one screen never discards another’s', () => {
+  const screen = SCREENS.find(value => value.rule === 'codex-hooks-review')!;
+  const second = (): WatchedDialog => ({ ...watched(screen), sessionId: 'f2', name: 'bea' });
+
+  /** Two ferrets on the same review screen; their keys never take, so both screens stay up. */
+  function twoStuck() {
+    const a = fakePane(screen, { stuck: true });
+    const b = fakePane(screen, { stuck: true });
+    const panes = { f1: a, f2: b } as Record<string, ReturnType<typeof fakePane>>;
+    return {
+      a,
+      b,
+      ports: {
+        words: async () => screen.dialog,
+        frame: async (id: string) => await panes[id]!.ports.frame(),
+        key: async (id: string, key: FormKey) => await panes[id]!.ports.key(id, key),
+      } as unknown as Pick<DialogClearPorts, 'frame' | 'key' | 'words'>,
+    };
+  }
+
+  it('should keep the receipt of a screen that stands, so one singleton clear never lets the next tick key it twice', async () => {
+    const { a, b, ports } = twoStuck();
+    const { clear } = stand(ports);
+    const standing = [watched(screen), second()];
+    await clear.clear([standing[0]!], standing);
+    await clear.clear([standing[1]!], standing);
+    const keysOfA = a.state.pressed.length;
+    const keysOfB = b.state.pressed.length;
+    // The next tick: both screens still stand. Neither is keyed again.
+    await clear.clear([standing[0]!], standing);
+    await clear.clear([standing[1]!], standing);
+    should(a.state.pressed).have.length(keysOfA);
+    should(b.state.pressed).have.length(keysOfB);
+  });
+
+  it('should keep the receipts on disk, so a restart does not key either screen again', async () => {
+    const { a, b, ports } = twoStuck();
+    const first = stand(ports);
+    const standing = [watched(screen), second()];
+    await first.clear.clear([standing[0]!], standing);
+    await first.clear.clear([standing[1]!], standing);
+    should(Object.keys(first.memory()).sort()).eql(['f1', 'f2']);
+    const keys = [a.state.pressed.length, b.state.pressed.length];
+    // A new clearer over the very same stored memory: a daemon that restarted.
+    const restarted = stand(ports);
+    await restarted.clear.clear([], []);
+    const again = new WardenDialogClear({
+      rules: async () => BUILT_IN,
+      builtIn: rule => BUILT_IN.includes(rule),
+      ...ports,
+      nudge: () => undefined,
+      sleep: async () => undefined,
+      memory: { read: async () => first.memory(), write: async () => undefined },
+      record: () => undefined,
+    });
+    await again.clear([standing[0]!], standing);
+    await again.clear([standing[1]!], standing);
+    should([a.state.pressed.length, b.state.pressed.length]).eql(keys);
+  });
+
+  it('should forget a receipt once its screen is no longer standing', async () => {
+    const { ports } = twoStuck();
+    const { clear, memory } = stand(ports);
+    const standing = [watched(screen), second()];
+    await clear.clear([standing[0]!], standing);
+    await clear.clear([standing[1]!], standing);
+    await clear.clear([], [standing[1]!]);
+    should(Object.keys(memory())).eql(['f2']);
+  });
+});
+
+describe('a clear that is disarmed presses nothing more, inside the key guard', () => {
+  const screen = SCREENS.find(value => value.rule === 'codex-hooks-review')!;
+
+  it('should not press Enter when the feature disarms while the cursor redraws', async () => {
+    const fake = fakePane(screen);
+    let armed = true;
+    const { clear } = stand(fake.ports, BUILT_IN, {
+      armed: () => armed,
+      // The pane redraws after the moves: the feature is switched off in that wait.
+      sleep: async () => {
+        armed = false;
+      },
+    });
+    const result = await clear.clear([watched(screen)]);
+    should(fake.state.pressed).eql(['Down', 'Down']);
+    should(result.cleared).equal(0);
+    should(result.toTell).eql([]);
+  });
+
+  it('should refuse inside the guarded key, right before it is typed, when the launch is bound', async () => {
+    const fake = fakePane(screen);
+    let armed = true;
+    const { clear, memory } = stand(
+      {
+        ...fake.ports,
+        frame: async () => ({ ...(await fake.ports.frame())!, launch: 'launch-1' }),
+        key: async (id, key, stillOn, only) => {
+          if (key === 'Enter') armed = false;
+          if (only !== undefined && !(await only.confirm())) return false;
+          const live = await fake.ports.frame();
+          return live !== undefined && stillOn(live) && (await fake.ports.key(id, key));
+        },
+      },
+      BUILT_IN,
+      { armed: () => armed, screenState: async () => 'idle' },
+    );
+    const result = await clear.clear([watched(screen)]);
+    should(fake.state.pressed).eql(['Down', 'Down']);
+    should(result).eql({ toTell: [], cleared: 0 });
+    // A refusal for disarming is not a failed attempt: nothing is remembered, nothing is told.
+    should(memory()).eql({});
+  });
+
+  it('should press as before while armed', async () => {
+    const fake = fakePane(screen);
+    const { clear } = stand(fake.ports, BUILT_IN, { armed: () => true });
+    await clear.clear([watched(screen)]);
+    should(fake.state.pressed).eql(['Down', 'Down', 'Enter']);
+  });
 });
