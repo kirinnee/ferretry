@@ -218,8 +218,10 @@ function SpendNow({ spend }: { readonly spend: LiveSpend }) {
           <Muted>last day</Muted>
         </Row>
       )}
-      {isFloor ? <Muted>* some calls had no price, so that figure is a floor.</Muted> : null}
-      {cost.coverage.why === undefined ? null : <Muted>{cost.coverage.why}</Muted>}
+      {isFloor ? (
+        <p className="m-0 text-meta text-muted">* some calls had no price, so that figure is a floor.</p>
+      ) : null}
+      {cost.coverage.why === undefined ? null : <p className="m-0 text-meta text-muted">{cost.coverage.why}</p>}
     </>
   );
 }
