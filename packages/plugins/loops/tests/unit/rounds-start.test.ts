@@ -207,6 +207,7 @@ describe('what the runner reads of a task', () => {
     const view = (version: number, markdown: string) => ({
       id: 'F12',
       projectId: 'unfiled',
+      links: { prs: [] },
       work: {
         kind: 'make',
         stage: 'work',
@@ -218,7 +219,9 @@ describe('what the runner reads of a task', () => {
     expect(digest(2, 'abc')).not.toBe(digest(1, 'abc'));
     expect(digest(1, 'abd')).not.toBe(digest(1, 'abc'));
     expect(digest(1, 'abc')).toStartWith('1:');
-    expect(factsOf({ id: 'F12', projectId: 'unfiled', work: undefined } as never).specDigest).toBeUndefined();
+    expect(
+      factsOf({ id: 'F12', projectId: 'unfiled', links: { prs: [] }, work: undefined } as never).specDigest,
+    ).toBeUndefined();
   });
 });
 

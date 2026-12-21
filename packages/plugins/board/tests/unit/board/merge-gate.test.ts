@@ -86,7 +86,7 @@ describe('mergeGateOf across repos', () => {
 
 describe('mergeGateOf', () => {
   it('should be free when no card links the PR', () => {
-    should(gate([boardTask()])).eql({ pr: PR, unit: [], waits: [], repoWaits: [], unreadable: [] });
+    should(gate([boardTask()])).eql({ pr: PR, unit: [], linking: [], waits: [], repoWaits: [], unreadable: [] });
   });
 
   it('should name the wait of a card linking the PR on a card not done yet', () => {
