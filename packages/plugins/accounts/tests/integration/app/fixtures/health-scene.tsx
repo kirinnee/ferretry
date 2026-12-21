@@ -2,9 +2,15 @@ import { createRoot } from 'react-dom/client';
 import { AccountsSurface } from '../../../../app/features/accounts/accounts-surface.tsx';
 import { list } from '../../../support/app/accounts-fixtures.ts';
 
+const original = list();
+const fixture = {
+  ...original,
+  accounts: original.accounts.map(account => (account.id === 'GITHUB' ? { ...account, factors: [] } : account)),
+};
+
 const client = {
   call: async (route: string) => {
-    if (route === 'GET /v1/accounts') return list();
+    if (route === 'GET /v1/accounts') return fixture;
     if (route === 'GET /v1/accounts/look-alike') return { v: 1, groups: [] };
     if (route === 'GET /v1/accounts/health')
       return {
