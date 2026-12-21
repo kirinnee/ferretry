@@ -52,6 +52,33 @@ describe('the tail log reader: search', () => {
     expect(found.value.scanned).toBe(4);
   });
 
+  test('the prefilter never drops a row the daemon matcher accepts: ASCII and non-ASCII case pairs', async () => {
+    // The Conversation daemon's matcher (`searchPattern`): case-insensitive per code unit, no Unicode fold of ASCII letters.
+    const matcher = (query: string) => new RegExp(query.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'), 'i');
+    const pairs: readonly (readonly [stored: string, query: string])[] = [
+      ['Kernel panic', 'kernel'],
+      ['\u212Aernel panic', 'kernel'],
+      ['une ÉCOLE ici', 'école'],
+      ['une école ici', 'ÉCOLE'],
+      ['CAFÉ crème', 'café'],
+      ['STRASSE', 'straße'],
+      ['σοφος and Σοφος', 'ΣΟΦΟΣ'],
+      ['the \u017Ftone', 'stone'],
+      ['İstanbul', 'istanbul'],
+      ['ÀÉÎÕÜ words', 'àéîõü'],
+      ['say "Hello" \\ there', '"hello" \\'],
+    ];
+    const { reader } = await logOf(pairs.map(([text]) => ({ text })));
+    for (const [index, [stored, query]] of pairs.entries()) {
+      const accepted = matcher(query).test(stored);
+      const found = await reader.search(ferret('oak'), { text: query, kinds: ALL, before: undefined });
+      if (!found.ok) throw new Error('refused');
+      const kept = ids(found.value.rows).includes(`r${String(index + 1)}`);
+      // Accepted by the matcher => kept by the prefilter (it may keep more, never fewer).
+      expect([stored, query, accepted ? kept : true]).toEqual([stored, query, true]);
+    }
+  });
+
   test('it is case-insensitive, both ways', async () => {
     const { reader } = await logOf([{ text: 'Deploy FAILED today' }, { text: 'all fine' }]);
     for (const text of ['failed', 'FAILED', 'dEpLoY'] as const) {
@@ -158,6 +185,15 @@ describe('the tail log reader: search', () => {
       more = next.value.more;
     }
     expect(walked).toEqual(['r91', 'r81', 'r71', 'r61', 'r51', 'r41', 'r31', 'r21', 'r11', 'r1']);
+  });
+
+  test('a look never goes past 8 MiB of bodies: the row that would cross the bound is the next look’s', async () => {
+    // 80 rows of 128 KiB less 9 bytes: sixty-four of them are 8 MiB less 576 bytes; the sixty-fifth would cross.
+    const { reader } = await logOf(Array.from({ length: 80 }, (_, i) => ({ text: `needle ${i}`, bytes: 128 * 1024 })));
+    const found = await reader.search(ferret('oak'), { text: 'absent', kinds: ALL, before: undefined });
+    if (!found.ok) throw new Error('refused');
+    expect(found.value.scanned).toBe(64);
+    expect(found.value.more).toEqual({ epoch: 1, seq: 17 });
   });
 
   test('a look keeps at most 50 hits and says where the next one starts, below the last hit it gave', async () => {

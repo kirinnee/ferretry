@@ -10,6 +10,7 @@ import {
   type OlderDeps,
   SEARCH_LOOKS,
   searchOf,
+  searchPattern,
   SNIPPET_CHARS,
   snippetOf,
   type StoredMasks,
@@ -60,7 +61,6 @@ describe('searchOf: the daemon masks, then matches', () => {
     expect(found.value).toEqual({
       v: 1,
       ferret: 'f1',
-      query: 'deploy',
       hits: [
         {
           recordId: 'r9',
@@ -160,6 +160,22 @@ describe('searchOf: the daemon masks, then matches', () => {
   });
 });
 
+describe('searchPattern: the test that decides a hit folds case the way the host prefilter does', () => {
+  test('an ASCII letter matches only its ASCII case: never the Kelvin sign or the long s', () => {
+    expect(searchPattern('kernel').test('Kernel panic')).toBe(true);
+    expect(searchPattern('kernel').test('\u212Aernel panic')).toBe(false);
+    expect(searchPattern('stone').test('\u017Ftone')).toBe(false);
+    expect(searchPattern('STONE').test('a stone')).toBe(true);
+  });
+  test('letters beyond ASCII still fold: é/É, Σ/σ, and the query is a literal, never a pattern', () => {
+    expect(searchPattern('ÉCOLE').test('une école')).toBe(true);
+    expect(searchPattern('café').test('CAFÉ')).toBe(true);
+    expect(searchPattern('ΣΟΦΟΣ').test('σοφοσ')).toBe(true);
+    expect(searchPattern('a.c').test('abc')).toBe(false);
+    expect(searchPattern('a.c').test('xA.Cx')).toBe(true);
+  });
+});
+
 describe('snippetOf: about 160 characters on code points, never inside a secret marker', () => {
   test('a short text is shown whole; a long one is cut around the match with an ellipsis where it was cut', () => {
     expect(snippetOf('short words', 6, 5)).toBe('short words');
@@ -194,6 +210,27 @@ describe('snippetOf: about 160 characters on code points, never inside a secret 
       const snippet = snippetOf(text, text.indexOf('hit'), 3);
       const run = snippet.match(/\*+/gu) ?? [];
       expect([pad, run.every(each => each.length === 40)]).toEqual([pad, true]);
+    }
+  });
+
+  test('masks that touch are one run: an edge never falls between them, so both are shown or neither', () => {
+    const pair = '[secret:AAA][secret:BBB]';
+    const run = '*'.repeat(700);
+    for (let pad = 0; pad < 80; pad += 1) {
+      for (const [mask, parts] of [
+        [pair, ['[secret:AAA]', '[secret:BBB]']],
+        [run, ['*'.repeat(700)]],
+      ] as const) {
+        const behind = `${'a'.repeat(100 + pad)} hit ${'b'.repeat(10)}${mask}${'c'.repeat(200)}`;
+        const ahead = `${'c'.repeat(200)}${mask}${'b'.repeat(10)} hit ${'a'.repeat(100 + pad)}`;
+        for (const text of [behind, ahead]) {
+          const snippet = snippetOf(text, text.indexOf('hit'), 3);
+          const shown = parts.filter(part => snippet.includes(part)).length;
+          const stars = (snippet.match(/\*/gu) ?? []).length;
+          expect([pad, shown === 0 || shown === parts.length]).toEqual([pad, true]);
+          expect([pad, stars === 0 || stars === 700 || mask === pair]).toEqual([pad, true]);
+        }
+      }
     }
   });
 
@@ -246,7 +283,7 @@ const ask = (
   query: string,
   path = '/v1/ferrets/f1/conversation-search',
 ) => host.request('GET', path, { as: owner(), query: Object.fromEntries(new URLSearchParams(query)) });
-type Answer = { hits: { recordId: string; snippet: string }[]; more: string | null; query: string; v: number };
+type Answer = { hits: { recordId: string; snippet: string }[]; more: string | null; v: number };
 
 describe('GET /v1/ferrets/:ferretId/conversation-search', () => {
   test('answers newest first with snippets; a secret in the stored text is masked in the answer and never a match', async () => {
@@ -257,10 +294,20 @@ describe('GET /v1/ferrets/:ferretId/conversation-search', () => {
     expect(answer.hits.map(hit => hit.recordId)).toEqual(['r10', 'r7', 'r5', 'r4', 'r1']);
     expect(JSON.stringify(answer)).not.toContain(SECRET);
     expect(answer.hits.find(hit => hit.recordId === 'r5')?.snippet).toBe('the key is ************ deploy');
-    expect(answer).toMatchObject({ v: 1, query: 'deploy', more: null });
+    expect(answer).toMatchObject({ v: 1, more: null });
     expect(asked[0]).toEqual({ text: 'deploy', kinds: ['user', 'assistant-text'], before: undefined });
-    const secret = (await ask(host, `q=${SECRET}`)).json<Answer>();
-    expect(secret.hits).toEqual([]);
+    const searched = await ask(host, `q=${SECRET}`);
+    expect(searched.json<Answer>().hits).toEqual([]);
+    // The answer never echoes the words asked: a search for a registered secret hands the secret back nowhere in the body.
+    expect(searched.body).not.toContain(SECRET);
+    expect(JSON.stringify(searched.json())).not.toContain(SECRET);
+    expect(Object.keys(searched.json<Record<string, unknown>>()).sort()).toEqual([
+      'ferret',
+      'hits',
+      'more',
+      'scanned',
+      'v',
+    ]);
     await host.stop();
   });
 

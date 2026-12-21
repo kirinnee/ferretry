@@ -501,7 +501,6 @@ interface SearchHit {
 export interface SearchRows {
   readonly v: 1;
   readonly ferret: string;
-  readonly query: string;
   /** Newest first. */
   readonly hits: readonly SearchHit[];
   /** `<epoch>.<seq>`: where the next page starts (send it as `before`); `null`: the start of the log (or what retention kept) was reached. */
@@ -529,12 +528,31 @@ const MARKER = /\[secret:[^\]\n]*\]|\*{4,512}/gu;
 
 const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
 
-/** Moves `edge` out of any marker it falls inside (`towards` -1: to the marker's start, 1: to its end), and off the middle of a surrogate pair. */
-function clear(text: string, edge: number, towards: -1 | 1): number {
-  let at = edge;
+/**
+ * What decides a hit: the query as a case-insensitive substring test. Case is folded per UTF-16 code unit WITHOUT the `u` flag, so an
+ * ASCII letter matches only its ASCII case (not the Kelvin sign or the long s that Unicode folding pairs with `k` and `s`): that is
+ * exactly the fold SQLite's `lower()` gives the host's prefilter, which keeps the prefilter a pure narrowing of this test — it
+ * can drop a row only if this test would have refused it too. Letters beyond ASCII (é/É, Σ/σ) fold as usual.
+ */
+export const searchPattern = (query: string): RegExp => new RegExp(escapeRegExp(query), 'i');
+
+/** The runs of markers in `text`, as `[from, to)`: markers that touch (two secrets side by side) are ONE run, so no edge falls between them. */
+function markerRuns(text: string): readonly (readonly [number, number])[] {
+  const runs: [number, number][] = [];
   for (const found of text.matchAll(MARKER)) {
     const from = found.index;
     const to = from + found[0].length;
+    const last = runs.at(-1);
+    if (last !== undefined && last[1] === from) last[1] = to;
+    else runs.push([from, to]);
+  }
+  return runs;
+}
+
+/** Moves `edge` out of any run of markers it falls inside or between (`towards` -1: to the run's start, 1: to its end), and off the middle of a surrogate pair. */
+function clear(text: string, edge: number, towards: -1 | 1): number {
+  let at = edge;
+  for (const [from, to] of markerRuns(text)) {
     if (at > from && at < to) at = towards === -1 ? from : to;
   }
   const code = text.charCodeAt(at);
@@ -566,7 +584,7 @@ export async function searchOf(
   masks: StoredMasks,
 ): Promise<OlderResult<SearchRows>> {
   const kinds = [...KINDS_OF[query.who], ...(query.tools ? (['tool-call', 'tool-result'] as const) : [])];
-  const pattern = new RegExp(escapeRegExp(query.q), 'iu');
+  const pattern = searchPattern(query.q);
   const hits: SearchHit[] = [];
   let before = query.before;
   let scanned = 0;
@@ -595,5 +613,5 @@ export async function searchOf(
     if (hits.length > 0 || next === null) break;
     before = next;
   }
-  return { ok: true, value: { v: 1, ferret, query: query.q, hits, more, scanned } };
+  return { ok: true, value: { v: 1, ferret, hits, more, scanned } };
 }

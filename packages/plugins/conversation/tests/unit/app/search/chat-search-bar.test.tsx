@@ -50,7 +50,6 @@ const port = (
 const found = (places: readonly number[], more: string | null = null): ConversationSearch => ({
   v: 1,
   ferret: 'f1',
-  query: 'parser',
   hits: places.map(place => ({
     recordId: `r${String(place)}`,
     version: { epoch: 1, seq: place },
@@ -65,10 +64,12 @@ function Scene({
   search,
   onClose = () => undefined,
   otherRow = false,
+  bubbles = false,
 }: {
   readonly search: ChatSearchPort;
   readonly onClose?: () => void;
   readonly otherRow?: boolean;
+  readonly bubbles?: boolean;
 }) {
   const transcript = useRef<HTMLDivElement | null>(null);
   return (
@@ -82,6 +83,13 @@ function Scene({
             {/* A tool run stands for several records: a hit on any of them is this row. No file place is named. */}
             <p data-transcript-records="r290 r300 r310">a PARSER at 300</p>
             {otherRow ? <p data-transcript-records="r3000">parser from another row</p> : null}
+            {/* Combined peer deliveries: several bubbles drawn for ONE record id. */}
+            {bubbles ? (
+              <>
+                <p data-transcript-records="r400">first peer says hello</p>
+                <p data-transcript-records="r400">second peer says needle here</p>
+              </>
+            ) : null}
           </div>
         </div>
       </div>
@@ -111,6 +119,13 @@ describe('the chat search bar', () => {
     await settle();
     await settle(40);
     expect(mounted.container.querySelector('[data-search-current]')?.textContent).toBe('a PARSER at 300');
+  });
+  test('a record drawn as several bubbles marks the bubble that holds the words, not the first', async () => {
+    mounted = await mount(<Scene bubbles search={port(() => found([400]))} />);
+    await type(box(mounted), 'needle');
+    await settle();
+    await settle(40);
+    expect(mounted.container.querySelector('[data-search-current]')?.textContent).toBe('second peer says needle here');
   });
   test('asks once typing settles, starts at the newest match, reaches it and marks its row', async () => {
     const asked: Asked[] = [];

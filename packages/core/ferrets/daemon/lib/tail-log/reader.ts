@@ -89,7 +89,9 @@ export const SEARCH_HITS = 50;
 /**
  * The text a row's body must hold for the row to MAY hold `text`: the body is JSON text, so the needle is the query lower-cased
  * and JSON-escaped. SQLite folds ASCII case only, so a query with other letters is narrowed by its longest run of 3 or more ASCII
- * characters, or by nothing. It can only keep too many rows, never drop a real hit.
+ * characters, or by nothing. It can only keep too many rows, never drop a real hit: the caller's matcher folds an ASCII letter by
+ * its ASCII case only (the Conversation daemon's `searchPattern`: no Unicode fold of `k`/`s` to the Kelvin sign or long s), so a row
+ * it accepts always holds the ASCII run as SQLite folds it. A caller that matched more than that would lose hits here.
  */
 // read-scoped: none — a pure narrowing of the query to a prefilter string; it reads no stored text
 export function searchNeedle(text: string): string | undefined {
@@ -212,7 +214,7 @@ const WINDOW_SQL = `SELECT epoch, v, n FROM (
       SUM(size) OVER (ORDER BY epoch DESC, v DESC) AS acc
     FROM (SELECT epoch, v, size FROM tail_log WHERE ferret = ? AND (epoch, v) < (?, ?) AND ${FORMAT_OK}
       ORDER BY epoch DESC, v DESC LIMIT ${SEARCH_ROWS}))
-  WHERE acc - size < ${SEARCH_BYTES} ORDER BY n DESC LIMIT 1`;
+  WHERE acc <= ${SEARCH_BYTES} OR n = 1 ORDER BY n DESC LIMIT 1`;
 /** How many rows lie from a version up to (not including) another: what a look that stopped at its last hit went through. */
 const SCANNED_SQL = `SELECT COUNT(*) AS c FROM tail_log WHERE ferret = ? AND (epoch, v) >= (?, ?) AND (epoch, v) < (?, ?) AND ${FORMAT_OK}`;
 const CountShape = z.object({ c: count });

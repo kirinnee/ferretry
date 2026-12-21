@@ -24,7 +24,6 @@ export interface ConversationSearchHit {
 export interface ConversationSearch {
   readonly v: 1;
   readonly ferret: string;
-  readonly query: string;
   /** Newest first. */
   readonly hits: readonly ConversationSearchHit[];
   /** Where the next, older page starts (send it as `before`); `null`: the start of the log was reached. */

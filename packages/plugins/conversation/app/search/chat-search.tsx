@@ -55,13 +55,22 @@ const highlights = (): { set(name: string, value: unknown): void; delete(name: s
 /** Are rows of the transcript in `root` held back, not yet on screen? */
 const rowsStaged = (root: HTMLElement): boolean => root.querySelector(`.${STAGED_MARKER_CLASS}`) !== null;
 
-/** The row on screen that stands for the record `recordId` (`data-transcript-records`), never one still held back; `undefined`: none is drawn. */
-const rowOfRecord = (root: HTMLElement, recordId: string): HTMLElement | undefined =>
-  [...root.querySelectorAll<HTMLElement>('[data-transcript-records]')].find(row => {
+/**
+ * The row on screen that stands for the record `recordId` (`data-transcript-records`), never one still held back; `undefined`: none is
+ * drawn. A record can be drawn as SEVERAL bubbles (combined peer deliveries share one id): the one whose words hold `query` is the
+ * match, and only when none does (the words are in a part the row does not show) is it the first.
+ */
+const rowOfRecord = (root: HTMLElement, recordId: string, query: string): HTMLElement | undefined => {
+  const drawn = [...root.querySelectorAll<HTMLElement>('[data-transcript-records]')].filter(row => {
     if (!recordsOf(row.dataset.transcriptRecords).includes(recordId)) return false;
     const content = row.closest('.fy-transcript-content');
     return content === null || !isStaged(row, content);
   });
+  const needle = query.toLowerCase();
+  return (
+    (needle === '' ? undefined : drawn.find(row => (row.textContent ?? '').toLowerCase().includes(needle))) ?? drawn[0]
+  );
+};
 
 /**
  * Paints every occurrence of `query` in the transcript, and the current row's more strongly — as ranges
@@ -201,7 +210,7 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
           root
             .querySelector('.fy-transcript')
             ?.dispatchEvent(new CustomEvent('conversation-reveal', { detail: { recordId: match.recordId } }));
-          const row = reached ? rowOfRecord(root, match.recordId) : undefined;
+          const row = reached ? rowOfRecord(root, match.recordId, state.query.trim()) : undefined;
           if (row === undefined && reached && frames < ROW_WAIT_FRAMES) {
             // A page held back until its rows are read (`transcript-staging.ts`) is waited for without counting: it is shown
             // within its own patience.
@@ -389,7 +398,6 @@ export function ChatSearch({ port, transcript, agentName, onClose, focusSignal =
 const SearchSchema = z.strictObject({
   v: z.literal(1),
   ferret: z.string().min(1),
-  query: z.string().min(1),
   hits: z.array(
     z.strictObject({
       recordId: z.string().min(1),

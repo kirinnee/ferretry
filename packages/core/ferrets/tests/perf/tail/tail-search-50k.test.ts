@@ -3,7 +3,9 @@
  * needs to walk a ferret's whole log. A page is one bounded look (2,000 rows or 8 MiB of bodies, whichever comes first, at most 50
  * hits): the cost must not grow with the log, and a walk must end. Seeded like a real log: rows of about 1.5 KiB, 2% of them tool
  * results of 64 KiB, five ferrets sharing the one table (a big one of 40,000 rows, four of 2,500). Report-only timings are printed;
- * the p95 budget (150 ms a page) is asserted. Run on a test server (`remote.sh`): it builds about 140 MiB of database.
+ * the p95 budget (150 ms a page, over 100 warm reads per query) is asserted. WHAT THIS MEASURES: the Tail log reader's SQL on an
+ * in-process SQLite database — NOT the Tail host's worker, the bus, the mirror, the daemon's masking or the HTTP route, which each add
+ * their own time on top. Run on a test server (`remote.sh`): it builds about 140 MiB of database.
  */
 import { describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
@@ -16,7 +18,8 @@ const BIG = 40_000;
 const SMALL = 2_500;
 const FERRETS = ['f0', 'f1', 'f2', 'f3', 'f4'] as const;
 const PAGE_BUDGET_MS = 150;
-const READS = 20;
+/** Enough warm reads per query for a real 95th percentile (the 96th of 100 sorted), not a maximum. */
+const READS = 100;
 
 const WORDS = [
   'parser',
@@ -145,7 +148,7 @@ describe('search on a 50,000-row Tail log', () => {
       const p95 = percentile(times, 0.95);
       worst = Math.max(worst, p95);
       console.log(
-        `tail-search page, ${name}: p50 ${percentile(times, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms, max ${Math.max(...times).toFixed(1)} ms over ${READS} warm reads`,
+        `tail-search page (reader only), ${name}: p50 ${percentile(times, 0.5).toFixed(1)} ms, p95 ${p95.toFixed(1)} ms, max ${Math.max(...times).toFixed(1)} ms over ${READS} warm reads`,
       );
     }
     // The worst case: nothing matches, so the whole log of the big ferret is walked, one page after another.
@@ -163,13 +166,15 @@ describe('search on a 50,000-row Tail log', () => {
       if (found.value.more === null) break;
       before = found.value.more;
     }
+    // A walk has only about 20 pages, too few for a 95th percentile: its slowest page is the number reported and asserted.
+    const slowest = Math.max(...walk);
     console.log(
-      `tail-search walk with no hit over ${BIG} rows of one ferret: ${pages} pages, ${scanned} rows scanned, page p50 ${percentile(walk, 0.5).toFixed(1)} ms p95 ${percentile(walk, 0.95).toFixed(1)} ms; the whole 50k log is about ${Math.ceil((rows * pages) / BIG)} pages at 2,000 rows a page`,
+      `tail-search walk (reader only) with no hit over ${BIG} rows of one ferret: ${pages} pages, ${scanned} rows scanned, page p50 ${percentile(walk, 0.5).toFixed(1)} ms, max ${slowest.toFixed(1)} ms; the whole 50k log is about ${Math.ceil((rows * pages) / BIG)} pages at 2,000 rows a page`,
     );
     expect(scanned).toBe(BIG);
     expect(pages).toBeLessThanOrEqual(Math.ceil(BIG / SEARCH_ROWS) + 5);
     expect(pages).toBeLessThanOrEqual(25);
     expect(worst).toBeLessThanOrEqual(PAGE_BUDGET_MS);
-    expect(percentile(walk, 0.95)).toBeLessThanOrEqual(PAGE_BUDGET_MS);
+    expect(slowest).toBeLessThanOrEqual(PAGE_BUDGET_MS);
   }, 300_000);
 });

@@ -23,7 +23,6 @@ const hit = (seq: number) => ({
 const answer = (seqs: readonly number[], more: string | null = null): ConversationSearch => ({
   v: 1,
   ferret: 'f1',
-  query: 'q',
   hits: seqs.map(hit),
   more,
   scanned: seqs.length,
