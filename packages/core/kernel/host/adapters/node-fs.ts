@@ -127,7 +127,12 @@ export interface OpenedDirectory {
    * self-test): the caller refuses, never falls back to a plain rename. A filesystem without the flag throws `EINVAL`.
    * Additive.
    */
-  readonly renameNoReplace?: (leaf: string, into: OpenedDirectory, toLeaf: string) => Promise<void>;
+  readonly renameNoReplace?: (
+    leaf: string,
+    into: OpenedDirectory,
+    toLeaf: string,
+    permit?: () => void,
+  ) => Promise<void>;
   /** Sets this folder's permission bits through the descriptor (`fchmod`), never by name. */
   chmod(mode: number): Promise<void>;
   /**
@@ -548,7 +553,7 @@ export function nodeFs(
       renameNoReplace:
         noReplaceCall === undefined
           ? undefined
-          : async (leaf, into, toLeaf) => {
+          : async (leaf, into, toLeaf, permit) => {
               const other = heldFolderOf(into);
               if (other === undefined)
                 throw Object.assign(new Error('EBADF: refusing to rename: that folder is not held'), { code: 'EBADF' });
@@ -559,6 +564,7 @@ export function nodeFs(
                     code: 'EBADF',
                   });
               }
+              permit?.();
               noReplaceCall.renameNoReplace(handle.fd, leaf, other.fd, toLeaf);
             },
       chmod: async mode => await handle.chmod(mode),

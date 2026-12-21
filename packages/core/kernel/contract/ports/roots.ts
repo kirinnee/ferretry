@@ -486,12 +486,17 @@ export interface RootHandle {
       readonly beforeDelete?: (relativePath?: string) => Promise<void>;
       /**
        * Identity-bound removal that CONTINUES one whose whole tree was already inspected (a long purge that gave way to the
-       * queue and reopens from the root). The full inspection is replaced by a cheaper DEVICE-ONLY pass over the next stretch
-       * of the walk (the first thousand names, folders judged, no file fenced-checked), which is everything a bounded chunk
-       * touches: a folder there on another device refuses the call with nothing unlinked. Each entry is still judged as it is
-       * reached, a folder further on is proven the same device when the walk gets to it, and `beforeDelete` vetoes every unlink.
+       * queue and reopens from the root). The full inspection is replaced by a cheaper DEVICE-ONLY pass over the WHOLE
+       * remaining tree (every entry's device, folders fence-checked): anything on another device refuses the call with nothing
+       * unlinked. Every entry and its folder are proven on the tree's device again right before it goes, and `beforeDelete`
+       * vetoes every unlink. A mount of the same filesystem has the same device and is not seen.
        */
       readonly resumed?: true;
+      /**
+       * The caller's last word, SYNCHRONOUS: asked after every check and veto, with nothing awaited between it and each
+       * unlink/rmdir system call. Throwing stops the walk there; remaining entries are kept.
+       */
+      readonly permit?: () => void;
     },
   ): Promise<void | 'deleted' | 'already_missing'>;
   /**
@@ -509,6 +514,8 @@ export interface RootHandle {
     expectedIdentity: RootIdentity,
     beforeRename?: () => Promise<void>,
     requireExclusive?: true,
+    /** As `remove`'s `permit`: synchronous, the last thing before the rename system call; throwing keeps the source. */
+    permit?: () => void,
   ): Promise<void>;
   /** Undo a quarantine into its original sibling, identity bound, exclusively (never overwrites). No copy fallback. */
   quarantineRestore?(

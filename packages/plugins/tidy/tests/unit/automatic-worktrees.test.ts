@@ -156,12 +156,13 @@ function world() {
     service: new TidyWorktreesService(needs),
   };
 }
-const yes = async () => true;
+const yes = { confirm: async () => true, authorized: () => true };
 test('Tidy hands Core the callers authorization, and does not even call Core once it says no', async () => {
   const w = world();
   await w.service.trashMergedWorktree(folder, yes);
   expect(w.handed).toEqual([yes]);
-  for (const answer of [async () => false, async () => Promise.reject(new Error('unreadable'))]) {
+  for (const confirm of [async () => false, async () => Promise.reject(new Error('unreadable'))]) {
+    const answer = { confirm, authorized: () => true };
     const result = await w.service.trashMergedWorktree(folder, answer);
     expect(result.trashed).toBe(false);
     expect(result.reason).toContain('No longer authorized');

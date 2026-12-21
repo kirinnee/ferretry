@@ -1,11 +1,12 @@
 import { WorktreeError } from '../../../../daemon/lib/worktrees/errors.ts';
 import { expect, test } from 'bun:test';
+import { answering, saying } from '../../../support/daemon/trash-authorization.ts';
 import { WorktreeTrash } from '../../../../daemon/lib/worktrees/trash.ts';
 import type { ManagedWorktree, WorktreeRemovalIdentity } from '../../../../daemon/lib/worktrees/types.ts';
 import { withFolderMoved, type ManagedWorktreeRegistryState } from '../../../../daemon/lib/worktrees/registry.ts';
 import type { WorktreeSessionFact } from '../../../../daemon/lib/worktrees/service.ts';
 import { WORKTREE_TRASH_KEEP_MS } from '../../../../daemon/lib/worktrees/trash-policy.ts';
-const yes = async () => true;
+const yes = answering(async () => true);
 const at = '2026-11-16T00:00:00.000Z';
 const identity: WorktreeRemovalIdentity = { checkout: '1:2', gitDirectory: '1:3', commonDirectory: '1:4' };
 const initial: ManagedWorktree = {
@@ -574,7 +575,7 @@ test('an authorization that turns to no after the journal is settled at once; a 
   };
   const answerNoSecond = () => {
     let asked = 0;
-    return async () => ++asked < 4;
+    return answering(async () => ++asked < 4);
   };
   const unmoved = world();
   late(unmoved);
@@ -601,20 +602,66 @@ test('an authorization that turns to no after the journal is settled at once; a 
 });
 test('a trash or a purge that is not authorized does nothing', async () => {
   const w = world();
-  await expect(w.guard.trash(request, async () => false)).rejects.toThrow('no longer authorized');
   await expect(
-    w.guard.trash(request, async () => {
-      throw new Error('unreadable');
-    }),
+    w.guard.trash(
+      request,
+      answering(async () => false),
+    ),
+  ).rejects.toThrow('no longer authorized');
+  await expect(
+    w.guard.trash(
+      request,
+      answering(async () => {
+        throw new Error('unreadable');
+      }),
+    ),
   ).rejects.toThrow('no longer authorized');
   expect(w.moves).toBe(0);
   await w.guard.trash(request, yes);
   w.setNow(new Date(Date.parse(at) + WORKTREE_TRASH_KEEP_MS).toISOString());
-  await w.guard.purge(async () => false);
+  await w.guard.purge(answering(async () => false));
   expect(w.deletes).toBe(0);
   let asked = 0;
   // Yes at the admission and for the folder, no at the first proof of its purge: nothing is deleted.
-  await w.guard.purge(async () => ++asked <= 2);
+  await w.guard.purge(answering(async () => ++asked <= 2));
   expect(w.deletes).toBe(0);
+  expect(w.state.worktrees[0]!.trash).toBeDefined();
+});
+
+test('the synchronous last look stops a move whose permission went after the fresh read, and a throw is a no', async () => {
+  for (const revoke of ['no', 'throws'] as const) {
+    const w = world();
+    let gone = false;
+    w.deps.operations.remove = async input => {
+      await input.refreshEvidence!();
+      gone = true;
+      input.permit!();
+      throw new Error('the last look let it through');
+    };
+    w.setLocation('original');
+    const authorization = saying(() => {
+      if (!gone) return true;
+      if (revoke === 'throws') throw new Error('memory unreadable');
+      return false;
+    });
+    await expect(w.guard.trash(request, authorization)).rejects.toThrow('no longer authorized');
+    expect(w.moves).toBe(0);
+  }
+});
+test('the purge hands the walk a synchronous last look that refuses once permission is gone', async () => {
+  const w = world();
+  await w.guard.trash(request, yes);
+  w.setNow(new Date(Date.parse(at) + WORKTREE_TRASH_KEEP_MS).toISOString());
+  let allowed = true,
+    reached = 0;
+  w.deps.disk.purge = async (_entry, _check, _record, permit) => {
+    permit();
+    reached++;
+    allowed = false;
+    permit();
+    reached++;
+  };
+  await w.guard.purge(saying(() => allowed));
+  expect(reached).toBe(1);
   expect(w.state.worktrees[0]!.trash).toBeDefined();
 });

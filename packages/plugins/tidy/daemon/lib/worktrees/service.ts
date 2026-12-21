@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { ApiError } from '@ferretry/kernel/contract';
-import type { FerretsApi, WorktreeRemovalDecision } from '@ferretry/core-ferrets/contract';
+import type { FerretsApi, TrashAuthorization, WorktreeRemovalDecision } from '@ferretry/core-ferrets/contract';
 import type { ProjectId, ProjectInfo, ProjectsApi } from '@ferretry/plugin-projects/contract';
 import { BranchPullResultSchema, type PullsApi } from '@ferretry/plugin-pulls/contract';
 import type {
@@ -109,7 +109,7 @@ export class TidyWorktreesService {
 
   async trashMergedWorktree(
     target: string,
-    authorized: () => Promise<boolean>,
+    authorization: TrashAuthorization,
   ): Promise<{ readonly trashed: boolean; readonly reason: string }> {
     const keep = (reason: string) => ({ trashed: false, reason });
     const projects = this.needs.projects();
@@ -133,14 +133,15 @@ export class TidyWorktreesService {
       if (!row?.verdict.removable || identity === undefined)
         return keep(row?.verdict.reason ?? 'The worktree is unavailable');
       // The verdict above can take a while: ask again before handing the folder over (Core asks it again at its own steps).
-      if ((await authorized().catch(() => false)) !== true) return keep('No longer authorized; the folder is kept');
+      if ((await authorization.confirm().catch(() => false)) !== true)
+        return keep('No longer authorized; the folder is kept');
       await this.needs.ferrets.trashWorktree!(
         {
           path: target,
           expectedHead: identity.head,
           expectedIdentity: identity,
         },
-        authorized,
+        authorization,
       );
       return { trashed: true, reason: row.verdict.reason };
     } catch {

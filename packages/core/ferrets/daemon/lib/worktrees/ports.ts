@@ -102,12 +102,14 @@ export interface WorktreeFileSystem {
   /** One metadata file, removed by identity through the root (never recursively). */
   removeFile(target: string, beforeDelete: () => Promise<void>): Promise<void>;
   directoryIdentity(target: string): Promise<string | undefined>;
+  /** `permit` (here and on `removeTree`): synchronous, the last thing before each system call; throwing stops the act there. */
   quarantineRename(
     target: string,
     quarantine: string,
     expectedIdentity: string,
     beforeRename?: () => Promise<void>,
     requireExclusive?: true,
+    permit?: () => void,
   ): Promise<void>;
   removeTree(
     target: string,
@@ -115,6 +117,7 @@ export interface WorktreeFileSystem {
     beforeDelete?: (relativePath?: string) => Promise<void>,
     /** A continuation of a removal whose whole tree was already inspected: only the per-folder proofs repeat. */
     resumed?: true,
+    permit?: () => void,
   ): Promise<'deleted' | 'already_missing'>;
   makeDirectory(target: string, mode: number): Promise<void>;
   realPath(target: string): Promise<string>;

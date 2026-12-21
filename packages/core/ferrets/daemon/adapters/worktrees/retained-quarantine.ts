@@ -120,6 +120,7 @@ export class RetainedQuarantine {
     entry: ManagedWorktree,
     check: () => Promise<void>,
     record: RecordRemovalIdentity,
+    permit: () => void,
     cooperate?: () => Promise<void>,
   ): Promise<void> {
     let current = entry;
@@ -151,8 +152,8 @@ export class RetainedQuarantine {
       ...this.files,
       removeTree: async (target, identity, veto) => {
         const checkout = target === quarantinePath(current);
-        // The first walk inspects the whole tree once; a walk reopened after a handoff only continues it (the cost of
-        // inspecting everything left, repeated every chunk, grows with the square of the tree).
+        // The first walk inspects the whole tree (fence and device); a walk reopened after a handoff looks at every
+        // remaining entry's device again, since a mount can arrive in the gap.
         let reopened = false;
         for (;;) {
           try {
@@ -161,18 +162,21 @@ export class RetainedQuarantine {
                 entries = 0,
                 proofEntries = 0;
               let chunkAt = this.monotonic.elapsedMs();
+              // How long the kernel looked at the tree before its first delete (the pre-pass of this walk).
+              const walkAt = chunkAt;
+              let inspected: number | undefined;
               let idleAt: number | undefined, proofAt: number | undefined;
               return await this.files.removeTree(
                 target,
                 identity,
                 async relative => {
-                  if (
-                    checkout &&
-                    looked &&
-                    cooperate !== undefined &&
-                    (++entries >= 256 || this.monotonic.elapsedMs() - chunkAt >= 250)
-                  )
-                    throw handoff;
+                  inspected ??= this.monotonic.elapsedMs() - walkAt;
+                  if (checkout && looked && cooperate !== undefined) {
+                    const spent = this.monotonic.elapsedMs() - chunkAt;
+                    // A chunk runs at least as long as the pass that opened it took: each pass looks at everything left,
+                    // so a fixed chunk would make the purge grow with the square of the tree.
+                    if ((++entries >= 256 || spent >= 250) && spent >= inspected) throw handoff;
+                  }
                   if (
                     checkout &&
                     looked &&
@@ -210,6 +214,7 @@ export class RetainedQuarantine {
                   }
                 },
                 reopened ? true : undefined,
+                permit,
               );
             });
           } catch (error) {

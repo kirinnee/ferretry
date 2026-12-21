@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { hours } from '@ferretry/std';
+import type { TrashAuthorization } from '@ferretry/core-ferrets/contract';
 import feature from '../../daemon/features/180-disk-guard.feature.ts';
 import type { WardenContext } from '../../daemon/features/shared.ts';
 const flush = async () => {
@@ -43,7 +44,7 @@ test('the feature wires one hourly cleanup, current owner holds and a cancellabl
     },
     host: {
       tidy: () => ({
-        trashReady: async () => true,
+        trashReady: () => true,
         trashMergedWorktree: async () => {
           trashes++;
           return { trashed: true, reason: 'merged' };
@@ -52,7 +53,7 @@ test('the feature wires one hourly cleanup, current owner holds and a cancellabl
     },
     nowMs: () => now,
     currentConfig: async () => ({ enabled: true, mayActAlone: { cleanUpWorktrees: true } }),
-    late: { service: { blessedOwners: async () => new Set(kept ? ['ended'] : []) } },
+    late: { service: { blessedOwners: async () => new Set(kept ? ['ended'] : []), blessingRevision: () => 0 } },
     boundedHold: async (value: Promise<string | undefined>) => await value,
     ladderHeld: async () => {
       screenReads++;
@@ -133,7 +134,7 @@ test('an unreadable blessing list is not an empty one: nothing moves and the tic
     },
     host: {
       tidy: () => ({
-        trashReady: async () => true,
+        trashReady: () => true,
         trashMergedWorktree: async () => {
           trashes++;
           return { trashed: true, reason: 'merged' };
@@ -182,7 +183,7 @@ test.each([
       },
     },
     host: {
-      tidy: () => ({ trashReady: async () => true, trashMergedWorktree: async () => ({ trashed: true, reason: 'x' }) }),
+      tidy: () => ({ trashReady: () => true, trashMergedWorktree: async () => ({ trashed: true, reason: 'x' }) }),
     },
     currentConfig: async () => ({ enabled: true, mayActAlone }),
     late: { service: { blessedOwners: async () => new Set<string>() } },
@@ -191,5 +192,50 @@ test.each([
   tick!();
   await flush();
   expect(reads).toBe(0);
+  await armed.drain!();
+});
+
+test('the last look reads the settings in effect, and sees a switch turned off at once', async () => {
+  let tick: (() => void) | undefined;
+  let file: unknown = { mayActAlone: { cleanUpWorktrees: true } };
+  let revision = 0;
+  const answers: boolean[] = [];
+  const context = {
+    kernel: {
+      clock: {
+        every: (_duration: number, callback: () => void) => {
+          tick = callback;
+          return () => {};
+        },
+      },
+      config: { file: () => file },
+      log: { info: () => {}, warn: () => {} },
+    },
+    ferrets: {
+      worktreeTrashCandidates: async () => [
+        { path: '/work/tree', owner: 'ended', endedAt: '2026-12-12T12:00:00.000Z' },
+      ],
+      purgeTrashed: async () => {},
+    },
+    host: {
+      tidy: () => ({
+        trashReady: () => true,
+        trashMergedWorktree: async (_path: string, authorization: TrashAuthorization) => {
+          answers.push(await authorization.confirm(), authorization.authorized());
+          revision++;
+          answers.push(authorization.authorized(), await authorization.confirm());
+          file = { mayActAlone: { cleanUpWorktrees: false } };
+          answers.push(authorization.authorized());
+          return { trashed: false, reason: 'refused by Core' };
+        },
+      }),
+    },
+    currentConfig: async () => ({ enabled: true, mayActAlone: { cleanUpWorktrees: true } }),
+    late: { service: { blessedOwners: async () => new Set<string>(), blessingRevision: () => revision } },
+  } as unknown as WardenContext;
+  const armed = feature.register(context).arm!(() => false);
+  tick!();
+  await flush();
+  expect(answers).toEqual([true, true, false, true, false]);
   await armed.drain!();
 });

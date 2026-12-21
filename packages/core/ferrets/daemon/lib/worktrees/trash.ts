@@ -19,6 +19,8 @@ interface TrashDisk {
     entry: ManagedWorktree,
     check: () => Promise<void>,
     record: (identity: WorktreeRemovalIdentity) => Promise<void>,
+    /** The last thing before each unlink and rmdir; throws when the caller no longer says yes. */
+    permit: () => void,
     cooperate?: () => Promise<void>,
   ): Promise<void>;
 }
@@ -39,6 +41,16 @@ const refuseUnauthorized = (): never => refuse('no longer authorized; nothing wa
 const refuse = (message: string): never => {
   throw new WorktreeError('unsafe_remove', message);
 };
+/** The caller's two answers; anything but a clear yes, a throw included, is a no. */
+const stillAuthorized = (authorization: TrashAuthorization): boolean => {
+  try {
+    return authorization.authorized() === true;
+  } catch {
+    return false;
+  }
+};
+const confirmed = async (authorization: TrashAuthorization): Promise<boolean> =>
+  (await (async () => await authorization.confirm())().catch(() => false)) === true && stillAuthorized(authorization);
 const view = (entry: ManagedWorktree): TrashedWorktree => ({
   path: entry.path,
   branch: entry.branch,
@@ -73,12 +85,18 @@ export class WorktreeTrash {
     });
   }
 
-  trash(request: TrashWorktreeRequest, authorized: TrashAuthorization): Promise<TrashedWorktree> {
+  trash(request: TrashWorktreeRequest, authorization: TrashAuthorization): Promise<TrashedWorktree> {
     let unauthorized = false;
-    const allowed = async () => {
-      if ((await authorized().catch(() => false)) === true) return;
+    const deny = () => {
       unauthorized = true;
       refuseUnauthorized();
+    };
+    // Synchronous and last: nothing is awaited between this and the system call it guards.
+    const permit = () => {
+      if (!stillAuthorized(authorization)) deny();
+    };
+    const allowed = async () => {
+      if (!(await confirmed(authorization))) deny();
     };
     return this.needs.exclusive(async () => {
       await allowed();
@@ -137,6 +155,7 @@ export class WorktreeTrash {
             deleteBranch: false,
             automaticTrash: true,
             retainQuarantine: true,
+            permit,
             refreshEvidence,
             recordRemovalIdentity: async identity =>
               await this.save(entry, { phase: 'moving', trashedAt, head: request.expectedHead, identity }),
@@ -192,17 +211,20 @@ export class WorktreeTrash {
     });
   }
 
-  purge(authorized: TrashAuthorization): Promise<void> {
-    this.purging ??= this.purgeOnce(authorized).finally(() => {
+  purge(authorization: TrashAuthorization): Promise<void> {
+    this.purging ??= this.purgeOnce(authorization).finally(() => {
       this.purging = undefined;
     });
     return this.purging;
   }
 
-  private purgeOnce(authorized: TrashAuthorization): Promise<void> {
-    const ok = async () => (await authorized().catch(() => false)) === true;
+  private purgeOnce(authorization: TrashAuthorization): Promise<void> {
+    const ok = async () => await confirmed(authorization);
     const allowed = async () => {
       if (!(await ok())) refuseUnauthorized();
+    };
+    const permit = () => {
+      if (!stillAuthorized(authorization)) refuseUnauthorized();
     };
     return this.needs.exclusive(async cooperate => {
       const now = Date.parse(this.needs.clock.nowIso());
@@ -228,6 +250,7 @@ export class WorktreeTrash {
               await this.save(entry, { ...entry.trash!, phase: 'purging', identity });
               entry = await this.row(entry.path);
             },
+            permit,
             cooperate,
           );
           await this.needs.registry.write(state => ({

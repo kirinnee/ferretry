@@ -2952,6 +2952,7 @@ function rootHandle(setup: HandleSetup): RootHandle {
         removeOptions?.expectedIdentity,
         removeOptions?.beforeDelete,
         removeOptions?.resumed,
+        removeOptions?.permit,
       );
       PLACED_LINKS.forgetUnder(full);
       return removeOptions?.expectedIdentity === undefined ? undefined : result;

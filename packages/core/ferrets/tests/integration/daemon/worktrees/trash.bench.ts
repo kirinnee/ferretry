@@ -31,6 +31,7 @@ import worktreesFeature from '../../../../daemon/features/worktrees.feature.ts';
 import type { BuiltWorktrees } from '../../../../daemon/modules/worktrees.ts';
 import { quarantinePath } from '../../../../daemon/adapters/worktrees/quarantine.ts';
 import { composeWorktreeWorld } from '../../../support/daemon/worktree-world.ts';
+import { saying } from '../../../support/daemon/trash-authorization.ts';
 import { cleanupTempDirectories, setupGit, tempRemote } from '../support/repository.ts';
 
 const files = Number(process.argv[2] ?? 20_000),
@@ -320,7 +321,7 @@ try {
       expectedHead: reviewed.head,
       expectedIdentity: reviewed.reviewedIdentity,
     },
-    async () => true,
+    saying(() => true),
   );
   await host.clock.advance(7 * 86_400_000);
   // Restart immediately before the measurement; do not time a purge whose live roster was warmed by review.
@@ -332,7 +333,7 @@ try {
   console.log(JSON.stringify({ restartedRoster: restarted, recentArchived: archived }));
   measuring = true;
   startedAt = performance.now();
-  await port.purgeTrashed!(async () => true);
+  await port.purgeTrashed!(saying(() => true));
   const endedAt = performance.now();
   assert(queued !== undefined);
   await queued;

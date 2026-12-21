@@ -302,6 +302,8 @@ export interface ManagedWorktreeInspection {
 export interface RemoveManagedWorktreeInput extends CheckManagedWorktreeRemovalInput {
   /** Quarantine and lock, then stop: never delete the checkout or its branch. */
   readonly retainQuarantine?: boolean;
+  /** Automatic trash only: the last thing before the lock and the rename, synchronous; it throws to stop. */
+  readonly permit?: () => void;
   readonly recordRemovalIdentity?: RecordRemovalIdentity;
   readonly expectedHead?: string;
   readonly expectedIdentity?: import('../../../contract/worktrees.ts').ReviewedWorktreeIdentity;

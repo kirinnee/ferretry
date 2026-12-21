@@ -223,3 +223,29 @@ describe("the sweep's daily history", () => {
     should(status.history?.at(-1)?.cleared.owner).equal(1);
   });
 });
+
+describe('the number a last look compares before a cleanup', () => {
+  it('should move when a ferret is blessed and hold still for a write that changes no blessing', async () => {
+    const subject = harness({
+      config: enabled(),
+      fleet: [suspect('s1')],
+      state: {
+        lastAnomalies: [{ kind: 'unattended_question', sessionId: 's1', status: 'awaiting_user', detail: 'd' }],
+      },
+    });
+    should(subject.service.blessingRevision()).equal(0);
+    await subject.service.leaveAlone('s1', '4h');
+    // Before and after the write, so a read taken between them is already old.
+    const blessed = subject.service.blessingRevision();
+    should(blessed).equal(2);
+    await subject.service.noteAct({
+      at: at(0),
+      sessionId: 's1',
+      action: 'bless',
+      outcome: 'done',
+      by: 'owner',
+      actor: 'owner',
+    } as never);
+    should(subject.service.blessingRevision()).equal(blessed);
+  });
+});

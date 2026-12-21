@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import type { TrashAuthorization } from '@ferretry/core-ferrets/contract';
 import { WardenDiskGuard } from '../../daemon/lib/disk-guard.ts';
 type Candidate = { path: string; owner: string; endedAt: string };
 const row = (n = 0): Candidate => ({
@@ -19,18 +20,21 @@ function world() {
   let kept = new Set<string>();
   const actions: string[] = [],
     records: { folder: string; trashed: boolean; reason: string }[] = [];
-  let act = async (path: string, _authorized: () => Promise<boolean>) => {
+  let act = async (path: string, _authorized: TrashAuthorization) => {
     actions.push(path);
     return { trashed: true, reason: 'merged' };
   };
   let keptFails = false;
-  let purgeAsk: ((authorized: () => Promise<boolean>) => Promise<void>) | undefined;
+  let purgeAsk: ((authorized: TrashAuthorization) => Promise<void>) | undefined;
+  let blessings = 0;
   const deps: ConstructorParameters<typeof WardenDiskGuard>[0] = {
     enabled: async () => enabled,
+    enabledNow: () => enabled,
+    blessingRevision: () => blessings,
     tidy: () =>
       tidyOn
         ? {
-            trashReady: async () => ready,
+            trashReady: () => ready,
             trashMergedWorktree: async (path, authorized) => await act(path, authorized),
           }
         : undefined,
@@ -62,6 +66,9 @@ function world() {
     },
     get purges() {
       return purges;
+    },
+    blessed: () => {
+      blessings++;
     },
     enable: (v: boolean) => {
       enabled = v;
@@ -255,7 +262,7 @@ test('Tidy or Pulls not live keeps the existing trash and retains nothing new', 
   const unreadable = new WardenDiskGuard({
     ...w.deps,
     tidy: () => ({
-      trashReady: async () => {
+      trashReady: () => {
         throw new Error('Tidy answered nothing');
       },
       trashMergedWorktree: async () => ({ trashed: true, reason: 'x' }),
@@ -334,14 +341,15 @@ function turn(w: ReturnType<typeof world>, why: (typeof TURNS)[number]): void {
   if (why === 'verdict inputs not live') w.ready(false);
   if (why === 'blessings unreadable') w.keptFails();
   if (why === 'owner blessed') w.keep(new Set([row().owner]));
+  if (why === 'owner blessed') w.blessed();
 }
 test.each(TURNS)('the authorization handed to Core for a move turns to no when %s during the verdict', async why => {
   const w = world();
   const answers: boolean[] = [];
   w.act(async (_path, authorized) => {
-    answers.push(await authorized());
+    answers.push(await authorized.confirm());
     turn(w, why);
-    answers.push(await authorized());
+    answers.push(await authorized.confirm());
     return { trashed: false, reason: 'refused by Core' };
   });
   await w.guard.look(w.stopped);
@@ -353,11 +361,53 @@ test.each(TURNS.filter(why => why !== 'owner blessed'))(
     const w = world();
     const answers: boolean[] = [];
     w.purgeAsk(async authorized => {
-      answers.push(await authorized());
+      answers.push(await authorized.confirm());
       turn(w, why);
-      answers.push(await authorized());
+      answers.push(await authorized.confirm());
     });
     await w.guard.look(w.stopped);
     expect(answers).toEqual([true, false]);
   },
 );
+
+test.each(TURNS.filter(why => why !== 'blessings unreadable'))(
+  'the synchronous last look turns to no by itself when %s after a good read',
+  async why => {
+    const w = world();
+    const answers: boolean[] = [];
+    w.act(async (_path, authorization) => {
+      answers.push(authorization.authorized(), await authorization.confirm(), authorization.authorized());
+      turn(w, why);
+      answers.push(authorization.authorized());
+      return { trashed: false, reason: 'refused by Core' };
+    });
+    await w.guard.look(w.stopped);
+    // Never yes before a fresh read has said so.
+    expect(answers).toEqual([false, true, true, false]);
+  },
+);
+test('the synchronous last look is a no after a failed read, and when memory cannot be read', async () => {
+  const w = world();
+  const answers: boolean[] = [];
+  let broken = false;
+  const guard = new WardenDiskGuard({
+    ...w.deps,
+    enabledNow: () => {
+      if (broken) throw new Error('settings unreadable');
+      return true;
+    },
+  });
+  w.act(async (_path, authorization) => {
+    await authorization.confirm();
+    broken = true;
+    answers.push(authorization.authorized(), await authorization.confirm());
+    broken = false;
+    answers.push(authorization.authorized());
+    await authorization.confirm();
+    w.keptFails();
+    answers.push(await authorization.confirm(), authorization.authorized());
+    return { trashed: false, reason: 'refused by Core' };
+  });
+  await guard.look(w.stopped);
+  expect(answers).toEqual([false, false, true, false, false]);
+});

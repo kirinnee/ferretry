@@ -18,6 +18,7 @@ import { FakeHarness, FakeRunner } from '../../../../contract/testing/index.ts';
 import ferrets from '../../../../daemon/index.ts';
 import { composeWorktreeWorld } from '../../../support/daemon/worktree-world.ts';
 import { cleanupTempDirectories, setupGit, tempRemote } from '../support/repository.ts';
+import { saying } from '../../../support/daemon/trash-authorization.ts';
 import type { ManagedWorktree } from '../../../../daemon/lib/worktrees/types.ts';
 
 afterAll(cleanupTempDirectories);
@@ -141,7 +142,7 @@ test.each([false, true, 'unreadable-at-purge', 'unreadable-lineage-at-purge'] as
           expectedHead: reviewed.head!,
           expectedIdentity: reviewed.reviewedIdentity!,
         },
-        async () => true,
+        saying(() => true),
       );
       expect((await port.list()).some(item => item.id === reserved.value)).toBe(false);
       expect(await host.retention.archive('ferret', reserved.value)).toEqual({ done: true });
@@ -160,7 +161,7 @@ test.each([false, true, 'unreadable-at-purge', 'unreadable-lineage-at-purge'] as
           // The boot can read every document while still knowing nothing of archived/purged membership.
           expect(await port.rosterComplete!()).toBe(true);
         }
-        await port.purgeTrashed!(async () => true);
+        await port.purgeTrashed!(saying(() => true));
         expect(JSON.parse(host.state('ferrets').raw(WorktreesFile)!).worktrees[0].trash?.phase).toBe('held');
         expect((await host.request('POST', '/v1/worktrees/restore', { body: { path: row.path } })).status).toBe(200);
         expect(await world.io!.fileSystem.type(row.path)).toBe('directory');

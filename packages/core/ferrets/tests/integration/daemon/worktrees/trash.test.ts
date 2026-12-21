@@ -1,10 +1,12 @@
 import { afterAll, expect, test } from 'bun:test';
 import { mkdir, readFile, rename, rm, symlink, unlink } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { WorktreesFile } from '../../../../contract/index.ts';
 import { buildWorktrees } from '../../../../daemon/modules/worktrees.ts';
 import { withFolderMoved } from '../../../../daemon/lib/worktrees/registry.ts';
 import { quarantinePath } from '../../../../daemon/adapters/worktrees/quarantine.ts';
+import { answering, saying } from '../../../support/daemon/trash-authorization.ts';
 import { worktreeRouteWorld } from '../../../support/daemon/worktree-world.ts';
 import { cleanupTempDirectories, setupGit, tempRemote } from '../support/repository.ts';
 import type { WorktreeSessionFact } from '../../../../daemon/lib/worktrees/service.ts';
@@ -36,7 +38,7 @@ test('real process cwd facts hold only a containing folder and unreadable facts 
   ).toBeUndefined();
 });
 
-const yes = async () => true;
+const yes = answering(async () => true);
 async function fixture(monotonic?: { elapsedMs(): number }, withLease = true) {
   const w = await worktreeRouteWorld('retained-trash');
   await Bun.write(
@@ -67,6 +69,7 @@ async function fixture(monotonic?: { elapsedMs(): number }, withLease = true) {
   let processUse: boolean | undefined = false;
   let terminals: readonly string[] | undefined = [];
   const terminalSamples: number[] = [];
+  let onTerminals: (read: number) => void = () => {};
   const kept: string[] = [];
   const folders = new FerretFolderGuard();
   const build = () =>
@@ -78,6 +81,7 @@ async function fixture(monotonic?: { elapsedMs(): number }, withLease = true) {
       monotonic,
       terminalRoots: async () => {
         terminalSamples.push(monotonic?.elapsedMs() ?? 0);
+        onTerminals(terminalSamples.length);
         return terminals;
       },
       trashKept: (_path, reason) => kept.push(reason),
@@ -108,6 +112,9 @@ async function fixture(monotonic?: { elapsedMs(): number }, withLease = true) {
     },
     kept,
     terminalSamples,
+    atTerminalRead: (act: typeof onTerminals) => {
+      onTerminals = act;
+    },
     folders,
     setTerminals: (value: typeof terminals) => {
       terminals = value;
@@ -1131,18 +1138,24 @@ test.each(['entries', 'elapsed'] as const)(
 test('a move whose authorization turns to no at any step leaves the checkout exactly where it was', async () => {
   let asked = 0;
   const full = await fixture();
-  await full.built.trash!.trash(await full.request(), async () => {
-    asked++;
-    return true;
-  });
+  await full.built.trash!.trash(
+    await full.request(),
+    answering(async () => {
+      asked++;
+      return true;
+    }),
+  );
   // The queue admission, before the identity is recorded, and immediately before the rename.
   expect(asked).toBeGreaterThanOrEqual(3);
   for (let allowed = 0; allowed < asked; allowed++) {
     const f = await fixture();
     let calls = 0;
-    await expect(f.built.trash!.trash(await f.request(), async () => ++calls <= allowed)).rejects.toThrow(
-      'no longer authorized',
-    );
+    await expect(
+      f.built.trash!.trash(
+        await f.request(),
+        answering(async () => ++calls <= allowed),
+      ),
+    ).rejects.toThrow('no longer authorized');
     expect(await f.io.fileSystem.type(f.target)).toBe('directory');
     expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('missing');
     // Even a refusal after the journal (just before the rename) is settled at once: no row left moving, no git lock left on.
@@ -1152,9 +1165,12 @@ test('a move whose authorization turns to no at any step leaves the checkout exa
   // An answer that throws is a no, never a yes.
   const throwing = await fixture();
   await expect(
-    throwing.built.trash!.trash(await throwing.request(), async () => {
-      throw new Error('blessings unreadable');
-    }),
+    throwing.built.trash!.trash(
+      await throwing.request(),
+      answering(async () => {
+        throw new Error('blessings unreadable');
+      }),
+    ),
   ).rejects.toThrow('no longer authorized');
   expect(await throwing.io.fileSystem.type(throwing.target)).toBe('directory');
 });
@@ -1167,7 +1183,7 @@ test('a purge whose authorization turns to no deletes nothing more', async () =>
   const held = quarantinePath(f.row());
   let asked = 0;
   // Yes to the admission and the first proofs of the first chunk, then no: the second chunk's first proof refuses.
-  await f.built.trash!.purge(async () => ++asked <= 4);
+  await f.built.trash!.purge(answering(async () => ++asked <= 4));
   expect(asked).toBeGreaterThan(4);
   expect(f.row().removedAt).toBeUndefined();
   expect(f.row().trash).toBeDefined();
@@ -1176,7 +1192,7 @@ test('a purge whose authorization turns to no deletes nothing more', async () =>
   const none = await fixture();
   await none.trash();
   none.clock.advance(7 * 86400000);
-  await none.built.trash!.purge(async () => false);
+  await none.built.trash!.purge(answering(async () => false));
   expect(none.row().trash).toBeDefined();
   expect(await none.io.fileSystem.type(quarantinePath(none.row()))).toBe('directory');
 });
@@ -1264,3 +1280,92 @@ test('a subtree moved outside during a handoff is never reached by the reopened 
   expect(f.kept).toEqual([]);
   expect(f.row().removedAt).toBeString();
 });
+
+test('probe 1 move: permission revoked during any terminal read leaves the checkout in place', async () => {
+  const clean = await fixture();
+  const request = await clean.request();
+  const before = clean.terminalSamples.length;
+  await clean.built.trash!.trash(request, yes);
+  const reads = clean.terminalSamples.length - before;
+  for (let at = 1; at <= reads; at++) {
+    const f = await fixture();
+    const wanted = await f.request();
+    const start = f.terminalSamples.length;
+    let allowed = true;
+    f.atTerminalRead(read => {
+      if (read - start === at) allowed = false;
+    });
+    await f.built
+      .trash!.trash(
+        wanted,
+        saying(() => allowed),
+      )
+      .catch(() => undefined);
+    if (!allowed) expect([at, await f.io.fileSystem.type(f.target)]).toEqual([at, 'directory']);
+  }
+}, 120_000);
+
+test('probe 1 purge: permission revoked during any terminal read unlinks nothing more', async () => {
+  const setup = async () => {
+    const f = await fixture();
+    await mkdir(path.join(f.target, 'node_modules'));
+    for (let n = 0; n < 5; n++) await Bun.write(path.join(f.target, 'node_modules', `f${n}`), 'x');
+    await f.trash();
+    f.clock.advance(7 * 24 * 60 * 60_000);
+    return f;
+  };
+  const files = async (f: Awaited<ReturnType<typeof setup>>) =>
+    [0, 1, 2, 3, 4].filter(n => existsSync(path.join(quarantinePath(f.row()), 'node_modules', `f${n}`))).length;
+  const clean = await setup();
+  const before = clean.terminalSamples.length;
+  await clean.build().trash!.purge(yes);
+  const reads = clean.terminalSamples.length - before;
+  expect(reads).toBeGreaterThan(0);
+  for (let at = 1; at <= reads; at++) {
+    const f = await setup();
+    const start = f.terminalSamples.length;
+    let allowed = true;
+    f.atTerminalRead(read => {
+      if (read - start === at) allowed = false;
+    });
+    await f.build().trash!.purge(saying(() => allowed));
+    if (!allowed) expect([at, await files(f)]).toEqual([at, 5]);
+  }
+}, 120_000);
+
+test('a chunk runs at least as long as the pass that opened its walk, so looking at everything again stays linear', async () => {
+  let elapsed = 0;
+  const walks = async (pass: number) => {
+    const f = await fixture({ elapsedMs: () => elapsed });
+    await mkdir(path.join(f.target, 'node_modules'));
+    for (let at = 0; at < 600; at++) await Bun.write(path.join(f.target, 'node_modules', `m${at}`), 'x');
+    await f.trash();
+    f.clock.advance(7 * 86400000);
+    const held = quarantinePath(f.row()),
+      remove = f.io.fileSystem.removeTree;
+    let count = 0;
+    f.io.fileSystem.removeTree = async (target, expected, veto, resumed, permit) => {
+      if (target !== held) return await remove(target, expected, veto, resumed, permit);
+      count++;
+      let first = true;
+      return await remove(
+        target,
+        expected,
+        async relative => {
+          // The kernel's pass over the tree takes `pass` before its first delete; each delete then takes one.
+          elapsed += first ? pass : 1;
+          first = false;
+          await veto?.(relative);
+        },
+        resumed,
+        permit,
+      );
+    };
+    await f.built.trash!.purge(yes);
+    expect(f.row().removedAt).toBeDefined();
+    return count;
+  };
+  expect(await walks(0)).toBeGreaterThan(2);
+  // A pass as slow as the whole tree's deletes: the one chunk takes them all.
+  expect(await walks(10_000)).toBe(1);
+}, 120_000);
