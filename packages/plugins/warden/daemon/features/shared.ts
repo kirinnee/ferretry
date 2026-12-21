@@ -36,6 +36,7 @@ import type { WardenSweepLoop } from '../lib/runtime.ts';
 import type { StuckAskerPorts, WardenStuckAsker } from '../lib/stuck-asker.ts';
 import type { WardenStuckLadder } from '../lib/stuck-ladder.ts';
 import type { WardenStopCheck } from '../lib/stop-check.ts';
+import type { WardenStrayLogins } from '../lib/stray-logins.ts';
 import { ownPaneViewers, sideTerminalViewers } from '../lib/terminal-holds.ts';
 import { MachineReadingNotice } from '../lib/machine-load-notice.ts';
 import type { WardenHost } from '../subsystem-types.ts';
@@ -100,6 +101,7 @@ export interface WardenBindings {
   dialogLearn: ReturnType<typeof dialogLearnService>;
   loop: WardenSweepLoop<WardenRunView>;
   stopCheck: WardenStopCheck;
+  strayLogins: WardenStrayLogins;
   syncMachineReading: () => Promise<void>;
 }
 

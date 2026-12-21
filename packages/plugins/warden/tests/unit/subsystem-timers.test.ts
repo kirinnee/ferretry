@@ -28,7 +28,8 @@ test('the feature timers are set and cancelled in the order of before the split,
     usage: () => undefined,
     board: () => undefined,
   }).arm();
-  const order = [30, 30, 5, 10, 60, 30];
+  // The last one is the stray-login catcher's.
+  const order = [30, 30, 5, 10, 60, 30, 30];
   expect(trace).toEqual(order.map(seconds => `set ${seconds}`));
   trace.length = 0;
   disarm();
