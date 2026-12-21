@@ -324,7 +324,11 @@ good, the Board gives it a **quick path**:
 1. When a ferret **starts** work on it (`fy new`, `fy start --card`) or **claims** it, the Board writes the smallest true triage
    record (`size: tiny`, clear, low risk, no discovery, marked `quick`, reason "started without triage") and moves it to **work**
    (Doing). There is **no spec step**: the move from triage to work is allowed for a task that carries the `quick` mark and for
-   no other.
+   no other. **A dependency holds it like any stage move**: the quick path uses the same admission as an explicit move (the stage
+   rules, handed what the task still waits on, read inside the write after the clash queue is settled). A start or a claim of a task
+   with an open blocking dependency (`build-after` and the rest) is refused `blocked-by` with the same reason, and the task stays
+   where it is, unassigned. **Every path that hands a task to a ferret asks the one admission** (`admitQuickStart`, inside its own
+   write): `fy start --task`, `fy new --task` and a claim, so a handover of a blocked task assigns nothing and anchors nothing.
 2. A merged PR whose checks are green moves it to **built** (Built); it needs no spec to ask for it.
 3. `fy signal done` from its helper moves a quick task to **done** (through built when it has not been built yet) when no PR of
    it is open (**open** means neither merged nor closed, so a PR that was just linked and GitHub has not answered for yet counts).
@@ -336,6 +340,12 @@ good, the Board gives it a **quick path**:
    **Watch-off trade-off:** when the Board's GitHub watch is OFF (`github.watch: false`), nothing will ever resolve a PR that
    was just linked and never polled, so such a PR holds no done: `fy signal done` finishes the quick task at once, as before.
    A PR already polled `open` still holds it.
+   **An open dependency holds the done the same way**: the done is recorded (`work.doneSignalledAt`) and the task is never built or
+   done while a dependency is open, so no downstream wait is freed early. A recorded done finishes only when BOTH holds clear (no
+   open PR and no open dependency) and is looked at again whenever either changes: a PR merges or closes (the watcher's write), or a
+   write leaves a task of which a dependency event has happened (a spec approved, a build, a proof, a merge, a done, a release, a drop) or
+   removes the dependency (`RecordedDones`, asked by `BoardService.afterWrite`; a finish is itself such a write, so a chain of them follows). A green merge of a quick task with no recorded done that finds a dependency open builds it on
+   the watcher's next tick after the dependency clears.
 
 A task someone triaged (`fy task triage`) keeps its spec: it needs the spec, the owner's or lead's yes, and its own Built check.
 The `quick` mark can only be written by the Board's own start; a triage a ferret or a person writes never carries it.

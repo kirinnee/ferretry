@@ -51,7 +51,7 @@ import { defaultFreedBy } from './blocks.ts';
 import { cycleCheck } from './blocks-service.ts';
 import { waitingOn } from './dependencies.ts';
 import { type Holds, holdsOf } from './holds.ts';
-import { quickStart } from './quick-path.ts';
+import { quickStart, quickStartRefusal } from './quick-path.ts';
 import { admitted } from './stage-admission.ts';
 import {
   NEEDS_UNBLOCKED,
@@ -222,24 +222,44 @@ export class WorkService {
    * triage record and moves the task to work with no spec step. `null` when the task is not untriaged (nothing is written).
    */
   async quickStart(id: TaskId, caller: BoardCaller): Promise<Task | null> {
-    const started = await this.host.write<Task | null>(id, async current => {
-      const read = this.requireCard(current, id);
-      // A ferret that starts on a task nobody holds holds it from then on (it shows in Doing, not Ready).
-      const held: Task =
-        read.assignee === null && caller.kind === 'ferret' ? { ...read, assignee: caller.ferret } : read;
-      const now = this.ports.clock.now();
-      const change = quickStart(held, now);
-      if (change === null) return { task: null, result: null };
-      const actor = await this.ports.actorOf(caller);
-      const stored = this.ports.valid(
-        withEvent(
-          { ...held, work: change.work, laneId: change.lane },
-          { type: 'staged', from: change.from, to: change.to, reason: change.reason, lane: change.lane },
-          { now, actor },
-        ),
+    let queued = false;
+    const write = async () =>
+      await this.host.write<Task | null>(
+        id,
+        async current => {
+          const read = this.requireCard(current, id);
+          // A ferret that starts on a task nobody holds holds it from then on (it shows in Doing, not Ready).
+          const held: Task =
+            read.assignee === null && caller.kind === 'ferret' ? { ...read, assignee: caller.ferret } : read;
+          const now = this.ports.clock.now();
+          // The SAME dependency rule as an explicit move to work, asked of the task this write holds: a task that waits on
+          // something stays where it is (nothing is assigned or moved).
+          const waiting = await waitingOn(held, this.ports);
+          const refused = quickStartRefusal(held, now, waiting);
+          if (refused !== null) throw refusal(refused);
+          const change = quickStart(held, now, waiting);
+          if (change === null) return { task: null, result: null };
+          const actor = await this.ports.actorOf(caller);
+          const stored = this.ports.valid(
+            withEvent(
+              { ...held, work: change.work, laneId: change.lane },
+              { type: 'staged', from: change.from, to: change.to, reason: change.reason, lane: change.lane },
+              { now, actor },
+            ),
+          );
+          queued = queueMoved(read, stored);
+          return { task: stored, result: stored };
+        },
+        undefined,
+        undefined,
+        true,
       );
-      return { task: stored, result: stored };
+    // Like a move to work, it reads the STORED clash waits: it takes the dependency section and settles first when a write there left the queue owed.
+    const started = await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
+      await this.host.settlePending(follow);
+      return await write();
     });
+    if (queued) await this.host.settleAfterWrite();
     if (started === null) return null;
     await this.host.afterWrite(caller, started, [started.projectId]);
     await this.workStarted?.(started, caller);

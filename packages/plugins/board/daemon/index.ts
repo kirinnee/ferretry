@@ -1,4 +1,4 @@
-import { ALLOW, type StateFileDef } from '@ferretry/kernel/contract';
+import type { StateFileDef } from '@ferretry/kernel/contract';
 import { implementDaemon, type ToolHandler } from '@ferretry/kernel/manifest';
 import { milliseconds, type Result } from '@ferretry/std';
 import type { ConfigFileDef } from '@ferretry/kernel/contract';
@@ -307,7 +307,7 @@ export default implementDaemon(manifest, {
       },
       provides: { board: api },
       hooks: {
-        'start.decide': () => ALLOW,
+        'start.decide': async input => await world.startDecide(input),
         'agenda.context:board': boardAgendaContext({ focusOf: async ferret => await world.focus.focusOf(ferret) }),
         // What still runs on a topic, asked of Board when Asks decides whether to archive it (`topic.activity`).
         'topic.activity:board': world.topicHooks.activity,
