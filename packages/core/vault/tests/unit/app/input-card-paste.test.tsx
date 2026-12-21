@@ -574,6 +574,28 @@ describe('the save card: a suggested name and a scope the owner can change, and 
     }
   });
 
+  it('should confirm the edited machine or project destination that was actually sent', async () => {
+    const cases = [
+      { scope: 'machine', radio: 0, words: 'Saved as the secret OPENAI_KEY on this machine.' },
+      { scope: 'project', radio: 1, words: "Saved as the secret OPENAI_KEY in this ferret's project." },
+    ] as const;
+    for (const { scope, radio, words } of cases) {
+      const { mounted, calls } = await card(store({ scope: 'ferret' }));
+      try {
+        const root = mounted.container;
+        await typeInto(q(root, '[data-input-place-name]'), 'OPENAI_KEY');
+        await click(root.querySelectorAll('[data-input-place-scope] [role="radio"]')[radio] ?? null);
+        await click(q(root, '[data-input-allow]'));
+        await settle();
+
+        expect(calls[0]?.init?.body).toMatchObject({ sealed: true, place: { name: 'OPENAI_KEY', scope } });
+        expect(root.textContent).toContain(words);
+      } finally {
+        await mounted.unmount();
+      }
+    }
+  });
+
   it('should send no place when nothing was changed, and refuse an invalid name before anything is sent', async () => {
     const same = await card(store({ scope: 'project' }));
     try {
