@@ -102,6 +102,7 @@ interface Install {
   readonly expiry?: 'never' | { readonly every: string };
   readonly selfMaintaining?: boolean;
   readonly timeLeft?: readonly string[];
+  readonly packageRevision?: string;
 }
 
 const answerOf = (installs: readonly Install[]): ToolListAnswer => ({
@@ -131,6 +132,8 @@ const answerOf = (installs: readonly Install[]): ToolListAnswer => ({
     ...(install.signedInAt === undefined ? {} : { signedInAt: new Date(install.signedInAt).toISOString() as never }),
     setup: 'token' as const,
     expiry: install.expiry ?? { every: '12h' },
+    ...(install.timeLeft === undefined ? {} : { timeLeft: { command: [...install.timeLeft] } }),
+    ...(install.packageRevision === undefined ? {} : { packageRevision: install.packageRevision }),
     selfMaintaining: install.selfMaintaining ?? false,
     secrets: [],
   })),
@@ -228,6 +231,38 @@ describe('the walk: skip rules', () => {
 });
 
 describe('a time-left command, through the Registry’s shared runner', () => {
+  it('uses each project’s selected revision even when the global package never expires', async () => {
+    const revision = 'a'.repeat(64);
+    const h = build([
+      { tool: 'aws', project: 'p1', expiry: 'never', timeLeft: ['new-time-left'] },
+      { tool: 'aws', project: 'p2', expiry: { every: '12h' }, timeLeft: ['old-time-left'], packageRevision: revision },
+    ]);
+    h.answers.set('aws', '0');
+    await h.pass();
+    should(h.state('p1/aws/work')?.skip).equal('never_expires');
+    should(h.state('p2/aws/work')?.state).equal('needs_you');
+    should(h.runs).have.length(1);
+    should(h.runs[0]).containDeep({
+      project: 'p2',
+      argv: ['old-time-left'],
+      renewal: { packageRevision: revision, expiry: { every: '12h' }, selfMaintaining: false },
+    });
+  });
+
+  it('keeps different selected commands and self-maintenance rules separate for the same tool', async () => {
+    const h = build([
+      { tool: 'aws', project: 'p1', timeLeft: ['v1-time-left'] },
+      { tool: 'aws', project: 'p2', timeLeft: ['v2-time-left'], selfMaintaining: true },
+      { tool: 'aws', project: 'p3', timeLeft: ['v3-time-left'] },
+    ]);
+    await h.pass();
+    should(h.runs.map(run => [run.project, run.argv])).eql([
+      ['p1', ['v1-time-left']],
+      ['p3', ['v3-time-left']],
+    ]);
+    should(h.state('p2/aws/work')?.skip).equal('self_maintaining');
+  });
+
   it('runs argv only, for ONE install, quiet, with a timeout and no ferret', async () => {
     const h = build([{ tool: 'aws', install: 'work', project: 'p9', timeLeft: ['aws-time-left', '--seconds'] }]);
     await h.pass();
@@ -239,6 +274,7 @@ describe('a time-left command, through the Registry’s shared runner', () => {
         argv: ['aws-time-left', '--seconds'],
         timeoutMs: TIME_LEFT_RUN_MS,
         quiet: true,
+        renewal: { expiry: { every: '12h' }, selfMaintaining: false },
       },
     ]);
     should(Object.hasOwn(h.runs[0] as object, 'ferret')).be.false();
