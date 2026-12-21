@@ -130,6 +130,15 @@ The official MCP Registry is the first public list: its own small plugin (`packa
   (`GET /v1/registry-mcp` says where it stands). The switch is the plugin's own file, `state/registry-mcp/switch.json`
   (absent or damaged reads as off). The route is a **person's** (a ferret cannot) on `sharing.use`, the same grant, passkey
   step-up and `registry.changed` audit line as making any other registry. Off, the list is not in Find and nothing is asked.
+- **A first look before Add.** The row calls `POST /v1/registry-mcp/offers` once while it is off: ONE page of 10 servers
+  (`limit=10`) through the same guarded request, from the same one host, newest version only. A person's route on
+  `sharing.use` (it reaches an outside host), no audit line (it records nothing and keeps nothing: no cache, no switch,
+  no count). It answers `{ state: "read", offers: [{ name, version? }], more }` (servers that are gone or whose name
+  hides a character are left out) or `{ state: "unavailable", sentence }`; a failed look is **not** a failed read: it
+  sets no failure and never makes the next real read wait, though while the registry has asked to be left alone it asks
+  nothing. The row shows the names and the kind ("MCP server · 1.4.2"), "A first look at what this list offers today; it
+  can change.", and the disclosure line; if the look fails it says the list could not be read just now, still names the
+  kind, and still offers Add.
 - **Read in the background, gently.** Find reads it at boot and hourly, never during a search. A first read is the whole
   list, a pause of 100 ms between pages. After that it asks only for what changed since the last read began
   (`updated_since`, minus five minutes of overlap), merges it into the kept rows (a server the registry marks deleted or
@@ -435,8 +444,9 @@ Computed by this machine's daemon at preview, from pure functions in `contract/w
   comma and a ", but" / ", instead" starts a new request. The comparison reads a receipt and an inventory entry as the
   same thing only when **kind and name** both match, so an MCP setup named `linear-tracker` never hides a skill of that
   name.
-- **The will-install list.** Shown wherever a list is added: the built-in MCP Registry's row (its kind and the line,
-  before Add), a marketplace site (its first page read once through `POST /v1/registry-sites/offers`, nothing kept,
+- **The will-install list.** Shown wherever a list is added: the built-in MCP Registry's row (real server names from one
+  first page of the official list and the kind, labelled "A first look at what this list offers today; it can
+  change.", or a plain "could not be read just now" with the kind and the line, before Add), a marketplace site (its first page read once through `POST /v1/registry-sites/offers`, nothing kept,
   labelled "A first look at what this site lists today; it can change." because adding reads the site again), a source
   that opens as one or several items (each with its kind), and a registry joined by a share link: its catalog is
   private before admission, so the join page says "The list appears after you join" and the list follows right after

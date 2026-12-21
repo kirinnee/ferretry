@@ -37,6 +37,27 @@ export const McpRegistryStatusSchema = z.strictObject({
 });
 export type McpRegistryStatus = z.infer<typeof McpRegistryStatusSchema>;
 
+/** `POST /v1/registry-mcp/offers`: what the list offers, read once before it is added. A person's act; nothing is kept. */
+export const MCP_REGISTRY_OFFERS_PATH = '/v1/registry-mcp/offers' as const;
+/** The most servers one will-install look names, and so the size of the one page it asks for. */
+export const MCP_REGISTRY_OFFERS_SHOWN = 10;
+
+/**
+ * What the list offers today, from its first small page only: `read` with the servers named (and `more` when the list goes
+ * on past them), or `unavailable` with why. A sample, never the catalog that adding reads.
+ */
+export const McpRegistryOffersSchema = z.discriminatedUnion('state', [
+  z.strictObject({
+    state: z.literal('read'),
+    offers: z
+      .array(z.strictObject({ name: z.string().min(1).max(200), version: z.string().min(1).max(64).optional() }))
+      .max(MCP_REGISTRY_OFFERS_SHOWN),
+    more: z.boolean(),
+  }),
+  z.strictObject({ state: z.literal('unavailable'), sentence: z.string().min(1).max(280) }),
+]);
+export type McpRegistryOffers = z.infer<typeof McpRegistryOffersSchema>;
+
 /** Whether the person added the list. Absent means no. */
 export const McpRegistrySwitch = defineState({
   name: 'switch',
