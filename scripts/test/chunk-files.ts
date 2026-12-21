@@ -74,12 +74,18 @@ for (const file of [...files].sort()) {
 
 let chunk = 0;
 let size = 0;
+let inFerrets = false;
 for (const [unit, members] of units) {
   const cost = members.length * (unit.startsWith(ferretsHeavy) ? ferretsHeavyWeight : 1);
-  if (size > 0 && size + cost > max) {
+  // A ferrets chunk never shares a process with another package, and no other package's chunk is moved by it: every
+  // switch between ferrets and the rest starts a fresh chunk, so the ferrets units pack exactly as if they were alone and
+  // the rest pack exactly as they did when ferrets was one unit bigger than any chunk (an app visual process stays its own).
+  const isFerrets = unit.startsWith(ferretsTests);
+  if (size > 0 && (isFerrets !== inFerrets || size + cost > max)) {
     chunk += 1;
     size = 0;
   }
   for (const file of members) console.log(`${String(chunk)} ${file}`);
   size += cost;
+  inFerrets = isFerrets;
 }
