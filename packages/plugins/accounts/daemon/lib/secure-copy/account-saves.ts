@@ -70,7 +70,7 @@ export interface CopyAccountSavesDeps {
   /** The project the ferret works on, or `undefined` for an Unfiled ferret or when Projects is off. */
   readonly projectOf: (ferret: string) => Promise<CopySaveProject | undefined>;
   /** The account's ferret switch as it stands now. */
-  readonly switchOf: (account: AccountId) => AccountSwitch;
+  readonly switchOf: (account: AccountId) => AccountSwitch | Promise<AccountSwitch>;
   readonly asks: CopySaveAsks;
   readonly audit: AuditSink;
   readonly newId?: () => string;
@@ -199,7 +199,7 @@ export class CopyAccountSaves {
       account = { id: freshAccountHandle(label, taken), label, isNew: true };
     } else {
       const id = AccountIdSchema.parse(to.account);
-      const found = this.eligible(id, listing.accounts, project);
+      const found = await this.eligible(id, listing.accounts, project);
       account = { id, label: found.label, isNew: false };
       drawnAt = found.updatedAt;
     }
@@ -240,25 +240,25 @@ export class CopyAccountSaves {
   }
 
   /** The account a copy may land on, or the sentence that says why not: one of the ferret's project's, not set to Use automatically. */
-  private eligible(
+  private async eligible(
     id: AccountId,
     accounts: readonly AccountSummary[],
     project: CopySaveProject | undefined,
-  ): AccountSummary {
+  ): Promise<AccountSummary> {
     const found = accounts.find(each => each.id === id);
     if (found === undefined)
       throw new SecureCopyError('forbidden', "that is not an account this ferret's project uses.");
-    this.allowed(id, project);
+    await this.allowed(id, project);
     if (found.kind === 'authenticator' || found.kind === 'recovery-codes' || found.kind === 'secure-note')
       throw new SecureCopyError('bad_request', 'a field cannot be saved onto that kind of account.');
     return found;
   }
 
   /** The project's membership and the account's switch as they stand NOW: the part of eligibility that moves without the account. */
-  private allowed(id: AccountId, project: CopySaveProject | undefined): void {
+  private async allowed(id: AccountId, project: CopySaveProject | undefined): Promise<void> {
     if (project === undefined || !project.accounts.includes(id))
       throw new SecureCopyError('forbidden', "that is not an account this ferret's project uses.");
-    if (this.deps.switchOf(id) === 'auto')
+    if ((await this.deps.switchOf(id)) === 'auto')
       throw new SecureCopyError(
         'forbidden',
         'that account is set to Use automatically; the owner must set it to Ask first before a copy can be saved onto it.',
@@ -294,7 +294,7 @@ export class CopyAccountSaves {
     const waiting = [...this.pending.values()].filter(each => each.state === 'pending');
     const listing = await this.deps.directory.list();
     return await Promise.all(
-      waiting.map(async each => this.view(each, listing.accounts, await this.liveProject(each))),
+      waiting.map(async each => await this.view(each, listing.accounts, await this.liveProject(each))),
     );
   }
 
@@ -305,16 +305,22 @@ export class CopyAccountSaves {
     return await this.shown(save);
   }
 
-  private choosable(account: AccountSummary, project: CopySaveProject | undefined): boolean {
+  private async choosable(account: AccountSummary, project: CopySaveProject | undefined): Promise<boolean> {
     try {
-      this.eligible(account.id, [account], project);
+      await this.eligible(account.id, [account], project);
       return true;
     } catch {
       return false;
     }
   }
 
-  private view(save: Pending, accounts: readonly AccountSummary[], project: CopySaveProject | undefined): CopySaveView {
+  private async view(
+    save: Pending,
+    accounts: readonly AccountSummary[],
+    project: CopySaveProject | undefined,
+  ): Promise<CopySaveView> {
+    const choosable = new Set<AccountId>();
+    for (const each of accounts) if (await this.choosable(each, project)) choosable.add(each.id);
     const current = save.account.isNew ? undefined : accounts.find(each => each.id === save.account.id);
     const replaces = current?.extras?.some(each => foldedLabel(each.label) === foldedLabel(save.field)) === true;
     return {
@@ -333,7 +339,7 @@ export class CopyAccountSaves {
       profile: project?.profile ?? save.project?.profile ?? DEFAULT_SIGN_IN_PROFILE,
       choices: {
         accounts: accounts
-          .filter(each => this.choosable(each, project))
+          .filter(each => choosable.has(each.id))
           .map(each => ({
             id: each.id,
             label: each.label,
@@ -397,7 +403,7 @@ export class CopyAccountSaves {
           return;
         }
         // Inside the turn, against what the owner saw: a refusal here leaves the ask pending so the card can be redrawn.
-        this.allowed(dest.account.id, await this.liveProject(save));
+        await this.allowed(dest.account.id, await this.liveProject(save));
         const existing = Object.hasOwn(draft.accounts, dest.account.id) ? draft.accounts[dest.account.id] : undefined;
         if (existing === undefined || existing.updatedAt !== dest.drawnAt)
           throw new SecureCopyError('conflict', STALE_WORDS);
@@ -468,7 +474,7 @@ export class CopyAccountSaves {
           'bad_request',
           'an account is saved onto only as the card showed it: name the account and the revision it showed.',
         );
-      const found = this.eligible(target, listing.accounts, project);
+      const found = await this.eligible(target, listing.accounts, project);
       if (choice.seen !== found.updatedAt) throw new SecureCopyError('conflict', STALE_WORDS);
       account = { id: found.id, label: found.label, isNew: false };
       drawnAt = choice.seen;
@@ -502,7 +508,7 @@ export class CopyAccountSaves {
   }
 
   private async shown(save: Pending): Promise<CopySaveView> {
-    return this.view(save, (await this.deps.directory.list()).accounts, await this.liveProject(save));
+    return await this.view(save, (await this.deps.directory.list()).accounts, await this.liveProject(save));
   }
 
   /** A ferret that ended takes its waiting saves with it. */
