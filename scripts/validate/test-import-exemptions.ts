@@ -42,15 +42,6 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
-  // The same-pane Codex restart proof must read the REAL MCP inventory after its own launch record is recovered.
-  // Only this one test may compose MCP's public daemon entry; no implementation file or production half is opened.
-  ({ edge, from, to, toPkg }) =>
-    from === 'tests' &&
-    edge.fromPkg.name === '@ferretry/plugin-codex' &&
-    inside(edge) === 'tests/integration/mcp-launch-restart.test.ts' &&
-    to === 'daemon' &&
-    toPkg.name === '@ferretry/plugin-mcp' &&
-    edge.specifier === '@ferretry/plugin-mcp/daemon',
   // The cutover proof must use the shipped translators, then Conversation's real live/page history and projection.
   // Only this named integration test may reach these five tail composition entry points.
   ({ edge, from, toPkg }) =>

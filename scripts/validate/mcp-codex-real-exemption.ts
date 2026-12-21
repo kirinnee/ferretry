@@ -42,6 +42,16 @@ const PROOFS: readonly Proof[] = [
  */
 export function mcpCodexRealExemption(edge: ImportEdge): boolean {
   const from = edge.from.slice(edge.fromPkg.dir.length + 1);
+  // One exact reverse proof: recover a real Codex launch record, then read the registered MCP inventory after restart.
+  if (
+    edge.fromArea === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-codex' &&
+    from === 'tests/integration/mcp-launch-restart.test.ts' &&
+    edge.toArea === 'daemon' &&
+    edge.toPkg?.name === '@ferretry/plugin-mcp' &&
+    edge.specifier === '@ferretry/plugin-mcp/daemon'
+  )
+    return true;
   return (
     edge.fromPkg.name === '@ferretry/plugin-mcp' &&
     PROOFS.some(
