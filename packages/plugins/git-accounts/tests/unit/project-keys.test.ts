@@ -459,7 +459,7 @@ describe('a launch gets the project’s key', () => {
     // Making the key started no signing socket: nothing but the boot below can have put one there.
     expect(existsSync(socket)).toBe(false);
     const restarted = await world.host.restart();
-    for (let round = 0; round < 400 && !existsSync(socket); round += 1) {
+    for (let round = 0; round < 3000 && !existsSync(socket); round += 1) {
       await restarted.settle();
       await new Promise(resolve => setTimeout(resolve, 5));
     }

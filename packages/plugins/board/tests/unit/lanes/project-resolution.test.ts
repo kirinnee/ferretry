@@ -180,12 +180,12 @@ describe('resolveFerretProject: a project that encloses another does not take it
         via: 'repository',
       });
   });
-  it('a work tree of B’s repository inside A’s folder files under A, the answer Pulls and Tools give', () => {
+  it('a work tree of B’s repository inside A’s folder files under B, the answer Pulls, Tools and the Git account give', () => {
     const a = project(FERRETRY_ID, '/w/a');
     const b = project(DOCS_ID, '/w/b', '/w/b/.git');
     should(resolve({ folder: '/w/a/wt', commonDirectory: '/w/b/.git', projects: [a, b] })).deepEqual({
-      projectId: FERRETRY_ID,
-      via: 'path',
+      projectId: DOCS_ID,
+      via: 'repository',
     });
   });
 });

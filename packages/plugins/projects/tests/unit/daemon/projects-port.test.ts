@@ -55,7 +55,7 @@ describe('projectsPort', () => {
   test('ownerOfFolder answers by the one resolver with the folder’s own Git repository', async () => {
     const at = '2026-12-19T09:00:00.000Z' as never;
     const make = (id: string, path: string, extra: object = {}) => ({
-      id,
+      id: id as ProjectId,
       name: path,
       path,
       source: 'existing-folder',
