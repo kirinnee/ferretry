@@ -118,7 +118,8 @@ export interface VaultApi {
   /**
    * Takes back what THIS caller's own {@link putNew} filed, by name: removes the entry only while its current write is
    * still this caller's, and answers whether it did. No value is read out, and it grants no read of the name. Handed
-   * only with {@link putNew}.
+   * only with {@link putNew}. An unreadable store or mint ledger raises: a cleanup caller keeps its unresolved names
+   * for retry rather than treating failed ownership verification as a completed take-back.
    */
   takeBackNew?(name: SecretName): Promise<boolean>;
   run(command: SecretUseCommand, ferret?: FerretId): Promise<Result<SecretUseResult, SecretUseRefusal>>;

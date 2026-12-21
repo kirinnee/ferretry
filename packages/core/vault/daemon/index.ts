@@ -722,7 +722,8 @@ export default implementDaemon(manifest, {
               takeBackNew: async (name: SecretName) => {
                 if (!isPlainName(name)) return false;
                 const write = await directory.writeIdentity(name);
-                if (!(await mints.mintedBy(needer.id, name, write)) || write === undefined) return false;
+                if (write === undefined || !(await mints.mintedBy(needer.id, name, write, { throwOnDamage: true })))
+                  return false;
                 const removed = await directory.removeIf(name, write, async () => await everyTerminal.forget(name));
                 if (removed) {
                   await mints.forget(name, write).catch(() => undefined);

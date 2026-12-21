@@ -218,3 +218,22 @@ test('the daemon binds filing to the exact approved revision and entry, includin
       .status,
   ).toBe(200);
 });
+
+test('an unreadable mint ledger keeps cleanup names for a later removal sweep', async () => {
+  // Arrange
+  const w = await world();
+  expect((await w.file('owner-user', 'owner-pass')).status).toBe(200);
+  w.pauseMint(async () => {
+    throw new Error('mint ledger unavailable');
+  });
+  // Act
+  await w.remove();
+  await w.settle();
+  // Assert
+  const tracked = await w.state.read(PROXIES_FILED);
+  expect(tracked.ok && tracked.value?.names).toEqual([PASS, USER]);
+  expect(await w.names()).toEqual([PASS, USER]);
+  w.pauseMint();
+  await w.settle();
+  expect(await w.names()).toEqual([]);
+});

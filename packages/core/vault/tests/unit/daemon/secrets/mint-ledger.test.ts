@@ -84,4 +84,14 @@ describe('the mint ledger: who wrote a secret’s current value', () => {
     await ledger.forget(TOKEN, 'replacement');
     expect(await ledger.mintedBy('plugin-a', TOKEN, 'replacement')).toBe(false);
   });
+
+  test('an unreadable mint ledger raises for take-back instead of claiming the entry is not owned', async () => {
+    // Arrange
+    const store = new MemoryMints();
+    const ledger = new MintLedger(store);
+    store.unreadable = true;
+    // Act + Assert
+    await expect(ledger.mintedBy('plugin-a', TOKEN, 'nonce-1', { throwOnDamage: true })).rejects.toThrow('damaged');
+    expect(await ledger.mintedBy('plugin-a', TOKEN, 'nonce-1')).toBe(false);
+  });
 });

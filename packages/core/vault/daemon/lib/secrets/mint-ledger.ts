@@ -32,12 +32,19 @@ export class MintLedger {
   }
 
   /** Whether `by` wrote the value now held under `name` (`write` is that entry's current write identity, or absent). */
-  async mintedBy(by: string, name: SecretName, write: string | undefined): Promise<boolean> {
+  async mintedBy(
+    by: string,
+    name: SecretName,
+    write: string | undefined,
+    options: { readonly throwOnDamage?: true } = {},
+  ): Promise<boolean> {
     if (write === undefined) return false;
     let document: MintsDocument | undefined;
     try {
       document = await this.store.read();
-    } catch {
+    } catch (error) {
+      // A use fails closed to false. Cleanup must distinguish an unreadable ledger from a verified non-owner.
+      if (options.throwOnDamage === true) throw error;
       return false;
     }
     const entry = document?.entries[name];
