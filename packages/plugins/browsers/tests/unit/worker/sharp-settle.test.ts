@@ -645,7 +645,7 @@ describe('one cast frame state machine', () => {
     for (let n = 0; n < 8; n++) {
       r.subject.touched();
       r.subject.changed();
-      await r.shot('masked ' + n);
+      await r.shot(`masked ${String(n)}`);
       r.fire(SHARP_ECHO_MS);
     }
     // Assert: one shot at a time, one visible picture per turn, not starvation until typing stops

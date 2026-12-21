@@ -25,6 +25,8 @@ import { cdpTap } from '../../support/cdp-tap.ts';
 /** A slow CI runner, reproduced: the page's own CPU is slowed by this factor (CDP Emulation.setCPUThrottlingRate) for every page this file opens. 1 = off. */
 const THROTTLE = Math.max(1, Number(process.env.DSC_CPU_THROTTLE ?? 1) || 1);
 const WAIT_MS = 10_000;
+/** Quiet for this long means the chain is over: it is longer than the one-second confirmation of a sharp picture. */
+const QUIET_MS = 1_300;
 const PHONE = { width: 390, height: 700 } as const;
 /** Where the 1 CSS px hairline sits, and the two buttons a click must reach (CSS pixels). */
 const HAIRLINE = { top: 100, left: 20, width: 300 } as const;
@@ -34,10 +36,10 @@ const BUTTONS = { a: { x: 80, y: 230 }, b: { x: 260, y: 330 } } as const;
 const MOVING_PAGE = `<!doctype html><title>Moving</title><body style="margin:0;background:#fff">
 <div id="box" style="position:absolute;left:20px;top:300px;width:40px;height:40px;background:#000"></div>
 <script>
-window.go = false; let n = 0;
+window.go = false; window.ticks = 0; let n = 0;
 window.place = x => { document.querySelector("#box").style.left = x + "px"; };
 document.addEventListener("mousedown", event => window.place(event.clientX - 20));
-const tick = () => { if (window.go) { n += 1; window.place(20 + (n * 7) % 300); } requestAnimationFrame(tick); };
+const tick = () => { if (window.go) { n += 1; window.ticks = n; window.place(20 + (n * 7) % 300); } requestAnimationFrame(tick); };
 requestAnimationFrame(tick);
 </script></body>`;
 
@@ -71,7 +73,7 @@ let client: BrowserWorkerClient;
 let site: ReturnType<typeof Bun.serve>;
 let pageId = '';
 let raw: Page;
-let throttles: CDPSession[] = [];
+const throttles: CDPSession[] = [];
 let wire: Awaited<ReturnType<typeof cdpTap>>;
 
 function viewer() {
@@ -345,6 +347,23 @@ describe('a screen that watches the page sharply', () => {
     };
   }
 
+  /** Waits until neither a shot nor a frame has happened for `quietMs`, or fails at `deadlineMs`: a page that never goes quiet is the failure, not a slow machine. */
+  async function quiet(seen: { arrivals: unknown[] }, quietMs: number, deadlineMs: number): Promise<void> {
+    const until = performance.now() + deadlineMs;
+    let last = `${String(wire.state.shots)}/${String(seen.arrivals.length)}`;
+    let since = performance.now();
+    while (performance.now() < until) {
+      await Bun.sleep(50);
+      const now = `${String(wire.state.shots)}/${String(seen.arrivals.length)}`;
+      if (now !== last) {
+        last = now;
+        since = performance.now();
+      } else if (performance.now() - since >= quietMs) return;
+    }
+    throw new Error(
+      `the page was still taking shots or sending frames ${String(deadlineMs)} ms in (shots/frames ${last})`,
+    );
+  }
   it('sends a moving page its own 1x frames at full speed and its sharp picture once, after it stops, and never after a newer 1x frame', async () => {
     await open('/moving');
     const seen = timed();
@@ -356,13 +375,16 @@ describe('a screen that watches the page sharply', () => {
 
       // Moving: the page changes every animation frame for 800 ms
       const from = seen.arrivals.length;
+      const ticksBefore = await raw.evaluate(() => (window as unknown as { ticks: number }).ticks);
       await raw.evaluate(() => {
         (window as unknown as { go: boolean }).go = true;
       });
       await Bun.sleep(800);
       const moving = seen.arrivals.slice(from);
-      // Full speed (the 1x path's own, not the screenshot path's 15 a second) and not one sharp picture while it moved
-      expect(moving.length).toBeGreaterThan(20);
+      const ticks = (await raw.evaluate(() => (window as unknown as { ticks: number }).ticks)) - ticksBefore;
+      // Full speed (the 1x path's own, not the screenshot path's 15 a second): at least half of what the page itself drew, whatever
+      // this machine can draw. And not one sharp picture while it moved.
+      expect(moving.length).toBeGreaterThanOrEqual(Math.max(3, ticks / 2));
       expect(moving.every(each => each.scale === 1)).toBe(true);
 
       // Still: one sharp picture follows, the last frame of all, within a few times the settle time of the last change
@@ -467,7 +489,7 @@ describe('a screen that watches the page sharply', () => {
         await Bun.sleep(offset);
         const t1 = performance.now() - t0;
         await placeBox(at);
-        await Bun.sleep(1_600);
+        await quiet(seen, QUIET_MS, 20_000);
         const arrivals = seen.arrivals;
         const last = seen.latest.frame;
         if (last === undefined) throw new Error('no frame arrived');
@@ -487,9 +509,9 @@ describe('a screen that watches the page sharply', () => {
           ok: true,
         });
         // ... and the chain ended: a still page is not asked again (the look at the window's frames repeats the frame it follows)
-        const quiet = arrivals.length;
+        const heard = arrivals.length;
         await Bun.sleep(700);
-        expect({ offset, extra: seen.arrivals.length - quiet }).toEqual({ offset, extra: 0 });
+        expect({ offset, extra: seen.arrivals.length - heard }).toEqual({ offset, extra: 0 });
       }
     } finally {
       await client.stopScreencast(pageId, seen.listener);
@@ -506,14 +528,16 @@ describe('a screen that watches the page sharply', () => {
       const first = seen.base.mark();
       await client.resize(pageId, { ...PHONE, scale: 2 });
       await seen.base.next(each => scaleOf(each) === 2, 'the first sharp picture', first);
+      const ticksBefore = await raw.evaluate(() => (window as unknown as { ticks: number }).ticks);
       await raw.evaluate(() => {
         (window as unknown as { go: boolean }).go = true;
       });
       const from = seen.arrivals.length;
       await Bun.sleep(2_500);
       const run = seen.arrivals.slice(from);
-      // A spinner: a long run of frames, every one soft, none queued behind it, and the worker still answers at once
-      expect(run.length).toBeGreaterThan(60);
+      const ticks = (await raw.evaluate(() => (window as unknown as { ticks: number }).ticks)) - ticksBefore;
+      // A spinner: a long run of frames (at least half of what the page drew), every one soft, none queued behind it, and the worker still answers at once
+      expect(run.length).toBeGreaterThanOrEqual(Math.max(5, ticks / 2));
       expect(run.some(each => each.scale === 2)).toBe(false);
       await client.screenshot(pageId);
       await raw.evaluate(() => {
@@ -564,7 +588,7 @@ describe('a screen that watches the page sharply', () => {
     try {
       await client.resize(pageId, { ...PHONE, scale: 2 });
       await seen.base.next(each => scaleOf(each) === 2, 'initial sharp picture', 0);
-      await Bun.sleep(1_600);
+      await quiet(seen, QUIET_MS, 20_000);
       const nextShot = wire.state.shots + 1;
       const place = async (x: number) =>
         await raw.evaluate(at => (window as unknown as { place(x: number): void }).place(at), x);
@@ -573,7 +597,7 @@ describe('a screen that watches the page sharply', () => {
         if (index === nextShot) await place(stage === 'before' ? 220 : 60);
       };
       await place(60);
-      await Bun.sleep(3_000);
+      await quiet(seen, QUIET_MS, 20_000);
       wire.state.onShot = undefined;
       const last = seen.latest.frame;
       if (!last) throw new Error('no final picture');
@@ -593,7 +617,7 @@ describe('a screen that watches the page sharply', () => {
       await client.closePage(pageId);
       pageId = '';
     }
-  }, 30_000);
+  }, 60_000);
 
   it('a change once a second reaches the final sharp position and stops taking shots', async () => {
     await open('/moving');
@@ -611,7 +635,7 @@ describe('a screen that watches the page sharply', () => {
         expect(picture.ink / 60).toBeGreaterThan(0.8);
         await Bun.sleep(1_000);
       }
-      await Bun.sleep(1_500);
+      await quiet(seen, QUIET_MS, 20_000);
       const shots = wire.state.shots;
       const frames = seen.arrivals.length;
       await Bun.sleep(1_200);
@@ -622,7 +646,7 @@ describe('a screen that watches the page sharply', () => {
       await client.closePage(pageId);
       pageId = '';
     }
-  }, 30_000);
+  }, 60_000);
 
   it('an ordinary page whose screenshot redraws arrive 60 ms late still takes zero shots and sends zero frames over five seconds', async () => {
     await open('/moving');
@@ -631,7 +655,7 @@ describe('a screen that watches the page sharply', () => {
     await client.startScreencast(pageId, { ...PHONE, scale: 2 }, seen.listener);
     try {
       await seen.base.next(each => scaleOf(each) === 2, 'initial sharp picture with delayed redraws', 0);
-      await Bun.sleep(1_600);
+      await quiet(seen, QUIET_MS, 20_000);
       const frames = seen.arrivals.length,
         shots = wire.state.shots;
       await Bun.sleep(5_000);
@@ -645,7 +669,7 @@ describe('a screen that watches the page sharply', () => {
       await client.closePage(pageId);
       pageId = '';
     }
-  }, 30_000);
+  }, 60_000);
 
   it('does not learn a real A -> B -> A transition as an alias that hides a later real B', async () => {
     await open('/moving');
@@ -655,7 +679,7 @@ describe('a screen that watches the page sharply', () => {
     await client.startScreencast(pageId, { ...PHONE, scale: 2 }, seen.listener);
     try {
       await seen.base.next(each => scaleOf(each) === 2, 'initial sharp picture', 0);
-      await Bun.sleep(1_600);
+      await quiet(seen, QUIET_MS, 20_000);
       let mark = seen.base.mark();
       await place(60);
       await seen.base.next(each => scaleOf(each) === 2, 'sharp A', mark);
@@ -677,7 +701,7 @@ describe('a screen that watches the page sharply', () => {
       await client.closePage(pageId);
       pageId = '';
     }
-  }, 30_000);
+  }, 60_000);
 
   // LAST: a filled password field marks its whole browser context sensitive for good, and every page in it is then drawn from the guard's own
   // screenshots (the slow, safe path), so the tests above must not run after it.
@@ -720,7 +744,7 @@ describe('a screen that watches the page sharply', () => {
         await client.startScreencast(pageId, { ...PHONE, scale }, seen.listener);
         try {
           await seen.base.next(each => scaleOf(each) === scale, 'guarded first picture', 0);
-          await Bun.sleep(1_500);
+          await quiet(seen, QUIET_MS, 20_000);
           const frames = seen.arrivals.length;
           const shots = wire.state.shots;
           await Bun.sleep(5_000);
@@ -733,7 +757,7 @@ describe('a screen that watches the page sharply', () => {
           await client.closePage(pageId);
           pageId = '';
         }
-      }, 30_000);
+      }, 60_000);
     }
   }
 
@@ -751,7 +775,7 @@ describe('a screen that watches the page sharply', () => {
             await raw.evaluate(() => (window as unknown as { place(x: number): void }).place(220));
         };
         await raw.evaluate(() => (window as unknown as { place(x: number): void }).place(100));
-        await Bun.sleep(1_500);
+        await quiet(seen, QUIET_MS, 20_000);
         wire.state.onShot = undefined;
         const last = seen.latest.frame;
         if (!last) throw new Error('no final guarded picture');
@@ -773,7 +797,7 @@ describe('a screen that watches the page sharply', () => {
         pageId = '';
       }
     }
-  }, 30_000);
+  }, 60_000);
 
   it('typing in a password field remains masked in EVERY sent frame, with truthful decoded sizes through rapid resizes', async () => {
     await open('/secret');
@@ -814,7 +838,7 @@ describe('a screen that watches the page sharply', () => {
       await client.startScreencast(pageId, { ...PHONE, scale }, seen.listener);
       try {
         await seen.base.next(each => scaleOf(each) === scale, 'initial guarded picture', 0);
-        await Bun.sleep(1_600);
+        await quiet(seen, QUIET_MS, 20_000);
         const nextShot = wire.state.shots + 1;
         const place = async (x: number) =>
           await raw.evaluate(at => (window as unknown as { place(x: number): void }).place(at), x);
@@ -822,7 +846,7 @@ describe('a screen that watches the page sharply', () => {
           if (index === nextShot) await place(stage === 'before' ? 220 : 60);
         };
         await place(60);
-        await Bun.sleep(3_000);
+        await quiet(seen, QUIET_MS, 20_000);
         wire.state.onShot = undefined;
         const last = seen.latest.frame;
         if (!last) throw new Error('no final guarded picture');
@@ -851,7 +875,7 @@ describe('a screen that watches the page sharply', () => {
         await client.closePage(pageId);
         pageId = '';
       }
-    }, 30_000);
+    }, 60_000);
 
     it(`a guarded page at ${String(scale)}x with redraws delivered 60 ms late is silent over five seconds`, async () => {
       await open('/secret');
@@ -860,7 +884,7 @@ describe('a screen that watches the page sharply', () => {
       await client.startScreencast(pageId, { ...PHONE, scale }, seen.listener);
       try {
         await seen.base.next(each => scaleOf(each) === scale, 'initial guarded picture with delayed redraws', 0);
-        await Bun.sleep(1_600);
+        await quiet(seen, QUIET_MS, 20_000);
         const frames = seen.arrivals.length,
           shots = wire.state.shots;
         await Bun.sleep(5_000);
@@ -874,26 +898,9 @@ describe('a screen that watches the page sharply', () => {
         await client.closePage(pageId);
         pageId = '';
       }
-    }, 30_000);
+    }, 60_000);
   }
 
-  /** Waits until neither a shot nor a frame has happened for `quietMs`, or fails at `deadlineMs`: a page that never goes quiet is the failure, not a slow machine. */
-  async function quiet(seen: { arrivals: unknown[] }, quietMs: number, deadlineMs: number): Promise<void> {
-    const until = performance.now() + deadlineMs;
-    let last = `${String(wire.state.shots)}/${String(seen.arrivals.length)}`;
-    let since = performance.now();
-    while (performance.now() < until) {
-      await Bun.sleep(50);
-      const now = `${String(wire.state.shots)}/${String(seen.arrivals.length)}`;
-      if (now !== last) {
-        last = now;
-        since = performance.now();
-      } else if (performance.now() - since >= quietMs) return;
-    }
-    throw new Error(
-      `the page was still taking shots or sending frames ${String(deadlineMs)} ms in (shots/frames ${last})`,
-    );
-  }
   // A slow machine composites a screenshot's redraw LATE: its render time falls after the shot (and its guard) ended. An idle page
   // must still become silent, at any scale, whatever the lateness; nothing here is a fixed sleep for the page to "settle".
   for (const late of [40, 150, 400]) {
@@ -951,7 +958,7 @@ describe('a screen that watches the page sharply', () => {
           const positions = await decoder.evaluate(
             async ({ data, density }) => {
               const image = new Image();
-              image.src = 'data:image/jpeg;base64,' + data;
+              image.src = `data:image/jpeg;base64,${data}`;
               await image.decode();
               const canvas = document.createElement('canvas');
               canvas.width = image.width;

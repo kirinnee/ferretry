@@ -170,7 +170,19 @@ describe('the swap from the soft picture to the sharp one', () => {
             natural: picture.naturalWidth,
           };
         });
-      const before = await rects();
+      // A slow machine lays the input layer out after the picture loaded: the boxes are read once the layer has a size and two reads agree.
+      const settledRects = async () => {
+        let last = JSON.stringify(await rects());
+        for (let attempt = 0; attempt < 100; attempt += 1) {
+          await page.waitForTimeout(100);
+          const next = await rects();
+          const text = JSON.stringify(next);
+          if (text === last && (next.layer?.[2] ?? 0) > 0) return next;
+          last = text;
+        }
+        throw new Error('the picture and its input layer never settled');
+      };
+      const before = await settledRects();
       // Count every size the picture is given from here on: a swap that moved or resized it would be seen.
       await page.evaluate(() => {
         const picture = document.querySelector('img[alt="Live remote browser frame"]') as HTMLImageElement;
