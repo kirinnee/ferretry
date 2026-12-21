@@ -197,7 +197,9 @@ describe('wait list in the armed Warden', () => {
     // Forty-five minutes: the peer was told once, and the lead step does not apply to peers.
     expect(await w.sent('b')).toHaveLength(1);
     expect(await w.sent('top')).toHaveLength(0);
-    await w.k.clock.advance(15 * 60_000);
+    // Fifteen minutes in thirty-second ticks: one jump would fire the boot-recovery ledger read's two-second deadline
+    // before the read settles, because every collaborator here is in memory and the fake clock never yields.
+    for (let elapsed = 0; elapsed < 15 * 60_000; elapsed += 30_000) await w.tick();
     await w.tick();
     w.restart();
     await w.tick();
