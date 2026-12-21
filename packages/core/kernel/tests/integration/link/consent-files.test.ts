@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import * as fsp from 'node:fs/promises';
 import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -131,6 +132,61 @@ setInterval(() => {}, 1000);`,
     expect(await Bun.file(join(folder(), 'allow.json.tmp')).exists()).toBe(false);
     await (await store.lock()).release();
   });
+
+  test('a commit after its turn was let go is refused before it touches the shared temporary name', async () => {
+    const store = consentStore(folder());
+    await put(store, 'kept');
+    const lock = await store.lock();
+    await lock.release();
+    const other = await store.lock();
+    await expect(lock.commit('stale')).rejects.toThrow('turn');
+    expect(await Bun.file(join(folder(), 'allow.json.tmp')).exists()).toBe(false);
+    await other.release();
+    expect(await readFile(join(folder(), 'allow.json'), 'utf8')).toBe('kept');
+  });
+
+  test('a second commit on the same turn is refused and leaves what the first wrote', async () => {
+    const store = consentStore(folder());
+    const lock = await store.lock();
+    await lock.commit('first');
+    const other = await store.lock();
+    await expect(lock.commit('second')).rejects.toThrow('turn');
+    await other.release();
+    expect(await readFile(join(folder(), 'allow.json'), 'utf8')).toBe('first');
+  });
+
+  test('letting go during a commit waits for it, and no other writer has the turn until it is done', async () => {
+    const store = consentStore(folder());
+    const lock = await store.lock();
+    let reached: () => void = () => undefined;
+    const atRename = new Promise<void>(resolve => (reached = resolve));
+    let proceed: () => void = () => undefined;
+    const held = new Promise<void>(resolve => (proceed = resolve));
+    const real = fsp.rename;
+    const rename = spyOn(fsp, 'rename').mockImplementation(async (from, to) => {
+      reached();
+      await held;
+      return await real(from, to);
+    });
+    try {
+      const committing = lock.commit('mid');
+      await atRename;
+      let released = false;
+      const releasing = lock.release().then(() => (released = true));
+      await Bun.sleep(100);
+      expect(released).toBe(false);
+      await expect(store.lock()).rejects.toThrow('is running on this machine');
+      proceed();
+      await committing;
+      await releasing;
+      expect(released).toBe(true);
+    } finally {
+      rename.mockRestore();
+    }
+    const next = await store.lock();
+    await next.release();
+    expect(await readFile(join(folder(), 'allow.json'), 'utf8')).toBe('mid');
+  }, 20_000);
 
   test('fails a turn for any reason but another holding it', async () => {
     await mkdir(folder(), { recursive: true, mode: 0o700 });

@@ -79,26 +79,44 @@ export function consentStore(folder: string): ConsentStore {
         unlock = undefined;
         held?.();
       };
+      // One commit per turn. It is claimed before anything is touched, so a turn that was let go of (its lock may now be
+      // another command's) or already committed can never reach the shared temporary name.
+      let committing: Promise<void> | undefined;
+      let finished = false;
+      const write = async (text: string): Promise<void> => {
+        try {
+          // Only the holder of the turn writes this name, so a left-over one is no one's: replace it, never trust it.
+          await rm(tempPath, { force: true });
+          const next = await open(tempPath, 'wx', 0o600);
+          try {
+            await next.writeFile(text);
+          } finally {
+            await next.close();
+          }
+          await rename(tempPath, path);
+        } catch (error) {
+          await rm(tempPath, { force: true }).catch(nothing);
+          throw error;
+        }
+      };
       return {
         commit: async text => {
+          if (finished || committing !== undefined)
+            throw new Error('This turn at allow.json is over, so nothing is written; take a new turn.');
+          committing = write(text);
           try {
-            // Only the holder of the turn writes this name, so a left-over one is no one's: replace it, never trust it.
-            await rm(tempPath, { force: true });
-            const next = await open(tempPath, 'wx', 0o600);
-            try {
-              await next.writeFile(text);
-            } finally {
-              await next.close();
-            }
-            await rename(tempPath, path);
-          } catch (error) {
-            await rm(tempPath, { force: true }).catch(nothing);
-            throw error;
+            await committing;
           } finally {
+            finished = true;
             end();
           }
         },
-        release: async () => end(),
+        release: async () => {
+          finished = true;
+          // The lock stays held until a commit already writing is done, so nobody else's turn overlaps its write.
+          await committing?.catch(nothing);
+          end();
+        },
       };
     },
   };
