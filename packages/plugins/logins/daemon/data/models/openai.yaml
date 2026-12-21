@@ -21,6 +21,20 @@ codex:
       context: 1050000
       efforts: [low, medium, high, xhigh, max, ultra]
       defaultEffort: medium
+    - id: gpt-6.3-astra
+      price:
+        provider: openai
+        input: 8
+        output: 40
+        cacheRead: 0.4
+        cacheWrite: 10
+        source: https://models.dev/api.json
+        verified: '2026-12-21'
+      label: GPT-6.3 Astra
+      tier: best
+      context: 1050000
+      efforts: [low, medium, high, xhigh, max, ultra]
+      defaultEffort: medium
     - id: gpt-6.2-sol
       price:
         provider: openai

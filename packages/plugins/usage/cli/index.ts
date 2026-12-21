@@ -2,6 +2,7 @@ import { implementCli, type VerbInvocation } from '@ferretry/kernel/manifest';
 import {
   type AnalyticsResponse,
   type BudgetsView,
+  type LiveCost,
   isTimeZone,
   PERFORMANCE_PROFILE_DEFAULT_SECONDS,
   PERFORMANCE_PROFILE_MAX_SECONDS,
@@ -23,6 +24,7 @@ import {
   withLoginBudget,
   withTimeZone,
 } from './lib/budget.ts';
+import { liveCostSummary, renderLiveCost } from './lib/cost-render.ts';
 import { renderAnalytics } from './lib/render.ts';
 
 const OK = 0;
@@ -84,8 +86,30 @@ export default implementCli(manifest, {
           const response = await client.call<AnalyticsResponse>('GET /v1/usage/insights', {
             ...(query === '' ? {} : { query: { q: query } }),
           });
-          io.out(wantsJson(invocation) ? JSON.stringify(response, null, 2) : renderAnalytics(response));
+          if (wantsJson(invocation)) {
+            io.out(JSON.stringify(response, null, 2));
+            return OK;
+          }
+          io.out(renderAnalytics(response));
+          // Live sessions are not in the index until they end: one more line, from the same folds the Context view reads. It
+          // is left out, not guessed, when the daemon cannot say.
+          const live = await client.call<LiveCost>('GET /v1/usage/cost').catch(() => undefined);
+          if (live !== undefined) io.out(`\n${liveCostSummary(live)}\n`);
           return OK;
+        },
+
+        'usage spend': async invocation => {
+          const under = optionText(invocation, 'under');
+          try {
+            const cost = await client.call<LiveCost>('GET /v1/usage/cost', {
+              ...(under === undefined ? {} : { query: { under } }),
+            });
+            io.out(wantsJson(invocation) ? JSON.stringify(cost, null, 2) : `${renderLiveCost(cost).join('\n')}\n`);
+            return OK;
+          } catch (error) {
+            io.err(`could not read the live spend: ${error instanceof Error ? error.message : String(error)}\n`);
+            return FAILED;
+          }
         },
 
         'login budget': async invocation => {

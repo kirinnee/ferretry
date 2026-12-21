@@ -15,6 +15,12 @@ export const KEPT_MISSES = 200;
 export const KEPT_COMPACTIONS = 50;
 export const KEPT_TOOLS = 80;
 export const KEPT_PENDING_CALLS = 256;
+/** A cost window's bucket: calls are summed per 15 minutes, so a window's edge is only known to that much. */
+export const WINDOW_BUCKET_MS = 15 * 60_000;
+/** How far back a fold remembers what it spent (the longest rolling window). */
+export const WINDOW_SPAN_MS = 7 * 24 * 60 * 60_000;
+/** Cells (bucket x model) kept; past it the OLDEST go and `windowsTruncated` says so. */
+export const KEPT_WINDOW_KEYS = 1_024;
 /** Candidate items one turn keeps while it is open; the row shows the largest few. */
 export const KEPT_ITEMS = 8;
 /** The tool name the overflow of a full tool table is counted under. */
@@ -62,6 +68,13 @@ export interface CallContribution {
   readonly output: number;
   readonly costMicros: number | undefined;
   readonly costWhy: string | undefined;
+}
+
+/** What the calls of one model in one bucket cost: priced micros, and the calls that had no price (never a 0). */
+export interface WindowCell {
+  calls: number;
+  micros: number;
+  unpricedCalls: number;
 }
 
 export interface TurnDraft {
@@ -136,6 +149,10 @@ export interface FerretFold {
   carriedCalls: number;
   hasUnnamedUsage: boolean;
   requests: Record<string, CallContribution>;
+  /** What was spent, by `<bucket start ms>|<model identity>`: the rolling sums read these. Bounded by KEPT_WINDOW_KEYS. */
+  windows: Record<string, WindowCell>;
+  /** The oldest cells were dropped to stay within KEPT_WINDOW_KEYS: the longest window may be a floor. */
+  windowsTruncated: boolean;
   canonicalBytes: number;
   accountingOverflow: boolean;
   sawStarted: boolean;
@@ -179,6 +196,8 @@ export type FoldSnapshot = Pick<
   | 'size'
   | 'incompleteUsage'
   | 'totals'
+  | 'windows'
+  | 'windowsTruncated'
   | 'turns'
   | 'firstAt'
   | 'lastAt'
@@ -200,6 +219,8 @@ export const snapshotFold = (fold: FerretFold): FoldSnapshot =>
     size: fold.size,
     incompleteUsage: hasIncompleteUsage(fold),
     totals: fold.totals,
+    windows: fold.windows,
+    windowsTruncated: fold.windowsTruncated,
     turns: fold.turns,
     firstAt: fold.firstAt,
     lastAt: fold.lastAt,
@@ -224,6 +245,8 @@ export const emptyFold = (): FerretFold => ({
   carriedCalls: 0,
   hasUnnamedUsage: false,
   requests: {},
+  windows: {},
+  windowsTruncated: false,
   canonicalBytes: 2,
   accountingOverflow: false,
   sawStarted: false,

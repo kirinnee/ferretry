@@ -1,0 +1,88 @@
+/**
+ * `GET /v1/usage/cost[?lead=<ferret>]` — what live sessions cost over the last hour, day and week (the rolling sums), per
+ * session, per lead (with all its helpers: the pack), per login and per model.
+ *
+ * EVERY NUMBER IS AN API-EQUIVALENT ESTIMATE: the session's tokens priced at the model catalogs' list prices (the operator's
+ * own rates win), never a bill. `estimate` is the literal `true` and `note` says so in a sentence, so no reader can print one
+ * without it. A number that could not be stated says why: a call with no price is counted in `unpricedCalls` (its cost is NOT
+ * in `usdMicros`), a session not read yet is `pending` with a sentence, never a made-up 0.
+ *
+ * Read from the same cached folds as the Context view (`contract/context.ts`): no transcript is read to answer it. A window's
+ * edge is rounded out to 15 minutes.
+ */
+import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
+import { z } from 'zod';
+import { InstantSchema } from './common.ts';
+
+const Count = z.number().int().nonnegative();
+
+/** What the calls of one scope cost in one window. */
+export const CostFigureSchema = z.strictObject({
+  /** Whole USD micros of the priced calls. */
+  usdMicros: Count,
+  calls: Count,
+  /** Calls with no price: their cost is NOT in `usdMicros`, so a non-zero count makes `usdMicros` a floor. */
+  unpricedCalls: Count,
+});
+export type CostFigure = z.infer<typeof CostFigureSchema>;
+
+export const COST_WINDOW_KEYS = ['1h', '24h', '7d'] as const;
+export const CostWindowsSchema = z.strictObject({
+  '1h': CostFigureSchema,
+  '24h': CostFigureSchema,
+  '7d': CostFigureSchema,
+});
+export type CostWindows = z.infer<typeof CostWindowsSchema>;
+
+/** One row of a breakdown: the thing it is for (`id`), a readable `label`, how many sessions fed it, and its three windows. */
+export const CostRowSchema = z.strictObject({
+  id: z.string(),
+  label: z.string(),
+  sessions: Count,
+  windows: CostWindowsSchema,
+});
+export type CostRow = z.infer<typeof CostRowSchema>;
+
+export const CostSessionSchema = z.strictObject({
+  id: FerretIdSchema,
+  name: z.string(),
+  /** The lead whose pack it belongs to: the root of its lineage (itself for a lead). */
+  lead: FerretIdSchema,
+  login: z.string().nullable(),
+  state: z.string(),
+  /** `read` and `partial` have figures; `pending` is queued for the reader and `unreadable` will not be read: `note` says why. */
+  status: z.enum(['read', 'partial', 'pending', 'unreadable']),
+  note: z.string().optional(),
+  windows: CostWindowsSchema,
+  /** Its whole run so far (every call it made), when its transcript has been read. */
+  total: z.strictObject({ usdMicros: Count, unpricedCalls: Count }).nullable(),
+});
+export type CostSession = z.infer<typeof CostSessionSchema>;
+
+export const LiveCostSchema = z.strictObject({
+  v: z.literal(1),
+  computedAt: InstantSchema,
+  /** Always true: every figure here is an estimate at list prices. */
+  estimate: z.literal(true),
+  note: z.string(),
+  windows: CostWindowsSchema,
+  sessions: z.array(CostSessionSchema).readonly(),
+  leads: z.array(CostRowSchema).readonly(),
+  logins: z.array(CostRowSchema).readonly(),
+  models: z.array(CostRowSchema).readonly(),
+  /** How much of what was asked has been read, and the sentence that says why not all of it (absent when all of it). */
+  coverage: z.strictObject({
+    sessions: Count,
+    read: Count,
+    pending: Count,
+    unreadable: Count,
+    /** Sessions left out of `sessions` to bound the answer (idle ones first); every total still counts them. */
+    omitted: Count,
+    why: z.string().optional(),
+  }),
+});
+export type LiveCost = z.infer<typeof LiveCostSchema>;
+
+/** The sentence every reader shows beside a cost from here. */
+export const LIVE_COST_NOTE =
+  'An API-equivalent estimate: each call’s tokens at list prices, not a bill. A call with no price is counted apart and its cost is left out.';

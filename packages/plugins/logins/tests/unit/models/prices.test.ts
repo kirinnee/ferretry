@@ -34,3 +34,53 @@ describe('modelPriceCatalogs (what Usage prices a session from)', () => {
     for (const id of Object.values(tiers ?? {})) should(id).not.match(/\[/u);
   });
 });
+
+/**
+ * COVERAGE OF THE MODELS THE FLEET RUNS. A session on a model with no list price shows "unknown cost" in Usage, so every
+ * Codex (OpenAI) and GLM (Z.ai) model a ferret is started on has a whole price in its MAKER's catalog. `fy recommend` and
+ * the routing prompt name these; a model added there is added here.
+ */
+describe('modelPriceCatalogs for the models the fleet runs', () => {
+  const catalogs = modelPriceCatalogs(builtInModelCatalogs());
+  const priceOf = (catalog: string, half: 'claude' | 'codex', id: string) =>
+    catalogs.find(entry => entry.id === catalog)?.[half]?.models.find(model => model.id === id)?.price;
+
+  const FAMILIES = [
+    {
+      catalog: 'openai',
+      half: 'codex',
+      provider: 'openai',
+      ids: ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-luna'],
+    },
+    { catalog: 'zai', half: 'claude', provider: 'zai', ids: ['glm-5.4', 'glm-5.3', 'glm-5.3-flash'] },
+  ] as const;
+
+  for (const family of FAMILIES)
+    for (const id of family.ids)
+      it(`should price ${id} in the ${family.catalog} catalog with the whole of a list price and where it came from`, () => {
+        // Act
+        const price = priceOf(family.catalog, family.half, id);
+
+        // Assert
+        should(price).not.be.undefined();
+        should(price?.provider).equal(family.provider);
+        should(price?.input).be.above(0);
+        should(price?.output).be.above(0);
+        should(price?.cacheRead).be.above(0);
+        should(price?.source).startWith('https://');
+      });
+
+  it('should price GPT-6.3 Astra at the list price models.dev states for it', () => {
+    // Act
+    const price = priceOf('openai', 'codex', 'gpt-6.3-astra');
+
+    // Assert
+    should(price).containDeep({
+      input: 8,
+      output: 40,
+      cacheRead: 0.4,
+      cacheWrite: 10,
+      source: 'https://models.dev/api.json',
+    });
+  });
+});

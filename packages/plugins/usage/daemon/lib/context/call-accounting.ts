@@ -1,4 +1,12 @@
-import type { CallContribution, FerretFold, TurnDraft } from './fold-state.ts';
+import { normalizeAnalyticsModelIdentity } from '../../../contract/index.ts';
+import {
+  type CallContribution,
+  type FerretFold,
+  KEPT_WINDOW_KEYS,
+  type TurnDraft,
+  WINDOW_BUCKET_MS,
+  WINDOW_SPAN_MS,
+} from './fold-state.ts';
 
 /** Exact request identities may consume half the per-fold memory budget. Exceeding it refuses money, never evicts an id. */
 export const CANONICAL_BYTES = 512 * 1024;
@@ -48,6 +56,43 @@ function apply(figures: Figures, call: CallContribution, sign: 1 | -1): void {
   figures.costWhy = Object.keys(figures.priceReasons)[0]?.slice('reason:'.length);
 }
 
+/** The model a window cell is kept under: its comparable identity, or a fixed word for a call that names none. */
+export const UNNAMED_MODEL = '(no model named)';
+const windowKey = (call: CallContribution): string =>
+  `${String(Math.floor(call.at / WINDOW_BUCKET_MS) * WINDOW_BUCKET_MS)}|${normalizeAnalyticsModelIdentity(call.model)?.modelId ?? UNNAMED_MODEL}`;
+
+/**
+ * Adds (or takes back) one call in its bucket; a call with no readable time is in the totals but in no window. Returns
+ * whether it opened a bucket (the only time the buckets are looked over again: a call is O(1), a new bucket is rare).
+ */
+function applyWindow(fold: FerretFold, call: CallContribution, sign: 1 | -1): boolean {
+  if (call.history || call.uncertain || !Number.isFinite(call.at)) return false;
+  const key = windowKey(call);
+  const existing = fold.windows[key];
+  // A call whose bucket aged out is not brought back to take it away again.
+  if (sign === -1 && existing === undefined) return false;
+  const cell = existing ?? { calls: 0, micros: 0, unpricedCalls: 0 };
+  cell.calls += sign;
+  cell.micros += sign * (call.costMicros ?? 0);
+  if (call.costMicros === undefined) cell.unpricedCalls += sign;
+  if (cell.calls === 0 && cell.micros === 0 && cell.unpricedCalls === 0) delete fold.windows[key];
+  else fold.windows[key] = cell;
+  return existing === undefined && sign === 1;
+}
+
+/** Keeps a week of buckets, and at most KEPT_WINDOW_KEYS cells (the oldest go first, and the fold says so). */
+function pruneWindows(fold: FerretFold): void {
+  const bucketOf = (key: string): number => Number(key.slice(0, key.indexOf('|')));
+  const newest = Math.max(fold.lastAt ?? 0, ...Object.keys(fold.windows).map(bucketOf));
+  const keys = Object.keys(fold.windows).sort((a, b) => bucketOf(a) - bucketOf(b));
+  for (const key of keys) if (bucketOf(key) < newest - WINDOW_SPAN_MS) delete fold.windows[key];
+  const kept = Object.keys(fold.windows).sort((a, b) => bucketOf(a) - bucketOf(b));
+  for (const key of kept.slice(0, Math.max(0, kept.length - KEPT_WINDOW_KEYS))) {
+    delete fold.windows[key];
+    fold.windowsTruncated = true;
+  }
+}
+
 /** Reverses the old request exactly before applying its replacement: decreases and missing prices are authoritative too. */
 export function accountCall(fold: FerretFold, next: CallContribution, previous?: CallContribution): void {
   const turn = fold.turns.find(row => row.n === next.turn);
@@ -57,6 +102,8 @@ export function accountCall(fold: FerretFold, next: CallContribution, previous?:
   }
   apply(fold.totals, next, 1);
   if (turn !== undefined) apply(turn, next, 1);
+  if (previous !== undefined) applyWindow(fold, previous, -1);
+  if (applyWindow(fold, next, 1)) pruneWindows(fold);
   for (const key of ['fixed', 'fileReads', 'toolResults', 'messages'] as const)
     fold.sources[key] +=
       (next.history || next.uncertain ? 0 : next.sources[key]) -

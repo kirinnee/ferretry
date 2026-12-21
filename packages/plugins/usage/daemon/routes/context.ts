@@ -15,6 +15,7 @@ import { CONTEXT_LIMITS, ContextAnalyzer } from '../lib/context/analyzer.ts';
 import { FoldReads, type FoldReadsDeps } from '../lib/context/fold-reads.ts';
 import { SessionSpendReader } from '../lib/context/session-spend.ts';
 import { MemoryFoldCache } from '../lib/context/fold-cache.ts';
+import { costHandler } from './cost.ts';
 
 /**
  * `GET /v1/ferrets/:ferretId/context?scope=pack|self[&fresh=1]`: the Context view's numbers (`contract/context.ts`).
@@ -53,6 +54,8 @@ export function buildContext(deps: {
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
 }): {
   readonly handler: RouteHandler;
+  /** `GET /v1/usage/cost`: the rolling cost of live sessions, from the same cached folds. */
+  readonly cost: RouteHandler;
   readonly sessionSpend: (sessions: readonly string[]) => Promise<ReadonlyMap<string, SessionSpend>>;
 } {
   const { kernel, ferrets, conversation } = deps;
@@ -95,6 +98,7 @@ export function buildContext(deps: {
   });
   return {
     handler: contextHandler(analyzer, ferrets),
+    cost: costHandler(ferrets, spend, nowMs),
     sessionSpend: async sessions => spend.spend(sessions),
   };
 }

@@ -2,6 +2,7 @@ import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { AnalyticsPricingRate, SessionSpend } from '../../../contract/index.ts';
 import { costOfFolds } from './figures.ts';
 import type { Budget, FoldReads } from './fold-reads.ts';
+import type { FerretFold } from './fold-state.ts';
 
 /**
  * THE LIMITS OF SESSION SPEND. A list can ask for 300+ sessions whose transcripts are hundreds of MB, so the answer never
@@ -33,8 +34,15 @@ export interface SessionSpendDeps {
   readonly yieldToLoop: () => Promise<void>;
 }
 
+/** What one session spent, by 15-minute bucket and model (see `FerretFold.windows`), as last read. */
+export interface SessionWindows {
+  readonly windows: FerretFold['windows'];
+  readonly truncated: boolean;
+}
+
 interface Entry {
   readonly offset?: number;
+  readonly windows?: SessionWindows;
   readonly spend: SessionSpend;
   readonly checkedAt: number;
   readonly recheckMs: number;
@@ -84,6 +92,11 @@ export class SessionSpendReader {
     }
     this.#kick();
     return out;
+  }
+
+  /** The cost cells of a session as last read (memory only, nothing is queued); `undefined` when it has not been read. */
+  windowsOf(session: string): SessionWindows | undefined {
+    return this.#entries.get(session)?.windows;
   }
 
   /** Whether a session is waiting for, or being read by, the background reader. */
@@ -177,6 +190,7 @@ export class SessionSpendReader {
     if (read.stalled || lostProgress) recheckMs = SPEND_LIMITS.retryMs;
     this.#remember(session, {
       offset: fold.offset,
+      windows: { windows: fold.windows, truncated: fold.windowsTruncated },
       spend: {
         status: whole ? 'read' : 'partial',
         ...(whole

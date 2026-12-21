@@ -1,0 +1,102 @@
+import { describe, expect, test } from 'bun:test';
+import type { ContextEvent } from '@ferretry/plugin-conversation/contract';
+import {
+  emptyFold,
+  type FerretFold,
+  KEPT_WINDOW_KEYS,
+  WINDOW_BUCKET_MS,
+  WINDOW_SPAN_MS,
+} from '../../../daemon/lib/context/fold-state.ts';
+import { rollWindows } from '../../../daemon/lib/context/rolling.ts';
+import { foldEvents } from '../../../daemon/lib/context/turn-fold.ts';
+import { CATALOG, T0, usage } from '../../support/context-fixtures.ts';
+
+const MINUTE = 60;
+const HOUR = 3_600;
+const run = (events: readonly ContextEvent[], fold: FerretFold = emptyFold()): FerretFold => {
+  foldEvents(fold, events, CATALOG);
+  return fold;
+};
+const nowAt = (seconds: number): number => T0 + seconds * 1_000;
+
+// `usage()` prices at sonnet-x: 100 uncached in (3 $/M) + 9 000 cached (0.3 $/M) + 200 out (15 $/M) = 6 000 micros... see CALL.
+const CALL = 6_000;
+
+describe('the cost windows a fold keeps, per 15-minute bucket and model', () => {
+  test('sum calls into the last hour, day and week by when each one ran', () => {
+    // Arrange: a call 3 days ago, one 5 hours ago, two 20 minutes ago.
+    const fold = run([
+      usage(0, { messageId: 'a' }),
+      usage(3 * 24 * HOUR - 5 * HOUR, { messageId: 'b' }),
+      usage(3 * 24 * HOUR - 20 * MINUTE, { messageId: 'c' }),
+      usage(3 * 24 * HOUR - 19 * MINUTE, { messageId: 'd' }),
+    ]);
+
+    // Act
+    const rolled = rollWindows(fold.windows, nowAt(3 * 24 * HOUR));
+
+    // Assert
+    expect(rolled['1h'].get('sonnet-x')).toEqual({ usdMicros: 2 * CALL, calls: 2, unpricedCalls: 0 });
+    expect(rolled['24h'].get('sonnet-x')).toEqual({ usdMicros: 3 * CALL, calls: 3, unpricedCalls: 0 });
+    expect(rolled['7d'].get('sonnet-x')).toEqual({ usdMicros: 4 * CALL, calls: 4, unpricedCalls: 0 });
+  });
+
+  test('keep each model apart, and count a call with no price without making up a cost for it', () => {
+    // Arrange
+    const fold = run([usage(0, { messageId: 'a' }), usage(1, { messageId: 'b', model: 'mystery-1' })]);
+
+    // Act
+    const rolled = rollWindows(fold.windows, nowAt(2 * MINUTE))['1h'];
+
+    // Assert
+    expect(rolled.get('sonnet-x')).toEqual({ usdMicros: CALL, calls: 1, unpricedCalls: 0 });
+    expect(rolled.get('mystery-1')).toEqual({ usdMicros: 0, calls: 1, unpricedCalls: 1 });
+  });
+
+  test('replace a request a later record repeats instead of counting it twice', () => {
+    // Arrange: the same reply written twice as it grew.
+    const fold = run([usage(0, { messageId: 'a', output: 100 }), usage(1, { messageId: 'a', output: 200 })]);
+
+    // Act
+    const rolled = rollWindows(fold.windows, nowAt(2 * MINUTE))['1h'];
+
+    // Assert
+    expect(rolled.get('sonnet-x')).toEqual({ usdMicros: CALL, calls: 1, unpricedCalls: 0 });
+    expect(Object.keys(fold.windows)).toHaveLength(1);
+  });
+
+  test('leave a call that came with the conversation, or has an incomplete record, out of every window', () => {
+    // Arrange
+    const fold = emptyFold();
+    fold.spendFromOffset = 5_000;
+    run([usage(0, { messageId: 'copied', offset: 10 }), usage(1, { messageId: 'own', offset: 6_000 })], fold);
+
+    // Act
+    const rolled = rollWindows(fold.windows, nowAt(2 * MINUTE))['1h'];
+
+    // Assert
+    expect(rolled.get('sonnet-x')).toEqual({ usdMicros: CALL, calls: 1, unpricedCalls: 0 });
+  });
+
+  test('drop buckets older than a week, and say so when too many buckets would be kept', () => {
+    // Arrange: one call, then one 8 days later.
+    const aged = run([usage(0, { messageId: 'a' }), usage(8 * 24 * HOUR, { messageId: 'b' })]);
+    // Assert
+    expect(Object.keys(aged.windows)).toHaveLength(1);
+    expect(WINDOW_SPAN_MS).toBe(7 * 24 * HOUR * 1_000);
+
+    // Arrange: two models in every bucket of six days: more cells than are kept.
+    const wide = emptyFold();
+    const buckets = 6 * 24 * 4;
+    const events = Array.from({ length: buckets * 2 }, (_, index) =>
+      usage(((index >> 1) * WINDOW_BUCKET_MS) / 1_000, {
+        messageId: `m${String(index)}`,
+        model: index % 2 === 0 ? 'sonnet-x' : 'opus-x',
+      }),
+    );
+    run(events, wide);
+    // Assert
+    expect(Object.keys(wide.windows)).toHaveLength(KEPT_WINDOW_KEYS);
+    expect(wide.windowsTruncated).toBe(true);
+  });
+});
