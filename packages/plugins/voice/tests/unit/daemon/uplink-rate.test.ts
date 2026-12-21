@@ -126,6 +126,44 @@ describe('honest surplus never closes a call', () => {
   });
 });
 
+/** The same units through a tunnel that holds everything until `until`, then delivers it at once. */
+function* held(units: Iterable<Arrival>, until: number): Generator<Arrival> {
+  for (const unit of units) yield { ...unit, at: Math.max(unit.at, until) };
+}
+
+/**
+ * THE CATCH-UP AND THE PRE-ROLL ARE TWO BUDGETS (PR 4015 round 4): a stall that spends the slack leaves the pre-roll's own.
+ */
+describe('a pre-roll never spends the catch-up slack', () => {
+  test('a 4.8 s stall at the start, then barge-ins at 3 s and 6 s', () => {
+    expect(closedAt(held(phone(2 * MINUTE, { bargeEveryMs: 3_000 }), 4_800))).toBeUndefined();
+  });
+
+  test('a barge-in every second for 20 min', () => {
+    expect(closedAt(phone(20 * MINUTE, { bargeEveryMs: 1_000 }))).toBeUndefined();
+  });
+
+  test('a barge-in every 2 s for 20 min behind a 4.8 s stall at the start', () => {
+    expect(closedAt(held(phone(20 * MINUTE, { bargeEveryMs: 2_000 }), 4_800))).toBeUndefined();
+  });
+
+  test('a 4.8 s stall at the start, then barge-ins at 11, 13 and 15 s that a slowdown delivers within 0.6 s of each other', () => {
+    // Round 5: what is sent from 11 s to 15 s arrives, in order, between 14.44 s and 15 s.
+    const late = (at: number): number => (at < 11_000 || at > 15_000 ? at : 14_440 + (at - 11_000) * 0.14);
+    function* units(): Generator<Arrival> {
+      for (let at = 0; at < MINUTE; at += UNIT_MS) {
+        if (at === 11_000 || at === 13_000 || at === 15_000)
+          for (let index = 0; index < PRE_ROLL_UNITS; index += 1) yield { at, preRoll: true };
+        yield { at };
+      }
+    }
+    const delivered = function* (): Generator<Arrival> {
+      for (const unit of held(units(), 4_800)) yield { ...unit, at: late(unit.at) };
+    };
+    expect(closedAt(delivered())).toBeUndefined();
+  });
+});
+
 describe('a sender that is really too fast is still closed', () => {
   test('2x within 7 s, 1.2x within 40 s, 1.05x within 10 min', () => {
     for (const [speed, within] of [
@@ -139,15 +177,21 @@ describe('a sender that is really too fast is still closed', () => {
     }
   });
 
-  test('marking every unit buys a quarter of real time at most: 1.5x is closed within 40 s', () => {
-    // Pre-rolls of 15 marked and 1 unmarked, the most a cheat can mark without a longer run.
-    const units = Array.from({ length: 30_000 }, (_, index) => ({
-      at: (index * UNIT_MS) / 1.5,
-      preRoll: index % (PRE_ROLL_UNITS + 1) !== PRE_ROLL_UNITS,
-    }));
-    const at = closedAt(units);
+  /** A sender at `speed` times real time that marks what `marks` says. */
+  const marking = (speed: number, marks: (index: number) => boolean): readonly Arrival[] =>
+    Array.from({ length: 30_000 }, (_, index) => ({ at: (index * UNIT_MS) / speed, preRoll: marks(index) }));
+
+  test('marking every unit buys one pre-roll and no more: 1.2x is closed within 40 s', () => {
+    const at = closedAt(marking(1.2, () => true));
     expect(at).toBeDefined();
     expect(at as number).toBeLessThanOrEqual(40_000);
+  });
+
+  test('the most a lying device can mark buys 1.6x at most: 1.7x is closed within 2 min', () => {
+    // Pre-rolls of 15 marked and 1 unmarked, the most a cheat can mark without a longer run.
+    const at = closedAt(marking(1.7, index => index % (PRE_ROLL_UNITS + 1) !== PRE_ROLL_UNITS));
+    expect(at).toBeDefined();
+    expect(at as number).toBeLessThanOrEqual(2 * MINUTE);
   });
 
   test('one run of marked units is free for the pre-roll size only, however long the call has been', () => {
