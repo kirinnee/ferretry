@@ -13,7 +13,6 @@ import {
   doneVerdict,
   encodeMemory,
   idleLongEnough,
-  isSignalKey,
   leadMessage,
   leadOwnerNotice,
   type DoneEpisode,
@@ -47,6 +46,7 @@ const ferret = (overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   reviewer: false,
   waiting: false,
   finished: false,
+  work: 'pushed',
   idleSince: IDLE_SINCE,
   liveHelpers: 0,
   pending: 'none',
@@ -56,7 +56,11 @@ const ferret = (overrides: Partial<DoneFerret> = {}): DoneFerret => ({
 });
 
 const reviewer = (overrides: Partial<DoneFerret> = {}): DoneFerret =>
-  ferret({ reviewer: true, task: task({ id: 'F2', prs: [], docLinked: true }), ...overrides });
+  ferret({
+    reviewer: true,
+    task: task({ id: 'F2', prs: [{ number: 13, state: 'open' }], docLinked: true }),
+    ...overrides,
+  });
 
 const episode = (overrides: Partial<DoneEpisode> = {}): DoneEpisode => ({
   launch: 'pane-1',
@@ -112,34 +116,31 @@ describe('doneVerdict: the task evidence', () => {
     });
   });
 
-  it('should find a reviewer in Review with a document linked even while the PR it reviews is open or of unknown state', () => {
-    for (const state of ['open', 'unknown', 'closed'] as const)
-      should(
-        doneVerdict(reviewer({ task: task({ id: 'F2', docLinked: true, prs: [{ number: 13, state }] }) }), NOW),
-      ).have.property('suspect');
+  it('should find a reviewer whose own checkout is clean and level, or that has none', () => {
+    // Assert
+    for (const work of ['pushed', 'none'] as const)
+      should(doneVerdict(reviewer({ work }), NOW)).have.property('suspect');
   });
 
-  it('should find a reviewer that said it is done with no task read at all, and name no question for it', () => {
+  it('should refuse a reviewer whose PR is unknown, closed or merged, absent, or one of several that is not open', () => {
     // Assert
-    should(doneVerdict(reviewer({ finished: true, task: undefined }), NOW)).eql({
-      suspect: { key: 'f1:signal', text: 'its review is in: it said it is done', signal: true },
-    });
+    const withPrs = (prs: DoneTask['prs']) => reviewer({ task: task({ id: 'F2', docLinked: true, prs }) });
+    for (const prs of [
+      [{ number: 13, state: 'unknown' }],
+      [{ number: 13, state: 'closed' }],
+      [{ number: 13, state: 'merged', mergedAtMs: NOW - 1000 }],
+      [],
+      [
+        { number: 13, state: 'open' },
+        { number: 9, state: 'closed' },
+      ],
+    ] as const)
+      should(doneVerdict(withPrs(prs), NOW)).have.property('refuse');
   });
 
-  it('should still refuse a reviewer that said it is done when its screen is held, a message waits, or it is not idle', () => {
+  it('should refuse a reviewer whose own checkout is dirty, ahead of its upstream or could not be read', () => {
     // Assert
-    for (const subject of [
-      reviewer({ finished: true, held: 'someone has a terminal of it open' }),
-      reviewer({ finished: true, pending: 'some' }),
-      reviewer({ finished: true, pending: 'unknown' }),
-      reviewer({ finished: true, liveHelpers: 1 }),
-      reviewer({ finished: true, mode: 'interactive' }),
-      reviewer({ finished: true, idleSince: undefined }),
-      reviewer({ finished: true, idleSince: iso(NOW - DONE_IDLE_MS + 1000) }),
-      reviewer({ finished: true, state: 'working' }),
-      reviewer({ finished: true, handle: undefined }),
-    ])
-      should(doneVerdict(subject, NOW)).have.property('refuse');
+    should(doneVerdict(reviewer({ work: 'unproven' }), NOW)).have.property('refuse');
   });
 
   const refused: readonly (readonly [string, DoneFerret])[] = [
@@ -189,11 +190,11 @@ describe('doneVerdict: the task evidence', () => {
     ],
     [
       'a reviewer whose task is in Active with a document linked',
-      reviewer({ task: task({ id: 'F2', category: 'active', prs: [], docLinked: true }) }),
+      reviewer({ task: task({ id: 'F2', category: 'active', prs: [{ number: 13, state: 'open' }], docLinked: true }) }),
     ],
     [
       'a ferret that is not a reviewer, in Review with a document linked',
-      ferret({ task: task({ id: 'F2', prs: [], docLinked: true }) }),
+      ferret({ task: task({ id: 'F2', prs: [{ number: 13, state: 'open' }], docLinked: true }) }),
     ],
     ['no task', ferret({ task: undefined })],
   ];
@@ -205,14 +206,6 @@ describe('doneVerdict: the task evidence', () => {
   }
 });
 
-describe('isSignalKey', () => {
-  it('should tell the key of a done signal from a task key', () => {
-    // Assert
-    should(isSignalKey('f1:signal')).be.true();
-    should(isSignalKey('F2:review')).be.false();
-  });
-});
-
 describe('doneVerdict: the ferret', () => {
   const refused: readonly (readonly [string, DoneFerret])[] = [
     ['working', ferret({ state: 'working' })],
@@ -220,7 +213,7 @@ describe('doneVerdict: the ferret', () => {
     ['stopped', ferret({ state: 'stopped' })],
     ['an owner-started (interactive) ferret', ferret({ mode: 'interactive' })],
     ['a declared wait', ferret({ waiting: true })],
-    ['a ferret that is not a reviewer and said it is done', ferret({ finished: true })],
+    ['a ferret that said it is done', ferret({ finished: true })],
     ['long work that has not ended', ferret({ workingUntil: iso(NOW + 60_000) })],
     ['long work whose end cannot be read', ferret({ workingUntil: 'soon' })],
     ['a prompt that is not provably idle', ferret({ idleSince: undefined })],
@@ -269,38 +262,6 @@ describe('decideDone: no episode', () => {
   it('should ask a reviewer in Review with a document linked the same way', () => {
     // Assert
     should(decideDone(reviewer(), undefined, NOW, MAY)).containDeep({ do: 'ask', episode: { key: 'F2:review' } });
-  });
-
-  it('should stop a reviewer that said it is done without a question, the record written as asked and dated now', () => {
-    // Act
-    const step = decideDone(reviewer({ finished: true }), undefined, NOW, MAY);
-
-    // Assert
-    should(step).containDeep({
-      do: 'stop',
-      episode: {
-        phase: 'asked',
-        key: 'f1:signal',
-        launch: 'pane-1',
-        handle: 'pane-1',
-        idleAt: Date.parse(IDLE_SINCE),
-        at: NOW,
-        attempts: 0,
-      },
-    });
-  });
-
-  it('should stop a reviewer that said it is done where the owner allows the stop, though not the nudge, and not otherwise', () => {
-    // Assert
-    should(decideDone(reviewer({ finished: true }), undefined, NOW, { ask: false, stop: true })).containDeep({
-      do: 'stop',
-    });
-    should(decideDone(reviewer({ finished: true }), undefined, NOW, { ask: true, stop: false })).eql({ do: 'none' });
-  });
-
-  it('should leave a ferret that is not a reviewer and said it is done alone', () => {
-    // Assert
-    should(decideDone(ferret({ finished: true }), undefined, NOW, MAY)).eql({ do: 'none' });
   });
 
   it('should do nothing for a ferret that does not look done, and for one that is gone', () => {
@@ -443,22 +404,6 @@ describe('what the lead is told', () => {
     should(leadOwnerNotice(report).subject).containEql('looked done');
   });
 
-  it('should say a reviewer that said it is done was stopped without a question, and never claim one was asked', () => {
-    // Act
-    const report = buildLeadReport(who, {
-      kind: 'finished',
-      fact: 'its review is in: it said it is done',
-      unasked: true,
-    });
-
-    // Assert
-    should(report.happened).equal(
-      'builder looked done (its review is in: it said it is done) and is stopped; its work is saved.',
-    );
-    should(report.why).not.containEql('Are you done?');
-    should(report.why).containEql('after saying it was done');
-  });
-
   it('should tell one occurrence of a cause from another by its own detail', () => {
     // Assert
     should(causeDetail({ kind: 'finished', fact: 'its task is closed' })).equal('its task is closed');
@@ -478,7 +423,7 @@ describe('what the lead is told', () => {
     // Assert
     should(doneStopReason(episode())).equal('done: its PR #12 is merged, no reply in 10 min');
     should(DONE_ASK_MESSAGE).equal(
-      'Are you done? If yes, run fy signal done "<result>"; if not, say what you are waiting on.',
+      'Are you done? If yes, run fy signal done "<result>"; if not, say what you are waiting on. If you are still waiting on a test run or job, reply "still working".',
     );
   });
 });

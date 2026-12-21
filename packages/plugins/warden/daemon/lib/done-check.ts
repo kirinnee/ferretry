@@ -18,12 +18,14 @@
  * spent; a PR that is open, of unknown state or closed unmerged (a cached closed state cannot be proved still current)
  * refuses; a task whose lane or history cannot be read in full refuses.
  *
- * A REVIEWER (case 6) counts as finished by two facts: it said `signal done` (stopped with no question: it has already said it),
- * or its task is in Review with a document linked (the ask-once, ten-minute path; the PR it reviews being open does not refuse it).
+ * A REVIEWER (case 6) is finished when its task is in Review with a document linked AND the PR it reviews is still open (an
+ * unknown, closed or merged PR, or none, refuses) AND its own checkout, when it has one, is clean with nothing ahead of its
+ * upstream (read live; unknown refuses). It then takes the same ask-once, ten-minute path. A reviewer that ran `signal done` is
+ * not this check's: Ferrets' own `signal done` already stops its pane.
  *
  * GAP (declared): Board records WHO linked a document and WHEN only as events in a history WINDOW, and it names no review
- * result, so "a document linked" may be one the lead linked; the ask-once path is what keeps such a reviewer safe (any activity
- * after the question is a reply). Any other ferret that said it is done is left alone by this check.
+ * result, so "a document linked" may be one the lead linked; the ask-once path (any activity after the question is a reply)
+ * is what keeps such a reviewer safe.
  *
  * ═══ WHEN IT DOES NOTHING (every one is a test) ═══
  *
@@ -60,7 +62,7 @@ export const DONE_MAX_STOPS_PER_LOOK = 2;
 
 /** The one question. */
 export const DONE_ASK_MESSAGE =
-  'Are you done? If yes, run fy signal done "<result>"; if not, say what you are waiting on.';
+  'Are you done? If yes, run fy signal done "<result>"; if not, say what you are waiting on. If you are still waiting on a test run or job, reply "still working".';
 
 /** What the rule reads of a task: its lane's category, its PRs and what Board last said of sending it back. */
 export interface DoneTask {
@@ -98,6 +100,12 @@ export interface DoneFerret {
   readonly workingUntil?: string;
   /** It said `signal done`. */
   readonly finished: boolean;
+  /**
+   * Where its own work stands in Git, read live: `pushed` (its managed checkout is clean, has an upstream and nothing ahead),
+   * `none` (it has no managed checkout of its own: the registry was read and holds none for its folder) or `unproven`
+   * (dirty, ahead, no upstream, or anything that could not be read).
+   */
+  readonly work: 'pushed' | 'none' | 'unproven';
   /** When its turn ended and it sat at a POSITIVELY idle prompt (`your-turn`); `undefined` when it is not provably there. */
   readonly idleSince?: string;
   /** Live ferrets started under it, however deep. */
@@ -116,13 +124,7 @@ interface DoneSuspect {
   readonly key: string;
   /** The fact as a clause for the lead ("its PR #12 is merged"). */
   readonly text: string;
-  /** A reviewer said it is done: nothing is asked of it, it is stopped. */
-  readonly signal?: true;
 }
-
-/** The key a reviewer's done signal is kept under, and whether a key is one: the lead's word differs, since nothing was asked. */
-const SIGNAL_SUFFIX = ':signal';
-export const isSignalKey = (key: string): boolean => key.endsWith(SIGNAL_SUFFIX);
 
 export type DoneVerdict = { readonly suspect: DoneSuspect } | { readonly refuse: string };
 
@@ -134,15 +136,22 @@ export const idleLongEnough = (idleSince: string | undefined, nowMs: number): bo
   return since !== undefined && nowMs - since >= DONE_IDLE_MS;
 };
 
+/** A reviewer in Review with a document linked: its PR is open, and its own checkout (if any) holds nothing unpushed. */
+function reviewVerdict(task: DoneTask, work: DoneFerret['work']): DoneVerdict {
+  if (task.prs.length === 0 || task.prs.some(pr => pr.state !== 'open'))
+    return refuse('the PR it reviews is not provably open');
+  if (work === 'unproven') return refuse('its own work is not pushed, or could not be read');
+  return {
+    suspect: { key: `${task.id}:review`, text: 'its review is in: its task is in Review with a document linked' },
+  };
+}
+
 /** What the task shows, as a suspect, or why it shows nothing. */
-function taskVerdict(task: DoneTask, reviewer: boolean): DoneVerdict {
+function taskVerdict(task: DoneTask, reviewer: boolean, work: DoneFerret['work']): DoneVerdict {
   if (!task.complete || task.category === undefined)
     return refuse('its task’s lane or history could not be read in full');
-  // A reviewer's review is linked: done, whatever PR it reviewed (that one is open, and is not the reviewer's own work).
-  if (reviewer && task.category === 'review' && task.docLinked)
-    return {
-      suspect: { key: `${task.id}:review`, text: 'its review is in: its task is in Review with a document linked' },
-    };
+  // A reviewer's review is linked while the PR it reviews is still open: that PR is not its own work.
+  if (reviewer && task.category === 'review' && task.docLinked) return reviewVerdict(task, work);
   // A PR that can still change what the task is for, or a closed one whose state cannot be proved current.
   if (task.prs.some(pr => pr.state === 'open' || pr.state === 'unknown')) return refuse('its task has an open PR');
   if (task.prs.some(pr => pr.state === 'closed'))
@@ -163,8 +172,7 @@ export function doneVerdict(ferret: DoneFerret, nowMs: number): DoneVerdict {
   if (ferret.state !== 'idle') return refuse('it is not idle at its prompt');
   if (ferret.mode !== 'auto') return refuse('it is an interactive ferret');
   if (ferret.waiting) return refuse('it declared a wait');
-  // A reviewer that said it is done is the one finished ferret the check acts on; any other that said it is done is left to that.
-  if (ferret.finished && !ferret.reviewer) return refuse('it said it is done');
+  if (ferret.finished) return refuse('it said it is done');
   if (ferret.workingUntil !== undefined) {
     const until = instantMs(ferret.workingUntil);
     if (until === undefined) return refuse('its declared long work could not be read');
@@ -175,16 +183,8 @@ export function doneVerdict(ferret: DoneFerret, nowMs: number): DoneVerdict {
   if (ferret.liveHelpers > 0) return refuse('it leads a live helper');
   if (ferret.pending !== 'none') return refuse('a message to it is unread or queued, or could not be read');
   if (ferret.held !== undefined) return refuse(ferret.held);
-  if (ferret.finished)
-    return {
-      suspect: {
-        key: `${ferret.sessionId}${SIGNAL_SUFFIX}`,
-        text: 'its review is in: it said it is done',
-        signal: true,
-      },
-    };
   if (ferret.task === undefined) return refuse('it has no task that could be read');
-  return taskVerdict(ferret.task, ferret.reviewer);
+  return taskVerdict(ferret.task, ferret.reviewer, ferret.work);
 }
 
 // ── the durable episode ──────────────────────────────────────────────────────────────────────────────────────────
@@ -321,21 +321,21 @@ export function decideDone(
   const verdict = doneVerdict(ferret, nowMs);
   const handle = ferret.handle;
   if (!('suspect' in verdict) || handle === undefined) return { do: 'none' };
-  const first: DoneEpisode = {
-    launch: ferret.launch,
-    handle,
-    key: verdict.suspect.key,
-    phase: 'asking',
-    idleAt: idleMs(ferret) ?? nowMs,
-    at: nowMs,
-    attempts: 0,
-    text: verdict.suspect.text,
-  };
-  // It said it is done: nothing is asked. The record stands as an answered question (`asked`, never typed) and the stop follows.
-  if (verdict.suspect.signal === true)
-    return may.stop ? { do: 'stop', episode: { ...first, phase: 'asked' } } : { do: 'none' };
   // The question is asked only where the stop that follows it is allowed: never a question the Warden may not follow up.
-  return may.ask && may.stop ? { do: 'ask', episode: first } : { do: 'none' };
+  if (!(may.ask && may.stop)) return { do: 'none' };
+  return {
+    do: 'ask',
+    episode: {
+      launch: ferret.launch,
+      handle,
+      key: verdict.suspect.key,
+      phase: 'asking',
+      idleAt: idleMs(ferret) ?? nowMs,
+      at: nowMs,
+      attempts: 0,
+      text: verdict.suspect.text,
+    },
+  };
 }
 
 function decideWithEpisode(

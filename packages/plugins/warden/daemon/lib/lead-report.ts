@@ -113,8 +113,6 @@ export type LeadCause =
       readonly fact: string;
       /** It ended while the Warden was stopping it, and whose end it was is not known: the Warden does not claim it. */
       readonly unproven?: true;
-      /** It said it was done itself (a reviewer): no question was asked of it. */
-      readonly unasked?: true;
     }
   | {
       /** A permission prompt of an autonomous ferret that has stood and that the Warden cannot answer (no pane text: fixed words). */
@@ -458,10 +456,7 @@ function finishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'f
       cause.unproven === true
         ? `${ferret.name} looked done (${cause.fact}) and has ended; its work is saved. Warden was about to stop it, and cannot tell whether it did.`
         : `${ferret.name} looked done (${cause.fact}) and is stopped; its work is saved.`,
-    why:
-      cause.unasked === true
-        ? 'It sat idle at its prompt after saying it was done. Its session and work folder are untouched.'
-        : 'It sat idle at its prompt, and did not answer "Are you done?" in 10 minutes. Its session and work folder are untouched.',
+    why: 'It sat idle at its prompt, and did not answer "Are you done?" in 10 minutes. Its session and work folder are untouched.',
     options: [
       { label: 'Start it again if you need more from it', commands: [resume(ferret)] },
       { label: 'Nothing else is needed if its work is done', commands: [] },

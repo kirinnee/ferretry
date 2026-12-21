@@ -31,6 +31,7 @@ const done = (id = 'f1', overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   reviewer: false,
   waiting: false,
   finished: false,
+  work: 'pushed',
   idleSince: isoFromMs(IDLE_AT),
   liveHelpers: 0,
   pending: 'none',
@@ -78,6 +79,8 @@ function world(initial: { ids?: readonly string[]; sessions?: readonly WardenSes
     fleetFails: false,
     memoryFails: false,
     auditFails: false,
+    /** Whether the fresh read of its composer proves it empty. */
+    composerEmpty: true,
     /** The roster the fresh read answers; `undefined` is an incomplete one. */
     roster: 'complete' as 'complete' | 'incomplete' | 'throws',
     /** Facts the NEXT reads answer instead (one per read): the live read right before an act differing from the look's. */
@@ -109,6 +112,7 @@ function world(initial: { ids?: readonly string[]; sessions?: readonly WardenSes
       return held;
     },
     idleSince: async id => state.facts[id]?.idleSince,
+    composerEmpty: async () => state.composerEmpty,
     ask: async (id, message) => {
       if (state.askFails) throw new Error('refused');
       asked.push(`${id}:${message}`);
@@ -213,7 +217,7 @@ describe('the done check: a ferret that finished and never said so', () => {
     const w = world();
     w.state.facts.f1 = done('f1', {
       reviewer: true,
-      task: { id: 'T2', category: 'review', prs: [], docLinked: true, complete: true },
+      task: { id: 'T2', category: 'review', prs: [{ number: 40, state: 'open' }], docLinked: true, complete: true },
     });
 
     // Act
@@ -231,11 +235,12 @@ describe('the done check: a ferret that finished and never said so', () => {
     });
   });
 
-  it('should ask and stop a reviewer in Review with a document linked although the PR it reviews is open', async () => {
+  it('should ask and stop a reviewer that has no checkout of its own', async () => {
     // Arrange
     const w = world();
     w.state.facts.f1 = done('f1', {
       reviewer: true,
+      work: 'none',
       task: { id: 'T2', category: 'review', prs: [{ number: 40, state: 'open' }], docLinked: true, complete: true },
     });
 
@@ -247,113 +252,28 @@ describe('the done check: a ferret that finished and never said so', () => {
     // Assert
     should(w.asked).have.length(1);
     should(w.stopped).eql(['f1']);
-    should(w.told).have.length(1);
   });
 
-  it('should stop a reviewer that said it is done at once, ask it nothing and tell its lead once, across a restart', async () => {
-    // Arrange
-    const w = world();
-    w.state.facts.f1 = done('f1', { reviewer: true, finished: true, task: undefined });
+  it('should never stop a builder waiting on a server run that answers "still working", whatever it does after', async () => {
+    // Arrange: asked; it replies (a new turn ends later), and sits idle again for hours
+    const w = await asked();
 
     // Act
+    w.advance(2 * MIN);
+    w.state.facts.f1 = done('f1', { idleSince: isoFromMs(w.state.now - MIN) });
+    w.state.sessions = [view('f1', { at: w.state.now - MIN })];
     await w.look();
-    w.restart();
-    await w.look();
-    w.advance(30 * MIN);
-    await w.look();
+    for (let hour = 0; hour < 3; hour += 1) {
+      w.advance(60 * MIN);
+      w.state.facts.f1 = done('f1', { idleSince: isoFromMs(w.state.now - 59 * MIN) });
+      await w.look();
+    }
 
-    // Assert: nothing typed, one stop of the launch it saw, one word to the lead that says nobody was asked
-    should(w.asked).eql([]);
-    should(w.stopCalls).eql([
-      { id: 'f1', handle: 'pane-f1', reason: 'done: its review is in: it said it is done, no reply in 10 min' },
-    ]);
-    should(w.told).have.length(1);
-    should(w.told[0]).containDeep({
-      sessionId: 'f1',
-      cause: { kind: 'finished', fact: 'its review is in: it said it is done', unasked: true },
-    });
-    should(w.actions.map(action => `${action.action}:${action.outcome}`)).eql(['stop:done']);
-    should(w.phase('f1')).equal('told');
-  });
-
-  it('should write the record of a reviewer that said it is done before the stop, and keep it if the stop does not take', async () => {
-    // Arrange
-    const w = world();
-    w.state.facts.f1 = done('f1', { reviewer: true, finished: true, task: undefined });
-    w.state.stopThrows = true;
-
-    // Act
-    await w.look();
-    w.advance(30 * MIN);
-    await w.look();
-
-    // Assert: one try, nothing typed, nobody told, and the record kept so it is never taken for a new ferret
-    should(w.asked).eql([]);
-    should(w.stopCalls).have.length(1);
-    should(w.told).eql([]);
-    should(w.phase('f1')).equal('asked');
-  });
-
-  it('should not stop a reviewer that said it is done when a person takes its screen before the stop', async () => {
-    // Arrange
-    const w = world();
-    w.state.facts.f1 = done('f1', { reviewer: true, finished: true, task: undefined });
-    let reads = 0;
-    w.state.beforeFacts = () => {
-      if (++reads !== 2) return;
-      // The look's own read was clean; the live read right before the stop sees a person's hands on it.
-      w.state.facts.f1 = done('f1', {
-        reviewer: true,
-        finished: true,
-        task: undefined,
-        held: 'someone has a terminal of it open',
-      });
-    };
-
-    // Act
-    await w.look();
-
-    // Assert: the stop was tried and refused inside the confirm, nothing was typed, nobody was told
-    should(w.stopCalls).have.length(1);
-    should(w.stopped).eql([]);
-    should(w.told).eql([]);
-    should(w.asked).eql([]);
-  });
-
-  it('should not stop a reviewer that said it is done and then spoke again before the stop', async () => {
-    // Arrange
-    const w = world();
-    w.state.facts.f1 = done('f1', { reviewer: true, finished: true, task: undefined });
-    w.state.beforeConfirm = () => {
-      w.state.facts.f1 = done('f1', {
-        reviewer: true,
-        finished: true,
-        task: undefined,
-        idleSince: isoFromMs(START - MIN),
-      });
-    };
-
-    // Act
-    await w.look();
-
-    // Assert: the stop was tried, and refused inside the queue's own check
-    should(w.stopCalls).have.length(1);
-    should(w.stopped).eql([]);
-    should(w.told).eql([]);
-  });
-
-  it('should not stop a reviewer that said it is done where the owner does not let the Warden stop', async () => {
-    // Arrange
-    const w = world();
-    w.state.facts.f1 = done('f1', { reviewer: true, finished: true, task: undefined });
-    w.state.config = { enabled: true, mayNudge: true, mayKill: false };
-
-    // Act
-    await w.look();
-
-    // Assert
+    // Assert: asked once, the episode ended on its reply, nothing was stopped or told, and it is never asked again
+    should(w.asked).have.length(1);
     should(w.stopCalls).eql([]);
-    should(w.state.memory).eql({});
+    should(w.told).eql([]);
+    should(w.phase('f1')).equal('answered');
   });
 
   it('should cancel the episode when the ferret replies, and never ask or stop it for that fact again', async () => {
@@ -1053,6 +973,53 @@ describe('the done check: state', () => {
   });
 });
 
+describe('the done check: the composer fence', () => {
+  const reviewed = (w: ReturnType<typeof world>) => {
+    w.state.facts.f1 = done('f1', { reviewer: true, task: REVIEW });
+  };
+
+  it('should not type the question into a composer that is not provably empty, and ask again once it is', async () => {
+    // Arrange
+    const w = world();
+    reviewed(w);
+    w.state.composerEmpty = false;
+
+    // Act
+    await w.look();
+    const askedBlocked = [...w.asked];
+    w.state.composerEmpty = true;
+    await w.look();
+
+    // Assert
+    should(askedBlocked).eql([]);
+    should(w.asked).have.length(1);
+  });
+
+  it('should not stop a ferret whose composer holds unsent words at the very last read, and stop once it is empty', async () => {
+    // Arrange
+    const w = world();
+    reviewed(w);
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    w.state.beforeConfirm = () => {
+      w.state.composerEmpty = false;
+    };
+
+    // Act
+    await w.look();
+    const stoppedWhileTyped = [...w.stopped];
+    w.state.beforeConfirm = undefined;
+    w.state.composerEmpty = true;
+    w.advance(5 * MIN);
+    await w.look();
+
+    // Assert
+    should(stoppedWhileTyped).eql([]);
+    should(w.told).have.length(1);
+    should(w.stopped).eql(['f1']);
+  });
+});
+
 describe('the done check: pace', () => {
   it('should ask at most the budget of ferrets in one look, and the rest on the next ones', async () => {
     // Arrange
@@ -1090,6 +1057,14 @@ describe('the done check: pace', () => {
   });
 });
 
+const REVIEW = {
+  id: 'T2',
+  category: 'review',
+  prs: [{ number: 40, state: 'open' }],
+  docLinked: true,
+  complete: true,
+} as const;
+
 describe('what the done check never touches', () => {
   const never: readonly (readonly [string, DoneFerret | undefined])[] = [
     ['a ferret the owner started (interactive)', done('f1', { mode: 'interactive' })],
@@ -1120,23 +1095,27 @@ describe('what the done check never touches', () => {
     ],
     ['a ferret with no task', done('f1', { task: undefined })],
     ['a ferret whose facts could not be read', undefined],
-    ['a ferret that is not a reviewer and said it is done', done('f1', { finished: true, task: undefined })],
+    ['a ferret that said it is done', done('f1', { finished: true, task: undefined })],
     [
-      'a reviewer that said it is done and whose screen a person holds',
-      done('f1', { reviewer: true, finished: true, task: undefined, held: 'someone has a terminal of it open' }),
+      'a reviewer whose screen a person holds',
+      done('f1', { reviewer: true, held: 'someone has a terminal of it open', task: REVIEW }),
+    ],
+    ['a reviewer with a message waiting', done('f1', { reviewer: true, pending: 'some', task: REVIEW })],
+    ['an interactive reviewer', done('f1', { reviewer: true, mode: 'interactive', task: REVIEW })],
+    ['a reviewer with a live helper', done('f1', { reviewer: true, liveHelpers: 1, task: REVIEW })],
+    [
+      'a reviewer whose checkout is dirty, ahead or unread',
+      done('f1', { reviewer: true, work: 'unproven', task: REVIEW }),
     ],
     [
-      'a reviewer that said it is done with a message waiting',
-      done('f1', { reviewer: true, finished: true, task: undefined, pending: 'some' }),
+      'a reviewer whose PR is unknown',
+      done('f1', { reviewer: true, task: { ...REVIEW, prs: [{ number: 40, state: 'unknown' }] } }),
     ],
     [
-      'an interactive reviewer that said it is done',
-      done('f1', { reviewer: true, finished: true, task: undefined, mode: 'interactive' }),
+      'a reviewer whose PR is closed',
+      done('f1', { reviewer: true, task: { ...REVIEW, prs: [{ number: 40, state: 'closed' }] } }),
     ],
-    [
-      'a reviewer that said it is done with a live helper',
-      done('f1', { reviewer: true, finished: true, task: undefined, liveHelpers: 1 }),
-    ],
+    ['a reviewer with no PR to review', done('f1', { reviewer: true, task: { ...REVIEW, prs: [] } })],
     [
       'a reviewer without a document linked',
       done('f1', { reviewer: true, task: { id: 'T', category: 'review', prs: [], docLinked: false, complete: true } }),

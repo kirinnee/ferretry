@@ -1,4 +1,4 @@
-import type { FerretId, FerretPrompt, FerretsApi } from '@ferretry/core-ferrets/contract';
+import type { FerretId, FerretPrompt, FerretsApi, WorktreeLiveState } from '@ferretry/core-ferrets/contract';
 import { applyEvent, NO_FACTS } from '@ferretry/plugin-board/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { DoneCheckPorts, DoneFerret, DoneTask, WardenFocusTask, WardenSessionView } from './lib/index.ts';
@@ -8,12 +8,92 @@ import { readSends } from './stuck-ports.ts';
 
 /** What the facts read needs from the rest of the Warden. */
 export interface DoneFactsDeps {
-  readonly ferrets: Pick<FerretsApi, 'get' | 'prompt' | 'handle'>;
+  readonly ferrets: Pick<
+    FerretsApi,
+    'get' | 'prompt' | 'handle' | 'harness' | 'workFolder' | 'managedWorktrees' | 'repoWorktrees'
+  >;
   readonly conversation: Pick<ConversationApi, 'queue' | 'sends' | 'passiveRead'>;
   /** The ferret's focus task with its lanes; `undefined` when Board is off, it has none or it could not be read. */
   focusTask(sessionId: string): Promise<WardenFocusTask | undefined>;
   /** Why a person's hands are on it, or `undefined` (the stuck ladder's own check: a check that cannot be made answers a reason). */
   held(sessionId: string): Promise<string | undefined>;
+}
+
+/**
+ * Whether Git's live state of a checkout shows its work pushed: it has an upstream, nothing ahead of it, nothing staged, unstaged,
+ * untracked or conflicted, no dirty submodule, a status that fit the read budget, and not one fact it could not establish.
+ */
+export function livePushed(live: WorktreeLiveState): boolean {
+  const { status } = live;
+  return (
+    status !== undefined &&
+    !status.truncated &&
+    !status.staged &&
+    !status.unstaged &&
+    !status.untracked &&
+    !status.conflicted &&
+    !status.dirtySubmodule &&
+    live.undetermined.length === 0 &&
+    live.upstream !== undefined &&
+    live.ahead === 0
+  );
+}
+
+/**
+ * Where the ferret's own work stands, read live from Ferrets: its work folder names one checkout of the managed registry (none
+ * named: it has no checkout of its own), then Git is read for that repository and the row must list THIS ferret standing in
+ * it. Two registry rows, a listing cut short, a row that is missing, not this ferret's or not clean and level with its
+ * upstream, or any read that throws or answers nothing is `unproven`: unknown is never "pushed".
+ */
+export async function workOf(deps: Pick<DoneFactsDeps, 'ferrets'>, id: FerretId): Promise<DoneFerret['work']> {
+  try {
+    const { managedWorktrees, repoWorktrees } = deps.ferrets;
+    if (managedWorktrees === undefined) return 'unproven';
+    const folder = (await deps.ferrets.workFolder(id))?.folder;
+    if (folder === undefined) return 'unproven';
+    const owned = (await managedWorktrees.call(deps.ferrets)).filter(
+      row => row.path === folder && row.removedAt === undefined,
+    );
+    const [own] = owned;
+    if (own === undefined) return 'none';
+    if (owned.length !== 1 || repoWorktrees === undefined) return 'unproven';
+    const listing = await repoWorktrees.call(deps.ferrets, own.commonDirectory);
+    if (listing.truncated) return 'unproven';
+    const rows = listing.worktrees.filter(row => row.path === own.path);
+    const [row] = rows;
+    return rows.length === 1 &&
+      row !== undefined &&
+      row.ferrets?.some(ferret => ferret.id === id) === true &&
+      livePushed(row.live)
+      ? 'pushed'
+      : 'unproven';
+  } catch {
+    return 'unproven';
+  }
+}
+
+/**
+ * Whether the ferret's composer is provably empty RIGHT NOW: one fresh read of its pane (Ferrets' `observe`) at a ready prompt,
+ * not mid-work, behind no dialog, with nothing typed and nobody typing. A refused, missing or throwing read is `false`.
+ */
+export async function composerEmptyOf(deps: Pick<DoneFactsDeps, 'ferrets'>, id: FerretId): Promise<boolean> {
+  try {
+    const seen = await (await deps.ferrets.harness?.(id))?.observe?.();
+    if (seen?.ok !== true) return false;
+    const pane = seen.value;
+    return (
+      pane.alive &&
+      !pane.dead &&
+      pane.promptReady &&
+      !pane.activeWork &&
+      pane.startupParked !== true &&
+      pane.blockingPrompt === undefined &&
+      (pane.draft === undefined || pane.draft === '') &&
+      pane.typing !== true
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** Live ferrets started under `id`, however deep (a loop in the records ends the walk). */
@@ -109,10 +189,13 @@ const idleSinceOf = (asked: FerretPrompt | undefined): string | undefined =>
     ? asked.turnStateAt
     : undefined;
 
-/** The two facts that change under a person's or the ferret's own hands, read again alone as the very last thing before an act. */
-export function doneLast(deps: Pick<DoneFactsDeps, 'ferrets' | 'held'>): Pick<DoneCheckPorts, 'held' | 'idleSince'> {
+/** The facts that change under a person's or the ferret's own hands, read again alone as the very last thing before an act. */
+export function doneLast(
+  deps: Pick<DoneFactsDeps, 'ferrets' | 'held'>,
+): Pick<DoneCheckPorts, 'held' | 'idleSince' | 'composerEmpty'> {
   return {
     held: async id => await deps.held(id),
+    composerEmpty: async id => await composerEmptyOf(deps, id as FerretId),
     idleSince: async id => idleSinceOf(await deps.ferrets.prompt?.(id as FerretId)),
   };
 }
@@ -135,10 +218,11 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
     if (found === undefined || asked === undefined || handle === undefined) return undefined;
     const idleSince =
       found.state === 'idle' && session.state.turnState === 'your-turn' ? idleSinceOf(asked) : undefined;
-    const [pending, held, focus] = await Promise.all([
+    const [pending, held, focus, work] = await Promise.all([
       pendingOf(deps.conversation, id as FerretId),
       deps.held(id).catch(() => 'whether a person holds it could not be read'),
       deps.focusTask(id).catch(() => undefined),
+      workOf(deps, id as FerretId),
     ]);
     return {
       sessionId: id,
@@ -152,6 +236,7 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
       waiting: found.waiting !== undefined,
       ...(found.working === undefined ? {} : { workingUntil: found.working.until }),
       finished: found.finishedAt !== undefined,
+      work,
       ...(idleSince === undefined ? {} : { idleSince }),
       liveHelpers: liveHelpersOf(id, fleet),
       pending,

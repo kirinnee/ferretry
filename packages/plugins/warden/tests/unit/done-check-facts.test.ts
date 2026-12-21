@@ -4,8 +4,11 @@ import {
   doneFacts,
   doneLast,
   doneFresh,
+  composerEmptyOf,
   doneTaskOf,
   liveHelpersOf,
+  livePushed,
+  workOf,
   type DoneFactsDeps,
 } from '../../daemon/done-check.ts';
 import type { WardenFocusTask, WardenSessionView } from '../../daemon/lib/index.ts';
@@ -125,6 +128,170 @@ describe('doneTaskOf', () => {
   });
 });
 
+const LIVE = {
+  detached: false,
+  upstream: 'origin/work',
+  ahead: 0,
+  status: {
+    staged: false,
+    unstaged: false,
+    untracked: false,
+    ignored: false,
+    conflicted: false,
+    dirtySubmodule: false,
+    truncated: false,
+  },
+  undetermined: [],
+};
+
+describe('livePushed', () => {
+  it('should say pushed for a clean checkout with an upstream and nothing ahead, ignored files aside', () => {
+    // Assert
+    should(livePushed(LIVE)).be.true();
+    should(livePushed({ ...LIVE, status: { ...LIVE.status, ignored: true } })).be.true();
+  });
+
+  const unpushed: readonly (readonly [string, Record<string, unknown>])[] = [
+    ['a commit ahead', { ahead: 1 }],
+    ['an ahead count Git did not give', { ahead: undefined }],
+    ['no upstream', { upstream: undefined }],
+    ['no status', { status: undefined }],
+    ['a staged change', { status: { ...LIVE.status, staged: true } }],
+    ['an unstaged change', { status: { ...LIVE.status, unstaged: true } }],
+    ['an untracked file', { status: { ...LIVE.status, untracked: true } }],
+    ['a conflict', { status: { ...LIVE.status, conflicted: true } }],
+    ['a dirty submodule', { status: { ...LIVE.status, dirtySubmodule: true } }],
+    ['a status cut short', { status: { ...LIVE.status, truncated: true } }],
+    ['a fact Git could not establish', { undetermined: ['upstream could not be resolved'] }],
+  ];
+  for (const [name, change] of unpushed)
+    it(`should say not pushed for ${name}`, () => {
+      // Assert
+      should(livePushed({ ...LIVE, ...change } as never)).be.false();
+    });
+});
+
+describe('workOf', () => {
+  const managed = { path: '/w/f1', commonDirectory: '/repo/.git' };
+  const listing = (rows: unknown[], truncated = false) => ({
+    commonDirectory: '/repo/.git',
+    worktrees: rows,
+    total: rows.length,
+    truncated,
+  });
+  const row = (overrides: Record<string, unknown> = {}) => ({
+    path: '/w/f1',
+    live: LIVE,
+    ferrets: [{ id: 'f1' }],
+    ...overrides,
+  });
+  const base = (overrides: Record<string, unknown> = {}) => ({
+    workFolder: async () => ({ folder: '/w/f1' }),
+    managedWorktrees: async () => [managed],
+    repoWorktrees: async () => listing([row()]),
+    ...overrides,
+  });
+  const ask = async (ferrets: Record<string, unknown>) =>
+    await workOf({ ferrets } as unknown as DoneFactsDeps, 'f1' as never);
+
+  it('should say pushed when its own managed checkout lists it, clean and level with its upstream', async () => {
+    // Assert
+    should(await ask(base())).equal('pushed');
+  });
+
+  it('should say it has no checkout of its own when the registry holds none for its folder, or only a removed one', async () => {
+    // Assert
+    should(await ask(base({ managedWorktrees: async () => [] }))).equal('none');
+    should(await ask(base({ workFolder: async () => ({ folder: '/elsewhere' }) }))).equal('none');
+    should(
+      await ask(base({ managedWorktrees: async () => [{ ...managed, removedAt: '2026-12-20T00:00:00.000Z' }] })),
+    ).equal('none');
+  });
+
+  const unproven: readonly (readonly [string, Record<string, unknown>])[] = [
+    ['no managed registry', { managedWorktrees: undefined }],
+    ['no repository listing', { repoWorktrees: undefined }],
+    ['no work folder', { workFolder: async () => undefined }],
+    ['two registry rows for one folder', { managedWorktrees: async () => [managed, managed] }],
+    ['a listing cut short', { repoWorktrees: async () => listing([row()], true) }],
+    ['no row for the checkout', { repoWorktrees: async () => listing([row({ path: '/w/other' })]) }],
+    ['two rows for the checkout', { repoWorktrees: async () => listing([row(), row()]) }],
+    [
+      'a row that does not list this ferret in it',
+      { repoWorktrees: async () => listing([row({ ferrets: [{ id: 'other' }] })]) },
+    ],
+    ['a row that does not say who stands in it', { repoWorktrees: async () => listing([row({ ferrets: undefined })]) }],
+    ['a commit ahead', { repoWorktrees: async () => listing([row({ live: { ...LIVE, ahead: 2 } })]) }],
+    [
+      'a registry read that throws',
+      {
+        managedWorktrees: async () => {
+          throw new Error('boom');
+        },
+      },
+    ],
+    [
+      'a listing that throws',
+      {
+        repoWorktrees: async () => {
+          throw new Error('git failed');
+        },
+      },
+    ],
+  ];
+  for (const [name, change] of unproven)
+    it(`should say unproven for ${name}`, async () => {
+      // Assert
+      should(await ask(base(change))).equal('unproven');
+    });
+});
+
+describe('composerEmptyOf', () => {
+  const pane = (overrides: Record<string, unknown> = {}) => ({
+    ok: true,
+    value: { alive: true, dead: false, promptReady: true, activeWork: false, ...overrides },
+  });
+  const ask = async (observe: (() => Promise<unknown>) | undefined, harness = true) =>
+    await composerEmptyOf(
+      { ferrets: { harness: harness ? async () => ({ observe }) : undefined } } as unknown as DoneFactsDeps,
+      'f1' as never,
+    );
+
+  it('should say empty only for a live pane at a ready prompt with nothing typed, nobody typing and no dialog', async () => {
+    // Assert
+    should(await ask(async () => pane())).be.true();
+    should(await ask(async () => pane({ draft: '' }))).be.true();
+  });
+
+  const notEmpty: readonly (readonly [string, Record<string, unknown>])[] = [
+    ['words typed and not sent', { draft: 'half a thought' }],
+    ['a person typing', { typing: true }],
+    ['a prompt that is not ready', { promptReady: false }],
+    ['work in progress', { activeWork: true }],
+    ['a pane that is gone', { alive: false }],
+    ['a dead pane', { dead: true }],
+    ['a startup parked submission', { startupParked: true }],
+    ['a dialog the pane is parked on', { blockingPrompt: 'Do you trust this folder?' }],
+  ];
+  for (const [name, change] of notEmpty)
+    it(`should say not empty for ${name}`, async () => {
+      // Assert
+      should(await ask(async () => pane(change))).be.false();
+    });
+
+  it('should say not empty when the pane cannot be read, the seam is missing or the read throws', async () => {
+    // Assert
+    should(await ask(async () => ({ ok: false, error: { refused: 'no_pane' } }))).be.false();
+    should(await ask(undefined)).be.false();
+    should(await ask(undefined, false)).be.false();
+    should(
+      await ask(async () => {
+        throw new Error('pane read failed');
+      }),
+    ).be.false();
+  });
+});
+
 describe('doneLast', () => {
   const last = (prompt: unknown) =>
     doneLast({ ferrets: { prompt: async () => prompt }, held: async () => 'held' } as unknown as DoneFactsDeps);
@@ -142,6 +309,27 @@ describe('doneLast', () => {
     ])
       should(await last(prompt).idleSince('f1')).be.undefined();
     should(await last({}).held('f1')).equal('held');
+  });
+
+  it('should answer whether the composer is empty from a fresh read of the pane', async () => {
+    // Arrange
+    const reading = (draft?: string) =>
+      doneLast({
+        ferrets: {
+          prompt: async () => ({}),
+          harness: async () => ({
+            observe: async () => ({
+              ok: true,
+              value: { alive: true, dead: false, promptReady: true, activeWork: false, draft },
+            }),
+          }),
+        },
+        held: async () => undefined,
+      } as unknown as DoneFactsDeps);
+
+    // Assert
+    should(await reading().composerEmpty('f1')).be.true();
+    should(await reading('words').composerEmpty('f1')).be.false();
   });
 });
 
@@ -203,12 +391,33 @@ describe('doneFacts', () => {
       reviewer: true,
       waiting: false,
       finished: false,
+      work: 'unproven',
       idleSince: '2026-12-20T19:40:00.000Z',
       liveHelpers: 0,
       pending: 'none',
       task: { id: 'F7', category: 'review', complete: true },
     });
     should(facts?.held).be.undefined();
+  });
+
+  it('should carry where its own work stands, read live from Ferrets', async () => {
+    // Arrange
+    const d = deps();
+    Object.assign(d.ferrets, {
+      workFolder: async () => ({ folder: '/w/f1' }),
+      managedWorktrees: async () => [{ path: '/w/f1', commonDirectory: '/repo/.git' }],
+      repoWorktrees: async () => ({
+        worktrees: [{ path: '/w/f1', live: LIVE, ferrets: [{ id: 'f1' }] }],
+        truncated: false,
+      }),
+    });
+    const s = view('f1', 'lead');
+
+    // Act
+    const facts = await doneFacts(d)(s, [s, view('lead')]);
+
+    // Assert
+    should(facts?.work).equal('pushed');
   });
 
   it('should carry a declared wait, declared long work and a done signal, and read a missing mode as interactive', async () => {

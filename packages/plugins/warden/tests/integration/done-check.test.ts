@@ -26,10 +26,10 @@ const CREATED = { seq: 1, type: 'created', laneId: 'review', at: '2026-12-19T10:
 interface Options {
   readonly pr?: 'merged' | 'open' | 'none';
   readonly reviewer?: boolean;
-  /** It ran `fy signal done`. */
-  readonly signalled?: boolean;
-  /** Board cannot say what its task is. */
-  readonly noTask?: boolean;
+  /** What its composer holds: nothing (the default), or words somebody typed and did not send. */
+  readonly composer?: 'empty' | 'typed';
+  /** Its own managed checkout: clean and level with its upstream, or a commit ahead. */
+  readonly work?: 'clean' | 'ahead';
   readonly mode?: 'auto' | 'interactive';
   readonly held?: boolean;
   readonly helper?: boolean;
@@ -51,7 +51,6 @@ function world(options: Options = {}) {
     stateAt: stateAt as never,
     parent: ferretId('boss'),
     ...(options.reviewer === true ? { purpose: 'review' as const } : {}),
-    ...(options.signalled === true ? { finishedAt: '2026-12-20T19:45:00.000Z' as never } : {}),
     ...(options.working === undefined ? {} : { working: options.working as never }),
   });
   ferrets.add({ id: ferretId('boss'), mode: 'auto', state: 'working' });
@@ -62,6 +61,69 @@ function world(options: Options = {}) {
     ferrets.setState(ferretId('f1'), 'idle');
   };
   ferrets.setPrompt(ferretId('f1'), { turnState: 'your-turn', turnStateAt: IDLE_SINCE });
+  // Its pane, as the fresh composer read sees it.
+  Object.assign(ferrets, {
+    harness: async () => ({
+      observe: async () => ({
+        ok: true,
+        value: {
+          alive: true,
+          dead: false,
+          promptReady: true,
+          activeWork: false,
+          ...(options.composer === 'typed' ? { draft: 'half a thought' } : {}),
+        },
+      }),
+    }),
+  });
+  if (options.work !== undefined) {
+    // Its own managed checkout, as Ferrets lists it with Git's live state.
+    const folder = '/work/project';
+    ferrets.setManagedWorktrees([
+      {
+        path: folder,
+        branch: 'work',
+        repositoryRoot: '/repo',
+        commonDirectory: '/repo/.git',
+        relativeCwd: '',
+        createdAt: START,
+        initialHead: 'c'.repeat(40),
+        branchPreexisted: false,
+      },
+    ]);
+    const quiet = {
+      staged: false,
+      unstaged: false,
+      untracked: false,
+      ignored: false,
+      conflicted: false,
+      dirtySubmodule: false,
+      truncated: false,
+    };
+    Object.assign(ferrets, {
+      repoWorktrees: async () => ({
+        commonDirectory: '/repo/.git',
+        total: 1,
+        truncated: false,
+        worktrees: [
+          {
+            path: folder,
+            main: false,
+            bare: false,
+            tracked: 'managed',
+            live: {
+              detached: false,
+              upstream: 'origin/work',
+              ahead: options.work === 'ahead' ? 1 : 0,
+              status: quiet,
+              undetermined: [],
+            },
+            ferrets: [{ id: 'f1', active: true, activity: 'idle' }],
+          },
+        ],
+      }),
+    });
+  }
   ferrets.setPrompt(ferretId('boss'), { turnState: 'working' });
   if (options.helper === true)
     ferrets.add({ id: ferretId('h1'), mode: 'auto', state: 'working', parent: ferretId('f1') });
@@ -92,23 +154,20 @@ function world(options: Options = {}) {
         ]
       : [CREATED];
   const board = {
-    focusOf: async () =>
-      options.noTask === true
-        ? undefined
-        : {
-            card: {
-              id: 'F11',
-              laneId: options.sentBack === true ? 'plan' : 'review',
-              history,
-              links: { prs, docs: options.reviewer === true ? ['https://example.test/review.md'] : [] },
-            },
-            laneSet: {
-              lanes: [
-                { id: 'review', category: 'review' },
-                { id: 'plan', category: 'active' },
-              ],
-            },
-          },
+    focusOf: async () => ({
+      card: {
+        id: 'F11',
+        laneId: options.sentBack === true ? 'plan' : 'review',
+        history,
+        links: { prs, docs: options.reviewer === true ? ['https://example.test/review.md'] : [] },
+      },
+      laneSet: {
+        lanes: [
+          { id: 'review', category: 'review' },
+          { id: 'plan', category: 'active' },
+        ],
+      },
+    }),
   };
   const { asks } = wardenAsks();
   const hold = { held: options.held ?? false };
@@ -243,9 +302,9 @@ describe('a ferret that finished and never said so', () => {
 });
 
 describe('a reviewer that never stops', () => {
-  it('should be asked, then stopped, when its task is in Review with a document linked and it idles; the lead told once', async () => {
+  it('should be asked, then stopped, when its task is in Review with a document linked, its PR is open and it idles; the lead told once', async () => {
     // Arrange
-    const w = world({ reviewer: true, pr: 'none' });
+    const w = world({ reviewer: true, pr: 'open' });
     await w.attach();
 
     // Act
@@ -263,9 +322,9 @@ describe('a reviewer that never stops', () => {
     ).have.length(1);
   });
 
-  it('should be asked, then stopped, though the PR it reviews is open', async () => {
+  it('should be stopped with its own checkout clean and level with its upstream', async () => {
     // Arrange
-    const w = world({ reviewer: true, pr: 'open' });
+    const w = world({ reviewer: true, pr: 'open', work: 'clean' });
     await w.attach();
 
     // Act
@@ -276,26 +335,11 @@ describe('a reviewer that never stops', () => {
     should(w.ferrets.stops).have.length(1);
   });
 
-  it('should be stopped with no question once it said it is done and idled, and its lead told once, across a restart', async () => {
-    // Arrange: even with no task Board can read
-    const w = world({ reviewer: true, signalled: true, noTask: true });
-    await w.attach();
-
-    // Act
-    await w.pass(8 * 60);
-    w.restart();
-    await w.pass(40 * 60);
-
-    // Assert
-    should(await questions(w)).eql([]);
-    should(w.ferrets.stops).have.length(1);
-    should(w.ferrets.stops[0]?.reason).containEql('its review is in: it said it is done');
-    should((await w.typedTo('boss')).filter(text => text.includes('its review is in: it said it is done'))).have.length(
-      1,
-    );
-  });
-
   const left: readonly (readonly [string, Parameters<typeof world>[0]])[] = [
+    ['no PR to review', { pr: 'none' }],
+    ['a PR that is already merged', { pr: 'merged' }],
+    ['a checkout with a commit not pushed', { work: 'ahead' }],
+    ['words typed in its composer and not sent', { composer: 'typed' }],
     ['a held screen', { held: true }],
     ['an interactive session', { mode: 'interactive' }],
     ['a live helper', { helper: true }],
@@ -303,9 +347,9 @@ describe('a reviewer that never stops', () => {
     ['the owner not letting it stop', { config: { enabled: true, mayActAlone: { kill: false } } }],
   ];
   for (const [name, extra] of left) {
-    it(`should be left alone with ${name} though it said it is done`, async () => {
+    it(`should be left alone with ${name}`, async () => {
       // Arrange
-      const w = world({ reviewer: true, signalled: true, noTask: true, ...extra });
+      const w = world({ reviewer: true, pr: 'open', ...extra });
       await w.attach();
 
       // Act
@@ -317,18 +361,6 @@ describe('a reviewer that never stops', () => {
       should(await w.typedTo('boss')).eql([]);
     });
   }
-
-  it('should be left alone when a ferret that is not a reviewer said it is done', async () => {
-    // Arrange
-    const w = world({ signalled: true, noTask: true });
-    await w.attach();
-
-    // Act
-    await w.pass(60 * 60);
-
-    // Assert
-    should(w.ferrets.stops).eql([]);
-  });
 });
 
 describe('the races between the question and the stop', () => {
