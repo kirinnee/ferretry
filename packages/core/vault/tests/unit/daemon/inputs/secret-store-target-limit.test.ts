@@ -247,6 +247,38 @@ describe('a secret saved from a page', () => {
     should(told.some(sentence => sentence.includes('could not be put back'))).equal(true);
   });
 
+  it('should say so when handing the narrowed hosts back throws', async () => {
+    const order: string[] = [];
+    let ended = false;
+    const { limits } = limitsFake(order, { hosts: ['api.openai.com', HOST] });
+    let calls = 0;
+    const told: string[] = [];
+    const failing = {
+      ...limits,
+      set: async (key: string, body: PutSecretLimitsBody) => {
+        ended = true;
+        calls += 1;
+        if (calls > 1) throw new Error('down');
+        return await limits.set(key, body);
+      },
+    };
+    const result = await new SecretStoreTarget(store(order, [NAME]), undefined, failing).type(
+      SESSION,
+      INTO,
+      [{ field: 'value', text: TOKEN }],
+      false,
+      { ...NEW, exists: true },
+      {
+        limitToHost: HOST,
+        refuse: async () => (ended ? 'ended' : undefined),
+        notSaved: sentence => told.push(sentence),
+      },
+    );
+
+    should(result).equal('guard_refused');
+    should(told.some(sentence => sentence.includes('could not be put back'))).equal(true);
+  });
+
   it('should save nothing, and say why, when the limits cannot be read or set', async () => {
     for (const options of [{ unreadable: true }, { outcome: 'refused' }, { outcome: 'held' }] as const) {
       const order: string[] = [];
