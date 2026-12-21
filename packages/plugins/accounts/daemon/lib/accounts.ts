@@ -474,11 +474,6 @@ export class AccountDirectory {
     return { accounts, signIns };
   }
 
-  /** The index as it rests: accounts and sign-ins, never a secret (a password or seed is a sealed name). The import preview reads duplicates from it. */
-  async index(): Promise<Pick<AccountIndexDocument, 'accounts' | 'signIns'>> {
-    return (await this.documents.read()).document;
-  }
-
   /** {@link list}, with each account's immutable key: what a standing sign-in rule pins and checks. */
   async keyedList(): Promise<KeyedAccountListing> {
     const { document } = await this.documents.read();

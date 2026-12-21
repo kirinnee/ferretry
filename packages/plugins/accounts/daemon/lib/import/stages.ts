@@ -18,9 +18,8 @@ import {
   parseTotpInput,
   type PutAccountRequest,
   suggestedLoginId,
-  type SignInRecord,
 } from '../../../contract/routes/index.ts';
-import type { AccountDirectory } from '../accounts.ts';
+import type { AccountDirectory, AccountDraft, AccountListing } from '../accounts.ts';
 import { SecretStoreError } from '../seal.ts';
 import { type ImportFile, ImportFileRefused, type ImportRow, readImportFile, seedUsable } from './formats.ts';
 
@@ -65,7 +64,7 @@ interface Held {
 export interface ImportPorts {
   readonly directory: Pick<
     AccountDirectory,
-    'index' | 'transact' | 'applyAccount' | 'seal' | 'freshSignInId' | 'freshTwoFactorId'
+    'list' | 'transact' | 'applyAccount' | 'seal' | 'freshSignInId' | 'freshTwoFactorId'
   >;
   readonly clock: { now(): number };
   /** A fresh import id; random by default. */
@@ -91,28 +90,44 @@ export function importSubject(id: ImportId, selection: Selection): `imp_${string
 
 const oneLineOf = (text: string, max: number): string => text.replaceAll(/\s+/gu, ' ').trim().slice(0, max);
 
-type Index = Awaited<ReturnType<ImportPorts['directory']['index']>>;
+/** One account as duplicate checks read it: its handle, its username and every host it signs in at. */
+interface Known {
+  readonly handle: AccountId;
+  readonly username: string;
+  readonly hosts: ReadonlySet<string>;
+}
 
-/** The account that already signs in at `host` with `username` (case aside), or nothing. */
-function duplicateOf(
-  index: {
-    readonly accounts: Readonly<Record<string, AccountRecord>>;
-    readonly signIns: Readonly<Record<string, SignInRecord>>;
-  },
-  row: ImportRow,
-): AccountId | undefined {
+/** The accounts as the owner's listing says them (the preview). */
+function knownFromListing(listing: AccountListing): readonly Known[] {
+  return listing.accounts.map(account => ({
+    handle: account.id,
+    username: (account.username ?? '').toLowerCase(),
+    hosts: new Set(
+      listing.signIns.flatMap(signIn =>
+        signIn.account === account.id && signIn.place.kind === 'site' ? signIn.place.domains : [],
+      ),
+    ),
+  }));
+}
+
+/** The accounts as the draft of a turn holds them (the commit), so a duplicate is judged inside the one change. */
+function knownFromDraft(draft: Pick<AccountDraft, 'accounts' | 'signIns'>): readonly Known[] {
+  return Object.entries(draft.accounts).map(([handle, account]) => ({
+    handle: handle as AccountId,
+    username: (account.username ?? '').toLowerCase(),
+    hosts: new Set(
+      Object.values(draft.signIns).flatMap(signIn =>
+        signIn.account === account.key && signIn.place.kind === 'site' ? signIn.place.domains : [],
+      ),
+    ),
+  }));
+}
+
+/** The account that already signs in at the row's host with its username (case aside), or nothing. */
+function duplicateOf(known: readonly Known[], row: ImportRow): AccountId | undefined {
   if (row.host === undefined) return undefined;
   const wanted = (row.username ?? '').toLowerCase();
-  return Object.entries(index.accounts).find(
-    ([, account]) =>
-      (account.username ?? '').toLowerCase() === wanted &&
-      Object.values(index.signIns).some(
-        signIn =>
-          signIn.account === account.key &&
-          signIn.place.kind === 'site' &&
-          (signIn.place.domains as readonly string[]).includes(row.host as string),
-      ),
-  )?.[0];
+  return known.find(each => each.username === wanted && each.hosts.has(row.host as string))?.handle;
 }
 
 function problemOf(row: ImportRow): ImportPreviewRow['problem'] {
@@ -203,9 +218,11 @@ export class AccountImports {
       const replaced: AccountId[] = [];
       let skipped = 0;
       let seedCount = 0;
+      // Judged once, then kept current: a later row of the same file is a duplicate of an earlier one it just created.
+      const known = [...knownFromDraft(draft)];
       for (const { row: at, replace } of selection.items) {
         const row = file.rows[at] as ImportRow;
-        const duplicate = duplicateOf(draft, row);
+        const duplicate = duplicateOf(known, row);
         if (duplicate !== undefined) {
           if (replace && row.password !== undefined) {
             await directory.applyAccount(draft, duplicate, { password: row.password });
@@ -248,6 +265,11 @@ export class AccountImports {
           draft.accounts[handle] = { ...(draft.accounts[handle] as AccountRecord), factors: [factor] };
           seedCount += 1;
         }
+        known.push({
+          handle,
+          username: (row.username ?? '').toLowerCase(),
+          hosts: new Set(row.host === undefined ? [] : [row.host]),
+        });
         created.push(handle);
       }
       return { created, replaced, skipped, seedCount };
@@ -304,9 +326,9 @@ export class AccountImports {
   }
 
   async #preview(held: Held, file: ImportFile): Promise<ImportPreview> {
-    const index: Index = await this.ports.directory.index();
+    const known = knownFromListing(await this.ports.directory.list());
     const rows = file.rows.map((row, at): ImportPreviewRow => {
-      const duplicateAccount = duplicateOf(index, row);
+      const duplicateAccount = duplicateOf(known, row);
       const problem = problemOf(row);
       return {
         row: at,

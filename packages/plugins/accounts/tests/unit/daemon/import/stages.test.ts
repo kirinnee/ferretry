@@ -217,6 +217,20 @@ describe('the commit', () => {
     should((await directory.list()).accounts.map(account => account.id)).eql(['MAIL', 'MAIL_2']);
   });
 
+  it('should treat a second login of the same file at the same host and username as a duplicate of the first', async () => {
+    const { imports, directory } = world();
+    const twice = [
+      HEADER,
+      'Mail,a.example,one,pw-one-12345,,0,0,,',
+      'Mail again,a.example,ONE,pw-two-12345,,0,0,,',
+    ].join('\n');
+    const { id } = await imports.stage(twice);
+    const request = { items: [{ row: 0 }, { row: 1 }], seeds: false };
+    const result = await imports.commit(id, request, proves((await imports.subjectOf(id, request)).subject));
+    should(result).match({ created: ['MAIL'], skippedDuplicates: 1 });
+    should((await directory.list()).accounts.length).equal(1);
+  });
+
   it('should refuse a selection naming a missing, repeated or unusable row', async () => {
     const { imports } = world();
     const { id } = await imports.stage(FILE);
