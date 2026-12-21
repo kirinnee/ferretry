@@ -24,7 +24,7 @@ function rig(guarded = false, scale = 2) {
   const natives: ReturnType<typeof deferred>[] = [];
   const sends: Array<{ pixels: string; sharp: boolean; event?: string }> = [];
   const withheld: number[] = [];
-  const timers = new Map<number, { work: () => void; wait: number }>();
+  const timers = new Map<number, { work: () => void; wait: number; due: number }>();
   let serial = 0;
   const machine = new SharpSettle<string>({
     now: () => clock.now,
@@ -50,7 +50,7 @@ function rig(guarded = false, scale = 2) {
     timers: {
       set: (work, wait) => {
         serial += 1;
-        timers.set(serial, { work, wait });
+        timers.set(serial, { work, wait, due: clock.now + wait });
         return serial;
       },
       clear: timer => {
@@ -78,6 +78,18 @@ function rig(guarded = false, scale = 2) {
     clock.now += wait;
     timer[1].work();
   };
+  /** Moves the clock forward, firing every timer that falls due on the way, in order. */
+  const advance = (ms: number) => {
+    const end = clock.now + ms;
+    for (;;) {
+      const next = [...timers].filter(([, value]) => value.due <= end).sort((a, b) => a[1].due - b[1].due)[0];
+      if (!next) break;
+      timers.delete(next[0]);
+      clock.now = Math.max(clock.now, next[1].due);
+      next[1].work();
+    }
+    clock.now = end;
+  };
   const native = async (pixels = 'A', stamp?: number) => {
     clock.now += 20;
     subject.arrived(pixels, pixels, stamp ?? clock.now / 1000);
@@ -99,6 +111,7 @@ function rig(guarded = false, scale = 2) {
     withheld,
     flush,
     fire,
+    advance,
     native,
     shot,
     die: () => {
@@ -888,5 +901,94 @@ describe("a slow machine composites a screenshot's redraw after the shot and its
     r.subject.changed();
     // Assert
     expect(r.shots).toHaveLength(answered + 1);
+  });
+});
+
+describe('a page whose redraws cannot be told from changes costs a bounded number of shots', () => {
+  const BUDGET_WINDOW_MS = 30_000;
+
+  /** Answers every open shot with the same picture, then lets its redraw (a temporary picture, then the native one) arrive with no render time. */
+  async function churn(guarded: boolean) {
+    const r = rig(guarded, guarded ? 1 : 2);
+    const start = r.clock.now;
+    let answered = 0;
+    let heard = 0;
+    r.subject.arrived('A', 'A', null);
+    for (let step = 0; step < 4_000 && r.clock.now - start < BUDGET_WINDOW_MS; step += 1) {
+      for (; heard < r.natives.length; heard += 1)
+        r.natives[heard]?.resolve(heard === 0 ? 'A' : heard % 2 === 1 ? 'X' : 'A');
+      await r.flush();
+      for (; answered < r.shots.length; answered += 1) {
+        await r.shot('sharp A');
+        r.advance(SHARP_ECHO_MS);
+        r.subject.arrived('X', 'X', null);
+        r.subject.arrived('A', 'A', null);
+      }
+      r.advance(50);
+      await r.flush();
+    }
+    return r;
+  }
+
+  it('stops taking shots of an idle guarded page whose every redraw looks like a change', async () => {
+    const r = await churn(true);
+    expect(r.shots.length).toBeLessThanOrEqual(4);
+  });
+
+  it('stops taking shots of an idle ordinary 2x page whose every redraw looks like a change', async () => {
+    const r = await churn(false);
+    expect(r.shots.length).toBeLessThanOrEqual(5);
+  });
+
+  it('takes a shot again for a picture it has not seen, and again for an input, once it has stopped', async () => {
+    // Arrange
+    const r = await churn(true);
+    const quiet = r.shots.length;
+    // Act + Assert: a redraw it already knows changes nothing
+    r.subject.arrived('X', 'X', null);
+    r.advance(5_000);
+    await r.flush();
+    expect(r.shots).toHaveLength(quiet);
+    // A picture it has never seen is a change to look at
+    r.subject.arrived('NEW', 'NEW', null);
+    r.advance(5_000);
+    await r.flush();
+    expect(r.shots.length).toBeGreaterThan(quiet);
+    // An input starts over at once
+    await r.shot('sharp A');
+    r.advance(SHARP_ECHO_MS);
+    const looked = r.shots.length;
+    r.subject.touched();
+    r.subject.changed();
+    expect(r.shots).toHaveLength(looked + 1);
+  });
+
+  it('shows a guarded page that starts moving while it backs off within the first wait, however often it changes', async () => {
+    // Arrange: two shots in a row found the page unchanged, so the next waits
+    const r = rig(true, 1);
+    let answered = 0;
+    const answer = async (pixels: string) => {
+      for (; answered < r.shots.length; answered += 1) {
+        await r.shot(pixels);
+        r.advance(SHARP_ECHO_MS);
+      }
+    };
+    r.subject.arrived('A', 'A', null);
+    await answer('masked A');
+    r.subject.arrived('B', 'B', null);
+    await answer('masked A');
+    r.subject.arrived('C', 'C', null);
+    await answer('masked A');
+    const before = r.shots.length;
+    // Act: the page now changes every 50 ms, faster than the wait
+    for (let n = 0; n < 12; n += 1) {
+      r.subject.arrived(`M${String(n)}`, `M${String(n)}`);
+      r.advance(50);
+    }
+    await r.flush();
+    // Assert: a shot was taken inside the first wait and its picture was sent
+    expect(r.shots.length).toBeGreaterThan(before);
+    await r.shot('masked M');
+    expect(r.sends.at(-1)).toEqual({ pixels: 'masked M', sharp: true, event: undefined });
   });
 });

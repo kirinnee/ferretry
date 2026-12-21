@@ -11,6 +11,10 @@ const SHARP_ECHO_MAX_MS = 1_000;
 const SHARP_BACKOFF_MAX_MS = 4_000;
 /** Redraw-triggered shots in a row that found the page unchanged before each next one waits (doubling from SHARP_SETTLE_MS). */
 const FREE_EQUAL_SHOTS = 2;
+/** Shots in a row that found the same picture, on either path. After these nothing is shot for a redraw already seen of it: only an input or a picture not seen before. */
+const EQUAL_SHOT_BUDGET = 3;
+/** The redraw pictures remembered once the budget is spent. */
+const SEEN_MAX = 8;
 /** Looks in a row that found nothing new. After these a redraw that never goes back is believed, so a still page stays quiet. */
 const RETURN_LOOKS = 2;
 
@@ -71,6 +75,12 @@ export class SharpSettle<T> {
   private suspect: { hash: string; lag: number } | undefined;
   /** Redraw-triggered shots in a row that found the page unchanged. */
   private equalRun = 0;
+  /** Pictures seen while shots kept finding the page unchanged: once the budget is spent a frame of one of these is a redraw, never a reason to shoot. */
+  private readonly seen = new Set<string>();
+  /** Probes since the budget was spent: each looks at one picture not seen before and waits longer than the last. */
+  private probes = 0;
+  /** The pending delayed shot keeps the deadline it was given; later changes join it. */
+  private due = false;
 
   constructor(private readonly ports: SharpSettlePorts<T>) {
     this.since = ports.now();
@@ -107,6 +117,7 @@ export class SharpSettle<T> {
     if (this.phase !== 'shot' || !this.ports.guarded()) this.generation += 1;
     this.forgetEchoes();
     this.equalRun = 0;
+    this.forgetSeen();
     this.force = true;
     this.pending = undefined;
     this.forgetReturn();
@@ -149,6 +160,7 @@ export class SharpSettle<T> {
   private cancel(): void {
     if (this.timer !== undefined) this.ports.timers.clear(this.timer as never);
     this.timer = undefined;
+    this.due = false;
   }
 
   private arm(wait: number): void {
@@ -167,11 +179,30 @@ export class SharpSettle<T> {
     this.pending = undefined;
     const changed =
       next.forced || (!this.ports.guarded() && this.ports.scale() === 1) || next.hash !== this.previousNative;
+    const before = this.previousNative;
     if (next.hash !== undefined) this.previousNative = next.hash;
     if (!changed) return;
+    if (this.equalRun > 0 && next.hash !== undefined) {
+      if (before !== undefined) this.see(before);
+      if (this.equalRun >= EQUAL_SHOT_BUDGET && this.seen.has(next.hash)) {
+        // Nothing more is shot for a picture already seen of this page. An ordinary page still shows the frame it was given, without sharpening it.
+        if (!this.ports.guarded() && next.event !== undefined) {
+          this.cancel();
+          void this.native(next.event, false);
+        }
+        return;
+      }
+      // The budget is spent and this picture is new: one look, later each time.
+      if (this.equalRun >= EQUAL_SHOT_BUDGET) {
+        this.probes += 1;
+        this.equalRun = EQUAL_SHOT_BUDGET - 1;
+      }
+      this.see(next.hash);
+    }
     // Suspend learned aliases on a real native change. Only an equal guarded picture can validate them again for this content.
     this.echoes.clear();
-    this.cancel();
+    // A delayed shot already waiting keeps its deadline; this change joins it.
+    if (!(this.ports.guarded() && this.due)) this.cancel();
     this.generation += 1;
     this.looks = 0;
     this.forgetReturn();
@@ -180,7 +211,7 @@ export class SharpSettle<T> {
     else if (this.ports.scale() > 1) this.arm(SHARP_SETTLE_MS);
   }
 
-  private async native(event: T): Promise<void> {
+  private async native(event: T, sharpen = true): Promise<void> {
     this.phase = 'native';
     const generation = this.generation;
     try {
@@ -188,7 +219,7 @@ export class SharpSettle<T> {
       if (!this.live() || generation !== this.generation) return;
       this.ports.send(pixels, false, event);
       this.shown = { pixels, sharp: false };
-      if (this.ports.scale() > 1) this.arm(SHARP_SETTLE_MS);
+      if (sharpen && this.ports.scale() > 1) this.arm(SHARP_SETTLE_MS);
     } catch {
       if (this.live()) this.ports.withheld();
     } finally {
@@ -201,17 +232,20 @@ export class SharpSettle<T> {
 
   /** A redraw-triggered shot: at once at first, then later and later while each finds the page unchanged. */
   private trigger(): void {
+    if (this.due) return;
     if (this.equalRun < FREE_EQUAL_SHOTS) {
       void this.shoot(true);
       return;
     }
     this.cancel();
+    this.due = true;
     this.timer = this.ports.timers.set(
       () => {
         this.timer = undefined;
+        this.due = false;
         if (this.live() && this.phase === 'idle') void this.shoot(true);
       },
-      Math.min(SHARP_BACKOFF_MAX_MS, SHARP_SETTLE_MS * 2 ** (this.equalRun - FREE_EQUAL_SHOTS)),
+      Math.min(SHARP_BACKOFF_MAX_MS, SHARP_SETTLE_MS * 2 ** (this.equalRun - FREE_EQUAL_SHOTS + this.probes)),
     );
   }
 
@@ -232,7 +266,8 @@ export class SharpSettle<T> {
         this.remember(this.contentRedraws, this.suspect.hash);
       }
       this.suspect = undefined;
-      this.equalRun = equal && triggered ? this.equalRun + 1 : equal ? this.equalRun : 0;
+      this.equalRun = equal ? this.equalRun + 1 : 0;
+      if (!equal) this.forgetSeen();
       if (equal) {
         // Equality is against the preceding screenshot, even when a late redraw put a native image on screen in between. That image
         // still needs its sharp replacement, but its validated redraw hashes must not keep postponing the confirmation forever.
@@ -298,6 +333,15 @@ export class SharpSettle<T> {
 
   private echo(hash: string): void {
     if (this.echoes.size < 4) this.echoes.add(hash);
+  }
+
+  private see(hash: string): void {
+    if (this.seen.size < SEEN_MAX) this.seen.add(hash);
+  }
+
+  private forgetSeen(): void {
+    this.seen.clear();
+    this.probes = 0;
   }
 
   private forgetEchoes(): void {
