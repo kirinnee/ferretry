@@ -312,7 +312,7 @@ it('mounts owner health, refuses ferrets, and invalidates the production cache a
   }
 });
 
-it('scans 256 distinct passwords through the production adapter in one sealed read, and the list stays usable', async () => {
+it('scans 256 distinct passwords through the production adapter in one Vault snapshot, and the list finishes while the scan is held open', async () => {
   const sealed = new NamedSealedDocuments();
   const h = await testHost({
     plugins: [accounts],
@@ -330,16 +330,25 @@ it('scans 256 distinct passwords through the production adapter in one sealed re
           .status,
       ).toBe(200);
     const start = sealed.calls.length;
+    let release: () => void = () => undefined;
+    sealed.holdBatch = new Promise<void>(resolve => {
+      release = resolve;
+    });
     const scan = h.request('GET', '/v1/accounts/health');
+    // The scan is open (held inside the Vault read) and the list must finish, with every saved row, BEFORE it is released.
     const list = await h.request('GET', '/v1/accounts');
     expect(list.status).toBe(200);
+    expect(Object.keys((list.json() as { accounts: Record<string, unknown> | unknown[] }).accounts)).toHaveLength(256);
+    expect(sealed.calls.slice(start).some(call => call.startsWith('getAll '))).toBe(true);
+    release();
     const done = await scan;
     expect(done.status).toBe(200);
     const parsed = AccountsHealthSchema.parse(done.json());
     expect(Object.keys(parsed.accounts)).toHaveLength(256);
     expect(Object.values(parsed.accounts).every(each => each.reused.length === 0)).toBe(true);
-    const reads = sealed.calls.slice(start).filter(call => call.startsWith('get '));
-    expect(reads.length).toBeLessThanOrEqual(256 + 4); // each sealed entry once, not once per comparison
+    const reads = sealed.calls.slice(start);
+    expect(reads.filter(call => call === 'getAll 256')).toHaveLength(1); // one snapshot for the whole batch
+    expect(reads.filter(call => call.startsWith('get '))).toHaveLength(0); // never one document read per name
     expect(JSON.stringify(parsed)).not.toContain('distinct-fixture');
   } finally {
     await h.stop();

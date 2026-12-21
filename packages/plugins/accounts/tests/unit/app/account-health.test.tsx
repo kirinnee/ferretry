@@ -123,3 +123,45 @@ it('shows no password as unchecked, and wraps several reused account names in th
   mounted.push(multi);
   expect(multi.container.textContent).toContain('Same password as 2 other accounts: GitHub (work), UNKNOWN.');
 });
+
+it('does not keep the old health active after a refresh: it shows checking until that revision resolves', async () => {
+  let release: (value: AccountsHealth) => void = () => undefined;
+  let healthCalls = 0;
+  const fake = fakeClient(call => {
+    if (call.route === 'GET /v1/accounts') return list();
+    if (call.route === 'GET /v1/accounts/health') {
+      healthCalls++;
+      return healthCalls === 1
+        ? health
+        : new Promise<AccountsHealth>(resolve => {
+            release = resolve;
+          });
+    }
+    if (call.route === 'GET /v1/accounts/look-alike') return { v: 1, groups: [] };
+    if (call.route === 'PUT /v1/accounts/:id') return list().accounts[0];
+    throw new Error('unavailable');
+  });
+  const view = await mount(<AccountsSurface client={fake.client} />);
+  mounted.push(view);
+  await settle();
+  await settle();
+  const q = (selector: string) => view.container.querySelector<HTMLElement>(selector);
+  expect(q('[data-accounts-row="VERCEL"]')?.textContent).toContain('2FA available');
+  await click(q('[data-accounts-row="VERCEL"] button'));
+  expect(q('[data-accounts-health]')?.textContent).toContain('2FA available');
+  await typeInto(q('[data-accounts-password]'), 'SyntheticReplacement!123');
+  await click(q('[data-accounts-save]'));
+  await settle();
+  // The refreshed list is on screen, the second scan is still open: the old answer is not shown.
+  expect(healthCalls).toBe(2);
+  expect(q('[data-accounts-health]')?.textContent).toContain('Checking health');
+  expect(q('[data-accounts-health]')?.textContent).not.toContain('2FA available');
+  await click(q('[data-accounts-back]'));
+  expect(q('[data-accounts-row="GITHUB"]')).not.toBeNull();
+  expect(q('[data-accounts-row="VERCEL"]')?.textContent).not.toContain('2FA available');
+  expect(view.container.textContent).toContain('Checking health');
+  release({ v: 1, accounts: { VERCEL: { reused: [], strength: 'unchecked', old: false, twoFactorAvailable: false } } });
+  await settle();
+  expect(view.container.textContent).not.toContain('Checking health');
+  expect(q('[data-accounts-row="VERCEL"]')?.textContent).not.toContain('2FA available');
+});

@@ -84,8 +84,13 @@ export function AccountsSurface({
 }) {
   const [client, setClient] = useState<AccountsClient | null>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
-  /** undefined while health is being checked, null when it could not be: the list never waits for it. */
-  const [health, setHealth] = useState<AccountsHealth | null | undefined>(undefined);
+  /** The health answer and the list revision that asked for it: an answer for an older list is never shown. */
+  const [healthRead, setHealthRead] = useState<{ readonly for: Loaded; readonly value: AccountsHealth | null } | null>(
+    null,
+  );
+  /** undefined while THIS revision's scan runs, null when it could not be: the list never waits for it. */
+  const health: AccountsHealth | null | undefined =
+    healthRead !== null && healthRead.for === loaded ? healthRead.value : undefined;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ readonly reason: string; readonly stepUp: boolean } | null>(null);
@@ -96,7 +101,7 @@ export function AccountsSurface({
     let current = true;
     setClient(null);
     setLoaded(null);
-    setHealth(undefined);
+    setHealthRead(null);
     setError(null);
     setFailure(null);
     void Promise.resolve(given)
@@ -117,12 +122,13 @@ export function AccountsSurface({
   useEffect(() => {
     if (client === null || loaded === null) return;
     let current = true;
+    const revision = loaded;
     void readHealth(client).then(
       found => {
-        if (current) setHealth(found);
+        if (current) setHealthRead({ for: revision, value: found });
       },
       () => {
-        if (current) setHealth(null);
+        if (current) setHealthRead({ for: revision, value: null });
       },
     );
     return () => {

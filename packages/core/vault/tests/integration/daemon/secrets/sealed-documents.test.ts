@@ -157,6 +157,53 @@ describe('sealed documents: scope', () => {
   });
 });
 
+describe('sealed documents: a batch read is one snapshot', () => {
+  test('256 names are opened from ONE read of the state file (the production handle, counted at the state port)', async () => {
+    const w = world();
+    const real = w.plugin('mcp', MCP_SECRETS);
+    let reads = 0;
+    const counting = new Proxy(real, {
+      get: (target, property, receiver) => {
+        const value = Reflect.get(target, property, receiver) as unknown;
+        if (property !== 'read' || typeof value !== 'function') return value;
+        return (...args: unknown[]) => {
+          reads++;
+          return (value as (...input: unknown[]) => unknown).apply(target, args);
+        };
+      },
+    });
+    const handle = w.port.open(counting, MCP_SECRETS);
+    const names = Array.from({ length: 256 }, (_, i) => `MCP_${i}_REFRESH` as SealedName);
+    for (const [i, name] of names.entries()) await handle.put(name, `value-${i}`);
+    reads = 0;
+    const all = await handle.getAll!([...names, 'MCP_ABSENT_REFRESH' as SealedName]);
+    expect(reads).toBe(1);
+    expect(all.size).toBe(256);
+    expect(all.get(names[255]!)).toBe('value-255');
+    expect(all.has('MCP_ABSENT_REFRESH' as SealedName)).toBe(false);
+    reads = 0;
+    await handle.get(names[0]!);
+    expect(reads).toBe(1); // what one name costs; a loop of 256 would have cost 256
+  });
+
+  test('a batch with a lost key is key_missing and names no value', async () => {
+    const w = world();
+    const own = w.plugin('mcp', MCP_SECRETS);
+    const handle = w.port.open(own, MCP_SECRETS);
+    await handle.put('MCP_A_REFRESH' as SealedName, 'secret-a-value');
+    await handle.put('MCP_B_REFRESH' as SealedName, 'secret-b-value');
+    const both = ['MCP_A_REFRESH', 'MCP_B_REFRESH'] as SealedName[];
+    expect((await handle.getAll!(both)).get(both[0]!)).toBe('secret-a-value');
+    await w.fs.remove(`${HOME}/state/vault/vault.key`);
+    const refused = await handle.getAll!(both).then(
+      () => undefined,
+      (error: unknown) => error as { failure?: string; message: string },
+    );
+    expect(refused?.failure).toBe('key_missing');
+    expect(refused?.message).not.toContain('secret-');
+  });
+});
+
 describe('sealed documents: D16 a lost key never orphans existing entries', () => {
   for (const document of [MCP_SECRETS, LINK_KEYS]) {
     for (const name of ['EXISTING', 'NEW'] as const) {

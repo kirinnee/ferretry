@@ -125,12 +125,23 @@ export function vaultSealedStore(handle: SealedDocumentHandle): AccountSealedSto
     seal: async (name, plaintext) => await memory.seal(name, plaintext),
     openAll: async entries => {
       const opened = new Map<string, string>();
+      const stored = Object.entries(entries)
+        .filter(([, entry]) => !memory.holds(entry))
+        .map(([name]) => sealedName(name));
+      // One snapshot of the Vault document for the whole batch (a handle without one is read name by name).
+      const snapshot =
+        handle.getAll === undefined || stored.length === 0
+          ? undefined
+          : await handle.getAll(stored).catch((error: unknown) => failed(error, 'open the values'));
       for (const [name, entry] of Object.entries(entries)) {
         if (memory.holds(entry)) {
           opened.set(name, memory.open(name, entry));
           continue;
         }
-        const value = await handle.get(sealedName(name)).catch((error: unknown) => failed(error, 'open a value'));
+        const value =
+          snapshot !== undefined
+            ? snapshot.get(sealedName(name))
+            : await handle.get(sealedName(name)).catch((error: unknown) => failed(error, 'open a value'));
         if (value === undefined) throw new SecretStoreError('undecipherable', `${name} is not in the Vault`);
         opened.set(name, value);
       }
