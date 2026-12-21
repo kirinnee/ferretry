@@ -51,25 +51,70 @@ effort to target, so name the model with it). The effort is judged against the m
 **A model and fast mode in one request are refused** with a sentence, because fast mode is judged against the model then in
 force: change the model, then ask for fast mode.
 
-**When it applies.** The request is **written down first**, then applied if the ferret's pane will take it: an idle
-ferret applies it now, and a ferret that asks **from inside its own turn** (the usual case: its pane is busy) is **never
-refused as busy** — the rest stays waiting and is applied the moment that turn ends (the ferret's `idle` change), and the
-receipt says _"It applies after this turn."_ Write first, apply second, and an apply that finds the pane busy puts the rest
-back and looks once more, so a turn that ends at any moment in between cannot strand a change. The request is authorised and
-journalled as the caller that asked for it. A turn the turn watch reports twice applies it once, with one
-`control.settings_applied` row in the ferret's journal. If the pane is not at its prompt yet when the turn ends it is looked
-at again a few times (1 s apart) and then kept for the next turn end. A ferret that stops loses its request (it is in the
-daemon's memory, not on disk).
+**When it applies.** A request waits until the ferret is idle and its pane is at its prompt, normally right after this
+turn. It is attempted at least every 30 s while the ferret is idle and within 60 s of any state change. One request per
+ferret, owned by one worker from start to end. A stop ends it at the next step. A daemon restart forgets a waiting request
+(a declared gap: the history shows `queued` with no outcome row). A ferret that asks **from inside its own turn** (the usual
+case: its pane is busy) is never refused as busy: the receipt says _"Queued … It applies when the ferret is back at its prompt
+(normally right after this turn)."_ The request is authorised and journalled as the caller that asked for it, and the step it
+types is applied as that caller.
 
-**One change at a time.** A ferret has **one** settings request, from the moment it is accepted until it is **done**: every step
-applied, a step failed, it was refused while being admitted (a bad bundle, a spent id, a validation refusal), it only held
-fast mode on (no step to type), or the ferret stopped (the discard is recorded). The phase is explicit
-(`admitting` → `applying` | `queued` → `done`), never inferred from what is left to type, and one code path ends a request and
-frees the slot: a turn end that meets a request still being admitted does nothing, a drain that puts steps back leaves the
-request queued and the slot held, and the caller releases only a request that never got past admission. While one is being
-admitted, waiting or being applied, a new one for that ferret is **refused at once** (`a settings change is already waiting for this ferret; try again when it is applied`). Nothing is folded,
-merged or replaced: the request applies **whole and in its own order** (model, then effort, then fast mode), and a step that
-fails fails the rest of **that** request with the step's reason. Another ferret has its own request.
+**How a waiting request is driven (level-triggered).** One worker (`#run`) owns the request from admission to its end and is
+the only thing that frees the ferret's slot. It never relies on an event arriving at the right moment: it waits for a wake
+(a flag, so a wake that falls while it is busy is kept) or a timer, **re-reads the level** — the registry's state and its own
+stop flag — and acts on what it reads, at every await. `ferret.changed` only wakes it.
+
+- While the ferret is `working` or `starting`: wait for a wake, with a 60 s backstop (an in-memory read).
+- While it is `idle` but the runtime control answers `busy` (a parked prompt, a dialog): back off 1 s → 2 → 4 … capped at
+  30 s; a wake resets the backoff. There is no expiry: the request ends when it applies, fails or the ferret stops.
+- A registry state that is `stopped`, or gone, is a stop, and is read as a level too. A keystroke already typed cannot be
+  recalled, so it is recorded as applied and then the stop wins: **later steps are never typed**, and the caller hears _the ferret
+  stopped before this change was applied_.
+- A ferret parked at `needs-input` counts as `idle`, so a request stays pending ("next turn"); it costs one pane read per
+  ≤ 30 s.
+
+**One change at a time.** A ferret has **one** settings request, from the moment it is accepted until it is **done**: every
+step applied, a step failed, it was refused while being admitted (a bad bundle, a spent id, a validation refusal), it only held
+fast mode on (no step to type), or the ferret stopped (the discard is recorded). While one exists a new one for that ferret
+(any id, same or new) is **refused at once** (`a settings change is already waiting for this ferret; try again when it is applied`).
+Nothing is folded, merged or replaced: the request applies **whole and in its own order** (model, then effort, then fast mode),
+and a step that fails fails the rest of **that** request with the step's reason. Another ferret has its own request. The caller
+awaits one receipt that only the worker tells, once, at the first of: refused, held, applied, failed, stopped, or "it has to
+wait" (`queued`); anything after `queued` goes to the ferret's history only (`control.settings_applied`, `_failed`,
+`_discarded`).
+
+The lifecycle (every row has a test):
+
+| #   | State + event                                                    | →                                                           | Receipt / record                                                    |
+| --- | ---------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------- |
+| 1   | no slot + new request                                            | create the slot (same tick as the lookup), start the worker | —                                                                   |
+| 2   | any non-done state + another request                             | refused `ALREADY_WAITING`                                   | the original untouched                                              |
+| 3   | ADMITTING: bundle refused / id spent / `check` refuses / a throw | done (refused)                                              | the receipt rejects with the reason                                 |
+| 4   | ADMITTING: stop seen before the hold                             | done (stopped)                                              | rejects `STOPPED`. No hold, no notice                               |
+| 5   | ADMITTING: held-only (fast-on from a ferret, no steps), no stop  | hold → done (held)                                          | `held` receipt + owner notice                                       |
+| 6   | ADMITTING: a stop lands during the hold's own await              | done (held)                                                 | `held` (nothing was typed). The notice stays. Documented, not a bug |
+| 7   | ADMITTING ok, has steps                                          | WAITING                                                     | —                                                                   |
+| 8   | WAITING + stop                                                   | done (stopped)                                              | rejects `STOPPED`, or a `settings_discarded` row                    |
+| 9   | WAITING + registry not idle                                      | wait (wake or 60 s)                                         | first time: tell `queued`                                           |
+| 10  | WAITING + registry idle                                          | APPLYING the next step                                      | —                                                                   |
+| 11  | APPLYING ok, more steps, no stop                                 | APPLYING the next                                           | —                                                                   |
+| 12  | APPLYING ok, then a stop seen before the next step               | done (stopped)                                              | the applied part is recorded. Later steps never typed               |
+| 13  | APPLYING ok, last step                                           | done (applied)                                              | `applied`, or a `settings_applied` row                              |
+| 14  | APPLYING + `busy`                                                | WAITING, backoff 1 s → 30 s                                 | first time: tell `queued`                                           |
+| 15  | APPLYING + any other refusal or throw                            | done (failed), the rest not typed                           | the reason; if stopped, `STOPPED` instead                           |
+| 16  | APPLYING a model + "Switch model?" still open                    | done (failed, `CONFIRM_WAITING`)                            | as 15                                                               |
+| 17  | any state + a wake while the worker is not waiting               | sticky flag; the next wait returns at once                  | no lost edge                                                        |
+| 18  | the worker throws unexpectedly                                   | `finally` releases                                          | untold → reject; told → a `settings_failed` row                     |
+| 19  | the daemon restarts with a request WAITING                       | lost (in memory)                                            | **declared gap**: the history shows `queued` with no outcome row    |
+
+**Codex fast mode.** Codex's `/fast` only **flips** between two tiers and never says which one it ended on, so "off" could
+turn the paid tier **on** if it were decided from a stale tier. The daemon therefore **toggles only from a tier Codex reported
+after the last toggle** (`state.fastSwitchedAt`, written before the key is typed; see [fast-mode.md](fast-mode.md)); a tier it
+cannot trust is _unknown_, and an unknown tier is **refused** ("whether fast mode is on is not known yet; send a message
+first…"), never guessed. The toggle is **delivered, never confirmed**: the receipt says _"Fast mode off was sent; Codex
+confirms it at its next turn"_ and the journal row carries `unconfirmed: true`. Until Codex records a fresh tier, a second
+toggle is refused, so two toggles can never stack on stale facts. Claude names the state (`/fast on|off`) and is unchanged. A
+person who types `/fast` straight into the pane is invisible to the daemon until Codex records a tier (declared gap).
 
 **Fast mode on is the owner's.** Turning fast mode **off** is the ferret's own. Turning it **on** spends more, and the harness
 keeps the switch in the login's own settings (see [fast-mode.md](fast-mode.md): a live `/fast` rewrites it), so a ferret
@@ -92,14 +137,10 @@ not spend a ledger id): an id the ledger holds is refused with
 conflicts. The settings service keeps no second record of spent ids. There is no retry-joining: a caller that is unsure whether
 its first call landed reads the ferret's state, or asks again under a new id.
 
-**One drain per ferret at a time.** A drain takes the request's steps and applies them, so the service runs the drains of one
-ferret one after the other: a second drain (a turn end beside the caller's own apply) waits for the first and then reads the
-request afresh.
-
 **Refusals use the harness's own words.** A model the runtime does not serve, a level the model does not take, a fast mode
 it does not have: refused `422 runtime_control_unsupported` with the catalog's reason, `fy` exits non-zero and the tool
 answers an error — and it is refused **before** it is written down, so a waiting request is one that can be applied. A step that
-is refused at the turn end (the picker did not take it) fails the rest of its request: it is journalled as
+is refused after the receipt said `queued` (the picker did not take it) fails the rest of its request: it is journalled as
 `control.settings_failed` (one row, naming everything that was not applied) and logged, as the caller that asked for it, and
 what was behind it is never typed. A caller still waiting hears the failing step's own reason instead of a receipt that says
 applied. The model is always attempted **before** the effort, so an effort is never applied to the old model. The history rows

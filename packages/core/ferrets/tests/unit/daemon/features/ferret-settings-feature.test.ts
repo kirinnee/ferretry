@@ -119,3 +119,48 @@ test('a Warden is refused on the tool, and reaches nothing: it is no unscoped ca
   expect(refused.text).not.toContain('cannot have its model, effort or fast mode changed');
   await host.stop();
 });
+
+/**
+ * The feature's own part of the one-owner design: the worker reads the registry's state as a LEVEL (`stateOf`), and
+ * `ferret.changed` does nothing but wake it. A change asked while the ferret works waits; flipping the registry and sending
+ * the event is the whole of what applies it.
+ */
+test('a waiting change is applied by the ferret.changed event alone: the feature wires the registry level and the wake', async () => {
+  const { default: feature } = await import('../../../../daemon/features/ferret-settings.feature.ts');
+  const calls: string[] = [];
+  let state: string | undefined = 'working';
+  const late: Record<string, unknown> = {
+    runtimeControl: {
+      check: async () => undefined,
+      requestUsed: async () => false,
+      takesEffortWithModel: async () => false,
+      modelConfirmOpen: async () => false,
+      control: async (_caller: unknown, target: string, request: { action: string }) => {
+        calls.push(`${target}:${request.action}`);
+      },
+    },
+  };
+  feature.register({
+    kernel: {
+      identity: { binaries: { client: 'fy' } },
+      clock: { sleep: async () => new Promise<void>(() => undefined) },
+    },
+    log: { warn: () => undefined },
+    late,
+    ready: async () => undefined,
+    resolveFerret: (reference: string) => ferretId(reference),
+    appendHistory: async () => undefined,
+    registry: { get: () => (state === undefined ? undefined : { state }) },
+  } as never);
+  const tool = late.settingsTool as (call: unknown, input: unknown) => Promise<{ text: string; isError?: boolean }>;
+  const changed = late.ferretChanged as (payload: { ferret: string; state?: string }) => void;
+
+  const queued = await tool({}, { effort: 'low', ferret: 'f1' });
+  expect(queued.text).toContain('Queued for f1');
+  expect(calls).toEqual([]);
+
+  state = 'idle';
+  changed({ ferret: 'f1', state: 'idle' });
+  await new Promise(resolve => setImmediate(resolve));
+  expect(calls).toEqual(['f1:effort']);
+});

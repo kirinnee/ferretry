@@ -34,12 +34,32 @@ captures behind the unit fixtures are `tests/fixtures/transcript/claude-fast-mod
 | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | Does this Codex model have a fast tier, and is it the default | the live account (`model/list` `serviceTiers` / `defaultServiceTier`), parsed into the catalog        |
 | Does this Claude model have fast mode                         | `claudeFastSupport` (`lib/session/harness/fast-mode.ts`) — a mirror of the CLI's name rule, kept once |
-| Is fast mode on now                                           | the CLI's report (`state.observedFast`), else `config.launchFast`, else the model's default           |
+| Is fast mode on now (to show)                                 | the CLI's report (`state.observedFast`), else `config.launchFast`, else the model's default           |
+| Is fast mode on now (to TOGGLE, Codex)                        | only a report written after the last toggle (`state.fastSwitchedAt`); never the model's default       |
 | What a launch asserts                                         | `buildLaunchArgv`                                                                                     |
 
 `observedFast` moves `observedModelAt`, the same freshness token a model switch uses, so a switch is
 confirmed by any new report — including a re-report of the same value — and the chip reads "switching…" then
 "unconfirmed" after 20 seconds exactly like the model chip.
+
+## Codex: a toggle is decided only from a tier observed after the last toggle
+
+Codex's `/fast` flips between two tiers and the daemon never sees the tier it ended on. Deciding a flip from a guess can turn the
+paid tier **on** when the ask was "off". So:
+
+1. The control writes `state.fastSwitchedAt` (the daemon's clock) inside the session's fence, **before** the id is spent and
+   **before** the key is typed. If that write fails, nothing is typed. A marker without a keystroke only makes the tier
+   "unknown", which is the safe direction. The field is never cleared, only compared.
+2. The planner's input (`fastModeFacts.current`) is `observedFast` **only if** `observedModelAt` is later than
+   `fastSwitchedAt`; otherwise it is unknown. A session never toggled uses `observedFast ?? launchFast`. **The model's default
+   is no longer a guess for a toggle** (it still shows in the chip).
+3. Unknown is refused (_whether fast mode is on is not known yet; send a message first, or switch it in the terminal_);
+   `current === wanted` types nothing and spends no id, which is what makes "off" idempotent.
+4. The control settles when the command is **delivered** (it must: the key was typed and a replay would toggle again) and does
+   not claim the tier: the journal row carries `unconfirmed: true` and a settings receipt says _fast mode off was sent; Codex
+   confirms it at its next turn_. Until a fresh tier is recorded a second toggle is refused, so toggles never stack on stale facts.
+
+A ferret asking about itself is mid-turn, so its own `turn_context` normally carries a fresh tier and the request passes.
 
 ## Why the launch carries the whole overlay (Claude)
 
@@ -52,8 +72,8 @@ agent without its permission mode. An owner's own `--settings` in `harnessFlags`
 ## Things that are easy to get wrong
 
 - **Codex `/fast on` is a message.** Typed at the prompt it is sent to the model and costs a turn. The only
-  safe keystrokes are the bare `/fast`, sent only when the known state differs from the one asked for;
-  when the state is not known the switch is refused instead of guessed.
+  safe keystrokes are the bare `/fast`, sent only when the state observed **after the last toggle** differs from the
+  one asked for; when the state is not known the switch is refused instead of guessed.
 - **Claude's bare `/fast`, or `/fast` with any other word, opens a picker** and waits for a person. Only
   `/fast on` and `/fast off` are ever typed.
 - **`/fast on` on a model with no fast mode changes the model** (Claude switches it to Opus). A switch is
@@ -68,8 +88,11 @@ agent without its permission mode. An owner's own `--settings` in `harnessFlags`
 ## Declared gaps
 
 - A Codex ferret that has taken no turn, whose login saved a service tier the model's default disagrees
-  with, is assumed to be on the model's default until the CLI reports. A flip refused as "not known yet" is
-  the safe answer when even that is unavailable.
+  with, **shows** the model's default until the CLI reports. A **toggle** is not decided from it: with no report and no
+  launch tier it is refused as "not known yet".
+- A person who types `/fast` straight into a Codex pane is invisible to the daemon until Codex records a tier.
+- `observedModelAt` (the transcript's timestamp) is compared with `fastSwitchedAt` (the daemon's clock). Both are on the same
+  host; a skew between them is not measured.
 - Moving a ferret to another login drops its launch state: the target is another login, often another
   harness, and its model may have no fast mode.
 - A forked ferret starts on its login's own fast setting; the fork binder builds its own launch.

@@ -5,6 +5,7 @@ import type { CodexPickerCleanup } from './harness-fixture/cleanup.ts';
 import { CODEX_PICKER_QUARANTINE_KIND } from './harness-fixture/quarantine.ts';
 import { HarnessQuirkService } from './harness-fixture/service.ts';
 import {
+  fastSwitchedState,
   runtimeQuarantineState,
   SessionRuntimeControlService,
   type SessionRuntimeControlPorts,
@@ -1160,5 +1161,16 @@ describe('toggling Codex fast mode only from a tier observed after the last togg
     should(repository.calls).match([
       { kind: 'journal', event: 'control.runtime_model', data: { requestedFast: false, unconfirmed: true } },
     ]);
+  });
+});
+
+describe('the toggle marker as a state document change', () => {
+  it('should add the instant and keep every other field, and write a document that was not an object as just the marker', () => {
+    should(fastSwitchedState({ id: 's1', status: 'running' }, NOW)).deepEqual({
+      id: 's1',
+      status: 'running',
+      fastSwitchedAt: NOW,
+    });
+    should(fastSwitchedState(null, NOW)).deepEqual({ fastSwitchedAt: NOW });
   });
 });
