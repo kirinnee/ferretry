@@ -12,6 +12,7 @@ import {
   keyOfRow,
   SECRET_SCHEMA_VERSION,
   type SecretList,
+  type SecretName,
   type SecretReferenceView,
   type SecretScope,
   type SecretSummary,
@@ -45,6 +46,10 @@ export function combinedReferences(...sources: readonly SecretReferenceSource[])
     },
   };
 }
+
+/** What the listing says when the marks file cannot be read: every secret is still listed, none is shown as marked. */
+const MARKS_UNREADABLE =
+  'The "In every terminal" marks could not be read, so none is shown. New terminals and jobs are refused until they can be. Turn the marks off here, or remove state/vault/every-terminal.json.';
 
 /**
  * Each row says which wider values it hides, so the screen can say "Project value hides the machine value". A ferret
@@ -101,23 +106,47 @@ export async function secretListView(
   projectOf: (ferret: string) => Promise<string | undefined> = async () => undefined,
   limits: SecretLimitsSource = NO_LIMITS,
   viewer?: SecretCaller,
+  /** The MACHINE names marked "In every terminal" (a mark of a name the store no longer holds is not shown). None by default. */
+  marked: () => Promise<ReadonlySet<string>> = async () => new Set(),
+  /** Whether a marked secret is paused (it has limits): shown beside the mark. Nothing is paused by default. */
+  paused: (name: SecretName) => boolean = () => false,
 ): Promise<SecretList> {
   const configured = await references.references();
   try {
+    // The marks are their own file: one that cannot be read is "unknown" and never takes the listing down with it (S141).
+    let everyTerminal: ReadonlySet<string> = new Set();
+    let marksProblem: string | undefined;
+    try {
+      everyTerminal = await marked();
+    } catch {
+      marksProblem = MARKS_UNREADABLE;
+    }
     // A FERRET is shown only what it can reach (the machine's, its own project's, its own ferret's: the resolver's reach);
     // the owner and devices (no viewer) see every scope. The "hides" notes are worked out over everything, then trimmed.
     // The viewer's reach is the resolver's (`reachesScope`), applied BEFORE the notes are worked out, so a note, a limit and a row
     // all describe only rows the ferret can resolve.
     const all = await directory.listAll();
-    const secrets = await withHides(
-      viewer === undefined ? all : all.filter(row => reachesScope(viewer, row.scope, row.scopeId)),
-      projectOf,
+    const secrets = (
+      await withHides(
+        viewer === undefined ? all : all.filter(row => reachesScope(viewer, row.scope, row.scopeId)),
+        projectOf,
+      )
+    ).map(secret =>
+      // A mark names a MACHINE secret: a project's or a ferret's same-named row is never shown as marked.
+      secret.scope === undefined && everyTerminal.has(secret.name)
+        ? {
+            ...secret,
+            everyTerminal: true as const,
+            ...(paused(secret.name) ? { everyTerminalPaused: true as const } : {}),
+          }
+        : secret,
     );
     // A configured reference resolves against the machine's secrets: configuration has no ferret or project.
     const held = new Set(secrets.filter(secret => secret.scope === undefined).map(secret => secret.name));
     return {
       v: SECRET_SCHEMA_VERSION,
       health: 'ready',
+      ...(marksProblem === undefined ? {} : { marksProblem }),
       secrets,
       limits: limits.view(secrets.map(keyOfRow)),
       references: configured.map(

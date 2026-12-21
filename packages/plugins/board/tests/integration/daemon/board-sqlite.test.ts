@@ -10,9 +10,8 @@
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import { CardActionRequestSchema, type Task, type TaskId } from '../../../contract/index.ts';
-import { lanePageSql } from '../../../daemon/adapters/store/sqlite-task-store.ts';
 import { BoardError, BoardService, BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
-import { boardTask, FakeLanes, world } from '../../support/board.ts';
+import { boardTask, world, FakeProjects } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 
 const rigs: BoardDbRig[] = [];
@@ -26,7 +25,7 @@ const open = async (home?: string): Promise<BoardDbRig> => {
 };
 
 const owner = { kind: 'owner' } as const;
-const move = (to: string) => CardActionRequestSchema.parse({ action: 'move', to });
+const note = (text: string) => CardActionRequestSchema.parse({ action: 'note', text });
 
 const count = async (rig: BoardDbRig, sql: string, ...params: unknown[]): Promise<number> => {
   const rows = await rig.db.read<{ n: number }>(sql, params);
@@ -40,12 +39,12 @@ const version = (rig: BoardDbRig, id = 'F1') => count(rig, 'SELECT version AS n 
 
 /** A service over the real store, holding one card `F1` in Todo. */
 async function serviceOver(rig: BoardDbRig, overrides: Parameters<typeof world>[0] = {}) {
-  const ports = world({ store: rig.store as never, lanes: new FakeLanes(), ...overrides });
+  const ports = world({ store: rig.store as never, projects: new FakeProjects(), ...overrides });
   await rig.store.write('F1' as TaskId, async () => ({ task: boardTask(), result: null }));
   return { ports, service: new BoardService(ports) };
 }
 
-describe('a move on board.sqlite', () => {
+describe('a note on board.sqlite', () => {
   it('should write one event row and one card update, in one mutation', async () => {
     // Arrange
     const rig = await open();
@@ -54,10 +53,9 @@ describe('a move on board.sqlite', () => {
     rig.calls.length = 0;
 
     // Act
-    const response = await service.act('F1', move('plan'), owner);
+    await service.act('F1', note('first'), owner);
 
     // Assert
-    should(response.card.laneId).equal('plan');
     should(await events(rig)).equal(before.events + 1);
     should(await version(rig)).equal(before.version + 1);
     should(await marks(rig)).equal(before.marks + 1);
@@ -73,69 +71,13 @@ describe('a move on board.sqlite', () => {
     const { service } = await serviceOver(rig);
 
     // Act
-    await service.act('F1', move('plan'), owner);
+    await service.act('F1', note('first'), owner);
     const stored = await rig.store.get('F1' as TaskId);
     const body = await rig.db.read<{ body: string }>('SELECT body FROM tasks WHERE id = ?', ['F1']);
 
     // Assert
     should(stored?.history.map(event => event.seq)).eql([1, 2]);
     should(body.ok && JSON.parse(body.value[0]?.body ?? '{}')).not.have.property('history');
-  });
-});
-
-describe('exactly once', () => {
-  it('should answer a retried move from the first write and decide nothing twice', async () => {
-    // Arrange
-    const rig = await open();
-    let moving = 0;
-    const { ports, service } = await serviceOver(rig, {
-      moving: async () => {
-        moving += 1;
-        return { allow: true };
-      },
-    });
-    await service.act('F1', move('plan'), owner, undefined, 'req-1');
-    const written = { events: await events(rig), version: await version(rig), marks: await marks(rig) };
-
-    // Act
-    const again = await service.act('F1', move('plan'), owner, undefined, 'req-1');
-
-    // Assert
-    should(again.card.laneId).equal('plan');
-    should(moving).equal(1);
-    should({ events: await events(rig), version: await version(rig), marks: await marks(rig) }).eql(written);
-    should(ports.changes.events).have.length(1);
-  });
-
-  it('should refuse the same request id with another body', async () => {
-    // Arrange
-    const rig = await open();
-    const { service } = await serviceOver(rig);
-    await service.act('F1', move('plan'), owner, undefined, 'req-1');
-
-    // Act
-    const error = await service.act('F1', move('todo'), owner, undefined, 'req-1').catch((thrown: unknown) => thrown);
-
-    // Assert
-    should(error).be.instanceOf(BoardError);
-    should((error as BoardError).code).equal('invalid');
-    should((await rig.store.get('F1' as TaskId))?.laneId).equal('plan');
-  });
-
-  it('should scope a request id to the caller who sent it', async () => {
-    // Arrange
-    const rig = await open();
-    const { service } = await serviceOver(rig);
-    await service.act('F1', move('plan'), owner, undefined, 'req-1');
-
-    // Act: another caller's "req-1" is a different request, not a replay.
-    const answer = await service
-      .act('F1', move('todo'), { kind: 'daemon' }, undefined, 'req-1')
-      .catch((e: unknown) => e);
-
-    // Assert
-    should(answer).not.be.instanceOf(BoardUnavailableError);
-    should(await events(rig)).be.aboveOrEqual(2);
   });
 });
 
@@ -156,24 +98,11 @@ describe('a stale write', () => {
           ],
         });
         const task = current as Task;
-        const moved = {
+        const noted = {
           ...task,
-          laneId: 'plan',
-          history: [
-            ...task.history,
-            {
-              seq: 2,
-              at: task.createdAt,
-              actor: task.createdBy,
-              type: 'moved',
-              from: 'todo',
-              to: 'plan',
-              backward: false,
-              reason: null,
-            },
-          ],
+          history: [...task.history, { seq: 2, at: task.createdAt, actor: task.createdBy, type: 'note', text: 'late' }],
         } as Task;
-        return { task: moved, result: null };
+        return { task: noted, result: null };
       })
       .catch((thrown: unknown) => thrown);
 
@@ -183,7 +112,6 @@ describe('a stale write', () => {
     should(await events(rig)).equal(before.events);
     should(await version(rig)).equal(before.version + 1);
     should(await marks(rig)).equal(before.marks);
-    should((await rig.store.get('F1' as TaskId))?.laneId).equal('todo');
   });
 });
 
@@ -242,37 +170,6 @@ describe('reads', () => {
     should(error).be.instanceOf(BoardUnavailableError);
   });
 
-  it('should scan the open cards only, in pages', async () => {
-    // Arrange: 60 open cards and 7 closed ones.
-    const rig = await open();
-    for (let n = 1; n <= 67; n += 1)
-      await rig.store.write(`F${n}` as TaskId, async () => ({
-        task: boardTask({
-          id: `F${n}`,
-          laneId: n > 60 ? 'closed' : 'todo',
-          history: [
-            {
-              seq: 1,
-              at: '2026-12-09T00:00:00.000Z',
-              actor: boardTask().createdBy,
-              type: 'created',
-              laneId: n > 60 ? 'closed' : 'todo',
-            },
-          ],
-        }),
-        result: null,
-      }));
-
-    // Act
-    const open$ = await rig.store.read('open');
-    const all = await rig.store.read();
-
-    // Assert
-    should(open$.cards).have.length(60);
-    should(all.cards).have.length(67);
-    should(open$.cards[9]?.id).equal('F10'); // board order, not text order
-  });
-
   it('should give a card its neighbourhood: ancestors, live descendants, dependencies and dependents', async () => {
     // Arrange
     const rig = await open();
@@ -290,71 +187,6 @@ describe('reads', () => {
 
     // Assert
     should(around).eql(['F1', 'F2', 'F3', 'F4']);
-  });
-
-  it('should page a lane from its index with no table scan', async () => {
-    // Arrange
-    const rig = await open();
-    for (let n = 1; n <= 30; n += 1)
-      await rig.store.write(`F${n}` as TaskId, async () => ({
-        task: boardTask({
-          id: `F${n}`,
-          visibility: 'public',
-          order: n % 2 === 0 ? n : null,
-          history: [
-            {
-              seq: 1,
-              at: `2026-12-09T00:${String(n).padStart(2, '0')}:00.000Z`,
-              actor: boardTask().createdBy,
-              type: 'created',
-              laneId: 'todo',
-            },
-          ],
-        }),
-        result: null,
-      }));
-    const lane = { project: boardTask().projectId, category: 'backlog', lane: 'todo' } as const;
-
-    // Act
-    const first = await rig.store.lanePage(lane, { limit: 25 });
-    const second = await rig.store.lanePage(lane, { limit: 25, ...(first.next === null ? {} : { after: first.next }) });
-    const plan = await rig.db.read<{ detail: string }>(`EXPLAIN QUERY PLAN ${lanePageSql(true, 26)}`, [
-      lane.project,
-      lane.category,
-      lane.lane,
-      0,
-      0,
-      '',
-      0,
-      '',
-      '',
-    ]);
-
-    // Assert
-    should(first.cards).have.length(25);
-    should(first.next).not.equal(null);
-    should(second.cards).have.length(5);
-    should(second.next).equal(null);
-    should(first.cards.slice(0, 3).map(task => task.id)).eql(['F2', 'F4', 'F6']); // manual order first
-    should([...first.cards, ...second.cards].map(task => task.id)).have.length(30);
-    should(plan.ok && plan.value.map(row => row.detail).join('\n')).containEql('tasks_lane');
-    should(plan.ok && plan.value.some(row => /\bSCAN\b/u.test(row.detail))).equal(false);
-  });
-
-  it('should page a card’s events newest first', async () => {
-    // Arrange
-    const rig = await open();
-    const { service } = await serviceOver(rig);
-    await service.act('F1', move('plan'), owner);
-    await service.act('F1', move('todo'), { kind: 'owner' } as never).catch(() => undefined);
-
-    // Act
-    const newest = await rig.store.cardEvents('F1' as TaskId, { limit: 1 });
-    const older = await rig.store.cardEvents('F1' as TaskId, { limit: 5, before: newest.events[0]?.seq ?? 0 });
-
-    // Assert
-    should(newest.events[0]?.seq).be.above(older.events[0]?.seq ?? 0);
-    should(older.events.at(-1)?.type).equal('created');
   });
 });
 

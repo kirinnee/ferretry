@@ -24,6 +24,10 @@ export interface SitrepPr {
   readonly state: 'unknown' | 'open' | 'closed' | 'merged';
   readonly draft: boolean;
   readonly checks: 'none' | 'pending' | 'passing' | 'failing';
+  /** When GitHub says the PR was opened; absent when the board's cache does not hold it (a link cached before it was kept). */
+  readonly openedAt?: Instant;
+  /** When GitHub says the PR merged; present exactly on a merged PR the board cached. */
+  readonly mergedAt?: Instant;
 }
 
 export interface SitrepLineSource {

@@ -19,6 +19,8 @@ import {
 import type { StepUpRequiredBody } from '@ferretry/core-gate/contract';
 import {
   AgentLessonToolCallSchema,
+  type AgentLessonToolResult,
+  ProposalFromEvidenceRequestSchema,
   type FerretLessonsPatchResult,
   LESSONS_APPLY_CONFLICT_CODE,
   LESSONS_MINER_GAP_CODE,
@@ -449,6 +451,20 @@ export function lessonsRoutes(subsystem: LessonsSubsystem) {
     'GET /v1/lessons/status': async () => await status(subsystem),
     'GET /v1/lessons/config': async () => jsonResponse(await subsystem.config()),
     'GET /v1/lessons/proposals': async call => await listProposals(subsystem, call),
+    'POST /v1/lessons/proposals/from-evidence': async call => {
+      if (isFerretCall(call))
+        throw new ApiError(
+          403,
+          'a ferret files a lesson with lessons_suggest; a lesson from evidence is a person’s act',
+          'forbidden',
+        );
+      const request = await parseBody(call.request, ProposalFromEvidenceRequestSchema);
+      const result = await subsystem.serial
+        .run(async () => await subsystem.lessons.proposeFromEvidence(request))
+        .catch(lessonsRefusal);
+      subsystem.changed();
+      return jsonResponse(result satisfies AgentLessonToolResult);
+    },
     'POST /v1/lessons/proposals/:id': async call => await act(subsystem, call),
     'GET /v1/lessons/proposals/:id/patch': async call => {
       const proposal = locate(await subsystem.store.loadProposals(), pathProposalId(call));

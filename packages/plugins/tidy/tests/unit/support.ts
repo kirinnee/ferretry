@@ -19,18 +19,13 @@ interface Node {
 export class MemoryFolders implements ScratchFolders {
   readonly nodes = new Map<string, Node>();
   readonly removed: string[] = [];
-  withLstat = true;
-  lstat?: (path: FencedPath) => Promise<ScratchLstat | undefined>;
+  lstat: (path: FencedPath) => Promise<ScratchLstat | undefined>;
 
   constructor() {
     this.nodes.set(ROOT, { kind: 'directory', size: 0, mtimeMs: NOW });
     this.lstat = path => this.#lstat(path);
   }
 
-  noLstat(): this {
-    this.lstat = undefined;
-    return this;
-  }
   dir(path: string, mtimeMs = NOW - 100 * HOUR): this {
     this.nodes.set(path, { kind: 'directory', size: 0, mtimeMs });
     return this;

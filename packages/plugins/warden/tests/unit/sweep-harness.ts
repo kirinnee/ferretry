@@ -25,7 +25,7 @@ import {
   type WardenExchangeReader,
   type WardenLeftoverClose,
   type WardenStuckInboxPort,
-  type WardenStuckLadder,
+  WardenStuckLadder,
   type WardenStuckInputPort,
   type WardenFleetSession,
   WardenReviveService,
@@ -193,6 +193,37 @@ export interface Harness {
   setState(value: unknown): void;
   setFleet(fleet: readonly WardenFleetSession[]): void;
   storedConfig(): unknown;
+}
+
+/** A fake of the additive core door; the production adapter has its own integration proof. */
+export function withGuardedRestart(subject: Harness): void {
+  const ports = subject.ports;
+  const launches = new Map<string, number>();
+  ports.remedies.handle = async id => `L${launches.get(id) ?? 1}`;
+  Object.assign(ports, {
+    ladder: new WardenStuckLadder({
+      stopBaseline: async () => ({ count: 0, last: 'null' }),
+      monotonicMs: ports.nowMs,
+      remedies: ports.remedies,
+      present: async () => true,
+      stop: async (id, _reason, episode, act) =>
+        act === 'restart' && episode.launch === (await ports.remedies.handle!(id)),
+      startCheck: async () => undefined,
+      stopped: async () => ({ state: 'stopped', cause: 'own-stop' }),
+      start: async (id, message) => {
+        await ports.remedies.restart(id, message, { kind: 'agent' } as never);
+        launches.set(id, (launches.get(id) ?? 1) + 1);
+        return { kind: 'started' };
+      },
+      gate: async (id, _act, episode) =>
+        episode?.launch === (await ports.remedies.handle?.(id)) ? undefined : 'the launch changed',
+      launch: async id => await ports.remedies.handle?.(id),
+
+      lead: async () => 'pending',
+      journal: ports.journal,
+      nowMs: ports.nowMs,
+    }),
+  });
 }
 
 /** A live warden escalation already on a node's board. */
@@ -563,8 +594,12 @@ export function harness(
     },
   };
 
+  let service: WardenSweepService | undefined;
   return {
-    service: new ObservedSweep(ports, settings(options.settings), sink, tally),
+    get service() {
+      service ??= new ObservedSweep(ports, settings(options.settings), sink, tally);
+      return service;
+    },
     ports,
     sink,
     tally,

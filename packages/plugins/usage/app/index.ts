@@ -9,6 +9,8 @@ import { usageCommands } from './command-bar.ts';
 import { browserLongTaskObserver, observeLongTasks } from './lib/performance/main-thread.ts';
 import { PerformanceRecorder } from './lib/performance/recorder.ts';
 import { recordingClient } from './lib/performance/recording-client.ts';
+import { ContextActionsRow } from './features/context/context-actions-row.tsx';
+import { ContextPanel } from './features/context/context-panel.tsx';
 import { DeviceTimeZone } from './features/device-time-zone.tsx';
 import { BudgetMeter } from './features/settings/budget-meter.tsx';
 import { forgetUsageOf, holdUsageStore } from './lib/forget-usage.ts';
@@ -51,6 +53,7 @@ const half = implementApp(manifest, {
           createElement(QuotaPanel, {
             store: usage,
             ...(typeof props.login === 'string' ? { login: props.login } : {}),
+            ...(typeof props.minPercent === 'number' ? { minPercent: props.minPercent } : {}),
           }),
         'composer-quota': (props: PanelProps & Partial<ComposerToolsProps>) =>
           createElement(ComposerQuotaPanel, {
@@ -65,6 +68,8 @@ const half = implementApp(manifest, {
           props.budget === undefined
             ? null
             : createElement(BudgetMeter, { budget: props.budget, machineName: props.machineName ?? 'this machine' }),
+        context: ({ subject }) => createElement(ContextPanel, { client, subject }),
+        'context-row': props => createElement(ContextActionsRow, props),
         insights: ({ subject }) =>
           createElement(FerretInsightsPanel, { client, ...(subject === undefined ? {} : { subject }) }),
       },

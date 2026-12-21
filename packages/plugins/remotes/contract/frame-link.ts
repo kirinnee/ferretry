@@ -18,7 +18,7 @@ export class FrameLink<In, Out> {
   readonly #frames = new Set<(frame: In) => void>();
   readonly #ends = new Set<(why: string) => void>();
   readonly #stops: (() => void)[];
-  readonly #queue: Uint8Array[] = [];
+  readonly #queue: { bytes: Uint8Array; permit?: () => boolean }[] = [];
   #queued = 0;
   #over = false;
   #head = new Uint8Array(HEADER);
@@ -37,8 +37,25 @@ export class FrameLink<In, Out> {
     ];
   }
 
+  /** Includes every layer's accepted bytes. Unknown transport state is never treated as an empty link. */
+  get bufferedBytes(): number {
+    return this.#over
+      ? Number.POSITIVE_INFINITY
+      : this.#queued + (this.pipe.bufferedBytes?.() ?? Number.POSITIVE_INFINITY);
+  }
+
+  /** No await between the final check and the write. A sensitive frame never joins an existing queue. */
+  sendNow(frame: Out, valid: () => boolean): boolean {
+    if (this.bufferedBytes !== 0 || !valid()) return false;
+    return this.#send(frame, () => !this.#over && valid());
+  }
+
   /** Queues one frame. False when the link is over (nothing was sent). */
   send(frame: Out): boolean {
+    return this.#send(frame);
+  }
+
+  #send(frame: Out, permit?: () => boolean): boolean {
     if (this.#over) return false;
     const body = encoder.encode(JSON.stringify(frame));
     if (body.length > FRAME_MAX_BYTES) {
@@ -52,7 +69,7 @@ export class FrameLink<In, Out> {
     const framed = new Uint8Array(HEADER + body.length);
     new DataView(framed.buffer).setUint32(0, body.length);
     framed.set(body, HEADER);
-    this.#queue.push(framed);
+    this.#queue.push({ bytes: framed, ...(permit === undefined ? {} : { permit }) });
     this.#queued += framed.length;
     this.#pump();
     return !this.#over;
@@ -75,13 +92,14 @@ export class FrameLink<In, Out> {
 
   #pump(): void {
     while (!this.#over && this.#queue[0] !== undefined) {
-      const chunk = this.#queue[0];
-      const taken = this.pipe.write(chunk);
+      const pending = this.#queue[0];
+      const chunk = pending.bytes;
+      const taken = this.pipe.write(chunk, pending.permit);
       // A pipe that took nothing says when it can take more. One that took SOME is asked again at once: it refused nothing,
       // so it owes no notice, and stopping here would strand the rest until unrelated traffic woke the pipe.
       if (taken <= 0) return;
       this.#queued -= taken;
-      if (taken < chunk.length) this.#queue[0] = chunk.subarray(taken);
+      if (taken < chunk.length) pending.bytes = chunk.subarray(taken);
       else this.#queue.shift();
     }
   }

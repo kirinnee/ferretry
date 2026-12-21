@@ -1,15 +1,12 @@
 import { describe, it } from 'bun:test';
-import {
-  type BoardProjectId,
-  type Task,
-  type LaneSet,
-  MAX_TASK_BRIEF_LENGTH,
-  UNFILED_PROJECT_ID,
-} from '../../../contract/index.ts';
+import { type BoardProjectId, type Task, MAX_TASK_BRIEF_LENGTH, UNFILED_PROJECT_ID } from '../../../contract/index.ts';
 import should from 'should';
+import { WorkService } from '../../../daemon/lib/work/stage-service.ts';
 import {
+  actorOf,
   askOf,
   BoardService,
+  requireValidTask,
   taskFooterLine,
   taskOrigin,
   taskTitle,
@@ -21,9 +18,8 @@ import {
 import {
   boardTask,
   FakeFocus,
-  FakeLanes,
   FakeParents,
-  lanes,
+  FakeProjects,
   MemoryBoardStore,
   NOW,
   OTHER_PROJECT,
@@ -44,75 +40,55 @@ interface Options {
   readonly cards?: readonly Task[];
   /** Where each session works; absent means PROJECT. */
   readonly projects?: Readonly<Record<string, BoardProjectId>>;
-  /** What a proposal answers; absent proposes nothing. */
-  readonly proposed?: LaneSet | 'fail';
   readonly world?: Partial<ServiceWorld>;
   readonly adoption?: FerretTasksPorts['adoption'];
-  /** The board refuses to move a task on the session's start. */
-  readonly failTrigger?: boolean;
   /** The boards that are off; absent means every board is on. */
   readonly off?: readonly BoardProjectId[];
   /** The board a child started in each folder works on; absent means PROJECT. */
   readonly folders?: Readonly<Record<string, BoardProjectId>>;
+  /** Replaces the Work service that starts a task on the quick path. */
+  readonly work?: FerretTasksPorts['work'];
   /** Replaces the lookup of a board's name. */
   readonly nameOf?: FerretTasksPorts['projects']['nameOf'];
 }
 
 const build = (options: Options = {}) => {
-  const lanesSource = new FakeLanes(
-    new Map([
-      [PROJECT, lanes(PROJECT)],
-      [OTHER_PROJECT, lanes(OTHER_PROJECT, 'pr')],
-      [UNFILED_PROJECT_ID, lanes(UNFILED_PROJECT_ID, 'quick')],
-    ]),
-    new Map(Object.entries(options.projects ?? {})),
-  );
+  const projectsSource = new FakeProjects(new Map(Object.entries(options.projects ?? {})));
   const focus = new FakeFocus();
   const ports = world({
     store: new MemoryBoardStore(options.cards ?? []),
-    lanes: lanesSource,
+    projects: projectsSource,
     focus,
     ...options.world,
   });
   const service = new BoardService(ports);
-  const board: FerretTasksPorts['board'] =
-    options.failTrigger === true
-      ? {
-          reserve: service.reserve.bind(service),
-          spawn: service.spawn.bind(service),
-          signalDone: service.signalDone.bind(service),
-          snapshot: service.snapshot.bind(service),
-          snapshotOf: service.snapshotOf.bind(service),
-          requireHandOver: service.requireHandOver.bind(service),
-          handOver: service.handOver.bind(service),
-          assignForOwner: service.assignForOwner.bind(service),
-          mayAdoptUnder: service.mayAdoptUnder.bind(service),
-          trigger: async () => {
-            throw new Error('the board store is read-only');
-          },
-        }
-      : service;
-  const proposals: Array<readonly [BoardProjectId, string]> = [];
+  const board: FerretTasksPorts['board'] = service;
   const warnings: string[] = [];
+  const work = new WorkService(
+    {
+      store: ports.store,
+      clock: ports.clock,
+      names: ports.names,
+      machineId: ports.machineId,
+      serial: ports.serial,
+      valid: requireValidTask,
+      actorOf: caller => actorOf(caller, ports.names),
+    },
+    service,
+  );
   const tasksPorts: FerretTasksPorts = {
     board,
-    lanes: lanesSource,
+    work: options.work ?? work,
+    projectBoards: projectsSource,
     starts: { projectForStart: async ({ cwd }) => options.folders?.[cwd] ?? PROJECT },
     switches: { isOn: async projectId => !(options.off ?? []).includes(projectId) },
-    proposer: {
-      propose: async (projectId, ferret) => {
-        proposals.push([projectId, ferret]);
-        if (options.proposed === 'fail') throw new Error('the lane store is read-only');
-        return options.proposed ?? null;
-      },
-    },
     projects: { nameOf: options.nameOf ?? (async projectId => NAMES[projectId] ?? projectId) },
     focus,
     diagnostics: { warn: message => warnings.push(message) },
     bin: 'fy',
     ...(options.adoption === undefined ? {} : { adoption: options.adoption }),
   };
-  return { subject: new FerretTasks(tasksPorts), ports, focus, proposals, warnings };
+  return { subject: new FerretTasks(tasksPorts), ports, focus, warnings };
 };
 
 const stored = (ports: ServiceWorld, id: string): Task => ports.store.cards.get(id) as Task;
@@ -146,7 +122,7 @@ describe('what a start card is called and asks', () => {
 });
 
 describe('a session started with a brief', () => {
-  it('should get its own card, asked by the owner, focused, and already in the lane work starts in', async () => {
+  it('should get its own card, asked by the owner, focused, and started on the quick path (Doing, no spec)', async () => {
     // Arrange
     const { subject, ports, focus } = build();
 
@@ -161,50 +137,14 @@ describe('a session started with a brief', () => {
       brief: 'Move the theme switch',
       ask: { text: 'Move the theme switch', source: 'owner' },
       owner: 'worker',
-      assignee: null,
+      assignee: 'worker',
       parent: null,
-      laneId: 'implement',
+      laneId: 'doing',
       projectId: PROJECT,
-      workflow: 'quick',
+      work: { stage: 'work', triage: { quick: true } },
     });
-    should(opened.card).match({ id: 'F1', laneId: 'implement' });
-    should(stored(ports, 'F1').history.at(-1)).match({
-      type: 'moved',
-      from: 'todo',
-      to: 'implement',
-      auto: true,
-      trigger: 'work.started',
-      actor: { kind: 'daemon', ferret: 'worker' },
-    });
+    should(opened.card).match({ id: 'F1', laneId: 'doing' });
     should(focus.focused.get('worker')).deepEqual({ id: 'F1' });
-  });
-
-  it('should keep the card in its first lane, say so, and still start when the move cannot be made', async () => {
-    // Arrange
-    const { subject, ports, warnings } = build({ failTrigger: true });
-
-    // Act
-    const opened = await subject.open({ ferret: 'worker', brief: 'Move the theme switch' });
-
-    // Assert
-    should(opened.card).match({ id: 'F1', laneId: 'todo' });
-    should(stored(ports, 'F1').laneId).equal('todo');
-    should(warnings).deepEqual(['could not move &F1 to its working lane: the board store is read-only']);
-  });
-
-  it('should not pull a card back that is already past the lane work starts in', async () => {
-    // Arrange
-    const { subject, ports } = build({
-      cards: [boardTask({ id: 'F9', owner: 'lead', workflow: 'quick', laneId: 'merged' })],
-    });
-    const { delegation } = await subject.delegate('lead', { brief: 'Build it', card: 'F9' }, true);
-
-    // Act
-    const opened = await subject.open({ ferret: 'child', brief: 'Build it', parent: 'lead', delegation });
-
-    // Assert
-    should(opened.card).match({ id: 'F9', laneId: 'merged' });
-    should(stored(ports, 'F9').history.some(event => event.type === 'moved')).be.false();
   });
 
   it('should say a ferret asked when a ferret started it', async () => {
@@ -216,6 +156,25 @@ describe('a session started with a brief', () => {
 
     // Assert
     should(stored(ports, 'F1').ask).deepEqual({ text: 'Survey the agenda', source: 'session:lead' });
+  });
+
+  it('should keep the card it made and say so when the quick start fails', async () => {
+    // Arrange
+    const { subject, ports, warnings } = build({
+      work: {
+        quickStart: async () => {
+          throw new Error('work store busy');
+        },
+      },
+    });
+
+    // Act
+    const opened = await subject.open({ ferret: 'worker', name: 'Theme switch', brief: 'Move the theme switch' });
+
+    // Assert
+    should(opened.card).match({ id: 'F1' });
+    should(stored(ports, 'F1').assignee).be.null();
+    should(warnings).containEql('could not start &F1 on its quick path: work store busy');
   });
 
   describe("a ferret's job is never the owner's ask", () => {
@@ -606,7 +565,7 @@ describe('a session started with a brief', () => {
       const opened = await subject.open({ ferret: 'child', brief: 'take over', delegation });
 
       // Assert
-      should(opened.card).match({ id: 'F9', owner: 'lead', assignee: 'child', laneId: 'plan' });
+      should(opened.card).match({ id: 'F9', owner: 'lead', assignee: 'child', laneId: 'doing' });
       should(opened.card?.parent).deepEqual({ id: 'F1' });
       should(stored(ports, 'F9').history.find(event => event.type === 'assigned')).match({
         to: 'child',
@@ -645,7 +604,6 @@ describe('a session started with a brief', () => {
             owner: 'lead',
             title: 'Something else',
             parent: { id: 'F1' },
-            workflow: 'design-first',
           }),
           boardTask({ id: 'F1', owner: 'lead' }),
         ],
@@ -661,15 +619,6 @@ describe('a session started with a brief', () => {
       should(delegation).match({ id: 'F9', existing: true, parent: { id: 'F1' }, project: 'Ferretry' });
       should(opened.card).match({ id: 'F9', owner: 'lead', assignee: 'child', title: 'Something else' });
       should(stored(ports, 'F9').history.find(event => event.type === 'assigned')).match({ to: 'child' });
-      should(stored(ports, 'F9').history.at(-1)).match({
-        type: 'moved',
-        from: 'todo',
-        to: 'plan',
-        auto: true,
-        trigger: 'work.started',
-        actor: { kind: 'daemon', ferret: 'child' },
-      });
-      should(opened.card).match({ laneId: 'plan' });
       should([...ports.store.cards.keys()].sort()).deepEqual(['F1', 'F9']);
       should(focus.focused.get('child')).deepEqual({ id: 'F9' });
       should(focus.anchors.get('child')).deepEqual({ id: 'F9' });
@@ -789,9 +738,9 @@ describe('a session started with a brief', () => {
       for (const outcome of outcomes) should(outcome.delegation).be.undefined();
       should(outcomes.map(outcome => outcome.refusal)).match([
         /&F3 is dropped/u,
-        /&F4 is closed/u,
+        /&F4 is done/u,
         /&F3 is dropped/u,
-        /&F4 is closed/u,
+        /&F4 is done/u,
       ]);
       should(ports.store.writes).be.empty();
     });
@@ -876,7 +825,7 @@ describe('a session started with a brief', () => {
       const taken = await subject.takeOver(delegation as NonNullable<typeof delegation>, 'child', stop);
 
       // Assert
-      should(taken.refusal).match(/&F9 is closed/u);
+      should(taken.refusal).match(/&F9 is done/u);
       should(stopped).have.length(1);
       should(ports.store.writes).be.empty();
     });
@@ -991,7 +940,7 @@ describe('a session started with a brief', () => {
 
       // Assert
       should(taken.refusal).be.undefined();
-      should(taken.opened?.card).match({ id: 'F9', assignee: 'child', laneId: 'plan' });
+      should(taken.opened?.card).match({ id: 'F9', assignee: 'child', laneId: 'doing' });
       should(taken.opened?.project).be.undefined();
       should(stopped).be.empty();
       should(stored(ports, 'F9').assignee).equal('child');
@@ -1068,89 +1017,24 @@ describe('a session started with a brief', () => {
     ]);
   });
 
-  it('should propose lanes as the card owner for a project that has none, and land the card on its board', async () => {
-    // Arrange: the project has lanes only once they are proposed.
-    let proposedYet = false;
-    const proposals: Array<readonly [BoardProjectId, string]> = [];
-    const stored = new FakeLanes(
-      new Map([[BARE_PROJECT, lanes(BARE_PROJECT, 'pr')]]),
-      new Map([['worker', BARE_PROJECT]]),
-    );
-    const projectLanes = {
-      projectOf: async (ferret: string) => await stored.projectOf(ferret),
-      laneSet: async (projectId: BoardProjectId) => (proposedYet ? await stored.laneSet(projectId) : null),
-      repoOrder: async () => [],
-    };
-    const subject = new FerretTasks({
-      board: new BoardService(world({ lanes: projectLanes })),
-      lanes: projectLanes,
-      starts: { projectForStart: async () => BARE_PROJECT },
-      switches: { isOn: async () => true },
-      proposer: {
-        propose: async (projectId, ferret) => {
-          proposals.push([projectId, ferret]);
-          proposedYet = true;
-          return lanes(BARE_PROJECT, 'pr');
-        },
-      },
-      projects: { nameOf: async projectId => NAMES[projectId] ?? projectId },
-      focus: new FakeFocus(),
-      diagnostics: { warn: () => undefined },
-      bin: 'fy',
-    });
-
-    // Act
-    const opened = await subject.open({ ferret: 'worker', brief: 'write notes' });
-
-    // Assert
-    should(proposals).deepEqual([[BARE_PROJECT, 'worker']]);
-    should(opened.card?.projectId).equal(BARE_PROJECT);
-    should(opened.notes).deepEqual(['Notes had no lanes, so they were proposed for the owner to confirm (an ask).']);
-  });
-
-  it('should fall back to the Unfiled board, saying how to move the card, when proposing fails', async () => {
-    // Arrange
-    const quiet = build({ projects: { worker: BARE_PROJECT } });
-    const failing = build({ projects: { worker: BARE_PROJECT }, proposed: 'fail' });
-
-    // Act
-    const opened = await quiet.subject.open({ ferret: 'worker', brief: 'write notes' });
-    const afterFailure = await failing.subject.open({ ferret: 'worker', brief: 'write notes' });
-
-    // Assert
-    const hint =
-      'Notes has no lanes yet, so the task is on the Unfiled board: propose them with `fy board lanes propose --template <template>`, then refile the task to Notes.';
-    should(opened.card?.projectId).equal(UNFILED_PROJECT_ID);
-    should(opened.notes).deepEqual([hint]);
-    should(quiet.warnings).deepEqual([`&F1: ${hint}`]);
-    should(afterFailure.card?.projectId).equal(UNFILED_PROJECT_ID);
-    should(failing.warnings[0]).equal('could not propose lanes for Notes: the lane store is read-only');
-  });
-
   it('should put the card of a start on the Unfiled board on the board of the repository it registers', async () => {
     // Arrange
     const adopted: string[] = [];
-    const adoption = (proposed: boolean): FerretTasksPorts['adoption'] => ({
-      adopt: async (ferret, proposer) => {
-        adopted.push(`${ferret}:${proposer ?? ferret}`);
-        return { projectId: OTHER_PROJECT, proposed };
+    const adoption = (): FerretTasksPorts['adoption'] => ({
+      adopt: async ferret => {
+        adopted.push(ferret);
+        return { projectId: OTHER_PROJECT };
       },
     });
-    const fresh = build({ projects: { worker: UNFILED_PROJECT_ID }, adoption: adoption(true) });
-    const known = build({ projects: { worker: UNFILED_PROJECT_ID }, adoption: adoption(false) });
+    const fresh = build({ projects: { worker: UNFILED_PROJECT_ID }, adoption: adoption() });
 
     // Act
     const opened = await fresh.subject.open({ ferret: 'worker', brief: 'write notes' });
-    const again = await known.subject.open({ ferret: 'worker', brief: 'write notes' });
 
     // Assert
-    should(adopted).deepEqual(['worker:worker', 'worker:worker']);
+    should(adopted).deepEqual(['worker']);
     should(opened.card?.projectId).equal(OTHER_PROJECT);
-    should(opened.notes).deepEqual([
-      'Home was registered as a project, so the task is on its board; its lanes were proposed for the owner to confirm (an ask).',
-    ]);
-    should(again.notes).deepEqual(['Home was registered as a project, so the task is on its board.']);
-    should(fresh.proposals).be.empty();
+    should(opened.notes).deepEqual(['Home was registered as a project, so the task is on its board.']);
   });
 
   it('should keep a start on its board when registering does nothing or fails, and never ask for a filed one', async () => {
@@ -1206,10 +1090,10 @@ describe('a session started with a brief', () => {
 });
 
 describe("a ferret's done on the board", () => {
-  it('should note it and move the card, and tell nobody: the done reaches the lead through fy wait', async () => {
+  it('should note it on the card, and tell nobody: the done reaches the lead through fy wait', async () => {
     // Arrange
     const { subject, ports, focus, warnings } = build({
-      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', laneId: 'implement', workflow: 'quick' })],
+      cards: [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', laneId: 'implement' })],
     });
     focus.focused.set('child', { id: 'F2' });
 
@@ -1217,9 +1101,8 @@ describe("a ferret's done on the board", () => {
     const outcome = await subject.signalled('child', 'shipped it');
 
     // Assert
-    should(outcome?.moved?.id).equal('review');
-    should(stored(ports, 'F2').laneId).equal('review');
-    should(stored(ports, 'F2').history.map(event => event.type)).containDeep(['note', 'moved']);
+    should(outcome?.task.id).equal('F2');
+    should(stored(ports, 'F2').history.map(event => event.type)).containEql('note');
     should(warnings).be.empty();
   });
 

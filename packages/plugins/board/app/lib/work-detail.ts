@@ -54,6 +54,13 @@ const joined = (parts: readonly string[], none: string): string => (parts.length
 export const triageView = (work: WorkBlock | undefined): TriageView | null => {
   const record: TriageRecord | undefined = work?.triage;
   if (work === undefined || record === undefined) return null;
+  // A quick start (a ferret began on a task nobody triaged) has no triage to show: the six answers are the Board's own minimum.
+  if (record.quick === true)
+    return {
+      facts: [{ label: 'Started', value: 'without triage: no spec step, and a merged pull request builds it' }],
+      questions: [],
+      assumptions: [],
+    };
   const facts: FactRow[] = [
     { label: 'Clarity', value: BUCKET_TEXT[clarityBucket(record.clarity)] },
     { label: 'Size', value: record.size },

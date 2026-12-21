@@ -799,14 +799,14 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'secure_paste',
     description:
-      'Paste sealed:<name> into your terminal or a page field, or save it as a secret, once allowed; then input_wait.',
+      "Paste sealed:<name> into your terminal or a page field, save it as a secret, or save it onto an account, once allowed; then input_wait (an account save is the owner's tap: ask again to learn where it stands).",
     inputSchema: object(
       {
         handle: { type: 'string' },
         to: {
           type: 'object',
           description:
-            '{"kind":"terminal","name":"dev"}, {"kind":"browser","name":"app","ref":"e3"} or {"kind":"secret","name":"VERCEL_TOKEN","scope":"project"} (scope: machine, project or ferret, default your project else the machine; name may be left out for a page copy of a known site)',
+            '{"kind":"terminal","name":"dev"}, {"kind":"browser","name":"app","ref":"e3"} or {"kind":"secret","name":"VERCEL_TOKEN","scope":"project"} (scope: machine, project or ferret, default your project else the machine; name may be left out for a page copy of a known site), or {"kind":"account","account":"STRIPE","field":"API key"} (a field on an account your project uses) or {"kind":"account","name":"Stripe"} (a NEW API key account for the copy\'s site)',
         },
         prompt: { type: 'string' },
       },

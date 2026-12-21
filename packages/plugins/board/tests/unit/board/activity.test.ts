@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import type { Task, TaskEvent, Lane, PrLink } from '../../../contract/index.ts';
+import type { Task, TaskEvent, PrLink } from '../../../contract/index.ts';
 import should from 'should';
 import {
   ACTIVE_WINDOW_MS,
@@ -12,10 +12,9 @@ import {
   LivenessActivityDeriver,
   presenceOf,
   type FerretRoster,
-  staleAfterMsOf,
   strongSignalAt,
 } from '../../../daemon/lib/board/index.ts';
-import { boardTask, FakeSessions, lanes, liveSession, MACHINE, NOW, PROJECT, rosterOf } from './support.ts';
+import { boardTask, FakeSessions, liveSession, MACHINE, NOW, rosterOf } from './support.ts';
 
 const NOW_MS = Date.parse(NOW);
 const MINUTE = 60_000;
@@ -23,25 +22,23 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const ago = (ms: number): string => new Date(NOW_MS - ms).toISOString();
 
-const laneSets = new Map([[PROJECT, lanes(PROJECT)]]);
-
 const created = (at: string, ferret = 'lead'): TaskEvent => ({
   seq: 1,
   at,
   actor: { kind: 'ferret', name: ferret, ferret },
   type: 'created',
-  laneId: 'todo',
+  laneId: 'new',
 });
 
 /** A task created (and last touched) `age` ago. */
 const aged = (age: number, overrides: Partial<Task> = {}): Task =>
   boardTask({ createdAt: ago(age), history: [created(ago(age))], ...overrides });
 
-const inputsFor = (
-  tasks: readonly Task[],
-  asks: ReadonlyMap<string, TaskAsks> = new Map(),
-  sets: ActivityInputs['laneSets'] = laneSets,
-): ActivityInputs => ({ cards: tasks, index: new BoardIndex(tasks, MACHINE), laneSets: sets, asks });
+const inputsFor = (tasks: readonly Task[], asks: ReadonlyMap<string, TaskAsks> = new Map()): ActivityInputs => ({
+  cards: tasks,
+  index: new BoardIndex(tasks, MACHINE),
+  asks,
+});
 
 const everyoneIdle = rosterOf(['lead', 'child', 'grandchild'].map(id => liveSession(id)));
 
@@ -100,25 +97,15 @@ describe('session presence and work', () => {
 });
 
 describe('stale thresholds', () => {
-  const lane = (overrides: Partial<Lane>): Lane => ({ id: 'x', name: 'X', category: 'active', ...overrides });
+  const at = (stage: NonNullable<Task['work']>['stage'], overrides: Partial<Task> = {}) =>
+    taskStaleAfterMs(boardTask({ work: { kind: 'make', stage }, ...overrides }));
 
-  it('should prefer the lane, never stale a release wait, verify or closed, and default by category', () => {
-    // Assert
-    should(staleAfterMsOf(lane({ staleAfter: '30m' }))).equal(30 * MINUTE);
-    should(staleAfterMsOf(lane({ category: 'shipped', enterOn: ['release.published'] }))).be.null();
-    should(staleAfterMsOf(lane({ category: 'shipped', enterOn: ['pr.merged'] }))).equal(3 * DAY);
-    should(staleAfterMsOf(lane({ category: 'backlog' }))).equal(3 * DAY);
-    should(staleAfterMsOf(lane({ category: 'active' }))).equal(2 * HOUR);
-    should(staleAfterMsOf(lane({ category: 'review' }))).equal(DAY);
-    should(staleAfterMsOf(lane({ category: 'verify' }))).be.null();
-    should(staleAfterMsOf(lane({ category: 'closed' }))).be.null();
-  });
-
-  it("should read a card's threshold from its lane, and none for lanes this build does not know", () => {
-    // Assert
-    should(taskStaleAfterMs(boardTask({ laneId: 'implement' }), { laneSets })).equal(2 * HOUR);
-    should(taskStaleAfterMs(boardTask({ laneId: 'gone' }), { laneSets })).be.null();
-    should(taskStaleAfterMs(boardTask(), { laneSets: new Map() })).be.null();
+  it('should read a task threshold from the category of its lane, and never stale a verify or closed one', () => {
+    should(at('triage')).equal(3 * DAY);
+    should(at('work', { assignee: 'child' })).equal(2 * HOUR);
+    should(at('built')).equal(3 * DAY);
+    should(at('proven')).be.null();
+    should(at('done')).be.null();
   });
 });
 
@@ -206,7 +193,7 @@ describe('last touched', () => {
 
   it('should make the parent active while any descendant works', () => {
     // Arrange
-    const parent = aged(DAY, { id: 'F1', laneId: 'implement' });
+    const parent = aged(DAY, { id: 'F1', laneId: 'doing' });
     const child = aged(DAY, { id: 'F2', parent: { id: 'F1' }, assignee: 'child' });
     const roster = rosterOf([
       liveSession('lead'),
@@ -254,7 +241,7 @@ describe('two sessions on one card', () => {
 describe('the activity state', () => {
   it('should be active within two minutes of a strong signal, and idle after', () => {
     // Arrange
-    const tasks = [aged(HOUR, { id: 'F1', laneId: 'implement' }), aged(HOUR, { id: 'F2', laneId: 'implement' })];
+    const tasks = [aged(HOUR, { id: 'F1', laneId: 'doing' }), aged(HOUR, { id: 'F2', laneId: 'doing' })];
     const roster = rosterOf([
       liveSession('lead', { focusCard: { id: 'F1' }, lastTranscriptAt: ago(ACTIVE_WINDOW_MS) }),
       liveSession('child', { focusCard: { id: 'F2' }, lastTranscriptAt: ago(ACTIVE_WINDOW_MS + 1) }),
@@ -287,20 +274,20 @@ describe('the activity state', () => {
     const activity = derive(tasks, everyoneIdle, asks);
 
     // Assert
-    should(['F1', 'F2', 'F3', 'F4'].map(id => activity.get(id)?.activity)).eql(['idle', 'idle', 'idle', 'stale']);
+    should(['F1', 'F2', 'F3', 'F4'].map(id => activity.get(id)?.activity)).eql(['idle', 'idle', 'stale', 'stale']);
   });
 
-  it("should go stale past its lane's threshold, never in verify, a release wait, closed or dropped", () => {
+  it("should go stale past its lane's threshold, never in verify, closed or dropped", () => {
     // Arrange
     const tasks = [
-      aged(4 * DAY, { id: 'F1', laneId: 'todo' }),
-      aged(DAY, { id: 'F2', laneId: 'todo' }),
-      aged(3 * HOUR, { id: 'F3', laneId: 'implement' }),
-      aged(30 * DAY, { id: 'F4', laneId: 'tested' }),
-      aged(30 * DAY, { id: 'F5', laneId: 'released' }),
-      aged(30 * DAY, { id: 'F6', laneId: 'closed' }),
+      aged(4 * DAY, { id: 'F1', laneId: 'new' }),
+      aged(DAY, { id: 'F2', laneId: 'new' }),
+      aged(3 * HOUR, { id: 'F3', laneId: 'doing', assignee: 'lead' }),
+      aged(30 * DAY, { id: 'F4', laneId: 'proving' }),
+      aged(30 * DAY, { id: 'F5', laneId: 'built' }),
+      aged(30 * DAY, { id: 'F6', laneId: 'done' }),
       aged(30 * DAY, { id: 'F7', dropped: { reason: 'no', at: ago(DAY) } }),
-      aged(4 * DAY, { id: 'F8', laneId: 'merged' }),
+      aged(4 * DAY, { id: 'F8', laneId: 'built' }),
     ];
 
     // Act
@@ -312,78 +299,11 @@ describe('the activity state', () => {
       'idle',
       'stale',
       'idle',
-      'idle',
+      'stale',
       'idle',
       'idle',
       'stale',
     ]);
-  });
-
-  it('should never be stale on a board whose lanes this build does not know', () => {
-    // Act
-    const activity = deriveActivities(inputsFor([aged(30 * DAY)], new Map(), new Map()), everyoneIdle, NOW_MS);
-
-    // Assert
-    should(activity.get('F1')?.activity).equal('idle');
-  });
-
-  it('should orphan an active or review card whose ferret is gone and that has no live descendant', () => {
-    // Arrange
-    const roster = rosterOf([liveSession('lead'), liveSession('done', { status: 'stopped' })], ['damaged']);
-    const tasks = [
-      aged(MINUTE, { id: 'F1', laneId: 'implement', assignee: 'done' }),
-      aged(MINUTE, { id: 'F2', laneId: 'review', assignee: 'pruned' }),
-      aged(MINUTE, { id: 'F3', laneId: 'implement', assignee: 'done' }),
-      aged(MINUTE, { id: 'F4', parent: { id: 'F3' }, assignee: 'lead' }),
-      aged(MINUTE, { id: 'F5', laneId: 'implement', assignee: 'damaged' }),
-      aged(4 * DAY, { id: 'F6', laneId: 'todo', assignee: 'done' }),
-      aged(MINUTE, {
-        id: 'F7',
-        laneId: 'implement',
-        assignee: 'done',
-        blocked: { on: 'external', reason: 'vendor', since: NOW },
-      }),
-      aged(MINUTE, { id: 'F8', laneId: 'implement', assignee: 'done' }),
-      aged(MINUTE, {
-        id: 'F9',
-        parent: { id: 'F8' },
-        assignee: 'lead',
-        dropped: { reason: 'no', at: NOW },
-      }),
-    ];
-
-    // Act
-    const activity = derive(tasks, roster);
-
-    // Assert
-    should(['F1', 'F2', 'F3', 'F5', 'F6', 'F7', 'F8'].map(id => activity.get(id)?.activity)).eql([
-      'orphaned',
-      'orphaned',
-      'idle',
-      'idle',
-      'stale',
-      'orphaned',
-      'orphaned',
-    ]);
-  });
-
-  it('should orphan a card whose only child is an unassigned Todo card, but not one with an assigned or started child', () => {
-    // Arrange — the lead owns every task and is alive; the reviewer finished.
-    const roster = rosterOf([liveSession('lead'), liveSession('reviewer', { status: 'stopped' })]);
-    const tasks = [
-      aged(MINUTE, { id: 'F1', laneId: 'review', assignee: 'reviewer' }),
-      aged(MINUTE, { id: 'F2', parent: { id: 'F1' } }),
-      aged(MINUTE, { id: 'F3', laneId: 'review', assignee: 'reviewer' }),
-      aged(MINUTE, { id: 'F4', parent: { id: 'F3' }, assignee: 'lead' }),
-      aged(MINUTE, { id: 'F5', laneId: 'review', assignee: 'reviewer' }),
-      aged(MINUTE, { id: 'F6', parent: { id: 'F5' }, laneId: 'implement' }),
-    ];
-
-    // Act
-    const activity = derive(tasks, roster);
-
-    // Assert
-    should(['F1', 'F3', 'F5'].map(id => activity.get(id)?.activity)).eql(['orphaned', 'idle', 'idle']);
   });
 
   it('should read active before waiting', () => {

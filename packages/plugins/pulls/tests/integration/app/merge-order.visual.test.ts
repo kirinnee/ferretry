@@ -97,15 +97,55 @@ const noSideways = async (tab: Page) =>
     await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth),
     'no sideways scroll',
   ).toBeLessThanOrEqual(0);
-/** On a phone every control keeps a touch-sized target (the design system's `min-h-control`); a desktop is denser. */
+/** On a phone every control keeps a touch-sized target (the design system's `min-h-control`, 44 px); a desktop is denser. */
 const tall = async (tab: Page, variant: (typeof VARIANTS)[number]) => {
   if (!variant.phone) return;
   expect(
     await tab.evaluate(() =>
-      [...document.querySelectorAll('button')].every(button => button.getBoundingClientRect().height >= 36),
+      [...document.querySelectorAll('button')].every(button => button.getBoundingClientRect().height >= 44),
     ),
     'controls keep their height',
   ).toBe(true);
+};
+/** No sentence is cut off: the order text and its box are as wide as what they hold, and the whole bar stays inside the viewport. */
+const unclipped = async (tab: Page) =>
+  expect(
+    await tab.evaluate(() =>
+      [...document.querySelectorAll('[data-merge-order], [data-merge-order] *')].every(
+        node => node.scrollWidth <= node.clientWidth + 1 && node.getBoundingClientRect().right <= innerWidth + 1,
+      ),
+    ),
+    'nothing is clipped',
+  ).toBe(true);
+/** What the render check reports: the smallest control, the sentence, and the shot (printed so a remote run's log carries it). */
+const measured = async (tab: Page, variant: (typeof VARIANTS)[number], state: string) => {
+  const found = await tab.evaluate(() => ({
+    smallest: Math.min(
+      ...[...document.querySelectorAll('button')].map(button => button.getBoundingClientRect().height),
+    ),
+    words: (document.querySelector('[data-merge-order]') as HTMLElement | null)?.innerText.length ?? 0,
+    height: (document.querySelector('[data-merge-scene]') as HTMLElement).getBoundingClientRect().height,
+  }));
+  process.stderr.write(
+    `MEASURE ${variant.name} ${state} smallest-button=${String(Math.round(found.smallest))}px words=${String(found.words)} chars bar-height=${String(Math.round(found.height))}px\n`,
+  );
+};
+/** A small JPEG of the bar (`<viewport>-<theme>-<state>.jpg` in `FY_MERGE_SHOTS_DIR`), small enough for a run on a server to hand back. */
+const inline = async (tab: Page, variant: (typeof VARIANTS)[number], state: string) => {
+  if (shotsDir === '') return;
+  // Let the button's colour transition finish: a shot taken straight after a click shows it half-way, which looks disabled.
+  await tab.mouse.move(0, 0);
+  await tab.waitForTimeout(400);
+  const box = await tab.locator('[data-merge-scene]').boundingBox();
+  if (box === null) return;
+  const clip = { x: 0, y: Math.max(0, box.y - 8), width: variant.width, height: Math.ceil(box.height) + 16 };
+  await tab.screenshot({
+    path: join(shotsDir, `${variant.name}-${state}.jpg`),
+    type: 'jpeg',
+    quality: 60,
+    scale: 'css',
+    clip,
+  });
 };
 
 describe('the merge bar and the project’s repo order', () => {
@@ -127,6 +167,35 @@ describe('the merge bar and the project’s repo order', () => {
         expect(held.problems).toEqual([]);
       } finally {
         await held.context.close();
+      }
+      for (const kind of ['task', 'task-more'] as const) {
+        const tasked = await open(variant, kind);
+        try {
+          const words = await tasked.tab.locator('[data-merge-order]').innerText();
+          if (kind === 'task') expect(words).toContain('&F2 waits on &F1 (stack-after)');
+          else {
+            expect(words).toContain('and 22 more');
+            expect(words).toContain('fy task merge-gate');
+            expect(words.length).toBeLessThanOrEqual(1_100);
+          }
+          expect(await tasked.tab.locator('[data-merge-button]').innerText()).toContain('Merge anyway as @octo-fake…');
+          await noSideways(tasked.tab);
+          await unclipped(tasked.tab);
+          await tall(tasked.tab, variant);
+          await measured(tasked.tab, variant, kind);
+          await shot(tasked.tab, variant, `5-${kind}`);
+          await inline(tasked.tab, variant, kind);
+          await tasked.tab.locator('[data-merge-button]').click();
+          await tasked.tab.waitForSelector('[data-merge-cancel]');
+          await noSideways(tasked.tab);
+          await unclipped(tasked.tab);
+          await tall(tasked.tab, variant);
+          await measured(tasked.tab, variant, `${kind}-asking`);
+          await inline(tasked.tab, variant, `${kind}-asking`);
+          expect(tasked.problems).toEqual([]);
+        } finally {
+          await tasked.context.close();
+        }
       }
       const queue = await open(variant, 'queue-held');
       try {

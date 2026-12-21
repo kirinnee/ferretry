@@ -11,6 +11,7 @@ import {
 const request = (more: Record<string, unknown> = {}) => ({
   ferretId: 'f1',
   launch: 1,
+  ledger: 'ledger-1',
   harness: 'claude-code',
   login: 'host',
   folder: 'work',
@@ -28,6 +29,7 @@ function machine(options: { runner?: boolean; folder?: () => FolderNow; signedIn
   const running = new Set<string>();
   const state = {
     startFails: undefined as string | undefined,
+    forgotten: {} as Record<string, number>,
     startThrows: false,
     stuck: false,
     folder: options.folder ?? (() => WORK),
@@ -57,6 +59,7 @@ function machine(options: { runner?: boolean; folder?: () => FolderNow; signedIn
   };
   const ports: StartPorts = {
     ledger: {
+      id: async () => 'ledger-1',
       // As the real one: in the order written, a ferret written again last.
       all: async () => {
         state.reads += 1;
@@ -64,6 +67,7 @@ function machine(options: { runner?: boolean; folder?: () => FolderNow; signedIn
       },
       live: async () =>
         new Map(Object.entries(held).filter(([, entry]) => entry.state === 'starting' || entry.state === 'running')),
+      forgotten: async ferret => state.forgotten[ferret],
       put: async (ferret, entry) => {
         if (state.putFails === entry.state) throw new Error('disk full');
         did.push(`ledger ${ferret} ${entry.state}`);
@@ -190,6 +194,46 @@ describe('what has to be true before anything starts', () => {
   });
 });
 
+describe('a start and a stop are bound to the ledger and the launch the daemon meant', () => {
+  test('a start sent to another ledger than the daemon last read is refused, and nothing is written or run', async () => {
+    const { starts, did } = machine();
+    expect(await starts.start(request({ ledger: 'ledger-0' }))).toEqual({
+      answer: 'refused',
+      reason: 'this machine’s records are not the ones the daemon last read (they were replaced): nothing was started',
+    });
+    expect(did).toEqual([]);
+  });
+
+  test('a start with no ledger named is not a start', async () => {
+    const { starts, did } = machine();
+    const { ledger: _none, ...bare } = request();
+    expect(await starts.start(bare)).toEqual({ answer: 'refused', reason: 'bad request' });
+    expect(did).toEqual([]);
+  });
+
+  test('a stop for another ledger or another launch stops nothing', async () => {
+    const { starts, running } = machine();
+    await starts.start(request({ launch: 2 }));
+    const refused = (reason: string) => ({ answer: 'refused' as const, reason });
+    expect(await starts.stop({ ferretId: 'f1', how: 'now', ledger: 'ledger-0', launch: 2 })).toEqual(
+      refused('this machine’s records are not the ones the daemon last read (they were replaced): nothing was stopped'),
+    );
+    expect(await starts.stop({ ferretId: 'f1', how: 'now', ledger: 'ledger-1', launch: 1 })).toEqual(
+      refused('that is not the launch of this ferret that runs here: nothing was stopped'),
+    );
+    expect(running.has('f1')).toBe(true);
+    expect(await starts.stop({ ferretId: 'f1', how: 'now', ledger: 'ledger-1', launch: 2 })).toEqual({
+      answer: 'done',
+    });
+    expect(running.has('f1')).toBe(false);
+  });
+
+  test('a stop with no ledger and no launch named is not a stop', async () => {
+    const { starts } = machine();
+    expect(await starts.stop({ ferretId: 'f1', how: 'now' })).toEqual({ answer: 'refused', reason: 'bad request' });
+  });
+});
+
 describe('a start happens once', () => {
   test('is on disk before anything can run', async () => {
     const { starts, did } = machine();
@@ -229,9 +273,24 @@ describe('a start happens once', () => {
       answer: 'refused',
       reason: 'this ferret still runs here: stop it first',
     });
-    await starts.stop({ ferretId: 'f1', how: 'now' });
+    await starts.stop({ ferretId: 'f1', how: 'now', ledger: 'ledger-1', launch: 2 });
     expect(await starts.start(request({ launch: 2 }))).toEqual({ answer: 'stopped' });
     expect(await starts.start(request({ launch: 3 }))).toEqual({ answer: 'running' });
+  });
+
+  test('a start whose ended launch was pruned from the ledger is not made again, whatever its body', async () => {
+    const { starts, did, state } = machine();
+    // The ledger no longer holds f1, but remembers that it was asked for launch 2.
+    state.forgotten['f1'] = 2;
+    for (const launch of [1, 2])
+      for (const more of [{}, { prompt: 'something else' }])
+        expect(await starts.start(request({ launch, ...more }))).toEqual({
+          answer: 'refused',
+          reason: 'that start was asked before and has ended here; it is not made again',
+        });
+    expect(did).toEqual([]);
+    expect(await starts.start(request({ launch: 3 }))).toEqual({ answer: 'running' });
+    expect(did).toContain('start f1 in work');
   });
 
   test("a failed start is remembered as failed, with the runner's sentence", async () => {
@@ -345,9 +404,13 @@ describe('stopping', () => {
     const { starts, state, did } = machine();
     await starts.start(request());
     state.folder = () => ({ refused: 'taken back' });
-    expect(await starts.stop({ ferretId: 'f1', how: 'polite' })).toEqual({ answer: 'done' });
-    expect(await starts.stop({ ferretId: 'f1', how: 'polite' })).toEqual({ answer: 'done' });
-    expect(await starts.stop({ ferretId: 'other', how: 'now' })).toEqual({
+    expect(await starts.stop({ ferretId: 'f1', how: 'polite', ledger: 'ledger-1', launch: 1 })).toEqual({
+      answer: 'done',
+    });
+    expect(await starts.stop({ ferretId: 'f1', how: 'polite', ledger: 'ledger-1', launch: 1 })).toEqual({
+      answer: 'done',
+    });
+    expect(await starts.stop({ ferretId: 'other', how: 'now', ledger: 'ledger-1', launch: 1 })).toEqual({
       answer: 'refused',
       reason: 'this machine did not start that ferret',
     });
@@ -360,7 +423,7 @@ describe('stopping', () => {
     let release: () => void = () => undefined;
     state.hold = new Promise<void>(resolve => (release = resolve));
     const starting = starts.start(request());
-    const stopping = starts.stop({ ferretId: 'f1', how: 'now' });
+    const stopping = starts.stop({ ferretId: 'f1', how: 'now', ledger: 'ledger-1', launch: 1 });
     await new Promise(resolve => setTimeout(resolve, 2));
     expect(did.some(line => line.startsWith('stop '))).toBe(false);
     release();
@@ -372,14 +435,18 @@ describe('stopping', () => {
     const { starts, state, held } = machine();
     await starts.start(request());
     state.stuck = true;
-    expect(await starts.stop({ ferretId: 'f1', how: 'now' })).toMatchObject({ answer: 'refused' });
+    expect(await starts.stop({ ferretId: 'f1', how: 'now', ledger: 'ledger-1', launch: 1 })).toMatchObject({
+      answer: 'refused',
+    });
     expect(held.f1?.state).toBe('running');
   });
 
   test('a host that cannot run ferrets says so for one it holds', async () => {
     const world = machine({ runner: false });
     world.held.f1 = { launch: 1, digest: 'd', state: 'running', folder: 'work' };
-    expect(await world.starts.stop({ ferretId: 'f1', how: 'now' })).toMatchObject({ answer: 'refused' });
+    expect(await world.starts.stop({ ferretId: 'f1', how: 'now', ledger: 'ledger-1', launch: 1 })).toMatchObject({
+      answer: 'refused',
+    });
   });
 
   test('stops every ferret of the folders taken back, or all of them, and says which would not end', async () => {
@@ -412,7 +479,7 @@ describe('after the host restarts', () => {
     expect(world.held.gone?.state).toBe('stopped');
     expect(world.held.alive?.state).toBe('running');
     expect(world.did.filter(line => line.startsWith('start '))).toHaveLength(1);
-    expect(await world.starts.launches()).toContainEqual({ ferretId: 'half', launch: 1, state: 'failed' });
+    expect((await world.starts.held()).launches).toContainEqual({ ferretId: 'half', launch: 1, state: 'failed' });
   });
 
   test('a half-made start whose pane will not end stays as it was, and one with no runner is failed', async () => {
@@ -437,12 +504,56 @@ describe('what the daemon is told this machine holds', () => {
     world.held.live = { launch: 1, digest: 'd', state: 'running', folder: 'work' };
     for (let at = 0; at < 205; at += 1)
       world.held[`ended-${at}`] = { launch: 1, digest: 'd', state: 'stopped', folder: 'work' };
-    const told = (await world.starts.launches()).map(entry => entry.ferretId);
+    const told = (await world.starts.held()).launches.map(entry => entry.ferretId);
     expect(told).toHaveLength(201);
     expect(told).toContain('live');
     expect(told).not.toContain('ended-4');
     expect(told).toContain('ended-5');
     expect(told).toContain('ended-204');
+  });
+});
+
+describe('what the daemon is told of a start still on its way', () => {
+  test('a start that arrived and is not in the ledger yet is listed, so it is never read as absent', async () => {
+    const world = machine();
+    let release!: () => void;
+    const waiting = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const folder = world.ports.folder;
+    const starts = createStarts({
+      ...world.ports,
+      folder: async name => {
+        await waiting;
+        return await folder(name);
+      },
+    });
+    const asked = starts.start(request());
+    expect(await starts.held()).toEqual({
+      ledger: 'ledger-1',
+      launches: [{ ferretId: 'f1', launch: 1, state: 'starting' }],
+    });
+    release();
+    await asked;
+    expect((await starts.held()).launches).toEqual([{ ferretId: 'f1', launch: 1, state: 'running' }]);
+  });
+
+  test('a newer launch on its way replaces the ended one it follows, and a refused one leaves the list as it was', async () => {
+    const world = machine();
+    world.held.f1 = { launch: 1, digest: 'd', state: 'stopped', folder: 'work' };
+    const asked = world.starts.start(request({ launch: 2, folder: 'gone', harness: 'codex' }));
+    expect((await world.starts.held()).launches).toEqual([{ ferretId: 'f1', launch: 2, state: 'starting' }]);
+    expect((await asked).answer).toBe('refused');
+    expect((await world.starts.held()).launches).toEqual([{ ferretId: 'f1', launch: 1, state: 'stopped' }]);
+  });
+
+  test('what became of a first message is told with the launch', async () => {
+    const world = machine();
+    world.state.prompt = 'not-typed';
+    await world.starts.start(request());
+    expect((await world.starts.held()).launches).toEqual([
+      { ferretId: 'f1', launch: 1, state: 'running', prompt: 'not-typed' },
+    ]);
   });
 });
 
@@ -498,7 +609,7 @@ describe('one ferret, one thing at a time', () => {
   test('a restart settles only the launch it saw: a newer one started meanwhile is left alone', async () => {
     const world = machine();
     world.held.f1 = { launch: 1, digest: 'd', state: 'starting', folder: 'work' };
-    const stopped = world.starts.stop({ ferretId: 'f1', how: 'now' });
+    const stopped = world.starts.stop({ ferretId: 'f1', how: 'now', ledger: 'ledger-1', launch: 1 });
     const again = world.starts.start(request({ launch: 2 }));
     const settled = world.starts.reconcile();
     expect(await Promise.all([stopped, again, settled])).toEqual([
@@ -517,8 +628,10 @@ describe('one ferret, one thing at a time', () => {
     const starts = createStarts({
       ...world.ports,
       ledger: {
+        id: world.ports.ledger.id,
         all: world.ports.ledger.all,
         live: world.ports.ledger.live,
+        forgotten: world.ports.ledger.forgotten,
         put: async (ferret, entry) => {
           if (fails-- > 0) throw new Error('disk full');
           await put(ferret, entry);

@@ -11,7 +11,7 @@ export type LaneCategory = 'backlog' | 'active' | 'review' | 'shipped' | 'verify
 
 /**
  * One task as the archive's keep rule reads it: who owns and holds it, whether it was dropped, and the category of
- * the lane it sits in as Board resolved it (today's `taskCategory(task, laneSets)`) — `undefined` when the lane
+ * the lane it sits in as Board resolved it — `undefined` when the lane
  * could not be read.
  */
 export interface OpenTaskStanding {

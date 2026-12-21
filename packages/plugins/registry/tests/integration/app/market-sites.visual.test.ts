@@ -111,6 +111,9 @@ describe('marketplace site app', () => {
           await capture(tab, `${name}-add-refused`);
           await tab.locator('[data-site-address]').fill('https://new.example.org');
           await tab.locator('[data-site-add]').click();
+          await tab.locator('[data-will-install]').waitFor();
+          await capture(tab, `${name}-will-install`);
+          await tab.locator('[data-site-confirm]').click();
           await tab.getByText('new.example.org', { exact: true }).waitFor();
           await tab.locator('[data-site-remove]').first().click();
           await capture(tab, `${name}-remove`);

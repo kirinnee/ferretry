@@ -31,6 +31,12 @@ export type ProxyResolution =
 export interface ProxiesApi {
   /** The machine switch in effect (`via: 'off'` by default). */
   machine(): MachineSwitch;
+  /** Resolves the machine choice for one worker launch, including current consent. No policy is sent separately. */
+  workerProxy?(
+    worker: string,
+  ): Promise<{ readonly proxy?: ResolvedProxy; readonly onDown: 'stop' | 'direct'; readonly valid: () => boolean }>;
+  /** Invalidates inherited browsers synchronously when a switch, pool entry or consent changes. */
+  onWorkerProxyChange?(listener: () => void): () => void;
   /** The entry `name`, resolved; `undefined` when the pool has none by that name. */
   resolve(name: string): Promise<ProxyResolution | undefined>;
   /** Every entry of the pool, resolved, in name order. */

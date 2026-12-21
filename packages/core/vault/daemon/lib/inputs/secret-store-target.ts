@@ -5,6 +5,7 @@ import {
   type SecretTarget,
   scopedKey,
 } from '../../../contract/index.ts';
+import type { SecretLimitsAdmin, SecretLimitsSource } from '../secrets/limits.ts';
 import { placeSecret } from './secret-place.ts';
 import type { InputFieldValue, InputTargetPort, ObserveResult, TypeOptions, TypeResult } from './ports.ts';
 
@@ -43,6 +44,8 @@ export class SecretStoreTarget implements InputTargetPort {
     private readonly directory: SecretStoreDirectory,
     /** The project a ferret was started in; absent or throwing is none (`callerOf`'s rule). */
     private readonly projectOf: (ferret: string) => Promise<string | undefined> = async () => undefined,
+    /** Where a secret's host limit is read and written (`config/vault-limits`); absent: no limit is written. */
+    private readonly limits?: SecretLimitsSource & SecretLimitsAdmin,
   ) {}
 
   async observe(sessionId: string, target: InputTarget): Promise<ObserveResult> {
@@ -70,20 +73,82 @@ export class SecretStoreTarget implements InputTargetPort {
     // The place the owner was shown is the place it is written: anything else types nothing.
     if (!placed.ok || !sameScope(scopeFacts(placed.target), expected)) return 'target_changed';
     let outcome: Awaited<ReturnType<SecretStoreDirectory['putIf']>>;
+    const narrowed: { key?: string; before?: readonly string[] } = {};
+    const key = scopedKey(placed.target, target.key);
     try {
-      outcome = await this.directory.putIf(
-        scopedKey(placed.target, target.key),
-        only.text,
-        expected.exists,
-        options?.refuse,
-      );
+      outcome = await this.directory.putIf(key, only.text, expected.exists, async () => {
+        const taken = await options?.refuse?.();
+        if (taken !== undefined) return taken;
+        const sentence = await this.limit(key, options?.limitToHost, narrowed);
+        if (sentence !== undefined) {
+          options?.notSaved?.(sentence);
+          return sentence;
+        }
+        // The config write above was awaited: the copy may have been discarded or have expired meanwhile, so it is asked again
+        // right before the value commits.
+        return await options?.refuse?.();
+      });
     } catch {
       // It failed while writing: the value may or may not be there.
       return 'uncertain';
     }
+    // The limit and the value go together: a replacement that was refused (or did not land) hands the existing secret back the
+    // hosts it had, so a copy that ended mid-write never leaves it narrowed.
+    if (outcome !== 'stored') await this.restore(narrowed, options);
     // A full or unreadable store refused before writing anything: nothing is there, so nothing is uncertain.
     if (outcome === 'refused') return 'guard_refused';
     return outcome === 'stored' ? 'typed' : outcome === 'changed' ? 'target_changed' : 'target_gone';
+  }
+
+  /**
+   * A page copy's value is saved with its source host as its EXACT effective host list, written in the store's own turn
+   * right before the value, so the secret never exists without it. An unrestricted name (new or replaced) is narrowed to
+   * the host, keeping its program limits; a list that already holds the host is narrowed to it (narrowing is free); a list
+   * that does not hold it cannot be narrowed to it and refuses the save, as does a limits service that is absent,
+   * unreadable or throws. A sentence refuses the save; nothing is written.
+   */
+  private async limit(
+    key: string,
+    host: string | undefined,
+    narrowed: { key?: string; before?: readonly string[] },
+  ): Promise<string | undefined> {
+    if (host === undefined) return undefined;
+    if (this.limits === undefined) return LIMIT_UNAVAILABLE;
+    const want = host.toLowerCase();
+    try {
+      const known = this.limits.of(key);
+      if (known.kind === 'unreadable') return LIMIT_UNREADABLE;
+      const hosts = known.limits.hosts;
+      if (hosts.length === 1 && hosts[0]?.toLowerCase() === want) return undefined;
+      if (hosts.length > 0 && !hosts.some(listed => listed.toLowerCase() === want)) return LIMIT_CANNOT_NARROW;
+      const set = await this.limits.set(key, { hosts: [want] });
+      if (set.kind === 'set' && set.result.held.length === 0) {
+        narrowed.key = key;
+        narrowed.before = [...hosts];
+      }
+      return set.kind === 'set' &&
+        set.result.held.length === 0 &&
+        set.result.hosts.length === 1 &&
+        set.result.hosts[0]?.toLowerCase() === want
+        ? undefined
+        : LIMIT_NOT_SET;
+    } catch {
+      return LIMIT_NOT_SET;
+    }
+  }
+
+  /** Puts back the hosts a refused save had narrowed. A widening is the owner's to confirm, so a held one is said, never hidden. */
+  private async restore(
+    narrowed: { key?: string; before?: readonly string[] },
+    options: TypeOptions | undefined,
+  ): Promise<void> {
+    if (this.limits === undefined || narrowed.key === undefined || narrowed.before === undefined) return;
+    try {
+      const back = await this.limits.set(narrowed.key, { hosts: [...narrowed.before] });
+      if (back.kind !== 'set' || back.result.held.length > 0) options?.notSaved?.(LIMIT_NOT_RESTORED);
+    } catch {
+      options?.notSaved?.(LIMIT_NOT_RESTORED);
+    }
   }
 
   private async place(sessionId: string, target: Extract<InputTarget, { readonly kind: 'secret' }>) {
@@ -105,6 +170,15 @@ export class SecretStoreTarget implements InputTargetPort {
     }
   }
 }
+
+const LIMIT_UNREADABLE =
+  "this name's host limit cannot be read, so nothing was saved (fix config/vault-limits for it, then ask again)";
+const LIMIT_CANNOT_NARROW =
+  "this name's host limit does not allow the page this copy came from, so nothing was saved (change its limit in Settings, or pick another name)";
+const LIMIT_UNAVAILABLE = 'the host limit cannot be set right now, so nothing was saved';
+const LIMIT_NOT_RESTORED =
+  "nothing was saved, but this name's host limit was narrowed and could not be put back (check it in Settings)";
+const LIMIT_NOT_SET = "the new secret's host limit could not be set, so nothing was saved";
 
 /** The scope a card's facts carry: nothing for the machine, so a machine secret's facts are exactly what they were. */
 const scopeFacts = (place: SecretTarget): { readonly scope?: 'project' | 'ferret'; readonly scopeId?: string } =>

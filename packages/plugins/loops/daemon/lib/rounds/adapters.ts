@@ -63,14 +63,35 @@ export const factsOf = (view: TaskView): TaskFacts => {
         ? undefined
         : { params: triage.performance.params, mode: triage.performance.mode },
     specMarkdown: work?.spec?.markdown,
+    // The identity of the spec a round was judged under is its Board VERSION and its text: a replacement spec with the same words is a
+    // new spec (the old version's build and proof are history), and a rewrite of the same version is one too.
     specDigest:
-      work?.spec?.markdown === undefined ? undefined : createHash('sha256').update(work.spec.markdown).digest('hex'),
+      work?.spec?.markdown === undefined
+        ? undefined
+        : `${String(work.spec.version)}:${createHash('sha256').update(work.spec.markdown).digest('hex')}`,
     specApproved: work?.spec?.approved !== undefined,
     deadlineMs: deadline === undefined || Number.isNaN(deadline) ? undefined : deadline,
-    prUrl: livePrs(view)[0]?.url,
+    prs: livePrs(view).map(pr => ({
+      url: pr.url,
+      repo: pr.repo,
+      state: pr.state,
+      headRef: pr.headRefName,
+      revision: pr.changesRevision ?? pr.checksRevision,
+    })),
     holder: view.assignee ?? view.owner,
   };
 };
+
+/** The approved spec VERSION a spec digest names (`factsOf` writes the digest as `<version>:<sha-256>`): the one thing the Board checks. */
+const specVersionOf = (digest: string): number => {
+  const version = Number(/^([1-9][0-9]*):/u.exec(digest)?.[1]);
+  if (!Number.isSafeInteger(version)) throw new Error(`the spec digest ${digest.slice(0, 20)} names no spec version`);
+  return version;
+};
+
+/** The Board's round operations, or a throw saying the Board (or its Work half) is not running. */
+const roundWork = (api: BoardApi | undefined): NonNullable<BoardApi['work']> =>
+  present("the Board's Work operations", api?.work);
 
 export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
   return {
@@ -78,9 +99,16 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
       const view = await present('the Board', board()).card(task as never);
       return view === undefined ? undefined : factsOf(view);
     },
-    // The stage move is the Board's E2. Until it is there the runner says so and the lead makes the move.
-    built: async () => ({ moved: false, reason: 'the Board has no stage move yet' }),
-    stage: async () => ({ moved: false, reason: 'the Board has no stage move yet' }),
+    // The outcome is the BOARD's to apply, through its own stage rules (waits, deadline, spec version). A Board that is off, or one
+    // without the round operations, THROWS: the outbox row stays owed and is tried again, never read as "refused".
+    built: async (task, sha, spec) => {
+      const moved = await roundWork(board()).roundPassed(task as never, { sha, specVersion: specVersionOf(spec) });
+      return moved.ok ? { moved: true } : { moved: false, reason: moved.error.message };
+    },
+    stage: async (task, trip) => {
+      const moved = await roundWork(board()).roundTripped(task as never, trip);
+      return moved.ok ? { moved: true } : { moved: false, reason: moved.error.message };
+    },
     note: async (task, by, text) => {
       await board()?.act(by as FerretId, task as never, { action: 'note', text: text.slice(0, 2000) });
     },

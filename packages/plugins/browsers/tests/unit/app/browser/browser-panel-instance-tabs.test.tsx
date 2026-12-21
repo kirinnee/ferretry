@@ -59,7 +59,7 @@ const press = async (selector: string): Promise<void> => {
   await settle();
 };
 
-const open = async () => {
+const open = async (pageState: 'ready' | 'error' = 'ready') => {
   let pages: readonly BrowserPageSummary[] = [KIT, MINE];
   const closed: string[] = [];
   const { client, heard } = recordingClient((route, init) => {
@@ -83,7 +83,8 @@ const open = async () => {
       title: pages[0]?.title,
       pages,
       activePageId: pages[0]?.id,
-      pageState: 'ready',
+      pageState,
+      ...(pageState === 'error' ? { pageError: 'the page did not load' } : {}),
       canGoBack: false,
       canGoForward: false,
     } as unknown as BrowserStatus;
@@ -124,6 +125,21 @@ describe('BrowserPanel instance tabs', () => {
       [key('p2'), 'You', 'running', false],
     ]);
     await page.unmount();
+  });
+
+  test('reads each tab’s status off the panel: idle by default, and a load error is an error on the page on show only', async () => {
+    const quiet = await open();
+    expect(quiet.store.list().map(tab => [tab.key, tab.status, tab.glyph])).toEqual([
+      [key('p1'), 'idle', 'browser'],
+      [key('p2'), 'idle', 'browser'],
+    ]);
+    await quiet.page.unmount();
+    const broken = await open('error');
+    expect(broken.store.list().map(tab => [tab.key, tab.status])).toEqual([
+      [key('p1'), 'error'],
+      [key('p2'), 'idle'],
+    ]);
+    await broken.page.unmount();
   });
 
   test('× on a page a ferret opened asks once; Keep it leaves the tab and the page', async () => {
@@ -168,6 +184,20 @@ describe('BrowserPanel instance tabs', () => {
     expect(dialog()).toBeNull();
     expect(closed).toEqual([]);
     expect(store.list().map(tab => tab.key)).toEqual([key('p2')]);
+    await page.unmount();
+  });
+
+  test('keeps no page switcher of its own: the workspace tab strip is the only list, in the preview and the real browser', async () => {
+    const { store, page } = await open();
+    const inner = (): number =>
+      document.body.querySelectorAll('[data-browser-trigger="pages"], [role="tablist"][aria-label="Chrome pages"]')
+        .length;
+    expect(inner(), 'preview').toBe(0);
+    // Selecting a page takes the surface to the real browser, where the daemon's own page list used to fill the gap.
+    await interact(() => store.select(key('p2')));
+    await settle();
+    expect(browserEngineForSession(scope)).toBe('remote');
+    expect(inner(), 'real browser').toBe(0);
     await page.unmount();
   });
 

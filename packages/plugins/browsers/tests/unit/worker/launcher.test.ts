@@ -358,7 +358,7 @@ describe('the agent browser launcher, with the worker as a process of its own', 
       const [machine, ...rest] = (w.launches[0] ?? '').split(':');
       expect(machine).toBe('mac-mini');
       expect(RemoteBrowserLaunchSchema.parse(JSON.parse(rest.join(':')))).toEqual({
-        v: 1,
+        v: 2,
         identity: 'work',
         viewport: VIEWPORT,
         mode: 'window',
@@ -392,7 +392,7 @@ describe('the agent browser launcher, with the worker as a process of its own', 
 
       const plain = farWorld();
       await (await plain.launcher.launch(VIEWPORT, 'work')).close();
-      expect(plain.options[0]).toEqual({});
+      expect(plain.options[0]?.valid?.()).toBe(true);
       expect(plain.audits).toEqual([]);
     });
 
@@ -405,11 +405,12 @@ describe('the agent browser launcher, with the worker as a process of its own', 
 
       // Assert
       expect(JSON.parse((w.launches[0] ?? '').slice('mac-mini:'.length))).toEqual({
-        v: 1,
+        v: 2,
         identity: 'agent',
         viewport: VIEWPORT,
         mode: 'headless',
         engine: 'chromium',
+        proxy: null,
       });
     });
 

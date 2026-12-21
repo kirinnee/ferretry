@@ -24,6 +24,22 @@ world.topic = topicRead({
     summary(2, { title: 'Ship the topic page this week?', urgency: 3, at: '2026-12-18T08:00:00.000Z' }),
     summary(3, { title: 'Which colour is the health line?', at: '2026-12-18T09:00:00.000Z' }),
     summary(4, { title: 'Old question', state: 'answered', at: '2026-12-10T09:00:00.000Z' }),
+    // The yes to a spec, closed by Board when the spec was approved: Asks keeps it in the dismissed state, the Log must say "approved".
+    summary(6, {
+      title: 'Approve the spec of Pick the colour',
+      state: 'dismissed',
+      closeReason: 'approved',
+      at: '2026-12-08T09:00:00.000Z',
+      closedAt: '2026-12-09T08:00:00.000Z',
+    }),
+    // The owner's own Not now on a spec: Asks keeps it answered (his answer), Board says what came of it; the Log must not say "answered".
+    summary(7, {
+      title: 'Approve the spec of Park the badge work',
+      state: 'answered',
+      closeReason: 'not-now',
+      at: '2026-12-08T06:00:00.000Z',
+      closedAt: '2026-12-09T07:00:00.000Z',
+    }),
     summary(5, { title: 'Approve the spec of Write the topic page spec', at: '2026-12-18T10:30:00.000Z' }),
   ],
 });

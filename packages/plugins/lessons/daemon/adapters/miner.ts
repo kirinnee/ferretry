@@ -1,5 +1,11 @@
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import { DAEMON_ORIGIN, type FerretId, type FerretSummary, type FerretsApi } from '@ferretry/core-ferrets/contract';
+import {
+  hasLocalFolder,
+  DAEMON_ORIGIN,
+  type FerretId,
+  type FerretSummary,
+  type FerretsApi,
+} from '@ferretry/core-ferrets/contract';
 import type { RootsPort } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { LESSONS_MINER_GAP, type LessonsConfig, type RunManifest } from '../../contract/index.ts';
@@ -153,6 +159,7 @@ export class LessonsMiner implements ScanMinerPort {
 
   /** One ferret's words as the extractor reads them; `undefined` when no transcript can be read. */
   private async input(ferret: FerretSummary): Promise<RawSessionInput | undefined> {
+    if (!hasLocalFolder(ferret)) return undefined;
     const page = await this.deps.conversation.transcript(ferret.id, { limit: RECORD_CAP });
     if (!page.ok) return undefined;
     const records: NormalizedRecordLike[] = page.value.messages.map(message => ({
@@ -245,7 +252,7 @@ export class LessonsMiner implements ScanMinerPort {
     const miner = manifest.minerFerrets[0];
     if (miner === undefined) return undefined;
     const summary = await this.deps.ferrets.get(miner as FerretId);
-    if (summary === undefined) return undefined;
+    if (summary?.folder === undefined) return undefined;
     const root = this.deps.roots.root('work', { ferret: summary.id });
     const fenced = root.resolve(minerOutputPath(summary.folder, run));
     if (!fenced.ok || (await root.stat(fenced.value).catch(() => undefined)) === undefined) return undefined;

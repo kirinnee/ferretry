@@ -165,6 +165,8 @@ interface TranscriptErrorEvent extends TranscriptEventMetadata {
 /** The meaning of the token counts is one fact, stated on `TurnUsage`: `inputTokens` is the uncached input only. */
 export interface TranscriptUsageEvent extends TranscriptEventMetadata {
   readonly kind: 'usage';
+  /** Cache capability of the parser: a zero write field does not establish write/retention semantics. */
+  readonly cachePolicy?: 'read-only' | 'write-ttl';
   readonly usage: {
     readonly inputTokens?: number;
     readonly outputTokens?: number;

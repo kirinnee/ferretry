@@ -1,3 +1,4 @@
+import { realClock } from '../support/clock.ts';
 import { describe, expect, test } from 'bun:test';
 import type { AcpRecord } from '../../contract/index.ts';
 import { TranscriptFiles } from '../../daemon/adapters/transcripts.ts';
@@ -34,13 +35,17 @@ describe('CORE-4c-3: the ACP masking calls go through the scope’s sliced textA
     const gauges = { sync: { big: 0, sliced: 0 }, sliced: { big: 0, sliced: 0 } };
     const before: unknown[] = [];
     const after: unknown[] = [];
-    await new TranscriptFiles(appended(before), standIn(gauges.sync, false)).append('a', [tree('end') as AcpRecord]);
-    await new TranscriptFiles(appended(after), standIn(gauges.sliced, true)).append('a', [tree('end') as AcpRecord]);
+    await new TranscriptFiles(realClock, appended(before), standIn(gauges.sync, false)).append('a', [
+      tree('end') as AcpRecord,
+    ]);
+    await new TranscriptFiles(realClock, appended(after), standIn(gauges.sliced, true)).append('a', [
+      tree('end') as AcpRecord,
+    ]);
     expect(after).toEqual(before);
     expect(JSON.stringify(after)).not.toContain(SECRET);
     expect(gauges.sliced.sliced).toBeGreaterThan(0);
 
-    await new TranscriptFiles(appended([]), standIn(gauges.sliced, true)).append('b', [
+    await new TranscriptFiles(realClock, appended([]), standIn(gauges.sliced, true)).append('b', [
       tree('y'.repeat(256 * 1024)) as AcpRecord,
     ]);
     expect(gauges.sliced.big).toBe(0);
@@ -49,6 +54,7 @@ describe('CORE-4c-3: the ACP masking calls go through the scope’s sliced textA
   test('a masker that fails drops the records: nothing unmasked is written', async () => {
     const written: unknown[] = [];
     const files = new TranscriptFiles(
+      realClock,
       { append: async (_f: unknown, entry: unknown) => void written.push(entry) } as never,
       {
         read: async () => {

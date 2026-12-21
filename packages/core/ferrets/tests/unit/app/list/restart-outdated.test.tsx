@@ -21,14 +21,14 @@ const FERRETS: readonly FerretSummary[] = [
     title: 'Busy one',
     mode: 'auto',
     state: 'working',
-    outdated: { sections: ['pack', 'agenda'] },
+    outdated: { reasons: [{ kind: 'harness', words: 'Claude Code was upgraded (2.1.4 → 2.1.9)' }] },
   }),
   summary('idle-1', {
     name: 'maryah',
     title: 'Idle one',
     mode: 'auto',
     state: 'idle',
-    outdated: { sections: ['tools'] },
+    outdated: { reasons: [{ kind: 'model', words: 'model changed to sonnet' }] },
   }),
   summary('fresh-1', { name: 'nem', title: 'Current one', mode: 'auto', state: 'idle' }),
   summary('over-1', {
@@ -36,7 +36,7 @@ const FERRETS: readonly FerretSummary[] = [
     title: 'Over one',
     mode: 'auto',
     state: 'stopped',
-    outdated: { sections: ['tools'] },
+    outdated: { reasons: [{ kind: 'model', words: 'model changed to sonnet' }] },
   }),
 ];
 
@@ -66,10 +66,11 @@ interface Posted {
 const draw = async (
   restart: (() => Promise<RestartResult> | RestartResult) | undefined,
   posted: Posted[] = [],
+  ferrets: readonly FerretSummary[] = FERRETS,
 ): Promise<HTMLElement> => {
   deviceControls().setDeviceControls({ sessionsMode: 'all' });
   window.history.pushState(null, '', '/d/alpha/ferrets');
-  const daemon = listDaemon(FERRETS);
+  const daemon = listDaemon(ferrets);
   const base = daemon.client.call;
   (daemon.client as { call: unknown }).call = async (route: string, init?: { body?: unknown }) => {
     if (route === 'POST /v1/restarts') {
@@ -95,14 +96,12 @@ const mark = (root: ParentNode, id: string): HTMLElement | null =>
   root.querySelector<HTMLElement>(`[data-sbar-session="${id}"] .fy-outdated-mark`);
 
 describe('S-0320 the outdated mark on a ferret row', () => {
-  it('S-0320 marks a live ferret whose instructions are stale, with the sections in its words, and leaves the rest bare', async () => {
+  it('S-0320 marks a live ferret that truly needs a restart, with the reason in its words, and leaves the rest bare', async () => {
     const root = await draw(undefined);
     expect(mark(root, 'busy-1')?.getAttribute('aria-label')).toBe(
-      'Outdated — restart to load new instructions (Pack mode and agenda)',
+      'Needs a restart: Claude Code was upgraded (2.1.4 → 2.1.9)',
     );
-    expect(mark(root, 'idle-1')?.getAttribute('aria-label')).toBe(
-      'Outdated — restart to load new instructions (tools)',
-    );
+    expect(mark(root, 'idle-1')?.getAttribute('aria-label')).toBe('Needs a restart: model changed to sonnet');
     expect(mark(root, 'fresh-1')).toBeNull();
     // A stopped ferret has nothing a restart can fix: no mark.
     expect(mark(root, 'over-1')).toBeNull();
@@ -117,6 +116,22 @@ describe('S-0320 Restart outdated (N) in the list ⋯ menu', () => {
     expect(button.getAttribute('aria-label')).toContain('2 outdated');
     await click(button, 'the options button');
     expect(menuItem()?.textContent).toContain('Restart outdated (2)');
+  });
+
+  it('reads "99+" past 99, flush to the top edge so the dots stay clear, the full count in its accessible name', async () => {
+    const many = Array.from({ length: 101 }, (_, at) =>
+      summary(`m-${at}`, {
+        name: `n${at}`,
+        title: `Many ${at}`,
+        mode: 'auto',
+        state: 'idle',
+        outdated: { reasons: [{ kind: 'model', words: 'model changed to sonnet' }] },
+      }),
+    );
+    const root = await draw(undefined, [], many);
+    const button = must(options(root), 'the list options button');
+    expect(button.querySelector('[data-sbar-options-badge]')?.textContent).toBe('99+');
+    expect(button.getAttribute('aria-label')).toContain('101 outdated');
   });
 
   it('S-0320 presses once with scope outdated; idle ones restart now and busy ones queue, said in a line, and the marks follow', async () => {

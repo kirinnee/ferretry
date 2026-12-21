@@ -10,6 +10,7 @@ import {
   type PackTableLimits,
   packMembers,
   packRowState,
+  readPackFacts,
   readPackTable,
 } from '../../../daemon/lib/table.ts';
 
@@ -334,7 +335,8 @@ describe('readPackTable', () => {
     );
     let inFlight = 0;
     let peak = 0;
-    const limits: PackTableLimits = { concurrency: 2, excerptRows: 4, endedRows: 0, textBytes: 25, rowBytes: 20 };
+    // The root's own report ('line of lead', 12 bytes) is the first row and the first bytes: 1 + 4 rows, 12 + 25 bytes.
+    const limits: PackTableLimits = { concurrency: 2, excerptRows: 5, endedRows: 0, textBytes: 37, rowBytes: 20 };
     const texts: Record<string, string> = {
       h0: 'short',
       h1: 'x'.repeat(21),
@@ -372,5 +374,95 @@ describe('readPackTable', () => {
       undefined,
     ]);
     should(PACK_TABLE_LIMITS).containEql({ concurrency: 4, excerptRows: 64, endedRows: 8 });
+  });
+});
+
+describe('the asked ferret’s own report counts against the same limits as everyone’s', () => {
+  const helper = (id: string, extra: Partial<FerretSummary> = {}) =>
+    ferret(id, { parent: 'lead' as FerretSummary['id'], ...extra });
+  const note = (text: string): readonly SitrepLine[] => [{ kind: 'note', text, at: at(1) }];
+
+  it('should mask at most excerptRows reports, the root’s included, on a saturated table', async () => {
+    const helpers = Array.from({ length: 100 }, (_, index) => helper(`h${String(index).padStart(3, '0')}`));
+    const masked: number[] = [];
+    const table = await readPackTable({
+      root: ROOT,
+      ferrets: helpers,
+      sitrep: async id => ({ lines: note(`report of ${id}`), blockers: 0 }),
+      redact: async texts => {
+        masked.push(texts.length);
+        return texts;
+      },
+      nowMs: NOW,
+    });
+    should(masked).eql([PACK_TABLE_LIMITS.excerptRows]);
+    should(table.self?.last?.text).equal('report of lead');
+    should([table.self, ...table.rows].filter(row => row?.last !== undefined)).have.length(
+      PACK_TABLE_LIMITS.excerptRows,
+    );
+    should(table.rows[PACK_TABLE_LIMITS.excerptRows - 2]?.last).not.be.undefined();
+    should(table.rows[PACK_TABLE_LIMITS.excerptRows - 1]?.last).be.undefined();
+  });
+  it('should charge the root’s bytes against the table’s byte budget, root first', async () => {
+    const limits: PackTableLimits = { concurrency: 2, excerptRows: 10, endedRows: 2, textBytes: 30, rowBytes: 20 };
+    const sizes: number[] = [];
+    const table = await readPackTable(
+      {
+        root: ROOT,
+        ferrets: [helper('a'), helper('b'), helper('c')],
+        sitrep: async id => ({ lines: note(id === 'lead' ? 'r'.repeat(20) : 'x'.repeat(10)), blockers: 0 }),
+        redact: async texts => {
+          sizes.push(...texts.map(text => new TextEncoder().encode(text).length));
+          return texts;
+        },
+        nowMs: NOW,
+      },
+      limits,
+    );
+    should(sizes.reduce((sum, size) => sum + size, 0)).be.belowOrEqual(limits.textBytes);
+    should(sizes).eql([20, 10]);
+    should(table.rows.map(row => row.last !== undefined)).eql([true, false, false]);
+    should(table.self?.last).not.be.undefined();
+  });
+  it('should list an ended root as an ended report, ahead of the ended helpers', async () => {
+    const limits: PackTableLimits = { concurrency: 2, excerptRows: 10, endedRows: 1, textBytes: 1_000, rowBytes: 100 };
+    const ended = ferret('lead', { role: 'lead', state: 'stopped', stateAt: at(5) });
+    const table = await readPackTable(
+      {
+        root: ended,
+        ferrets: [helper('gone', { state: 'stopped', stateAt: at(5) }), helper('live')],
+        sitrep: async id => ({ lines: note(`report of ${id}`), blockers: 0 }),
+        redact: async texts => texts,
+        nowMs: NOW,
+      },
+      limits,
+    );
+    should(table.self?.last?.text).equal('report of lead');
+    should(table.rows.find(row => row.id === 'live')?.last).not.be.undefined();
+    should(table.rows.find(row => row.id === 'gone')?.last).be.undefined();
+  });
+});
+
+describe('readPackFacts', () => {
+  it('should read only the members and their sitreps: no model, no figures, no redaction', async () => {
+    const root = ferret('lead', { role: 'lead' });
+    const read: string[] = [];
+    const facts = await readPackFacts({
+      root,
+      ferrets: [
+        root,
+        ferret('a', { parent: 'lead' as FerretSummary['id'] }),
+        ferret('b', { parent: 'lead' as FerretSummary['id'] }),
+      ],
+      sitrep: async id => {
+        read.push(id);
+        if (id === 'b') throw new Error('gone');
+        return { lines: [], blockers: 1 };
+      },
+      nowMs: NOW,
+    });
+    should(facts.members.map(member => member.ferret.id)).eql(['lead', 'a', 'b']);
+    should(facts.sitreps).eql([{ lines: [], blockers: 1 }, { lines: [], blockers: 1 }, undefined]);
+    should(read.sort()).eql(['a', 'b', 'lead']);
   });
 });

@@ -19,10 +19,6 @@
  * The task is written after the session's record and before its agent launches, so the agent's first turn
  * already has its focus task, and a start refused earlier leaves no task behind. **A board failure never
  * fails a start**: the session starts, and what could not be done is said (`notes`) instead.
- *
- * A project with no lanes yet gets the inferred template PROPOSED (unconfirmed, one agenda choice for the
- * owner) and the task lands on its real board; only when proposing fails does it go on the Unfiled board,
- * with a note saying how to move it.
  */
 import { taskTitleFor, deriveTaskTitle } from './task-title.ts';
 import {
@@ -37,11 +33,11 @@ import {
   type TaskRef,
   UNFILED_PROJECT_ID,
 } from '../../../contract/index.ts';
-import type { BoardSwitchReader } from '../lanes/board-switch.ts';
+import type { BoardSwitchReader } from '../projects/board-switch.ts';
 import { effectiveAssignee } from './authority.ts';
 import { BoardError } from './errors.ts';
 import { taskCategory } from './graph.ts';
-import type { BoardDiagnostics, LaneProposer, LaneSetSource, ProjectAdopter, FerretFocus } from './ports.ts';
+import type { BoardDiagnostics, ProjectBoards, ProjectAdopter, FerretFocus } from './ports.ts';
 import type { BoardService, TaskHolders, SignalDoneOutcome } from './service.ts';
 import { clip } from './signal-done.ts';
 
@@ -73,17 +69,19 @@ export interface FerretTasksPorts {
     | 'requireHandOver'
     | 'handOver'
     | 'assignForOwner'
-    | 'trigger'
     | 'mayAdoptUnder'
   >;
-  readonly lanes: LaneSetSource;
+  /** A task nobody triaged takes the quick path when a ferret starts on it (`WorkService.quickStart`). */
+  readonly work: {
+    quickStart(id: TaskId, caller: { readonly kind: 'ferret'; readonly ferret: string }): Promise<Task | null>;
+  };
+  readonly projectBoards: ProjectBoards;
   /** The board a session about to start in a folder will work on, for a `fy new --cwd` (`FerretProjects`). */
   readonly starts: {
     projectForStart(start: { readonly cwd: string; readonly parent?: string }): Promise<BoardProjectId>;
   };
   /** Whether a board is on: a start on a board that is off makes no task of its own. */
   readonly switches: BoardSwitchReader;
-  readonly proposer: LaneProposer;
   /** Registers the repository of a session on the Unfiled board, so its task goes on that project's board. */
   readonly adoption?: ProjectAdopter;
   readonly projects: BoardProjectNames;
@@ -217,7 +215,6 @@ const startRequest = (fields: {
   terms: [],
   brief: clip(fields.brief, MAX_TASK_BRIEF_LENGTH),
   howToTest: '',
-  workflow: 'quick',
   parent: fields.parent,
   assignee: fields.assignee,
   dependsOn: [],
@@ -248,7 +245,7 @@ export class FerretTasks {
     try {
       if (request.card !== undefined) return await this.existingCard(lead, request.card);
       const title = taskTitle(request.name, request.brief);
-      const projectId = inLeadFolder ? await this.ports.lanes.projectOf(lead) : undefined;
+      const projectId = inLeadFolder ? await this.ports.projectBoards.projectOf(lead) : undefined;
       const project = projectId === undefined ? undefined : await this.ports.projects.nameOf(projectId);
       const twin = projectId === undefined ? undefined : await this.twinOf(lead, projectId, title);
       if (twin !== undefined) {
@@ -271,7 +268,7 @@ export class FerretTasks {
       const childBoard =
         projectId ??
         (cwd === undefined
-          ? await this.ports.lanes.projectOf(lead)
+          ? await this.ports.projectBoards.projectOf(lead)
           : await this.ports.starts.projectForStart({ cwd, parent: lead }));
       if (!(await this.licensed(childBoard, parent))) {
         const name = project ?? (await this.ports.projects.nameOf(childBoard));
@@ -358,17 +355,22 @@ export class FerretTasks {
     const { cards: tasks } = await this.ports.board.snapshotOf([id]);
     const task = tasks.find(each => each.id === id);
     if (task === undefined) return { refusal: `there is no task ${formatTaskRef({ id })} on this machine`, notes: [] };
+    try {
+      await this.ports.board.requireHandOver(id); // the one dependency admission, as a ferret's start takes
+    } catch (error) {
+      if (error instanceof BoardError) return { refusal: error.message, notes: [] };
+      throw error;
+    }
     return { delegation: ownerDelegation(task), notes: [] };
   }
 
   /** Why a task cannot take a new session: it is dropped or closed. `undefined` when it is open work. */
   private async unavailable(id: TaskId): Promise<string | undefined> {
-    const { cards: tasks, laneSets } = await this.ports.board.snapshotOf([id]);
+    const { cards: tasks } = await this.ports.board.snapshotOf([id]);
     const task = tasks.find(each => each.id === id);
     if (task === undefined) return `there is no task ${formatTaskRef({ id })} on this machine`;
-    if (task.dropped !== null) return `${formatTaskRef(task)} is dropped; reopen it before you start a ferret on it`;
-    if (taskCategory(task, laneSets) === 'closed')
-      return `${formatTaskRef(task)} is closed; reopen it before you start a ferret on it`;
+    if (task.dropped !== null) return `${formatTaskRef(task)} is dropped: a finished task is not started again`;
+    if (taskCategory(task) === 'closed') return `${formatTaskRef(task)} is done: a finished task is not started again`;
     return undefined;
   }
 
@@ -414,13 +416,13 @@ export class FerretTasks {
    * aside, still the lead's to give (nobody else is on it) — so a delegation reuses it rather than twinning it.
    */
   private async twinOf(lead: string, projectId: BoardProjectId, title: string): Promise<Task | undefined> {
-    const { cards: tasks, laneSets } = await this.ports.board.snapshot('open');
+    const { cards: tasks } = await this.ports.board.snapshot('open');
     const wanted = normalisedTitle(title);
     return tasks.find(task => {
       if (task.owner !== lead || task.projectId !== projectId || task.dropped !== null) return false;
       if (effectiveAssignee(task) !== lead || normalisedTitle(task.title) !== wanted) return false;
-      const category = taskCategory(task, laneSets);
-      return category === 'backlog' || category === 'active' || category === 'review';
+      const category = taskCategory(task);
+      return category === 'backlog' || category === 'active';
     });
   }
 
@@ -436,9 +438,12 @@ export class FerretTasks {
       const brief = delegation?.brief ?? start.brief;
       if (delegation?.existing === true) return await this.handOver(delegation, start.ferret);
       // A start with no delegation makes its own task only where the board is on.
-      if (delegation === undefined && !(await this.ports.switches.isOn(await this.ports.lanes.projectOf(start.ferret))))
+      if (
+        delegation === undefined &&
+        !(await this.ports.switches.isOn(await this.ports.projectBoards.projectOf(start.ferret)))
+      )
         return { notes: [] };
-      const placed = await this.place(start.ferret, owner);
+      const placed = await this.place(start.ferret);
       // The board the child landed on is the one asked: a guess at start time that came out otherwise makes no task.
       if (delegation !== undefined && !(await this.licensed(placed.projectId, delegation.parent))) {
         return {
@@ -476,6 +481,19 @@ export class FerretTasks {
     }
   }
 
+  /**
+   * A start IS the work starting: a task nobody triaged takes the quick path (the smallest true triage record, then work, with
+   * no spec step). A task someone triaged is left as it is. Best effort: the start goes on whatever this says.
+   */
+  private async workStarted(task: Task, ferret: string): Promise<Task> {
+    try {
+      return (await this.ports.work.quickStart(task.id, { kind: 'ferret', ferret })) ?? task;
+    } catch (error) {
+      this.ports.diagnostics.warn(`could not start ${formatTaskRef(task)} on its quick path: ${said(error)}`);
+      return task;
+    }
+  }
+
   /** Whether a lead's new task may go on `projectId`: its board is on, or the parent (already judged) is on it. */
   private async licensed(projectId: BoardProjectId, parent: TaskRef | null): Promise<boolean> {
     if (await this.ports.switches.isOn(projectId)) return true;
@@ -506,28 +524,9 @@ export class FerretTasks {
   }
 
   /**
-   * A start IS the work starting (`work.started`), so the task enters the lane that trigger names for its
-   * workflow (In progress, or Plan/Design for a plan-first card), whoever may move tasks: a helper cannot,
-   * and a task left in the backlog while it is built tells the owner nothing. Best effort, like the task.
-   */
-  private async workStarted(task: Task, ferret: string): Promise<Task> {
-    try {
-      const moved = await this.ports.board.trigger(task.id, 'work.started', {
-        ferret,
-        reason: 'the session started on it',
-        cause: `start:${ferret}`,
-      });
-      return moved === null ? task : moved.card;
-    } catch (error) {
-      this.ports.diagnostics.warn(`could not move ${formatTaskRef(task)} to its working lane: ${said(error)}`);
-      return task;
-    }
-  }
-
-  /**
-   * `fy signal done` on the board: the note and the move ({@link BoardService.signalDone}). Nothing is
+   * `fy signal done` on the board: the note ({@link BoardService.signalDone}). Nothing is
    * typed into the lead's chat: the done message reaches it through `fy wait`, in the ferret's own words,
-   * and the board shows the move. Never rejects: the signal is already recorded.
+   * and the board shows the note. Never rejects: the signal is already recorded.
    */
   async signalled(ferret: string, message: string | undefined): Promise<SignalDoneOutcome | null> {
     let outcome: SignalDoneOutcome | null;
@@ -541,59 +540,30 @@ export class FerretTasks {
   }
 
   /** The repository's board for a session on the Unfiled board; `null` when it stays where it is. */
-  private async adopt(
-    ferret: string,
-    proposer: string,
-  ): Promise<{ readonly projectId: BoardProjectId; readonly proposed: boolean } | null> {
+  private async adopt(ferret: string): Promise<{ readonly projectId: BoardProjectId } | null> {
     const adoption = this.ports.adoption;
     if (adoption === undefined) return null;
-    if ((await this.ports.lanes.projectOf(ferret)) !== UNFILED_PROJECT_ID) return null;
-    return await adoption.adopt(ferret, proposer).catch((error: unknown) => {
+    if ((await this.ports.projectBoards.projectOf(ferret)) !== UNFILED_PROJECT_ID) return null;
+    return await adoption.adopt(ferret).catch((error: unknown) => {
       this.ports.diagnostics.warn(`could not register the repository of ${ferret}: ${said(error)}`);
       return null;
     });
   }
 
-  /**
-   * The board a session's task goes on: its project's, with lanes proposed when the project has none, else
-   * the Unfiled board with a note that says how to move it.
-   */
+  /** The board a session's task goes on: its project's, the one its repository was just registered as, else the Unfiled board. */
   private async place(
     ferret: string,
-    proposer: string,
   ): Promise<{ readonly projectId: BoardProjectId; readonly project: string; notes: string[] }> {
-    const adopted = await this.adopt(ferret, proposer);
+    const adopted = await this.adopt(ferret);
     if (adopted !== null) {
       const project = await this.ports.projects.nameOf(adopted.projectId);
       return {
         projectId: adopted.projectId,
         project,
-        notes: [
-          `${project} was registered as a project, so the task is on its board${adopted.proposed ? '; its lanes were proposed for the owner to confirm (an ask)' : ''}.`,
-        ],
+        notes: [`${project} was registered as a project, so the task is on its board.`],
       };
     }
-    const projectId = await this.ports.lanes.projectOf(ferret);
-    const project = await this.ports.projects.nameOf(projectId);
-    if ((await this.ports.lanes.laneSet(projectId)) !== null) return { projectId, project, notes: [] };
-    const proposed = await this.ports.proposer.propose(projectId, proposer).catch((error: unknown) => {
-      this.ports.diagnostics.warn(`could not propose lanes for ${project}: ${said(error)}`);
-      return null;
-    });
-    if (proposed !== null) {
-      return {
-        projectId,
-        project,
-        notes: [`${project} had no lanes, so they were proposed for the owner to confirm (an ask).`],
-      };
-    }
-    const unfiled = await this.ports.projects.nameOf(UNFILED_PROJECT_ID);
-    return {
-      projectId: UNFILED_PROJECT_ID,
-      project: unfiled,
-      notes: [
-        `${project} has no lanes yet, so the task is on the ${unfiled} board: propose them with \`${this.ports.bin} board lanes propose --template <template>\`, then refile the task to ${project}.`,
-      ],
-    };
+    const projectId = await this.ports.projectBoards.projectOf(ferret);
+    return { projectId, project: await this.ports.projects.nameOf(projectId), notes: [] };
   }
 }

@@ -303,3 +303,56 @@ test('the held part review forwards the owner’s replace-edits choice at previe
     expect(seen).toEqual([choice, choice]);
   }
 });
+
+describe('a removal that commits', () => {
+  const removable = (committed: string[]): RegistryPartProvider => ({
+    kind: 'test.gone',
+    prepare: async () => ({
+      view: { destination: 'gone', fingerprint: 'one', review: [], warnings: [], placeholders: [] },
+      apply: async () => ({}),
+      rollback: async () => {},
+    }),
+    prepareRemove: async () => ({
+      apply: async () => {},
+      rollback: async () => {},
+      committed: async () => {
+        committed.push('gone');
+      },
+    }),
+  });
+  const gone = { part: { id: 'gone', kind: 'test.gone', name: 'gone', payload: {} }, target, state: {} };
+
+  test('tells each removal once the record is written, never before', async () => {
+    const committed: string[] = [];
+    const service = new RegistryPartInstalls(() => removable(committed));
+    await service.remove([gone], async () => {
+      expect(committed).toEqual([]);
+    });
+    expect(committed).toEqual(['gone']);
+  });
+
+  test('tells it nothing when the record could not be written', async () => {
+    const committed: string[] = [];
+    const service = new RegistryPartInstalls(() => removable(committed));
+    await expect(
+      service.remove([gone], async () => {
+        throw new Error('disk full');
+      }),
+    ).rejects.toThrow('disk full');
+    expect(committed).toEqual([]);
+  });
+
+  test('a removal that cannot tell its owner does not undo the removal', async () => {
+    const service = new RegistryPartInstalls(() => ({
+      ...removable([]),
+      prepareRemove: async () => ({
+        apply: async () => {},
+        rollback: async () => {},
+        committed: async () => {
+          throw new Error('hold record unreadable');
+        },
+      }),
+    }));
+    await expect(service.remove([gone], async () => 'written')).resolves.toBe('written');
+  });
+});

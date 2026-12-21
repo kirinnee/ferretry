@@ -68,8 +68,12 @@ function world(script: {
   let now = DELIVERED;
   const start = now;
   const seen: { id: string; observation: LoginObservation }[] = [];
+  const used: { account: string; by: string; where: string }[] = [];
   const observer = new LoginObserver({
-    sink: { observeSignIn: async (id, observation) => void seen.push({ id, observation }) },
+    sink: {
+      observeSignIn: async (id, observation) => void seen.push({ id, observation }),
+      usedPassword: async (account, use) => void used.push({ account, ...use }),
+    },
     probe: {
       shows: async () => (typeof script.shows === 'function' ? script.shows(now - start) : script.shows),
       where: async () => script.where?.(now - start),
@@ -79,7 +83,7 @@ function world(script: {
       now += ms;
     },
   });
-  return { observer, seen, advance: (ms: number) => (now += ms) };
+  return { observer, seen, used, advance: (ms: number) => (now += ms) };
 }
 
 const delivery = (extra: Partial<LoginDelivery> = {}): LoginDelivery => ({
@@ -234,24 +238,68 @@ describe('what is seen after a submit', () => {
         domains: [],
       }),
     );
-    should(seen).deepEqual([{ at: 'sudo@kirin-box', surface: 'terminal', identity: seen[0]?.identity, masked: true }]);
+    should(seen).deepEqual([
+      { at: 'sudo@kirin-box', surface: 'terminal', identity: seen[0]?.identity, masked: true, by: 's1' },
+    ]);
   });
 
   it('should record nothing after a write that was not submitted, and nothing for a value no login typed', async () => {
     const w = world({ shows: false });
     await w.observer.delivered(delivery({ submitted: false }));
     should(w.seen.map(entry => Object.keys(entry.observation).sort())).deepEqual([
-      ['at', 'identity', 'masked', 'surface'],
+      ['at', 'by', 'identity', 'masked', 'surface'],
     ]);
     const none = world({ shows: false });
     await none.observer.delivered(delivery({ login: undefined, signIn: undefined }));
     should(none.seen).deepEqual([]);
   });
 
-  it('should keep nothing for an account picked by hand where it has no sign-in', async () => {
+  it('should keep no sign-in fact for an account picked by hand where it has no sign-in, but record the use', async () => {
     const w = world({ shows: false, where: () => ({ navigationId: 'doc-2', host: 'vercel.com' }) });
-    await w.observer.delivered(delivery({ signIn: undefined }));
+    await w.observer.delivered(delivery({ signIn: undefined, by: 'device' }));
     should(w.seen).deepEqual([]);
+    // One use: who (the owner) and where (the observed destination), never a value; no after-submit looks were made.
+    should(w.used).deepEqual([{ account: 'GOOGLE', by: 'you', where: 'accounts.google.com' }]);
+  });
+
+  it("should name the ferret session for a hand-picked use that is not the owner's, and nothing for a code or no account", async () => {
+    const ferret = world({ shows: false });
+    await ferret.observer.delivered(delivery({ signIn: undefined }));
+    should(ferret.used.map(use => use.by)).eql(['s1']);
+    const code = world({ shows: false });
+    await code.observer.delivered(delivery({ signIn: undefined, fields: [field('code')], submitted: false }));
+    should(code.used).eql([]);
+    const none = world({ shows: false });
+    await none.observer.delivered(delivery({ login: undefined, signIn: undefined }));
+    should(none.used).eql([]);
+  });
+
+  it('should record no password use for an account that supplied only the username', async () => {
+    const hand = world({ shows: false });
+    await hand.observer.delivered(delivery({ signIn: undefined, accountPassword: false }));
+    should(hand.used).eql([]);
+    const matched = world({ shows: false });
+    await matched.observer.delivered(delivery({ accountPassword: false }));
+    should(matched.used).eql([]);
+    should(facts(matched.seen).by).be.undefined();
+    const supplied = world({ shows: false });
+    await supplied.observer.delivered(delivery({ signIn: undefined, accountPassword: true }));
+    should(supplied.used).have.length(1);
+  });
+
+  it('should drop a use the sink cannot keep, never the delivery', async () => {
+    const observer = new LoginObserver({
+      sink: {
+        observeSignIn: async () => undefined,
+        usedPassword: async () => {
+          throw new Error('Accounts is off');
+        },
+      },
+      probe: { shows: async () => false, where: async () => undefined },
+      now: () => DELIVERED,
+      sleep: async () => undefined,
+    } as never);
+    await observer.delivered(delivery({ signIn: undefined }));
   });
 });
 
@@ -787,6 +835,23 @@ describe('a terminal write that counts toward a standing rule’s history', () =
     should((await left('device')).tapped).equal(true);
     for (const by of ['rule', 'host'] as const) should(await left(by)).not.have.property('tapped');
     should(await left('device', true)).not.have.property('tapped');
+  });
+
+  it('W4-1a should name who typed a password, once, as `you` for the owner and the session for a rule or a ferret', async () => {
+    const byOf = async (extra: Partial<LoginDelivery>) => {
+      const w = world({ shows: false });
+      await w.observer.delivered(delivery({ submitted: false, ...extra }));
+      return w.seen.map(entry => entry.observation.by);
+    };
+    should(await byOf({ by: 'device' })).eql(['you']);
+    should(await byOf({ by: 'host' })).eql(['you']);
+    should(await byOf({ by: 'rule' })).eql(['s1']);
+    should(await byOf({})).eql(['s1']);
+    // A code or a username is no use of the password, and the after-submit looks never name anyone again.
+    should(await byOf({ fields: [field('code')] })).eql([undefined]);
+    const submitted = world({ shows: false, where: () => ({ navigationId: 'doc-2', host: 'vercel.com' }) });
+    await submitted.observer.delivered(delivery({ by: 'device' }));
+    should(submitted.seen.map(entry => entry.observation.by).filter(by => by !== undefined)).eql(['you']);
   });
 
   it('should not call it a tap when any fact the matcher asks of a terminal grant fill is missing', async () => {

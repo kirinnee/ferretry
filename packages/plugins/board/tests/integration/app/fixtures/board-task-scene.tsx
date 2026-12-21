@@ -15,7 +15,6 @@ import {
   boardTask,
   fakeEnvironment,
   fakePort,
-  laneSetFor,
   PROJECT,
   servedBoard,
 } from '../../../unit/app/board-support.ts';
@@ -29,16 +28,17 @@ const NOW = Date.parse('2026-08-01T12:00:00.000Z');
 const tasks = [
   boardTask('F3', {
     title: 'Rich CI cache summary',
-    laneId: 'plan',
+    laneId: 'spec',
+    lane: 'spec',
     owner: LEAD,
     openAsks: [{ ferret: LEAD, id: 'A6' }],
     premise: 'The CI summary lists every cache miss.',
     context: '- The cache key hashes the lockfile.',
     ask: { text: 'Show cache hits and misses in the CI summary', source: `session:${LEAD}` },
   }),
-  boardTask('F4', { title: 'Release notes for 4.111', laneId: 'implement', owner: LEAD }),
-  boardTask('F5', { title: 'Retire the old inbox route', laneId: 'review', owner: LEAD }),
-  boardTask('F6', { title: 'Lane editor copy', laneId: 'todo', owner: LEAD }),
+  boardTask('F4', { title: 'Release notes for 4.111', laneId: 'doing', lane: 'doing', owner: LEAD }),
+  boardTask('F5', { title: 'Retire the old inbox route', laneId: 'built', lane: 'built', owner: LEAD }),
+  boardTask('F6', { title: 'Lane editor copy', laneId: 'new', lane: 'new', owner: LEAD }),
 ];
 
 const agenda = {
@@ -65,11 +65,11 @@ const agenda = {
 
 const store = new DaemonBoardStore(
   fakePort({
-    projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry', laneSet: laneSetFor() }] as never,
-    ...servedBoard(async () => boardAnswer(tasks, { laneSet: laneSetFor(), projectId: PROJECT })),
+    projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry' }] as never,
+    ...servedBoard(async () => boardAnswer(tasks, { projectId: PROJECT })),
     card: async (_daemon, id) => {
       const found = tasks.find(entry => entry.id === id);
-      return found === undefined ? null : { card: found, laneSet: laneSetFor() };
+      return found === undefined ? null : { card: found };
     },
     agenda: async () => agenda,
   }),

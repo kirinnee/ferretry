@@ -116,7 +116,13 @@ class RecordingOperations implements ManagedWorktreeOperations {
 
   async create(input: CreateManagedWorktreeInput): Promise<CreatedManagedWorktree> {
     this.creations.push(input);
-    const managed = this.answers.created ?? record({ ownerSessionId: input.ownerSessionId });
+    const managed =
+      this.answers.created ??
+      record({
+        ownerSessionId: input.ownerSessionId,
+        branch: input.branch,
+        path: `/managed/repo/${input.branch.replaceAll('/', '-')}`,
+      });
     await input.onPlanned?.({
       sourceCwd: input.sourceCwd,
       path: managed.path,
@@ -878,6 +884,28 @@ describe('the managed-worktree surface', () => {
 });
 
 describe('serializing complete worktree lifecycles', () => {
+  it('should hand off a settled purge chunk, wait for queued work, and reacquire after its failure', async () => {
+    const { subject } = build();
+    const order: string[] = [];
+    let other: Promise<void> | undefined;
+    await subject.runExclusive(async cooperate => {
+      should(cooperate).be.a.Function();
+      order.push('chunk');
+      other = subject.runExclusive(async () => {
+        order.push('other');
+        throw new Error('other failed');
+      });
+      void other.catch(() => undefined);
+      await cooperate!();
+      order.push('resumed');
+    });
+    await should(other!).be.rejectedWith('other failed');
+    await subject.runExclusive(async () => {
+      order.push('last');
+    });
+    should(order).eql(['chunk', 'other', 'resumed', 'last']);
+  });
+
   it('should make list wait while a declared creation is still between intent and Git', async () => {
     // Arrange
     const boundary = deferredBoundary();
@@ -1477,4 +1505,27 @@ describe('a project folder that moved (Projects tells Ferrets)', () => {
     });
     should((await subject.records())[0]?.commonDirectory).equal('/moved/ferretry/.git');
   });
+});
+
+it.each(['live', 'trash'] as const)('retained checkout reserves its original path during creation (%s)', async kind => {
+  const entry = record(
+    kind === 'live'
+      ? {}
+      : {
+          trash: {
+            phase: 'held',
+            trashedAt: '2026-08-04T00:00:00.000Z',
+            head: 'a'.repeat(40),
+            identity: { checkout: '1:2', gitDirectory: '1:3', commonDirectory: '1:4' },
+          },
+        },
+  );
+  const { subject, registry } = build({ entries: [entry] });
+  const error = await thrown(
+    subject.create({ sourcePath: '/work/ferretry', branch: 'feat/one', base: { kind: 'auto' } }),
+  );
+  should(error).be.instanceOf(WorktreeError);
+  should((error as WorktreeError).code).equal('destination_exists');
+  should(registry.state.worktrees).eql([entry]);
+  should(registry.state.intents).eql([]);
 });
