@@ -100,6 +100,7 @@ const open = async (
   mode: 'light' | 'dark',
   style: string,
   palette: string = PALETTE[style as Kit] ?? 'studio',
+  texture: 'on' | 'off' = 'off',
 ): Promise<{ tab: Page; refused: string[]; close: () => Promise<void> }> => {
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: 2_400 },
@@ -119,13 +120,14 @@ const open = async (
   await tab.goto(`${origin}/`);
   await tab.waitForSelector('[role="menu"] [role="menuitem"]');
   await tab.evaluate(
-    ([s, p, m]) => {
+    ([s, p, m, t]) => {
       const root = document.documentElement;
       root.setAttribute('data-style', s as string);
       root.setAttribute('data-palette', p as string);
       root.setAttribute('data-mode', m as string);
+      if (t === 'on') root.setAttribute('data-texture', 'on');
     },
-    [style, palette, mode] as const,
+    [style, palette, mode, texture] as const,
   );
   await tab.evaluate(async () => {
     await document.fonts.ready;
@@ -177,6 +179,8 @@ const READ = `(() => {
   const gradientsOn = (selector) => [...document.querySelectorAll(selector)].filter((el) => /gradient/.test(getComputedStyle(el).backgroundImage)).length;
   return {
     layers: split(body.backgroundImage),
+    // THE STYLE'S PATTERN is drawn only by Settings > Appearance > Background texture, on the one fixed layer under the page.
+    pattern: { image: cs(document.documentElement, '::before').backgroundImage, size: cs(document.documentElement, '::before').backgroundSize, display: cs(document.documentElement, '::before').display },
     bgSize: body.backgroundSize,
     bgRepeat: body.backgroundRepeat,
     grain: { image: cs(document.body, '::after').backgroundImage.slice(0, 40), opacity: cs(document.body, '::after').opacity, blend: cs(document.body, '::after').mixBlendMode },
@@ -213,6 +217,7 @@ const px = (value: string): number => Number.parseFloat(value);
 
 interface Read {
   layers: string[];
+  pattern: { image: string; size: string; display: string };
   bgSize: string;
   bgRepeat: string;
   grain: { image: string; opacity: string; blend: string };
@@ -239,14 +244,21 @@ for (const style of KITS)
     for (const mode of MODES)
       describe(`the ${style} kit at ${viewport.name} in ${mode}`, () => {
         it('fills every slot of the component style contract with its own idiom', async () => {
-          const { tab, refused, close } = await open(viewport, mode, style);
+          // The texture is ON here: the style's pattern idiom is read on the layer that draws it (empty chrome, under the page).
+          const { tab, refused, close } = await open(viewport, mode, style, undefined, 'on');
           try {
             const read = (await tab.evaluate(READ)) as Read;
             report[`${style}:${viewport.name}:${mode}`] = read;
-            // BACKGROUND: the contract tile is the page's one gradient layer (never a wash); the grain is a real, inline layer.
+            // BACKGROUND: the body paints no pattern and no wash (its first layer is `none`); the contract tile is the texture layer's one
+            // gradient (never a wash); the grain is a real, inline layer.
+            expect(read.layers[0], 'the body paints no pattern behind what is read').toBe('none');
+            expect(read.layers.filter(layer => /gradient\(/u.test(layer)).length, 'the body paints no gradient').toBe(
+              0,
+            );
+            expect(read.pattern.display, 'texture on: the style pattern layer is drawn').toBe('block');
             expect(
-              read.layers.filter(layer => /gradient\(/u.test(layer)).length,
-              'the page paints exactly the style contract tile, never a wash',
+              read.pattern.image.match(/gradient\(/gu)?.length,
+              'the texture is exactly the style contract tile',
             ).toBe(1);
             expect(read.bgRepeat.split(',')[0]).toBe('repeat');
             expect(Number(read.grain.opacity), 'a grain').toBeGreaterThan(0);
@@ -264,8 +276,8 @@ for (const style of KITS)
             expect(px(read.pre.radius)).toBeLessThanOrEqual(16);
             expect(read.panel.shadow, 'a panel casts its hard shadow').toBe(true);
             if (style === 'genz') {
-              expect(read.layers[0], 'the first layer is the style contract dot tile').toMatch(/radial-gradient\(/u);
-              expect(read.bgSize.split(',')[0]).toBe('22px 22px');
+              expect(read.pattern.image, 'the texture is the style contract dot tile').toMatch(/radial-gradient\(/u);
+              expect(read.pattern.size).toBe('22px 22px');
               expect(read.grain.blend).toBe(mode === 'light' ? 'soft-light' : 'normal');
               expect(
                 px(read.button.radius),
@@ -308,8 +320,8 @@ for (const style of KITS)
               expect(read.spinner.rx).toBe('1.4px');
               expect(read.spinner.animation).toBe('fy-spinner-turn 1.1s cubic-bezier(0.34, 1.56, 0.64, 1)');
             } else {
-              expect(read.layers[0], 'the first layer is the style contract grid tile').toMatch(/conic-gradient\(/u);
-              expect(read.bgSize.split(',')[0]).toBe('28px 28px');
+              expect(read.pattern.image, 'the texture is the style contract grid tile').toMatch(/conic-gradient\(/u);
+              expect(read.pattern.size).toBe('28px 28px');
               expect(read.grain.blend).toBe(mode === 'light' ? 'soft-light' : 'normal');
               expect(read.panel.style, 'a dashed coupon').toBe('dashed');
               expect(read.button.style, 'an outset slab').toBe('outset');
@@ -365,7 +377,7 @@ describe('the field and its grain are painted', () => {
   for (const style of KITS)
     for (const mode of MODES)
       it(`${style} in ${mode}`, async () => {
-        const { tab, close } = await open(VIEWPORTS[0], mode, style);
+        const { tab, close } = await open(VIEWPORTS[0], mode, style, undefined, 'on');
         try {
           await tab.addStyleTag({
             content:
@@ -1350,4 +1362,22 @@ describe.skipIf(shotsDirectory === '')('shots', () => {
             await close();
           }
         });
+});
+
+/**
+ * THE TEXTURE IS OFF BY DEFAULT (owner, 2026-12-20: "grid background kinda annoying"): with Settings > Appearance > Background texture
+ * untouched, neither kit draws its dots or grid: the body's first layer is `none` and the texture layer is not displayed. The grain stays.
+ */
+describe('the background texture is off by default', () => {
+  for (const style of ['genz', 'antiposh'] as const)
+    it(`${style} paints no pattern until the texture is turned on`, async () => {
+      const { tab, close } = await open(VIEWPORTS[0], 'light', style);
+      try {
+        const read = (await tab.evaluate(READ)) as Read;
+        expect(read.layers[0], 'no pattern layer on the body').toBe('none');
+        expect(read.pattern.display, 'the texture layer is not drawn').toBe('none');
+      } finally {
+        await close();
+      }
+    });
 });

@@ -41,6 +41,7 @@ export function linkPipe(ports: LinkPipePorts) {
     return 0;
   };
   const pipe: ByteLink = {
+    bufferedBytes: () => (over ? Number.POSITIVE_INFINITY : ports.queued()),
     write: bytes => {
       if (over || bytes.length === 0) return 0;
       if (ports.queued() >= HIGH_WATER_BYTES) return later();

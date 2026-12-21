@@ -15,7 +15,7 @@ import { isArchived } from '../archive/archive-model.ts';
 import { CreateProjectFlow } from '../create-project/create-project-flow.tsx';
 import { FolderMissing } from '../move-folder/folder-missing.tsx';
 import { MovedNotice } from '../move-folder/moved-notice.tsx';
-import { useFolderPresence } from '../move-folder/use-folder-present.ts';
+import type { useFolderPresence } from '../move-folder/use-folder-present.ts';
 import { SetupBanner } from '../project-setup/setup-banner.tsx';
 import { needsSetup } from '../project-setup/settings-model.ts';
 import type { useProjectSettings } from '../project-setup/use-project-settings.ts';
@@ -30,6 +30,7 @@ export function ProjectNotices({
   daemon,
   project,
   settings,
+  folder,
   onChanged,
   onNavigate,
 }: {
@@ -37,12 +38,13 @@ export function ProjectNotices({
   readonly daemon: string;
   readonly project: ProjectInfo;
   readonly settings: ReturnType<typeof useProjectSettings>;
+  /** Whether the project's folder is there: read once by the page, which the header's Start also follows. */
+  readonly folder: ReturnType<typeof useFolderPresence>;
   /** The registry changed (unarchived, moved): the page reads it again. */
   readonly onChanged: () => void;
   readonly onNavigate: (to: string) => void;
 }) {
   const [finishing, setFinishing] = useState(false);
-  const folder = useFolderPresence(client, project.id, project.path);
   // What the last move said about the project's linked worktrees (repaired, left); shown once the page reads the new folder.
   const [moveNote, setMoveNote] = useState<MoveProjectAnswer | null>(null);
   const connectProvided = useAppHook(daemon, PROJECTS_CONNECT_ACCOUNT_HOOK);

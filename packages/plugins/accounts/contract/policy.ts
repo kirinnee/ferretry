@@ -21,6 +21,16 @@ export const CONFIGURE = {
   terminal: { capability: CAPABILITY.terminal, axis: 'configure' },
 } as const satisfies Readonly<Record<string, CapabilityDemand>>;
 
+/**
+ * A `secrets.configure` door that asks a passkey only where a plain `use` would (`promptsAsUse`): the grant (the
+ * daemon-wide one and the device's own) still has to hold, and a ferret is still refused by the owner gate. Making a
+ * password is such a door: the owner has just said yes on the amber "Replace the current password?" and the old one is
+ * kept in history, so it is not a lasting act; a device with per-act confirmation off is not refused after that yes.
+ */
+export const CONFIGURE_PROMPTS_AS_USE = {
+  secrets: { capability: CAPABILITY.secrets, axis: 'configure', promptsAsUse: true },
+} as const satisfies Readonly<Record<string, CapabilityDemand>>;
+
 export const NARROW = {
   secrets: { capability: CAPABILITY.secrets, axis: 'use', narrowing: true },
   terminal: { capability: CAPABILITY.terminal, axis: 'use', narrowing: true },

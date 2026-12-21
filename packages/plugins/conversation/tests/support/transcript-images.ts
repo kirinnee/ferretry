@@ -136,11 +136,11 @@ export class MemoryTranscript implements TranscriptImageFiles, TranscriptImageLo
 
   /** The handle text of image `ordinal` in line `line`. */
   handle(line: number, ordinal = 0): string {
-    return `${String(this.offsets[line])}.${String(this.lengths[line])}.${String(ordinal)}`;
+    return `0123456789abcdef@${String(this.offsets[line])}.${String(this.lengths[line])}.${String(ordinal)}`;
   }
 
   async locate(): Promise<{ file: string; harness: 'claude' | 'codex' } | undefined> {
-    return this.present ? { file: '/transcripts/one.jsonl', harness: this.harness } : undefined;
+    return this.present ? { file: '0123456789abcdef', harness: this.harness } : undefined;
   }
 
   async fingerprint(): Promise<{ size: number; mtimeMs: number }> {

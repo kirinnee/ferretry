@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, type Mounted } from '@ferretry/app/testing';
 import { AskPage } from '../../../../app/features/agenda/ask-page.tsx';
-import { askWorld, full, type AskWorld } from '../../../support/app/ask-world.ts';
+import { askWorld, full, page, row, type AskWorld } from '../../../support/app/ask-world.ts';
 import { WhatChanged } from '../../../../app/features/changes/what-changed.tsx';
 import { click, mountShell, Shell, spin, tableOf } from '../../../support/app/agenda-mount.tsx';
 
@@ -232,6 +232,103 @@ describe('one object at a time', () => {
     expect(asked(w, 'GET /v1/agendas/:id/previous')).toBe(1);
     expect(root.querySelector('[data-change="where-we-are"]')?.textContent).toContain('Agenda where we are OLD');
     expect(root.textContent).not.toContain('Topic premise');
+  });
+
+  it('a rewrite while the control stays mounted closes the open diff and looks for the new previous version', async () => {
+    let etag = 'A1.v2';
+    let premise = 'Premise v2';
+    let before = 'Premise v1';
+    const w = askWorld();
+    w.daemon.routes = {
+      'GET /v1/topics/:id': () => ({ etag, previous: STAMP, topic: topic(premise) }),
+      'GET /v1/topics/:id/previous': () => ({ ...STAMP, of: etag, topic: topic(before) }),
+    };
+    const table = tableOf(w);
+    // Re-rendered under the same Shell that `mountShell` put it in: the SAME element tree, so nothing remounts.
+    const view = (version: string) => <WhatChanged id="A1" kind="topic" runtime={table.runtime} version={version} />;
+    mounted = await mountShell(view('1'));
+    const root = mounted.container;
+    await click(root, '[data-what-changed] button');
+    expect(root.querySelector('[data-change="premise"]')?.textContent).toContain('Premise v1');
+    expect(asked(w, 'GET /v1/topics/:id')).toBe(2);
+
+    etag = 'A1.v3';
+    premise = 'Premise v3';
+    before = 'Premise v2';
+    await mounted.render(<Shell>{view('2')}</Shell>);
+    await spin();
+    // The diff that was open was of the version before: it is closed, and the stamp was read again.
+    expect(control(root)?.getAttribute('aria-expanded')).toBe('false');
+    expect(root.querySelector('[data-change]')).toBeNull();
+    expect(asked(w, 'GET /v1/topics/:id')).toBe(3);
+    await click(root, '[data-what-changed] button');
+    expect(root.querySelector('[data-change="premise"]')?.textContent).toContain('Premise v2');
+    expect(root.querySelector('[data-change="premise"]')?.textContent).not.toContain('Premise v1');
+  });
+
+  /** One page held open on a topic written once, rewritten while it stays mounted; `rows` is what the open list holds meanwhile. */
+  const keptOpen = async (rows: ReturnType<typeof row>[], why: readonly [string, string] = ['Premise', 'Premise']) => {
+    let rewritten = false;
+    const w = askWorld({ '': page(rows) });
+    w.daemon.asks.A1 = full(1, { type: 'topic', why: why[0], version: 1 });
+    w.daemon.routes = {
+      'GET /v1/topics/:id': () =>
+        rewritten
+          ? { etag: 'A1.v2', previous: STAMP, topic: topic('Premise v2') }
+          : { etag: 'A1.v1', topic: topic('Premise') },
+      'GET /v1/topics/:id/previous': () => ({ ...STAMP, of: 'A1.v2', topic: topic('Premise') }),
+    };
+    const table = tableOf(w);
+    mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />);
+    const root = mounted.container;
+    expect(control(root)).toBeNull();
+    rewritten = true;
+    w.daemon.asks.A1 = full(1, { type: 'topic', why: why[1], version: 2 });
+    w.changed();
+    await spin();
+    return root;
+  };
+
+  it('a first rewrite whose list summary is identical (a premise past the clip) shows the control', async () => {
+    const lead = 'a'.repeat(170);
+    const root = await keptOpen(
+      [row(1, { type: 'topic', summary: lead.slice(0, 160) })],
+      [`${lead} old ending`, `${lead} new ending`],
+    );
+    expect(control(root)?.textContent).toBe('What changed');
+  });
+
+  it('a first rewrite of the tabs or context alone, with the row untouched, shows the control', async () => {
+    const root = await keptOpen([row(1, { type: 'topic', summary: 'Premise' })]);
+    expect(control(root)?.textContent).toBe('What changed');
+  });
+
+  it('a first rewrite of a page whose ask is absent from the open list shows the control', async () => {
+    const root = await keptOpen([]);
+    expect(control(root)?.textContent).toBe('What changed');
+  });
+
+  it('a client with no event stream reads the ask again when the window gets focus', async () => {
+    let rewritten = false;
+    const w = askWorld({ '': page([]) });
+    w.daemon.asks.A1 = full(1, { type: 'topic', why: 'Premise', version: 1 });
+    w.daemon.routes = {
+      'GET /v1/topics/:id': () =>
+        rewritten
+          ? { etag: 'A1.v2', previous: STAMP, topic: topic('Premise v2') }
+          : { etag: 'A1.v1', topic: topic('Premise') },
+      'GET /v1/topics/:id/previous': () => ({ ...STAMP, of: 'A1.v2', topic: topic('Premise') }),
+    };
+    const table = tableOf(w);
+    delete (table.runtime.client as { subscribe?: unknown }).subscribe;
+    mounted = await mountShell(<AskPage ask="A1" onBack={() => {}} runtime={table.runtime} />);
+    const root = mounted.container;
+    expect(control(root)).toBeNull();
+    rewritten = true;
+    w.daemon.asks.A1 = full(1, { type: 'topic', why: 'Premise', version: 2 });
+    globalThis.dispatchEvent(new Event('focus'));
+    await spin();
+    expect(control(root)?.textContent).toBe('What changed');
   });
 
   it('moving to an ask with no previous version takes the control away', async () => {

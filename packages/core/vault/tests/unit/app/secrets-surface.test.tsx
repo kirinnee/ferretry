@@ -13,7 +13,15 @@ const CHANGED = '2026-08-05T10:00:00.000Z';
 
 const REFERENCE = { name: 'ANTHROPIC_KEY', origin: 'config/daemon.json → agentEnvironment.API_KEY', resolved: true };
 
-const list = (secrets: readonly { name: string; createdAt: string; updatedAt: string }[]) => ({
+const list = (
+  secrets: readonly {
+    name: string;
+    createdAt: string;
+    updatedAt: string;
+    everyTerminal?: true;
+    everyTerminalPaused?: true;
+  }[],
+) => ({
   v: 1,
   health: 'ready',
   secrets,
@@ -347,6 +355,135 @@ describe('the Secrets page', () => {
     try {
       expect(q(mounted.container, '[data-testid="secrets-damaged"]').textContent).toContain('It is not empty');
       expect(mounted.container.querySelector('[data-testid="secrets-empty"]')).toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('says when the "In every terminal" marks could not be read, and still lists the secrets', async () => {
+    const stamp = '2026-01-01T00:00:00.000Z';
+    const { client } = recordingClient(async () => ({
+      v: 1,
+      health: 'ready',
+      marksProblem: 'The "In every terminal" marks could not be read, so none is shown.',
+      secrets: [{ name: 'GITHUB_TOKEN', createdAt: stamp, updatedAt: stamp }],
+      references: [],
+    }));
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      expect(mounted.container.textContent).toContain('marks could not be read');
+      expect(mounted.container.querySelector('[data-secret="GITHUB_TOKEN"]')).not.toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});
+
+describe('the Secrets page: In every terminal', () => {
+  const WARNING = 'Every ferret can read these. They share your user.';
+
+  /** A daemon with one secret that remembers its mark; `refuse` makes turning it on fail the way a cancelled passkey does. */
+  function marking(refuse = false) {
+    let marked = false;
+    return recordingClient(async (route, init) => {
+      if (route === 'GET /v1/secrets')
+        return list([
+          { name: 'GITHUB_TOKEN', createdAt: CREATED, updatedAt: CHANGED, ...(marked ? { everyTerminal: true } : {}) },
+        ]);
+      if (route === 'PUT /v1/secrets/:name/every-terminal') {
+        if (refuse)
+          throw Object.assign(new Error('to put a secret in every terminal from this device, confirm with a passkey'), {
+            status: 403,
+            code: 'grant_step_up_required',
+          });
+        marked = true;
+        return { name: init?.params?.name, everyTerminal: true };
+      }
+      if (route === 'DELETE /v1/secrets/:name/every-terminal') {
+        marked = false;
+        return { name: init?.params?.name, everyTerminal: false };
+      }
+      throw new Error(`unexpected ${route}`);
+    });
+  }
+
+  const box = (root: ParentNode) => q<HTMLInputElement>(root, 'input[data-every-terminal="GITHUB_TOKEN"]');
+
+  it('shows the plain warning beside the mark whether it is off or on, and the mark starts off', async () => {
+    const { client } = marking();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      const row = q(mounted.container, '[data-secret="GITHUB_TOKEN"]');
+      expect(row.textContent).toContain('In every terminal');
+      expect(row.textContent).toContain(WARNING);
+      expect(box(row).checked).toBe(false);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('turning it on asks the daemon to mark that name and shows it on; turning it off unmarks it', async () => {
+    const { client, calls } = marking();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      await click(box(mounted.container));
+      await settle();
+      expect(box(mounted.container).checked).toBe(true);
+      await click(box(mounted.container));
+      await settle();
+      expect(box(mounted.container).checked).toBe(false);
+      const marks = calls.filter(each => each.route.endsWith('/every-terminal'));
+      expect(marks.map(each => [each.route, each.init?.params])).toEqual([
+        ['PUT /v1/secrets/:name/every-terminal', { name: 'GITHUB_TOKEN' }],
+        ['DELETE /v1/secrets/:name/every-terminal', { name: 'GITHUB_TOKEN' }],
+      ]);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('a mark the daemon paused because the secret has limits says so beside the switch, and the switch still turns it off', async () => {
+    const { client, calls } = recordingClient(async (route, init) => {
+      if (route === 'GET /v1/secrets')
+        return list([
+          {
+            name: 'GITHUB_TOKEN',
+            createdAt: CREATED,
+            updatedAt: CHANGED,
+            everyTerminal: true,
+            everyTerminalPaused: true,
+          },
+        ]);
+      if (route === 'DELETE /v1/secrets/:name/every-terminal')
+        return { name: init?.params?.name, everyTerminal: false };
+      throw new Error(`unexpected ${route}`);
+    });
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      const row = q(mounted.container, '[data-secret="GITHUB_TOKEN"]');
+      expect(row.textContent).toContain('Paused: has limits');
+      expect(box(row).checked).toBe(true);
+      await click(box(mounted.container));
+      await settle();
+      expect(calls.some(each => each.route === 'DELETE /v1/secrets/:name/every-terminal')).toBe(true);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('a refused turn-on says why and leaves the mark off', async () => {
+    const { client } = marking(true);
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      await click(box(mounted.container));
+      await settle();
+      expect(mounted.container.textContent).toContain('confirm with a passkey');
+      expect(box(mounted.container).checked).toBe(false);
     } finally {
       await mounted.unmount();
     }

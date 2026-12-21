@@ -1,12 +1,12 @@
 import type { StatePort, StateFileDef } from '@ferretry/kernel/contract';
 import type { AnswersFile } from '../../../contract/index.ts';
 
-/** The board's place in Asks' answers feed, and the gate entries it has seen answered. */
-const EMPTY_ANSWERS: AnswersFile = { format: 1, cursor: null, answered: {}, retrying: null };
+/** The board's place in Asks' answers feed. */
+const EMPTY_ANSWERS: AnswersFile = { format: 1, cursor: null, retrying: null };
 
 /**
  * `state/board/answers.json`. Damage reads as a fresh start: the whole feed is read again, and each answer is applied once
- * by its id (a replay finds the task already past that gate), so a lost file costs a re-read, never a second move.
+ * by its id (a replay finds its first write), so a lost file costs a re-read, never a second move.
  */
 export class KernelAnswerLog {
   constructor(

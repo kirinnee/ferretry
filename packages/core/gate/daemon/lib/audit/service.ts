@@ -73,6 +73,14 @@ export class AuditLog {
 
   constructor(private readonly options: AuditLogOptions) {}
 
+  /** A transfer admission requires its own successful append, never an ordinary folded/deferred record. */
+  async recordNow(entry: AuditDraft): Promise<boolean> {
+    const record = auditRecord(withinAuditBounds(entry), this.options.clock.now());
+    if (!(await this.options.journal.append(record, 'general', 'rotate')))
+      throw new Error('The audit entry could not be appended; nothing may be transferred.');
+    return true;
+  }
+
   /** Writes one record — or, for a REPEAT inside its fold window, counts it. */
   async record(entry: AuditDraft): Promise<void> {
     const at = this.options.clock.now();

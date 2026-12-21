@@ -1,6 +1,6 @@
 import type { FerretId, KernelPorts } from '@ferretry/kernel/contract';
-import type { Harness } from '@ferretry/core-ferrets/contract';
-import { acpHarnessReaders, type AcpApi } from '@ferretry/plugin-acp/contract';
+import type { Harness, TailFileHarness } from '@ferretry/core-ferrets/contract';
+import { acpHarnessReaders, acpTailFile, type AcpApi } from '@ferretry/plugin-acp/contract';
 import { COPILOT_SESSIONS } from '../../contract/index.ts';
 import type { sessionStore } from './session-store.ts';
 
@@ -14,7 +14,7 @@ export function routedReaders(
   kernel: Pick<KernelPorts, 'state' | 'redaction' | 'clock'>,
   sessions: ReturnType<typeof sessionStore>,
   acp: () => AcpApi | undefined,
-): Pick<Harness, 'replyDraft' | 'transcript' | 'usage'> {
+): Pick<Harness, 'replyDraft' | 'transcript' | 'usage'> & TailFileHarness {
   const acpReaders = acpHarnessReaders(kernel, acp);
   const onAcp = async (ferret: FerretId): Promise<boolean> => {
     if (acp() === undefined) return false;
@@ -22,6 +22,14 @@ export function routedReaders(
     return !(bound.ok && bound.value !== undefined);
   };
   return {
+    // The file the Tail's roster reads, by the ferret's own route and never both: the runner's record over ACP, the session's own
+    // events in a pane. NOT `transcriptStamp`: that would also hand today's live readout (turn watch, live activity,
+    // transcript-changed) a file it does not read for Copilot.
+    async tailFile(ferret) {
+      if (await onAcp(ferret)) return await acpTailFile(acp(), ferret);
+      const stamp = await sessions.stamp(ferret);
+      return stamp === undefined ? undefined : { file: stamp.file };
+    },
     async replyDraft(ferret) {
       return (await onAcp(ferret)) ? acp()?.draft(ferret) : await sessions.draft(ferret);
     },

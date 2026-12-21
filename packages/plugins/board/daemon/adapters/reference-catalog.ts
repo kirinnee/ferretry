@@ -4,15 +4,12 @@ import type {
   ReferenceCatalogProvider,
 } from '@ferretry/plugin-conversation/contract';
 import { referenceCatalogLimit } from '@ferretry/plugin-conversation/contract';
-import { type TaskView, cap, type LaneCategory } from '../../contract/index.ts';
-import type { LaneSets, SweepScope } from '../lib/board/index.ts';
+import { type TaskView, cap, workLaneCategory, workLaneName } from '../../contract/index.ts';
+import type { SweepScope } from '../lib/board/index.ts';
 
-/** What Board reads of itself to answer the `&` menu: the asking ferret's task views, open or closed, with the lanes of each board (`sweepBoard`). */
+/** What Board reads of itself to answer the `&` menu: the asking ferret's task views, open or closed, (`sweepBoard`). */
 export interface BoardTaskViews {
-  sweepBoard(
-    signal: undefined,
-    scope: SweepScope,
-  ): Promise<{ readonly views: readonly TaskView[]; readonly laneSets: LaneSets }>;
+  sweepBoard(signal: undefined, scope: SweepScope): Promise<{ readonly views: readonly TaskView[] }>;
 }
 
 /** The detail a task with no assignee prints (today's `&` menu row). */
@@ -23,15 +20,11 @@ const MAX_ALIAS = 64;
 
 const clip = (text: string, max: number): string => (text.length <= max ? text : text.slice(0, max));
 
-const laneOf = (view: TaskView, laneSets: LaneSets) =>
-  laneSets.get(view.projectId)?.lanes.find(lane => lane.id === view.laneId);
-
 /** Closed work: dropped, or sitting in a closed-category lane. Known to a proof, not offered by the menu. */
-const isClosed = (view: TaskView, category: LaneCategory | undefined): boolean =>
-  view.dropped !== null || category === 'closed';
+const isClosed = (view: TaskView): boolean => view.dropped !== null || workLaneCategory(view.laneId) === 'closed';
 
-/** Work in progress: an active or review lane. The menu lists it first. */
-const isActive = (category: LaneCategory | undefined): boolean => category === 'active' || category === 'review';
+/** Work in progress: an active lane. The menu lists it first. */
+const isActive = (view: TaskView): boolean => workLaneCategory(view.laneId) === 'active';
 
 /**
  * Whether the ask behind a task was an agent's, not the owner's: TODAY'S rule (the `&` menu's "Include agent tasks"
@@ -87,20 +80,19 @@ export class BoardReferenceCatalog implements ReferenceCatalogProvider {
   constructor(private readonly board: BoardTaskViews) {}
 
   async entries(input: ReferenceCatalogInput): Promise<readonly ReferenceCatalogEntry[]> {
-    const { views, laneSets } = await this.board.sweepBoard(undefined, { ferret: input.ferret });
+    const { views } = await this.board.sweepBoard(undefined, { ferret: input.ferret });
     const needle = (input.query ?? '').trim().toLowerCase();
     const rows: Row[] = [];
     for (const view of views) {
       if (view.owner !== input.ferret && view.assignee !== input.ferret) continue;
-      const lane = laneOf(view, laneSets);
-      const closed = isClosed(view, lane?.category);
-      const laneName = lane?.name ?? view.laneId;
+      const closed = isClosed(view);
+      const laneName = workLaneName(view.laneId);
       const aliases = [clip(laneName, MAX_ALIAS), clip(view.summary, MAX_ALIAS)].filter(alias => alias.length > 0);
       const detail = view.assignee ?? UNASSIGNED;
       rows.push({
         view,
         closed,
-        active: isActive(lane?.category),
+        active: isActive(view),
         haystack: [view.id, view.title, view.summary, laneName, view.assignee ?? ''].join('\n').toLowerCase(),
         entry: {
           token: view.id,

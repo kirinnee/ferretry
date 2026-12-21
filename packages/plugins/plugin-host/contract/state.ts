@@ -77,3 +77,18 @@ export const PLUGIN_REGISTRY_ORIGINS = defineState({
   maxBytes: 1024 * 1024,
   onDamaged: { narrower: 'a damaged origin record refuses registry writes and publishing until it is repaired' },
 });
+
+/**
+ * Plugins parked ON PURPOSE, with the sentence the owner reads (a publisher withdrew it; a publisher was blocked). A plugin
+ * here is never started, whatever its approval says, until the hold is released or the plugin is removed.
+ */
+export const PLUGIN_HOLDS = defineState({
+  name: 'holds',
+  path: 'plugin-host/holds.json',
+  store: 'json',
+  format: 1,
+  schema: z.record(PluginHostIdSchema, z.string().min(1).max(280)),
+  maxBytes: 1024 * 1024,
+  // An unreadable record starts nothing held: the narrower reading is the opposite, so a damaged file refuses every start.
+  onDamaged: { narrower: 'a damaged hold record is not trusted, so the daemon reports it and starts no held plugin' },
+});

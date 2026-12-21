@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { heldThenFollowed, leftOrRun } from '../../../daemon/lib/board/section-followups.ts';
-import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
+import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
 
 describe('heldThenFollowed', () => {
   it('should run the follow-ups in order once the key is let go, and end only when they have', async () => {

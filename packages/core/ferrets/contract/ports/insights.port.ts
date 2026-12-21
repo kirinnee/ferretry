@@ -1,6 +1,7 @@
 import type { FerretId } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
 import type { TurnUsage } from '../kinds.ts';
+import type { LaunchRecord } from '../state/launch-record.state.ts';
 import type { AgentControl, LimitsFile } from '../state.ts';
 
 /** What one auto-resume pass did: how many ferrets came back, and which could not, each with the reason a person can act on. */
@@ -71,6 +72,12 @@ export interface InsightsApi {
    * not know. Optional, so it is additive: absent reads as the launch option.
    */
   displayModel?(ferret: FerretId): Promise<string | undefined>;
+  /**
+   * What the ferret's LAST launch loaded, as names and sizes (`launch-record.json`): instruction sections, MCP servers,
+   * skills, instruction files and the brief. `undefined` when it has none (launched before it existed, never started, or a
+   * damaged file): no reader may stand in today's settings. Optional, so it is additive.
+   */
+  launchRecord?(ferret: FerretId): Promise<LaunchRecord | undefined>;
   /**
    * What the ferret's own documents say that the insights index needs (see {@link FerretIngestEvidence}): the selected
    * model and the send counter. `undefined` for a ferret this daemon does not know or whose documents do not parse.

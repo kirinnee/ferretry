@@ -15,7 +15,6 @@ import {
   fakeEnvironment,
   fakePort,
   flush,
-  laneSetFor,
   PROJECT,
   servedBoard,
 } from './board-support.ts';
@@ -31,7 +30,6 @@ afterEach(async () => {
   view = null;
 });
 
-const lanes = laneSetFor();
 const changed = (...taskIds: string[]) => ({ projectId: PROJECT, taskIds });
 const names = ferretNamer(new Map([['mvuc7tsf-0c3d50df', 'nimbus']]));
 
@@ -43,13 +41,13 @@ const serving = (
 ) => {
   const environment = fakeEnvironment();
   const port = fakePort({
-    projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/x', laneSet: lanes }] as never,
+    projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/x' }] as never,
     card: async (_daemon, id) => {
       if (fail.has(id)) throw new Error('unreadable');
       const found = tasks.get(id);
-      return found === undefined ? null : { card: found, laneSet: lanes };
+      return found === undefined ? null : { card: found };
     },
-    ...servedBoard(async () => boardAnswer([...tasks.values()], { projectId: PROJECT, laneSet: lanes, ...extra })),
+    ...servedBoard(async () => boardAnswer([...tasks.values()], { projectId: PROJECT, ...extra })),
   });
   return { store: new DaemonBoardStore(port, environment), port, environment };
 };
@@ -73,7 +71,7 @@ const family = () =>
   new Map<string, TaskView>([
     ['F10', boardTask('F10', { title: 'Parent' })],
     ['F11', boardTask('F11', { title: 'Child one', parent: { id: 'F10' } })],
-    ['F12', boardTask('F12', { title: 'Child two', parent: { id: 'F10' }, laneId: 'review' })],
+    ['F12', boardTask('F12', { title: 'Child two', parent: { id: 'F10' }, laneId: 'built', lane: 'built' })],
     ['F13', boardTask('F13', { title: 'Stranger' })],
   ]);
 
@@ -83,7 +81,7 @@ describe('CardEmbed: a card', () => {
     const root = await show(store, { kind: 'card', id: 'F1' });
     expect(root.querySelector('[data-embed-card="F1"]')).not.toBeNull();
     expect(text(root)).toContain('Ship the thing');
-    expect(text(root)).toContain('Implement');
+    expect(text(root)).toContain('Doing');
     expect(root.querySelector('[data-embed-card="F1"] a')).not.toBeNull();
   });
 
@@ -91,12 +89,12 @@ describe('CardEmbed: a card', () => {
     const tasks = new Map([['F1', boardTask('F1', { title: 'Ship the thing' })]]);
     const { store, environment } = serving(tasks);
     const root = await show(store, { kind: 'card', id: 'F1' });
-    expect(text(root)).toContain('Implement');
+    expect(text(root)).toContain('Doing');
     expect(environment.pending()).toBe(0);
-    tasks.set('F1', boardTask('F1', { title: 'Ship the thing', laneId: 'review' }));
+    tasks.set('F1', boardTask('F1', { title: 'Ship the thing', laneId: 'built', lane: 'built' }));
     await poke(store, 'F1');
-    expect(text(root)).toContain('Review/CI');
-    expect(text(root)).not.toContain('Implement');
+    expect(text(root)).toContain('Built');
+    expect(text(root)).not.toContain('Doing');
     expect(environment.pending()).toBe(0);
   });
 
@@ -112,12 +110,12 @@ describe('CardEmbed: a card', () => {
   });
 
   it('holds a placeholder, not a link, until the machine has answered', async () => {
-    const held = deferred<{ card: TaskView; laneSet: typeof lanes } | null>();
+    const held = deferred<{ card: TaskView } | null>();
     const store = new DaemonBoardStore(fakePort({ card: async () => await held.promise }), fakeEnvironment());
     view = await mount(<TaskEmbed names={names} spec={{ kind: 'card', id: 'F1' }} store={store} />);
     expect(view.container.querySelector('[data-embed-loading="F1"]')).not.toBeNull();
     expect(view.container.querySelector('a')).toBeNull();
-    held.resolve({ card: boardTask('F1'), laneSet: lanes });
+    held.resolve({ card: boardTask('F1') });
     await interact(() => flush());
     expect(view.container.querySelector('[data-embed-loading]')).toBeNull();
     expect(view.container.querySelector('a')).not.toBeNull();
@@ -146,15 +144,15 @@ describe('CardEmbed: a list of cards', () => {
   it("draws lanes in the board's lane order with the missing card's note last, and counts each lane", async () => {
     const { store } = serving(
       new Map([
-        ['F1', boardTask('F1', { title: 'First', laneId: 'review' })],
-        ['F2', boardTask('F2', { title: 'Second', laneId: 'todo' })],
-        ['F3', boardTask('F3', { title: 'Third', laneId: 'review' })],
+        ['F1', boardTask('F1', { title: 'First', laneId: 'built', lane: 'built' })],
+        ['F2', boardTask('F2', { title: 'Second', laneId: 'new', lane: 'new' })],
+        ['F3', boardTask('F3', { title: 'Third', laneId: 'built', lane: 'built' })],
       ]),
       new Set(['F8']),
     );
     const root = await show(store, { kind: 'cards', ids: ['F1', 'F2', 'F9', 'F3', 'F8'] });
     const frame = root.querySelector('.fy-card-embed-board');
-    expect(heads(root)).toEqual(['Todo', 'Review/CI']);
+    expect(heads(root)).toEqual(['New', 'Built']);
     expect([...root.querySelectorAll('.fy-board-lane__count')].map(node => node.textContent)).toEqual(['1', '2']);
     expect(text(root)).toContain('First');
     expect(root.querySelector('[data-embed-note="F9"]')?.textContent).toContain('No task with this id.');
@@ -169,17 +167,17 @@ describe('CardEmbed: a list of cards', () => {
     ]);
     const { store } = serving(tasks);
     const root = await show(store, { kind: 'cards', ids: ['F1', 'F2'] });
-    expect(heads(root)).toEqual(['Implement']);
-    tasks.set('F2', boardTask('F2', { title: 'Second', laneId: 'review' }));
+    expect(heads(root)).toEqual(['Doing']);
+    tasks.set('F2', boardTask('F2', { title: 'Second', laneId: 'built', lane: 'built' }));
     await poke(store, 'F2');
-    expect(heads(root)).toEqual(['Implement', 'Review/CI']);
+    expect(heads(root)).toEqual(['Doing', 'Built']);
   });
 
   it('shows a placeholder while a card is still being read, then the mini board', async () => {
-    const held = deferred<{ card: TaskView; laneSet: typeof lanes } | null>();
+    const held = deferred<{ card: TaskView } | null>();
     const store = new DaemonBoardStore(
       fakePort({
-        card: async (_daemon, id) => (id === 'F2' ? await held.promise : { card: boardTask(id), laneSet: lanes }),
+        card: async (_daemon, id) => (id === 'F2' ? await held.promise : { card: boardTask(id) }),
       }),
       fakeEnvironment(),
     );
@@ -187,13 +185,13 @@ describe('CardEmbed: a list of cards', () => {
     await interact(() => flush());
     expect(view.container.querySelector('[data-embed-loading="F1 F2"]')).not.toBeNull();
     expect(view.container.querySelector('[data-embed-card], .fy-board-card')).not.toBeNull();
-    held.resolve({ card: boardTask('F2'), laneSet: lanes });
+    held.resolve({ card: boardTask('F2') });
     await interact(() => flush());
     expect(view.container.querySelector('[data-embed-loading]')).toBeNull();
   });
 
   it('holds a placeholder before any card has answered', async () => {
-    const held = deferred<{ card: TaskView; laneSet: typeof lanes } | null>();
+    const held = deferred<{ card: TaskView } | null>();
     const store = new DaemonBoardStore(fakePort({ card: async () => await held.promise }), fakeEnvironment());
     view = await mount(<TaskEmbed names={names} spec={{ kind: 'cards', ids: ['F1'] }} store={store} />);
     expect(view.container.querySelector('[data-embed-loading="F1"]')).not.toBeNull();
@@ -219,11 +217,11 @@ describe('CardEmbed: the children of a card', () => {
     expect(text(root)).toContain('Child one');
     expect(text(root)).toContain('Child two');
     expect(text(root)).not.toContain('Stranger');
-    expect(heads(root)).toEqual(['Implement', 'Review/CI']);
+    expect(heads(root)).toEqual(['Doing', 'Built']);
     expect(environment.pending()).toBe(0);
-    tasks.set('F11', boardTask('F11', { title: 'Child one', parent: { id: 'F10' }, laneId: 'review' }));
+    tasks.set('F11', boardTask('F11', { title: 'Child one', parent: { id: 'F10' }, laneId: 'built', lane: 'built' }));
     await poke(store, 'F11');
-    expect(heads(root)).toEqual(['Review/CI']);
+    expect(heads(root)).toEqual(['Built']);
     expect(root.querySelector('.fy-board-lane__count')?.textContent).toBe('2');
   });
 
@@ -232,7 +230,7 @@ describe('CardEmbed: the children of a card', () => {
     expect(empty.querySelector('[data-embed-note="F10"]')?.textContent).toContain('No tasks under this one.');
     await view?.unmount();
     const port = fakePort({
-      card: async () => ({ card: boardTask('F10'), laneSet: lanes }),
+      card: async () => ({ card: boardTask('F10') }),
       ...servedBoard(async () => {
         throw new Error('down');
       }),
@@ -256,7 +254,7 @@ describe('CardEmbed: the children of a card', () => {
   });
 
   it('holds a placeholder until the parent is read', async () => {
-    const held = deferred<{ card: TaskView; laneSet: typeof lanes } | null>();
+    const held = deferred<{ card: TaskView } | null>();
     const store = new DaemonBoardStore(fakePort({ card: async () => await held.promise }), fakeEnvironment());
     view = await mount(<TaskEmbed names={names} spec={{ kind: 'children', parent: 'F10' }} store={store} />);
     expect(view.container.querySelector('[data-embed-loading="F10"]')).not.toBeNull();
@@ -267,7 +265,7 @@ describe('CardEmbed: the children of a card', () => {
   it('holds a placeholder until the board has been read, with the parent already known', async () => {
     const heldBoard = deferred<ReturnType<typeof boardAnswer>>();
     const port = fakePort({
-      card: async () => ({ card: boardTask('F10'), laneSet: lanes }),
+      card: async () => ({ card: boardTask('F10') }),
       ...servedBoard(async () => await heldBoard.promise),
     });
     view = await mount(
@@ -279,7 +277,7 @@ describe('CardEmbed: the children of a card', () => {
     );
     await interact(() => flush());
     expect(view.container.querySelector('[data-embed-loading="F10"]')).not.toBeNull();
-    heldBoard.resolve(boardAnswer([], { projectId: PROJECT, laneSet: lanes }));
+    heldBoard.resolve(boardAnswer([], { projectId: PROJECT }));
     await interact(() => flush());
   });
 
@@ -326,7 +324,7 @@ describe('CardEmbed: opening a card', () => {
     const { store } = serving(
       new Map([
         ['F1', boardTask('F1')],
-        ['F2', boardTask('F2', { laneId: 'review' })],
+        ['F2', boardTask('F2', { laneId: 'built', lane: 'built' })],
       ]),
     );
     const root = await show(store, { kind: 'cards', ids: ['F1', 'F2'] });

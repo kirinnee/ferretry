@@ -21,7 +21,7 @@ describe('a card as rows', () => {
     const task = boardTask({ id: 'F7', order: 3, assignee: 'helper', parent: { id: 'F2' } });
 
     // Act
-    const row = cardRow(task, 'backlog', here);
+    const row = cardRow(task, here);
     const joined = joinTask(
       'F7',
       row.body,
@@ -34,7 +34,7 @@ describe('a card as rows', () => {
       id: 'F7',
       idk: 'F000000007',
       category: 'backlog',
-      lane: 'todo',
+      lane: 'new',
       ord_key: 3,
       parent: 'F2',
       ferret: 'helper',
@@ -47,15 +47,15 @@ describe('a card as rows', () => {
 
   it('should sort an unordered card last and a card by its number, not its text', () => {
     // Arrange / Act / Assert
-    should(cardRow(boardTask(), undefined, here).ord_key).equal(UNORDERED);
-    should(cardRow(boardTask(), undefined, here).category).equal(null);
+    should(cardRow(boardTask(), here).ord_key).equal(UNORDERED);
+    should(cardRow(boardTask(), here).category).equal('backlog');
     should(idKey('F2') < idKey('F10')).equal(true);
     should(idKey('B99') < idKey('F1')).equal(true);
   });
 
   it('should leave a parent on another machine out of the parent column', () => {
     // Arrange / Act
-    const row = cardRow(boardTask({ parent: { id: 'F2', machineId: 'elsewhere' } }), 'backlog', here);
+    const row = cardRow(boardTask({ parent: { id: 'F2', machineId: 'elsewhere' } }), here);
 
     // Assert
     should(row.parent).equal(null);
@@ -100,7 +100,7 @@ describe('a card as rows', () => {
   it('should name a stored card that does not parse instead of throwing', () => {
     // Arrange / Act
     const broken = joinTask('F1', '{ no', []);
-    const another = joinTask('F2', cardRow(boardTask({ id: 'F1' }), undefined, here).body, [
+    const another = joinTask('F2', cardRow(boardTask({ id: 'F1' }), here).body, [
       JSON.stringify(boardTask().history[0]),
     ]);
 

@@ -165,6 +165,8 @@ interface RuntimeSwitchCallbacks extends Partial<Omit<RuntimeSwitchLifecycle, 'o
   readonly onClose: RuntimeSwitchLifecycle['onClose'];
   /** A model command was accepted (and, for Codex, its level): the host names it on its chip. Not an observation. */
   readonly onModelSent?: (model: string, effort?: string) => void;
+  /** A model command is about to be sent: the host names the CHOSEN model on its chip at once, pending until observed. */
+  readonly onModelChosen?: (model: string, effort?: string) => void;
 }
 
 interface RuntimeControlBase extends RuntimeSwitchCallbacks {
@@ -248,6 +250,7 @@ export function RuntimeModelControls({
   catalogs,
   newRequestId = defaultRequestId,
   onClose,
+  onModelChosen,
   onModelSent,
   onSwitchFailed,
   onSwitchSubmitted,
@@ -300,6 +303,7 @@ export function RuntimeModelControls({
     setFailure(null);
     setNotice(null);
     if (targeted) onSwitchSubmitted?.();
+    if (model) onModelChosen?.(model, effort);
     try {
       await api.runtime(
         config.id,
@@ -995,6 +999,7 @@ export function RuntimeEffortControls({
   newRequestId = defaultRequestId,
   onClaudeEffortSent,
   onClose,
+  onModelChosen,
   onModelSent,
   onSwitchFailed,
   onSwitchSubmitted,
@@ -1062,6 +1067,7 @@ export function RuntimeEffortControls({
     setFailure(null);
     setNotice(null);
     onSwitchSubmitted?.();
+    onModelChosen?.(model.value, effort);
     try {
       await api.runtime(config.id, { action: 'model', model: model.value, effort }, newRequestId());
       onModelSent?.(model.value, effort);

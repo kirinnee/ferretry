@@ -1,6 +1,6 @@
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { ConversationRowProps } from '@ferretry/plugin-conversation/contract';
-import { type ReactNode, useMemo, useSyncExternalStore } from 'react';
+import { type ReactNode, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { PackCallRow, PackRowsProvider } from '../components/pack-call.tsx';
 import type { PacksClient } from '../lib/client.ts';
 import { packCardsOf } from '../lib/pack-row-cards.ts';
@@ -23,6 +23,14 @@ function Cards({
   readonly ferretId: string;
 }) {
   const tasks = useMemo(() => packCardsOf(entry), [entry]);
+  useEffect(() => {
+    const keys = new Set(tasks.flatMap(task => task.tools?.map(call => call.key) ?? []));
+    const clipped = entry.tools?.filter(call => keys.has(call.key) && (call.result?.omitted ?? 0) > 0) ?? [];
+    for (const call of clipped) void call.loadResult?.();
+    return () => {
+      for (const call of clipped) call.cancelResult?.();
+    };
+  }, [entry, tasks]);
   const rows = useSyncExternalStore(
     onChange => feed.watch(ferretId, onChange),
     () => feed.rows(ferretId),

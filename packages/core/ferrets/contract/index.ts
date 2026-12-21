@@ -61,6 +61,7 @@ export * from './sessions-root.ts';
  * the app's chat parses the same shapes.
  */
 export { type FerretContext, FerretContextSchema, type FerretView, FerretViewSchema } from './view/ferret-view.ts';
+export { type OutdatedReason } from './view/ferret-view.ts';
 export {
   compactionFreed,
   type FerretCompactionDone,
@@ -79,6 +80,7 @@ export { LOGIN_ENDED_CODE } from './view/session-dialog.ts';
 export * from './pins.ts';
 export * from './session-restart.ts';
 export * from './worktrees.ts';
+export * from './worktree-trash.ts';
 export * from './worktree-move.ts';
 export * from './view/event-stream.ts';
 export * from './view/runtime-control.ts';

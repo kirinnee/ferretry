@@ -134,6 +134,7 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'approve-plugin': 'approve a plugin to run with your rights, exactly as you read it',
   'approve-account-default': 'use this account automatically',
   'relocate-ferret': 'move a ferret to another machine',
+  'approve-worker-proxy': 'let a worker hold a proxy sign-in in memory',
 };
 
 /**
@@ -141,6 +142,14 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
  * is always a change to that capability's settings.
  */
 export const stepUpAct = (demand: StepUpDemand): string => {
+  if (demand.act === 'approve-worker-proxy' && demand.subject !== undefined) {
+    try {
+      const [worker, proxy] = JSON.parse(demand.subject.slice(68)) as [string, string];
+      return `let worker “${worker}” hold the sign-in for proxy “${proxy}” in memory`;
+    } catch {
+      return ACCESS_ACTS[demand.act];
+    }
+  }
   if (demand.act !== undefined) return ACCESS_ACTS[demand.act];
   return demand.axis === 'use'
     ? USE_ACTS[demand.capability]

@@ -57,9 +57,11 @@ const found = (offsets: readonly number[]): LogSearch => ({
 function Scene({
   search,
   onClose = () => undefined,
+  otherSource = false,
 }: {
   readonly search: ChatSearchPort;
   readonly onClose?: () => void;
+  readonly otherSource?: boolean;
 }) {
   const transcript = useRef<HTMLDivElement | null>(null);
   return (
@@ -68,9 +70,20 @@ function Scene({
       <div ref={transcript}>
         <div className="fy-transcript">
           <div className="fy-transcript-content">
-            <p data-transcript-offset="100">The parser at 100</p>
-            <p data-transcript-offset="200">nothing here</p>
-            <p data-transcript-offset="300">a PARSER at 300</p>
+            <p data-transcript-identity="f1" data-transcript-offset="100">
+              The parser at 100
+            </p>
+            <p data-transcript-identity="f1" data-transcript-offset="200">
+              nothing here
+            </p>
+            <p data-transcript-identity="f1" data-transcript-offset="300">
+              a PARSER at 300
+            </p>
+            {otherSource ? (
+              <p data-transcript-identity="another-file" data-transcript-offset="300">
+                parser from another login
+              </p>
+            ) : null}
           </div>
         </div>
       </div>
@@ -94,6 +107,13 @@ const press = async (target: HTMLElement, key: string, shiftKey = false): Promis
   await interact(() => target.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true })));
 
 describe('the chat search bar', () => {
+  test('a match names its source as well as its offset, across a login change', async () => {
+    mounted = await mount(<Scene otherSource search={port(() => found([300]))} />);
+    await type(box(mounted), 'parser');
+    await settle();
+    await settle(40);
+    expect(mounted.container.querySelector('[data-search-current]')?.textContent).toBe('a PARSER at 300');
+  });
   test('asks once typing settles, starts at the newest match, reaches it and marks its row', async () => {
     const asked: Asked[] = [];
     const reached: [number, string][] = [];
@@ -131,6 +151,14 @@ describe('the chat search bar', () => {
       must(mounted?.container.querySelector<HTMLButtonElement>('[aria-label^="Next"]'), 'down').click(),
     );
     expect(count(mounted)).toBe('2 of 2');
+  });
+
+  test('a missing exact coordinate never highlights a neighbouring message', async () => {
+    mounted = await mount(<Scene search={port(() => found([250]))} />);
+    await type(box(mounted), 'parser');
+    await settle();
+    await settle(40);
+    expect(currentRow(mounted)).toBeNull();
   });
 
   test('searches again for whose words and for tools', async () => {
@@ -198,6 +226,7 @@ describe('the chat search bar', () => {
       await interact(() => {
         const row = document.createElement('p');
         row.dataset.transcriptOffset = '40';
+        row.dataset.transcriptIdentity = 'f1';
         row.textContent = 'parser at 40';
         content.prepend(row);
       });

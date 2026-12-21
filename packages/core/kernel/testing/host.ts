@@ -3009,9 +3009,14 @@ async function start(world: World): Promise<TestHost> {
       if (value === undefined) throw new Error(missingFakeSentence(manifest.id, field, token.name));
       needs[field] = value;
     }
-    const uses: Record<string, { current(): unknown }> = {};
+    const uses: Record<string, { current(): unknown; enabled(): boolean }> = {};
     for (const [field, token] of Object.entries(manifest.uses ?? {}))
       uses[field] = {
+        enabled: () =>
+          lookup(options.uses ?? {}, field, token) !== undefined ||
+          options.plugins.some(one =>
+            Object.values((one.manifest as Manifest).provides ?? {}).some(port => port.name === token.name),
+          ),
         current: () => {
           if (!usesBound.done) throw new Error(`${manifest.id}: uses.${field}.current() during build`);
           const supplied = lookup(options.uses ?? {}, field, token);

@@ -3,7 +3,9 @@
  * request recorded. A topic page draws from `runtime.client` and `runtime.connection` only, so the runtime here is exactly that.
  */
 
+import { type ClosedCursor, closedCursorBefore } from '@ferretry/core-asks/contract/v2';
 import type { AgendaRuntime } from '../../../app/lib/agenda-runtime.ts';
+import { closedPlace } from '../../../app/lib/topic-model.ts';
 import type { AgendaOpenRead, AgendaSummaryRead, TopicReadView } from '../../../app/lib/topic-read.ts';
 
 export const summary = (n: number, over: Partial<AgendaSummaryRead> = {}): AgendaSummaryRead => ({
@@ -33,6 +35,47 @@ export const topicRead = (over: Partial<TopicReadView> = {}): TopicReadView => (
   ...over,
 });
 
+/** When agenda `n` ended in the scripted daemons below: later ones later, an hour apart. */
+export const endedAtOf = (n: number): string => new Date(Date.UTC(2026, 11, 1) + n * 3_600_000).toISOString();
+
+/** An agenda the owner answered, ended at {@link endedAtOf} unless said otherwise. */
+export const ended = (n: number, over: Partial<AgendaSummaryRead> = {}): AgendaSummaryRead =>
+  summary(n, { state: 'answered', at: endedAtOf(n), closedAt: endedAtOf(n), ...over });
+
+/** The place of agenda `n` in the closed list (what a page goes on from). */
+export const placeOf = (n: number): ClosedCursor => closedPlace(ended(n));
+
+/** Closed agendas newest end first, ties by id (the order Asks serves them in). */
+const closedOrder = (rows: readonly AgendaSummaryRead[]): AgendaSummaryRead[] =>
+  [...rows].sort((left, right) =>
+    closedPlace(left) === closedPlace(right) ? 0 : closedCursorBefore(closedPlace(left), closedPlace(right)) ? 1 : -1,
+  );
+
+/** The topic read of a daemon that holds `rows` closed: its first twenty and where the rest go on from. */
+export const liveClosed = (rows: readonly AgendaSummaryRead[], over: Partial<TopicReadView> = {}): TopicReadView => {
+  const sorted = closedOrder(rows);
+  const first = sorted.slice(0, 20);
+  const last = first.at(-1);
+  return topicRead({
+    agendas: first,
+    ...(sorted.length > 20 && last !== undefined ? { moreClosed: closedPlace(last) } : {}),
+    ...over,
+  });
+};
+
+/** `GET /v1/agendas?state=closed` over `rows` as Asks serves it: after the place `before`, `limit` at a time, `next` the place the page ended at. */
+export const closedServer =
+  (rows: () => readonly AgendaSummaryRead[]) =>
+  (query: Record<string, string>): { agendas: AgendaSummaryRead[]; next?: string } => {
+    const below = closedOrder(rows()).filter(
+      row => query.before === undefined || closedCursorBefore(closedPlace(row), query.before as ClosedCursor),
+    );
+    const limit = Number(query.limit ?? '20');
+    const page = below.slice(0, limit);
+    const last = page.at(-1);
+    return { agendas: page, ...(below.length > limit && last !== undefined ? { next: closedPlace(last) } : {}) };
+  };
+
 export const openAgenda = (n: number, over: Partial<AgendaOpenRead> = {}): AgendaOpenRead => ({
   id: `A${n}` as AgendaOpenRead['id'],
   etag: `etag-${n}`,
@@ -53,8 +96,16 @@ export interface TopicWorld {
   readonly runtime: AgendaRuntime;
   readonly asked: { readonly route: string; readonly init: Record<string, unknown> | undefined }[];
   topic: TopicReadView | { status: number };
+  /** What `GET /v1/topics/:id/previous` answers (the version the last rewrite replaced); none: refused 404. */
+  previous: unknown;
   agendas: Record<string, AgendaOpenRead>;
   closed: { agendas: AgendaSummaryRead[]; next?: string } | { status: number };
+  /** When set, answers every read of a page of closed agendas (the daemon's own paging, see {@link closedServer}) in place of `closed`. */
+  closedFn:
+    | ((query: Record<string, string>) => { agendas: AgendaSummaryRead[]; next?: string } | { status: number })
+    | undefined;
+  /** While set, a page of closed agendas waits for it before answering (a read still in flight). */
+  closedGate: Promise<void> | undefined;
   /** The open agendas past the topic read's first page, by the `before` cursor a page is asked with: its answer, or a status to refuse with. */
   openPages: Record<string, { agendas: AgendaSummaryRead[]; next?: string } | { status: number }>;
   /** While set, a page of open agendas waits for it before answering (a read still in flight). */
@@ -84,6 +135,8 @@ export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): To
     topic: topicRead(),
     agendas: {},
     closed: { agendas: [] },
+    closedFn: undefined,
+    closedGate: undefined,
     openPages: {},
     openGate: undefined,
     answer: undefined,
@@ -103,6 +156,7 @@ export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): To
         }
         return world.topic;
       }
+      if (route === 'GET /v1/topics/:id/previous') return world.previous ?? refuse(404);
       if (route === 'GET /v1/agendas/:id') {
         const found = world.agendas[init?.params?.id ?? ''];
         return found ?? refuse(404);
@@ -114,8 +168,10 @@ export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): To
         return 'status' in page ? refuse(page.status) : page;
       }
       if (route === 'GET /v1/agendas') {
-        if ('status' in world.closed) return refuse(world.closed.status);
-        return world.closed;
+        await world.closedGate;
+        const answer = world.closedFn === undefined ? world.closed : world.closedFn(init?.query ?? {});
+        if ('status' in answer) return refuse(answer.status);
+        return answer;
       }
       if (route === 'GET /v1/board/history') {
         const page = world.history[init?.query?.before ?? ''];

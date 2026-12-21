@@ -17,15 +17,13 @@ import { type TaskContext, withEvent } from './task-actions.ts';
 import { nearestLiveLead, presenceOf, type FerretRoster } from './activity.ts';
 import { effectiveAssignee } from './authority.ts';
 import { MAX_LINEAGE_DEPTH } from './lineage.ts';
-import { HELPER_ENDED_GRACE_MS, isHandedHelper, isPrFreeHelper, ownedByScheduler } from './sub-task-close.ts';
-
-export { nearestLiveLead };
+import { HELPER_ENDED_GRACE_MS, isHandedHelper, isPrFreeHelper, ownedByScheduler } from './helper-ended.ts';
 
 /** The lanes a task sits in while somebody is doing it; anywhere else it is unclaimed, shipped, or finished. */
-const WORKING_CATEGORIES: readonly LaneCategory[] = ['active', 'review'];
+const WORKING_CATEGORIES: readonly LaneCategory[] = ['active'];
 
 /** Whether the task's ferret is gone and has been untouched for the grace (a session that blinks is not ended). */
-export const endedForGrace = (
+const endedForGrace = (
   task: Pick<Task, 'createdAt'> & { readonly lastTouchedAt?: string | null },
   roster: FerretRoster,
   ferret: string,
@@ -45,15 +43,13 @@ export const endedForGrace = (
  * sweep, because a returned task reads as bookkeeping once its lead owns it.
  */
 export const returnLead = (
-  task: Pick<Task, 'assignee' | 'owner' | 'dropped' | 'parent' | 'links'> & {
-    readonly work?: Task['work'] | undefined;
-  },
-  category: LaneCategory | undefined,
+  task: Pick<Task, 'assignee' | 'owner' | 'dropped' | 'parent' | 'links' | 'work'>,
+  category: LaneCategory,
   roster: FerretRoster,
   dispatching: boolean,
 ): string | null => {
   if (ownedByScheduler(task, dispatching)) return null;
-  if (task.dropped !== null || category === undefined || !WORKING_CATEGORIES.includes(category)) return null;
+  if (task.dropped !== null || !WORKING_CATEGORIES.includes(category)) return null;
   if (isSubTask(task) && (!isHandedHelper(task) || isPrFreeHelper(task))) return null;
   const ferret = effectiveAssignee(task);
   return presenceOf(roster, ferret) === 'dead' ? nearestLiveLead(roster, ferret) : null;
@@ -61,11 +57,10 @@ export const returnLead = (
 
 /** {@link returnLead} for a ferret that has been gone for the grace (a session that blinks is not ended). */
 export const returnTarget = (
-  task: Pick<Task, 'assignee' | 'owner' | 'dropped' | 'createdAt' | 'parent' | 'links'> & {
-    readonly work?: Task['work'] | undefined;
+  task: Pick<Task, 'assignee' | 'owner' | 'dropped' | 'createdAt' | 'parent' | 'links' | 'work'> & {
     readonly lastTouchedAt?: string | null;
   },
-  category: LaneCategory | undefined,
+  category: LaneCategory,
   roster: FerretRoster,
   nowMs: number,
   dispatching: boolean,

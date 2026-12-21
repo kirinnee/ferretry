@@ -375,7 +375,9 @@ class ProcfsPinnedRoot implements PinnedRoot {
     wantDirectory: boolean,
   ): Promise<FileHandle> {
     try {
-      const flags = constants.O_RDONLY | constants.O_NOFOLLOW | (wantDirectory ? constants.O_DIRECTORY : 0);
+      // A leaf is opened `O_NONBLOCK`: a FIFO planted there is then opened (and refused as not a file) instead of waiting for a writer for ever.
+      const flags =
+        constants.O_RDONLY | constants.O_NOFOLLOW | (wantDirectory ? constants.O_DIRECTORY : constants.O_NONBLOCK);
       return await open(`${from}/${segment}`, flags);
     } catch (error) {
       const code = errorCode(error);

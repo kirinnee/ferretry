@@ -30,7 +30,12 @@ class FakeRestart implements SessionRestartSubsystem {
     return { restarted: [{ id: 'a' }], queued: [{ id: 'b', reason: 'mid-turn' as const }], skipped: [], failed: [] };
   }
   async status() {
-    return { outdated: [{ id: 'a', sections: ['pack' as const] }], queued: [] };
+    return {
+      outdated: [
+        { id: 'a', reasons: [{ kind: 'harness' as const, words: 'Claude Code was upgraded (2.1.4 → 2.1.9)' }] },
+      ],
+      queued: [],
+    };
   }
   async cancel() {
     return { cancelled: 2 };

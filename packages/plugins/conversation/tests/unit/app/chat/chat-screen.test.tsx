@@ -1,7 +1,17 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
-import { ensureDom, mount, type Mounted, runAsync, WithSlotPanels } from '@ferretry/app/testing';
+import {
+  ensureDom,
+  mount,
+  type Mounted,
+  runAsync,
+  WithSlotPanels,
+  WithAppHooks,
+  ShellContext,
+} from '@ferretry/app/testing';
 import type { EventDef } from '@ferretry/kernel/contract';
+import { useContext } from 'react';
+import type { DeviceSync, ObjectView } from '@ferretry/app';
 import { ChatScreen } from '../../../../app/chat/chat-screen.tsx';
 import { ConversationClientProvider } from '../../../../app/client.ts';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
@@ -39,25 +49,92 @@ const withEvents = (client: FakeClient) => {
   };
 };
 
-const daemon = (log: () => string) =>
-  fakeClient(
+const synced = new WeakMap<FakeClient, { readonly sync: DeviceSync; readonly publish: () => void }>();
+const daemon = (log: () => string, gone = false) => {
+  const client = fakeClient(
     {
-      // What Ferrets' route serves: its summary, built through Ferrets' own schema.
       [VIEW]: call => ferretSummary(call.params['ferretId'] ?? ''),
-      [LOG_PAGE]: call => ({
-        v: 2,
-        ferret: call.params['ferretId'],
-        log: log(),
-        start: 0,
-        end: log().length,
-        file: 'f1',
-      }),
       [SENDS]: () => ({ sends: [] }),
       [QUEUE]: () => ({ messages: [] }),
       [QUESTION]: () => ({ question: null }),
     },
     'alpha',
   );
+  const listeners = new Set<() => void>();
+  let value: ObjectView;
+  const publish = () => {
+    const rows = log()
+      .split('\n')
+      .filter(Boolean)
+      .map((line, index) => {
+        const match = /^\[([^\]]+)\] (user|assistant)\/message: (.*)$/u.exec(line);
+        if (match === null) throw new Error('invented fixture must be a message');
+        return {
+          id: 'invented-' + index,
+          version: { epoch: 1, seq: index + 1 },
+          kind: match[2] === 'user' ? 'user' : 'assistant-text',
+          text: match[3]!,
+          at: '2026-12-20T' + match[1] + '.000Z',
+        };
+      });
+    value = {
+      id: 'conversation:shared',
+      generation: 0,
+      status: gone ? 'gone' : 'live',
+      value: gone ? undefined : rows,
+      version: { epoch: 1, seq: rows.length },
+      asOf: Date.now(),
+      more: false,
+      gaps: [],
+    };
+    for (const listener of listeners) listener();
+  };
+  publish();
+  const sync = {
+    register: () => {},
+    acquire: () => () => {},
+    store: {
+      get: () => value,
+      follow: () => () => {},
+      subscribe: (listener: () => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    },
+  } as unknown as DeviceSync;
+  synced.set(client, { sync, publish });
+  return client;
+};
+
+function SyncedChatScreen({
+  client,
+  params,
+}: {
+  readonly client: FakeClient;
+  readonly params: { readonly ferret?: string };
+}) {
+  const outer = useContext(ShellContext);
+  const sync = synced.get(client)?.sync;
+  if (outer === null)
+    return (
+      <WithAppHooks provided={{}} sync={() => sync}>
+        <ChatScreen params={params} />
+      </WithAppHooks>
+    );
+  const runtime = new Proxy(outer.runtime, {
+    get(target, key) {
+      if (key === 'deviceSync') return () => sync;
+      const value = Reflect.get(target, key, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+  const shell = { ...outer, runtime };
+  return (
+    <ShellContext.Provider value={shell}>
+      <ChatScreen params={params} />
+    </ShellContext.Provider>
+  );
+}
 
 /** Waits on the real clock (the refresh's nudge settles on a timer) until `ready`, at most two seconds. */
 const waitFor = async (ready: () => boolean, what: string, seen: () => string = () => ''): Promise<void> => {
@@ -75,7 +152,7 @@ afterEach(async () => {
 const open = async (client: FakeClient, ferret: string | undefined) => {
   const view = await mount(
     <ConversationClientProvider client={client}>
-      <ChatScreen params={ferret === undefined ? {} : { ferret }} />
+      <SyncedChatScreen client={client} params={ferret === undefined ? {} : { ferret }} />
     </ConversationClientProvider>,
   );
   views.push(view);
@@ -83,6 +160,33 @@ const open = async (client: FakeClient, ferret: string | undefined) => {
 };
 
 describe('the chat screen', () => {
+  test('opens an ended ferret from the log when it has no live window', async () => {
+    const client = daemon(() => '', true);
+    client.on(VIEW, () => ({ ...ferretSummary('shared'), state: 'stopped', finishedAt: '2026-12-20T18:00:00.000Z' }));
+    client.on('GET /v1/ferrets/:ferretId/conversation-rows', () => ({
+      rows: [
+        {
+          id: 'ended:1',
+          version: { epoch: 1, seq: 1 },
+          kind: 'assistant-text',
+          text: 'Invented finished conversation',
+        },
+      ],
+      next: '1.1',
+      below: 'start',
+      head: { epoch: 1, seq: 1 },
+    }));
+    const view = await open(client, 'shared');
+    await waitFor(
+      () => view.container.textContent?.includes('Invented finished conversation') === true,
+      'ended log to draw',
+      () => view.container.textContent ?? '',
+    );
+    expect(client.callsTo('GET /v1/ferrets/:ferretId/conversation-rows')).toHaveLength(1);
+    expect(client.callsTo(LOG_PAGE)).toHaveLength(0);
+    expect(view.container.textContent).not.toContain('this conversation log is unavailable');
+  });
+
   test('says the link names no ferret when it has none, and reads nothing', async () => {
     const client = daemon(() => '');
     const view = await open(client, undefined);
@@ -100,7 +204,7 @@ describe('the chat screen', () => {
     );
 
     expect(client.callsTo(VIEW)[0]?.params).toEqual({ ferretId: 'shared' });
-    expect(client.callsTo(LOG_PAGE)[0]?.params).toEqual({ ferretId: 'shared' });
+    expect(client.callsTo(LOG_PAGE)).toHaveLength(0);
     expect(view.container.querySelector('[data-session-state]')?.getAttribute('data-session-state')).toBe('connected');
   });
 
@@ -110,14 +214,17 @@ describe('the chat screen', () => {
     const emit = withEvents(client);
     const view = await open(client, 'shared');
     await waitFor(() => view.container.textContent?.includes('first') === true, 'the first read');
-    const before = client.callsTo(LOG_PAGE).length;
+    await waitFor(() => client.callsTo(VIEW).length > 0, 'the initial companion read');
+    const before = client.callsTo(VIEW).length;
 
     emit(QueueChanged.name, { ferret: 'other', message: 'm1', change: 'moved' });
     text = '[10:11:13] assistant/message: second';
     emit(QueueChanged.name, { ferret: 'shared', message: 'm1', change: 'moved' });
+    await runAsync(async () => synced.get(client)!.publish());
     await waitFor(() => view.container.textContent?.includes('second') === true, 'the nudged read');
 
-    expect(client.callsTo(LOG_PAGE).length).toBeGreaterThan(before);
+    await waitFor(() => client.callsTo(VIEW).length > before, 'the companion refresh');
+    expect(client.callsTo(LOG_PAGE)).toHaveLength(0);
   });
 });
 
@@ -176,6 +283,7 @@ describe('a question read that failed once', () => {
     const emit = withEvents(client);
     const view = await open(client, 'shared');
     await waitFor(() => client.callsTo(QUESTION).length === 1, 'the first question read');
+    await waitFor(() => client.callsTo(VIEW).length > 0, 'the initial companion read');
     const before = client.callsTo(VIEW).length;
 
     state = 'idle';
@@ -195,6 +303,7 @@ describe('a question read that failed once', () => {
     const emit = withEvents(client);
     const view = await open(client, 'shared');
     await waitFor(() => client.callsTo(QUESTION).length === 1, 'the first question read');
+    await waitFor(() => client.callsTo(VIEW).length > 0, 'the initial companion read');
     const before = client.callsTo(VIEW).length;
 
     emit(FerretsChanged.name, { ferret: 'shared', change: 'state' });
@@ -244,7 +353,7 @@ describe('the slot above the composer, as the screen feeds it', () => {
             ],
           }}
         >
-          <ChatScreen params={{ ferret: 'shared' }} />
+          <SyncedChatScreen client={client} params={{ ferret: 'shared' }} />
         </WithSlotPanels>
       </ConversationClientProvider>,
     );
@@ -283,7 +392,7 @@ describe('the toolbar turn word, as the screen feeds it', () => {
               : [],
           }}
         >
-          <ChatScreen params={{ ferret: 'shared' }} />
+          <SyncedChatScreen client={client} params={{ ferret: 'shared' }} />
         </WithSlotPanels>
       </ConversationClientProvider>,
     );
@@ -442,7 +551,7 @@ describe('the live event stream, as the screen wires it', () => {
             ],
           }}
         >
-          <ChatScreen params={{ ferret: 'shared' }} />
+          <SyncedChatScreen client={client} params={{ ferret: 'shared' }} />
         </WithSlotPanels>
       </ConversationClientProvider>,
     );
@@ -563,7 +672,8 @@ describe('the live event stream, as the screen wires it', () => {
     const opened = withSocket(client);
     const view = await open(client, 'shared');
     await waitFor(() => view.container.textContent?.includes('first') === true, 'the first read');
-    const before = client.callsTo(LOG_PAGE).length;
+    await waitFor(() => client.callsTo(VIEW).length > 0, 'the initial companion read');
+    const before = client.callsTo(VIEW).length;
     const moved = (ferret: string) =>
       JSON.stringify({ kind: 'transcript', transcript: { sessionId: ferret, at: '2026-11-16T10:00:00.000Z' } });
 
@@ -574,11 +684,13 @@ describe('the live event stream, as the screen wires it', () => {
       opened[0]?.listeners.onFrame(JSON.stringify({ kind: 'transcript', transcript: { nope: true } }));
     });
     await runAsync(async () => await new Promise(resolve => setTimeout(resolve, 60)));
-    expect(client.callsTo(LOG_PAGE).length).toBe(before);
+    expect(client.callsTo(VIEW).length).toBe(before);
 
     await runAsync(async () => opened[0]?.listeners.onFrame(moved('shared')));
+    await runAsync(async () => synced.get(client)!.publish());
     await waitFor(() => view.container.textContent?.includes('second') === true, 'the nudged read');
-    expect(client.callsTo(LOG_PAGE).length).toBeGreaterThan(before);
+    await waitFor(() => client.callsTo(VIEW).length > before, 'the companion refresh');
+    expect(client.callsTo(LOG_PAGE)).toHaveLength(0);
   });
 
   describe('the reply the ferret is writing right now (draft frames)', () => {
@@ -607,6 +719,7 @@ describe('the live event stream, as the screen wires it', () => {
 
       // The transcript catches up: the message that covers the draft appears and the draft is gone, with nothing doubled.
       text = `${asked}\n[10:11:20] assistant/message: The build is green today. Merged.`;
+      await runAsync(async () => synced.get(client)!.publish());
       await runAsync(async () =>
         opened[0]?.listeners.onFrame(
           JSON.stringify({ kind: 'transcript', transcript: { sessionId: 'shared', at: '2026-12-17T10:00:01.000Z' } }),

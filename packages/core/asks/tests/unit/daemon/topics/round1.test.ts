@@ -569,7 +569,8 @@ describe('open agendas come first, and the closed ones are paged (GPT 10)', () =
     const read = await readTopic(topic.id);
     expect(read.agendas[0]).toMatchObject({ id: open.id, state: 'open' });
     expect(read.agendas).toHaveLength(21);
-    expect(read.moreClosed).toBe(read.agendas.at(-1).id);
+    // The closed list goes on from a PLACE: when its last row ended, then its id.
+    expect(read.moreClosed).toBe(`${read.agendas.at(-1).closedAt}~${read.agendas.at(-1).id}`);
     const page = jsonBody(
       await send('GET', `/v1/agendas?topic=${topic.id}&state=closed&before=${read.moreClosed}&limit=10`, human),
     ) as { agendas: { id: string; state: string }[]; next?: string };

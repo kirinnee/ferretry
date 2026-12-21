@@ -8,20 +8,19 @@ import {
 import { type BoardTaskViews, BoardReferenceCatalog } from '../../../daemon/adapters/reference-catalog.ts';
 import { type Task, type TaskView, cap } from '../../../contract/index.ts';
 import manifest from '../../../manifest.ts';
-import { boardTask, lanes, PROJECT } from '../board/support.ts';
+import { boardTask, withLane } from '../board/support.ts';
 
 const view = (overrides: Partial<Task> = {}, touched: string | null = null): TaskView => ({
-  ...boardTask(overrides),
+  ...withLane(boardTask(overrides)),
   lastTouchedAt: touched,
   touchedBy: null,
   activity: 'idle',
   rollup: {
     children: 0,
-    byCategory: { backlog: 0, active: 0, review: 0, shipped: 0, verify: 0, closed: 0 },
+    byCategory: { backlog: 0, active: 0, shipped: 0, verify: 0, closed: 0 },
     active: 0,
     lastTouchedAt: null,
   },
-  suggestedLane: null,
   openAsks: [],
   blockedBy: [],
   blocks: [],
@@ -30,7 +29,7 @@ const view = (overrides: Partial<Task> = {}, touched: string | null = null): Tas
 
 const catalog = (views: readonly TaskView[]) =>
   new BoardReferenceCatalog({
-    sweepBoard: async () => ({ views, laneSets: new Map([[PROJECT, lanes()]]) }),
+    sweepBoard: async () => ({ views }),
   } satisfies BoardTaskViews);
 
 const ask = (ferret: string, query?: string): ReferenceCatalogInput => ({
@@ -57,9 +56,9 @@ describe('board provides the & reference menu (reference.catalog)', () => {
 
   test('the lane and the summary are the other words a card is found by', async () => {
     const [entry] = await catalog([
-      view({ id: 'F1', owner: 'f1', laneId: 'implement', summary: 'green badge on the inbox' }),
+      view({ id: 'F1', owner: 'f1', laneId: 'doing', summary: 'green badge on the inbox' }),
     ]).entries(ask('f1'));
-    expect(entry?.aliases).toEqual(['Implement', 'green badge on the inbox']);
+    expect(entry?.aliases).toEqual(['Doing', 'green badge on the inbox']);
   });
 
   test('an alias never passes the entry bound, and every entry parses against the contract', async () => {
@@ -70,11 +69,11 @@ describe('board provides the & reference menu (reference.catalog)', () => {
 
   test('order: open before closed; active work first, then the most recently touched, then id', async () => {
     const entries = await catalog([
-      view({ id: 'F5', owner: 'f1', laneId: 'closed' }, '2026-11-07T10:00:00.000Z'),
-      view({ id: 'F1', owner: 'f1', laneId: 'todo' }, '2026-11-01T10:00:00.000Z'),
-      view({ id: 'F2', owner: 'f1', laneId: 'todo' }, '2026-11-05T10:00:00.000Z'),
-      view({ id: 'F3', owner: 'f1', laneId: 'implement' }, '2026-10-01T10:00:00.000Z'),
-      view({ id: 'F4', owner: 'f1', laneId: 'todo' }, '2026-11-05T10:00:00.000Z'),
+      view({ id: 'F5', owner: 'f1', laneId: 'done' }, '2026-11-07T10:00:00.000Z'),
+      view({ id: 'F1', owner: 'f1', laneId: 'new' }, '2026-11-01T10:00:00.000Z'),
+      view({ id: 'F2', owner: 'f1', laneId: 'new' }, '2026-11-05T10:00:00.000Z'),
+      view({ id: 'F3', owner: 'f1', laneId: 'doing' }, '2026-10-01T10:00:00.000Z'),
+      view({ id: 'F4', owner: 'f1', laneId: 'new' }, '2026-11-05T10:00:00.000Z'),
     ]).entries(ask('f1'));
     expect(ids(entries)).toEqual(['F3', 'F2', 'F4', 'F1', 'F5']);
   });
@@ -88,10 +87,10 @@ describe('board provides the & reference menu (reference.catalog)', () => {
   });
 
   test('closed: a card in a closed lane and a dropped card are known but not on offer; an open one is not marked', async () => {
-    const dropped = view({ id: 'F3', owner: 'f1', laneId: 'todo' });
+    const dropped = view({ id: 'F3', owner: 'f1', laneId: 'new' });
     const entries = await catalog([
-      view({ id: 'F1', owner: 'f1', laneId: 'closed' }),
-      view({ id: 'F2', owner: 'f1', laneId: 'todo' }),
+      view({ id: 'F1', owner: 'f1', laneId: 'done' }),
+      view({ id: 'F2', owner: 'f1', laneId: 'new' }),
       {
         ...dropped,
         dropped: { reason: 'not needed', at: '2026-11-02T00:00:00.000Z', by: { kind: 'owner' } },
@@ -103,26 +102,16 @@ describe('board provides the & reference menu (reference.catalog)', () => {
     expect(closedOf('F2')).toBeUndefined();
   });
 
-  test('a card on a board whose lanes cannot be read stands as open under its lane id', async () => {
-    const entries = await new BoardReferenceCatalog({
-      sweepBoard: async () => ({
-        views: [view({ id: 'F1', owner: 'f1', laneId: 'mystery', askedBy: 'person' })],
-        laneSets: new Map(),
-      }),
-    }).entries(ask('f1'));
-    expect(entries).toEqual([{ token: 'F1', label: 'Board store', detail: 'unassigned', aliases: ['mystery'] }]);
-  });
-
   test('the query narrows by id, title, summary, lane and assignee, ignoring case', async () => {
     const views = [
       view({ id: 'F1', title: 'Badge colour', owner: 'f1' }),
       view({ id: 'F12', title: 'Inbox', owner: 'f1', summary: 'show the Badge' }),
-      view({ id: 'F20', title: 'Other', owner: 'f1', laneId: 'implement', assignee: 'Helper' }),
+      view({ id: 'F20', title: 'Other', owner: 'f1', laneId: 'doing', assignee: 'Helper' }),
     ];
     const found = async (query: string) => ids(await catalog(views).entries(ask('f1', query))).sort();
     expect(await found('f12')).toEqual(['F12']);
     expect(await found('BADGE')).toEqual(['F1', 'F12']);
-    expect(await found('implement')).toEqual(['F20']);
+    expect(await found('doing')).toEqual(['F20']);
     expect(await found('helper')).toEqual(['F20']);
     expect(await found('nothing matches this')).toEqual([]);
     expect(await found('   ')).toEqual(['F1', 'F12', 'F20']);
@@ -130,10 +119,10 @@ describe('board provides the & reference menu (reference.catalog)', () => {
 
   test('the answer is bounded by the limit for &, and open cards are kept before closed ones', async () => {
     const open = Array.from({ length: REFERENCE_CATALOG_MAX_ENTRIES - 1 }, (_, index) =>
-      view({ id: `F${String(index + 1)}`, owner: 'f1', laneId: 'todo' }),
+      view({ id: `F${String(index + 1)}`, owner: 'f1', laneId: 'new' }),
     );
     const done = Array.from({ length: 30 }, (_, index) =>
-      view({ id: `F${String(1000 + index)}`, owner: 'f1', laneId: 'closed' }),
+      view({ id: `F${String(1000 + index)}`, owner: 'f1', laneId: 'done' }),
     );
     const entries = await catalog([...done, ...open]).entries(ask('f1'));
     expect(referenceCatalogLimit('&')).toBe(REFERENCE_CATALOG_MAX_ENTRIES);
@@ -192,7 +181,7 @@ describe('board provides the & reference menu (reference.catalog)', () => {
   });
 
   test('a closed agent-asked card is both: known (closed) and flagged, so its id still proves', async () => {
-    const [entry] = await catalog([view({ id: 'F1', owner: 'f1', laneId: 'closed', askedBy: 'agent' })]).entries(
+    const [entry] = await catalog([view({ id: 'F1', owner: 'f1', laneId: 'done', askedBy: 'agent' })]).entries(
       ask('f1'),
     );
     expect(entry).toMatchObject({ token: 'F1', closed: true, agentAsked: true });

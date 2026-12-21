@@ -126,3 +126,31 @@ describe('the gate.yaml writer', () => {
     );
   });
 });
+
+test('transfer admission uses the real journal append result and never folds a repeated event', async () => {
+  // Arrange
+  const { AuditLog } = await import('../../../daemon/lib/audit/service.ts');
+  let fail = false;
+  const journal = new StateAuditJournal(port({ append: () => fail }), AUDIT_FILES);
+  const subject = new AuditLog({
+    journal,
+    clock: { now: () => '2026-12-20T00:00:00Z', nowMs: () => 0 },
+    failures: () => {},
+  });
+  const draft = {
+    event: AUDIT_KINDS['terminal.opened'],
+    actor: { kind: 'host' as const },
+    outcome: 'succeeded' as const,
+    subject: 'worker-identity',
+  };
+  // Act
+  await subject.record(draft);
+  await subject.record(draft);
+  expect((await journal.recent(10, 0)).records).toHaveLength(1);
+  expect(await subject.recordNow(draft)).toBe(true);
+  expect(await subject.recordNow(draft)).toBe(true);
+  // Assert
+  expect((await journal.recent(10, 0)).records).toHaveLength(3);
+  fail = true;
+  await expect(subject.recordNow(draft)).rejects.toThrow('disk refused');
+});

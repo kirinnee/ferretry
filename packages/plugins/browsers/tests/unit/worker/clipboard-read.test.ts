@@ -31,7 +31,9 @@ class Helper implements ClipboardHelper {
   }
 }
 
-const page = (url = 'https://keys.example.test/new?x=1') => ({ url: () => url });
+const page = (url = 'https://keys.example.test/new?x=1', origin: unknown = new URL(url).origin) => ({
+  frameOrigin: async () => origin as string,
+});
 const document = (...ids: string[]) => {
   let at = 0;
   return async () => ({ navigationId: ids[Math.min(at++, ids.length - 1)] ?? 'loader-1' });
@@ -51,6 +53,18 @@ describe('reading the clipboard in the worker’s own context', () => {
       navigationId: 'loader-1',
     });
     should(helper.cleared).equal(1);
+  });
+
+  it("should answer the null origin when the browser cannot vouch for the page's origin", async () => {
+    for (const origin of ['null']) {
+      const read = await readClipboardOf(
+        page('https://keys.example.test/', origin),
+        document('loader-1'),
+        new Helper(SENTINEL),
+      );
+
+      should(read).match({ ok: true, origin: 'null', frameOrigin: 'null' });
+    }
   });
 
   it('should read at most one character over the cap, so a huge clipboard is refused without being carried whole', async () => {

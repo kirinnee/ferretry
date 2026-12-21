@@ -202,6 +202,7 @@ test('a missing approved copy refuses before removal and a partial failure resto
       },
       boot: async () => {},
       scan: async () => {},
+      discardHold: async () => {},
     },
   });
   await expect(operation.apply()).rejects.toThrow('remove failed');
@@ -209,5 +210,36 @@ test('a missing approved copy refuses before removal and a partial failure resto
   expect(rig.source.folders.get('standup')).toBe(current);
   rig.copies.copies.clear();
   await expect(pluginRemoval('standup', current, rig)).rejects.toThrow('approved copy is missing');
+  await rig.host.stop();
+});
+
+test('a failed uninstall never restarts a held plugin: the hold lasts through the rollback', async () => {
+  const rig = registryRig();
+  const receipt = await rig.install();
+  await rig.host.approve('standup', (await rig.host.view('standup')).pending!.hash);
+  await rig.provider.hold!(receipt, 'Withdrawn by its publisher');
+  const started = rig.launcher.started.length;
+  const remove = await rig.provider.prepareRemove(receipt);
+  await remove.apply();
+  expect(rig.holds).toEqual({ standup: 'Withdrawn by its publisher' });
+  await remove.rollback();
+  expect(rig.holds).toEqual({ standup: 'Withdrawn by its publisher' });
+  expect(rig.launcher.started).toHaveLength(started);
+  const view = await rig.host.view('standup');
+  expect(view.state).toBe('parked');
+  expect(view.reason).toBe('Withdrawn by its publisher');
+  await rig.host.stop();
+});
+
+test('the hold is discarded only after the removal commits', async () => {
+  const rig = registryRig();
+  const receipt = await rig.install();
+  await rig.host.approve('standup', (await rig.host.view('standup')).pending!.hash);
+  await rig.provider.hold!(receipt, 'Blocked');
+  const remove = await rig.provider.prepareRemove(receipt);
+  await remove.apply();
+  expect(rig.holds).toEqual({ standup: 'Blocked' });
+  await remove.committed!();
+  expect(rig.holds).toEqual({});
   await rig.host.stop();
 });

@@ -61,6 +61,7 @@ export * from './sealed.ts';
 export * from './secret-scopes.ts';
 export * from './secret-wire.ts';
 export * from './echo-mask.ts';
+export * from './every-terminal.ts';
 export * from './limits.ts';
 export * from './secrets.ts';
 export * from './saved-logins.ts';

@@ -14,6 +14,7 @@ import manifest from '../manifest.ts';
 import { FetchGithubHttp } from './adapters/github-http.ts';
 import { gitAccountRoutes } from './routes.ts';
 import { gitAccountsProvides } from './provides.ts';
+import { SigningAgents } from './adapters/signing-agent.ts';
 import { rootGhShimFolder, rootRunFolder } from './adapters/run-folder.ts';
 import { accountLaunchParts } from './features/launch/parts.ts';
 import { GpgSigners } from './features/gpg-keys/signer.ts';
@@ -125,6 +126,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         self: process.pid,
       });
       kernel.lifecycle.onStop(() => agents.stopAll());
+      const signing = new SigningAgents(runFolder, stop => kernel.lifecycle.onStop(stop)); // the ferret's signing-only agent socket
       kernel.lifecycle.onStop(() => gnupg.stopAll());
       // Bind the canonical system-managed client, never a pane-writable executable found on PATH.
       const client = programLocator(
@@ -203,6 +205,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         now: () => kernel.clock.now(),
         log: kernel.log,
         audit: async draft => await needs.gate.audit(draft),
+        signingSocket: (account, project, real) => signing.socketFor(account, project, real),
       });
       keys.service = keyService;
       const gpgService = new GpgKeyService(
@@ -278,6 +281,10 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       const reconcile = () => {
         void keyService.reconcile();
       };
+      const projectsMoved = () => {
+        reconcile();
+        backup.changed();
+      };
       return {
         routes: {
           ...gitAccountRoutes(
@@ -312,6 +319,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
                 accounts: () => service.list(),
                 kit: (account, project) => keyService.launchKit(account, project),
                 gpg: account => gpgService.launchKit(account),
+                signingAgent: (account, project, real) => signing.socketFor(account, project, real),
                 sshHelper: async () => {
                   const folders = await shimFolders();
                   return folders === undefined ? undefined : `${folders.shims}/git-ssh`;
@@ -338,22 +346,13 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         },
         // The keys follow the projects: a project made, removed or given another account, and an account (re)connected.
         subscribers: {
-          'projects.registered': () => {
-            reconcile();
-            backup.changed();
-          },
+          'projects.registered': projectsMoved,
           'projects.removed': payload => {
             reconcile();
             void backup.projectRemoved((payload as { id: string }).id);
           },
-          'projects.accounts-changed': () => {
-            reconcile();
-            backup.changed();
-          },
-          'projects.changed': () => {
-            reconcile();
-            backup.changed();
-          },
+          'projects.accounts-changed': projectsMoved,
+          'projects.changed': projectsMoved,
           'git-accounts.removed': payload => void backup.accountGone((payload as { id: string }).id),
         },
         beforeListen: async () => {

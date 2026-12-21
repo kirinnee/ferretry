@@ -16,7 +16,7 @@ export const bytesOf = (...lines: readonly (string | Record<string, unknown>)[])
 
 export const translator = createCopilotTranslator();
 
-export const read = (
+export const readPlaced = (
   bytes: Uint8Array,
   options: { readonly from?: number; readonly file?: string; readonly cursor?: string } = {},
 ): TranslatorOutput =>
@@ -24,6 +24,12 @@ export const read = (
     input: { source: 'transcript', bytes, from: options.from ?? 0, file: options.file ?? '/demo/events.jsonl' },
     cursor: options.cursor,
   });
+
+/** The same read without the place of each line (`source`): the place has its own tests (row-contract.test.ts). */
+export const read = (...args: Parameters<typeof readPlaced>): TranslatorOutput => {
+  const out = readPlaced(...args);
+  return { ...out, records: out.records.map(({ source: _place, ...record }) => record) };
+};
 
 export const AT = InstantSchema.parse('2026-12-20T09:00:00.000Z');
 

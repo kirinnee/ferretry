@@ -129,7 +129,7 @@ describe('review fixes through the real writer transaction', () => {
       const page = await subject.reader.page(ferret('oak'), 1, 0);
       expect(page.ok && page.value.rows.map(row => row.recordId)).toEqual(['wide', 'after']);
       const first = page.ok && JSON.parse(page.value.rows[0]!.body);
-      expect(first.source?.length).toBe(text.length);
+      expect(first.clipped).toBe(text.length);
       expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThan(64 * 1024);
       subject.db.raw.close();
     }

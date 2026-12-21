@@ -29,6 +29,7 @@ import { useDaemonClient } from '../../lib/client-context.tsx';
 import { AddToRegistrySheet, type AddToRegistrySheetProps } from './add-to-registry-sheet.tsx';
 import { RegistryAddToast, type RegistryToast } from './registry-add-toast.tsx';
 import { removeRegistryInstall } from './registry-installs-api.ts';
+import { WithdrawnBanner } from './withdrawn-banner.tsx';
 import { installIsAt, installRefusal, installsFor, REMOVE_NOTE, type SkillLocation } from './registry-install-model.ts';
 import { FailureLine } from './registry-parts.tsx';
 import type { RegistryRowsHost, RegistryRowsRead } from './registry-row-tools.tsx';
@@ -362,6 +363,19 @@ export function RegistryItemRow({
         )}
       </div>
       {children}
+      {installs.map(install =>
+        install.withdrawn === true && removing !== install.installId ? (
+          <WithdrawnBanner
+            key={`withdrawn-${install.installId}`}
+            name={itemName}
+            parked={install.codePlugin === true}
+            onRemove={() => {
+              setFailure(null);
+              setRemoving(install.installId);
+            }}
+          />
+        ) : null,
+      )}
       {installs.map(install =>
         removing === install.installId ? (
           <div

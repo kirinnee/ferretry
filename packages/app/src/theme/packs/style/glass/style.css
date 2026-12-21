@@ -329,6 +329,27 @@
   }
 }
 
+/* ---- background texture ON: the glass is SOLID where it is read (owner, 2026-12-20: no style draws a pattern behind a reading surface).
+   The texture is one layer under the page (styles/index.css); a translucent panel, card, quote or field would let its dots through
+   (an Insights results table did), so while it is on the role tokens are the opaque surface — the same answer as reduced transparency
+   gives, for the same reason: the see-through paint is the one thing the pattern can show through. Blur stays: over a solid fill it
+   changes nothing. Page rule: a swatch has no texture of its own. ---- */
+:root[data-style='glass'][data-texture='on'] {
+  --panel-bg: var(--surface);
+  --card-bg: var(--surface);
+  --menu-bg: var(--surface);
+  --md-quote-bg: var(--surface);
+}
+:root[data-style='glass'][data-texture='on'][data-mode='dark'] {
+  --panel-bg: var(--surface);
+  --card-bg: var(--surface);
+  --menu-bg: var(--surface-2);
+  --md-quote-bg: var(--surface-2);
+}
+:root[data-style='glass'][data-texture='on'] input.kt-input:not([data-swatch] *) {
+  background-color: var(--surface);
+}
+
 /* THE GLASS SPINNER: a soft orbit. The whole mark turns once every 1.8s at a steady rate; on it four round dots sit at the
    quarter points, falling in size clockwise (a comet: 4.2, 3.4, 2.6, 1.8 units) and each breathing from full to a quarter ink a
    quarter-turn behind the one before, so the brightest dot leads and a soft tail follows. The ring is hidden.

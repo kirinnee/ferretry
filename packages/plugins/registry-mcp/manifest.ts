@@ -48,6 +48,16 @@ export default definePlugin({
         audit: { record: AUDIT.registryChanged },
         guard: GUARD_NONE,
       }),
+      // What the list offers, read once before it is added: it reaches the official host, so it is a person's act, and it keeps nothing.
+      route('POST /v1/registry-mcp/offers', {
+        naturallyIdempotent: 'reads one page of the official list and keeps nothing; repeating it changes nothing',
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.sharing,
+        noStore: true,
+        audit: { skip: 'reads an outside host once and keeps nothing; adding the list is what is recorded' },
+        guard: GUARD_NONE,
+      }),
     ],
   },
 

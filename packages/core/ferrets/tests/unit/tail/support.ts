@@ -32,7 +32,7 @@ import { sqliteDouble } from '../daemon/tail-log/support.ts';
 export { settle };
 
 /** A translator for a transcript of lines like `{"id":"a","text":"hi"}`: whole lines only, one record each. */
-const lineTranslator: Translator<never> = {
+export const lineTranslator: Translator<never> = {
   harness: 'fake',
   translate: ({ input }): TranslatorOutput => {
     if (input.source !== 'transcript')
@@ -75,19 +75,35 @@ const lineTranslator: Translator<never> = {
 export const line = (id: string, text = `text of ${id}`, turn?: 'working' | 'idle', proves?: string): string =>
   `${JSON.stringify({ id, text, ...(turn === undefined ? {} : { turn }), ...(proves === undefined ? {} : { proves }) })}\n`;
 
+/**
+ * How far each file has been handed to a reader. A tap re-reads the last line it already has before it trusts a saved offset, so a
+ * read that starts before this point carries that lead-in ahead of its new bytes: a fake that hands out one new line a read adds it.
+ */
+export function handedOut() {
+  const ends = new Map<string, number>();
+  return {
+    lead: (file: string, from: number): number => Math.max(0, (ends.get(file) ?? 0) - from),
+    note: (file: string, from: number, bytes: number): void =>
+      void ends.set(file, Math.max(ends.get(file) ?? 0, from + bytes)),
+  };
+}
+
 export interface MemoryFiles extends TranscriptFiles {
   readonly watched: Map<string, Set<() => void>>;
   append(file: string, text: string): void;
   replace(file: string, text: string): void;
   /** The same file, written over: its contents change and it is still the same object. */
   truncate(file: string, text: string): void;
+  /** The file at this path becomes the object with this number again (a switch A -> B -> A at one path): same birth, so the same source. */
+  restore(file: string, text: string, object: number): void;
   remove(file: string): void;
   readonly reads: { file: string; from: number; max: number }[];
   /** The next read answers this instead of the file. */
   unreadable: boolean;
 }
 
-export function memoryFiles(): MemoryFiles {
+/** `sourced`: every read also names the file's 16-hex source (what the real reader proves from a birth time); a file with no birth time has none. */
+export function memoryFiles(options: { readonly sourced?: boolean } = {}): MemoryFiles {
   const content = new Map<string, Uint8Array>();
   /** Which object a path names: a file that is replaced or created anew is another object (another inode). */
   const objects = new Map<string, number>();
@@ -121,6 +137,11 @@ export function memoryFiles(): MemoryFiles {
       content.set(file, new TextEncoder().encode(text));
       wake(file);
     },
+    restore: (file, text, object) => {
+      objects.set(file, object);
+      content.set(file, new TextEncoder().encode(text));
+      wake(file);
+    },
     remove: file => {
       content.delete(file);
       objects.delete(file);
@@ -130,7 +151,13 @@ export function memoryFiles(): MemoryFiles {
       if (files.unreadable) return err('unreadable');
       const held = content.get(file);
       if (held === undefined) return err('missing');
-      return ok({ bytes: held.slice(from, from + max), size: held.length, identity: String(objects.get(file)) });
+      const object = objects.get(file) ?? 0;
+      return ok({
+        bytes: held.slice(from, from + max),
+        size: held.length,
+        identity: String(object),
+        ...(options.sourced === true ? { sourceId: object.toString(16).padStart(16, 'a') } : {}),
+      });
     },
     watch: (file, waker) => {
       const set = watched.get(file) ?? new Set();
@@ -157,13 +184,14 @@ export const nextId = (): BusRequestId => `t${++ids}` as BusRequestId;
 export function tailRig(
   overrides: Partial<Parameters<typeof createTailHost>[0]> = {},
   wrapReader: (reader: TailLogReader) => TailLogReader = reader => reader,
+  filesOptions: { readonly sourced?: boolean } = {},
 ) {
   const time = fixedClock();
   const db = sqliteDouble();
   // One record per transaction: a test does not wait on the batching timer.
   const writer = createTailLogWriter({ db, clock: time, limits: { events: 1, bytes: 1 << 30, delayMs: 100 } });
   const reader = wrapReader(createTailLogReader(db));
-  const files = memoryFiles();
+  const files = memoryFiles(filesOptions);
   const registers: RegistersWire[] = [];
   let emit: ((event: RegistersWire) => void) | undefined;
   const settled: SettledEventWire[] = [];
@@ -314,3 +342,20 @@ export function tailRig(
     },
   };
 }
+
+/** The line translator, with each row's own place in its file (`source.offset`/`length`, as the real translators give it). */
+export const placingTranslator: Translator<never> = {
+  harness: 'fake',
+  translate: args => {
+    const out = lineTranslator.translate(args);
+    if (args.input.source !== 'transcript') return out;
+    let offset = args.input.from;
+    const records: UnifiedRecord[] = out.records.map(record => {
+      const length = new TextEncoder().encode(line(record.recordId, record.text)).length;
+      const placed = { ...record, source: { via: 'transcript' as const, offset, length: length - 1 } };
+      offset += length;
+      return placed;
+    });
+    return { ...out, records };
+  },
+};

@@ -70,6 +70,7 @@ import {
 } from './assess.ts';
 import { type Checkpoint, CheckpointSchema, runCheckpoint } from './checkpoint.ts';
 import { stoppedWhen, tripAsk, tripOutcome } from './breaker.ts';
+import { passPull, runPullUrl } from './pull.ts';
 import { QUICK_FIX_SLOT, quickFixDue, quickFixPrompt, quickFixTools } from './quick-fix.ts';
 import { pendingName, verifierPrompt, verifyQueue, verifySlot } from './verify.ts';
 import type { Epoch, Ledger, OutboxEntry, PendingEntry, StartIntent, StartSeat, StepOptions } from './ledger.ts';
@@ -530,7 +531,12 @@ export class RoundRunner {
     moved: { readonly moved: boolean; readonly reason?: string },
     message: Extract<PendingEntry['message'], { type: 'pass' }>,
   ): string {
-    const where = message.pr === null ? 'It has no pull request linked.' : `Pull request: ${message.pr}.`;
+    const where =
+      message.pr !== null
+        ? `Pull request: ${message.pr}.`
+        : (message.prLinks ?? 0) === 0
+          ? 'The task has no live pull request linked.'
+          : `The task has ${String(message.prLinks)} live pull request link(s) but none can be tied to this run (its repository, its branch and the head it checked): find the right one yourself.`;
     const board = moved.moved
       ? `${entry.task} is moved to built.`
       : `${entry.task} was NOT moved to built (${moved.reason ?? 'the Board said no'}): move it yourself.`;
@@ -1027,7 +1033,8 @@ export class RoundRunner {
       return;
     }
     // Another round: this one closes and the next opens in ONE transaction, so a crash leaves neither half.
-    await this.deps.ledger.advance(epochOf(step), this.deps.nowMs(), [], judged);
+    // The judge's decision and its reasons go in the same transaction, so the detail can show them while the next round waits.
+    await this.deps.ledger.advance(epochOf(step), this.deps.nowMs(), [], judged, { head, reasons: outcome.reasons });
   }
 
   /** The reviewer each seat has NOW (the latest started in it): the ones whose verdicts the judge waits for. */
@@ -1141,7 +1148,7 @@ export class RoundRunner {
           n: round.n,
           head,
           base: opened?.baseSha,
-          prUrl: facts.prUrl,
+          prUrl: runPullUrl(facts.prs, run.config, head),
           rounds: history,
           rulings: await rounds.rulings(run.task),
           newFiles: unseenFiles(marks, open),
@@ -1191,7 +1198,13 @@ export class RoundRunner {
           kind: 'pass',
           terminal: true,
           recipient: step.run.lead,
-          message: { type: 'pass', sha: head, spec: step.digest, unverified, pr: step.facts.prUrl ?? null },
+          message: {
+            type: 'pass',
+            sha: head,
+            spec: step.digest,
+            unverified,
+            ...passPull(step.facts.prs, step.run.config, head),
+          },
         },
       ],
     );

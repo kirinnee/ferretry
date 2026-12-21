@@ -89,7 +89,7 @@ describe('ChatWidthControl', () => {
       return spans.map(span => span.props.children).find(child => typeof child === 'string' && child.includes('·'));
     });
 
-    expect(labels).toEqual(['Full · the whole pane', '1200px · room for code', 'Compact · 720px · default']);
+    expect(labels).toEqual(['Full · the whole pane · default', '1200px · room for code', 'Compact · 720px']);
   });
 
   it('names the mode in force politely, and admits the three look the same when narrow', () => {

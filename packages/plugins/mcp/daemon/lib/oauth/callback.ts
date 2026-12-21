@@ -9,7 +9,7 @@
  * it. This is `fleet-login/codex-link.ts`'s rule, for the same reason.
  */
 
-import { isLoopbackHost, MCP_OAUTH_CALLBACK_PATH } from '../../../contract/index.ts';
+import { isLoopbackHost, MCP_OAUTH_CALLBACK_PATH, type McpOAuthRedirectMode } from '../../../contract/index.ts';
 import { sameText } from './pkce.ts';
 
 /**
@@ -31,6 +31,8 @@ export function pwaRedirectUri(raw: string): string | undefined {
 
 /** What the callback is checked against: fields of the flow it claims to finish. */
 export interface CallbackExpectation {
+  /** How this sign-in returns: the flow's OWN mode, which decides the sentences — never the address's host (a PWA may be served on localhost). */
+  readonly mode: McpOAuthRedirectMode;
   readonly redirectUri: string;
   readonly state: string;
   readonly issuer: string;
@@ -82,15 +84,16 @@ const hostOf = (raw: string): string | undefined => (URL.canParse(raw) ? new URL
  * never from the pasted address: no suffix guessing, so two unrelated sites under `co.uk` are never one site, and no
  * part of what was pasted is echoed. Any other address gets the generic refusal.
  */
-function waypointRefusal(url: URL, expected: CallbackExpectation, redirect: URL): CallbackCheck | undefined {
+function waypointRefusal(url: URL, expected: CallbackExpectation): CallbackCheck | undefined {
   const known = [expected.authorizeUrl, expected.issuer, expected.serverUrl]
     .filter(raw => URL.canParse(raw))
     .map(raw => new URL(raw))
     .find(origin => origin.origin === url.origin);
   if (known === undefined) return undefined;
-  const after = isLoopbackHost(redirect.hostname)
-    ? 'the page it ends on will fail to load — paste that page’s address here.'
-    : 'when it says done, it sends you back to Ferretry by itself.';
+  const after =
+    expected.mode === 'paste'
+      ? 'the page it ends on will fail to load — paste that page’s address here.'
+      : 'when it says done, it sends you back to Ferretry by itself.';
   return refused(
     `This is ${known.hostname}’s page, not the address Ferretry waits for. Finish signing in there; ${after}`,
   );
@@ -112,7 +115,7 @@ export function checkCallback(pasted: string, expected: CallbackExpectation): Ca
   const redirect = new URL(expected.redirectUri);
   if (url.origin !== redirect.origin || url.pathname !== redirect.pathname) {
     return (
-      waypointRefusal(url, expected, redirect) ??
+      waypointRefusal(url, expected) ??
       refused(`That address is not the one this sign-in is waiting for. It starts with ${expected.redirectUri}.`)
     );
   }
@@ -135,7 +138,7 @@ export function checkCallback(pasted: string, expected: CallbackExpectation): Ca
       return refused('That address has parts a sign-in never has. Copy it again, exactly as the browser shows it.');
     const said = Object.hasOwn(PROVIDER_ERRORS, error) ? PROVIDER_ERRORS[error] : undefined;
     return refused(
-      said?.(hostOf(expected.authorizeUrl) ?? 'The provider', isLoopbackHost(redirect.hostname)) ??
+      said?.(hostOf(expected.authorizeUrl) ?? 'The provider', expected.mode === 'paste') ??
         'The provider says that sign-in did not finish. Start again.',
     );
   }

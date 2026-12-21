@@ -28,7 +28,6 @@ const done = (id = 'f1', overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   handle: `pane-${id}`,
   state: 'idle',
   mode: 'auto',
-  reviewer: false,
   waiting: false,
   finished: false,
   idleSince: isoFromMs(IDLE_AT),
@@ -37,10 +36,8 @@ const done = (id = 'f1', overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   held: undefined,
   task: {
     id: `T-${id}`,
-    category: 'review',
+    category: 'active',
     prs: [{ number: 12, state: 'merged', mergedAtMs: START - 60 * MIN }],
-    docLinked: false,
-    complete: true,
   },
   ...overrides,
 });
@@ -206,29 +203,6 @@ describe('the done check: a ferret that finished and never said so', () => {
       'stop:done:warden:auto',
     ]);
     should(w.phase('f1')).equal('told');
-  });
-
-  it('should ask and stop a reviewer in Review with a document linked the same way: there is no direct stop', async () => {
-    // Arrange
-    const w = world();
-    w.state.facts.f1 = done('f1', {
-      reviewer: true,
-      task: { id: 'T2', category: 'review', prs: [], docLinked: true, complete: true },
-    });
-
-    // Act
-    await w.look();
-    const stopsBeforeQuestion = w.stopCalls.length;
-    w.advance(DONE_REPLY_MS);
-    await w.look();
-
-    // Assert
-    should(stopsBeforeQuestion).equal(0);
-    should(w.asked).have.length(1);
-    should(w.stopped).eql(['f1']);
-    should(w.told[0]).containDeep({
-      cause: { kind: 'finished', fact: 'its task is in Review with a document linked' },
-    });
   });
 
   it('should cancel the episode when the ferret replies, and never ask or stop it for that fact again', async () => {
@@ -620,33 +594,16 @@ describe('the done check: proof before every act', () => {
       },
     ],
     [
-      'a task sent back',
-      w => {
-        w.state.facts.f1 = done('f1', {
-          task: {
-            id: 'T-f1',
-            category: 'active',
-            prs: [{ number: 12, state: 'merged', mergedAtMs: START - 60 * MIN }],
-            sentBackAtMs: START - MIN,
-            docLinked: false,
-            complete: true,
-          },
-        });
-      },
-    ],
-    [
       'a PR that reopened',
       w => {
         w.state.facts.f1 = done('f1', {
           task: {
             id: 'T-f1',
-            category: 'review',
+            category: 'active',
             prs: [
               { number: 12, state: 'merged', mergedAtMs: START - 60 * MIN },
               { number: 15, state: 'open' },
             ],
-            docLinked: false,
-            complete: true,
           },
         });
       },
@@ -977,28 +934,11 @@ describe('what the done check never touches', () => {
     [
       'a ferret whose task still has an open PR',
       done('f1', {
-        task: { id: 'T', category: 'review', prs: [{ number: 12, state: 'open' }], docLinked: false, complete: true },
-      }),
-    ],
-    [
-      'a ferret whose task was sent back after the merge',
-      done('f1', {
-        task: {
-          id: 'T',
-          category: 'active',
-          prs: [{ number: 12, state: 'merged', mergedAtMs: START - 60 * MIN }],
-          sentBackAtMs: START - 30 * MIN,
-          docLinked: false,
-          complete: true,
-        },
+        task: { id: 'T', category: 'active', prs: [{ number: 12, state: 'open' }] },
       }),
     ],
     ['a ferret with no task', done('f1', { task: undefined })],
     ['a ferret whose facts could not be read', undefined],
-    [
-      'a reviewer without a document linked',
-      done('f1', { reviewer: true, task: { id: 'T', category: 'review', prs: [], docLinked: false, complete: true } }),
-    ],
   ];
   for (const [name, facts] of never) {
     it(`should leave ${name} untouched, however long it idles`, async () => {

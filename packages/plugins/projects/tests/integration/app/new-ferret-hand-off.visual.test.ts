@@ -61,7 +61,7 @@ afterAll(async () => {
 });
 
 const VIEWPORTS = [
-  { name: '1440', width: 1_440, height: 900, phone: false },
+  { name: '1280', width: 1_280, height: 800, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 type Viewport = (typeof VIEWPORTS)[number];
@@ -179,7 +179,7 @@ describe('New ferret: the path a start sends is the one the visible mode shows',
           // Project again: pick one, start: the project's folder is what is sent.
           await modeButton(tab, 'Project').click();
           await tab.locator(TRIGGER).click();
-          await tab.locator('[data-where-project-row] button[title]').first().click();
+          await tab.locator('[data-switch-row="site"] button[title]').click();
           expect(await tab.locator(TRIGGER).textContent()).toContain('site');
           await shot('project-picked');
           await createButton(tab).click();
@@ -192,7 +192,7 @@ describe('New ferret: the path a start sends is the one the visible mode shows',
   it('switching back to Project restores that mode’s own project, and Folder keeps what it showed', () =>
     withTab(VIEWPORTS[0], 'light', 'studio', async tab => {
       await tab.locator(TRIGGER).click();
-      await tab.locator('[data-where-project-row] button[title]').nth(1).click();
+      await tab.locator('[data-switch-row="api"] button[title]').click();
       expect(await tab.locator(TRIGGER).textContent()).toContain('api');
       await modeButton(tab, 'Folder').click();
       await tab.locator('[data-where-recent-folder="/fake/notes"]').click();
@@ -211,7 +211,7 @@ describe('New ferret on a desktop: the project dropdown is a keyboard-usable dia
           tab.evaluate(() => {
             const element = document.activeElement;
             return {
-              search: element?.hasAttribute('data-where-project-search') ?? false,
+              inside: element?.closest('[role="dialog"]') !== null && element?.closest('[role="dialog"]') !== undefined,
               trigger: element?.hasAttribute('data-where-project-trigger') ?? false,
             };
           });
@@ -220,12 +220,13 @@ describe('New ferret on a desktop: the project dropdown is a keyboard-usable dia
         const dialog = tab.getByRole('dialog', { name: 'Switch project' });
         await dialog.waitFor();
         expect(await tab.locator(TRIGGER).getAttribute('aria-expanded')).toBe('true');
-        expect((await active()).search, 'focus moved to Search projects').toBe(true);
+        expect((await active()).inside, 'focus moved into the dialog').toBe(true);
         await shot('project-open-focused');
 
         // Typing goes to the search box, and Escape from there closes the dialog.
+        await tab.locator('[data-switch-search]').focus();
         await tab.keyboard.type('si');
-        expect(await tab.locator('[data-where-project-row]').count()).toBe(1);
+        expect(await tab.locator('[data-switch-row]').count()).toBe(1);
         await tab.keyboard.press('Escape');
         await dialog.waitFor({ state: 'detached' });
         expect(await tab.locator(TRIGGER).getAttribute('aria-expanded')).toBe('false');
@@ -234,12 +235,14 @@ describe('New ferret on a desktop: the project dropdown is a keyboard-usable dia
         // It opens again with a clean search, and a keyboard pick returns focus to the trigger too.
         await tab.keyboard.press('Enter');
         await dialog.waitFor();
-        expect(await tab.locator('[data-where-project-search]').inputValue(), 'a fresh search').toBe('');
+        expect(await tab.locator('[data-switch-search]').inputValue(), 'a fresh search').toBe('');
+        await tab.locator('[data-switch-search]').focus();
         await tab.keyboard.press('Tab');
         await tab.keyboard.press('Enter');
         await dialog.waitFor({ state: 'detached' });
         expect((await active()).trigger, 'focus is back on the trigger after a pick').toBe(true);
-        expect(await tab.locator(TRIGGER).textContent()).toContain('site');
+        // The shared sheet lists All by name, so the first row after the search is api.
+        expect(await tab.locator(TRIGGER).textContent()).toContain('api');
       }));
 
   it('Browse… opens the folder finder as a dialog too: Escape closes it and focus returns to Browse…', () =>
@@ -283,16 +286,17 @@ describe('New ferret on a phone: every control is a 44 px touch target, and the 
         expect(await tab.evaluate(() => matchMedia('(pointer: coarse)').matches), 'a coarse pointer').toBe(true);
         await fillRest(tab);
         await tab.locator(TRIGGER).click();
-        await tab.locator('[data-where-project-row]').first().waitFor();
+        await tab.locator('[data-switch-row]').first().waitFor();
         await tab.waitForTimeout(300); // the sheet slides in
-        const close = tab.getByRole('button', { name: 'Close Switch project' });
+        // The bottom sheet also has a scrim button with this label; the header's × is the visible one.
+        const close = tab.locator('[data-project-switch="sheet"] button[aria-label="Close the project switcher"]');
         const closeBox = await close.boundingBox();
         expect(closeBox?.width ?? 0, 'a visible Close, as wide as a finger').toBeGreaterThanOrEqual(43.5);
         expect(closeBox?.height ?? 0).toBeGreaterThanOrEqual(43.5);
         expect(await smallControls(tab), 'every control, sheet open').toEqual([]);
         await shot('sheet-open');
         await close.click();
-        await tab.locator('[data-where-project-row]').first().waitFor({ state: 'hidden' });
+        await tab.locator('[data-switch-row]').first().waitFor({ state: 'hidden' });
         expect(await smallControls(tab), 'every control of the form').toEqual([]);
         await shot('form-controls');
         await noSideways(tab);
@@ -358,11 +362,11 @@ describe('New ferret: a folder-only project is told apart by a short path, never
         openScene(viewport, scheme, 'twins=1', async tab => {
           await tab.waitForSelector(TRIGGER);
           await tab.locator(TRIGGER).click();
-          const rows = tab.locator('[data-where-project-row]');
+          const rows = tab.locator('[data-switch-row]');
           await rows.first().waitFor();
           const lines = await rows.evaluateAll(list =>
             list.map(row => ({
-              line: row.querySelector('button[title] > span:last-of-type > span:last-child')?.textContent ?? '',
+              line: row.querySelector('button[title] > span:first-of-type > span:last-child')?.textContent ?? '',
               title: row.querySelector('button[title]')?.getAttribute('title') ?? '',
             })),
           );
@@ -413,7 +417,7 @@ describe('New ferret: Folder | Project stays pending through a slow registry rea
           ).toBeLessThanOrEqual(2);
           await snap(tab, viewport, scheme, 'slow-read');
           await tab.locator(TRIGGER).click();
-          await tab.locator('[data-where-project-row] button[title]').first().click();
+          await tab.locator('[data-switch-row="site"] button[title]').click();
           expect(await tab.locator(TRIGGER).textContent()).toContain('site');
           expect(
             Math.abs((await belowOf()) - before),

@@ -8,6 +8,7 @@
  *   ?projects=<n>  how many projects the fake daemon registers (default 2)
  *   ?recent=<n>    how many recent folders the host hands the panel (default 3)
  *   ?accounts=<n>  how many GitHub accounts the fake daemon has connected (default 1)
+ *   ?folder=present|missing|failed|checking  what the project page's folder read says (default present)
  *   ?theme=<family>-<mode>
  */
 import { WithAppHooks } from '@ferretry/app/testing/settings-shell';
@@ -28,6 +29,7 @@ const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const view = params.get('view') ?? 'new';
 const count = Number(params.get('projects') ?? '2');
+const FOLDER = params.get('folder') ?? 'present';
 const ACCOUNTS = Number(params.get('accounts') ?? '1');
 const RECENT = ['/fake/work/api', '/fake/work/web-redesign', '/fake/scratch', '/fake/work/docs'].slice(
   0,
@@ -60,6 +62,11 @@ const client = {
     init?: { headers?: Record<string, string>; body?: unknown },
   ): Promise<Answer> => {
     calls.push({ route, headers: init?.headers, body: init?.body });
+    if (route === 'GET /v1/projects/:id/folder') {
+      if (FOLDER === 'failed') throw new Error('the folder could not be read');
+      if (FOLDER === 'checking') return new Promise<Answer>(() => undefined);
+      return { present: FOLDER !== 'missing' } as Answer;
+    }
     if (route === 'GET /v1/projects') return PROJECTS as Answer;
     if (route === 'GET /v1/ferrets') return [] as Answer;
     if (route === 'GET /v1/git-accounts')

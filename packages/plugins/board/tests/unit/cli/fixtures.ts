@@ -7,8 +7,6 @@ import {
   type TaskResponse,
   type TaskView,
   CardViewSchema,
-  LANE_TEMPLATES,
-  type LaneSet,
   type PrLink,
   PrLinkSchema,
 } from '../../../contract/index.ts';
@@ -29,50 +27,10 @@ export const directory: readonly FerretDirectoryEntry[] = [
   { id: ANON, name: undefined },
 ];
 
-/**
- * The `pr` lanes as they were before board v3 folded Review/CI into In progress: the renderers draw any lane
- * set, so these tests keep the one with the most lanes to draw.
- */
-const CLASSIC_PR: Pick<LaneSet, 'lanes' | 'variants' | 'doneLane' | 'notGoodLane'> = {
-  lanes: [
-    { id: 'todo', name: 'Todo', category: 'backlog', staleAfter: '3d' },
-    {
-      id: 'plan',
-      name: 'Plan/Design',
-      category: 'active',
-      enterOn: ['work.started'],
-      ownerGate: true,
-      staleAfter: '2h',
-    },
-    { id: 'implement', name: 'Implement', category: 'active', enterOn: ['work.started'], staleAfter: '2h' },
-    {
-      id: 'review',
-      name: 'Review/CI',
-      category: 'review',
-      enterOn: ['pr.opened', 'pr.ready', 'signal.done'],
-      staleAfter: '24h',
-    },
-    { id: 'merged', name: 'Merged', category: 'closed', enterOn: ['pr.merged'] },
-  ],
-  variants: { quick: ['todo', 'implement', 'review', 'merged'] },
-  doneLane: 'merged',
-  notGoodLane: 'implement',
-};
-
-export const laneSet = (overrides: Partial<LaneSet> = {}): LaneSet => ({
-  projectId: FERRETRY_ID as LaneSet['projectId'],
-  version: 3,
-  confirmedBy: null,
-  proposedBy: 'denisha',
-  ...CLASSIC_PR,
-  ...overrides,
-});
-
 export const project = (overrides: Partial<BoardProject> = {}): BoardProject => ({
   id: FERRETRY_ID as BoardProject['id'],
   name: 'Ferretry',
   path: '/work/ferretry',
-  laneSet: laneSet(),
   ...overrides,
 });
 
@@ -81,12 +39,11 @@ export const otherProject = (overrides: Partial<BoardProject> = {}): BoardProjec
     id: OTHER_ID as BoardProject['id'],
     name: 'Other',
     path: '/work/other',
-    laneSet: laneSet({ projectId: OTHER_ID as LaneSet['projectId'], ...LANE_TEMPLATES.ops }),
     ...overrides,
   });
 
 export const listing = (overrides: Partial<BoardProjectsResponse> = {}): BoardProjectsResponse => ({
-  projects: [project({ id: 'unfiled' as BoardProject['id'], name: 'Unfiled', path: null, laneSet: null }), project()],
+  projects: [project({ id: 'unfiled' as BoardProject['id'], name: 'Unfiled', path: null }), project()],
   current: null,
   ...overrides,
 });
@@ -114,7 +71,7 @@ const created = (): TaskEvent => ({
   at: AT,
   actor: { kind: 'ferret', name: DENISHA, ferret: DENISHA },
   type: 'created',
-  laneId: 'todo',
+  laneId: 'new',
 });
 
 /** A valid task, checked against the wire schema so a fixture can never drift from what the daemon sends. */
@@ -124,7 +81,7 @@ export const boardTask = (overrides: Partial<TaskView> = {}): TaskView =>
     id: 'F1',
     machineId: 'mac',
     projectId: FERRETRY_ID,
-    laneId: 'todo',
+    laneId: 'new',
     kind: 'feature',
     title: 'Rename the widget',
     summary: '',
@@ -140,7 +97,7 @@ export const boardTask = (overrides: Partial<TaskView> = {}): TaskView =>
     dependsOn: [],
     blocked: null,
     dropped: null,
-    workflow: 'quick',
+    work: { kind: 'make', stage: 'triage' },
     links: { prs: [], branch: null, commits: [], docs: [] },
     files: [],
     order: null,
@@ -152,11 +109,12 @@ export const boardTask = (overrides: Partial<TaskView> = {}): TaskView =>
     activity: 'idle',
     rollup: {
       children: 0,
-      byCategory: { backlog: 0, active: 0, review: 0, shipped: 0, verify: 0, closed: 0 },
+      byCategory: { backlog: 0, active: 0, shipped: 0, verify: 0, closed: 0 },
       active: 0,
       lastTouchedAt: null,
     },
-    suggestedLane: null,
+    lane: 'new',
+    badges: [],
     openAsks: [],
     blockedBy: [],
     blocks: [],
@@ -175,7 +133,6 @@ export const counts = (overrides: Partial<BoardResponse['counts']> = {}): BoardR
 export const response = (overrides: Partial<BoardResponse> = {}): BoardResponse =>
   BoardResponseSchema.parse({
     projectId: FERRETRY_ID,
-    laneSet: laneSet(),
     cards: [],
     counts: counts(),
     nextCursor: null,
@@ -183,7 +140,4 @@ export const response = (overrides: Partial<BoardResponse> = {}): BoardResponse 
     ...overrides,
   });
 
-export const taskResponse = (task: TaskView = boardTask(), set: LaneSet | null = laneSet()): TaskResponse => ({
-  card: task,
-  laneSet: set,
-});
+export const taskResponse = (task: TaskView = boardTask()): TaskResponse => ({ card: task });

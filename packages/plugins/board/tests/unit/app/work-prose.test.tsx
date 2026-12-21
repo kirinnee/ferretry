@@ -9,7 +9,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
 import { createSurfaces } from '../../../app/views/surfaces.tsx';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
-import { boardTask, fakeEnvironment, fakePort, flush, laneSetFor, laptop } from './board-support.ts';
+import { boardTask, fakeEnvironment, fakePort, flush, laptop } from './board-support.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { PointForm, taskProse } from '../../../app/views/prose.tsx';
@@ -45,7 +45,7 @@ const shell = (child: ReactNode, provided: boolean, daemon = 'd1'): ReactElement
     : [];
   const runtime = { surfaces, standing: () => ({ state: 'allowed' }), subscribe: () => () => undefined };
   return (
-    <ShellContext.Provider value={{ runtime } as never}>
+    <ShellContext.Provider value={{ runtime, plan: { panels: () => [], named: () => undefined } } as never}>
       <WithViewPlace place={{ daemon, machine: 'Durian' } as never}>{child}</WithViewPlace>
     </ShellContext.Provider>
   );
@@ -137,10 +137,7 @@ describe('the task detail and the progress panel', () => {
       brief: 'The **brief**',
       progress: { now: 'Doing it', doneSoFar: '', next: 'See &F1' },
     });
-    const store = new DaemonBoardStore(
-      fakePort({ card: async () => ({ card: withText, laneSet: laneSetFor() }) }),
-      fakeEnvironment(),
-    );
+    const store = new DaemonBoardStore(fakePort({ card: async () => ({ card: withText }) }), fakeEnvironment());
     view = await mount(
       shell(
         <BoardDetail
@@ -165,7 +162,7 @@ describe('the task detail and the progress panel', () => {
     await view.unmount();
 
     const client = {
-      call: async () => ({ task: withText, laneSet: laneSetFor() }),
+      call: async () => ({ task: withText }),
       subscribe: () => () => undefined,
     } as unknown as PluginClient;
     const panel = createSurfaces(client).panels['card-progress'] as FunctionComponent<PanelProps>;

@@ -139,14 +139,19 @@ export function RoundDetailSections({
                   ? ` · ${judge.reason}`
                   : judge.outcome === 'stop'
                     ? ` · ${judge.reason.message}`
-                    : ''}
+                    : judge.outcome === 'another-round'
+                      ? ` · round ${String(judge.round)} on ${judge.head.slice(0, 7)}`
+                      : ''}
               </p>
               {judge.outcome === 'another-round' ? (
-                <ul className="fy-round-detail__list">
-                  {judge.reasons.map(reason => (
-                    <li key={reason}>{reason}</li>
-                  ))}
-                </ul>
+                <>
+                  <ul className="fy-round-detail__list">
+                    {judge.reasons.map(reason => (
+                      <li key={reason}>{reason}</li>
+                    ))}
+                  </ul>
+                  <p>Now: {judge.waiting}</p>
+                </>
               ) : null}
             </section>
           )}

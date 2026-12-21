@@ -85,7 +85,7 @@ export const agoLabel = (instant: string | null, now: number): string | null => 
 export const sectionOf = (task: BoardTaskOf, category: LaneCategory | null): SummarySectionId | null => {
   if (category === null) return null;
   if (isActionCategory(category)) return 'to-test';
-  if (category === 'active' || category === 'review') return 'working';
+  if (category === 'active') return 'working';
   if (category === 'shipped') return task.task.shippedIn === null ? 'merged' : 'released';
   return null;
 };

@@ -11,7 +11,7 @@ import {
 const NOW = Date.parse('2026-12-18T18:00:00.000Z');
 const AT = '2026-12-18T17:50:00.000Z';
 
-const episode: InterruptEpisode = { at: AT, launch: 'L1', phase: 'pressed', pressedAt: AT };
+const episode: InterruptEpisode = { episode: AT, at: AT, launch: 'L1', phase: 'pressed', pressedAt: AT };
 
 /** A ferret that is working, autonomous, quiet, with nothing asked of anyone: every gate passes until a test changes one thing. */
 function world(

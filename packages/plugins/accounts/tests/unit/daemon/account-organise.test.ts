@@ -203,7 +203,7 @@ describe('archive', () => {
     // Use automatically is a live rule in this model (W1-12); the file entry alone grants nothing.
     const live = new Set<string>(['HOME', 'WORK']);
     defaults.bindRules({
-      state: account => (live.has(account) ? { kind: 'auto' } : undefined),
+      state: account => (live.has(account) ? { kind: 'auto', codes: false } : undefined),
       retire: async account => {
         live.delete(account);
       },

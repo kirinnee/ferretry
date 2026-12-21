@@ -84,7 +84,7 @@ export function ListOptions({
         <Ellipsis aria-hidden="true" size={16} />
         {outdated > 0 ? (
           <span aria-hidden="true" className="fy-sbar__options-badge" data-sbar-options-badge="">
-            {outdated}
+            {outdated > 99 ? '99+' : outdated}
           </span>
         ) : null}
       </button>

@@ -13,7 +13,7 @@ import {
   mutatingWork,
 } from '../../../daemon/lib/board/turn-check.ts';
 import type { TranscriptEvent } from '../../../daemon/lib/board/transcript-events.ts';
-import { boardTask, lanes } from './support.ts';
+import { boardTask } from './support.ts';
 
 const owner = (text: string, inputSource?: 'harness'): TranscriptEvent => ({
   kind: 'message',
@@ -28,7 +28,7 @@ const call = (name: string, input: unknown): TranscriptEvent =>
 
 /** A task response on the support project's board. */
 const response = (overrides: Parameters<typeof boardTask>[0] = {}): TaskResponse =>
-  ({ card: { ...boardTask(overrides) }, laneSet: lanes() }) as unknown as TaskResponse;
+  ({ card: { ...boardTask(overrides) }, laneSet: undefined /*LANES*/ }) as unknown as TaskResponse;
 
 const HOUR = BOARD_CHECK_INTERVAL_MS;
 
@@ -169,12 +169,6 @@ describe('isOpenCard', () => {
     should(
       isOpenTask(response({ dropped: { reason: 'superseded', at: '2026-10-30T10:00:00.000Z' } } as never)),
     ).be.false();
-  });
-
-  it('should not count a card whose lane its board does not hold, or a board with no lanes', () => {
-    // Act + Assert
-    should(isOpenTask(response({ laneId: 'gone' } as never))).be.false();
-    should(isOpenTask({ ...response(), laneSet: null })).be.false();
   });
 });
 

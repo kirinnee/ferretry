@@ -302,4 +302,14 @@ export const LOOPS_SCHEMA: readonly string[] = [
      answered_at INTEGER,
      launch_failures INTEGER NOT NULL DEFAULT 0,
      PRIMARY KEY (task, generation)) WITHOUT ROWID`,
+  // E17f (appended): what the judge decided when it sent a task to ANOTHER round (the head it judged and its reasons), written in the
+  // transaction that advances the round, so the detail can show the last result while the new round waits. Keyed (task, generation, round).
+  `CREATE TABLE round_judgements (
+     task TEXT NOT NULL,
+     generation INTEGER NOT NULL,
+     round INTEGER NOT NULL,
+     head_sha TEXT NOT NULL,
+     reasons TEXT NOT NULL,
+     judged_at INTEGER NOT NULL,
+     PRIMARY KEY (task, generation, round)) WITHOUT ROWID`,
 ];

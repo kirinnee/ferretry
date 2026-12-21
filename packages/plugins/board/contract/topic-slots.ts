@@ -27,6 +27,12 @@ export interface DecisionActionSlotProps {
   readonly stamp: string;
   readonly claim: (optionIds: readonly string[]) => void;
   readonly onDone: () => void;
+  /**
+   * Tells the Decisions TAB (not the row) what happened to a press, keyed to this agenda and the task: the sentence of a refusal, or `null`
+   * when a new press starts or it went through. The tab keeps it, so a refusal that comes back after a live refresh took the row away is
+   * still read (the panel is gone by then; the tab is not).
+   */
+  readonly outcome: (task: string, sentence: string | null) => void;
 }
 
 /** A narrowing for the panel: the props are untyped at the shell, so the panel checks what it reads. */
@@ -37,6 +43,7 @@ export const isDecisionActionSlotProps = (props: unknown): props is DecisionActi
     typeof candidate.agenda === 'string' &&
     Array.isArray(candidate.tasks) &&
     typeof candidate.claim === 'function' &&
-    typeof candidate.onDone === 'function'
+    typeof candidate.onDone === 'function' &&
+    typeof candidate.outcome === 'function'
   );
 };

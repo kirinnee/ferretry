@@ -42,6 +42,12 @@ const root = document.getElementById('root');
 if (root !== null)
   createRoot(root).render(
     <div className="mx-auto max-w-3xl p-4" data-scene-ready="">
-      <SecretsCard list={list} onPut={() => undefined} onRemove={() => undefined} onKeep={() => undefined} />
+      <SecretsCard
+        list={list}
+        onPut={() => undefined}
+        onRemove={() => undefined}
+        onKeep={() => undefined}
+        onEveryTerminal={() => undefined}
+      />
     </div>,
   );

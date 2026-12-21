@@ -74,7 +74,7 @@ describe('LoopFileSchema', () => {
   });
 
   test('stop.until takes a card category, an outcome or a date', () => {
-    for (const until of ['card.review', 'card.shipped', 'card.closed', 'outcome.done', '2026-12-31T00:00:00-08:00'])
+    for (const until of ['card.shipped', 'card.closed', 'outcome.done', '2026-12-31T00:00:00-08:00'])
       should(ok({ ...example, stop: { until } })).equal(true);
   });
 

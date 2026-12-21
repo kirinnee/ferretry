@@ -12,6 +12,7 @@ import {
 export interface DraftReading {
   readonly id: string;
   readonly turn?: string;
+  readonly after?: SessionReplyDraft['after'];
   readonly text: string;
   readonly tooLong?: boolean;
 }
@@ -55,6 +56,7 @@ function draftPieces(
   at: string,
   from: number,
   text: string,
+  after: SessionReplyDraft['after'],
 ): readonly SessionReplyDraft[] {
   const pieces: SessionReplyDraft[] = [];
   let start = 0;
@@ -65,6 +67,7 @@ function draftPieces(
       sessionId,
       id,
       ...(turn === undefined ? {} : { turn }),
+      ...(after === undefined ? {} : { after }),
       at,
       from: from + start,
       text: text.slice(start, end),
@@ -103,12 +106,12 @@ export function planDraftFrames(
     if (memory.over || memory.text === reading.text) return { frames: [], memory };
     const from = commonPrefixLength(memory.text, reading.text);
     return {
-      frames: draftPieces(sessionId, reading.id, reading.turn, at, from, reading.text.slice(from)),
+      frames: draftPieces(sessionId, reading.id, reading.turn, at, from, reading.text.slice(from), reading.after),
       memory: { id: reading.id, text: reading.text, over: false },
     };
   }
   return {
-    frames: [...endOld(), ...draftPieces(sessionId, reading.id, reading.turn, at, 0, reading.text)],
+    frames: [...endOld(), ...draftPieces(sessionId, reading.id, reading.turn, at, 0, reading.text, reading.after)],
     memory: { id: reading.id, text: reading.text, over: false },
   };
 }

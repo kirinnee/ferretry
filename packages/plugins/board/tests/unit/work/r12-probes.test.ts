@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { planLines } from '../../../cli/lib/plan-command.ts';
 import { BoardConfigSchema } from '../../../contract/index.ts';
 import { workPlanner } from '../../../daemon/work-wiring.ts';
-import { lanes, MACHINE, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
+import { MACHINE, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
 import { boardDbRig } from '../../support/board-db-rig.ts';
 import { named, rig } from '../../support/work-plan-rig.ts';
 
@@ -29,7 +29,7 @@ test('a distinct live assignee holds a slot in addition to the round ferrets', a
 test('a closed task with a live role holds its slot without freezing plans', async () => {
   const db = await boardDbRig();
   try {
-    const closed = named('F1', { stage: 'failed' }, { laneId: 'closed' });
+    const closed = named('F1', { stage: 'failed' }, { laneId: 'done' });
     const sameProject = named('F2');
     const otherProject = named('F3', {}, { projectId: OTHER_PROJECT });
     for (const task of [closed, sameProject, otherProject]) {
@@ -40,14 +40,6 @@ test('a closed task with a live role holds its slot without freezing plans', asy
     const planner = workPlanner({
       kernel: { clock: { now: () => '2026-10-30T10:01:00.000Z' }, log: { warn: () => {} } } as never,
       store: db.store,
-      service: {
-        laneSetsFor: async () =>
-          new Map([
-            [PROJECT, lanes(PROJECT)],
-            [OTHER_PROJECT, lanes(OTHER_PROJECT)],
-          ]),
-      } as never,
-      obligations: { openAll: async () => new Map() },
       ferrets: { list: async () => [{ id: 'role1' }] as never },
       machineId: () => MACHINE,
       config: () => BoardConfigSchema.parse({ work: caps(1) }),

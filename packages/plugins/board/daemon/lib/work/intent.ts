@@ -124,7 +124,13 @@ interface Common {
 }
 
 export type Facts =
-  | (Common & { readonly kind: 'start'; readonly ferret: KeyedFerret; readonly blocker?: Blocker | undefined })
+  | (Common & {
+      readonly kind: 'start';
+      readonly ferret: KeyedFerret;
+      readonly blocker?: Blocker | undefined;
+      /** The ferret the key names already holds the task (it took it itself before the commit landed): a completed claim, never undone. */
+      readonly taken?: boolean;
+    })
   | (Common & {
       readonly kind: 'continue';
       readonly carrier: boolean;
@@ -200,6 +206,8 @@ const paced = (intent: WorkIntent, now: number, step: Step, exhausted: Step): St
   intent.attempt >= MAX_ATTEMPTS ? exhausted : due(intent, now) ? step : holdOn('backing off before the next try');
 
 const startStep = (intent: WorkIntent, facts: Facts & { readonly kind: 'start' }): Step => {
+  if (facts.taken === true && facts.ferret === 'live')
+    return facts.switchOn ? { step: 'commit' } : holdOn('dispatch is off');
   const moved = facts.config !== intent.config;
   if (!facts.wanted || moved) {
     const why = facts.wanted ? 'the work config changed since the decision' : 'the task no longer wants it';

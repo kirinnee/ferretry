@@ -425,7 +425,9 @@ describe('a launch gets the project’s key', () => {
     const world = await boot(github, [app({ accounts: [A] })]);
     await world.connect({ id: 4242, login: 'octo-fake' });
     await world.until(each => each.keys.length === 1);
-    const socket = `${world.runFolder.path}/${agentKey(P1, A)}.sock`;
+    // The ferret is handed the SIGNING-ONLY socket, never the project agent's own (which can authenticate).
+    const socket = `${world.runFolder.path}/${agentKey(P1, A)}.sig`;
+    const real = `${world.runFolder.path}/${agentKey(P1, A)}.sock`;
     for (const folder of [
       '/work/app',
       '/work/app/src',
@@ -434,6 +436,8 @@ describe('a launch gets the project’s key', () => {
     ]) {
       const env = envOf((await world.held.source?.parts(spec(folder))) ?? []);
       expect(env?.['SSH_AUTH_SOCK']).toBe(socket);
+      // Nothing in the environment the ferret gets names the real agent socket.
+      expect(JSON.stringify(env)).not.toContain(real);
       // git's ssh is Ferretry's checked helper; the daemon answers it with this project's agent (push-check.test.ts).
       expect(env?.['GIT_SSH_COMMAND']).toBe(`${world.runFolder.path}/shims/git-ssh`);
     }

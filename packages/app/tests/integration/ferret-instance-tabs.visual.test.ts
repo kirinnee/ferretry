@@ -95,13 +95,13 @@ describe('T6 instance tabs', () => {
         const facts = await tab.evaluate(() => ({
           pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
           rowHeight: (document.querySelector('[data-side-tab-row]') as HTMLElement).getBoundingClientRect().height,
-          ended: document.querySelector('[data-instance-ended]')?.textContent ?? '',
-          inUse: document.querySelectorAll('[data-instance-in-use]').length,
+          ended: document.querySelector('[data-tab-status="ended"]')?.getAttribute('data-status-word') ?? '',
+          inUse: document.querySelectorAll('[data-tab-status="working"]').length,
           pills: document.querySelectorAll('[data-instance-pill]').length,
         }));
         expect(facts.pageOverflow, 'no sideways page scroll').toBeLessThanOrEqual(0);
-        expect(facts.rowHeight, 'a thin row').toBeLessThanOrEqual(40);
-        expect(facts.ended).toBe('ended');
+        expect(facts.rowHeight, 'a thin row: the 24px target floor and its 1px rule').toBeLessThanOrEqual(26);
+        expect(facts.ended).toBe('Ended');
         expect(facts.inUse).toBe(1);
         expect(facts.pills).toBe(6);
         await shot(tab, variant, 'row');
@@ -137,7 +137,7 @@ describe('T6 instance tabs', () => {
             key: pill.getAttribute('data-instance-pill'),
             text: pill.textContent ?? '',
           })),
-          inUse: Array.from(document.querySelectorAll('[data-instance-in-use]')).map(mark =>
+          inUse: Array.from(document.querySelectorAll('[data-tab-status="working"]')).map(mark =>
             mark.closest('[data-instance-pill]')?.getAttribute('data-instance-pill'),
           ),
         }));

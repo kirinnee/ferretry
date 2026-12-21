@@ -21,6 +21,7 @@ const fixture = () => {
     roles: [ROLE],
     starts: [] as StartIntent[],
     outbox: [] as PendingEntry[],
+    recorded: undefined as { round: number; head: string; reasons: string[] } | undefined,
     watch: null as WatchRow | null,
     design: undefined as DesignRecord | undefined,
   };
@@ -40,7 +41,14 @@ const fixture = () => {
     } as unknown as DetailDeps['rounds'],
     ledger: {
       starts: async () => state.starts,
-      outboxOf: async () => state.outbox.map(entry => ({ ...entry, done: true, voided: null })),
+      decisionOf: async (_task: string, generation: number) =>
+        state.outbox.findLast(
+          entry =>
+            entry.generation === generation &&
+            entry.terminal &&
+            (entry.message.type === 'trip' || entry.message.type === 'pass' || entry.kind.startsWith('end:')),
+        ),
+      lastJudgement: async () => state.recorded,
     },
     board: fakes.board,
     git: fakes.git,
@@ -168,6 +176,20 @@ describe('the read-only detail service', () => {
     expect(r.fakes.started).toEqual([]);
     expect(r.fakes.asked.size).toBe(0);
     expect(r.fakes.ran).toEqual([]);
+  });
+
+  test('the last recorded another-round shows its round and head while an active run waits, and only then', async () => {
+    const r = fixture();
+    r.state.recorded = { round: 1, head: HEAD_B, reasons: ['a blocking need is open'] };
+    expect(await outcome(r)).toMatchObject({
+      outcome: 'another-round',
+      round: 1,
+      head: HEAD_B,
+      reasons: ['a blocking need is open'],
+      waiting: expect.any(String),
+    });
+    r.state.run = { ...RUN, state: 'stopped', reason: 'the lead stopped it' };
+    expect((await outcome(r))?.outcome).toBe('stopped');
   });
 
   test('a missing task, unapproved or superseded spec, bad spec and no checkpoint each say why judgement waits', async () => {

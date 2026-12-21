@@ -38,6 +38,7 @@ export const failWrite = (task: WorkTask, now: Instant, stop?: { readonly config
     hasProvenCheck: false,
     discoveryCleared: false,
     resumeTo: work.resumeTo ?? null,
+    quick: false,
   });
   // The shared move table permits failed from every active unfinished stage.
   if (!move.ok) throw new Error(move.error.reason);

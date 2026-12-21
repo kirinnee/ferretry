@@ -20,9 +20,9 @@ import { requiredSections, type TaskId, triageDepth, workSpecOf } from '../../..
 import { AnswerFeed } from '../../../../board/daemon/adapters/answer-feed.ts';
 import { entryOfKey } from '../../../../board/daemon/adapters/asks.ts';
 import { actorOf, BoardService, requireValidTask } from '../../../../board/daemon/lib/board/index.ts';
-import { KeyedSerial } from '../../../../board/daemon/lib/lanes/index.ts';
+import { KeyedSerial } from '../../../../board/daemon/lib/projects/index.ts';
 import { specWiring } from '../../../../board/daemon/spec-wiring.ts';
-import { boardTask, FakeLanes, PROJECT, world as boardWorld } from '../../../../board/tests/support/board.ts';
+import { boardTask, PROJECT, world as boardWorld } from '../../../../board/tests/support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../../../board/tests/support/board-db-rig.ts';
 import { triage } from '../../../../board/tests/unit/work/fixtures.ts';
 import { boardAdapter } from '../../../../loops/daemon/lib/rounds/adapters.ts';
@@ -111,7 +111,7 @@ async function stack() {
     { requestId: crypto.randomUUID(), by: 'host' },
   );
   const record = triage();
-  const ports = boardWorld({ store: boardDb.store as never, lanes: new FakeLanes(), serial: new KeyedSerial() });
+  const ports = boardWorld({ store: boardDb.store as never, serial: new KeyedSerial() });
   const service = new BoardService(ports);
   const seed = async (task: ReturnType<typeof boardTask>): Promise<void> => {
     await boardDb.store.write(task.id as TaskId, async () => ({ task, result: null }));
@@ -130,7 +130,6 @@ async function stack() {
   const wiring = specWiring({
     ports: {
       store: boardDb.store,
-      lanes: ports.lanes,
       clock: ports.clock,
       names: ports.names,
       machineId: ports.machineId,
@@ -167,7 +166,6 @@ async function stack() {
     async () => undefined,
     { warn: () => undefined },
     () => Date.now(),
-    async () => undefined,
   );
   /** The owner answers the board's agenda of that raise key, and the board applies what Asks recorded. */
   const answer = async (key: string, choice: string): Promise<void> => {

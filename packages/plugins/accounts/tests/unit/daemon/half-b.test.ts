@@ -12,6 +12,7 @@ const built = halfB({
   phone: {} as never,
   deviceCodes: {} as never,
   copies: {} as never,
+  accountSaves: {} as never,
   pasteRules: {} as never,
   pasteRuleStages: {} as never,
   secureCopyHook: {} as never,

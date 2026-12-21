@@ -323,3 +323,47 @@ test('a malformed confirmation is refused without invoking it', async () => {
   });
   expect(f.runner.formKeys).toEqual([]);
 });
+
+test('R5: the prompt-refusal flag is forwarded unchanged to the captured runner key', async () => {
+  const f = await fixture();
+  const seen: unknown[] = [];
+  f.runner.formKey = async (...args) => {
+    seen.push(args[3]);
+  };
+  expect(
+    await f.form.keyOnly!('Escape', { launch: f.launch, confirm: async () => true, refuseOverPrompt: true }),
+  ).toEqual({ ok: true, value: undefined });
+  expect(seen).toEqual([{ refuseOverPrompt: true }]);
+});
+test('R5: a runner unable to honor prompt refusal fails closed instead of ignoring the flag', async () => {
+  const f = await fixture();
+  expect(
+    await f.form.keyOnly!('Escape', { launch: f.launch, confirm: async () => true, refuseOverPrompt: true }),
+  ).toMatchObject({ ok: false, error: { refused: 'not_ready' } });
+  expect(f.runner.formKeys).toEqual([]);
+});
+test('R5: mutating the queued caller object cannot remove its prompt-refusal flag', async () => {
+  const f = await fixture();
+  let release!: () => void, entered!: () => void;
+  const began = new Promise<void>(resolve => {
+    entered = resolve;
+  });
+  const earlier = f.service.exclusive(f.id, async () => {
+    entered();
+    await new Promise<void>(resolve => {
+      release = resolve;
+    });
+  });
+  await began;
+  const seen: unknown[] = [];
+  f.runner.formKey = async (...args) => {
+    seen.push(args[3]);
+  };
+  const only = { launch: f.launch, confirm: async () => true, refuseOverPrompt: true as const };
+  const result = f.form.keyOnly!('Escape', only);
+  Object.assign(only, { refuseOverPrompt: false });
+  release();
+  await earlier;
+  expect((await result).ok).toBe(true);
+  expect(seen).toEqual([{ refuseOverPrompt: true }]);
+});

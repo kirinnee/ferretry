@@ -17,7 +17,7 @@ import {
 } from '../../daemon/lib/work/spec-service.ts';
 import { ProveService } from '../../daemon/lib/work/prove-service.ts';
 import { WorkService } from '../../daemon/lib/work/stage-service.ts';
-import { boardTask, type FakeLanes, MemoryBoardStore, NOW, world } from './board.ts';
+import { boardTask, MemoryBoardStore, NOW, world } from './board.ts';
 
 /** A stored `work` block: a make task at `work`, no extras. */
 export const workBlock = (overrides: Partial<WorkBlock> = {}): WorkBlock => ({
@@ -37,7 +37,6 @@ export const workWorld = (
   tasks: readonly Task[] = [],
   options: {
     readonly helpers?: HelperDirectory;
-    readonly lanes?: FakeLanes;
     readonly moving?: BoardServiceDependencies['moving'];
     /** The archived boards (name of an archived project's board, else `undefined`): the board and Work both ask it. */
     readonly archived?: BoardServiceDependencies['archived'];
@@ -56,7 +55,7 @@ export const workWorld = (
   } = {},
 ) => {
   const store = new MemoryBoardStore(tasks);
-  const ports = world({ store, ...(options.lanes === undefined ? {} : { lanes: options.lanes }) });
+  const ports = world({ store });
   const board = new BoardService({
     ...ports,
     ...(options.helpers === undefined ? {} : { helpers: options.helpers }),
@@ -65,7 +64,6 @@ export const workWorld = (
   });
   const workPorts = {
     store,
-    lanes: ports.lanes,
     clock: ports.clock,
     names: ports.names,
     machineId: ports.machineId,
@@ -77,10 +75,17 @@ export const workWorld = (
   };
   const prove = new ProveService(workPorts, board);
   // The asks a spec raises are only recorded: what the owner answers is the wiring's, tested there.
-  const raised: { approvals: SpecApprovalDraft[]; autonomy: AutonomyDraft[]; withdrawn: string[] } = {
+  const raised: {
+    approvals: SpecApprovalDraft[];
+    autonomy: AutonomyDraft[];
+    withdrawn: string[];
+    /** Every close with the words it was closed with (`approved`, `changes-asked`, `superseded`…), in order. */
+    closed: { entry: string; reason: string }[];
+  } = {
     approvals: [],
     autonomy: [],
     withdrawn: [],
+    closed: [],
   };
   let lost = false;
   const asks: SpecAsks = {
@@ -101,12 +106,13 @@ export const workWorld = (
         ? undefined
         : `A${String(raised.approvals.indexOf(draft) + 1)}`;
     },
-    withdraw: async entry => {
+    withdraw: async (entry, reason) => {
       if (options.firstWithdrawalLost === true && !lost) {
         lost = true;
         throw new Error('the process ended before the follow-up');
       }
       raised.withdrawn.push(entry);
+      raised.closed.push({ entry, reason });
     },
   };
   const standingMade: string[] = [];

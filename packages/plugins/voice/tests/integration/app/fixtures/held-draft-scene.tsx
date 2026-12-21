@@ -5,6 +5,8 @@
  */
 import { createRoot } from 'react-dom/client';
 import { LiveDraftBubbles } from '../../../../app/components/live-draft.tsx';
+import { RejectedChips } from '../../../../app/features/speaker-lock/rejected-chips.tsx';
+import '../../../support/app/hold-chips.ts';
 import { type DraftState, draftOnSnapshot, draftOnWords, NO_DRAFTS } from '../../../../app/lib/voice-mode/draft.ts';
 import type { StreamSnapshot } from '../../../../contract/index.ts';
 
@@ -55,7 +57,8 @@ createRoot(document.getElementById('root') as HTMLElement).render(
         Something quiet, please.
       </div>
     </div>
-    <LiveDraftBubbles drafts={state.drafts} ferretId="ferret-1" rows={[]} />
+    <LiveDraftBubbles drafts={state.drafts} rows={[]} />
+    <RejectedChips drafts={state.drafts} ferretId="ferret-1" />
     <textarea aria-label="Message" data-fake-composer="" defaultValue="" style={{ width: '100%' }} />
   </main>,
 );

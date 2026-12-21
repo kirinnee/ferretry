@@ -1,4 +1,4 @@
-import { describe, it } from 'bun:test';
+import { describe, it, test, expect } from 'bun:test';
 import should from 'should';
 import {
   badRequest,
@@ -216,4 +216,21 @@ describe('SOCKS5 messages', () => {
       length: 22,
     });
   });
+});
+
+describe('strict request headers before reconstruction', () => {
+  for (const line of [
+    'Bad Name: value',
+    ' Name: value',
+    'Name : value',
+    'Bad(Name): value',
+    'Name: bad\u0000value',
+    'Name: bad\u0001value',
+    'Name: bad\u007fvalue',
+    'Name:\tvalue',
+  ])
+    test(`refuses ${JSON.stringify(line)}`, () => {
+      // Arrange + act + assert
+      expect(parseRequestHead(`GET http://origin.test/ HTTP/1.1\r\n${line}\r\n\r\n`)).toBeUndefined();
+    });
 });

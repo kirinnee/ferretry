@@ -36,8 +36,8 @@ import {
   MAX_EARLIER_MILESTONES,
   WorkSpecResponseSchema,
   approvalInputOf,
+  boundMoved,
   formatTaskRef,
-  specBound,
   specIntent,
   specPhaseFacts,
   supersede as planSupersede,
@@ -93,12 +93,19 @@ export interface AutonomyDraft {
   readonly topic: AskRef;
 }
 
+/**
+ * How a spec's question ends when its writer says so: the yes (`approved`), the owner's "Change" (`changes-asked`), "Not now" (`not-now`),
+ * a newer version (`superseded`), or taken back. Whether the owner answered it in the agenda (the answer stays, and the time it ended) or
+ * the yes came another way (the question is closed), the Log words it from this.
+ */
+export type SpecClose = 'approved' | 'changes-asked' | 'not-now' | 'withdrawn' | 'superseded';
+
 /** The agendas a spec raises on its topic: the owner's yes to a spec, and the once-per-topic word. Both idempotent by their entry. */
 export interface SpecAsks {
   approval(draft: SpecApprovalDraft): Promise<void>;
   autonomy(draft: AutonomyDraft): Promise<void>;
-  /** Closes the open ask of an entry: the spec was approved another way, or replaced. */
-  withdraw(entry: string, reason: 'withdrawn' | 'superseded'): Promise<void>;
+  /** Ends the ask of an entry: closes it while it is open, or, once the owner answered it, records how that answer came out. */
+  withdraw(entry: string, reason: SpecClose): Promise<void>;
   /** The id of the OPEN agenda an entry raised, when there is one: the one agenda that is the owner's yes to that version of that spec. */
   open(entry: string): Promise<string | undefined>;
 }
@@ -236,7 +243,7 @@ export class SpecService {
       return await this.approved(held, decided, context.standing === 'owner-human' ? 'owner' : 'lead', context);
     });
     // The yes came another way (or this is the owner's own answer, whose agenda is closed already): no question is left open.
-    await this.asks.withdraw(specEntry(done.task.id, done.version), 'withdrawn').catch(() => undefined);
+    await this.asks.withdraw(specEntry(done.task.id, done.version), 'approved').catch(() => undefined);
     return done.response;
   }
 
@@ -330,7 +337,7 @@ export class SpecService {
             ]),
       ].slice(-MAX_EARLIER_MILESTONES);
       // A bound the replacement moved (or one a discovery ended at) is crossed: it is the owner's whatever the idea.
-      const widened = old.markdown !== undefined && specBound(old.markdown) !== specBound(text);
+      const widened = old.markdown !== undefined && boundMoved(old.markdown, text);
       const next: WorkBlock = {
         ...stripped,
         stage: 'spec',
@@ -411,6 +418,8 @@ export class SpecService {
       );
       return this.waiting(noted, decided, context);
     });
+    // The owner said no to this version: the question was answered, and the Log says what came of it (changes asked), never "answered".
+    await this.asks.withdraw(specEntry(done.task.id, request.version), 'changes-asked').catch(() => undefined);
     return done.response;
   }
 
@@ -435,6 +444,8 @@ export class SpecService {
       );
       return this.waiting(parked, decided, context, false);
     });
+    // The owner said not now: the question was answered, and the Log says what came of it (not now), never "answered".
+    await this.asks.withdraw(specEntry(done.task.id, request.version), 'not-now').catch(() => undefined);
     return done.response;
   }
 

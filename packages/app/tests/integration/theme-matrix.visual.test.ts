@@ -26,7 +26,7 @@
  * r11 T14 turns the owner's theme line (turn 4247, item 12) into asserts, on the same page and the same combinations:
  *  1. the High contrast palette is HARD on every style, loud included (text 7:1 body / 4.5:1 muted, edges and rings 3:1);
  *  2. no gradient background on the page, panels, cards, buttons, fields or menus (Retro's title bar and Glass's frost are the
- *     two allowed, and the page may carry its PALETTE's own mesh, `--surface-mesh`, which Gradient mesh, Aurora and Afterglow set; the body's first layer is the texture pattern, not a wash);
+ *     two allowed, and the page may carry its PALETTE's own mesh, `--surface-mesh`, which Gradient mesh, Aurora and Afterglow set; the style's texture pattern is one verified tile on the texture layer under the page, not a wash, and the body paints none);
  *  3. a textarea, code block, table or menu has a corner radius <= 16px, and a two-line textarea does not clip its text;
  *  4. display text <= 3.25rem at 1280, body text 0.75-1.15rem (the product's dense body is 13.5px = 0.84rem);
  *  5. each style differs from Studio on >= 6 of 8 component probes, and no two styles share a spinner;
@@ -477,10 +477,11 @@ const FACTS = `(() => {
   const bodyStyle = getComputedStyle(document.body);
   const sizes = splitTop(bodyStyle.backgroundSize);
   const repeats = splitTop(bodyStyle.backgroundRepeat);
-  const isTile = (layer, index) => {
-    const size = /^(\\d*\\.?\\d+)px (\\d*\\.?\\d+)px$/.exec(sizes[index % sizes.length]);
-    return tiles.has(layer) && repeats[index % repeats.length] === 'repeat' && size !== null && size[1] === size[2] && Number.parseFloat(size[1]) <= 128;
+  const isTileIn = (layer, index, layerSizes, layerRepeats) => {
+    const size = /^(\\d*\\.?\\d+)px (\\d*\\.?\\d+)px$/.exec(layerSizes[index % layerSizes.length]);
+    return tiles.has(layer) && layerRepeats[index % layerRepeats.length] === 'repeat' && size !== null && size[1] === size[2] && Number.parseFloat(size[1]) <= 128;
   };
+  const isTile = (layer, index) => isTileIn(layer, index, sizes, repeats);
   // The other gradient the body may keep is the palette's own mesh (Gradient mesh, Aurora, Afterglow: the --surface-mesh token, painted on the
   // app background only, behind opaque panels): a layer that is exactly one of that token's layers, read the same way.
   const meshProbe = document.createElement('i');
@@ -489,6 +490,17 @@ const FACTS = `(() => {
   const meshLayers = new Set(splitTop(getComputedStyle(meshProbe).backgroundImage));
   meshProbe.remove();
   add('Page', splitTop(bodyStyle.backgroundImage).filter((layer, index) => !isTile(layer, index) && !meshLayers.has(layer)));
+  // THE TEXTURE LAYER (html::before): the only place a style's pattern is drawn (Settings > Appearance > Background texture, off by default,
+  // so it is switched on for this read and put back). It may hold exactly one verified tile, repeated, in a tile-sized box; a stretched or
+  // non-repeating gradient there is a wash wearing a tile's name.
+  const hadTexture = document.documentElement.getAttribute('data-texture');
+  document.documentElement.setAttribute('data-texture', 'on');
+  const texture = getComputedStyle(document.documentElement, '::before');
+  const textureSizes = splitTop(texture.backgroundSize);
+  const textureRepeats = splitTop(texture.backgroundRepeat);
+  add('Texture', splitTop(texture.backgroundImage).filter((layer, index) => !isTileIn(layer, index, textureSizes, textureRepeats)));
+  if (hadTexture === null) document.documentElement.removeAttribute('data-texture');
+  else document.documentElement.setAttribute('data-texture', hadTexture);
   add('Page overlay', splitTop(getComputedStyle(document.body, '::before').backgroundImage));
   // The grain is a layer of its own (body::after): a gradient substituted for the noise is a gradient background.
   add('Page grain', splitTop(getComputedStyle(document.body, '::after').backgroundImage));
@@ -609,7 +621,15 @@ const SIGNATURE = `(async () => {
     mdCode: read(q('.md pre'), [...frame, 'padding', 'fontFamily', 'fontSize']),
     spinner: plain((spinner ? getComputedStyle(spinner).animationName + '|' : '') + parts.join('|')),
     hypermedia: ${HYPERMEDIA_NODE},
-    background: [plain(getComputedStyle(document.body).backgroundImage), root.getPropertyValue('--bg-pattern-size').trim(), read(document.body, ['backgroundSize', 'backgroundAttachment'], '::before'), read(document.body, ['backgroundImage', 'opacity', 'mixBlendMode'], '::after'), read(document.body, ['backgroundImage', 'opacity'], '::before')].join('|'),
+    background: [plain(getComputedStyle(document.body).backgroundImage), (() => {
+      // The style's pattern lives on the texture layer: read it with the texture switched on (and put back), so the style still shows.
+      const had = document.documentElement.getAttribute('data-texture');
+      document.documentElement.setAttribute('data-texture', 'on');
+      const pattern = plain(getComputedStyle(document.documentElement, '::before').backgroundImage);
+      if (had === null) document.documentElement.removeAttribute('data-texture');
+      else document.documentElement.setAttribute('data-texture', had);
+      return pattern;
+    })(), root.getPropertyValue('--bg-pattern-size').trim(), read(document.body, ['backgroundSize', 'backgroundAttachment'], '::before'), read(document.body, ['backgroundImage', 'opacity', 'mixBlendMode'], '::after'), read(document.body, ['backgroundImage', 'opacity'], '::before')].join('|'),
   };
 })()`;
 
@@ -1063,9 +1083,9 @@ describe('the probes read the real page', () => {
       // The SAME grid image, stretched over the page and not repeated, is a wash wearing a tile's name.
       const stretched = await washed(
         session.tab,
-        'body { background-size: 100% 100% !important; background-repeat: no-repeat !important; }',
+        'html::before { background-size: 100% 100% !important; background-repeat: no-repeat !important; }',
       );
-      expect(await read(), 'a full-page, non-repeating grid is a wash').toEqual(['Page']);
+      expect(await read(), 'a full-page, non-repeating grid is a wash').toEqual(['Texture']);
       await gone(stretched);
       await gone(tile);
       // A full-page radial wash as the ONLY layer (Chromium accepted it in the first position).

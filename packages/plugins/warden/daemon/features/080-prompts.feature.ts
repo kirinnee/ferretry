@@ -1,7 +1,9 @@
+import { MechanicalPrompts } from '../lib/mechanical-prompts.ts';
+import { trustedPromptFolder } from '../adapters/trusted-prompt-folder.ts';
 import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { episodeFingerprint, StateMachineMembers } from '../adapters/index.ts';
-import { agendaDialogNotices } from '../dialogs.ts';
+import { agendaDialogNotices, dialogWait } from '../dialogs.ts';
 import { watchableDialogs } from '../login-ended-dialog.ts';
 import { ferretCommandPrompt } from '../command-prompt.ts';
 import { dialogRuleSource, ferretClearPane } from '../dialog-clear.ts';
@@ -15,8 +17,11 @@ import { COMMAND_PROMPT_REF, type CommandPromptInput, WardenCommandPrompts } fro
 import { decideCommand } from '../lib/command-decide.ts';
 import { fyRmFolder, localLiveFerrets } from '../adapters/fy-rm-folder.ts';
 import { FyRmHints } from '../lib/fy-rm-hint.ts';
+import { commandOverrules } from '../adapters/command-overrules.ts';
+import { contributeRoutes } from '../lib/feature-routes.ts';
+import { commandOverruleRoutes } from '../adapters/command-overrule-routes.ts';
 import { ownPaneViewers, sideTerminalViewers } from '../lib/terminal-holds.ts';
-import { type WardenContext, type WardenBindings, WARDEN_DIALOG_TICK_SECONDS } from './shared.ts';
+import { type WardenContext, type WardenBindings, WARDEN_DIALOG_TICK_SECONDS, stopwatch } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 import type { WardenApi } from '../subsystem-types.ts';
 
@@ -75,7 +80,26 @@ function register({
     memory: new StateMachineMembers(kernel.state, DIALOG_CLEAR_REF),
     record: (type, data) => kernel.log.info(type, data),
   });
+  const pane = ferretClearPane(ferrets);
+  const mechanical = new MechanicalPrompts({
+    frame: pane.frame,
+    key: pane.key,
+    read: async id => await pane.words?.(id),
+    folder: trustedPromptFolder(ferrets, () => host.projects?.()),
+    live: async () => (await ferrets.list({ live: true })).map(ferret => ferret.id),
+    screenState: screenStateOf,
+    memory: new StateMachineMembers(kernel.state, 'warden:mechanical-prompts'),
+    sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
+  });
   const decisions = host.decisions;
+  const overrules = commandOverrules(
+    kernel,
+    () => (host.monotonicMs ?? stopwatch.monotonicMs)(),
+    ferrets,
+    conversation,
+  );
+  // A launch announced for a ferret ends every open refusal and grant of it: a launch handle can repeat across launches.
+  host.launchListeners?.push((ferret, left) => (left ? overrules.forget(ferret) : overrules.dropFerret(ferret)));
   const fingerprint = episodeFingerprint(kernel.state);
   const trashHints = new FyRmHints({
     folder: fyRmFolder(ferrets),
@@ -83,6 +107,22 @@ function register({
     fingerprint,
   });
   const commandPrompts = new WardenCommandPrompts({
+    overrule: {
+      matching: async (id, read) =>
+        read.launch === undefined || read.command === undefined
+          ? undefined
+          : await overrules.matching(id, read.launch, read.command),
+      take: async (refusal, id, read) =>
+        read.launch !== undefined &&
+        read.command !== undefined &&
+        (await overrules.take(refusal, id, read.launch, read.command)),
+      remember: async (id, read, masked, generation) => {
+        if (read.launch !== undefined && read.command !== undefined)
+          await overrules.remember(id, read.launch, read.command, masked, generation);
+      },
+      generation: id => overrules.generation(id),
+      pressed: async id => await overrules.pressed(id),
+    },
     ...ferretCommandPrompt(ferrets, conversation),
     screenState: screenStateOf,
     ...ferretClearPane(ferrets),
@@ -111,7 +151,15 @@ function register({
     dialogs: async () => await watchableDialogs(ferrets, fleetNow),
     memory: new StateMachineMembers(kernel.state, DIALOG_WATCH_REF),
     notices: agendaDialogNotices(agenda),
-    clear: dialogClear,
+    wait: dialogWait(agenda),
+    openNotices: async () => await agenda.openDialogNotices(),
+    clear: {
+      clear: async dialogs => {
+        const first = await mechanical.clear(dialogs);
+        const remaining = await dialogClear.clear(first.toTell);
+        return { toTell: remaining.toTell, cleared: first.cleared + remaining.cleared };
+      },
+    },
     prompts: commandPrompts,
     // A prompt of an autonomous ferret that Warden cannot answer and that has stood: its LEAD hears once (never an owner card).
     // The lead is told through the teller's LEAD-ONLY delivery: it is kept and retried until a lead takes it, never put on the owner's list.
@@ -137,6 +185,7 @@ function register({
       },
     },
   };
+  contributeRoutes(host.routes, commandOverruleRoutes(overrules));
   return {
     bindings: { builtInRules },
     port,

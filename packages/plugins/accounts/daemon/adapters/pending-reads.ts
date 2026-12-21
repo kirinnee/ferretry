@@ -66,7 +66,7 @@ export async function stampedProjectOfFerret(
     {
       read: async sessionId => {
         const record = await ferrets.current()?.get(sessionId as FerretId);
-        return record === undefined ? null : { cwd: record.folder, projectId: record.projectId };
+        return record?.folder === undefined ? null : { cwd: record.folder, projectId: record.projectId };
       },
     },
     ferret,

@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm';
 import { describe, it } from 'bun:test';
 import { COPY_VALUE_MAX_BYTES } from '../../../daemon/pages/copy-contracts.ts';
 import should from 'should';
@@ -25,21 +26,69 @@ function page(
     readonly element?: FakeElement;
     readonly frame?: string | null;
     readonly url?: string;
+    /** What the browser's frame tree answers for the main document; absent: the address's origin (an ordinary document). */
+    readonly pageOrigin?: unknown;
+    /** What the browser's frame tree answers for the element's frame; absent: the frame address's origin. */
+    readonly frameDocOrigin?: unknown;
     readonly count?: number | Error;
+    readonly declaredOrigin?: string;
+    readonly loaderAfter?: string;
+    readonly detached?: boolean;
+    readonly unidentified?: boolean;
+    readonly readFails?: boolean;
     readonly handle?: 'none' | Error;
   } = {},
 ) {
   const asked: string[] = [];
   const disposed: boolean[] = [];
   const element = options.element ?? { innerText: `  ${TOKEN}\n` };
+  const frameUrl = options.frame ?? 'https://github.com/settings';
+  const docOrigin = options.frameDocOrigin ?? new URL(frameUrl).origin;
+  const doc = { defaultView: { origin: options.declaredOrigin ?? docOrigin } };
+  let reads = 0;
   const node = {
+    ownerDocument: doc,
+    isConnected: true,
     ...element,
     getAttribute: (name: string) => element.attributes?.[name] ?? null,
   };
+  const frame = { url: () => frameUrl, isDetached: () => options.detached ?? false };
   const handle: CopyHandle = {
-    ownerFrame: async () =>
-      options.frame === null ? null : { url: () => options.frame ?? 'https://github.com/settings' },
-    evaluate: async (read, argument) => read(node, argument),
+    ownerFrame: async () => (options.frame === null ? null : frame),
+    identity: async own =>
+      options.unidentified || own !== frame
+        ? undefined
+        : {
+            frameId: 'child-identity',
+            backendNodeId: 17,
+            cdp: {
+              send: async (method, args) => {
+                if (method === 'Page.getFrameTree')
+                  return {
+                    frameTree: {
+                      frame: {
+                        id: 'child-identity',
+                        loaderId: reads > 0 ? (options.loaderAfter ?? 'child-loader') : 'child-loader',
+                        url: frameUrl,
+                        securityOrigin: docOrigin,
+                      },
+                    },
+                  };
+                if (method === 'Page.createIsolatedWorld') return { executionContextId: 4 };
+                if (method === 'DOM.resolveNode') return { object: { objectId: 'element-in-isolated-world' } };
+                if (method === 'Runtime.releaseObject') return {};
+                if (method !== 'Runtime.callFunctionOn' || options.readFails) throw new Error('read failed');
+                reads++;
+                if (typeof args.functionDeclaration !== 'string') throw new Error('no isolated read');
+                const fn = runInNewContext('(' + args.functionDeclaration + ')', {
+                  document: doc,
+                  location: { origin: docOrigin },
+                });
+                return { result: { value: fn.call(node, (args.arguments as { value: unknown }[])[0]?.value) } };
+              },
+            },
+          },
+    declaredOrigin: async () => doc.defaultView.origin,
     dispose: async () => void disposed.push(true),
   };
   const locator: CopyLocator = {
@@ -58,7 +107,14 @@ function page(
       asked.push(selector);
       return locator;
     },
-    url: () => options.url ?? 'https://github.com/settings/tokens/new',
+    frameOrigin: async (url?: string) => {
+      if (url === undefined)
+        return 'pageOrigin' in options
+          ? (options.pageOrigin as string)
+          : new URL(options.url ?? 'https://github.com/settings/tokens/new').origin;
+      if ('frameDocOrigin' in options) return options.frameDocOrigin as string;
+      return new URL(url).origin;
+    },
   };
   return { subject, asked, disposed };
 }
@@ -110,6 +166,16 @@ describe('reading a page element for a secure copy', () => {
     const read = await readCopyElement(subject, DOCUMENT, REF, 'text');
 
     should(read).match({ ok: true, origin: 'https://github.com', frameOrigin: 'https://auth.example' });
+  });
+
+  it('should refuse an opaque browser origin before any value is copied', async () => {
+    const opaque = page({ frame: 'https://sandbox.example/x', frameDocOrigin: 'null', pageOrigin: 'null' });
+
+    for (const each of [opaque])
+      should(await readCopyElement(each.subject, DOCUMENT, REF, 'text')).match({
+        ok: false,
+        reason: 'changed',
+      });
   });
 
   it('should say missing for an element that is not there, a handle it cannot hold, or no frame', async () => {
@@ -171,5 +237,26 @@ describe('reading a page element for a secure copy', () => {
     const read = await readCopyElement(subject, DOCUMENT, REF, 'text');
 
     should(read.ok && read.value.length).equal(COPY_VALUE_MAX_BYTES + 1);
+  });
+});
+
+describe('a copy bound to its supplying frame and document', () => {
+  it('should refuse child navigation even when the main document stays the same', async () => {
+    const w = page({ loaderAfter: 'new-child-document' });
+    should(await readCopyElement(w.subject, DOCUMENT, REF, 'text')).eql({ ok: false, reason: 'changed' });
+    should(w.disposed).eql([true]);
+  });
+
+  it('should refuse a spoofed origin, detached or unidentified frame and an interrupted isolated read', async () => {
+    for (const options of [
+      { declaredOrigin: 'https://wrong.example' },
+      { detached: true },
+      { unidentified: true },
+      { readFails: true },
+    ]) {
+      const w = page(options);
+      should(await readCopyElement(w.subject, DOCUMENT, REF, 'text')).eql({ ok: false, reason: 'changed' });
+      should(w.disposed).eql([true]);
+    }
   });
 });

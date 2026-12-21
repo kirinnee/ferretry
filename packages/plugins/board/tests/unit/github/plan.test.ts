@@ -2,7 +2,6 @@ import { describe, it } from 'bun:test';
 import { type TaskActor, type PrLink, UNFILED_PROJECT_ID } from '../../../contract/index.ts';
 import should from 'should';
 import {
-  taskCategory,
   isIssueCard,
   isLinkable,
   isRefilable,
@@ -19,7 +18,8 @@ import {
   repoKey,
   unfiledOnPurpose,
 } from '../../../daemon/lib/github/index.ts';
-import { boardTask, lanes, NOW, PROJECT, withHistory } from '../board/support.ts';
+import { taskCategory } from '../../../daemon/lib/board/graph.ts';
+import { boardTask, NOW, PROJECT, withHistory } from '../board/support.ts';
 
 const pr = (overrides: Partial<PrLink> = {}): PrLink => ({
   url: 'https://github.com/kirinnee/ferretry/pull/1',
@@ -34,11 +34,6 @@ const pr = (overrides: Partial<PrLink> = {}): PrLink => ({
   polledAt: null,
   ...overrides,
 });
-
-const laneSets = new Map([
-  [PROJECT, lanes()],
-  [UNFILED_PROJECT_ID, lanes(UNFILED_PROJECT_ID, 'quick')],
-]);
 
 describe('cadence', () => {
   it('should poll about once a minute while a PR is open and every ten minutes otherwise, jittered either way', () => {
@@ -72,12 +67,12 @@ describe('what is watched', () => {
   });
 
   it('should watch open cards, and link only cards that have not shipped', () => {
-    should(isWatched(boardTask({ laneId: 'merged' }), laneSets)).be.true();
-    should(isWatched(boardTask({ laneId: 'closed' }), laneSets)).be.false();
-    should(isWatched(boardTask({ dropped: { reason: 'gone', at: NOW } }), laneSets)).be.false();
-    should(isLinkable(boardTask({ laneId: 'review' }), laneSets)).be.true();
-    should(isLinkable(boardTask({ laneId: 'merged' }), laneSets)).be.false();
-    should(isLinkable(boardTask({ laneId: 'todo', dropped: { reason: 'gone', at: NOW } }), laneSets)).be.false();
+    should(isWatched(boardTask({ laneId: 'merged' }))).be.true();
+    should(isWatched(boardTask({ laneId: 'closed' }))).be.false();
+    should(isWatched(boardTask({ dropped: { reason: 'gone', at: NOW } }))).be.false();
+    should(isLinkable(boardTask({ laneId: 'doing' }))).be.true();
+    should(isLinkable(boardTask({ laneId: 'merged' }))).be.false();
+    should(isLinkable(boardTask({ laneId: 'todo', dropped: { reason: 'gone', at: NOW } }))).be.false();
   });
 
   it('should tell a card made from a GitHub issue by its ask source', () => {
@@ -104,32 +99,24 @@ describe('what is watched', () => {
     const links = (...prs: PrLink[]) => ({ prs, branch: null, commits: [], docs: [] });
     const final = pr({ state: 'merged', releasedIn: released });
 
-    should(isSettled(boardTask({ laneId: 'tested', links: links(final) }), laneSets)).be.true();
-    should(
-      isSettled(boardTask({ laneId: 'tested', links: links(final, pr({ state: 'closed' })) }), laneSets),
-    ).be.true();
-    should(isSettled(boardTask({ laneId: 'tested', links: links(final, pr({ state: 'open' })) }), laneSets)).be.false();
-    should(isSettled(boardTask({ laneId: 'tested', links: links(pr({ state: 'merged' })) }), laneSets)).be.false();
+    should(isSettled(boardTask({ laneId: 'tested', links: links(final) }))).be.true();
+    should(isSettled(boardTask({ laneId: 'tested', links: links(final, pr({ state: 'closed' })) }))).be.true();
+    should(isSettled(boardTask({ laneId: 'tested', links: links(final, pr({ state: 'open' })) }))).be.false();
+    should(isSettled(boardTask({ laneId: 'tested', links: links(pr({ state: 'merged' })) }))).be.false();
     // A shipped card is moved on by the running version reaching its release, so it stays watched.
-    should(isSettled(boardTask({ laneId: 'merged', links: links(final) }), laneSets)).be.false();
-    should(isSettled(boardTask({ laneId: 'implement', links: links(final) }), laneSets)).be.false();
-  });
-
-  it('should know no category for a board without lanes or a lane it does not have', () => {
-    should(taskCategory(boardTask({ laneId: 'gone' }), laneSets)).be.null();
-    should(taskCategory(boardTask({ projectId: '33333333-3333-4333-8333-333333333333' }), laneSets)).be.null();
+    should(isSettled(boardTask({ laneId: 'merged', links: links(final) }))).be.false();
+    should(isSettled(boardTask({ laneId: 'implement', links: links(final) }))).be.false();
   });
 
   it('should read a Work task by its Work lane, whatever lanes its board has', () => {
     // Arrange
-    const at = (stage: 'work' | 'built' | 'done') =>
-      boardTask({ laneId: 'nowhere', assignee: 'lead', work: { kind: 'make', stage } });
+    const at = (stage: 'work' | 'built' | 'done') => boardTask({ assignee: 'lead', work: { kind: 'make', stage } });
 
     // Act / Assert
-    should(taskCategory(at('work'), laneSets)).equal('active');
-    should(taskCategory(at('built'), laneSets)).equal('shipped');
-    should(taskCategory(at('done'), laneSets)).equal('closed');
-    should(isWatched(at('done'), laneSets)).be.false();
+    should(taskCategory(at('work'))).equal('active');
+    should(taskCategory(at('built'))).equal('shipped');
+    should(taskCategory(at('done'))).equal('closed');
+    should(isWatched(at('done'))).be.false();
   });
 
   it('should key repositories and PRs without case', () => {
@@ -159,14 +146,14 @@ describe('refileTargets', () => {
         type: 'refiled' as const,
         fromProject: PROJECT,
         toProject: UNFILED_PROJECT_ID,
-        toLane: 'todo',
+        toLane: 'new',
         reason: null,
       },
     ]);
   };
 
   it('should refile an Unfiled card to the project that owns its PR at once, however new it is', () => {
-    const [target] = refileTargets([unfiled()], laneSets, owners);
+    const [target] = refileTargets([unfiled()], owners);
     should(target?.projectId).equal(PROJECT);
     should(target?.reason).equal("&F1's PR #1 is in KirinNee/Ferretry, which Ferretry owns");
   });
@@ -179,18 +166,16 @@ describe('refileTargets', () => {
       unfiled({ links: { prs: [], branch: null, commits: [], docs: [] } }),
       unfiled({ links: { prs: [pr({ repo: 'someone/else' })], branch: null, commits: [], docs: [] } }),
     ];
-    should(refileTargets(cases, laneSets, owners)).be.empty();
+    should(refileTargets(cases, owners)).be.empty();
   });
 
   it('should leave a card someone put on the Unfiled board on purpose, but not one the daemon put there', () => {
     should(unfiledOnPurpose(refiledToUnfiled({ kind: 'owner' }))).be.true();
-    should(refileTargets([refiledToUnfiled({ kind: 'owner' })], laneSets, owners)).be.empty();
-    should(
-      refileTargets([refiledToUnfiled({ kind: 'ferret', name: 'lead', ferret: 'lead' })], laneSets, owners),
-    ).be.empty();
+    should(refileTargets([refiledToUnfiled({ kind: 'owner' })], owners)).be.empty();
+    should(refileTargets([refiledToUnfiled({ kind: 'ferret', name: 'lead', ferret: 'lead' })], owners)).be.empty();
     should(unfiledOnPurpose(refiledToUnfiled({ kind: 'daemon' }))).be.false();
-    should(refileTargets([refiledToUnfiled({ kind: 'daemon' })], laneSets, owners)).have.length(1);
-    should(isRefilable(unfiled(), laneSets)).be.true();
+    should(refileTargets([refiledToUnfiled({ kind: 'daemon' })], owners)).have.length(1);
+    should(isRefilable(unfiled())).be.true();
   });
 });
 
@@ -212,7 +197,7 @@ describe('refileTargets: the PRs of the spec that stands decide the project', ()
     const older = pr({ repo: 'o/old', number: 7, url: 'https://github.com/o/old/pull/7', specVersion: 1 });
     const current = pr({ specVersion: 2 });
 
-    should(refileTargets([revised([older, current])], laneSets, owners)[0]?.projectId).equal(PROJECT);
-    should(refileTargets([revised([older])], laneSets, owners)).deepEqual([]);
+    should(refileTargets([revised([older, current])], owners)[0]?.projectId).equal(PROJECT);
+    should(refileTargets([revised([older])], owners)).deepEqual([]);
   });
 });

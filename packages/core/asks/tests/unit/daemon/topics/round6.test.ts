@@ -133,12 +133,13 @@ test('a walk of an agenda list with no state goes on with no state: 50 withdrawn
     ['before', first.next],
   ]);
   expect(second.agendas.map((row: { id: string }) => row.id)).toEqual([oldest.id]);
-  const closedOnly = await read('/v1/agendas', [
+  // the closed list goes on from a PLACE, not an id: an id walked into it is refused, never read as one
+  const closedOnly = await send('GET', '/v1/agendas', human, undefined, [
     ['topic', topic.id],
     ['state', 'closed'],
     ['before', first.next],
   ]);
-  expect(closedOnly.agendas).toEqual([]);
+  expect(closedOnly.status).toBe(400);
 });
 
 test('an old item reads the same waiting state everywhere, and is listed only under the state it is in', async () => {

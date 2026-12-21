@@ -10,8 +10,9 @@
  * called `approve`), an agenda of a replaced version, or a state that says no yes is awaited, draws nothing and claims nothing: the row
  * keeps its own actions.
  *
- * A refusal (a newer version, already approved, no authority) is the daemon's sentence in Board's words. The panel holds it itself, so it
- * is still read when the state is read again and the button has gone (an already approved spec has no gate left to draw).
+ * A refusal (a newer version, already approved, no authority) is the daemon's sentence in Board's words. The panel does NOT hold it: it hands
+ * it to the Decisions tab (`outcome`), which outlives the row, so it is still read when a live refresh closed this agenda while the press
+ * was in flight and the row (this panel with it) is gone.
  */
 
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
@@ -55,12 +56,12 @@ export const specGate = (runtime: BoardRuntime): AppComponent<PanelProps> =>
   function SpecGate(props: PanelProps): ReactNode {
     const slot = isDecisionActionSlotProps(props) ? props : null;
     const [gate, setGate] = useState<Gate | null>(null);
-    const [refusal, setRefusal] = useState<string | null>(null);
     const [turn, setTurn] = useState(0);
     const agenda = slot?.agenda ?? '';
     const tasks = slot?.tasks.join(' ') ?? '';
     const stamp = slot?.stamp ?? '';
     const claim = slot?.claim;
+    const outcome = slot?.outcome;
     // biome-ignore lint/correctness/useExhaustiveDependencies: `stamp` and `turn` read the spec again: the topic moved, or a refusal said the version did
     useEffect(() => {
       let live = true;
@@ -85,19 +86,12 @@ export const specGate = (runtime: BoardRuntime): AppComponent<PanelProps> =>
             <p className="fy-board-topic__muted">
               Spec version {gate.version} of {formatTaskRef({ id: gate.task })}
             </p>
-            <ApproveSpec onApprove={approve} onRefusal={setRefusal} version={gate.version} />
+            <ApproveSpec
+              onApprove={approve}
+              onRefusal={sentence => outcome?.(gate.task, sentence)}
+              version={gate.version}
+            />
           </div>
-        )}
-        {refusal === null ? null : (
-          <p
-            className="fy-work-approve__refusal"
-            data-spec-gate-refusal=""
-            // A refusal that lands below the fold on a phone is brought into view: the button then reads as refused.
-            ref={node => node?.scrollIntoView?.({ block: 'nearest' })}
-            role="alert"
-          >
-            {refusal}
-          </p>
         )}
       </>
     );

@@ -21,7 +21,7 @@ import type { ConversationMessages } from './adapters/messages.ts';
 import { UNIT_READ_STAGES } from './lib/work/units.ts';
 import { ScheduledFerrets } from './adapters/scheduled-ferrets.ts';
 import { UsageSpend } from './adapters/usage-spend.ts';
-import { type BoardService, type BoardStore, readAtOneRevision, type TaskObligations } from './lib/board/index.ts';
+import { BoardUnavailableError, type BoardStore, readAtOneRevision } from './lib/board/index.ts';
 import { openWorking } from './lib/board/working-index.ts';
 import { BoardIndex } from './lib/board/graph.ts';
 import { rosterHolds } from './lib/work/roster-holds.ts';
@@ -39,8 +39,6 @@ import { isWorkTask } from './lib/work/to-scheduler.ts';
 export interface WorkPlannerNeeds {
   readonly kernel: KernelPorts;
   readonly store: BoardStore;
-  readonly service: Pick<BoardService, 'laneSetsFor'>;
-  readonly obligations: Pick<TaskObligations, 'openAll'>;
   readonly ferrets: Pick<FerretsApi, 'list'>;
   readonly machineId: () => string | undefined;
   readonly config: () => BoardConfig | undefined;
@@ -78,6 +76,10 @@ export const boardTell =
   async (ferret, message, key) => {
     await messages.send(ferret, message, `board-${key}`);
   };
+
+/** One page of what a carrier holds (the store never gives more than this), and how many pages are read before the answer is "busy". */
+const HELD_PAGE = 50;
+const MAX_HELD_PAGES = 20;
 
 /** The most parents a topic lookup climbs: a task tree is never this deep, and a loop in `parent` ends the walk long before. */
 const MAX_TOPIC_DEPTH = 64;
@@ -173,7 +175,6 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
   const planner = new WorkPlanner({
     ...shared,
     board: snapshot,
-    laneSets: async projects => await needs.service.laneSetsFor(projects),
     live: async () => new Set((await needs.ferrets.list({ live: true })).map(ferret => ferret.id as string)),
     // The live round ferrets, one row each, read from every source with the tick's ONE roster. A source that throws (or answers
     // a row that is no `{task, ferret, project}`) is not skipped: it throws here, and the planner then takes capacity as unknown.
@@ -213,15 +214,6 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
             return weights;
           },
         }),
-    asks: async () => {
-      const open = await needs.obligations.openAll();
-      return new Map(
-        [...open].flatMap(([task, entries]) => {
-          const first = entries[0];
-          return first === undefined ? [] : [[task, `${first.ferret}/${first.ask}`] as const];
-        }),
-      );
-    },
     spent: async scopes => {
       const usage = needs.usage();
       if (usage === undefined) throw new Error('Usage is off, so what was spent today is unknown');
@@ -264,14 +256,45 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
     ...(dispatch.handOver === undefined ? {} : { handOver: dispatch.handOver }),
     told: dispatch.tell,
     focus: dispatch.focus,
-    // Whether a ferret holds nothing but finished steps, and no live round role: only then may an unreachable carrier be released.
-    idleEverywhere: async (ferret, except) => {
-      const held = await needs.store.ferretPage([ferret], { limit: 100 });
-      if (
-        held.cards.some(task => task.assignee === ferret && task.id !== except && isWorkTask(task) && !idleHolder(task))
-      )
-        return false;
-      return !(await readRoles(await liveRoster())).some(role => role.ferret === ferret);
+    // ONE observation of a carrier, for a hand-over and a release alike: the task and EVERY page of what the ferret holds are read at one stable
+    // board revision (a board that keeps changing is `churn`, never an answer), and its live round roles are read inside that same window, AFTER
+    // them, so a role a round runner published while the pages were read is seen and a card written after the last read is not missed.
+    carrier: async (ferret, except) => {
+      const roleHeld = async (): Promise<boolean> =>
+        (await readRoles(await liveRoster())).some(role => role.ferret === ferret);
+      let seen: { readonly task: Task | undefined; readonly busy: boolean };
+      try {
+        seen = await readAtOneRevision(
+          async () => await needs.store.version(),
+          async () => {
+            const task = await needs.store.get(except);
+            let after: TaskId | undefined;
+            for (let page = 0; page < MAX_HELD_PAGES; page += 1) {
+              const held = await needs.store.ferretPage([ferret], {
+                limit: HELD_PAGE,
+                ...(after === undefined ? {} : { after }),
+              });
+              if (
+                held.cards.some(
+                  card => card.assignee === ferret && card.id !== except && isWorkTask(card) && !idleHolder(card),
+                )
+              )
+                return { task, busy: true };
+              const last = held.cards.at(-1);
+              if (held.next === null || last === undefined) return { task, busy: await roleHeld() };
+              after = last.id;
+            }
+            // more than the bound: it cannot be shown to hold nothing, so it is held
+            return { task, busy: true };
+          },
+          'what the carrier holds',
+        );
+      } catch (error) {
+        if (error instanceof BoardUnavailableError) return { kind: 'churn' };
+        throw error;
+      }
+      if (seen.busy) return { kind: 'busy' };
+      return { kind: 'idle', task: seen.task };
     },
     assigned: async ferrets => new Set((await needs.store.workHeldBy(ferrets)).flatMap(task => task.assignee ?? [])),
     write: async (id, decide) => await needs.store.write(id, decide),

@@ -1,10 +1,18 @@
 import type { AuditDraft } from '@ferretry/core-gate/contract';
-import { ApiError, decodeParameter, jsonResponse, type Log, type RouteHandler } from '@ferretry/kernel/contract';
+import {
+  ApiError,
+  decodeParameter,
+  jsonResponse,
+  type Log,
+  queryValue,
+  type RouteHandler,
+} from '@ferretry/kernel/contract';
 import {
   PROJECT_SETTINGS_PROPOSAL_CLEARED_AUDIT,
   PROJECT_SETTINGS_PROPOSED_AUDIT,
   ProjectIdSchema,
   SettingsCopyRequestSchema,
+  SettingsProposalSchema,
 } from '../../../contract/index.ts';
 import { actorOf, auditText } from '../../lib/audit.ts';
 import { parseBody } from '../../lib/body.ts';
@@ -65,12 +73,19 @@ export const proposalPutRoute =
     return jsonResponse({ proposal: held.proposal });
   };
 
-/** `DELETE /v1/projects/:id/settings-proposal`: the owner applied or discarded it. A repeat answers the same. */
+/**
+ * `DELETE /v1/projects/:id/settings-proposal?revision=`: the owner applied or discarded the proposal with that revision (the one
+ * they reviewed). It is dropped only if it is still the one held: a newer proposal that arrived while
+ * they were reading stays, and the answer is that proposal. A repeat answers the same.
+ */
 export const proposalClearRoute =
   (registry: ProjectRegistry, proposals: SettingsProposals, deps: SettingsCopyDeps): RouteHandler =>
   async call => {
     const id = idOf(call.params.get('id'));
     if ((await registry.find(id)) === undefined) throw new ApiError(404, `no project ${id}`, 'not-found');
-    if (await proposals.clear(id)) await audit(call, deps, PROJECT_SETTINGS_PROPOSAL_CLEARED_AUDIT, id);
-    return jsonResponse({ proposal: null });
+    const reviewed = SettingsProposalSchema.shape.revision.safeParse(queryValue(call.request, 'revision'));
+    if (!reviewed.success)
+      throw new ApiError(400, 'name the proposal you reviewed with ?revision=', 'invalid_reviewed_proposal');
+    if (await proposals.clear(id, reviewed.data)) await audit(call, deps, PROJECT_SETTINGS_PROPOSAL_CLEARED_AUDIT, id);
+    return jsonResponse({ proposal: (await proposals.get(id)) ?? null });
   };

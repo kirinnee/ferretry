@@ -9,7 +9,7 @@ import {
 } from '../../contract/index.ts';
 import type { HandOver } from '../../daemon/lib/work/intent.ts';
 import { workPlanner, type WorkDispatchNeeds, type WorkPlannerNeeds } from '../../daemon/work-wiring.ts';
-import { lanes, MACHINE, PROJECT } from './board.ts';
+import { MACHINE } from './board.ts';
 import { type BoardDbRig, boardDbRig } from './board-db-rig.ts';
 import { TOPIC, workTask } from './work.ts';
 import { triage } from '../unit/work/fixtures.ts';
@@ -122,8 +122,6 @@ export const world = async (tasks: readonly Task[], config: unknown = {}, ferret
       events: { publish: () => undefined },
     } as never,
     store,
-    service: { laneSetsFor: async () => new Map([[PROJECT, lanes(PROJECT)]]) } as never,
-    obligations: { openAll: async () => new Map() },
     ferrets: ferrets.ferrets as never,
     machineId: () => MACHINE,
     config: (): BoardConfig => BoardConfigSchema.parse({ work: { dispatch: 'on', ...(config as object) } }),

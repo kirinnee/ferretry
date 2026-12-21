@@ -48,9 +48,23 @@ function utf8(value: string): CryptoBytes {
  * and read on every open.
  *
  * Read the honest threat model on `FileSecretDocumentStore`. In short: this key protects the
- * ciphertext against travelling WITHOUT it, and against nothing else.
+ * ciphertext against travelling WITHOUT it, and against nothing else. "The key file" is read and written through
+ * the sealed files, which may keep it in a system keychain instead (`key-placement.ts`): this class is unchanged by that.
  */
 export class FileSecretKey {
+  #ensuring: Promise<CryptoBytes> | undefined;
+  readonly #documents = new Set<() => Promise<boolean>>();
+
+  /** A sealed-document handle registers existence without opening ciphertext or recursing into key reads. */
+  guardDocument(exists: () => Promise<boolean>): void {
+    this.#documents.add(exists);
+  }
+
+  async hasSealedDocuments(): Promise<boolean> {
+    for (const exists of this.#documents) if (await exists()) return true;
+    return false;
+  }
+
   constructor(
     private readonly files: SealedFiles,
     private readonly mint: () => Uint8Array = () => owned(randomBytes(KEY_BYTES)),
@@ -58,6 +72,13 @@ export class FileSecretKey {
 
   /** The key, minting one the first time a secret is written. */
   async ensure(): Promise<CryptoBytes> {
+    this.#ensuring ??= this.#birth().finally(() => {
+      this.#ensuring = undefined;
+    });
+    return await this.#ensuring;
+  }
+
+  async #birth(): Promise<CryptoBytes> {
     const existing = await this.read();
     if (existing !== undefined) return existing;
     const minted = this.mint();

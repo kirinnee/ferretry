@@ -72,6 +72,8 @@ describe('the transcripts a linked Tail host may read', () => {
       join(state, 'fleet', 'homes'),
       join(state, 'state', 'copilot', 'agent-homes'),
       join(state, 'state', 'kiro', 'agent-homes'),
+      join(state, 'state', 'opencode', 'agent-homes'),
+      join(state, 'state', 'acp', 'transcripts'),
     ]);
     expect(read.ok && new TextDecoder().decode(read.value.bytes)).toBe('a line of invented talk\n');
     expect(await files.read(outside, 0, 1024)).toMatchObject({ ok: false, error: 'unreadable' });

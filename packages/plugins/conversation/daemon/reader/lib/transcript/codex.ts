@@ -349,7 +349,12 @@ export class CodexTranscriptParser implements TranscriptParser {
     }
 
     if (recordType === 'event_msg' && itemType === 'token_count') {
+      // Rate-limit-only notifications carry no usage record to account for.
+      if (payload.info === null || payload.info === undefined) return { events, issues, recognized: true };
       const info = transcriptObject(payload.info) ?? {};
+      // A context-window notification has no per-request accounting row.
+      if (info.last_token_usage === null || info.last_token_usage === undefined)
+        return { events, issues, recognized: true };
       const last = transcriptObject(info.last_token_usage) ?? {};
       const sessionTotalTokens = transcriptNumber(transcriptObject(info.total_token_usage)?.total_tokens);
       // Codex's `input_tokens` INCLUDES the cached tokens. The event states input as the uncached part only (one
@@ -364,14 +369,7 @@ export class CodexTranscriptParser implements TranscriptParser {
           : Math.max(0, grossInputTokens - (cachedInputTokens ?? 0) - (cacheCreationInputTokens ?? 0));
       const reasoningTokens = transcriptNumber(last.reasoning_output_tokens);
       const contextWindow = transcriptNumber(info.model_context_window);
-      const tokenValues = [
-        grossInputTokens,
-        outputTokens,
-        cachedInputTokens,
-        cacheCreationInputTokens,
-        reasoningTokens,
-      ].filter((value): value is number => value !== undefined);
-      if (tokenValues.length === 0 || tokenValues.every(value => value === 0)) {
+      if ([grossInputTokens, outputTokens, cachedInputTokens, reasoningTokens].every(value => value === 0)) {
         return { events, issues, recognized: true };
       }
       const contextParts = [grossInputTokens, outputTokens].filter((value): value is number => value !== undefined);
@@ -380,6 +378,7 @@ export class CodexTranscriptParser implements TranscriptParser {
       events.push({
         ...codexMetadata(record, payload, 'system', context),
         kind: 'usage',
+        cachePolicy: 'read-only',
         usage: {
           inputTokens,
           outputTokens,

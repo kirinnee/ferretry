@@ -25,7 +25,8 @@ const RowSchema = z.looseObject({
   id: z.string().min(1),
   name: z.string().min(1),
   state: z.string(),
-  folder: z.string(),
+  /** Absent for a ferret on a linked machine: no file of its is read from here. */
+  folder: z.string().optional(),
 });
 
 /** The fleet a list answer describes, or `undefined` when the answer is not a list. */
@@ -37,7 +38,7 @@ export const chatFleetOf = (body: unknown): ChatFleet | undefined => {
   });
   return {
     candidates: rows.map(row => ({ id: row.id, name: row.name, status: row.state })),
-    folders: new Map(rows.map(row => [row.id, row.folder])),
+    folders: new Map(rows.flatMap(row => (row.folder === undefined ? [] : [[row.id, row.folder] as const]))),
   };
 };
 

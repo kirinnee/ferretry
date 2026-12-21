@@ -1,5 +1,5 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
-import { ok } from '@ferretry/std';
+import { milliseconds, ok } from '@ferretry/std';
 import manifest from '../manifest.ts';
 import { AcpHarnessQuirks } from '../contract/harness-quirks.ts';
 import { HarnessEntries } from './adapters/harness-entries.ts';
@@ -49,7 +49,9 @@ export default implementDaemon(manifest, {
       clock: kernel.clock,
       redaction: kernel.redaction,
       log: kernel.log.child('acp'),
-      transcripts: new TranscriptFiles(kernel.state, kernel.redaction),
+      transcripts: new TranscriptFiles(kernel.clock, kernel.state, kernel.redaction, {
+        after: (ms, run) => kernel.clock.after(milliseconds(ms), run),
+      }),
       pending: new PendingTurns(kernel.state),
       children: new ChildLedger(kernel.state, hostProcessGroups()),
       // This build has no way to open a `${secret:NAME}` for an agent (use, never read): a server that names one is refused.

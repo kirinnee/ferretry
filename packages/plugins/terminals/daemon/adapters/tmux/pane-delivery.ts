@@ -18,6 +18,8 @@ import {
   classifySubmit,
   composerHoldsOtherText,
   devChannelsAction,
+  modelSwitchAction,
+  modelSwitchShown,
   composerInput,
   composerLanding,
   countlessPasteOf,
@@ -276,8 +278,9 @@ export class TmuxPaneDelivery {
   /**
    * Claude Code's development-channels confirm, and ONLY it, answered at launch (`Runner.answerDevChannels`): the same
    * readiness backoff `waitReady` uses, pressing the one key `devChannelsAction` names when that exact dialog is on
-   * screen. Every other dialog or prompt ends the watch with nothing pressed, so this never answers a question for a
-   * person; a pane that dies first rejects.
+   * screen. The watch ends when that dialog was answered or the harness reached its idle prompt, and it is bounded by the
+   * readiness attempts. Any OTHER dialog is waited out with nothing pressed (the confirm is drawn after it is answered,
+   * later than this look), so this never answers a question for a person; a pane that dies first rejects.
    */
   // read-scoped: none — it reads the pane only to find that one dialog; no pane text leaves it or is kept
   async answerDevChannels(session: string): Promise<'answered' | 'absent'> {
@@ -291,7 +294,48 @@ export class TmuxPaneDelivery {
         await this.sleep(this.settings.dialogSettleMs);
         return 'answered';
       }
-      if (frame.promptReady || blockedByDialog(frame.visible)) return 'absent';
+      if (frame.promptReady && !blockedByDialog(frame.visible)) return 'absent';
+      await this.sleep(delay);
+    }
+    return 'absent';
+  }
+
+  /**
+   * Claude Code's "Switch model?" confirm, answered Yes ONLY for `requested`, the model a Ferretry-sent `/model` just asked
+   * for (`Runner.answerModelSwitch`). The watch ends when that exact screen took its one Enter (`answered`), when the
+   * screen names ANOTHER model (left alone), or when the harness is idle at its prompt on two looks a settle apart (the
+   * confirm is drawn a moment after the command, so one idle look is not proof it will not come); it is bounded by the
+   * readiness attempts. Any other dialog is waited out with nothing pressed; a pane that dies first rejects.
+   */
+  // read-scoped: none — it reads the pane only to find that one dialog; no pane text leaves it or is kept
+  async answerModelSwitch(
+    session: string,
+    requested: string,
+    /** Told the exact rows the answer was read from, BEFORE its key: the write re-finds them (`WriteGuard.onScreenRows`). */
+    expectRows?: (rows: readonly string[]) => void,
+  ): Promise<'answered' | 'absent' | 'awaiting'> {
+    let idle = false;
+    for (const delay of retryDelays(this.settings.readinessAttempts)) {
+      const frame = await captureFrame(this.tmux, session);
+      if (!frame.alive || frame.dead)
+        throw new PaneNotReadyError(`the ferret pane exited before its prompt; tmux session ${session}`, 'exited');
+      const action = modelSwitchAction(frame.visible, requested);
+      if (action !== undefined) {
+        expectRows?.(action.rows ?? []);
+        for (const key of action.keys) await this.tmux.sendKey(session, key);
+        await this.sleep(this.settings.dialogSettleMs);
+        return 'answered';
+      }
+      // A confirm is up that the proof did not accept (another model, or a spelling it does not equate): nothing was
+      // pressed, and the caller must know the pane still waits on it.
+      if (modelSwitchShown(frame.visible)) return 'awaiting';
+      if (frame.promptReady && !blockedByDialog(frame.visible)) {
+        if (idle) return 'absent';
+        idle = true;
+        await this.sleep(this.settings.dialogSettleMs);
+        continue;
+      }
+      idle = false;
       await this.sleep(delay);
     }
     return 'absent';

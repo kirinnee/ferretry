@@ -1,4 +1,5 @@
 import type { Clock, Cancel } from '../ports/clock.ts';
+import type { WorkersPort } from '../ports/workers.ts';
 import type { LinkAllowedFolder, LinkedPanes, LinkedStarted, LinkHostOffer } from '../host-link.ts';
 import type { TailImplementation } from '../kernel.ts';
 import type { BusEffect, BusPayload, BusPeer, BusRequestContext, LedgeredAnswer } from './api.ts';
@@ -80,6 +81,11 @@ export interface HostedProgramContext {
   readonly environment: Readonly<Record<string, string>>;
   /** `true` when this host runs on its own machine, linked to a daemon elsewhere (`fyd tails link`); absent when the daemon launched it. */
   readonly linked?: true;
+  /**
+   * Worker threads of this process, for a program that must keep a blocking call (a database read) off its own loop. Absent where
+   * the host started none (a test): a program that needs one says so and refuses that part.
+   */
+  readonly workers?: WorkersPort;
   /**
    * Only in a Tail host that runs on its own linked machine: what that machine offers, read fresh at each call. Absent in
    * the Tail host the daemon launched, which therefore serves no offer.

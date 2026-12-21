@@ -1,53 +1,26 @@
 /**
- * Which ferrets run on out-of-date instructions, and how the list says so (docs/launch-settings.md, "Restarting ferrets
- * whose instructions are out of date").
+ * Which ferrets truly need a restart, and how the list says so (docs/launch-settings.md, "Restart only when it is needed").
  *
- * The daemon decides: a summary carries `outdated` only while the instructions it would launch with today differ from the
- * ones it launched with and the daemon could not live-patch them. The page never recomputes that; it counts the marks
- * and words the sections.
+ * The daemon decides: a summary carries `outdated` only while a restart alone can apply something (the harness it runs was
+ * upgraded, or a launch setting the person changed), and the daemon says WHY in words. A Ferretry build rewording its own
+ * instructions never marks a ferret. The page never recomputes that; it counts the marks and shows the daemon's words.
  */
 import type { ListedFerret, RestartRequest, RestartResult } from '../../../contract/index.ts';
 import { isStopped } from '../list/list-model.ts';
 
-/** The instruction sections a launch words (`ListedFerret.outdated.sections`). */
-type LaunchInstructionSectionId = NonNullable<ListedFerret['outdated']>['sections'][number];
-
-const SECTION_WORDS: Readonly<Record<LaunchInstructionSectionId, string>> = {
-  tools: 'tools',
-  settings: 'settings',
-  jobs: 'background jobs',
-  notify: 'notifications',
-  board: 'board rules',
-  'sub-ferret': 'sub-ferret rules',
-  hypermedia: 'hypermedia',
-  pack: 'Pack mode',
-  attention: 'attention',
-  agenda: 'agenda',
-  asks: 'asks',
-  browser: 'browser',
-  learning: 'learning',
-  'rm-targets': 'rm rule',
-  voice: 'voice rules',
-  worktrees: 'worktree rules',
-  'turn-file': 'turn-file rule',
-  'reaching-owner': 'how to reach you',
-};
-
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;
 
-/** A ferret that is still live and whose instructions are out of date: the ones a restart can fix. */
+/** A ferret that is still live and needs a restart for a reason the daemon gave: the ones a restart can fix. */
 export const isOutdated = (ferret: ListedFerret): boolean => ferret.outdated !== undefined && !isStopped(ferret);
 
-/** The sections that changed, as a phrase: "Pack mode and agenda". */
-const outdatedSectionWords = (ferret: ListedFerret): string => {
-  const words = (ferret.outdated?.sections ?? []).map(section => SECTION_WORDS[section]);
-  return words.length < 2 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
-};
+/** The reasons, as the daemon worded them: "Claude Code was upgraded (2.1.4 → 2.1.9); model changed to sonnet". */
+const outdatedReasonWords = (ferret: ListedFerret): string =>
+  (ferret.outdated?.reasons ?? []).map(reason => reason.words).join('; ');
 
-/** The mark's tooltip and accessible name: what is stale and what fixes it. */
+/** The mark's tooltip and accessible name: why a restart is needed. */
 export const outdatedLabel = (ferret: ListedFerret): string => {
-  const what = outdatedSectionWords(ferret);
-  return `Outdated — restart to load new instructions${what === '' ? '' : ` (${what})`}`;
+  const why = outdatedReasonWords(ferret);
+  return `Needs a restart${why === '' ? '' : `: ${why}`}`;
 };
 
 /** The ferrets "Restart outdated" would act on: outdated, and not already restarted or queued by the press the page remembers. */

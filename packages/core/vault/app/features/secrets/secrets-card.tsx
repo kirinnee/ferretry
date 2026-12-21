@@ -31,7 +31,14 @@ import {
 } from '../../../contract/index.ts';
 import { AlertTriangle, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from '../../shell.tsx';
 import { limitsSummary, SecretLimitsDialog } from './secret-limits.tsx';
-import { SECRET_LIMIT, SECRET_MASK, SECRET_PROMISE } from './secrets-api.ts';
+import {
+  EVERY_TERMINAL_LABEL,
+  EVERY_TERMINAL_PAUSED,
+  EVERY_TERMINAL_WARNING,
+  SECRET_LIMIT,
+  SECRET_MASK,
+  SECRET_PROMISE,
+} from './secrets-api.ts';
 
 export interface SecretsCardProps {
   readonly list: SecretList;
@@ -41,6 +48,8 @@ export interface SecretsCardProps {
   /** `key` is the machine name or a scoped key: the row's own, so a project's value is never mistaken for the machine's. */
   readonly onRemove: (key: string) => void | Promise<void>;
   readonly onKeep: (key: string) => void | Promise<void>;
+  /** Marks or unmarks one MACHINE secret "In every terminal" (a project's or a ferret's row offers no switch). */
+  readonly onEveryTerminal: (name: string, on: boolean) => void | Promise<void>;
   /** Saves the limits of the ONE secret a row is, by its stored key; absent where there is nothing to edit them with. */
   readonly onLimits?: (key: string, body: PutSecretLimitsBody) => Promise<void>;
 }
@@ -88,7 +97,16 @@ function WriteFailure({ error }: { readonly error: string | null }) {
   );
 }
 
-export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, onKeep, onLimits }: SecretsCardProps) {
+export function SecretsCard({
+  list,
+  busy = null,
+  error = null,
+  onPut,
+  onRemove,
+  onKeep,
+  onEveryTerminal,
+  onLimits,
+}: SecretsCardProps) {
   const nameId = useId();
   const valueId = useId();
   const [name, setName] = useState('');
@@ -160,6 +178,12 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, 
 
       <p className="m-0 text-cell leading-base text-muted">{SECRET_PROMISE}</p>
       <p className="m-0 text-meta leading-base text-faint">{SECRET_LIMIT}</p>
+
+      {list.marksProblem !== undefined && (
+        <p role="alert" className="m-0 rounded-control bg-warn-bg px-3 py-2 text-cell leading-base text-fg">
+          {list.marksProblem}
+        </p>
+      )}
 
       {list.health === 'damaged' ? (
         <div role="alert" className="flex gap-2 rounded-control bg-warn-bg px-3 py-2" data-testid="secrets-damaged">
@@ -254,6 +278,35 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, 
                   <Trash2 size={14} aria-hidden="true" /> Delete
                 </button>
               </span>
+              {/* The warning is beside the switch whether it is on or off: the owner reads it BEFORE turning one on. */}
+              {/* It marks a MACHINE secret only: a project's or a ferret's row has no switch. */}
+              {secret.scope === undefined && (
+                <label className="flex min-h-[44px] basis-full cursor-pointer items-start gap-2 text-cell text-fg">
+                  <input
+                    type="checkbox"
+                    className="mt-3 size-4 shrink-0 accent-[var(--color-accent)]"
+                    checked={secret.everyTerminal === true}
+                    disabled={busy !== null}
+                    data-every-terminal={secret.name}
+                    onChange={event => void onEveryTerminal(secret.name, event.target.checked)}
+                  />
+                  <span className="flex min-w-0 flex-col py-2.5">
+                    <span className="font-medium">
+                      {EVERY_TERMINAL_LABEL}
+                      {secret.everyTerminalPaused === true && (
+                        <span className="ml-2 text-meta font-normal text-warn" data-every-terminal-paused={secret.name}>
+                          {EVERY_TERMINAL_PAUSED}
+                        </span>
+                      )}
+                    </span>
+                    <span
+                      className={`text-meta leading-base ${secret.everyTerminal === true ? 'text-warn' : 'text-faint'}`}
+                    >
+                      {EVERY_TERMINAL_WARNING}
+                    </span>
+                  </span>
+                </label>
+              )}
               {hidesNote(secret) !== undefined && (
                 <span className="basis-full text-meta text-muted" data-secret-hides="">
                   {hidesNote(secret)}

@@ -37,6 +37,7 @@ import {
   type SignInRuleScope,
   type SignInRuleStaged,
   SignInRuleStagedSchema,
+  StageAccountSwitchRequestSchema,
   type SignInRuleStageId,
   type SignInRuleSurface,
   type SignInRuleView,
@@ -582,11 +583,17 @@ export async function runRuleApproval(ports: RulePorts, draft: SignInRuleDraft):
  * THE SWITCH TURNED ON (W1-12): the daemon builds the account's one page rule itself (nothing is ticked here), then it is
  * the same passkey bound to the staged bytes and the same commit as any rule: one prompt, never two.
  */
-export async function runSwitchApproval(ports: RulePorts, account: AccountId): Promise<RuleOutcome> {
+export async function runSwitchApproval(
+  ports: RulePorts,
+  account: AccountId,
+  /** W1-19: the owner chose "codes made here"; it is part of the staged bytes the one passkey covers. */
+  codes = false,
+): Promise<RuleOutcome> {
   try {
     ports.report?.('staging');
     const staged = await ask(ports.client, 'POST /v1/accounts/:id/switch/stage', SignInRuleStagedSchema, {
       params: { id: account },
+      body: StageAccountSwitchRequestSchema.parse({ codes }),
     });
     return await confirmRuleStage(ports, staged);
   } catch (cause) {

@@ -17,9 +17,8 @@
  * page-side eye is installed BEFORE the document exists (`addInitScript`), so the first paint is not missed. Times are the host
  * clock's epoch ms on both sides (one machine), like `phases.ts`.
  *
- * "From the held copy" is a CLAIM THE RIG CHECKS, not assumes: the marker counts as held when it was drawn before the daemon had
- * answered the chat's tail read (a route's time is when the DAEMON answered it, so a marker drawn after that answer is reported as
- * "not shown to be held", never as held).
+ * "From the held copy" is observed from the stale sync snapshot’s As of mark at the marker’s first draw.
+ * No HTTP route timing stands in for an independent sync stream.
  */
 import type { BrowserContext, Page } from 'playwright-core';
 import { CLEAN } from '../../../../../scripts/test/shaper/index.ts';
@@ -51,8 +50,6 @@ const MESSAGE_BYTES = 1024;
 const CLEAN_OPEN_MS = 60_000;
 /** After the last message shows, the link is given this long to go quiet, for the "whole return" bytes. */
 const QUIET_CAP_MS = 120_000;
-/** The route whose answer is the chat's tail (the held copy's live counterpart). */
-const TAIL_ROUTE = 'GET /v1/ferrets/:ferretId/log-page';
 
 export const warmKeys = (count: number): readonly (readonly [string, Mutable['kind']])[] => [
   [`warmPaintN${count}`, 'ms'],
@@ -71,17 +68,12 @@ export const warmKeys = (count: number): readonly (readonly [string, Mutable['ki
   [`warmTailN${count}`, 'ms'],
 ];
 
-/**
- * Whether the held chat was drawn BEFORE the daemon answered the chat's tail read: pure, so the rule is tested without a browser.
- * `markerAt` is when the marker was first drawn; `routes` are the requests the page's navigation caused.
- */
-export const paintedFrom = (markerAt: number | undefined, routes: readonly RouteEntry[]): string => {
+/** Whether the first visible marker carried the stale snapshot mark. */
+export const paintedFrom = (markerAt: number | undefined, drawnStale: boolean | undefined): string => {
   if (markerAt === undefined) return 'the held chat was never drawn';
-  const answered = routes.filter(entry => entry.route === TAIL_ROUTE).map(entry => entry.endedAt);
-  if (answered.length === 0) return 'held (the daemon had not answered the chat tail read when it was drawn)';
-  return markerAt < Math.min(...answered)
-    ? 'held (drawn before the daemon answered the chat tail read)'
-    : 'not shown to be held (drawn after the daemon answered the chat tail read)';
+  return drawnStale === true
+    ? 'held (drawn with the sync snapshot’s As of mark)'
+    : 'not shown to be held (no stale snapshot was observed at first draw)';
 };
 
 /**
@@ -123,20 +115,22 @@ export const describeOrder = (routes: readonly RouteEntry[], navigatedAt: number
     .join('; ');
 };
 
-/** Milliseconds from the navigation until the daemon first answered the chat's tail read; undefined when it never did. */
-export const tailAnsweredAt = (routes: readonly RouteEntry[], navigatedAt: number): number | undefined => {
-  const answered = routes
-    .filter(entry => entry.route === TAIL_ROUTE && entry.startedAt >= navigatedAt)
-    .map(entry => entry.endedAt);
-  return answered.length === 0 ? undefined : Math.min(...answered) - navigatedAt;
-};
+/** When the drawn conversation first became current on Device Sync, relative to navigation. */
+export const currentConfirmedAt = (at: number | undefined, navigatedAt: number): number | undefined =>
+  at === undefined ? undefined : at - navigatedAt;
 
 /** The page-side eye: serialised into the page BEFORE the document exists. Plain JavaScript on purpose (no imports at runtime). */
 const installWarmProbe = ({ tokens }: { tokens: readonly string[] }): void => {
   const seen: Record<string, number> = {};
+  const proof: { held?: boolean; currentAt?: number } = {};
   const check = (): void => {
     const text = document.body?.innerText ?? '';
     for (const token of tokens) if (seen[token] === undefined && text.includes(token)) seen[token] = Date.now();
+    if (tokens[0] !== undefined && text.includes(tokens[0])) {
+      const stale = document.querySelector('[data-stale-mark]') !== null;
+      proof.held ??= stale;
+      if (!stale) proof.currentAt ??= Date.now();
+    }
   };
   let queued = false;
   const queue = (): void => {
@@ -149,7 +143,7 @@ const installWarmProbe = ({ tokens }: { tokens: readonly string[] }): void => {
   };
   new MutationObserver(queue).observe(document, { childList: true, subtree: true, characterData: true });
   setInterval(check, 100);
-  (window as unknown as Record<string, unknown>).__fyWarm = { seen: () => ({ ...seen }) };
+  (window as unknown as Record<string, unknown>).__fyWarm = { seen: () => ({ ...seen }), proof: () => ({ ...proof }) };
 };
 
 const readSeen = (page: Page): Promise<Record<string, number>> =>
@@ -256,7 +250,10 @@ export const warmReturn = async (chat: Chat, out: Out): Promise<void> => {
             `the held chat was not drawn in ${Math.round(cap / 1000)} s`,
           );
         else cell(out, `warmPaintN${count}`, 'ms').values.push(markerAt - navigatedAt);
-        cell(out, `warmFromN${count}`, 'text').values.push(paintedFrom(markerAt, atShownRoutes));
+        const provenance = await page.evaluate(() =>
+          (window as unknown as { __fyWarm: { proof: () => { held?: boolean; currentAt?: number } } }).__fyWarm.proof(),
+        );
+        cell(out, `warmFromN${count}`, 'text').values.push(paintedFrom(markerAt, provenance.held));
         const times = drawn.map(token => seen[token] as number);
         if (times.length > 0) cell(out, `warmFirstN${count}`, 'ms').values.push(Math.min(...times) - navigatedAt);
         if (drawn.length === tokens.length) {
@@ -271,9 +268,9 @@ export const warmReturn = async (chat: Chat, out: Out): Promise<void> => {
         cell(out, `warmSiteDeliveredN${count}`, 'bytes').values.push(atShown.siteDelivered);
         cell(out, `warmRoutesN${count}`, 'text').values.push(atShown.routes);
         cell(out, `warmSocketsN${count}`, 'text').values.push(describeSockets(sockets, navigatedAt, shownAtMs));
-        const tailAt = tailAnsweredAt(atShownRoutes, navigatedAt);
+        const tailAt = currentConfirmedAt(provenance.currentAt, navigatedAt);
         if (tailAt === undefined)
-          cell(out, `warmTailN${count}`, 'ms').failures.push('the daemon had not answered the chat tail read');
+          cell(out, `warmTailN${count}`, 'ms').failures.push('the drawn conversation had not been confirmed current');
         else cell(out, `warmTailN${count}`, 'ms').values.push(tailAt);
         cell(out, `warmOrderN${count}`, 'text').values.push(describeOrder(atShownRoutes, navigatedAt));
         // The whole return: until the link is quiet again (or the cap), so what else the open asked for is counted too.

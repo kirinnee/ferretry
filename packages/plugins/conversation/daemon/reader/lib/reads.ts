@@ -21,12 +21,10 @@
  * exactly this code path. The redactor is a port rather than the vault itself (the kernel's read-scoped `Redaction`).
  */
 
-import type { FerretId } from '@ferretry/core-ferrets/contract';
+import { type FerretId, transcriptSourceIdentity } from '@ferretry/core-ferrets/contract';
 import type { Instant, JsonValue } from '@ferretry/std';
 import {
   formatTranscriptImageMarker,
-  LOG_PAGE_MAX_BYTES,
-  type LogPage,
   type LogSearch,
   type TranscriptEvent as TranscriptEventView,
   type TranscriptEventTail,
@@ -50,7 +48,6 @@ import type { TranscriptEvent } from './transcript/types.ts';
 import type { TranscriptTailIntegrity } from './session/reader.ts';
 import { type PortableConversationRow, sameConversationMessagePoint } from './session/digest.ts';
 import { prefilterNeedle } from './session/log-search.ts';
-import { clipEvent, newestRecords, newestWithinBytes, recordCount } from './session/log-page-budget.ts';
 import {
   issueSessionTranscriptMessageToken,
   readSessionTranscriptMessageCursor,
@@ -65,7 +62,7 @@ import {
  * One opened set of values, as `batch` hands it over: pure, and valid only while that batch runs.
  * Structurally `lib/secrets`'s `Scrub`, declared here for the reason the redactor is.
  */
-interface TranscriptReadScrub {
+export interface TranscriptReadScrub {
   /** Async: a transcript record can be up to 64 MiB, so the vault masks it sliced by work with the event loop handed back. */
   text(text: string): Promise<string>;
   data(value: unknown): Promise<unknown>;
@@ -121,13 +118,7 @@ export type TranscriptReadFailure =
    */
   | 'selection_stale'
   /** The selection is well formed and still holds, but it is not somewhere a fork can cut. */
-  | 'not_a_turn'
-  /**
-   * A page of older history was asked for against a transcript file other than the one the caller's
-   * earlier pages came from — the session was re-bound, or its file replaced. Byte offsets name places
-   * in ONE file, so the caller starts again from the tail rather than stitching two files together.
-   */
-  | 'log_cursor_stale';
+  | 'not_a_turn';
 
 type LogSearchMatch = LogSearch['matches'][number];
 
@@ -156,51 +147,13 @@ export type TranscriptTailResult =
       readonly kind: 'read';
       readonly events: readonly TranscriptEvent[];
       readonly conversation?: string;
+      /** Opaque proved file identity for image handles; absent on entries-only reads. */
+      readonly file?: string;
       readonly integrity?: TranscriptTailIntegrity;
     };
 
 export interface SessionTranscriptTail {
   tail(sessionId: string, limit: number, requireIntegrity?: boolean): Promise<TranscriptTailResult>;
-}
-
-/**
- * Which page of a transcript a `logPage` read is for: the tail when neither is given, the page `before` a byte, or —
- * `from` alone — every whole record AFTER a byte (the forward read).
- */
-interface TranscriptPageQuery {
-  /** The byte the page ends before — the `start` of the page the caller already holds. */
-  readonly before?: number;
-  /** With `before`: the lowest byte the page may begin at. Alone: the byte a forward read starts after (an `end`). */
-  readonly from?: number;
-  readonly limit: number;
-}
-
-/**
- * A page read that reports resolution separately from content, as {@link TranscriptTailResult} does.
- *
- * `file` names the transcript file the page was read from — an opaque token, never its path — so a
- * caller can tell that a later page would come from a different file. `start` is the record boundary
- * the page begins at (see `readTranscriptPage`). `end` is the byte after the last WHOLE record the page covers: a
- * record the harness is still writing lies after it and is never served.
- *
- * `stale`: a forward read from a byte this file does not have (it is past the file's end), which is a cursor from
- * another file's time and is answered like a different file token.
- */
-export type TranscriptPageResult =
-  | { readonly kind: 'unresolved' }
-  | { readonly kind: 'unreadable' }
-  | { readonly kind: 'stale' }
-  | {
-      readonly kind: 'read';
-      readonly events: readonly TranscriptEvent[];
-      readonly start: number;
-      readonly end: number;
-      readonly file: string;
-    };
-
-/** Pages of one session's transcript, newest first, each ending where the last began. */
-export interface SessionTranscriptPages {
-  page(sessionId: string, query: TranscriptPageQuery): Promise<TranscriptPageResult>;
 }
 
 /** What a transcript search asks the file for: a needle the raw records must hold, and the test for an event. */
@@ -210,7 +163,7 @@ interface TranscriptSearchQuery {
   readonly limit: number;
 }
 
-/** A search read that reports resolution separately from content, as {@link TranscriptPageResult} does. */
+/** A search read reports resolution separately from its content. */
 export type TranscriptSearchReadResult =
   | { readonly kind: 'unresolved' }
   | { readonly kind: 'unreadable' }
@@ -230,11 +183,6 @@ export interface SessionTranscriptSearch {
 const NO_SEARCH: SessionTranscriptSearch = {
   // read-scoped: none — the port returns raw events to the service, which masks every snippet through the read-scoped redactor
   search: async () => ({ kind: 'unreadable' }),
-};
-
-/** The stand-in for a daemon that wired no pages: an honest refusal, never an empty page. */
-const NO_PAGES: SessionTranscriptPages = {
-  page: async () => ({ kind: 'unreadable' }),
 };
 
 /**
@@ -320,12 +268,6 @@ export const DEFAULT_LOG_TAIL = 200;
 
 /** Largest transcript tail a single `logs` read will render. */
 export const MAX_LOG_TAIL = 2_000;
-
-/** The shortest body a record bigger than the page budget is cut to, in characters: below it the cut stops. */
-const MIN_CLIPPED_BODY_CHARS = 64;
-
-/** The share of the budget a re-cut aims at, so a rendering that is a little more than linear in the cut still fits. */
-const CLIP_SAFETY = 0.9;
 
 /** Matches a `logSearch` answers when the caller names no limit, and the most it will. */
 const DEFAULT_LOG_SEARCH = 500;
@@ -555,7 +497,6 @@ export class TranscriptReadService {
      */
     private readonly messageTokens: SessionTranscriptMessageTokenCodec,
     private readonly redactor: TranscriptReadRedactor = UNREDACTED,
-    private readonly pages: SessionTranscriptPages = NO_PAGES,
     private readonly search: SessionTranscriptSearch = NO_SEARCH,
   ) {}
 
@@ -584,7 +525,10 @@ export class TranscriptReadService {
     // A tail of exactly `tail` events may have been cut inside its first record, and a record's images are
     // numbered from its first event — so that first record stays unmarked rather than named wrongly.
     if (turn === undefined)
-      return await this.renderRedacted(result.events, { partialFirstRecord: result.events.length >= tail });
+      return await this.renderRedacted(result.events, {
+        partialFirstRecord: result.events.length >= tail,
+        identity: result.file,
+      });
     if (!Number.isSafeInteger(turn) || turn < 0)
       throw new TranscriptReadError('invalid_query', 'turn must be a non-negative integer');
     const starts = result.events.flatMap((event, index) =>
@@ -599,6 +543,7 @@ export class TranscriptReadService {
     const end = starts[turn + 1] ?? result.events.length;
     const turnEvents = result.events.slice(start, end);
     return await this.renderRedacted(turnEvents.slice(-tail), {
+      identity: result.file,
       partialFirstRecord:
         turnEvents.length > tail || (start === 0 ? result.events.length >= tail : cutsRecord(result.events, start)),
     });
@@ -644,123 +589,6 @@ export class TranscriptReadService {
       return views;
     });
     return { v: 1, ferret: sessionId as FerretId, events };
-  }
-
-  /**
-   * One page of the session's transcript as the chat renders it: the tail, or the page before a byte.
-   *
-   * The same text as `logs` — one event per line, scrubbed, image markers intact — plus where the page
-   * begins and which file it came from, so the reader can ask for the page before this one and lay the
-   * two end to end. A page never begins inside a record, so its images are numbered from the first.
-   *
-   * FORWARD. `from` without `before` is every whole record from that byte to the end of the file — what the chat
-   * asks with the `end` of the page it already holds, so it reads what was appended instead of the tail again. Same
-   * render, same one Vault read, same bound (`limit`: the NEWEST events win and `start` says where they begin). A record
-   * the harness is still writing is not served, and `end` stops before it.
-   *
-   * `file`, when given, is the token an earlier page carried. A page of a different file is refused
-   * (`log_cursor_stale`): its offsets name places in a conversation the caller has never seen.
-   */
-  async logPage(
-    sessionId: string,
-    query: { readonly before?: number; readonly from?: number; readonly limit?: number; readonly file?: string },
-  ): Promise<LogPage> {
-    const limit = boundedLimit(query.limit, DEFAULT_LOG_TAIL, MAX_LOG_TAIL, 'limit');
-    const offset = (value: number | undefined, name: string): number | undefined => {
-      if (value === undefined) return undefined;
-      if (!Number.isSafeInteger(value) || value < 0)
-        throw new TranscriptReadError('invalid_query', `${name} must be a non-negative integer`);
-      return value;
-    };
-    const before = offset(query.before, 'before');
-    const from = offset(query.from, 'from');
-    if (from !== undefined && before !== undefined && from > before)
-      throw new TranscriptReadError('invalid_query', 'from must not be past before');
-    const result = await this.pages.page(sessionId, {
-      limit,
-      ...(before === undefined ? {} : { before }),
-      ...(from === undefined ? {} : { from }),
-    });
-    if (result.kind === 'unresolved')
-      throw new TranscriptReadError(
-        'no_transcript',
-        `session ${sessionId} has no transcript this daemon can prove is its own`,
-      );
-    if (result.kind === 'unreadable')
-      throw new TranscriptReadError(
-        'transcript_unreadable',
-        `session ${sessionId} has a proved transcript, but this daemon could not read it`,
-      );
-    if (result.kind === 'stale')
-      throw new TranscriptReadError(
-        'log_cursor_stale',
-        `session ${sessionId}'s transcript does not reach the byte those pages ended at`,
-      );
-    if (query.file !== undefined && query.file !== result.file)
-      throw new TranscriptReadError(
-        'log_cursor_stale',
-        `session ${sessionId}'s transcript is no longer the file those pages came from`,
-      );
-    return await this.budgetedPage(sessionId, result);
-  }
-
-  /**
-   * The page as the byte budget allows it (`LOG_PAGE_MAX_BYTES`, JSON-encoded): the newest whole records whose raw
-   * bytes fit are rendered, and while the rendered answer still passes the budget the oldest records are dropped
-   * and it is rendered again. `start` follows the cut, so the next older read continues exactly where this one
-   * ends. One record bigger than the budget is still served, its long bodies cut and the page marked `truncated`.
-   */
-  private async budgetedPage(
-    sessionId: string,
-    result: Extract<TranscriptPageResult, { readonly kind: 'read' }>,
-  ): Promise<LogPage> {
-    const build = async (events: readonly TranscriptEvent[], cap?: number) => {
-      let clipped = false;
-      const log = await this.renderRedacted(events, {
-        partialFirstRecord: false,
-        ...(cap === undefined
-          ? {}
-          : {
-              clip: {
-                cap,
-                onClip: () => {
-                  clipped = true;
-                },
-              },
-            }),
-      });
-      const start = events.length === result.events.length ? result.start : (events[0]?.byteOffset ?? result.start);
-      const page: LogPage = {
-        v: 2,
-        ferret: sessionId as FerretId,
-        log,
-        start,
-        end: result.end,
-        file: result.file,
-        // One per rendered event, in order: where in the file each line of `log` came from, so a search hit
-        // (`logSearch`) can be found among the rows the chat drew from these pages.
-        offsets: events.map(event => event.byteOffset ?? start),
-        ...(clipped ? { truncated: true } : {}),
-      };
-      return { page, bytes: Buffer.byteLength(JSON.stringify(page)) };
-    };
-    let events = newestWithinBytes(result.events, LOG_PAGE_MAX_BYTES);
-    let built = await build(events);
-    while (built.bytes > LOG_PAGE_MAX_BYTES && recordCount(events) > 1) {
-      const records = recordCount(events);
-      const keep = Math.min(records - 1, Math.floor((records * LOG_PAGE_MAX_BYTES) / built.bytes));
-      events = newestRecords(events, keep);
-      built = await build(events);
-    }
-    // One record is still over the budget: cut its bodies, AFTER they are masked (`renderRedacted`). The first cap is a
-    // share of the budget; each next one is scaled from how far the last answer overshot it, so a record whose
-    // rendering is mostly escapes (a body of short lines) takes a round or two, not a halving each time.
-    let cap = Math.floor(LOG_PAGE_MAX_BYTES / (2 * events.length));
-    while (built.bytes > LOG_PAGE_MAX_BYTES && cap >= MIN_CLIPPED_BODY_CHARS) {
-      built = await build(events, cap);
-      cap = Math.min(cap - 1, Math.floor((cap * LOG_PAGE_MAX_BYTES * CLIP_SAFETY) / built.bytes));
-    }
-    return built.page;
   }
 
   /**
@@ -870,12 +698,12 @@ export class TranscriptReadService {
     events: readonly TranscriptEvent[],
     options: {
       readonly partialFirstRecord: boolean;
-      /** Cut every long body to `cap` characters, once it is masked; `onClip` is told when anything was cut. */
-      readonly clip?: { readonly cap: number; readonly onClip: () => void };
+      readonly identity?: string;
     },
   ): Promise<string> {
     const markers: string[] = [];
-    const { clip, ...render } = options;
+    const { identity: file, ...render } = options;
+    const identity = transcriptSourceIdentity(file);
     // ONE Vault read for the whole render: each event is masked while it is still structured (`maskedEvent`), the text
     // is rendered, and the rendered text is masked again for a value that only exists across the rendering (a header
     // and a body) — all through the SAME `scrub`, so the page opens the Vault once, not once per step.
@@ -883,19 +711,15 @@ export class TranscriptReadService {
       const structured: TranscriptEvent[] = [];
       for (const event of events) {
         const masked = await maskedEvent(event, scrub);
-        if (clip === undefined) {
-          structured.push(masked);
-          continue;
-        }
-        const shown = clipEvent(masked, clip.cap);
-        if (shown.clipped) clip.onClip();
-        structured.push(shown.event);
+        structured.push(masked);
       }
       return await scrub.text(
         renderTranscript(structured, {
           ...render,
           mark: image => {
-            markers.push(imageMarker(image));
+            markers.push(
+              imageMarker(identity !== undefined ? { ...image, handle: { ...image.handle, identity } } : image),
+            );
             return `${NUL}fy-image-${spell(markers.length - 1)}${NUL}`;
           },
         }),
@@ -1031,9 +855,11 @@ export class TranscriptReadService {
               served.push(servedRow(row, point, await scrub.text(row.text), selectionBinding));
             return served;
           });
+    const identity = transcriptSourceIdentity(read.context.provenance.file);
     return {
       v: 1,
       ferret: sessionId as FerretId,
+      ...(identity === undefined ? {} : { identity }),
       messages,
       nextCursor,
       ...(backward === undefined ? {} : { previousCursor }),

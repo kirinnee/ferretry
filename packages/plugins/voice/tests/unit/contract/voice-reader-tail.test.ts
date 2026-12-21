@@ -166,4 +166,15 @@ describe('a record that is too long', () => {
     const text = `<voice>Kept.</voice> ${'filler words. '.repeat(1_400)}<voice>Never closed`;
     expect(reader.record(said(text)).lines.map(line => line.text)).toEqual(['Kept.']);
   });
+
+  test('an error record is never read aloud, never part of the reply, and does not end or start a turn', () => {
+    const reader = createTailReader(closed);
+    const seen = [reader.record(user())];
+    seen.push(reader.record({ recordId: 'e1', kind: 'error', text: '<voice>BOOM.</voice>' }));
+    seen.push(reader.record(said('<voice>Back.</voice>')));
+    seen.push(reader.record(turn('end')));
+    expect(seen[1]?.lines).toEqual([]);
+    expect(JSON.stringify(seen)).not.toContain('BOOM');
+    expect(seen[2]?.lines.map(line => line.text)).toEqual(['Back.']);
+  });
 });

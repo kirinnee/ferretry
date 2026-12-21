@@ -29,6 +29,7 @@ describe('the Registries daemon half on the kernel test host', () => {
     expect([...fx.host.jobIds()].sort()).toEqual(
       [
         'registries-load-members',
+        'registries-pulls-settle',
         'registries-sweep',
         'registries-sweep-boot',
         'registries-link-reconcile',

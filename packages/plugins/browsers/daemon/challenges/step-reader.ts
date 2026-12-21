@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isCodeBox, saysCode, type PageFieldAttributes } from '@ferretry/core-vault/contract';
+import { passwordLimits } from './password-limits.ts';
 import type {
   BrowserStepEvidence,
   BrowserStepField,
@@ -132,6 +133,11 @@ export function readStep(page: BrowserStepEvidence): BrowserStepReading {
   if (count('code') > 1 && !digits.every(each => each.maxlength === '1'))
     return { kind: 'unknown', why: 'unclear-box' };
   if (roles.has('code')) return roles.size === 1 ? { kind: 'code', fields } : { kind: 'unknown', why: 'mixed' };
-  if (roles.has('username') && roles.has('password')) return { kind: 'login', fields };
-  return { kind: roles.has('username') ? 'username' : 'password', fields };
+  const password = page.inputs.find(input =>
+    fields.some(field => field.role === 'password' && field.selector === input.selector),
+  );
+  const limits = password === undefined ? undefined : passwordLimits(password);
+  const constraints = limits === undefined ? {} : { limits };
+  if (roles.has('username') && roles.has('password')) return { kind: 'login', fields, ...constraints };
+  return { kind: roles.has('username') ? 'username' : 'password', fields, ...constraints };
 }

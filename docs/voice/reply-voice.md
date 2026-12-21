@@ -408,7 +408,7 @@ risk the wrong reply. A **send** whose `working` was never rendered is read, bec
 
 ### What stops it
 
-A **tap anywhere**, **any key**, a new send from this page, the tab going to the background, leaving the conversation, switching the
+Outside voice mode (during a call only the person's voice or a Stop button interrupts), a **tap anywhere**, **any key**, a new send from this page, the tab going to the background, leaving the conversation, switching the
 setting off, or the **Stop** button on the "Reading the reply" chip above the composer. The mic is off while it reads, so interrupting is
 by hand only. A tap or key stops only a reading the auto-reader started: pressing Read aloud on a message is not undone by that tap.
 One reading at a time — a new reading replaces any other.

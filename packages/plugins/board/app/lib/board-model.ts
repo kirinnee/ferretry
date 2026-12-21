@@ -24,27 +24,22 @@ import {
   type BoardPrStateFilter,
   BoardPrStateFilterSchema,
   type BoardQuarantinedTask,
-  type BoardResult,
   type BoardStateFilter,
   BoardStateFilterSchema,
   type TaskId,
   type TaskView,
-  boardErr,
-  boardOk,
   isInBoardState,
   isSubTask,
   type LaneCategory,
-  type LaneSet,
-  type MoveReasonProblem,
-  moveReasonProblem,
   type ReleasedIn,
   type TaskKind,
   CardKindSchema,
   WORK_LANES,
+  workLaneName,
 } from '../../contract/index.ts';
 import { compareReleaseVersions } from './release-order.ts';
 import { isPrivateTask, splitAvailable } from './board-human.ts';
-import { categoryOfWorkLane, isWorkBoard, showsCategory, sourceCategory, workColumns } from './board-work-lanes.ts';
+import { categoryOfWorkLane, showsCategory, workColumns } from './board-work-lanes.ts';
 import type { DaemonId } from './machine.ts';
 
 // ---------------------------------------------------------------------------------------------------
@@ -394,9 +389,8 @@ export const showsAgents = (filters: Pick<BoardFilters, 'agents' | 'ferret' | 'a
 /** Whether the owner has a stake in the task: they raised it. */
 export const isMine = (task: Pick<TaskView, 'createdBy'>): boolean => task.createdBy.kind === 'owner';
 
-/** The category of the lane the task sits in: its lane set's, else the Work lane's the daemon says it stands in. */
-const categoryIn = (laneSet: LaneSet | null, task: TaskView): LaneCategory | null =>
-  laneSet?.lanes.find(lane => lane.id === task.laneId)?.category ?? categoryOfWorkLane(task.lane);
+/** The category of the lane the task sits in: the Work lane the daemon says it stands in. */
+const categoryIn = (task: TaskView): LaneCategory | null => categoryOfWorkLane(task.lane);
 
 const matchesActivity = (filter: BoardActivityFilter, task: TaskView): boolean => {
   switch (filter) {
@@ -413,18 +407,15 @@ const matchesActivity = (filter: BoardActivityFilter, task: TaskView): boolean =
  * is the same decision the daemon makes, over the same fields, and the periodic re-read corrects any
  * disagreement. It reads the task's derived `activity`; it never works one out.
  */
-export const taskMatchesQuery = (task: TaskView, laneSet: LaneSet | null, query: BoardServerQuery): boolean => {
-  const category = categoryIn(laneSet, task);
+export const taskMatchesQuery = (task: TaskView, query: BoardServerQuery): boolean => {
+  const category = categoryIn(task);
   if (query.project !== null && task.projectId !== query.project) return false;
   if (query.parent !== null && task.parent?.id !== query.parent) return false;
   if (query.ferrets !== null && !query.ferrets.some(ferret => task.owner === ferret || task.assignee === ferret))
     return false;
   // A lane view reads public tasks, and private ones only when asked: a private task that arrives otherwise is not this view's.
   if (query.parent === null && query.ferrets === null && !query.agents && isPrivateTask(task)) return false;
-  // A Work lane id names every stored lane that feeds it, so a task is in it by the lane it is stored under or the Work lane the daemon says.
-  if (query.laneIds !== null && !query.laneIds.includes(task.laneId) && !query.laneIds.includes(task.lane ?? '')) {
-    return false;
-  }
+  if (query.laneIds !== null && !query.laneIds.includes(task.lane)) return false;
   if (query.ferret !== null && task.owner !== query.ferret && task.assignee !== query.ferret) return false;
   if (query.kind !== null && task.kind !== query.kind) return false;
   if (category !== null && !isInBoardState(query.state, category, task.dropped !== null)) return false;
@@ -461,16 +452,10 @@ export const inDateRange = (range: BoardDateRange, instant: string | null, now: 
 };
 
 /**
- * Whether a task sits in the lane a filter names: by lane id, or by the lane's name in the task's own
- * project on its own machine (so `Review` means that project's Review lane, whatever its id).
+ * Whether a task sits in the lane a filter names: by lane id, or by the lane's name (`Spec` means the spec lane).
  */
-export const inLane = (lane: string, task: Pick<TaskView, 'laneId' | 'lane'>, laneSet: LaneSet | null): boolean => {
-  if (task.laneId === lane || task.lane === lane) return true;
-  const wanted = lane.toLowerCase();
-  if (task.lane !== undefined && WORK_LANES.some(l => l.id === task.lane && l.name.toLowerCase() === wanted))
-    return true;
-  return laneSet?.lanes.some(l => l.id === task.laneId && l.name.toLowerCase() === wanted) ?? false;
-};
+export const inLane = (lane: string, task: Pick<TaskView, 'lane'>): boolean =>
+  task.lane === lane || workLaneName(task.lane).toLowerCase() === lane.toLowerCase();
 
 // ---------------------------------------------------------------------------------------------------
 // The merged board
@@ -482,16 +467,10 @@ export interface BoardMachineData {
   readonly machine: string;
   readonly version: string | null;
   readonly cards: readonly TaskView[];
-  /** This machine's lane set for each project it holds tasks for; `null` when it has none confirmed. */
-  readonly laneSets: ReadonlyMap<BoardProjectId, LaneSet | null>;
   readonly counts: BoardCounts | null;
   readonly quarantined: readonly BoardQuarantinedTask[];
   /** How many tasks each lane of each project holds, from the machine's counts; empty before they are read. */
   readonly laneCounts: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
-  /** Of those counts, how many are snoozed old tasks (stored in that lane, read as Parked). Absent: none. */
-  readonly snoozedCounts?: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
-  /** How many DROPPED tasks each stored lane holds (the lane counts leave them out); each reads as Done. Absent: none. */
-  readonly droppedCounts?: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
   /** The lanes (`project\u0000lane`) that have another page to read. */
   readonly moreLanes: ReadonlySet<string>;
   /**
@@ -525,12 +504,8 @@ interface BoardGroup {
   readonly daemonId: DaemonId;
   readonly machine: string;
   readonly projectId: BoardProjectId;
-  readonly laneSet: LaneSet | null;
+  /** The nine Work lanes, from each task's own `lane`. */
   readonly lanes: readonly BoardLane[];
-  /** The lanes are the nine Work lanes, from each task's own `lane`; the lane set is then only the daemon's old lanes. */
-  readonly work: boolean;
-  /** Tasks whose lane is not in the lane set (an edit raced the read); never dropped from view. */
-  readonly unplaced: readonly BoardTask[];
 }
 
 interface BoardQuarantine {
@@ -620,11 +595,11 @@ export const mergeBoard = (machines: readonly BoardMachineData[], filters: Board
     const byProject = new Map<BoardProjectId, BoardTask[]>();
     for (const task of data.cards) {
       if (!showAgents && isPrivateTask(task)) {
-        hidden.push({ task, category: categoryIn(data.laneSets.get(task.projectId) ?? null, task) });
+        hidden.push({ task, category: categoryIn(task) });
         continue;
       }
       if (filters.mine && !isMine(task)) continue;
-      if (filters.lane !== null && !inLane(filters.lane, task, data.laneSets.get(task.projectId) ?? null)) continue;
+      if (filters.lane !== null && !inLane(filters.lane, task)) continue;
       if (!inDateRange(filters.created, task.createdAt, now)) continue;
       if (!inDateRange(filters.touched, task.lastTouchedAt, now)) continue;
       const boardTask: BoardTask = {
@@ -641,53 +616,28 @@ export const mergeBoard = (machines: readonly BoardMachineData[], filters: Board
     }
     if (data.counts !== null) counts = addCounts(counts, withoutTasks(data.counts, hidden));
     for (const [projectId, members] of byProject) {
-      const laneSet = data.laneSets.get(projectId) ?? null;
-      const known = new Set(laneSet?.lanes.map(lane => lane.id));
-      const work = isWorkBoard(members.map(member => member.task));
       const counts = data.laneCounts.get(projectId);
       groups.push({
         key: JSON.stringify([data.daemonId, projectId]),
         daemonId: data.daemonId,
         machine: data.machine,
         projectId,
-        laneSet,
-        // A board whose tasks all say their Work lane is the nine fixed lanes; any other board keeps its own lane set.
-        lanes: work
-          ? workColumns(
-              members,
-              {
-                laneSet,
-                // The counts leave dropped tasks out, so under State: dropped they say nothing about what is shown.
-                counts: filters.state === 'dropped' ? undefined : counts,
-                snoozed: data.snoozedCounts?.get(projectId),
-                dropped: data.droppedCounts?.get(projectId),
-                state: filters.state,
-                hasMore: sourceLane => data.moreLanes.has(laneKeyOf(projectId, sourceLane)),
-                // A lane the state filter hides was never asked for and shows nothing: it counts as read, so it adds nothing.
-                read: sourceLane => {
-                  const category = sourceCategory(sourceLane, laneSet);
-                  if (category !== null && !showsCategory(filters.state, category)) return true;
-                  return data.readLanes === undefined
-                    ? data.moreLanes.has(laneKeyOf(projectId, sourceLane)) ||
-                        members.some(member => member.task.laneId === sourceLane)
-                    : data.readLanes.has(laneKeyOf(projectId, sourceLane));
-                },
-              },
-              compareTasks,
-            )
-          : (laneSet?.lanes ?? []).map(lane => {
-              const cards = members.filter(task => task.task.laneId === lane.id).sort(compareTasks);
-              return {
-                id: lane.id,
-                name: lane.name,
-                category: lane.category,
-                cards,
-                total: Math.max(cards.length, counts?.get(lane.id) ?? 0),
-                more: data.moreLanes.has(laneKeyOf(projectId, lane.id)),
-              };
-            }),
-        work,
-        unplaced: work ? [] : members.filter(task => !known.has(task.task.laneId)).sort(compareTasks),
+        lanes: workColumns(
+          members,
+          {
+            counts,
+            hasMore: lane => data.moreLanes.has(laneKeyOf(projectId, lane)),
+            // A lane the state filter hides was never asked for and shows nothing: it counts as read, so it adds nothing.
+            read: lane => {
+              const category = WORK_LANES.find(candidate => candidate.id === lane)?.category;
+              if (category !== undefined && !showsCategory(filters.state, category)) return true;
+              return data.readLanes === undefined
+                ? data.moreLanes.has(laneKeyOf(projectId, lane)) || members.some(member => member.task.lane === lane)
+                : data.readLanes.has(laneKeyOf(projectId, lane));
+            },
+          },
+          compareTasks,
+        ),
       });
     }
   }
@@ -700,28 +650,6 @@ export const mergeBoard = (machines: readonly BoardMachineData[], filters: Board
     multiMachine: kept.length > 1,
     splitsAgents: kept.some(data => splitAvailable(data.cards) || data.cards.some(isSubTask)),
   };
-};
-
-// ---------------------------------------------------------------------------------------------------
-// Moving a task
-// ---------------------------------------------------------------------------------------------------
-
-export type MoveCheckProblem = MoveReasonProblem | { readonly code: 'no-lane-set' };
-
-/**
- * Whether a move may be sent: a move back needs a reason, and the lanes must be the project's own. It is
- * the protocol's own rule (`moveReasonProblem`), asked before the request so the page can say so without
- * a round trip; the daemon asks it again and its answer stands.
- */
-export const checkMove = (
-  laneSet: Pick<LaneSet, 'lanes' | 'variants'> | null,
-  from: string,
-  to: string,
-  reason: string | undefined,
-): BoardResult<undefined, MoveCheckProblem> => {
-  if (laneSet === null) return boardErr({ code: 'no-lane-set' as const });
-  const problem = moveReasonProblem(laneSet, from, to, reason);
-  return problem.ok ? boardOk(undefined) : boardErr(problem.error);
 };
 
 /** The tasks one page of a lane holds: a phone's thumb, a desktop's column. The daemon never serves more than 50. */

@@ -111,6 +111,28 @@ describe('ProtocolAccountGateway', () => {
     should(calls[14]?.init).eql({ params: { id: 'GITHUB_WORK', factor: TF } });
   });
 
+  it('W4-1a should post the generator body and parse an answer that holds a length and never a value', async () => {
+    const { calls, client } = rig({
+      account: 'GITHUB_WORK',
+      style: 'random',
+      length: 24,
+      ruleApplied: false,
+      keptOld: true,
+    });
+    const made = await new ProtocolAccountGateway(client).generatePassword('GITHUB_WORK', { style: 'random' });
+    should(made.length).equal(24);
+    should(calls[0]).eql({
+      route: 'POST /v1/accounts/:id/password/generate',
+      init: { params: { id: 'GITHUB_WORK' }, body: { style: 'random' } },
+    });
+    should(declared.has('POST /v1/accounts/:id/password/generate')).be.true();
+    const leaky = new ProtocolAccountGateway(
+      rig({ account: 'GITHUB_WORK', style: 'random', length: 24, ruleApplied: false, keptOld: true, value: 'hunter2' })
+        .client,
+    );
+    await should(leaky.generatePassword('GITHUB_WORK', { style: 'random' })).be.rejected();
+  });
+
   it('should parse what the daemon answers and return it', async () => {
     const gateway = (reply: unknown) => new ProtocolAccountGateway(rig(reply).client);
     const list = { v: 1, health: 'ready', accounts: [ACCOUNT], signIns: [SIGN_IN] };

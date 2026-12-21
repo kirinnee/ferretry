@@ -89,7 +89,7 @@ const sudoBody = (overrides: Partial<SignInRuleBody> = {}): SignInRuleBody =>
 
 /** The same rule, also typing a code from its pinned key. */
 const totpBody = (overrides: Partial<SignInRuleBody> = {}): SignInRuleBody =>
-  body({ fields: ['username', 'password', 'totp'], pins: { ...pins, factor: FACTOR }, ...overrides });
+  body({ fields: ['username', 'password', 'totp'], pins: { ...pins, factor: FACTOR }, codes: true, ...overrides });
 
 const proof = {
   deviceId: DEVICE,
@@ -168,11 +168,18 @@ const bodyChanges = (base: SignInRuleBody): Readonly<Record<string, SignInRuleBo
     ...base,
     surface: 'terminal',
     fields: ['password'],
+    codes: undefined,
     pins: { ...base.pins, placeKeys: ['sudo@kirin-box'], factor: undefined },
     expiresAt: '2026-11-02T14:00:00.000Z',
   },
   'fields: no username': { ...base, fields: ['password', 'totp'] },
-  'fields: no code': { ...base, fields: ['username', 'password'], pins: { ...base.pins, factor: undefined } },
+  'fields: no code': {
+    ...base,
+    fields: ['username', 'password'],
+    codes: undefined,
+    pins: { ...base.pins, factor: undefined },
+  },
+  'codes absent': { ...base, codes: undefined },
   'pins.accountKey': { ...base, pins: { ...base.pins, accountKey: `L${'B'.repeat(24)}` } },
   'pins.account': { ...base, pins: { ...base.pins, account: 'GITHUB_WORK' } },
   'pins.username': { ...base, pins: { ...base.pins, username: 'kirin' } },

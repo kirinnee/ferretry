@@ -1,14 +1,11 @@
 import { type FerretsApi, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { createHash } from 'node:crypto';
-import type { ConversationApi, SendResult } from '@ferretry/plugin-conversation/contract';
-import type { BoardReopenAttachments } from '../../contract/index.ts';
+import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import {
   type BoardAlertPorts,
   type FerretTranscriptTail,
   type HelperDirectory,
   nudgeTarget,
-  type ReopenDelivery,
-  type ReopenMessenger,
   type TranscriptTailResult,
 } from '../lib/board/index.ts';
 
@@ -19,16 +16,12 @@ import {
  */
 interface FerretMessenger {
   /** Sends one message to one ferret as the ordinary send path would; the same `key` twice is one message. */
-  deliver: ReopenMessenger['deliver'];
+  send(ferret: string, message: string, key: string): Promise<void>;
   /** How the ferret takes messages; `undefined` when it cannot be read. */
   mode: BoardAlertPorts['mode'];
   /** The newest transcript events of a ferret. */
   tail: FerretTranscriptTail['tail'];
 }
-
-/** The sentence a ferret reads when the owner's files could not be copied to it: the message itself still lands. */
-const uncarriedFilesLine = (count: number): string =>
-  `The owner also attached ${count === 1 ? 'a file' : `${count} files`} that could not be copied to this chat.`;
 
 /** The longest send id Conversation takes, and the characters its files and ids allow. */
 const SEND_ID = /^[A-Za-z0-9._:-]{1,128}$/u;
@@ -42,8 +35,7 @@ export const sendIdOf = (key: string): string =>
   SEND_ID.test(key) ? key : `board-${createHash('sha256').update(key).digest('hex').slice(0, 48)}`;
 
 /**
- * Board's messages through Conversation's ordinary send path, as the owner's (today's `SendReopenMessenger` and the
- * board's alert send). A helper is never the recipient: its lead is (`nudgeTarget`). Read late (`current`), so
+ * Board's messages through Conversation's ordinary send path, as the owner's (the board's alert and nudge send). A helper is never the recipient: its lead is (`nudgeTarget`). Read late (`current`), so
  * Conversation turned on or off is followed without a restart.
  *
  * The key is the send's id (`SendRequest.sendId`), so "the same key twice is one message" holds across daemon runs: the
@@ -61,43 +53,18 @@ export class ConversationMessages implements FerretMessenger {
     private readonly diagnostics: { warn(message: string): void },
   ) {}
 
-  async deliver(
-    ferret: string,
-    message: string,
-    key: string,
-    attachments?: BoardReopenAttachments,
-  ): Promise<ReopenDelivery> {
+  /** The ordinary send of one board message (an alert, a nudge), keyed so it is typed once. Held when Conversation is off. */
+  async send(ferret: string, message: string, key: string): Promise<void> {
     const conversation = this.conversation();
     if (conversation === undefined) return this.held(ferret, message);
     const to = FerretIdSchema.safeParse(await nudgeTarget(this.helpers, ferret));
-    if (!to.success) return 'absent';
-    // Files go with the message only where they already are: carrying them between ferrets is not offered here.
-    const carried = attachments === undefined || attachments.from === to.data;
-    const text = carried ? message : `${message}\n\n${uncarriedFilesLine(attachments.ids.length)}`;
+    if (!to.success) return;
     try {
-      const sent = await conversation.send(
-        to.data,
-        { kind: 'owner' },
-        {
-          message: text,
-          sendId: sendIdOf(key),
-          ...(attachments !== undefined && carried ? { attachmentIds: [...attachments.ids] } : {}),
-        },
-      );
-      if (!sent.ok) {
-        this.diagnostics.warn(`a board message for ${to.data} was refused: ${sent.error.message}`);
-        return 'absent';
-      }
-      return deliveryOf(sent.value);
+      const sent = await conversation.send(to.data, { kind: 'owner' }, { message, sendId: sendIdOf(key) });
+      if (!sent.ok) this.diagnostics.warn(`a board message for ${to.data} was refused: ${sent.error.message}`);
     } catch (error) {
       this.diagnostics.warn(`a board message for ${to.data} was not sent: ${errorText(error)}`);
-      return 'absent';
     }
-  }
-
-  /** The ordinary send of one board message (an alert, a nudge), keyed so it is typed once. Held when Conversation is off. */
-  async send(ferret: string, message: string, key: string): Promise<void> {
-    await this.deliver(ferret, message, key);
   }
 
   /** A board alert held back from an interactive ferret: logged (GAP: Conversation offers no journal write). */
@@ -132,16 +99,11 @@ export class ConversationMessages implements FerretMessenger {
       .catch(() => undefined);
   }
 
-  private held(ferret: string, message: string): ReopenDelivery {
+  private held(ferret: string, message: string): void {
     this.diagnostics.warn(
       `a board message for ${ferret} was held: Conversation is off on this daemon, so it was not typed: ${message}`,
     );
-    return 'absent';
   }
 }
-
-/** What Conversation did with a send, as the reopen ladder reads it. */
-const deliveryOf = (sent: SendResult): ReopenDelivery =>
-  sent.disposition === 'revived' ? 'resumed' : sent.disposition === 'queued-for-revive' ? 'held' : 'delivered';
 
 const errorText = (error: unknown): string => (error instanceof Error ? error.message : String(error));

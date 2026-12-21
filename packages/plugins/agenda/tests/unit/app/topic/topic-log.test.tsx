@@ -5,13 +5,23 @@
 
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
-import { ensureDom, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { TopicPage } from '../../../../app/features/agenda/topic-page.tsx';
 import { agendaLogEntry, topicLogLines } from '../../../../app/features/agenda/topic-log.tsx';
+import { pacificMoment } from '../../../../app/lib/ask-time.ts';
 import type { LogEntry } from '../../../../app/lib/places-log.ts';
 import { taskEntry } from '../../../../app/lib/task-history.ts';
-import { click, mountShell } from '../../../support/app/agenda-mount.tsx';
-import { summary, topicRead, topicWorld } from '../../../support/app/topic-world.ts';
+import { click, mountShell, spin } from '../../../support/app/agenda-mount.tsx';
+import {
+  closedServer,
+  ended,
+  endedAtOf,
+  liveClosed,
+  placeOf,
+  summary,
+  topicRead,
+  topicWorld,
+} from '../../../support/app/topic-world.ts';
 
 ensureDom();
 
@@ -105,6 +115,262 @@ describe('the merge', () => {
   });
 });
 
+describe('how an ended agenda reads', () => {
+  it('names how it ended: an approved spec says approved, a refused one refused, never "dismissed"', () => {
+    const closed = (reason: string | undefined, state = 'dismissed') =>
+      agendaLogEntry(summary(2, { state, closeReason: reason, closedAt: '2026-12-19T11:00:00.000Z' })).detail;
+    expect(closed('approved')).toBe('approved');
+    expect(closed('refused')).toBe('refused');
+    // The owner's Change or Not now on a spec: his answer stays (the agenda is answered) and the Log says what came of it.
+    expect(closed('changes-asked', 'answered')).toBe('changes asked');
+    expect(closed('not-now', 'answered')).toBe('not now');
+    expect(closed('withdrawn')).toBe('withdrawn');
+    expect(closed('superseded')).toBe('replaced');
+    expect(closed('expired')).toBe('expired');
+    expect(closed('source-gone')).toBe('no longer needed');
+    expect(closed('dismissed')).toBe('dismissed');
+    // The owner's own clear carries no reason, and an answer none either: the state speaks.
+    expect(closed(undefined)).toBe('dismissed');
+    expect(closed(undefined, 'answered')).toBe('answered');
+    // A reason this build has no words for falls back to the state, never to a blank.
+    expect(closed('something-new')).toBe('dismissed');
+  });
+
+  it('draws "approved" and the time it ENDED on the Log row of an approved spec’s agenda', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({
+      agendas: [
+        summary(2, {
+          state: 'dismissed',
+          closeReason: 'approved',
+          at: '2026-12-19T09:00:00.000Z',
+          closedAt: '2026-12-19T11:00:00.000Z',
+        }),
+        summary(3, { state: 'dismissed', closeReason: 'refused', at: '2026-12-18T09:00:00.000Z' }),
+      ],
+    });
+    const root = await draw(world);
+    const row = root.querySelector('[data-agenda="A2"]')?.textContent ?? '';
+    expect(row).toContain('approved · ');
+    expect(row).not.toContain('dismissed');
+    // The time shown is when it ENDED (11:00 UTC), not when it was raised (09:00 UTC).
+    expect(row).toContain(pacificMoment('2026-12-19T11:00:00.000Z'));
+    expect(row).not.toContain(pacificMoment('2026-12-19T09:00:00.000Z'));
+    expect(root.querySelector('[data-agenda="A3"]')?.textContent).toContain('refused · ');
+  });
+});
+
+describe('the closed agendas stay whole and in order while the live first page moves (Earlier)', () => {
+  const ids = (root: HTMLElement) => rows(root).filter(each => each.startsWith('A'));
+  const range = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_, at) => `A${from - at}`);
+  /** A daemon holding `held` closed agendas: its topic read, and its closed pages in the order Asks serves them. */
+  const daemon = (held: number[]) => {
+    const world = topicWorld();
+    const state = { rows: held.map(n => ended(n)) };
+    world.closedFn = closedServer(() => state.rows);
+    const refresh = async (): Promise<void> => {
+      world.topic = liveClosed(state.rows);
+      await interact(() => world.changed());
+      await spin();
+    };
+    world.topic = liveClosed(state.rows);
+    return { world, state, refresh };
+  };
+  const reads = (world: ReturnType<typeof topicWorld>) => world.asked.filter(each => each.route === 'GET /v1/agendas');
+
+  it('keeps every row through a burst of closures that shares no row with the first page it replaces', async () => {
+    // The reviewer's first probe: first page A23..A4, Earlier loaded A3..A2; then twenty more close and A23..A4 are on no live page.
+    const { world, state, refresh } = daemon(Array.from({ length: 22 }, (_, at) => at + 2));
+    const root = await draw(world);
+    expect(ids(root)).toEqual(range(23, 4));
+    await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(range(23, 2));
+    for (let n = 24; n <= 44; n += 1) state.rows.push(ended(n));
+    await refresh();
+    expect(ids(root)).toEqual(range(44, 2));
+    expect([...root.querySelectorAll('button')].some(each => each.textContent === 'Earlier')).toBe(false);
+  });
+
+  it('keeps every row through repeated refreshes, and the next Earlier still goes on from where it stopped', async () => {
+    const { world, state, refresh } = daemon(Array.from({ length: 60 }, (_, at) => at + 2));
+    const root = await draw(world);
+    await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(range(61, 22));
+    for (let n = 62; n <= 64; n += 1) {
+      state.rows.push(ended(n));
+      await refresh();
+      // Every refresh shows the first page, then everything Earlier had read: no row lost, none twice.
+      expect(ids(root)).toEqual(range(n, 22));
+    }
+    await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(range(64, 2));
+    expect(reads(world).at(-1)?.init).toMatchObject({ query: { state: 'closed', limit: '20', before: placeOf(22) } });
+  });
+
+  it('puts an agenda that closed LATE, whatever its id, at the top and loses none behind it', async () => {
+    // The reviewer's second probe: A2 is raised first and closes last. Before, the closed page is A22..A3 and Earlier shows A2.
+    const { world, state, refresh } = daemon(Array.from({ length: 20 }, (_, at) => at + 3));
+    const root = await draw(world);
+    expect(ids(root)).toEqual(range(22, 3));
+    state.rows.push(ended(2, { closedAt: endedAtOf(40) }));
+    await refresh();
+    expect(ids(root)).toEqual(['A2', ...range(22, 4)]);
+    await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(['A2', ...range(22, 3)]);
+    // And once paged, a late closure of another low id lands on top and the loaded rows stay.
+    state.rows.push(ended(1, { closedAt: endedAtOf(50) }));
+    await refresh();
+    expect(ids(root)).toEqual(['A1', 'A2', ...range(22, 3)]);
+  });
+
+  it('reads a long loaded interval again page by page (more than one page of fifty)', async () => {
+    const { world, state, refresh } = daemon(Array.from({ length: 100 }, (_, at) => at + 2));
+    const root = await draw(world);
+    for (let press = 0; press < 4; press += 1) await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(range(101, 2));
+    state.rows.push(ended(102));
+    await refresh();
+    expect(ids(root)).toEqual(range(102, 2));
+    // The interval was read again in pages of fifty: a first page that ends where the next goes on.
+    expect(
+      reads(world).filter(each => (each.init as { query?: { limit?: string } }).query?.limit === '50'),
+    ).toHaveLength(2);
+  });
+
+  it('drops a row that was brought back (open again) and one that closed again later moves to its new place', async () => {
+    const { world, state } = daemon(Array.from({ length: 30 }, (_, at) => at + 2));
+    const root = await draw(world);
+    await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(range(31, 2).slice(0, 30));
+    // A20 is brought back (open again, in the live read), A25 closes again later.
+    state.rows = state.rows
+      .filter(each => each.id !== 'A20')
+      .map(each => (each.id === 'A25' ? ended(25, { closedAt: endedAtOf(90) }) : each));
+    world.topic = liveClosed(state.rows, {
+      agendas: [summary(20), ...liveClosed(state.rows).agendas],
+    });
+    await interact(() => world.changed());
+    await spin();
+    expect(ids(root)).toEqual(['A25', ...range(31, 2).filter(each => each !== 'A25' && each !== 'A20')]);
+  });
+
+  it('shows what is still unread when the first page now reaches as far down as Earlier had', async () => {
+    const { world, state, refresh } = daemon(Array.from({ length: 45 }, (_, at) => at + 2));
+    const root = await draw(world);
+    await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(range(46, 7));
+    // Twenty of the newest are brought back: the first page is A26..A7 again and A6..A2 are still behind Earlier.
+    state.rows = state.rows.filter(each => Number(each.id.slice(1)) < 27);
+    await refresh();
+    expect(ids(root)).toEqual(range(26, 7));
+    await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(range(26, 2));
+  });
+
+  it('has no Earlier once the daemon holds nothing below the first page, and nothing at all when it holds nothing', async () => {
+    const { world, state, refresh } = daemon(Array.from({ length: 25 }, (_, at) => at + 2));
+    const root = await draw(world);
+    await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(range(26, 2));
+    // Everything below the first page is brought back: the interval is the first page alone and Earlier is gone.
+    state.rows = state.rows.filter(each => Number(each.id.slice(1)) > 6);
+    await refresh();
+    expect(ids(root)).toEqual(range(26, 7));
+    expect([...root.querySelectorAll('button')].some(each => each.textContent === 'Earlier')).toBe(false);
+    state.rows = [];
+    world.topic = liveClosed([]);
+    await interact(() => world.changed());
+    await spin();
+    expect(ids(root)).toEqual([]);
+  });
+
+  it('takes up a change that arrives while a page is being read, once that read ends', async () => {
+    const { world, state } = daemon(Array.from({ length: 45 }, (_, at) => at + 2));
+    const root = await draw(world);
+    let release: () => void = () => undefined;
+    world.closedGate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    // The press goes out and waits on the gate; the first page moves meanwhile; then the page comes back.
+    await click(root, { text: 'Earlier' });
+    state.rows.push(ended(47), ended(48));
+    world.topic = liveClosed(state.rows);
+    await interact(() => world.changed());
+    await spin();
+    world.closedGate = undefined;
+    release();
+    await spin();
+    expect(ids(root)).toEqual(range(48, 7));
+  });
+
+  it('says so when the rows cannot be read again, keeps what it shows, and the next press tries again', async () => {
+    const { world, state, refresh } = daemon(Array.from({ length: 45 }, (_, at) => at + 2));
+    const root = await draw(world);
+    await click(root, { text: 'Earlier' });
+    const served = world.closedFn;
+    world.closedFn = () => ({ status: 503 });
+    state.rows.push(ended(47));
+    await refresh();
+    expect(root.querySelector('[role="alert"]')?.textContent).toBe('The earlier agendas could not be read.');
+    // A27 fell off the first page and is on no page read: the hole stays, and is said, until the re-read works.
+    expect(ids(root)).toEqual([...range(47, 28), ...range(26, 7)]);
+    world.closedFn = served;
+    await click(root, { text: 'Earlier' });
+    expect(root.querySelector('[role="alert"]')).toBeNull();
+    expect(ids(root)).toEqual(range(47, 2));
+  });
+
+  it('never reorders what is shown when agendas of different id widths ended at one instant (Earlier pages by the id NUMBER)', async () => {
+    // The reviewer's probe: A2..A23 all closed at the same instant. Asks sends A23..A4 first; A3 and A2 must come after, never between.
+    const sameInstant = endedAtOf(5);
+    const { world } = daemon([]);
+    const state = {
+      rows: Array.from({ length: 22 }, (_, at) => ended(at + 2, { at: sameInstant, closedAt: sameInstant })),
+    };
+    world.closedFn = closedServer(() => state.rows);
+    world.topic = liveClosed(state.rows);
+    const root = await draw(world);
+    expect(ids(root)).toEqual(range(23, 4));
+    await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(range(23, 2));
+    // A refresh that moves nothing reads the interval again and still shows it in the same order.
+    await interact(() => world.changed());
+    await spin();
+    expect(ids(root)).toEqual(range(23, 2));
+  });
+
+  it('shows how an agenda below the first page ended when only its outcome changed (the first page does not move)', async () => {
+    // The reviewer's probe: A23..A4 on the first page, Earlier read A3..A2; A2 was answered, then its outcome "not now" was written.
+    const { world, state, refresh } = daemon(Array.from({ length: 22 }, (_, at) => at + 2));
+    const root = await draw(world);
+    await click(root, { text: 'Earlier' });
+    const row = () => root.querySelector('[data-log] [data-agenda="A2"]')?.textContent ?? '';
+    expect(row()).toContain('answered');
+    state.rows = state.rows.map(each => (each.id === 'A2' ? { ...each, closeReason: 'not-now' } : each));
+    await refresh();
+    expect(row()).toContain('not now');
+    expect(row()).not.toContain('answered');
+    expect(ids(root)).toEqual(range(23, 2));
+  });
+
+  it('drops an agenda below the first page that was brought back, though the first page does not move', async () => {
+    const { world, state, refresh } = daemon(Array.from({ length: 22 }, (_, at) => at + 2));
+    const root = await draw(world);
+    await click(root, { text: 'Earlier' });
+    state.rows = state.rows.filter(each => each.id !== 'A2');
+    await refresh();
+    expect(ids(root)).toEqual(range(23, 3));
+  });
+
+  it('has no Earlier and reads nothing when the daemon holds no more than the first page', async () => {
+    const { world } = daemon([2, 3]);
+    const root = await draw(world);
+    expect(ids(root)).toEqual(['A3', 'A2']);
+    expect([...root.querySelectorAll('button')].some(each => each.textContent === 'Earlier')).toBe(false);
+    expect(reads(world)).toHaveLength(0);
+  });
+});
+
 describe('the Log tab', () => {
   it('draws the task history of the topic with the ended agendas, newest first, and reads it narrowed to the topic', async () => {
     const world = topicWorld();
@@ -135,7 +401,7 @@ describe('the Log tab', () => {
     const world = topicWorld();
     world.topic = topicRead({
       agendas: [summary(3, { state: 'answered', at: '2026-12-19T09:00:00.000Z' })],
-      moreClosed: 'A3' as never,
+      moreClosed: placeOf(3),
     });
     world.closed = { agendas: [summary(2, { state: 'dismissed', at: '2026-12-15T09:00:00.000Z' })] };
     world.history[''] = { entries: [moved('F1', '2026-12-19T12:00:00.000Z')], next: 'cursor-1' };

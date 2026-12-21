@@ -119,3 +119,28 @@ describe('frames over a byte pipe', () => {
     expect(ends.sort()).toEqual(['one: The link was closed.', 'other: The link ended.']);
   });
 });
+
+test('a sensitive frame keeps its final permit until the transport actually takes the bytes', () => {
+  // Arrange: the byte link accepts bytes but exposes the permit it must use at final delivery.
+  let valid = true;
+  const permits: (() => boolean)[] = [];
+  const [pipe] = pipePair();
+  const subject = new FrameLink<WorkerFrame, HostFrame>(
+    {
+      ...pipe,
+      write: (bytes, permit) => {
+        if (permit !== undefined) permits.push(permit);
+        return bytes.length;
+      },
+    },
+    WorkerFrameSchema,
+  );
+  // Act + assert
+  expect(subject.sendNow(open(1), () => valid)).toBe(true);
+  expect(permits[0]?.()).toBe(true);
+  valid = false;
+  expect(permits[0]?.()).toBe(false);
+  valid = true;
+  subject.close();
+  expect(permits[0]?.()).toBe(false);
+});

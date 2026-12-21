@@ -49,3 +49,17 @@ describe('the Registries app half', () => {
     expect(Object.keys(make({})).sort()).toEqual(['get', 'join', 'shared']);
   });
 });
+
+describe('the withdrawal forwarder is a shell background view', () => {
+  it('is provided to the shell, so it runs for every allowed paired daemon whatever page is open', () => {
+    const background = (half as unknown as { shell: { background?: Record<string, unknown> } }).shell.background;
+    expect(Object.keys(background ?? {})).toEqual(['withdrawal-forwarder']);
+  });
+
+  it('is not started by building the half, which happens only when one of its views is drawn', async () => {
+    const { sharedForwarder } = await import('../../../app/lib/withdrawals.ts');
+    half.build?.({ manifest: half.manifest, client: { call: async () => ({}) } as never });
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(sharedForwarder().attached()).toEqual([]);
+  });
+});

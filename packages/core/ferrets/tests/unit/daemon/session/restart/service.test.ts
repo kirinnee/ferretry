@@ -1,6 +1,6 @@
 import { AGENT_ORIGIN, type FerretId, type LaunchOrigin, PERSON_ORIGIN } from '../../../../../contract/index.ts';
 import { describe, it } from 'bun:test';
-import type { LaunchInstructionSectionId } from '../../../../../daemon/lib/protocol/session.ts';
+import type { OutdatedReason } from '../../../../../contract/index.ts';
 import type { RestartQueueEntry } from '../../../../../contract/index.ts';
 import should from 'should';
 import {
@@ -19,7 +19,7 @@ const AT = '2026-10-30T01:00:00.000Z';
 
 interface World {
   subjects: RestartSubject[];
-  stale: Record<string, LaunchInstructionSectionId[]>;
+  stale: Record<string, OutdatedReason[]>;
   busy: Set<string>;
   broken: Map<string, string>;
   /** Ferrets whose runtime cannot start: the refusal sentence the restart is blocked with. */
@@ -41,6 +41,9 @@ interface World {
   /** When each restart was asked for, in ms since AT. */
   attempts: number[];
 }
+
+const harnessUpgrade: OutdatedReason = { kind: 'harness', words: 'Claude Code was upgraded (2.1.4 → 2.1.9)' };
+const REASON = [harnessUpgrade];
 
 const world = (subjects: RestartSubject[], stale: World['stale'] = {}): World => ({
   subjects,
@@ -122,9 +125,9 @@ const stopped = (id: string): RestartSubject => ({ id, name: 'Done', running: fa
 describe('RestartService.restart', () => {
   it('should restart outdated idle ferrets now, queue busy ones and leave current ones alone', async () => {
     const w = world([idle('a', 'Wren'), working('b'), idle('c'), stopped('d')], {
-      a: ['pack'],
-      b: ['tools'],
-      d: ['tools'],
+      a: REASON,
+      b: REASON,
+      d: REASON,
     });
     const result = await make(w).restart({ scope: 'outdated' }, PERSON_ORIGIN);
     should(result).eql({
@@ -160,7 +163,7 @@ describe('RestartService.restart', () => {
   });
 
   it('should queue the caller instead of restarting it mid-turn', async () => {
-    const w = world([idle('me', 'Me'), idle('x')], { me: ['notify'], x: ['notify'] });
+    const w = world([idle('me', 'Me'), idle('x')], { me: REASON, x: REASON });
     const result = await make(w).restart({ scope: 'outdated', caller: 'me' }, PERSON_ORIGIN);
     should(result.restarted).eql([{ id: 'x' }]);
     should(result.queued).eql([{ id: 'me', name: 'Me', reason: 'own-session' }]);
@@ -234,10 +237,10 @@ describe('RestartService.restart', () => {
 
 describe('RestartService.status and cancel', () => {
   it('should list outdated running ferrets and the queue, skipping unreadable ones', async () => {
-    const w = world([idle('a', 'Wren'), idle('throws'), stopped('d')], { a: ['pack', 'notify'], d: ['tools'] });
+    const w = world([idle('a', 'Wren'), idle('throws'), stopped('d')], { a: REASON, d: REASON });
     w.queue = [{ id: 'b', since: AT, reason: 'mid-turn', onlyIfOutdated: true }];
     should(await make(w).status()).eql({
-      outdated: [{ id: 'a', name: 'Wren', sections: ['pack', 'notify'] }],
+      outdated: [{ id: 'a', name: 'Wren', reasons: REASON }],
       queued: w.queue,
     });
   });
@@ -325,7 +328,7 @@ describe('RestartService.drain', () => {
   it('should restart what is idle now, keep what is still busy, and drop what is gone', async () => {
     const w = world([idle('a'), working('b'), stopped('s'), idle('c'), idle('d')], { c: [] });
     w.queue = [entry('a'), entry('b'), entry('s'), entry('gone'), entry('c', true), entry('d', true)];
-    w.stale.d = ['tools'];
+    w.stale.d = REASON;
     await make(w).drain();
     should(w.restarted).eql(['a', 'd']);
     should(w.queue.map(e => e.id)).eql(['b']);
@@ -397,7 +400,7 @@ describe('RestartService.drain stall budget', () => {
   });
 
   it('should not ask the inventory again before the backoff ends, and double it while nothing moves', async () => {
-    const w = world([{ ...idle('a'), revision: 'r1' }], { a: ['tools'] });
+    const w = world([{ ...idle('a'), revision: 'r1' }], { a: REASON });
     w.busy.add('a');
     w.queue = [entry('a')];
     const service = make(w);
@@ -416,7 +419,7 @@ describe('RestartService.drain stall budget', () => {
   });
 
   it('should ask again at once when the ferret record moves, and restart it then', async () => {
-    const w = world([{ ...idle('a'), revision: 'r1' }], { a: ['tools'] });
+    const w = world([{ ...idle('a'), revision: 'r1' }], { a: REASON });
     w.busy.add('a');
     w.queue = [entry('a')];
     const service = make(w);
@@ -432,7 +435,7 @@ describe('RestartService.drain stall budget', () => {
   });
 
   it('should start the backoff over when a person asks for the same ferret again', async () => {
-    const w = world([idle('a')], { a: ['tools'] });
+    const w = world([idle('a')], { a: REASON });
     w.busy.add('a');
     w.queue = [entry('a')];
     const service = make(w);

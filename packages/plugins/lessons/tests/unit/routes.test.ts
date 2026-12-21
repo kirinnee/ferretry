@@ -1077,6 +1077,99 @@ describe('the lessons mount', () => {
     });
   });
 
+  describe('a person filing a lesson from the Context view', () => {
+    const BODY = {
+      ferretId: LESSON_FERRET,
+      rule: 'Read a file once per task.',
+      scope: 'global',
+      evidence: [{ ferretId: LESSON_FERRET, turn: 3 }],
+    };
+    const file = (body: unknown = BODY): Call => ({
+      method: 'POST',
+      path: '/v1/lessons/proposals/from-evidence',
+      body,
+    });
+
+    it('should file a PENDING proposal in the person’s own words, citing the turns, and write nothing else', async () => {
+      // Arrange
+      const subject = lessons([], []);
+      subject.world.sessions.sessions = [lessonFacts({ ferretId: LESSON_FERRET })];
+
+      // Act
+      const answer = await drive(subject.subsystem, file(), HOST);
+
+      // Assert
+      should(answer.status).equal(200);
+      should(AgentLessonToolResultSchema.parse(answer.body).outcome).equal('filed');
+      const [filed] = await subject.store.loadProposals();
+      should(filed?.state).equal('pending');
+      should(filed?.ruleText).equal('Read a file once per task.');
+      should(filed?.history[0]).containEql({
+        by: 'user',
+        event: `from-context:${LESSON_FERRET}:${LESSON_FERRET}#3`,
+      });
+      should(subject.store.observations.map(entry => [entry.source, entry.quote])).deepEqual([
+        ['human', 'Read a file once per task.'],
+      ]);
+    });
+
+    it('should merge into a lesson already open, and not file one the owner rejected', async () => {
+      // Arrange
+      const subject = lessons([], []);
+      subject.world.sessions.sessions = [lessonFacts({ ferretId: LESSON_FERRET })];
+      await drive(subject.subsystem, file(), HOST);
+
+      // Act
+      const again = await drive(
+        subject.subsystem,
+        file({ ...BODY, evidence: [{ ferretId: LESSON_FERRET, turn: 9 }] }),
+        HOST,
+      );
+
+      // Assert
+      should(AgentLessonToolResultSchema.parse(again.body).outcome).equal('merged');
+    });
+
+    it('should refuse a ferret, an unknown ferret, an unknown cited ferret and a body that is not the contract', async () => {
+      // Arrange
+      const subject = lessons([], []);
+      subject.world.sessions.sessions = [lessonFacts({ ferretId: LESSON_FERRET })];
+
+      // Act
+      const asFerret = await drive(subject.subsystem, file(), { ...AGENT, ferret: LESSON_FERRET });
+      const unknown = await drive(lessons().subsystem, file(), HOST);
+      const cited = await drive(
+        subject.subsystem,
+        file({ ...BODY, evidence: [{ ferretId: 'ghost-ferret', turn: 1 }] }),
+        HOST,
+      );
+      const bad = await drive(
+        subject.subsystem,
+        file({ ...BODY, evidence: [{ ferretId: LESSON_FERRET, turn: -1 }] }),
+        HOST,
+      );
+      const extra = await drive(subject.subsystem, file({ ...BODY, applied: true }), HOST);
+
+      // Assert
+      should([asFerret.status, asFerret.body.code]).deepEqual([403, 'forbidden']);
+      should([unknown.status, unknown.body.code]).deepEqual([404, 'not-found']);
+      should([cited.status, cited.body.code]).deepEqual([404, 'not-found']);
+      should(bad.status).equal(400);
+      should(extra.status).equal(400);
+      should(await subject.store.loadProposals()).deepEqual([]);
+    });
+
+    it('should be declared as a person’s act behind fleet.configure, never for a ferret', () => {
+      // Arrange / Act
+      const route = manifest.actions.routes.find(entry => entry.key === 'POST /v1/lessons/proposals/from-evidence');
+
+      // Assert
+      const global = manifest.actions.routes.find(entry => entry.key === 'PUT /v1/lessons/global');
+      should([route?.minimum, route?.caller, route?.capability]).deepEqual(['operator', 'person', global?.capability]);
+      should(route?.capability?.axis).equal('configure');
+    });
+  });
+
   describe('the extended verdicts', () => {
     it('should move a lesson to its project and refuse one that came from no single project', async () => {
       // Arrange

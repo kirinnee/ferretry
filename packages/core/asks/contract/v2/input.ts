@@ -190,10 +190,30 @@ export const AnswerInputSchema = z.strictObject({
 });
 export type AnswerInput = z.infer<typeof AnswerInputSchema>;
 
-/** Why an ask closed without an answer. */
-export const CLOSE_REASONS = ['withdrawn', 'superseded', 'source-gone', 'expired', 'dismissed'] as const;
+/**
+ * Why an ask closed without an answer (`approved` / `refused`: its writer closed it because the thing it asked was settled another way,
+ * the yes or the no). The last four are also how an agenda the owner ANSWERED came out ({@link OUTCOME_REASONS}).
+ */
+export const CLOSE_REASONS = [
+  'withdrawn',
+  'superseded',
+  'source-gone',
+  'expired',
+  'dismissed',
+  'approved',
+  'refused',
+  'changes-asked',
+  'not-now',
+] as const;
 export const CloseReasonSchema = z.enum(CLOSE_REASONS);
 export type CloseReason = z.infer<typeof CloseReasonSchema>;
+
+/**
+ * How an agenda the owner ANSWERED came out, said by its raiser once the answer is applied (`close` on an answered agenda): the answer
+ * is the owner's and stays, and so does the time it ended; the reason is what the raiser did with it, so a list can say "approved",
+ * "changes asked" or "not now" and not only "answered". Any other reason on an answered agenda changes nothing.
+ */
+export const OUTCOME_REASONS: readonly CloseReason[] = ['approved', 'refused', 'changes-asked', 'not-now'];
 
 export const CloseInputSchema = z.strictObject({
   reason: CloseReasonSchema,

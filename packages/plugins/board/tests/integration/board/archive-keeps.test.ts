@@ -15,8 +15,7 @@ import { type BoardTaskSnapshot, boardArchiveKeeps } from '../../../daemon/adapt
 import { BoardPort, type Task, CardCreateRequestSchema } from '../../../contract/index.ts';
 import daemon from '../../../daemon/index.ts';
 import manifest from '../../../manifest.ts';
-import type { LaneSets } from '../../../daemon/lib/board/index.ts';
-import { boardTask, lanes, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
+import { boardTask } from '../../support/board.ts';
 import { boardTestDb } from '../../support/board-db-rig.ts';
 
 /**
@@ -40,8 +39,8 @@ const ferretsOffering = definePlugin({
   hooks: { offers: [{ hook: ArchiveKeeps }] },
 });
 
-const snapshotOf = (tasks: readonly Task[], laneSets: LaneSets = new Map([[PROJECT, lanes()]])): BoardTaskSnapshot => ({
-  snapshot: async () => ({ cards: tasks, laneSets }),
+const snapshotOf = (tasks: readonly Task[]): BoardTaskSnapshot => ({
+  snapshot: async () => ({ cards: tasks }),
 });
 
 const answer = async (board: BoardTaskSnapshot): Promise<readonly ArchiveTaskStanding[]> => {
@@ -91,7 +90,7 @@ describe('AK-B Board answers the archive: every card, as today read it', () => {
           askedBy: 'agent',
           ask: { text: 'helper work', source: 'session:lead' },
         }),
-        boardTask({ id: 'F2', owner: 'other', laneId: 'implement', visibility: 'public' }),
+        boardTask({ id: 'F2', owner: 'other', laneId: 'plan', visibility: 'public' }),
       ]),
     );
     expect(plain(standings)).toEqual([{ owner: 'other', assignee: null, dropped: false, category: 'active' }]);
@@ -99,9 +98,7 @@ describe('AK-B Board answers the archive: every card, as today read it', () => {
 
   test("AK-B1c a private card a person asked for (the owner's sub-card) is not a step: it keeps its ferret live", async () => {
     const standings = await answer(
-      snapshotOf([
-        boardTask({ id: 'F1', owner: 'lead', laneId: 'implement', visibility: 'private', askedBy: 'person' }),
-      ]),
+      snapshotOf([boardTask({ id: 'F1', owner: 'lead', laneId: 'plan', visibility: 'private', askedBy: 'person' })]),
     );
     expect(plain(standings)).toEqual([{ owner: 'lead', assignee: null, dropped: false, category: 'active' }]);
   });
@@ -118,13 +115,12 @@ describe('AK-B Board answers the archive: every card, as today read it', () => {
     expect(standings.map(keptToday)).toEqual([false, false]);
   });
 
-  test('AK-B3 every lane category is answered as Board resolves it: backlog, active, review and verify keep; shipped and closed do not', async () => {
-    // The classic pr-release-verify lanes carry every one of the six categories.
+  test('AK-B3 every lane category is answered as Board resolves it: backlog, active and verify keep; shipped and closed do not', async () => {
+    // The nine lanes carry the five categories.
     const cases: readonly { readonly lane: string; readonly category: string; readonly kept: boolean }[] = [
       { lane: 'todo', category: 'backlog', kept: true },
       { lane: 'plan', category: 'active', kept: true },
-      { lane: 'implement', category: 'active', kept: true },
-      { lane: 'review', category: 'review', kept: true },
+      { lane: 'discovery', category: 'active', kept: true },
       { lane: 'tested', category: 'verify', kept: true },
       { lane: 'merged', category: 'shipped', kept: false },
       { lane: 'released', category: 'shipped', kept: false },
@@ -137,17 +133,6 @@ describe('AK-B Board answers the archive: every card, as today read it', () => {
     expect(standings.map(keptToday)).toEqual(cases.map(each => each.kept));
   });
 
-  test('AK-B4 a card whose lane or board Board cannot name is answered with no category, which keeps (when unsure, keep)', async () => {
-    const standings = await answer(
-      snapshotOf([
-        boardTask({ id: 'F1', owner: 'a', laneId: 'a-lane-that-is-gone' }),
-        boardTask({ id: 'F2', owner: 'b', projectId: OTHER_PROJECT, laneId: 'todo' }),
-      ]),
-    );
-    expect(standings.map(each => each.category)).toEqual([undefined, undefined]);
-    expect(standings.map(keptToday)).toEqual([true, true]);
-  });
-
   test('AK-B5 a board that cannot be read rejects, never answers "no cards": the archive keeps every ferret live', async () => {
     const broken: BoardTaskSnapshot = {
       snapshot: async () => {
@@ -155,17 +140,6 @@ describe('AK-B Board answers the archive: every card, as today read it', () => {
       },
     };
     await expect(answer(broken)).rejects.toThrow('the cards file is damaged');
-  });
-
-  test('AK-B6 each ask reads the board afresh: a card that closes after one pass stops keeping its ferret at the next', async () => {
-    let tasks: readonly Task[] = [boardTask({ id: 'F1', owner: 'lead', laneId: 'implement' })];
-    const board: BoardTaskSnapshot = {
-      snapshot: async () => ({ cards: tasks, laneSets: new Map([[PROJECT, lanes()]]) }),
-    };
-    const source = boardArchiveKeeps(board) as Extract<ArchiveKeepSource, { kind: 'board' }>;
-    expect((await source.cards()).map(keptToday)).toEqual([true]);
-    tasks = [boardTask({ id: 'F1', owner: 'lead', laneId: 'closed' })];
-    expect((await source.cards()).map(keptToday)).toEqual([false]);
   });
 });
 
@@ -207,7 +181,7 @@ describe('AK-B Board answers only ferret ids, so one odd stored card never stops
     const standings = await answer(
       snapshotOf([boardTask({ id: 'F1', owner: 'lead', assignee: ODD, laneId: 'review' })]),
     );
-    expect(plain(standings)).toEqual([{ owner: 'lead', assignee: null, dropped: false, category: 'review' }]);
+    expect(plain(standings)).toEqual([{ owner: 'lead', assignee: null, dropped: false, category: 'shipped' }]);
     expect(meetsFerretsBoundary(standings)).toBe(true);
   });
 

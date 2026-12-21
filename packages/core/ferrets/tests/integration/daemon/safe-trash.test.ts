@@ -685,35 +685,43 @@ test('a private trash folder whose batch cannot be created gives a plain refusal
   expect(await readFile(`${f.folder}/clean`, 'utf8')).toBe('committed');
 });
 
-test('collection removes at most 500 entries a run, goes on where the disk stands and never lists children through the work root', async () => {
-  const f = await fresh();
-  await mkdir(`${f.folder}/.fy-trash/${batch}`, { recursive: true, mode: 0o700 });
-  for (let at = 0; at < 1_200; at += 64)
-    await Promise.all(
-      Array.from({ length: Math.min(64, 1_200 - at) }, (_, n) =>
-        writeFile(`${f.folder}/.fy-trash/${batch}/${at + n}`, 'retained'),
-      ),
-    );
-  const root: RootHandle = {
-    ...f.root,
-    entries: async (path, options) => {
-      if (path === `${f.folder}/.fy-trash/${batch}`) throw new Error('collection must not inspect children');
-      return await f.root.entries(path, options);
-    },
-  };
-  const left: number[] = [];
-  for (let run = 0; run < 5; run++) {
-    await withPorts(f, async ports => await ports.collect(), { root, nowMs: () => made + TRASH_MAX_AGE_MS + 1 });
-    const rest = await readdir(`${f.folder}/.fy-trash/${batch}`).catch(() => undefined);
-    if (rest === undefined) break;
-    left.push(rest.length);
-  }
-  expect(left).toHaveLength(2);
-  expect(left[0]!).toBeGreaterThanOrEqual(700);
-  expect(left[0]!).toBeLessThan(1_200);
-  expect(left[1]!).toBeLessThan(left[0]! - 400);
-  await expect(readdir(`${f.folder}/.fy-trash/${batch}`)).rejects.toMatchObject({ code: 'ENOENT' });
-});
+// This case does real disk work, not a pause: it writes 1 200 files and then collects them over several runs. That takes a
+// fraction of a second on a quiet disk and many seconds on a busy server, so it gets an honest ceiling instead of bun's 5 s default.
+const COLLECTION_RUN_TIMEOUT_MS = 60_000;
+
+test(
+  'collection removes at most 500 entries a run, goes on where the disk stands and never lists children through the work root',
+  async () => {
+    const f = await fresh();
+    await mkdir(`${f.folder}/.fy-trash/${batch}`, { recursive: true, mode: 0o700 });
+    for (let at = 0; at < 1_200; at += 64)
+      await Promise.all(
+        Array.from({ length: Math.min(64, 1_200 - at) }, (_, n) =>
+          writeFile(`${f.folder}/.fy-trash/${batch}/${at + n}`, 'retained'),
+        ),
+      );
+    const root: RootHandle = {
+      ...f.root,
+      entries: async (path, options) => {
+        if (path === `${f.folder}/.fy-trash/${batch}`) throw new Error('collection must not inspect children');
+        return await f.root.entries(path, options);
+      },
+    };
+    const left: number[] = [];
+    for (let run = 0; run < 5; run++) {
+      await withPorts(f, async ports => await ports.collect(), { root, nowMs: () => made + TRASH_MAX_AGE_MS + 1 });
+      const rest = await readdir(`${f.folder}/.fy-trash/${batch}`).catch(() => undefined);
+      if (rest === undefined) break;
+      left.push(rest.length);
+    }
+    expect(left).toHaveLength(2);
+    expect(left[0]!).toBeGreaterThanOrEqual(700);
+    expect(left[0]!).toBeLessThan(1_200);
+    expect(left[1]!).toBeLessThan(left[0]! - 400);
+    await expect(readdir(`${f.folder}/.fy-trash/${batch}`)).rejects.toMatchObject({ code: 'ENOENT' });
+  },
+  COLLECTION_RUN_TIMEOUT_MS,
+);
 
 test('a stop in the middle ends collection cleanly between two entries and the next run goes on', async () => {
   const f = await fresh();

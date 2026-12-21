@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import type { Task, TaskId, TaskResponse, TaskStartResponse, TaskView } from '../../../contract/index.ts';
 import should from 'should';
-import { KeyedSerial } from '../../../daemon/lib/lanes/serial.ts';
+import { KeyedSerial } from '../../../daemon/lib/projects/serial.ts';
 import {
   BoardError,
   TaskStartRefused,
@@ -10,7 +10,7 @@ import {
   type NewFerretOnTask,
   type StartOnTaskPorts,
 } from '../../../daemon/lib/board/index.ts';
-import { boardTask, lanes, OTHER_PROJECT, PROJECT } from './support.ts';
+import { boardTask, OTHER_PROJECT, PROJECT } from './support.ts';
 
 const ID = 'F1' as TaskId;
 const OWNER = { kind: 'owner' } as const;
@@ -21,7 +21,7 @@ const FOLDERS: Readonly<Record<string, string>> = { [PROJECT]: '/work/board', [O
  * is alive, holds the task as its focus, and is the task's assignee.
  */
 const world = (initial: Partial<Task> = {}, overrides: Partial<StartOnTaskPorts> = {}) => {
-  let current = boardTask({ id: 'F1', laneId: 'todo', ...initial });
+  let current = boardTask({ id: 'F1', laneId: 'new', ...initial });
   const alive = new Map<string, TaskId | null>();
   const wedged = new Map<string, TaskId | null>();
   const started: NewFerretOnTask[] = [];
@@ -29,7 +29,7 @@ const world = (initial: Partial<Task> = {}, overrides: Partial<StartOnTaskPorts>
   const stopped: { ferret: string; reason: string }[] = [];
   const kept = new Map<string, TaskStartResponse>();
   const ports: StartOnTaskPorts = {
-    card: async () => ({ card: current, laneSet: lanes(current.projectId) }) as unknown as TaskResponse,
+    card: async () => ({ card: current, laneSet: undefined /*LANES*/ }) as unknown as TaskResponse,
     folderOf: async row => FOLDERS[row.projectId],
     live: async () => new Map(alive),
     stuck: async () => new Map(wedged),
@@ -38,7 +38,7 @@ const world = (initial: Partial<Task> = {}, overrides: Partial<StartOnTaskPorts>
       started.push(request);
       await Promise.resolve();
       const ferret = `new-${started.length}`;
-      current = { ...current, assignee: ferret, laneId: 'plan' };
+      current = { ...current, assignee: ferret, laneId: 'spec' };
       alive.set(ferret, request.card.id);
       return { ferret, status: 'started' };
     },
@@ -68,7 +68,7 @@ const world = (initial: Partial<Task> = {}, overrides: Partial<StartOnTaskPorts>
 describe('starting a ferret on a card', () => {
   it('should start a NEW ferret on the card, with the card as its brief, and say which one', async () => {
     // Arrange
-    const { ports, started } = world({ assignee: 'gone', laneId: 'implement' });
+    const { ports, started } = world({ assignee: 'gone', laneId: 'doing' });
 
     // Act
     const result = await startOnTask(ports, ID, OWNER);
@@ -110,7 +110,7 @@ describe('starting a ferret on a card', () => {
 
   it('should start it in the folder of the project the card was refiled to, not the one it began in', async () => {
     // Arrange
-    const { ports, started } = world({ projectId: OTHER_PROJECT, laneId: 'todo' });
+    const { ports, started } = world({ projectId: OTHER_PROJECT, laneId: 'new' });
 
     // Act
     await startOnTask(ports, ID, OWNER);
@@ -146,7 +146,7 @@ describe('starting a ferret on a card', () => {
 
   it('should refuse a closed card, and a dropped one, and start nothing', async () => {
     // Arrange
-    const closedTask = world({ laneId: 'closed' });
+    const closedTask = world({ laneId: 'done' });
     const droppedTask = world({ dropped: { at: '2026-10-30T10:00:00.000Z', reason: 'no' } });
 
     // Act
@@ -155,8 +155,8 @@ describe('starting a ferret on a card', () => {
 
     // Assert
     should((closed as BoardError).code).equal('invalid');
-    should((closed as BoardError).message).equal('This task was closed; reopen it first.');
-    should((dropped as BoardError).message).equal('This task was closed; reopen it first.');
+    should((closed as BoardError).message).equal('This task is finished: a finished task is not started again.');
+    should((dropped as BoardError).message).equal('This task is finished: a finished task is not started again.');
     should(closedTask.started).eql([]);
     should(droppedTask.started).eql([]);
   });
@@ -165,20 +165,20 @@ describe('starting a ferret on a card', () => {
     // Arrange
     const { ports, started, edit } = world();
     const first = await startOnTask(ports, ID, OWNER);
-    edit({ assignee: null, laneId: 'closed', dropped: { at: '2026-10-30T10:00:00.000Z', reason: 'no' } });
+    edit({ assignee: null, laneId: 'done', dropped: { at: '2026-10-30T10:00:00.000Z', reason: 'no' } });
 
     // Act
     const stale = await startOnTask(ports, ID, OWNER).catch((error: unknown) => error);
 
     // Assert
     should(first.started).be.true();
-    should((stale as BoardError).message).equal('This task was closed; reopen it first.');
+    should((stale as BoardError).message).equal('This task is finished: a finished task is not started again.');
     should(started).have.length(1);
   });
 
   it('should answer a card a live ferret holds with that ferret, and start nothing', async () => {
     // Arrange
-    const { ports, started, alive } = world({ assignee: 'worker', laneId: 'implement' });
+    const { ports, started, alive } = world({ assignee: 'worker', laneId: 'doing' });
     alive.set('worker', ID);
 
     // Act
@@ -191,8 +191,8 @@ describe('starting a ferret on a card', () => {
 
   it("should answer a card with no assignee its live owner's ferret holds, unless it is unclaimed in the backlog", async () => {
     // Arrange
-    const working = world({ owner: 'lead', assignee: null, laneId: 'implement' });
-    const backlog = world({ owner: 'lead', assignee: null, laneId: 'todo' });
+    const working = world({ owner: 'lead', assignee: null, laneId: 'spec' });
+    const backlog = world({ owner: 'lead', assignee: null, laneId: 'new' });
     working.alive.set('lead', null);
     backlog.alive.set('lead', null);
 
@@ -220,7 +220,7 @@ describe('starting a ferret on a card', () => {
 
   it('should start a new ferret when the assignee is gone and no live ferret has the card', async () => {
     // Arrange
-    const { ports, alive } = world({ assignee: 'gone', laneId: 'implement' });
+    const { ports, alive } = world({ assignee: 'gone', laneId: 'doing' });
     alive.set('other', 'F9' as TaskId);
 
     // Act
@@ -331,7 +331,7 @@ describe('starting a ferret on a card', () => {
     const failure = await startOnTask(ports, ID, OWNER).catch((error: unknown) => error);
 
     // Assert
-    should((failure as BoardError).message).equal('This task was closed; reopen it first.');
+    should((failure as BoardError).message).equal('This task is finished: a finished task is not started again.');
     should(stopped).have.length(1);
     should(stopped[0]?.ferret).equal('late');
   });
@@ -342,7 +342,7 @@ describe('starting a ferret on a card', () => {
       {},
       {
         start: async () => {
-          edit({ assignee: 'late', laneId: 'plan' });
+          edit({ assignee: 'late', laneId: 'spec' });
           edit({ dropped: { at: '2026-10-30T10:00:00.000Z', reason: 'no' } });
           return { ferret: 'late', status: 'started' };
         },
@@ -353,7 +353,7 @@ describe('starting a ferret on a card', () => {
     const failure = await startOnTask(ports, ID, OWNER).catch((error: unknown) => error);
 
     // Assert
-    should((failure as BoardError).message).equal('This task was closed; reopen it first.');
+    should((failure as BoardError).message).equal('This task is finished: a finished task is not started again.');
     should(stopped.map(entry => entry.ferret)).eql(['late']);
   });
 
@@ -363,7 +363,7 @@ describe('starting a ferret on a card', () => {
       {},
       {
         start: async () => {
-          edit({ assignee: 'late', laneId: 'closed' });
+          edit({ assignee: 'late', laneId: 'done' });
           return { ferret: 'late', status: 'started' };
         },
       },
@@ -373,7 +373,7 @@ describe('starting a ferret on a card', () => {
     const failure = await startOnTask(ports, ID, OWNER).catch((error: unknown) => error);
 
     // Assert
-    should((failure as BoardError).message).equal('This task was closed; reopen it first.');
+    should((failure as BoardError).message).equal('This task is finished: a finished task is not started again.');
     should(stopped.map(entry => entry.ferret)).eql(['late']);
   });
 
@@ -412,7 +412,7 @@ describe('starting a ferret on a card', () => {
           const ferret = `w${attempts}`;
           panes.add(ferret);
           most = Math.max(most, panes.size);
-          edit({ assignee: ferret, laneId: 'plan' });
+          edit({ assignee: ferret, laneId: 'spec' });
           return attempts === 1 ? { ferret, status: 'failed', reason: 'settle threw' } : { ferret, status: 'started' };
         },
         stop: async ferret => {
@@ -441,7 +441,7 @@ describe('starting a ferret on a card', () => {
       {
         start: async () => {
           attempts += 1;
-          edit({ assignee: 'stuck', laneId: 'plan' });
+          edit({ assignee: 'stuck', laneId: 'spec' });
           return { ferret: 'stuck', status: 'failed', reason: 'settle threw' };
         },
         stop: async () => {
@@ -518,7 +518,7 @@ describe('starting a ferret on a card', () => {
         start: async () => {
           attempts += 1;
           if (attempts === 1) return { ferret: 'dead', status: 'failed', reason: 'no window' };
-          edit({ assignee: 'ok', laneId: 'plan' });
+          edit({ assignee: 'ok', laneId: 'spec' });
           return { ferret: 'ok', status: 'started' };
         },
       },
@@ -597,7 +597,7 @@ describe('the brief of a ferret started on a card', () => {
     });
 
     // Act
-    const brief = startOnTaskBrief(row as unknown as TaskView, lanes(), 'fy');
+    const brief = startOnTaskBrief(row as unknown as TaskView, 'fy');
 
     // Assert
     should(brief).containEql('Summary:\nStore the board');
@@ -627,7 +627,7 @@ describe('the brief of a ferret started on a card', () => {
     });
 
     // Act
-    const brief = startOnTaskBrief(row as unknown as TaskView, lanes(), 'fy');
+    const brief = startOnTaskBrief(row as unknown as TaskView, 'fy');
 
     // Assert
     should(brief).containEql('Clarified, verbatim (owner):\nonly the phone layout');
@@ -639,7 +639,7 @@ describe('the brief of a ferret started on a card', () => {
     const row = boardTask();
 
     // Act
-    const brief = startOnTaskBrief(row as unknown as TaskView, lanes(), 'fy', {
+    const brief = startOnTaskBrief(row as unknown as TaskView, 'fy', {
       repos: [
         { repo: 'o/r', base: 'feature/a' },
         { repo: 'o/s', base: null },
@@ -660,7 +660,7 @@ describe('the brief of a ferret started on a card', () => {
 
   it('should say nothing of merging when the spec names no repo and nothing is stacked', () => {
     // Arrange / Act
-    const brief = startOnTaskBrief(boardTask() as unknown as TaskView, lanes(), 'fy');
+    const brief = startOnTaskBrief(boardTask() as unknown as TaskView, 'fy');
 
     // Assert
     should(brief).not.containEql('Where it merges');
@@ -668,7 +668,7 @@ describe('the brief of a ferret started on a card', () => {
 
   it('should leave out a section the card does not have', () => {
     // Arrange / Act
-    const brief = startOnTaskBrief(boardTask() as unknown as TaskView, lanes(), 'fy');
+    const brief = startOnTaskBrief(boardTask() as unknown as TaskView, 'fy');
 
     // Assert
     should(brief).not.containEql('Why it exists:');

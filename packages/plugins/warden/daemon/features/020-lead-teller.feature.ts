@@ -41,8 +41,8 @@ function register({
           sourceRef: notice.sourceRef,
           subject: notice.subject,
           why: await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(notice.why)),
-          context: 'A ferret died, or could not be moved, and no live autonomous lead could receive this notice.',
-          howToResolve: 'Nothing to answer. The commands above are yours to run if you want to act on it.',
+          context: 'Warden could not deliver this notice to a live autonomous lead.',
+          howToResolve: 'Nothing to answer. Read the notice before deciding whether to act on it.',
         })
       ).write,
     ownerItemExists: async key =>

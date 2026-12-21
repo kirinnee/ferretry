@@ -22,7 +22,6 @@ import {
   NO_BOARD_FILTERS,
   PHONE_PAGE,
 } from '../lib/board-model.ts';
-import { UNPLACED_LANE } from '../lib/board-phone.ts';
 import { ferretNamer } from '../lib/board-present.ts';
 import {
   archivePage,
@@ -194,7 +193,7 @@ export function BoardPage({
   const pageScope = useMemo(
     () => ({
       limit: phone ? PHONE_PAGE : DESKTOP_PAGE,
-      ...(phone && atLane !== null && atLane !== UNPLACED_LANE ? { laneIds: [atLane] } : {}),
+      ...(phone && atLane !== null ? { laneIds: [atLane] } : {}),
     }),
     [phone, atLane],
   );
@@ -356,8 +355,8 @@ export function BoardPage({
     [filters, pinProject, setFilters],
   );
   const hideClosed = filters.state === 'open';
-  // Every board read is a Work board (the nine lanes): its last lane is Done, and the header says so.
-  const finished = model.groups.length > 0 && model.groups.every(group => group.work) ? 'done' : 'closed';
+  // Every board is a Work board (the nine lanes): its last lane is Done, and the header says so.
+  const finished = 'done';
   const reading = board.status === 'loading' || board.status === 'idle';
   const failed = board.status === 'error';
 

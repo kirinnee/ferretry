@@ -1,11 +1,9 @@
 /**
- * THE DONE CHECK (Warden › Lifecycle, cases 5 and 6): a ferret that finished and never said so, and a reviewer that
- * idles after its review is in.
+ * THE DONE CHECK (Warden › Lifecycle, case 5): a ferret that finished and never said so.
  *
  * ═══ WHAT IT DOES ═══
  *
- * A ferret idles at its prompt AND its task shows it finished (a PR merged AFTER the task was last sent back, or the task is
- * closed, or — for a reviewer — the task is in Review with a document linked) → asked once "are you done?"; no reply in
+ * A ferret idles at its prompt AND its task shows it finished (a PR of the task is merged, or the task is closed) → asked once "are you done?"; no reply in
  * 10 minutes → stopped (a normal stop: its session and work folder stay as they are) and its lead is told once.
  *
  * ═══ NO PROOF MEANS NO STOP ═══
@@ -14,13 +12,8 @@
  * which asks the check again inside the ferret's own queue: the same launch (the runner handle), the same idle turn, a
  * complete roster, a positive fresh idle prompt, the same task evidence and the owner's setting still on.
  *
- * The task evidence is Board's current-work reading, not "a PR once merged": a merge from before the task was sent back is
- * spent; a PR that is open, of unknown state or closed unmerged (a cached closed state cannot be proved still current)
- * refuses; a task whose lane or history cannot be read in full refuses.
- *
- * GAP (declared): Board records WHO linked a document and WHEN only as events in a history WINDOW, and it names no review
- * result and no PR "under review". So a reviewer is not stopped on sight: it takes the same ask-once, ten-minute path as any
- * idle ferret, and a reviewer whose task links an open PR is never stopped by this check.
+ * The task evidence is Board's current-work reading: a PR that is open, of unknown state or closed unmerged (a cached
+ * closed state cannot be proved still current) refuses.
  *
  * ═══ WHEN IT DOES NOTHING (every one is a test) ═══
  *
@@ -59,23 +52,16 @@ export const DONE_MAX_STOPS_PER_LOOK = 2;
 export const DONE_ASK_MESSAGE =
   'Are you done? If yes, run fy signal done "<result>"; if not, say what you are waiting on.';
 
-/** What the rule reads of a task: its lane's category, its PRs and what Board last said of sending it back. */
+/** What the rule reads of a task: its lane's category and its PRs. */
 export interface DoneTask {
   readonly id: string;
-  /** The category of the lane it sits in; `undefined` when the lane is not known. */
-  readonly category: 'backlog' | 'active' | 'review' | 'shipped' | 'verify' | 'closed' | undefined;
+  readonly category: 'backlog' | 'active' | 'shipped' | 'verify' | 'closed';
   readonly prs: readonly {
     readonly number: number;
     readonly state: 'unknown' | 'open' | 'closed' | 'merged';
     /** When it merged (ms); `undefined` when it has not, or GitHub did not say. */
     readonly mergedAtMs?: number | undefined;
   }[];
-  /** When a person or a ferret last sent the task back (ms); `undefined` when never. */
-  readonly sentBackAtMs?: number | undefined;
-  /** A document is linked on the task. */
-  readonly docLinked: boolean;
-  /** Whether the lane and the history were read in full: an incomplete reading refuses. */
-  readonly complete: boolean;
 }
 
 /** Everything the rule reads of one ferret, as data. */
@@ -88,8 +74,6 @@ export interface DoneFerret {
   readonly handle: string | undefined;
   readonly state: 'starting' | 'working' | 'idle' | 'stopped';
   readonly mode: 'auto' | 'interactive';
-  /** Started for a review (`purpose: review`). */
-  readonly reviewer: boolean;
   readonly waiting: boolean;
   /** When declared long work ends, as declared. */
   readonly workingUntil?: string;
@@ -126,23 +110,17 @@ export const idleLongEnough = (idleSince: string | undefined, nowMs: number): bo
 };
 
 /** What the task shows, as a suspect, or why it shows nothing. */
-function taskVerdict(task: DoneTask, reviewer: boolean): DoneVerdict {
-  if (!task.complete || task.category === undefined)
-    return refuse('its task’s lane or history could not be read in full');
+function taskVerdict(task: DoneTask): DoneVerdict {
   // A PR that can still change what the task is for, or a closed one whose state cannot be proved current.
   if (task.prs.some(pr => pr.state === 'open' || pr.state === 'unknown')) return refuse('its task has an open PR');
   if (task.prs.some(pr => pr.state === 'closed'))
     return refuse('a PR of its task is closed and cannot be proved still closed');
-  // Board's own rule (`mergedBefore`): a merge at or before the last send-back is spent.
   const current = task.prs
     .filter(pr => pr.state === 'merged' && pr.mergedAtMs !== undefined)
-    .filter(pr => task.sentBackAtMs === undefined || (pr.mergedAtMs ?? 0) > task.sentBackAtMs)
     .sort((a, b) => (b.mergedAtMs ?? 0) - (a.mergedAtMs ?? 0))[0];
   if (current !== undefined)
     return { suspect: { key: `${task.id}:pr:${current.number}`, text: `its PR #${current.number} is merged` } };
   if (task.category === 'closed') return { suspect: { key: `${task.id}:closed`, text: 'its task is closed' } };
-  if (reviewer && task.category === 'review' && task.docLinked)
-    return { suspect: { key: `${task.id}:review`, text: 'its task is in Review with a document linked' } };
   return refuse('its task is still open');
 }
 
@@ -163,7 +141,7 @@ export function doneVerdict(ferret: DoneFerret, nowMs: number): DoneVerdict {
   if (ferret.pending !== 'none') return refuse('a message to it is unread or queued, or could not be read');
   if (ferret.held !== undefined) return refuse(ferret.held);
   if (ferret.task === undefined) return refuse('it has no task that could be read');
-  return taskVerdict(ferret.task, ferret.reviewer);
+  return taskVerdict(ferret.task);
 }
 
 // ── the durable episode ──────────────────────────────────────────────────────────────────────────────────────────

@@ -1,3 +1,4 @@
+import { realClock } from '../support/clock.ts';
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { Redaction } from '@ferretry/kernel/contract';
 import { TranscriptFiles } from '../../daemon/adapters/transcripts.ts';
@@ -61,12 +62,12 @@ describe('finding 3: a registered secret the agent echoes never reaches the pers
     const hide: Redaction = {
       read: async fn => await fn({ text: (value: string) => value.split(LOGIN).join('[vault]') } as never),
     };
-    const files = new TranscriptFiles(state as never, hide);
+    const files = new TranscriptFiles(realClock, state as never, hide);
     const record = { v: 1, at: 'then', kind: 'assistant', text: LOGIN } as never;
     await Promise.all([files.append('a', [record]), files.append('a', [record])]);
     expect(JSON.stringify(appended)).not.toContain(LOGIN);
     expect(appended).toHaveLength(2);
-    const broken = new TranscriptFiles(state as never, {
+    const broken = new TranscriptFiles(realClock, state as never, {
       read: async () => {
         throw new Error('the vault is closed');
       },

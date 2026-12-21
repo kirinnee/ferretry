@@ -4,9 +4,17 @@ import { githubRoutesDeclaration } from './manifest/github.ts';
 import { publicInstallRoutesDeclaration } from './manifest/public-install.ts';
 import { siteRoutesDeclaration } from './manifest/sites.ts';
 import { linkOpenRoutesDeclaration } from './manifest/link-open.ts';
+import { pullsRoutesDeclaration } from './manifest/pulls.ts';
 import { Credentials, GatePort } from '@ferretry/core-gate/contract';
 import { VaultPort, SealedDocumentsPort } from '@ferretry/core-vault/contract';
-import { RegistryLinkKeys, RegistryInstallPrefs, RegistryFindIndexState, RegistrySites } from './contract/storage.ts';
+import {
+  RegistryLinkKeys,
+  RegistryInstallPrefs,
+  RegistryFirstSeen,
+  RegistryFindIndexState,
+  RegistryPulls,
+  RegistrySites,
+} from './contract/storage.ts';
 import { RegistryConfigFile } from './contract/config.ts';
 import { defineState, SessionModes } from '@ferretry/kernel/contract';
 import { definePlugin, memberRoute, panel, route, screen, verb } from '@ferretry/kernel/manifest';
@@ -97,6 +105,7 @@ export default definePlugin({
       ...publicInstallRoutesDeclaration,
       ...siteRoutesDeclaration,
       ...linkOpenRoutesDeclaration,
+      ...pullsRoutesDeclaration,
       route('POST /v1/registry-installs/machine/preview', {
         naturallyIdempotent: 'only holds a bounded, expiring review for its caller; it never applies any part',
         minimum: 'operator',
@@ -936,6 +945,8 @@ export default definePlugin({
       defineState({ name: 'member-unlocks', path: 'member-unlocks.json', store: 'json', format: 1 }),
       defineState({ name: 'installs', path: 'installs.json', store: 'json', format: 1 }),
       RegistryInstallPrefs,
+      RegistryFirstSeen,
+      RegistryPulls,
       RegistryFindIndexState,
     ],
     readModels: ['installs'],

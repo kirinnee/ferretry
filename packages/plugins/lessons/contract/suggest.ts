@@ -38,3 +38,25 @@ export const AgentLessonToolResultSchema = z.strictObject({
   outcome: z.enum(['filed', 'merged', 'previously-rejected']),
 });
 export type AgentLessonToolResult = z.infer<typeof AgentLessonToolResultSchema>;
+
+/**
+ * A PERSON FILES A LESSON FROM EVIDENCE (`POST /v1/lessons/proposals/from-evidence`): the Context view's "Suggest lesson".
+ * The rule is the person's own words (the view only pre-fills it, and they edit it before sending); the evidence names the
+ * turns that showed it, as ferret and turn, never as text. It creates a PROPOSAL on the board and nothing else: accepting
+ * and applying it stay the separate acts `docs/learning.md` demands. A ferret cannot call it.
+ */
+export const LESSONS_FROM_EVIDENCE_PATH = '/v1/lessons/proposals/from-evidence' as const;
+export const LESSON_EVIDENCE_MAX = 8;
+
+export const ProposalFromEvidenceRequestSchema = z.strictObject({
+  /** The ferret whose page the person was on: the lesson is filed against it, and a `repo` lesson belongs to its project. */
+  ferretId: z.string().min(1).max(128),
+  rule: z.string().trim().min(1).max(LESSON_RULE_MAX_CHARS),
+  scope: ProposalCategorySchema,
+  evidence: z
+    .array(
+      z.strictObject({ ferretId: z.string().min(1).max(128), turn: z.number().int().nonnegative().max(1_000_000) }),
+    )
+    .max(LESSON_EVIDENCE_MAX),
+});
+export type ProposalFromEvidenceRequest = z.infer<typeof ProposalFromEvidenceRequestSchema>;

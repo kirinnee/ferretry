@@ -53,6 +53,8 @@ export interface TailEntry {
   readonly atMs: number;
   /** Where in the source this record ENDS: a restarted reader resumes from the newest row's (see `resume` in reader.ts). */
   readonly sourceOffset: number;
+  /** Where this record's own line sits in its transcript (the file's identity, or none, and where the line STARTS): what a search hit or a fork names. */
+  readonly place?: { readonly identity?: string; readonly start: number };
   /** This record starts a new epoch (the tail was rebuilt): its version is `{ epoch + 1, 1 }`. */
   readonly newEpoch?: true;
   /** The ferret's registers and the translator's cursors as JSON text, saved with this batch; the newest given in a batch wins. */
@@ -108,8 +110,8 @@ const OPEN_VIEW = `INSERT OR IGNORE INTO tail_view (ferret, epoch, v, registers,
 const NEW_EPOCH = `UPDATE tail_view SET epoch = epoch + 1, v = 0 WHERE ferret = ?
   AND NOT EXISTS (SELECT 1 FROM tail_log WHERE ferret = ? AND record_id = ?)`;
 // The version is chosen HERE, from the head, so a duplicate (ignored by the unique `record_id`) never leaves a hole.
-const INSERT_RECORD = `INSERT INTO tail_log (ferret, epoch, v, record_id, kind, body, size, at, src_offset)
-  SELECT ferret, epoch, v + 1, ?, ?, ?, ?, ?, ? FROM tail_view WHERE ferret = ?
+const INSERT_RECORD = `INSERT INTO tail_log (ferret, epoch, v, record_id, kind, body, size, at, src_offset, src_identity, src_start)
+  SELECT ferret, epoch, v + 1, ?, ?, ?, ?, ?, ?, ?, ? FROM tail_view WHERE ferret = ?
   ON CONFLICT (ferret, record_id) DO NOTHING`;
 // The head moves only when the row above went in: its next version is there.
 const ADVANCE = `UPDATE tail_view SET v = v + 1, bytes = bytes + ? WHERE ferret = ?
@@ -183,6 +185,8 @@ export function batchOf(entries: readonly TailEntry[]): {
         size,
         entry.atMs,
         entry.sourceOffset,
+        entry.place?.identity ?? '',
+        entry.place?.start ?? 0,
         ferret,
       ],
     });

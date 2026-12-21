@@ -587,12 +587,28 @@ describe('structured questions: the form seam and the asked-question file', () =
     expect(await f.seam.form!.paste('x')).toEqual({ ok: false, error: { refused: 'plugin_unavailable' } });
   });
 
+  test('the form answers the model-switch confirm through the runner, for the requested model, and refuses as every write does', async () => {
+    const f = await running();
+    expect(await f.seam.form!.answerModelSwitch!('sonnet-5-5')).toEqual({ ok: true, value: 'absent' });
+    f.runner.modelSwitchOutcome = 'answered';
+    expect(await f.seam.form!.answerModelSwitch!('sonnet-5-5')).toEqual({ ok: true, value: 'answered' });
+    expect(f.runner.modelSwitchAnswers).toEqual([
+      { handle: f.handle, requested: 'sonnet-5-5' },
+      { handle: f.handle, requested: 'sonnet-5-5' },
+    ]);
+    f.runner.fail = { kind: 'held', code: 'input_pending' };
+    expect(await f.seam.form!.answerModelSwitch!('x')).toEqual({ ok: false, error: { refused: 'input_pending' } });
+    (f.runner as { answerModelSwitch?: unknown }).answerModelSwitch = undefined;
+    expect(await f.seam.form!.answerModelSwitch!('x')).toEqual({ ok: false, error: { refused: 'plugin_unavailable' } });
+  });
+
   test('a ferret that stopped since has no pane for the form', async () => {
     const f = await running();
     await f.service.stop(f.id, 'now');
     expect(await f.seam.form!.key('Enter')).toEqual({ ok: false, error: { refused: 'no_pane' } });
     expect(await f.seam.form!.paste('x')).toEqual({ ok: false, error: { refused: 'no_pane' } });
     expect(await f.seam.form!.pickerKey!('3')).toEqual({ ok: false, error: { refused: 'no_pane' } });
+    expect(await f.seam.form!.answerModelSwitch!('x')).toEqual({ ok: false, error: { refused: 'no_pane' } });
     expect(await f.seam.form!.capture()).toEqual({ ok: false, error: { refused: 'no_pane' } });
     expect(f.runner.formKeys).toEqual([]);
   });

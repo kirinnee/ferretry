@@ -184,6 +184,7 @@ const SWEEP: readonly Entry[] = [
   ['access', 'push.json', false],
   ['access', 'pairing-redirects', true],
   ['mcp', 'oauth-secrets.json', false],
+  ['proxies', 'worker-approvals.json', false],
   ['conversation', 'message-token.key', false],
   ['create', 'spend-decisions.jsonl', false],
   ['create', 'ledger.jsonl', false],

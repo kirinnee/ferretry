@@ -4,11 +4,13 @@ import type { WardenApi } from '../subsystem-types.ts';
 
 function register({
   late,
-}: Pick<WardenContext, never> & {
+  launches,
+}: Pick<WardenContext, 'launches'> & {
   readonly late: Pick<WardenBindings, 'liveness' | 'stopCheck' | 'loop' | 'service'>;
 }) {
   const port: Partial<WardenApi> = {
     launched: ferret => {
+      launches.launched(ferret);
       late.liveness.launched(ferret);
       late.stopCheck.launched(ferret);
       // Durable too, so an episode begun on an earlier launch is never acted on after a restart: counted inside the sweep chain.

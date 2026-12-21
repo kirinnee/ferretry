@@ -6,6 +6,7 @@
  *
  * EVERY WRITE IS THE OWNER'S: a ferret is refused before the body is read (S77, I176).
  */
+import type { AccountsHealth } from '../../contract/routes/health.ts';
 import { createHash } from 'node:crypto';
 import {
   CAPABILITIES,
@@ -60,6 +61,7 @@ import {
   PutAccountRequestSchema,
   PutSignInRequestSchema,
   RemovedTwoFactorKeySchema,
+  GeneratePasswordRequestSchema,
   RenameAccountRequestSchema,
   type RecipeStep,
   type SignInId,
@@ -85,7 +87,8 @@ import {
   AccountSwitchUnknown,
   AccountSwitchArchived,
 } from '../lib/account-defaults.ts';
-import { type AccountDirectory, type AccountListing, type AccountVault, LoginEntryError } from '../lib/accounts.ts';
+import type { AccountVault } from '../lib/account-vault.ts';
+import { type AccountDirectory, type AccountListing, LoginEntryError } from '../lib/accounts.ts';
 import { parseBody } from '../lib/body.ts';
 import { resolveIdentity, signInTrees } from '../lib/identity-graph.ts';
 import { IdentityLinkError, identityLinkRows } from '../lib/identity-links.ts';
@@ -124,6 +127,7 @@ export interface RecipeMasking {
 
 /** Everything these routes need, already built. */
 export interface AccountRoutesDeps {
+  readonly health?: { read(): Promise<AccountsHealth> };
   /** Management only: it seals and never opens. */
   readonly accounts: AccountDirectory;
   readonly recipes?: RecipeMasking & {
@@ -503,6 +507,10 @@ export function accountRoutes(deps: AccountRoutesDeps) {
         q: call.request.query.get('q')?.[0] ?? '',
       });
     },
+    'GET /v1/accounts/health': owned('see account health', async () => {
+      if (deps.health === undefined) throw new ApiError(503, 'Account health is unavailable.', 'health_unavailable');
+      return await deps.health.read();
+    }),
     'GET /v1/accounts/hint': async (call: Call) =>
       jsonResponse(await accountHint(deps, call.request.query.get('site')?.[0] ?? '', callingSession(call))),
     // WHERE EACH ACCOUNT LIVES (W-124 U8): the graph's edges joined to their sign-ins. The owner's view, like the listing it
@@ -663,6 +671,17 @@ export function accountRoutes(deps: AccountRoutesDeps) {
       const id = pathAccountId(call);
       return await accounts.putAccount(id, await parseBody(call.request, PutAccountRequestSchema));
     }),
+    // A PASSWORD MADE IN THIS DAEMON (W4-1a): sealed as the account's current one, the old one kept in history. The answer is its
+    // length and whether a site rule shaped it: the value never leaves the vault. A ferret is refused before the body is read.
+    'POST /v1/accounts/:id/password/generate': owned('make a new password', async call => {
+      const id = pathAccountId(call);
+      return await accounts.generatePassword(id, await parseBody(call.request, GeneratePasswordRequestSchema));
+    }),
+    // WHEN EACH OLD PASSWORD WAS REPLACED and who used this one, where and when: names and times, never a value.
+    'GET /v1/accounts/:id/history': owned(
+      'see the history of an account',
+      async call => await accounts.historyOf(pathAccountId(call)),
+    ),
     // ARCHIVE (W3-1): hides the account from ferrets and the default list. Only ever narrows, so no passkey; the switch is
     // stepped down first so no path leaves it Use automatically. Unarchive returns it to Ask first and refuses if that
     // step-down cannot be written: it must never come back automatic.

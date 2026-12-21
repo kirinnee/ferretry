@@ -4,7 +4,7 @@
  * Three measures for the conversation's TEXT COLUMN — the transcript's messages
  * and the composer under them, which always share one width and one pair of
  * edges: Compact (720px), 1200px, and Full (the pane). The pane, its tab strip
- * and the scroller never narrow. All three are maximums, so in a pane narrower
+ * and the scroller never narrow. Full is the default, so the chat has no side margin; Compact and 1200px are narrower columns you choose. All three are maximums, so in a pane narrower
  * than a measure they look the same; the preview beside the radios still moves,
  * which is what stops a mode chosen on a phone looking like a dead control.
  *
@@ -33,7 +33,7 @@ export const CHAT_WIDTH_OPTIONS: readonly ChatWidthOption[] = [
   {
     id: 'readable',
     label: 'Compact',
-    description: 'Default. A 720px column, centred — easiest to read.',
+    description: 'A 720px column, centred — easiest to read. Choose it to keep the chat narrow.',
   },
   {
     id: 'balanced',
@@ -43,14 +43,14 @@ export const CHAT_WIDTH_OPTIONS: readonly ChatWidthOption[] = [
   {
     id: 'full',
     label: 'Full',
-    description: 'The whole width of the conversation pane.',
+    description: 'Default. The whole width of the conversation pane, with no side margin.',
   },
 ];
 
 const PREVIEW_LABEL: Readonly<Record<ChatWidth, string>> = {
-  readable: 'Compact · 720px · default',
+  readable: 'Compact · 720px',
   balanced: '1200px · room for code',
-  full: 'Full · the whole pane',
+  full: 'Full · the whole pane · default',
 };
 
 const ACTIVE_EXPLANATION: Readonly<Record<ChatWidth, string>> = {
@@ -116,9 +116,9 @@ export function ChatWidthControl({ value, onChange }: ChatWidthControlProps) {
 }
 
 const WIDTH_HINT: Readonly<Record<ChatWidth, string>> = {
-  readable: 'Compact — a 720px column, centred',
+  readable: 'Compact — a 720px column, centred (you chose this)',
   balanced: '1200px — room for code and wide tables',
-  full: 'Full — the whole conversation pane',
+  full: 'Full — the whole conversation pane (default)',
 };
 
 /**

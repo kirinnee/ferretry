@@ -8,6 +8,7 @@
  *   auto       Use automatically as the daemon reads it once the account's rule is in force (W1-12): ticked. Turning it on
  *              is stage -> one passkey -> commit, which needs the shell's prompt and is proved in the unit panel test
  *   paused     the account's rule is paused (W1-12): the row reads Ask first and one line says why
+ *   codes      the account keeps a code seed: the red one-factor line shows and "codes made here" is ticked beside Use automatically
  *   refused    a refused write (a cancelled passkey): the old row stays ticked and one fixed sentence says so
  *
  * Set `FY_ACCOUNT_SWITCH_SHOTS_DIR` to keep `<look>-<viewport>-<scheme>-<state>.png` (they are not committed).
@@ -87,7 +88,7 @@ for (const look of LOOKS)
   for (const viewport of VIEWPORTS)
     for (const scheme of ['light', 'dark'] as const)
       describe(`the account switch: ${look.name} ${viewport.name} ${scheme}`, () => {
-        for (const state of ['ask-first', 'auto', 'paused', 'refused'] as const)
+        for (const state of ['ask-first', 'auto', 'paused', 'refused', 'codes'] as const)
           it(state, async () => {
             const context = await browser.newContext({
               viewport: { width: viewport.width, height: viewport.height },
@@ -103,7 +104,10 @@ for (const look of LOOKS)
                 new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
               );
               const page = await context.newPage();
-              const query = { refused: '&refuse=1', auto: '&start=auto', paused: '&paused=1' }[state as string] ?? '';
+              const query =
+                { refused: '&refuse=1', auto: '&start=auto', paused: '&paused=1', codes: '&seeds=1' }[
+                  state as string
+                ] ?? '';
               await page.goto(`${origin}/?theme=${look.palette}-${scheme}${query}`);
               await page.evaluate(
                 ({ style, highest, tokens }) => {
@@ -126,6 +130,14 @@ for (const look of LOOKS)
               if (state === 'refused') {
                 await rowOf('never').click();
                 await page.waitForTimeout(150);
+              }
+              if (state === 'codes') {
+                expect(await page.locator('[data-accounts-one-factor]').textContent()).toBe(
+                  'Codes are made here: one factor.',
+                );
+                await page.locator('[data-accounts-codes-here-box]').click();
+                await page.waitForTimeout(150);
+                expect(await page.locator('[data-accounts-codes-here-box]').isChecked()).toBe(true);
               }
               if (state === 'paused')
                 expect(await page.locator('[data-accounts-switch-paused]').textContent()).toContain('Paused');

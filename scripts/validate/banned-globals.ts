@@ -187,6 +187,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
     },
     {
       pkg: 'ferrets',
+      folder: 'daemon/adapters/tail-rows-sqlite.ts',
+      reason:
+        "the Tail host's database reader thread (a worker of the Tail host, outside any kernel): it opens a harness's database read-only through bun:sqlite and, after SQLite's own open, looks at the path once (lstat, a link not followed) to compare the object with the one the host's descriptor walk proved; it writes nothing",
+    },
+    {
+      pkg: 'ferrets',
       folder: 'tail/hosted.ts',
       reason:
         "the Tail host's program: it makes its own private state folder (0700) in the process that is the Tail host, outside any kernel state port",

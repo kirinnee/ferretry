@@ -28,7 +28,7 @@ const watchOf = (daemon: ReturnType<typeof fakeDaemon>, query = toServerQuery(NO
 describe('Show more on a Work column fed by an old lane', () => {
   it('reads the next page of the old lane that feeds Doing', async () => {
     const daemon = fakeDaemon(
-      Array.from({ length: 5 }, (_, i) => legacy(`F${i + 1}`, 'implement', 'doing')),
+      Array.from({ length: 5 }, (_, i) => legacy(`F${i + 1}`, 'doing', 'doing')),
       { pageSize: 2 },
     );
     const view = watchOf(daemon);
@@ -43,7 +43,7 @@ describe('Show more on a Work column fed by an old lane', () => {
 
   it('reads the next page of the old closed lane that feeds Done, in the closed view', async () => {
     const daemon = fakeDaemon(
-      Array.from({ length: 5 }, (_, i) => legacy(`F${i + 1}`, 'closed', 'done')),
+      Array.from({ length: 5 }, (_, i) => legacy(`F${i + 1}`, 'done', 'done')),
       { pageSize: 2 },
     );
     const view = watchOf(daemon, { ...toServerQuery(NO_BOARD_FILTERS), state: 'closed' });
@@ -56,8 +56,8 @@ describe('Show more on a Work column fed by an old lane', () => {
   it('pages every stored lane that feeds the column at once, and no other lane', async () => {
     const daemon = fakeDaemon(
       [
-        ...Array.from({ length: 3 }, (_, i) => legacy(`F${i + 1}`, 'implement', 'doing')),
-        ...Array.from({ length: 3 }, (_, i) => legacy(`F${i + 4}`, 'todo', 'new')),
+        ...Array.from({ length: 3 }, (_, i) => legacy(`F${i + 1}`, 'doing', 'doing')),
+        ...Array.from({ length: 3 }, (_, i) => legacy(`F${i + 4}`, 'new', 'new')),
       ],
       { pageSize: 2 },
     );
@@ -72,23 +72,23 @@ describe('Show more on a Work column fed by an old lane', () => {
 describe('a phone reading one Work lane', () => {
   it('reads the old lanes that feed it, so a legacy task shows under its chip', async () => {
     const daemon = fakeDaemon([
-      legacy('F1', 'implement', 'doing'),
+      legacy('F1', 'doing', 'doing'),
       boardTask('F2', { laneId: 'doing', lane: 'doing', badges: [], work: { kind: 'make', stage: 'work' } }),
-      legacy('F3', 'todo', 'new'),
+      legacy('F3', 'new', 'new'),
     ]);
     const view = watchOf(daemon, { ...toServerQuery(NO_BOARD_FILTERS), laneIds: ['doing'] });
     await flush();
     expect(view.ids()).toEqual(['F1', 'F2']);
-    expect(view.slice()?.readLanes.has(laneKeyOf(PROJECT, 'implement'))).toBe(true);
-    expect(view.slice()?.readLanes.has(laneKeyOf(PROJECT, 'todo'))).toBe(false);
+    expect(view.slice()?.readLanes.has(laneKeyOf(PROJECT, 'doing'))).toBe(true);
+    expect(view.slice()?.readLanes.has(laneKeyOf(PROJECT, 'new'))).toBe(false);
   });
 
   it('counts the lanes it did not read from the daemon, through the store end to end', async () => {
     const daemon = fakeDaemon([
-      legacy('F1', 'implement', 'doing'),
-      legacy('F2', 'todo', 'new'),
-      legacy('F3', 'todo', 'new'),
-      legacy('F4', 'todo', 'new'),
+      legacy('F1', 'doing', 'doing'),
+      legacy('F2', 'new', 'new'),
+      legacy('F3', 'new', 'new'),
+      legacy('F4', 'new', 'new'),
     ]);
     const view = watchOf(daemon, { ...toServerQuery(NO_BOARD_FILTERS), laneIds: ['doing'] });
     await flush();
@@ -101,7 +101,6 @@ describe('a phone reading one Work lane', () => {
           machine: 'laptop',
           version: slice.version,
           cards: [...slice.cards.values()],
-          laneSets: slice.laneSets,
           counts: slice.counts,
           quarantined: slice.quarantined,
           laneCounts: slice.laneCounts,

@@ -25,6 +25,11 @@ describe('commonPrefixLength', () => {
 });
 
 describe('planDraftFrames', () => {
+  it('carries the sampling boundary on every from-zero frame including a rejoined socket', () => {
+    const reading = { id: 'a', text: 'Invented reply', after: { epoch: 3, seq: 7 } };
+    should(planDraftFrames(undefined, reading, 's1', AT).frames[0]).containEql({ after: reading.after });
+    should(planDraftFrames(undefined, reading, 's1', AT).frames[0]).containEql({ after: reading.after });
+  });
   it('should send a text of exactly the piece cap as one frame, and never cut a surrogate pair in two', () => {
     // Arrange — an emoji straddles the cut.
     const text = 'a'.repeat(SESSION_DRAFT_PIECE_MAX_CHARS - 1) + '😀' + 'tail';

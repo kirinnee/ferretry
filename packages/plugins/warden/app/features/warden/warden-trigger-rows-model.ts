@@ -418,8 +418,18 @@ const resultOf = (kind: { readonly key: ResultKey; readonly label?: string }): T
 });
 
 const actResult = (action: WardenAction): TriggerResult => {
-  if (action.outcome === 'failed') return { ...resultOf({ key: 'failed' }), note: action.detail };
-  if (action.outcome === 'held') return { ...resultOf({ key: 'held' }), note: action.detail };
+  // Recovery records name their disposition explicitly; an unknown stop must remain unknown to its reader.
+  const label =
+    action.action === 'stop' || action.action === 'restart'
+      ? action.detail.startsWith('Unknown ')
+        ? 'Unknown'
+        : action.detail.startsWith('Refused ')
+          ? 'Refused'
+          : undefined
+      : undefined;
+  const named = label === undefined ? {} : { label };
+  if (action.outcome === 'failed') return { ...resultOf({ key: 'failed', ...named }), note: action.detail };
+  if (action.outcome === 'held') return { ...resultOf({ key: 'held', ...named }), note: action.detail };
   const result = resultOf(ACT_RESULT[action.action]);
   return action.action === 'failover' && action.agent !== undefined
     ? {

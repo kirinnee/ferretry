@@ -89,7 +89,9 @@ export class Deliverer {
    */
   async claim(text: string, turn: number, settled: (outcome: TurnOutcome) => void): Promise<boolean> {
     const first = !this.sentTurns.has(turn); // a repeat that is refused must not forget the send it repeats
-    const sent = await this.handOver(text, turn, settled);
+    const stop = isStopWordOnly(text);
+    if (stop) this.sendNow.vouch(turn, true); // his own tap says the stop was his: it ends the work through the one-turn claim, never queued
+    const sent = await this.handOver(text, turn, settled, undefined, stop);
     if (!sent && first) this.sentTurns.delete(turn);
     return sent;
   }
@@ -100,6 +102,7 @@ export class Deliverer {
     turn: number,
     settle: (outcome: TurnOutcome) => void,
     marks?: TurnMarks,
+    claimedStop = false, // "That was me" on a bare stop: his stop, though no page acted on it
   ): Promise<boolean> {
     const arrivedMs = this.host.parts.clock.nowMs();
     const { host } = this;
@@ -118,7 +121,7 @@ export class Deliverer {
     // A bare stop the page acted on (it cut the reply or stopped the work during this turn, or a cut of the reply waits to be told)
     // is the person stopping the ferret: it goes as the instruction to stop and wait, never as the words "Stop.". One the page did
     // not act on (the reply's own "Stop." coming back, or "Cancel." answering a question once the reply is over) is their words.
-    const bare = isStopWordOnly(text) && (this.stop.hushedInTurn || sending.note !== undefined);
+    const bare = isStopWordOnly(text) && (claimedStop || this.stop.hushedInTurn || sending.note !== undefined);
     const announce = !bare && host.announcer.claim();
     const message = bare
       ? formatCutOnlyTurn(sending.note?.text ?? noteText([]))
