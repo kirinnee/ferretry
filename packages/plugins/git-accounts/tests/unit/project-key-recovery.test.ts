@@ -351,7 +351,7 @@ describe('durable project key recovery', () => {
     await w.service.reconcile();
     const file = await w.service.read();
     await w.state.update(GitProjectKeysState, current => ({
-      ...(current ?? file),
+      ...(current ?? { format: 1 as const, keys: [], pending: [] }),
       keys: file.keys.map(key => ({ ...key, signingKeyId: undefined })),
     }));
     await w.restart().warm();

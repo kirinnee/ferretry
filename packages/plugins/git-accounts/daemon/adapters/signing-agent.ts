@@ -29,7 +29,7 @@ const SSHSIG = new TextEncoder().encode('SSHSIG');
 /** The most one agent message may carry; a larger frame ends the connection. */
 const MAX_FRAME = 256 * 1024;
 /** How long the real agent has to answer one request before the ferret's connection is ended. */
-export const UPSTREAM_TIMEOUT_MS = 30_000;
+const UPSTREAM_TIMEOUT_MS = 30_000;
 const REFUSED = Uint8Array.of(0, 0, 0, 1, FAILURE);
 
 /** Sends one framed request (length and body) to the real agent and answers its framed reply. */
