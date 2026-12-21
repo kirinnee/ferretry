@@ -18,6 +18,7 @@ import {
 } from './public-registry.ts';
 
 export type PublicRegistryPort = Pick<PublicRegistryController, 'browse' | 'openItem' | 'follow' | 'list'>;
+export const PUBLIC_SUBSCRIPTIONS_HINT = 'Open an invite or public link to add a registry here.';
 export function PublicRegistryPage({
   fragment,
   registries,

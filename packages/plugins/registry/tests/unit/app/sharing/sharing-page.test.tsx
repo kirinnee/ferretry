@@ -188,3 +188,33 @@ describe('SharingPage', () => {
     await view.unmount();
   });
 });
+
+it('does not claim there are no subscriptions when a public registry is followed', async () => {
+  const { spyOn } = await import('bun:test');
+  const { PublicRegistryController } = await import('../../../../app/features/public/public-registry.ts');
+  const { sharedItemFixture } = await import('../support/shared-screens.ts');
+  const { NOTHING_SHARED } = await import('../../../../app/features/shared/shared-model.ts');
+  const fixture = await sharedItemFixture();
+  const sub = {
+    kind: 'guest' as const,
+    daemonId: fixture.identity.daemonId,
+    daemonUrl: 'https://publisher.example.test',
+    registryId: fixture.view.registryId,
+    ownLabel: 'Public skills',
+    followedAt: '2026-12-21T16:00:00Z',
+  };
+  const list = spyOn(PublicRegistryController.prototype, 'list').mockResolvedValue([sub]);
+  const browse = spyOn(PublicRegistryController.prototype, 'browse').mockResolvedValue({
+    kind: 'ok',
+    value: fixture.view,
+  });
+  const { view } = await open('shared');
+  try {
+    expect(q('[data-public-store]')).not.toBeNull();
+    expect(text()).not.toContain(NOTHING_SHARED);
+  } finally {
+    await view.unmount();
+    list.mockRestore();
+    browse.mockRestore();
+  }
+});

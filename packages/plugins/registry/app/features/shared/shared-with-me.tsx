@@ -90,6 +90,8 @@ interface SharedWithMeProps {
   readonly embedded?: boolean;
   /** With no machine listed, Install asks the person for one (the daemon-less /shared). */
   readonly chooseInstall?: ChooseInstall;
+  /** The containing page may also show public follows, so an empty invite list is not an empty subscriptions list. */
+  readonly emptyNote?: string;
 }
 
 export function SharedWithMe({
@@ -99,6 +101,7 @@ export function SharedWithMe({
   onHome,
   embedded = false,
   chooseInstall,
+  emptyNote = NOTHING_SHARED,
 }: SharedWithMeProps) {
   const [subs, setSubs] = useState<readonly MemberSubscription[] | null>(null);
   const [left, setLeft] = useState(false);
@@ -123,7 +126,7 @@ export function SharedWithMe({
           </p>
         ) : subs.length === 0 ? (
           <p className="m-0 text-cell text-muted" data-shared-empty="">
-            {NOTHING_SHARED}
+            {emptyNote}
           </p>
         ) : (
           <ul className="m-0 flex list-none flex-col gap-sm p-0" aria-label="Publishers">
