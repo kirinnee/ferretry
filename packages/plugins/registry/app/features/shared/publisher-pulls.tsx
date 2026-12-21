@@ -109,7 +109,7 @@ export function PublisherPulls({
   });
 
   return (
-    <div className="flex min-w-0 flex-col items-start gap-xs" data-publisher-pulls="">
+    <div className="flex min-w-0 flex-col items-start gap-xs border-t border-border-soft pt-xs" data-publisher-pulls="">
       {installs.length === 0 && done === null ? null : confirming ? (
         <fieldset
           className="m-0 flex min-w-0 flex-col items-start gap-xs border-0 p-0"

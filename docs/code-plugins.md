@@ -232,6 +232,9 @@ answers `{ status?, headers?, json? | text? }`. Its console is its log (`fy plug
   is retried through the same durable approval and byte-snapshot gate, including publication of its routes and client bytes.
 - **Crashes.** A process that ends by itself restarts after a second. The third end in ten minutes **parks** the plugin with a
   sentence and a `plugin.parked` audit entry; it stays parked until the owner approves a newer version or removes it.
+- **Held on purpose.** A registry can hold a plugin whose publisher withdrew it or whom the owner blocked ([Pulled items](registry.md#pulled-items-rg-16)).
+  A hold is durable (`plugin-host/holds.json`), is shown as `parked` with its reason, and is **not** cleared by an approval: the
+  plugin does not start, at boot or after an approval, until the hold is released or the plugin is removed.
 - **At boot** every copy that will start (the proven one, then the approved one) is read back and must still hash to its name, hold
   no link and pass the review; one that does not is **never run** and the row says so. Each kept built file must hash to what was
   recorded, or that half is not run or served. Order and the reload semantics: [Approved is not running](#approved-is-not-running).

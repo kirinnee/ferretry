@@ -1062,6 +1062,48 @@ carries exactly one protocol payload: the
 applied install with its notes, the install list, or what was removed. The preview still goes out in full,
 as JSON on stderr, so a script never skips the review a person would have read.
 
+## Pulled items (RG-16)
+
+What a publisher takes back, and a publisher whose code you will not run. Two facts, both about **one machine**, kept in
+Registries' state folder as `pulls.json` (ids and names only; `0600`; a damaged file shows no withdrawal and refuses a new
+code plugin from anyone, never guesses) apart from `installs.json`.
+
+- **Withdrawn.** A publisher's signed list names the items it withdrew. A paired device that reads the list (Sharing ›
+  Subscriptions) hands it to each machine it is paired with: `POST /v1/registry-pulls/withdrawn` with `{ signedManifest }`. The
+  machine **checks the signature itself**, counts the list only for a registry it is already pinned to that publisher for
+  (any other list changes nothing; a different publisher for a pinned registry is `registry_publisher_changed`), and ignores a
+  revision older than the newest it took. It then marks the installs of those items. Marked installs list as
+  `withdrawn: true` in `GET /v1/registry-installs`. A newer list that has the item again clears the mark. The answer is what is
+  withdrawn there now and how many code plugins were parked. It needs only `fleet.use` (it can only stop things) and is a
+  person's act; it is recorded as `fleet.configured`.
+- **A withdrawn item** keeps working and gets no updates. It cannot be installed again: a preview of it is refused
+  `registry_item_withdrawn`, whatever version is asked for. Remove is the ordinary uninstall (one confirm, no passkey).
+- **A withdrawn code plugin is parked at once**, with the reason "Withdrawn by its publisher". Parked here means the same
+  as a crashing plugin that was parked: stopped, with a reason, shown as `parked`. It differs in one way: a crash is cleared by
+  approving a newer version, **a hold is not** (see below).
+- **Block this publisher** (`POST /v1/registry-pulls/blocked` with `{ publisher, name }`; `DELETE …/blocked/:publisher` lifts it;
+  `GET /v1/registry-pulls` lists them). Its code plugins are parked at once, with "You blocked plugins from ‹name›", and a new
+  install of a code plugin (or a tool that carries one) from it is refused `registry_publisher_blocked` with the sentence "You
+  blocked plugins from ‹name›, so ‹item› was not installed. Unblock them in Settings › Registries to install it." Skills, MCP
+  servers and tools without code are not affected. Blocking and unblocking are a **configure act with the same gate as
+  installing a code plugin**: `fleet.configure` and, from a governed device, a fresh passkey for the `registry-install` act.
+  Unblocking releases only the plugins that were held for the block; one that was also withdrawn stays parked.
+- **Holding a plugin.** A registry part provider may offer `hold(receipt, reason | undefined)`. Plugin Host's does: it keeps a
+  durable record of held plugins (`plugin-host/holds.json`), stops the process at once, never starts a held plugin at boot or at
+  an approval, serves none of its client half, and shows the reason on its row. Releasing starts it again from its approval.
+  Removing the plugin forgets the hold. A plugin the person already removed is passed over.
+- **Remove everything from it** (Settings › Registries › a publisher). The app lists every install that publisher gave this
+  person on **every machine this browser is paired with** (it reads each machine's `GET /v1/registry-installs`), then removes them
+  one after another through the ordinary uninstall after one confirm: only the files each install wrote, checked by hash; a file
+  the person edited is left and named in the result; a removal that fails is named and the rest go on. Every removal is the
+  ordinary `DELETE`, so each is in the security log (names and ids only). **Declared gap:** a machine this browser is not
+  paired with is not listed, and no machine lists another's installs.
+- **A registry that stopped answering.** Where the person has something installed from that publisher, its card says
+  "‹publisher› has not answered since ‹time›. Your copies keep working." (or "‹publisher› is not answering. Your copies keep
+  working." when no copy of its list was saved).
+- **Declared gaps.** A machine learns of a withdrawal only when a paired device reads the publisher's list, so a machine nobody
+  opens Subscriptions for does not know. Nothing here removes a file by itself; removal is always the person's act.
+
 ## Members (phase 2)
 
 **Status: the contract (2a) is written; 2b-1 and 2b-2 serve the publisher's half of it.** The relay's `join`
