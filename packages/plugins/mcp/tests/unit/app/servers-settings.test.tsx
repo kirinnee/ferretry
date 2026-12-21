@@ -44,6 +44,12 @@ const settings = async (answers: Answers = {}, calls: Call[] = []) => {
 };
 
 describe('DOM tests — Settings › MCP servers', () => {
+  it('draws no screens panel on Ferretry’s own built-in server', async () => {
+    const { root } = await settings();
+    expect(root.querySelector('[data-context-mcp="ferretry"] [data-mcp-screens]')).toBeNull();
+    expect(root.querySelector('[data-context-mcp="github"] [data-mcp-screens]')).not.toBeNull();
+  });
+
   it('reads the machine’s servers, not one ferret’s, and lists every one once', async () => {
     const calls: Call[] = [];
     const { root } = await settings({}, calls);

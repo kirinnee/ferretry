@@ -26,6 +26,7 @@ import {
   type FerretId,
 } from '../../contract/index.ts';
 import { FERRET_SESSIONS_ROOT } from '../../contract/sessions-root.ts';
+import { PURGE_USES_UNREADABLE } from '../lib/registry/purge-uses.ts';
 
 /** Every document Ferrets keeps per ferret in its own state folder. Removed one by one; a missing one is fine. */
 const PER_FERRET_DOCUMENTS = [
@@ -84,8 +85,16 @@ export function ferretUnfinished(deps: {
   readonly state: Pick<StatePort, 'version'>;
   /** The kernel's `retention.unsettled`: a sentence when the caller named holds a begun-and-unsettled request. */
   readonly receipts: (caller: string) => Promise<string | undefined>;
+  /** A bounded fresh check of the other owners of unfinished work. */
+  readonly uses?: (id: FerretId) => Promise<string | undefined>;
 }): (id: FerretId) => Promise<string | undefined> {
   return async id => {
+    try {
+      const use = await deps.uses?.(id);
+      if (use !== undefined) return use;
+    } catch {
+      return PURGE_USES_UNREADABLE;
+    }
     if ((await deps.state.version(MoveInflightFiles, id).catch(() => ({}))) !== undefined)
       return 'a move of it is in flight';
     const pending = await deps.receipts(`ferret:${id}`);

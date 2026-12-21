@@ -4,7 +4,8 @@
  */
 
 import type { RelayCrypto } from '@ferretry/app';
-import type { RegistryFindOpen } from '../../../contract/index.ts';
+import type { RegistryFindOpen, RegistryFindOpened } from '../../../contract/index.ts';
+import type { PublicInstallStart } from '../registries/public-install-sheet.tsx';
 import type { SharedRegistryFile } from '../../../contract/wire/index.ts';
 import { openRegistryFile } from '../registries/registry-install-model.ts';
 import type { SharedController } from '../shared/shared-controller.ts';
@@ -15,6 +16,7 @@ export type SharedPort = Pick<SharedController, 'list' | 'browse' | 'openItem'>;
 
 export type Opening =
   | { readonly kind: 'sheet'; readonly shown: OpenedSharedItem; readonly publisherLabel: string }
+  | { readonly kind: 'public'; readonly start: PublicInstallStart }
   | { readonly kind: 'sentence'; readonly sentence: string };
 
 export const REGISTRY_NOT_JOINED = 'This browser has not joined that registry, so it cannot be reviewed here.';
@@ -41,6 +43,21 @@ export async function openSharedItem(
 
 /** Nothing to open: the engine named no target this app knows. */
 export const nothingToOpen = (): Opening => ({ kind: 'sentence', sentence: CANNOT_REVIEW });
+
+export function openPublicFindItem(opened: RegistryFindOpened): Opening {
+  const target = opened.open;
+  if (target?.sheet !== 'public-item') return nothingToOpen();
+  if (opened.item.version === undefined)
+    return { kind: 'sentence', sentence: 'This listing has no exact version to review. Read the list again.' };
+  return {
+    kind: 'public',
+    start: {
+      locator: { type: 'list', list: target.list, key: target.key, version: opened.item.version },
+      name: opened.item.name,
+      kind: opened.item.kind,
+    },
+  };
+}
 
 /** What an item this machine publishes is opened from: its own signed registry file, cut down to that one item. */
 export type OwnRegistryExport = (registryId: string, itemId: string) => Promise<SharedRegistryFile>;

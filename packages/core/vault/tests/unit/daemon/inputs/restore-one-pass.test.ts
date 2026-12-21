@@ -39,10 +39,14 @@ function world() {
       return await (real.read as (...a: unknown[]) => Promise<unknown>)(...args);
     }) as StatePort['read'],
   };
-  const journal = new InputStateJournal(port, async () => {
-    calls.cards += 1;
-    return 'A1' as AgendaId;
-  });
+  const journal = new InputStateJournal(
+    port,
+    async () => {
+      calls.cards += 1;
+      return 'A1' as AgendaId;
+    },
+    () => new Date(0).toISOString(),
+  );
   // REQUESTS - 1 old finished records spread over FERRETS ferrets, and one live request.
   for (let n = 1; n < REQUESTS; n += 1) {
     const ferret = `f-${n % FERRETS}`;

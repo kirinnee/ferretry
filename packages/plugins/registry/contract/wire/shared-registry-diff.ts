@@ -16,7 +16,7 @@
  * Pure and total over items {@link SharedRegistryItemSchema} accepted.
  */
 import { z } from 'zod';
-import type { SharedRegistryItem } from './shared-registry.ts';
+import type { RegistryReviewItem } from './shared-registry.ts';
 import {
   type RegistryInstallWarning,
   RegistryInstallWarningSchema,
@@ -261,7 +261,7 @@ export function hunksOf(edits: readonly Edit[]): readonly RegistryChangeHunk[] {
 
 const SKILL_FILE_PREFIX = 'Skill file ';
 
-const filesOf = (item: SharedRegistryItem): ReadonlyMap<string, string> =>
+const filesOf = (item: RegistryReviewItem): ReadonlyMap<string, string> =>
   new Map(item.kind === 'skill' ? item.skill.files.map(file => [file.path, file.content]) : []);
 
 /** What deserves a second look about an entry, from either side it exists on. */
@@ -353,8 +353,8 @@ function leftOut(change: RegistryChange): RegistryChange {
  * read, and the answer says `truncated`.
  */
 export function registryItemChanges(
-  before: SharedRegistryItem,
-  after: SharedRegistryItem,
+  before: RegistryReviewItem,
+  after: RegistryReviewItem,
   budget: DiffBudget = newDiffBudget(),
 ): RegistryChanges {
   const earlier = new Map(registryItemReview(before).map(entry => [entry.label, entry]));

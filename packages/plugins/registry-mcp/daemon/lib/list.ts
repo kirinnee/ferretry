@@ -24,6 +24,7 @@ import type { RegistryFindEntry, RegistryFindSource, RegistryFindSourcePage } fr
 import { MCP_REGISTRY_MAX_ROWS, type McpRegistryCachedRow, type McpRegistryStatus } from '../../contract/index.ts';
 import { mcpRegistryPageUrl, readMcpRegistryPage } from './api.ts';
 import { type CacheMeta, type CacheStore, RowStore } from './rows.ts';
+import { mcpRegistryReader } from './public-setup.ts';
 
 export const MIN_READ_GAP_MS = 55 * 60_000;
 export const FULL_READ_AGAIN_MS = 7 * 24 * 60 * 60_000;
@@ -104,6 +105,7 @@ interface Building {
 }
 
 export class McpRegistryList implements RegistryFindSource {
+  readonly read = mcpRegistryReader;
   readonly name = 'MCP Registry';
   readonly type = 'public' as const;
   readonly #deps: McpRegistryListDeps;

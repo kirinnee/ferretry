@@ -131,9 +131,21 @@ export function searchPlans(
     if (query.state === 'open') where.push('open = 1');
     else if (query.state === 'closed') where.push('open = 0');
     if (query.topic !== undefined) {
-      const board = query.topic.slice(0, query.topic.indexOf('/'));
-      where.push('asks_fts.rowid = ?', '(board = ? OR about = ?)');
-      params.push(Number(query.topic.slice(query.topic.indexOf('/') + 2)), board, board);
+      // The topic's own row (on the named ferret's board, when the key names one) OR any agenda written on it: one primary-key
+      // lookup per match, so the full-text index still decides what matches.
+      const at = query.topic.indexOf('/');
+      const id = Number(query.topic.slice(at + 2));
+      const board = query.topic.slice(0, at);
+      const own = at < 0 ? 'asks_fts.rowid = ?' : '(asks_fts.rowid = ? AND (board = ? OR about = ?))';
+      where.push(`(${own} OR EXISTS (SELECT 1 FROM ask_objects o WHERE o.ask_id = asks_fts.rowid AND o.topic_id = ?))`);
+      params.push(...(at < 0 ? [id] : [id, board, board]), id);
+    }
+    if (query.kind !== undefined) {
+      // `topic` is the topic rows; `agenda` is every ask that is NOT a topic: the items `fy agenda add` raises keep answering `agenda`
+      // as they did before topics existed, and the agenda objects are added to them.
+      where.push(
+        `EXISTS (SELECT 1 FROM asks k WHERE k.id = asks_fts.rowid AND k.kind ${query.kind === 'topic' ? '=' : '<>'} 'topic')`,
+      );
     }
     if (audience !== undefined) {
       where.push(ON_BOARDS_OF('?'));
@@ -479,7 +491,8 @@ export class AskSearch {
     let late = false;
     // The boards: which exist, and which of them the caller may touch.
     let candidates: readonly string[];
-    if (query.topic !== undefined) candidates = [query.topic.slice(0, query.topic.indexOf('/'))];
+    // A qualified topic names one board; a bare one is read across every board the caller may touch (its agendas may stand on others).
+    if (query.topic?.includes('/') === true) candidates = [query.topic.slice(0, query.topic.indexOf('/'))];
     else {
       const listed = await this.#listed(boardsAfter, deadline);
       late ||= listed.late;

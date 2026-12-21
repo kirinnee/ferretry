@@ -18,7 +18,7 @@ import {
   registryItemReview,
   type DiffBudget,
   newDiffBudget,
-  type SharedRegistryItem,
+  type RegistryReviewItem,
 } from '../boundary.ts';
 
 /** Longest text, in UTF-16 units, that is read at all; a longer one may hold a secret by definition. */
@@ -209,15 +209,15 @@ const VALUE_WARNINGS: ReadonlySet<RegistryInstallWarning['code']> = new Set([
 const safeWarning = (warning: RegistryInstallWarning): RegistryInstallWarning =>
   VALUE_WARNINGS.has(warning.code) && mayHoldSecret(warning.text) ? { ...warning, text: HIDDEN_WARNING } : warning;
 
-const reviewTexts = (item: SharedRegistryItem): Map<string, string> =>
+const reviewTexts = (item: RegistryReviewItem): Map<string, string> =>
   new Map(registryItemReview(item).map(entry => [entry.label, entry.text]));
 
 /** A server's start line quotes an argument with a line break in it (it reads as \n), so each raw argument is read too. */
-const startsHoldSecret = (item: SharedRegistryItem): boolean =>
+const startsHoldSecret = (item: RegistryReviewItem): boolean =>
   item.kind === 'mcp' && item.mcp.transport === 'command' && item.mcp.args.some(arg => mayHoldSecret(arg));
 
 /** Labels whose text on either side may hold a secret; every server environment value is one, tripped or not. */
-function hiddenLabels(onDisk: SharedRegistryItem, offered: SharedRegistryItem): ReadonlySet<string> {
+function hiddenLabels(onDisk: RegistryReviewItem, offered: RegistryReviewItem): ReadonlySet<string> {
   const hidden = new Set<string>();
   for (const side of [reviewTexts(onDisk), reviewTexts(offered)])
     for (const [label, text] of side) if (label.startsWith(ENV_LABEL) || mayHoldSecret(text)) hidden.add(label);
@@ -241,8 +241,8 @@ const hiddenEntry = (entry: RegistryChange): RegistryChange => ({
  * {@link registryItemChanges} answers.
  */
 export function conservativeChanges(
-  onDisk: SharedRegistryItem,
-  offered: SharedRegistryItem,
+  onDisk: RegistryReviewItem,
+  offered: RegistryReviewItem,
   budget: DiffBudget = newDiffBudget(),
 ): RegistryChanges {
   const hidden = hiddenLabels(onDisk, offered);
