@@ -32,7 +32,11 @@ export const CiCheckTimingSchema = z.strictObject({
   /** 1 for the first run; a re-run adds one. */
   attempt: z.number().int().positive(),
   status: z.enum(CI_STATUSES),
-  createdAt: Instant,
+  /**
+   * When GitHub says the check's run was created. Absent for a check run of another CI that has not started: GitHub gave it no time,
+   * and the answer never puts its own clock here.
+   */
+  createdAt: Instant.optional(),
   start: Instant.optional(),
   end: Instant.optional(),
   /** `true` while the check runs: `runMs` then ends at the instant of the answer. */
@@ -77,8 +81,6 @@ const DID_NOT_RUN: ReadonlySet<CiStatus> = new Set<CiStatus>(['skipped', 'cancel
 
 interface Candidate {
   readonly timing: CiCheckTiming;
-  /** The instant the item began, else the run's creation: what "newer" means. */
-  readonly when: number;
 }
 
 /** What an item's times are in this answer: a queued item has none and runs 0; a running one ends at the answer's own clock. */
@@ -105,20 +107,16 @@ const times = (made: ReturnType<typeof timed>) => ({
   ...(made.end === undefined ? {} : { end: made.end }),
 });
 
-const stamp = (text: string | undefined, fallback: number): number => {
-  const parsed = text === undefined ? Number.NaN : Date.parse(text);
-  return Number.isFinite(parsed) ? parsed : fallback;
-};
-
 function fromRun(run: CiRun, nowMs: number): readonly Candidate[] {
-  const created = stamp(run.createdAt, 0);
-  const tail = { attempt: run.attempt, createdAt: run.createdAt, ...(run.url === undefined ? {} : { url: run.url }) };
+  // A check run of another CI with no start has no creation time of its own: the run's `createdAt` is then this answer's clock.
+  const madeAt =
+    run.jobs.length === 0 && run.trigger === 'check' && run.start === undefined ? {} : { createdAt: run.createdAt };
+  const tail = { attempt: run.attempt, ...madeAt, ...(run.url === undefined ? {} : { url: run.url }) };
   // A run with no jobs is one bar: a non-Actions check run, or a workflow run whose jobs are not created yet.
   if (run.jobs.length === 0) {
     const made = timed(run, run.status, nowMs);
     return [
       {
-        when: stamp(made.start, created),
         timing: {
           name: run.name,
           runId: run.id,
@@ -135,7 +133,6 @@ function fromRun(run: CiRun, nowMs: number): readonly Candidate[] {
   return run.jobs.map(job => {
     const made = timed(job, job.status, nowMs);
     return {
-      when: stamp(made.start, created),
       timing: {
         name: job.name,
         workflow: run.name,
@@ -153,12 +150,15 @@ function fromRun(run: CiRun, nowMs: number): readonly Candidate[] {
   });
 }
 
-/** `true` when `a` should replace `b` as a name's result: a run that ran beats one that did not, then the later start, then the higher id. */
+/**
+ * `true` when `a` should replace `b` as a name's result: a run that ran beats one that did not, then the higher id. GitHub gives
+ * a job or a check run its id when it is created, so the id says which is newer and no time does (a completed run that has no
+ * start is still the newest when its id is the highest).
+ */
 function beats(a: Candidate, b: Candidate): boolean {
   const aRan = !DID_NOT_RUN.has(a.timing.status);
   const bRan = !DID_NOT_RUN.has(b.timing.status);
   if (aRan !== bRan) return aRan;
-  if (a.when !== b.when) return a.when > b.when;
   return (a.timing.jobId ?? a.timing.runId) > (b.timing.jobId ?? b.timing.runId);
 }
 
@@ -174,8 +174,6 @@ export function newestPerCheck(runs: readonly CiRun[], nowMs: number): readonly 
   const newest = new Map<string, Candidate>();
   for (const run of runs) {
     if (run.jobs.length === 0 && run.trigger === 'check' && jobIds.has(run.id)) continue;
-    // A check run of another CI with no start has no time of GitHub's: its `createdAt` is this answer's own clock, so it is not ranked.
-    if (run.jobs.length === 0 && run.trigger === 'check' && run.start === undefined) continue;
     for (const candidate of fromRun(run, nowMs)) {
       const held = newest.get(candidate.timing.name);
       if (held === undefined || beats(candidate, held)) newest.set(candidate.timing.name, candidate);

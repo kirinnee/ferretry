@@ -166,11 +166,15 @@ export function waitsOf(
     const samples = history[historyKey(repo, check.name)];
     const key = (kind: string): string => `${kind}|${repo}#${number}|${sha}|${check.name}`;
     if (check.status === 'running') {
+      // No GitHub start, no verdict: a running check that GitHub gave no start has no running time.
+      if (check.start === undefined) continue;
       const usual = usualOf(samples, 'run');
-      const ran = now - Date.parse(check.start ?? '');
+      const ran = now - Date.parse(check.start);
       if (usual !== undefined && usual > 0 && ran >= HUNG_FACTOR * usual)
         waits.push({ kind: 'hung', check: check.name, key: key('hung'), runMs: ran, usualMs: usual });
     } else if (check.status === 'queued') {
+      // A queued check GitHub gave no creation time has no wait to measure.
+      if (check.createdAt === undefined) continue;
       const usual = usualOf(samples, 'queued');
       const waited = now - Date.parse(check.createdAt);
       if (usual !== undefined && waited > usual)

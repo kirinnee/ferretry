@@ -247,30 +247,39 @@ describe('newestPerCheck', () => {
     ]);
   });
 
-  test('a check run of another CI with no start is not ranked: the answer’s clock never decides which run of a name is the newest', () => {
-    const runs = (queued: CiRun): readonly CiRun[] => [
-      run(1, { name: 'lint', trigger: 'check', status: 'passed', start: at(10), end: at(20), createdAt: at(10) }),
-      queued,
-      run(3, { name: 'job', status: 'queued', live: true, createdAt: at(5) }),
-    ];
-    const bare = run(2, { name: 'lint', trigger: 'check', status: 'queued', live: true, createdAt: NOW });
-    const early = newestPerCheck(runs(bare), NOW_MS);
-    // Only the daemon clock changes: the verdict does not.
-    const late = newestPerCheck(
-      runs({ ...bare, createdAt: new Date(NOW_MS + 9_999_000).toISOString() }),
-      NOW_MS + 9_999_000,
+  test('a queued check run of another CI has no creation time: GitHub gave none, and the answer’s own clock is never put there', () => {
+    const [job_, queued, started] = newestPerCheck(
+      [
+        run(1, { name: 'queued', trigger: 'check', status: 'queued', live: true, createdAt: NOW }),
+        run(2, { name: 'started', trigger: 'check', status: 'running', live: true, start: at(10), createdAt: at(10) }),
+        run(3, { name: 'job', status: 'queued', live: true, createdAt: at(5) }),
+      ],
+      NOW_MS,
     );
-    expect(late.map(check => [check.name, check.status, check.createdAt])).toEqual(
-      early.map(check => [check.name, check.status, check.createdAt]),
-    );
-    expect(early.map(check => [check.name, check.status, check.createdAt])).toEqual([
-      ['job', 'queued', at(5)],
-      ['lint', 'passed', at(10)],
-    ]);
-    expect(early.every(check => CiCheckTimingSchema.safeParse(check).success)).toBe(true);
+    expect(job_?.createdAt).toBe(at(5));
+    expect(queued?.name).toBe('queued');
+    expect(queued?.createdAt).toBeUndefined();
+    expect(started?.createdAt).toBe(at(10));
+    expect(CiCheckTimingSchema.safeParse(queued).success).toBe(true);
   });
 
-  test('of two runs that ran the later start wins; equal starts go to the higher id', () => {
+  test('the newest run of a name is the one with the highest id: a completed run with no start follows a run that is still running', () => {
+    const runs = [
+      run(1, { name: 'ci/x', trigger: 'check', status: 'running', live: true, start: at(0), createdAt: at(0) }),
+      run(2, { name: 'ci/x', trigger: 'check', status: 'passed', end: at(29), createdAt: at(-5) }),
+    ];
+    const early = newestPerCheck(runs, NOW_MS);
+    // Only the answer's own clock moves: the check it names does not.
+    const late = newestPerCheck(runs, NOW_MS + 7_000_000);
+    expect(early.map(check => [check.runId, check.status, check.start, check.createdAt])).toEqual([
+      [2, 'passed', undefined, undefined],
+    ]);
+    expect(late.map(check => [check.runId, check.status, check.start, check.createdAt])).toEqual(
+      early.map(check => [check.runId, check.status, check.start, check.createdAt]),
+    );
+  });
+
+  test('of two runs that ran the higher id wins, whatever their times say', () => {
     const checks = newestPerCheck(
       [
         run(1, {
@@ -282,7 +291,7 @@ describe('newestPerCheck', () => {
         run(2, {
           jobs: [
             job(20, 'a', 'passed', { start: at(30), end: at(40) }),
-            job(5, 'b', 'passed', { start: at(10), end: at(20) }),
+            job(5, 'b', 'passed', { start: at(50), end: at(60) }),
           ],
         }),
       ],
@@ -294,7 +303,7 @@ describe('newestPerCheck', () => {
     ]);
   });
 
-  test('a check run that is an Actions job’s own check run is the job, counted once; another CI’s check run stays', () => {
+  test('a check run that is an Actions job’s own check run is the job, counted once; another CI’s check run, newer by id, stands', () => {
     const checks = newestPerCheck(
       [
         run(1, { jobs: [job(10, 'unit', 'passed', { start: at(10), end: at(20) })] }),
@@ -303,7 +312,15 @@ describe('newestPerCheck', () => {
       ],
       NOW_MS,
     );
-    expect(checks.map(check => [check.name, check.runId, check.jobId])).toEqual([['unit', 1, 10]]);
+    expect(checks.map(check => [check.name, check.runId, check.jobId])).toEqual([['unit', 11, undefined]]);
+    const own = newestPerCheck(
+      [
+        run(1, { jobs: [job(10, 'unit', 'passed', { start: at(10), end: at(20) })] }),
+        run(10, { name: 'unit', trigger: 'check', start: at(10), end: at(20) }),
+      ],
+      NOW_MS,
+    );
+    expect(own.map(check => [check.name, check.runId, check.jobId])).toEqual([['unit', 1, 10]]);
   });
 
   test('an item with no start falls back to its run’s creation and runs 0 ms; a creation that is not a date reads as 0; a bar with no end runs to now', () => {
@@ -343,7 +360,7 @@ describe('newestPerCheck', () => {
     expect(one[0]?.url).toBe('https://github.com/o/r/jobs/10');
     const many = newestPerCheck(
       Array.from({ length: MAX_CI_CHECKS + 8 }, (_, index) =>
-        run(index + 1, { name: `check-${String(index).padStart(4, '0')}`, trigger: 'check', start: at(1) }),
+        run(index + 1, { name: `check-${String(index).padStart(4, '0')}`, trigger: 'check' }),
       ),
       NOW_MS,
     );

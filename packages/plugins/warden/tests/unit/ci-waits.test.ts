@@ -111,6 +111,17 @@ describe('a check that waits (by the clock of GitHub only)', () => {
     should(waitsOf('o/r', 7, SHA, [], history)).eql([]);
   });
 
+  it('should give no verdict for a check GitHub gave no creation time (a queued check run of another CI), and never use the daemon clock for it', () => {
+    const bare = (name: string, status: 'queued' | 'running', more: Partial<CiCheckTiming> = {}): CiCheckTiming =>
+      Object.fromEntries(
+        Object.entries(check(name, status, more)).filter(([key]) => key !== 'createdAt'),
+      ) as unknown as CiCheckTiming;
+    should(waits(bare('build', 'queued'), clock(99 * MIN))).eql([]);
+    should(waits(bare('integration', 'running'), clock(99 * MIN))).eql([]);
+    should(waits(bare('integration', 'running', { start: at(0) }), clock(20 * MIN))).have.length(1);
+    should(githubNow([bare('build', 'queued')])).be.undefined();
+  });
+
   it('should note a check queued past its usual wait, and only that', () => {
     const slow = check('build', 'queued', { createdAt: at(0) });
     should(waits(slow, clock(20 * MIN))).eql([
