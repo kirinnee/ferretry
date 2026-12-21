@@ -127,7 +127,6 @@ const SPECS: Readonly<Record<string, Spec>> = {
     pattern: 'text',
     stdin: true,
   },
-  uniq: { short: 'cdui', shortValue: { f: 'num', s: 'num', w: 'num' }, maxOperands: 1, stdin: true },
   tree: { short: 'adfl', shortValue: { L: 'num', I: 'text', P: 'text' }, long: ['--noreport'] },
   file: { short: 'bi', long: ['--brief', '--mime', '--mime-type'] },
   sed: {
@@ -291,15 +290,31 @@ function parseSegment(words: readonly string[]): Parsed | undefined {
   return spec === undefined ? undefined : parseOptions(spec, words);
 }
 
-/** An operand a repeat may rely on: a stable absolute path, or a relative one that never steps up with `..`. */
-const stableOperand = (operand: string): boolean =>
-  operand.startsWith('/') ? isStableAbsolute(operand) : !operand.split('/').includes('..');
+/** `operand` as an absolute path from `folder`, with `.`, `..` and empty segments folded away. */
+function resolveIn(folder: string, operand: string): string {
+  const parts = folder.split('/').filter(segment => segment !== '');
+  for (const segment of operand.split('/')) {
+    if (segment === '..') parts.pop();
+    else if (segment !== '' && segment !== '.') parts.push(segment);
+  }
+  return `/${parts.join('/')}`;
+}
+
+/**
+ * An operand a repeat may rely on: a stable absolute path, or a relative one that — resolved against the recorded folder
+ * FIRST — lands on a stable absolute path (`proc/self/stat` from `/` is `/proc/self/stat`). With no recorded folder a
+ * relative operand is not judged here: `namesPlaceOutright` refuses it.
+ */
+const stableOperand = (operand: string, folder: string | undefined): boolean => {
+  if (operand.startsWith('/')) return isStableAbsolute(operand);
+  return folder === undefined || (isStableAbsolute(folder) && isStableAbsolute(resolveIn(folder, operand)));
+};
 
 /**
  * The line as one parsed segment per pipe stage, or `undefined` when any of it is unproven. A shell wrapper (`bash -c`, `sh -c`)
  * is never opened: its argument's quoting is the OUTER shell's to expand, so no reader of it can be proven.
  */
-function parsedLine(commandLine: string): Parsed[] | undefined {
+function parsedLine(commandLine: string, folder?: string): Parsed[] | undefined {
   const text = commandLine.trim();
   if (text === '' || UNPROVEN_SYNTAX.test(text)) return undefined;
   const segments = shellWords(text);
@@ -307,11 +322,17 @@ function parsedLine(commandLine: string): Parsed[] | undefined {
   const parsed = segments.map(parseSegment);
   if (!parsed.every(part => part !== undefined)) return undefined;
   // A process path or a `..` walk is no place a repeat can be proven to read, whether or not the folder is known.
-  return (parsed as Parsed[]).every(part => part.operands.every(stableOperand)) ? (parsed as Parsed[]) : undefined;
+  return (parsed as Parsed[]).every(part => part.operands.every(operand => stableOperand(operand, folder)))
+    ? (parsed as Parsed[])
+    : undefined;
 }
 
-/** True only when the command line provably reads and changes nothing. */
-export const isReadOnlyCommand = (commandLine: string): boolean => parsedLine(commandLine) !== undefined;
+/**
+ * True only when the command line provably reads and changes nothing. `folder` is the recorded working directory, when there
+ * is one: a relative operand is resolved against it before the process-path check.
+ */
+export const isReadOnlyCommand = (commandLine: string, folder?: string): boolean =>
+  parsedLine(commandLine, folder) !== undefined;
 
 /**
  * Whether a path names the same place wherever the command runs. `/proc/self/cwd/x`, `/dev/fd/N` and `/dev/stdin` reach the

@@ -201,7 +201,7 @@ async function labelOf(
   // An argv call is never classified: joining its parts would erase which words were one argument.
   const shell = SHELL_TOOLS.has(lower) && command !== undefined && !argv;
   const folder = shell ? await folderOf(source, scrub) : undefined;
-  const readsOnly = shell && isReadOnlyCommand(command);
+  const readsOnly = shell && isReadOnlyCommand(command, folder);
   // With no folder named the command is only the same read when every place it reads is named outright.
   const placed = readsOnly && (folder !== undefined || namesPlaceOutright(command));
   const access =

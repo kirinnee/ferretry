@@ -10,8 +10,6 @@ describe('isReadOnlyCommand', () => {
     '/usr/bin/wc -l a.txt',
     'tree -L 2 src',
     'tree -a -I node_modules',
-    'uniq a.txt',
-    'uniq -f 1 a.txt',
     'file a.bin',
     'file --brief --mime a.bin',
     'sed -n 1,5p a.txt',
@@ -168,7 +166,7 @@ describe('quoted words are decoded before they are judged', () => {
     expect(isReadOnlyCommand(command)).toBe(false);
   });
 
-  test.each(["find . -name '*.ts'", "sed -n '10,40p' file.ts", "grep -n 'a b' file.ts", "uniq 'in.txt'"])(
+  test.each(["find . -name '*.ts'", "sed -n '10,40p' file.ts", "grep -n 'a b' file.ts"])(
     'still reads only once decoded: %j',
     command => {
       expect(isReadOnlyCommand(command)).toBe(true);
@@ -441,8 +439,6 @@ describe('round 8: no sort, no rg, and a process path is never an operand', () =
     'cat /p/../proc/self/stat',
     'cat /p/./a',
     'cat /p//a',
-    'cat ../README.md',
-    'cat a/../../README.md',
     'grep -n needle /proc/self/status',
     'find /proc -name stat',
     'head -n 5 /dev/stdin',
