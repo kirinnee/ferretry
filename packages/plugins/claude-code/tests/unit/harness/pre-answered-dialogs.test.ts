@@ -73,14 +73,12 @@ describe('the screens a Claude home pre-answers', () => {
     should('skipDangerousModePermissionPrompt' in auto).equal(false);
   });
 
-  it('should set the auto-compact window explicitly, so "Autocompact now defaults to 400k" is never offered (2.1.353)', () => {
-    // Measured on Claude Code 2.1.353: the overlay's autoCompactWindow reads "1m tokens (from settings)" for EVERY model and
-    // "· capped to 200k by model" for a smaller one (Haiku 4.5, Sonnet 4.5), so compaction still fires.
+  it("should write NO auto-compact window of its own: the window is the launch's `compact` part (a resolved trigger, or 1M for a model known to hold it), never a fixed guess", () => {
     for (const permissionMode of ['auto', 'skip'] as const) {
       const layer = fixedLayer(permissionMode, '/w');
       should(layer.settings).not.have.property('autoCompactWindow');
-      should(layer.overlay.autoCompactWindow).equal(1_000_000);
-      should(JSON.parse(home(permissionMode).overlay).autoCompactWindow).equal(1_000_000);
+      should(layer.overlay).not.have.property('autoCompactWindow');
+      should(JSON.parse(home(permissionMode).overlay)).not.have.property('autoCompactWindow');
       should(JSON.parse(home(permissionMode).settings)).not.have.property('autoCompactWindow');
     }
   });
