@@ -12,7 +12,7 @@ import type { PokeRequest } from '@ferretry/plugin-pulls/contract';
 import { accountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
 import type { MergeVerdict, PushTarget } from '../merge-consent/resolver.ts';
 import type { AccountKit } from '../launch/environment.ts';
-import { type DefaultBranchRead, defaultBranchRefs } from './default-branch.ts';
+import { type DefaultBranchDeps, type DefaultBranchRead, defaultBranchRefs } from './default-branch.ts';
 import { type GitSshInvocation, gitSshInvocation, projectWriteRefusal } from './policy.ts';
 
 export interface GitSshCheckDeps {
@@ -28,7 +28,7 @@ export interface GitSshCheckDeps {
   /** The audit record of a push the owner's yes let through: it is a merge. A record that fails refuses the push. */
   readonly audit: (draft: AuditDraft) => Promise<void>;
   /** The repository's default branch as GitHub says it (`owner/name`, as this account), or that it could not be read. */
-  readonly defaultBranch: (account: GitAccount['id'], repository: string) => Promise<DefaultBranchRead>;
+  readonly defaultBranch: DefaultBranchDeps['defaultBranch'];
   /** `PullsPort.poke`: look at a repository now. Absent when the PR tool is off. Best effort: a failure here never reaches the push. */
   readonly poke?: (request: PokeRequest) => Promise<unknown>;
 }
