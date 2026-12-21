@@ -133,9 +133,11 @@ export function createTap(deps: TapDeps): Tap {
   const pass = async (): Promise<void> => {
     const target = file;
     let chunk = READ_CHUNK_BYTES;
-    /** The first read of a pass trusts a saved offset only over the bytes before it; the reads that follow it in the same pass continue from what it just read. */
-    let verify = true;
+    /** EVERY read of a pass trusts a saved offset only over the bytes before it (the file can be written over between two chunks of one pass); only a read that found the lead-in unchanged and got nothing past it goes on without it, once. */
+    let lead = true;
     while (!stopped) {
+      const verify = lead;
+      lead = true;
       await bound?.ready;
       const from = fromHere ?? deps.runtime.position(target);
       const end = bound?.end;
@@ -171,10 +173,18 @@ export function createTap(deps: TapDeps): Tap {
       }
       seen = identity;
       if (resultRead.value.size < from) {
-        // Truncated below what was read: another generation of the file, read again from its start.
+        // Truncated below what was read: another generation of the file, read again from its start. What was written past the
+        // offset and never read is gone with it: said out loud, and the drain that found it certifies nothing.
         generation += 1;
-        fromHere = 0;
         skipping = false;
+        if (from > 0 && from === deps.runtime.position(target)) {
+          rebuilt = true;
+          if (!(await giveUp(true))) {
+            state = 'waiting';
+            return;
+          }
+        }
+        fromHere = 0;
         continue;
       }
       if (
@@ -193,11 +203,10 @@ export function createTap(deps: TapDeps): Tap {
         fromHere = 0;
         continue;
       }
-      verify = false;
       const data = resultRead.value.bytes.subarray(back);
       if (back > 0 && data.length === 0 && resultRead.value.size > from) {
         // A short read: the lead-in was found unchanged but the reader gave nothing past it. Read on from here, without it.
-        verify = false;
+        lead = false;
         continue;
       }
       // A read already in flight when follow began is still the old file's read. Cap it to that switch's EOF.
@@ -306,6 +315,14 @@ export function createTap(deps: TapDeps): Tap {
           if ((seen !== undefined && seen !== identity) || fixed.size < saved) generation += 1;
           fromHere = fixed.size < saved ? 0 : saved;
           seen = identity;
+          if (fixed.size < saved) {
+            // Truncated below the saved offset: whatever was written past it and never read is gone. Said out loud; this drain certifies nothing.
+            rebuilt = true;
+            if (!(await giveUp(true))) {
+              gate.resolve();
+              return { state: 'refused' };
+            }
+          }
           skipping = fromHere === saved && deps.runtime.skipping(target, identity);
         }
         bound.end = snapshot.ok ? snapshot.value.size : deps.runtime.position(target);
@@ -352,12 +369,13 @@ export function createTap(deps: TapDeps): Tap {
     return draining;
   };
   /** The unread suffix of the file is given up, out loud. */
-  const giveUp = async (): Promise<boolean> => {
+  const giveUp = async (restart = false): Promise<boolean> => {
     const result = await deps.runtime.ingest({
       input: {
         source: 'transcript',
         file,
-        from: deps.runtime.position(file),
+        // A file cut below its offset starts over: the offset is where its new generation is read from, not where the old one ended.
+        from: restart ? 0 : deps.runtime.position(file),
         bytes: new Uint8Array(),
         lost: { why: 'source-unreadable' },
         ...(seen === undefined ? {} : { identity: seen }),
