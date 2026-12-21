@@ -48,10 +48,54 @@ const COST: LiveCost = {
     pending: 1,
     unreadable: 0,
     omitted: 0,
+    partial: 0,
     notAsked: 0,
     why: '1 of 2 sessions are not read yet.',
   },
 };
+
+describe('a partly read session', () => {
+  const partlyRead = (calls: number, micros: number): LiveCost => ({
+    ...COST,
+    leads: [],
+    logins: [],
+    models: [],
+    windows: { '1h': win(micros, calls), '24h': win(micros, calls), '7d': win(micros, calls) },
+    sessions: [
+      {
+        ...COST.sessions[0]!,
+        status: 'partial',
+        note: 'Reading paused: the next transcript record is incomplete or too large.',
+        windows: { '1h': win(micros, calls), '24h': win(micros, calls), '7d': win(micros, calls) },
+        total: win(micros, calls),
+      },
+    ],
+    coverage: {
+      sessions: 1,
+      read: 1,
+      partial: 1,
+      pending: 0,
+      unreadable: 0,
+      omitted: 0,
+      notAsked: 0,
+      why: '1 of 1 sessions is partly read.',
+    },
+  });
+
+  test('prints no figure, never ~$0, when the read paused before its first counted call', () => {
+    const text = renderLiveCost(partlyRead(0, 0)).join('\n');
+    expect(text).not.toContain('~$0');
+    expect(text).toContain('not counted yet');
+    expect(text).toContain('Reading paused');
+    expect(liveCostSummary(partlyRead(0, 0))).toContain('not counted yet');
+  });
+
+  test('marks a priced prefix as a floor and says what the star means', () => {
+    const text = renderLiveCost(partlyRead(3, 500_000)).join('\n');
+    expect(text).toContain('~$0.500*');
+    expect(text).toContain('partly read');
+  });
+});
 
 describe('a cost cell', () => {
   test('is marked as an estimate, and a floor when some calls had no price', () => {
@@ -111,6 +155,7 @@ describe('a number that is not there is never printed as zero', () => {
       pending: 3,
       unreadable: 0,
       omitted: 0,
+      partial: 0,
       notAsked: 0,
       why: 'Nothing could be stated yet: none of the 3 sessions has been read.',
     },

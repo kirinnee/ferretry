@@ -30,6 +30,7 @@ import type { RuntimeModelCatalog } from '../../../../contract/view/runtime-cont
 import { FakeHarness, FakeRunner } from '../../../../contract/testing/index.ts';
 import { INTERRUPTED_LAUNCH_JOB } from '../../../../daemon/modules/interrupted-launches.ts';
 import { ferretId } from '../../../../contract/testing/index.ts';
+import { loginTimeline } from '../../../../daemon/lib/protocol/session-subtree.ts';
 import { fakeLogins, host, portConsumer } from './route-fixture.ts';
 
 const MAIN = 'claude-main';
@@ -61,10 +62,16 @@ const CATALOGS: Record<string, RuntimeModelCatalog> = {
   [MAIN]: catalog('claude', [choice(OPUS, 1_000_000), choice(SONNET, 200_000, true)]),
   [TWO]: catalog('claude', [choice(OPUS, 200_000), choice(SONNET, 200_000, true)]),
   'claude-big': catalog('claude', [choice(OPUS, 1_000_000, true), choice(SONNET, 1_000_000)]),
+  'claude-twin': catalog('claude', [choice(OPUS, 1_000_000), choice(SONNET, 200_000, true)]),
   'claude-bare': { harness: 'claude', source: 'wrapper-inventory', choices: [] },
   [CODEX]: catalog('codex', [choice('gpt-9', 400_000, true)]),
 };
-const LOGINS: Record<string, string> = { [MAIN]: 'login-main', [TWO]: 'login-two', 'claude-big': 'login-big' };
+const LOGINS: Record<string, string> = {
+  [MAIN]: 'login-main',
+  [TWO]: 'login-two',
+  'claude-big': 'login-big',
+  'claude-twin': 'login-main',
+};
 
 interface Source extends RuntimeStartSource {
   resolved: string[];
@@ -183,7 +190,10 @@ describe('moving a ferret onto another login of its harness', () => {
     expect(spec?.harnessConversation).toBe(conversation as string);
     expect(recordOf(h, id)).toMatchObject({ runtime: TWO, login: 'login-two', harnessConversation: conversation });
     expect(configOf(h, id)).toMatchObject({ agent: TWO, harness: 'claude', runtimeGeneration: 2 });
-    expect(configOf(h, id).moves).toMatchObject([{ from: MAIN, to: TWO }]);
+    // The entry names the LOGIN each runtime spent (the runtimes are named differently from their logins): what Usage reads.
+    expect(configOf(h, id).moves).toMatchObject([
+      { from: MAIN, to: TWO, fromLogin: 'login-main', toLogin: 'login-two' },
+    ]);
     await h.stop();
   });
 
@@ -244,9 +254,33 @@ describe('moving a ferret onto another login of its harness', () => {
     expect(harness.launched.at(-1)?.runtime).toBe(MAIN);
     expect(harness.launched.at(-1)?.harnessConversation).toBe(conversation as string);
     expect(configOf(h, id).moves).toMatchObject([
-      { from: MAIN, to: TWO },
-      { from: TWO, to: MAIN },
+      { from: MAIN, to: TWO, fromLogin: 'login-main', toLogin: 'login-two' },
+      { from: TWO, to: MAIN, fromLogin: 'login-two', toLogin: 'login-main' },
     ]);
+    await h.stop();
+  });
+});
+
+describe('the sign-in timeline a move leaves for the spend meter', () => {
+  test('two runtimes on one login are one sign-in: the move changes nothing, and a Restart onto itself never relabels it', async () => {
+    const { h, id } = await boot();
+
+    expect((await move(h, id, { agent: 'claude-twin' })).status).toBe(200);
+    atPrompt(h, id);
+    expect((await move(h, id, { agent: 'claude-twin' })).status).toBe(200);
+
+    expect(loginTimeline(configOf(h, id), 'login-main')).toEqual({ first: 'login-main', changes: [] });
+    await h.stop();
+  });
+
+  test('a move onto a runtime of another login is one change, at the move, to that login (never to the runtime)', async () => {
+    const { h, id } = await boot();
+
+    expect((await move(h, id, {})).status).toBe(200);
+
+    const timeline = loginTimeline(configOf(h, id), 'login-two');
+    expect(timeline?.first).toBe('login-main');
+    expect(timeline?.changes.map(change => change.login)).toEqual(['login-two']);
     await h.stop();
   });
 });

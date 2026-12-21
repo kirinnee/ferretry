@@ -167,7 +167,9 @@ describe('the Info › Usage spend block in a browser', () => {
           expect(figures.length).toBeGreaterThan(0);
           for (const figure of figures) expect(figure).toMatch(/^~\$/u);
           expect(text).toContain('~$18.45*');
-          expect(text).toContain('* a floor: some calls had no price, or some sessions are not counted yet.');
+          expect(text).toContain(
+            '* a floor: some calls had no price, or some sessions are not counted yet or only partly read.',
+          );
           expect(text).toContain('9 of 12 priced');
           await shoot(tab, viewport.name, theme, 'pack');
         } finally {
@@ -197,6 +199,36 @@ describe('the Info › Usage spend block in a browser', () => {
           expect(text).toContain('Unpriced: calls ran and none had a price in the catalog');
           expect(text).not.toContain('~$0');
           await shoot(tab, viewport.name, theme, 'unpriced');
+        } finally {
+          await context.close();
+        }
+      });
+
+      it(`says there is no figure, never a zero, when its read paused before the first counted call (${viewport.name}, ${theme})`, async () => {
+        const { context, tab } = await open('partial-empty', viewport, theme);
+        try {
+          expect(await problems(tab)).toEqual([]);
+          const text = (await tab.textContent('[data-info-usage]')) ?? '';
+          expect(text).toContain('not counted yet');
+          expect(text).toContain('Reading paused: the next transcript record is incomplete or too large.');
+          expect(text).toContain('only partly read');
+          expect(text).not.toContain('~$0');
+          await shoot(tab, viewport.name, theme, 'partial-empty');
+        } finally {
+          await context.close();
+        }
+      });
+
+      it(`marks what a partly read ferret counted so far as a floor, and says why (${viewport.name}, ${theme})`, async () => {
+        const { context, tab } = await open('partial-floor', viewport, theme);
+        try {
+          expect(await problems(tab)).toEqual([]);
+          const text = (await tab.textContent('[data-info-usage]')) ?? '';
+          expect(text).toContain('~$1.24*');
+          expect(text).toContain('~$6.45*');
+          expect(text).toContain('Read 40% of its transcript so far');
+          expect(text).toContain('only partly read');
+          await shoot(tab, viewport.name, theme, 'partial-floor');
         } finally {
           await context.close();
         }

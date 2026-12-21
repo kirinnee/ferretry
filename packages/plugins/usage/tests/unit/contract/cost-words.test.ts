@@ -3,7 +3,14 @@
  * mean "nothing ran"; calls that ran but could not be priced are NOT zero, and a session not read yet is not a number at all.
  */
 import { describe, expect, test } from 'bun:test';
-import { costWords, figureKind, type LiveCost, nothingRead, sessionsMissing } from '../../../contract/index.ts';
+import {
+  costWords,
+  figureKind,
+  type LiveCost,
+  nothingRead,
+  partlyRead,
+  sessionsMissing,
+} from '../../../contract/index.ts';
 
 const fig = (usdMicros: number, calls: number, unpricedCalls = 0) => ({ usdMicros, calls, unpricedCalls });
 const usd = (micros: number): string => `$${(micros / 1_000_000).toFixed(2)}`;
@@ -13,6 +20,7 @@ const covered = (patch: Partial<LiveCost['coverage']> = {}): LiveCost['coverage'
   pending: 0,
   unreadable: 0,
   omitted: 0,
+  partial: 0,
   notAsked: 0,
   ...patch,
 });
@@ -56,5 +64,27 @@ describe('the words of a figure', () => {
     expect(costWords(fig(1_230_000, 4), covered({ pending: 1, read: 2 }), usd)).toBe('~$1.23*');
     expect(costWords(fig(1_230_000, 4), covered({ notAsked: 5 }), usd)).toBe('~$1.23*');
     expect(costWords(fig(0, 0), covered({ pending: 1, read: 2 }), usd)).toBe('~$0.00*');
+  });
+});
+
+describe('a partly read session is never a measured zero', () => {
+  test('a read that paused before its first counted call has no figure, in a session and in a total', () => {
+    expect(costWords(fig(0, 0), undefined, usd, false, true)).toBe('not counted yet');
+    expect(costWords(fig(0, 0), covered({ partial: 1 }), usd)).toBe('not counted yet');
+  });
+
+  test('a priced prefix is a floor, marked with a star, in a session and in a total', () => {
+    expect(costWords(fig(1_230_000, 4), undefined, usd, false, true)).toBe('~$1.23*');
+    expect(costWords(fig(1_230_000, 4), covered({ partial: 1 }), usd)).toBe('~$1.23*');
+  });
+
+  test('a fully read session or total still says an honest ~$0.00 when nothing ran', () => {
+    expect(costWords(fig(0, 0), covered(), usd)).toBe('~$0.00');
+    expect(costWords(fig(0, 0), undefined, usd)).toBe('~$0.00');
+  });
+
+  test('a total counts partly read sessions apart from whole ones', () => {
+    expect(partlyRead(covered({ partial: 2 }))).toBe(true);
+    expect(partlyRead(covered())).toBe(false);
   });
 });

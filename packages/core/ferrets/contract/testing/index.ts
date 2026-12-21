@@ -76,7 +76,7 @@ import {
 import type {
   AutoResumeReport,
   FerretIngestEvidence,
-  FerretMoveRecord,
+  FerretLoginTimeline,
   FerretPaneLimit,
   FerretRuntimeRecord,
   FerretRuntimeRename,
@@ -1263,7 +1263,7 @@ export class FakeFerrets implements FerretsApi {
   }
   readonly #unreadable = new Set<FerretId>();
   readonly #evidence = new Map<FerretId, FerretIngestEvidence>();
-  readonly #moves = new Map<FerretId, readonly FerretMoveRecord[]>();
+  readonly #logins = new Map<FerretId, FerretLoginTimeline>();
   /** TEST ONLY: what one ferret's own documents say for the insights index (its selected model, its send counter). */
   setIngestEvidence(ferret: FerretId, evidence: Partial<FerretIngestEvidence>): void {
     this.#evidence.set(ferret, {
@@ -1279,13 +1279,14 @@ export class FakeFerrets implements FerretsApi {
   async ingestEvidence(ferret: FerretId): Promise<FerretIngestEvidence | undefined> {
     return this.#evidence.get(ferret);
   }
-  /** TEST ONLY: the moves one ferret's session document records, oldest first. */
-  setMoveHistory(ferret: FerretId, moves: readonly FerretMoveRecord[]): void {
-    this.#moves.set(ferret, moves);
+  /** TEST ONLY: the sign-in timeline one ferret's session document yields; unset, the ferret stayed on the login it holds. */
+  setLoginTimeline(ferret: FerretId, timeline: FerretLoginTimeline): void {
+    this.#logins.set(ferret, timeline);
   }
-  async moveHistory(ferret: FerretId): Promise<readonly FerretMoveRecord[] | undefined> {
-    if (!this.#ferrets.has(ferret) || this.#unreadable.has(ferret)) return undefined;
-    return this.#moves.get(ferret) ?? [];
+  async loginTimeline(ferret: FerretId): Promise<FerretLoginTimeline | undefined> {
+    const summary = this.#ferrets.get(ferret);
+    if (summary === undefined || this.#unreadable.has(ferret)) return undefined;
+    return this.#logins.get(ferret) ?? { first: summary.login, changes: [] };
   }
   async turnUsage(ferret: FerretId, since?: Instant): Promise<readonly TurnUsage[] | undefined> {
     if (!this.#ferrets.has(ferret) || this.#unreadable.has(ferret)) return undefined;

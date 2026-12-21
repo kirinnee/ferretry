@@ -3,6 +3,7 @@
  * waits, then summed by window, lead, login and model. Conversation is a fake whose transcript is one invented page.
  */
 import { describe, expect, test } from 'bun:test';
+import type { FerretLoginTimeline } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
@@ -25,10 +26,11 @@ const PAGE: ContextEventPage = {
   events: [turn(1, 'started'), message(1, 'user', 800), usageEvent(4, { messageId: 'm1' }), turn(5, 'completed')],
 };
 
-async function boot() {
+async function boot(timelines: Readonly<Record<string, FerretLoginTimeline>> = {}) {
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('lead'), state: 'working', login: 'work' });
   ferrets.add({ id: ferretId('helper'), state: 'working', login: 'work', parent: ferretId('lead') });
+  for (const [id, timeline] of Object.entries(timelines)) ferrets.setLoginTimeline(ferretId(id), timeline);
   const conversation = {
     ...fakeConversation(),
     events: async (ferret: string, options?: { from?: number }) =>
@@ -45,6 +47,16 @@ async function boot() {
 
 const read = async (h: Awaited<ReturnType<typeof boot>>, query: Record<string, string> = {}): Promise<LiveCost> =>
   LiveCostSchema.parse((await h.request('GET', '/v1/usage/cost', { query })).json());
+
+/** The cost once every session has been read. */
+const settled = async (h: Awaited<ReturnType<typeof boot>>): Promise<LiveCost> => {
+  let cost = await read(h);
+  for (let tries = 0; tries < 200 && cost.coverage.pending > 0; tries += 1) {
+    await new Promise(resolve => setTimeout(resolve, 10));
+    cost = await read(h);
+  }
+  return cost;
+};
 
 describe('GET /v1/usage/cost over the real index', () => {
   test('names a session not read yet, then sums it into the windows once the background reader has read it', async () => {
@@ -89,6 +101,37 @@ describe('GET /v1/usage/cost over the real index', () => {
       usdMicros: view.kpis.cost.usdMicros,
       unpricedCalls: view.kpis.cost.unpricedCalls,
     });
+    await h.stop();
+  });
+
+  test('books a ferret that moved between two runtimes of ONE login to that one sign-in, by the ids Ferrets states', async () => {
+    // Arrange: the timeline carries login ids only; the runtimes (rt-one, rt-two) are never named to Usage.
+    const h = await boot({
+      lead: { first: 'login-shared', changes: [] },
+      helper: { first: 'login-shared', changes: [] },
+    });
+
+    // Act
+    const cost = await settled(h);
+
+    // Assert
+    expect(cost.logins.map(row => row.id)).toEqual(['login-shared']);
+    expect(cost.logins[0]).toMatchObject({ sessions: 2 });
+    await h.stop();
+  });
+
+  test('books calls before and after a change of sign-in to the two logins, and one Ferrets cannot establish to the unknown row', async () => {
+    // Arrange: both calls ran at 09:00:04, before the change at 09:10 on the lead; the helper's history says nothing.
+    const h = await boot({
+      lead: { first: 'login-a', changes: [{ at: '2026-12-20T09:10:00.000Z' as never, login: 'login-b' }] },
+      helper: { first: undefined, changes: [] },
+    });
+
+    // Act
+    const cost = await settled(h);
+
+    // Assert
+    expect(cost.logins.map(row => row.id).sort()).toEqual(['(none)', 'login-a']);
     await h.stop();
   });
 });

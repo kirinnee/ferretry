@@ -28,8 +28,8 @@ const windows = (hour: number, day: number, week: number, unpriced = 0) => ({
   '7d': fig(week, unpriced),
 });
 
-const COVERED_ALL = { sessions: 2, read: 2, pending: 0, unreadable: 0, notAsked: 0 };
-const COVERED = { sessions: 3, read: 2, pending: 1, unreadable: 0, notAsked: 0 };
+const COVERED_ALL = { sessions: 2, read: 2, pending: 0, unreadable: 0, partial: 0, notAsked: 0 };
+const COVERED = { sessions: 3, read: 2, pending: 1, unreadable: 0, partial: 0, notAsked: 0 };
 const READ: SpendRead = {
   windows: windows(300_000, 2_000_000, 12_000_000, 2),
   coverage: {
@@ -53,6 +53,55 @@ describe('a spend figure', () => {
   });
 });
 
+describe('a partly read session in fy status', () => {
+  const ZERO = { usdMicros: 0, calls: 0, unpricedCalls: 0 };
+  const partly = (own: SpendRead['sessions'][number]): SpendRead => ({
+    windows: own.windows,
+    coverage: {
+      sessions: 1,
+      read: 1,
+      partial: 1,
+      pending: 0,
+      unreadable: 0,
+      notAsked: 0,
+      why: '1 of 1 sessions is only partly read.',
+    },
+    sessions: [own],
+  });
+
+  test('prints no figure, never ~$0, and the reason, when the read paused before its first counted call', () => {
+    const read = partly({
+      id: 'lead',
+      status: 'partial',
+      note: 'Reading paused: the next transcript record is incomplete or too large.',
+      windows: { '1h': ZERO, '24h': ZERO, '7d': ZERO },
+      total: ZERO,
+    });
+    const text = statusSpendLines(read, 'lead').join('\n');
+    expect(text).not.toContain('~$0');
+    expect(text).toContain('1h not counted yet');
+    expect(text).toContain('run so far not counted yet');
+    expect(text).toContain('Reading paused: the next transcript record is incomplete or too large.');
+    expect(subtreeSpendCell(read, 'lead')).toBe('not counted yet / not counted yet');
+  });
+
+  test('marks what was counted so far as a floor and says it is partly read', () => {
+    const read = partly({
+      id: 'lead',
+      status: 'partial',
+      note: 'Read 40% of its transcript so far.',
+      windows: windows(200_000, 1_500_000, 9_000_000),
+      total: fig(14_000_000),
+    });
+    const text = statusSpendLines(read, 'lead').join('\n');
+    expect(text).toContain('1h ~$0.200* · 24h ~$1.500* · 7d ~$9.000* · run so far ~$14.00*');
+    expect(text).toContain('Read 40% of its transcript so far.');
+    expect(text).toContain('* a floor:');
+    expect(text).toContain('partly read');
+    expect(subtreeSpendCell(read, 'lead')).toBe('~$0.200* / ~$1.500*');
+  });
+});
+
 describe('the spend lines of fy status <id>', () => {
   test('say the windows and the run so far as an estimate, and the pack when it leads others', () => {
     const lines = statusSpendLines(READ, 'lead');
@@ -60,7 +109,9 @@ describe('the spend lines of fy status <id>', () => {
       'spend (API-equivalent estimate at list prices, not a bill): 1h ~$0.200 · 24h ~$1.500 · 7d ~$9.000 · run so far ~$14.00',
     );
     expect(lines[1]).toBe('pack spend (it and 2 below it): 1h ~$0.300* · 24h ~$2.000* · 7d ~$12.00*');
-    expect(lines).toContain('* a floor: some calls had no price, or some sessions are not counted yet');
+    expect(lines).toContain(
+      '* a floor: some calls had no price, or some sessions are not counted yet or only partly read',
+    );
   });
 
   test('say why there is no number for a session not read yet, and print nothing for one it does not know', () => {
@@ -156,7 +207,15 @@ describe('a figure that is not there is said, never printed as $0', () => {
   const none = { usdMicros: 0, calls: 5, unpricedCalls: 5 };
   const cold: SpendRead = {
     windows: windows(0, 0, 0),
-    coverage: { sessions: 2, read: 0, pending: 2, unreadable: 0, notAsked: 0, why: 'Nothing could be stated yet.' },
+    coverage: {
+      sessions: 2,
+      read: 0,
+      pending: 2,
+      unreadable: 0,
+      partial: 0,
+      notAsked: 0,
+      why: 'Nothing could be stated yet.',
+    },
     sessions: [
       { id: 'lead', status: 'pending', note: 'Not read yet: queued.', windows: windows(0, 0, 0), total: null },
       { id: 'kid', status: 'pending', windows: windows(0, 0, 0), total: null },

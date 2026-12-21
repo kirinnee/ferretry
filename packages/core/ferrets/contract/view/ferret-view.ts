@@ -204,9 +204,21 @@ export const SessionConfigSchema = z.object({
    * EVERY move this session made, oldest first — `move` is only the last. What a spend budget books a
    * request against (docs/budgets.md): the login the session ran on when the request was made. Absent until
    * the first move.
+   *
+   * `from` and `to` are RUNTIME names; `fromLogin` and `toLogin` are the logins those runtimes spent when the entry
+   * was written (a runtime may share a login or be named differently from it, and a Restart is a runtime onto itself).
+   * Absent on an entry written before they were recorded, which says nothing about a login.
    */
   moves: z
-    .array(z.object({ from: z.string().min(1), to: z.string().min(1), at: InstantSchema }))
+    .array(
+      z.object({
+        from: z.string().min(1),
+        to: z.string().min(1),
+        at: InstantSchema,
+        fromLogin: z.string().min(1).optional(),
+        toLogin: z.string().min(1).optional(),
+      }),
+    )
     .max(1_000)
     .optional(),
   /** Target-only lineage back to the transfer decision that created this fresh session. */

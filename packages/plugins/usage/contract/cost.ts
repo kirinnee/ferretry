@@ -50,7 +50,11 @@ export const CostSessionSchema = z.strictObject({
   lead: FerretIdSchema,
   login: z.string().nullable(),
   state: z.string(),
-  /** `read` and `partial` have figures; `pending` is queued for the reader and `unreadable` will not be read: `note` says why. */
+  /**
+   * `read` and `partial` have figures; `pending` is queued for the reader and `unreadable` will not be read: `note` says why.
+   * A `partial` session was read only so far (paused at a record it could not take, cut by a limit, still being read, or some
+   * requests had incomplete usage): what it counted is a FLOOR, and if no call was counted yet there is NO figure, not a zero.
+   */
   status: z.enum(['read', 'partial', 'pending', 'unreadable']),
   note: z.string().optional(),
   windows: CostWindowsSchema,
@@ -73,7 +77,10 @@ export const LiveCostSchema = z.strictObject({
   /** How much of what was asked has been read, and the sentence that says why not all of it (absent when all of it). */
   coverage: z.strictObject({
     sessions: Count,
+    /** Sessions that have figures: read whole, or `partial`. */
     read: Count,
+    /** Of those, the ones read only partly: their figures are floors, and with no counted call yet they are no figure at all. */
+    partial: Count,
     pending: Count,
     unreadable: Count,
     /** Sessions left out of `sessions` to bound the answer (idle ones first); every total still counts them. */
@@ -113,25 +120,33 @@ export const figureKind = (figure: Pick<CostFigure, 'calls' | 'unpricedCalls'>):
 export const sessionsMissing = (coverage: LiveCost['coverage']): number =>
   coverage.pending + coverage.unreadable + coverage.notAsked;
 
+/** Some session in the total was read only partly: what the total holds of it is a floor, and may be nothing yet. */
+export const partlyRead = (coverage: LiveCost['coverage']): boolean => coverage.partial > 0;
+
 /** No session has been read at all: every total is empty because nothing was looked at, not because nothing was spent. */
 export const nothingRead = (coverage: LiveCost['coverage']): boolean => coverage.sessions > 0 && coverage.read === 0;
 
 /**
- * A figure in words. `coverage` is given for a TOTAL (a sum over sessions) and left out for one session's own figure. `detail`
- * adds how much of a floor was priced, for a place with room (a line, a card; a table cell has a footnote).
+ * A figure in words. `coverage` is given for a TOTAL (a sum over sessions) and left out for one session's own figure, whose
+ * own `partial` read is said by the last argument. `detail` adds how much of a floor was priced, for a place with room (a line,
+ * a card; a table cell has a footnote). A partly read figure with no counted call is "not counted yet", never ~$0: the read has
+ * not got to a call, so nothing is known; with calls it is a floor.
  */
 export function costWords(
   figure: CostFigure,
   coverage: LiveCost['coverage'] | undefined,
   usd: (micros: number) => string,
   detail = false,
+  partial = false,
 ): string {
   if (coverage !== undefined && nothingRead(coverage))
     return coverage.unreadable === coverage.sessions ? 'not readable' : 'not read yet';
   const kind = figureKind(figure);
+  const partly = partial || (coverage !== undefined && partlyRead(coverage));
+  if (kind === 'none' && partly) return 'not counted yet';
   if (kind === 'unpriced')
     return detail ? `no price for these ${String(figure.calls)} calls` : `unpriced (${String(figure.calls)})`;
-  const floor = kind === 'floor' || (coverage !== undefined && sessionsMissing(coverage) > 0);
+  const floor = kind === 'floor' || partly || (coverage !== undefined && sessionsMissing(coverage) > 0);
   const priced = figure.calls - figure.unpricedCalls;
   const parts = detail && kind === 'floor' ? ` (${String(priced)} of ${String(figure.calls)} calls priced)` : '';
   return `~${usd(figure.usdMicros)}${floor ? '*' : ''}${parts}`;

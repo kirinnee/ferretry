@@ -12,7 +12,12 @@
  */
 import type { Instant } from '@ferretry/std';
 import { z } from 'zod';
-import type { FerretIngestEvidence, FerretLiveRead, FerretMoveRecord } from '../../../contract/index.ts';
+import type {
+  FerretIngestEvidence,
+  FerretLiveRead,
+  FerretLoginChange,
+  FerretLoginTimeline,
+} from '../../../contract/index.ts';
 import { PrChecksSchema, PrStateSchema } from './board.ts';
 import { InstantSchema, PositiveIntegerSchema } from './common.ts';
 import { type SessionConfig, SessionConfigSchema, type SessionState, type SessionView } from './session.ts';
@@ -166,13 +171,26 @@ export function liveRead(evidence: FerretIngestEvidence | undefined): FerretLive
 }
 
 /**
- * The moves a session's config document records, oldest first (`FerretsApi.moveHistory`): where it left, where it went and
- * when. `undefined` when the document does not parse (`FerretsApi` then says PARTIAL, never "never moved"); a session that
- * never moved has none.
+ * The sign-in a session spent over time (`FerretsApi.loginTimeline`), from the LOGINS its config's `moves` recorded: the
+ * login it started on is the first entry's `fromLogin`, and each entry that goes to another login is a change at its `at`.
+ * A runtime may share a login with another or be named differently from it, and a Restart is a runtime onto itself, so an
+ * entry that stays on the same login is no change at all. An entry written before logins were recorded says nothing, and
+ * what it cannot establish is `undefined` — never a runtime name read as a login. A session that never moved is on
+ * `current` (the login its record holds) all along. `undefined` when the document does not parse (PARTIAL, never "never
+ * moved").
  */
-export function moveHistory(config: unknown): readonly FerretMoveRecord[] | undefined {
+export function loginTimeline(config: unknown, current: string | undefined): FerretLoginTimeline | undefined {
   const parsed = SessionConfigSchema.pick({ moves: true }).safeParse(config);
-  return parsed.success
-    ? (parsed.data.moves ?? []).map(({ from, to, at }) => ({ from, to, at: at as Instant }))
-    : undefined;
+  if (!parsed.success) return undefined;
+  const moves = parsed.data.moves ?? [];
+  if (moves.length === 0) return { first: current, changes: [] };
+  const first = moves[0]?.fromLogin;
+  const changes: FerretLoginChange[] = [];
+  let login = first;
+  for (const move of moves) {
+    if (move.toLogin === login) continue;
+    login = move.toLogin;
+    changes.push({ at: move.at as Instant, login });
+  }
+  return { first, changes };
 }

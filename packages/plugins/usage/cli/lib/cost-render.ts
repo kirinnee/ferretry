@@ -6,6 +6,7 @@ import {
   figureKind,
   type LiveCost,
   nothingRead,
+  partlyRead,
   sessionsMissing,
 } from '../../contract/index.ts';
 import { DASH, renderTable, usdMicros } from './format.ts';
@@ -15,13 +16,14 @@ const WINDOW_TITLES = ['1h', '24h', '7d'] as const;
 /**
  * One figure, worded by the rule every reader shares (`costWords`): `~$0.1234` is an estimate; a trailing `*` is a floor (some
  * calls had no price, or — for a total, given `coverage` — some session is not counted yet); `unpriced (n)` is calls with no
- * price at all (no number, never $0); `not read yet` is a total when nothing has been read.
+ * price at all (no number, never $0); `not read yet` is a total when nothing has been read; `not counted yet` is a partly read
+ * session (`partial`) or total that has reached no call yet, and a star marks what a partly read one counted so far.
  */
-export const costCell = (figure: CostFigure, coverage?: LiveCost['coverage']): string =>
-  costWords(figure, coverage, usdMicros);
+export const costCell = (figure: CostFigure, coverage?: LiveCost['coverage'], partial = false): string =>
+  costWords(figure, coverage, usdMicros, false, partial);
 
-const cells = (windows: CostWindows, coverage?: LiveCost['coverage']): string[] =>
-  WINDOW_TITLES.map(key => costCell(windows[key], coverage));
+const cells = (windows: CostWindows, coverage?: LiveCost['coverage'], partial = false): string[] =>
+  WINDOW_TITLES.map(key => costCell(windows[key], coverage, partial));
 
 const breakdown = (title: string, rows: readonly CostRow[], coverage: LiveCost['coverage']): string[] =>
   rows.length === 0
@@ -48,14 +50,17 @@ export function renderLiveCost(cost: LiveCost): string[] {
     ...cost.sessions.filter(session => session.status === 'read' || session.status === 'partial').map(s => s.windows),
   ].flatMap(windows => WINDOW_TITLES.map(key => windows[key]));
   const kinds = new Set(shown.map(figureKind));
-  const floor = kinds.has('floor') || (!nothingRead(cost.coverage) && sessionsMissing(cost.coverage) > 0);
+  const floor =
+    kinds.has('floor') ||
+    partlyRead(cost.coverage) ||
+    (!nothingRead(cost.coverage) && sessionsMissing(cost.coverage) > 0);
   const sessions = cost.sessions.map(session => {
     const figures = session.status === 'read' || session.status === 'partial';
     return [
       session.name,
       figures ? session.state : session.status,
-      ...(figures ? cells(session.windows) : WINDOW_TITLES.map(() => DASH)),
-      session.total === null ? DASH : costCell(session.total),
+      ...(figures ? cells(session.windows, undefined, session.status === 'partial') : WINDOW_TITLES.map(() => DASH)),
+      session.total === null ? DASH : costCell(session.total, undefined, session.status === 'partial'),
     ];
   });
   return [
@@ -75,11 +80,14 @@ export function renderLiveCost(cost: LiveCost): string[] {
     ...(cost.coverage.why === undefined ? [] : [cost.coverage.why]),
     ...(floor
       ? [
-          '* a floor: some calls had no price in the catalog, or some sessions are not counted yet. Neither is ever counted as free.',
+          '* a floor: some calls had no price in the catalog, some sessions are not counted yet, or some are only partly read. None is ever counted as free.',
         ]
       : []),
     ...(kinds.has('unpriced')
       ? ['unpriced (n): n calls ran and none had a price in the catalog, so there is no figure; it is not $0.']
+      : []),
+    ...(partlyRead(cost.coverage)
+      ? ['not counted yet: a partly read session whose read has not reached a call; it is not $0.']
       : []),
   ];
 }

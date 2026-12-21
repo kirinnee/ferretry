@@ -12,7 +12,13 @@ import { useFerretWorkspace, useOptionalRouter } from '@ferretry/app';
 import { Loading, RouteLink } from '@ferretry/app/ui';
 import { type FerretLiveRead, FerretLiveReadSchema } from '@ferretry/core-ferrets/contract';
 import { useEffect, useState } from 'react';
-import { type AnalyticsRawSession, type CostFigure, figureKind, sessionsMissing } from '../../contract/index.ts';
+import {
+  type AnalyticsRawSession,
+  type CostFigure,
+  figureKind,
+  partlyRead,
+  sessionsMissing,
+} from '../../contract/index.ts';
 import { fetchSessionAnalytics } from '../features/analytics/analytics-api.ts';
 import { costGapReason } from '../features/analytics/analytics-cost-gaps.ts';
 import { formatTokens, formatUsd } from '../features/analytics/analytics-overview.ts';
@@ -160,7 +166,8 @@ function tokensText(row: AnalyticsRawSession): string {
 }
 
 /** A figure in words; calls with no price at all get the long sentence, since a card has the room for it. */
-const figureText = (figure: CostFigure): string => spendText(figure, undefined, figureKind(figure) === 'unpriced');
+const figureText = (figure: CostFigure, partial: boolean): string =>
+  spendText(figure, undefined, figureKind(figure) === 'unpriced', partial);
 
 /** How much of a floor was priced ("3 of 12 priced"), so a `*` is never a bare asterisk; nothing for a figure that is whole or absent. */
 function PricedPart({ figure }: { readonly figure: CostFigure }) {
@@ -201,9 +208,12 @@ function SpendNow({ spend }: { readonly spend: LiveSpend }) {
     ...(own.total === null ? [] : [own.total]),
   ];
   const kinds = new Set(shown.map(figureKind));
-  const isFloor = kinds.has('floor') || sessionsMissing(cost.coverage) > 0;
+  // A partly read ferret (its read paused, was cut short or is still going) has counted only so far: its figures are floors,
+  // and before its first counted call it has none.
+  const partial = own.status === 'partial';
+  const isFloor = kinds.has('floor') || partial || partlyRead(cost.coverage) || sessionsMissing(cost.coverage) > 0;
   const floor = isFloor
-    ? 'Some calls had no price or some sessions are not counted yet, so a figure marked * is a floor.'
+    ? 'Some calls had no price, some sessions are not counted yet or are only partly read, so a figure marked * is a floor.'
     : cost.note;
   const pack = cost.sessions.length > 1 ? cost.windows : null;
   return (
@@ -217,13 +227,13 @@ function SpendNow({ spend }: { readonly spend: LiveSpend }) {
         ] as const
       ).map(([label, key]) => (
         <Row key={key} label={label} hint={floor}>
-          <span className="mono tabular-nums">{figureText(own.windows[key])}</span>
+          <span className="mono tabular-nums">{figureText(own.windows[key], partial)}</span>
           <PricedPart figure={own.windows[key]} />
         </Row>
       ))}
       {own.total === null ? null : (
         <Row label="Run so far" hint={floor}>
-          <span className="mono tabular-nums">{figureText(own.total)}</span>
+          <span className="mono tabular-nums">{figureText(own.total, partial)}</span>
           <PricedPart figure={own.total} />
         </Row>
       )}
@@ -238,9 +248,10 @@ function SpendNow({ spend }: { readonly spend: LiveSpend }) {
       )}
       {isFloor ? (
         <p className="m-0 text-meta text-muted">
-          * a floor: some calls had no price, or some sessions are not counted yet.
+          * a floor: some calls had no price, or some sessions are not counted yet or only partly read.
         </p>
       ) : null}
+      {partial && own.note !== undefined ? <p className="m-0 text-meta text-muted">{own.note}</p> : null}
       {kinds.has('unpriced') ? (
         <p className="m-0 text-meta text-muted">
           Unpriced: calls ran and none had a price in the catalog, so there is no figure, and it is not zero.

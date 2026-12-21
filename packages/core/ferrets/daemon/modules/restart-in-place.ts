@@ -46,6 +46,8 @@ interface RestartRecord {
   readonly runtime: string | undefined;
   /** The harness it runs: what a move onto another login must stay on. */
   readonly harness: HarnessKey;
+  /** The login it spends now (none for a harness whose sign-in is the machine's own): what a move entry records it LEAVING. */
+  readonly login?: string | undefined;
   /** The pane the runner holds for it now, which the gate looked at: the relaunch refuses if it has changed since. */
   readonly handle: string | undefined;
 }
@@ -115,8 +117,11 @@ function currentFastOf(config: Readonly<Record<string, unknown>>, state: unknown
   return fast === undefined ? {} : { launchFast: fast };
 }
 
+/** One entry of a session's `moves`: runtime names and, when they were known, the logins those runtimes spent. */
+type MoveEntry = NonNullable<z.infer<typeof SessionConfigSchema>['moves']>[number];
+
 /** A session's moves before this one, oldest first: its `moves` list. A malformed entry is dropped, not thrown. */
-function priorMoves(config: Readonly<Record<string, unknown>>): { from: string; to: string; at: string }[] {
+function priorMoves(config: Readonly<Record<string, unknown>>): MoveEntry[] {
   const parsed = SessionConfigSchema.pick({ moves: true }).safeParse(config);
   if (!parsed.success) return [];
   return [...(parsed.data.moves ?? [])];
@@ -173,6 +178,9 @@ export async function restartInPlace(
   return await relaunchInPlace(ctx, id, request, config, {
     from: agent,
     to: agent,
+    // A Restart stays on the login it is on: both sides of its entry name it, so it can never read as a change of sign-in.
+    fromLogin: record.login,
+    toLogin: record.login,
     ...(config.model === undefined ? {} : { model: config.model }),
     handle: record.handle,
     conversation,
@@ -198,6 +206,9 @@ export interface RelaunchShape {
    * onto another login, which drops the fast mode with the rest of the previous login's launch record.
    */
   readonly keepFast?: true;
+  /** The logins the ferret leaves and goes to (the same for a Restart): recorded in the move entry for the spend meter. */
+  readonly fromLogin?: string | undefined;
+  readonly toLogin?: string | undefined;
   /** The target a MOVE relaunches on (see {@link RestartRelaunch.onto}); absent for a Restart. */
   readonly onto?: RestartRelaunch['onto'];
   /** What the move writes onto the session document beside the bookkeeping, over the document as it stands. */
@@ -266,7 +277,16 @@ export async function relaunchInPlace(
         runtimeGeneration: generation,
         move: { from, to: agent, at },
         // The whole history, for the spend meter: the last 999 earlier moves and this one.
-        moves: [...priorMoves(retained).slice(-999), { from, to: agent, at }],
+        moves: [
+          ...priorMoves(retained).slice(-999),
+          {
+            from,
+            to: agent,
+            at,
+            ...(shape.fromLogin === undefined ? {} : { fromLogin: shape.fromLogin }),
+            ...(shape.toLogin === undefined ? {} : { toLogin: shape.toLogin }),
+          },
+        ],
         updatedAt: at,
       };
     });

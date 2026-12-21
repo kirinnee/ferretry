@@ -6,7 +6,7 @@ import {
   ingestEvidence,
   liveRead,
   lastLineLength,
-  moveHistory,
+  loginTimeline,
   parentOf,
   SUBTREE_LAST_LINE_MAX,
   SubtreeRowSchema,
@@ -149,24 +149,66 @@ describe('liveRead', () => {
   });
 });
 
-describe('moveHistory', () => {
-  it('should list every move the config records, oldest first, as where it left, where it went and when', () => {
-    should(
-      moveHistory({
-        moves: [
-          { from: 'claude-a', to: 'claude-b', at: '2026-12-20T10:00:00.000Z' },
-          { from: 'claude-b', to: 'claude-c', at: '2026-12-20T11:00:00.000Z' },
-        ],
-      }),
-    ).deepEqual([
-      { from: 'claude-a', to: 'claude-b', at: '2026-12-20T10:00:00.000Z' },
-      { from: 'claude-b', to: 'claude-c', at: '2026-12-20T11:00:00.000Z' },
-    ]);
+describe('loginTimeline', () => {
+  const at = (minute: number) => `2026-12-20T10:${String(minute).padStart(2, '0')}:00.000Z`;
+
+  it('should start on the login the ferret has when it never moved, with no change after it', () => {
+    should(loginTimeline({}, 'login-a')).deepEqual({ first: 'login-a', changes: [] });
+    should(loginTimeline({}, undefined)).deepEqual({ first: undefined, changes: [] });
   });
 
-  it('should say none for a session that never moved, and nothing for a document that does not parse', () => {
-    should(moveHistory({})).deepEqual([]);
-    should(moveHistory({ moves: 'lots' })).be.undefined();
-    should(moveHistory(undefined)).be.undefined();
+  it('should name the LOGIN each runtime spent, never the runtime: from the first entry, then each change', () => {
+    should(
+      loginTimeline(
+        {
+          moves: [
+            { from: 'rt-a', to: 'rt-b', at: at(1), fromLogin: 'login-a', toLogin: 'login-b' },
+            { from: 'rt-b', to: 'rt-c', at: at(2), fromLogin: 'login-b', toLogin: 'login-c' },
+          ],
+        },
+        'login-c',
+      ),
+    ).deepEqual({
+      first: 'login-a',
+      changes: [
+        { at: at(1), login: 'login-b' },
+        { at: at(2), login: 'login-c' },
+      ],
+    });
+  });
+
+  it('should drop an entry that stays on the same login: two runtimes on one login, and a restart onto itself', () => {
+    should(
+      loginTimeline(
+        {
+          moves: [
+            { from: 'rt-a', to: 'rt-twin', at: at(1), fromLogin: 'login-a', toLogin: 'login-a' },
+            { from: 'rt-twin', to: 'rt-twin', at: at(2), fromLogin: 'login-a', toLogin: 'login-a' },
+            { from: 'rt-twin', to: 'rt-b', at: at(3), fromLogin: 'login-a', toLogin: 'login-b' },
+          ],
+        },
+        'login-b',
+      ),
+    ).deepEqual({ first: 'login-a', changes: [{ at: at(3), login: 'login-b' }] });
+  });
+
+  it('should put history written before logins were recorded in the unknown bucket, never name a runtime as a login', () => {
+    should(
+      loginTimeline(
+        {
+          moves: [
+            { from: 'rt-a', to: 'rt-b', at: at(1) },
+            { from: 'rt-b', to: 'rt-b', at: at(2) },
+            { from: 'rt-b', to: 'rt-c', at: at(3), fromLogin: 'login-b', toLogin: 'login-c' },
+          ],
+        },
+        'login-c',
+      ),
+    ).deepEqual({ first: undefined, changes: [{ at: at(3), login: 'login-c' }] });
+  });
+
+  it('should say nothing for a document that does not parse', () => {
+    should(loginTimeline({ moves: 'lots' }, 'login-a')).be.undefined();
+    should(loginTimeline(undefined, 'login-a')).be.undefined();
   });
 });

@@ -13,6 +13,7 @@ const WindowsSchema = z.object({ '1h': FigureSchema, '24h': FigureSchema, '7d': 
 const CoverageSchema = z.object({
   sessions: z.number(),
   read: z.number(),
+  partial: z.number(),
   pending: z.number(),
   unreadable: z.number(),
   notAsked: z.number(),
@@ -37,7 +38,8 @@ type Coverage = z.infer<typeof CoverageSchema>;
 
 /** Said beside every spend figure: an estimate at list prices, never a bill. */
 const SPEND_ESTIMATE = 'API-equivalent estimate at list prices, not a bill';
-const SPEND_FLOOR = '* a floor: some calls had no price, or some sessions are not counted yet';
+const SPEND_FLOOR = '* a floor: some calls had no price, or some sessions are not counted yet or only partly read';
+const SPEND_NOT_COUNTED = 'not counted yet: the read has not reached a call, so there is no figure (not $0)';
 const SPEND_UNPRICED = 'unpriced (n): n calls ran and none had a price, so there is no figure (not $0)';
 
 const dollars = (micros: number): string =>
@@ -54,19 +56,23 @@ const kindOf = (figure: Figure): 'none' | 'priced' | 'floor' | 'unpriced' =>
 
 const missing = (coverage: Coverage): number => coverage.pending + coverage.unreadable + coverage.notAsked;
 const nothingRead = (coverage: Coverage): boolean => coverage.sessions > 0 && coverage.read === 0;
+const partlyRead = (coverage: Coverage): boolean => coverage.partial > 0;
 
 /**
  * `~$0.123`: the `~` marks an estimate, a trailing `*` a floor (some calls had no price, or — for a total, given `coverage` —
- * some session is not counted yet), `unpriced (n)` calls with no price at all, `not read yet` a total when nothing was read.
- * The same rule as Usage's `costWords`, which Ferrets may not import.
+ * some session is not counted yet), `unpriced (n)` calls with no price at all, `not read yet` a total when nothing was read,
+ * and `not counted yet` a partly read session (`partial`) or total whose read has reached no call; what a partly read one counted
+ * so far is a floor. The same rule as Usage's `costWords`, which Ferrets may not import.
  */
-export function spendCell(figure: Figure, coverage?: Coverage, detail = false): string {
+export function spendCell(figure: Figure, coverage?: Coverage, detail = false, partial = false): string {
   if (coverage !== undefined && nothingRead(coverage))
     return coverage.unreadable === coverage.sessions ? 'not readable' : 'not read yet';
   const kind = kindOf(figure);
+  const partly = partial || (coverage !== undefined && partlyRead(coverage));
+  if (kind === 'none' && partly) return 'not counted yet';
   if (kind === 'unpriced')
     return detail ? `no price for these ${String(figure.calls)} calls` : `unpriced (${String(figure.calls)})`;
-  const floor = kind === 'floor' || (coverage !== undefined && missing(coverage) > 0);
+  const floor = kind === 'floor' || partly || (coverage !== undefined && missing(coverage) > 0);
   const priced =
     detail && kind === 'floor'
       ? ` (${String(figure.calls - figure.unpricedCalls)} of ${String(figure.calls)} calls priced)`
@@ -74,13 +80,20 @@ export function spendCell(figure: Figure, coverage?: Coverage, detail = false): 
   return `~${dollars(figure.usdMicros)}${floor ? '*' : ''}${priced}`;
 }
 
-const windowsText = (windows: SpendRead['windows'], coverage?: Coverage): string =>
-  (['1h', '24h', '7d'] as const).map(key => `${key} ${spendCell(windows[key], coverage)}`).join(' · ');
+const windowsText = (windows: SpendRead['windows'], coverage?: Coverage, partial = false): string =>
+  (['1h', '24h', '7d'] as const).map(key => `${key} ${spendCell(windows[key], coverage, false, partial)}`).join(' · ');
 
-const footnotes = (figures: readonly Figure[], coverage: Coverage | undefined): string[] => {
+/** Which footnotes the figures shown need; `partial` is a partly read session among them, `coverage` a total's. */
+const footnotes = (figures: readonly Figure[], coverage: Coverage | undefined, partial = false): string[] => {
   const kinds = new Set(figures.map(kindOf));
-  const floor = kinds.has('floor') || (coverage !== undefined && !nothingRead(coverage) && missing(coverage) > 0);
-  return [...(floor ? [SPEND_FLOOR] : []), ...(kinds.has('unpriced') ? [SPEND_UNPRICED] : [])];
+  const partly = partial || (coverage !== undefined && partlyRead(coverage));
+  const floor =
+    kinds.has('floor') || partly || (coverage !== undefined && !nothingRead(coverage) && missing(coverage) > 0);
+  return [
+    ...(floor ? [SPEND_FLOOR] : []),
+    ...(kinds.has('unpriced') ? [SPEND_UNPRICED] : []),
+    ...(partly && kinds.has('none') ? [SPEND_NOT_COUNTED] : []),
+  ];
 };
 
 /** The detail lines `fy status <id>` adds: the session's rolling spend and, when it leads helpers, the pack's. */
@@ -89,13 +102,16 @@ export function statusSpendLines(read: SpendRead, id: string): string[] {
   if (own === undefined) return [];
   if (own.status !== 'read' && own.status !== 'partial')
     return [`spend: not counted yet${own.note === undefined ? '' : ` (${own.note})`}`];
+  const partial = own.status === 'partial';
   const lines = [
-    `spend (${SPEND_ESTIMATE}): ${windowsText(own.windows)}${own.total === null ? '' : ` · run so far ${spendCell(own.total)}`}`,
+    `spend (${SPEND_ESTIMATE}): ${windowsText(own.windows, undefined, partial)}${own.total === null ? '' : ` · run so far ${spendCell(own.total, undefined, false, partial)}`}`,
+    ...(partial ? [`spend is only partly counted: ${own.note ?? 'its transcript is still being read'}`] : []),
   ];
   const helpers = read.sessions.length - 1;
   if (helpers > 0)
     lines.push(`pack spend (it and ${String(helpers)} below it): ${windowsText(read.windows, read.coverage)}`);
-  if (read.coverage.why !== undefined && (helpers > 0 || missing(read.coverage) > 0)) lines.push(read.coverage.why);
+  if (read.coverage.why !== undefined && (helpers > 0 || missing(read.coverage) > 0 || partlyRead(read.coverage)))
+    lines.push(read.coverage.why);
   lines.push(
     ...footnotes(
       [
@@ -104,6 +120,7 @@ export function statusSpendLines(read: SpendRead, id: string): string[] {
         ...(helpers > 0 ? Object.values(read.windows) : []),
       ],
       helpers > 0 ? read.coverage : undefined,
+      partial,
     ),
   );
   return lines;
@@ -114,7 +131,8 @@ export function subtreeSpendCell(read: SpendRead, id: string): string {
   const own = read.sessions.find(session => session.id === id);
   if (own === undefined) return '-';
   if (own.status !== 'read' && own.status !== 'partial') return 'not read yet';
-  return `${spendCell(own.windows['1h'])} / ${spendCell(own.windows['24h'])}`;
+  const partial = own.status === 'partial';
+  return `${spendCell(own.windows['1h'], undefined, false, partial)} / ${spendCell(own.windows['24h'], undefined, false, partial)}`;
 }
 
 /** The line under the table that says what SPEND is (an estimate), and what `*` and `unpriced` mean when one shows. */
@@ -122,6 +140,10 @@ export const subtreeSpendNote = (read: SpendRead): string => {
   const shown = read.sessions
     .filter(session => session.status === 'read' || session.status === 'partial')
     .flatMap(session => [session.windows['1h'], session.windows['24h']]);
-  const notes = footnotes(shown, undefined);
+  const notes = footnotes(
+    shown,
+    undefined,
+    read.sessions.some(session => session.status === 'partial'),
+  );
   return `SPEND is the last hour / day, an ${SPEND_ESTIMATE}${notes.map(note => `; ${note}`).join('')}; fy usage spend --under <id> has the week.`;
 };

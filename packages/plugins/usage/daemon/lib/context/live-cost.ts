@@ -105,7 +105,7 @@ export function buildLiveCost(input: LiveCostInput): LiveCost {
   const logins = new Map<string, CostRow>();
   const models = new Map<string, CostRow>();
   const windows = zeroWindows();
-  const coverage = { sessions: 0, read: 0, pending: 0, unreadable: 0 };
+  const coverage = { sessions: 0, read: 0, partial: 0, pending: 0, unreadable: 0 };
   let truncated = false;
 
   const rowOf = (map: Map<string, CostRow>, id: string, label: string): CostRow => {
@@ -132,7 +132,8 @@ export function buildLiveCost(input: LiveCostInput): LiveCost {
     coverage.sessions += 1;
     const figures = spend.status === 'read' || spend.status === 'partial' ? input.windowsOf(key) : undefined;
     if (spend.status === 'read' || spend.status === 'partial') coverage.read += 1;
-    else coverage[spend.status] += 1;
+    if (spend.status === 'partial') coverage.partial += 1;
+    else if (spend.status !== 'read') coverage[spend.status] += 1;
 
     const leadRow = rowOf(leads, lead, byId.get(lead)?.name ?? lead);
     leadRow.sessions += 1;
@@ -185,6 +186,9 @@ export function buildLiveCost(input: LiveCostInput): LiveCost {
     notAsked === 0
       ? undefined
       : `${String(notAsked)} more sessions in scope were not asked for (the daemon keeps the figures of at most ${String(input.askLimit ?? 0)}); their cost is not in these totals.`,
+    coverage.partial === 0
+      ? undefined
+      : `${String(coverage.partial)} of ${String(coverage.sessions)} sessions ${coverage.partial === 1 ? 'is' : 'are'} only partly read (a read paused or was cut short, is still going, or some requests had incomplete usage), so what these totals hold of ${coverage.partial === 1 ? 'it' : 'them'} is a floor: a figure marked * may be higher, and where no call was counted yet there is no figure rather than a zero.`,
     truncated ? 'A session made more calls than the week of detail it keeps, so its week may be a floor.' : undefined,
   ]
     .filter(part => part !== undefined)

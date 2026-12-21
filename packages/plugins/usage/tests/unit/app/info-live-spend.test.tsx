@@ -37,7 +37,15 @@ const cost = (sessions: LiveCost['sessions'], extra: Partial<LiveCost> = {}): Li
   leads: [],
   logins: [],
   models: [],
-  coverage: { sessions: sessions.length, read: sessions.length, pending: 0, unreadable: 0, omitted: 0, notAsked: 0 },
+  coverage: {
+    sessions: sessions.length,
+    read: sessions.length,
+    pending: 0,
+    unreadable: 0,
+    omitted: 0,
+    partial: 0,
+    notAsked: 0,
+  },
   ...extra,
 });
 
@@ -81,7 +89,9 @@ describe('Info › Usage: what this ferret is spending as it runs', () => {
     const { text } = await shown(cost([own({ windows: windows(120_000, 1_500_000, 9_000_000, 2) })]));
     expect(text).toContain('~$0.12*');
     expect(text).toContain('2 of 4 priced');
-    expect(text).toContain('* a floor: some calls had no price, or some sessions are not counted yet.');
+    expect(text).toContain(
+      '* a floor: some calls had no price, or some sessions are not counted yet or only partly read.',
+    );
   });
 
   it('says why there is no number for a ferret not read yet, never a zero', async () => {
@@ -120,6 +130,7 @@ describe('Info › Usage: what this ferret is spending as it runs', () => {
           pending: 1,
           unreadable: 0,
           omitted: 0,
+          partial: 0,
           notAsked: 0,
           why: '1 of 2 sessions are not read yet or cannot be read; their cost is not in these totals.',
         },
@@ -127,5 +138,51 @@ describe('Info › Usage: what this ferret is spending as it runs', () => {
     );
     expect(text).toContain('~$2.00*');
     expect(text).toContain('their cost is not in these totals');
+  });
+
+  it('says there is no figure, with the reason, when the read paused before its first counted call', async () => {
+    const zero = { usdMicros: 0, calls: 0, unpricedCalls: 0 };
+    const note = 'Reading paused: the next transcript record is incomplete or too large.';
+    const { text } = await shown(
+      cost([own({ status: 'partial', note, windows: { '1h': zero, '24h': zero, '7d': zero }, total: zero })], {
+        windows: { '1h': zero, '24h': zero, '7d': zero },
+        coverage: {
+          sessions: 1,
+          read: 1,
+          partial: 1,
+          pending: 0,
+          unreadable: 0,
+          omitted: 0,
+          notAsked: 0,
+          why: '1 of 1 sessions is only partly read, so there is no figure yet rather than a zero.',
+        },
+      }),
+    );
+    expect(text).toContain('not counted yet');
+    expect(text).toContain(note);
+    expect(text).toContain('only partly read');
+    expect(text).not.toContain('~$0');
+  });
+
+  it('marks what a partly read ferret has counted so far as a floor, and says it is partly read', async () => {
+    const { text } = await shown(
+      cost([own({ status: 'partial', note: 'Read 40% of its transcript so far; the rest is being read.' })], {
+        coverage: {
+          sessions: 1,
+          read: 1,
+          partial: 1,
+          pending: 0,
+          unreadable: 0,
+          omitted: 0,
+          notAsked: 0,
+          why: '1 of 1 sessions is only partly read; its figures are a floor.',
+        },
+      }),
+    );
+    expect(text).toContain('~$0.12*');
+    expect(text).toContain('~$14.00*');
+    expect(text).toContain('Read 40% of its transcript so far');
+    expect(text).toContain('* a floor:');
+    expect(text).toContain('partly read');
   });
 });

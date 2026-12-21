@@ -82,6 +82,16 @@ describe('Restart CLI on a 5.0 ferret', () => {
     await h.stop();
   });
 
+  test('a Restart records the login the ferret is on, on both sides of its entry (so it can never relabel a sign-in)', async () => {
+    const { h, id } = await boot();
+
+    expect((await restart(h, id)).status).toBe(200);
+
+    const moves = (JSON.parse(h.state('ferrets').raw(FerretConfigFile, id) ?? '{}') as { moves?: unknown[] }).moves;
+    expect(moves).toMatchObject([{ from: RUNTIME, to: RUNTIME, fromLogin: 'fake-login', toLogin: 'fake-login' }]);
+    await h.stop();
+  });
+
   test('a runner that cannot identify the pane is a blind spot: the Restart is refused, and Restart anyway goes through', async () => {
     const runner = new FakeRunner();
     runner.identity = undefined;

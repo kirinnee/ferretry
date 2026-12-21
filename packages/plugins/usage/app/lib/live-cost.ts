@@ -31,8 +31,12 @@ const fetchLiveCost = async (client: UsageClient, under: string, signal?: AbortS
  * `~$0.12`: the `~` marks every figure as an estimate, a `*` a floor (some calls had no price, or — for a total, given its
  * `coverage` — some session is not counted yet), `unpriced (n)` calls with no price at all, never $0. One rule for every reader.
  */
-export const spendText = (figure: CostFigure, coverage?: LiveCost['coverage'], detail = false): string =>
-  costWords(figure, coverage, usdText, detail);
+export const spendText = (
+  figure: CostFigure,
+  coverage?: LiveCost['coverage'],
+  detail = false,
+  partial = false,
+): string => costWords(figure, coverage, usdText, detail, partial);
 
 export function useLiveSpend(client: UsageClient, subject: string | undefined): LiveSpend {
   const [spend, setSpend] = useState<LiveSpend>({ kind: 'loading' });

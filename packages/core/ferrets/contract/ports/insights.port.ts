@@ -11,14 +11,20 @@ export interface AutoResumeReport {
   readonly skipped: readonly { readonly sessionId: string; readonly reason: string }[];
 }
 
-/**
- * One move of a ferret onto another runtime, as its session document recorded it: the runtime (what Usage calls its login) it
- * left, the one it went to, and when. Names and an instant only.
- */
-export interface FerretMoveRecord {
-  readonly from: string;
-  readonly to: string;
+/** From `at` on, a ferret spends `login` (`undefined`: the sign-in cannot be established from what was recorded). */
+export interface FerretLoginChange {
   readonly at: Instant;
+  readonly login: string | undefined;
+}
+
+/**
+ * WHICH SIGN-IN A FERRET SPENT, over time: the login it started on (`undefined`: not established) and each time it
+ * changed to another, oldest first. LOGIN ids only (never a runtime name, which may share a login or differ from it), and
+ * an entry that stays on the same login is not a change. Ids and instants: no value, no path.
+ */
+export interface FerretLoginTimeline {
+  readonly first: string | undefined;
+  readonly changes: readonly FerretLoginChange[];
 }
 
 /**
@@ -88,12 +94,13 @@ export interface InsightsApi {
    */
   ingestEvidence?(ferret: FerretId): Promise<FerretIngestEvidence | undefined>;
   /**
-   * Every move this ferret made onto another runtime, oldest first (its session document's `moves`), so a reader can say which
-   * login a request ran on: the one it left up to a move's `at`, the one it went to after. `[]` is a ferret that never moved;
-   * `undefined` means PARTIAL — the ferret is unknown or its document cannot be read — and is never read as "never moved".
-   * Optional, so it is additive: a Ferrets that keeps no history reads as none.
+   * Which sign-in the ferret spent over time (see {@link FerretLoginTimeline}), from the logins each launch and move
+   * recorded in its session document, so a reader can say which login a request ran on. No changes is a ferret that stayed
+   * on one login; history written before logins were recorded is an unestablished (`undefined`) login, never a runtime
+   * name. `undefined` means PARTIAL — the ferret is unknown or its document cannot be read — and is never read as "never
+   * moved". Optional, so it is additive: a Ferrets that keeps none reads as no attribution.
    */
-  moveHistory?(ferret: FerretId): Promise<readonly FerretMoveRecord[] | undefined>;
+  loginTimeline?(ferret: FerretId): Promise<FerretLoginTimeline | undefined>;
   /**
    * What a ferret spent, turn by turn, read through ITS harness (`Harness.usage`; Ferrets owns which harness a ferret
    * runs, so Usage never reaches one). Token counts only, never transcript text. `undefined` means PARTIAL: the ferret is

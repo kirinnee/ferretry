@@ -16,7 +16,7 @@ const COST: LiveCost = {
   leads: [],
   logins: [],
   models: [],
-  coverage: { sessions: 0, read: 0, pending: 0, unreadable: 0, omitted: 0, notAsked: 0 },
+  coverage: { sessions: 0, read: 0, pending: 0, unreadable: 0, omitted: 0, partial: 0, notAsked: 0 },
 };
 
 function run(answers: Record<string, unknown>) {

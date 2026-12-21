@@ -13,6 +13,7 @@ import { milliseconds } from '@ferretry/std';
 import { type AnalyticsPricingRate, type SessionSpend, ContextScopeSchema, ferretReach } from '../../contract/index.ts';
 import { CONTEXT_LIMITS, ContextAnalyzer } from '../lib/context/analyzer.ts';
 import { FoldReads, type FoldReadsDeps } from '../lib/context/fold-reads.ts';
+import { UNKNOWN_LOGIN } from '../lib/context/fold-state.ts';
 import { SessionSpendReader } from '../lib/context/session-spend.ts';
 import { MemoryFoldCache } from '../lib/context/fold-cache.ts';
 import { costHandler } from './cost.ts';
@@ -49,7 +50,7 @@ export function contextHandler(
  */
 export function buildContext(deps: {
   readonly kernel: Pick<KernelPorts, 'clock'>;
-  readonly ferrets: Pick<FerretsApi, 'get' | 'list' | 'mayTouch' | 'moveHistory'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'list' | 'mayTouch' | 'loginTimeline'>;
   readonly conversation: Pick<ConversationApi, 'events'>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
 }): {
@@ -68,15 +69,17 @@ export function buildContext(deps: {
       throw new ApiError(503, 'Conversation offers no per-turn transcript read on this daemon.', 'plugin_unavailable');
     return await conversation.events(ferret, options);
   };
-  // Who each call ran on: the login the ferret started on, then each move (Ferrets' `moveHistory`). A Ferrets that keeps no
-  // history reads as a ferret that never moved; one that cannot read it books its calls to an explicit unknown login.
+  // Who each call ran on: the SIGN-IN the ferret started on, then each change (Ferrets' `loginTimeline`: login ids, never the
+  // runtime names a move records, which can share a login or differ from it). A Ferrets that keeps none, or cannot read it,
+  // books its calls to an explicit unknown login; so does a login its history cannot establish.
   const logins: NonNullable<FoldReadsDeps['logins']> = async ferret => {
-    const moves = ferrets.moveHistory === undefined ? [] : await ferrets.moveHistory(ferret);
-    if (moves === undefined) return undefined;
-    const first = moves[0]?.from ?? (await ferrets.get(ferret))?.login;
+    const timeline = ferrets.loginTimeline === undefined ? undefined : await ferrets.loginTimeline(ferret);
+    if (timeline === undefined) return undefined;
     return {
-      first,
-      moves: moves.map(move => ({ at: Date.parse(move.at), to: move.to })).filter(move => Number.isFinite(move.at)),
+      first: timeline.first,
+      moves: timeline.changes
+        .map(change => ({ at: Date.parse(change.at), to: change.login ?? UNKNOWN_LOGIN }))
+        .filter(move => Number.isFinite(move.at)),
     };
   };
   // ONE reader of folds for the view of every caller and for the background reader of session spend: one fold per

@@ -138,6 +138,57 @@ describe('the rolling cost of live sessions', () => {
     expect(cost.coverage.why).toContain('not in these totals');
   });
 
+  test('a read that paused before its first counted call is partial: no calls, and the totals say so instead of a measured zero', () => {
+    // Arrange: the transcript was read only up to a record that is too large, so the fold holds no counted call yet.
+    const paused: SessionSpend = {
+      status: 'partial',
+      note: 'Reading paused: the next transcript record is incomplete or too large.',
+      turns: 0,
+      calls: 0,
+      inputTokens: 0,
+      cachedInputTokens: 0,
+      outputTokens: 0,
+      cost: { usdMicros: 0, unpricedCalls: 0 },
+    };
+
+    // Act
+    const cost = buildLiveCost(
+      input(
+        [ferret('lead')],
+        {},
+        { spend: new Map([['lead', paused]]), windowsOf: () => ({ windows: emptyFold().windows, truncated: false }) },
+      ),
+    );
+
+    // Assert
+    expect(LiveCostSchema.parse(cost)).toEqual(cost);
+    expect(cost.coverage).toMatchObject({ sessions: 1, read: 1, partial: 1, pending: 0 });
+    expect(cost.coverage.why).toContain('partly read');
+    expect(cost.coverage.why).toContain('no figure');
+    expect(cost.sessions[0]).toMatchObject({ status: 'partial', note: paused.note });
+    expect(cost.windows['24h'].calls).toBe(0);
+  });
+
+  test('a read that holds priced calls so far counts them, and still says it is partial (a floor)', () => {
+    // Arrange
+    const fold = foldOf([60]);
+    const partial: SessionSpend = { ...read(fold), status: 'partial', note: 'Read 40% of its transcript so far.' };
+
+    // Act
+    const cost = buildLiveCost(input([ferret('lead')], { lead: fold }, { spend: new Map([['lead', partial]]) }));
+
+    // Assert
+    expect(cost.coverage).toMatchObject({ read: 1, partial: 1 });
+    expect(cost.coverage.why).toContain('floor');
+    expect(cost.windows['24h'].calls).toBe(1);
+  });
+
+  test('a whole read has no partial count and no partial sentence', () => {
+    const cost = buildLiveCost(input([ferret('lead')], { lead: foldOf([60]) }));
+    expect(cost.coverage.partial).toBe(0);
+    expect(cost.coverage.why).toBeUndefined();
+  });
+
   test('counts calls with no price apart', () => {
     // Act
     const cost = buildLiveCost(input([ferret('a')], { a: foldOf([60], 'mystery') }));
