@@ -4,6 +4,7 @@ type Version = ChatLogRow['version'];
 interface Place {
   readonly key: string;
   readonly row: ChatLogRow;
+  readonly token: object | undefined;
   readonly left: Version | undefined;
   readonly right: Version | undefined;
   readonly ordinal: number;
@@ -22,6 +23,7 @@ const boundsOf = ({ left, right, ordinal, fromRight }: Place) => {
   return { low, high };
 };
 const samePlace = (a: Place, b: Place): boolean => {
+  if (a.token !== undefined && a.token === b.token) return true;
   const aId = rowCoordinates(a.row).id,
     bId = rowCoordinates(b.row).id;
   if (aId !== undefined && bId !== undefined) return aId === bId;
@@ -72,6 +74,7 @@ export function splitConversationPlaces(rows: readonly ChatLogRow[], holes: Read
     places.push({
       key,
       row: rowCoordinates(row).id === undefined ? { ...row, id: `gap:unreadable:place:${key}` } : row,
+      token: row.damagedToken,
       left,
       right,
       ordinal,
@@ -104,11 +107,6 @@ export function restoreConversationPlaces(
     const { low, high } = boundsOf(place);
     return low !== undefined && high !== undefined && compare(from, low) <= 0 && compare(to, high) >= 0;
   };
-  const places = new Map(
-    held
-      .filter(place => !covered(place) || incoming.some(other => samePlace(place, other)))
-      .map(place => [place.key, place]),
-  );
   const provedIds = new Set(rows.map(row => row.id));
   const positions = new Map(
     rows.flatMap((row, index) => {
@@ -116,9 +114,9 @@ export function restoreConversationPlaces(
       return version === undefined || holes.has(row.id) ? [] : [[keyOf(version), index] as const];
     }),
   );
-  for (const place of incoming) {
+  const absorb = (place: Place): boolean => {
     const id = rowCoordinates(place.row).id;
-    if (id !== undefined && provedIds.has(id)) continue;
+    if (id !== undefined && provedIds.has(id)) return true;
     const { low, high } = boundsOf(place);
     const at =
       low !== undefined && high !== undefined && compare(low, high) === 0 ? positions.get(keyOf(low)) : undefined;
@@ -128,8 +126,18 @@ export function restoreConversationPlaces(
         rows[at] = { ...row, id, damaged: { ...row.damaged, id } };
         provedIds.add(id);
       }
-      continue;
+      return true;
     }
+    return false;
+  };
+  const places = new Map(
+    held
+      .filter(place => !absorb(place) && (!covered(place) || incoming.some(other => samePlace(place, other))))
+      .map(place => [place.key, place]),
+  );
+  for (const place of incoming) {
+    if (absorb(place)) continue;
+    const id = rowCoordinates(place.row).id;
     const match = [...places.values()].find(other => samePlace(place, other));
     if (match === undefined) places.set(place.key, place);
     else {

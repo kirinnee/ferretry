@@ -37,6 +37,7 @@ type RowVersion = z.infer<typeof ChatLogRowSchema.shape.version>;
 export type ChatLogRow = z.infer<typeof ChatLogRowSchema> & {
   /** App-only proof retained independently of the placeholder's display fields. Never accepted from the wire. */
   readonly damaged?: { readonly id?: string; readonly version?: RowVersion };
+  readonly damagedToken?: object;
 };
 export const rowCoordinates = (row: ChatLogRow): { readonly id?: string; readonly version?: RowVersion } =>
   row.damaged ?? { id: row.id, version: row.version };
@@ -64,7 +65,7 @@ let unknownGap = 0;
 /** A bad record keeps its position as a gap; only an unreadable document refuses the whole view. */
 export function readConversationRows(value: unknown): readonly ChatLogRow[] | undefined {
   if (!Array.isArray(value)) return undefined;
-  return value.map((raw: unknown, index) => {
+  const rows = value.map((raw: unknown, index) => {
     const held = raw !== null && typeof raw === 'object' ? provedRows.get(raw) : undefined;
     if (held !== undefined) return held;
     const parsed = ChatLogRowSchema.safeParse(raw);
@@ -87,10 +88,12 @@ export function readConversationRows(value: unknown): readonly ChatLogRow[] | un
         ...(identity.success ? { id: identity.data.id } : {}),
         ...(place.success ? { version: place.data.version } : {}),
       },
+      damagedToken: {},
     };
     if (raw !== null && typeof raw === 'object') provedRows.set(raw, gap);
     return gap;
   });
+  return rows;
 }
 
 function imagesOf(row: ChatLogRow): readonly TranscriptImageMarker[] {
