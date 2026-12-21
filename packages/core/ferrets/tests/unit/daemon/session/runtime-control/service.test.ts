@@ -1068,7 +1068,7 @@ describe('toggling Codex fast mode only from a tier observed after the last togg
       });
     }
 
-    async markFastSwitched(_id: unknown, at: string): Promise<void> {
+    override async markFastSwitched(_id: unknown, at: string): Promise<void> {
       this.order.push('marker');
       if (this.failMarker) throw new Error('the state document is not writable');
       this.switchedAt = at;

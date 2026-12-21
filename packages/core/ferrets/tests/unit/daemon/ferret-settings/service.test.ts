@@ -255,9 +255,9 @@ describe('FerretSettingsService.change: the request is applied by one worker', (
   });
 
   test('another ferret outside the lineage is refused by the runtime control, and nothing waits', async () => {
-    rig.refuse.set('effort', new RuntimeControlError('forbidden', 'ferret f2 may not touch f1'));
+    rig.refuse.set('effort', new RuntimeControlError('refused', 'ferret f2 may not touch f1'));
     const error = await heard(service.change(STRANGER, 'f1', { effort: 'low' }, 'r1'));
-    expect(error).toMatchObject({ failure: 'forbidden' });
+    expect(error).toMatchObject({ failure: 'refused' });
     expect(rig.controlled).toEqual([]);
   });
 
@@ -268,9 +268,9 @@ describe('FerretSettingsService.change: the request is applied by one worker', (
 
   test('a caller that lost its reach before the step was typed fails as that caller, and the rest is not typed', async () => {
     rig.combine = false;
-    rig.applyRefuse.set('effort', new RuntimeControlError('forbidden', 'ferret f1 may not touch f3'));
+    rig.applyRefuse.set('effort', new RuntimeControlError('refused', 'ferret f1 may not touch f3'));
     const error = await heard(service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1'));
-    expect(error).toMatchObject({ failure: 'forbidden' });
+    expect(error).toMatchObject({ failure: 'refused' });
     expect(rig.controlled.map(c => c.request.action)).toEqual(['model']);
   });
 });
@@ -933,7 +933,7 @@ describe('FerretSettingsService: round 10, the holes an edge-triggered queue lef
     gate.release();
     const outcome = await call;
     expect(outcome).toBeInstanceOf(RuntimeControlError);
-    expect(outcome.message).toContain('stopped');
+    expect((outcome as Error).message).toContain('stopped');
     expect(rig.held).toEqual([]);
   });
 
@@ -953,7 +953,7 @@ describe('FerretSettingsService: round 10, the holes an edge-triggered queue lef
     const outcome = await call;
     expect(rig.controlled.map(c => c.request.action)).toEqual(['model']);
     expect(outcome).toBeInstanceOf(RuntimeControlError);
-    expect(outcome.message).toContain('stopped');
+    expect((outcome as Error).message).toContain('stopped');
   });
 
   test('r10 #2c: step 0 ok, the ferret stops before step 1: no further control is sent, and nothing says applied', async () => {
