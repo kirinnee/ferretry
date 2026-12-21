@@ -25,6 +25,25 @@
   display: inline-flex;
   flex: none;
   justify-content: center;
+  position: relative;
+}
+.fy-speaker-mark__tip {
+  background: var(--surface-2);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--radius-control);
+  bottom: calc(100% + var(--gap-sm));
+  color: var(--fg);
+  display: none;
+  font-size: var(--text-sm, 0.875rem);
+  padding: var(--gap-sm);
+  pointer-events: none;
+  position: absolute;
+  right: 0;
+  white-space: nowrap;
+  z-index: 5;
+}
+.fy-speaker-mark:focus-visible .fy-speaker-mark__tip {
+  display: block;
 }
 .fy-speaker-mark[data-speaker-mark='asking'] {
   color: var(--warn);

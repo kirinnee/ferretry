@@ -101,6 +101,14 @@ describe('the voice call on the page', () => {
         await tab.locator('[data-speaker-mark="locked"]').waitFor();
         expect(await box(tab, '.fy-chat-input')).toEqual(before);
         await shot(tab, 'lock-icon');
+        // The keyboard reaches the icon and reads what a hover would.
+        const tip = tab.locator('.fy-speaker-mark__tip');
+        expect(await tip.isVisible()).toBe(false);
+        for (let presses = 0; presses < 12 && !(await tip.isVisible()); presses += 1) await tab.keyboard.press('Tab');
+        expect(await tip.isVisible()).toBe(true);
+        expect(await sideways(tab)).toBe(0);
+        expect(await box(tab, '.fy-chat-input')).toEqual(before);
+        await shot(tab, 'lock-focus');
 
         const words = { turn: 0, rev: 0, offset: 0, total: 5, text: 'Okay.' };
         await hear({ speaker: { lock: 'locked' }, state: 'hearing', words: { ...words, final: false } });

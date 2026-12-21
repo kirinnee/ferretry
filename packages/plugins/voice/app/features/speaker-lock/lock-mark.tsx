@@ -43,9 +43,14 @@ export function LockMark({ ferretId }: { readonly ferretId: string }) {
   if (mark === undefined) return null;
   const Icon = ICONS[mark.kind];
   return (
-    <span className="fy-speaker-mark" data-speaker-mark={mark.kind} title={mark.sentence}>
+    // biome-ignore lint/a11y/noNoninteractiveTabindex: a sighted keyboard user reaches the icon to read what it says
+    <span className="fy-speaker-mark" data-speaker-mark={mark.kind} tabIndex={0} title={mark.sentence}>
       <Icon aria-hidden="true" size={16} />
       <span className="sr-only" data-speaker-status="" role="status">
+        {mark.sentence}
+      </span>
+      {/* The hover tooltip is the browser's own; this is the same sentence for the keyboard. */}
+      <span aria-hidden="true" className="fy-speaker-mark__tip">
         {mark.sentence}
       </span>
     </span>
