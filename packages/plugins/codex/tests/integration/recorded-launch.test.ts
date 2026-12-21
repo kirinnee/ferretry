@@ -81,6 +81,40 @@ describe('the recorded launch says where in the conversation this launch began',
   });
 });
 
+describe('a fresh start whose baseline did not see every rollout proves no position', () => {
+  test('a rollout head that could not be read leaves the baseline incomplete: no position is recorded', async () => {
+    const { box, harness, recorded } = world();
+    const spec = box.spec('f1');
+    box.files.set(`${spec.home}/sessions/2026/10/20/rollout-2026-10-20T09-00-00-damaged.jsonl`, 'not a rollout header');
+    await harness.start(spec, box.runner, ENV);
+    expect(await recorded()).toMatchObject({ channel: 'typed' });
+    expect((await recorded())?.rollout).toBeUndefined();
+  });
+
+  test('an older rollout of this home (same correlation marker) that the baseline missed is never taken for the new launch', async () => {
+    const { box, harness, recorded } = world();
+    const spec = box.spec('f1');
+    box.files.set(
+      `${spec.home}/sessions/2026/10/19/rollout-2026-10-19T09-00-00-older.jsonl`,
+      rollout('older', spec.home),
+    );
+    box.files.set(`${spec.home}/sessions/2026/10/20/rollout-2026-10-20T09-00-00-damaged.jsonl`, 'x');
+    await harness.start(spec, box.runner, ENV);
+    expect((await recorded())?.rollout).toBeUndefined();
+  });
+
+  test('a baseline that saw everything still records position 0 (an ordinary clean start keeps the live call)', async () => {
+    const { box, harness, recorded } = world();
+    const spec = box.spec('f1');
+    box.files.set(
+      `${spec.home}/sessions/2026/10/19/rollout-2026-10-19T09-00-00-older.jsonl`,
+      rollout('older', spec.home),
+    );
+    await harness.start(spec, box.runner, ENV);
+    expect((await recorded())?.rollout).toEqual({ position: 0 });
+  });
+});
+
 describe('a launch whose record could not be committed proves nothing until a later one is', () => {
   test('the write fails and so does the clear: the earlier launch’s record is NOT served for the new process', async () => {
     const { box, harness, recorded } = world();
@@ -103,5 +137,24 @@ describe('a launch whose record could not be committed proves nothing until a la
     box.breakStateWrite(false);
     await harness.start(box.spec('f1'), box.runner, ENV);
     expect(await recorded()).toMatchObject({ channel: 'typed', rollout: { position: 0 } });
+  });
+
+  test('a daemon restart does not bring the earlier launch’s record back: the failed commit is remembered on disk', async () => {
+    const { box, harness, recorded } = world();
+    await harness.start(box.spec('f1'), box.runner, ENV);
+    expect(await recorded()).toMatchObject({ channel: 'typed' });
+    box.breakStateWrite();
+    await harness.resume(box.spec('f1'), box.runner, ENV, 'conv-1');
+    expect(await recorded()).toBeUndefined();
+
+    const restarted = (box.buildHalf().provides as { codex: CodexApi }).codex;
+    expect(await restarted.recordedLaunch?.(FERRET)).toBeUndefined();
+  });
+
+  test('a daemon restart after a launch that DID commit still answers that launch', async () => {
+    const { box, harness } = world();
+    await harness.start(box.spec('f1'), box.runner, ENV);
+    const restarted = (box.buildHalf().provides as { codex: CodexApi }).codex;
+    expect(await restarted.recordedLaunch?.(FERRET)).toMatchObject({ channel: 'typed', rollout: { position: 0 } });
   });
 });

@@ -46,6 +46,8 @@ interface Case {
   readonly launch: () => Promise<object | undefined>;
   /** The call's own stamp (the same length as the default, so the file's byte positions do not move). */
   readonly callAt?: string;
+  /** The ferret stops while its tail is being read (after the first state check, before the answer). */
+  readonly stopsDuringTail?: boolean;
 }
 
 /** The whole rollout the cases read, and where its LAST record (the waiting call) starts. */
@@ -66,7 +68,10 @@ async function pendingOf(run: Case): Promise<unknown> {
           file: 'rollout',
           size: bytes.length,
           mtimeMs: 1,
-          read: async (offset: number, length: number) => bytes.slice(offset, offset + length),
+          read: async (offset: number, length: number) => {
+            if (run.stopsDuringTail === true) fake.setState(id, 'stopped');
+            return bytes.slice(offset, offset + length);
+          },
           stat: async () => ({ size: bytes.length, mtimeMs: 1 }),
           close: async () => undefined,
         }),
@@ -108,6 +113,12 @@ describe('a Codex pane call is offered only while its launch is the live one', (
   test('a working ferret on a stable launch record answers the call (the control for every case below)', async () => {
     expect(await pendingOf({ state: 'working', launch: async () => launchOf('A') })).toEqual(CALL);
     expect(await pendingOf({ state: 'idle', launch: async () => launchOf('A') })).toEqual(CALL);
+  });
+
+  test('a ferret that stops while the tail is being read answers nothing (no process is left to wait)', async () => {
+    expect(
+      await pendingOf({ state: 'working', launch: async () => launchOf('A'), stopsDuringTail: true }),
+    ).toBeUndefined();
   });
 
   for (const state of ['stopped', 'starting'] as const) {

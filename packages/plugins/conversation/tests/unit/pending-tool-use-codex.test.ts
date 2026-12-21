@@ -192,6 +192,19 @@ describe('a Codex shell call is the one a ferret waits on (pendingToolUseIn)', (
     });
   });
 
+  test("an earlier launch's unanswered shell call (before the position) does not compete with the live process's call", () => {
+    const dead = (id: string, extra = {}) =>
+      call(id, { cmd: 'pwd' }, 't1', 'exec_command', { byteOffset: LAUNCHED - 1, ...extra });
+    const events = [said('t1'), dead('c0'), said('t2', 'user'), call('c1', { cmd: 'ls' })];
+    expect(pending(events)).toEqual({ toolUseId: 'c1', tool: 'exec_command', input: { command: 'ls' } });
+    // The same call is competing when it is at or after the position, or when it names no place in its file (fail closed).
+    expect(
+      pending([said('t1'), dead('c0', { byteOffset: LAUNCHED }), said('t2', 'user'), call('c1', { cmd: 'ls' })]),
+    ).toBeUndefined();
+    const unplaced = { ...dead('c0'), byteOffset: undefined } as TranscriptEvent;
+    expect(pending([said('t1'), unplaced, said('t2', 'user'), call('c1', { cmd: 'ls' })])).toBeUndefined();
+  });
+
   test('is none for a call of a turn that was completed or aborted with no output for it (a cancelled turn)', () => {
     expect(pending([...before, call('c1', { cmd: 'ls' }, 't2', 'exec_command', { turnEnded: true })])).toBeUndefined();
   });
