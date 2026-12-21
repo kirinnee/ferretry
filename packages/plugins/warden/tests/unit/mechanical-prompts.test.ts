@@ -265,3 +265,13 @@ test('a redraw that never comes presses no Enter, after at most a second of wait
   expect(f.keys).toEqual(['Down']);
   expect(f.slept).toEqual(Array(10).fill(100));
 });
+
+test('a roster that cannot be read presses nothing and hands every dialog back, so the base clear still runs', async () => {
+  const f = rig();
+  f.ports.live = async () => {
+    throw new Error('registry down');
+  };
+  const items = [watched(), watched({ sessionId: 'f2' })];
+  expect(await f.run.clear(items)).toEqual({ toTell: items, cleared: 0 });
+  expect(f.keys).toEqual([]);
+});

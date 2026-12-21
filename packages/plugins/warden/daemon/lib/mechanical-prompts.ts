@@ -61,14 +61,21 @@ export interface MechanicalPromptPorts {
 const REDRAW_POLLS = 10;
 const REDRAW_MS = 100;
 
-/** A receipt is durable before the first key; a crash or failed key burns the attempt, never repeats it. */
+/**
+ * A receipt is durable before the first key; a crash or failed key burns the attempt and the same prompt id is not pressed again.
+ * A prompt whose id CHANGES after the Down (the screen redrawn as a new dialog) is a new prompt: it can take one more Enter, and only
+ * on a frame re-verified inside the conditional key to be exactly the recorded Yes screen.
+ */
 export class MechanicalPrompts {
   private readonly serial = new SerialQueue();
   constructor(private readonly ports: MechanicalPromptPorts) {}
 
   clear(watched: readonly WatchedDialog[]): Promise<DialogClearResult> {
     return this.serial.run(async () => {
-      const live = new Set(await this.ports.live());
+      // A roster that cannot be read presses nothing: every dialog goes back, so the base clear and the notice path still run.
+      const roster = await this.ports.live().catch(() => undefined);
+      if (roster === undefined) return { toTell: [...watched], cleared: 0 };
+      const live = new Set(roster);
       const stored = await this.ports.memory.read();
       const memory = Object.fromEntries(Object.entries(stored).filter(([id]) => live.has(id)));
       // Receipts of ended launches go whenever a complete live roster was read, not only when another key is pressed.
