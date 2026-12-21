@@ -73,3 +73,64 @@ describe('what one request cost', () => {
     });
   });
 });
+
+/** A request above the model's long-context size is priced, whole, at its long-context rates (GPT-6.3 Astra: 8/40 → 16/60). */
+describe('a model with a long-context price', () => {
+  const rates = (input: number, output: number, cachedInput: number, cacheWrite: number) => ({
+    input: input * 1_000_000,
+    output: output * 1_000_000,
+    cachedInput: cachedInput * 1_000_000,
+    cacheWrite: cacheWrite * 1_000_000,
+    cacheWrite5m: null,
+    cacheWrite1h: null,
+    reasoning: output * 1_000_000,
+    image: null,
+    tool: null,
+  });
+  const tiered = CATALOG.map(rate =>
+    rate.modelId === 'gpt-x'
+      ? {
+          ...rate,
+          rates: rates(8, 40, 0.4, 10),
+          source: {
+            kind: 'model_catalog' as const,
+            catalog: 'openai',
+            sourceUrl: 'https://prices.example.test/openai',
+            longContext: { aboveInputTokens: 272_000, rates: rates(16, 60, 0.8, 20) },
+          },
+        }
+      : rate,
+  );
+  const call: PricedCall = {
+    ...base,
+    model: 'gpt-x',
+    input: 100_000,
+    cacheRead: 100_000,
+    cacheWrite: 72_000,
+    output: 10_000,
+    reasoning: undefined,
+  };
+  // 272 000 input tokens in all (new + cache read + cache write): the last size that is still the short price.
+  const short = 100_000 * 8 + 100_000 * 0.4 + 72_000 * 10 + 10_000 * 40;
+  const long = 100_000 * 16 + 100_000 * 0.8 + 72_000 * 20 + 10_000 * 60;
+
+  test('stays at the short rates up to 272 000 input tokens, cache included', () => {
+    expect(priceCall(call, tiered)).toEqual({ micros: short });
+  });
+
+  test('takes the long rates for the whole request one token above it', () => {
+    expect(priceCall({ ...call, input: 100_001 }, tiered)).toEqual({
+      micros: long + 1 * 16 - 0, // the extra uncached token, at the long input rate
+    });
+  });
+
+  test('counts a big cache read toward the size, not only the new input', () => {
+    const cached = { ...call, input: 10, cacheRead: 300_000, cacheWrite: 0, output: 1_000 };
+    expect(priceCall(cached, tiered)).toEqual({ micros: 10 * 16 + 300_000 * 0.8 + 1_000 * 60 });
+  });
+
+  test('a model with no long-context price keeps one price at every size', () => {
+    const huge = { ...call, model: 'gpt-noreason', input: 900_000, cacheRead: 0, cacheWrite: 0, output: 0 };
+    expect(priceCall(huge, tiered)).toEqual({ micros: 900_000 * 3 });
+  });
+});

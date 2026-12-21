@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { ok } from '@ferretry/std';
 import {
   PERSON_ORIGIN,
+  type FerretRecord,
   RUNTIME_START_DEADLINE_MS,
   type RuntimeModelCatalog,
   type RuntimeStartResolution,
@@ -19,6 +20,7 @@ import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferret
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
 import { NO_ASKS } from '../../../support/no-asks.ts';
+import { loginTimeline } from '../../../../daemon/lib/ferrets/launch-evidence.ts';
 
 /**
  * A start that NAMES a runtime launches with that runtime's harness and login. Ferrets asks Runtimes (`runtime.start`)
@@ -78,6 +80,8 @@ function fixture(
   const registry = new FerretRegistry([]);
   const harness = new FakeHarness('claude-code');
   const loginsAsked: string[] = [];
+  /** Every record the service saved, in order: the evidence of a launch must be in the SAME save that publishes it. */
+  const saved: FerretRecord[] = [];
   const decided: { runtime?: string; login?: string; harness: string; model?: string }[] = [];
   let next = 0;
   const ports: FerretsPorts = {
@@ -89,7 +93,7 @@ function fixture(
     newName: taken => {
       for (let n = 1; ; n += 1) if (!taken(`fern${n}`)) return `fern${n}`;
     },
-    save: async () => {},
+    save: async record => void saved.push(record),
     saveTokens: async () => {},
     harness: key => (key === 'claude-code' ? harness : undefined),
     harnessKeys: () => ['claude-code'],
@@ -132,6 +136,7 @@ function fixture(
   };
   return {
     registry,
+    saved,
     ports,
     harness,
     loginsAsked,
@@ -462,6 +467,21 @@ describe('a start by runtime launches with the runtime’s login', () => {
     expect(f.registry.get(id)?.login).toBe('work');
   });
 
+  test('the launch evidence is committed by the SAME save that publishes the working record: one write, no accounting-only path', async () => {
+    const f = fixture(async () => ({ ok: true, harness: 'claude-code', login: 'old' }));
+
+    const id = startedId(await f.service.start({ folder: '/work', runtime: 'rt', by: 'owner' }, PERSON_ORIGIN));
+
+    const publishing = f.saved.filter(record => record.id === id && record.state === 'working');
+    expect(publishing[0]?.launches).toMatchObject([{ login: 'old', fresh: true }]);
+    // No save before the working record names a launch: the evidence cannot exist without the publication, nor the reverse.
+    expect(
+      f.saved.filter(record => record.id === id && record.state !== 'working').every(r => r.launches === undefined),
+    ).toBe(true);
+    // The old separate path is gone: Ferrets declares no port that records a launch on its own.
+    expect('launched' in (f.ports as object)).toBe(false);
+  });
+
   test('a resume of a ferret on an explicit runtime file moved to another login still follows the file', async () => {
     let login = 'old';
     const f = fixture(async () => ({ ok: true, harness: 'claude-code', login }));
@@ -473,6 +493,14 @@ describe('a start by runtime launches with the runtime’s login', () => {
 
     expect(resumed.ok).toBe(true);
     expect(f.registry.get(id)?.login).toBe('new');
+    // The ordinary resume is a launch like any other: its record names the login it spent, so a reader can book the calls
+    // before it to \`old\` and the calls after it to \`new\`.
+    const record = f.registry.get(id) as FerretRecord;
+    expect(record.launches?.map(launch => launch.login)).toEqual(['old', 'new']);
+    expect(loginTimeline(record)).toMatchObject({
+      first: 'old',
+      changes: [{ login: 'new' }],
+    });
   });
 
   test('a resume of a record with no runtime is unchanged: its own stored login, no question asked', async () => {

@@ -1,5 +1,6 @@
 import { endHasLastWords, lastWordsOf } from '../../../contract/index.ts';
 import type { ISessionApi } from './ports.ts';
+import { statusSpendLines } from './spend.ts';
 import type { SessionPresenter } from './presenter.ts';
 
 /** Shows one ferret in detail: `fy status <id>`. */
@@ -20,5 +21,8 @@ export class SessionStatusController {
     // Who started, stopped and revived it and why: said so that nobody has to guess why a ferret vanished or came back.
     const causes = await this.api.causes?.(view.id);
     this.presenter.view(view, false, screen === undefined ? undefined : lastWordsOf(screen), live, causes);
+    // What it has spent lately, marked as an estimate; a daemon that cannot say adds no line (never a made-up zero).
+    const spend = await this.api.spend?.(view.id);
+    if (spend !== undefined) this.presenter.lines(statusSpendLines(spend, view.id));
   }
 }

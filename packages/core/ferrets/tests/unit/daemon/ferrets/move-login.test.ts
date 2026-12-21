@@ -30,6 +30,8 @@ import type { RuntimeModelCatalog } from '../../../../contract/view/runtime-cont
 import { FakeHarness, FakeRunner } from '../../../../contract/testing/index.ts';
 import { INTERRUPTED_LAUNCH_JOB } from '../../../../daemon/modules/interrupted-launches.ts';
 import { ferretId } from '../../../../contract/testing/index.ts';
+import { loginTimeline } from '../../../../daemon/lib/ferrets/launch-evidence.ts';
+import type { FerretRecord } from '../../../../contract/ids.ts';
 import { fakeLogins, host, portConsumer } from './route-fixture.ts';
 
 const MAIN = 'claude-main';
@@ -61,10 +63,16 @@ const CATALOGS: Record<string, RuntimeModelCatalog> = {
   [MAIN]: catalog('claude', [choice(OPUS, 1_000_000), choice(SONNET, 200_000, true)]),
   [TWO]: catalog('claude', [choice(OPUS, 200_000), choice(SONNET, 200_000, true)]),
   'claude-big': catalog('claude', [choice(OPUS, 1_000_000, true), choice(SONNET, 1_000_000)]),
+  'claude-twin': catalog('claude', [choice(OPUS, 1_000_000), choice(SONNET, 200_000, true)]),
   'claude-bare': { harness: 'claude', source: 'wrapper-inventory', choices: [] },
   [CODEX]: catalog('codex', [choice('gpt-9', 400_000, true)]),
 };
-const LOGINS: Record<string, string> = { [MAIN]: 'login-main', [TWO]: 'login-two', 'claude-big': 'login-big' };
+const LOGINS: Record<string, string> = {
+  [MAIN]: 'login-main',
+  [TWO]: 'login-two',
+  'claude-big': 'login-big',
+  'claude-twin': 'login-main',
+};
 
 interface Source extends RuntimeStartSource {
   resolved: string[];
@@ -247,6 +255,80 @@ describe('moving a ferret onto another login of its harness', () => {
       { from: MAIN, to: TWO },
       { from: TWO, to: MAIN },
     ]);
+    await h.stop();
+  });
+});
+
+describe('the launch records every launch leaves for the spend meter', () => {
+  const record = (h: TestHost, id: string) => recordOf(h, id) as unknown as FerretRecord;
+  const launchesOf = (h: TestHost, id: string) => record(h, id).launches ?? [];
+
+  test('a start records one launch: the login it spends, opening a new conversation', async () => {
+    const { h, id } = await boot();
+
+    expect(launchesOf(h, id)).toMatchObject([{ login: 'login-main', fresh: true }]);
+    expect(loginTimeline(record(h, id))).toEqual({ first: 'login-main', changes: [], transcripts: 1, launches: 1 });
+    await h.stop();
+  });
+
+  test('the evidence is part of the ferret record itself, never a second document: config.json carries none', async () => {
+    const { h, id } = await boot();
+    expect((await move(h, id, { agent: MAIN, conversation: 'fresh' })).status).toBe(200);
+
+    expect(configOf(h, id)).not.toHaveProperty('launches');
+    expect(record(h, id).earlierConversation).toBe(true);
+    await h.stop();
+  });
+
+  test('two runtimes on one login are one sign-in: a move and a Restart onto it change nothing', async () => {
+    const { h, id } = await boot();
+
+    expect((await move(h, id, { agent: 'claude-twin' })).status).toBe(200);
+    atPrompt(h, id);
+    expect((await move(h, id, { agent: 'claude-twin' })).status).toBe(200);
+
+    // Neither launch says anything the first did not (same login, same conversation), so neither is kept.
+    expect(launchesOf(h, id)).toMatchObject([{ fresh: true }]);
+    // ...but every successful launch advances the launch count the cost cache is checked against
+    expect(record(h, id).launchCount).toBe(3);
+    expect(loginTimeline(record(h, id))).toEqual({ first: 'login-main', changes: [], transcripts: 1, launches: 3 });
+    await h.stop();
+  });
+
+  test('a Restart after the runtime was repointed to another login records the login the LAUNCH used, so calls on both sides split', async () => {
+    const { h, harness, id } = await boot();
+    LOGINS[MAIN] = 'login-main-b';
+    try {
+      expect((await move(h, id, { agent: MAIN })).status).toBe(200);
+    } finally {
+      LOGINS[MAIN] = 'login-main';
+    }
+
+    expect(harness.launched.at(-1)?.login).toBe('login-main-b');
+    const timeline = loginTimeline(record(h, id));
+    expect(timeline?.first).toBe('login-main');
+    expect(timeline?.changes.map(change => change.login)).toEqual(['login-main-b']);
+    await h.stop();
+  });
+
+  test('a move onto a runtime of another login is one change, at the move, to that login (never to the runtime)', async () => {
+    const { h, id } = await boot();
+
+    expect((await move(h, id, {})).status).toBe(200);
+
+    const timeline = loginTimeline(record(h, id));
+    expect(timeline?.first).toBe('login-main');
+    expect(timeline?.changes.map(change => change.login)).toEqual(['login-two']);
+    await h.stop();
+  });
+
+  test('a fresh conversation in place opens a second transcript, which the timeline says', async () => {
+    const { h, id } = await boot();
+
+    expect((await move(h, id, { agent: MAIN, conversation: 'fresh' })).status).toBe(200);
+
+    expect(launchesOf(h, id)).toMatchObject([{ fresh: true }, { fresh: true }]);
+    expect(loginTimeline(record(h, id)).transcripts).toBe(2);
     await h.stop();
   });
 });

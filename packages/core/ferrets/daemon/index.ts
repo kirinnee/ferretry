@@ -34,6 +34,7 @@ import {
   FerretFiles,
   type FerretIngestEvidence,
   type OutdatedReason,
+  type FerretLoginTimeline,
   type FerretRecord,
   type FerretState,
   FerretsChanged,
@@ -117,6 +118,7 @@ import { folderLister } from './lib/ferrets/folder-listing.ts';
 import { callerIsAgent } from './lib/ferrets/launch-origin.ts';
 import { SessionConfigSchema, SessionStateSchema } from './lib/protocol/session.ts';
 import { displayModel, ingestEvidence } from './lib/protocol/session-subtree.ts';
+import { loginTimeline } from './lib/ferrets/launch-evidence.ts';
 import { livePaneLimits } from './lib/ferrets/pane-limits.ts';
 import { promptOf } from './lib/ferrets/prompt.ts';
 import { FileLastSnapshotStore } from './adapters/session/snapshot/file-last-snapshot-store.ts';
@@ -1006,6 +1008,12 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     return config.success && state.success ? ingestEvidence(config.data, state.data) : undefined;
   };
 
+  /** The sign-in a ferret spent over time, from its record's launch evidence; `undefined` when the ferret is not in memory. */
+  const loginTimelineOf = async (ferret: FerretId): Promise<FerretLoginTimeline | undefined> => {
+    const record = registry.get(ferret);
+    return record === undefined ? undefined : loginTimeline(record);
+  };
+
   /** The ferret an id or a name addresses; a name two ferrets hold on one footing addresses none. */
   const resolveFerret = (reference: string): FerretId | undefined => {
     const resolution = addressOf(reference);
@@ -1257,6 +1265,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
           mayTouch: (caller, target) => registry.mayTouch(caller, target),
         }),
         ingestEvidence: ingestEvidenceOf,
+        loginTimeline: loginTimelineOf,
         // What live panes prove about their logins, read from the session documents each time and kept nowhere.
         paneLimits: async () =>
           await livePaneLimits({

@@ -196,6 +196,25 @@ export const FerretRecordSchema = z.strictObject({
   projectId: FerretProjectIdSchema.optional(),
   /** Where its harness transcript lives: the agent home a resume needs, and the file (today's `transcript`). */
   transcript: TranscriptProvenanceSchema.optional(),
+  /**
+   * What each launch that says something left behind (when, the login it ran on, whether it opened a NEW conversation),
+   * written by the SAME write that publishes the launch. Values-free; the newest 200 are kept. The spend meter reads it.
+   */
+  launches: z
+    .array(z.strictObject({ at: InstantSchema, login: z.string().min(1).max(256).optional(), fresh: z.boolean() }))
+    .max(200)
+    .optional(),
+  /**
+   * STICKY: the launches have named more than one conversation (a new one after another launch, or a first launch that only
+   * continued one). Set once and never cleared, so trimming `launches` cannot erase it.
+   */
+  earlierConversation: z.literal(true).optional(),
+  /**
+   * How many launches have succeeded (start, resume, restart, move, revive: EVERY one, a same-login resume included), advanced
+   * by the same write that publishes each. `launches` keeps only the launches that say something; this counts them all, so a
+   * reader that cached something about the ferret can tell that it was launched again.
+   */
+  launchCount: z.number().int().nonnegative().optional(),
 });
 export type FerretRecord = z.infer<typeof FerretRecordSchema>;
 

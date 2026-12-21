@@ -26,6 +26,18 @@ export const KEPT_BIG_RESULTS = 40;
 export const KEPT_READ_TURNS = 8;
 /** A file read this large (estimated tokens) is worth asking whether anything touched the file again. */
 export const BIG_RESULT_TOKENS = 1_500;
+/** A cost window's bucket: calls are summed per 15 minutes, so a window's edge is only known to that much. */
+export const WINDOW_BUCKET_MS = 15 * 60_000;
+/** How far back a fold remembers what it spent (the longest rolling window). */
+export const WINDOW_SPAN_MS = 7 * 24 * 60 * 60_000;
+/**
+ * THE ONE EDGE of a rolling window: the start of the first bucket that holds any part of "the last `spanMs` before `nowMs`".
+ * The fold prunes with it and the reader sums with it, so what the reader counts is never something the fold dropped.
+ */
+export const windowFloor = (nowMs: number, spanMs: number): number =>
+  Math.floor((nowMs - spanMs) / WINDOW_BUCKET_MS) * WINDOW_BUCKET_MS;
+/** Cells (bucket x login x model) kept; past it the OLDEST go and `windowsEvictedThrough` says how far back they reached. */
+export const KEPT_WINDOW_KEYS = 1_024;
 /** Candidate items one turn keeps while it is open; the row shows the largest few. */
 export const KEPT_ITEMS = 8;
 /** The tool name the overflow of a full tool table is counted under. */
@@ -66,6 +78,8 @@ export interface CallContribution {
   readonly between: { compaction: boolean; settingsChanged: boolean };
   readonly writeKnown: boolean;
   readonly turn: number;
+  /** The login it ran on, fixed when it was first read: a repeated record of the request is booked where the first was. */
+  readonly login: string;
   readonly history: boolean;
   readonly input: number;
   readonly cacheRead: number;
@@ -73,6 +87,42 @@ export interface CallContribution {
   readonly output: number;
   readonly costMicros: number | undefined;
   readonly costWhy: string | undefined;
+}
+
+/**
+ * WHICH SIGN-IN A CALL RAN ON, as the session's move history says: who it ran on before its first move (or all along when it
+ * never moved) and each move, oldest first — from `at` on it runs on `to`. A same-harness move resumes the SAME conversation
+ * under another login, so a call is booked to the login in force at its own time, never to the one the session is on now.
+ */
+export interface LoginTimeline {
+  readonly first: string | undefined;
+  readonly moves: readonly { readonly at: number; readonly to: string }[];
+  /** How many conversations the ferret's launches name (absent: one); more than one means the current transcript is not all of it. */
+  readonly transcripts?: number;
+  /** How many launches have succeeded (every one): part of the generation a cached cost was read under, never of what a fold was booked with. */
+  readonly launches?: number;
+}
+
+/** The login a call is booked to when none is known (the history could not be read): its own bucket, never a guess. */
+export const UNKNOWN_LOGIN = '';
+
+/** The login in force at an instant; `UNKNOWN_LOGIN` without a timeline. A call AT a move's time ran on the login it went to. */
+export function loginAt(timeline: LoginTimeline | undefined, at: number): string {
+  if (timeline === undefined) return UNKNOWN_LOGIN;
+  let login = timeline.first ?? UNKNOWN_LOGIN;
+  for (const move of timeline.moves) {
+    if (move.at > at) break;
+    login = move.to;
+  }
+  // The key of a window cell joins its parts with a bar, so a bar in a name can never split one.
+  return login.replaceAll('|', '/');
+}
+
+/** What the calls of one model in one bucket cost: priced micros, and the calls that had no price (never a 0). */
+interface WindowCell {
+  calls: number;
+  micros: number;
+  unpricedCalls: number;
 }
 
 export interface TurnDraft {
@@ -181,10 +231,25 @@ export interface FerretFold {
   ownerCreatedAt: string | undefined;
   accountingDoubt: string | undefined;
   incompleteUsage: boolean;
+  /**
+   * Why the launch records do not make this fold whole: the ferret opened another conversation (they name more than one), or
+   * they could not be read, or they changed during the read. Its figures are then a floor. Set on every read from the launch
+   * records, never kept.
+   */
+  launchesWhy: string | undefined;
   sawOwnedUsage: boolean;
   carriedCalls: number;
   hasUnnamedUsage: boolean;
   requests: Record<string, CallContribution>;
+  /** What was spent, by `<bucket start ms>|<login>|<model identity>`: the rolling sums read these. Bounded by KEPT_WINDOW_KEYS. */
+  windows: Record<string, WindowCell>;
+  /**
+   * The start of the newest bucket whose cells were dropped to stay within KEPT_WINDOW_KEYS (`undefined`: none were). A window
+   * whose edge is at or before it has lost calls: its figure is a floor, and only that window's.
+   */
+  windowsEvictedThrough: number | undefined;
+  /** The login history this fold's calls were booked with, whole: ANY difference from the history now means it is read again. */
+  attributedWith: string | undefined;
   canonicalBytes: number;
   accountingOverflow: boolean;
   sawStarted: boolean;
@@ -246,7 +311,11 @@ export type FoldSnapshot = Pick<
   | 'offset'
   | 'size'
   | 'incompleteUsage'
+  | 'launchesWhy'
   | 'totals'
+  | 'windows'
+  | 'windowsEvictedThrough'
+  | 'attributedWith'
   | 'turns'
   | 'firstAt'
   | 'lastAt'
@@ -276,7 +345,11 @@ export const snapshotFold = (fold: FerretFold): FoldSnapshot =>
     offset: fold.offset,
     size: fold.size,
     incompleteUsage: hasIncompleteUsage(fold),
+    launchesWhy: fold.launchesWhy,
     totals: fold.totals,
+    windows: fold.windows,
+    windowsEvictedThrough: fold.windowsEvictedThrough,
+    attributedWith: fold.attributedWith,
     turns: fold.turns,
     firstAt: fold.firstAt,
     lastAt: fold.lastAt,
@@ -306,10 +379,14 @@ export const emptyFold = (): FerretFold => ({
   ownerCreatedAt: undefined,
   accountingDoubt: undefined,
   incompleteUsage: false,
+  launchesWhy: undefined,
   sawOwnedUsage: false,
   carriedCalls: 0,
   hasUnnamedUsage: false,
   requests: {},
+  windows: {},
+  windowsEvictedThrough: undefined,
+  attributedWith: undefined,
   canonicalBytes: 2,
   accountingOverflow: false,
   sawStarted: false,

@@ -12,12 +12,19 @@ import { useFerretWorkspace, useOptionalRouter } from '@ferretry/app';
 import { Loading, RouteLink } from '@ferretry/app/ui';
 import { type FerretLiveRead, FerretLiveReadSchema } from '@ferretry/core-ferrets/contract';
 import { useEffect, useState } from 'react';
-import type { AnalyticsRawSession } from '../../contract/index.ts';
+import {
+  type AnalyticsRawSession,
+  type CostFigure,
+  figureKind,
+  partlyRead,
+  sessionsMissing,
+} from '../../contract/index.ts';
 import { fetchSessionAnalytics } from '../features/analytics/analytics-api.ts';
 import { costGapReason } from '../features/analytics/analytics-cost-gaps.ts';
 import { formatTokens, formatUsd } from '../features/analytics/analytics-overview.ts';
 import { analyticsIdQuery } from '../features/analytics/session-analytics-query.ts';
 import { useUsage } from '../hooks/use-usage.ts';
+import { type LiveSpend, spendText, useLiveSpend } from '../lib/live-cost.ts';
 import type { DaemonUsageStore } from '../lib/usage-store.ts';
 import { browserClock, daemonInsightsPath, type UsageClient, useDaemonConnection } from '../shell.ts';
 import { quotaMoneyText, quotaResetsIn } from './quota-readout.tsx';
@@ -158,6 +165,114 @@ function tokensText(row: AnalyticsRawSession): string {
   return parts.length === 0 ? 'unknown' : parts.join(' · ');
 }
 
+/** A figure in words; calls with no price at all get the long sentence, since a card has the room for it. */
+const figureText = (figure: CostFigure, partial: boolean): string =>
+  spendText(figure, undefined, figureKind(figure) === 'unpriced', partial);
+
+/** How much of a floor was priced ("3 of 12 priced"), so a `*` is never a bare asterisk; nothing for a figure that is whole or absent. */
+function PricedPart({ figure }: { readonly figure: CostFigure }) {
+  return figureKind(figure) === 'floor' ? (
+    <Muted>{`${String(figure.calls - figure.unpricedCalls)} of ${String(figure.calls)} priced`}</Muted>
+  ) : null;
+}
+
+/**
+ * What this ferret is spending as it runs: the last hour, day and week, and the run so far, each marked `~` as an
+ * API-equivalent estimate. A ferret not read yet says so, and a daemon that cannot answer says that: neither is a $0.
+ */
+function SpendNow({ spend }: { readonly spend: LiveSpend }) {
+  if (spend.kind === 'loading') return null;
+  const heading = <h3 className="m-0 mt-2 text-meta font-semibold text-muted">Spend now · estimate</h3>;
+  if (spend.kind === 'unavailable')
+    return (
+      <>
+        {heading}
+        <Row label="Spend">
+          <Muted>not available from this machine</Muted>
+        </Row>
+      </>
+    );
+  const { cost, own } = spend;
+  if (own === undefined || (own.status !== 'read' && own.status !== 'partial'))
+    return (
+      <>
+        {heading}
+        <Row label="Spend" hint={cost.note}>
+          <Muted>{own?.note ?? 'not counted yet'}</Muted>
+        </Row>
+      </>
+    );
+  const shown = [
+    ...Object.values(own.windows),
+    ...Object.values(cost.windows),
+    ...(own.total === null ? [] : [own.total]),
+  ];
+  const kinds = new Set(shown.map(figureKind));
+  // A partly read ferret (its read paused, was cut short or is still going) has counted only so far: its figures are floors,
+  // and before its first counted call it has none.
+  const partial = own.status === 'partial';
+  // A window in which the session lost calls to its cell cap (the oldest detail is dropped) is a floor too, and only that window.
+  const lost = own.floor ?? [];
+  const isFloor =
+    kinds.has('floor') ||
+    partial ||
+    lost.length > 0 ||
+    (cost.floor?.length ?? 0) > 0 ||
+    partlyRead(cost.coverage) ||
+    sessionsMissing(cost.coverage) > 0;
+  const floor = isFloor
+    ? 'Some calls had no price, some sessions are not counted yet or are only partly read, so a figure marked * is a floor.'
+    : cost.note;
+  const pack = cost.sessions.length > 1 ? cost.windows : null;
+  return (
+    <>
+      {heading}
+      {(
+        [
+          ['Last hour', '1h'],
+          ['Last day', '24h'],
+          ['Last week', '7d'],
+        ] as const
+      ).map(([label, key]) => (
+        <Row key={key} label={label} hint={floor}>
+          <span className="mono tabular-nums">{figureText(own.windows[key], partial || lost.includes(key))}</span>
+          <PricedPart figure={own.windows[key]} />
+        </Row>
+      ))}
+      {own.total === null ? null : (
+        <Row label="Run so far" hint={floor}>
+          <span className="mono tabular-nums">{figureText(own.total, partial)}</span>
+          <PricedPart figure={own.total} />
+        </Row>
+      )}
+      {pack === null ? null : (
+        <Row
+          label="With helpers"
+          hint={`${cost.note} Last day, this ferret and ${String(cost.sessions.length - 1)} below it.`}
+        >
+          <span className="mono tabular-nums">
+            {spendText(pack['24h'], cost.coverage, false, cost.floor?.includes('24h') === true)}
+          </span>
+          <Muted>last day</Muted>
+        </Row>
+      )}
+      {isFloor ? (
+        <p className="m-0 text-meta text-muted">
+          * a floor: some calls had no price, some sessions are not counted yet or only partly read, or a long session
+          lost its oldest detail.
+        </p>
+      ) : null}
+      {partial && own.note !== undefined ? <p className="m-0 text-meta text-muted">{own.note}</p> : null}
+      {kinds.has('unpriced') ? (
+        <p className="m-0 text-meta text-muted">
+          Unpriced: calls ran and none had a price in the catalog, so there is no figure, and it is not zero.
+        </p>
+      ) : null}
+      {cost.coverage.why === undefined ? null : <p className="m-0 text-meta text-muted">{cost.coverage.why}</p>}
+    </>
+  );
+}
+
 export function FerretUsageInfoPanel({
   client,
   store,
@@ -174,6 +289,7 @@ export function FerretUsageInfoPanel({
   const workspace = useFerretWorkspace();
   const [read, setRead] = useState<Read>({ kind: 'loading' });
   const live = useLive(client, subject);
+  const spend = useLiveSpend(client, subject);
   useUsage(store, connection);
   useEffect(() => {
     if (subject === undefined) return;
@@ -262,6 +378,7 @@ export function FerretUsageInfoPanel({
           String(figures.turns)
         )}
       </Row>
+      <SpendNow spend={spend} />
       {row === null ? null : (
         <>
           <Row label="Tokens">{tokensText(row)}</Row>
