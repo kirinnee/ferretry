@@ -21,8 +21,7 @@ test('a Conversation key carries the stamp of its prompt, for every card kind, a
   expect(harnessPromptKindOfKey(`conversation.prompt:p:permission:${stamp}:${hash}`)).toBe('permission');
 });
 
-test('a key with no stamp, or not Conversation’s, or nothing at all, has none', () => {
-  expect(harnessPromptStampOfKey(`conversation.prompt:p:dialog:${hash}`)).toBeUndefined();
+test('a key that is not Conversation’s, or nothing at all, has none', () => {
   expect(harnessPromptStampOfKey('f.ada.warden-dialog:abc123')).toBeUndefined();
   expect(harnessPromptStampOfKey(null)).toBeUndefined();
   expect(harnessPromptStampOfKey(undefined)).toBeUndefined();

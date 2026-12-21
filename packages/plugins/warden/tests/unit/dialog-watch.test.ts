@@ -11,6 +11,7 @@ import {
   dialogNotice,
   dialogNoticeRef,
   GONE_LOOKS,
+  UNREADABLE_LOOKS,
   PROMPT_STANDING_LOOKS,
   permissionAsDialog,
   planDialogNotices,
@@ -801,10 +802,26 @@ describe('one raiser per wait: planning with Conversation’s ask', () => {
     // Assert
     should(deferred.raise).eql([]);
     should(deferred.resolve).eql([]);
-    should(deferred.next).eql({ f1: [A, '0', 'asked'] });
+    should(deferred.next).eql({ f1: [A, '0', 'asked', '1'] });
     should(told.clear).eql([]);
     should(told.next).eql({ f1: [A, '0'] });
     should(definite.next).eql({ f1: [A, '0'] });
+  });
+
+  it('should raise when a deferral’s ask stays unreadable for a second look in a row, and let a definite read start the count again', () => {
+    // Act
+    const second = planDialogNotices({ dialogs: [watched('f1')], memory: { f1: [A, '0', 'asked', '1'] } });
+    const seen = planDialogNotices({
+      dialogs: [watched('f1')],
+      memory: { f1: [A, '0', 'asked', '1'] },
+      asks: new Map([['f1', true]]),
+    });
+
+    // Assert
+    should(UNREADABLE_LOOKS).equal(2);
+    should(second.raise.map(each => each.sessionId)).eql(['f1']);
+    should(second.next).eql({});
+    should(seen.next).eql({ f1: [A, '0', 'asked'] });
   });
 
   it('should raise on a first read that is unknown with nothing raised (a wait is never silent)', () => {
@@ -897,7 +914,7 @@ describe('one raiser per wait: the watch', () => {
     should(log.raised.length).equal(1);
     should(log.cleared.length).equal(1);
     should(log.events.filter(type => type === 'fleet.warden_dialog_ask_unreadable').length).equal(2);
-    should(memory()).eql({ f1: ['aaaaaaaaaaaaaaaa', '0', 'asked'] });
+    should(memory()).eql({ f1: ['aaaaaaaaaaaaaaaa', '0', 'asked', '1'] });
   });
 
   it('should keep a standing notice when the ask cannot be read', async () => {
@@ -1099,11 +1116,32 @@ describe('one wait is one Inbox item (the real Asks, Conversation’s ask beside
     state.dialogs = [watched('f1')];
 
     // Act / Assert
-    for (const fail of [false, true, false, true, true, false]) {
+    for (const fail of [false, true, false, true, false, true, false]) {
       state.fail = fail;
       await watch.look(true);
       should(await itemsOn(rig, 'f1')).equal(1);
     }
+  });
+
+  it('should raise the Warden’s item by the second look when the ask is gone and every read keeps failing', async () => {
+    // Arrange: deferring to an ask that then closes, while Asks cannot be read
+    const rig = wardenAsks();
+    const ask = await conversationAsk(rig, 'f1', 'dialog', A);
+    const { watch, state } = watchOver(rig);
+    state.dialogs = [watched('f1')];
+    await watch.look(true);
+    await rig.store.view('conversation').close(ask, { reason: 'withdrawn' }, { requestId: 'c-close' });
+    state.fail = true;
+
+    // Act
+    await watch.look(true);
+    const afterFirst = await itemsOn(rig, 'f1');
+    await watch.look(true);
+
+    // Assert: one failed look changes nothing; the second raises the Warden’s own
+    should(afterFirst).equal(0);
+    should(await itemsOn(rig, 'f1')).equal(1);
+    should((await findAll(rig.asks, { in: 'ferret:f1', state: ['open'] })).map(each => each.raiser)).eql(['warden']);
   });
 
   it('should raise the Warden’s item when the very first ask read fails, so a wait is never silent', async () => {
@@ -1183,19 +1221,33 @@ describe('reading Conversation’s ask over the real Asks', () => {
     should(await asked(watched('f3'))).equal(false);
   });
 
-  it('should not take an ask with no stamp in its key, another raiser’s ask, or the Warden’s own notice for it', async () => {
+  it('should not take another raiser’s ask, or the Warden’s own notice, for Conversation’s', async () => {
     // Arrange
     const rig = wardenAsks();
     const agenda = new AsksWardenAgenda(rig.asks, new NoticeEntries());
-    await raiseAs(rig, 'f1', `conversation.prompt:p:dialog:${'c'.repeat(40)}`);
     await raiseAs(rig, 'f2', key('dialog', A), 'someone-else');
     await agendaDialogNotices(agenda).raise(dialogNotice(watched('f3')));
     const asked = conversationAsked(agenda);
 
     // Assert
-    should(await asked(watched('f1'))).equal(false);
     should(await asked(watched('f2'))).equal(false);
     should(await asked(watched('f3'))).equal(false);
+  });
+
+  it('should be false for an ask with this prompt’s stamp that is no longer open', async () => {
+    // Arrange
+    const rig = wardenAsks();
+    const agenda = new AsksWardenAgenda(rig.asks, new NoticeEntries());
+    const ask = await raiseAs(rig, 'f1', key('dialog', A));
+    const asked = conversationAsked(agenda);
+    const before = await asked(watched('f1'));
+
+    // Act
+    await rig.store.view('conversation').close(ask, { reason: 'withdrawn' }, { requestId: 'c-close' });
+
+    // Assert
+    should(before).equal(true);
+    should(await asked(watched('f1'))).equal(false);
   });
 
   it('should THROW, never say false, when an open ask cannot be read back', async () => {

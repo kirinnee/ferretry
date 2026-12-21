@@ -13,9 +13,10 @@
  *
  * ONE notice per ferret per dialog EPISODE, never one per sweep, and never beside Conversation's: a wait has ONE raiser. While
  * Conversation's own ask for THIS dialog is open (the `asked` port: tied to the dialog, not to the ferret) the owner already has
- * that item, so this raises none and closes one it raised before the ask appeared. Only a DEFINITE read changes the decision: an
- * ask that cannot be read changes nothing (a notice stays, a deferral stays), and with nothing decided yet the notice is raised, so a
- * wait is never silent. A notice that cannot be closed is kept in memory and closed again on the next look; while an ask stands its
+ * that item, so this raises none and closes one it raised before the ask appeared. Only a DEFINITE read changes the decision: one
+ * look that cannot read the ask changes nothing (a notice stays, a deferral stays), but a deferral whose ask stays unreadable for
+ * {@link UNREADABLE_LOOKS} looks in a row raises the notice, and with nothing decided yet the notice is raised at once, so a wait is
+ * never silent. A notice that cannot be closed is kept in memory and closed again on the next look; while an ask stands its
  * ref is closed on every look whatever the memory says, so a daemon that stopped between a raise and the memory write heals.
  *
  * - An episode is one dialog (its id digests everything a person decides on, never where the cursor is) standing on
@@ -176,6 +177,8 @@ const dialogsToTell = (dialogs: readonly WatchedDialog[]): readonly WatchedDialo
 const NO_CARD = 'no-card';
 /** The third memory field of an episode whose notice was NOT raised because Conversation's ask for the dialog stood. */
 const ASKED = 'asked';
+/** How many looks in a row may fail to read the ask of a deferred dialog before the Warden raises its own notice (one never does). */
+export const UNREADABLE_LOOKS = 2;
 /** Whether an episode's entry stands for a raised notice (a held prompt and a deferred one have none). */
 const hasCard = (entry: readonly string[]): boolean => entry[2] !== NO_CARD && entry[2] !== ASKED;
 
@@ -249,7 +252,12 @@ export function planDialogNotices(input: {
           next[sessionId] = [told, '0', ASKED];
         } else if (read === false && deferred)
           raise.push(now); // the ask is gone and nothing of ours stands: the wait is ours again
-        else next[sessionId] = deferred ? [told, '0', ASKED] : [told, '0']; // an unreadable ask changes nothing
+        else if (deferred) {
+          // An unreadable ask: one look changes nothing; the second in a row means nobody is known to be asking, so the wait is ours.
+          const unreadable = Number(entry[3] ?? '0') + 1;
+          if (unreadable >= UNREADABLE_LOOKS) raise.push(now);
+          else next[sessionId] = [told, '0', ASKED, String(unreadable)];
+        } else next[sessionId] = [told, '0']; // a notice that stands stays while its ask cannot be read
       } else if (now.requestId !== undefined && entry[6] !== undefined && now.requestId !== entry[6]) {
         // The same words, but ANOTHER request: the old prompt was replaced between looks. A new episode, not told of yet.
         held.push(now);

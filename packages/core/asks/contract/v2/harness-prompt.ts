@@ -70,6 +70,6 @@ export const harnessPromptStamp = (promptId: string): string => sha256Hex(prompt
 
 const PROMPT_STAMP = /^conversation\.prompt:p:(?:permission|dialog|prompt):(?<stamp>[0-9a-f]{16}):/u;
 
-/** The stamp a Conversation raise key carries, or `undefined` for a key that has none (not Conversation's, or no stamp). */
+/** The stamp a Conversation raise key carries, or `undefined` for a key that is not one. */
 export const harnessPromptStampOfKey = (key: string | null | undefined): string | undefined =>
   PROMPT_STAMP.exec(key ?? '')?.groups?.['stamp'];
