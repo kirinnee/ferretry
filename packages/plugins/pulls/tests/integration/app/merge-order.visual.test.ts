@@ -130,14 +130,19 @@ const measured = async (tab: Page, variant: (typeof VARIANTS)[number], state: st
     `MEASURE ${variant.name} ${state} smallest-button=${String(Math.round(found.smallest))}px words=${String(found.words)} chars bar-height=${String(Math.round(found.height))}px\n`,
   );
 };
-/** A small JPEG of the bar, written into the log between markers, so a run on a server can hand its shot back. */
+/** A small JPEG of the bar (`<viewport>-<theme>-<state>.jpg` in `FY_MERGE_SHOTS_DIR`), small enough for a run on a server to hand back. */
 const inline = async (tab: Page, variant: (typeof VARIANTS)[number], state: string) => {
-  if (process.env.FY_MERGE_INLINE !== '1') return;
+  if (shotsDir === '') return;
   const box = await tab.locator('[data-merge-scene]').boundingBox();
   if (box === null) return;
   const clip = { x: 0, y: Math.max(0, box.y - 8), width: variant.width, height: Math.ceil(box.height) + 16 };
-  const jpeg = await tab.screenshot({ type: 'jpeg', quality: 55, scale: 'css', clip });
-  process.stderr.write(`##IMG ${variant.name}-${state}\n${jpeg.toString('base64')}\n##END\n`);
+  await tab.screenshot({
+    path: join(shotsDir, `${variant.name}-${state}.jpg`),
+    type: 'jpeg',
+    quality: 60,
+    scale: 'css',
+    clip,
+  });
 };
 
 describe('the merge bar and the project’s repo order', () => {
