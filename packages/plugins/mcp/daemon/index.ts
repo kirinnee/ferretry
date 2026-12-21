@@ -339,11 +339,16 @@ export default implementDaemon(manifest, {
       catalog: {
         servers: async (ferret, harness) => {
           const result = await catalog.servers(ferret, harness);
-          const names = new Set(
+          const reports = await Promise.all(
             ctx.hooks
               .contributions(McpLaunchNames)
-              .flatMap(({ item }) => [...(item.omittedNames?.(ferret.harness, ferret.id) ?? [])]),
+              .map(({ item }) =>
+                item.omittedNames === undefined ? new Set<string>() : item.omittedNames(ferret.harness, ferret.id),
+              ),
           );
+          const names = reports.some(report => report === undefined)
+            ? undefined
+            : new Set(reports.flatMap(report => [...(report ?? [])]));
           return {
             ...result,
             servers: await withLaunchOmissions(result.servers, names, name => screenBindings.identity(ferret.id, name)),

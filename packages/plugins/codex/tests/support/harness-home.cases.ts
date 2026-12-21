@@ -415,13 +415,13 @@ export function harnessHomeCases(): void {
       expect(argv).not.toContain('-cmodel="next-launch-model"');
       expect(JSON.stringify(argv)).not.toContain('/w/fake');
       expect(warned.filter(message => message.includes('settings own their names'))).toHaveLength(1);
-      expect([...settingsOmittedNames(harness, 'f2')]).toEqual(['grafana-wrapped']);
+      expect([...((await settingsOmittedNames(harness, 'f2')) ?? [])]).toEqual(['grafana-wrapped']);
       const next = { ...launch, parts: [...launch.parts] };
       await harness.prepareHome(next);
       const resumed = recording();
       expect((await harness.resume(next, resumed.runner, ENV, 'thread')).ok).toBe(true);
       expect(JSON.stringify(resumed.commands[0]?.command)).toContain('/w/fake');
-      expect([...settingsOmittedNames(harness, 'f2')]).toEqual([]);
+      expect([...((await settingsOmittedNames(harness, 'f2')) ?? [])]).toEqual([]);
     });
 
     test('m7 a composition without a configuration port says once that no settings item reaches a home', async () => {

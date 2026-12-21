@@ -4,11 +4,21 @@ import type { ResolvedMcpServer } from '../inventory/service.ts';
 /** Match final alias names back to the exact original definition, never by a suffix or a repository's display name. */
 export async function withLaunchOmissions(
   rows: readonly ResolvedMcpServer[],
-  names: ReadonlySet<string>,
+  names: ReadonlySet<string> | undefined,
   binding: (name: string) => Promise<McpScreenBinding | undefined>,
 ): Promise<readonly ResolvedMcpServer[]> {
-  const omitted = await Promise.all([...names].map(binding));
+  const omitted = await Promise.all([...(names ?? [])].map(binding));
+  const unknown = names === undefined || omitted.some(identity => identity === undefined);
   return rows.map(row => {
+    if (unknown && row.catalog?.enabled === true && row.origin?.layer === 'repo')
+      return {
+        ...row,
+        catalog: {
+          ...row.catalog,
+          enabled: false,
+          hidden: 'launch inclusion unknown: omitted server names could not be recovered; relaunch to verify',
+        },
+      };
     if (
       row.catalog === undefined ||
       row.screenIdentity === undefined ||

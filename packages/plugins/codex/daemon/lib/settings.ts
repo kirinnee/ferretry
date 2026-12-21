@@ -5,9 +5,9 @@
  * here reads, resolves or logs a value.
  */
 import { FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
-import { launchFlagsKept, type SettingsItem } from '../../contract/index.ts';
+import { CODEX_LAUNCH_SETTINGS, launchFlagsKept, type SettingsItem } from '../../contract/index.ts';
 import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
-import type { Log } from '@ferretry/kernel/contract';
+import type { FerretId, Log, StatePort } from '@ferretry/kernel/contract';
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -73,6 +73,15 @@ export function mcpPartsForSettings(
   return parts.filter(part => part.kind !== 'mcp' || part.yieldsTo !== 'settings' || !names.has(part.name));
 }
 
+/** Final aliases left out by the same settings snapshot the home and argv use. */
+export function omittedMcpNames(
+  parts: readonly LaunchPart[],
+  items: ReadonlyMap<string, SettingsItem>,
+): readonly string[] {
+  const kept = new Set(mcpPartsForSettings(parts, items));
+  return parts.flatMap(part => (part.kind === 'mcp' && !kept.has(part) ? [part.name] : []));
+}
+
 /** Home, argv and the settings record share one read; copied specs retain their launch's parts identity. */
 export function launchSettingsSnapshot(
   read: (runtime: string | undefined) => Promise<ReadonlyMap<string, SettingsItem>>,
@@ -85,10 +94,7 @@ export function launchSettingsSnapshot(
     if (snapshot === undefined) {
       snapshot = read(spec.runtime).then(items => {
         const frozen = structuredClone(new Map(items));
-        const kept = new Set(mcpPartsForSettings(spec.parts, frozen));
-        const omitted = new Set(
-          spec.parts.flatMap(part => (part.kind === 'mcp' && !kept.has(part) ? [part.name] : [])),
-        );
+        const omitted = new Set(omittedMcpNames(spec.parts, frozen));
         report(spec.ferret, omitted);
         if (omitted.size > 0) {
           try {
@@ -112,13 +118,14 @@ export function launchSettingsSnapshot(
 
 interface SettingsOwner {
   readonly settingsNow: (runtime: string | undefined) => Promise<ReadonlyMap<string, SettingsItem>>;
-  readonly kernel: { readonly log: Pick<Log, 'warn'> };
+  readonly kernel: { readonly log: Pick<Log, 'warn'>; readonly state: Pick<StatePort, 'read'> };
 }
 const launchSettings = new WeakMap<
   object,
   {
     readonly read: ReturnType<typeof launchSettingsSnapshot>;
     readonly omitted: ReadonlyMap<string, ReadonlySet<string>>;
+    readonly state: Pick<StatePort, 'read'>;
   }
 >();
 
@@ -136,7 +143,7 @@ export function bindLaunchSettings(harness: object, owner: SettingsOwner): void 
         servers: JSON.stringify(servers),
       }),
   );
-  const state = { read, omitted };
+  const state = { read, omitted, state: owner.kernel.state };
   launchSettings.set(harness, state);
   launchSettings.set(owner, state);
 }
@@ -149,9 +156,19 @@ export const finishLaunchSettings = (owner: object, spec: LaunchSpec): void => {
   launchSettings.get(owner)?.read.forget(spec);
 };
 
-/** Only final server names, never settings values, are exposed to the existing MCP contribution. */
-export const settingsOmittedNames = (harness: object, ferret: string): ReadonlySet<string> =>
-  launchSettings.get(harness)?.omitted.get(ferret) ?? new Set();
+/** Names only; a reattached pane reads its launch record, never today's settings. Missing evidence means unknown. */
+export async function settingsOmittedNames(harness: object, ferret: string): Promise<ReadonlySet<string> | undefined> {
+  const bound = launchSettings.get(harness);
+  const names = bound?.omitted.get(ferret);
+  if (names !== undefined) return names;
+  if (bound === undefined || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(ferret)) return undefined;
+  try {
+    const record = await bound.state.read(CODEX_LAUNCH_SETTINGS, ferret as FerretId);
+    return record.ok && record.value?.omittedMcpNames !== undefined ? new Set(record.value.omittedMcpNames) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /**
  * The reserved `mcp_servers.ferretry` table (Ferretry's own tools server) is the launch's, pinned on its command line

@@ -24,3 +24,26 @@ test('an omitted final alias marks only its exact original inventory definition,
   for (let at = 1; at < rows.length; at++) expect(marked[at]).toBe(rows[at]);
   expect(await withLaunchOmissions(rows, new Set(), async () => identity)).toEqual(rows);
 });
+
+test('unknown launch evidence or a lost alias binding never marks an enabled repository row as enabled', async () => {
+  const repository = {
+    origin: { layer: 'repo' },
+    catalog: { enabled: true },
+    screenIdentity: { serverId: 'a'.repeat(64), definition: 'b'.repeat(64) },
+  } as unknown as ResolvedMcpServer;
+  const machine = { ...repository, origin: { layer: 'global' } } as ResolvedMcpServer;
+  const pending = {
+    ...repository,
+    catalog: { ...repository.catalog, enabled: false, hidden: 'pending' },
+  } as ResolvedMcpServer;
+  const rows = [repository, machine, pending];
+  for (const names of [undefined, new Set(['missing-alias'])]) {
+    const marked = await withLaunchOmissions(rows, names, async () => undefined);
+    expect(marked[0]?.catalog).toMatchObject({
+      enabled: false,
+      hidden: 'launch inclusion unknown: omitted server names could not be recovered; relaunch to verify',
+    });
+    expect(marked[1]).toBe(machine);
+    expect(marked[2]).toBe(pending);
+  }
+});

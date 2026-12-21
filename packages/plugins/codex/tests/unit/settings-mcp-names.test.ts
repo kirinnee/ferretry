@@ -1,14 +1,61 @@
 import { expect, test } from 'bun:test';
-import type { SettingsItem } from '../../contract/index.ts';
+import { CODEX_LAUNCH_SETTINGS, type SettingsItem } from '../../contract/index.ts';
+import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import {
   launchSettingsSnapshot,
+  bindLaunchSettings,
   mcpPartsForSettings,
+  settingsForLaunch,
+  settingsOmittedNames,
   selectedSettings,
   settingsMcpNames,
 } from '../../daemon/lib/settings.ts';
 import { configDocument } from '../../daemon/harness/parts/home.ts';
 import { pinnedMcpServers } from '../../daemon/harness/parts/lifecycle.ts';
 import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
+
+test('a fresh harness recovers omitted names from the launch record and keeps missing evidence unknown', async () => {
+  const folder = new MemoryStateFolder();
+  const state = folder.port([CODEX_LAUNCH_SETTINGS]);
+  const harness = {};
+  const owner = {
+    settingsNow: async () => new Map<string, SettingsItem>(),
+    kernel: { state, log: { warn: () => {} } },
+  };
+  bindLaunchSettings(harness, owner);
+  expect(await settingsOmittedNames(harness, 'f1')).toBeUndefined();
+  expect(await settingsOmittedNames({}, 'f1')).toBeUndefined();
+  expect(await settingsOmittedNames(harness, '../f1')).toBeUndefined();
+  const record = {
+    format: 1,
+    sections: { 'permission-mode': 'a'.repeat(64), 'fixed-layer': 'b'.repeat(64), settings: 'c'.repeat(64) },
+  };
+  folder.plant(CODEX_LAUNCH_SETTINGS, JSON.stringify(record), 'f1');
+  expect(await settingsOmittedNames(harness, 'f1')).toBeUndefined();
+  for (const names of [[], ['grafana-wrapped']]) {
+    folder.plant(CODEX_LAUNCH_SETTINGS, JSON.stringify({ ...record, omittedMcpNames: names }), 'f1');
+    expect(await settingsOmittedNames(harness, 'f1')).toEqual(new Set(names));
+  }
+  folder.plant(CODEX_LAUNCH_SETTINGS, 'not JSON', 'f1');
+  expect(await settingsOmittedNames(harness, 'f1')).toBeUndefined();
+  const broken = {};
+  bindLaunchSettings(broken, {
+    ...owner,
+    kernel: {
+      ...owner.kernel,
+      state: {
+        ...state,
+        read: async () => {
+          throw new Error('disk unavailable');
+        },
+      },
+    },
+  });
+  expect(await settingsOmittedNames(broken, 'f1')).toBeUndefined();
+  // A launch in this daemon has authoritative evidence, even before its record can be written.
+  await settingsForLaunch(owner, { ferret: 'f1', parts: [] } as unknown as LaunchSpec);
+  expect(await settingsOmittedNames(harness, 'f1')).toEqual(new Set());
+});
 
 test('settings snapshots isolate concurrent launches, survive copied specs and log an omission only once even when logging throws', async () => {
   const items = new Map<string, SettingsItem>([

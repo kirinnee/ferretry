@@ -22,6 +22,7 @@ import { pinnedLaunchPrefix } from '../../lib/pinned.ts';
 import {
   finishLaunchSettings,
   mcpPartsForSettings,
+  omittedMcpNames,
   settingsDocument,
   settingsFlags,
   settingsForLaunch,
@@ -206,15 +207,16 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
     sqlite: 'pooled' | 'own',
     channel: LaunchChannel,
   ): Promise<void> => {
+    const items = await settingsForLaunch(context, spec);
     const settings = codexLaunchSettingsRecord(
       permissionMode,
-      await settingsForLaunch(context, spec),
+      items,
       await hooksNow(spec.runtime),
       spec.runtime,
       sqlite,
       channel,
     );
-    const record = { ...settings, launchId: randomUUID() };
+    const record = { ...settings, launchId: randomUUID(), omittedMcpNames: omittedMcpNames(spec.parts, items) };
     try {
       await kernel.state.write(CODEX_LAUNCH_SETTINGS, record, spec.ferret);
     } catch {

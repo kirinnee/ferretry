@@ -20,8 +20,11 @@ export const McpHarnessTrust = defineHook('mcp.harness-trust', {
 export interface McpLaunchNamesSource {
   /** Empty for a harness this source does not own; a failed read refuses the launch rather than guessing free names. */
   reservedNames(harness: string, runtime: string | undefined): Promise<ReadonlySet<string>>;
-  /** Generated names omitted from the ferret's latest launch because a later settings read owns them. Names only. */
-  omittedNames?(harness: string, ferret: string): ReadonlySet<string>;
+  /** Names omitted from the latest launch, including after reattach. Undefined means inclusion cannot be proved. */
+  omittedNames?(
+    harness: string,
+    ferret: string,
+  ): ReadonlySet<string> | undefined | Promise<ReadonlySet<string> | undefined>;
 }
 
 /** The harness reads its own effective settings; MCP never reads another plugin's configuration. */

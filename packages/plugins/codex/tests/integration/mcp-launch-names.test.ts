@@ -66,12 +66,12 @@ test('the registered Codex contribution reserves only effective runtime settings
   } as unknown as LaunchSpec;
   await harness.prepareHome(launch);
   await harness.prepareHome(launch);
-  expect([...(source.omittedNames?.('codex', ferret) ?? [])]).toEqual(['grafana-wrapped']);
-  expect([...(source.omittedNames?.('claude-code', ferret) ?? [])]).toEqual([]);
-  expect([...(source.omittedNames?.('codex', 'other') ?? [])]).toEqual([]);
+  expect([...((await source.omittedNames?.('codex', ferret)) ?? [])]).toEqual(['grafana-wrapped']);
+  expect([...((await source.omittedNames?.('claude-code', ferret)) ?? [])]).toEqual([]);
+  expect([...((await source.omittedNames?.('codex', 'other')) ?? [])]).toEqual([]);
   expect(host.logs.filter(log => log.message.includes('settings own their names'))).toHaveLength(1);
   host.setConfig('codex/settings', { work: { settings: { mcp_servers: { changed: { command: '/usr/bin/true' } } } } });
   expect([...(await source.reservedNames('codex', 'work'))]).toEqual(['changed']);
   await harness.prepareHome({ ...launch, parts: [...launch.parts] });
-  expect([...(source.omittedNames?.('codex', ferret) ?? [])]).toEqual([]);
+  expect([...((await source.omittedNames?.('codex', ferret)) ?? [])]).toEqual([]);
 });
