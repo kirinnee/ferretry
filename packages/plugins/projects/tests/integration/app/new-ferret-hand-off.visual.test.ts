@@ -287,6 +287,7 @@ describe('New ferret on a phone: every control is a 44 px touch target, and the 
         await fillRest(tab);
         await tab.locator(TRIGGER).click();
         await tab.locator('[data-switch-row]').first().waitFor();
+        await tab.waitForTimeout(300); // the sheet slides in
         // The bottom sheet also has a scrim button with this label; the header's × is the visible one.
         const close = tab.locator('[data-project-switch="sheet"] button[aria-label="Close the project switcher"]');
         const closeBox = await close.boundingBox();
