@@ -164,7 +164,9 @@ describe('a send that has landed in the transcript before the daemon confirmed i
     });
 
     test('keeps every owner bubble visible even when the turn cannot be split, however long ago it landed', () => {
-      const rows = placeLedgerRows([user('t', 'one two three (reworded)', 1_000)], burst, T0 + 3_600_000);
+      // The harness drew the turn with its own line breaks: the row is still the lead's, but it cannot be cut.
+      const joined = [{ ...burst[0], message: 'one\ntwo\nthree' } as LedgerSendRecord, ...burst.slice(1)];
+      const rows = placeLedgerRows([user('t', 'one\ntwo\nthree', 1_000)], joined, T0 + 3_600_000);
 
       expect(shape(rows)).toEqual([
         { id: sendRowId('o1'), kind: 'user', send: 'o1' },
