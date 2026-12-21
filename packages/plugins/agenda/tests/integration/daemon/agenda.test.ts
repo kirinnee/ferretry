@@ -175,6 +175,21 @@ describe('POST /v1/push/seen', () => {
 });
 
 describe('buzzes', () => {
+  test('a renewal reminder delivers one generic Request push through Access and opens that Request', async () => {
+    const { host, acc } = await world();
+    const port = host.provided(AgendaPort);
+    const message = { title: 'private login name', body: 'private timing', request: 'A42' };
+    await port.buzz('renewal:A42', 'deadline', message);
+    await port.buzz('renewal:A42', 'deadline', message);
+    expect(acc?.buzzed).toHaveLength(1);
+    expect(acc?.buzzed[0]).toMatchObject({
+      title: 'A ferret needs your approval',
+      body: 'Tap to open it in Ferretry.',
+      kind: 'request',
+      url: '/agenda?ask=A42',
+    });
+  });
+
   test('Agenda sends no buzz for a card’s ask, however often its answer is announced: that buzz is Access’s, so the phone hears it once', async () => {
     const { host, store, acc } = await world();
     const ref = await raiseCard(store, 'f1', 'e1', 'Badge colour');

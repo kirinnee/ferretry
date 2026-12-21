@@ -118,6 +118,7 @@ interface Fake {
   readonly raised: Raised[];
   readonly ended: Array<{ ref: string; reason: string }>;
   readonly pushes: string[];
+  readonly delivered: string[];
   readonly flows: Array<{ op: string; loginId?: string; restart?: boolean; flowId?: string }>;
   readonly warns: string[];
   readonly logins: ExpiringLogin[];
@@ -131,6 +132,7 @@ interface Fake {
     failFlow: boolean;
     resumed: boolean;
     durable: string[];
+    pushAllowed: boolean;
   };
   pass(): Promise<void>;
 }
@@ -140,6 +142,7 @@ function fake(): Fake {
   const raised: Raised[] = [];
   const ended: Array<{ ref: string; reason: string }> = [];
   const pushes: string[] = [];
+  const delivered: string[] = [];
   const flows: Fake['flows'] = [];
   const warns: string[] = [];
   const logins: ExpiringLogin[] = [];
@@ -153,6 +156,7 @@ function fake(): Fake {
     failFlow: false,
     resumed: false,
     durable: [] as string[],
+    pushAllowed: true,
   };
   let nextAsk = 1;
   let nextFlow = 1;
@@ -172,7 +176,7 @@ function fake(): Fake {
     requestPush: async ref => {
       if (state.failPush) throw new Error('Asks fell over');
       pushes.push(ref);
-      return { push: true };
+      return state.pushAllowed ? { push: true } : { push: false, reason: 'capped' };
     },
   };
   const flowApi: AskAheadFlows = {
@@ -192,6 +196,9 @@ function fake(): Fake {
   };
   const ask = new AskAhead({
     daemonId: 'machine',
+    push: async ref => {
+      delivered.push(ref);
+    },
     asks: () => (state.asks ? asks : undefined),
     agent: async () => logins,
     labelOf: async id => (id === 'nameless' ? undefined : `name-${id}`),
@@ -208,6 +215,7 @@ function fake(): Fake {
     raised,
     ended,
     pushes,
+    delivered,
     flows,
     warns,
     logins,
@@ -220,6 +228,22 @@ function fake(): Fake {
 const expiring = (id: string, left: number): ExpiringLogin => ({ id, harness: 'claude', expiresAt: NOW + left });
 
 describe('AskAhead: one Request, silent first, one buzz', () => {
+  it('delivers one push only when Asks permits it', async () => {
+    const f = fake();
+    f.logins.push(expiring('a', 11 * MIN));
+    await f.pass();
+    should(f.delivered).eql([]);
+    await f.clock.advance(MIN);
+    await f.pass();
+    await f.pass();
+    should(f.delivered).eql(['A2']);
+    const held = fake();
+    held.state.pushAllowed = false;
+    held.logins.push(expiring('a', 9 * MIN));
+    await held.pass();
+    should(held.delivered).eql([]);
+  });
+
   it('appears in Requests and links each login to its own authorized Sign-ins page', async () => {
     const f = fake();
     f.logins.push(expiring('work', 20 * MIN), expiring('home', 25 * MIN));
