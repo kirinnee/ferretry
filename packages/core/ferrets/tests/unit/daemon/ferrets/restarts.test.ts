@@ -151,7 +151,7 @@ describe('restarting ferrets', () => {
     const stale = (h: TestHost, id: string) =>
       h.state('ferrets').plant(FerretLaunchBasisFiles, JSON.stringify({ format: 1, harnessVersion: '0.9.0' }), id);
     /** The reason an upgraded harness gives, in words (the display name is the harness's own). */
-    const upgraded = { kind: 'harness', words: expect.stringContaining('was upgraded (0.9.0 → 1.0.0)') };
+    const upgraded = { kind: 'harness' as const, words: expect.stringContaining('was upgraded (0.9.0 → 1.0.0)') };
     const waiting = async (h: TestHost, id: string) =>
       await h.request('POST', `/v1/ferrets/${id}/signal`, { body: { kind: 'waiting', condition: 'CI' } });
 
