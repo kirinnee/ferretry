@@ -16,6 +16,9 @@
  */
 import type { CiRunsRead, CiRunsTarget } from '@ferretry/plugin-pulls/contract';
 import {
+  ciSendId,
+  conflictKey,
+  conflictNotice,
   decodeCiMemory,
   encodeCiMemory,
   failedNames,
@@ -42,13 +45,19 @@ export interface CiPull {
 }
 
 export interface CiWaitsPorts {
-  config(): Promise<{ readonly enabled: boolean }>;
+  /** The Warden is on, and may it type to a ferret (a nudge) by itself. */
+  config(): Promise<{ readonly enabled: boolean; readonly mayNudge: boolean }>;
   /** The roster read afresh and proved COMPLETE; `undefined` when it is incomplete or cannot be read. */
   fresh(): Promise<readonly WardenSessionView[] | undefined>;
   /** The open pull requests on the board's cards; `undefined` when Pulls or Board is off or the board cannot be read. */
   pulls(): Promise<readonly CiPull[] | undefined>;
   ciRuns(pull: CiPull, target: CiRunsTarget): Promise<CiRunsRead>;
   readonly lead: TellLead;
+  /**
+   * Type `message` to the ferret under a stable id: `sent` once it is stored for it, `held` while a person holds its screen
+   * (or that cannot be told), `refused` when the message was not taken. Never throws.
+   */
+  builder(sessionId: string, message: string, sendId: string): Promise<'sent' | 'held' | 'refused'>;
   readonly memory: MachineMembersStore;
   readonly journal: { record(type: string, data: Readonly<Record<string, string | number | boolean>>): void };
 }
@@ -60,13 +69,12 @@ const minutes = (ms: number): number => Math.max(1, Math.round(ms / 60_000));
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const repoOf = (pull: CiPull): string => `${pull.repo.owner}/${pull.repo.name}`;
 
-/** A ferret that is doing a job by itself and is running: the only holder whose pull request is watched. */
-const watchable = (session: WardenSessionView | undefined): boolean =>
+/** A ferret that does a job by itself: the only holder whose pull request is watched. It may have ended: a lead hears of that. */
+const standing = (session: WardenSessionView | undefined): session is WardenSessionView =>
   session !== undefined &&
   session.config.mode === 'auto' &&
   session.config.label !== WARDEN_LABEL &&
-  session.config.wardenLineage !== true &&
-  !isTerminalStatus(session.state.status);
+  session.config.wardenLineage !== true;
 
 /** What one pull request's read gave: its checks that failed, for the base rule. */
 interface Failing {
@@ -80,13 +88,14 @@ export class WardenCiWaits {
   /** One look. Total. */
   async look(): Promise<void> {
     try {
-      if (!(await this.ports.config()).enabled) return;
+      const config = await this.ports.config();
+      if (!config.enabled) return;
       const fleet = await this.ports.fresh();
       if (fleet === undefined) return;
       const byId = new Map(fleet.map(session => [session.config.id, session]));
       const pulls = await this.ports.pulls();
       if (pulls === undefined) return;
-      const watched = pulls.filter(pull => watchable(byId.get(pull.holder))).slice(0, CI_MAX_PULLS);
+      const watched = pulls.filter(pull => standing(byId.get(pull.holder))).slice(0, CI_MAX_PULLS);
       // Without the memory nothing is judged: an episode could be told again every look.
       let memory = decodeCiMemory(await this.ports.memory.read());
       const told = new Set(memory.told);
@@ -111,6 +120,16 @@ export class WardenCiWaits {
           continue;
         }
         read.add(scope);
+        const holder = byId.get(pull.holder);
+        const running = holder !== undefined && !isTerminalStatus(holder.state.status);
+        const conflict = conflictKey(repoOf(pull), pull.number, answer);
+        if (conflict !== undefined) {
+          live.add(conflict);
+          if (!told.has(conflict) && (await this.tellConflict(pull, conflict, running, config.mayNudge, byId)))
+            await remember(conflict);
+        }
+        // A pull request whose ferret has ended has no wait to name but the conflict: nobody is stuck on its checks.
+        if (!running) continue;
         memory = { ...memory, history: recordSamples(memory.history, repoOf(pull), answer.checks) };
         failing.push({ pull, names: failedNames(answer.checks) });
         for (const wait of waitsOf(repoOf(pull), pull.number, answer.sha, answer.checks, memory.history)) {
@@ -127,6 +146,41 @@ export class WardenCiWaits {
     } catch (error) {
       this.ports.journal.record('fleet.warden_ci_wait_failed', { reason: reasonOf(error).slice(0, 200) });
     }
+  }
+
+  /**
+   * A conflicting pull request: its ferret is typed to merge the base (only when the owner lets the Warden nudge alone, and never
+   * into a screen a person holds); a ferret that has ended cannot be, so its lead is told. `true` once the episode is settled.
+   */
+  private async tellConflict(
+    pull: CiPull,
+    key: string,
+    running: boolean,
+    mayNudge: boolean,
+    byId: ReadonlyMap<string, WardenSessionView>,
+  ): Promise<boolean> {
+    const facts = { kind: 'conflict', repo: repoOf(pull), pr: pull.number };
+    if (running) {
+      if (!mayNudge) return false;
+      const sent = await this.ports.builder(pull.holder, conflictNotice(pull.url, pull.base), ciSendId(key));
+      if (sent === 'sent') this.ports.journal.record('fleet.warden_ci_told', facts);
+      return sent === 'sent';
+    }
+    if (leadOf(pull.holder, byId) === undefined) {
+      this.ports.journal.record('fleet.warden_ci_no_lead', facts);
+      return true;
+    }
+    const outcome = await this.ports.lead({
+      sessionId: pull.holder,
+      causeKey: key,
+      cause: {
+        kind: 'ci_wait',
+        why: { code: 'conflict', pr: pull.url, ...(pull.base === undefined ? {} : { base: pull.base }) },
+      },
+    });
+    if (outcome === 'unsent') return false;
+    this.ports.journal.record('fleet.warden_ci_told', facts);
+    return true;
   }
 
   /** Tell the lead of a hung check, or note a queued one. `true` once the episode is settled and may be written down. */

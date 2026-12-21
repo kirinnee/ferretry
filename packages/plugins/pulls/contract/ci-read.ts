@@ -53,12 +53,20 @@ export type CiCheckTiming = z.infer<typeof CiCheckTimingSchema>;
  * What a head's checks are, said as what was known. `read`: GitHub's run list and check list were both read and well
  * formed AND complete (nothing cut by a page or a limit, no entry unread); `checks` is the newest run per name (a name
  * not in it did not report), sorted by name; an empty list means a complete, empty answer: nothing has reported.
+ * `conflicts` is set (to `true`, never `false`) only for a pull request's head that GitHub says conflicts with its base
+ * (`mergeable_state: dirty`, from the same pull request answer that names the head: no extra call): CI does not start for such a
+ * head, so an empty or never-started `checks` beside it is that and not "nothing reported yet".
  * `unknown`: the read did not answer (paused to stay inside the rate limit, refused, an odd or incomplete body, more runs,
  * checks or jobs than a limit keeps) or the head could not be named; Warden does not judge on it. A miss is `unknown`,
  * NEVER an empty `read`.
  */
 export type CiRunsRead =
-  | { readonly kind: 'read'; readonly sha: string; readonly checks: readonly CiCheckTiming[] }
+  | {
+      readonly kind: 'read';
+      readonly sha: string;
+      readonly checks: readonly CiCheckTiming[];
+      readonly conflicts?: true;
+    }
   | { readonly kind: 'unknown'; readonly why: string };
 
 /** What head to read: a pull request's, a branch's, or one full commit id. */

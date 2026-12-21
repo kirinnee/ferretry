@@ -61,18 +61,19 @@ export const ciRunsPort = (deps: CiRunsPortDeps): Pick<PullsApi, 'ciRuns'> => {
         if (!resolved.ok) return unknown('that project, repository or account cannot be resolved');
         const scope = { project: resolved.project.id, account: resolved.account, repo: resolved.repo };
         let sha: string;
+        let conflicts = false;
         if ('sha' in wanted) sha = wanted.sha;
         else {
-          const head = await reader.headSha(scope, wanted);
+          const head = await reader.head(scope, wanted);
           if (!head.ok) return failed('head commit', head.error);
-          sha = head.value;
+          ({ sha, conflicts } = head.value);
         }
         const runs = await reader.runs(scope, sha);
         if (!runs.ok) return failed('run list', runs.error);
         const checks = newestPerCheck(runs.value, deps.nowMs());
         if (checks.length > MAX_CI_CHECKS)
           return unknown(`the head has more than ${MAX_CI_CHECKS} checks, more than this reads`);
-        return { kind: 'read', sha, checks };
+        return { kind: 'read', sha, checks, ...(conflicts ? { conflicts: true } : {}) };
       } catch {
         return unknown('the CI read failed');
       }

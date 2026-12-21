@@ -146,7 +146,8 @@ type CiWaitWhy =
       readonly base: string;
       /** When GitHub says the check failed on the base (an instant). */
       readonly since: string;
-    };
+    }
+  | { readonly code: 'conflict'; readonly pr: string; readonly base?: string };
 
 /** Why the stop check left a survivor running: someone holds its screen, or its second stop did not take. */
 type StopUnfinishedWhy =
@@ -512,6 +513,18 @@ export const githubText = (text: string): string =>
 
 function ciWaitReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'ci_wait' }>): LeadReport {
   const { why } = cause;
+  if (why.code === 'conflict')
+    return {
+      kind: 'ci_wait',
+      ferret,
+      happened: `The pull request ${why.pr} of ${ferret.name} conflicts with its base, so CI never started, and ${ferret.name} is stopped.`,
+      why: 'CI does not run on a pull request that conflicts with its base. The Warden told nobody else and changed nothing.',
+      ...(why.base === undefined ? {} : { fromGithub: `base ${githubText(why.base)}` }),
+      options: [
+        { label: 'Start it again to merge the base into its branch', commands: [resume(ferret)] },
+        { label: 'Merge the base into the branch yourself if the work is done', commands: [] },
+      ],
+    };
   if (why.code === 'hung')
     return {
       kind: 'ci_wait',

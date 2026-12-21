@@ -133,6 +133,24 @@ describe('what a lead is told about CI', () => {
     should(report.happened).not.containEql('stop every ferret');
   });
 
+  it('should say a stopped builder holds a pull request that conflicts with its base, and offer to start it again', () => {
+    const named = buildLeadReport(WREN, {
+      kind: 'ci_wait',
+      why: { code: 'conflict', pr: 'https://github.com/o/r/pull/7', base: 'main' },
+    });
+    const unnamed = buildLeadReport(WREN, {
+      kind: 'ci_wait',
+      why: { code: 'conflict', pr: 'https://github.com/o/r/pull/7' },
+    });
+    should(named.happened).equal(
+      'The pull request https://github.com/o/r/pull/7 of wren conflicts with its base, so CI never started, and wren is stopped.',
+    );
+    should(named.fromGithub).equal('base "main"');
+    should(unnamed.fromGithub).be.undefined();
+    should(unnamed.happened).equal(named.happened);
+    should(named.options.flatMap(option => option.commands)).eql(['fy resume wren-1']);
+  });
+
   it('should tell one cause from another by its facts', () => {
     should(causeDetail(HUNG)).eql(HUNG.kind === 'ci_wait' ? HUNG.why : undefined);
   });

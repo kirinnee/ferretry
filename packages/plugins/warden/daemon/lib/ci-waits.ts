@@ -8,6 +8,8 @@
  * - HUNG: a check still running at twice its usual time. The lead is told.
  * - QUEUED: a check waiting for a runner past its usual wait. Waiting in a queue is not stuck: nobody is told, the wait
  *   is noted in the journal and the ferret is left alone.
+ * - CONFLICT: the pull request conflicts with its base and no check started (CI does not run for a conflicting head). The ferret
+ *   holding it is told to merge the base; if it is stopped, its lead is told.
  * - BROKEN BASE: one check fails on {@link BROKEN_PULLS} or more open pull requests AND on their base branch. The top lead
  *   is told once, whoever's pull requests they are. Nothing is held back: the base fix goes on.
  *
@@ -19,8 +21,10 @@
  *
  * Pure: no clock, no IO.
  */
+import { createHash } from 'node:crypto';
 import type { CiCheckTiming, CiRunsRead } from '@ferretry/plugin-pulls/contract';
 import { leadOf } from './lead.ts';
+import { githubText } from './lead-report.ts';
 import type { WardenSessionView } from './types.ts';
 
 /** The key the samples and the told episodes are kept under in the Warden's state file. */
@@ -187,6 +191,29 @@ export const failsOnBase = (read: CiRunsRead, check: string, sha: string): boole
 /** Whether one complete read of a base says `check` is green; a check that is failing, running, queued or not there is not. */
 export const greenOnBase = (read: Extract<CiRunsRead, { kind: 'read' }>, check: string): boolean =>
   read.checks.some(each => each.name === check && each.status === 'passed');
+
+/** The episode of a pull request whose head conflicts with its base while no check has started, or `undefined`. */
+export function conflictKey(
+  repo: string,
+  number: number,
+  answer: Extract<CiRunsRead, { kind: 'read' }>,
+): string | undefined {
+  return answer.conflicts === true && answer.checks.every(check => check.start === undefined)
+    ? `conflict|${repo}#${number}|${answer.sha}`
+    : undefined;
+}
+
+/**
+ * What the ferret holding a conflicting pull request is typed. The branch name is GitHub's, so it stands on a line of its own,
+ * quoted and cut, apart from the Warden's words.
+ */
+export const conflictNotice = (url: string, base: string | undefined): string =>
+  `Warden notice: your pull request ${url} conflicts with its base branch, so CI has not started. ` +
+  'Merge the base into your branch, resolve the conflicts and push; CI starts once you do. No reply is needed.' +
+  (base === undefined ? '' : `\nFrom GitHub: base ${githubText(base)}`);
+
+/** The id a Warden message is stored under for one episode: a restart or a retry finds the same one, never a second. */
+export const ciSendId = (key: string): string => `warden-ci-${createHash('sha256').update(key).digest('hex')}`;
 
 /** The names of the checks that failed: skipped, cancelled, queued and running ones are never a failure. */
 export const failedNames = (checks: readonly CiCheckTiming[]): ReadonlySet<string> =>

@@ -61,6 +61,8 @@ interface Options {
   readonly memory?: Readonly<Record<string, readonly string[]>>;
   readonly enabled?: boolean;
   readonly outcome?: LeadOutcome;
+  readonly mayNudge?: boolean;
+  readonly typing?: 'sent' | 'held' | 'refused';
   readonly readFails?: boolean;
   readonly writeFails?: boolean;
 }
@@ -71,8 +73,9 @@ function world(options: Options = {}) {
   const told: LeadRequest[] = [];
   const journal: { type: string; data: Readonly<Record<string, unknown>> }[] = [];
   const asked: string[] = [];
+  const typed: { id: string; message: string; sendId: string }[] = [];
   const ports: CiWaitsPorts = {
-    config: async () => ({ enabled: options.enabled ?? true }),
+    config: async () => ({ enabled: options.enabled ?? true, mayNudge: options.mayNudge ?? true }),
     fresh: async () => ('fleet' in options ? options.fleet : [view('boss'), view('worker', { parent: 'boss' })]),
     pulls: async () => ('pulls' in options ? options.pulls : [pull(7, 'worker')]),
     ciRuns: async (_pull: CiPull, target: CiRunsTarget) => {
@@ -85,6 +88,10 @@ function world(options: Options = {}) {
     lead: async request => {
       told.push(request);
       return options.outcome ?? 'pending';
+    },
+    builder: async (id, message, sendId) => {
+      typed.push({ id, message, sendId });
+      return options.typing ?? 'sent';
     },
     memory: {
       read: async () => {
@@ -101,6 +108,7 @@ function world(options: Options = {}) {
   return {
     look: async () => await new WardenCiWaits(ports).look(),
     told,
+    typed,
     journal,
     asked,
     stored: () => stored,
@@ -218,17 +226,16 @@ describe('a check that hung', () => {
     should(w.types()).eql(['fleet.warden_ci_no_lead']);
   });
 
-  it('should leave the pull request of an interactive, finished or Warden-made ferret alone, and read nothing for it', async () => {
+  it('should leave the pull request of an interactive, Warden-made or unknown ferret alone, and read nothing for it', async () => {
     const fleet = [
       view('boss'),
       view('chat', { parent: 'boss', mode: 'interactive' }),
-      view('gone', { parent: 'boss', status: 'stopped' }),
       view('warden', { parent: 'boss', label: 'fleet-warden' }),
       view('helper', { parent: 'boss', lineage: true }),
     ];
     const w = world({
       fleet,
-      pulls: [pull(1, 'chat'), pull(2, 'gone'), pull(3, 'warden'), pull(4, 'helper'), pull(5, 'nobody')],
+      pulls: [pull(1, 'chat'), pull(3, 'warden'), pull(4, 'helper'), pull(5, 'nobody')],
       memory: encodeCiMemory({ history: USUAL, told: [] }),
       reads: HUNG,
     });
@@ -623,5 +630,127 @@ describe('what is not read is not judged', () => {
     should(four.told).eql([]);
     should(five.told).have.length(1);
     should(Object.keys(five.stored())).containEql('h|o/r|integration');
+  });
+});
+
+describe('a conflict that stops CI', () => {
+  const conflicting = (checks: CiCheckTiming[] = []) => ({ 'pr:7': { ...read(checks), conflicts: true as const } });
+  const KEY = `conflict|o/r#7|${SHA}`;
+
+  it('should type the builder to merge the base within one look, once, under a stable id, and tell nobody else', async () => {
+    const w = world({ reads: conflicting() });
+
+    await w.look();
+    await w.look();
+
+    should(w.typed).have.length(1);
+    should(w.typed[0]?.id).equal('worker');
+    should(w.typed[0]?.message).containEql('conflicts with its base branch, so CI has not started');
+    should(w.typed[0]?.message).containEql('\nFrom GitHub: base "main"');
+    should(w.typed[0]?.sendId).match(/^warden-ci-[0-9a-f]{64}$/u);
+    should(w.told).eql([]);
+    should(w.stored().told).eql([KEY]);
+    should(w.types()).eql(['fleet.warden_ci_told']);
+  });
+
+  it('should leave the base out when the board does not name it', async () => {
+    const w = world({ pulls: [pull(7, 'worker', { base: undefined })], reads: conflicting() });
+
+    await w.look();
+
+    should(w.typed[0]?.message).containEql('conflicts with its base branch, so CI has not started');
+    should(w.typed[0]?.message).not.containEql('From GitHub');
+  });
+
+  it('should not call a conflict one while a check has started, or without the conflict', async () => {
+    const started = world({
+      reads: conflicting([check('integration', 'running', { start: '2026-12-21T00:00:00.000Z' })]),
+    });
+    const clean = world({ reads: { 'pr:7': read([]) } });
+
+    await started.look();
+    await clean.look();
+
+    should(started.typed).eql([]);
+    should(clean.typed).eql([]);
+  });
+
+  it('should try again, and write nothing down, while a person holds the ferret or the message is refused', async () => {
+    const held = world({ reads: conflicting(), typing: 'held' });
+    const refused = world({ reads: conflicting(), typing: 'refused' });
+
+    await held.look();
+    await held.look();
+    await refused.look();
+
+    should(held.typed).have.length(2);
+    should(held.stored().told ?? []).eql([]);
+    should(refused.stored().told ?? []).eql([]);
+  });
+
+  it('should type nothing when the owner does not let the Warden nudge alone', async () => {
+    const w = world({ reads: conflicting(), mayNudge: false });
+
+    await w.look();
+
+    should(w.typed).eql([]);
+    should(w.told).eql([]);
+  });
+
+  it('should tell the lead, and type nobody, when the builder has stopped', async () => {
+    const w = world({
+      fleet: [view('boss'), view('worker', { parent: 'boss', status: 'stopped' })],
+      reads: conflicting(),
+    });
+
+    await w.look();
+    await w.look();
+
+    should(w.typed).eql([]);
+    should(w.told).have.length(1);
+    should(w.told[0]).eql({
+      sessionId: 'worker',
+      causeKey: KEY,
+      cause: { kind: 'ci_wait', why: { code: 'conflict', pr: 'https://github.com/o/r/pull/7', base: 'main' } },
+    });
+  });
+
+  it("should word a stopped builder's conflict without a base the board does not name, and retry a telling that was not recorded", async () => {
+    const stopped = [view('boss'), view('worker', { parent: 'boss', status: 'stopped' })];
+    const w = world({
+      fleet: stopped,
+      pulls: [pull(7, 'worker', { base: undefined })],
+      reads: conflicting(),
+      outcome: 'unsent',
+    });
+
+    await w.look();
+
+    should(w.told[0]?.cause).eql({ kind: 'ci_wait', why: { code: 'conflict', pr: 'https://github.com/o/r/pull/7' } });
+    should(w.stored().told ?? []).eql([]);
+  });
+
+  it('should say a stopped builder with no lead in Activity once, and tell nobody', async () => {
+    const w = world({ fleet: [view('worker', { status: 'stopped' })], reads: conflicting() });
+
+    await w.look();
+    await w.look();
+
+    should(w.told).eql([]);
+    should(w.typed).eql([]);
+    should(w.types()).eql(['fleet.warden_ci_no_lead']);
+  });
+
+  it('should leave the checks of an ended ferret alone: its pull request is judged for the conflict only', async () => {
+    const w = world({
+      fleet: [view('boss'), view('worker', { parent: 'boss', status: 'stopped' })],
+      memory: encodeCiMemory({ history: USUAL, told: [] }),
+      reads: HUNG,
+    });
+
+    await w.look();
+
+    should(w.told).eql([]);
+    should(w.journal).eql([]);
   });
 });

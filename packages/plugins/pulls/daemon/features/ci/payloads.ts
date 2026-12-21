@@ -150,6 +150,11 @@ export function readCheckRun(raw: unknown): CheckRunInput | undefined {
   return entry.kind === 'check' ? entry.check : undefined;
 }
 
+/** Whether a pull request answer says the pull request conflicts with its base: GitHub's `mergeable_state` is `dirty`. */
+export function conflictsOf(body: unknown): boolean {
+  return typeof body === 'object' && body !== null && (body as Record<string, unknown>).mergeable_state === 'dirty';
+}
+
 /** The list a wrapper object holds under `key` (`workflow_runs`, `jobs`, `check_runs`), or none. */
 export function listUnder(body: unknown, key: string): readonly unknown[] {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) return [];

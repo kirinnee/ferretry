@@ -4,7 +4,7 @@ import { type CiRun, PULLS_CODES, type RepoRef } from '../../../contract/index.t
 import { buildCheckRun, buildRun, type ActionsJobInput } from '../../../contract/ci-timing.ts';
 import { nextPage, nextPagePath } from '../../adapters/github/link.ts';
 import type { GithubClient, ReadFailure } from '../../adapters/github/client.ts';
-import { classifyCheckRun, headShaOf, listUnder, readCheckRun, readJob, readRun } from './payloads.ts';
+import { classifyCheckRun, conflictsOf, headShaOf, listUnder, readCheckRun, readJob, readRun } from './payloads.ts';
 import type { ActionsRunInput } from '../../../contract/ci-timing.ts';
 import { isCount, isRecord } from './complete.ts';
 
@@ -56,13 +56,22 @@ export class CiReader {
 
   /** The head commit of a pull request, or of a branch. */
   async headSha(scope: CiScope, by: { pr: number } | { branch: string }): Promise<Result<string, ReadFailure>> {
+    const head = await this.head(scope, by);
+    return head.ok ? ok(head.value.sha) : head;
+  }
+
+  /** The head commit of a pull request or a branch, and whether the pull request conflicts with its base (never a branch). */
+  async head(
+    scope: CiScope,
+    by: { pr: number } | { branch: string },
+  ): Promise<Result<{ readonly sha: string; readonly conflicts: boolean }, ReadFailure>> {
     const base = `/repos/${scope.repo.owner}/${scope.repo.name}`;
     const isPull = 'pr' in by;
     const path = isPull ? `${base}/pulls/${by.pr}` : `${base}/branches/${encodeURIComponent(by.branch)}`;
     const read = await this.github.get({ project: scope.project, account: scope.account, path });
     if (!read.ok) return read;
     const sha = headShaOf(read.value.body, isPull ? 'pull' : 'branch');
-    return sha === undefined ? err(wrong()) : ok(sha);
+    return sha === undefined ? err(wrong()) : ok({ sha, conflicts: isPull && conflictsOf(read.value.body) });
   }
 
   /** Every run of a commit (GitHub Actions with their jobs and steps, then other CI as one bar each), newest first. */

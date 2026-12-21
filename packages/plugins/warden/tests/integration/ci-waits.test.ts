@@ -14,7 +14,7 @@ import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 
 /**
  * The CI waits through the real subsystem: a check hung at twice its usual time is told to the ferret's lead once (across a
- * restart too), a queued check is noted and nobody is told, a base broken by a check is told once to the top lead, and
+ * restart too), a pull request that conflicts with its base has its builder typed to merge it, a queued check is noted and nobody is told, a base broken by a check is told once to the top lead, and
  * none of it ever reaches the owner or types into the ferret that holds the pull request.
  */
 
@@ -46,6 +46,8 @@ interface Options {
   readonly baseGreenAfter?: number;
   /** The lead's screen is one a person holds. */
   readonly held?: boolean;
+  /** The ferret holding the pull request has stopped. */
+  readonly ended?: boolean;
 }
 
 function world(options: Options) {
@@ -56,7 +58,7 @@ function world(options: Options) {
   ferrets.add({
     id: ferretId('worker'),
     mode: 'auto',
-    state: 'working',
+    state: options.ended === true ? 'stopped' : 'working',
     ...(options.top === true ? {} : { parent: ferretId('boss') }),
   });
   ferrets.setPrompt(ferretId('boss'), { turnState: 'working' });
@@ -225,5 +227,48 @@ describe('a broken base', () => {
 
     should(await notices(w, 'boss')).eql([]);
     should(await w.owner()).eql([]);
+  });
+});
+
+describe('a conflict that stops CI', () => {
+  const answers: FakeCiAnswer[] = [
+    { target: { pr: 7 }, answer: { kind: 'read', sha: SHA, checks: [], conflicts: true } },
+  ];
+  const mine = async (w: ReturnType<typeof world>, ferret: string) =>
+    (await w.typedTo(ferret)).filter(text => text.includes('conflicts with its base'));
+
+  it('should have the builder told to merge the base within one sweep, once, across a restart, and the lead left out of it', async () => {
+    const w = world({ answers });
+
+    await w.pass(3 * 60);
+    const early = await mine(w, 'worker');
+    w.restart();
+    await w.pass(30 * 60);
+
+    should(early).have.length(1);
+    should(await mine(w, 'worker')).have.length(1);
+    should(await mine(w, 'boss')).eql([]);
+    should(await w.owner()).eql([]);
+  });
+
+  it('should type nothing into a screen a person holds, and tell nobody else', async () => {
+    const w = world({ answers, held: true });
+
+    await w.pass(30 * 60);
+
+    should(await mine(w, 'worker')).eql([]);
+    should(await mine(w, 'boss')).eql([]);
+    should(await w.owner()).eql([]);
+  });
+
+  it('should tell the lead, once, when the builder is stopped', async () => {
+    const w = world({ answers, ended: true });
+
+    await w.pass(10 * 60);
+    w.restart();
+    await w.pass(20 * 60);
+
+    should(await mine(w, 'worker')).eql([]);
+    should(await mine(w, 'boss')).have.length(1);
   });
 });
