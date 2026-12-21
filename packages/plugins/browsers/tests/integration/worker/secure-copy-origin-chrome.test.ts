@@ -1,3 +1,4 @@
+import { SESSION as VAULT_SESSION } from '../../../../../core/vault/tests/unit/daemon/inputs/grant-fixtures.ts';
 import { chromium } from 'playwright-core';
 import { world as vaultWorld, OWNER, PASTE_RAISE } from '../../../../../core/vault/tests/unit/daemon/inputs/world.ts';
 import { copyHandleOf } from '../../../daemon/worker/adapters/copy-handle.ts';
@@ -126,9 +127,9 @@ async function save(read: BrowserCopyRead) {
   const w = vaultWorld({ withSealed: true, facts: { kind: 'secret', name: 'TOKEN', exists: false } });
   if (read.ok) w.copy({ from: { kind: 'browser', origin: read.frameOrigin } });
   const outcome = await (async () => {
-    await w.service.raise(SESSION, { ...PASTE_RAISE, target: { kind: 'secret', key: 'TOKEN' } });
+    await w.service.raise(VAULT_SESSION, { ...PASTE_RAISE, target: { kind: 'secret', key: 'TOKEN' } });
     const request = await w.pending();
-    await w.service.deliver(SESSION, request.id, w.send(request, { sealed: true }), OWNER);
+    await w.service.deliver(VAULT_SESSION, request.id, w.send(request, { sealed: true }), OWNER);
   })().then(
     () => 'saved',
     () => 'refused',
@@ -195,7 +196,7 @@ it('should save an ordinary capture, and refuse a child that navigates between t
         const answer = await (session as { send(m: string, p: unknown): Promise<unknown> }).send(method, params);
         if (method === 'Runtime.callFunctionOn' && navigate) {
           navigate = false;
-          await frame.goto(base + '/next');
+          await frame.goto(base + '/child');
         }
         return answer;
       },
@@ -226,7 +227,7 @@ it('should save an ordinary capture, and refuse a child that navigates between t
     const changed = await readCopyElement(subject, mainDocument, target, 'text');
     should(changed).eql({ ok: false, reason: 'changed' });
     await refusesSave(changed);
-    should(frame.url()).equal(base + '/next');
+    should(frame.url()).equal(base + '/child');
   } finally {
     await chromeBrowser.close();
   }
