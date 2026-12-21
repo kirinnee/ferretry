@@ -141,6 +141,19 @@ describe('answering the "Switch model?" confirm, through the same guarded bindin
     expect(world.server.modal).toBe(folderTrust);
   });
 
+  it('rejects, pressing nothing, when the pane cannot be read at all: it is no refusal of the write, so it is not "absent"', async () => {
+    const world = subject();
+    world.server.modalReplacesComposer = true;
+    world.server.modal = await dialog('claude-2.1.353-model-switch.txt');
+    world.throwOn('capture-pane');
+
+    await expect(world.runner.answerModelSwitch(world.handle, 'claude-sonnet-5-5')).rejects.toThrow(
+      'capture-pane failed',
+    );
+
+    expect(enters(world)).toBe(0);
+  });
+
   it('presses nothing for another model', async () => {
     const world = subject();
     world.server.modalReplacesComposer = true;
