@@ -92,6 +92,7 @@ import type {
   StopOnly,
 } from '../port.ts';
 import { STOP_DECLINED, STOP_LAUNCH_MOVED } from '../port.ts';
+import type { AgentJob } from '../move.ts';
 import { type AgentControl, DEFAULT_AGENT_CONTROL, NO_AGENT_CONTROL } from '../state.ts';
 
 /** 2026-11-07T12:00:00Z. */
@@ -1135,6 +1136,32 @@ export class FakeFerrets implements FerretsApi {
       throw new Error('the harness could not stop the ferret');
     }
     this.setState(ferret, 'stopped');
+  }
+  /** The ferret's own background jobs, by ferret (TEST ONLY: see {@link setBackgroundJobs}). */
+  readonly #jobs = new Map<FerretId, readonly AgentJob[]>();
+  /** Jobs that outlive a stop (TEST ONLY: see {@link setBackgroundJobs}). */
+  readonly #stubbornJobs = new Set<FerretId>();
+  /** Every ferret `stopBackgroundJobs` was asked about, in order. */
+  readonly jobStops: FerretId[] = [];
+  /** TEST ONLY: a ferret whose jobs cannot be read answers this rejection instead. */
+  unreadableJobs: Error | undefined;
+  /** TEST ONLY: the jobs the ferret's tool shell left running; `stubborn` ones survive a stop. */
+  setBackgroundJobs(ferret: FerretId, jobs: readonly AgentJob[], options: { readonly stubborn?: boolean } = {}): void {
+    this.#jobs.set(ferret, jobs);
+    if (options.stubborn === true) this.#stubbornJobs.add(ferret);
+  }
+  async backgroundJobs(ferret: FerretId): Promise<readonly AgentJob[]> {
+    if (this.unreadableJobs !== undefined) throw this.unreadableJobs;
+    return this.#jobs.get(ferret) ?? [];
+  }
+  async stopBackgroundJobs(
+    ferret: FerretId,
+  ): Promise<{ readonly stopped: readonly AgentJob[]; readonly survivors: readonly AgentJob[] }> {
+    this.jobStops.push(ferret);
+    const jobs = this.#jobs.get(ferret) ?? [];
+    if (this.#stubbornJobs.has(ferret)) return { stopped: [], survivors: jobs };
+    this.#jobs.delete(ferret);
+    return { stopped: jobs, survivors: [] };
   }
   async resume(
     ferret: FerretId,

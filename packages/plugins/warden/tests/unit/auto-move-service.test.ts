@@ -89,6 +89,36 @@ describe('investigation refusal wording', () => {
     }
   });
 
+  it('should hold, stop nothing and move nothing when the jobs cannot be read, and tell the lead why', async () => {
+    const { service, recorded } = subject({
+      approvals: () => ({
+        open: 1,
+        rejected: false,
+        approval: {
+          askId: 'A1',
+          at: new Date(NOW - 60_000).toISOString(),
+          from: 'claude-a-wrapper',
+          trigger: 'verdict',
+        },
+      }),
+      jobs: () => {
+        throw new Error('the pane could not be read');
+      },
+    });
+    const answer = await service.approve(
+      { sessionId: 's1', from: 'claude-a-wrapper', to: 'claude-b-wrapper', trigger: 'verdict', episode: 'v1' },
+      config({ forceStopBackground: true }),
+      NOW,
+      'A1',
+    );
+    should(answer).not.equal('moved');
+    should(recorded.stoppedFor).eql([]);
+    should(recorded.moves).have.length(0);
+    should(JSON.stringify(recorded.leads)).containEql(
+      'its background jobs could not be read (the pane could not be read)',
+    );
+  });
+
   it('should distinguish a refused proposal raise from an approved move that failed', async () => {
     const { service, recorded } = subject({ propose: () => ({ refused: 'Asks unavailable' }) });
     await service.run({ fleet: [limited()], config: config(), nowMs: NOW });

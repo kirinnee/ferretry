@@ -1167,7 +1167,26 @@ export class WardenAutoMoveService {
         await this.tell(subject, subject.id + ' could not be moved', detail);
       return { ...held, failure: cause };
     };
-    const jobs = await this.ports.blockingJobs(subject.id);
+    let jobs: readonly AgentJob[];
+    try {
+      jobs = await this.ports.blockingJobs(subject.id);
+    } catch (error) {
+      // Whether it has background jobs is not known: nothing is stopped or moved on a guess, and it is tried again.
+      const reason = `its background jobs could not be read (${failureMessage(error)})`;
+      return await heldCause(
+        'jobs',
+        `Not moved although ${because}: ${reason}. The Warden will check again.`,
+        {
+          kind: 'move_rejected',
+          from: subject.agent,
+          to: target.wrapper,
+          because,
+          why: { code: 'refused', reason },
+          ...resetFacts(subject, config, nowMs),
+        },
+        false,
+      );
+    }
     let stopped: readonly AgentJob[] = [];
     if (jobs.length > 0) {
       if (!config.autoMove.forceStopBackground)

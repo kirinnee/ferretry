@@ -48,6 +48,7 @@ import type {
   StartReservation,
   StopOnly,
 } from '../../contract/port.ts';
+import type { AgentJob } from '../../contract/move.ts';
 import type { AgentControl, LimitsFile } from '../../contract/state.ts';
 import type { CompactAt } from '../../contract/view/compact-at.ts';
 
@@ -121,6 +122,10 @@ interface FerretsApiAtBase {
     caller?: FerretId,
   ): Promise<Result<FerretSummary, MoveFailure>>;
   adoptTitle?(ferret: FerretId, title: string): Promise<'adopted' | 'kept'>;
+  backgroundJobs?(ferret: FerretId): Promise<readonly AgentJob[]>;
+  stopBackgroundJobs?(
+    ferret: FerretId,
+  ): Promise<{ readonly stopped: readonly AgentJob[]; readonly survivors: readonly AgentJob[] }>;
   compactAt?(ferret: FerretId, caller?: FerretId): Promise<CompactAt | undefined>;
   setCompactAt?(ferret: FerretId, value: CompactAt | undefined, caller?: FerretId): Promise<void>;
   paneLimits?(): Promise<readonly FerretPaneLimit[]>;

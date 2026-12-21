@@ -118,11 +118,18 @@ function register({
     facts: async () => await facts.facts(),
     // The full ladderHeld, failing closed. A Browsers port that is undefined means the plugin is off (no page to hold); a read that fails is held.
     ownerHold: async sessionId => await ladderHeld(sessionId),
-    // Ferrets reads no background job and its move refuses one in flight (never forced), so the mover sees none: a
-    // ferret with jobs is refused by the move's own check and the owner is told, as a failed move. The ask-to-stop and
-    // force-stop paths need a Ferrets read of the jobs that 5.0 does not publish yet (GAP).
-    blockingJobs: async () => [],
-    stopJobs: async () => ({ stopped: [], survivors: [] }),
+    // The agent's own background jobs, from the move's own safety check (a job Ferretry keeps rides the move and is not
+    // listed). A port that is absent or a pane that cannot be read throws: the mover then holds the move, so nothing is
+    // moved or stopped on a guess.
+    blockingJobs: async sessionId => {
+      if (ferrets.backgroundJobs === undefined) throw new Error('Ferrets does not publish the background jobs');
+      return await ferrets.backgroundJobs(sessionId as FerretId);
+    },
+    // Only called once the owner turned on "stop background jobs" (the mover's own gate); Ferrets stops only those jobs.
+    stopJobs: async sessionId => {
+      if (ferrets.stopBackgroundJobs === undefined) throw new Error('Ferrets does not publish the background jobs');
+      return await ferrets.stopBackgroundJobs(sessionId as FerretId);
+    },
     move: async (sessionId, request) => {
       if (ferrets.move === undefined) throw new Error('Moving a ferret to another account is not available here.');
       const moved = await ferrets.move(sessionId as FerretId, request.agent, {
