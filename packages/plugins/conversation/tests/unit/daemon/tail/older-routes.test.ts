@@ -7,17 +7,24 @@ import { fixedClock, device, owner, testHost } from '@ferretry/kernel/testing';
 import { CONVERSATION_STATE } from '../../../../contract/index.ts';
 import daemon from '../../../../daemon/index.ts';
 import { memoryStatePort } from '../../../support/state.ts';
+import { OLDER_PAGE_BYTES, WHOLE_RECORD_BYTES } from '../../../../daemon/lib/tail/older.ts';
 import { record } from './support.ts';
 
 const SECRET = 'sk-live-77aa';
 
 /** The real daemon half on a test host that knows SECRET, with a log of 12 records behind Ferrets' port. */
-async function scrolled(over: { page?: () => Promise<TailOlderResult<TailPageView>>; wired?: boolean } = {}) {
+async function scrolled(
+  over: {
+    page?: () => Promise<TailOlderResult<TailPageView>>;
+    wired?: boolean;
+    text?: (seq: number) => string | undefined;
+  } = {},
+) {
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('f1') });
   const asked: { kind: string; before?: TailBefore | undefined; max?: number; id?: string }[] = [];
   const all = Array.from({ length: 12 }, (_, i) =>
-    record(i + 1, { text: i === 4 ? `the key is ${SECRET}` : `words ${i + 1}` }),
+    record(i + 1, { text: over.text?.(i + 1) ?? (i === 4 ? `the key is ${SECRET}` : `words ${i + 1}`) }),
   );
   if (over.wired !== false)
     Object.assign(ferrets, {
@@ -293,6 +300,41 @@ describe('GET /v1/ferrets/:ferretId/conversation-rows/:recordId', () => {
     expect(
       (await host.request('GET', `/v1/ferrets/f1/conversation-rows/${'x'.repeat(513)}`, { as: owner() })).status,
     ).toBe(400);
+    await host.stop();
+  });
+});
+
+describe('a secret never shows, whatever the cut, and the answer fits its budget once masked (review points 2 and 3)', () => {
+  const IDENTITY = 'a'.repeat(16);
+  /** Every 4-character piece of the secret: none may appear anywhere in an answer. */
+  const pieces = Array.from({ length: SECRET.length - 3 }, (_, i) => SECRET.slice(i, i + 4));
+  const leaks = (body: string): string[] => pieces.filter(piece => body.includes(piece));
+
+  test('a secret that crosses the clip of a row, slid across it one character at a time, is never partly shown (rows, around, a whole record)', async () => {
+    for (let before = 16_000; before < 16_400; before += 1) {
+      const { host } = await scrolled({
+        text: seq => (seq === 12 ? `${'a'.repeat(before)}${SECRET}${'b'.repeat(100)}` : undefined),
+      });
+      const bodies = [
+        (await ask(host, '/v1/ferrets/f1/conversation-rows', 'max=1')).body,
+        (await ask(host, '/v1/ferrets/f1/conversation-around', `identity=${IDENTITY}&offset=1100&before=1&after=1`))
+          .body,
+        (await ask(host, '/v1/ferrets/f1/conversation-rows/r12')).body,
+      ];
+      for (const body of bodies) expect([before, leaks(body)]).toEqual([before, []]);
+      await host.stop();
+    }
+  });
+
+  test('a page whose masked words grow ten times over, and a whole record, stay inside the budget of the FINAL answer', async () => {
+    const { host } = await scrolled({ text: () => `${SECRET} `.repeat(900) });
+    const page = await ask(host, '/v1/ferrets/f1/conversation-rows', 'max=50');
+    expect(page.status).toBe(200);
+    expect(new TextEncoder().encode(page.body).length).toBeLessThanOrEqual(OLDER_PAGE_BYTES);
+    expect(leaks(page.body)).toEqual([]);
+    const whole = await ask(host, '/v1/ferrets/f1/conversation-rows/r12');
+    expect(new TextEncoder().encode(whole.body).length).toBeLessThanOrEqual(WHOLE_RECORD_BYTES);
+    expect(leaks(whole.body)).toEqual([]);
     await host.stop();
   });
 });

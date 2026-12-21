@@ -135,10 +135,16 @@ const BEFORE_SQL = `SELECT ${COLUMNS}, CAST(body AS TEXT) AS body FROM tail_log
 const BEFORE_PLACE_SQL = `SELECT ${COLUMNS}, '' AS body FROM tail_log
   WHERE ferret = ? AND (epoch, v) < (?, ?) AND ${FORMAT_OK}
   ORDER BY epoch DESC, v DESC LIMIT 1`;
-const HIT_SQL = `SELECT ${COLUMNS}, CAST(body AS TEXT) AS body FROM tail_log
+/** Every row of the line that starts at a place (a line can give several rows), oldest first, by the place's own index. */
+const GROUP_SQL = `SELECT ${COLUMNS}, CAST(body AS TEXT) AS body FROM tail_log
+  WHERE ferret = ? AND src_identity = ? AND src_start = ? AND ${FORMAT_OK} ORDER BY g LIMIT ?`;
+const GROUP_PLACE_SQL = `SELECT ${COLUMNS}, '' AS body FROM tail_log
   WHERE ferret = ? AND src_identity = ? AND src_start = ? AND ${FORMAT_OK} ORDER BY g LIMIT 1`;
-const HIT_PLACE_SQL = `SELECT ${COLUMNS}, '' AS body FROM tail_log
-  WHERE ferret = ? AND src_identity = ? AND src_start = ? AND ${FORMAT_OK} ORDER BY g LIMIT 1`;
+/** Whether the line at a place has a row newer than a version. */
+const GROUP_MORE_SQL = `SELECT 1 AS one FROM tail_log
+  WHERE ferret = ? AND src_identity = ? AND src_start = ? AND (epoch, v) > (?, ?) AND ${FORMAT_OK} LIMIT 1`;
+/** Whether any row of the ferret is newer than a version. */
+const NEWER_SQL = `SELECT 1 AS one FROM tail_log WHERE ferret = ? AND (epoch, v) > (?, ?) AND ${FORMAT_OK} LIMIT 1`;
 /** The rows above a version, oldest first, by the same unique index walked forwards. */
 const AFTER_SQL = `SELECT ${COLUMNS}, CAST(body AS TEXT) AS body FROM tail_log
   WHERE ferret = ? AND (epoch, v) > (?, ?) AND ${FORMAT_OK}
@@ -166,67 +172,111 @@ const rowOf = (row: z.infer<typeof RowShape>, oversize: boolean): TailLogRow => 
 const unreadable = (what: string) =>
   err({ kind: 'failed' as const, message: `the tail log has an unreadable ${what}` });
 
+/** The most rows of one line an `around` answer carries as its hit: a page's worth. */
+const GROUP_MAX = PAGE_RECORDS;
+
 export function createTailLogReader(db: Pick<WorkerDb, 'page' | 'read'>): TailLogReader {
   const reader = build(db);
   return {
     ...reader,
     after: async (ferret, after, max) => {
       const limit = Math.max(1, Math.min(PAGE_RECORDS, Math.floor(max)));
-      const later = await afterRows(db, ferret, after, limit + 1);
-      return later.ok
-        ? ok({
-            rows: later.value.slice(0, limit),
-            above: later.value.length > limit ? ('more' as const) : ('head' as const),
-          })
-        : later;
+      return await rowsAbove(db, ferret, after, limit);
     },
     around: async (ferret, identity, start, before, after) => {
-      const found = await db.read<unknown>(HIT_SQL, [ferret, identity, start]);
-      const oversize = !found.ok && found.error.kind === 'too-large';
-      const result = oversize ? await db.read<unknown>(HIT_PLACE_SQL, [ferret, identity, start]) : found;
-      if (!result.ok) return result;
-      const [row] = result.value;
-      if (row === undefined) return ok({ rows: [], hit: undefined, below: 'start' as const, above: 'head' as const });
-      const parsed = RowShape.safeParse(row);
-      if (!parsed.success) return unreadable('row');
-      const hit = rowOf(parsed.data, oversize);
-      const earlier = await reader.before(ferret, hit.version, Math.max(0, before));
+      const found = await carried(db, GROUP_SQL, GROUP_PLACE_SQL, [ferret, identity, start], GROUP_MAX + 1);
+      if (!found.ok) return found;
+      const [first] = found.value.rows;
+      if (first === undefined) return ok({ rows: [], hit: undefined, below: 'start' as const, above: 'head' as const });
+      // The hit is the WHOLE line (every row it gave, up to a page's worth); where it is cut, nothing above it is given.
+      const group = found.value.rows.slice(0, GROUP_MAX);
+      const last = group[group.length - 1] as TailLogRow;
+      let cut = found.value.rows.length > GROUP_MAX;
+      if (!cut && found.value.limited) {
+        const more = await db.read<unknown>(GROUP_MORE_SQL, [
+          ferret,
+          identity,
+          start,
+          last.version.epoch,
+          last.version.seq,
+        ]);
+        if (!more.ok) return more;
+        cut = more.value.length > 0;
+      }
+      const earlier = await reader.before(ferret, first.version, Math.max(0, before));
       if (!earlier.ok) return earlier;
-      const limit = Math.max(0, Math.min(PAGE_RECORDS, Math.floor(after))) + 1;
-      const later = await afterRows(db, ferret, hit.version, limit);
+      if (cut)
+        return ok({
+          rows: [...earlier.value.rows, ...group],
+          hit: first.recordId,
+          below: earlier.value.below,
+          above: 'more' as const,
+        });
+      const later = await rowsAbove(db, ferret, last.version, Math.max(0, Math.min(PAGE_RECORDS, Math.floor(after))));
       if (!later.ok) return later;
-      const above = later.value.length >= limit ? ('more' as const) : ('head' as const);
       return ok({
-        rows: [...earlier.value.rows, hit, ...later.value.slice(0, limit - 1)],
-        hit: hit.recordId,
+        rows: [...earlier.value.rows, ...group, ...later.value.rows],
+        hit: first.recordId,
         below: earlier.value.below,
-        above,
+        above: later.value.above,
       });
     },
   };
 }
 
-/** The rows above a version, oldest first (at most `limit`); a page the worker will not carry is halved, one that cannot be carried stands in. */
-async function afterRows(
+interface Carried {
+  readonly rows: readonly TailLogRow[];
+  /** The store would not carry the page asked for: it was asked again with fewer rows (or stands in as one oversize row). */
+  readonly limited: boolean;
+}
+
+/** A page the worker will not carry in one answer is asked for again with half the rows, down to one; a row that cannot be carried stands in without its body. */
+async function carried(
   db: Pick<WorkerDb, 'page' | 'read'>,
-  ferret: FerretId,
-  at: TailVersion,
+  sql: string,
+  placeSql: string,
+  params: readonly unknown[],
   limit: number,
-): Promise<DbResult<readonly TailLogRow[]>> {
+): Promise<DbResult<Carried>> {
+  let limited = false;
   const ask = async (
     size: number,
   ): Promise<DbResult<{ readonly rows: readonly unknown[]; readonly oversize: boolean }>> => {
-    const result = await db.page<unknown>(AFTER_SQL, [ferret, at.epoch, at.seq, size]);
+    const result = await db.page<unknown>(sql, [...params, size]);
     if (result.ok) return ok({ rows: result.value, oversize: false });
     if (result.error.kind !== 'too-large') return result;
+    limited = true;
     if (size > 1) return await ask(Math.floor(size / 2));
-    const place = await db.read<unknown>(AFTER_PLACE_SQL, [ferret, at.epoch, at.seq]);
+    const place = await db.read<unknown>(placeSql, params);
     return place.ok ? ok({ rows: place.value, oversize: true }) : place;
   };
   const asked = await ask(limit);
   if (!asked.ok) return asked;
   const parsed = z.array(RowShape).safeParse(asked.value.rows);
-  return parsed.success ? ok(parsed.data.map(row => rowOf(row, asked.value.oversize))) : unreadable('record');
+  return parsed.success
+    ? ok({ rows: parsed.data.map(row => rowOf(row, asked.value.oversize)), limited })
+    : unreadable('record');
+}
+
+/**
+ * Up to `count` rows above a version, oldest first, and whether newer ones exist. `above` is NEVER `head` because a read stopped for
+ * bytes: when the store made the page smaller, the version index is asked for a newer row after the last one given.
+ */
+async function rowsAbove(
+  db: Pick<WorkerDb, 'page' | 'read'>,
+  ferret: FerretId,
+  at: TailVersion,
+  count: number,
+): Promise<DbResult<TailLogLater>> {
+  const found = await carried(db, AFTER_SQL, AFTER_PLACE_SQL, [ferret, at.epoch, at.seq], count + 1);
+  if (!found.ok) return found;
+  const rows = found.value.rows.slice(0, count);
+  if (found.value.rows.length > count) return ok({ rows, above: 'more' as const });
+  if (!found.value.limited) return ok({ rows, above: 'head' as const });
+  const from = rows.at(-1)?.version ?? at;
+  const newer = await db.read<unknown>(NEWER_SQL, [ferret, from.epoch, from.seq]);
+  if (!newer.ok) return newer;
+  return ok({ rows, above: newer.value.length > 0 ? ('more' as const) : ('head' as const) });
 }
 
 function build(db: Pick<WorkerDb, 'page' | 'read'>): Omit<TailLogReader, 'around' | 'after'> {
