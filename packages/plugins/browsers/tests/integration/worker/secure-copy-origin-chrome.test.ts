@@ -218,3 +218,50 @@ it('should save an ordinary capture, and refuse a child that navigates between t
     await chromeBrowser.close();
   }
 }, 60_000);
+
+it('should refuse a node the browser describes without a usable backend node id', async () => {
+  const chromeBrowser = await chromium.launch({
+    executablePath: chrome ?? '',
+    headless: true,
+    args: ['--no-sandbox', '--disable-dev-shm-usage'],
+  });
+  try {
+    const page = await chromeBrowser.newPage();
+    await page.goto(base + '/plain');
+    const session = await page.context().newCDPSession(page);
+    const cdp = {
+      send: async (method: string, params: Readonly<Record<string, unknown>>) =>
+        await (session as { send(m: string, p: unknown): Promise<unknown> }).send(method, params),
+    };
+    const subject = copyPageOf(page, async () => cdp);
+    const handle = await subject.locator('#k').elementHandle({ timeout: 5_000 });
+    if (handle === null) throw new Error('no element handle');
+    const frame = await handle.ownerFrame();
+    if (frame === null) throw new Error('no owner frame');
+    should(typeof (await handle.identity(frame))?.backendNodeId).equal('number');
+
+    // Playwright's own DevTools session for this node: answer `DOM.describeNode` as a browser that cannot name the node.
+    const raw = await page.locator('#k').elementHandle();
+    if (raw === null) throw new Error('no raw handle');
+    const connection = (raw as unknown as { _connection: { toImpl(object: unknown): unknown } })._connection;
+    const impl = connection.toImpl(raw) as {
+      _page: {
+        delegate: { _sessionForHandle(object: unknown): { _client: { send: (...args: unknown[]) => unknown } } };
+      };
+    };
+    const client = impl._page.delegate._sessionForHandle(impl)._client;
+    const send = client.send;
+    client.send = async function (this: unknown, method: unknown, params: unknown) {
+      const answer = (await send.call(this, method, params)) as { node?: Record<string, unknown> };
+      return method === 'DOM.describeNode' ? { ...answer, node: { ...answer.node, backendNodeId: 0 } } : answer;
+    };
+    try {
+      should(await handle.identity(frame)).equal(undefined);
+    } finally {
+      client.send = send;
+    }
+    should(typeof (await handle.identity(frame))?.backendNodeId).equal('number');
+  } finally {
+    await chromeBrowser.close();
+  }
+}, 60_000);
