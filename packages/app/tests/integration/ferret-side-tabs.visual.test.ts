@@ -159,8 +159,8 @@ const clippedText = async (tab: Page, scope: string): Promise<string[]> =>
     return cut;
   }, scope);
 
-// `dev` is a shell a ferret is using, so its tab carries the in-use dot (role img, "in use") and the tab's name is "dev in use".
-const DEV_TAB = 'dev in use';
+// `dev` is a shell a ferret is using, so its tab ends with the Working mark (role img, "Working") and the tab's name is "dev Working".
+const DEV_TAB = 'dev Working';
 /** Shows a tab by its label: every tab is in the one row, which scrolls sideways, so a press brings it into view. */
 const instanceLabel = (label: string): string =>
   label === 'Terminals' ? DEV_TAB : label === 'Browser' ? 'Invoice 88' : label;

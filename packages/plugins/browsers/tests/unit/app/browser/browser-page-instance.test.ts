@@ -45,12 +45,12 @@ describe('browserPageInstance', () => {
       expect(browserPageInstance(page(), { name: 'Kit' }).status).toBe('working');
     });
     test('a challenge on the page, or a question the ferret asked, needs the person', () => {
-      const challenged = page({ challenge: { provider: 'turnstile' } as never });
+      const challenged = page({ challenge: { provider: 'cloudflare' } as never });
       expect(browserPageInstance(challenged, null).status).toBe('needs-you');
       expect(browserPageInstance(page(), { name: 'Kit' }, false, { asking: true }).status).toBe('needs-you');
     });
     test('a page that failed to load is an error, ahead of everything else', () => {
-      const challenged = page({ challenge: { provider: 'turnstile' } as never });
+      const challenged = page({ challenge: { provider: 'cloudflare' } as never });
       expect(browserPageInstance(challenged, { name: 'Kit' }, false, { failed: true }).status).toBe('error');
     });
     test('a quiet page is idle', () => {

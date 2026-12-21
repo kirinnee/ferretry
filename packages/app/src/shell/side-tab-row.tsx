@@ -128,7 +128,7 @@ export function SideTabRow({
           aria-orientation={orientation}
           className={
             vertical
-              ? 'flex min-h-0 flex-1 flex-col items-stretch overflow-y-auto [scrollbar-width:none]'
+              ? 'flex min-h-0 flex-col items-stretch overflow-y-auto [scrollbar-width:none]'
               : 'flex min-w-0 flex-1 items-center overflow-x-auto [scrollbar-width:none]'
           }
           data-tab-list=""

@@ -864,7 +864,7 @@
 }
 /* THE VERTICAL RAIL (this device's choice, wide only): the aside becomes two columns, the rail spanning its full height and the
    empty note over the panel in the second. Its tabs are icon + title + status; where the column is too narrow to spare the
-   titles (< 480px) the rail shrinks to icons and status marks, and the tab's tooltip still names it in full. */
+   titles (< 360px) the rail shrinks to icons and status marks, and the tab's tooltip still names it in full. */
 .fy-ferret-side[data-tab-orientation='vertical'] {
   container-type: inline-size;
   container-name: ferret-side;
@@ -875,7 +875,7 @@
 .fy-ferret-side[data-tab-orientation='vertical'] > [data-side-tab-row] {
   grid-column: 1;
   grid-row: 1 / span 2;
-  width: 10rem;
+  width: 8rem;
 }
 .fy-ferret-side[data-tab-orientation='vertical'] > [data-workspace-empty] {
   grid-column: 2;
@@ -886,11 +886,13 @@
   grid-row: 2;
   min-height: 0;
 }
-@container ferret-side (max-width: 479.98px) {
+@container ferret-side (max-width: 359.98px) {
   .fy-ferret-side[data-tab-orientation='vertical'] > [data-side-tab-row] {
     width: auto;
   }
-  .fy-ferret-side[data-tab-orientation='vertical'] [data-tab-title],
+  .fy-ferret-side[data-tab-orientation='vertical']
+    [data-instance-pill]:not([data-instance-pill='chat'])
+    [data-tab-title],
   .fy-ferret-side[data-tab-orientation='vertical'] [data-close-instance] {
     display: none;
   }
