@@ -701,7 +701,7 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
     const { page } = await projecting([
       run('a', { cmd: 'cat /proc/self/stat', workdir: '/p/one' }),
       run('b', { cmd: 'cat /dev/stdin', workdir: '/p/one' }),
-      run('c', { cmd: 'cat ../README.md', workdir: '/p/one' }),
+      run('c', { cmd: 'cat /p/../README.md', workdir: '/p/one' }),
       run('d', { cmd: 'sort -rn counts.txt', workdir: '/p/one' }),
       run('e', { command: 'rg needle /p/src' }, 'Bash'),
       run('f', { cmd: 'rg needle /p/src', workdir: '/p/one' }),
@@ -710,6 +710,21 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
     ]);
     const access = page.events.map(event => (event as { access?: string }).access);
     expect(access).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, 'command', 'command']);
+  });
+
+  test('a relative operand is resolved against the recorded folder before the process-path check', async () => {
+    const run = (id: string, input: object, name = 'exec_command') =>
+      at({ kind: 'tool-call', call: { id, name, input } });
+    const { page } = await projecting([
+      run('a', { cmd: 'cat proc/self/stat', workdir: '/' }),
+      run('b', { cmd: 'cat fd/3', workdir: '/dev' }),
+      run('c', { cmd: 'cat ../proc/self/stat', workdir: '/p' }),
+      run('d', { cmd: 'cat proc/self/stat', workdir: '/p' }),
+      run('e', { cmd: 'cat ../README.md', workdir: '/p/one' }),
+      run('f', { cmd: 'uniq /p/a.txt', workdir: '/p' }),
+    ]);
+    const access = page.events.map(event => (event as { access?: string }).access);
+    expect(access).toEqual([undefined, undefined, undefined, 'command', 'command', undefined]);
   });
 
   test('a write spelled so the shell hides it, or a search that reaches outside its named places, is no repeatable read', async () => {

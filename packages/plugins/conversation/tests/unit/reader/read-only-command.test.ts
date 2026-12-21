@@ -464,3 +464,40 @@ describe('round 8: no sort, no rg, and a process path is never an operand', () =
     expect(isReadOnlyCommand(command)).toBe(true);
   });
 });
+
+describe('round 9: a relative operand is resolved against the recorded folder first, and uniq is gone', () => {
+  test.each([
+    ['cat proc/self/stat', '/'],
+    ['cat proc/self/cwd/README.md', '/'],
+    ['cat dev/fd/3', '/'],
+    ['cat fd/3', '/dev'],
+    ['cat ../proc/self/stat', '/p'],
+    ['cat ../../proc/self/stat', '/p/one'],
+    ['cat stat', '/proc/self'],
+    ['ls proc', '/'],
+    ['grep -n needle proc/self/status', '/'],
+  ])('resolves to a process path, so it is not counted: %s from %s', (command, folder) => {
+    expect(isReadOnlyCommand(command, folder)).toBe(false);
+  });
+
+  test.each([
+    ['cat proc/self/stat', '/p'],
+    ['cat README.md', '/'],
+    ['cat ../README.md', '/p/one'],
+    ['cat ../../x', '/p'],
+    ['cat ./a/../b', '/p'],
+    ['ls', '/proc2'],
+    ['cat procs/a', '/'],
+    ['cat /p/a.txt', '/p'],
+  ])('resolves to a stable place, so it is a read: %s from %s', (command, folder) => {
+    expect(isReadOnlyCommand(command, folder)).toBe(true);
+  });
+
+  test.each(['uniq a.txt', 'uniq -c /p/a.txt', 'uniq /p/a.txt -c', 'uniq /p/a.txt /p/b.txt', 'cat /p/a.txt | uniq -c'])(
+    'is not counted: %s',
+    command => {
+      expect(isReadOnlyCommand(command)).toBe(false);
+      expect(namesPlaceOutright(command)).toBe(false);
+    },
+  );
+});
