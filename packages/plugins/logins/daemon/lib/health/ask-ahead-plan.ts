@@ -47,7 +47,8 @@ export interface AskPlan {
 }
 
 /** What an item was buzzed for: one buzz for each item and each expiry (a new sign-in is a new expiry). */
-export const buzzKey = (item: Pick<AskItem, 'key' | 'expiresAt'>): string => `${item.key}@${String(item.expiresAt)}`;
+export const buzzKey = (item: Pick<AskItem, 'key' | 'expiresAt'>): string =>
+  `${item.key}@${String(Math.round(item.expiresAt / 60_000))}`;
 
 const byRank = (a: AskItem, b: AskItem): number =>
   ASK_GROUPS.indexOf(a.group) - ASK_GROUPS.indexOf(b.group) ||
