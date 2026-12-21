@@ -108,10 +108,12 @@ export function fleetModels(
 
 /**
  * The models of one tier, a model a runtime here runs before one nothing here runs, each label once (the same
- * model resold by Bedrock or a gateway is one), in provider preference order.
+ * model resold by Bedrock or a gateway is one), in provider preference order. Keep one candidate per
+ * provider and harness so listing a second version does not replace another family's fallback.
  */
 function ofTier(models: readonly PackFleetModel[], tier: Tier): readonly PackFleetModel[] {
   const seen = new Set<string>();
+  const providers = new Set<string>();
   return models
     .filter(model => model.tier === tier)
     .map((model, index) => ({ model, index }))
@@ -122,8 +124,10 @@ function ofTier(models: readonly PackFleetModel[], tier: Tier): readonly PackFle
     .map(({ model }) => model)
     .filter(model => {
       const key = model.label.toLowerCase();
-      if (seen.has(key)) return false;
+      const provider = `${model.provider}/${model.harness}`;
+      if (seen.has(key) || providers.has(provider)) return false;
       seen.add(key);
+      providers.add(provider);
       return true;
     });
 }

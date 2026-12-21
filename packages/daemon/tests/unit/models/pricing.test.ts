@@ -257,10 +257,10 @@ describe('short tier names in analytics pricing', () => {
 
     // Assert
     should(actual.map(snapshot => (snapshot.kind === 'priced' ? snapshot.identity.modelId : snapshot.kind))).deepEqual([
-      'claude-opus-5-5',
+      'claude-opus-5-6',
       'claude-sonnet-5-5',
       'claude-haiku-5-5',
-      'claude-opus-5-5',
+      'claude-opus-5-6',
     ]);
   });
 
@@ -270,7 +270,7 @@ describe('short tier names in analytics pricing', () => {
 
     // Act
     const short = snapshotAnalyticsUsagePricing(claudeUsage('opus'), pricing);
-    const canonical = snapshotAnalyticsUsagePricing(claudeUsage('claude-opus-5-5'), pricing);
+    const canonical = snapshotAnalyticsUsagePricing(claudeUsage('claude-opus-5-6'), pricing);
 
     // Assert
     should(short.kind).equal('priced');
@@ -287,12 +287,12 @@ describe('short tier names in analytics pricing', () => {
     const owners = rates.filter(rate => rate.aliases.includes('opus')).map(rate => rate.modelId);
 
     // Assert
-    should(owners).deepEqual(['claude-opus-5-5']);
+    should(owners).deepEqual(['claude-opus-5-6']);
   });
 
   it('should leave a short name to the operator when the operator prices the model', () => {
     // Arrange
-    const operator = [operatorRate('claude-opus-5-5')];
+    const operator = [operatorRate('claude-opus-5-6')];
     const pricing = effectiveAnalyticsPricing(operator, built);
 
     // Act

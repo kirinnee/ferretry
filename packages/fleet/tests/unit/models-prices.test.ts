@@ -76,6 +76,22 @@ describe('model catalog prices', () => {
       catalogs[catalog]?.[half]?.models.find(model => model.id === id)?.price;
 
     // Act + Assert
+    should(of('anthropic', 'claude', 'claude-opus-5-6')).match({
+      provider: 'anthropic',
+      input: 4,
+      output: 20,
+      cacheRead: 0.2,
+      cacheWrite5m: 5,
+      cacheWrite1h: 8,
+    });
+    should(of('anthropic', 'claude', 'claude-sonnet-5-6')).match({
+      input: 2,
+      output: 10,
+      cacheRead: 0.1,
+      cacheWrite5m: 2.5,
+      cacheWrite1h: 4,
+    });
+    should(of('anthropic', 'claude', 'claude-fable-5-2')).match({ input: 8, output: 40, cacheRead: 0.2 });
     should(of('anthropic', 'claude', 'claude-opus-5-5')).match({ provider: 'anthropic', input: 4, output: 20 });
     should(of('anthropic', 'claude', 'claude-sonnet-5-5')).match({ input: 2, output: 10, cacheRead: 0.1 });
     should(of('anthropic', 'claude', 'claude-haiku-5-5')).match({ input: 0.1, cacheWrite1h: 0.2 });

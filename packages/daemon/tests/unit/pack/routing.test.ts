@@ -94,6 +94,24 @@ describe('defaultPrompt', () => {
     should(prompt).containEql('critical code: gpt-5 at xhigh; for a second opinion from another family, opus at max.');
   });
 
+  it('should keep another family as the everyday fallback when a second Sonnet version is listed', () => {
+    // Arrange
+    const anthropic = catalog('anthropic', 'Anthropic', {
+      claude: [
+        entry('claude-opus-5-6', 'Opus 5.6', 'best'),
+        entry('claude-sonnet-5-5', 'Sonnet 5.5', 'balanced'),
+        entry('claude-sonnet-5-6', 'Sonnet 5.6', 'balanced'),
+      ],
+    });
+
+    // Act
+    const prompt = defaultPrompt(fleetModels([anthropic, OPENAI], []), 'fy');
+
+    // Assert
+    should(prompt).containEql('Everyday coding: claude-sonnet-5-5, then gpt-mid.');
+    should(prompt).not.containEql('claude-sonnet-5-6');
+  });
+
   it('should leave out a tier no catalog lists, and say so when there is nothing at all', () => {
     // Arrange
     const bestOnly = catalog('anthropic', 'Anthropic', { claude: [entry('opus', 'Opus', 'best')] });
