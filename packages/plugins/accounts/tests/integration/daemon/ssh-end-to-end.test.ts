@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/testing';
-import { owner, testHost } from '@ferretry/kernel/testing';
+import { fixedClock, owner, testHost } from '@ferretry/kernel/testing';
 import accounts from '../../../daemon/index.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import {
@@ -19,7 +19,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { createServer } from 'node:net';
+import { connect, createServer } from 'node:net';
 import { bunSpawn, config, scopedLog, state } from '@ferretry/kernel/host';
 import manifest from '../../../manifest.ts';
 import { tmpdir, userInfo } from 'node:os';
@@ -149,9 +149,16 @@ async function world() {
     },
   });
   const audits: unknown[] = [];
+  const children: Array<ReturnType<typeof kernelSpawn.start>> = [];
   const loadFailures: string[] = [];
   const agents = new GrantAgents({
-    spawn: kernelSpawn,
+    spawn: {
+      start: (...args) => {
+        const child = kernelSpawn.start(...args);
+        children.push(child);
+        return child;
+      },
+    },
     clock: clock as never,
     program: async () => programs['ssh-agent'] as string,
     createFolder: async () => await createGrantFolder(folder.path),
@@ -213,6 +220,7 @@ async function world() {
     agents,
     grants,
     audits,
+    children,
     loadFailures,
     approve,
     expire: () => {
@@ -241,6 +249,113 @@ const exec = async (program: string, argv: readonly string[]) =>
   });
 
 describe.skipIf(!runnable)('a ferret’s ssh to a real server, with a key it cannot read', () => {
+  test('an in-flight signature loses its real agent before the Never snapshot is published', async () => {
+    const w = await world();
+    await w.directory.putAccount('DEPLOY', { label: 'Deploy', kind: 'ssh-key' });
+    const made = await w.keys.putKey('DEPLOY', { make: true });
+    const { port } = await sshServer(w.dir, made.ssh?.publicKey as string);
+    const user = userInfo().username;
+    const server = (await w.keys.addServer('DEPLOY', `${user}@127.0.0.1:${String(port)}`)).ssh?.servers[0]?.id as never;
+    const seen = await w.keys.lookAtHostKeys('DEPLOY', server);
+    await w.keys.pinHostKey('DEPLOY', server, seen.seen.find(key => key.type === 'ssh-ed25519')!.fingerprint);
+    const args = ['-p', String(port), `${user}@127.0.0.1`, 'echo', 'signed-after-never'];
+    await w.approve('ferret-a', args);
+    const plan = await w.use.plan('ferret-a', args);
+    if (plan.kind !== 'run') throw new Error('missing approved plan');
+    const agent = w.children[0]!;
+    let exited = false;
+    void agent.exited.then(() => {
+      exited = true;
+    });
+    const socket = plan.argv.find(word => word.startsWith('IdentityAgent='))!.slice('IdentityAgent='.length);
+    const signing = Promise.withResolvers<void>();
+    // Relay ordinary agent traffic. Pause the actual process immediately before forwarding a signing request.
+    const proxy = createServer(client => {
+      const upstream = connect(socket);
+      cleanup.push(() => {
+        client.destroy();
+        upstream.destroy();
+      });
+      upstream.pipe(client);
+      upstream.on('error', () => client.destroy());
+      client.on('error', () => upstream.destroy());
+      let pending = Buffer.alloc(0);
+      client.on('data', chunk => {
+        pending = Buffer.concat([pending, chunk]);
+        while (pending.length >= 4 && pending.length >= 4 + pending.readUInt32BE(0)) {
+          const end = 4 + pending.readUInt32BE(0);
+          const frame = pending.subarray(0, end);
+          pending = pending.subarray(end);
+          if (frame[4] === 13) {
+            process.kill(agent.pid, 'SIGSTOP');
+            upstream.write(frame, () => signing.resolve());
+          } else upstream.write(frame);
+        }
+      });
+    });
+    const proxyPath = `${w.dir}/proxy.sock`;
+    await new Promise<void>(resolve => proxy.listen(proxyPath, resolve));
+    cleanup.push(() => proxy.close());
+    const running = exec(
+      plan.program,
+      plan.argv.map(word => (word === `IdentityAgent=${socket}` ? `IdentityAgent=${proxyPath}` : word)),
+    );
+    await signing.promise;
+
+    const def = manifest.data.config[0];
+    if (def?.shape !== 'file') throw new Error('accounts config must be a file');
+    const clock = fixedClock();
+    const files = config.createConfigFiles({
+      home: w.dir,
+      fs: state.createNodeHostFs(),
+      clock,
+      log: scopedLog(() => undefined, 'atomic-never'),
+      binary: 'fy',
+      defs: [{ plugin: 'accounts', def }],
+    });
+    await files.write('accounts', def, undefined, 'switches:\n  DEPLOY: ask-first\n');
+    const prepare = GrantAgents.prototype.prepareAccountEnd;
+    const retiring = Promise.withResolvers<void>();
+    const stop = spyOn(GrantAgents.prototype, 'prepareAccountEnd').mockImplementation(function (id) {
+      const pending = prepare.call(w.agents, id);
+      retiring.resolve();
+      return pending;
+    });
+    const h = await testHost({
+      plugins: [accounts],
+      clock,
+      configPorts: id => files.port(id),
+      fakes: {
+        gate: { audit: async () => undefined },
+        vault: new FakeVault(),
+        asks: new StubAsksV2Store().view('accounts'),
+        sealed: new FakeSealedDocuments(),
+      },
+    });
+    let goneAtPublish: boolean | undefined;
+    files.port('accounts').watch(def, () => {
+      goneAtPublish = exited;
+      expect(() => process.kill(agent.pid, 0)).toThrow();
+    });
+    try {
+      writeFileSync(`${w.dir}/config/accounts.yaml`, 'switches:\n  DEPLOY: never\n');
+      const reload = files.reload();
+      await retiring.promise;
+      expect(files.port('accounts').file(def)).toMatchObject({ switches: { DEPLOY: 'ask-first' } });
+      await clock.advance(250);
+      await reload;
+      expect(goneAtPublish).toBe(true);
+      expect(existsSync(socket)).toBe(false);
+      const result = await running;
+      expect(result.status).not.toBe(0);
+      expect(result.stdout).toBe('');
+    } finally {
+      stop.mockRestore();
+      await h.stop();
+      agent.kill('SIGKILL');
+    }
+  }, 60_000);
+
   test('a real disk reload kills the live grant as Never takes effect, before directory diagnostics finish', async () => {
     const w = await world();
     await w.directory.putAccount('DEPLOY', { label: 'Deploy', kind: 'ssh-key' });

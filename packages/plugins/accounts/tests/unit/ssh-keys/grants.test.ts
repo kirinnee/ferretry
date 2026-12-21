@@ -32,6 +32,21 @@ function fakeAsks(options: { refuse?: boolean } = {}) {
 const need = { ferret: 'ferret-a', account: 'DEPLOY', server: 'ss_00000001', target: 'deploy@box' };
 
 describe('the Ask-first yes for an SSH key', () => {
+  test('a reload start refuses fresh grants and pending answers until its barrier is released', async () => {
+    const f = fakeAsks();
+    let blocked = false;
+    const grants = new SshGrants({ asks: f.asks, nowMs: () => 0, allowed: () => !blocked });
+    await grants.need(need);
+    blocked = true;
+    expect(await grants.need({ ...need, ferret: 'new-ferret' })).toMatchObject({ kind: 'unavailable' });
+    expect(await grants.answer('ask-0', 1, true)).toBe('no-card');
+    expect(grants.lease(need)).toBeUndefined();
+    blocked = false;
+    expect(await grants.need(need)).toMatchObject({ kind: 'asked' });
+    const card = (await grants.cards())[0];
+    expect(await grants.answer(card!.ask, card!.revision, true)).toBe('granted');
+  });
+
   test('invalidating an old failed lease cannot remove a newer approval or another ferret’s approval', async () => {
     const f = fakeAsks();
     const grants = new SshGrants({ asks: f.asks, nowMs: () => 0 });

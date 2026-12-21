@@ -97,6 +97,76 @@ const get = (w: ReturnType<typeof world>, grant = lease) =>
   w.agents.forGrant(grant, server, 'ssh-ed25519 public', async () => 'private');
 
 describe('one destination-constrained agent per live SSH grant', () => {
+  test('config retirement sends TERM then bounded KILL, unlinks the socket, and confirms actual exit', async () => {
+    const exit = Promise.withResolvers<number>();
+    const signals: string[] = [];
+    let unlinked = false;
+    const w = world({
+      spawn: {
+        start: () =>
+          ({
+            pid: 42,
+            stdout: new ReadableStream({ start: c => c.close() }),
+            stderr: new ReadableStream({ start: c => c.close() }),
+            exited: exit.promise,
+            kill: (signal: string) => void signals.push(signal),
+          }) as never,
+      },
+      createFolder: async () => ({
+        path: '/run/grant',
+        publish: async () => undefined,
+        destroy: async () => undefined,
+        disconnect: async () => {
+          unlinked = true;
+        },
+      }),
+    });
+    await get(w);
+    const stopping = w.agents.prepareAccountEnd('DEPLOY');
+    let confirmed = false;
+    void stopping.then(() => {
+      confirmed = true;
+    });
+    await Promise.resolve();
+    expect(signals).toEqual(['SIGTERM']);
+    expect(unlinked).toBe(true);
+    expect(confirmed).toBe(false);
+    w.timers.at(-1)!();
+    expect(signals).toEqual(['SIGTERM', 'SIGKILL']);
+    expect(confirmed).toBe(false);
+    exit.resolve(0);
+    await stopping;
+    expect(confirmed).toBe(true);
+  });
+
+  test('an unconfirmed process exit audits its pid and names without waiting for cleanup', async () => {
+    const exit = Promise.withResolvers<number>();
+    const w = world({
+      spawn: {
+        start: () =>
+          ({
+            pid: 77,
+            stdout: new ReadableStream({ start: c => c.close() }),
+            stderr: new ReadableStream({ start: c => c.close() }),
+            exited: exit.promise,
+            kill: () => undefined,
+          }) as never,
+      },
+    });
+    await get(w);
+    void w.agents.prepareAccountEnd('DEPLOY');
+    w.agents.auditUnconfirmed('DEPLOY');
+    expect(w.audits).toContainEqual({
+      kind: 'unconfirmed',
+      ferret: 'ferret-a',
+      account: 'DEPLOY',
+      server: 'ss_00000001',
+      pid: 77,
+    });
+    exit.resolve(0);
+    await w.agents.stopAll();
+  });
+
   test.each(['load-failed', 'agent-exited', 'start-failed'])(
     '%s invalidates only its lease, so the next request asks again',
     async failure => {
