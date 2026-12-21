@@ -2,6 +2,7 @@ import { WARDEN_BOOT_RECOVERY } from './contract/boot-recovery.ts';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
 import { ConversationPort, TurnEnded } from '@ferretry/plugin-conversation/contract';
+import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { TerminalsPort } from '@ferretry/plugin-terminals/contract';
 import { VoicePort } from '@ferretry/plugin-voice/contract';
@@ -76,6 +77,7 @@ export default definePlugin({
    * hold); Board as before; Terminals for the liveness look at each ferret's own pane (off:
    * `dead_monitor`, `sus_*` and `agent_frozen` do not run), Browsers to close the browsers left under it (off: that
    * check does not run).
+   * Pulls gives the CI waits the timing of every check on a pull request a ferret holds (off: no CI wait is judged).
    * Runtimes and Voice are read by the settings tab only (britnee, optional uses): the runtime list for the
    * investigation login and model field (off: the model field is a plain text box) and whether the Jev key is set
    * (off: the key line is hidden). Gate (core, always on) is declared because the app half parses its `GET /v1/grants`
@@ -86,6 +88,7 @@ export default definePlugin({
     logins: LoginsPort,
     accounts: AccountsPort,
     board: BoardPort,
+    pulls: PullsPort,
     terminals: TerminalsPort,
     browsers: BrowsersPort,
     runtimes: RuntimesPort,

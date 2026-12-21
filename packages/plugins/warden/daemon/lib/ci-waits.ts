@@ -1,0 +1,184 @@
+/**
+ * CI WAITS (piece 33): what kind of stuck a ferret is on CI, said to its lead. The rules only; `ci-waits-service.ts` acts.
+ *
+ * ═══ WHAT IT NAMES ═══
+ *
+ * The Warden does not fix CI or merge anything. It names a wait, once, with a deadline:
+ *
+ * - HUNG: a check still running at twice its usual time. The lead is told.
+ * - QUEUED: a check waiting for a runner past its usual wait. Waiting in a queue is not stuck: nobody is told, the wait
+ *   is noted in the journal and the ferret is left alone.
+ * - BROKEN BASE: one check fails on {@link BROKEN_PULLS} or more open pull requests AND on their base branch. The top lead
+ *   is told once, whoever's pull requests they are. Nothing is held back: the base fix goes on.
+ *
+ * "Usual" is the median of that check's last successful runs on the same repository, kept here from the reads the Warden
+ * already makes ({@link recordSamples}): pulls keeps no history. Fewer than {@link MIN_SAMPLES} samples is NO verdict.
+ *
+ * Every read is of the head commit's newest run per check, skipped and cancelled copies ignored: that is `ciRuns`' own
+ * fold, and a check whose status is `skipped` or `cancelled` is never read as failed, hung or queued here either.
+ *
+ * Pure: no clock, no IO.
+ */
+import type { CiCheckTiming } from '@ferretry/plugin-pulls/contract';
+import { leadOf } from './lead.ts';
+import type { WardenSessionView } from './types.ts';
+
+/** The key the samples and the told episodes are kept under in the Warden's state file. */
+export const CI_WAITS_REF = 'warden:ci-waits';
+
+/** Samples a check needs before "its usual time" is a fact; fewer is no verdict. */
+export const MIN_SAMPLES = 5;
+/** The most samples kept per check: the newest. */
+export const MAX_SAMPLES = 20;
+/** A running check is hung at this many times its usual time. */
+const HUNG_FACTOR = 2;
+/** Open pull requests that fail one check, on top of the base failing it, before the base is called broken. */
+const BROKEN_PULLS = 3;
+/** The most told episodes remembered; the oldest go first. */
+export const MAX_TOLD = 200;
+
+/** One past successful run of a check: its id (so a run is counted once), its running time and its wait for a runner. */
+export interface Sample {
+  readonly id: string;
+  readonly run: number;
+  readonly queued: number;
+}
+
+/** What is kept between looks: past samples per `<repo>` and check, and the episodes already told. */
+export interface CiMemory {
+  readonly history: Readonly<Record<string, readonly Sample[]>>;
+  readonly told: readonly string[];
+}
+
+const historyKey = (repo: string, check: string): string => `h|${repo}|${check}`;
+
+const finiteMs = (text: string | undefined): number | undefined => {
+  const value = Number(text);
+  return text !== undefined && text !== '' && Number.isFinite(value) && value >= 0 ? value : undefined;
+};
+
+/** The memory as stored; a row that does not read is dropped, so a damaged row costs a sample and never a verdict. */
+export function decodeCiMemory(raw: Readonly<Record<string, readonly string[]>>): CiMemory {
+  const history: Record<string, Sample[]> = {};
+  for (const [key, rows] of Object.entries(raw)) {
+    if (!key.startsWith('h|') || !Array.isArray(rows)) continue;
+    const samples: Sample[] = [];
+    for (const row of rows) {
+      const [id, run, queued] = typeof row === 'string' ? row.split('|') : [];
+      const runMs = finiteMs(run);
+      const queuedMs = finiteMs(queued);
+      if (id !== undefined && id !== '' && runMs !== undefined && queuedMs !== undefined)
+        samples.push({ id, run: runMs, queued: queuedMs });
+    }
+    history[key] = samples;
+  }
+  const told = Array.isArray(raw.told) ? raw.told.filter((entry): entry is string => typeof entry === 'string') : [];
+  return { history, told };
+}
+
+export function encodeCiMemory(memory: CiMemory): Readonly<Record<string, readonly string[]>> {
+  const rows = Object.entries(memory.history).map(
+    ([key, samples]) => [key, samples.map(sample => `${sample.id}|${sample.run}|${sample.queued}`)] as const,
+  );
+  return { ...Object.fromEntries(rows), told: memory.told.slice(-MAX_TOLD) };
+}
+
+/** The median of at least one value, rounded down. */
+const median = (values: readonly number[]): number => {
+  const sorted = [...values].sort((x, y) => x - y);
+  const middle = sorted.length >> 1;
+  return sorted.length % 2 === 1
+    ? (sorted[middle] ?? 0)
+    : Math.floor(((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2);
+};
+
+/** The usual of one measure, or `undefined` while there are too few samples to say. */
+export function usualOf(samples: readonly Sample[] | undefined, measure: 'run' | 'queued'): number | undefined {
+  if (samples === undefined || samples.length < MIN_SAMPLES) return undefined;
+  return median(samples.map(sample => sample[measure]));
+}
+
+/**
+ * The samples after a read: every check that PASSED and has ended is added once (by its job or run id and attempt). A check
+ * that failed, was cancelled or skipped, or still runs says nothing of how long a good run takes.
+ */
+export function recordSamples(
+  history: CiMemory['history'],
+  repo: string,
+  checks: readonly CiCheckTiming[],
+): CiMemory['history'] {
+  const next: Record<string, readonly Sample[]> = { ...history };
+  for (const check of checks) {
+    if (check.status !== 'passed' || check.live === true || check.end === undefined) continue;
+    const key = historyKey(repo, check.name);
+    const held = next[key] ?? [];
+    const id = `${check.jobId ?? check.runId}.${check.attempt}`;
+    if (held.some(sample => sample.id === id)) continue;
+    next[key] = [...held, { id, run: check.runMs, queued: check.queuedMs }].slice(-MAX_SAMPLES);
+  }
+  return next;
+}
+
+/** One check that waits in a way worth a word: `key` is its episode (this head, this check). */
+export interface CiWait {
+  readonly kind: 'hung' | 'queued';
+  readonly check: string;
+  readonly key: string;
+  readonly runMs: number;
+  readonly usualMs: number;
+}
+
+/** The checks of one head that are hung or queued past their usual, each with its episode key. */
+export function waitsOf(
+  repo: string,
+  number: number,
+  sha: string,
+  checks: readonly CiCheckTiming[],
+  history: CiMemory['history'],
+): readonly CiWait[] {
+  const waits: CiWait[] = [];
+  for (const check of checks) {
+    const samples = history[historyKey(repo, check.name)];
+    const key = (kind: string): string => `${kind}|${repo}#${number}|${sha}|${check.name}`;
+    if (check.status === 'running') {
+      const usual = usualOf(samples, 'run');
+      if (usual !== undefined && usual > 0 && check.runMs >= HUNG_FACTOR * usual)
+        waits.push({ kind: 'hung', check: check.name, key: key('hung'), runMs: check.runMs, usualMs: usual });
+    } else if (check.status === 'queued') {
+      const usual = usualOf(samples, 'queued');
+      if (usual !== undefined && check.queuedMs > usual)
+        waits.push({ kind: 'queued', check: check.name, key: key('queued'), runMs: check.queuedMs, usualMs: usual });
+    }
+  }
+  return waits;
+}
+
+/** The names of the checks that failed: skipped, cancelled, queued and running ones are never a failure. */
+export const failedNames = (checks: readonly CiCheckTiming[]): ReadonlySet<string> =>
+  new Set(checks.filter(check => check.status === 'failed').map(check => check.name));
+
+/** The checks that fail on at least {@link BROKEN_PULLS} of the pull requests (each a set of failing names). */
+export function widelyFailing(failing: readonly ReadonlySet<string>[]): readonly string[] {
+  const counts = new Map<string, number>();
+  for (const names of failing) for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+  return [...counts].filter(([, count]) => count >= BROKEN_PULLS).map(([name]) => name);
+}
+
+/**
+ * The lead at the top of a ferret's line: the live autonomous ferret that has no live autonomous lead of its own, and
+ * `below`, the ferret under it on this line (its message is typed to `top`). `undefined` when the ferret has no lead at all.
+ */
+export function topLeadOf(
+  sessionId: string,
+  byId: ReadonlyMap<string, WardenSessionView>,
+): { readonly top: string; readonly below: string } | undefined {
+  let below = sessionId;
+  let found: { readonly top: string; readonly below: string } | undefined;
+  for (let generation = 0; generation < 16; generation += 1) {
+    const lead = leadOf(below, byId);
+    if (lead === undefined) return found;
+    found = { top: lead, below };
+    below = lead;
+  }
+  return found;
+}

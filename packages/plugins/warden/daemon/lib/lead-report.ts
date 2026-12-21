@@ -123,6 +123,28 @@ export type LeadCause =
       /** The stop check's end (piece 32): a ferret was stopped and was still running after the grace, and the Warden's one more stop did not happen or did not take. */
       readonly kind: 'stop_unfinished';
       readonly why: StopUnfinishedWhy;
+    }
+  | {
+      /** CI waits (piece 33): a check that hung, or a base that is broken. Lead-only: never put on the owner's list. */
+      readonly kind: 'ci_wait';
+      readonly why: CiWaitWhy;
+    };
+
+/** What a lead is told about CI: one check past twice its usual time, or one check that fails on many pull requests and on the base. */
+type CiWaitWhy =
+  | {
+      readonly code: 'hung';
+      readonly check: string;
+      readonly pr: string;
+      readonly runMin: number;
+      readonly usualMin: number;
+    }
+  | {
+      readonly code: 'base_broken';
+      readonly check: string;
+      readonly repo: string;
+      readonly base: string;
+      readonly prs: number;
     };
 
 /** Why the stop check left a survivor running: someone holds its screen, or its second stop did not take. */
@@ -144,6 +166,7 @@ export const causeDetail = (cause: LeadCause): unknown => {
     case 'move_rejected':
     case 'cannot_move':
     case 'stop_unfinished':
+    case 'ci_wait':
       return cause.why;
   }
 };
@@ -477,6 +500,30 @@ function promptStuckReport(ferret: LeadFerret): LeadReport {
   };
 }
 
+function ciWaitReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'ci_wait' }>): LeadReport {
+  const { why } = cause;
+  return why.code === 'hung'
+    ? {
+        kind: 'ci_wait',
+        ferret,
+        happened: `The check "${why.check}" on ${why.pr} (${ferret.name}) hung: it has run ${why.runMin} min, twice its usual ${why.usualMin} min.`,
+        why: 'The Warden compares a running check with the median of the last successful runs of the same check in this repository, and tells the lead at twice that. It stopped and re-ran nothing.',
+        options: [
+          { label: 'Look at the check, and re-run it if it is stuck; leave it if the job is only slow', commands: [] },
+        ],
+      }
+    : {
+        kind: 'ci_wait',
+        ferret,
+        happened: `The base is broken by the check "${why.check}": it fails on ${why.prs} open pull requests of ${why.repo} and on their base ${why.base}.`,
+        why: 'A check that fails on the base itself fails every pull request on it, so those pull requests are not the cause. The Warden holds nothing back: the fix for the base may go ahead.',
+        options: [
+          { label: 'Fix the base once; do not chase this check on each pull request', commands: [] },
+          { label: 'Tell the ferrets whose pull requests fail only this check to wait for the base fix', commands: [] },
+        ],
+      };
+}
+
 function stopUnfinishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'stop_unfinished' }>): LeadReport {
   const { why } = cause;
   return why.code === 'held'
@@ -519,6 +566,8 @@ export function buildLeadReport(ferret: LeadFerret, cause: LeadCause): LeadRepor
       return promptStuckReport(ferret);
     case 'stop_unfinished':
       return stopUnfinishedReport(ferret, cause);
+    case 'ci_wait':
+      return ciWaitReport(ferret, cause);
   }
 }
 
