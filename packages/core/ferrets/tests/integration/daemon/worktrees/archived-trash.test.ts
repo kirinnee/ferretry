@@ -155,7 +155,7 @@ test.each([false, true, 'unreadable-at-purge', 'unreadable-lineage-at-purge'] as
           port = host.provided(FerretsPort, 'warden');
           await port.worktreeTrashCandidates!();
           // The boot can read every document while still knowing nothing of archived/purged membership.
-          expect(await port.rosterComplete()).toBe(true);
+          expect(await port.rosterComplete!()).toBe(true);
         }
         await port.purgeTrashed!();
         expect(JSON.parse(host.state('ferrets').raw(WorktreesFile)!).worktrees[0].trash?.phase).toBe('held');
