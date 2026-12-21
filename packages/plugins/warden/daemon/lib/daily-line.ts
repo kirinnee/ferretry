@@ -54,10 +54,11 @@ const COUNTED: Readonly<Partial<Record<WardenActionKind, string>>> = {
   failover: 'moved',
 };
 
-/** How long, said short: `45 s`, `12 min`, `3 h 5 min`. */
-export function shortSpan(ms: number): string {
-  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))} s`;
-  const minutes = Math.round(ms / 60_000);
+/** How long, said short: `45 s`, `12 min`, `3 h 5 min`. `floored` cuts the odd seconds off instead of rounding: a floor never says more than it knows. */
+export function shortSpan(ms: number, floored = false): string {
+  const round = floored ? Math.floor : Math.round;
+  if (ms < 60_000) return `${Math.max(1, round(ms / 1000))} s`;
+  const minutes = round(ms / 60_000);
   if (minutes < 60) return `${minutes} min`;
   const rest = minutes % 60;
   return rest === 0 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 60)} h ${rest} min`;
@@ -95,7 +96,7 @@ export function dailyLine(facts: DayFacts): MachineRaise | undefined {
   const did = [...counts].map(([word, count]) => `${word} ${count}`);
   const said = [
     did.length === 0 ? undefined : `Warden ${did.join(', ')}.`,
-    down === 0 ? undefined : `The internet was down for ${capped ? 'at least ' : ''}${shortSpan(down)}.`,
+    down === 0 ? undefined : `The internet was down for ${capped ? 'at least ' : ''}${shortSpan(down, capped)}.`,
   ].filter(part => part !== undefined);
   const when = WORDS.format(new Date(facts.start));
   return {

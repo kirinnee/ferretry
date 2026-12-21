@@ -55,7 +55,7 @@ describe('the daily line', () => {
         action('nudge', '2026-12-19T11:00:00.000Z'),
         action('restart', '2026-12-19T12:00:00.000Z'),
       ],
-      outages: [{ since: START + 3_600_000, until: START + 3_600_000 + 720_000, pickedUp: [] }],
+      outages: [{ since: START + 3_600_000, until: START + 3_600_000 + 720_000 }],
     });
     should(line?.subject).equal('Dec 19: Warden nudged 2, restarted 1. The internet was down for 12 min.');
     should(line?.notice).be.true();
@@ -63,9 +63,9 @@ describe('the daily line', () => {
   });
 
   it('should say only the outage when Warden did nothing, and only the acts when the internet stayed up', () => {
-    should(
-      dailyLine({ ...day, actions: [], outages: [{ since: START, until: START + 60_000, pickedUp: [] }] })?.why,
-    ).equal('The internet was down for 1 min.');
+    should(dailyLine({ ...day, actions: [], outages: [{ since: START, until: START + 60_000 }] })?.why).equal(
+      'The internet was down for 1 min.',
+    );
     should(dailyLine({ ...day, actions: [action('stop', '2026-12-19T10:00:00.000Z')], outages: [] })?.why).equal(
       'Warden stopped 1.',
     );
@@ -97,7 +97,7 @@ describe('the daily line', () => {
     const line = dailyLine({
       ...day,
       actions: [],
-      outages: [{ since: END - 600_000, until: END + 3_600_000, pickedUp: [] }],
+      outages: [{ since: END - 600_000, until: END + 3_600_000 }],
     });
     should(line?.why).equal('The internet was down for 10 min.');
   });
@@ -106,19 +106,29 @@ describe('the daily line', () => {
     const outages = Array.from({ length: OUTAGES_KEPT }, (_, index) => ({
       since: START + (index + 1) * 3_600_000,
       until: START + (index + 1) * 3_600_000 + 60_000,
-      pickedUp: [],
     }));
     const line = dailyLine({ ...day, actions: [], outages });
     should(line?.why).match(/^The internet was down for at least /u);
+  });
+
+  it('should floor, never round up, a span that is only a floor: 10 min 40 s is "at least 10 min"', () => {
+    const outages = Array.from({ length: OUTAGES_KEPT }, (_, index) => ({
+      since: START + (index + 1) * 3_600_000,
+      until: index === 0 ? START + 3_600_000 + 640_000 : START + (index + 1) * 3_600_000,
+    }));
+    const line = dailyLine({ ...day, actions: [], outages });
+    should(line?.why).equal('The internet was down for at least 10 min.');
+    should(shortSpan(640_000)).equal('11 min');
+    should(shortSpan(640_000, true)).equal('10 min');
+    should(shortSpan(30_900, true)).equal('30 s');
   });
 
   it('should say the plain span when the ledger still reaches back before the day began', () => {
     const outages = Array.from({ length: OUTAGES_KEPT }, (_, index) => ({
       since: START - 3_600_000 + index * 60_000,
       until: START - 3_600_000 + index * 60_000 + 30_000,
-      pickedUp: [],
     }));
-    outages.push({ since: START + 3_600_000, until: START + 3_600_000 + 60_000, pickedUp: [] });
+    outages.push({ since: START + 3_600_000, until: START + 3_600_000 + 60_000 });
     const line = dailyLine({ ...day, actions: [], outages });
     should(line?.why).equal('The internet was down for 1 min.');
   });
