@@ -487,6 +487,29 @@ describe('hook surface', () => {
 });
 
 describe('reader input', () => {
+  it('latches a transcript press before capture handlers can commit layout, and ignores outside presses', async () => {
+    const probe = freshProbe();
+    const box: Box = { scrollHeight: 1000, clientHeight: 400 };
+    view = await mount(<Surface box={box} probe={probe} />);
+    const viewport = viewportOf(view);
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    try {
+      await interact(() => outside.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+      box.scrollHeight = 1100;
+      await interact(() => api(probe).layoutChanged());
+      expect(viewport.scrollTop).toBe(1100);
+      const commit = () => api(probe).layoutChanged();
+      viewport.addEventListener('pointerdown', commit, true);
+      box.scrollHeight = 1200;
+      await interact(() => viewport.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+      viewport.removeEventListener('pointerdown', commit, true);
+      expect(viewport.scrollTop).toBe(1100);
+    } finally {
+      outside.remove();
+    }
+  });
+
   it('holds the pin while a pointer is down and re-pins a beat after it lifts', async () => {
     // Arrange
     const probe = freshProbe();

@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from 'bun:test';
-import { interact, mount, must, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, interact, mount, must, type Mounted } from '@ferretry/app/testing';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
+ensureDom();
 let view: Mounted | undefined;
 afterEach(async () => {
   await view?.unmount();
@@ -65,4 +66,80 @@ test('X12 a completed phone gesture releases its distant piece', async () => {
   await reveal(600);
   expect(row.isConnected).toBe(false);
   expect(view.container.querySelectorAll('[data-transcript-kind]').length).toBeLessThan(240);
+});
+
+test('a worker-rendered row pins before the next frame without waiting for resize delivery', async () => {
+  const originalObserver = globalThis.MutationObserver;
+  const originalFrame = globalThis.requestAnimationFrame;
+  const originalCancel = globalThis.cancelAnimationFrame;
+  let changed: (() => void) | undefined;
+  // The browser has not reached its next frame or ResizeObserver delivery yet.
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
+  globalThis.MutationObserver = class {
+    constructor(readonly receive: MutationCallback) {}
+    observe(target: Node) {
+      if (target instanceof Element && target.classList.contains('fy-transcript'))
+        changed = () => this.receive([], this as unknown as MutationObserver);
+    }
+    disconnect() {}
+    takeRecords() {
+      return [];
+    }
+  } as unknown as typeof MutationObserver;
+  try {
+    view = await mount(<Transcript daemonId="d" sessionId="s" entries={rows()} />);
+    const viewport = must(view.container.querySelector<HTMLElement>('.fy-transcript'), 'the scroller');
+    let height = 1000;
+    let top = 600;
+    Object.defineProperties(viewport, {
+      scrollHeight: { configurable: true, get: () => height },
+      clientHeight: { configurable: true, get: () => 400 },
+      scrollTop: {
+        configurable: true,
+        get: () => top,
+        set: (next: number) => {
+          top = Math.min(next, height - 400);
+        },
+      },
+    });
+    const notify = must(changed, 'the window mutation observer');
+    height += 4;
+    await interact(notify);
+    expect(viewport.scrollTop + viewport.clientHeight).toBe(viewport.scrollHeight);
+
+    const selection = must(window.getSelection(), 'the reader selection');
+    const range = document.createRange();
+    range.selectNodeContents(viewport);
+    await interact(() => selection.addRange(range));
+    height += 4;
+    await interact(notify);
+    expect(viewport.scrollTop).toBe(604);
+    await interact(() => {
+      selection.removeAllRanges();
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    expect(viewport.scrollTop).toBe(608);
+
+    await interact(() => viewport.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+    height += 4;
+    await interact(notify);
+    expect(viewport.scrollTop).toBe(608);
+    await interact(() => {
+      viewport.dispatchEvent(new Event('wheel', { bubbles: true }));
+      viewport.scrollTop = 300;
+      viewport.dispatchEvent(new Event('scroll'));
+      window.dispatchEvent(new Event('pointerup'));
+    });
+    height += 100;
+    await interact(notify);
+    expect(viewport.scrollTop).toBe(300);
+  } finally {
+    window.getSelection()?.removeAllRanges();
+    await view?.unmount();
+    view = undefined;
+    globalThis.MutationObserver = originalObserver;
+    globalThis.requestAnimationFrame = originalFrame;
+    globalThis.cancelAnimationFrame = originalCancel;
+  }
 });
