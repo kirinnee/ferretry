@@ -62,7 +62,7 @@ const mutatingCommands = (binary: string): readonly (readonly [RegExp, string])[
 ];
 
 /** The tool calls of the session's last turn: everything after its last user-channel message. */
-export const lastTurn = (
+const lastTurn = (
   events: readonly TranscriptEvent[],
 ): { readonly opener: string; readonly turn: TranscriptEvent[]; readonly startedAt: string | undefined } => {
   for (let index = events.length - 1; index >= 0; index -= 1) {

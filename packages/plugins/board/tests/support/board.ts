@@ -598,7 +598,7 @@ export class FakeFocus implements FerretFocus {
   }
 }
 
-export class FakeChanges implements BoardChangeSink {
+class FakeChanges implements BoardChangeSink {
   readonly events: { readonly ferret: string; readonly event: BoardChangedEvent }[] = [];
 
   constructor(private readonly failing: unknown = undefined) {}

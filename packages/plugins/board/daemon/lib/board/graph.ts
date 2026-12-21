@@ -182,14 +182,6 @@ export const blockedBy = (task: Task, index: BoardIndex): readonly TaskRef[] =>
 export const danglingBy = (task: Task, index: BoardIndex): readonly TaskRef[] =>
   task.dependsOn.filter(dependency => dependencyStatus(dependency, index) === 'dangling').map(each => each.task);
 
-/** How many of a task's live sub-cards are still being built: in a backlog or active lane. */
-export const stillBuilding = (task: Task, index: BoardIndex): number =>
-  index.children(task.id).filter(child => {
-    if (child.dropped !== null) return false;
-    const category = taskCategory(child);
-    return category === 'backlog' || category === 'active';
-  }).length;
-
 /**
  * Whether putting `task` under `parent` would close a loop in the parent chain: `parent` is `task` itself,
  * or one of its descendants. The walk is bounded by the chain's own length and stops at a repeat.

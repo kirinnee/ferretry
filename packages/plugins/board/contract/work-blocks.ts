@@ -26,8 +26,7 @@ export type BlockKind = z.infer<typeof BlockKindSchema>;
  * What a dependency waits for: a block KIND. `shipped` (the default) and `released` read as `build-after` and `release-after`;
  * any other kind is an open set.
  */
-export const DependencyUntilSchema = BlockKindSchema;
-export type DependencyUntil = z.infer<typeof DependencyUntilSchema>;
+export type DependencyUntil = BlockKind;
 
 /**
  * Things that can happen to a task another one waits for. This is the closed list the board can SEE; any other `freedBy`

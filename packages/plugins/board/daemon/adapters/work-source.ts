@@ -95,7 +95,7 @@ export const taskWork = (task: Task): RawWork => {
  * state is the row's own (`dropped`, the stored lane category: the very facts the index's `open` flag is made of), and the
  * update time is the row's `updated_at`: the one instant the search's window and its answer both use.
  */
-export const candidateWork = (row: TaskCandidate): RawWork => {
+const candidateWork = (row: TaskCandidate): RawWork => {
   const state = row.dropped === 1 ? 'dropped' : row.category === 'closed' ? 'closed' : 'open';
   const updatedAtMs = instantMs(row.updated_at);
   return {

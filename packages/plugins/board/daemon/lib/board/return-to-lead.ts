@@ -19,13 +19,11 @@ import { effectiveAssignee } from './authority.ts';
 import { MAX_LINEAGE_DEPTH } from './lineage.ts';
 import { HELPER_ENDED_GRACE_MS, isHandedHelper, isPrFreeHelper, ownedByScheduler } from './helper-ended.ts';
 
-export { nearestLiveLead };
-
 /** The lanes a task sits in while somebody is doing it; anywhere else it is unclaimed, shipped, or finished. */
 const WORKING_CATEGORIES: readonly LaneCategory[] = ['active'];
 
 /** Whether the task's ferret is gone and has been untouched for the grace (a session that blinks is not ended). */
-export const endedForGrace = (
+const endedForGrace = (
   task: Pick<Task, 'createdAt'> & { readonly lastTouchedAt?: string | null },
   roster: FerretRoster,
   ferret: string,

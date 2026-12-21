@@ -10,4 +10,3 @@ export * from './project-adoption.ts';
 export * from './project-boards.ts';
 export * from './project-resolution.ts';
 export * from './serial.ts';
-export * from './text.ts';

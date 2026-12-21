@@ -11,7 +11,7 @@ import { livePrs, type Task, type TriageRecord, type WorkBlock, workLaneOfTask }
 import { type StageChange, stagedWork } from './stage-rules.ts';
 
 /** Why a quick start moved the task, as its history says it. */
-export const QUICK_START_REASON = 'started without triage';
+const QUICK_START_REASON = 'started without triage';
 const QUICK_FINISH_REASON = 'its helper signalled done';
 
 /** What a quick path writes: the block, the move it made and the lane it now shows in. */
@@ -45,7 +45,7 @@ const quickRecord = (kind: WorkBlock['kind']): TriageRecord => ({
 export const isQuick = (task: Pick<Task, 'work'>): boolean => task.work.triage?.quick === true;
 
 /** The task nobody has triaged: at `triage` with no record, and still open. */
-export const isUntriaged = (task: Pick<Task, 'work' | 'dropped'>): boolean =>
+const isUntriaged = (task: Pick<Task, 'work' | 'dropped'>): boolean =>
   task.work.stage === 'triage' && task.work.triage === undefined && task.dropped === null;
 
 const changed = (task: Task, change: StageChange): QuickChange => ({

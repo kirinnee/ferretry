@@ -42,7 +42,6 @@ import { WorkBlockSchema } from './work-wire.ts';
 import {
   BlockExtrasShape,
   BlockKindSchema,
-  DependencyUntilSchema,
   BlockWordSchema,
   MAX_BLOCK_NOTE_LENGTH,
   NonCardBlocksSchema,
@@ -156,7 +155,7 @@ export type DependencyOverride = z.infer<typeof DependencyOverrideSchema>;
 export const BoardDependencySchema = z.object({
   task: CardRefSchema,
   /** The block kind (`build-after`); `shipped` and `released` are the older spelling of `build-after` and `release-after`. */
-  until: DependencyUntilSchema,
+  until: BlockKindSchema,
   /** The event that frees it, when the kind's default is not meant (`work-blocks.ts`). */
   freedBy: BlockWordSchema.optional(),
   ...BlockExtrasShape,
@@ -357,7 +356,7 @@ export const CardEventSchema = z.discriminatedUnion('type', [
     ...EventBase,
     type: z.literal('depended'),
     task: CardRefSchema,
-    until: DependencyUntilSchema,
+    until: BlockKindSchema,
     override: DependencyOverrideSchema.optional(),
   }),
   z.strictObject({ ...EventBase, type: z.literal('undepended'), task: CardRefSchema, reason }),
@@ -810,7 +809,7 @@ const PrUrlSchema = z.string().max(MAX_BOARD_LINK_LENGTH).regex(PR_URL, 'a GitHu
 export const BoardMergeWaitSchema = z.strictObject({
   card: CardRefSchema,
   on: CardRefSchema,
-  until: DependencyUntilSchema,
+  until: BlockKindSchema,
 });
 export type BoardMergeWait = z.infer<typeof BoardMergeWaitSchema>;
 
@@ -856,7 +855,7 @@ export const CardCreateRequestSchema = z.strictObject({
   parent: CardRefSchema.nullable().default(null),
   assignee: FerretRefSchema.nullable().default(null),
   dependsOn: z
-    .array(z.strictObject({ task: CardRefSchema, until: DependencyUntilSchema.default('shipped') }))
+    .array(z.strictObject({ task: CardRefSchema, until: BlockKindSchema.default('shipped') }))
     .max(MAX_BOARD_DEPENDENCIES)
     .default([]),
   files: z.array(z.string().min(1).max(MAX_BOARD_FILE_LENGTH)).max(MAX_BOARD_FILES).default([]),
@@ -938,7 +937,7 @@ export const CardActionRequestSchema = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('depend'),
     task: CardRefSchema,
-    until: DependencyUntilSchema.default('shipped'),
+    until: BlockKindSchema.default('shipped'),
     freedBy: BlockWordSchema.optional(),
     note: BlockExtrasShape.note,
     nudgeAt: InstantSchema.optional(),

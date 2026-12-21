@@ -16,7 +16,7 @@ export type FeedOutcome = 'applied' | 'gone' | { readonly refused: string; reado
  * milliseconds while the board is briefly unavailable).
  */
 export const MAX_ANSWER_TRIES = 5;
-export const MAX_ANSWER_AGE_MS = 30 * 60 * 1000;
+const MAX_ANSWER_AGE_MS = 30 * 60 * 1000;
 
 /**
  * The owner's answers to the board's asks, read from Asks' answers feed after a DURABLE cursor (v2 rule: the apply hook

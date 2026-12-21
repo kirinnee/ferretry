@@ -32,7 +32,7 @@ export function resolveBoardProject(requested: string | undefined, listing: Boar
 }
 
 /** Whether a project uses the board, who decided, and what that means for a ferret there. */
-export function renderBoardSwitch(state: BoardSwitch, projectName: string): string {
+function renderBoardSwitch(state: BoardSwitch, projectName: string): string {
   const who: Record<BoardSwitch['setBy'], string> = {
     default: 'nobody switched it on',
     owner: `set by the owner (${state.setAt ?? 'unknown'})`,

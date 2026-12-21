@@ -165,7 +165,7 @@ export interface BoardServiceDependencies {
 }
 
 /** One lane change, as `card.moving` is asked about it: the task, the lanes and who moves it. */
-export interface TaskMoveInput {
+interface TaskMoveInput {
   readonly card: TaskId;
   readonly from: string;
   readonly to: string;

@@ -150,7 +150,7 @@ const readTree = (tree: Tree, source: string): boolean => {
  * is one. Green is read only with the head commit it was read for (`checksRevision`): a link that carries none (an older
  * one, or a rollup of another commit) is not green.
  */
-export const mergedGreen = (task: Pick<Task, 'links' | 'work'>): boolean => {
+const mergedGreen = (task: Pick<Task, 'links' | 'work'>): boolean => {
   // Only a PR linked under the spec that stands counts: an older version's PR is history, never the build of the version that replaced it.
   const open = livePrs(task).filter(pr => pr.state !== 'closed');
   return (
