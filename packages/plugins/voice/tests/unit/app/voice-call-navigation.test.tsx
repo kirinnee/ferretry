@@ -11,6 +11,7 @@ import type { ReactElement } from 'react';
 import type { StreamSnapshot } from '../../../contract/index.ts';
 import { CallBar } from '../../../app/features/call/call-bar.tsx';
 import { createCallBoard } from '../../../app/features/call/call-board.ts';
+import { ResumeFerretButton } from '../../../app/components/resume-ferret-button.tsx';
 import { CallHost } from '../../../app/features/call/call-host.tsx';
 import { LiveVoiceSettingsProvider } from '../../../app/hooks/use-live-voice-settings.ts';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
@@ -156,6 +157,7 @@ const rig = () => {
     unfollowed: () => unfollowed,
     listeners: () => listeners,
     client,
+    session,
     chat: (rows: readonly ConversationRowEntry[]) => interact(() => push?.(chat(rows))),
     /** The ferret ends its turn on a question: read aloud by the end-of-turn reading. */
     ask: () =>
@@ -337,6 +339,56 @@ describe('a start that finishes late', () => {
     await settle();
     expect(r.store.get(B).active).toBe(true);
     expect(r.store.get(A).active).toBe(false);
+  });
+
+  test('whatever the late answer is (installing, a failure), the newer call, its stream and its microphone stay', async () => {
+    for (const late of ['installing', 'refused'] as const) {
+      const r = rig();
+      let settleFirst: () => void = () => undefined;
+      r.engine.push(
+        new Promise<string>((resolve, reject) => {
+          settleFirst = () => (late === 'installing' ? resolve('installing') : reject(new Error('unreachable')));
+        }),
+      );
+      mounted = await mount(r.app(A));
+      await click('[data-voice-mode-start]');
+      // Away and back: the button is new, and Talk is pressed again while the first check is still out.
+      await mounted.render(r.app(B));
+      await mounted.render(r.app(A));
+      await settle();
+      await click('[data-voice-mode-start]');
+      await interact(() => r.listeners().onOpen?.());
+      expect(r.store.get(A).active).toBe(true);
+      await interact(settleFirst);
+      await settle();
+      expect(r.store.get(A).active).toBe(true);
+      expect(r.store.get(A).notice).toBeNull();
+      expect(r.closes).toEqual([]);
+      expect(r.micStops()).toBe(0);
+      await mounted.unmount();
+      mounted = null;
+    }
+  });
+
+  test('a Resume that is refused after a newer start leaves that call alone', async () => {
+    const r = rig();
+    let refuse: () => void = () => undefined;
+    const resumed = new Promise((_resolve, reject) => {
+      refuse = () => reject(new Error('no'));
+    });
+    mounted = await mount(
+      <ResumeFerretButton
+        client={{ call: (() => resumed) as never, socket: r.client.socket as never }}
+        createPlayer={r.session.createPlayer}
+        ferretId={A}
+        store={r.store}
+      />,
+    );
+    await click('[data-voice-mode-ferret-resume]');
+    await interact(() => r.store.start(A, 'desk'));
+    await interact(refuse);
+    await settle();
+    expect(r.store.get(A).active).toBe(true);
   });
 
   test('speech that finishes installing for an older press does not end the newer call', async () => {

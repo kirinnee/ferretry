@@ -21,12 +21,17 @@ export function ResumeFerretButton({ ferretId, store, client, createPlayer }: Re
       className="kt-btn kt-btn--sm"
       data-variant="primary"
       data-voice-mode-ferret-resume=""
-      onClick={() =>
+      onClick={() => {
+        // A newer press or call while the resume was out: neither answer may touch it.
+        const current = store.claim();
         void resumeFerret(client, ferretId).then(
-          () => beginVoiceMode({ store, ferretId, client, createPlayer }),
-          () => store.end(ferretId, 'This ferret could not be resumed. Try again.', undefined, undefined, true),
-        )
-      }
+          () => (current() ? beginVoiceMode({ store, ferretId, client, createPlayer }) : undefined),
+          () => {
+            if (current())
+              store.end(ferretId, 'This ferret could not be resumed. Try again.', undefined, undefined, true);
+          },
+        );
+      }}
       type="button"
     >
       Resume
