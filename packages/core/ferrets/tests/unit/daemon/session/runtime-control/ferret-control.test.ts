@@ -605,6 +605,23 @@ describe('spend: fast mode ON is the owner’s, at the one boundary every path g
   const FAST_OFF: RuntimeControlRequest = { action: 'fast', fast: false };
   const PLAN = { kind: 'inject', command: '/fast', claimsOutcome: true } as const;
 
+  it('refuses every ferret Codex fast request before a hold, plan, ledger entry or key, including admission checks', async () => {
+    for (const fast of [false, true]) {
+      const w = world({ switchOptions: { plan: PLAN } });
+      for (const call of [
+        () => w.control.check(FERRET, 's1', { action: 'fast', fast }),
+        () => w.control.control(FERRET, 's1', { action: 'fast', fast }, 'r1'),
+      ])
+        should(await refusal(call())).match({ failure: 'refused', message: 'fast mode is changed by the owner only' });
+      should(w.held).eql([]);
+      should(w.typed).eql([]);
+      should(w.fastSwitched).eql([]);
+      should(w.switched.planned).eql([]);
+      should(w.journal).eql([]);
+      should(await w.control.requestUsed(FERRET, 's1', 'r1')).equal(false);
+    }
+  });
+
   it('holds a ferret’s ask for fast ON (the settings door, the tool and the Runtimes write route alike): nothing is typed, the owner is told', async () => {
     const w = world({ switchOptions: { plan: PLAN } });
     const refused = await refusal(w.control.control(FERRET, 's1', FAST_ON, 'request-1'));

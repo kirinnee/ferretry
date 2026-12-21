@@ -74,6 +74,7 @@ const heard = async <T>(work: Promise<T>): Promise<T | Error> =>
 class Rig {
   /** The registry's state for every ferret, as the worker reads it as a level; `undefined` is a ferret that is gone. */
   state: string | undefined = 'idle';
+  incarnation = 'pane-1';
   busy = false;
   /** How many more `control` calls answer busy before the pane frees up. */
   busyFor = 0;
@@ -117,6 +118,7 @@ class Rig {
     return {
       resolve: async reference => (['f1', 'f2', 'f3'].includes(reference) ? (reference as FerretId) : undefined),
       stateOf: () => this.state,
+      incarnationOf: () => this.incarnation,
       control: async (caller, target, request, requestId) => {
         const refused = this.applyRefuse.get(request.action);
         if (refused !== undefined) throw refused;
@@ -168,6 +170,86 @@ const world = () => {
   const service = new FerretSettingsService(rig.ports());
   return { rig, service, clock: rig.clock };
 };
+
+describe('redesign R1 regressions', () => {
+  test('Codex fast is owner-only at admission in either direction, with no side effects', async () => {
+    const { rig, service } = world();
+    for (const fast of [false, true]) {
+      expect(await heard(service.change(SELF, 'f1', { effort: 'low', fast }))).toMatchObject({
+        message: 'fast mode is changed by the owner only',
+      });
+    }
+    expect(rig.controlled).toEqual([]);
+    expect(rig.checked).toEqual([]);
+    expect(rig.held).toEqual([]);
+    expect(rig.journal).toEqual([]);
+  });
+
+  for (const boundary of ['admission', 'waiting', 'step'] as const) {
+    test(`a new incarnation during ${boundary} ends the old request even when the stop event was missed`, async () => {
+      const { rig, service } = world();
+      rig.combine = false;
+      const gate = latch();
+      const pause = async () => {
+        gate.entered();
+        await gate.open;
+      };
+      if (boundary === 'admission') rig.onCheck = pause;
+      if (boundary === 'step') rig.onControl = pause;
+      if (boundary === 'waiting') rig.state = 'working';
+      const call = heard(service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'old'));
+      if (boundary === 'waiting') expect(await call).toMatchObject({ outcome: 'queued' });
+      else await gate.reached;
+      rig.state = 'idle';
+      rig.incarnation = 'pane-2';
+      service.wake(SELF);
+      gate.release();
+      if (boundary !== 'waiting') expect(await call).toMatchObject({ message: expect.stringContaining('stopped') });
+      await flush();
+      expect(rig.controlled.map(c => c.request.action)).toEqual(boundary === 'step' ? ['model'] : []);
+      expect(rig.events()).toEqual(
+        boundary === 'waiting'
+          ? ['control.settings_discarded']
+          : boundary === 'step'
+            ? ['control.settings_applied']
+            : [],
+      );
+    });
+  }
+
+  test('stop during the first queued append pairs its row with discarded and rejects STOPPED', async () => {
+    const rig = new Rig();
+    rig.state = 'working';
+    const gate = latch();
+    const ports = rig.ports();
+    const service = new FerretSettingsService({
+      ...ports,
+      journal: async (ferret, event, data) => {
+        await ports.journal(ferret, event, data);
+        if (event === 'control.settings_requested') {
+          gate.entered();
+          await gate.open;
+        }
+      },
+    });
+    const call = heard(service.change(SELF, 'f1', { effort: 'low' }, 'r1'));
+    await gate.reached;
+    service.dropped(SELF);
+    gate.release();
+    expect(await call).toMatchObject({ message: expect.stringContaining('stopped') });
+    await flush();
+    expect(rig.journal.map(row => row.event)).toEqual(['control.settings_requested', 'control.settings_discarded']);
+    expect(rig.controlled).toEqual([]);
+  });
+
+  test('an unchanged Codex owner fast request says unchanged, never sent', async () => {
+    const rig = new Rig();
+    const service = new FerretSettingsService({ ...rig.ports(), control: async () => ({ changed: false }) });
+    const receipt = await service.change(undefined, 'f1', { fast: false });
+    expect(receipt.summary).toContain('unchanged');
+    expect(receipt.summary).not.toContain('was sent');
+  });
+});
 
 describe('FerretSettingsService.change: the request is applied by one worker', () => {
   let rig: Rig;

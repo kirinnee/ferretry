@@ -164,3 +164,62 @@ test('a waiting change is applied by the ferret.changed event alone: the feature
   await new Promise(resolve => setImmediate(resolve));
   expect(calls).toEqual(['f1:effort']);
 });
+
+for (const boundary of ['admission', 'waiting', 'step'] as const) {
+  test(`stop then resume during ${boundary} latches the stop even if the pane handle is reused`, async () => {
+    const { default: feature } = await import('../../../../daemon/features/ferret-settings.feature.ts');
+    let state: string | undefined = boundary === 'waiting' ? 'working' : 'idle';
+    let release!: () => void;
+    let entered!: () => void;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const reached = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    const calls: string[] = [];
+    const rows: string[] = [];
+    const pause = async () => {
+      entered();
+      await gate;
+    };
+    const late: Record<string, unknown> = {
+      runtimeControl: {
+        check: boundary === 'admission' ? pause : async () => undefined,
+        requestUsed: async () => false,
+        takesEffortWithModel: async () => false,
+        modelConfirmOpen: async () => false,
+        control: async (_caller: unknown, _target: unknown, request: { action: string }) => {
+          calls.push(request.action);
+          if (boundary === 'step') await pause();
+        },
+      },
+    };
+    feature.register({
+      kernel: { identity: { binaries: { client: 'fy' } }, clock: { sleep: async () => undefined } },
+      log: { warn: () => undefined },
+      late,
+      ready: async () => undefined,
+      resolveFerret: () => ferretId('f1'),
+      appendHistory: async (_ferret: unknown, event: string) => {
+        rows.push(event);
+      },
+      registry: { get: () => (state === undefined ? undefined : { state, handle: 'same-pane' }) },
+    } as never);
+    const tool = late.settingsTool as (call: unknown, input: unknown) => Promise<{ text: string; isError?: boolean }>;
+    const changed = late.ferretChanged as (payload: { ferret: string; state?: string }) => void;
+    const call = tool({}, { model: 'haiku', effort: 'low', ferret: 'f1' });
+    if (boundary === 'waiting') expect((await call).text).toContain('Queued');
+    else await reached;
+    state = 'stopped';
+    changed({ ferret: 'f1', state: 'stopped' });
+    state = 'idle';
+    changed({ ferret: 'f1', state: 'idle' });
+    release();
+    if (boundary !== 'waiting') expect((await call).text).toContain('stopped');
+    await new Promise(resolve => setImmediate(resolve));
+    expect(calls).toEqual(boundary === 'step' ? ['model'] : []);
+    expect(rows.filter(event => event === 'control.settings_applied')).toHaveLength(boundary === 'step' ? 1 : 0);
+    if (boundary === 'waiting') expect(rows).toContain('control.settings_discarded');
+  }, 300);
+}
