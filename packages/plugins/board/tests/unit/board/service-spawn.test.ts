@@ -1,23 +1,8 @@
 import { describe, it } from 'bun:test';
-import {
-  type Task,
-  type TaskCreateRequestInput,
-  CardCreateRequestSchema,
-  UNFILED_PROJECT_ID,
-} from '../../../contract/index.ts';
+import { type Task, type TaskCreateRequestInput, CardCreateRequestSchema } from '../../../contract/index.ts';
 import should from 'should';
 import { BoardError, BoardService, BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
-import {
-  boardTask,
-  FakeFocus,
-  FakeLanes,
-  lanes,
-  MemoryBoardStore,
-  NOW,
-  PROJECT,
-  type ServiceWorld,
-  world,
-} from './support.ts';
+import { boardTask, FakeFocus, MemoryBoardStore, NOW, PROJECT, type ServiceWorld, world } from './support.ts';
 
 const create = (input: Partial<TaskCreateRequestInput> = {}) =>
   CardCreateRequestSchema.parse({
@@ -64,7 +49,7 @@ describe("a start's card", () => {
     const id = await service.reserve('feature');
 
     // Act
-    const made = await service.spawn(id, create({ parent: { id: 'F1' }, assignee: 'child', workflow: 'quick' }), {
+    const made = await service.spawn(id, create({ parent: { id: 'F1' }, assignee: 'child' }), {
       owner: 'lead',
       by: 'lead',
       focus: 'child',
@@ -72,9 +57,9 @@ describe("a start's card", () => {
     });
 
     // Assert
-    should(made).match({ id: 'F2', owner: 'lead', assignee: 'child', parent: { id: 'F1' }, laneId: 'todo' });
+    should(made).match({ id: 'F2', owner: 'lead', assignee: 'child', parent: { id: 'F1' }, laneId: 'new' });
     should(stored(ports, 'F2').history).deepEqual([
-      { seq: 1, at: NOW, actor: { kind: 'daemon', ferret: 'lead' }, type: 'created', laneId: 'todo' },
+      { seq: 1, at: NOW, actor: { kind: 'daemon', ferret: 'lead' }, type: 'created', laneId: 'new' },
     ]);
     should(made.createdBy).deepEqual({ kind: 'daemon', ferret: 'lead' });
     should(ports.focus.focused.get('child')).deepEqual({ id: 'F2' });
@@ -82,16 +67,13 @@ describe("a start's card", () => {
     should(ports.changes.events).deepEqual([{ ferret: 'lead', event: { projectId: PROJECT, taskIds: ['F2'] } }]);
   });
 
-  it('should refuse a parent that is not a card here, and a board with no lanes', async () => {
+  it('should refuse a parent that is not a card here', async () => {
     // Arrange
     const { service } = serviceWith([]);
     const spawn = { owner: 'lead', by: 'lead', focus: 'lead', projectId: PROJECT };
 
     // Act / Assert
     await should(service.spawn('F1', create({ parent: { id: 'F99' } }), spawn)).be.rejectedWith(BoardError);
-    await should(
-      service.spawn('F1', create(), { ...spawn, projectId: '33333333-3333-4333-8333-333333333333' }),
-    ).be.rejectedWith({ code: 'no-lane-set' });
   });
 
   it('should keep the card and say so when its session cannot be focused', async () => {
@@ -114,10 +96,10 @@ describe('signal done on the card', () => {
     return focus;
   };
 
-  it('should note the message and move an active card to review in one write', async () => {
+  it('should note the message on the card in one write', async () => {
     // Arrange
     const { ports, service } = serviceWith(
-      [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', laneId: 'implement', workflow: 'quick' })],
+      [boardTask({ id: 'F2', owner: 'lead', assignee: 'child', laneId: 'doing' })],
       { focus: focused('child', 'F2') },
     );
 
@@ -125,61 +107,23 @@ describe('signal done on the card', () => {
     const done = await service.signalDone('child', 'built and tested');
 
     // Assert
-    should(done?.moved?.id).equal('review');
-    should(stored(ports, 'F2').laneId).equal('review');
+    should(done?.task.id).equal('F2');
     should(stored(ports, 'F2').history.slice(1)).match([
       { type: 'note', text: 'done: built and tested', actor: { kind: 'ferret', name: 'child', ferret: 'child' } },
-      {
-        type: 'moved',
-        to: 'review',
-        auto: true,
-        trigger: 'signal.done',
-        actor: { kind: 'daemon' },
-      },
     ]);
     should(ports.store.writes).have.length(1);
     should(ports.changes.events.map(each => each.ferret)).deepEqual(['child']);
   });
 
-  it('should move a done Unfiled card with no PR to To test, never to Closed', async () => {
+  it('should note a bare done on the card as signalled', async () => {
     // Arrange
-    const { ports, service } = serviceWith(
-      [boardTask({ projectId: UNFILED_PROJECT_ID, laneId: 'doing', workflow: 'quick' })],
-      {
-        focus: focused('lead', 'F1'),
-        lanes: new FakeLanes(new Map([[UNFILED_PROJECT_ID, lanes(UNFILED_PROJECT_ID, 'quick')]])),
-      },
-    );
+    const quiet = serviceWith([boardTask({ laneId: 'new' })], { focus: focused('lead', 'F1') });
 
     // Act
-    const done = await service.signalDone('lead', 'fixed the claim form');
+    await quiet.service.signalDone('lead', undefined);
 
     // Assert
-    should(done?.moved?.id).equal('to-test');
-    should(stored(ports, 'F1').history.at(-1)).match({
-      type: 'moved',
-      from: 'doing',
-      to: 'to-test',
-      trigger: 'signal.done',
-      reason: 'fixed the claim form',
-    });
-  });
-
-  it('should only note a card that stays, and say why a gate or a blocker held it', async () => {
-    // Arrange
-    const todo = serviceWith([boardTask({ laneId: 'todo' })], { focus: focused('lead', 'F1') });
-    const gated = serviceWith([boardTask({ laneId: 'plan' })], { focus: focused('lead', 'F1') });
-
-    // Act
-    const stays = await todo.service.signalDone('lead', undefined);
-    const held = await gated.service.signalDone('lead', 'designed');
-
-    // Assert
-    should(stays).match({ moved: null });
-    should(stays).not.have.property('held');
-    should(stored(todo.ports, 'F1').history.at(-1)).match({ type: 'note', text: 'signalled done' });
-    should(held).match({ moved: null, held: 'only the owner moves &F1 on from plan, so it stays there' });
-    should(stored(gated.ports, 'F1').laneId).equal('plan');
+    should(stored(quiet.ports, 'F1').history.at(-1)).match({ type: 'note', text: 'signalled done' });
   });
 
   it('should do nothing for a session with no focus card here', async () => {

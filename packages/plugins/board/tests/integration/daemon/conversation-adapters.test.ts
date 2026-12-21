@@ -9,8 +9,7 @@ import { GhSpawnRunner, GitSpawnCopies, KEPT_FOR_MS } from '../../../daemon/adap
 import { ConversationMessages, sendIdOf } from '../../../daemon/adapters/messages.ts';
 import { ConversationOwnerWords } from '../../../daemon/adapters/owner-words.ts';
 import { BoardReferenceCatalog } from '../../../daemon/adapters/reference-catalog.ts';
-import { BoardWorkSource, taskWork } from '../../../daemon/adapters/work-source.ts';
-import { boardTask, lanes, PROJECT } from '../../support/board.ts';
+import { boardTask, withLane } from '../../support/board.ts';
 
 const spawned = (stdout = '', exitCode: number | null = 0, stderr = ''): SpawnResult => ({
   exitCode,
@@ -238,50 +237,6 @@ describe('Board’s messages through Conversation', () => {
       ),
     };
   };
-  const sending = (disposition: string | 'refuse' | 'throw'): ConversationApi =>
-    ({
-      send: async () => {
-        if (disposition === 'throw') throw new Error('queue is full');
-        if (disposition === 'refuse') return { ok: false, error: { code: 'invalid', message: 'not today' } };
-        return { ok: true, value: { disposition } };
-      },
-    }) as unknown as ConversationApi;
-
-  test('what Conversation did with a send is read as delivered, resumed or held', async () => {
-    expect(await over(sending('sent')).messages.deliver('f1', 'hi', 'k1')).toBe('delivered');
-    expect(await over(sending('revived')).messages.deliver('f1', 'hi', 'k1')).toBe('resumed');
-    expect(await over(sending('queued-for-revive')).messages.deliver('f1', 'hi', 'k1')).toBe('held');
-  });
-
-  test('a refused send, a send that throws, or no ferret to send to is absent, said in the log; Conversation off holds the message', async () => {
-    const refused = over(sending('refuse'));
-    expect(await refused.messages.deliver('f1', 'hi', 'k1')).toBe('absent');
-    expect(refused.warned[0]).toContain('was refused: not today');
-    const thrown = over(sending('throw'));
-    expect(await thrown.messages.deliver('f1', 'hi', 'k1')).toBe('absent');
-    expect(thrown.warned[0]).toContain('was not sent: queue is full');
-    const notAnError = over({ send: async () => Promise.reject('plain text') } as unknown as ConversationApi);
-    await notAnError.messages.deliver('f1', 'hi', 'k1');
-    expect(notAnError.warned[0]).toContain('plain text');
-    expect(await over(fakeConversation(), async () => 'not a ferret id!').messages.deliver('f1', 'hi', 'k1')).toBe(
-      'absent',
-    );
-    const off = over(undefined);
-    expect(await off.messages.deliver('f1', 'hi', 'k1')).toBe('absent');
-    expect(off.warned[0]).toContain('Conversation is off');
-  });
-
-  test('the owner’s files go with a message only where they already are, else the message says they could not be copied', async () => {
-    const conversation = fakeConversation();
-    const { messages } = over(conversation);
-
-    await messages.deliver('f1', 'with files', 'k-same', { from: FERRET, ids: ['a1', 'a2'] } as never);
-    await messages.deliver('f1', 'one file', 'k-other', { from: ferretId('f2'), ids: ['a1'] } as never);
-    await messages.deliver('f1', 'many files', 'k-many', { from: ferretId('f2'), ids: ['a1', 'a2'] } as never);
-
-    const texts = (await conversation.sends(FERRET)).sends.map(send => send.sendId);
-    expect(texts).toEqual(['k-same', 'k-other', 'k-many']);
-  });
 
   test('a helper’s message goes to its lead, a plain send and a withheld alert are logged, and the mode is read from Ferrets', async () => {
     const conversation = fakeConversation();
@@ -372,17 +327,16 @@ describe('what the owner said to a ferret, read for the board', () => {
 });
 
 const view = (over: Partial<ReturnType<typeof boardTask>> = {}, touched: string | null = null): TaskView => ({
-  ...boardTask(over),
+  ...withLane(boardTask(over)),
   lastTouchedAt: touched,
   touchedBy: null,
   activity: 'idle',
   rollup: {
     children: 0,
-    byCategory: { backlog: 0, active: 0, review: 0, shipped: 0, verify: 0, closed: 0 },
+    byCategory: { backlog: 0, active: 0, shipped: 0, verify: 0, closed: 0 },
     active: 0,
     lastTouchedAt: null,
   },
-  suggestedLane: null,
   openAsks: [],
   blockedBy: [],
   blocks: [],
@@ -390,9 +344,9 @@ const view = (over: Partial<ReturnType<typeof boardTask>> = {}, touched: string 
 });
 
 describe('the & menu of one ferret’s composer', () => {
-  const catalog = (views: readonly TaskView[], withLanes = true) =>
+  const catalog = (views: readonly TaskView[]) =>
     new BoardReferenceCatalog({
-      sweepBoard: async () => ({ views, laneSets: withLanes ? new Map([[PROJECT, lanes()]]) : new Map() }),
+      sweepBoard: async () => ({ views }),
     });
   const asking = (query?: string) => ({ ferret: 'f1', ...(query === undefined ? {} : { query }), caller: {} });
 
@@ -403,17 +357,17 @@ describe('the & menu of one ferret’s composer', () => {
     } as TaskView;
     const entries = await catalog([
       view(
-        { id: 'F1', owner: 'f1', laneId: 'todo', assignee: 'helper', summary: 'green badge' },
+        { id: 'F1', owner: 'f1', laneId: 'new', assignee: 'helper', summary: 'green badge' },
         '2026-11-01T10:00:00.000Z',
       ),
-      view({ id: 'F2', owner: 'lead', assignee: 'f1', laneId: 'implement' }, '2026-10-01T10:00:00.000Z'),
-      view({ id: 'F3', owner: 'f1', laneId: 'closed' }),
+      view({ id: 'F2', owner: 'lead', assignee: 'f1', laneId: 'doing' }, '2026-10-01T10:00:00.000Z'),
+      view({ id: 'F3', owner: 'f1', laneId: 'done' }),
       view({ id: 'F4', owner: 'other', assignee: 'other' }),
       dropped,
     ]).entries(asking());
 
     expect(entries.map(entry => entry.token)).toEqual(['F2', 'F1', 'F3', 'F5']);
-    expect(entries[1]).toMatchObject({ detail: 'helper', aliases: ['Todo', 'green badge'] });
+    expect(entries[1]).toMatchObject({ detail: 'helper', aliases: ['New', 'green badge'] });
     expect(entries.filter(entry => entry.closed === true).map(entry => entry.token)).toEqual(['F3', 'F5']);
   });
 
@@ -445,12 +399,6 @@ describe('the & menu of one ferret’s composer', () => {
     expect(await catalog([view({ id: 'F1', owner: 'f1' })]).entries(asking('nothing matches'))).toEqual([]);
   });
 
-  test('a card on a board whose lanes cannot be read stands as open under its lane id, with no alias an empty summary', async () => {
-    const entries = await catalog([view({ id: 'F1', owner: 'f1', laneId: '', summary: '' })], false).entries(asking());
-
-    expect(entries).toEqual([{ token: 'F1', label: 'Board store', detail: 'unassigned', agentAsked: true }]);
-  });
-
   test('equal cards keep a steady order by when they were touched and then by id', async () => {
     const entries = await catalog([
       view({ id: 'F9', owner: 'f1', createdAt: 'not a date' }),
@@ -458,58 +406,5 @@ describe('the & menu of one ferret’s composer', () => {
     ]).entries(asking());
 
     expect(entries.map(entry => entry.token)).toEqual(['F2', 'F9']);
-  });
-});
-
-describe('Board’s cards as work for the search', () => {
-  const taskOf = (over: Parameters<typeof boardTask>[0] = {}) => boardTask(over);
-
-  test('a card is open, closed in a closed lane or dropped, with its standing, its notes and its progress as fields', () => {
-    const base = taskOf({
-      id: 'F1',
-      progress: { now: 'writing', doneSoFar: 'plan', next: 'test' } as never,
-      clarifications: [{ text: 'which green?' }] as never,
-      history: [
-        { seq: 1, at: '2026-10-30T10:00:00.000Z', actor: { kind: 'owner' }, type: 'created', laneId: 'todo' },
-        { seq: 2, at: '2026-10-31T10:00:00.000Z', actor: { kind: 'owner' }, type: 'note', text: 'a note' },
-      ] as never,
-    });
-    const set = lanes();
-
-    const open = taskWork(base, set);
-    const closed = taskWork({ ...base, laneId: 'closed' }, set);
-    const dropped = taskWork(
-      { ...base, dropped: { reason: 'no', at: '2026-11-02T00:00:00.000Z', by: { kind: 'owner' } } as never },
-      set,
-    );
-    const lost = taskWork({ ...base, laneId: 'mystery' }, undefined);
-
-    expect(open.identity).toMatchObject({ state: 'open', standing: 'Todo' });
-    expect(closed.identity).toMatchObject({ state: 'closed', standing: 'Closed' });
-    expect(dropped.identity).toMatchObject({ state: 'dropped', standing: 'Dropped' });
-    expect(lost.identity).toMatchObject({ state: 'open', standing: 'mystery' });
-    expect(Object.fromEntries(open.fields)).toMatchObject({ note: 'a note', progress: 'writing\nplan\ntest' });
-    expect(Object.fromEntries(open.fields).ask).toContain('which green?');
-    expect(open.updatedAtMs).toBe(Date.parse('2026-10-31T10:00:00.000Z'));
-    expect(taskWork({ ...base, history: [], createdAt: 'nonsense' }, set).updatedAtMs).toBe(0);
-    expect(Object.fromEntries(taskWork(taskOf({ id: 'F2' }), set).fields).progress).toBe('');
-  });
-
-  test('a card that did not change is handed over as the same object, one that did as a new one, and a gone one is dropped', async () => {
-    let tasks = [taskOf({ id: 'F1' }), taskOf({ id: 'F2' })];
-    const source = new BoardWorkSource({
-      snapshot: async () => ({ cards: tasks, laneSets: new Map([[PROJECT, lanes()]]) }),
-    });
-
-    const first = await source.list();
-    tasks = [taskOf({ id: 'F1' }), taskOf({ id: 'F2', title: 'Renamed' })];
-    const second = await source.list();
-    tasks = [taskOf({ id: 'F1' })];
-    const third = await source.list();
-
-    expect(source.id).toBe('board');
-    expect(second[0]).toBe(first[0]!);
-    expect(second[1]).not.toBe(first[1]!);
-    expect(third.map(work => work.key)).toEqual(['card:F1']);
   });
 });

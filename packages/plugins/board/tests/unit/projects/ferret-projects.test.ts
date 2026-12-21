@@ -9,7 +9,7 @@ import {
   type FerretProjectFactSource,
   type FerretProjectFacts,
   FerretProjects,
-} from '../../../daemon/lib/lanes/index.ts';
+} from '../../../daemon/lib/projects/index.ts';
 import { DOCS_ID, FERRETRY_ID, project } from './support.ts';
 
 const PROJECTS = [project(FERRETRY_ID, '/work/ferretry', '/work/ferretry/.git'), project(DOCS_ID, '/work/docs')];

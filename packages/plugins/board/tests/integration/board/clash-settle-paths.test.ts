@@ -10,10 +10,10 @@ import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import { CardActionRequestSchema, CardCreateRequestSchema, type Task, type TaskId } from '../../../contract/index.ts';
 import { BoardService } from '../../../daemon/lib/board/index.ts';
-import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
+import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
 import { SqliteRetentionStore } from '../../../daemon/adapters/store/retention-db.ts';
 import { settlingSteps } from '../../../daemon/lib/retention/index.ts';
-import { boardTask, FakeLanes, OTHER_PROJECT, PROJECT, world } from '../../support/board.ts';
+import { boardTask, OTHER_PROJECT, PROJECT, world } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 
 const rigs: BoardDbRig[] = [];
@@ -34,7 +34,6 @@ const open = async () => {
   const service = new BoardService(
     world({
       store: rig.store as never,
-      lanes: new FakeLanes(),
       serial: new KeyedSerial(),
       clock: {
         now: () => {

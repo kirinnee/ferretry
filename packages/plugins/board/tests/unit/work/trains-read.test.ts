@@ -3,7 +3,7 @@ import { NO_FACTS, type PrLink, type Task, workSpecOf } from '../../../contract/
 import { type WorkTrainsReport, WorkTrainsReportSchema } from '../../../contract/work-trains.ts';
 import type { WorkAtOptions } from '../../../daemon/lib/board/index.ts';
 import { WorkTrainsRead } from '../../../daemon/lib/work/trains-read.ts';
-import { FakeLanes, lanes, MACHINE, MemoryBoardStore, NOW, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
+import { FakeProjects, MACHINE, MemoryBoardStore, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -32,7 +32,7 @@ type Stage = 'spec' | 'plans' | 'work' | 'built' | 'proven' | 'triage';
 const task = (id: string, stage: Stage, over: Partial<Task> = {}): Task =>
   workTask(
     { stage: stage as never, triage: triage(), discovery: { outcome: null, assumptions: [] } },
-    { id, laneId: 'implement', ...over },
+    { id, laneId: 'doing', ...over },
   );
 /** A shaped task being made, with a finished PR whose checks pass on a head. */
 const ready = (id: string, n: number, over: Partial<Task> = {}): Task =>
@@ -48,7 +48,6 @@ interface Options {
   readonly cap?: number;
   readonly orders?: ReadonlyMap<string, readonly string[]>;
   readonly unreadable?: readonly string[];
-  readonly noLanes?: boolean;
   /** The listing leaves the closed lane out, as the SQLite store's open scope does (a proven task is loaded only when named). */
   readonly hideProven?: boolean;
   readonly eligibleUnreadable?: readonly string[];
@@ -58,7 +57,6 @@ const read = async (tasks: readonly Task[], options: Options = {}): Promise<Work
     tasks,
     (options.unreadable ?? []).map(id => ({ id, reason: 'damaged' })),
   );
-  const sets = options.noLanes === true ? new Map() : undefined;
   const listed =
     options.hideProven === true || options.eligibleUnreadable !== undefined
       ? {
@@ -75,9 +73,9 @@ const read = async (tasks: readonly Task[], options: Options = {}): Promise<Work
           },
         }
       : store;
-  const source = new FakeLanes(sets, new Map(), options.orders);
+  const source = new FakeProjects(new Map(), options.orders);
   return await new WorkTrainsRead(
-    { store: listed, lanes: source, machineId: () => MACHINE, now: () => AT },
+    { store: listed, projects: source, machineId: () => MACHINE, now: () => AT },
     options.cap,
   ).read();
 };
@@ -132,13 +130,6 @@ describe('the board reads the same PR the same way (r1 probes)', () => {
       note: 'stack: the spec names the branch of the task below',
     };
     expect(prsOn(await read([upper({ dependsOn: [row as never] }), lower]))).toEqual([['o/r#2', 'o/r#1']]);
-  });
-
-  test('a legacy blocker is read through the real lane set of its project: active holds the wait, closed frees it', async () => {
-    const legacy = (laneId: string): Task => ({ ...workTask({}, { id: 'F2', laneId }), work: undefined }) as Task;
-    const waiter = ready('F1', 1, { dependsOn: [waitOn('F2')] });
-    expect(heldWhy(await read([waiter, legacy('implement')])).map(([, why]) => why.kind)).toEqual(['waits']);
-    expect(prsOn(await read([waiter, legacy('merged')]))).toEqual([['o/r#1']]);
   });
 
   test('13 tasks that claim one file, each on its own PR, are a unit over the cap of 12: all held, none let through', async () => {
@@ -313,18 +304,11 @@ describe('the read itself', () => {
     expect(report.trains.map(train => train.tasks)).toEqual([['F1', 'F2']]);
   });
 
-  test('an empty board has nothing; a project with no lanes still has its PRs offered', async () => {
-    expect(await read([])).toEqual({ at: AT, cap: 12, unreadable: [], trains: [], held: [] });
-    const two = task('F1', 'work', { links: links(null, link(1), link(2)) });
-    const report = await read([two], { noLanes: true });
-    expect(prsOn(report)).toEqual([['o/r#1', 'o/r#2']]);
-  });
-
   test("an unnamed machine falls back to the first task's", async () => {
     const store = new MemoryBoardStore([ready('F1', 1)]);
     const report = await new WorkTrainsRead({
       store,
-      lanes: new FakeLanes(),
+      projects: new FakeProjects(),
       machineId: () => undefined,
       now: () => AT,
     }).read();
@@ -335,8 +319,6 @@ describe('the read itself', () => {
     const upper = specOf(ready('F1', 1), '# Make spec\n\n## Repos\n\no/r into base\n');
     const lower = task('F2', 'built', { links: links('base', mergedLink(2)) });
     expect(prsOn(await read([upper, lower]))).toEqual([['o/r#1']]);
-    void NOW;
-    void lanes;
   });
 });
 

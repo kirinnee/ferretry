@@ -13,7 +13,7 @@ import {
   type WorkBlock,
 } from '../../../contract/index.ts';
 import { workPlanner, type WorkPlannerNeeds } from '../../../daemon/work-wiring.ts';
-import { lanes, MACHINE, NOW, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
+import { MACHINE, NOW } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
@@ -54,17 +54,6 @@ const world = async (
       events: { publish: () => undefined },
     } as never,
     store: rig.store,
-    service: {
-      // only the projects ASKED for: a lane set nobody asked for is not there to read
-      laneSetsFor: async (projects: readonly string[]) =>
-        new Map(
-          [
-            [PROJECT, lanes(PROJECT)],
-            [OTHER_PROJECT, lanes(OTHER_PROJECT)],
-          ].filter(([project]) => projects.includes(project as string)) as never,
-        ),
-    } as never,
-    obligations: { openAll: async () => new Map() },
     ferrets: { list: async () => [...live].map(id => ({ id })) as never },
     machineId: () => MACHINE,
     config: (): BoardConfig => BoardConfigSchema.parse({ work: config }),

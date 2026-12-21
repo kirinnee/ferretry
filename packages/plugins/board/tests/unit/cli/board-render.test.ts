@@ -23,7 +23,6 @@ import {
   DENISHA,
   FERRETRY_ID,
   KIRIN,
-  laneSet,
   mergedPr,
   OTHER_ID,
   otherProject,
@@ -34,7 +33,6 @@ import {
 
 const NAMES: Readonly<Record<string, string>> = { [DENISHA]: 'denisha', [KIRIN]: 'kirin' };
 const names: FerretNames = id => NAMES[id] ?? id;
-const lanes = laneSet();
 
 const ferret = (id: string) => ({ kind: 'ferret' as const, name: id, ferret: id });
 
@@ -119,11 +117,8 @@ describe('whoLabel', () => {
 
 describe('laneName', () => {
   it('should name a lane, and fall back to its id', () => {
-    // Act + Assert
-    should(laneName(lanes, 'review')).equal('Review/CI');
-    should(laneName(lanes, 'gone')).equal('gone');
-    should(laneName(null, 'review')).equal('review');
-    should(laneName(undefined, 'review')).equal('review');
+    should(laneName('built')).equal('Built');
+    should(laneName('gone')).equal('gone');
   });
 });
 
@@ -132,11 +127,11 @@ describe('renderBoard', () => {
     boardTask({
       id: 'F3',
       title: 'Ship the release',
-      laneId: 'review',
+      laneId: 'built',
       links: { prs: [pr({ checks: 'failing' })], branch: null, commits: [], docs: [] },
     }),
     boardTask({ id: 'F1', title: 'Rename the widget' }),
-    boardTask({ id: 'F2', title: 'Fix thing', laneId: 'implement', assignee: KIRIN, activity: 'active' }),
+    boardTask({ id: 'F2', title: 'Fix thing', laneId: 'doing', assignee: KIRIN, activity: 'active' }),
   ];
 
   it('should print the header, then each lane in Kanban order with its tasks', () => {
@@ -148,13 +143,13 @@ describe('renderBoard', () => {
     should(text.split('\n')).eql([
       header,
       '',
-      'Todo (1)',
+      'New (1)',
       `  &F1  ${title('Rename the widget')}  denisha  idle  no PR`,
       '',
-      'Implement (1)',
+      'Doing (1)',
       `  &F2  ${title('Fix thing')}  denisha→kirin  active  no PR`,
       '',
-      'Review/CI (1)',
+      'Built (1)',
       `  &F3  ${title('Ship the release')}  denisha  idle  PR #42 open, CI red`,
     ]);
   });
@@ -197,18 +192,6 @@ describe('renderBoard', () => {
       .filter(line => line.startsWith('  &'))
       .map(line => line.trim().split(' ')[0]);
     should(ids).eql(['&F30', '&F20', '&F9', '&F10']);
-  });
-
-  it('should append a lane the lane set no longer has, under its id', () => {
-    // Arrange
-    const tasks = [boardTask({ id: 'F1', laneId: 'archived' }), boardTask({ id: 'F2', laneId: 'review' })];
-
-    // Act
-    const text = renderBoard(response({ cards: tasks }), [project()], names, 'Ferretry');
-
-    // Assert
-    const headings = text.split('\n').filter(line => /^\S.*\(\d+\)$/u.test(line));
-    should(headings).eql(['Review/CI (1)', 'archived (1)']);
   });
 
   it('should clip a long title with an ellipsis', () => {
@@ -270,10 +253,10 @@ describe('renderBoard', () => {
     // Arrange
     const tasks = [
       boardTask({ id: 'F1', title: 'Mine' }),
-      boardTask({ id: 'F2', title: 'Theirs', projectId: OTHER_ID as never, laneId: 'investigate' }),
-      boardTask({ id: 'F3', title: 'Lost', projectId: 'unfiled', laneId: 'todo' }),
+      boardTask({ id: 'F2', title: 'Theirs', projectId: OTHER_ID as never, laneId: 'ready' }),
+      boardTask({ id: 'F3', title: 'Lost', projectId: 'unfiled', laneId: 'new' }),
     ];
-    const board = response({ projectId: null, laneSet: null, cards: tasks });
+    const board = response({ projectId: null, cards: tasks });
 
     // Act
     const text = renderBoard(board, [project(), otherProject()], names, 'all projects');
@@ -282,21 +265,8 @@ describe('renderBoard', () => {
     const lines = text.split('\n');
     should(lines[0]).startWith('all projects — 3 tasks');
     should(lines.filter(line => line.startsWith('# '))).eql(['# Ferretry', '# Other', '# unfiled']);
-    should(lines).containEql('Investigate (1)').and.containEql('Todo (1)');
+    should(lines).containEql('Ready (1)').and.containEql('New (1)');
     should(lines.indexOf('# Ferretry')).be.below(lines.indexOf('# Other'));
-  });
-
-  it('should use the lane set the response carries for its own project', () => {
-    // Arrange
-    const renamed = laneSet({
-      lanes: lanes.lanes.map(lane => (lane.id === 'todo' ? { ...lane, name: 'Inbox' } : lane)),
-    });
-
-    // Act
-    const text = renderBoard(response({ laneSet: renamed, cards: [boardTask()] }), [project()], names, 'Ferretry');
-
-    // Assert
-    should(text).containEql('Inbox (1)');
   });
 
   it('should fall back to the label when the project is not in the listing', () => {
@@ -305,7 +275,7 @@ describe('renderBoard', () => {
 
     // Assert
     should(text.split('\n')[0]).startWith('this board — 1 tasks');
-    should(text).containEql('Todo (1)');
+    should(text).containEql('New (1)');
   });
 });
 
@@ -317,7 +287,7 @@ describe('renderBoardMarkdown', () => {
       boardTask({
         id: 'F2',
         title: 'Fix',
-        laneId: 'review',
+        laneId: 'built',
         links: { prs: [mergedPr()], branch: null, commits: [], docs: [] },
       }),
     ];
@@ -329,13 +299,13 @@ describe('renderBoardMarkdown', () => {
     should(text.split('\n')).eql([
       '# Ferretry — 2 tasks · 0 closed hidden · 0 stale · 0 orphaned · 0 active',
       '',
-      '## Todo (1)',
+      '## New (1)',
       '',
       '| Task | Title | Who | Activity | PR |',
       '| --- | --- | --- | --- | --- |',
       '| &F1 | Rename \\| widget | denisha→kirin | idle | no PR |',
       '',
-      '## Review/CI (1)',
+      '## Built (1)',
       '',
       '| Task | Title | Who | Activity | PR |',
       '| --- | --- | --- | --- | --- |',
@@ -345,8 +315,8 @@ describe('renderBoardMarkdown', () => {
 
   it('should nest lanes under a project heading when the board spans projects', () => {
     // Arrange
-    const tasks = [boardTask({ id: 'F1' }), boardTask({ id: 'F2', projectId: OTHER_ID as never, laneId: 'fix' })];
-    const board = response({ projectId: null, laneSet: null, cards: tasks });
+    const tasks = [boardTask({ id: 'F1' }), boardTask({ id: 'F2', projectId: OTHER_ID as never, laneId: 'discovery' })];
+    const board = response({ projectId: null, cards: tasks });
 
     // Act
     const text = renderBoardMarkdown(board, [project(), otherProject()], names, 'all projects');
@@ -354,8 +324,8 @@ describe('renderBoardMarkdown', () => {
     // Assert
     const lines = text.split('\n');
     should(lines[0]).startWith('# all projects — 2 tasks');
-    should(lines).containEql('## Ferretry').and.containEql('### Todo (1)');
-    should(lines).containEql('## Other').and.containEql('### Fix (1)');
+    should(lines).containEql('## Ferretry').and.containEql('### New (1)');
+    should(lines).containEql('## Other').and.containEql('### Discovery (1)');
   });
 
   it('should say so when no task matches', () => {
@@ -368,19 +338,9 @@ describe('renderBoardMarkdown', () => {
 });
 
 describe('describeEvent', () => {
-  it('should word an event with the lane set’s names', () => {
+  it('should word an event with the lane names', () => {
     // Act + Assert
-    should(
-      describeEvent(event({ type: 'moved', from: 'todo', to: 'plan', backward: false, reason: 'go' }), lanes, names),
-    ).equal('moved Todo → Plan/Design: go');
-    should(describeEvent(event({ type: 'assigned', from: null, to: KIRIN }), lanes, names)).equal(
-      'assigned nobody → kirin',
-    );
-  });
-
-  it('should name lanes by id when the project has no lane set', () => {
-    // Act + Assert
-    should(describeEvent(event({ type: 'created', laneId: 'todo', seq: 1 }), null, names)).equal('created in todo');
+    should(describeEvent(event({ type: 'assigned', from: null, to: KIRIN }), names)).equal('assigned nobody → kirin');
   });
 });
 
@@ -402,13 +362,11 @@ describe('renderCard', () => {
     boardTask({
       id: 'F7',
       title: 'Rename the widget',
-      laneId: 'implement',
-      workflow: 'design-first',
+      laneId: 'doing',
       summary: 'make the widget name clearer',
       parent: { id: 'F5' },
       assignee: KIRIN,
       shippedIn: { version: '1.2.3', tag: 'v1.2.3', at: AT },
-      suggestedLane: 'review',
       blocked: { on: 'external', reason: 'waiting on vendor', since: AT },
       ask: { text: 'rename it please', source: 'chat://1' },
       clarifications: [{ text: 'and the docs too', source: 'chat://2', at: AT, by: { kind: 'owner' } }],
@@ -423,7 +381,7 @@ describe('renderCard', () => {
       progress: { now: 'renaming', doneSoFar: '- the type', next: '' },
       rollup: {
         children: 2,
-        byCategory: { backlog: 1, active: 1, review: 0, shipped: 0, verify: 0, closed: 0 },
+        byCategory: { backlog: 1, active: 1, shipped: 0, verify: 0, closed: 0 },
         active: 1,
         lastTouchedAt: null,
       },
@@ -446,33 +404,31 @@ describe('renderCard', () => {
         { ferret: DENISHA, id: 'A2' },
       ],
       history: [
-        event({ seq: 1, type: 'created', laneId: 'todo' }),
-        event({ seq: 2, type: 'moved', from: 'todo', to: 'implement', backward: false, reason: null }),
-        event({ seq: 3, type: 'note', text: 'started', actor: { kind: 'owner' } }),
-        event({ seq: 4, type: 'note', text: 'from chat', actor: { kind: 'owner' } }),
-        event({ seq: 5, type: 'blocked', reason: 'vendor', actor: { kind: 'daemon' } }),
-        event({ seq: 6, type: 'note', text: 'checked', actor: { kind: 'owner', via: 'admin-token' } }),
+        event({ seq: 1, type: 'created', laneId: 'new' }),
+        event({ seq: 2, type: 'note', text: 'started', actor: { kind: 'owner' } }),
+        event({ seq: 3, type: 'note', text: 'from chat', actor: { kind: 'owner' } }),
+        event({ seq: 4, type: 'blocked', reason: 'vendor', actor: { kind: 'daemon' } }),
+        event({ seq: 5, type: 'note', text: 'checked', actor: { kind: 'owner', via: 'admin-token' } }),
       ],
     });
 
   const child = (id: string, laneId: string) =>
-    boardTask({ id, title: `Child ${id}`, laneId, parent: { id: 'F7' }, activity: 'active' });
+    boardTask({ id, title: `Child ${id}`, laneId: laneId as never, parent: { id: 'F7' }, activity: 'active' });
 
   it('should print the face, the ask, then every section the task has', () => {
     // Act
-    const text = renderTask(full(), lanes, [child('F11', 'implement'), child('F12', 'todo')], names);
+    const text = renderTask(full(), [child('F11', 'doing'), child('F12', 'new')], names);
 
     // Assert
     const lines = text.split('\n');
-    should(lines.slice(0, 9)).eql([
+    should(lines.slice(0, 8)).eql([
       '&F7  Rename the widget  [feature]',
-      'lane      Implement  ·  blocked  ·  workflow design-first',
+      'lane      Doing  ·  blocked',
       'who       denisha→kirin',
       `project   ${FERRETRY_ID}`,
       'summary   make the widget name clearer',
       'parent    &F5',
       'shipped   1.2.3',
-      'suggests  Review/CI',
       'blocked   waiting on vendor',
     ]);
     should(lines).containEql('Ask').and.containEql('  rename it please').and.containEql('  — chat://1');
@@ -489,17 +445,17 @@ describe('renderCard', () => {
 
   it('should list the children with their lane and activity under a roll-up heading', () => {
     // Act
-    const lines = renderTask(full(), lanes, [child('F11', 'implement'), child('F12', 'todo')], names).split('\n');
+    const lines = renderTask(full(), [child('F11', 'doing'), child('F12', 'new')], names).split('\n');
 
     // Assert
     should(lines).containEql('Children — 2 children, 1 active');
-    should(lines).containEql('  &F11  Child F11  (Implement, active)');
-    should(lines).containEql('  &F12  Child F12  (Todo, active)');
+    should(lines).containEql('  &F11  Child F11  (Doing, active)');
+    should(lines).containEql('  &F12  Child F12  (New, active)');
   });
 
   it('should say children are not on this board when the roll-up counts some that were not fetched', () => {
     // Act
-    const lines = renderTask(full(), lanes, [], names).split('\n');
+    const lines = renderTask(full(), [], names).split('\n');
 
     // Assert
     should(lines).containEql('Children — 2 children, 1 active').and.containEql('  not on this board');
@@ -507,7 +463,7 @@ describe('renderCard', () => {
 
   it('should show children even when the roll-up says none', () => {
     // Act
-    const lines = renderTask(boardTask(), lanes, [child('F11', 'todo')], names).split('\n');
+    const lines = renderTask(boardTask(), [child('F11', 'new')], names).split('\n');
 
     // Assert
     should(lines).containEql('Children — 0 children, 0 active');
@@ -515,7 +471,7 @@ describe('renderCard', () => {
 
   it('should print the Progress parts right after the header lines and before the Ask, skipping an empty part', () => {
     // Act
-    const lines = renderTask(full(), lanes, [], names).split('\n');
+    const lines = renderTask(full(), [], names).split('\n');
 
     // Assert
     const progress = lines.indexOf('Progress');
@@ -533,8 +489,8 @@ describe('renderCard', () => {
 
   it('should leave Progress out for a task with none, or with every part empty', () => {
     // Act
-    const none = renderTask(boardTask(), lanes, [], names);
-    const empty = renderTask(boardTask({ progress: { now: '', doneSoFar: ' ', next: '' } }), lanes, [], names);
+    const none = renderTask(boardTask(), [], names);
+    const empty = renderTask(boardTask({ progress: { now: '', doneSoFar: ' ', next: '' } }), [], names);
 
     // Assert
     should(none).not.match(/Progress/u);
@@ -543,7 +499,7 @@ describe('renderCard', () => {
 
   it('should leave How to test out for a task without one', () => {
     // Act
-    const text = renderTask(boardTask(), lanes, [], names);
+    const text = renderTask(boardTask(), [], names);
 
     // Assert
     should(text).not.match(/How to test/u);
@@ -551,7 +507,7 @@ describe('renderCard', () => {
 
   it('should leave the children section out for a task with none', () => {
     // Act
-    const text = renderTask(boardTask(), lanes, [], names);
+    const text = renderTask(boardTask(), [], names);
 
     // Assert
     should(text).not.match(/Children/u);
@@ -559,7 +515,7 @@ describe('renderCard', () => {
 
   it('should mark each dependency waiting, done or overridden, and list what it blocks', () => {
     // Act
-    const lines = renderTask(full(), lanes, [], names).split('\n');
+    const lines = renderTask(full(), [], names).split('\n');
 
     // Assert
     should(lines).containEql('Depends on');
@@ -571,7 +527,7 @@ describe('renderCard', () => {
 
   it('should list the links, the files and the agendas that carry the task', () => {
     // Act
-    const lines = renderTask(full(), lanes, [], names).split('\n');
+    const lines = renderTask(full(), [], names).split('\n');
 
     // Assert
     should(lines).containEql('Links');
@@ -587,7 +543,7 @@ describe('renderCard', () => {
 
   it('should list the open agendas without a waiting line', () => {
     // Act
-    const lines = renderTask(boardTask({ openAsks: [{ ferret: DENISHA, id: 'A1' }] }), lanes, [], names).split('\n');
+    const lines = renderTask(boardTask({ openAsks: [{ ferret: DENISHA, id: 'A1' }] }), [], names).split('\n');
 
     // Assert
     should(lines).containEql('  ^A1');
@@ -596,88 +552,17 @@ describe('renderCard', () => {
 
   it('should print the history with each actor named', () => {
     // Act
-    const lines = renderTask(full(), lanes, [], names).split('\n');
+    const lines = renderTask(full(), [], names).split('\n');
 
     // Assert
     should(lines).containEql('History');
-    should(lines).containEql(`    1  ${AT}  denisha  created in Todo`);
-    should(lines).containEql(`    2  ${AT}  denisha  moved Todo → Implement`);
-    should(lines).containEql(`    3  ${AT}  owner  note: started`);
-    should(lines).containEql(`    4  ${AT}  owner  note: from chat`);
-    should(lines).containEql(`    5  ${AT}  daemon  blocked: vendor`);
+    should(lines).containEql(`    1  ${AT}  denisha  created in New`);
+    should(lines).containEql(`    2  ${AT}  owner  note: started`);
+    should(lines).containEql(`    3  ${AT}  owner  note: from chat`);
+    should(lines).containEql(`    4  ${AT}  daemon  blocked: vendor`);
     // The admin token is said for what it is: never "owner".
     should(lines).containEql(
-      `    6  ${AT}  the admin token (the owner at this machine, or a ferret without its own credential)  note: checked`,
-    );
-  });
-
-  it('should print a daemon act as "daemon via <ferret>" when it carries the ferret that caused it', () => {
-    // Arrange
-    const caused = boardTask({
-      history: [
-        event({ seq: 1, type: 'created', laneId: 'todo', actor: { kind: 'daemon', ferret: DENISHA } }),
-        event({
-          seq: 2,
-          type: 'moved',
-          from: 'todo',
-          to: 'implement',
-          backward: false,
-          reason: 'the session started on it',
-          auto: true,
-          trigger: 'work.started',
-          actor: { kind: 'daemon', ferret: KIRIN },
-        }),
-        event({ seq: 3, type: 'note', text: 'unnamed', actor: { kind: 'daemon', ferret: ANON } }),
-        event({ seq: 4, type: 'note', text: 'alone', actor: { kind: 'daemon' } }),
-      ],
-    });
-
-    // Act
-    const lines = renderTask(caused, lanes, [], names).split('\n');
-
-    // Assert
-    should(lines).containEql(`    1  ${AT}  daemon via denisha  created in Todo`);
-    should(lines).containEql(
-      `    2  ${AT}  daemon via kirin  moved Todo → Implement (auto, work.started): the session started on it`,
-    );
-    // A ferret the directory does not know reads by its session id; a daemon act nobody caused stays plain.
-    should(lines).containEql(`    3  ${AT}  daemon via ${ANON}  note: unnamed`);
-    should(lines).containEql(`    4  ${AT}  daemon  note: alone`);
-  });
-
-  it('should print a reported trigger as by its reporter, the admin token said for what it is', () => {
-    // Arrange
-    const moved = { type: 'moved', from: 'todo', to: 'implement', backward: false, reason: 'deployed', auto: true };
-    const reported = boardTask({
-      history: [
-        event({ seq: 1, type: 'created', laneId: 'todo' }),
-        event({
-          ...moved,
-          seq: 2,
-          trigger: 'deploy.done',
-          actor: { kind: 'daemon' },
-          reportedBy: { kind: 'ferret', name: DENISHA, ferret: DENISHA },
-        }),
-        event({
-          ...moved,
-          seq: 3,
-          from: 'implement',
-          to: 'todo',
-          backward: true,
-          trigger: 'pr.review_approved',
-          actor: { kind: 'daemon' },
-          reportedBy: { kind: 'owner', via: 'admin-token' },
-        }),
-      ],
-    });
-
-    // Act
-    const lines = renderTask(reported, lanes, [], names).split('\n');
-
-    // Assert
-    should(lines).containEql(`    2  ${AT}  denisha  reported deploy.done → moved Todo → Implement: deployed`);
-    should(lines).containEql(
-      `    3  ${AT}  the admin token (the owner at this machine, or a ferret without its own credential)  reported pr.review_approved → moved back Implement → Todo: deployed`,
+      `    5  ${AT}  the admin token (the owner at this machine, or a ferret without its own credential)  note: checked`,
     );
   });
 
@@ -686,11 +571,11 @@ describe('renderCard', () => {
     const dropped = boardTask({ dropped: { reason: 'superseded', at: AT } });
 
     // Act
-    const text = renderTask(dropped, lanes, [], names);
+    const text = renderTask(dropped, [], names);
 
     // Assert
     const lines = text.split('\n');
-    should(lines[1]).equal('lane      Todo  ·  dropped  ·  workflow quick');
+    should(lines[1]).equal('lane      New  ·  dropped');
     should(lines).containEql('dropped   superseded');
     for (const absent of [
       'summary',
@@ -715,33 +600,23 @@ describe('renderCard', () => {
 
   it('should print every id as &F… and never as #F…', () => {
     // Act
-    const text = renderTask(full(), lanes, [child('F11', 'todo')], names);
+    const text = renderTask(full(), [child('F11', 'new')], names);
 
     // Assert
     should(text).not.match(/#F\d/u);
     should(text).match(/&F7\b/u);
-  });
-
-  it('should name lanes by id when the project has no lane set', () => {
-    // Act
-    const text = renderTask(boardTask({ laneId: 'implement' }), null, [], names);
-
-    // Assert
-    should(text.split('\n')[1]).startWith('lane      implement');
   });
 });
 
 describe('renderActed', () => {
   const verbs: readonly (readonly [BoardVerb, string])[] = [
     ['create', 'created'],
-    ['move', 'moved'],
     ['focus', 'is now your focus'],
     ['block', 'blocked'],
     ['unblock', 'unblocked'],
     ['depend', 'dependency recorded'],
     ['undepend', 'dependency removed'],
     ['drop', 'dropped'],
-    ['reopen', 'reopened'],
     ['clarify', 'clarified'],
     ['link', 'linked'],
     ['assign', 'assigned'],
@@ -759,24 +634,12 @@ describe('renderActed', () => {
       // Act
       const line = renderActed(
         verb,
-        boardTask({ id: 'F1', laneId: 'review', assignee: KIRIN, activity: 'active' }),
-        lanes,
+        boardTask({ id: 'F1', laneId: 'built', assignee: KIRIN, activity: 'active' }),
         names,
       );
 
       // Assert
-      should(line).equal(`&F1 ${past} — Review/CI, denisha→kirin, active`);
+      should(line).equal(`&F1 ${past} — Built, denisha→kirin, active`);
     });
   }
-
-  it('should show the lane id when the lane set is unknown, and never a waiting state', () => {
-    // Arrange
-    const ask = [{ ferret: DENISHA, id: 'A1' }];
-
-    // Act
-    const line = renderActed('note', boardTask({ openAsks: ask }), null, names);
-
-    // Assert
-    should(line).equal('&F1 noted — todo, denisha, idle');
-  });
 });

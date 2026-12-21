@@ -8,7 +8,7 @@ import should from 'should';
 import { SELF_CALLER, requestDigest } from '@ferretry/kernel/worker-db';
 import type { Instant } from '@ferretry/std';
 import type { Archivable } from '@ferretry/kernel/contract';
-import type { TaskId } from '../../../contract/index.ts';
+import type { TaskId, WorkLaneId } from '../../../contract/index.ts';
 import { SqliteFerretFocus } from '../../../daemon/adapters/store/focus-store.ts';
 import {
   ADVANCE_MARK_SQL,
@@ -22,7 +22,7 @@ import {
   SqliteRetentionStore,
 } from '../../../daemon/adapters/store/retention-db.ts';
 import { archiveStepsOnFerretArchive, boardTaskArchivable } from '../../../daemon/lib/retention/index.ts';
-import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
+import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
 import { boardTask } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 
@@ -407,7 +407,7 @@ describe('a task that comes back (B4 fix1: H1)', () => {
                 text: note,
               },
             ];
-      return { task: { ...task, laneId, history }, result: null };
+      return { task: { ...task, laneId: laneId as WorkLaneId, history }, result: null };
     });
 
   it('should show a card again when a write reopens it, refuse to remove its history and keep its notes', async () => {

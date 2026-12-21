@@ -5,7 +5,7 @@ import { BoardService } from '../../../daemon/lib/board/service.ts';
 import { workJoinRead } from '../../../daemon/work-join-wiring.ts';
 import { workJoinRoutes } from '../../../daemon/routes/work-join.ts';
 import { boardDbRig, type BoardDbRig } from '../../support/board-db-rig.ts';
-import { OTHER_PROJECT, FakeLanes, MACHINE, PROJECT, oldQuickLanes, world } from '../../support/board.ts';
+import { OTHER_PROJECT, MACHINE, PROJECT, world, FakeProjects } from '../../support/board.ts';
 import { JOIN_AT, joinTask, joinGreen } from '../../support/join.ts';
 
 const rigs: BoardDbRig[] = [];
@@ -16,11 +16,11 @@ async function stored(tasks: readonly Task[], roles: readonly RoundRole[] = []) 
   const rig = await boardDbRig();
   rigs.push(rig);
   for (const task of tasks) await rig.store.write(task.id, async () => ({ task, result: null }));
-  const lanes = new FakeLanes(new Map([[PROJECT, oldQuickLanes()]]));
-  const service = new BoardService({ ...world({ lanes }), store: rig.store });
+  const projects = new FakeProjects();
+  const service = new BoardService({ ...world({ projects }), store: rig.store });
   const reader = workJoinRead({
     store: rig.store,
-    lanes,
+    projects,
     machineId: () => MACHINE,
     now: () => JOIN_AT,
     running: async () => new Set(['worker', 'round-reviewer']),
@@ -65,7 +65,7 @@ describe('join preview over real board.sqlite', () => {
     const { rig, reader } = await stored([
       joinTask('F1'),
       joinTask('F3', { stage: 'spec' }, { dependsOn: [{ task: { id: 'F1' }, until: 'shipped' }] }),
-      joinTask('F4', {}, { work: undefined, laneId: 'closed', parent: { id: 'F3' } }),
+      joinTask('F4', {}, { work: undefined, laneId: 'done', parent: { id: 'F3' } }),
     ]);
     const version = await rig.store.version();
     const report = await reader.read('F3');

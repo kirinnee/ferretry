@@ -258,18 +258,6 @@ describe('WorkController.stage', () => {
     should(output.lines[0]).match(/&F7 is at spec/u);
   });
 
-  it('should say the stage it asked for when the answer carries none, and the lane when it does', async () => {
-    // Arrange
-    const { gateway, output, work } = controller();
-    gateway.answer = { ...moveOf(undefined), card: { ...moveOf(undefined).card, lane: 'ready' } };
-
-    // Act
-    await work.stage('F7', 'work', STAGE_FLAGS);
-
-    // Assert
-    should(output.lines[0]).eql('&F7 is at work (lane ready)');
-  });
-
   it('should record a clear discovery from --clear and --settle, and settle alone', async () => {
     // Arrange
     const { gateway, work } = controller();

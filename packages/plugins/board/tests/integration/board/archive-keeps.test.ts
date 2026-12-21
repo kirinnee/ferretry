@@ -15,8 +15,7 @@ import { type BoardTaskSnapshot, boardArchiveKeeps } from '../../../daemon/adapt
 import { BoardPort, type Task, CardCreateRequestSchema } from '../../../contract/index.ts';
 import daemon from '../../../daemon/index.ts';
 import manifest from '../../../manifest.ts';
-import type { LaneSets } from '../../../daemon/lib/board/index.ts';
-import { boardTask, lanes, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
+import { boardTask, OTHER_PROJECT } from '../../support/board.ts';
 import { boardTestDb } from '../../support/board-db-rig.ts';
 
 /**
@@ -40,8 +39,8 @@ const ferretsOffering = definePlugin({
   hooks: { offers: [{ hook: ArchiveKeeps }] },
 });
 
-const snapshotOf = (tasks: readonly Task[], laneSets: LaneSets = new Map([[PROJECT, lanes()]])): BoardTaskSnapshot => ({
-  snapshot: async () => ({ cards: tasks, laneSets }),
+const snapshotOf = (tasks: readonly Task[]): BoardTaskSnapshot => ({
+  snapshot: async () => ({ cards: tasks }),
 });
 
 const answer = async (board: BoardTaskSnapshot): Promise<readonly ArchiveTaskStanding[]> => {
@@ -155,17 +154,6 @@ describe('AK-B Board answers the archive: every card, as today read it', () => {
       },
     };
     await expect(answer(broken)).rejects.toThrow('the cards file is damaged');
-  });
-
-  test('AK-B6 each ask reads the board afresh: a card that closes after one pass stops keeping its ferret at the next', async () => {
-    let tasks: readonly Task[] = [boardTask({ id: 'F1', owner: 'lead', laneId: 'implement' })];
-    const board: BoardTaskSnapshot = {
-      snapshot: async () => ({ cards: tasks, laneSets: new Map([[PROJECT, lanes()]]) }),
-    };
-    const source = boardArchiveKeeps(board) as Extract<ArchiveKeepSource, { kind: 'board' }>;
-    expect((await source.cards()).map(keptToday)).toEqual([true]);
-    tasks = [boardTask({ id: 'F1', owner: 'lead', laneId: 'closed' })];
-    expect((await source.cards()).map(keptToday)).toEqual([false]);
   });
 });
 

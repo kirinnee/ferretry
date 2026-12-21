@@ -1,5 +1,4 @@
 import { describe, it } from 'bun:test';
-import { LANE_TEMPLATES, type LaneSet } from '../../../daemon/lib/lanes/index.ts';
 import type { ProjectInfo, RegisterProjectRequest } from '@ferretry/plugin-projects/contract';
 import { type BoardProjectId, UNFILED_PROJECT_ID } from '../../../contract/index.ts';
 import should from 'should';
@@ -11,7 +10,7 @@ import {
   type RepositoryLocation,
   FerretBoardResolver,
   type FerretProjectFacts,
-} from '../../../daemon/lib/lanes/index.ts';
+} from '../../../daemon/lib/projects/index.ts';
 import { FERRETRY_ID, project } from './support.ts';
 
 const HOME = '/home/owner';
@@ -39,14 +38,6 @@ const REPOSITORIES: Readonly<Record<string, RepositoryLocation>> = {
   '/srv/elsewhere': { commonDirectory: '/srv/elsewhere/.git', root: '/srv/elsewhere' },
   '/tmp/try': { commonDirectory: '/tmp/try/.git', root: '/tmp/try' },
 };
-
-const laneSet = (projectId: string): LaneSet => ({
-  projectId: projectId as BoardProjectId,
-  version: 1,
-  confirmedBy: null,
-  proposedBy: 'lead',
-  ...LANE_TEMPLATES.pr,
-});
 
 /** Lets every other waiting promise run, so an unserialized pair would interleave here. */
 const yieldTurn = async (): Promise<void> => {
@@ -94,35 +85,19 @@ class Serial {
   }
 }
 
-const harness = (
-  sessions: Readonly<Record<string, FerretProjectFacts>>,
-  options: { readonly lanes?: Map<string, LaneSet>; readonly propose?: boolean } = {},
-) => {
+const harness = (sessions: Readonly<Record<string, FerretProjectFacts>>) => {
   const registry = new Registry();
-  const lanes = options.lanes ?? new Map<string, LaneSet>();
-  const proposals: { projectId: string; ferretId: string }[] = [];
   const stamps: { ferretId: string; projectId: string }[] = [];
   const serial = new Serial();
   const adoption = new ProjectAdoption({
     ferrets: { read: async id => sessions[id] ?? null },
     repositories: { locate: async folder => REPOSITORIES[folder] ?? null },
     registry,
-    lanes: { laneSet: async projectId => lanes.get(projectId) ?? null },
-    proposer: {
-      propose: async (projectId, ferretId) => {
-        proposals.push({ projectId, ferretId });
-        await yieldTurn();
-        if (options.propose === false) return null;
-        const proposed = laneSet(projectId);
-        lanes.set(projectId, proposed);
-        return proposed;
-      },
-    },
     stamp: { stamp: async (ferretId, projectId) => void stamps.push({ ferretId, projectId }) },
     places: async () => PLACES,
     serial,
   });
-  return { adoption, proposals, registry, serial, stamps };
+  return { adoption, registry, serial, stamps };
 };
 
 describe('expanding the project roots', () => {
@@ -161,18 +136,17 @@ describe('which repository root may be registered', () => {
 });
 
 describe('adopting a ferret’s repository', () => {
-  it('should register the repository, propose its lanes as the proposer and move the ferret onto its board', async () => {
+  it('should register the repository and move the ferret onto its board', async () => {
     // Arrange
-    const { adoption, proposals, registry, stamps } = harness({ ferret: { folder: '/home/owner/Workspace/notes' } });
+    const { adoption, registry, stamps } = harness({ ferret: { folder: '/home/owner/Workspace/notes' } });
 
     // Act
-    const adopted = await adoption.adopt('ferret', 'lead');
+    const adopted = await adoption.adopt('ferret');
 
     // Assert
     const projectId = registry.projects[0]?.id;
     should(registry.requests).eql([{ kind: 'confirmed-discovery', path: '/home/owner/Workspace/notes' }]);
-    should(adopted).eql({ projectId, proposed: true });
-    should(proposals).eql([{ projectId, ferretId: 'lead' }]);
+    should(adopted).eql({ projectId });
     should(stamps).eql([{ ferretId: 'ferret', projectId }]);
   });
 
@@ -188,13 +162,11 @@ describe('adopting a ferret’s repository', () => {
     should(serial.keys).eql(['project-adoption:/home/owner/Workspace/notes/.git']);
   });
 
-  it('should take a registered project that already has lanes without proposing again', async () => {
+  it('should take a project that is already registered', async () => {
     // Arrange
-    const lanes = new Map([[FERRETRY_ID, laneSet(FERRETRY_ID)]]);
-    const { adoption, proposals, registry, stamps } = harness(
-      { ferret: { folder: '/home/owner/Workspace/ferretry', projectId: UNFILED_PROJECT_ID } },
-      { lanes },
-    );
+    const { adoption, registry, stamps } = harness({
+      ferret: { folder: '/home/owner/Workspace/ferretry', projectId: UNFILED_PROJECT_ID },
+    });
     registry.projects.push(
       project(FERRETRY_ID, '/home/owner/Workspace/ferretry', '/home/owner/Workspace/ferretry/.git'),
     );
@@ -203,14 +175,13 @@ describe('adopting a ferret’s repository', () => {
     const adopted = await adoption.adopt('ferret');
 
     // Assert
-    should(adopted).eql({ projectId: FERRETRY_ID, proposed: false });
-    should(proposals).be.empty();
+    should(adopted).eql({ projectId: FERRETRY_ID });
     should(stamps).eql([{ ferretId: 'ferret', projectId: FERRETRY_ID }]);
   });
 
-  it('should make one project and one proposal for two ferrets in the same repository at once', async () => {
+  it('should make one project for two ferrets in the same repository at once for two ferrets in the same repository at once', async () => {
     // Arrange
-    const { adoption, proposals, registry, stamps } = harness({
+    const { adoption, registry, stamps } = harness({
       first: { folder: '/home/owner/Workspace/notes' },
       second: { folder: '/home/owner/Workspace/notes-fix' },
     });
@@ -220,26 +191,8 @@ describe('adopting a ferret’s repository', () => {
 
     // Assert
     should(registry.projects).have.length(1);
-    should(proposals).have.length(1);
     should(first?.projectId).equal(second?.projectId);
-    should([first?.proposed, second?.proposed]).eql([true, false]);
     should(stamps.map(stamp => stamp.ferretId)).eql(['first', 'second']);
-  });
-
-  it('should leave the ferret Unfiled when no lanes could be proposed', async () => {
-    // Arrange
-    const { adoption, registry, stamps } = harness(
-      { ferret: { folder: '/home/owner/Workspace/notes' } },
-      { propose: false },
-    );
-
-    // Act
-    const adopted = await adoption.adopt('ferret');
-
-    // Assert
-    should(adopted).equal(null);
-    should(registry.projects).have.length(1);
-    should(stamps).be.empty();
   });
 
   it.each([
@@ -309,7 +262,7 @@ describe('re-resolving the board of an Unfiled card’s ferret (FerretBoardResol
 
   it('should make one project when two of its ferrets are re-resolved at once', async () => {
     // Arrange
-    const { resolver, registry, proposals } = resolverOver({
+    const { resolver, registry } = resolverOver({
       left: { folder: '/home/owner/Workspace/notes' },
       right: { folder: '/home/owner/Workspace/notes-fix' },
     });
@@ -320,6 +273,5 @@ describe('re-resolving the board of an Unfiled card’s ferret (FerretBoardResol
     // Assert
     should(left).equal(right);
     should(registry.projects).have.length(1);
-    should(proposals).have.length(1);
   });
 });

@@ -17,7 +17,7 @@ import { parseWorkName } from '../../../app/lib/task-name.ts';
 import { boardTaskPath, boardPath, taskPagePath, projectLanesPath } from '../../../app/lib/paths.ts';
 import { BoardFilterSheet } from '../../../app/views/board-filters.tsx';
 import { TaskName } from '../../../app/views/task-name.tsx';
-import { boardTask, COUNTS, laneSetFor, PROJECT } from '../app/board-support.ts';
+import { boardTask, COUNTS, PROJECT } from '../app/board-support.ts';
 
 const LEAD = 'mvuc7tsf-0c3d50df';
 
@@ -47,13 +47,13 @@ const daemon: PluginClient = {
               ? entry.parent?.id === asked.parent
               : (asked.ferrets ?? '').split(',').includes(entry.owner),
         );
-        return { v: 1, tasks, next: null, version: 1, category: null, laneSet: laneSetFor() };
+        return { v: 1, tasks, next: null, version: 1, category: null };
       }
       case 'GET /v1/board/counts':
         return { counts: COUNTS, lanes: {}, version: 1, quarantined: [] };
       case 'GET /v1/board/projects':
         return {
-          projects: [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry', laneSet: laneSetFor() }],
+          projects: [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry' }],
           current: null,
         };
       case 'GET /v1/board/ids':
@@ -61,7 +61,7 @@ const daemon: PluginClient = {
       case 'GET /v1/board/tasks/:taskId': {
         const found = TASKS.find(entry => entry.id === init?.params?.taskId);
         if (found === undefined) throw Object.assign(new Error('no such card'), { status: 404 });
-        return { card: found, laneSet: laneSetFor() };
+        return { card: found };
       }
       case 'GET /v1/ferrets':
         return [{ id: LEAD, name: 'denisha' }];
@@ -211,7 +211,7 @@ describe('the app half the shell builds', () => {
   });
 
   it('S-0298 feature board: a &F12 reference links the card by its title, and the card ask names it with no button', async () => {
-    expect(Object.keys(half?.renderers ?? {}).sort()).toEqual(['ask:card', 'reference:&', 'reference:&board']);
+    expect(Object.keys(half?.renderers ?? {}).sort()).toEqual(['reference:&', 'reference:&board']);
     const reference = await draw<RendererProps>(
       half?.renderers['reference:&'],
       { value: '&F1' },
@@ -228,15 +228,6 @@ describe('the app half the shell builds', () => {
     expect(globalThis.location.pathname).toBe(taskPagePath('F1'));
     globalThis.history.replaceState(null, '', before);
     await view?.unmount();
-
-    const ask = await draw<RendererProps>(
-      half?.renderers['ask:card'],
-      { value: { card: 'F1' } },
-      node => (node.textContent ?? '').includes('Fix the scroller'),
-      'the card ask with its title',
-    );
-    expect(ask.querySelector('[data-ask-card="F1"] a')?.textContent).toBe('&F1');
-    expect(ask.querySelector('button')).toBeNull();
   });
 
   it('S-0298 feature board: a card or board block of a chat draws the real card and its lane, named by the ferret', async () => {
@@ -277,7 +268,7 @@ describe('the app half the shell builds', () => {
         if (route === 'GET /v1/board/tasks/:taskId') {
           const found = TASKS.find(entry => entry.id === init?.params?.taskId);
           if (found === undefined) throw Object.assign(new Error('refused'), { status: 403 });
-          return { card: found, laneSet: laneSetFor() };
+          return { card: found };
         }
         throw new Error(`no route ${route}`);
       },

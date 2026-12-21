@@ -156,7 +156,6 @@ describe('specView: where the yes stands is the daemon’s answer, the history i
   });
 
   it('is null for a task with no spec yet, and words an approved spec the history never saw', () => {
-    expect(specView({ work: undefined, history: [CREATED] as never }, null, NOW)).toBeNull();
     expect(specView({ work: { kind: 'make', stage: 'triage' }, history: [CREATED] as never }, null, NOW)).toBeNull();
     const lonely = specView(
       specTask(

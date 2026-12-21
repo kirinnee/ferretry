@@ -9,7 +9,7 @@ import should from 'should';
 import type { Task, TaskId, WorkBlock } from '../../../contract/index.ts';
 import { WorkUnitsRead } from '../../../daemon/lib/work/units-read.ts';
 import { WorkTrainsRead } from '../../../daemon/lib/work/trains-read.ts';
-import { FakeLanes, MACHINE, NOW } from '../../support/board.ts';
+import { FakeProjects, MACHINE, NOW } from '../../support/board.ts';
 import { HandOverSender } from '../../../daemon/adapters/hand-over-send.ts';
 import { workPlanner } from '../../../daemon/work-wiring.ts';
 import { child, clock, disposeRigs, roster, stored, top, world } from '../../support/work-dispatch-world.ts';
@@ -607,7 +607,7 @@ it.each(['off', 'on'] as const)(
     const units = await new WorkUnitsRead({ store: w.rig.store, now: () => clock.now }).read();
     const trains = await new WorkTrainsRead({
       store: w.rig.store,
-      lanes: new FakeLanes(),
+      projects: new FakeProjects(),
       machineId: () => MACHINE,
       now: () => clock.now,
     }).read();

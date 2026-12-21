@@ -7,7 +7,7 @@ import {
   KeptRepositories,
   MAX_KEPT_FOLDERS,
   type ProjectRegistry,
-} from '../../../daemon/lib/lanes/index.ts';
+} from '../../../daemon/lib/projects/index.ts';
 import { OwnerAsksByProject } from '../../../daemon/lib/board/index.ts';
 import { DOCS_ID, FERRETRY_ID, project } from './support.ts';
 

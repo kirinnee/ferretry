@@ -4,8 +4,7 @@ import { BoardController } from '../../../cli/lib/board-controller.ts';
 import { extrasOf, ownFerretOf } from '../../../cli/lib/context.ts';
 import { ClientBoardGateway } from '../../../cli/lib/gateway.ts';
 import type { BoardGateway, BoardOutput, TextFiles } from '../../../cli/lib/ports.ts';
-import { response } from './fixtures.ts';
-import { listing } from './lane-fixtures.ts';
+import { listing, response } from './fixtures.ts';
 
 const PR = 'https://github.com/o/r/pull/1';
 

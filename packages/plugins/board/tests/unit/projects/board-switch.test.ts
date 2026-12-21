@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { BoardSwitch } from '../../../contract/index.ts';
-import { BoardSwitchService, type BoardSwitchStore, switchOf } from '../../../daemon/lib/lanes/index.ts';
+import { BoardSwitchService, type BoardSwitchStore, switchOf } from '../../../daemon/lib/projects/index.ts';
 import { DOCS_ID, FERRETRY_ID } from './support.ts';
 
 class MemoryStore implements BoardSwitchStore {

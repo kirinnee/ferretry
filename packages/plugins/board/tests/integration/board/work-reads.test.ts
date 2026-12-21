@@ -15,7 +15,7 @@ import {
 import { BoardError, BoardIndex, BoardService, FindViews } from '../../../daemon/lib/board/index.ts';
 import { FindReader } from '../../../daemon/find/index.ts';
 import { effectiveTopicOf } from '../../../daemon/lib/work/view-facts.ts';
-import { FakeLanes, MACHINE, PROJECT, world } from '../../support/board.ts';
+import { MACHINE, PROJECT, world, FakeProjects } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
 
@@ -34,12 +34,11 @@ const QUOTED = '- "a"\n'.repeat(5461);
 const open = async () => {
   const rig = await boardDbRig();
   rigs.push(rig);
-  const ports = world({ store: rig.store as never, lanes: new FakeLanes() });
+  const ports = world({ store: rig.store as never, projects: new FakeProjects() });
   const service = new BoardService(ports);
-  const views = new FindViews({ ...ports, store: rig.store }, async projects => await service.laneSetsFor(projects));
+  const views = new FindViews({ ...ports, store: rig.store });
   const find = new FindReader({
     store: rig.store,
-    laneSetOf: async project => (await service.laneSetsFor([project])).get(project) ?? null,
     viewsOf: async tasks => await views.viewsOf(tasks),
   });
   const seed = async (task: Task) => await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));

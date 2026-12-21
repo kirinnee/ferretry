@@ -44,8 +44,8 @@ describe('fy board history', () => {
     };
     const { lines } = await run(page, flags());
     expect(lines).toEqual([
-      `${AT} &F2 title of F2: created in todo`,
-      '2026-12-18T09:00:00.000Z &F1 title of F1: created in todo',
+      `${AT} &F2 title of F2: created in new`,
+      '2026-12-18T09:00:00.000Z &F1 title of F1: created in new',
     ]);
   });
 

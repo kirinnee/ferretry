@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { type TaskEvent, applyEvent, describeTaskEvent, readWorkSpec, NO_FACTS } from '../../../contract/index.ts';
+import { type TaskEvent, describeTaskEvent, readWorkSpec } from '../../../contract/index.ts';
 import { boardTask, taskResponse } from '../cli/fixtures.ts';
 
 const base = { seq: 1, at: '2026-12-19T00:00:00.000Z', actor: { kind: 'owner' } } as const;
@@ -22,7 +22,7 @@ describe('the spec events read in words', () => {
       words: 'sqlite',
       stopped: [],
       retriage: [],
-      lane: 'todo',
+      lane: 'spec',
     } as TaskEvent;
 
     should(describeTaskEvent(written, lane, name)).equal('spec version 1 written (needs no yes)');
@@ -30,24 +30,6 @@ describe('the spec events read in words', () => {
     should(describeTaskEvent(approved, lane, name)).equal('spec version 1 approved with no yes needed');
     should(describeTaskEvent(byOwner, lane, name)).equal('spec version 2 approved by the owner');
     should(describeTaskEvent(changed, lane, name)).equal('spec version 1 superseded by version 2: sqlite');
-  });
-
-  it('should land the lane of a change of mind in the facts, and leave the facts of a written or approved spec alone', () => {
-    const facts = NO_FACTS;
-    const changed = {
-      ...base,
-      type: 'superseded',
-      fromVersion: 1,
-      toVersion: 2,
-      from: 'work',
-      words: 'w',
-      stopped: [],
-      retriage: [],
-      lane: 'spec',
-    } as TaskEvent;
-
-    should(applyEvent(facts, changed).landed).eql({ laneId: 'spec', seq: 1 });
-    should(applyEvent(facts, { ...base, type: 'spec-approved', version: 1, via: 'owner' } as TaskEvent)).eql(facts);
   });
 });
 

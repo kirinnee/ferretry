@@ -384,7 +384,7 @@ describe('the board on Asks v2 applies an owner answer once', () => {
       body: { action: 'confirm', version: 1 },
       headers: { ...as('owner'), 'x-fy-request-id': 'lanes-confirm' },
     });
-    const made = await makeTask(world.host, { projectId, workflow: 'design-first', laneId: 'plan' });
+    const made = await makeTask(world.host, { projectId, laneId: 'plan' });
     await world.host.settle();
     const ask = world.openAsks().find(each => String(each.raiseKey).includes(`:${made.id}:`));
     if (ask === undefined) throw new Error('no gate ask was raised');

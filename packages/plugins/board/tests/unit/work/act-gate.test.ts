@@ -76,8 +76,6 @@ test('a continuation is checked against current project, unit, live roster and r
 
 test('dispatch compares scheduling facts independent of point-read spec text and folded history', () => {
   expect(sameDispatchTask(undefined, task())).toBe(false);
-  const bare = { ...task(), work: undefined };
-  expect(sameDispatchTask(bare, bare)).toBe(true);
   expect(sameDispatchTask({ ...task(), summary: 'new prose' }, task())).toBe(true);
   expect(sameDispatchTask({ ...task(), assignee: 'someone' }, task())).toBe(false);
 });

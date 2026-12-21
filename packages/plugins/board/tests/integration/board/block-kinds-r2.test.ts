@@ -7,8 +7,8 @@ import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import { CardActionRequestSchema, type BoardDependency, type Task, type TaskId } from '../../../contract/index.ts';
 import { BoardService } from '../../../daemon/lib/board/index.ts';
-import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
-import { boardTask, FakeLanes, world } from '../../support/board.ts';
+import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
+import { boardTask, world } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { workTask } from '../../support/work.ts';
 
@@ -35,7 +35,6 @@ const open = async (ticking = false) => {
   const service = new BoardService(
     world({
       store: rig.store as never,
-      lanes: new FakeLanes(),
       serial: new KeyedSerial(),
       ...(ticking
         ? {

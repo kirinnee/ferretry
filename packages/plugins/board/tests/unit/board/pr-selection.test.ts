@@ -7,8 +7,6 @@ import { describe, expect, it } from 'bun:test';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  type BoardProjectId,
-  type LaneSet,
   type PrLink,
   type Task,
   livePrs,
@@ -17,7 +15,6 @@ import {
   prIdentityOfUrl,
   samePr,
   PrLinkSchema,
-  tryItText,
   workSpecOf,
 } from '../../../contract/index.ts';
 import { BoardIndex } from '../../../daemon/lib/board/index.ts';
@@ -27,9 +24,8 @@ import { BoardQuerySchema, type BoardPrStateFilter } from '../../../contract/ind
 import { passesFilters } from '../../../daemon/lib/board/index.ts';
 import { NO_BOARD_FILTERS, taskMatchesQuery, toServerQuery } from '../../../app/lib/board-model.ts';
 import { boardTask as appTask } from '../app/board-support.ts';
-import { boardTask, lanes, MACHINE, NOW, PROJECT } from './support.ts';
+import { boardTask, MACHINE, NOW, PROJECT } from './support.ts';
 
-const laneSets: ReadonlyMap<BoardProjectId, LaneSet> = new Map([[PROJECT as BoardProjectId, lanes()]]);
 const prLink = (number: number, repo: string, over: Partial<PrLink> = {}): PrLink =>
   ({
     ...PrLinkSchema.parse({
@@ -84,7 +80,6 @@ describe('the merge gate reads only live PRs', () => {
     );
     const answer = mergeGateOf(ARGON, {
       index: new BoardIndex([task], MACHINE),
-      laneSets,
       unreadable: [],
       repoOrders: orders,
     });
@@ -101,8 +96,7 @@ describe('the merge gate reads only live PRs', () => {
       },
     );
     expect(
-      mergeGateOf(ARGON, { index: new BoardIndex([both], MACHINE), laneSets, unreadable: [], repoOrders: orders })
-        ?.repoWaits,
+      mergeGateOf(ARGON, { index: new BoardIndex([both], MACHINE), unreadable: [], repoOrders: orders })?.repoWaits,
     ).toEqual([{ card: { id: 'F20' }, pr: ARGON, first: ZINC }]);
   });
 
@@ -122,7 +116,7 @@ describe('the merge gate reads only live PRs', () => {
       ),
     ];
 
-    const answer = mergeGateOf(PR, { index: new BoardIndex(tasks, MACHINE), laneSets, unreadable: [] });
+    const answer = mergeGateOf(PR, { index: new BoardIndex(tasks, MACHINE), unreadable: [] });
 
     // F5 ships nothing of its own under v2, so it rides F1's unit and its open wait on F9 is the PR's.
     expect(answer?.unit).toEqual([{ id: 'F1' }, { id: 'F5' }]);
@@ -160,7 +154,7 @@ describe('the daemon and the client read a superseded task’s PRs the same way'
       view: task,
       category: undefined,
     }),
-    client: taskMatchesQuery(task, null, { ...toServerQuery(NO_BOARD_FILTERS), state: 'all', pr: filter }),
+    client: taskMatchesQuery(task, { ...toServerQuery(NO_BOARD_FILTERS), state: 'all', pr: filter }),
   });
 
   it.each(['none', 'draft', 'open', 'ci_red', 'merged', 'released'] as const)(
@@ -204,23 +198,6 @@ describe('guard: no board file reads the raw link list', () => {
     expect(files.length).toBeGreaterThan(100);
     const offenders = files.filter(path => raw.test(code(readFileSync(path, 'utf8'))));
     expect(offenders.map(path => path.slice(root.length + 1))).toEqual([]);
-  });
-});
-
-describe('the try-it guide says where the spec that stands is, not where an older version was', () => {
-  it('should leave an older version’s merged PR out of the standing, and name the PR of the version that stands', () => {
-    const old = { ...prLink(1, 'o/r', { state: 'merged', mergedAt: NOW, specVersion: 1 } as never) };
-    const now = { ...prLink(2, 'o/r', { specVersion: 2 } as never) };
-    const guide = (prs: PrLink[]) =>
-      tryItText(
-        { howToTest: 'open it', links: { prs, docs: [] }, work: { kind: 'make', stage: 'work', spec: v2 } },
-        () => 'ptr',
-        4000,
-      );
-
-    expect(guide([old])).not.toContain('pull/1');
-    expect(guide([old, now])).toContain('Not merged yet, so not shipped: https://github.com/o/r/pull/2');
-    expect(guide([old, now])).not.toContain('pull/1');
   });
 });
 
