@@ -153,7 +153,7 @@ const CLOSING_HASHES = /[ \t]+#+$/;
  * One line of a section: the original source, its words outside comments, and whether it is a fence delimiter.
  * The words and list readers skip delimiters; the source reader counts every line without interpreting its content.
  */
-interface SpecLine {
+export interface SpecLine {
   readonly text: string;
   readonly source: string;
   readonly fenced: boolean;
@@ -276,13 +276,13 @@ export const specFirstSectionWords = (markdown: string): string | undefined => {
 };
 
 /**
- * Every source line under a section, unchanged: comments, fence delimiters, indentation and blank lines all count.
- * Section boundaries use the same scanner as the words and list readers; missing sections return `undefined`.
+ * Every line under a section as the scanner classified it: the source line unchanged, its words outside comments, whether it is
+ * inside a code fence and whether it is a fence delimiter. The ONE reading of a section's raw lines: a caller that needs to know
+ * what a line is (the strict `Bound` reader) takes the scanner's classification and never classifies a line itself. Sections use
+ * the same boundaries as the words and list readers; a section named twice is one section; a missing section is `undefined`.
  */
-export const specSectionLines = (markdown: string, name: string): readonly string[] | undefined =>
-  readSectionEntries(markdown)
-    .get(name.toLowerCase())
-    ?.map(line => line.source);
+export const specSectionScan = (markdown: string, name: string): readonly SpecLine[] | undefined =>
+  readSectionEntries(markdown).get(name.toLowerCase());
 
 /**
  * The required sections this spec lacks, in template order; empty means it passes. A heading with nothing under it

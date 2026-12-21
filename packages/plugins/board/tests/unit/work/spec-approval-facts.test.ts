@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import {
   approvalInputOf,
+  boundMoved,
   boundStatedIn,
-  specBound,
   specIntent,
   specPhaseFacts,
   specTemplate,
@@ -90,8 +90,6 @@ describe('approvalInputOf: derived from the spec text', () => {
     expect(bound('- 2 hours')).toBe(false);
     expect(bound('Two rounds at most.')).toBe(false);
     expect(bound('Time: 2 hours')).toBe(true);
-    expect(specBound('## Bound\n\n- 2 hours\n')).toBe('- 2 hours');
-    expect(specBound('## Goal\n\nx\n')).toBeUndefined();
     expect(boundStatedIn('## Goal\n\nx\n')).toBe(false);
   });
   test('the bound is stated only for a find-out with a Time: line', () => {
@@ -333,6 +331,41 @@ describe('r6: a spec that does not say, asks (an unresolved undo, a new decision
       expect([probe, boundStatedIn(bound(probe)), find(probe)]).toEqual([probe, false, 'lead']);
   });
 
+  test('a fence on ANY line of the section is not bounded, even one opened after a comment (the scanner classifies it)', () => {
+    const fence = '```';
+    for (const probe of [
+      `<!-- sample --> ${fence}text\nTime: 20 minutes`,
+      `Time: 20 minutes\n<!-- sample --> ${fence}text`,
+      `<!-- a --> <!-- b --> ${fence}\nTime: 20 minutes`,
+      `<!--\nx\n--> ~~~\nTime: 20 minutes`,
+      `<!-- c --> ${fence}text\nTime: 20 minutes\n${fence}`,
+      `${fence}\nTime: 20 minutes\n${fence}`,
+      `Time: 20 minutes\n${fence}\nMoney: none\n${fence}`,
+    ])
+      expect([probe, boundStatedIn(bound(probe)), find(probe)]).toEqual([probe, false, 'lead']);
+  });
+
+  test('boundMoved: a valid cap changed or lost is a crossing; no cap before is nothing to cross; the same cap spelled again is not', () => {
+    const fence = '```';
+    const old = bound('Time: 20 minutes');
+    expect(boundMoved(old, bound('Time: 40 minutes'))).toBe(true);
+    expect(boundMoved(old, bound('Time: 20 minutes\nMoney: 5 USD'))).toBe(true);
+    expect(boundMoved(old, bound(`${fence}\nTime: 20 minutes\n${fence}`))).toBe(true);
+    expect(boundMoved(old, bound(`<!-- sample --> ${fence}text\nTime: 20 minutes`))).toBe(true);
+    expect(boundMoved(old, bound('Time: 20 minutes\nTime: 20 minutes'))).toBe(true);
+    expect(boundMoved(old, bound('as long as needed'))).toBe(true);
+    expect(boundMoved(old, '## Goal\n\nx\n')).toBe(true);
+    expect(boundMoved(old, bound('time:20MINUTES\nMoney: none'))).toBe(false);
+    expect(boundMoved(old, bound('Time: 1200 seconds'))).toBe(true);
+    expect(boundMoved(bound('Time: 1 hour'), bound('Time: 60 minutes'))).toBe(false);
+    expect(boundMoved(bound('Time: 1.5 hours'), bound('Time: 90 minutes'))).toBe(false);
+    expect(boundMoved(bound('Time: 1 hour\nMoney: 5 USD'), bound('Time: 1 hour\nMoney: 5usd'))).toBe(false);
+    // no cap before: nothing was bounded, so nothing is crossed
+    expect(boundMoved(bound('as long as needed'), bound('Time: 40 minutes'))).toBe(false);
+    expect(boundMoved(bound('as long as needed'), bound('no limit'))).toBe(false);
+    expect(boundMoved('## Goal\n\nx\n', old)).toBe(false);
+  });
+
   test('a section with no Time, or with "none" for the time, asks; a duplicate heading is one section and its lines add up', () => {
     expect(boundStatedIn(bound('Time: none\nMoney: none'))).toBe(false);
     expect(
@@ -341,10 +374,13 @@ describe('r6: a spec that does not say, asks (an unresolved undo, a new decision
     expect(
       boundStatedIn('## Goal\n\nx\n\n## Bound\n\nTime: 5 minutes\n\n## Other\n\ny\n\n## Bound\n\nMoney: none\n'),
     ).toBe(true);
-    // a comment line is not a word: the template's own hint and a note in a comment leave the form strict
-    expect(boundStatedIn(bound('<!-- the most it may use -->\nTime: 5 minutes <!-- agreed -->\nMoney: none'))).toBe(
-      true,
-    );
+    // a line that is only a comment is no word (the template's own hint stays harmless); a comment beside words is not the strict form
+    expect(boundStatedIn(bound('<!-- the most it may use -->\nTime: 5 minutes\nMoney: none'))).toBe(true);
+    expect(boundStatedIn(bound('<!--\nthe most\n-->\nTime: 5 minutes'))).toBe(true);
+    expect(boundStatedIn(bound('Time: 5 minutes <!-- agreed -->\nMoney: none'))).toBe(false);
+    expect(boundStatedIn(bound('<!-- the most --> Time: 5 minutes'))).toBe(false);
+    expect(boundStatedIn(bound('Time: 5 minutes\n<!-- start\nMoney: none -->\nMoney: none'))).toBe(true);
+    expect(boundStatedIn(bound('Time: 5 minutes <!--\nMoney: none\n-->'))).toBe(false);
     expect(boundStatedIn(bound('Time: 5 minutes\r\nMoney: none\r\n'))).toBe(true);
   });
 

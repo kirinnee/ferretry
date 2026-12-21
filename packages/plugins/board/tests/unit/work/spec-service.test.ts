@@ -698,7 +698,7 @@ describe('SpecService.supersede: what a change of mind carries over', () => {
         approved(
           record,
           { askedBy: 'agent' },
-          { stage: 'work', spec: stored1(spec(record, { Bound: '2 hours' }), 1, { via: 'none', at: NOW }) },
+          { stage: 'work', spec: stored1(spec(record, { Bound: 'Time: 2 hours' }), 1, { via: 'none', at: NOW }) },
         ),
       ],
       own,
@@ -706,15 +706,96 @@ describe('SpecService.supersede: what a change of mind carries over', () => {
 
     const answer = await world.spec.supersede(
       F1,
-      { words: 'it needs more time', markdown: spec(record, { Bound: '2 days' }) },
+      { words: 'it needs more time', markdown: spec(record, { Bound: 'Time: 40 hours' }) },
       OWNER,
     );
 
     should(answer.approval.reasons.map(reason => reason.code)).deepEqual(['crossed-bound']);
     should(stored(world, F1).work?.spec).containEql({ version: 2, boundCrossed: true });
     // A rewrite of that version keeps the crossing until a yes settles it.
-    await world.spec.write(F1, { markdown: spec(record, { Bound: '2 days, 3 rounds' }) }, LEAD);
+    await world.spec.write(F1, { markdown: spec(record, { Bound: 'Time: 40 hours\nMoney: none' }) }, LEAD);
     should(stored(world, F1).work?.spec).containEql({ version: 3, boundCrossed: true });
+  });
+});
+
+describe('SpecService: ONE reader of the Bound section, at the service entry points', () => {
+  const own = { topics: { A7: { autonomy: 'own' as const, pinned: [] } } };
+  const fence = '```';
+  /** A find-out spec whose LAST section is `## Bound` holding `bound` (an unclosed fence there swallows nothing else). */
+  const boundLast = (record: TriageRecord, bound: string): string =>
+    `${spec(record, { Bound: 'Time: 1 minutes' }).replace(/## Bound\n[\s\S]*?\n\n(?=## )/u, '')}\n## Bound\n\n${bound}\n`;
+  const record = triage({ kind: 'find-out', discovery: null });
+  const approved = (over: Partial<Task>, work: Partial<WorkBlock>) =>
+    atSpec(record, over, { stage: 'built', milestones: { builtAt: NOW, provenAt: NOW }, ...work });
+
+  it('should ask the lead for a Bound that holds a fence on any line, even one opened after a comment, and run the strict one', async () => {
+    for (const bound of [
+      `<!-- sample --> ${fence}text\nTime: 20 minutes`,
+      `<!-- sample --> ${fence}\nTime: 20 minutes\n${fence}`,
+      `Time: 20 minutes\n<!-- sample --> ${fence}text`,
+      `${fence}\nTime: 20 minutes\n${fence}`,
+    ]) {
+      const world = workWorld([atSpec(record)]);
+      const answer = await world.spec.write(F1, { markdown: boundLast(record, bound) }, LEAD);
+      should([bound, answer.approval.state, answer.approval.approver]).deepEqual([bound, 'waiting-lead', 'lead']);
+      should(answer.approval.reasons.map(reason => reason.code)).deepEqual(['discovery-no-bound']);
+    }
+    const strict = workWorld([atSpec(record)]);
+    const free = await strict.spec.write(F1, { markdown: boundLast(record, 'Time: 20 minutes') }, LEAD);
+    should(free.approval).containEql({ state: 'approved', approver: 'none' });
+  });
+
+  it('should hold a replacement that drops the cap behind a fence for the owner, and one that keeps it (a spelling of it) for no one', async () => {
+    const approvedAt = (bound: string) =>
+      approved(
+        { askedBy: 'agent' },
+        { stage: 'work', spec: stored1(spec(record, { Bound: bound }), 1, { via: 'none', at: NOW }) },
+      );
+    const replace = async (bound: string) => {
+      const world = workWorld([approvedAt('Time: 20 minutes')], own);
+      const answer = await world.spec.supersede(
+        F1,
+        { words: 'again', markdown: spec(record, { Bound: bound }) },
+        OWNER,
+      );
+      return { answer, world };
+    };
+
+    for (const moved of [
+      `${fence}\nTime: 20 minutes\n${fence}`,
+      `<!-- sample --> ${fence}text\nTime: 20 minutes\n${fence}`,
+      'as long as needed',
+      'Time: 20 minutes\nTime: 20 minutes',
+      'Time: 40 minutes',
+    ]) {
+      const { answer, world } = await replace(moved);
+      should([moved, answer.approval.state, answer.approval.reasons.map(reason => reason.code)]).deepEqual([
+        moved,
+        'waiting-owner',
+        ['crossed-bound'],
+      ]);
+      should(stored(world, F1).work?.spec).containEql({ version: 2, boundCrossed: true });
+    }
+    // the same cap, spelled again, is no crossing: the strict replacement runs on without a yes
+    const { answer, world } = await replace('time: 20 MINUTES\nMoney: none');
+    should(answer.approval).containEql({ state: 'approved', approver: 'none' });
+    should(stored(world, F1).work?.spec?.boundCrossed).equal(undefined);
+  });
+
+  it('should hold a supersede that removes the Bound section altogether for the owner', async () => {
+    const world = workWorld(
+      [
+        approved(
+          { askedBy: 'agent' },
+          { stage: 'work', spec: stored1(spec(record, { Bound: 'Time: 20 minutes' }), 1, { via: 'none', at: NOW }) },
+        ),
+      ],
+      own,
+    );
+
+    const markdown = spec(record).replace(/## Bound\n[\s\S]*?\n\n(?=## )/u, '');
+    // a spec with no Bound fails the find-out template: it is refused, never read as "no cap"
+    await refusal(world.spec.supersede(F1, { words: 'again', markdown }, OWNER));
   });
 });
 

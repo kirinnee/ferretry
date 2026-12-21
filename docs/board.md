@@ -1688,13 +1688,13 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   find-out's `Bound` is bounded ONLY in a strict form, and nothing else is read: the section is nothing but labelled lines, `Time: <number>
 <minutes|hours>` (required, above zero) and optionally `Money: <amount>` (`5 USD`, `$5`) or `Money: none`, at most one line per label,
   blank lines allowed (`Time: 20 minutes` then `Money: none` on the next line). The label and the unit may be in any case, with spaces
-  around the colon; a bullet, bold, `=`, a code block, prose ("as long as needed", "no limit", "at most 5 minutes, then ..."), a second
-  `Time` line or a missing `Time` is NOT bounded. No word around a number is ever read. The find-out spec template shows the form with one
+  around the colon; a bullet, bold, `=`, a code block (a fence on ANY line, one opened after a comment included), a comment beside words on the same line, prose ("as long as needed", "no limit", "at most 5 minutes, then ..."), a second
+  `Time` line or a missing `Time` is NOT bounded. No word around a number is ever read, and there is ONE reader: the section scanner classifies every line (fence, comment, words) and the approval input, `SpecService.write` and `SpecService.supersede` all use that one result. The find-out spec template shows the form with one
   example, and the lead's approval sentence says "not in the Time: … form, so it asks you". Any task a person asked for (`askedBy: person`, or what its ask names
   when it has not been stamped; a child of his included) is an `owner` idea: his yes, on his agenda. A ferret's task is the agent's:
   no yes when its topic says `own`, his yes when it says `ask` (the default until he answers). A spec that names a suggestion he
   pinned on the topic is a `mix`: the intent comes to him first. A find-out whose `Bound` is in the strict form runs on; with any other `Bound` the lead is
-  asked. A crossed bound (a discovery that ended at its bound, or a replacement that moved the `Bound` of an approved spec: recorded as
+  asked. A crossed bound (a discovery that ended at its bound, or a replacement that changed the cap an approved spec stated, or took it away: a valid `Time:` cap that became another cap, or no cap at all (a fence, prose, a second `Time` line, no section); a spec that stated no cap has none to cross: recorded as
   `spec.boundCrossed`), a step with no undo, a hard-to-undo risk tag and a `new` decision are always his. The mitigation an emergency's
   triage made (`work.origin.kind: mitigation`) runs on whatever the idea and the topic say, and only what is hard to undo (a step with no
   undo, a data, money or hard-to-undo tag), a new decision or a crossed bound comes to him. A plan has no yes of its own.

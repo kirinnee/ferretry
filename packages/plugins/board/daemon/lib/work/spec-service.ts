@@ -36,8 +36,8 @@ import {
   MAX_EARLIER_MILESTONES,
   WorkSpecResponseSchema,
   approvalInputOf,
+  boundMoved,
   formatTaskRef,
-  specBound,
   specIntent,
   specPhaseFacts,
   supersede as planSupersede,
@@ -330,7 +330,7 @@ export class SpecService {
             ]),
       ].slice(-MAX_EARLIER_MILESTONES);
       // A bound the replacement moved (or one a discovery ended at) is crossed: it is the owner's whatever the idea.
-      const widened = old.markdown !== undefined && specBound(old.markdown) !== specBound(text);
+      const widened = old.markdown !== undefined && boundMoved(old.markdown, text);
       const next: WorkBlock = {
         ...stripped,
         stage: 'spec',
