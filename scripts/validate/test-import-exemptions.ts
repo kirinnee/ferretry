@@ -4,6 +4,7 @@ import { acpSeamExemption } from './acp-seam-exemption.ts';
 import { boardPerfExemption } from './board-perf-exemption.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
 import { identityJourneyExemption } from './identity-journey-exemption.ts';
+import { importPasskeyProofExemption } from './import-passkey-proof-exemption.ts';
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
 import { mcpCodexRealExemption } from './mcp-codex-real-exemption.ts';
 import { mergeGrantStoresExemption } from './merge-grant-stores-exemption.ts';
@@ -225,6 +226,7 @@ const ROWS: readonly Row[] = [
     /\/ferrets\/tail\/lib\/mirror\.ts$/u.test(edge.specifier),
 
   // The exemptions named in their own files, each with its own reason.
+  ({ edge }) => importPasskeyProofExemption(edge), // The exact-selection import passkey proof over real halves
   ({ edge }) => identityJourneyExemption(edge),
   ({ edge }) => isMoveRelayFixtureImport(edge),
   ({ edge }) => copilotDeliveryExemption(edge), // the eleventh exemption

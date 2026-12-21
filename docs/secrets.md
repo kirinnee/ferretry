@@ -1208,7 +1208,7 @@ on this machine, the owner picks which logins to keep, and a passkey saves them.
 | Apple Passwords | `Title`, `URL`, `Username`, `Password`, `OTPAuth`               | `OTPAuth`        |
 | KeePassXC       | `Group`, `Title`, `Username`, `Password`                        | `TOTP`           |
 
-1Password's CSV holds **logins only**, and the screen says so; Bitwarden's non-login items (notes, cards, identities) are left
+1Password's CSV holds **logins only**, and the screen says so; Bitwarden's non-login items (notes, payment card entries, identities) are left
 out. **Not yet:** 1PUX and Bitwarden JSON, a passkey, a custom field, an attachment, a folder or a tag (each is dropped, not
 guessed at). KeePass 1.x CSV is not supported; export through KeePassXC instead. Broken quoting, duplicate or empty
 headers and rows with the wrong column count are refused before any mapping. Unusable code seeds, sites, passwords,
