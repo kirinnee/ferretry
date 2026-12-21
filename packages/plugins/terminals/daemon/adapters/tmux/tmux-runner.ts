@@ -934,9 +934,25 @@ export class TmuxRunner implements Runner {
    * Structured questions: ONE key of the closed {@link FORM_KEYS} typed at the pane through the guarded binding (every
    * write is `kernel.act(terminal %n, 'keys')`, so a Vault hold types nothing and rejects `held`), exactly as `deliver`'s.
    */
-  async formKey(handle: RunnerHandle, key: FormKey, ferret?: FerretId): Promise<void> {
+  async formKey(
+    handle: RunnerHandle,
+    key: FormKey,
+    ferret?: FerretId,
+    options?: Pick<RunnerStop, 'refuseOverPrompt'>,
+  ): Promise<void> {
     if (!(FORM_KEYS as readonly string[]).includes(key))
       throw new TypeError('that key is not one a form is driven with');
+    if (options?.refuseOverPrompt === true) {
+      if (key !== 'Escape')
+        throw new PaneNotReadyError('prompt refusal is supported only for the Escape stop key', 'dialog');
+      const stopped = await this.stopTurn(handle, { key, whenIdle: false, refuseOverPrompt: true }, ferret);
+      if (!stopped.pressed)
+        throw new PaneNotReadyError(
+          'the runner withheld the unattended Escape',
+          stopped.questionOpen === true || stopped.working === true ? 'dialog' : 'busy',
+        );
+      return;
+    }
     const pane = await this.guardedPane(handle, ferret);
     try {
       await this.controller(pane.port, handle).sendKey(pane.session, key);
