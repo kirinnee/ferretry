@@ -106,7 +106,7 @@ const SPECS: Readonly<Record<string, Spec>> = {
   fgrep: GREP,
   rg: {
     short: 'isSvwxclLnNHIoFu',
-    shortValue: { A: 'num', B: 'num', C: 'num', m: 'num', d: 'num', g: 'text', t: 'text', T: 'text', e: 'pattern' },
+    shortValue: { A: 'num', B: 'num', C: 'num', m: 'num', d: 'num', t: 'text', T: 'text', e: 'pattern' },
     long: [
       '--ignore-case',
       '--smart-case',
@@ -136,7 +136,6 @@ const SPECS: Readonly<Record<string, Spec>> = {
       '--after-context': 'num',
       '--before-context': 'num',
       '--regexp': 'pattern',
-      '--glob': 'text',
       '--type': 'text',
       '--type-not': 'text',
     },
