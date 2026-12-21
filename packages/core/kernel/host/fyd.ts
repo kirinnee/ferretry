@@ -21,10 +21,9 @@ import { listenLocal } from './listener.ts';
 import { operatorLimits } from './operator-limits.ts';
 import { holdUntilStopped, startedByLaunchd } from './refusal-hold.ts';
 import { filterByLevel, renderSettings, settingsForRun } from './home-settings.ts';
-import { stopOnSignalReporting } from './stop-signals.ts';
+import { exitWithParent, stopOnSignalReporting } from './stop-signals.ts';
 import { bootTimings } from './session/timings.ts';
 import { bundledInstructionText, fileLogSink, realAdapters } from './wiring.ts';
-
 /** The manifest's version, which `scripts/release/bump.sh` stamps; the JSON import is bundled into the compiled binary. */
 const VERSION = pkg.version;
 /** The client's binary name: the `bin` key of `packages/cli/package.json` (see `binaries.ts`), unless the operator names it. */
@@ -33,6 +32,7 @@ const BINARY = process.env.FY_BINARY_NAME ?? PRODUCT_BINARIES.client;
 async function main(): Promise<number> {
   // FIRST: the yaml library prints what it parses when these are set, and a config may hold a credential.
   clearYamlLogSwitches();
+  exitWithParent(process.env); // an update's probe (FY_EXIT_WITH_PARENT=<pid>) ends with its parent
   // SECOND: no core file may ever hold what this process learns (docs/secrets.md).
   closeCoreDumpsAtStart(line => void process.stderr.write(`fyd: ${line}\n`));
   if (isChildWord(process.argv)) return await runChildWord(process.argv); // a plugin's child or a hosted process, not a daemon
