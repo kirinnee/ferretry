@@ -71,8 +71,12 @@ export function PublisherPulls({
   const [confirming, setConfirming] = useState(false);
   const [done, setDone] = useState<RemovedEverything | null>(null);
   const [blockedOn, setBlockedOn] = useState<readonly InstallMachine[]>([]);
-  /** Machines that took the block but could not stop every plugin (name → how many), as the last block answered. */
-  const [incomplete, setIncomplete] = useState<ReadonlyMap<InstallMachine, number>>(new Map());
+  /**
+   * Machines that took the block but could not stop every plugin (daemon id → how many). It comes from the machine's own
+   * record of THIS publisher (so a reload restores it) and from a block's answer, and is dropped only when a later block or
+   * unblock on that machine succeeds, or the machine no longer holds the block: a retry that fails keeps it.
+   */
+  const [pending, setPending] = useState<Readonly<Record<string, number>>>({});
   const [unreadable, setUnreadable] = useState<readonly InstallMachine[]>([]);
   const [outcomes, setOutcomes] = useState<{
     readonly verb: 'block' | 'unblock';
@@ -84,12 +88,22 @@ export function PublisherPulls({
       machines.map(async machine => {
         try {
           const { blocked } = await listPulls(await createClient(machine.connection));
-          return { machine, read: true, blocked: blocked.some(entry => entry.publisher === publisherId) };
+          const entry = blocked.find(candidate => candidate.publisher === publisherId);
+          return { machine, read: true, blocked: entry !== undefined, incomplete: entry?.incomplete ?? 0 };
         } catch {
-          return { machine, read: false, blocked: false };
+          return { machine, read: false, blocked: false, incomplete: 0 };
         }
       }),
     );
+    setPending(previous => {
+      const next = { ...previous };
+      for (const answer of answers) {
+        const id = answer.machine.connection.daemonId;
+        if (answer.incomplete > 0) next[id] = answer.incomplete;
+        else if (answer.read && !answer.blocked) delete next[id];
+      }
+      return next;
+    });
     setBlockedOn(answers.filter(answer => answer.blocked).map(answer => answer.machine));
     setUnreadable(answers.filter(answer => !answer.read).map(answer => answer.machine));
   }, [machines, createClient, publisherId]);
@@ -112,13 +126,16 @@ export function PublisherPulls({
 
   const unblocked = blockedOn.length === 0;
   /** The machines that do not hold the block yet (one that could not be read is tried, and named if it fails). */
-  const notBlocked = machines.filter(machine => !blockedOn.includes(machine) || incomplete.has(machine));
-  const fullyBlocked = blockedOn.filter(machine => !incomplete.has(machine));
+  const hasPending = (machine: InstallMachine): boolean => pending[machine.connection.daemonId] !== undefined;
+  const notBlocked = machines.filter(machine => !blockedOn.includes(machine) || hasPending(machine));
+  const fullyBlocked = blockedOn.filter(machine => !hasPending(machine));
+  const pendingMachines = machines.filter(hasPending);
   const partlyBlocked = !unblocked && notBlocked.length > 0;
   const act = useBusyAction(async (verb: 'block' | 'unblock') => {
     setOutcomes(null);
+    const targets = verb === 'unblock' ? blockedOn : unblocked ? machines : notBlocked;
     const list = await actOnEach(
-      verb === 'unblock' ? blockedOn : unblocked ? machines : notBlocked,
+      targets,
       async machine => {
         const client = await createClient(machine.connection);
         const answer =
@@ -129,14 +146,16 @@ export function PublisherPulls({
       },
       error => ownerRefusal(error).sentence,
     );
-    const targets = verb === 'unblock' ? blockedOn : unblocked ? machines : notBlocked;
-    setIncomplete(previous => {
-      const next = new Map(previous);
-      for (const machine of targets) next.delete(machine);
-      if (verb === 'block')
-        for (const outcome of list)
-          if (outcome.incomplete !== undefined)
-            for (const machine of targets) if (machine.name === outcome.machine) next.set(machine, outcome.incomplete);
+    // Only a machine that ANSWERED settles its own count; one that failed keeps what it had.
+    setPending(previous => {
+      const next = { ...previous };
+      targets.forEach((machine, index) => {
+        const outcome = list[index];
+        if (outcome?.done !== true) return;
+        const id = machine.connection.daemonId;
+        if (verb === 'block' && outcome.incomplete !== undefined) next[id] = outcome.incomplete;
+        else delete next[id];
+      });
       return next;
     });
     setOutcomes({ verb, list });
@@ -241,14 +260,14 @@ export function PublisherPulls({
               )}
             </p>
           )}
-          {[...incomplete].map(([machine, count]) => (
+          {pendingMachines.map(machine => (
             <p
-              key={machine.name}
+              key={machine.connection.daemonId}
               className="m-0 break-words text-cell text-warn"
               role="status"
               data-publisher-block-incomplete=""
             >
-              {incompleteLine(machine.name, count)}
+              {incompleteLine(machine.name, pending[machine.connection.daemonId] ?? 0)}
             </p>
           ))}
           <p className="m-0 text-meta text-muted">{BLOCK_NOTE}</p>

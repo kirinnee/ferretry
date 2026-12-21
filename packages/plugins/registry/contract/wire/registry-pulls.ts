@@ -44,6 +44,8 @@ export const RegistryBlockedPublisherSchema = z.strictObject({
   /** The name the publisher gave itself when it was blocked. The person's own label is the app's to show. */
   name: RegistryLabelSchema,
   at: InstantSchema,
+  /** Code plugins of THIS publisher this machine could not park yet. Absent when none: the block is complete. */
+  incomplete: z.number().int().positive().optional(),
 });
 export type RegistryBlockedPublisher = z.infer<typeof RegistryBlockedPublisherSchema>;
 

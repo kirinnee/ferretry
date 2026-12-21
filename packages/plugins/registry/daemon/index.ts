@@ -301,7 +301,7 @@ export default implementDaemon(manifest, {
     const installs = new RegistryInstallService({
       crypto,
       pulls: pullsStore,
-      relisted: async (provenance, revision) => await pulls.relisted(provenance, revision),
+      relisted: async () => await pulls.relisted(),
       publicReader: new RegistryPublicIntake({
         crypto,
         web: kernel.publicWeb,

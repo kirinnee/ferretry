@@ -33,7 +33,15 @@ export const RegistryPullsStateSchema = z.strictObject({
     .max(10_000),
   /** Publisher daemon id → when it was blocked and the name it gave itself then. */
   blocked: z
-    .record(DaemonIdSchema, z.strictObject({ name: RegistryLabelSchema, at: InstantSchema }))
+    .record(
+      DaemonIdSchema,
+      z.strictObject({
+        name: RegistryLabelSchema,
+        at: InstantSchema,
+        /** Code plugins of this publisher the last pass could not park; absent when none. Read again at boot. */
+        incomplete: z.number().int().positive().optional(),
+      }),
+    )
     .refine(
       blocked => Object.keys(blocked).length <= REGISTRY_BLOCKED_MAX,
       `at most ${REGISTRY_BLOCKED_MAX} publishers`,

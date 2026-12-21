@@ -137,7 +137,7 @@ export interface RegistryInstallServiceDeps {
    * Called inside the install's own turn once an install from a registry list is committed, so a withdrawal the list has
    * explicitly lifted is recorded and its hold released. A failure here never undoes the install.
    */
-  readonly relisted?: (provenance: RegistryProvenance, revision: number) => Promise<void>;
+  readonly relisted?: () => Promise<void>;
   readonly publicReader?: RegistryPublicReader;
   /** Registered targets, independent of Skills and MCP being enabled. */
   packageTargets?(): Promise<{
@@ -660,6 +660,7 @@ export class RegistryInstallService {
           key: resolved.destination.key,
           files: written.files,
           secretBindings: request.secretBindings,
+          ...(held.provenance.source === 'registry' ? { listedAtRevision: held.revision } : {}),
           ...(parts === undefined ? {} : { parts: [...parts] }),
           ...(held.item.kind === 'tool' || held.item.kind === 'plugin' ? { package: held.item.package } : {}),
           ...(resolved.root === undefined ? {} : { root: resolved.root }),
@@ -694,8 +695,21 @@ export class RegistryInstallService {
             );
       this.#previews.consume(held.previewId);
       await this.#dropPrefs(replaces?.installId);
-      await this.deps.relisted?.(held.provenance, held.revision).catch(() => undefined);
-      return result;
+      // The install already says which list it came from; this only finishes the withdrawal record. If that fails the install
+      // stands, the person is told, and the next start finishes it from the install's own record.
+      const unfinished = await this.deps.relisted?.().then(
+        () => false,
+        () => true,
+      );
+      return unfinished === true
+        ? {
+            ...result,
+            notes: [
+              ...result.notes,
+              'The publisher’s withdrawal could not be lifted yet. It is finished when this machine starts again, and the plugin stays stopped until then.',
+            ],
+          }
+        : result;
     });
   }
 

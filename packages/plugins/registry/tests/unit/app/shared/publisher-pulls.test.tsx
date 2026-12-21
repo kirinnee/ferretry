@@ -267,6 +267,46 @@ describe('Block this publisher', () => {
     await view.unmount();
   });
 
+  it('restores a machine’s unfinished parking after a reload, from the machine’s own record of this publisher', async () => {
+    const blocked = [{ publisher: PUBLISHER, name: 'kirin-box', at: '2026-12-21T10:00:00.000Z', incomplete: 3 }];
+    const { view } = await show({ handlers: { 'GET /v1/registry-pulls': () => ({ blocked }) } });
+    expect(q('[data-publisher-block-incomplete]')?.textContent).toContain('Not fully blocked on Laptop: 3 plugins');
+    expect(q('[data-publisher-block-toggle]')?.textContent).toContain('Finish blocking');
+    expect(q('[data-publisher-blocked]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('keeps the warning and Finish blocking when the retry fails, even though the policy read succeeds', async () => {
+    const blocked = [{ publisher: PUBLISHER, name: 'kirin-box', at: '2026-12-21T10:00:00.000Z' }];
+    let held = false;
+    let retryUp = false;
+    const { view } = await show({
+      handlers: {
+        // The machine's list carries no count here, as after a retry that never reached it.
+        'GET /v1/registry-pulls': () => ({ blocked: held ? blocked : [] }),
+        'POST /v1/registry-pulls/blocked': () => {
+          if (held && !retryUp) throw new Error('Laptop did not answer.');
+          held = true;
+          return { blocked, changed: 1, incomplete: retryUp ? 0 : 2 };
+        },
+      },
+    });
+    await click(q('[data-publisher-block-toggle]'));
+    await settle();
+    expect(q('[data-publisher-block-incomplete]')).not.toBeNull();
+    await click(q('[data-publisher-block-toggle]'));
+    await settle();
+    expect(q('[data-publisher-block-incomplete]')?.textContent).toContain('Not fully blocked on Laptop: 2 plugins');
+    expect(q('[data-publisher-block-toggle]')?.textContent).toContain('Finish blocking');
+    retryUp = true;
+    await click(q('[data-publisher-block-toggle]'));
+    await settle();
+    expect(q('[data-publisher-block-incomplete]')).toBeNull();
+    expect(q('[data-publisher-block-toggle]')).toBeNull();
+    expect(q('[data-publisher-blocked]')?.textContent).toBe('Plugins from Studio are blocked on this machine.');
+    await view.unmount();
+  });
+
   it('says an unblock that could not let every plugin go, as a warning on that machine', async () => {
     const blocked = [{ publisher: PUBLISHER, name: 'kirin-box', at: '2026-12-21T10:00:00.000Z' }];
     let isBlocked = true;

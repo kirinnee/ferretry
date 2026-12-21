@@ -82,9 +82,12 @@ export class PulledItems {
    * could not park everything, so the daemon runs it at boot and every report, block and unblock runs it again.
    */
   settle(): Promise<RegistrySettled> {
-    return this.#inTurn(
-      async () => await this.#reconcile((await this.deps.installs.read()).installs, await this.deps.store.read()),
-    );
+    return this.#inTurn(async () => {
+      const { installs } = await this.deps.installs.read();
+      const state = await this.#healed(installs, await this.deps.store.read());
+      const { parked, incomplete } = await this.#reconcile(installs, state);
+      return { parked, incomplete };
+    });
   }
 
   /** `GET /v1/registry-pulls`. */
@@ -111,7 +114,7 @@ export class PulledItems {
               'registry_publisher_changed',
               `${manifest.name} came from a different machine than the one that signed this list. Nothing was changed.`,
             );
-      const state = await this.deps.store.read();
+      const state = await this.#healed(installState.installs, await this.deps.store.read());
       const seen = revisionFloor(installState, state, manifest.registryId);
       const from = (record: RegistryInstallRecord) =>
         record.provenance.source === 'registry' &&
@@ -151,45 +154,36 @@ export class PulledItems {
         };
         await this.deps.store.write(current);
       }
-      const settled = await this.#reconcile(installState.installs, current);
+      const { parked, incomplete } = await this.#reconcile(installState.installs, current);
       return {
         withdrawn: installState.installs
           .filter(from)
           .filter(record => isWithdrawn(current, record.provenance))
           .map(record => ({ installId: record.installId, itemId: (record.provenance as { itemId: string }).itemId })),
-        ...settled,
+        parked,
+        incomplete,
       };
     });
   }
 
   /**
-   * An install just committed from a verified list at `revision`. When this machine knew the item as withdrawn and that list
-   * is strictly newer than the one that withdrew it, the list has explicitly listed the item again: record that decision
-   * and release the hold. Runs inside the install's own turn, so it never waits for the queue.
+   * An install just committed. Each install records the revision of the verified list it came from, so a withdrawal that
+   * list has explicitly lifted (it is strictly newer than the list that recorded the withdrawal) is dropped here and its
+   * hold released. Boot and every later pass do the same from the same record, so a daemon that stopped, or a write that
+   * failed, between the install and this step loses nothing. Runs inside the install's own turn: it never waits for the queue.
    */
-  async relisted(provenance: RegistryProvenance, revision: number): Promise<void> {
-    if (provenance.source !== 'registry') return;
+  async relisted(): Promise<void> {
+    const { installs } = await this.deps.installs.read();
     const state = await this.deps.store.read();
-    const taken = state.revisions[provenance.registryId];
-    if (taken !== undefined && revision <= taken) return;
-    const withdrawn = state.withdrawn.filter(
-      line =>
-        !(
-          line.publisher === provenance.publisher &&
-          line.registryId === provenance.registryId &&
-          line.itemId === provenance.itemId
-        ),
-    );
-    if (withdrawn.length === state.withdrawn.length) return;
-    const next = { ...state, withdrawn };
-    await this.deps.store.write(next);
-    await this.#reconcile((await this.deps.installs.read()).installs, next);
+    const next = await this.#healed(installs, state);
+    if (next !== state) await this.#reconcile(installs, next);
   }
 
   /** `POST /v1/registry-pulls/blocked`: its code plugins stop at once and no new one installs. */
   block(request: RegistryBlockRequest): Promise<RegistryPulls> {
     return this.#inTurn(async () => {
-      const state = await this.deps.store.read();
+      const installs = (await this.deps.installs.read()).installs;
+      const state = await this.#healed(installs, await this.deps.store.read());
       const known = state.blocked[request.publisher];
       if (known === undefined && Object.keys(state.blocked).length >= REGISTRY_BLOCKED_MAX)
         return refuse(
@@ -207,22 +201,30 @@ export class PulledItems {
         },
       };
       if (known === undefined) await this.deps.store.write(next);
-      const installs = (await this.deps.installs.read()).installs;
       const settled = await this.#reconcile(installs, next);
-      return { blocked: blockedList(next), changed: settled.parked, incomplete: settled.incomplete };
+      return {
+        blocked: blockedList(settled.state),
+        changed: settled.parked,
+        // Only THIS publisher's plugins: another publisher's unfinished parking is not this block's to report.
+        incomplete: settled.byPublisher[request.publisher] ?? 0,
+      };
     });
   }
 
   /** `DELETE /v1/registry-pulls/blocked/:publisher`: reverses a block. Plugins withdrawn for another reason stay parked. */
   unblock(publisher: string): Promise<RegistryPulls> {
     return this.#inTurn(async () => {
-      const state = await this.deps.store.read();
+      const installs = (await this.deps.installs.read()).installs;
+      const state = await this.#healed(installs, await this.deps.store.read());
       const { [publisher]: _lifted, ...blocked } = state.blocked;
       const next: RegistryPullsState = { ...state, blocked };
       if (Object.hasOwn(state.blocked, publisher)) await this.deps.store.write(next);
-      const installs = (await this.deps.installs.read()).installs;
       const settled = await this.#reconcile(installs, next);
-      return { blocked: blockedList(next), changed: settled.parked, incomplete: settled.incomplete };
+      return {
+        blocked: blockedList(settled.state),
+        changed: settled.parked,
+        incomplete: settled.byPublisher[publisher] ?? 0,
+      };
     });
   }
 
@@ -232,9 +234,42 @@ export class PulledItems {
    * (their provider failed to hold or release them): never silently, because a plugin that should be parked and is not
    * keeps running. The record already says what must be true, so the next pass and boot try those again.
    */
-  async #reconcile(installs: readonly RegistryInstallRecord[], state: RegistryPullsState): Promise<RegistrySettled> {
+  /**
+   * Drops each withdrawal an install's own committed record says a strictly newer verified list lifted. The decision is read
+   * from the install ledger (`listedAtRevision`), which is written in the SAME write as the install, so it survives anything
+   * that stops between that write and this one.
+   */
+  async #healed(installs: readonly RegistryInstallRecord[], state: RegistryPullsState): Promise<RegistryPullsState> {
+    const lifted = (line: RegistryPullsState['withdrawn'][number]): boolean =>
+      installs.some(
+        ({ provenance, listedAtRevision }) =>
+          provenance.source === 'registry' &&
+          provenance.publisher === line.publisher &&
+          provenance.registryId === line.registryId &&
+          provenance.itemId === line.itemId &&
+          listedAtRevision !== undefined &&
+          listedAtRevision > (state.revisions[line.registryId] ?? 0),
+      );
+    const withdrawn = state.withdrawn.filter(line => !lifted(line));
+    if (withdrawn.length === state.withdrawn.length) return state;
+    const next = { ...state, withdrawn };
+    await this.deps.store.write(next);
+    return next;
+  }
+
+  async #reconcile(
+    installs: readonly RegistryInstallRecord[],
+    state: RegistryPullsState,
+  ): Promise<
+    RegistrySettled & { readonly byPublisher: Readonly<Record<string, number>>; readonly state: RegistryPullsState }
+  > {
     let parked = 0;
     let incomplete = 0;
+    const byPublisher: Record<string, number> = {};
+    const fail = (publisher: string): void => {
+      incomplete += 1;
+      byPublisher[publisher] = (byPublisher[publisher] ?? 0) + 1;
+    };
     for (const record of installs) {
       const { provenance } = record;
       if (provenance.source === 'public') continue;
@@ -248,19 +283,48 @@ export class PulledItems {
         try {
           if (await this.deps.parts.removed([receipt])) continue;
           // A provider that cannot hold is not a success: nothing confirmed the plugin is parked (or released).
-          if (!(await this.deps.parts.hold(receipt, reason))) incomplete += 1;
+          if (!(await this.deps.parts.hold(receipt, reason))) fail(provenance.publisher);
           else parked += reason === undefined ? 0 : 1;
         } catch {
-          incomplete += 1;
+          fail(provenance.publisher);
         }
       }
     }
-    return { parked, incomplete };
+    return { parked, incomplete, byPublisher, state: await this.#recorded(state, byPublisher) };
+  }
+
+  /** What each blocked publisher still has unparked, kept on its entry so a reload (and a later boot) can ask. */
+  async #recorded(
+    state: RegistryPullsState,
+    byPublisher: Readonly<Record<string, number>>,
+  ): Promise<RegistryPullsState> {
+    let changed = false;
+    const blocked = Object.fromEntries(
+      Object.entries(state.blocked).map(([publisher, entry]) => {
+        const count = byPublisher[publisher] ?? 0;
+        if ((entry.incomplete ?? 0) === count) return [publisher, entry];
+        changed = true;
+        const { incomplete: _was, ...rest } = entry;
+        return [publisher, count === 0 ? rest : { ...rest, incomplete: count }];
+      }),
+    );
+    if (!changed) return state;
+    const next = { ...state, blocked };
+    await this.deps.store.write(next);
+    return next;
   }
 }
 
 function blockedList(state: RegistryPullsState): RegistryBlockedPublisher[] {
   return Object.entries(state.blocked)
-    .map(([publisher, entry]) => ({ publisher, name: entry.name, at: entry.at }) as RegistryBlockedPublisher)
+    .map(
+      ([publisher, entry]) =>
+        ({
+          publisher,
+          name: entry.name,
+          at: entry.at,
+          ...(entry.incomplete === undefined ? {} : { incomplete: entry.incomplete }),
+        }) as RegistryBlockedPublisher,
+    )
     .toSorted((left, right) => (left.at < right.at ? -1 : left.at > right.at ? 1 : 0));
 }

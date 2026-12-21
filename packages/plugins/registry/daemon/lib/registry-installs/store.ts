@@ -45,6 +45,12 @@ export const RegistryInstallRecordSchema = z
     package: RegistryPackageSchema.optional(),
     secretBindings: RegistrySecretBindingsSchema,
     /**
+     * The revision of the verified registry list this install came from, written in the SAME write as the install. A
+     * withdrawal recorded by an older list is lifted by it (the list named the item again), and boot finishes that if
+     * the withdrawal record was not updated.
+     */
+    listedAtRevision: z.number().int().min(1).optional(),
+    /**
      * A project skill's folder, relative to `root`, and the normalised root it was written under. Removal
      * works from these, never from the words in `destination`, so a root spelled with `/./` or a trailing
      * slash removes what was written.
