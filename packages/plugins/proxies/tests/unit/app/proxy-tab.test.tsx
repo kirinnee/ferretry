@@ -37,6 +37,7 @@ const tab = async (script: Script = {}, confirmPollMs?: number) => {
   let state: 'ok' | 'pending' = 'ok';
   /** The owner confirmed the held add: the proxy is in the pool now. */
   let confirmed = false;
+  let filed = false;
   let etag = 'e1';
   let text = YAML;
   let staled = false;
@@ -44,7 +45,10 @@ const tab = async (script: Script = {}, confirmPollMs?: number) => {
     if (route === 'GET /v1/proxies')
       return {
         machine: { via: script.via ?? 'off', onDown: script.onDown ?? 'stop', scope: ['ferrets'] },
-        pool: confirmed ? poolOf(['eu1', 'us1']) : (script.pool ?? poolOf(['eu1'])),
+        pool:
+          confirmed || filed
+            ? poolOf(['eu1', 'us1']).map(one => (one.name === 'us1' ? { ...one, signsIn: true } : one))
+            : (script.pool ?? poolOf(['eu1'])),
       };
     if (route === 'GET /v1/config/file') {
       const path = (init as { query: { path: string } }).query.path;
@@ -76,8 +80,11 @@ const tab = async (script: Script = {}, confirmPollMs?: number) => {
     if (route === 'GET /v1/config/status')
       return { pending: [{ path: 'proxies.yaml', etag: 'e', changes: script.pending ?? [] }] };
     if (route === 'GET /v1/grants') return OPEN;
-    if (route === 'POST /v1/proxies/:name/sign-in')
-      return script.secretFails === true ? new Error('The secret store is locked.') : { filed: true };
+    if (route === 'POST /v1/proxies/:name/sign-in') {
+      if (script.secretFails === true) return new Error('The secret store is locked.');
+      filed = true;
+      return { filed: true };
+    }
     return new Error(`no route ${route}`);
   });
   const view = await mount(
@@ -242,6 +249,17 @@ describe('Settings › Proxy', () => {
     await typeInto(q(view.container, '[data-proxy-pass]'), PLANTED);
     await click(q(view.container, '[data-proxy-add-save]'), 'Add proxy');
   };
+  it('an immediately approved sign-in refreshes its row after filing', async () => {
+    // Arrange
+    const { view } = await tab();
+    // Act
+    await typeProxy(view);
+    // Assert
+    expect(q(view.container, '[data-proxy-row="us1"]')?.textContent).toContain('signs in');
+    expect(q(view.container, '[data-proxy-finish="us1"]')).toBeNull();
+    await view.unmount();
+  });
+
   const signIns = (calls: readonly { route: string }[]) =>
     calls.filter(call => call.route === 'POST /v1/proxies/:name/sign-in').length;
   const wait = async (ms: number): Promise<void> => {

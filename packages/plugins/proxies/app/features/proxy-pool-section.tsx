@@ -111,6 +111,7 @@ export function ProxyPoolSection({
         return setOutcome(result);
       }
       setOutcome(await fileTyped(proxy, binding));
+      reload();
     } catch (caught) {
       setOutcome({ kind: 'refused', sentence: reasonOf(caught) });
     } finally {
