@@ -1,0 +1,231 @@
+import { describe, expect, test } from 'bun:test';
+import { createTailLogReader } from '../../../../daemon/lib/tail-log/reader.ts';
+import { createTailLogWriter } from '../../../../daemon/lib/tail-log/writer.ts';
+import { clock, entry, ferret, sqliteDouble } from './support.ts';
+
+type Kind = 'assistant-text' | 'tool-call' | 'tool-result' | 'user' | 'turn' | 'error' | 'note';
+interface Row {
+  readonly text: string;
+  readonly kind?: Kind;
+  readonly ferret?: string;
+  /** Pads the body to about this many bytes. */
+  readonly bytes?: number;
+}
+
+/** A log of `rows` for oak (and any other ferret a row names), appended in order: row n is version (epoch 1, seq n of its ferret). */
+async function logOf(rows: readonly Row[]) {
+  const db = sqliteDouble();
+  const writer = createTailLogWriter({ db, clock: clock(), limits: { events: 100, bytes: 1 << 30, delayMs: 100 } });
+  const writes: Promise<unknown>[] = [];
+  rows.forEach((row, index) => {
+    const pad = row.bytes === undefined ? '' : 'x'.repeat(Math.max(0, row.bytes - row.text.length - 20));
+    writes.push(
+      writer.append(
+        entry({
+          n: index + 1,
+          ferret: ferret(row.ferret ?? 'oak'),
+          kind: row.kind ?? 'assistant-text',
+          body: JSON.stringify({ text: row.text + pad }),
+        }),
+      ),
+    );
+  });
+  await writer.flush();
+  await Promise.all(writes);
+  return { db, writer, reader: createTailLogReader(db) };
+}
+const ALL = ['user', 'assistant-text', 'tool-call', 'tool-result'] as const;
+const ids = (rows: readonly { readonly recordId: string }[]): string[] => rows.map(row => row.recordId);
+
+describe('the tail log reader: search', () => {
+  test('rows that may hold the words come back NEWEST first', async () => {
+    const { reader } = await logOf([
+      { text: 'alpha one' },
+      { text: 'beta' },
+      { text: 'alpha two' },
+      { text: 'alpha three' },
+    ]);
+    const found = await reader.search(ferret('oak'), { text: 'alpha', kinds: ALL, before: undefined });
+    if (!found.ok) throw new Error('refused');
+    expect(ids(found.value.rows)).toEqual(['r4', 'r3', 'r1']);
+    expect(found.value.more).toBeNull();
+    expect(found.value.scanned).toBe(4);
+  });
+
+  test('it is case-insensitive, both ways', async () => {
+    const { reader } = await logOf([{ text: 'Deploy FAILED today' }, { text: 'all fine' }]);
+    for (const text of ['failed', 'FAILED', 'dEpLoY'] as const) {
+      const found = await reader.search(ferret('oak'), { text, kinds: ALL, before: undefined });
+      expect([text, found.ok && ids(found.value.rows)]).toEqual([text, ['r1']]);
+    }
+  });
+
+  test('a query with a quote, a backslash or a newline finds the row that holds it (the body is JSON text)', async () => {
+    const { reader } = await logOf([
+      { text: 'he said "stop" now' },
+      { text: 'path C:\\temp\\x' },
+      { text: 'line one\nline two' },
+      { text: 'plain' },
+    ]);
+    const ask = async (text: string) => {
+      const found = await reader.search(ferret('oak'), { text, kinds: ALL, before: undefined });
+      return found.ok ? ids(found.value.rows) : 'refused';
+    };
+    expect(await ask('"stop"')).toEqual(['r1']);
+    expect(await ask('C:\\temp')).toEqual(['r2']);
+    expect(await ask('one\nline')).toEqual(['r3']);
+  });
+
+  test('a query with letters beyond ASCII still finds its row: the prefilter uses its ASCII run, or none', async () => {
+    const { reader } = await logOf([{ text: 'Grüße aus Zürich' }, { text: 'zurich only' }, { text: '日本語のテスト' }]);
+    const ask = async (text: string) => {
+      const found = await reader.search(ferret('oak'), { text, kinds: ALL, before: undefined });
+      return found.ok ? ids(found.value.rows) : 'refused';
+    };
+    expect(await ask('Zürich')).toContain('r1');
+    expect(await ask('GRÜSSE')).not.toBe('refused');
+    expect(await ask('日本語')).toContain('r3');
+  });
+
+  test('only the kinds asked for are looked through, and only this ferret', async () => {
+    const { reader } = await logOf([
+      { text: 'needle user', kind: 'user' },
+      { text: 'needle agent', kind: 'assistant-text' },
+      { text: 'needle call', kind: 'tool-call' },
+      { text: 'needle result', kind: 'tool-result' },
+      { text: 'needle turn', kind: 'turn' },
+      { text: 'needle elm', ferret: 'elm' },
+    ]);
+    const ask = async (kinds: readonly ('user' | 'assistant-text' | 'tool-call' | 'tool-result')[]) => {
+      const found = await reader.search(ferret('oak'), { text: 'needle', kinds, before: undefined });
+      return found.ok ? ids(found.value.rows) : 'refused';
+    };
+    expect(await ask(['user'])).toEqual(['r1']);
+    expect(await ask(['assistant-text'])).toEqual(['r2']);
+    expect(await ask(['user', 'assistant-text'])).toEqual(['r2', 'r1']);
+    expect(await ask(['tool-call', 'tool-result'])).toEqual(['r4', 'r3']);
+    expect(await ask(ALL)).toEqual(['r4', 'r3', 'r2', 'r1']);
+  });
+
+  test('`before` starts the look below a version: the next page takes up where the last one stopped', async () => {
+    const { reader } = await logOf([{ text: 'hit a' }, { text: 'hit b' }, { text: 'hit c' }, { text: 'hit d' }]);
+    const found = await reader.search(ferret('oak'), {
+      text: 'hit',
+      kinds: ALL,
+      before: { epoch: 1, seq: 3 },
+    });
+    expect(found.ok && ids(found.value.rows)).toEqual(['r2', 'r1']);
+  });
+
+  test('a look stops at 2,000 rows and says where the next one starts', async () => {
+    const rows: Row[] = Array.from({ length: 2_100 }, (_, i) => ({ text: i % 700 === 0 ? 'needle' : `row ${i}` }));
+    const { reader } = await logOf(rows);
+    const first = await reader.search(ferret('oak'), { text: 'needle', kinds: ALL, before: undefined });
+    if (!first.ok) throw new Error('refused');
+    expect(first.value.scanned).toBe(2_000);
+    // rows 2100..101 were looked through: the needle sits at i = 0, 700, 1400, 2100-ish (i % 700 === 0 → 0, 700, 1400)
+    expect(ids(first.value.rows)).toEqual(['r1401', 'r701']);
+    expect(first.value.more).toEqual({ epoch: 1, seq: 101 });
+    const second = await reader.search(ferret('oak'), {
+      text: 'needle',
+      kinds: ALL,
+      before: first.value.more ?? undefined,
+    });
+    if (!second.ok) throw new Error('refused');
+    expect(ids(second.value.rows)).toEqual(['r1']);
+    expect(second.value.more).toBeNull();
+    expect(second.value.scanned).toBe(100);
+  });
+
+  test('a look stops at 8 MiB of bodies, whichever comes first, and always takes at least one row', async () => {
+    // 100 rows of about 100 KiB: eight MiB is about 82 of them.
+    const rows: Row[] = Array.from({ length: 100 }, (_, i) => ({
+      text: i % 10 === 0 ? 'needle' : `row ${i}`,
+      bytes: 100 * 1024,
+    }));
+    const { reader } = await logOf(rows);
+    const first = await reader.search(ferret('oak'), { text: 'needle', kinds: ALL, before: undefined });
+    if (!first.ok) throw new Error('refused');
+    expect(first.value.scanned).toBeLessThan(100);
+    expect(first.value.scanned).toBeGreaterThan(70);
+    expect(first.value.more).not.toBeNull();
+    const walked: string[] = [...ids(first.value.rows)];
+    let more = first.value.more;
+    while (more !== null) {
+      const next = await reader.search(ferret('oak'), { text: 'needle', kinds: ALL, before: more });
+      if (!next.ok) throw new Error('refused');
+      walked.push(...ids(next.value.rows));
+      more = next.value.more;
+    }
+    expect(walked).toEqual(['r91', 'r81', 'r71', 'r61', 'r51', 'r41', 'r31', 'r21', 'r11', 'r1']);
+  });
+
+  test('a look keeps at most 50 hits and says where the next one starts, below the last hit it gave', async () => {
+    const { reader } = await logOf(Array.from({ length: 120 }, (_, i) => ({ text: `needle ${i}` })));
+    const first = await reader.search(ferret('oak'), { text: 'needle', kinds: ALL, before: undefined });
+    if (!first.ok) throw new Error('refused');
+    expect(first.value.rows).toHaveLength(50);
+    expect(first.value.rows[0]?.recordId).toBe('r120');
+    expect(first.value.rows.at(-1)?.recordId).toBe('r71');
+    expect(first.value.more).toEqual({ epoch: 1, seq: 71 });
+    expect(first.value.scanned).toBe(50);
+  });
+
+  test('when the store makes the page smaller (halving), `more` is the oldest row GIVEN, so nothing is skipped', async () => {
+    const { reader, db } = await logOf(
+      Array.from({ length: 6 }, (_, i) => ({ text: `needle ${i}`, bytes: 100 * 1024 })),
+    );
+    // A store that will not carry more than 3 rows (about 300 KiB) in one answer.
+    const real = db.page;
+    let refused = 0;
+    const limited = createTailLogReader({
+      read: db.read,
+      page: async <Row>(sql: string, params: readonly unknown[] = []) => {
+        const answer = await real<Row>(sql, params);
+        if (answer.ok && answer.value.length > 3) {
+          refused += 1;
+          return { ok: false, error: { kind: 'too-large' } } as never;
+        }
+        return answer;
+      },
+    });
+    const first = await limited.search(ferret('oak'), { text: 'needle', kinds: ALL, before: undefined });
+    if (!first.ok) throw new Error('refused');
+    expect(refused).toBeGreaterThan(0);
+    expect(ids(first.value.rows)).toEqual(['r6', 'r5', 'r4']);
+    expect(first.value.more).toEqual({ epoch: 1, seq: 4 });
+    const second = await limited.search(ferret('oak'), {
+      text: 'needle',
+      kinds: ALL,
+      before: first.value.more ?? undefined,
+    });
+    expect(second.ok && ids(second.value.rows)).toEqual(['r3', 'r2', 'r1']);
+    expect(second.ok && second.value.more).toBeNull();
+  });
+
+  test('rows of another format are not looked through', async () => {
+    const { reader, db } = await logOf([{ text: 'needle old' }, { text: 'needle new' }]);
+    db.raw.run('UPDATE tail_view SET format = 1');
+    const found = await reader.search(ferret('oak'), { text: 'needle', kinds: ALL, before: undefined });
+    expect(found.ok && found.value).toEqual({ rows: [], more: null, scanned: 0 });
+  });
+
+  test('a ferret with no rows finds nothing', async () => {
+    const { reader } = await logOf([{ text: 'needle' }]);
+    const found = await reader.search(ferret('elm'), { text: 'needle', kinds: ALL, before: undefined });
+    expect(found.ok && found.value).toEqual({ rows: [], more: null, scanned: 0 });
+  });
+
+  test('every statement it runs is answered by a range of the (ferret, epoch, v) index: no table scan', async () => {
+    const { reader, db } = await logOf([{ text: 'needle' }, { text: 'hay' }]);
+    db.askedWith.length = 0;
+    await reader.search(ferret('oak'), { text: 'needle', kinds: ALL, before: { epoch: 1, seq: 3 } });
+    expect(db.askedWith.length).toBeGreaterThan(0);
+    for (const { sql, params } of db.askedWith) {
+      const plan = db.raw.query(`EXPLAIN QUERY PLAN ${sql}`).all(...(params as never[])) as { detail: string }[];
+      const text = plan.map(step => step.detail).join(' | ');
+      expect([sql.slice(0, 60), /SCAN tail_log/u.test(text)]).toEqual([sql.slice(0, 60), false]);
+      expect(text).toMatch(/sqlite_autoindex_tail_log|tail_log_/u);
+    }
+  });
+});

@@ -5,8 +5,6 @@ import { FERRET, FLEET_USE, fragment, READ, SECRETS } from '../kit.ts';
 export default fragment({
   routes: [
     route('GET /v1/ferrets/:ferretId/logs', { ...FERRET, ...FLEET_USE, ...READ, ...SECRETS }), // R265: strong etag over redacted text
-
-    route('GET /v1/ferrets/:ferretId/log-search', { ...FERRET, ...FLEET_USE, ...READ, ...SECRETS }),
     route('GET /v1/ferrets/:ferretId/messages', { ...FERRET, ...FLEET_USE, ...READ, ...SECRETS }), // G41: bounded fragments
     // The composer's reference menus (lead decision Q6): each prefix's owner provides its entries through `reference.catalog`.
     // Ungoverned itself, but each provider's own demand (files, terminals, pages) is asked of the caller before it answers.

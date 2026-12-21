@@ -168,13 +168,9 @@ export function TranscriptWindow({
     const reveal = (event: Event) => {
       if (!(event instanceof CustomEvent)) return;
       protect();
-      const place = event.detail as { offset?: unknown; identity?: unknown };
+      const place = event.detail as { recordId?: unknown };
       const index = latest.current.findIndex(piece =>
-        piece.items.some(
-          ({ entry }) =>
-            entry.sourceIdentity === place.identity &&
-            (entry.offset === place.offset || entry.alsoAt?.includes(place.offset as number)),
-        ),
+        piece.items.some(({ entry }) => entry.records?.includes(place.recordId as string) === true),
       );
       if (index < 0) return;
       const next = { first: Math.max(0, index - 1), last: index + 1 };

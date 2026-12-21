@@ -65,7 +65,7 @@ test('X11 refuses an unbound picture before reading the current file', async () 
 test('X6 live sync preserves a newer search piece and its visible hole', async () => {
   const history = new ConversationHistory({ page: async () => page([]), around: async () => around(120) });
   history.accept(view([100]));
-  await history.reach(120, source.identity);
+  await history.reach({ identity: source.identity, offset: 120 });
   history.accept(view([100, 101, 102]));
   expect(
     history
@@ -80,11 +80,11 @@ test('X6 live sync preserves a newer search piece and its visible hole', async (
 test('X7 a forward page resolves every hole it spans', async () => {
   const history = new ConversationHistory({
     page: async () => page(Array.from({ length: 39 }, (_, i) => i + 2)),
-    around: async (_id, offset) => around(offset),
+    around: async place => around('offset' in place ? place.offset : 0),
   });
   history.accept(view([40]));
-  await history.reach(1, source.identity);
-  await history.reach(20, source.identity);
+  await history.reach({ identity: source.identity, offset: 1 });
+  await history.reach({ identity: source.identity, offset: 20 });
   expect(history.get().holes.size).toBe(2);
   await history.fillGap(history.get().rows[1]!.id);
   expect(history.get().holes.size).toBe(0);
@@ -101,7 +101,7 @@ test('X7 an unresolved byte-limited forward hole remembers the last advancing cu
     around: async () => around(1),
   });
   history.accept(view([40]));
-  await history.reach(1, source.identity);
+  await history.reach({ identity: source.identity, offset: 1 });
   const gap = history.get().rows[1]!.id;
   await history.fillGap(gap);
   await history.fillGap(history.get().rows.find(r => history.get().holes.has(r.id))!.id);
@@ -147,7 +147,7 @@ test('X7 a forward page without next still saves its advancing row boundary', as
     around: async () => around(1),
   });
   history.accept(view([40]));
-  await history.reach(1, source.identity);
+  await history.reach({ identity: source.identity, offset: 1 });
   await history.fillGap(history.get().rows[1]!.id);
   await history.fillGap(history.get().rows.find(r => history.get().holes.has(r.id))!.id);
   expect(queries).toEqual([{ afterId: 'r1' }, { after: '1.12' }]);
@@ -178,7 +178,7 @@ test('X10 a malformed forward boundary pages by its proved version', async () =>
     around: async () => ({ ...around(1), rows: [row(1), bad] }),
   });
   history.accept(view([30]));
-  await history.reach(1, source.identity);
+  await history.reach({ identity: source.identity, offset: 1 });
   await history.fillGap(history.get().rows.find(r => history.get().holes.has(r.id))!.id);
   expect(queries).toEqual([{ after: '1.2' }]);
 });
@@ -205,7 +205,7 @@ test.each([false, true])('X10 a valid search page repairs a malformed row with m
     ...view([10]),
     value: JsonValueSchema.parse([{ ...row(10), id: missing ? null : 'r10', text: 123 }]),
   });
-  expect(await history.reach(10, source.identity)).toBe(true);
+  expect(await history.reach({ identity: source.identity, offset: 10 })).toBe(true);
   const held = history.get().rows.filter(r => r.version.seq === 10);
   expect(held).toHaveLength(1);
   expect(held[0]?.source).toEqual(row(10).source);
@@ -255,7 +255,7 @@ test('X7 a complete forward page replaces an unproved boundary placeholder', asy
   });
   // Without an envelope version, the unproved row must keep its neighbouring place.
   history.accept({ ...view([100]), version: undefined, value: JsonValueSchema.parse([row(100), null]) });
-  await history.reach(110, source.identity);
+  await history.reach({ identity: source.identity, offset: 110 });
   await history.fillGap(history.get().rows.find(r => history.get().holes.has(r.id))!.id);
   expect(queries).toEqual([{ afterId: 'r100' }]);
   expect(history.get().holes.size).toBe(0);
@@ -335,7 +335,7 @@ test.each([false, true])(
         row(103),
       ]),
     });
-    await history.reach(101, source.identity);
+    await history.reach({ identity: source.identity, offset: 101 });
     expect(history.get().rows.map(r => r.kind)).toEqual(['assistant-text', 'assistant-text', 'gap', 'assistant-text']);
     expect(history.get().rows[1]?.id).toBe('r101');
   },
@@ -367,7 +367,7 @@ test('X10 mixed damaged-field windows retain unique places and a whole page repa
         expect(rows.filter(r => r.kind === 'gap').length).toBeLessThanOrEqual(3);
         expect(history.get().holes.size).toBe(0);
       }
-      expect(await history.reach(108, source.identity)).toBe(true);
+      expect(await history.reach({ identity: source.identity, offset: 108 })).toBe(true);
       expect(history.get().rows.map(r => r.id)).toEqual(Array.from({ length: 9 }, (_, i) => `r${100 + i}`));
     }
 });
@@ -394,7 +394,7 @@ test('X10 a lone malformed row follows its shared live prefix through append and
   history.accept({ ...view([101]), value: [null] });
   history.accept({ ...view([101, 102]), value: JsonValueSchema.parse([null, row(102)]) });
   expect(history.get().rows).toHaveLength(2);
-  await history.reach(101, source.identity);
+  await history.reach({ identity: source.identity, offset: 101 });
   expect(history.get().rows.map(r => r.id)).toEqual(['r101', 'r102']);
 });
 
@@ -418,6 +418,6 @@ test('X10 an unchanged malformed object prefix survives a fresh sync snapshot to
   history.accept({ ...view([101]), value: JsonValueSchema.parse([{}]) });
   history.accept({ ...view([101, 102]), value: JsonValueSchema.parse([{}, row(102)]) });
   expect(history.get().rows).toHaveLength(2);
-  await history.reach(101, source.identity);
+  await history.reach({ identity: source.identity, offset: 101 });
   expect(history.get().rows.map(r => r.id)).toEqual(['r101', 'r102']);
 });

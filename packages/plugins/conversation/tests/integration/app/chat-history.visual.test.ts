@@ -181,7 +181,7 @@ describe('phone search filter chips', () => {
       try {
         const tab = await context.newPage();
         await tab.goto(`${server?.url.origin}/?theme=studio-${scheme}&search=1`);
-        const chip = tab.getByRole('button', { name: 'Tools & thinking', exact: true });
+        const chip = tab.getByRole('button', { name: 'Tools', exact: true });
         await chip.waitFor({ state: 'visible' });
         await tab.evaluate(() => document.fonts.ready);
         await framesSettled(tab);
@@ -377,7 +377,8 @@ describe('searching a long chat and jumping to a match', () => {
           await tab.waitForFunction(() => document.body.innerText.includes('Answer 1499.'));
           const box = tab.locator('input[type="search"]');
 
-          // A message 1,080 records back — far past the tail — found, reached and marked.
+          // A message 1,080 records back — far past the tail — found by its record id, reached through the history's own
+          // merge (one around read of that record, no file place), drawn and marked current.
           await box.fill('question 420:');
           await tab.waitForFunction(() => document.querySelector('.fy-chat-search__count')?.textContent === '1 of 1');
           await tab.waitForSelector('[data-search-current]');
@@ -390,11 +391,13 @@ describe('searching a long chat and jumping to a match', () => {
             const registry = (CSS as unknown as { highlights?: Map<string, { size: number }> }).highlights;
             return {
               text: row.textContent ?? '',
+              recordHeld: (row.dataset.transcriptRecords ?? '').split(' ').includes('invented:420'),
               inView: r.top >= s.top && r.bottom <= s.bottom,
               painted: registry?.get('fy-search-current')?.size ?? 0,
             };
           });
           expect(placed.text).toContain('Question 420:');
+          expect(placed.recordHeld).toBe(true);
           expect(placed.inView).toBe(true);
           expect(placed.painted).toBe(1);
           // Every filter stays visible inside its row as the phone wraps the controls.
@@ -411,9 +414,9 @@ describe('searching a long chat and jumping to a match', () => {
 
           // Many matches: the newest first, Enter walks back, and every step stays on its own row.
           await box.fill('question 14');
-          await tab.waitForFunction(() => document.querySelector('.fy-chat-search__count')?.textContent === '11 of 11');
+          await tab.waitForFunction(() => document.querySelector('.fy-chat-search__count')?.textContent === '1 of 11');
           await box.press('Enter');
-          await tab.waitForFunction(() => document.querySelector('.fy-chat-search__count')?.textContent === '10 of 11');
+          await tab.waitForFunction(() => document.querySelector('.fy-chat-search__count')?.textContent === '2 of 11');
           await tab.waitForFunction(() =>
             document.querySelector('[data-search-current]')?.textContent?.includes('Question 1480:'),
           );

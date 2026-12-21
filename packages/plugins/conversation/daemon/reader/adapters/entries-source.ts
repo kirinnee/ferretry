@@ -4,9 +4,7 @@ import type { FerretId, TranscriptEntry, TranscriptReader } from '@ferretry/core
 import type {
   MessageRowReadResult,
   MessageRowSource,
-  SessionTranscriptSearch,
   SessionTranscriptTail,
-  TranscriptSearchReadResult,
   TranscriptTailResult,
 } from '../lib/reads.ts';
 import { portableConversationRows } from '../lib/session/digest.ts';
@@ -170,7 +168,7 @@ async function readWhole(ferret: FerretId, transcript: HarnessTranscript): Promi
 }
 
 /** The reads over the harness plugin's `TranscriptReader`: today's `TranscriptSource` files, as entries. */
-export class EntriesTranscriptSource implements SessionTranscriptTail, SessionTranscriptSearch, MessageRowSource {
+export class EntriesTranscriptSource implements SessionTranscriptTail, MessageRowSource {
   constructor(private readonly transcripts: HarnessTranscripts) {}
 
   async #whole(ferret: string): Promise<Whole | 'unresolved' | 'unreadable'> {
@@ -183,33 +181,6 @@ export class EntriesTranscriptSource implements SessionTranscriptTail, SessionTr
     const whole = await this.#whole(sessionId);
     if (typeof whole === 'string') return { kind: whole };
     return { kind: 'read', events: whole.events.slice(-limit) };
-  }
-
-  // read-scoped: none — returns raw events to the reads service, which masks every snippet through the read-scoped redactor
-  async search(
-    sessionId: string,
-    query: {
-      readonly needle: string | undefined;
-      readonly accept: (event: TranscriptEvent) => Promise<boolean>;
-      readonly limit: number;
-    },
-  ): Promise<TranscriptSearchReadResult> {
-    const whole = await this.#whole(sessionId);
-    if (typeof whole === 'string') return { kind: whole };
-    const found: TranscriptEvent[] = [];
-    let truncated = false;
-    for (let index = whole.events.length - 1; index >= 0; index -= 1) {
-      const event = whole.events[index] as TranscriptEvent;
-      // The raw needle is the cheap prefilter; `accept` (which may scrub) only runs on what it let through.
-      if (query.needle !== undefined && !JSON.stringify(event).toLowerCase().includes(query.needle)) continue;
-      if (!(await query.accept(event))) continue;
-      if (found.length >= query.limit) {
-        truncated = true;
-        break;
-      }
-      found.push(event);
-    }
-    return { kind: 'read', events: found.reverse(), truncated, file: whole.file };
   }
 
   async read(sessionId: string): Promise<MessageRowReadResult> {

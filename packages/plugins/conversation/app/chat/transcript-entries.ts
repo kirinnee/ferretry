@@ -48,12 +48,17 @@ export interface TranscriptEntry {
   /** A bounded log message whose remaining words are fetched when drawn. */
   readonly rest?: string;
   /**
+   * The ids of the log records this row stands for, in order: one for a plain row, each record a tool run draws for a tool row.
+   * A search hit names a record id; the chat finds its row by it (`data-transcript-records`).
+   */
+  readonly records?: readonly string[];
+  /**
    * The byte of the session's transcript the row's first record begins at, when the daemon said
-   * (the log row’s source.offset). A search hit names one; the chat finds its row by it.
+   * (the log row’s source.offset): where a message menu's file actions point.
    */
   readonly offset?: number;
   /**
-   * The other bytes this row stands for, in order: each record a tool run draws. A search hit on any of them is this row.
+   * The other bytes this row stands for, in order: each record a tool run draws.
    */
   readonly alsoAt?: readonly number[];
   /** `system` is Ferretry speaking INTO the session (a send that did not arrive), or — with `event` — the

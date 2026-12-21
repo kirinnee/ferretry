@@ -151,14 +151,6 @@ describe('the transcript routes', () => {
     expect(stale).toMatchObject({ status: 409, code: 'message_cursor_stale' });
   });
 
-  test('G164 a search snippet is cut from the masked text', async () => {
-    const found = JSON.parse((await routes['GET /v1/ferrets/:ferretId/log-search'](call({ q: 'key was' }))).body) as {
-      matches: { snippet: string }[];
-    };
-    expect(found.matches).toHaveLength(1);
-    expect(JSON.stringify(found)).not.toContain('hunter2');
-  });
-
   test('an unknown ferret is a 404, not an empty page', async () => {
     const absent = await refusal(
       Promise.resolve(routes['GET /v1/ferrets/:ferretId/logs'](call({}, {}, { ferretId: 'nobody' }))),

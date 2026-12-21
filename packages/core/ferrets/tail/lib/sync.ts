@@ -20,6 +20,7 @@ import { z } from 'zod';
 import {
   type AfterWire,
   type AroundWire,
+  type SearchWire,
   type HeadWire,
   LIVE_TOPIC,
   type LiveWire,
@@ -37,7 +38,10 @@ export const RING_ITEMS = 4_096;
 export const RING_BYTES = 4 * 1024 * 1024;
 
 export interface TailSyncDeps {
-  readonly reader: Pick<TailLogReader, 'page' | 'head' | 'before' | 'after' | 'around' | 'byId' | 'placeOf'>;
+  readonly reader: Pick<
+    TailLogReader,
+    'page' | 'head' | 'before' | 'after' | 'around' | 'aroundRecord' | 'search' | 'byId' | 'placeOf'
+  >;
   /** Names this start of the host: a number that differs on every start, so a version of another start is never mistaken. */
   readonly epoch: number;
   readonly ring?: { readonly items: number; readonly bytes: number };
@@ -82,14 +86,22 @@ export interface TailSync {
     after: TailVersion | { readonly recordId: string },
     max: number,
   ): Promise<AfterWire | 'unknown-row' | undefined>;
-  /** The rows around the line that starts at `offset` of file `identity`. `undefined`: the log did not answer. */
+  /** The rows around the line that starts at `offset` of file `identity`, or around one record by its id. `undefined`: the log did not answer. */
   around(
     ferret: string,
-    identity: string,
-    offset: number,
+    place: { readonly identity: string; readonly offset: number } | { readonly recordId: string },
     before: number,
     after: number,
   ): Promise<AroundWire | undefined>;
+  /** One bounded look through the log for rows that may hold the words, newest first. `undefined`: the log did not answer. */
+  search(
+    ferret: string,
+    query: {
+      readonly text: string;
+      readonly kinds: readonly ('user' | 'assistant-text' | 'tool-call' | 'tool-result')[];
+      readonly before: TailVersion | undefined;
+    },
+  ): Promise<SearchWire | undefined>;
   /** One record whole by id. `undefined`: the log did not answer; `'too-large'`: it holds the record but cannot carry it. */
   record(ferret: string, recordId: string): Promise<RecordWire | 'too-large' | undefined>;
   has(ferret: string): boolean;
@@ -317,10 +329,27 @@ export function createTailSync(deps: TailSyncDeps): TailSync {
         return undefined;
       }
     },
-    around: async (ferret, identity, offset, before, after) => {
+    search: async (ferret, query) => {
+      try {
+        const found = await deps.reader.search(ferret as never, query);
+        if (!found.ok) return undefined;
+        const { rows, more, scanned } = found.value;
+        // A row the store could not carry has no words to match: it is passed over (the look still goes on below it).
+        return {
+          records: rows.filter(row => row.oversize !== true).map(row => toWire(recordOfRow(row))),
+          more: more === null ? null : { epoch: more.epoch, seq: more.seq },
+          scanned,
+        };
+      } catch {
+        return undefined;
+      }
+    },
+    around: async (ferret, place, before, after) => {
       try {
         const [found, head] = await Promise.all([
-          deps.reader.around(ferret as never, identity, offset, before, after),
+          'recordId' in place
+            ? deps.reader.aroundRecord(ferret as never, place.recordId, before, after)
+            : deps.reader.around(ferret as never, place.identity, place.offset, before, after),
           deps.reader.head(ferret as never),
         ]);
         if (!found.ok || !head.ok) return undefined;

@@ -1,6 +1,6 @@
 /**
  * The browser entry for "I can't scroll up further": the REAL `Transcript` and the REAL conversation-log history
- * over invented typed rows, with older pages and an exact identity/offset around read.
+ * over invented typed rows, with older pages and an around read of one record by its id.
  *
  * The conversation is `TOTAL` records: questions, answers, and runs of tool calls that collapse into one
  * row, so many pages add only a few rows to see. Every older page takes `DELAY_MS`, as a relay would.
@@ -10,17 +10,17 @@
  * `window.__failOlder()` makes the next older page fail; `window.__olderPresses` lists, for every older page read, whether
  * it was a person's press (`false`, a button) or the page's own read (`null`, the reader scrolling near the top).
  *
- * `?search=1` puts the chat's search bar over it, searching the same conversation the way `log-search`
- * does: every record, oldest first, by the byte its record begins at.
+ * `?search=1` puts the chat's search bar over it, searching the same conversation the way `conversation-search`
+ * does: the newest rows first, by record id (these rows come from an entries-based harness: none has a usable file place).
  *
  *   ?theme=<family>-<mode>
  */
 
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { LoadingBarHost, type ReadPress } from '@ferretry/app/ui';
-import type { LogSearch } from '../../../../contract/index.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChatSearch, type ChatSearchPort } from '../../../../app/search/chat-search.tsx';
+import type { ConversationSearchHit } from '../../../../app/search/chat-search-model.ts';
 import { createRoot } from 'react-dom/client';
 import {
   ConversationHistory,
@@ -146,22 +146,21 @@ const page = async (query: ConversationQuery, press: ReadPress = {}): Promise<Co
   };
 };
 
-/** Every record that says `query`, as `log-search` answers: oldest first, by its record's byte. */
-const searchRecords = async (query: string, options: { readonly who: string; readonly tools: boolean }) => {
+/** Every record that says `query`, as `conversation-search` answers: the NEWEST first, each by its record id (one page: the fixture has at most a few dozen). */
+const searchRecords: ChatSearchPort['search'] = async (query, options) => {
   const needle = query.toLowerCase();
-  const matches: LogSearch['matches'][number][] = [];
-  for (let index = 0; index < count; index += 1) {
+  const hits: ConversationSearchHit[] = [];
+  for (let index = count - 1; index >= 0; index -= 1) {
     const row = record(index);
-    const role = row.kind === 'user' ? 'user' : row.kind === 'tool-result' ? 'tool' : 'assistant';
     const tool = row.kind === 'tool-call' || row.kind === 'tool-result';
     if (tool && !options.tools) continue;
-    if (options.who === 'me' && role !== 'user') continue;
-    if (options.who === 'agent' && role !== 'assistant') continue;
+    if (options.who === 'me' && row.kind !== 'user') continue;
+    if (options.who === 'agent' && row.kind !== 'assistant-text') continue;
     const body = row.text ?? '';
-    const at = body.toLowerCase().indexOf(needle);
-    if (at >= 0) matches.push({ offset: index * STRIDE, role, kind: 'message', snippet: body });
+    if (body.toLowerCase().includes(needle))
+      hits.push({ recordId: row.id, version: { epoch: 1, seq: index }, kind: row.kind, snippet: body });
   }
-  return { v: 1 as const, ferret: FERRET, query, file: IDENTITY, matches, truncated: false };
+  return { v: 1 as const, ferret: FERRET, query, hits, more: null, scanned: count };
 };
 
 function Scene() {
@@ -171,9 +170,15 @@ function Scene() {
   useEffect(() => {
     const refresh = new ConversationHistory({
       page,
-      around: async (identity, offset) => {
-        if (identity !== IDENTITY) throw new Error('This match is in an earlier file of this conversation.');
-        const index = offset / STRIDE;
+      around: async place => {
+        // A search hit names its record: no file place is read (an entries-based harness has none).
+        const index =
+          'recordId' in place
+            ? sequence(place.recordId)
+            : place.identity === IDENTITY
+              ? place.offset / STRIDE
+              : Number.NaN;
+        if (Number.isNaN(index)) throw new Error('This match is in an earlier file of this conversation.');
         const from = Math.max(0, index - 10),
           end = Math.min(count, index + 11);
         return {
@@ -226,7 +231,7 @@ function Scene() {
     () =>
       control === null
         ? undefined
-        : { search: searchRecords, reach: async (offset, file) => await control.reach(offset, file) },
+        : { search: searchRecords, reach: async recordId => await control.reach({ recordId }) },
     [control],
   );
   const history = useMemo<TranscriptHistoryControl>(

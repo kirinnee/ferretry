@@ -9,8 +9,6 @@ import {
 import type { PortableConversationRow } from '../../../daemon/reader/lib/session/digest.ts';
 import type { SessionTranscriptMessageTokenContext } from '../../../daemon/reader/lib/session/message-token.ts';
 import type { TranscriptEvent } from '../../../daemon/reader/lib/transcript/types.ts';
-import type { TranscriptEntry, TranscriptReader } from '@ferretry/core-ferrets/contract';
-import { EntriesTranscriptSource } from '../../../daemon/reader/adapters/entries-source.ts';
 
 /**
  * R265, G41: everything the transcript reads answer is scrubbed, and a vault that cannot be opened refuses the read
@@ -67,14 +65,6 @@ const service = (redactor: TranscriptReadRedactor): TranscriptReadService =>
     { read: async () => ({ kind: 'read', context: CONTEXT, rows: [row(`ran with ${SECRET}`, 10), row('clean', 20)] }) },
     CODEC,
     redactor,
-    {
-      search: async () => ({
-        kind: 'read',
-        events: [message(`found ${SECRET} here`)],
-        truncated: false,
-        file: 'file-token',
-      }),
-    },
   );
 
 describe('the transcript reads are scrubbed', () => {
@@ -82,12 +72,6 @@ describe('the transcript reads are scrubbed', () => {
     const text = await service(masking()).logs('s1', undefined);
     expect(text).toContain('[redacted:TOKEN]');
     expect(text).not.toContain(SECRET);
-  });
-
-  test('R265 a search snippet is cut from masked text, so a match inside a secret finds nothing to quote', async () => {
-    const answer = await service(masking()).logSearch('s1', { q: 'found' });
-    expect(JSON.stringify(answer)).not.toContain(SECRET);
-    expect(answer.matches).toHaveLength(1);
   });
 
   test('G41 message rows are scrubbed and bound over the raw text, not the scrubbed one', async () => {
@@ -99,11 +83,7 @@ describe('the transcript reads are scrubbed', () => {
 
   test('a vault that cannot be opened refuses every read rather than serving raw text', async () => {
     const damaged = service(masking(true));
-    for (const read of [
-      () => damaged.logs('s1', undefined),
-      () => damaged.logSearch('s1', { q: 'found' }),
-      () => damaged.messages('s1', undefined, undefined),
-    ]) {
+    for (const read of [() => damaged.logs('s1', undefined), () => damaged.messages('s1', undefined, undefined)]) {
       const error = await read().then(
         () => undefined,
         (caught: unknown) => caught,
@@ -111,56 +91,6 @@ describe('the transcript reads are scrubbed', () => {
       expect(error).toBeInstanceOf(Error);
       expect(error).not.toBeInstanceOf(TranscriptReadError);
     }
-  });
-});
-
-describe('a log search cannot tell whether a secret appears (the probe of review finding 6)', () => {
-  const HIDDEN = 'hunter2secret';
-  const entry = (id: string, text: string): TranscriptEntry => ({
-    id,
-    at: INSTANT as Instant,
-    role: 'assistant',
-    text,
-  });
-  const entries = [
-    entry('e1', `the key was ${HIDDEN}`),
-    entry('e2', `and again ${HIDDEN}`),
-    entry('e3', 'the key was rotated'),
-  ];
-  const reader: TranscriptReader = {
-    read: async (_ferret, after) => (after === undefined ? entries : []),
-    follow: async function* () {},
-    find: async (_ferret, id) => entries.find(each => each.id === id),
-  };
-  const source = new EntriesTranscriptSource(async () => ({ harness: 'claude', reader }));
-  const hiding = (): TranscriptReadRedactor => {
-    const hide = (text: string): string => text.split(HIDDEN).join('[redacted]');
-    return {
-      redact: async text => hide(text),
-      batch: async work =>
-        work({
-          text: async value => hide(value),
-          data: async value => JSON.parse(hide(JSON.stringify(value))) as unknown,
-        }),
-    };
-  };
-  const reads = () => new TranscriptReadService(source, source, CODEC, hiding(), source);
-
-  test('G164 a log search for a guessed secret answers exactly what a word nobody wrote answers', async () => {
-    const guessed = await reads().logSearch('f1', { q: HIDDEN, limit: 1 });
-    const absent = await reads().logSearch('f1', { q: 'zzznotthere', limit: 1 });
-    expect({ matches: guessed.matches, truncated: guessed.truncated }).toEqual({ matches: [], truncated: false });
-    expect({ matches: absent.matches, truncated: absent.truncated }).toEqual({ matches: [], truncated: false });
-  });
-
-  test('G164 a log search counts masked matches and cuts its snippet from the masked text', async () => {
-    const answer = await reads().logSearch('f1', { q: 'key was', limit: 1 });
-    expect(answer.matches).toHaveLength(1);
-    expect(answer.truncated).toBe(true);
-    expect(JSON.stringify(answer)).not.toContain(HIDDEN);
-    const all = await reads().logSearch('f1', { q: 'key was', limit: 5 });
-    expect(all.matches.map(match => match.snippet)).toEqual(['the key was [redacted]', 'the key was rotated']);
-    expect(all.truncated).toBe(false);
   });
 });
 
@@ -182,7 +112,6 @@ describe('every kind of event a log prints is masked before it is rendered', () 
       { read: async () => ({ kind: 'unreadable' }) },
       CODEC,
       redactor,
-      { search: async () => ({ kind: 'unreadable' }) },
     );
 
   test('a remote-control link, an error message and the settings carry no secret, and a file attachment is left as it is', async () => {

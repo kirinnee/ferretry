@@ -142,6 +142,7 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
       kind: 'tool',
       text: run.calls.length === 1 ? 'ran a tool' : `ran ${run.calls.length} tools`,
       tools: run.calls,
+      records: [...new Set(run.rows.map(row => row.id))],
       ...(run.rows[0]?.source?.identity === undefined ? {} : { sourceIdentity: run.rows[0].source.identity }),
       ...(offsets[0] === undefined ? {} : { offset: offsets[0], alsoAt: [...new Set(offsets.slice(1))] }),
     });
@@ -154,6 +155,7 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
     const offset = row.source?.offset === undefined ? {} : { offset: row.source.offset };
     const base = {
       id: row.id,
+      records: [row.id],
       text,
       version: row.version,
       ...(row.clipped === true || row.shortened === true || row.clippedFrom !== undefined ? { rest: row.id } : {}),
@@ -253,6 +255,7 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
           ...last,
           text: [combined.name, combined.args, combined.output].filter(Boolean).join(' '),
           command: combined,
+          records: [...(last.records ?? []), row.id],
         };
       } else {
         const shown =
@@ -301,6 +304,7 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
     const { offset: _offset, alsoAt: _alsoAt, sourceIdentity: _identity, ...rest } = entry;
     return {
       ...rest,
+      records: [...new Set(records.map(row => row.id))],
       version: first.version,
       ...(first.source?.identity === undefined ? {} : { sourceIdentity: first.source.identity }),
       ...(offsets[0] === undefined ? {} : { offset: offsets[0], alsoAt: offsets.slice(1).sort((a, b) => a - b) }),

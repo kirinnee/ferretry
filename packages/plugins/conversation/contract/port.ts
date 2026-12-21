@@ -15,8 +15,6 @@ import type {
 import type { DraftEdit, DraftEditResult, DraftSlot, DraftSnapshot } from './wire-draft.ts';
 import type { KeepRequest, KeepResult, LinkListing, LinkPreview, LinkQuery } from './wire-link.ts';
 import type {
-  LogSearch,
-  LogSearchOptions,
   MessagesTailOptions,
   PendingToolUse,
   OwnerWords,
@@ -91,11 +89,6 @@ export interface ConversationApi extends MailboxApi {
    * `unsupported` when the harness offers no transcript bytes.
    */
   events?(ferret: FerretId, options?: ContextEventsOptions): Promise<Result<ContextEventPage, ConversationRefusal>>;
-  logSearch(
-    ferret: FerretId,
-    query: string,
-    options?: LogSearchOptions,
-  ): Promise<Result<LogSearch, ConversationRefusal>>;
 
   // questions
   /** The question the ferret is waiting on, as the harness asked it; none when it asks nothing. */

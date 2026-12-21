@@ -2,7 +2,12 @@ import { z } from 'zod';
 import type { ReadPress } from '@ferretry/app/ui';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { ChatLogRowSchema, readConversationRows, type ChatLogRow } from './conversation-rows.ts';
-import type { ConversationAround, ConversationPage, ConversationQuery } from './conversation-history.ts';
+import type {
+  ConversationAround,
+  ConversationPage,
+  ConversationPlace,
+  ConversationQuery,
+} from './conversation-history.ts';
 
 const WholeSchema = z.strictObject({
   row: ChatLogRowSchema,
@@ -45,18 +50,23 @@ export async function readConversationPage(
   return PageSchema.parse(raw);
 }
 
-/** A proved place is one nearby piece, not a walk through every page before the live window. */
+/** A proved place (a record id, or a transcript file's line) is one nearby piece, not a walk through every page before the live window. */
 export async function readConversationAround(
   client: Pick<PluginClient, 'call'>,
   ferretId: string,
-  identity: string,
-  offset: number,
+  place: ConversationPlace,
 ): Promise<ConversationAround> {
   return {
     ...AroundSchema.parse(
       await client.call('GET /v1/ferrets/:ferretId/conversation-around', {
         params: { ferretId },
-        query: { identity, offset: String(offset), before: '10', after: '10' },
+        query: {
+          ...('recordId' in place
+            ? { recordId: place.recordId }
+            : { identity: place.identity, offset: String(place.offset) }),
+          before: '10',
+          after: '10',
+        },
       }),
     ),
     next: null,

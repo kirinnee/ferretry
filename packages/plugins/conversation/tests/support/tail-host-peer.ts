@@ -34,6 +34,42 @@ export function tailHostPeer(head: Record<string, number>) {
       });
     },
   };
+  // A search: the rows of one ferret that say the words, newest first, 50 at most; `more` is where the next look starts.
+  answers['tails.search'] = body => {
+    const { ferretId, query, before } = body as { ferretId: string; query: string; before: { seq: number } | null };
+    const top = Math.min(head[ferretId] ?? 0, before === null ? Number.MAX_SAFE_INTEGER : before.seq - 1);
+    const hits: number[] = [];
+    for (let seq = top; seq >= 1 && hits.length < 50; seq -= 1)
+      if (`words ${seq}`.toLowerCase().includes(query.toLowerCase())) hits.push(seq);
+    const last = hits.at(-1);
+    return okay({
+      records: hits.map(wire),
+      more: hits.length === 50 && last !== undefined && last > 1 ? { epoch: 1, seq: last } : null,
+      scanned: top,
+    });
+  };
+  // Around one record by its id (`r<seq>`), with the neighbours asked for.
+  answers['tails.around'] = body => {
+    const { ferretId, recordId, before, after } = body as {
+      ferretId: string;
+      recordId: string;
+      before: number;
+      after: number;
+    };
+    const top = head[ferretId] ?? 0;
+    const seq = Number(/^r(\d+)$/u.exec(recordId)?.[1] ?? 0);
+    if (seq < 1 || seq > top)
+      return okay({ records: [], hit: null, below: 'start', above: 'head', head: { epoch: 1, seq: top } });
+    const low = Math.max(1, seq - before);
+    const high = Math.min(top, seq + after);
+    return okay({
+      records: Array.from({ length: high - low + 1 }, (_, i) => wire(low + i)),
+      hit: recordId,
+      below: low > 1 ? 'more' : 'start',
+      above: high < top ? 'more' : 'head',
+      head: { epoch: 1, seq: top },
+    });
+  };
   const peer = {
     call: async (_id: unknown, method: string, body: unknown) => {
       calls.push(method);

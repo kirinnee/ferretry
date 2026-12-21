@@ -36,12 +36,15 @@ import type {
   RegisterSnapshot,
   TailFeed,
   TailAfterView,
+  TailAroundPlace,
   TailAroundView,
   TailBefore,
   TailOlderResult,
   TailPageView,
   TailRecord,
   TailRecordView,
+  TailSearchQuery,
+  TailSearchView,
   Versioned,
 } from '../../contract/index.ts';
 import { parseSavedRegisters } from '../../daemon/lib/tail/registers.ts';
@@ -144,13 +147,15 @@ export interface TailMirror {
   page(ferret: string, before: TailBefore | undefined, max: number): Promise<TailOlderResult<TailPageView>>;
   /** The next `max` records after a version or a record id, oldest first, under the same rules as {@link TailMirror.page}. */
   after(ferret: string, after: TailBefore, max: number): Promise<TailOlderResult<TailAfterView>>;
-  /** The rows around the line that starts at `offset` of file `identity`; a place the log does not hold is `unknown-place`. */
+  /** The rows around the line that starts at `offset` of file `identity`, or around one record by its id; a place the log does not hold is `unknown-place`, an id it does not hold `unknown-row`. */
   around(
     ferret: string,
-    place: { readonly identity: string; readonly offset: number },
+    place: TailAroundPlace,
     before: number,
     after: number,
   ): Promise<TailOlderResult<TailAroundView>>;
+  /** One bounded look through the host's log for rows that may hold the words, newest first, under the same rules as {@link TailMirror.page}. */
+  search(ferret: string, query: TailSearchQuery): Promise<TailOlderResult<TailSearchView>>;
   /** One record whole by id, from the host's log, under the same rules as {@link TailMirror.page}. */
   record(ferret: string, recordId: string): Promise<TailOlderResult<TailRecordView>>;
   linked(): boolean;
@@ -225,6 +230,11 @@ const AroundShape = z.object({
   below: z.enum(['more', 'start', 'gone']),
   above: z.enum(['more', 'head']),
   head: HeadShape.nullable(),
+});
+const SearchShape = z.object({
+  records: z.array(WireRecordSchema),
+  more: HeadShape.nullable(),
+  scanned: z.number().int().nonnegative(),
 });
 const RecordShape = z.object({ record: WireRecordSchema.nullable() });
 
@@ -991,13 +1001,16 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       if (deps.onThisMachine?.(ferret) === false) return olderFailure('not-on-this-machine');
       const link = current;
       if (link === undefined) return olderFailure('host-down');
-      const body = { ferretId: ferret, identity: place.identity, offset: place.offset, before, after };
+      const body =
+        'recordId' in place
+          ? { ferretId: ferret, recordId: place.recordId, before, after }
+          : { ferretId: ferret, identity: place.identity, offset: place.offset, before, after };
       const answer = await olderRpc(link, 'tails.around', body);
       if (!answer.ok) return olderOf(answer.error);
       const parsed = AroundShape.safeParse(answer.value);
       if (!parsed.success) return olderFailure('host-refused');
       const { records, hit, below, above, head } = parsed.data;
-      if (hit === null) return olderFailure('unknown-place');
+      if (hit === null) return olderFailure('recordId' in place ? 'unknown-row' : 'unknown-place');
       return {
         ok: true,
         value: {
@@ -1006,6 +1019,25 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
           below,
           above,
           head: head === null ? null : { epoch: head.epoch, seq: head.seq },
+        },
+      };
+    },
+    search: async (ferret, query) => {
+      if (deps.onThisMachine?.(ferret) === false) return olderFailure('not-on-this-machine');
+      const link = current;
+      if (link === undefined) return olderFailure('host-down');
+      const body = { ferretId: ferret, query: query.text, kinds: [...query.kinds], before: query.before ?? null };
+      const answer = await olderRpc(link, 'tails.search', body);
+      if (!answer.ok) return olderOf(answer.error);
+      const parsed = SearchShape.safeParse(answer.value);
+      if (!parsed.success) return olderFailure('host-refused');
+      const { records, more, scanned } = parsed.data;
+      return {
+        ok: true,
+        value: {
+          records: records.map(fromWire),
+          more: more === null ? null : { epoch: more.epoch, seq: more.seq },
+          scanned,
         },
       };
     },

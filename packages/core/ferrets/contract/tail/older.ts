@@ -69,3 +69,30 @@ export interface TailAroundView {
 export interface TailRecordView {
   readonly record: TailRecord | null;
 }
+
+/** Where an `around` read is aimed: the line of a transcript file that starts at a byte (a fork), or one record by its id (a search hit). */
+export type TailAroundPlace = { readonly identity: string; readonly offset: number } | { readonly recordId: string };
+
+/**
+ * What a search of the Tail's log asks: the words (substring, case-insensitive), the kinds of record that may answer, and where
+ * to start (the version a page of an earlier answer ended at; none: the newest row).
+ */
+export interface TailSearchQuery {
+  readonly text: string;
+  readonly kinds: readonly TailSearchKind[];
+  readonly before?: TailVersion | undefined;
+}
+
+/** The kinds a search may look through. */
+export type TailSearchKind = 'user' | 'assistant-text' | 'tool-call' | 'tool-result';
+
+/**
+ * The rows of one bounded look through the log, NEWEST first, that MAY hold the words (the host narrows with a cheap text test;
+ * the caller decides, on masked text, what is a hit). `more`: the version the next look starts below; `null`: the start of the log
+ * (or what retention kept) was reached. `scanned`: how many rows the look went through.
+ */
+export interface TailSearchView {
+  readonly records: readonly TailRecord[];
+  readonly more: TailVersion | null;
+  readonly scanned: number;
+}

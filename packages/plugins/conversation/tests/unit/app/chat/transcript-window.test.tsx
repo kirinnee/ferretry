@@ -13,13 +13,12 @@ const rows = (): TranscriptEntry[] =>
     id: `r${index}`,
     kind: 'user',
     text: `Invented ${index}`,
-    offset: index,
-    sourceIdentity: '0123456789abcdef',
+    records: [`r${index}`],
   }));
-const reveal = async (offset: number) => {
+const reveal = async (index: number) => {
   const log = must(view?.container.querySelector('.fy-transcript'), 'the scroller');
   await interact(() => {
-    log.dispatchEvent(new CustomEvent('conversation-reveal', { detail: { identity: '0123456789abcdef', offset } }));
+    log.dispatchEvent(new CustomEvent('conversation-reveal', { detail: { recordId: `r${index}` } }));
   });
 };
 test('far pieces use placeholders, exact search mounts its piece, and an open card stays mounted', async () => {

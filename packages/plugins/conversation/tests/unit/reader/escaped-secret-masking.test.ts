@@ -93,17 +93,10 @@ const reader = (options: { readonly unmasked?: boolean } = {}) =>
     now: () => 0,
   });
 
-const shownBy = async (route: 'logs' | 'log-search') => {
+const shownBy = async (): Promise<string> => {
   const r = reader();
   try {
-    const response = await r.routes[`GET /v1/ferrets/:ferretId/${route}`](
-      call(route === 'log-search' ? { q: 'deploy', tools: '1' } : {}),
-    );
-    return route === 'logs'
-      ? response.body
-      : JSON.parse(response.body)
-          .matches.map((match: { snippet: string }) => match.snippet)
-          .join('\n');
+    return (await r.routes['GET /v1/ferrets/:ferretId/logs'](call())).body;
   } finally {
     await r.close();
   }
@@ -113,15 +106,14 @@ const shownBy = async (route: 'logs' | 'log-search') => {
 const leaks = (shown: string): boolean =>
   shown.includes('fixture-secret') || shown.includes(JSON.stringify(secret).slice(1, -1));
 
-for (const route of ['logs', 'log-search'] as const)
-  test(`${route} masks a secret with a quote, a backslash and a newline in a tool input, a message and a result`, async () => {
-    const shown = await shownBy(route);
-    expect(shown).toContain('[redacted]');
-    expect(leaks(shown)).toBe(false);
-  });
+test('the logs route masks a secret with a quote, a backslash and a newline in a tool input, a message and a result', async () => {
+  const shown = await shownBy();
+  expect(shown).toContain('[redacted]');
+  expect(leaks(shown)).toBe(false);
+});
 
 test('the logs route masks the message and the tool result, not only the tool input', async () => {
-  const shown = await shownBy('logs');
+  const shown = await shownBy();
   expect(shown).toContain('user/message: please deploy with [redacted]');
   expect(shown).toContain('assistant/message: deploying with [redacted]');
   expect(shown).toContain('ok [redacted]');

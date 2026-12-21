@@ -41,7 +41,7 @@ import { QueueActionsContext } from '../queue/queue-actions-context.tsx';
 import { joinOutbox, joinQueue, queueActions } from '../queue/send-queue.ts';
 import { useSendView } from '../queue/use-send-view.ts';
 import { pendingQuestionOf, type PendingQuestion } from '../questions/question-form.tsx';
-import { logSearchOf, type ChatSearchPort } from '../search/chat-search.tsx';
+import { conversationSearchOf, type ChatSearchPort } from '../search/chat-search.tsx';
 import { browserChatCompanionEnvironment } from './browser-refresh-environment.ts';
 import { chatCompanionApi, readQuestion } from './chat-reads.ts';
 import { ChatTurnContext } from './chat-turn-context.ts';
@@ -259,8 +259,8 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
   /** Search the whole conversation, and load the chat back to a match (`search/chat-search.tsx`). */
   const conversationSearch = useMemo<ChatSearchPort>(
     () => ({
-      search: logSearchOf(client, ferretId),
-      reach: async (offset, file) => await log.control.reach(offset, file),
+      search: conversationSearchOf(client, ferretId),
+      reach: async recordId => await log.control.reach({ recordId }),
     }),
     [client, ferretId, log.control],
   );
