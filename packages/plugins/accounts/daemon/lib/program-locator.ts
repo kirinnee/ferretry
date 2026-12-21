@@ -61,7 +61,12 @@ export function programLocator(what: TrustedProgram, ports: ProgramLocatorPorts)
         // the unit): the child is given the filtered list instead, and the folder the program was found in is always on it.
         const home = bound.program.slice(0, bound.program.lastIndexOf('/')) || '/';
         return { bound, path: (folders.includes(home) ? folders : [...folders, home]).join(':') };
-      })();
+      })().catch(error => {
+        // Installation or lookup can recover before the next approval. Only failed initial bindings are forgotten;
+        // verification below keeps an established identity pinned, even when that executable has changed.
+        pinned = undefined;
+        throw error;
+      });
       const held = await pinned;
       if (!(await held.bound.verify())) throw refuse(unchecked);
       return { program: held.bound.program, path: held.path };
