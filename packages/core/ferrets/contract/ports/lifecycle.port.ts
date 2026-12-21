@@ -275,6 +275,9 @@ export interface MoveOptions {
   readonly require?: {
     readonly exactSettings: true;
     readonly stillAllowed?: () => boolean | Promise<boolean>;
+    /** Synchronous owner-screen generation, captured before preparation and compared at every effect boundary.
+     * A missing/unreadable generation from a supplied callback refuses. Never set by a route. */
+    readonly holdRevision?: () => number | undefined;
   };
   readonly allowContextDowngrade?: boolean;
   readonly forceInflight?: boolean;

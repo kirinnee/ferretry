@@ -92,6 +92,8 @@ export interface TerminalsApi {
   paneBrowserStill(ferret: FerretId, browser: PaneBrowser): Promise<PaneBrowserStill>;
   /** Who has the ferret's own pane open (see {@link PaneWatchers}). Read only, total: it never throws. */
   paneWatchers(ferret: FerretId): Promise<PaneWatchers>;
+  /** Synchronous Console hold generation, changed on a live read or lease expiry. External tmux clients are async-only. */
+  paneHoldRevision?(ferret: FerretId): number;
 }
 
 export const TerminalsPort = definePort<TerminalsApi>('terminals');

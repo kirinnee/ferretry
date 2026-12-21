@@ -24,6 +24,7 @@ import { launchRecordOf, type LaunchFileSize } from './launch-record.ts';
 import { collectLaunchParts, harnessProgram, prepareLaunchHome, type PreparedLaunch } from './launch-preparation.ts';
 import {
   relaunchGuardRefusal,
+  relaunchHoldGuard,
   relaunchRequirements,
   relaunchStillCurrent,
   type RelaunchGuard,
@@ -1678,11 +1679,12 @@ export class FerretsService
         // each effect checks fresh settings/holds, then the live registry synchronously in its own continuation.
         let guard: RelaunchGuard | undefined;
         if (options.require !== undefined) {
+          const holdCurrent = relaunchHoldGuard(options.require);
           const recorded = { ...this.registry.detailsOf(ferret)?.options };
           const planned = target === undefined ? recorded : movedLaunchOptions(recorded, target);
           guard = {
             check: async () => await relaunchRequirements(options.require, ferret, planned, fast, this.ports.session),
-            current: () => relaunchStillCurrent(this.registry, found, recorded),
+            current: () => holdCurrent() && relaunchStillCurrent(this.registry, found, recorded),
           };
           const refusal = relaunchGuardRefusal(guard, await guard.check());
           if (refusal !== undefined) return failed('refused', refusal);

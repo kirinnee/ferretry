@@ -52,6 +52,7 @@ function world(options: Options = {}) {
   const conversation = fakeConversation({ now: () => new Date(fake.clock.nowMs()).toISOString() as never });
   const { asks } = wardenAsks();
   const hold = { held: options.held ?? false };
+  const console = { revision: 0 };
   let disarm: (() => void) | undefined;
   let behindListeners: ((event: CatchUpEvent) => Promise<void>)[] = [];
   const boot = () => {
@@ -66,7 +67,7 @@ function world(options: Options = {}) {
       usage: () => undefined,
       board: () => undefined,
       runtimes: () => fakeRuntimes(),
-      terminals: () => fakeTerminals([], {}),
+      terminals: () => ({ ...fakeTerminals([], {}), paneHoldRevision: () => console.revision }),
       monotonicMs: () => fake.kernel.clock.nowMs(),
     });
     disarm = subsystem.arm();
@@ -79,6 +80,7 @@ function world(options: Options = {}) {
     ...fake,
     ferrets,
     hold,
+    console,
     moves,
     asks,
     conversation,
@@ -116,6 +118,9 @@ describe('MCP catch-up in the Warden', () => {
     });
     should(w.moves[0]?.options.forceInflight).be.undefined();
     should(w.moves[0]?.options.require?.exactSettings).be.true();
+    should(w.moves[0]?.options.require?.holdRevision?.()).eql(0);
+    w.console.revision += 1;
+    should(w.moves[0]?.options.require?.holdRevision?.()).eql(1);
     should(await w.moves[0]?.options.require?.stillAllowed?.()).be.false();
     should((await w.conversation.sends(ferretId('f1'))).sends).eql([]);
   });

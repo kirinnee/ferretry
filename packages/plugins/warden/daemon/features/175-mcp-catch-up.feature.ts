@@ -52,7 +52,11 @@ function register({
               expectedAgent: runtime,
               conversation: 'resume',
               keep,
-              require: { exactSettings: true, stillAllowed },
+              require: {
+                exactSettings: true,
+                stillAllowed,
+                holdRevision: () => host.terminals?.()?.paneHoldRevision?.(id as FerretId),
+              },
             });
             return moved.ok ? { ok: true } : { ok: false, code: moved.error.code };
           },

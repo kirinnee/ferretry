@@ -7,7 +7,7 @@ import { launchMode } from '../session/peers/fleet.ts';
  * Automatic catch-up cannot use a resume's normal downgrade/default behaviour. Compare what WILL be launched with the
  * current harness facts after admission, under the resume queue. Unnamed defaults cannot prove an exact choice.
  * Check the hold after reading settings, and read settings again after that callback: either awaited operation can
- * observe a new hold or a live settings change. The caller finishes with a synchronous registry check.
+ * observe a new hold or a live settings change. The caller finishes with synchronous hold-generation and registry checks.
  */
 export async function relaunchRequirements(
   require: MoveOptions['require'],
@@ -58,6 +58,22 @@ async function settingsRefusal(
 export interface RelaunchGuard {
   check(): Promise<string | undefined>;
   current(): boolean;
+}
+
+/** Capture BEFORE async preparation. A take and release during any await still invalidates this attempt. */
+export function relaunchHoldGuard(require: NonNullable<MoveOptions['require']>): () => boolean {
+  const revision = require.holdRevision;
+  if (revision === undefined) return () => true;
+  const read = (): number | undefined => {
+    try {
+      const value = revision();
+      return value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const before = read();
+  return () => before !== undefined && read() === before;
 }
 
 /** The final registry check must run in the caller's continuation, after the async check has returned. */

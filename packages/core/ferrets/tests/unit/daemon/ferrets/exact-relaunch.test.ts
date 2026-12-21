@@ -243,28 +243,35 @@ test('a guarded relaunch releases a live pane only after a final fresh check', a
   expect(w.runner.starts).toBe(1);
 });
 
-test('the final pane guard catches an owner hold acquired while launch settings are read', async () => {
-  const w = world();
-  const handle = w.runner.adoptable(w.id);
-  w.registry.put({ ...w.registry.get(w.id)!, handle });
-  let releasing = false;
-  let held = false;
-  let stops = 0;
-  w.ports.lastSnapshot = async () => {
-    releasing = true;
-  };
-  w.ports.session!.launchFacts = async () => {
-    if (releasing) held = true;
-    return { model: settings.model, effort: settings.effort };
-  };
-  w.harness.stop = async () => {
-    stops += 1;
-  };
-  expect((await w.resume({ exactSettings: true, stillAllowed: async () => !held })).ok).toBe(false);
-  expect(stops).toBe(0);
-  expect(w.runner.starts).toBe(0);
-  expect(await w.runner.alive(handle, w.id)).toBe(true);
-});
+for (const read of [1, 2])
+  test(`the final pane guard catches a Console opened during settings read ${read}`, async () => {
+    const w = world();
+    const handle = w.runner.adoptable(w.id);
+    w.registry.put({ ...w.registry.get(w.id)!, handle });
+    let releasing = false;
+    let held = false;
+    let revision = 0;
+    let reads = 0;
+    let stops = 0;
+    w.ports.lastSnapshot = async () => {
+      releasing = true;
+    };
+    w.ports.session!.launchFacts = async () => {
+      if (releasing && ++reads === read) {
+        held = true;
+        revision += 1;
+      }
+      return { model: settings.model, effort: settings.effort };
+    };
+    w.harness.stop = async () => {
+      stops += 1;
+    };
+    const require = { exactSettings: true as const, stillAllowed: async () => !held, holdRevision: () => revision };
+    expect((await w.resume(require)).ok).toBe(false);
+    expect(stops).toBe(0);
+    expect(w.runner.starts).toBe(0);
+    expect(await w.runner.alive(handle, w.id)).toBe(true);
+  });
 
 test('an exact relaunch rereads the registry synchronously after the final awaited caller check', async () => {
   const w = world();

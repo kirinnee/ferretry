@@ -13,6 +13,7 @@ export const CONSOLE_WATCH_MS = 10_000;
  */
 export class ConsoleWatch {
   readonly #lastReadAt = new Map<string, number>();
+  readonly #revisions = new Map<string, number>();
 
   constructor(private readonly nowMs: () => number) {}
 
@@ -20,8 +21,9 @@ export class ConsoleWatch {
   read(ferret: string): void {
     const now = this.nowMs();
     this.#lastReadAt.set(ferret, now);
+    this.#changed(ferret);
     // A ferret nobody reads any more is forgotten: the map holds only leases that can still stand.
-    for (const [id, at] of this.#lastReadAt) if (now - at >= CONSOLE_WATCH_MS) this.#lastReadAt.delete(id);
+    for (const id of this.#lastReadAt.keys()) this.open(id);
   }
 
   /** Whether a Console read this ferret's live pane within {@link CONSOLE_WATCH_MS}. A clock that ran backwards holds (fail closed). */
@@ -29,6 +31,19 @@ export class ConsoleWatch {
     const at = this.#lastReadAt.get(ferret);
     if (at === undefined) return false;
     const age = this.nowMs() - at;
-    return age < CONSOLE_WATCH_MS;
+    if (age < CONSOLE_WATCH_MS) return true;
+    this.#lastReadAt.delete(ferret);
+    this.#changed(ferret);
+    return false;
+  }
+
+  /** Kept after expiry: opening and closing a Console during a read must never look unchanged. */
+  revision(ferret: string): number {
+    this.open(ferret);
+    return this.#revisions.get(ferret) ?? 0;
+  }
+
+  #changed(ferret: string): void {
+    this.#revisions.set(ferret, (this.#revisions.get(ferret) ?? 0) + 1);
   }
 }

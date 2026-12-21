@@ -18,6 +18,23 @@ const clock = () => {
 };
 
 describe('the Console lease', () => {
+  it('invalidates a captured revision synchronously on a read and expiry, retaining it after pruning', () => {
+    const time = clock();
+    const watch = new ConsoleWatch(time.nowMs);
+    expect(watch.revision('f1')).toBe(0);
+    watch.read('f1');
+    expect(watch.revision('f1')).toBe(1);
+    watch.read('f1');
+    expect(watch.revision('f1')).toBe(2);
+    time.tick(CONSOLE_WATCH_MS);
+    expect(watch.revision('f1')).toBe(3);
+    expect(watch.revision('f1')).toBe(3);
+    watch.read('f2');
+    expect(watch.revision('f1')).toBe(3);
+    watch.read('f1');
+    expect(watch.revision('f1')).toBe(4);
+    expect(watch.revision('other')).toBe(0);
+  });
   it('should say nobody until a live read is made', () => {
     const watch = new ConsoleWatch(clock().nowMs);
 

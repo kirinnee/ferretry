@@ -955,6 +955,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     paneBrowsers: async ferret => await processes.look.browsers(ferret),
     // Who has the ferret's OWN pane open: the Console's polling lease and any person's tmux client (read only).
     paneWatchers: async ferret => await processes.look.watchers(ferret),
+    paneHoldRevision: ferret => consoleWatch.revision(ferret),
     // Re-proved fresh just before Browsers signals one: anything it cannot prove is not that browser.
     paneBrowserStill: async (ferret, browser) =>
       await processes.look.still(ferret, browser).catch(() => ({ still: false as const, why: 'not-proved' as const })),
