@@ -200,6 +200,11 @@ export type AppRef = z.infer<typeof AppRefSchema>;
 /** The most characters one record's words hold: a longer message is written as several records. */
 export const MAX_RECORD_TEXT = 256 * 1024;
 const Text = z.string().max(MAX_RECORD_TEXT);
+/** Where a record is in the message it was cut from (a message over {@link MAX_RECORD_TEXT} is several records): its place and how many there are. */
+const Piece = z.strictObject({
+  index: z.number().int().min(0).max(MAX_COUNT),
+  of: z.number().int().min(2).max(MAX_COUNT),
+});
 const Count = z.number().min(0).max(MAX_COUNT);
 
 /**
@@ -209,7 +214,14 @@ const Count = z.number().min(0).max(MAX_COUNT);
  */
 export const AcpRecordSchema = z.discriminatedUnion('kind', [
   z.strictObject({ v: z.literal(1), at: At, kind: z.literal('user'), text: Text, seq: Seq.optional() }),
-  z.strictObject({ v: z.literal(1), at: At, kind: z.literal('assistant'), text: Text, seq: Seq.optional() }),
+  z.strictObject({
+    v: z.literal(1),
+    at: At,
+    kind: z.literal('assistant'),
+    text: Text,
+    seq: Seq.optional(),
+    piece: Piece.optional(),
+  }),
   /** Records the runner could not write: how many, and about how many bytes. Written once the file takes writes again, in the place they were missing. */
   z.strictObject({
     v: z.literal(1),
@@ -219,7 +231,14 @@ export const AcpRecordSchema = z.discriminatedUnion('kind', [
     bytes: Count,
     seq: Seq.optional(),
   }),
-  z.strictObject({ v: z.literal(1), at: At, kind: z.literal('thought'), text: Text, seq: Seq.optional() }),
+  z.strictObject({
+    v: z.literal(1),
+    at: At,
+    kind: z.literal('thought'),
+    text: Text,
+    seq: Seq.optional(),
+    piece: Piece.optional(),
+  }),
   z.strictObject({
     v: z.literal(1),
     at: At,

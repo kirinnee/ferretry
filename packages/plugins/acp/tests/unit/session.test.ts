@@ -52,7 +52,7 @@ describe('the live readout when the conversation log cannot be written', () => {
 });
 
 describe('the session fold', () => {
-  test('a merged message over the most one record holds is several records in the same order, never dropped', () => {
+  test('a merged message over the most one record holds is still ONE record here: it is masked whole, and only then split by the file', () => {
     const big = `${'a'.repeat(MAX_RECORD_TEXT - 1)}😀${'b'.repeat(MAX_RECORD_TEXT + 7)}`;
     const { records } = fold([
       { t: 'prompt-sent', at: AT, text: 'q' },
@@ -60,19 +60,9 @@ describe('the session fold', () => {
       numbered(big.slice(300_000), 5),
       { t: 'prompt-ended', at: AT, stopReason: 'end_turn' },
     ]);
-    const pieces = records.filter(record => record.kind === 'assistant');
-    expect(pieces.length).toBeGreaterThan(1);
-    // Every piece is a record the file accepts; none is cut in the middle of a character; together they are the whole message.
-    for (const piece of pieces) expect(AcpRecordSchema.safeParse(piece).success).toBe(true);
-    expect(pieces.map(piece => (piece as { text: string }).text).join('')).toBe(big);
-    // The agent's own number belongs to the LAST piece alone: a piece never shares an id with another.
-    expect(pieces.map(piece => piece.seq)).toEqual([...pieces.slice(1).map(() => undefined), 5]);
-    expect(records.map(record => record.kind)).toEqual([
-      'user',
-      'turn',
-      ...pieces.map(() => 'assistant' as const),
-      'turn',
-    ]);
+    const said = records.filter(record => record.kind === 'assistant');
+    expect(said.map(record => [(record as { text: string }).text, record.seq])).toEqual([[big, 5]]);
+    expect(records.map(record => record.kind)).toEqual(['user', 'turn', 'assistant', 'turn']);
   });
 
   test('chunks of one message are one record, written when the message ends, and a thought is its own', () => {

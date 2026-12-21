@@ -3,7 +3,6 @@ import type { RunnerLook, RunnerPaneObservation } from '@ferretry/core-ferrets/c
 import {
   type AcpRecord,
   type AppRef,
-  MAX_RECORD_TEXT,
   MAX_TOOL_PAYLOAD,
   RESTART_CUT_OFF,
   type SessionUpdate,
@@ -72,32 +71,14 @@ export function payload(value: unknown): string | undefined {
 /** The `seq` member of a record, absent when the agent numbered nothing (so such a record is byte-for-byte what it always was). */
 const stamp = (seq: number | undefined): { seq?: number } => (seq === undefined ? {} : { seq });
 
-/** Words in order, each piece within the most a record holds and none cut between the halves of a character. */
-function pieces(text: string): readonly string[] {
-  const out: string[] = [];
-  for (let at = 0; at < text.length; ) {
-    let end = Math.min(text.length, at + MAX_RECORD_TEXT);
-    if (end < text.length && text.charCodeAt(end - 1) >= 0xd800 && text.charCodeAt(end - 1) <= 0xdbff) end -= 1;
-    out.push(text.slice(at, end));
-    at = end;
-  }
-  return out;
-}
-
 /**
- * The merged message as records. One that is longer than a record holds is several, in order: only the LAST carries the agent's
- * number (an earlier piece with it would share its id), so a re-sent update still names one row.
+ * The merged message as ONE record, whatever its length: it is masked whole (by the runner's scrubber and then by the Vault) and
+ * only THEN cut into the records a file holds (`TranscriptFiles`), so a secret across the cut is redacted, not left in two halves.
  */
 const flush = (view: SessionView, at: string): readonly AcpRecord[] =>
   view.merging === undefined || view.merging.text === ''
     ? []
-    : pieces(view.merging.text).map((text, index, all) => ({
-        v: 1,
-        at,
-        kind: view.merging!.kind,
-        text,
-        ...(index === all.length - 1 ? stamp(view.merging!.seq) : {}),
-      }));
+    : [{ v: 1, at, kind: view.merging.kind, text: view.merging.text, ...stamp(view.merging.seq) }];
 
 const bump = (view: SessionView, change: Partial<SessionView>): SessionView => ({
   ...view,

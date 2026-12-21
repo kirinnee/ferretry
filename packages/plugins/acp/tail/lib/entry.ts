@@ -131,7 +131,12 @@ export function interpretLine(line: string, own: boolean): Interpreted | undefin
   return {
     ...meaning(record, own, at),
     // An agent that numbers its updates may send one again after a resume: the number, not the place, names it.
-    ...(record.seq === undefined ? {} : { numbered: `s${record.seq}:${record.kind}` }),
+    // A piece of a long message adds its place: each piece of one block has an id that does not change if it is written again.
+    ...(record.seq === undefined
+      ? {}
+      : {
+          numbered: `s${record.seq}:${record.kind}${'piece' in record && record.piece !== undefined ? `:${record.piece.index}` : ''}`,
+        }),
     at,
   };
 }

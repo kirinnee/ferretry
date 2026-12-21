@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Cancel } from '@ferretry/kernel/contract';
 import type { FerretId, Redaction, StatePort } from '@ferretry/kernel/contract';
-import { ACP_HIGH_SEQ, ACP_PENDING, type AcpRecord, ACP_TRANSCRIPTS } from '../../contract/index.ts';
+import { ACP_HIGH_SEQ, ACP_PENDING, type AcpRecord, ACP_TRANSCRIPTS, MAX_RECORD_TEXT } from '../../contract/index.ts';
 import { maskDeepAsync, scopeText } from '../lib/scrub.ts';
 
 /** How much of the end of a transcript one read takes: a turn's records are near the end. */
@@ -45,6 +45,36 @@ interface Held {
 
 const sizeOf = (record: AcpRecord): number => JSON.stringify(record).length;
 
+/** A record whose words may be cut into several: the agent's merged messages. */
+type Said = Extract<AcpRecord, { kind: 'assistant' | 'thought' }>;
+const isSaid = (record: AcpRecord): record is Said => record.kind === 'assistant' || record.kind === 'thought';
+
+/** Whether this record is the last of its message (a record that was never cut is its own last): only then is the message's number kept. */
+const endsMessage = (record: AcpRecord): boolean =>
+  !isSaid(record) || record.piece === undefined || record.piece.index === record.piece.of - 1;
+
+/** Words in order, each piece within the most a record holds and none cut between the halves of a character. */
+function pieces(text: string): readonly string[] {
+  const out: string[] = [];
+  for (let at = 0; at < text.length; ) {
+    let end = Math.min(text.length, at + MAX_RECORD_TEXT);
+    if (end < text.length && text.charCodeAt(end - 1) >= 0xd800 && text.charCodeAt(end - 1) <= 0xdbff) end -= 1;
+    out.push(text.slice(at, end));
+    at = end;
+  }
+  return out;
+}
+
+/**
+ * A MASKED message as the records a file holds: one that fits is itself, a longer one is several in order, each with the
+ * message's own number and its place in it (so each has an id that does not change when it is written again).
+ */
+function split(record: Said): readonly AcpRecord[] {
+  if (record.text.length <= MAX_RECORD_TEXT) return [record];
+  const parts = pieces(record.text);
+  return parts.map((text, index) => ({ ...record, text, piece: { index, of: parts.length } }));
+}
+
 /**
  * The ferrets' `acp-v1` transcripts, one file per ferret and ACP session, in this plugin's own state (`0600`, in its own
  * folder). Appends to one file are made one at a time in the order they were asked, so a record never lands before the one it
@@ -54,6 +84,8 @@ export class TranscriptFiles {
   readonly #chains = new Map<string, Promise<void>>();
   readonly #held = new Map<string, Held>();
   #stopped = false;
+  /** Records already masked whole (and cut): a try again writes them as they are. */
+  readonly #prepared = new WeakSet<AcpRecord>();
 
   constructor(
     private readonly state: StatePort,
@@ -151,7 +183,18 @@ export class TranscriptFiles {
         first.kind === 'gap' && held.gap !== undefined
           ? { ...first, missing: held.gap.missing, bytes: held.gap.bytes }
           : first;
-      const failure = await this.#write(name, record);
+      let failure: string | undefined;
+      if (isSaid(first) && !this.#prepared.has(first)) {
+        // The WHOLE message is masked first, and only then cut: a value that straddles the cut is masked, not left in two halves.
+        const parts = await this.#prepare(first);
+        if (parts !== undefined) {
+          held.bytes += parts.reduce((sum, part) => sum + sizeOf(part), 0) - sizeOf(first);
+          held.records.splice(0, 1, ...parts);
+          for (const part of parts) this.#prepared.add(part);
+          continue;
+        }
+        failure = 'masks unavailable';
+      } else failure = await this.#write(name, record);
       if (failure !== undefined) {
         held.reason = failure;
         held.tries += 1;
@@ -188,21 +231,34 @@ export class TranscriptFiles {
     held.drained = undefined;
   }
 
-  /** One record masked and written, and the kept high seq raised after it; `undefined` when it is in the file, else why not. */
-  async #write(name: string, record: AcpRecord): Promise<string | undefined> {
-    let masked: AcpRecord | undefined;
+  /** The record masked whole; `undefined` when the masker cannot be used (nothing is then written: fail closed). */
+  async #mask(record: AcpRecord): Promise<AcpRecord | undefined> {
     try {
-      masked = await this.redaction.read(async scope => (await maskDeepAsync(record, scopeText(scope))) as AcpRecord);
+      return await this.redaction.read(async scope => (await maskDeepAsync(record, scopeText(scope))) as AcpRecord);
     } catch {
-      return 'masks unavailable';
+      return undefined;
     }
+  }
+
+  /** A message masked whole and cut into the records a file holds; `undefined` when the masker cannot be used. */
+  async #prepare(record: Said): Promise<readonly AcpRecord[] | undefined> {
+    const masked = await this.#mask(record);
+    return masked === undefined ? undefined : split(masked as Said);
+  }
+
+  /** One record masked (unless it already is) and written, and the kept high seq raised after it; `undefined` when it is in the file, else why not. */
+  async #write(name: string, record: AcpRecord): Promise<string | undefined> {
+    const masked = this.#prepared.has(record) ? record : await this.#mask(record);
+    if (masked === undefined) return 'masks unavailable';
     try {
       await this.state.append(ACP_TRANSCRIPTS, masked, name);
     } catch (error) {
       return reasonOf(error);
     }
     // Kept with the record, after it: a crash between the two leaves the record in the file's tail, where the read also looks.
-    if (masked.kind !== 'gap' && (masked.seq ?? 0) > 0) await this.keepHighSeq(name, masked.seq ?? 0);
+    // Of a message cut in several, only once the LAST is in: a block with a piece missing is not committed, a resume sends it again.
+    if (masked.kind !== 'gap' && (masked.seq ?? 0) > 0 && endsMessage(masked))
+      await this.keepHighSeq(name, masked.seq ?? 0);
     return undefined;
   }
 
@@ -236,7 +292,7 @@ export class TranscriptFiles {
     const kept = marker !== undefined && marker.ok ? (marker.value?.seq ?? 0) : 0;
     // The marker is the durable answer; the tail still counts for a transcript written before the marker existed.
     return (await this.records(name, Number.MAX_SAFE_INTEGER)).reduce(
-      (high, record) => Math.max(high, record.seq ?? 0),
+      (high, record) => (endsMessage(record) ? Math.max(high, record.seq ?? 0) : high),
       kept,
     );
   }

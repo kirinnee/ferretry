@@ -209,6 +209,21 @@ describe('the ACP record file as log rows', () => {
     expect(read('\n\n').gaps).toEqual([]);
   });
 
+  test('every piece of a long message has its own stable id, so a replay after a crash shows each once', () => {
+    const piece = (index: number, text: string) =>
+      lineOf({ v: 1, at: AT, kind: 'assistant', text, seq: 9, piece: { index, of: 2 } } as unknown as AcpRecord);
+    const first = read(piece(0, 'one '));
+    const whole = read(piece(0, 'one ') + piece(1, 'two'));
+    expect(whole.records.map(record => record.recordId)).toEqual([
+      first.records[0]?.recordId,
+      expect.stringMatching(/:s9:assistant:1$/u),
+    ]);
+    expect(new Set(whole.records.map(record => record.recordId)).size).toBe(2);
+    // The replay writes piece 0 again at another place: the same id, not a second row.
+    const replay = read(piece(0, 'one ') + piece(0, 'one ') + piece(1, 'two'));
+    expect(new Set(replay.records.map(record => record.recordId)).size).toBe(2);
+  });
+
   test('a complete line with bytes that are not UTF-8 is a gap, never a record with replacement characters', () => {
     // A valid record whose text holds a lone 0xff byte: lenient decoding would turn it into U+FFFD and keep the row.
     const bad = [...bytesOf(`{"format":1,"v":1,"at":"${AT}","kind":"user","text":"x`), 0xff, ...bytesOf('"}\n')];
