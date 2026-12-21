@@ -313,8 +313,8 @@ const dispatchShape = (input: string) => ({
 assert.equal(dispatchShape('4x8').FY_CI_QUICK_PARALLEL, '3', 'a 4x8 dispatch runs three parts at once');
 assert.equal(
   dispatchShape('8x16').FY_CI_QUICK_PARALLEL,
-  '4',
-  'an 8x16 runs four parts at once (six OOM-killed a unit group)',
+  '3',
+  'an 8x16 runs three parts at once (six, then four, OOM-killed a unit group)',
 );
 assert.ok(
   runsOnOf('int-shards').includes('nscloud-ubuntu-24.04-amd64-8x16-with-cache'),

@@ -104,6 +104,15 @@ const refusal = async (run: () => Promise<unknown>): Promise<RegistryItemRefusal
 };
 
 describe('what Skills offers a registry to install into', () => {
+  test('a hand-made Skills storeOnly request is refused before writing', async () => {
+    const { installer, log, writes } = fixture();
+    const error = await refusal(() =>
+      installer.installRegistryItem({ ...CHANGE, storeOnly: true } as unknown as RegistryInstallChange, undefined),
+    );
+    expect(error.code).toBe('registry_not_installable');
+    expect(log).toEqual([]);
+    expect(writes).toEqual([]);
+  });
   test('runtimes carry their profile and their harness plugin key, a third included; profiles carry their names', async () => {
     const { installer } = fixture();
     expect(await installer.runtimes()).toEqual({

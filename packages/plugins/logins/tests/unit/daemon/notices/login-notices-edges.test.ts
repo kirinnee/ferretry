@@ -100,7 +100,7 @@ describe('the notices edges', () => {
     state = EMPTY;
     expect((await notices.reconcile()).reminded).toBe(0);
     expect(Object.keys(state.tokenReminded)).toEqual(['claude-4']);
-    expect((await asks.find({ in: 'machine-own', state: ['open'] })).rows).toHaveLength(1);
+    expect((await asks.find({ in: 'machine-own', type: ['notice'], state: ['open'] })).rows).toHaveLength(1);
   });
 
   it('a memory that cannot be written is warned about once, and the pass still answers', async () => {
@@ -182,7 +182,7 @@ describe('registerNotices', () => {
     registerNotices(context, { rows: async () => [dead] });
     expect(jobs.map(job => job.id)).toEqual(['logins.notices']);
     await jobs[0]?.run(new AbortController().signal);
-    expect((await asks.find({ in: 'machine-own', state: ['open'] })).rows).toHaveLength(1);
+    expect((await asks.find({ in: 'machine-own', type: ['notice'], state: ['open'] })).rows).toHaveLength(1);
     expect(stored.raised).toEqual({ 'claude-4': 3 });
   });
 });

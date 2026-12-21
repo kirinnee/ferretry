@@ -10,10 +10,10 @@ The contract is `packages/plugins/conversation/contract/wire-search.ts`. The dae
 
 ## Routes
 
-| Route                     | Does                                                                                                                                                                                                                                                         |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /v1/search`          | `q`, optional `kind` (`task`/`ask`; `agenda` is the old name of `ask`), `state` (`open`/`closed`/`all`; `open=true` is `state=open`), `all=true`, `project`, `topic`, `limit`, `offset` or `cursor`, and `v=2` to ask for the paging metadata (§ Wire shape) |
-| `POST /v1/search/related` | `{kind, title, ask?}` → up to 5 matches, each `strong` or `weak`                                                                                                                                                                                             |
+| Route                     | Does                                                                                                                                                                                                                                            |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/search`          | `q`, optional `kind` (`task`, `ask`, `topic` or `agenda`), `state` (`open`/`closed`/`all`; `open=true` is `state=open`), `all=true`, `project`, `topic`, `limit`, `offset` or `cursor`, and `v=2` to ask for the paging metadata (§ Wire shape) |
+| `POST /v1/search/related` | `{kind, title, ask?}` → up to 5 matches, each `strong` or `weak`                                                                                                                                                                                |
 
 Both have **the board's grants**: `operator` minimum plus the `fleet` capability for a caller off this host
 ([grants.md](grants.md)). A paired device the owner keeps off the fleet gets `403` from both. A shared-catalog
@@ -126,10 +126,20 @@ Board's tail reads no task, so a file whose old tasks are odd or damaged still O
 object or anything else; a body that is not JSON is not indexed). Board rows are keyed by the real rowid of `tasks_fts_ids` (`tasks` is WITHOUT ROWID: it has none),
 one number per task id, so no two ids ever share a row.
 
-- **Kinds and state.** `kind` is `task` or `ask` (the older kind names still work). `state` is `open`, `closed`
+- **Kinds and state.** `kind` is `task`, `ask`, `topic` or `agenda`. `ask` is every ask, as it always was.
+  `topic` and `agenda` read the ask row's own kind (E22b: the two objects of [Topics](topics.md), asks of kind `topic` / `agenda`), so
+  `--kind topic` finds topics only; `--kind agenda` finds every ask that is not a topic (the items `fy agenda add` raises and the agenda
+  objects, so it answers as it did before topics existed). `--kind topic` is by the row's real kind: an old item used as a topic host is an
+  `agenda` hit and is found by `--topic`. A hit still says `ask`. `state` is `open`, `closed`
   (closed, dropped, addressed) or `all`; `open=true` is the older spelling of `state=open`. `project`, `topic`, `all` (the 30-day
-  window) and the paging below are the other filters. The `topic` kind (an agenda item as an object with its tabs) and the
-  `agenda` kind arrive with the topic page (E7a, then E22b): today a topic is only a FILTER.
+  window) and the paging below are the other filters. `--topic A12` finds the topic itself AND every agenda written on it
+  (`ask_objects.topic_id`); `lead/A12` also names the ferret whose board holds the topic.
+  A bare id also finds the topic's tasks whatever ferret's key they name it under (the board seeks them by the ask id alone, then walks their children); a qualified key finds only the tasks naming that key.
+  **What is indexed of the two objects:** a topic's title, premise, context and **every tab** (title and body, from its document,
+  not from `ask_tabs`); an agenda's title, premise, context, where we are, and its **current round** (what happens after the reply, the choice's
+  reason and option labels, each form field's question and short name and every pick-one or pick-many option's label and description; a closed round leaves the index when the next one is written). All of it is masked by the
+  vault like every other text. A write of an object's document marks its ask (a trigger on `ask_objects`, appended to the asks schema), and
+  the topic service's own change publication starts the index job, so the first search after a write is not a firm miss.
   `fy search <words> [--kind] [--state] [--topic] [--open] [--cursor]`.
 - **One matcher: the index.** The full-text index decides what matches; nothing re-matches text. The query hands the index each
   word AS TYPED as the START of a word (`"alert"*`; a plural `s` is folded off an ASCII word only), **and SQLite's own tokenizer reads

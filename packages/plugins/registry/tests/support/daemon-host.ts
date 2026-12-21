@@ -31,6 +31,7 @@ import {
   type MemberStanding,
   type SessionEnd,
   type SessionMode,
+  type PublicWebPort,
 } from '@ferretry/kernel/contract';
 import { Dispatcher, type MountedMemberRoute, type MountedRoute, session } from '@ferretry/kernel/host';
 import { type DrivenClock, fixedClock, type TestHost, testHost } from '@ferretry/kernel/testing';
@@ -226,6 +227,7 @@ export interface RegistryFixtureOptions {
   readonly noMemberMode?: boolean;
   readonly config?: Readonly<Record<string, unknown>>;
   readonly fetch?: (url: URL, init?: RequestInit) => Response | Promise<Response>;
+  readonly publicWeb?: PublicWebPort;
   /** The runtimes the MCP item provider names as install targets (with `mcp`); absent = none. */
   readonly runtimes?: readonly { id: string; name: string; profile: string; harness: string }[];
   /** MCP servers the MCP item provider lists; absent = MCP is off. */
@@ -420,6 +422,7 @@ export async function registriesFixture(options: RegistryFixtureOptions = {}): P
           },
         }),
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+    ...(options.publicWeb === undefined ? {} : { publicWeb: options.publicWeb }),
   });
   if (half === undefined) throw new Error('the Registries half was not built');
   const built = half;

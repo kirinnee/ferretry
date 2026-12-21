@@ -23,6 +23,7 @@ const record = {
   installId: INSTALL,
   installedAt: '2026-10-31T09:00:00.000Z',
   provenance: {
+    source: 'registry',
     publisher: DAEMON,
     publisherName: 'kirin-box',
     registryId: `cat_${'c'.repeat(22)}`,
@@ -55,6 +56,11 @@ describe('the file of installs', () => {
   it('reads a record with a whole-file entry and one that names a server inside a shared file', () => {
     should(RegistryInstalledFileSchema.safeParse({ path: '.mcp.json', sha256: SHA, entry: 'acme' }).success).be.true();
     should(RegistryInstallRecordSchema.safeParse(record).success).be.true();
+  });
+
+  it('reads a stored record without a source tag as the original registry case', () => {
+    const { source: _source, ...provenance } = record.provenance;
+    should(RegistryInstallRecordSchema.parse({ ...record, provenance }).provenance).deepEqual(record.provenance);
   });
 
   it('reads a full state with a publisher, a pin and a revision', () => {

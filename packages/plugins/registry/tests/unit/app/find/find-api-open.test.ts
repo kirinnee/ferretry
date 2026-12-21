@@ -3,6 +3,7 @@ import { DaemonCallError } from '@ferretry/app';
 import { readFindOpening, refusalOf } from '../../../../app/features/find/find-api.ts';
 import {
   openSharedItem,
+  openPublicFindItem,
   REGISTRY_LOCKED,
   REGISTRY_NO_LONGER_LISTS,
   REGISTRY_NOT_JOINED,
@@ -31,17 +32,37 @@ describe('opening a row', () => {
       () => new Error('unused'),
       () => ({ item: item(1), open: target }),
     );
-    expect(await readFindOpening(known.client, item(1).id)).toEqual(target);
+    expect(await readFindOpening(known.client, item(1).id)).toEqual({ item: item(1), open: target });
     const odd = findClient(
       () => new Error('unused'),
       () => ({ item: item(1), open: { sheet: 'public-item', list: 'mcp', key: 'k' } }),
     );
-    expect(await readFindOpening(odd.client, item(1).id)).toEqual({ sheet: 'public-item', list: 'mcp', key: 'k' });
+    expect((await readFindOpening(odd.client, item(1).id)).open).toEqual({
+      sheet: 'public-item',
+      list: 'mcp',
+      key: 'k',
+    });
     const none = findClient(
       () => new Error('unused'),
       () => ({ item: item(1) }),
     );
-    expect(await readFindOpening(none.client, item(1).id)).toBeUndefined();
+    expect((await readFindOpening(none.client, item(1).id)).open).toBeUndefined();
+  });
+  it('takes the public list key and exact version from the opened answer', () => {
+    const opened = {
+      item: item(1, { kind: 'mcp', version: '2.3.4' }),
+      open: { sheet: 'public-item' as const, list: 'mcp', key: 'io.example/weather' },
+    };
+    expect(openPublicFindItem(opened)).toEqual({
+      kind: 'public',
+      start: {
+        name: opened.item.name,
+        kind: 'mcp',
+        locator: { type: 'list', list: 'mcp', key: 'io.example/weather', version: '2.3.4' },
+      },
+    });
+    expect(openPublicFindItem({ ...opened, item: item(1) }).kind).toBe('sentence');
+    expect(openPublicFindItem({ item: item(1) }).kind).toBe('sentence');
   });
 });
 

@@ -7,6 +7,7 @@ import {
   type TaskView,
   type LaneCategory,
   type PrLink,
+  matchesPrState,
 } from '../../../contract/index.ts';
 import should from 'should';
 import {
@@ -15,7 +16,6 @@ import {
   countsOf,
   cursorFor,
   inScope,
-  matchesPrState,
   offsetOf,
   pageOf,
   passesFilters,
