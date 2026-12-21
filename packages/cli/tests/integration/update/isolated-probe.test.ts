@@ -130,7 +130,7 @@ test('the next update sweeps only probe homes it can prove are not in use, and n
   roots.push(elsewhere);
   await writeFile(join(elsewhere, 'precious'), 'mine');
   await symlink(elsewhere, join(dir, 'fy-update-probe-link'));
-  expect((await sweepProbeHomes(dir)).sort()).toEqual(['fy-update-probe-crashed', 'fy-update-probe-dead']);
+  expect([...(await sweepProbeHomes(dir))].sort()).toEqual(['fy-update-probe-crashed', 'fy-update-probe-dead']);
   expect((await readdir(dir)).sort()).toEqual([
     'fy-update-probe-a-file',
     'fy-update-probe-garbage',
