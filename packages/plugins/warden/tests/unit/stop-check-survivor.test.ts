@@ -20,6 +20,11 @@ function subject(options: { readonly pane?: 'alive' | 'gone' | 'stubborn' } = {}
     relaunchedAt: undefined as number | undefined,
     hold: undefined as string | undefined,
     holdFails: false,
+    /** What the LAST look (the ferret's own pane) answers, the order the reads were made in, and a hook while it is read. */
+    paneHold: undefined as string | undefined,
+    paneFails: false,
+    reads: [] as string[],
+    onPane: undefined as (() => void) | undefined,
     ferretsFails: false,
     leadFails: false,
     answers: undefined as Outcome | undefined,
@@ -49,10 +54,18 @@ function subject(options: { readonly pane?: 'alive' | 'gone' | 'stubborn' } = {}
     launchedSince: (_ferret, ms) => (world.relaunchedAt ?? Number.NEGATIVE_INFINITY) > ms,
     held: async (ferret, stopped, launch) => {
       world.holdsRead.push({ ferret, stopped, launch });
+      world.reads.push('held');
       world.onHold?.();
       if (world.holdFails) throw new Error('unreadable');
       return world.hold;
     },
+    paneHeld: async () => {
+      world.reads.push('pane');
+      world.onPane?.();
+      if (world.paneFails) throw new Error('unreadable');
+      return world.paneHold;
+    },
+    paneAlive: async () => false,
     endSurvivor: async (ferret, launch, reason, confirm) => {
       world.asked.push({ ferret, launch, reason });
       if (world.ferretsFails) throw new Error('the runner cannot say');
@@ -243,6 +256,8 @@ describe('the stop check after a stop that only looks finished', () => {
       look: async () => 'ended',
       launchedSince: () => false,
       held: async () => undefined,
+      paneHeld: async () => undefined,
+      paneAlive: async () => false,
       endSurvivor: async (_ferret, _launch, _reason, confirm) => {
         await confirm();
         throw new Error('the runner refused');
@@ -346,5 +361,82 @@ describe('the stop check after a stop that only looks finished', () => {
 
     should(world.secondStops).equal(0);
     should(check.watching).equal(1);
+  });
+});
+
+describe("the last look at the ferret's own pane", () => {
+  it('should be the LAST read, after every other hold read', async () => {
+    const { world, check, pass } = subject();
+    world.onAllowed = call => world.reads.push(`allowed${call}`);
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+
+    should(world.reads.at(-1)).equal('pane');
+    should(world.reads.indexOf('held')).be.below(world.reads.indexOf('pane'));
+    should(world.secondStops).equal(1);
+  });
+
+  it('should leave the pane alone, and tell the lead once, when a person opens it during the other hold reads', async () => {
+    const { world, check, pass } = subject();
+    // The slow surface read finishes with nobody there; the screen is opened right after it, before the last look.
+    world.onHold = () => {
+      world.paneHold = 'someone has its own screen open';
+    };
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+
+    should(world.secondStops).equal(0);
+    should(world.journal).containEql('fleet.warden_stop_check_held');
+    should(world.told).have.length(1);
+    should(world.told[0]?.cause).deepEqual({
+      kind: 'stop_unfinished',
+      why: { code: 'held', reason: 'someone has its own screen open' },
+    });
+  });
+
+  it('should fail closed when the last look cannot be made', async () => {
+    const { world, check, pass } = subject();
+    world.paneFails = true;
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+
+    should(world.secondStops).equal(0);
+    should(world.told[0]?.cause).deepEqual({
+      kind: 'stop_unfinished',
+      why: { code: 'held', reason: 'whether someone has its own screen open could not be checked' },
+    });
+  });
+
+  it('should be quiet, not held, when the permission is taken back at the last look', async () => {
+    const { world, check, pass } = subject();
+    // The final permission read is asked beside the last look; the owner has taken it back by then.
+    world.onAllowed = call => {
+      if (call === 3) {
+        world.allowed = false;
+        world.paneHold = 'someone has its own screen open';
+      }
+    };
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+
+    should(world.secondStops).equal(0);
+    should(world.told).deepEqual([]);
+  });
+
+  it('should not stop a ferret launched again during the last look', async () => {
+    const { world, check, pass } = subject();
+    world.onPane = () => {
+      world.relaunchedAt = START + STOP_CHECK_GRACE_MS + 1;
+    };
+    check.stopping('a', 'stop', 'pane-7');
+    pass(STOP_CHECK_GRACE_MS);
+    await check.check();
+
+    should(world.secondStops).equal(0);
+    should(world.told).deepEqual([]);
   });
 });

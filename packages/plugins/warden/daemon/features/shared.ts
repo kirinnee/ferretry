@@ -205,22 +205,38 @@ export function createWardenShared(host: WardenHost) {
     );
   };
   /**
-   * Anything of the owner's: Accounts' hold, then every surface. Whatever cannot be proved clear is held. A `stopped` ferret
-   * has no pane handle in its record, so its own screen is read FOR THE LAUNCH the caller watched (`watched`): a person viewing
-   * that pane holds it, and an unreadable reading is held too.
+   * Who is looking at the ferret's OWN pane (its console, or a person's `tmux attach`); `undefined` when nobody is. A `stopped`
+   * ferret has no pane handle in its record: with no watched launch it has no pane to read, and answers as it did before the
+   * stop check existed (clear, so an ordinary resume is never blocked: a cleanly stopped pane is forgotten and reads
+   * unreadable). Given the launch a caller watched (`watched`), THAT pane is read, and an unreadable one is held.
    */
-  const ladderHeld = async (id: string, stopped = false, watched?: string): Promise<string | undefined> => {
+  const paneHeld = async (id: string, stopped = false, watched?: string): Promise<string | undefined> => {
+    if (stopped && watched === undefined) return undefined;
+    const watchers = await ownPaneViewers(terminals(), id as FerretId, async ferret =>
+      stopped ? watched : await ferrets.handle(ferret),
+    );
+    if (watchers === undefined) return 'whether someone has its own screen open could not be read';
+    if (watchers > 0) return 'someone has its own screen open';
+    return undefined;
+  };
+  /**
+   * Anything of the owner's: Accounts' hold, then every surface, the ferret's own pane LAST (the slowest to change under us is
+   * read first, the one a person opens at any moment is read nearest the act). Whatever cannot be proved clear is held.
+   * `ownPane: false` leaves that last read to the caller (the stop check asks it itself, right beside its final permission
+   * read, `paneHeld`).
+   */
+  const ladderHeld = async (
+    id: string,
+    stopped = false,
+    watched?: string,
+    ownPane = true,
+  ): Promise<string | undefined> => {
     const held = await ownerHeld(id, stopped);
     if (held !== undefined) return held;
     if (terminals() === undefined) return 'whether it has a terminal open could not be read (Terminals did not answer)';
     const viewers = await sideTerminalViewers(terminals(), id as FerretId);
     if (viewers === undefined) return 'whether it has a terminal open could not be read';
     if (viewers > 0) return 'someone has a terminal of it open';
-    const watchers = await ownPaneViewers(terminals(), id as FerretId, async ferret =>
-      stopped ? watched : await ferrets.handle(ferret),
-    );
-    if (watchers === undefined) return 'whether someone has its own screen open could not be read';
-    if (watchers > 0) return 'someone has its own screen open';
     // GAP(warden): whether a browser page was HANDED to the owner is not on any port the Warden reads, so a ferret holding one is left alone.
     const pages = await browsers()
       ?.pagesOf(id as FerretId)
@@ -228,7 +244,7 @@ export function createWardenShared(host: WardenHost) {
     if (browsers() !== undefined && pages === undefined) return 'whether it has a browser page open could not be read';
     if (pages !== undefined && pages.length > 0)
       return 'it holds a browser page, and whether it was handed to the owner cannot be proved';
-    return undefined;
+    return ownPane ? await paneHeld(id, stopped, watched) : undefined;
   };
 
   // ── the stop check (piece 32): a ferret still live after its stop is stopped once more (`stop-check.ts`) ────────────
@@ -277,6 +293,7 @@ export function createWardenShared(host: WardenHost) {
     fleetNow,
     ownerHeld,
     ladderHeld,
+    paneHeld,
     boundedHold,
     currentConfig,
     bootId: () => bootId,

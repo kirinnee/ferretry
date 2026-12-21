@@ -33,7 +33,9 @@ type Surfaces =
   | 'terminals-swallowed'
   | 'console-open'
   | 'console-unreadable'
-  | 'browsers-fail';
+  | 'browsers-fail'
+  /** A person opens the ferret's own screen WHILE the browser pages are being read. */
+  | 'console-opens-during-pages';
 
 function world(
   options: {
@@ -68,13 +70,17 @@ function world(
     createdAt: '2026-12-19T17:00:00.000Z' as never,
     lastActivityAt: '2026-12-19T17:00:00.000Z' as never,
   };
+  const watchers: Record<string, never> = {};
+  Object.assign(
+    watchers,
+    surfaces === 'console-open'
+      ? { stubborn: { kind: 'read', watchers: 1 } }
+      : surfaces === 'console-unreadable'
+        ? { stubborn: { kind: 'unreadable', reason: 'tmux did not answer' } }
+        : {},
+  );
   const plain = fakeTerminals(surfaces === 'viewed' || surfaces === 'terminals-swallowed' ? [view] : [], {
-    watchers:
-      surfaces === 'console-open'
-        ? { stubborn: { kind: 'read', watchers: 1 } }
-        : surfaces === 'console-unreadable'
-          ? { stubborn: { kind: 'unreadable', reason: 'tmux did not answer' } }
-          : {},
+    watchers,
   });
   const terminals =
     surfaces === 'terminals-fail'
@@ -88,7 +94,16 @@ function world(
       ? { pagesOf: async () => [{ id: 'p1' }] }
       : surfaces === 'browsers-fail'
         ? { pagesOf: async () => Promise.reject(new Error('unreadable')) }
-        : { pagesOf: async () => [] };
+        : surfaces === 'console-opens-during-pages'
+          ? {
+              pagesOf: async () => {
+                // The slow browser read: somebody opens the ferret's own screen while it is in flight.
+                await new Promise(resolve => setTimeout(resolve, 1));
+                Object.assign(watchers, { stubborn: { kind: 'read', watchers: 1 } });
+                return [];
+              },
+            }
+          : { pagesOf: async () => [] };
   const subsystem = createWardenSubsystem({
     kernel: fake.kernel,
     accounts: () => ({ ownerHold: (ferret: string) => (options.held ?? false) && ferret === 'stubborn' }) as never,
@@ -270,6 +285,54 @@ describe('a pane a finished stop left alive, somebody is looking at', () => {
       w.disarm();
     });
   }
+});
+
+describe('a pane somebody starts viewing during the hold reads', () => {
+  it('should not be killed when its own screen opens while the browser pages are read, and its lead hears once', async () => {
+    // Arrange — the stop finished, its pane lives on, and the own-screen read must come AFTER the slow browser read.
+    const w = world({ surfaces: 'console-opens-during-pages', failures: 0 });
+    await w.stopAll('stubborn');
+    w.ferrets.leavePane(ferretId('stubborn'));
+
+    // Act
+    await w.pass(STOP_CHECK_GRACE_MS + 10 * TICK);
+    await w.sweep();
+
+    // Assert
+    should(w.ferrets.survivorStops).have.length(0);
+    should(w.ferrets.paneAlive(ferretId('stubborn'))).equal(true);
+    should((await w.typedTo('boss')).filter(text => text.includes('The Warden did not stop it again'))).have.length(1);
+    w.disarm();
+  });
+});
+
+describe('a second stop that settled the record while its pane lived on', () => {
+  it('should tell the lead once and never stop a third time', async () => {
+    // Arrange — the first stop was rejected (the record stays live); the pane the retry will leave behind is alive.
+    const w = world();
+    await w.stopAll('stubborn');
+    w.ferrets.leavePane(ferretId('stubborn'));
+
+    // Act
+    await w.pass(STOP_CHECK_GRACE_MS * 6);
+    await w.sweep();
+
+    // Assert — one retry settled the record, the pane survived it: told once, nothing else stopped, no survivor stop.
+    should(stopsOf(w, 'stubborn').map(stop => stop.reason)).eql(['stopped by owner', STOP_CHECK_REASON]);
+    should(w.ferrets.survivorStops).have.length(0);
+    should(w.ferrets.paneAlive(ferretId('stubborn'))).equal(true);
+    should((await w.typedTo('boss')).filter(text => text.includes('second stop did not end it'))).have.length(1);
+    w.disarm();
+  });
+
+  it('should say nothing when its pane went with it', async () => {
+    const w = world();
+    await w.stopAll('stubborn');
+    await w.pass(STOP_CHECK_GRACE_MS * 6);
+    await w.sweep();
+    should((await w.typedTo('boss')).filter(text => text.includes('did not end it'))).have.length(0);
+    w.disarm();
+  });
 });
 
 describe('a move or restart whose release fails', () => {

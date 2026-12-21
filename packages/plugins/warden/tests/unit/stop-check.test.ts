@@ -46,6 +46,9 @@ interface World {
   leadFails: boolean;
   /** Reading a ferret after its second stop fails. */
   lookFailsAfterStop: boolean;
+  /** What the read-only pane look answers after a retry that settled the record (`undefined`: it could not prove it). */
+  paneAlive: boolean | undefined;
+  paneAliveFails: boolean;
 }
 
 /** One stop check over a fake machine: a clock the test moves and ferrets that obey, ignore or refuse a stop. */
@@ -66,6 +69,8 @@ function subject(ferrets: readonly string[] = ['a']) {
     allowedFails: false,
     leadFails: false,
     lookFailsAfterStop: false,
+    paneAlive: false,
+    paneAliveFails: false,
   };
   const launch = (ferret: string): string => world.launchOf.get(ferret) ?? 'pane-0';
   let stopped = 0;
@@ -105,6 +110,11 @@ function subject(ferrets: readonly string[] = ['a']) {
       return 'stopped';
     },
     endSurvivor: async () => 'gone',
+    paneHeld: async () => undefined,
+    paneAlive: async () => {
+      if (world.paneAliveFails) throw new Error('the runner cannot say');
+      return world.paneAlive;
+    },
     lead: async request => {
       if (world.leadFails) throw new Error('mailbox down');
       world.told.push(request);
@@ -766,5 +776,49 @@ describe('the stop check when Ferrets answers by itself', () => {
     // Assert
     should(world.stops).deepEqual([]);
     should(world.told).deepEqual([]);
+  });
+});
+
+describe('the stop check after a second stop settled the record', () => {
+  const retried = async (setup: (world: ReturnType<typeof subject>['world']) => void) => {
+    const made = subject();
+    setup(made.world);
+    made.stop('a');
+    made.pass(afterGrace);
+    await made.check.check();
+    return made.world;
+  };
+
+  it('should tell the lead once, never stop a third time, when the pane lives on', async () => {
+    const world = await retried(w => {
+      w.paneAlive = true;
+    });
+    should(world.stops).have.length(1);
+    should(world.journal).containEql('fleet.warden_stop_check_unfinished');
+    should(world.journal).not.containEql('fleet.warden_stop_checked');
+    should(world.told).have.length(1);
+    should(world.told[0]?.cause).deepEqual({
+      kind: 'stop_unfinished',
+      why: { code: 'failed', reason: 'its pane was still alive after the second stop' },
+    });
+  });
+
+  it('should be quiet when the pane went with it', async () => {
+    const world = await retried(() => undefined);
+    should(world.journal).containEql('fleet.warden_stop_checked');
+    should(world.told).deepEqual([]);
+  });
+
+  it('should journal and tell nobody when the pane could not be proved either way', async () => {
+    const unproved = await retried(w => {
+      w.paneAlive = undefined;
+    });
+    should(unproved.journal).containEql('fleet.warden_stop_check_failed');
+    should(unproved.told).deepEqual([]);
+    const failing = await retried(w => {
+      w.paneAliveFails = true;
+    });
+    should(failing.journal).containEql('fleet.warden_stop_check_failed');
+    should(failing.told).deepEqual([]);
   });
 });

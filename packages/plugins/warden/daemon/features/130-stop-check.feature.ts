@@ -12,12 +12,21 @@ function register({
   stopIf,
   endSurvivor,
   ladderHeld,
+  paneHeld,
   boundedHold,
   currentConfig,
   late,
 }: Pick<
   WardenContext,
-  'kernel' | 'ferrets' | 'nowMs' | 'stopIf' | 'endSurvivor' | 'ladderHeld' | 'boundedHold' | 'currentConfig'
+  | 'kernel'
+  | 'ferrets'
+  | 'nowMs'
+  | 'stopIf'
+  | 'endSurvivor'
+  | 'ladderHeld'
+  | 'paneHeld'
+  | 'boundedHold'
+  | 'currentConfig'
 > & {
   readonly late: Pick<WardenBindings, 'service' | 'liveness' | 'leadTeller' | 'loop'>;
 }) {
@@ -33,7 +42,19 @@ function register({
     },
     launchedSince: (ferret, ms) => late.liveness.launchedSince(ferret, ms),
     // Asked again inside Ferrets' queue for the ferret, so it is bounded: an unreadable surface or a slow one is held.
-    held: async (ferret, stopped, launch) => await boundedHold(ladderHeld(ferret, stopped, launch)),
+    // Every surface but the ferret's own pane; that one is the check's LAST read (`paneHeld`).
+    held: async (ferret, stopped, launch) => await boundedHold(ladderHeld(ferret, stopped, launch, false)),
+    paneHeld: async (ferret, stopped, launch) => await boundedHold(paneHeld(ferret, stopped, launch)),
+    // Read-only: Ferrets proves the pane alive for THIS ferret and asks the confirm below, which always says no, so nothing is
+    // ever stopped. A confirm that was asked is the proof; a runner that cannot answer rejects.
+    paneAlive: async (ferret, launch) => {
+      let proved = false;
+      await endSurvivor(ferret, launch, 'read-only look: nothing is stopped', async () => {
+        proved = true;
+        return false;
+      });
+      return proved;
+    },
     endSurvivor: async (ferret, launch, reason, confirm) => await endSurvivor(ferret, launch, reason, confirm),
     stopIf: async (ferret, launch, reason, confirm) => await stopIf(ferret, launch, reason, confirm),
     lead: async request => await late.leadTeller.tell(request),
