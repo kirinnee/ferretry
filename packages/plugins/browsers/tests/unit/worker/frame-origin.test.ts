@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { type FrameOriginCdp, trustedFrameOrigin } from '../../../daemon/worker/frame-origin.ts';
+import { type FrameOriginCdp, trustedFrameOrigin, frameDocument } from '../../../daemon/worker/frame-origin.ts';
 
 interface Frame {
   readonly url: string;
@@ -56,5 +56,35 @@ describe("the browser's own security origin of a frame", () => {
     const sandboxed = { url: 'https://a.example/f', securityOrigin: '://' };
     should(await trustedFrameOrigin(cdpOf({ ...GITHUB, children: [same, sandboxed] }), same.url)).eql('null');
     should(await trustedFrameOrigin(cdpOf({ ...GITHUB, children: [same, same] }), same.url)).eql('https://a.example');
+  });
+});
+
+describe('a supplying document selected by browser frame identity', () => {
+  it('should select only the matching id, even when two frame addresses are identical', async () => {
+    const cdp: FrameOriginCdp = {
+      send: async () => ({
+        frameTree: {
+          frame: { id: 'main', loaderId: 'main-loader', ...GITHUB },
+          childFrames: [
+            { frame: { id: 'ordinary', loaderId: 'ordinary-loader', ...GITHUB } },
+            { frame: { id: 'opaque', loaderId: 'opaque-loader', ...GITHUB, securityOrigin: '://' } },
+          ],
+        },
+      }),
+    };
+    should(await frameDocument(cdp, 'ordinary')).eql({ loaderId: 'ordinary-loader', origin: GITHUB.securityOrigin });
+    should(await frameDocument(cdp, 'opaque')).equal(undefined);
+    should(await frameDocument(cdp, 'unknown')).equal(undefined);
+  });
+
+  it('should refuse an unavailable identity, loader, origin or frame tree', async () => {
+    for (const frame of [
+      { id: 'main', ...GITHUB },
+      { id: 'main', loaderId: '', ...GITHUB },
+      { id: 'main', loaderId: 'loader', ...GITHUB, securityOrigin: 'https://wrong.example' },
+    ]) {
+      should(await frameDocument({ send: async () => ({ frameTree: { frame } }) }, 'main')).equal(undefined);
+    }
+    should(await frameDocument(cdpOf('fails'), 'main')).equal(undefined);
   });
 });

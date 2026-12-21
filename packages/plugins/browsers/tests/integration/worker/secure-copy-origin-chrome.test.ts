@@ -125,7 +125,7 @@ const NOTHING = { seal: () => undefined };
 /** Drive the actual Vault save request after capture. A refused capture cannot make a live copy or write a secret. */
 async function save(read: BrowserCopyRead) {
   const w = vaultWorld({ withSealed: true, facts: { kind: 'secret', name: 'TOKEN', exists: false } });
-  if (read.ok) w.copy({ from: { kind: 'browser', origin: read.frameOrigin } });
+  if (read.ok) w.copy({ from: { kind: 'browser', origin: read.frameOrigin } }, read.value);
   const outcome = await (async () => {
     await w.service.raise(VAULT_SESSION, { ...PASTE_RAISE, target: { kind: 'secret', key: 'TOKEN' } });
     const request = await w.pending();
@@ -222,7 +222,7 @@ it('should save an ordinary capture, and refuse a child that navigates between t
     should(ordinary).match({ ok: true, frameOrigin: base });
     const saved = await save(ordinary);
     should(saved.outcome).equal('saved');
-    should(saved.w.writes).have.length(1);
+    should(saved.w.writes.map(write => write.values)).eql([[VALUE]]);
     navigate = true;
     const changed = await readCopyElement(subject, mainDocument, target, 'text');
     should(changed).eql({ ok: false, reason: 'changed' });

@@ -81,6 +81,12 @@ switch for what it reads: `terminal` for a command, `browser` for a page.
 Limits per session: 10 live copies, 20 capture attempts an hour (failed ones count), one live copy per
 name. A copy lives one hour by default and four at most.
 
+An element copy reads the value and origin together in the worker's isolated world of the element handle's own frame.
+The browser's frame id, node identity and document loader bind that read; no frame is selected by its URL. Its trusted
+security origin must agree with that frame's address, and its loader must stay the same across the read. An opaque
+sandboxed frame, a detached or navigated document, an overwritten page origin, or an out-of-process frame whose
+identity cannot be resolved is refused before any copy can be saved. Nothing is stored.
+
 ## Lifetime
 
 - **RAM only.** A copy is never written to disk, the journal, the audit log or a push payload.
