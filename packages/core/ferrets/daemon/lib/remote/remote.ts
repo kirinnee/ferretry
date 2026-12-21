@@ -77,6 +77,12 @@ export interface RemoteFerrets {
    * when records are loaded and whenever a ferret is placed on a machine. A machine with no subscription counts as down.
    */
   look(): void;
+  /**
+   * Makes a machine's reachability known before a FIRST ferret names it: subscribes to that host when the kernel has registered
+   * it (it has linked) and waits for what it held at link-up to be applied, so a start finds it up. A host the kernel has never
+   * seen, or a revoked one, stays as it is (unreachable).
+   */
+  ensure(host: TailHostId): Promise<void>;
   /** Gate revoked this host: its held sends are refused, its chip goes, and nothing is asked of it again. */
   revoked(host: TailHostId): Promise<void>;
   /** The daemon is stopping. */
@@ -152,13 +158,16 @@ export function createRemoteFerrets(deps: RemoteDeps): RemoteFerrets {
     for (const host of new Set(deps.machines())) {
       if (removed.has(host) || subscribed.has(host)) continue;
       if (!deps.registered(host)) unseen += 1;
-      else
-        subscribed.set(
-          host,
-          deps.onState(kindOfHost(host), state => change(host, state === 'up')),
-        );
+      else follow(host);
     }
     return unseen;
+  };
+
+  const follow = (host: TailHostId): void => {
+    subscribed.set(
+      host,
+      deps.onState(kindOfHost(host), state => change(host, state === 'up')),
+    );
   };
 
   /** Tells link-state one change of one host, after the changes already heard for it; a repeat is not told. */
@@ -208,6 +217,12 @@ export function createRemoteFerrets(deps: RemoteDeps): RemoteFerrets {
     chip: ferret => {
       const host = deps.machineOf(ferret);
       return host === undefined ? { show: 'none' } : deps.link.chip(host);
+    },
+    ensure: async host => {
+      if (removed.has(host)) return;
+      if (!subscribed.has(host) && deps.registered(host)) follow(host);
+      // What it held at link-up is applied in order after every change already heard: wait for that, so "up" is known.
+      await chains.get(host);
     },
     look: () => {
       if (subscribe() === 0 || timer !== undefined) return;

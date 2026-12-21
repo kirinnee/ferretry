@@ -80,6 +80,8 @@ export interface MachineFerretsDeps {
   readonly stop: RemoteFerrets['stop'];
   /** Whether the link to this host is up now. */
   readonly up: (host: TailHostId) => boolean;
+  /** Makes the host's reachability known although no ferret names it yet (`RemoteFerrets.ensure`). */
+  readonly ensure: (host: TailHostId) => Promise<void>;
   readonly records: {
     readonly get: (ferret: FerretId) => FerretRecord | undefined;
     /** Every record that names a machine. */
@@ -259,6 +261,7 @@ export function createMachineFerrets(deps: MachineFerretsDeps): MachineFerrets {
     const not = cannotTake(request);
     if (not !== undefined) return refused(`a ferret on another machine cannot take a ${not}; nothing was started`);
     const host = request.machine as TailHostId;
+    await deps.ensure(host);
     if (!deps.up(host)) return refused('that machine is not reachable now; nothing was started');
     const held = await deps.bus.held(host);
     if (held?.ledger === undefined || held.ledger === null)

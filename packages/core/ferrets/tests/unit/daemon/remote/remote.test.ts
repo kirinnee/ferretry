@@ -444,3 +444,37 @@ describe('closing', () => {
     expect(clock.pending()).toBe(0);
   });
 });
+
+describe('a host that no ferret names yet (the first start on a fresh machine)', () => {
+  test('is subscribed to on demand, and known up once ensured, with no record naming it', async () => {
+    const { remote, link, registered, up, subscribed, calls } = rig();
+    registered.add('h3');
+    up.add('h3');
+    expect(link.reach('h3' as never).state).not.toBe('up');
+    await remote.ensure('h3' as never);
+    expect(subscribed).toEqual([kindOfHost('h3' as never)]);
+    expect(calls).toContain('returned h3');
+    expect(link.reach('h3' as never).state).toBe('up');
+    // Once: asking again subscribes to nothing more.
+    await remote.ensure('h3' as never);
+    expect(subscribed).toEqual([kindOfHost('h3' as never)]);
+  });
+
+  test('a host the kernel never registered stays unreachable and is not subscribed to', async () => {
+    const { remote, link, subscribed } = rig();
+    await remote.ensure('h9' as never);
+    expect(subscribed).toEqual([]);
+    expect(link.reach('h9' as never).state).not.toBe('up');
+  });
+
+  test('a host that is down is known down, and a revoked one is never subscribed to again', async () => {
+    const { remote, link, registered, subscribed } = rig();
+    registered.add('h3');
+    await remote.ensure('h3' as never);
+    expect(link.reach('h3' as never).state).not.toBe('up');
+    await remote.revoked('h4' as never);
+    registered.add('h4');
+    await remote.ensure('h4' as never);
+    expect(subscribed).toEqual([kindOfHost('h3' as never)]);
+  });
+});

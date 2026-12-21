@@ -64,6 +64,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       seat,
       bus: hostBus,
       stop: remote.stop,
+      ensure: remote.ensure,
       up: host => linkState.reach(host).state === 'up',
       records: {
         get: ferret => registry.get(ferret),

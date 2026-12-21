@@ -34,6 +34,7 @@ function rig() {
     answer: { answer: 'running' } as HostStartAnswerWire | (() => Promise<HostStartAnswerWire>),
     stop: { outcome: 'done' } as RemoteOutcome,
     auditFails: false,
+    upAfterEnsure: undefined as boolean | undefined,
   };
   const sent: HostStartRequest[] = [];
   const asked: string[] = [];
@@ -67,6 +68,11 @@ function rig() {
       stop: async (ferret, how) => {
         asked.push(`stop ${ferret} ${how}`);
         return host.stop;
+      },
+      ensure: async () => {
+        // A host no ferret names yet becomes known up only once it is asked for: the first start on a fresh machine.
+        asked.push('ensure');
+        host.up = host.upAfterEnsure ?? host.up;
       },
       up: () => host.up,
       records: {
@@ -135,6 +141,14 @@ function held(world: ReturnType<typeof rig>) {
 const settled = async () => await new Promise<void>(resolve => setTimeout(resolve, 5));
 
 describe('a start on a linked machine', () => {
+  test('makes the machine known before it asks whether it is reachable: the first start on a fresh host', async () => {
+    const world = rig();
+    world.host.up = false;
+    world.host.upAfterEnsure = true;
+    expect(await world.start()).toEqual({ ok: true, value: world.id });
+    expect(world.asked.slice(0, 2)).toEqual(['ensure', 'held']);
+  });
+
   test('is made under the id the start gate reserved, in the record and in the host request, so a retry finds it', async () => {
     const world = rig();
     const reserved = 'mw7bp88g-reserved1' as never;
@@ -363,7 +377,7 @@ describe('a stop while the start is not answered', () => {
     const started = world.start();
     await settled();
     await world.f.service.stop(world.id, 'now');
-    expect(world.asked).toEqual(['held', 'start', `stop ${world.id} now`]);
+    expect(world.asked).toEqual(['ensure', 'held', 'start', `stop ${world.id} now`]);
     expect(world.record().state).toBe('stopped');
     answer({ answer: 'running' });
     expect(await started).toEqual({ ok: true, value: world.id });
