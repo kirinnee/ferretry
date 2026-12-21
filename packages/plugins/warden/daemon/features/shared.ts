@@ -102,8 +102,11 @@ export interface WardenBindings {
   syncMachineReading: () => Promise<void>;
   /** The one question of every act, asked right before it acts: is the internet definitely down? (`190-offline.feature.ts`) */
   outage: OutageGate;
-  /** Leaves a screen a rule knows how to leave (`080-prompts.feature.ts`): the hooks trust feature declines Codex's review screen through it, after it has asked. */
-  dialogClear: WardenDialogClear;
+  /**
+   * A NEW dialog clearer over the same rules and reads (`080-prompts.feature.ts`), remembering its attempts under its own `ref`.
+   * Each feature that leaves screens takes its own, so no two share an attempt memory.
+   */
+  newDialogClear: (ref: string) => WardenDialogClear;
 }
 
 export function createWardenShared(host: WardenHost) {

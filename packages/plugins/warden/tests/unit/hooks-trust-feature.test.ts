@@ -18,6 +18,8 @@ function world(screens: Record<string, Screen>, options: { enabled?: boolean } =
   let enabled = options.enabled ?? true;
   const trace: string[] = [];
   const fail = { raise: false };
+  const made: string[] = [];
+  const clock = { now: Date.parse('2026-12-21T20:00:00.000Z') };
   let tick: (() => void) | undefined;
   let stops = 0;
   const context = {
@@ -46,25 +48,42 @@ function world(screens: Record<string, Screen>, options: { enabled?: boolean } =
     },
     fleetNow: async () => Object.entries(screens).map(([id, each]) => session({ id, mode: each.mode })),
     currentConfig: async () => ({ enabled }),
+    nowMs: () => clock.now,
     late: {
-      dialogClear: {
-        clear: async (dialogs: readonly { sessionId: string }[]) => {
-          for (const each of dialogs) trace.push(`decline ${each.sessionId}`);
-          return { toTell: [] };
-        },
+      newDialogClear: (ref: string) => {
+        made.push(ref);
+        return {
+          clear: async (dialogs: readonly { sessionId: string }[]) => {
+            for (const each of dialogs) trace.push(`decline ${each.sessionId}`);
+            return { toTell: [] };
+          },
+        };
       },
     },
   } as unknown as WardenContext;
   const contribution = feature.register(context);
   const down = { value: false };
-  const armed = contribution.arm!(() => down.value);
+  let armedAfterDeclines: number | undefined;
+  const armed = contribution.arm!(() => {
+    if (
+      armedAfterDeclines !== undefined &&
+      trace.filter(line => line.startsWith('decline')).length >= armedAfterDeclines
+    )
+      return true;
+    return down.value;
+  });
   return {
     trace,
+    made,
+    clock,
     fail,
     screens,
     stops: () => stops,
     disarm: () => {
       down.value = true;
+    },
+    armedAfter: (declines: number) => {
+      armedAfterDeclines = declines;
     },
     armed,
     set: (value: boolean) => {
@@ -100,7 +119,7 @@ describe('the hooks trust look', () => {
     should(w.trace).eql(['raise warden:hooks-trust:work']);
   });
 
-  it('should be quiet while Warden is off, and close what stood when it is switched off', async () => {
+  it('should be quiet while Warden is off, and never close a notice when it is switched off or the screen is gone', async () => {
     const w = world({ auto1: { mode: 'auto', login: 'work' } }, { enabled: false });
     await w.look();
     should(w.trace).eql([]);
@@ -108,15 +127,39 @@ describe('the hooks trust look', () => {
     await w.look();
     w.set(false);
     await w.look();
-    should(w.trace).eql(['raise warden:hooks-trust:work', 'decline auto1', 'close warden:hooks-trust:work']);
+    delete w.screens.auto1;
+    w.set(true);
+    await w.look();
+    should(w.trace).eql(['raise warden:hooks-trust:work', 'decline auto1']);
   });
 
-  it('should close the ask once no ferret of the login shows the screen', async () => {
+  it('should raise again only on a later Pacific day', async () => {
     const w = world({ auto1: { mode: 'auto', login: 'work' } });
     await w.look();
-    delete w.screens.auto1;
     await w.look();
-    should(w.trace.at(-1)).equal('close warden:hooks-trust:work');
+    w.clock.now += 24 * 3_600_000;
+    await w.look();
+    should(w.trace.filter(line => line.startsWith('raise'))).have.length(2);
+  });
+
+  it('should clear through a dialog clearer of its own, made once under its own memory', async () => {
+    const w = world({ auto1: { mode: 'auto', login: 'work' }, auto2: { mode: 'auto', login: 'work' } });
+    await w.look();
+    await w.look();
+    should(w.made).eql(['warden:hooks-trust-clear']);
+    should(w.trace.filter(line => line.startsWith('decline'))).eql([
+      'decline auto1',
+      'decline auto2',
+      'decline auto1',
+      'decline auto2',
+    ]);
+  });
+
+  it('should press no key once disarmed, even between two screens of one look', async () => {
+    const w = world({ auto1: { mode: 'auto', login: 'work' }, auto2: { mode: 'auto', login: 'work' } });
+    w.armedAfter(1);
+    await w.look();
+    should(w.trace.filter(line => line.startsWith('decline'))).eql(['decline auto1']);
   });
 
   it('should ask nothing for a ferret whose login is unknown', async () => {
