@@ -18,9 +18,20 @@ async function scrolled(
     page?: () => Promise<TailOlderResult<TailPageView>>;
     wired?: boolean;
     text?: (seq: number) => string | undefined;
+    /** The registry cannot answer for this ferret id (it throws). */
+    broken?: string;
   } = {},
 ) {
   const ferrets = new FakeFerrets();
+  if (over.broken !== undefined) {
+    const get = ferrets.get.bind(ferrets);
+    Object.assign(ferrets, {
+      get: async (id: string) => {
+        if (id === over.broken) throw new Error('the registry is down');
+        return await get(id as never);
+      },
+    });
+  }
   ferrets.add({ id: ferretId('f1') });
   const asked: { kind: string; before?: TailBefore | undefined; max?: number; id?: string }[] = [];
   const all = Array.from({ length: 12 }, (_, i) =>
@@ -141,6 +152,13 @@ describe('GET /v1/ferrets/:ferretId/conversation-rows', () => {
       as: device('phone', ['terminal.use']),
     });
     expect([401, 403]).toContain(narrowed.status);
+    expect(asked).toEqual([]);
+    await host.stop();
+  });
+
+  test('a registry that cannot answer is "no such ferret", and the host is not asked', async () => {
+    const { host, asked } = await scrolled({ broken: 'boom' });
+    expect((await host.request('GET', '/v1/ferrets/boom/conversation-rows', { as: owner() })).status).toBe(404);
     expect(asked).toEqual([]);
     await host.stop();
   });

@@ -431,9 +431,9 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
         const first = await Promise.race([turn, expired]);
         if (first === 'expired') {
           const index = olderWaiting.indexOf(place as () => void);
-          // Not admitted: leave the queue. A place handed over in the same turn is passed on, never lost.
+          // Not admitted: leave the queue. A place handed over in the same turn is ours: `admitted` passes it on, never lost.
           if (index >= 0) olderWaiting.splice(index, 1);
-          else olderRelease();
+          admitted = index < 0;
           return olderBusy;
         }
         admitted = true;

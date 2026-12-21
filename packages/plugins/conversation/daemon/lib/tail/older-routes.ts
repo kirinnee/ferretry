@@ -92,7 +92,7 @@ export function olderRoutes({ reads, redaction, exists }: OlderRoutesDeps): {
     redaction.read(async scope =>
       work({
         text: pacedMask(scope),
-        ...(scope.heldBack === undefined ? {} : { heldBack: (text: string) => scope.heldBack?.(text) ?? text.length }),
+        ...(scope.heldBack === undefined ? {} : { heldBack: scope.heldBack.bind(scope) }),
       }),
     );
   const failed = (answer: { readonly why: keyof typeof STATUS; readonly sentence: string }): ApiError =>
