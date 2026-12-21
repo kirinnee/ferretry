@@ -27,6 +27,37 @@ function ports(
 const what = { name: 'ssh', trustedWith: 'an SSH key' };
 
 describe('which ssh runs with a key', () => {
+  test.each(['ssh-agent', 'ssh-keygen'])(
+    '%s refuses an executable the kernel cannot bind before it receives a key',
+    async name => {
+      const w = ports({ found: `/untrusted/bin/${name}`, path: '/untrusted/bin' });
+      const bindProgram = async () => undefined;
+      await expect(
+        programLocator({ name, trustedWith: 'a private key' }, { ...w.ports, bindProgram })(),
+      ).rejects.toMatchObject({ status: 403 });
+    },
+  );
+
+  test('pins the canonical program once and refuses changed identity rather than rebinding the replacement', async () => {
+    const w = ports({ found: '/usr/bin/ssh-agent' });
+    let valid = true;
+    let bindings = 0;
+    const locate = programLocator(
+      { name: 'ssh-agent', trustedWith: 'a private key' },
+      {
+        ...w.ports,
+        bindProgram: async () => {
+          bindings++;
+          return { program: '/usr/lib/ssh-agent', check: { argv: [], expected: '' }, verify: async () => valid };
+        },
+      },
+    );
+    expect((await locate()).program).toBe('/usr/lib/ssh-agent');
+    valid = false;
+    await expect(locate()).rejects.toMatchObject({ status: 403 });
+    expect(bindings).toBe(1);
+  });
+
   test('is the real one: state-home folders and relative ones are left out of the search, and the answer is absolute', async () => {
     const world = ports();
     const located = await programLocator(what, world.ports)();
