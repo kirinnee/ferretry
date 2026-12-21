@@ -11,6 +11,12 @@ export interface GithubRequest {
   /** Sent as `application/x-www-form-urlencoded` when `form`, as JSON when `json`. */
   readonly form?: Readonly<Record<string, string>>;
   readonly json?: unknown;
+  /**
+   * Called once, with the status `api.github.com` answered, THE MOMENT the response headers arrive and before the body is
+   * read: the sign-in's verdict is known then, so a body that breaks, stalls or finishes late can neither hide a 401 nor
+   * let an older good answer close a newer one. Said in the order the answers ARRIVE, never the order their bodies end.
+   */
+  readonly onApiStatus?: (status: number) => void;
 }
 export interface GithubResponse {
   readonly status: number;

@@ -156,10 +156,10 @@ export class GitAccountsService {
       method: call.method,
       url: `${forge.apiBase}${path}${query}`,
       bearer: token,
+      onApiStatus: status => this.#noteStatus(id, status, epoch),
       ...(call.ifNoneMatch === undefined ? {} : { ifNoneMatch: call.ifNoneMatch }),
       ...(call.body === undefined ? {} : { json: call.body }),
     });
-    this.#noteStatus(id, response.status, epoch);
     return { status: response.status, body: response.body, headers: response.headers };
   }
 
@@ -226,9 +226,9 @@ export class GitAccountsService {
       method: 'PUT',
       url: `${forge.apiBase}/repos/${merge.owner}/${merge.name}/pulls/${merge.number}/merge`,
       bearer: token,
+      onApiStatus: status => this.#noteStatus(id, status, epoch),
       json: { merge_method: merge.method, sha: merge.sha },
     });
-    this.#noteStatus(id, response.status, epoch);
     return { status: response.status, body: response.body, headers: response.headers };
   }
 
@@ -243,9 +243,9 @@ export class GitAccountsService {
       method: 'POST',
       url: `${forge.apiBase}/graphql`,
       bearer: token,
+      onApiStatus: status => this.#noteStatus(id, status, epoch),
       json: { query: ENQUEUE_MUTATION, variables: { id: enqueue.pullRequestId, sha: enqueue.sha } },
     });
-    this.#noteStatus(id, response.status, epoch);
     return { status: response.status, body: response.body, headers: response.headers };
   }
 

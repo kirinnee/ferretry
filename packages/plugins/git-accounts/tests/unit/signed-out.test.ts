@@ -5,8 +5,9 @@
 import { describe, expect, test } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import type { SealedDocumentHandle } from '@ferretry/core-vault/contract';
-import type { StatePort } from '@ferretry/kernel/contract';
+import type { FetchPort, StatePort } from '@ferretry/kernel/contract';
 import type { GitAccount, GitAccountId, GitAccountsFile } from '../../contract/index.ts';
+import { FetchGithubHttp } from '../../daemon/adapters/github-http.ts';
 import { SignedOutNotices } from '../../daemon/features/signed-out/notices.ts';
 import { AccountBook } from '../../daemon/lib/accounts.ts';
 import { GitAccountsService } from '../../daemon/lib/service.ts';
@@ -251,9 +252,12 @@ describe('what counts as signed out', () => {
     let logHold: Promise<void> | undefined;
     let logThrows: Error | undefined;
     const http = {
-      request: async () => {
+      // What the real adapter does: report the status the moment the headers arrive. `hold` delays that arrival (the
+      // body-side ordering is judged against the real adapter below).
+      request: async (request: { onApiStatus?: (status: number) => void }) => {
         const answer = status;
         await hold;
+        request.onApiStatus?.(answer);
         return { status: answer, body: {}, headers: {} };
       },
       // What the real reader does: report the API host's own answer the moment it arrives, THEN read the blob host.
@@ -421,5 +425,79 @@ describe('what counts as signed out', () => {
     it.failLogBlob(new Error('blob host timed out'));
     await it.service.jobLog(ID, { owner: 'o', repo: 'r', jobId: 7 }).catch(() => undefined);
     expect(it.heard).toEqual([false]);
+  });
+});
+
+describe('what the REAL adapter reports before it reads a body (adapter + service + notices)', () => {
+  /** A response whose headers are out at once and whose body ends only when told: with a text, or with a failure. */
+  const gated = (status: number) => {
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const body = new ReadableStream<Uint8Array>({ start: c => (controller = c) });
+    return {
+      response: new Response(body, { status, headers: { 'content-type': 'application/json' } }),
+      finish: (text = '{}') => {
+        controller.enqueue(new TextEncoder().encode(text));
+        controller.close();
+      },
+      break: () => controller.error(new Error('connection reset while reading the body')),
+    };
+  };
+  const rig = () => {
+    const it = world();
+    const answers: ReturnType<typeof gated>[] = [];
+    const network: FetchPort = { request: async () => answers.shift()!.response };
+    const service = new GitAccountsService(
+      it.book,
+      new FetchGithubHttp(network),
+      {} as never,
+      {} as never,
+      () => undefined,
+      async () => [],
+      async () => ({}) as never,
+      (_id, work) => work(),
+    );
+    const notices = it.notices();
+    service.watchSignIn((id, refused) => void notices.changed(id, refused));
+    const ask = () => service.api(ID, { method: 'GET', path: '/user' });
+    const idle = () => new Promise(resolve => setTimeout(resolve, 25));
+    return { ...it, service, answers, ask, idle };
+  };
+
+  test('a 401 whose body then breaks still signs the account out and raises the notice', async () => {
+    const it = rig();
+    const bad = gated(401);
+    it.answers.push(bad);
+    const pending = it.ask().then(
+      () => 'answered',
+      () => 'failed',
+    );
+    await it.idle();
+    bad.break();
+    expect(await pending).toBe('failed');
+    await it.idle();
+    expect(await it.open()).toHaveLength(1);
+    expect((await it.service.list())[0]?.needsReconnect).toBe(true);
+    expect(it.book.accounts()[0]?.signedOut).toBeDefined();
+  });
+
+  test('an older 200 whose body ends after a later 401 cannot close the newer notice', async () => {
+    const it = rig();
+    const older = gated(200);
+    const newer = gated(401);
+    it.answers.push(older, newer);
+    const first = it.ask();
+    await it.idle();
+    const second = it.ask();
+    await it.idle();
+    newer.finish();
+    await second;
+    await it.idle();
+    expect(await it.open()).toHaveLength(1);
+    older.finish();
+    await first;
+    await it.idle();
+    expect(await it.open()).toHaveLength(1);
+    expect((await it.service.list())[0]?.needsReconnect).toBe(true);
+    expect(it.book.accounts()[0]?.signedOut).toBeDefined();
   });
 });
