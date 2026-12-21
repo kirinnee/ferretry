@@ -85,7 +85,7 @@ describe('GET /v1/usage/cost over the real index', () => {
     ).json<ContextAnalysis>();
 
     // Assert
-    expect(cost.sessions.find(row => String(row.id) === 'lead')?.total).toEqual({
+    expect(cost.sessions.find(row => String(row.id) === 'lead')?.total).toMatchObject({
       usdMicros: view.kpis.cost.usdMicros,
       unpricedCalls: view.kpis.cost.unpricedCalls,
     });

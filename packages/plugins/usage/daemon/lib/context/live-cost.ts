@@ -178,7 +178,7 @@ export function buildLiveCost(input: LiveCostInput): LiveCost {
   const missing = coverage.pending + coverage.unreadable;
   const why = [
     coverage.sessions > 0 && coverage.read === 0
-      ? `Nothing could be stated yet: none of the ${String(coverage.sessions)} sessions has been read (${String(coverage.pending)} not read yet, ${String(coverage.unreadable)} cannot be read). A zero here would be a guess, so there is no figure; ask again in a few seconds.`
+      ? `Nothing could be stated yet: none of the ${String(coverage.sessions)} sessions has been read (${String(coverage.pending)} not read yet, ${String(coverage.unreadable)} cannot be read). Their cost is not in these totals: there is no figure rather than a zero; ask again in a few seconds.`
       : missing === 0
         ? undefined
         : `${String(missing)} of ${String(coverage.sessions)} sessions are not read yet or cannot be read; their cost is not in these totals.`,

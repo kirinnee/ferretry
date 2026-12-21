@@ -10,6 +10,7 @@
  * This file also owns the SUBTREE WALK over session records, shared by `fy stop` and the route: lineage is read
  * from the registry's `parent` links, never from a request.
  */
+import type { Instant } from '@ferretry/std';
 import { z } from 'zod';
 import type { FerretIngestEvidence, FerretLiveRead, FerretMoveRecord } from '../../../contract/index.ts';
 import { PrChecksSchema, PrStateSchema } from './board.ts';
@@ -171,5 +172,7 @@ export function liveRead(evidence: FerretIngestEvidence | undefined): FerretLive
  */
 export function moveHistory(config: unknown): readonly FerretMoveRecord[] | undefined {
   const parsed = SessionConfigSchema.pick({ moves: true }).safeParse(config);
-  return parsed.success ? (parsed.data.moves ?? []).map(({ from, to, at }) => ({ from, to, at })) : undefined;
+  return parsed.success
+    ? (parsed.data.moves ?? []).map(({ from, to, at }) => ({ from, to, at: at as Instant }))
+    : undefined;
 }
