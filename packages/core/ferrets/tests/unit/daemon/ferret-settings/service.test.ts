@@ -705,3 +705,134 @@ describe('FerretSettingsService: review round 2', () => {
     });
   });
 });
+
+/** What a call came to, or `hung` when it is still waiting: no settings call may ever wait forever. */
+const settles = <T>(call: Promise<T>): Promise<PromiseSettledResult<T>> =>
+  Promise.race([
+    call.then(
+      (value): PromiseSettledResult<T> => ({ status: 'fulfilled', value }),
+      (reason: unknown): PromiseSettledResult<T> => ({ status: 'rejected', reason }),
+    ),
+    new Promise<PromiseSettledResult<T>>(resolve =>
+      setTimeout(() => resolve({ status: 'rejected', reason: new Error('hung: the call never settled') }), 300),
+    ),
+  ]);
+
+const messageOf = (result: PromiseSettledResult<unknown>): string =>
+  result.status === 'rejected' ? String((result.reason as Error).message) : '';
+
+describe('FerretSettingsService: review round 3 (every call settles)', () => {
+  let rig: Rig;
+  let service: FerretSettingsService;
+  beforeEach(() => {
+    rig = new Rig();
+    rig.combine = false;
+    service = new FerretSettingsService(rig.ports());
+  });
+
+  /** The first model control finds the pane busy, and while it does a second caller asks for an effort behind it. */
+  const secondCallerDuringBusy = (): void => {
+    rig.busyFor = 1;
+    rig.onBusy = async () => {
+      rig.onBusy = undefined;
+      rig.busy = true;
+      await service.change(undefined, 'f1', { effort: 'high' }, 'rB');
+    };
+  };
+
+  it('a control folded away while its call still waits is settled: the rest of the request is reported, with the reason', async () => {
+    secondCallerDuringBusy();
+    const first = await settles(service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'rA'));
+    expect(first.status).toBe('fulfilled');
+    if (first.status !== 'fulfilled') return;
+    expect(first.value.outcome).toBe('queued');
+    expect(first.value.change).toEqual({ model: 'haiku' });
+    expect(first.value.summary).toContain('replaced by a later request');
+    expect(first.value.summary).toContain('effort high');
+  });
+
+  it('a request whose every control was folded away fails, saying what replaced it', async () => {
+    secondCallerDuringBusy();
+    const first = await settles(service.change(SELF, 'f1', { effort: 'low' }, 'rA'));
+    expect(first.status).toBe('rejected');
+    expect(messageOf(first)).toContain('replaced by a later request');
+    expect(messageOf(first)).not.toContain('hung');
+  });
+
+  it('a ferret that stops while a control of a waiting call is queued fails that call: the ferret stopped', async () => {
+    const ports = rig.ports();
+    let calls = 0;
+    let stopped = false;
+    service = new FerretSettingsService({
+      ...ports,
+      control: async (...args) => {
+        calls += 1;
+        // rx applies; the next control finds the pane busy and goes back into the queue.
+        if (calls === 2) throw new RuntimeControlError('busy', 'busy');
+        await ports.control(...args);
+      },
+      journal: async (ferret, event, data) => {
+        // The ferret stops while rx's history row is being written: what is queued goes with it.
+        if (event === 'control.settings_applied' && !stopped) {
+          stopped = true;
+          service.dropped(ferret);
+        }
+        await ports.journal(ferret, event, data);
+      },
+    });
+    rig.busy = true;
+    await service.change(SELF, 'f1', { effort: 'low' }, 'rx');
+    rig.busy = false;
+    calls = 0;
+    const second = await settles(service.change(SELF, 'f1', { fast: false }, 'ra'));
+    expect(second.status).toBe('rejected');
+    expect(messageOf(second)).toContain('ferret stopped');
+  });
+
+  it('two overlapping calls with one request id both get the outcome', async () => {
+    const ports = rig.ports();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let calls = 0;
+    service = new FerretSettingsService({
+      ...ports,
+      control: async (...args) => {
+        calls += 1;
+        if (calls === 1) await gate;
+        await ports.control(...args);
+      },
+    });
+    const first = service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    await Promise.resolve();
+    const retry = service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    const [a, b] = await Promise.all([settles(first), settles(retry)]);
+    release();
+    expect(a.status).toBe('fulfilled');
+    expect(b.status).toBe('fulfilled');
+    if (a.status === 'fulfilled') expect(a.value.outcome).toBe('applied');
+    if (b.status === 'fulfilled') expect(b.value.outcome).toBe('applied');
+  });
+
+  it('every path settles: applied, queued, a failed predecessor, a retry', async () => {
+    const applied = await settles(service.change(SELF, 'f1', { effort: 'low' }, 'p1'));
+    expect(applied.status).toBe('fulfilled');
+
+    rig.busy = true;
+    const queued = await settles(service.change(SELF, 'f1', { model: 'haiku' }, 'p2'));
+    expect(queued.status === 'fulfilled' && queued.value.outcome).toBe('queued');
+    rig.busy = false;
+    rig.applyRefuse.set('model', new RuntimeControlError('failed', 'the picker did not take it'));
+    const behind = await settles(service.change(undefined, 'f1', { fast: false }, 'p3'));
+    expect(behind.status).toBe('rejected');
+    expect(messageOf(behind)).not.toContain('hung');
+    rig.applyRefuse.clear();
+
+    const retried = await Promise.all([
+      settles(service.change(SELF, 'f1', { effort: 'high' }, 'p4')),
+      settles(service.change(SELF, 'f1', { effort: 'high' }, 'p4')),
+    ]);
+    expect(retried.map(result => result.status)).toEqual(['fulfilled', 'fulfilled']);
+  });
+});
