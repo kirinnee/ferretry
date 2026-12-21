@@ -1,6 +1,6 @@
 import type { FerretPaneLimit } from '@ferretry/core-ferrets/contract';
 import { RuntimeIdSchema, type RuntimesApi } from '@ferretry/plugin-runtimes/contract';
-import type { LoginFactsApi, UsageHeadroomApi } from '../../contract/others.ts';
+import type { LoginFactsApi, UsageHeadroomApi, UsageSteadyReading } from '../../contract/others.ts';
 import type { FleetCredentialView, PackFleetFacts } from '../lib/foreign-pack.ts';
 import { FactsUnavailableError } from '../lib/facts-unavailable.ts';
 import type { PaneLimit } from '../lib/foreign-pane-limit.ts';
@@ -23,6 +23,8 @@ export class WardenFleetFacts {
     private readonly now: () => string,
     /** How old a usage reading may be and still be a number (`staleAfterMs` in `warden.yaml`); unread or failing: the default. */
     private readonly staleAfterMs: () => Promise<number | undefined> = async () => undefined,
+    /** The runtimes of the ferrets working now: their logins are the BUSY ones Usage reads every 15 s. */
+    private readonly busyRuntimes: () => Promise<readonly string[]> = async () => [],
   ) {}
 
   async facts(): Promise<PackFleetFacts> {
@@ -33,13 +35,19 @@ export class WardenFleetFacts {
     if (logins === undefined)
       throw new FactsUnavailableError('the logins are not available, so no login can be chosen');
     const usage = this.usage();
-    const [catalog, tools, credentials, panes, ferrets] = await Promise.all([
+    const [catalog, tools, read, panes, ferrets] = await Promise.all([
       runtimes.catalog(),
       runtimes.tools(),
       readLogins(logins),
       usage?.paneLimits === undefined ? [] : settle(async () => (await usage.paneLimits?.()) ?? [], []),
       settle(async () => await this.ferretLimits(), []),
     ]);
+    const busyNames = new Set(await settle(async () => await this.busyRuntimes(), []));
+    const credentials = await withSteadyReadings(
+      read,
+      usage,
+      catalog.filter(runtime => busyNames.has(runtime.name)).map(runtime => runtime.credential.id),
+    );
     // A limit is the LOGIN's, whichever runtime's ferret hit it; a ferret that names no login is known by its runtime.
     const paneLimits = new Map<string, PaneLimit>();
     const add = (login: string, limit: PaneLimit): void => {
@@ -135,4 +143,34 @@ function withLoginFacts(row: FleetCredentialView): FleetCredentialView {
     // Only an explicit `true` is a mark: anything else (absent, `false`, a string) is unmarked.
     ...(raw.allowAutoMove === true ? { allowAutoMove: true as const } : {}),
   };
+}
+
+/**
+ * Usage's steady reads laid over the logins' own rows. Only a row Usage stamps `freshAt` (a provider endpoint measured it
+ * just now) replaces a login's usage, and it carries that stamp as its age; a cached native reading, a missing or failing
+ * Usage, a malformed row or an unparseable stamp leaves the row exactly as Logins gave it, so a number is never made
+ * fresher than it was measured and an unknown stays unknown.
+ */
+async function withSteadyReadings(
+  credentials: readonly FleetCredentialView[],
+  usage: UsageHeadroomApi | undefined,
+  busy: readonly string[],
+): Promise<readonly FleetCredentialView[]> {
+  const readings = usage?.readings;
+  if (usage === undefined || readings === undefined || credentials.length === 0) return credentials;
+  const logins = credentials.map(credential => credential.id);
+  const rows = await settle<readonly UsageSteadyReading[]>(
+    async () => await readings.call(usage, { logins, busy: busy.filter(id => logins.includes(id)) }),
+    [],
+  );
+  const fresh = new Map<string, FleetCredentialView['usage']>();
+  for (const row of rows) {
+    if (row.source !== 'provider' || row.freshAt === undefined || Number.isNaN(Date.parse(row.freshAt))) continue;
+    if (!isRecord(row.reading) || !isRecord(row.reading.fiveHour) || !isRecord(row.reading.weekly)) continue;
+    fresh.set(row.login, { ...(row.reading as unknown as FleetCredentialView['usage']), at: row.freshAt });
+  }
+  return credentials.map(credential => {
+    const usageNow = fresh.get(credential.id);
+    return usageNow === undefined ? credential : { ...credential, usage: usageNow };
+  });
 }

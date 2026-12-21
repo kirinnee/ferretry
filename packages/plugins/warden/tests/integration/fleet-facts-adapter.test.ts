@@ -23,6 +23,7 @@ function facts(
     readonly usage?: UsageHeadroomApi | undefined;
     readonly ferrets?: () => Promise<readonly FerretPaneLimit[]>;
     readonly staleAfterMs?: () => Promise<number | undefined>;
+    readonly busyRuntimes?: () => Promise<readonly string[]>;
   } = {},
 ) {
   const runtimes: Runtimes | undefined =
@@ -39,7 +40,8 @@ function facts(
     () => parts.usage,
     parts.ferrets ?? (async () => []),
     () => NOW,
-    ...(parts.staleAfterMs === undefined ? [] : [parts.staleAfterMs]),
+    parts.staleAfterMs ?? (async () => undefined),
+    parts.busyRuntimes ?? (async () => []),
   ).facts();
 }
 
@@ -191,5 +193,98 @@ describe('the self-renewing login facts the adapter reads at the boundary', () =
     ]) {
       expect(await read(bad)).toEqual({ id: 'l1', status: { word: 'ready' } } as never);
     }
+  });
+});
+
+describe('Usage’s steady reads laid over the logins (piece 13)', () => {
+  const usageOf = (word: number) => ({
+    fiveHour: { usedPercent: word },
+    weekly: { usedPercent: word },
+  });
+  const logins = {
+    list: async () =>
+      ({
+        logins: [
+          { id: 'alpha-login', usage: { ...usageOf(10), at: '2026-11-14T08:00:00.000Z' } },
+          { id: 'shared', usage: usageOf(20) },
+        ],
+      }) as never,
+  };
+  const FRESH = '2026-11-14T09:59:50.000Z';
+  const usageWith = (readings: UsageHeadroomApi['readings']): UsageHeadroomApi => ({
+    headroomPercent: async () => undefined,
+    ...(readings === undefined ? {} : { readings }),
+  });
+
+  test('asks Usage once, with every login and only the busy ones: the working ferrets’ own', async () => {
+    const asked: unknown[] = [];
+    await facts({
+      logins,
+      busyRuntimes: async () => ['alpha', 'nowhere'],
+      usage: usageWith(async request => {
+        asked.push(request);
+        return [];
+      }),
+    });
+    expect(asked).toEqual([{ logins: ['alpha-login', 'shared'], busy: ['alpha-login'] }]);
+  });
+
+  test('a provider reading Usage stamped fresh replaces the row’s usage and carries that stamp as its age', async () => {
+    const result = await facts({
+      logins,
+      usage: usageWith(async () => [
+        { login: 'alpha-login', source: 'provider', freshAt: FRESH, reading: usageOf(95) },
+      ]),
+    });
+    expect(result.credentials.find(row => row.id === 'alpha-login')?.usage).toEqual({ ...usageOf(95), at: FRESH });
+    expect(result.credentials.find(row => row.id === 'shared')?.usage).toEqual(usageOf(20));
+  });
+
+  test('a cached native reading, or one with no stamp, is never made fresh', async () => {
+    const result = await facts({
+      logins,
+      usage: usageWith(async () => [
+        { login: 'alpha-login', source: 'cached-native', freshAt: FRESH, reading: usageOf(95) },
+        { login: 'shared', source: 'provider', reading: usageOf(95) },
+      ]),
+    });
+    expect(result.credentials.map(row => row.usage)).toEqual([
+      { ...usageOf(10), at: '2026-11-14T08:00:00.000Z' },
+      usageOf(20),
+    ] as never);
+  });
+
+  test('a stamp that is not an instant, or a reading that is not a usage, changes nothing', async () => {
+    const result = await facts({
+      logins,
+      usage: usageWith(async () => [
+        { login: 'alpha-login', source: 'provider', freshAt: 'yesterday', reading: usageOf(95) },
+        { login: 'shared', source: 'provider', freshAt: FRESH, reading: { fiveHour: 'full' } },
+      ]),
+    });
+    expect(result.credentials.map(row => row.usage)).toEqual([
+      { ...usageOf(10), at: '2026-11-14T08:00:00.000Z' },
+      usageOf(20),
+    ] as never);
+  });
+
+  test('a Usage that cannot read, has no steady reads, or a busy list that fails, leaves the rows as Logins gave them', async () => {
+    const plain = (await facts({ logins })).credentials;
+    for (const parts of [
+      {
+        usage: usageWith(async () => {
+          throw new Error('usage is down');
+        }),
+      },
+      { usage: usageWith(undefined) },
+      { usage: undefined },
+      {
+        usage: usageWith(async () => []),
+        busyRuntimes: async () => {
+          throw new Error('ferrets is down');
+        },
+      },
+    ])
+      expect((await facts({ logins, ...parts })).credentials).toEqual(plain);
   });
 });
