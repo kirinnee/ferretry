@@ -148,6 +148,17 @@ describe('the helper page’s one request', () => {
     expect(await fetchIconVia(text.session, wait, explicit)).toEqual({ faviconWhy: 'unsupported' });
   });
 
+  it('treats a read that returns nothing as an empty body, which is no picture', async () => {
+    const run = scripted(
+      async emit => {
+        await emit(request(explicit.href));
+        await emit(response(explicit.href, 200));
+      },
+      { chunks: [{ data: undefined as never, eof: true }] },
+    );
+    expect(await fetchIconVia(run.session, wait, explicit)).toEqual({ faviconWhy: 'unavailable' });
+  });
+
   it('follows a redirect only after checking where it goes, and keeps an implicit icon on the document’s origin', async () => {
     const run = scripted(async emit => {
       await emit(request(implicit.href));
