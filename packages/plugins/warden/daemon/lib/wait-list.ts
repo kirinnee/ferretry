@@ -94,7 +94,7 @@ export function waitNotices(
         key: wait.key,
         step: 'nudge',
         to: wait.to,
-        message: `Warden wait list: ${words(wait)} (15 minutes). Please look at the wait.`,
+        message: `Warden wait list: ${words(wait)} (open ${Math.floor(age / 60_000)} minutes). Please look at the wait.`,
       });
     const lead = leads(wait.to, fleet)[0];
     if (age >= 45 * 60_000)
@@ -102,7 +102,7 @@ export function waitNotices(
         key: wait.key,
         step: 'lead',
         to: lead,
-        message: `Warden wait list: ${words(wait)} (45 minutes). You lead ${wait.to}; please look at the wait.`,
+        message: `Warden wait list: ${words(wait)} (open ${Math.floor(age / 60_000)} minutes). You lead ${wait.to}; please look at the wait.`,
       });
   }
   for (const loop of waitLoops(live)) {

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import type { TaskView } from '../../../contract/index.ts';
 import { cardWaits } from '../../../daemon/lib/board/card-waits.ts';
 import { BoardService } from '../../../daemon/lib/board/service.ts';
+import { BoardUnavailableError } from '../../../daemon/lib/board/errors.ts';
 import { boardTask, lanes, MACHINE, MemoryBoardStore, NOW, PROJECT, world } from './support.ts';
 
 describe('daemon card-wait snapshot', () => {
@@ -35,7 +36,14 @@ describe('daemon card-wait snapshot', () => {
       view('F5', { blockedBy: [{ id: 'F8' }] }),
       view('F6', { blockedBy: [{ id: 'F9', machineId: 'remote' }] }),
     ];
-    expect(cardWaits({ views, laneSets: new Map([[PROJECT, lanes()]]) })).toEqual([{ card: valid, target }]);
-    expect(cardWaits({ views: [], laneSets: new Map() })).toEqual([]);
+    expect(cardWaits({ views, laneSets: new Map([[PROJECT, lanes()]]), quarantined: [] })).toEqual([
+      { card: valid, target },
+    ]);
+    expect(cardWaits({ views: [], laneSets: new Map(), quarantined: [] })).toEqual([]);
+  });
+  it('refuses an incomplete snapshot so repairing a card cannot reset a remembered wait', async () => {
+    const service = new BoardService(world({ store: new MemoryBoardStore([], [{ id: 'F1' } as never]) }));
+    const snapshot = await service.sweepBoard();
+    expect(() => cardWaits(snapshot)).toThrow(BoardUnavailableError);
   });
 });
