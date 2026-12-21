@@ -1,7 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import { randomUUID } from 'node:crypto';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import type { TestHost } from '@ferretry/kernel/testing';
 import {
+  FerretDone,
+  type FerretDonePayload,
   FerretHistoryFiles,
   FerretsChanged,
   FerretsPort,
@@ -221,6 +224,96 @@ describe('who may signal', () => {
     const h = await running([record('lead')]);
     expect((await say(h, 'nobody', { kind: 'done' })).status).toBe(404);
     expect((await say(h, 'lead', {})).status).toBe(400);
+    await h.stop();
+  });
+});
+
+/** A stand-in taker of `ferret.done` (observe): what Board hears, recorded. */
+const doneListener = () => {
+  const heard: FerretDonePayload[] = [];
+  const plugin = implementDaemon(
+    definePlugin({
+      id: 'done-listener',
+      title: 'ferret.done listener (fake)',
+      version: '5.0.0',
+      api: 5,
+      core: false,
+      kinds: [],
+      hooks: { takes: [{ hook: FerretDone }] },
+    }),
+    { build: () => ({ hooks: { 'ferret.done': (payload: FerretDonePayload) => void heard.push(payload) } }) },
+  );
+  return { heard, plugin };
+};
+const settle = async () => await new Promise(resolve => setTimeout(resolve, 20));
+
+describe('signal done tells `ferret.done` once per launch', () => {
+  test('a done is told with the ferret and its own words', async () => {
+    const { heard, plugin } = doneListener();
+    const h = await host([], { harness: new FakeHarness(), runner: new FakeRunner(), plugins: [plugin] as never });
+    const id = await started(h);
+    expect((await say(h, id, { kind: 'done', message: 'built and tested' }, id)).status).toBe(200);
+    await settle();
+    expect(heard).toEqual([{ ferret: ferretId(id), message: 'built and tested' }]);
+    await h.stop();
+  });
+
+  test('a done with no words is told with none; a wait, a question or long work is not a done', async () => {
+    const { heard, plugin } = doneListener();
+    const h = await host([], { harness: new FakeHarness(), runner: new FakeRunner(), plugins: [plugin] as never });
+    const id = await started(h);
+    await say(h, id, { kind: 'working' }, id);
+    await say(h, id, { kind: 'waiting', condition: 'ci' }, id);
+    await say(h, id, { kind: 'working' }, id);
+    await settle();
+    expect(heard).toEqual([]);
+    await say(h, id, { kind: 'done' }, id);
+    await settle();
+    expect(heard).toEqual([{ ferret: ferretId(id) }]);
+    await h.stop();
+  });
+
+  test('a duplicate delivery of the same done is one event and one summary write', async () => {
+    const { heard, plugin } = doneListener();
+    const h = await host([], { harness: new FakeHarness(), runner: new FakeRunner(), plugins: [plugin] as never });
+    const id = await started(h);
+    expect((await say(h, id, { kind: 'done', message: 'shipped' }, id)).status).toBe(200);
+    expect((await say(h, id, { kind: 'done', message: 'shipped again' }, id)).status).toBe(200);
+    await settle();
+    expect(heard).toEqual([{ ferret: ferretId(id), message: 'shipped' }]);
+    expect(history(h, id).filter(event => event.type === 'session.completed')).toHaveLength(1);
+    expect(await h.provided(FerretsPort).summary(ferretId(id))).toBe('shipped\n');
+    await h.stop();
+  });
+
+  test('two concurrent deliveries are one event', async () => {
+    const { heard, plugin } = doneListener();
+    const h = await host([], { harness: new FakeHarness(), runner: new FakeRunner(), plugins: [plugin] as never });
+    const id = await started(h);
+    const answers = await Promise.all([
+      say(h, id, { kind: 'done', message: 'built' }, id),
+      say(h, id, { kind: 'done', message: 'built' }, id),
+    ]);
+    expect(answers.map(answer => answer.status)).toEqual([200, 200]);
+    await settle();
+    expect(heard).toEqual([{ ferret: ferretId(id), message: 'built' }]);
+    expect(history(h, id).filter(event => event.type === 'session.completed')).toHaveLength(1);
+    await h.stop();
+  });
+
+  test('a new launch of the same ferret completes again', async () => {
+    const { heard, plugin } = doneListener();
+    const h = await host([], { harness: new FakeHarness(), runner: new FakeRunner(), plugins: [plugin] as never });
+    const id = await started(h);
+    await say(h, id, { kind: 'done', message: 'first' }, id);
+    await h.clock.advance(1_000);
+    expect((await h.request('POST', `/v1/ferrets/${id}/resume`, { body: {} })).status).toBe(200);
+    expect((await say(h, id, { kind: 'done', message: 'second' }, id)).status).toBe(200);
+    await settle();
+    expect(heard).toEqual([
+      { ferret: ferretId(id), message: 'first' },
+      { ferret: ferretId(id), message: 'second' },
+    ]);
     await h.stop();
   });
 });

@@ -3,6 +3,7 @@ import type { WatchRow } from '../../contract/index.ts';
 const RUN_TEXT = {
   active: 'running',
   passed: 'passed: the judge said it is ready',
+  completed: 'completed outside the rounds: the task was built by another hand and nothing was judged',
   tripped: 'stopped by the breaker: the lead has to choose',
   stopped: 'stopped',
 } as const;

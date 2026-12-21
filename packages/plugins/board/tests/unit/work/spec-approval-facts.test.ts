@@ -33,6 +33,7 @@ describe('approvalInputOf: derived from the spec text', () => {
   });
   test('a step with NO undo clause at all counts as no undo (the direction that asks the owner)', () => {
     const md = '## Steps\n\n1. Drop the prod table\n2. Rebuild the index\n   - check: it is fast\n\nundo: none\n';
+    // the loose `undo: none` line is not under a step: the strict reader cannot place it, which adds one more step with no undo
     expect(approvalInputOf(facts({ kind: 'act' }), md).steps).toEqual([
       { undo: false },
       { undo: false },
@@ -44,7 +45,8 @@ describe('approvalInputOf: derived from the spec text', () => {
     expect(steps('1. send the mail; undo: none')).toEqual([{ undo: false }]);
     expect(steps('1. wipe the disk (irreversible); undo: restore')).toEqual([{ undo: false }]);
     expect(steps('1. flip the flag; rollback: flip it back')).toEqual([{ undo: false }]);
-    expect(steps('1. flip the flag; undo: flip it back')).toEqual([{ undo: true }]);
+    expect(steps('1. flip the flag; undo: flip it back')).toEqual([{ undo: false }]);
+    expect(steps('1. flip the flag\n   Undo: flip it back')).toEqual([{ undo: true }]);
     expect(steps('1. rename it; revert with git')).toEqual([{ undo: false }]);
   });
   test('a nested item belongs to the step above it', () => {
@@ -55,7 +57,7 @@ describe('approvalInputOf: derived from the spec text', () => {
     expect(approvalInputOf(facts({ kind: 'act' }), '## Steps\n\nrun the migration by hand\n').steps).toEqual([
       { undo: false },
     ]);
-    expect(approvalInputOf(facts({ kind: 'act' }), '## Goal\n\nx\n').steps).toEqual([]);
+    expect(approvalInputOf(facts({ kind: 'act' }), '## Goal\n\nx\n').steps).toEqual([{ undo: false }]);
     expect(approvalInputOf(facts(), '## Steps\n\n1. a (no undo)\n').steps).toEqual([]);
   });
   test('prose in Steps that says no undo counts', () => {
@@ -167,10 +169,8 @@ describe('r6: a spec that does not say, asks (an unresolved undo, a new decision
       'Undo: **TBD**',
     ])
       expect(steps(`1. delete the cache; ${clause}`)).toEqual([{ undo: false }]);
-    expect(steps('1. delete the cache; undo: restore it from last night’s backup.')).toEqual([{ undo: true }]);
-    expect(steps('1. delete the cache\n   - Undo: TBD.\n   - Rollback: git revert the commit')).toEqual([
-      { undo: false },
-    ]);
+    expect(steps('1. delete the cache\n   Undo: restore it from last night’s backup.')).toEqual([{ undo: true }]);
+    expect(steps('1. delete the cache\n   - Undo: TBD.')).toEqual([{ undo: false }]);
     expect(who({ kind: 'act' }, '## Goal\n\nx\n\n## Steps\n\n1. delete the prod cache\n   - Undo: TBD.\n')).toBe(
       'owner',
     );

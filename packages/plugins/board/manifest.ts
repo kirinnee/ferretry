@@ -22,6 +22,7 @@ import {
 import {
   ArchiveKeeps,
   FerretChanged,
+  FerretDone,
   FerretStarted,
   FerretsPort,
   LaunchParts,
@@ -1070,10 +1071,10 @@ export default definePlugin({
     takes: [
       { hook: StartDecide, priority: 60 },
       { hook: SitrepLines, priority: 50 },
-      // The turn-end checks (D2 #12) and a started ferret's task (Ferrets' additive `ferret.started`).
+      // The turn-end checks (D2 #12); Ferrets' `ferret.started` (its task), `ferret.done` (noted on it) and `ferret.changed` (archived: its steps leave).
       { hook: TurnEnded },
       { hook: FerretStarted },
-      // A ferret was archived: its steps leave the board with it (`change: 'archived'`; Ferrets emits it from CORE-21 on).
+      { hook: FerretDone },
       { hook: FerretChanged },
       // Board's tasks are work Conversation's search finds (`search.sources`).
       { hook: SearchSources },
@@ -1081,9 +1082,8 @@ export default definePlugin({
       { hook: ReferenceCatalog, key: '&' },
       // The session archive's keep rule (Ferrets' `session.archive-keeps`): every task, so a ferret on one in flight stays live.
       { hook: ArchiveKeeps },
-      // Asks' agenda reads a ferret's focus task from here (`agenda.context`).
+      // Asks reads a ferret's focus task (`agenda.context`) and how many tasks still run on a topic before it archives it (`topic.activity`).
       { hook: AgendaContext, key: 'board' },
-      // How many tasks still run on a topic: Asks reads it before it archives the topic (`topic.activity`).
       { hook: TopicActivity, key: 'board' },
       // What a launch's compaction texts say of a ferret's task: Board's words, added while Board is on (`compaction` part).
       { hook: LaunchParts },

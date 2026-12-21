@@ -1,7 +1,7 @@
 import { defineHook } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { CompactAtSchema } from '../view/compact-at.ts';
-import { FerretIdSchema, FerretRoleSchema, HarnessKeySchema } from '../ids.ts';
+import { FerretCardIdSchema, FerretIdSchema, FerretRoleSchema, HarnessKeySchema } from '../ids.ts';
 import { DECIDE_ASK_TIMEOUT_MS } from './decide-timeout.ts';
 
 /** What `start.decide` takers are asked: a ferret is about to start. The first no wins, with its reason. */
@@ -32,6 +32,11 @@ export const StartDecideInputSchema = z.strictObject({
    * refuses a number larger than it before anything is written, as v4's start did.
    */
   compactAt: CompactAtSchema.optional(),
+  /**
+   * The existing task the start NAMES (`start --card`, `new --card`); absent when it names none. A start that names a task asks
+   * the task's owner plugin first: a taker that owns tasks refuses here, before anything is written or launched.
+   */
+  card: FerretCardIdSchema.optional(),
   /** The start's `options.allowScratch` ({@link StartOptionsSchema}); absent on a resume and on a start that asked no check. */
   allowScratch: z.boolean().optional(),
 });
