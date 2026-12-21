@@ -1,5 +1,6 @@
 import type { CauseRecord } from '../../../contract/causes.ts';
 import type { FerretLiveRead, FerretSummary, StartOptions } from '../../../contract/index.ts';
+import type { SpendRead } from './spend.ts';
 
 /**
  * Presentation port for the ferret verbs. `success`/`report`/`warn` are stdout, `error` is stderr — which is why every
@@ -92,6 +93,8 @@ export interface ISessionApi {
   causes?(reference: string): Promise<readonly CauseRecord[] | undefined>;
   /** The ferret's turn count and context fill as its state document stands now, or `undefined` when it cannot be read. */
   live?(reference: string): Promise<FerretLiveRead | undefined>;
+  /** What the ferret and everything below it spent lately (Usage's estimate), or `undefined` when it cannot be read. */
+  spend?(reference: string): Promise<SpendRead | undefined>;
   suggestNames(count: number): Promise<string[]>;
   /** `requestId` is the caller's idempotency key (`--request-id`); omitted, the start mints its own. */
   start(body: StartBody, requestId?: string): Promise<StartAnswer>;
