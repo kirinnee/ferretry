@@ -1013,3 +1013,62 @@ describe('FerretSettingsService: review round 5 (one id, one change)', () => {
     expect(String(rows[0]?.data.reason)).toContain('replaced by a later request');
   });
 });
+
+describe('FerretSettingsService: review round 6 (the whole change is remembered)', () => {
+  let rig: Rig;
+  let service: FerretSettingsService;
+  beforeEach(() => {
+    rig = new Rig();
+    rig.combine = false;
+    service = new FerretSettingsService(rig.ports());
+  });
+
+  /** The pane takes the first control and is busy for every one after it, until `open` is called. */
+  function splitRig(): { open: () => void } {
+    const ports = rig.ports();
+    let open = false;
+    let taken = 0;
+    service = new FerretSettingsService({
+      ...ports,
+      control: async (...args) => {
+        taken += 1;
+        if (taken > 1 && !open) throw new RuntimeControlError('busy', 'busy');
+        await ports.control(...args);
+      },
+    });
+    return {
+      open: () => {
+        open = true;
+      },
+    };
+  }
+
+  it('a split request whose model applied and effort is queued refuses a same-id retry that changes only the model', async () => {
+    const pane = splitRig();
+    const first = await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
+    expect(first.outcome).toBe('queued');
+    expect(rig.controlled.map(c => [c.request, c.requestId])).toEqual([[{ action: 'model', model: 'haiku' }, 'r1:0']]);
+    const other = await settles(service.change(SELF, 'f1', { model: 'opus', effort: 'low' }, 'r1'));
+    expect(other.status).toBe('rejected');
+    expect(messageOf(other)).toBe('request id r1 is already in use for a different change');
+    // The refusal touched nothing: the queued effort is still there and the other model was never typed.
+    pane.open();
+    await service.turnEnded(SELF);
+    expect(rig.controlled.map(c => [c.request, c.requestId])).toEqual([
+      [{ action: 'model', model: 'haiku' }, 'r1:0'],
+      [{ action: 'effort', effort: 'low' }, 'r1:1'],
+    ]);
+  });
+
+  it('the same id with the same whole change is still one change, and a finished id may be used again', async () => {
+    const pane = splitRig();
+    await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
+    const retry = await settles(service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1'));
+    expect(retry.status).toBe('fulfilled');
+    pane.open();
+    await service.turnEnded(SELF);
+    // Everything of r1 has settled: the id names a new change now.
+    const again = await settles(service.change(SELF, 'f1', { model: 'opus' }, 'r1'));
+    expect(again.status).toBe('fulfilled');
+  });
+});
