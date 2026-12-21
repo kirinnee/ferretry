@@ -138,7 +138,8 @@ export function useClosedAgendas(
   const signature = useMemo(() => signatureOf(live, moreClosed), [live, moreClosed]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `signature` is the change signal; `sync` reads the latest render through `view`
   useEffect(() => {
-    if (view.current.paged !== null) void sync(false);
+    // Nothing is read yet to be out of date, unless the first press is still out: its page was asked from the old first page.
+    if (view.current.paged !== null || busy.current) void sync(false);
   }, [signature]);
 
   const agendas = useMemo(() => {
