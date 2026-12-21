@@ -206,6 +206,7 @@ export function createReadAloud(deps: ReadAloudDeps): ReadAloudController {
         rate,
         voice,
         language,
+        key,
         ...(options.restarts === true ? { restarts: true } : {}),
       };
       const handle = (viaMachine: boolean) => (event: SpeakerEvent) => {

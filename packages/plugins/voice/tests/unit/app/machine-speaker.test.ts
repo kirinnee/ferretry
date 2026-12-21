@@ -369,6 +369,51 @@ describe('the machine speaker', () => {
     expect(later).toEqual([]);
   });
 
+  test('recovering a block of reply B while B waits behind reply A hushes nothing and REPLACES the queued B: B is said once (review 4015, round 1)', () => {
+    const r = rig();
+    r.speaker.speak({ ...r.request(['A one.', 'A two.']), key: 'a' }, event => void r.events.push(event));
+    r.speaker.onSpeech({ id: 0, event: 'started' });
+    const queuedB: SpeakerEvent[] = [];
+    r.speaker.speak({ ...r.request(['B one.']), key: 'b' }, event => void queuedB.push(event));
+    // A line of B failed to be made elsewhere: the reading of B asked for again, with everything of B still owed.
+    const rebuilt: SpeakerEvent[] = [];
+    r.speaker.speak(
+      { ...r.request(['B one.', 'B two.']), key: 'b', restarts: true },
+      event => void rebuilt.push(event),
+    );
+    expect(r.hushes()).toBe(0);
+    expect(r.events.at(-1)).not.toEqual({ type: 'stopped' });
+    // A is said to its end, then B once, as the rebuilt reading: the queued copy never begins.
+    for (const id of [0, 1]) {
+      r.speaker.onSpeech({ id, event: 'started' });
+      r.speaker.onSpeech({ id, event: 'finished' });
+    }
+    r.tick();
+    for (const id of [2, 3]) {
+      r.speaker.onSpeech({ id, event: 'started' });
+      r.speaker.onSpeech({ id, event: 'finished' });
+    }
+    r.tick();
+    expect(r.sent).toEqual(['A one.', 'A two.', 'B one.', 'B two.']);
+    expect(queuedB).toEqual([]);
+    expect(rebuilt.at(-1)).toEqual({ type: 'end' });
+  });
+
+  test('a restart keeps the queue in order: the replaced reading stays where it was, behind the one being said and ahead of later ones', () => {
+    const r = rig();
+    r.speaker.speak({ ...r.request(['A.']), key: 'a' }, () => undefined);
+    r.speaker.onSpeech({ id: 0, event: 'started' });
+    r.speaker.speak({ ...r.request(['B.']), key: 'b' }, () => undefined);
+    r.speaker.speak({ ...r.request(['C.']), key: 'c' }, () => undefined);
+    r.speaker.speak({ ...r.request(['B again.']), key: 'b', restarts: true }, () => undefined);
+    for (const id of [0, 1, 2]) {
+      r.speaker.onSpeech({ id, event: 'started' });
+      r.speaker.onSpeech({ id, event: 'finished' });
+      r.tick();
+    }
+    expect(r.sent).toEqual(['A.', 'B again.', 'C.']);
+  });
+
   test('a stop is for everything the voice had to say: the queued readings go with the one being said', () => {
     const r = rig();
     r.start(['First.']);

@@ -43,21 +43,26 @@ function realSink() {
   const dropped: number[] = [];
   let next = 0;
   const pending: number[] = [];
+  const ticks: (() => void)[] = [];
+  const stream = {
+    speak: (text: string) => {
+      const id = next++;
+      spoken.push({ id, text });
+      pending.push(id);
+      return [{ id, text }];
+    },
+    drop: (ids: readonly number[]) => void dropped.push(...ids),
+    hush: () => void pending.splice(0),
+    interrupt: () => void pending.splice(0),
+  };
   const deps = {
-    stream: () => ({
-      speak: (text: string) => {
-        const id = next++;
-        spoken.push({ id, text });
-        pending.push(id);
-        return [{ id, text }];
-      },
-      drop: (ids: readonly number[]) => void dropped.push(...ids),
-      hush: () => void pending.splice(0),
-      interrupt: () => void pending.splice(0),
-    }),
+    stream: () => stream,
     replyState: () => 'ready' as const,
     player: { remainingMs: () => 0 },
-    every: () => () => undefined,
+    every: (tick: () => void) => {
+      ticks.push(tick);
+      return () => void ticks.splice(ticks.indexOf(tick), 1);
+    },
   };
   const live = createLiveLines(deps);
   const speaker = createMachineSpeaker(deps);
@@ -67,6 +72,8 @@ function realSink() {
     pending,
     spoken,
     dropped,
+    /** One beat of the machine speaker's clock (it feeds the next lines and ends a finished reading). */
+    tick: () => void [...ticks].forEach(tick => void tick()),
     /** A line's sound as the stream reports it. */
     heard: (id: number, event: SpeechLineEvent['event'], code?: string) => {
       if (event !== 'started' && pending.includes(id)) pending.splice(pending.indexOf(id), 1);
@@ -212,4 +219,27 @@ test('a question the ferret waits on is spoken in voice mode only when it is ins
   await settle();
   expect(r.synth.spoken).toHaveLength(0);
   expect(r.machine.spoken).toHaveLength(0);
+});
+
+test('recovering a block of reply B while B waits behind reply A never hushes A and says B once (review 4015, round 1)', async () => {
+  const r = rig({ sink: 'real', attachMachine: true });
+  mounted = await mount(r.tree(START));
+  // Reply A is being said by the machine voice; reply B's reading waits behind it.
+  await interact(() => r.controller.read('a', '<voice>First reply.</voice>'));
+  await interact(() => r.machine.heard(0, 'started'));
+  await interact(() => r.controller.read('b', '<voice>Second reply, one.</voice>'));
+  // A line of B failed elsewhere: B is asked for again with everything of B still owed (the hook's `restarts` for an unfinished reading).
+  await interact(() =>
+    r.controller.read('b', '<voice>Second reply, one.</voice>\n\n<voice>Second reply, two.</voice>', {
+      restarts: true,
+    }),
+  );
+  expect(r.machine.dropped).toEqual([]);
+  expect(r.machine.pending).toEqual([0]);
+  for (const id of [0, 1, 2]) {
+    await interact(() => r.machine.heard(id, 'started'));
+    await interact(() => r.machine.heard(id, 'finished'));
+    await interact(() => r.machine.tick());
+  }
+  expect(r.machine.spoken.map(line => line.text)).toEqual(['First reply.', 'Second reply, one.', 'Second reply, two.']);
 });

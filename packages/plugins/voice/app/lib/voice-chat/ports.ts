@@ -51,6 +51,13 @@ export interface SpeakRequest {
    * included, waits for the one before it (the machine's voice) and never hushes it.
    */
   readonly restarts?: boolean;
+  /**
+   * The reply this reading is of (the message key the reader gave). A restart REPLACES the earlier reading of the same reply
+   * wherever it is: the one being said (hushed, since all of it is in the restart) or the one still waiting in the queue behind a
+   * reading of another reply (replaced in its place, and what is being said is never hushed for it). Without a key a restart
+   * can only mean the one being said.
+   */
+  readonly key?: string;
 }
 
 /** Who stopped a reading: the person (a cut-off, which the ferret is told of) or anything else (no one's choice, told to no one). */

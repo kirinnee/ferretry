@@ -125,6 +125,8 @@ interface Line extends Piece {
 
 interface Reading {
   readonly onEvent: (event: SpeakerEvent) => void;
+  /** The reply this reading is of (`SpeakRequest.key`), when it said. */
+  readonly key: string | undefined;
   /** What is still to be handed to the machine, in order. */
   todo: Piece[];
   /** The stream the lines below were handed to. */
@@ -298,6 +300,7 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     }
     const reading: Reading = {
       onEvent,
+      key: request.key,
       todo,
       via: undefined,
       lines: new Map(),
@@ -362,11 +365,20 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     speak(request: SpeakRequest, onEvent) {
       // A reading asked for while another is being said waits behind it, whole: nothing is hushed for it.
       if (current === null) begin(request, onEvent);
-      else if (request.restarts === true) {
+      else if (request.restarts === true && current.key === request.key) {
         // The same reply's unsaid words, asked for again with the lines being said: it takes the place of the one being said (which
         // is hushed: all of it is in this one), ahead of what was queued behind it.
         queued.unshift({ request, onEvent });
         finish(current, { type: 'stopped' }, 'flush');
+      } else if (
+        request.restarts === true &&
+        request.key !== undefined &&
+        queued.some(each => each.request.key === request.key)
+      ) {
+        // The same reply, asked for again while it still waits behind another reading: it takes the queued one's place, and what is
+        // being said is not hushed for it (nothing of this reply was said yet, so nothing is said twice).
+        const at = queued.findIndex(each => each.request.key === request.key);
+        queued[at] = { request, onEvent };
       } else queued.push({ request, onEvent });
     },
     stop(reason) {
