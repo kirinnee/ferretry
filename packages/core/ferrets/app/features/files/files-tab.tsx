@@ -44,6 +44,7 @@ import {
   type ColumnCodeReference,
   type FileLineSelection,
   type FileView,
+  fileTabLabels,
   filesTreeOpenByDefault,
   type OpenFileTab,
   readFilesTabState,
@@ -70,7 +71,8 @@ export interface FilesTabProps {
    * When this is supplied, the pane is purely the PICKER — the tree, the
    * listing and the breadcrumbs — and every row-open, every code reference and
    * every Markdown file link is handed to the host, which opens the file as its
-   * own `file:<path>` tab. No host does yet (the side column has no tab strip: GAP(file-instance)).
+   * own `file:<path>` tab. The shell's side tab row is such a host: a file is registered as an instance tab
+   * (`ferrets.files:<path>`) and the strip below is drawn only when no workspace is there to own the tabs.
    *
    * Without it, the pane keeps its own strip — one tab per file — and draws the
    * file on show through `useFileInstanceSurface` (`file-instance-surface.tsx`).
@@ -194,9 +196,10 @@ export const FilesTab = ({
     },
     [tabs],
   );
+  const tabLabels = useMemo(() => fileTabLabels(tabs.map(tab => tab.path)), [tabs]);
   const workspace = useWorkspaceInstanceList(
     'ferrets.files',
-    tabs.map(tab => ({ id: tab.path, label: tab.path.split('/').at(-1) ?? tab.path })),
+    tabs.map(tab => ({ id: tab.path, label: tabLabels.get(tab.path) ?? tab.path })),
     {
       select: setActivePath,
       close: closeFile,

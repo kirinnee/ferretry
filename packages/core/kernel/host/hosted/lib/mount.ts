@@ -54,6 +54,10 @@ export function mountTails(options: {
   const kind = hostedKindForWord('tails');
   if (kind === undefined) return undefined;
   const { adapters } = options;
+  const planFor = adapters.planner(kind, {
+    [TAILS_STATE_ENVIRONMENT]: options.stateFolder,
+    [TAILS_ROOTS_ENVIRONMENT]: JSON.stringify(adapters.transcriptRoots),
+  });
   const supervisor = new HostedSupervisor({
     kind,
     owner: options.owner,
@@ -61,30 +65,19 @@ export function mountTails(options: {
     build: adapters.build,
     clock: options.clock,
     spawn: adapters.spawn,
-    planFor: adapters.planner(kind, {
-      [TAILS_STATE_ENVIRONMENT]: options.stateFolder,
-      [TAILS_ROOTS_ENVIRONMENT]: JSON.stringify(adapters.transcriptRoots),
-    }),
+    planFor: async launched => {
+      // Folder failures are launch failures too: the supervisor retries them with its crash budget and backoff.
+      await adapters.makeFolder(options.stateFolder);
+      return await planFor(launched);
+    },
     declaration: options.declaration,
     methods: { 'redaction.mask': MASK_METHOD },
     handlers: { 'redaction.mask': maskHandler(options.redaction) },
     onState: state => options.registry.notify(kind.kind, state),
   });
   options.registry.register(kind.kind, options.owner, supervisor);
-  // Each start and each stop takes a number: a start that finds a newer number when its folder is made does not go on, so a stop
-  // that came while the folder was being made means the process never starts.
-  let wanted = 0;
   return {
-    start: async () => {
-      wanted += 1;
-      const mine = wanted;
-      await adapters.makeFolder(options.stateFolder);
-      if (mine !== wanted) return;
-      await supervisor.start();
-    },
-    stop: () => {
-      wanted += 1;
-      return supervisor.stop();
-    },
+    start: () => supervisor.start(),
+    stop: () => supervisor.stop(),
   };
 }

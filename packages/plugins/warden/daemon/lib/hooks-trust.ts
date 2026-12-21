@@ -99,7 +99,11 @@ export class HooksTrust {
         if (!this.ports.armed()) break;
         const before = raised.get(login);
         try {
-          await this.ports.notices.raiseOrUpdate(hooksTrustRef(login), hooksTrustAsk(login), [login]);
+          // The member names the login AND the day: Asks re-raises a notice that is not open only when a member JOINED, so a new Pacific
+          // day is a new member and the same day (or the same words while it is open) is nothing.
+          await this.ports.notices.raiseOrUpdate(hooksTrustRef(login), hooksTrustAsk(login), [
+            `${login}${SEPARATOR}${today}`,
+          ]);
           raised.set(login, today);
           await this.ports.listed.write(
             HOOKS_ASKED_REF,

@@ -125,6 +125,7 @@
       "setMode: method",
       "stat: method",
       "syncDirectory: method",
+      "trashRename?: method",
       "unlink: method",
       "writeBytes: method",
       "writeText: method"
@@ -229,6 +230,7 @@
         "setMode: function",
         "stat: function",
         "syncDirectory: function",
+        "trashRename: function",
         "unlink: function",
         "writeBytes: function",
         "writeText: function"

@@ -75,6 +75,15 @@ export interface StandaloneRefusal {
   readonly refused: string;
 }
 
+/** The unfinished journal's waiting state; unreadable is never treated as a clean installation. */
+export type StandalonePendingState = 'swapping' | 'activated' | 'restored' | 'unreadable';
+
+/** Owner's daemon state before an activation can interrupt it. No credentials belong in the journal. */
+export interface StandaloneDaemonState {
+  readonly running: boolean;
+  readonly home: string;
+}
+
 /**
  * Replacing a standalone install's binaries with a verified release.
  *
@@ -83,8 +92,24 @@ export interface StandaloneRefusal {
  * `<name>.previous`, which is what `rollback` puts back.
  */
 export interface IStandaloneReleasePort {
+  /** One OS lease for preflight, recovery, activation and health verification of this installation. */
+  lock?(directory: string): Promise<() => void>;
+  /**
+   * Repair an interrupted or unverified activation before inspecting installed versions or deciding no update is needed. Answers
+   * whether it put an old set back (the installed binaries then differ from what a still-running daemon was started from).
+   */
+  recover?(directory: string): Promise<boolean>;
+  recoveryDaemon?(directory: string): Promise<StandaloneDaemonState | undefined>;
+  /** Clear a restored journal only after reconciling the daemon (or proving it was stopped). */
+  completeRecovery?(directory: string): Promise<void>;
+  pendingState?(directory: string): Promise<StandalonePendingState | undefined>;
+  /** Read-only: whether an activation that was never verified waits for `recover`. Takes no lock and writes nothing. */
+  pending?(directory: string): Promise<boolean>;
+  /** The health check passed: the activation this attempt made is now final, and no later run may put the old set back. */
+  commit?(directory: string): Promise<void>;
   stage(version: string, directory: string, observer?: UpdateObserver): Promise<StagedRelease | StandaloneRefusal>;
-  swap(staged: StagedRelease): Promise<void>;
+  /** Owns any partial activation and repairs its own changes before throwing; a refused preflight has no undo. */
+  swap(staged: StagedRelease, daemon?: StandaloneDaemonState): Promise<void>;
   rollback(directory: string): Promise<void>;
 }
 
@@ -113,6 +138,8 @@ export interface IUpdateLifecyclePort {
   staleDefinition(): Promise<string | undefined>;
   /** Which build serves; the update never judges the protocol (the guard does). */
   probe(): Promise<{ readonly version: string } | undefined>;
+  /** Prove a stopped standalone install serves in a disposable home; never start the owner's daemon. */
+  verifyIsolated(path: string, version: string, timeoutMs: number): Promise<void>;
 }
 
 /** The daemon's own account of its update state; `undefined` when the daemon does not answer. */

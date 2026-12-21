@@ -26,6 +26,7 @@ import {
   READY_SHOWN,
   waitingWords,
 } from './model.ts';
+import { landOnReleases } from '../list/list-url.ts';
 import { useReleases } from './use-releases.ts';
 
 interface Shared {
@@ -195,7 +196,7 @@ export function ReleasesSection({ client, ...shared }: ReleasesSectionProps) {
     );
   if (reading.answer.repos.length === 0) return null;
   return (
-    <section aria-label="Releases" className="grid gap-xs" data-releases={shared.project}>
+    <section aria-label="Releases" className="grid gap-xs" data-releases={shared.project} ref={landOnReleases}>
       <h3 className="m-0 text-ui font-semibold text-fg">Releases</h3>
       {reading.stale !== undefined && (
         <p className="m-0 text-meta text-warn" role="status">

@@ -35,6 +35,11 @@ import { LANES, seedCards } from './seed.ts';
 /** The budget of every timed call below; the p90 of the calls must be within it (a p99 over it only warns). */
 const BUDGET_MS = 50;
 const PAGE = 25;
+/**
+ * The bench's own row totals walk every row (5.6 GB at 1.1M): they check the seed, so they are not on the 2 s call
+ * deadline. With a cold disk cache the walk took 103 s on a test server (0.2 s warm): the B4 "count failed".
+ */
+const SEED_CHECK = { deadlineMs: 300_000 };
 /** 101 calls: the p90 that blocks is stable, and the reported p99 is a real p99 (the max below 101). */
 const CALLS = 101;
 const WARMUP = 30;
@@ -170,6 +175,17 @@ async function gates(stage: string): Promise<void> {
   console.log(`INFO ${stage} lane counts (3 calls, no gate): ${countTimes.join(', ')}`);
   console.log(`INFO ${stage} lane counts plan: ${(await planOf(LANE_COUNTS_SQL, [PROJECT])).join(' | ')}`);
 
+  // The "closed, not shown" number every board read takes, for one project and for the whole machine.
+  for (const [name, scope] of [
+    ['project', { project: PROJECT }],
+    ['machine', {}],
+  ] as const) {
+    expect(await store.closedCount(scope)).toBeGreaterThan(0);
+    const closed = await timed(() => store.closedCount(scope));
+    console.log(`GATE ${stage} closed count ${name} p50: ${fixed(closed.p50)} ms`);
+    judge(`${stage} closed count ${name} p90`, closed.samples);
+  }
+
   const found: string[] = [];
   let checked = 0;
   const check = async (name: string, sql: string, params: readonly unknown[]): Promise<void> => {
@@ -222,8 +238,10 @@ describe('100k cards', () => {
   test('the seed is what the bench says it is', async () => {
     const counted = await rig.db.read<{ n: number; archived: number }>(
       'SELECT count(*) AS n, count(archived_at) AS archived FROM tasks',
+      [],
+      SEED_CHECK,
     );
-    if (!counted.ok) throw new Error('count failed');
+    if (!counted.ok) throw new Error(`count failed: ${JSON.stringify(counted.error)}`);
     expect(counted.value[0]).toEqual({ n: LIVE, archived: 0 });
   });
 
@@ -255,8 +273,10 @@ describe('1M archived rows beside the 100k live cards (B4)', () => {
     await reopen();
     const counted = await rig.db.read<{ n: number; archived: number }>(
       'SELECT count(*) AS n, count(archived_at) AS archived FROM tasks',
+      [],
+      SEED_CHECK,
     );
-    if (!counted.ok) throw new Error('count failed');
+    if (!counted.ok) throw new Error(`count failed: ${JSON.stringify(counted.error)}`);
     expect(counted.value[0]).toEqual({ n: LIVE + ARCHIVED, archived: ARCHIVED });
     await gates('archived');
 
