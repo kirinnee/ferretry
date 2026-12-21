@@ -1,0 +1,391 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import type { BrowserChangeValues, BrowserLoginFacts } from '../../../contract/port.ts';
+import {
+  boundUrl,
+  type ChangePage,
+  machineChange,
+  type MachineChangePorts,
+  machineVerify,
+} from '../../../daemon/tools/machine-change.ts';
+import { changePageOf } from '../../../daemon/tools/change-page.ts';
+import type { RecoveryControl, RecoverySnapshot } from '../../../daemon/tools/recovery-page.ts';
+
+/**
+ * W4-1b, THE MACHINE'S CHANGE WINDOW over a fake site. The site shows a change form on its settings page, takes the typed values and
+ * signs in again only with the NEW password. The real Chrome journey is the owner's test; here the window, the host binding, the
+ * stops and the "typed once" rules are proved.
+ */
+const HOST = 'site.example';
+const URL_OK = `https://${HOST}/settings/password`;
+const OLD = 'old-pass-OLD-1';
+const NEW = 'new-pass-NEW-9';
+
+const facts = (host: string, over: Partial<BrowserLoginFacts> = {}): BrowserLoginFacts => ({
+  host,
+  url: `https://${host}/x`,
+  login: false,
+  chooser: false,
+  passwordForm: false,
+  fields: [],
+  buttons: [],
+  verify: false,
+  ...over,
+});
+const snapshot = (f: BrowserLoginFacts): RecoverySnapshot => ({ facts: f, document: 'doc', names: [] });
+const FORM = facts(HOST, {
+  passwordForm: true,
+  fields: [{ selector: '#old', role: 'password' }],
+  change: { kind: 'form', current: '#old', next: '#new', confirm: '#again', limits: { maxLength: 20 } },
+});
+const LOGIN = facts(HOST, {
+  login: true,
+  passwordForm: true,
+  fields: [
+    { selector: '#user', role: 'username' },
+    { selector: '#pw', role: 'password' },
+  ],
+  step: {
+    kind: 'login',
+    fields: [
+      { selector: '#user', role: 'username' },
+      { selector: '#pw', role: 'password' },
+    ],
+  },
+});
+const HOME = facts(HOST, { url: `https://${HOST}/home` });
+
+interface Site {
+  readonly ports: MachineChangePorts;
+  readonly typed: { selector: string; text: string; submit: boolean }[];
+  readonly opened: { url: string; incognito?: true }[];
+  readonly closed: string[];
+  readonly leases: string[];
+}
+
+/** `shows` is what each read of the window answers, in order (the last repeats); `type` is what the page says to a write. */
+function site(
+  shows: (BrowserLoginFacts | undefined)[][],
+  options: {
+    type?: 'typed' | 'refused' | 'uncertain';
+    off?: boolean;
+    refuse?: string;
+    open?: boolean;
+    picture?: string;
+  } = {},
+): Site {
+  const typed: Site['typed'] = [];
+  const opened: Site['opened'] = [];
+  const closed: string[] = [];
+  const leases: string[] = [];
+  let window = -1;
+  const reads: (BrowserLoginFacts | undefined)[][] = shows.map(each => [...each]);
+  const ports: MachineChangePorts = {
+    allowed: async () => options.off !== true,
+    open: async ask => {
+      opened.push({ url: ask.url, ...(ask.incognito === true ? { incognito: true as const } : {}) });
+      window += 1;
+      return options.open === false ? undefined : { id: `win${String(window)}`, lifetime: undefined };
+    },
+    close: async (_ferret, page) => void closed.push(page),
+    control: () => ({}) as RecoveryControl,
+    pageOf: ask => {
+      const at = Number(ask.page.slice(3));
+      const page: ChangePage = {
+        read: async () => {
+          const queue = reads[at] ?? [];
+          const next = queue.length > 1 ? queue.shift() : queue[0];
+          return next === undefined ? undefined : snapshot(next);
+        },
+        type: async (_snapshot, values, submit) => {
+          for (const value of values) typed.push({ ...value, submit });
+          return options.type ?? 'typed';
+        },
+        picture: async () => options.picture,
+      };
+      return page;
+    },
+    guide: () => ({
+      identityFor: async () => ({ none: true }),
+      names: async () => [],
+      next: async () => ({ do: 'none' }),
+      beginSignIn: async () => {
+        leases.push('begin');
+        return options.refuse === undefined
+          ? { release: () => void leases.push('release') }
+          : { refused: options.refuse };
+      },
+    }),
+    sleep: async () => undefined,
+  };
+  return { ports, typed, opened, closed, leases };
+}
+
+const values = (over: Partial<BrowserChangeValues> = {}): BrowserChangeValues & { readonly seen: unknown[] } => {
+  const seen: unknown[] = [];
+  return {
+    current: async () => OLD,
+    next: async limits => {
+      seen.push(limits);
+      return NEW;
+    },
+    ...over,
+    seen,
+  };
+};
+const ask = (v: BrowserChangeValues, url = URL_OK) => ({ ferret: 'f1', profile: 'work', host: HOST, url, values: v });
+
+describe('the change window', () => {
+  it('should type the old, the new and the confirm into the boxes the page states, once, and press the form', async () => {
+    const w = site([[FORM]]);
+    const v = values();
+    should(await machineChange(w.ports, ask(v))).eql({ status: 'submitted' });
+    should(w.typed).eql([
+      { selector: '#old', text: OLD, submit: true },
+      { selector: '#new', text: NEW, submit: true },
+      { selector: '#again', text: NEW, submit: true },
+    ]);
+    should(v.seen).eql([{ maxLength: 20 }]);
+    should(w.opened).eql([{ url: URL_OK }]);
+    should(w.closed).eql(['win0']);
+    should(w.leases).eql(['begin', 'release']);
+  });
+
+  it('should type only the new one when the page does not ask for the old', async () => {
+    const w = site([[facts(HOST, { change: { kind: 'form', next: '#new' } })]]);
+    should((await machineChange(w.ports, ask(values()))).status).equal('submitted');
+    should(w.typed.map(each => each.selector)).eql(['#new']);
+  });
+
+  it("should refuse a page that is not https on the account's own host, opening nothing", async () => {
+    for (const url of [
+      'http://site.example/x',
+      'https://evil.example/x',
+      'https://site.example.evil.example/x',
+      'https://u:p@site.example/x',
+      'nonsense',
+    ]) {
+      const w = site([[FORM]]);
+      const answer = await machineChange(w.ports, ask(values(), url));
+      should(answer.status).equal('stopped');
+      should(w.opened).eql([]);
+    }
+    should(boundUrl(URL_OK, HOST)?.host).equal(HOST);
+  });
+
+  it('should stop when the page moved to another host, typing nothing and asking for no password', async () => {
+    const w = site([[facts('evil.example', { change: { kind: 'form', current: '#old', next: '#new' } })]], {
+      picture: 'UElD',
+    });
+    const v = values({ current: async () => Promise.reject(new Error('must not be asked')) });
+    const answer = await machineChange(w.ports, ask(v));
+    should(answer).eql({
+      status: 'stopped',
+      step: 'host',
+      why: 'the page moved to another site, so nothing was typed',
+      typed: false,
+      picture: 'UElD',
+    });
+    should(w.typed).eql([]);
+    should(w.closed).eql(['win0']);
+  });
+
+  it("should stop at a page that is no change form, with the machine's picture, typing nothing", async () => {
+    const w = site([[LOGIN]], { picture: 'UElD' });
+    const answer = await machineChange(w.ports, ask(values()));
+    should(answer.status === 'stopped' && answer.step).equal('unknown');
+    should(answer.status === 'stopped' && answer.picture).equal('UElD');
+    should(w.typed).eql([]);
+  });
+
+  it("should stop when the site's rules could not be read, making no password", async () => {
+    const unreadable = facts(HOST, { change: { kind: 'form', next: '#new', limits: { unreadable: true } } });
+    const w = site([[unreadable]]);
+    const v = values();
+    const answer = await machineChange(w.ports, ask(v));
+    should(answer.status === 'stopped' && answer.why).match(/rules could not be read/u);
+    should(v.seen).eql([]);
+    should(w.typed).eql([]);
+  });
+
+  it('should stop when no new password could be made, or the account holds no old one', async () => {
+    const w = site([[FORM]]);
+    should((await machineChange(w.ports, ask(values({ next: async () => undefined })))).status).equal('stopped');
+    should(w.typed).eql([]);
+    const none = site([[FORM]]);
+    const answer = await machineChange(none.ports, ask(values({ current: async () => undefined })));
+    should(answer.status === 'stopped' && answer.why).match(/holds no password/u);
+    should(none.typed).eql([]);
+  });
+
+  it('should say the new password may be typed when a write was only partly done', async () => {
+    const w = site([[FORM]], { type: 'uncertain' });
+    const answer = await machineChange(w.ports, ask(values()));
+    should(answer.status === 'stopped' && answer.typed).be.true();
+    should(w.closed).eql(['win0']);
+  });
+
+  it('should say nothing was typed when the write was refused', async () => {
+    const w = site([[FORM]], { type: 'refused' });
+    const answer = await machineChange(w.ports, ask(values()));
+    should(answer.status === 'stopped' && answer.typed).be.false();
+  });
+
+  it("should stop with the owner's switch off, with no window, and when the profile's turn is refused", async () => {
+    should((await machineChange(site([[FORM]], { off: true }).ports, ask(values()))).status).equal('stopped');
+    const none = site([[FORM]], { open: false });
+    should((await machineChange(none.ports, ask(values()))).status).equal('stopped');
+    const busy = site([[FORM]], { refuse: 'busy' });
+    const answer = await machineChange(busy.ports, ask(values()));
+    should(answer.status === 'stopped' && answer.step).equal('turn');
+    should(busy.typed).eql([]);
+    should(busy.closed).eql(['win0']);
+  });
+
+  it('should close the window and give the turn back when the page cannot be read at all', async () => {
+    const w = site([[undefined]]);
+    const answer = await machineChange(w.ports, ask(values()));
+    should(answer.status).equal('stopped');
+    should(w.closed).eql(['win0']);
+    should(w.leases).eql(['begin', 'release']);
+  });
+});
+
+const verifyAsk = (over: { username?: string | undefined; password?: string | undefined } = {}) => ({
+  ferret: 'f1',
+  profile: 'work',
+  host: HOST,
+  url: `https://${HOST}/`,
+  username: async () => ('username' in over ? over.username : 'octo'),
+  password: async () => ('password' in over ? over.password : NEW),
+});
+
+describe('the fresh sign-in that proves it', () => {
+  it('should sign in with the username and the new password in an incognito window, and verify only on a clear site', async () => {
+    const w = site([[LOGIN, HOME]]);
+    should(await machineVerify(w.ports, verifyAsk())).eql({ status: 'verified' });
+    should(w.opened).eql([{ url: `https://${HOST}/`, incognito: true }]);
+    should(w.typed).eql([
+      { selector: '#user', text: 'octo', submit: true },
+      { selector: '#pw', text: NEW, submit: true },
+    ]);
+    should(w.closed).eql(['win0']);
+    // No profile turn is taken for a window that holds none of the profile's session.
+    should(w.leases).eql([]);
+  });
+
+  it('should handle a split sign-in: the username page, then the password page', async () => {
+    const userPage = facts(HOST, {
+      login: true,
+      fields: [{ selector: '#user', role: 'username' }],
+      step: { kind: 'username', fields: [{ selector: '#user', role: 'username' }] },
+    });
+    const passPage = facts(HOST, {
+      login: true,
+      passwordForm: true,
+      fields: [{ selector: '#pw', role: 'password' }],
+      step: { kind: 'password', fields: [{ selector: '#pw', role: 'password' }] },
+    });
+    const w = site([[userPage, passPage, HOME]]);
+    should(await machineVerify(w.ports, verifyAsk())).eql({ status: 'verified' });
+    should(w.typed.map(each => each.text)).eql(['octo', NEW]);
+  });
+
+  it('should stop, never type the password again, when the site still asks for it', async () => {
+    const w = site([[LOGIN, LOGIN]], { picture: 'UElD' });
+    const answer = await machineVerify(w.ports, verifyAsk());
+    should(answer.status).equal('stopped');
+    should(answer.status === 'stopped' && answer.picture).equal('UElD');
+    should(w.typed.filter(each => each.text === NEW)).have.length(1);
+  });
+
+  it('should stop at a code, a passkey or a screen it cannot read, typing nothing', async () => {
+    const code = facts(HOST, {
+      fields: [{ selector: '#c', role: 'code' }],
+      step: { kind: 'code', fields: [{ selector: '#c', role: 'code' }] },
+    });
+    const w = site([[code]]);
+    const answer = await machineVerify(w.ports, verifyAsk());
+    should(answer.status === 'stopped' && answer.why).match(/more than a username and password/u);
+    should(w.typed).eql([]);
+    const unknown = site([[facts(HOST, { step: { kind: 'unknown', why: 'no-step' } })]]);
+    should((await machineVerify(unknown.ports, verifyAsk())).status).equal('stopped');
+  });
+
+  it('should stop when the account holds nothing to type, and when the site is another host', async () => {
+    const w = site([[LOGIN]]);
+    should((await machineVerify(w.ports, verifyAsk({ password: undefined }))).status).equal('stopped');
+    const elsewhere = site([[facts('evil.example', { step: LOGIN.step as never, fields: LOGIN.fields })]]);
+    const answer = await machineVerify(elsewhere.ports, verifyAsk());
+    should(answer.status === 'stopped' && answer.step).equal('host');
+    should(elsewhere.typed).eql([]);
+  });
+
+  it("should refuse an address that is not https on the account's host", async () => {
+    const w = site([[LOGIN]]);
+    const answer = await machineVerify(w.ports, { ...verifyAsk(), url: 'https://evil.example/' });
+    should(answer.status).equal('stopped');
+    should(w.opened).eql([]);
+  });
+});
+
+describe('the page seam (changePageOf)', () => {
+  const ORIGIN = `https://${HOST}`;
+  const adapter = (over: { observe?: unknown; type?: string } = {}) => {
+    const wrote: unknown[] = [];
+    return {
+      wrote,
+      observe: async () => over.observe ?? { ok: true, facts: { kind: 'page', origin: ORIGIN, fields: [] } },
+      type: async (_ferret: string, _target: unknown, typedValues: unknown, submit: boolean) => {
+        wrote.push({ typedValues, submit });
+        return over.type ?? 'typed';
+      },
+    };
+  };
+  const pageWith = (a: ReturnType<typeof adapter>) =>
+    changePageOf({ browser: {} as never, act: (async () => ({ ok: true })) as never, adapter: a as never })(
+      { ferret: 'f1', page: 'win0', identity: 'work', host: HOST, url: URL_OK },
+      {} as RecoveryControl,
+    );
+
+  it("should write only through the page input target, re-finding the boxes on the window's own origin", async () => {
+    const a = adapter();
+    const result = await pageWith(a).type(
+      snapshot(FORM),
+      [
+        { selector: '#old', text: OLD },
+        { selector: '#new', text: NEW },
+      ],
+      true,
+    );
+    should(result).equal('typed');
+    should(a.wrote).eql([
+      {
+        typedValues: [
+          { field: 'box0', text: OLD },
+          { field: 'box1', text: NEW },
+        ],
+        submit: true,
+      },
+    ]);
+  });
+
+  it('should refuse when the boxes cannot be found, or the page is no longer on this origin', async () => {
+    const lost = adapter({ observe: { ok: false, reason: 'target_gone' } });
+    should(await pageWith(lost).type(snapshot(FORM), [{ selector: '#new', text: NEW }], true)).equal('refused');
+    const moved = adapter({
+      observe: { ok: true, facts: { kind: 'page', origin: 'https://evil.example', fields: [] } },
+    });
+    should(await pageWith(moved).type(snapshot(FORM), [{ selector: '#new', text: NEW }], true)).equal('refused');
+    should(moved.wrote).eql([]);
+  });
+
+  it('should tell an uncertain write from a refused one', async () => {
+    should(
+      await pageWith(adapter({ type: 'uncertain' })).type(snapshot(FORM), [{ selector: '#new', text: NEW }], true),
+    ).equal('uncertain');
+    should(
+      await pageWith(adapter({ type: 'target_changed' })).type(snapshot(FORM), [{ selector: '#new', text: NEW }], true),
+    ).equal('refused');
+  });
+});

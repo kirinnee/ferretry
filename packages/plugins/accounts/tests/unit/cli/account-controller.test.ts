@@ -443,3 +443,54 @@ describe('AccountController generate (W4-1a)', () => {
     await should(rig().controller.generate('NOPE', { yes: true })).be.rejectedWith(/no account NOPE/u);
   });
 });
+
+describe('AccountController change password (W4-1b)', () => {
+  it('should ask first, name the ferret, send the change and print no value', async () => {
+    const { controller, gateway, said, asked } = rig({ typed: ['yes'] });
+    await controller.changePassword('GITHUB_WORK', { ferret: 'lizzette', site: 'github.com' });
+    should(asked[0]).match(/Change the password of GITHUB_WORK/u);
+    should(gateway.calls.at(-1)).eql(['changePassword', 'GITHUB_WORK', { ferret: 'lizzette', host: 'github.com' }]);
+    should(said[0]).equal(
+      'Started: the machine is changing GITHUB_WORK on github.com in its own window. See the account for the result.',
+    );
+  });
+
+  it('should keep the password on a no, ask nothing with --yes, and need a ferret', async () => {
+    const no = rig({ typed: ['no'] });
+    await no.controller.changePassword('GITHUB_WORK', { ferret: 'lizzette' });
+    should(no.gateway.calls.map(call => call[0])).eql(['list']);
+    should(no.said).eql(['Kept the password of GITHUB_WORK.']);
+    const yes = rig();
+    await yes.controller.changePassword('GITHUB_WORK', { ferret: 'lizzette', yes: true });
+    should(yes.asked).eql([]);
+    await should(rig().controller.changePassword('GITHUB_WORK', { yes: true })).be.rejectedWith(/--ferret/u);
+    await should(rig().controller.changePassword('NOPE', { ferret: 'x', yes: true })).be.rejectedWith(
+      /no account NOPE/u,
+    );
+  });
+
+  it('should say why when the daemon refuses', async () => {
+    const stopped = rig({ fail: { changePassword: new Error('The owner set this account to Never for ferrets.') } });
+    await should(stopped.controller.changePassword('GITHUB_WORK', { ferret: 'x', yes: true })).be.rejectedWith(
+      /Never/u,
+    );
+  });
+
+  it('should record, forget, promote and discard, asking before the two that change a password', async () => {
+    const r = rig({ typed: ['yes', 'yes'] });
+    await r.controller.changeUrl('GITHUB_WORK', 'https://github.com/settings/security');
+    await r.controller.changeUrl('GITHUB_WORK', '-');
+    await r.controller.promotePending('GITHUB_WORK', {});
+    await r.controller.discardPending('GITHUB_WORK', {});
+    should(r.gateway.calls.map(call => call.slice(0, 3))).eql([
+      ['setChangeUrl', 'GITHUB_WORK', 'https://github.com/settings/security'],
+      ['setChangeUrl', 'GITHUB_WORK', null],
+      ['actOnPending', 'GITHUB_WORK', 'promote'],
+      ['actOnPending', 'GITHUB_WORK', 'discard'],
+    ]);
+    should(r.asked[0]).match(/Only do this after you checked the site accepts it/u);
+    const declined = rig({ typed: ['no'] });
+    await declined.controller.promotePending('GITHUB_WORK', {});
+    should(declined.gateway.calls).eql([]);
+  });
+});

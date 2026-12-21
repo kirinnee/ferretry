@@ -74,14 +74,12 @@ async function open(world: ReturnType<typeof rig>) {
   const [card] = await signInStopKind(world.client).list();
   const done = { done: 0 };
   const mounted = await mount(
-    <>
-      {must(card, 'a card').render({
-        onDone: () => {
-          done.done += 1;
-        },
-        onRefresh: () => undefined,
-      })}
-    </>,
+    must(card, 'a card').render({
+      onDone: () => {
+        done.done += 1;
+      },
+      onRefresh: () => undefined,
+    }),
   );
   await settle();
   return { mounted, done, card: must(card, 'a card') as RequestCard };
@@ -116,7 +114,7 @@ describe('the stopped sign-in kind', () => {
     expect(world.calls.map(each => each.route)).toEqual(['GET /v1/sign-in-stops']);
   });
 
-  it('joins the modal as a third kind of the same machine', async () => {
+  it('joins the modal as a further kind of the same machine', async () => {
     const seen: (readonly unknown[])[] = [];
     const Probe = () => {
       seen.push(useRequestKinds(DAEMON));
@@ -131,7 +129,7 @@ describe('the stopped sign-in kind', () => {
     );
     try {
       await settle();
-      expect(seen.at(-1) ?? []).toHaveLength(3);
+      expect(seen.at(-1) ?? []).toHaveLength(4);
     } finally {
       await mounted.unmount();
     }

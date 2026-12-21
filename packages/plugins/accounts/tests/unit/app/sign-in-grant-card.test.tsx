@@ -83,16 +83,14 @@ async function open(world: ReturnType<typeof rig>, askPasskey?: () => Promise<bo
   const [card] = await signInGrantKind(world.client, askPasskey).list();
   const done = { done: 0, refresh: 0 };
   const mounted = await mount(
-    <>
-      {must(card, 'a card').render({
-        onDone: () => {
-          done.done += 1;
-        },
-        onRefresh: () => {
-          done.refresh += 1;
-        },
-      })}
-    </>,
+    must(card, 'a card').render({
+      onDone: () => {
+        done.done += 1;
+      },
+      onRefresh: () => {
+        done.refresh += 1;
+      },
+    }),
   );
   await settle();
   return { mounted, done, card: must(card, 'a card') as RequestCard };
@@ -144,7 +142,7 @@ describe('the grant card’s list', () => {
     try {
       await settle();
       const kinds = seen.at(-1) ?? [];
-      expect(kinds).toHaveLength(3);
+      expect(kinds).toHaveLength(4);
       expect((await kinds[1]?.list())?.map(each => each.ask)).toEqual(['A7']);
     } finally {
       await mounted.unmount();
@@ -158,9 +156,7 @@ describe('the grant card’s list', () => {
       subject: 'A ferret needs your OK to sign in',
       ferret: 'lizzette-id',
     };
-    const mounted = await mount(
-      <>{signInApprovalCard({ call: async () => ({}) } as never, value, undefined, DAEMON)}</>,
-    );
+    const mounted = await mount(signInApprovalCard({ call: async () => ({}) } as never, value, undefined, DAEMON));
     try {
       expect(mounted.container.querySelector('[data-open-request="A7"]')).not.toBeNull();
     } finally {
@@ -417,7 +413,7 @@ describe('at strength passkey', () => {
     );
     await settle();
     const [card] = (await seen.at(-1)?.[1]?.list()) ?? [];
-    const drawn = await mount(<>{card?.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+    const drawn = await mount(card?.render({ onDone: () => undefined, onRefresh: () => undefined }));
     try {
       await click(query(drawn.container, '[data-sign-in-grant-yes]'));
       await settle();
