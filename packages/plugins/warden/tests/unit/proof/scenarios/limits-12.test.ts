@@ -1,4 +1,5 @@
 import { expect } from 'bun:test';
+import { fetch } from 'bun';
 import type { LaunchPart, LaunchSpec, MoveOptions } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
@@ -12,7 +13,7 @@ import manifest from '../../../../manifest.ts';
 import { McpLaunchParts } from '../../../../../mcp/daemon/lib/launch-parts.ts';
 import { McpWrappers } from '../../../../../mcp/daemon/lib/wrapper/directory.ts';
 import { FakeClock } from '../../../../../mcp/tests/support/wrapper-fakes.ts';
-import { ProofWrapperLauncher } from '../../../support/mcp-wrapper.ts';
+import { ProofWrapperLauncher, proofUpstream } from '../../../support/mcp-wrapper.ts';
 import { fakeKernel, wardenConfig } from '../../../support/kernel.ts';
 import { wardenAsks } from '../../../support/asks.ts';
 import { expectOwnerHeard, none, OwnerSink } from '../owner-sink.ts';
@@ -38,16 +39,12 @@ proofScenario('limits-12', 'Older ferrets miss sign-in', () => {
       ferrets.setPrompt(id, { turnState: 'your-turn', turnStateAt: '2026-12-20T20:00:00.000Z' });
       const token = crypto.randomUUID();
       let calls = 0;
-      const upstream = Bun.serve({
-        hostname: '127.0.0.1',
-        port: 0,
-        fetch: request => {
-          if (request.headers.get('authorization') !== `Bearer ${token}`) return new Response('no', { status: 401 });
-          calls += 1;
-          return Response.json({ jsonrpc: '2.0', id: 1, result: { tools: [] } });
-        },
+      const upstream = await proofUpstream(authorization => {
+        if (authorization !== `Bearer ${token}`) return { status: 401, body: 'no' };
+        calls += 1;
+        return { status: 200, body: { jsonrpc: '2.0', id: 1, result: { tools: [] } } };
       });
-      const url = `http://127.0.0.1:${upstream.port}/mcp`;
+      const url = upstream.url;
       const names = mcpOAuthSecretNames('linear', url);
       let signedIn = false;
       const launcher = new ProofWrapperLauncher();
@@ -140,7 +137,7 @@ proofScenario('limits-12', 'Older ferrets miss sign-in', () => {
       } finally {
         wrappers.stopAll();
         await launcher.close();
-        upstream.stop(true);
+        await upstream.close();
       }
       await sink.fromAsks(asks, [`ferret:${id}`]);
       expectOwnerHeard(sink, none());

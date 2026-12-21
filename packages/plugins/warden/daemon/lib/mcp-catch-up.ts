@@ -15,6 +15,7 @@ import type { MachineMembersStore } from './machine-notices.ts';
 import type { PayloadOf } from '@ferretry/kernel/contract';
 import type { McpFerretsBehind } from '@ferretry/plugin-mcp/contract';
 import { SerialQueue } from './serial-queue.ts';
+import { z } from 'zod';
 
 export type CatchUpEvent = PayloadOf<typeof McpFerretsBehind>;
 
@@ -64,23 +65,18 @@ export function decideCatchUp(ferret: CatchUpRead): CatchUpDecision {
   return ferret.state === 'idle' ? { act: 'restart', runtime: ferret.runtime } : { act: 'wait' };
 }
 
-/** A `[1m]`-style selector suffix, which a harness drops from the model it reports. */
-const bare = (model: string): string => model.replace(/\[[^\]]*\]$/u, '');
-
-/** The same model: give or take the selector, or a family alias (`opus`) of the full id the harness reports. */
-const sameModel = (started: string, live: string): boolean => {
-  const asked = bare(started);
-  return asked === bare(live) || (!/\d/u.test(asked) && bare(live).split('-').includes(asked));
-};
-
 /**
- * Whether a restart, which launches the recorded choice, keeps what the ferret is on now. Unknown is no. A choice the
- * start did not name is the login's default before and after, so there is nothing to compare.
+ * A same-runtime move launches the stored options, not `keep`. Defaults and aliases cannot prove exact retention.
+ * Ferrets also checks the effective settings, including live fast mode and admission, under its resume queue.
  */
 export function restartKeeps(ferret: CatchUpFerret, live: CatchUpLaunch | undefined): boolean {
   if (live === undefined) return false;
-  if (ferret.model !== undefined && !sameModel(ferret.model, live.model)) return false;
-  return ferret.effort === undefined || ferret.effort === live.effort;
+  return (
+    ferret.model !== undefined &&
+    ferret.effort !== undefined &&
+    ferret.model === live.model &&
+    ferret.effort === live.effort
+  );
 }
 
 const pairKey = (ferret: string, server: string): string => JSON.stringify([ferret, server]);
@@ -109,12 +105,19 @@ export interface McpCatchUpPorts {
   /** A check before any act: why the Warden must not act now. Absent: no hold. */
   holdActs?(): Promise<string | undefined>;
   /** Ferrets' Restart CLI. Absent when this daemon's Ferrets cannot restart: catch-up then does nothing. */
-  readonly restart?: ((ferret: string, runtime: string, keep: CatchUpLaunch) => Promise<CatchUpRestart>) | undefined;
+  readonly restart?:
+    | ((
+        ferret: string,
+        runtime: string,
+        keep: CatchUpLaunch,
+        stillAllowed: () => Promise<boolean>,
+      ) => Promise<CatchUpRestart>)
+    | undefined;
   /** The Warden's act lane: no other act of its runs while this one does. */
   lane<T>(work: () => Promise<T>): Promise<T>;
   /** Lists a restart made under the Warden's recent actions. */
   restarted(ferret: string, servers: readonly string[]): Promise<void>;
-  /** What is waiting: one row per ferret, `[v2, refused since, refusals, not before, ...servers]`. */
+  /** Validated v3 JSON rows: pending servers/backoff plus recent pair timestamps, including completed work. */
   readonly store: MachineMembersStore;
   now(): number;
   log(event: string, data: Readonly<Record<string, string>>): void;
@@ -125,6 +128,53 @@ interface Pending {
   refusedSince: number;
   refusals: number;
   notBefore: number;
+}
+
+const time = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
+const name = z.string().min(1);
+const saved = z
+  .strictObject({
+    refusedSince: time,
+    refusals: time,
+    notBefore: time,
+    servers: z.array(name),
+    handled: z.array(z.strictObject({ server: name, at: time })),
+  })
+  .refine(row => (row.refusedSince === 0) === (row.refusals === 0) && row.notBefore >= row.refusedSince);
+const timing = z
+  .string()
+  .regex(/^(0|[1-9]\d*)$/u)
+  .transform(Number)
+  .pipe(time);
+const oldRow = z.union([
+  z.tuple([z.literal('v2'), timing, timing, timing, name]).rest(name),
+  z.tuple([timing, name]).rest(name),
+]);
+
+/** Validate the entire row, including migration rows: no damaged timing becomes an immediately due restart. */
+function restoreRow(row: unknown, now: number): z.infer<typeof saved> | undefined {
+  const v3 = z.tuple([z.literal('v3'), z.string()]).safeParse(row);
+  if (v3.success) {
+    try {
+      const parsed = saved.safeParse(JSON.parse(v3.data[1]));
+      return parsed.success ? parsed.data : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  const old = oldRow.safeParse(row);
+  if (!old.success) return undefined;
+  const values = old.data;
+  const v2 = values[0] === 'v2';
+  const servers = values.slice(v2 ? 4 : 1) as string[];
+  const parsed = saved.safeParse({
+    refusedSince: v2 ? values[1] : values[0],
+    refusals: v2 ? values[2] : values[0] === 0 ? 0 : 1,
+    notBefore: v2 ? values[3] : values[0],
+    servers,
+    handled: servers.map(server => ({ server, at: now })),
+  });
+  return parsed.success ? parsed.data : undefined;
 }
 
 const unchecked = 'the check could not be made';
@@ -139,6 +189,7 @@ export class McpCatchUp {
   #loaded = false;
   #looking = false;
   #saidUnable = false;
+  #saidReadFailure = false;
 
   constructor(private readonly ports: McpCatchUpPorts) {}
 
@@ -149,8 +200,9 @@ export class McpCatchUp {
       return;
     }
     await this.#load();
+    if (!this.#loaded) return;
     const now = this.ports.now();
-    for (const [key, at] of this.#queuedAt) if (now - at >= MCP_CATCH_UP_WINDOW_MS) this.#queuedAt.delete(key);
+    this.#prune();
     for (const ferret of admitCatchUp(this.#queuedAt, event.server, event.ferrets, now)) {
       this.#queuedAt.set(pairKey(ferret, event.server), now);
       const waiting = this.#pending.get(ferret);
@@ -178,6 +230,8 @@ export class McpCatchUp {
     this.#looking = true;
     try {
       await this.#load();
+      if (!this.#loaded) return;
+      if (this.#prune()) await this.#save();
       for (const [ferret, entry] of [...this.#pending]) await this.#one(ferret, entry);
     } finally {
       this.#looking = false;
@@ -193,22 +247,30 @@ export class McpCatchUp {
 
   async #restore(): Promise<void> {
     try {
-      const rows = await this.ports.store.read();
-      for (const [ferret, row] of Object.entries(rows)) {
-        const [since, refusals, notBefore, ...servers] =
-          row[0] === 'v2' ? row.slice(1) : [row[0] ?? '0', '0', '0', ...row.slice(1)];
-        if (this.#launchedEarly.has(ferret) || servers.length === 0) continue;
-        this.#pending.set(ferret, {
-          servers: new Set(servers),
-          refusedSince: Number(since) || 0,
-          refusals: Number(refusals) || 0,
-          notBefore: Number(notBefore) || 0,
-        });
+      const rows = z.record(name, z.unknown()).safeParse(await this.ports.store.read());
+      if (!rows.success) {
+        this.ports.log('warden.mcp_catch_up_damaged', { why: 'the saved file was dropped' });
+        this.#loaded = true;
+        this.#launchedEarly.clear();
+        return;
+      }
+      for (const [ferret, raw] of Object.entries(rows.data)) {
+        const row = restoreRow(raw, this.ports.now());
+        if (row === undefined) {
+          this.ports.log('warden.mcp_catch_up_damaged', { why: 'a saved row was dropped' });
+          continue;
+        }
+        for (const { server, at } of row.handled) this.#queuedAt.set(pairKey(ferret, server), at);
+        if (!this.#launchedEarly.has(ferret) && row.servers.length !== 0)
+          this.#pending.set(ferret, { ...row, servers: new Set(row.servers) });
       }
       this.#loaded = true;
       this.#launchedEarly.clear();
     } catch {
-      this.ports.log('warden.mcp_catch_up_unsaved', { why: 'what was waiting could not be read' });
+      if (!this.#saidReadFailure) {
+        this.#saidReadFailure = true;
+        this.ports.log('warden.mcp_catch_up_unsaved', { why: 'what was waiting could not be read' });
+      }
     } finally {
       this.#loading = undefined;
     }
@@ -218,16 +280,45 @@ export class McpCatchUp {
   async #save(): Promise<void> {
     if (!this.#loaded) return;
     await this.#writes.run(async () => {
+      const ledger = new Map<string, { server: string; at: number }[]>();
+      for (const [key, at] of this.#queuedAt) {
+        const [ferret, server] = JSON.parse(key) as [string, string];
+        const entries = ledger.get(ferret) ?? [];
+        entries.push({ server, at });
+        ledger.set(ferret, entries);
+      }
       const rows = Object.fromEntries(
-        [...this.#pending].map(([ferret, entry]) => [
-          ferret,
-          ['v2', String(entry.refusedSince), String(entry.refusals), String(entry.notBefore), ...entry.servers],
-        ]),
+        [...new Set([...this.#pending.keys(), ...ledger.keys()])].map(ferret => {
+          const entry = this.#pending.get(ferret);
+          return [
+            ferret,
+            [
+              'v3',
+              JSON.stringify({
+                refusedSince: entry?.refusedSince ?? 0,
+                refusals: entry?.refusals ?? 0,
+                notBefore: entry?.notBefore ?? 0,
+                servers: [...(entry?.servers ?? [])],
+                handled: ledger.get(ferret) ?? [],
+              }),
+            ],
+          ];
+        }),
       );
       await this.ports.store.write(rows).catch(() => {
         this.ports.log('warden.mcp_catch_up_unsaved', { why: 'what is waiting could not be written' });
       });
     });
+  }
+
+  #prune(): boolean {
+    let pruned = false;
+    for (const [key, at] of this.#queuedAt)
+      if (this.ports.now() - at >= MCP_CATCH_UP_WINDOW_MS) {
+        this.#queuedAt.delete(key);
+        pruned = true;
+      }
+    return pruned;
   }
 
   async #forget(ferret: string): Promise<void> {
@@ -269,6 +360,7 @@ export class McpCatchUp {
     if (restart === undefined || (await this.#blocked(ferret))) return false;
     const live = await this.ports.launch(ferret).catch(() => undefined);
     // The ferret's own record is read last: one stopped or busy meanwhile is not restarted.
+    if (await this.#blocked(ferret)) return false;
     const read = await this.#read(ferret);
     const decision = decideCatchUp(read);
     if (decision.act !== 'restart' || this.#pending.get(ferret) !== entry) return false;
@@ -276,12 +368,26 @@ export class McpCatchUp {
       await this.#refused(ferret, entry, 'would_not_keep_model');
       return false;
     }
-    const outcome = await restart(ferret, decision.runtime, live).catch(() => ({ ok: false, code: 'failed' }) as const);
+    const stillAllowed = async (): Promise<boolean> => {
+      if (await this.#blocked(ferret)) return false;
+      const fresh = decideCatchUp(await this.#read(ferret));
+      return (
+        fresh.act === 'restart' &&
+        fresh.runtime === decision.runtime &&
+        this.#pending.get(ferret) === entry &&
+        !(await this.#blocked(ferret))
+      );
+    };
+    if (!(await stillAllowed())) return false;
+    const outcome = await restart(ferret, decision.runtime, live, stillAllowed).catch(
+      () => ({ ok: false, code: 'failed' }) as const,
+    );
     if (!outcome.ok) {
       if (outcome.code === 'plugin_unavailable') this.#unable();
       await this.#refused(ferret, entry, outcome.code);
       return false;
     }
+    for (const server of entry.servers) this.#queuedAt.set(pairKey(ferret, server), this.ports.now());
     await this.#forget(ferret);
     this.ports.log('warden.mcp_catch_up_restarted', { ferret, servers: [...entry.servers].join(', ') });
     return true;
