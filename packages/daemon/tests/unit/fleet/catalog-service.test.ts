@@ -1581,8 +1581,15 @@ describe('FleetCatalogService with model catalogs (docs/model-catalog.md)', () =
     // Assert — a Claude sign-in reads Anthropic's catalog, a Codex sign-in OpenAI's
     const claude = catalog.runtimes.find(runtime => runtime.name === 'claude-default');
     should(claude?.models?.catalog).containDeep({ id: 'anthropic', origin: 'built-in', customIds: false });
-    should(claude?.models?.choices.map(choice => choice.tier)).deepEqual(['best', 'balanced', 'fast']);
-    should(claude?.models?.default).equal('claude-opus-5-5');
+    should(claude?.models?.choices.map(choice => choice.tier)).deepEqual([
+      'best',
+      'best',
+      'best',
+      'balanced',
+      'balanced',
+      'fast',
+    ]);
+    should(claude?.models?.default).equal('claude-opus-5-6');
     should(catalog.runtimes.find(runtime => runtime.name === 'codex-default')?.models?.default).equal('gpt-6.1-sol');
   });
 
