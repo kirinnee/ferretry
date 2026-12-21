@@ -6,13 +6,21 @@
  * - SILENT: armed, and no sweep has ended within the cadence plus two minutes (counted from the arm, so a slow boot counts).
  * - FAILING: three sweeps in a row ended in failure.
  *
- * Each is ONE owner notice under its own standing key, with the watch's discipline: a short write timeout, a failed or late write is
- * said again at the next look (it counts as "maybe raised"), the notice closes only once a sweep has completed successfully
- * afterwards, nothing is written once disarmed, and a daemon starts as "maybe raised" so the first good sweep closes what the last run
- * left. Neither is raised while the DAEMON is late (its machine hold reads `delay`, or its loop was blocked 30 s since the last look):
- * a late daemon is not a silent Warden, and the status says so instead.
+ * Each is ONE owner notice under its own ref, kept by a LEVEL-TRIGGERED RECONCILE rather than by remembered edges: every look works out
+ * what each ref should be from the facts as they are now (a fault → raised; healthy after a good sweep → resolved) and writes toward it
+ * when the last CONFIRMED outcome differs or is unknown. A write that failed or timed out is unknown, so the next look writes again; no
+ * flag stands for ever. Three rules keep that from racing:
+ *
+ * - ONE WRITE AT A TIME PER REF: a look never starts a write for a ref whose previous write has not settled (even past its timeout); it
+ *   skips that ref. Nothing is superseded, so a late write can never land after a newer one.
+ * - OVERLOAD ONCE PER LOOK: the daemon's late-ness is read when the look starts and again right before every raise, against the same
+ *   blocked-time baseline, so both refs see a jump. A late daemon is not a silent Warden: nothing is raised (a close still is).
+ * - NO SUPPRESSION BY DURABLE MEMBERSHIP: a raise names the episode it belongs to as its member, so a stale listed-members record from
+ *   an earlier episode can never hide the next one.
+ *
+ * Nothing new is written once disarmed; a write already in flight is left to settle, and the next arm starts again from "unknown".
  */
-import type { MachineAgendaPort } from './machine-notices.ts';
+import type { MachineAgendaPort, MachineRaise } from './machine-notices.ts';
 import { SWEEP_NOTICE_TIMEOUT_MS, SWEEP_QUIET_MS, type SweepPulse } from './sweep-watch.ts';
 import { instantFromEpochMs, type Instant } from '@ferretry/std';
 import { pacificClockOf } from './time.ts';
@@ -61,66 +69,184 @@ export interface SweepSilencePorts {
 
 const minutes = (ms: number): number => Math.max(1, Math.round(ms / 60_000));
 
-/** One standing notice's memory: see `SweepWatch` for why it is shaped so. */
-interface Standing {
+/** What one ref should say while its cause holds. */
+interface Fault {
+  readonly request: MachineRaise;
+  readonly data: Readonly<Record<string, number>>;
+}
+
+/** One ref's bookkeeping: the last CONFIRMED outcome (`undefined` = unknown) and the one write that may be in flight. */
+interface Notice {
   readonly ref: string;
   readonly kind: 'sweep_silent' | 'sweep_failing';
-  raisedAfter: number | undefined;
-  standing: boolean;
-  generation: number;
+  confirmed: 'raised' | 'resolved' | undefined;
+  inflight: Promise<unknown> | undefined;
+  /** The sweeps that had finished when the cause was last seen (or at boot): a close needs a good sweep after it. */
+  faultMark: number;
+  /** Names the current run of looks that saw the cause; the raise's member, so no earlier record can hide it. */
+  episode: string | undefined;
+}
+
+/** What one look knows about the daemon being late. */
+interface Look {
+  /** The blocked time at the previous look: the baseline every check of this look measures against. */
+  readonly base: number;
+  /** The look before this one found the daemon late: one more look is given after it recovers. */
+  readonly carried: boolean;
+  /** This look found the daemon late (at its start, or at any later check). */
+  late: boolean;
 }
 
 export class SweepSilence {
-  private readonly silent: Standing;
-  private readonly failing: Standing;
+  private readonly silent: Notice;
+  private readonly failing: Notice;
   private lastBlockedMs: number;
   private late = false;
+  private episodes = 0;
 
   constructor(private readonly ports: SweepSilencePorts) {
-    const finished = ports.pulse.finished();
-    this.silent = {
-      ref: SWEEP_SILENT_REF,
-      kind: 'sweep_silent',
-      raisedAfter: finished,
-      standing: false,
-      generation: 0,
-    };
-    this.failing = {
-      ref: SWEEP_FAILING_REF,
-      kind: 'sweep_failing',
-      raisedAfter: finished,
-      standing: false,
-      generation: 0,
-    };
+    const notice = (ref: string, kind: Notice['kind']): Notice => ({
+      ref,
+      kind,
+      confirmed: undefined,
+      inflight: undefined,
+      faultMark: ports.pulse.finished(),
+      episode: undefined,
+    });
+    this.silent = notice(SWEEP_SILENT_REF, 'sweep_silent');
+    this.failing = notice(SWEEP_FAILING_REF, 'sweep_failing');
     this.lastBlockedMs = ports.blockedMs();
   }
 
   async look(): Promise<void> {
     if (!this.ports.armed()) return;
-    // The daemon is late when its hold says so or its loop was blocked since the last look; one more look is given after it recovers,
-    // because a timer that was due during the block has not had its turn yet.
-    const carried = this.late;
-    const lateNow = this.daemonIsLate();
-    const finished = this.ports.pulse.finished();
-    await this.closeIfDone(this.silent, finished);
-    await this.closeIfDone(this.failing, finished);
-    if (lateNow || carried) return;
-    const silentMs = await this.silentMs();
-    if (silentMs !== undefined && !this.silent.standing) await this.raiseSilent(finished, silentMs);
-    if (this.ports.pulse.failedInARow() >= SWEEP_FAILING_RUNS && !this.failing.standing)
-      await this.raiseFailing(finished);
+    const look: Look = { base: this.lastBlockedMs, carried: this.late, late: false };
+    this.overloaded(look);
+    const cadence = await this.cadence();
+    await this.reconcile(this.silent, look, () => this.silentFault(cadence));
+    await this.reconcile(this.failing, look, () => this.failingFault());
+    // A delay that began during the last write is found here, and the next look measures from where this one ended.
+    this.overloaded(look);
+    this.late = look.late;
+    this.lastBlockedMs = this.ports.blockedMs();
   }
 
   /**
-   * Whether the daemon is late right now, and remembered so the next look gives one more. Asked at the start of a look AND again
-   * right before every raise: a close that awaits the notice adapter can outlast a daemon delay that began meanwhile.
+   * Whether the daemon is late: its hold says so, or its loop was blocked 30 s since the previous look, or the previous look found it
+   * late. Asked at the start of a look AND again right before every raise, always against the same baseline; a later check never
+   * hides what an earlier one found.
    */
-  private daemonIsLate(): boolean {
-    const blocked = this.ports.blockedMs();
-    const lateNow = this.ports.holdIsDelay() || blocked - this.lastBlockedMs >= SWEEP_DAEMON_LATE_MS;
-    this.lastBlockedMs = blocked;
-    this.late = lateNow;
-    return lateNow;
+  private overloaded(look: Look): boolean {
+    if (this.ports.holdIsDelay() || this.ports.blockedMs() - look.base >= SWEEP_DAEMON_LATE_MS) look.late = true;
+    return look.late || look.carried;
+  }
+
+  /** Brings one ref toward what the facts say now; skips it while its previous write is still unsettled. */
+  private async reconcile(notice: Notice, look: Look, faultNow: () => Fault | undefined): Promise<void> {
+    const finished = this.ports.pulse.finished();
+    const fault = faultNow();
+    if (fault === undefined) {
+      notice.episode = undefined;
+      if (finished > notice.faultMark && notice.confirmed !== 'resolved')
+        await this.change(notice, 'resolved', async () => {
+          await this.ports.notices.resolve(notice.ref, 'A sweep completed.');
+        });
+      return;
+    }
+    notice.faultMark = finished;
+    if (notice.episode === undefined) {
+      this.episodes += 1;
+      notice.episode = `${this.ports.nowMs()}-${this.episodes}`;
+    }
+    const member = notice.episode;
+    if (notice.confirmed === 'raised' || this.overloaded(look)) return;
+    const raised = await this.change(notice, 'raised', async () => {
+      await this.ports.notices.raiseOrUpdate(notice.ref, fault.request, [member]);
+    });
+    if (raised) this.ports.journal(`warden.${notice.kind}_raised`, fault.data);
+  }
+
+  /**
+   * ONE write toward `target`, when the ref's chain is idle and the feature is armed. It records what it CONFIRMED when it settles,
+   * however late that is, and a refusal makes the outcome unknown again. Gives the look at most a short time; a write still running
+   * after that keeps the chain busy, so the ref is skipped until it settles. `true` when it was confirmed within the time.
+   */
+  private async change(notice: Notice, target: 'raised' | 'resolved', work: () => Promise<void>): Promise<boolean> {
+    if (notice.inflight !== undefined || !this.ports.armed()) return false;
+    const settled = work()
+      .then(
+        () => {
+          notice.confirmed = target;
+          return true;
+        },
+        () => {
+          notice.confirmed = undefined;
+          return false;
+        },
+      )
+      .finally(() => {
+        notice.inflight = undefined;
+      });
+    notice.inflight = settled;
+    let cancel: (() => void) | undefined;
+    const late = new Promise<false>(resolve => {
+      cancel = this.ports.after(SWEEP_NOTICE_TIMEOUT_MS, () => resolve(false));
+    });
+    const confirmed = await Promise.race([settled, late]).finally(() => cancel?.());
+    if (!confirmed) this.ports.journal(`warden.${notice.kind}_${target === 'raised' ? 'raise' : 'close'}_failed`, {});
+    else if (target === 'resolved') this.ports.journal(`warden.${notice.kind}_closed`, {});
+    return confirmed;
+  }
+
+  private silentFault(cadence: number): Fault | undefined {
+    const silentMs = this.silentFor(cadence);
+    if (silentMs === undefined) return undefined;
+    const since = pacificClockOf(this.ports.nowMs() - silentMs);
+    return {
+      request: {
+        title: 'Warden has stopped sweeping',
+        subject: `No Warden sweep has finished for ${minutes(silentMs)} min since ${since}; restart the daemon if it stays.`,
+        why: `A Warden sweep is due every ${minutes(cadence)} min and none has finished since ${since}. A silent Warden is reported, not restarted: nothing was cancelled or replaced.`,
+        howToResolve:
+          'Restart the daemon if it stays silent. This closes by itself once a later sweep completes successfully.',
+        notice: true,
+      },
+      data: { silentMs },
+    };
+  }
+
+  private failingFault(): Fault | undefined {
+    const runs = this.ports.pulse.failedInARow();
+    if (runs < SWEEP_FAILING_RUNS) return undefined;
+    const since = pacificClockOf(this.ports.nowMs() - this.ports.pulse.failingForMs());
+    return {
+      request: {
+        title: 'Warden sweeps keep failing',
+        subject: `The last ${runs} Warden sweeps all failed, since ${since}; restart the daemon if it stays.`,
+        why: `Every Warden sweep since ${since} ended in an error, so nothing is looking after the fleet. The error is in the daemon log.`,
+        howToResolve:
+          'Restart the daemon if it stays failing. This closes by itself once a later sweep completes successfully.',
+        notice: true,
+      },
+      data: { runs },
+    };
+  }
+
+  /** How long Warden has been silent, when it is past the cadence plus the grace; `undefined` when it is not silent. */
+  private silentFor(cadence: number): number | undefined {
+    const idle = this.ports.pulse.idleMs();
+    return idle !== undefined && idle > cadence + SWEEP_SILENT_GRACE_MS ? idle : undefined;
+  }
+
+  /** The interval the timer was armed with, else the one the settings give, else the slowest allowed. */
+  private async cadence(): Promise<number> {
+    const armedWith = this.ports.pulse.cadenceMs();
+    if (armedWith !== undefined) return armedWith;
+    try {
+      return await this.ports.configuredCadenceMs();
+    } catch {
+      return SWEEP_SLOWEST_CADENCE_MS;
+    }
   }
 
   /** What the status and the doctor say now. Total: a cadence that cannot be read is the slowest one. */
@@ -130,7 +256,7 @@ export class SweepSilence {
     const ago = (ms: number): Instant => instantFromEpochMs(this.ports.nowMs() - ms);
     const clock = (ms: number): string => pacificClockOf(this.ports.nowMs() - ms);
     const quietMs = pulse.quietMs();
-    const silentMs = await this.silentMs();
+    const silentMs = this.silentFor(await this.cadence());
     const failing = pulse.failedInARow() >= SWEEP_FAILING_RUNS;
     const cause: { state: 'quiet' | 'silent' | 'failing'; forMs: number; sentence: string } | undefined =
       quietMs !== undefined && quietMs >= SWEEP_QUIET_MS
@@ -161,137 +287,5 @@ export class SweepSilence {
         sentence: 'Warden is late because the daemon is overloaded; it should catch up by itself.',
       };
     return { armed: true, state: cause.state, since: ago(cause.forMs), sentence: cause.sentence };
-  }
-
-  /** How long Warden has been silent, when it is past the cadence plus the grace; `undefined` when it is not silent. */
-  private async silentMs(): Promise<number | undefined> {
-    const idle = this.ports.pulse.idleMs();
-    if (idle === undefined) return undefined;
-    const cadence = await this.cadence();
-    return idle > cadence + SWEEP_SILENT_GRACE_MS ? idle : undefined;
-  }
-
-  /** The interval the timer was armed with, else the one the settings give, else the slowest allowed. */
-  private async cadence(): Promise<number> {
-    const armedWith = this.ports.pulse.cadenceMs();
-    if (armedWith !== undefined) return armedWith;
-    try {
-      return await this.ports.configuredCadenceMs();
-    } catch {
-      return SWEEP_SLOWEST_CADENCE_MS;
-    }
-  }
-
-  private async raiseSilent(finished: number, silentMs: number): Promise<void> {
-    const since = pacificClockOf(this.ports.nowMs() - silentMs);
-    const cadence = await this.cadence();
-    await this.raise(
-      this.silent,
-      finished,
-      {
-        title: 'Warden has stopped sweeping',
-        subject: `No Warden sweep has finished for ${minutes(silentMs)} min since ${since}; restart the daemon if it stays.`,
-        why: `A Warden sweep is due every ${minutes(cadence)} min and none has finished since ${since}. A silent Warden is reported, not restarted: nothing was cancelled or replaced.`,
-        howToResolve:
-          'Restart the daemon if it stays silent. This closes by itself once a later sweep completes successfully.',
-        notice: true,
-      },
-      { silentMs },
-    );
-  }
-
-  private async raiseFailing(finished: number): Promise<void> {
-    const runs = this.ports.pulse.failedInARow();
-    const since = pacificClockOf(this.ports.nowMs() - this.ports.pulse.failingForMs());
-    await this.raise(
-      this.failing,
-      finished,
-      {
-        title: 'Warden sweeps keep failing',
-        subject: `The last ${runs} Warden sweeps all failed, since ${since}; restart the daemon if it stays.`,
-        why: `Every Warden sweep since ${since} ended in an error, so nothing is looking after the fleet. The error is in the daemon log.`,
-        howToResolve:
-          'Restart the daemon if it stays failing. This closes by itself once a later sweep completes successfully.',
-        notice: true,
-      },
-      { runs },
-    );
-  }
-
-  private async raise(
-    notice: Standing,
-    finished: number,
-    request: Parameters<MachineAgendaPort['raiseOrUpdate']>[1],
-    data: Readonly<Record<string, number>>,
-  ): Promise<void> {
-    // Every await since the look began may have moved the daemon: a late daemon is not a silent Warden.
-    if (this.daemonIsLate()) return;
-    notice.generation += 1;
-    const generation = notice.generation;
-    notice.raisedAfter = finished;
-    let outdated = false;
-    const raised = await this.write(async () => {
-      await this.ports.notices.raiseOrUpdate(notice.ref, request, [notice.ref]);
-      // A write can land long after it began (a timed-out one lands whenever the adapter lets it). If a good sweep has completed or the
-      // feature has disarmed since, what landed is a false notice: it is not standing, and it is taken back.
-      outdated = notice.generation === generation && (!this.ports.armed() || this.ports.pulse.finished() > finished);
-      if (outdated) await this.takeBack(notice, finished);
-    });
-    if (raised && !outdated) {
-      notice.standing = true;
-      this.ports.journal(`warden.${notice.kind}_raised`, data);
-    } else this.ports.journal(`warden.${notice.kind}_raise_failed`, {});
-  }
-
-  /**
-   * Takes back a notice that landed after it stopped being true. While armed the next look closes it (it is "maybe raised" again, and a
-   * sweep has completed since); once disarmed there is no next look, so it is closed here: the one write after a disarm, and only of
-   * what this watch itself raised.
-   */
-  private async takeBack(notice: Standing, finished: number): Promise<void> {
-    notice.standing = false;
-    if (this.ports.armed()) {
-      notice.raisedAfter = finished;
-      return;
-    }
-    await this.ports.notices.resolve(notice.ref, 'A sweep completed.');
-    notice.raisedAfter = undefined;
-  }
-
-  private async closeIfDone(notice: Standing, finished: number): Promise<void> {
-    if (notice.raisedAfter === undefined || finished <= notice.raisedAfter) return;
-    const generation = notice.generation;
-    const closed = await this.write(async () => {
-      await this.ports.notices.resolve(notice.ref, 'A sweep completed.');
-      // A resolve that finishes late may have closed a notice raised after it began: that one is said again at the next look.
-      if (generation !== notice.generation) notice.standing = false;
-    });
-    if (!closed) {
-      this.ports.journal(`warden.${notice.kind}_close_failed`, {});
-      return;
-    }
-    if (generation === notice.generation) {
-      notice.raisedAfter = undefined;
-      notice.standing = false;
-      this.ports.journal(`warden.${notice.kind}_closed`, {});
-    }
-  }
-
-  /** One notice write: asked armed right before it, and given a short time. A write that fails or is late is tried again at the next look. */
-  private async write(work: () => Promise<void>): Promise<boolean> {
-    if (!this.ports.armed()) return false;
-    let cancel: (() => void) | undefined;
-    const late = new Promise<false>(resolve => {
-      cancel = this.ports.after(SWEEP_NOTICE_TIMEOUT_MS, () => resolve(false));
-    });
-    const done = work().then(
-      () => true as const,
-      () => false as const,
-    );
-    try {
-      return await Promise.race([done, late]);
-    } finally {
-      cancel?.();
-    }
   }
 }

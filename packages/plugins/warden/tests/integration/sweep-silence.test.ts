@@ -36,7 +36,7 @@ function world(options: { blocked?: () => number } = {}) {
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('f1'), mode: 'auto', state: 'working' });
   const { asks } = wardenAsks();
-  const fail = { reads: false, damaged: false };
+  const fail = { reads: false, damaged: false, writes: false };
   const subsystem = createWardenSubsystem({
     kernel: fake.kernel,
     accounts: () => ({ ownerHold: () => false }) as never,
@@ -62,6 +62,13 @@ function world(options: { blocked?: () => number } = {}) {
       return { ok: false, error: { sentence: 'The Warden state file is damaged.' } };
     return await stateRead(...args);
   }) as typeof stateRead;
+  // A state file that refuses a write: the kernel's state port answers its refusal sentence for that one file.
+  const stateUpdate = fake.kernel.state.update.bind(fake.kernel.state);
+  fake.kernel.state.update = (async (...args: Parameters<typeof stateUpdate>) => {
+    if (fail.writes && args[0] === WARDEN_STATE)
+      return { ok: false, error: { sentence: 'The Warden state file refused a write.' } };
+    return await stateUpdate(...args);
+  }) as typeof stateUpdate;
   const settle = async (): Promise<void> => {
     for (let turn = 0; turn < 12; turn += 1) await new Promise(resolve => setTimeout(resolve, 2));
   };
@@ -168,6 +175,26 @@ describe('a silent or failing sweep, through the wiring', () => {
     w.fail.damaged = false;
     await w.run(2 * 60_000);
     should(await w.keys()).eql([]);
+    disarm();
+  });
+
+  it('should raise the next silent notice even when forgetting the last one failed (a stale listed member must not hide it)', async () => {
+    const w = world();
+    const disarm = w.subsystem.arm();
+    await w.settle();
+    for (const timer of w.timers.filter(each => each.everyMs === 60_000)) timer.cancel();
+    await w.run(4 * 60_000);
+    should(await w.keys()).eql([SWEEP_SILENT_REF]);
+    // A sweep completes while the state file refuses writes: the notice closes, but the durable forget of its members fails.
+    await w.subsystem.run(false);
+    w.fail.writes = true;
+    await w.run(30_000);
+    w.fail.writes = false;
+    await w.run(15_000);
+    should(await w.keys()).eql([]);
+    // Silent again: the record of the first episode is still on disk, and it must not hide this one.
+    await w.run(4 * 60_000);
+    should(await w.keys()).eql([SWEEP_SILENT_REF]);
     disarm();
   });
 });

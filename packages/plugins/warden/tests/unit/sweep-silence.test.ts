@@ -18,6 +18,8 @@ function world(options: { cadence?: number; configured?: () => Promise<number>; 
   const pulse = new SweepPulse(() => clock.mono);
   const writes: string[] = [];
   const raised: MachineRaise[] = [];
+  const members: { ref: string; members: readonly string[] | undefined }[] = [];
+  const starts: string[] = [];
   const fail = { raise: false, resolve: false, hang: false };
   // A write the test holds in flight, and the notices standing in the agenda once writes land.
   const hold: { raise?: Promise<void>; resolve?: Promise<void> } = {};
@@ -28,7 +30,9 @@ function world(options: { cadence?: number; configured?: () => Promise<number>; 
   const watch = new SweepSilence({
     pulse,
     notices: {
-      raiseOrUpdate: async (ref, request) => {
+      raiseOrUpdate: async (ref, request, listed) => {
+        starts.push(`raise ${ref}`);
+        members.push({ ref, members: listed });
         if (fail.hang) return await new Promise<never>(() => undefined);
         if (fail.raise) throw new Error('the agenda refused');
         await hold.raise;
@@ -72,7 +76,7 @@ function world(options: { cadence?: number; configured?: () => Promise<number>; 
   const fire = (): void => {
     for (const timer of timers) if (timer.live && timer.at <= clock.mono) timer.action();
   };
-  return { pulse, watch, writes, raised, fail, hold, open, state, journal, advance, sweep, fire };
+  return { pulse, watch, writes, raised, members, starts, fail, hold, open, state, journal, advance, sweep, fire };
 }
 
 /** Looks every 15 s for `ms`, with a sweep every `every` ms when asked. */
@@ -216,15 +220,24 @@ describe('a silent sweep', () => {
     should(w.writes).eql([`raise ${SWEEP_SILENT_REF}`]);
 
     const slow = world({ cadence: MIN });
-    slow.fail.hang = true;
+    const held = gate();
+    slow.hold.raise = held.promise;
     slow.advance(4 * MIN);
     const looking = slow.watch.look();
-    for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+    await turns();
     slow.advance(SWEEP_NOTICE_TIMEOUT_MS);
     slow.fire();
     await looking;
     should(slow.writes).eql([]);
-    slow.fail.hang = false;
+    should(slow.journal).containEql('warden.sweep_silent_raise_failed');
+    // The write is still unsettled: no second one starts behind it, however many looks pass.
+    await slow.watch.look();
+    await slow.watch.look();
+    should(slow.writes).eql([]);
+    held.release();
+    await turns();
+    should(slow.writes).eql([`raise ${SWEEP_SILENT_REF}`]);
+    // It landed late, and it is the notice (no sweep outdated it): nothing is written again.
     await slow.watch.look();
     should(slow.writes).eql([`raise ${SWEEP_SILENT_REF}`]);
   });
@@ -375,8 +388,8 @@ const turns = async (): Promise<void> => {
   for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
 };
 
-describe('a raise that lands late', () => {
-  it('should leave no notice standing when a good sweep closed before the held write was released', async () => {
+describe('one write at a time per ref (r2: a late write never lands after a newer one)', () => {
+  it('should leave no false notice when a timed-out raise lands after a good sweep, and not reopen it on the next one', async () => {
     const w = world({ cadence: MIN });
     const held = gate();
     w.hold.raise = held.promise;
@@ -386,113 +399,285 @@ describe('a raise that lands late', () => {
     w.advance(SWEEP_NOTICE_TIMEOUT_MS);
     w.fire();
     await looking;
-    should(w.journal).containEql('warden.sweep_silent_raise_failed');
-    // A good sweep completes and the next look closes (what may have landed).
+    // The old way: the next look raised again behind it (a retry), a good sweep closed that, and the first one then landed on top.
+    // Now no second write starts behind an unsettled one, so nothing can land after a newer one.
     w.hold.raise = undefined;
+    await w.watch.look();
+    should(w.starts).eql([`raise ${SWEEP_SILENT_REF}`]);
     w.sweep(true);
     await w.watch.look();
-    // The held write lands now, after the close.
-    held.release();
-    await turns();
     await w.watch.look();
-    await w.watch.look();
-    should([...w.open]).eql([]);
-  });
-
-  it('should clean up a held write that lands after the feature disarmed, though nothing else is written then', async () => {
-    const w = world({ cadence: MIN });
-    const held = gate();
-    w.hold.raise = held.promise;
-    w.advance(4 * MIN);
-    const looking = w.watch.look();
-    await turns();
-    w.advance(SWEEP_NOTICE_TIMEOUT_MS);
-    w.fire();
-    await looking;
-    w.state.armed = false;
-    w.hold.raise = undefined;
+    should(w.starts).eql([`raise ${SWEEP_SILENT_REF}`]);
     held.release();
     await turns();
-    should([...w.open]).eql([]);
-  });
-
-  it('should not count a write that landed in time but after a disarm as standing', async () => {
-    const w = world({ cadence: MIN });
-    const held = gate();
-    w.hold.raise = held.promise;
-    w.advance(4 * MIN);
-    const looking = w.watch.look();
-    await turns();
-    w.state.armed = false;
-    held.release();
-    await looking;
-    should([...w.open]).eql([]);
-    should(w.journal).not.containEql('warden.sweep_silent_raised');
-  });
-
-  it('should keep a landed notice that no sweep outdated, and say nothing more', async () => {
-    const w = world({ cadence: MIN });
-    const held = gate();
-    w.hold.raise = held.promise;
-    w.advance(4 * MIN);
-    const looking = w.watch.look();
-    await turns();
-    held.release();
-    await looking;
     should([...w.open]).eql([SWEEP_SILENT_REF]);
+    // The very next look takes it back, and a later good sweep cannot reopen it.
+    await w.watch.look();
+    should([...w.open]).eql([]);
+    w.sweep(true);
+    await w.watch.look();
+    await w.watch.look();
+    should([...w.open]).eql([]);
+    should(w.starts).eql([`raise ${SWEEP_SILENT_REF}`]);
   });
 
-  it('should leave a newer raise alone when an older write lands after a good sweep', async () => {
+  it('should not start a close behind a close that has not settled', async () => {
+    const w = world({ cadence: MIN });
+    const held = gate();
+    w.hold.resolve = held.promise;
+    w.sweep(true);
+    const looking = w.watch.look();
+    await turns();
+    // Both closes are held: each ref times out in turn.
+    for (let round = 0; round < 2; round += 1) {
+      w.advance(SWEEP_NOTICE_TIMEOUT_MS);
+      w.fire();
+      await turns();
+    }
+    await looking;
+    w.hold.resolve = undefined;
+    await w.watch.look();
+    should(w.writes).eql([]);
+    held.release();
+    await turns();
+    should(w.writes).have.length(2);
+    await w.watch.look();
+    should(w.writes).have.length(2);
+  });
+
+  it('should write toward the facts again when a write failed, however long ago', async () => {
+    const w = world({ cadence: MIN });
+    w.fail.raise = true;
+    await pass(w, 4 * MIN);
+    await pass(w, 10 * MIN);
+    w.fail.raise = false;
+    await w.watch.look();
+    should(w.writes).eql([`raise ${SWEEP_SILENT_REF}`]);
+  });
+
+  it('should leave a write in flight at a disarm alone, write nothing new, and start from unknown at the next arm', async () => {
     const w = world({ cadence: MIN });
     const held = gate();
     w.hold.raise = held.promise;
     w.advance(4 * MIN);
     const looking = w.watch.look();
     await turns();
-    w.advance(SWEEP_NOTICE_TIMEOUT_MS);
-    w.fire();
+    w.state.armed = false;
+    held.release();
     await looking;
-    w.hold.raise = undefined;
-    // Silent again at the next look: a newer raise supersedes the held one.
-    await w.watch.look();
+    // What landed after the disarm stays (nothing is written once disarmed, not even a close), and no new write starts.
     should([...w.open]).eql([SWEEP_SILENT_REF]);
     w.sweep(true);
-    held.release();
-    await turns();
-    // The newer raise owns the notice; the good sweep still closes it at the next look.
+    await w.watch.look();
+    should(w.writes).eql([`raise ${SWEEP_SILENT_REF}`]);
+    // Armed again: the same facts are reconciled, and the leftover closes.
+    w.state.armed = true;
     await w.watch.look();
     should([...w.open]).eql([]);
   });
 });
 
-describe('a daemon that turns late during an awaited close', () => {
-  it('should not raise when the loop was blocked 30 s while the boot close was in flight', async () => {
-    const w2 = world({ cadence: MIN });
-    // A good sweep ended, then four quiet minutes: the look closes the boot leftover first, then judges.
-    w2.sweep(true);
-    w2.advance(4 * MIN);
+describe('a daemon that turns late during an awaited write (r2: once per look, never consumed)', () => {
+  /** Both refs eligible: three failed sweeps, then four quiet minutes. */
+  function both() {
+    const w = world({ cadence: MIN });
+    for (let run = 0; run < 3; run += 1) w.sweep(false);
+    w.advance(4 * MIN);
+    return w;
+  }
+
+  it('should not raise the second notice when the loop was blocked 30 s while the first was being written', async () => {
+    const w = both();
     const held = gate();
-    w2.hold.resolve = held.promise;
-    const looking = w2.watch.look();
+    w.hold.raise = held.promise;
+    const looking = w.watch.look();
     await turns();
-    w2.state.blocked += SWEEP_DAEMON_LATE_MS;
+    w.state.blocked += SWEEP_DAEMON_LATE_MS;
     held.release();
     await looking;
-    should(w2.writes.filter(write => write.startsWith('raise'))).eql([]);
-    should((await w2.watch.read()).state).equal('overloaded');
+    should(w.writes).eql([`raise ${SWEEP_SILENT_REF}`]);
+    should((await w.watch.read()).state).equal('overloaded');
+    // The look after it is the one more that a recovered daemon is given; then the failing notice is raised.
+    await w.watch.look();
+    should(w.writes).eql([`raise ${SWEEP_SILENT_REF}`]);
+    await w.watch.look();
+    should(w.writes).eql([`raise ${SWEEP_SILENT_REF}`, `raise ${SWEEP_FAILING_REF}`]);
   });
 
-  it('should not raise when the hold turned to delay while the close was in flight', async () => {
-    const w = world({ cadence: MIN });
-    w.sweep(true);
-    w.advance(4 * MIN);
+  it('should not raise the second notice when the hold turned to delay while the first was being written', async () => {
+    const w = both();
     const held = gate();
-    w.hold.resolve = held.promise;
+    w.hold.raise = held.promise;
     const looking = w.watch.look();
     await turns();
     w.state.delay = true;
     held.release();
     await looking;
-    should(w.writes.filter(write => write.startsWith('raise'))).eql([]);
+    should(w.writes).eql([`raise ${SWEEP_SILENT_REF}`]);
   });
+
+  it('should not raise the failing notice when the loop was blocked 30 s during the awaited close of the silent one', async () => {
+    const w = world({ cadence: MIN });
+    w.sweep(true);
+    for (let run = 0; run < 3; run += 1) w.sweep(false);
+    const held = gate();
+    w.hold.resolve = held.promise;
+    const looking = w.watch.look();
+    await turns();
+    w.state.blocked += SWEEP_DAEMON_LATE_MS;
+    held.release();
+    await looking;
+    should(w.starts).eql([]);
+    should((await w.watch.read()).state).equal('overloaded');
+  });
+
+  it('should hold BOTH raises for a jump seen at the start of the look', async () => {
+    const w = both();
+    w.state.blocked += SWEEP_DAEMON_LATE_MS;
+    await w.watch.look();
+    should(w.writes).eql([]);
+  });
+
+  it('should still close while the daemon is late', async () => {
+    const w = world({ cadence: MIN });
+    await pass(w, 4 * MIN);
+    should(w.writes).eql([`raise ${SWEEP_SILENT_REF}`]);
+    w.state.delay = true;
+    w.sweep(true);
+    await w.watch.look();
+    should([...w.open]).eql([]);
+  });
+});
+
+describe('a notice names its episode (r2: no stale membership hides the next one)', () => {
+  it('should name a different member for each episode, and the same one while an episode lasts', async () => {
+    const w = world({ cadence: MIN });
+    w.fail.raise = true;
+    await pass(w, 4 * MIN);
+    w.fail.raise = false;
+    await w.watch.look();
+    const first = new Set(w.members.map(each => each.members?.join()));
+    // Every retry of the one episode names the same member.
+    should(first.size).equal(1);
+    should(w.members.length).be.above(1);
+    w.sweep(true);
+    await w.watch.look();
+    await pass(w, 4 * MIN);
+    const all = new Set(w.members.map(each => each.members?.join()));
+    should(all.size).equal(2);
+    should(w.members.at(-1)?.ref).equal(SWEEP_SILENT_REF);
+  });
+});
+
+/** A small seeded generator, so a failing interleaving can be replayed from its seed. */
+function seeded(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+describe('any interleaving ends clean once the facts are healthy and the writes succeed', () => {
+  for (let seed = 1; seed <= 150; seed += 1) {
+    it(`should resolve within two looks and never raise again (seed ${seed})`, async () => {
+      const random = seeded(seed);
+      const pick = (n: number): number => Math.floor(random() * n);
+      const w = world({ cadence: MIN });
+      let looking: Promise<void> | undefined;
+      let raiseGate: ReturnType<typeof gate> | undefined;
+      let resolveGate: ReturnType<typeof gate> | undefined;
+      const look = (): void => {
+        if (looking === undefined)
+          looking = w.watch.look().finally(() => {
+            looking = undefined;
+          });
+      };
+      const toggle = (kind: 'raise' | 'resolve'): void => {
+        const current = kind === 'raise' ? raiseGate : resolveGate;
+        if (current !== undefined) {
+          current.release();
+          if (kind === 'raise') {
+            raiseGate = undefined;
+            w.hold.raise = undefined;
+          } else {
+            resolveGate = undefined;
+            w.hold.resolve = undefined;
+          }
+          return;
+        }
+        const next = gate();
+        if (kind === 'raise') {
+          raiseGate = next;
+          w.hold.raise = next.promise;
+        } else {
+          resolveGate = next;
+          w.hold.resolve = next.promise;
+        }
+      };
+      const operations: (() => Promise<void> | void)[] = [
+        look,
+        look,
+        look,
+        () => w.advance(15_000),
+        () => w.advance(2 * MIN),
+        () => w.sweep(true),
+        () => w.sweep(false),
+        () => w.pulse.begin(),
+        () => {
+          w.advance(SWEEP_NOTICE_TIMEOUT_MS);
+          w.fire();
+        },
+        () => toggle('raise'),
+        () => toggle('resolve'),
+        () => {
+          w.fail.raise = !w.fail.raise;
+        },
+        () => {
+          w.fail.resolve = !w.fail.resolve;
+        },
+        () => {
+          w.state.delay = !w.state.delay;
+        },
+        () => {
+          w.state.blocked += SWEEP_DAEMON_LATE_MS;
+        },
+        () => {
+          w.state.armed = !w.state.armed;
+        },
+        turns,
+      ];
+      for (let step = 0; step < 60; step += 1) await operations[pick(operations.length)]?.();
+      // Healthy at last: everything released and settled, the daemon on time, writes working, armed, and a good sweep just ended.
+      w.state.armed = true;
+      w.state.delay = false;
+      w.fail.raise = false;
+      w.fail.resolve = false;
+      raiseGate?.release();
+      resolveGate?.release();
+      w.hold.raise = undefined;
+      w.hold.resolve = undefined;
+      for (let settle = 0; settle < 4; settle += 1) {
+        w.advance(SWEEP_NOTICE_TIMEOUT_MS);
+        w.fire();
+        await turns();
+      }
+      await looking;
+      w.state.blocked += 0;
+      w.sweep(true);
+      const startsBefore = w.starts.length;
+      await w.watch.look();
+      await w.watch.look();
+      should([...w.open]).eql([]);
+      for (let more = 0; more < 4; more += 1) {
+        w.advance(15_000);
+        await w.watch.look();
+      }
+      should([...w.open]).eql([]);
+      should(w.starts.length).equal(startsBefore);
+    });
+  }
 });
