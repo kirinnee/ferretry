@@ -259,8 +259,13 @@ describe('the New ferret where-it-works panel', () => {
     const view = await draw([PROJECT, SECOND], '');
     await settleUntil(() => q(view, '[data-where-project-trigger]') !== null, 'the project dropdown', interact);
     const key = pinKey('d', SECOND.id);
+    // Other files in the same run open projects too; the store is one per process, so start from none.
+    const before = { ...deviceOpened.snapshot() };
     try {
-      await interact(async () => deviceOpened.mark(key, Date.now()));
+      await interact(async () => {
+        for (const other of Object.keys(before)) deviceOpened.mark(other, 0);
+        deviceOpened.mark(key, Date.now());
+      });
       await interact(() => trigger(view).dispatchEvent(clickEvent()));
       expect(
         [...view.container.querySelectorAll('[data-switch-section="recent"] [data-switch-row]')].map(row =>
@@ -270,7 +275,10 @@ describe('the New ferret where-it-works panel', () => {
       // The other project was never opened: it stays under All.
       expect(q(view, '[data-switch-section="all"] [data-switch-row="ferretry"]')).not.toBeNull();
     } finally {
-      await interact(async () => deviceOpened.mark(key, 0));
+      await interact(async () => {
+        deviceOpened.mark(key, 0);
+        for (const [other, at] of Object.entries(before)) deviceOpened.mark(other, at);
+      });
     }
   });
 

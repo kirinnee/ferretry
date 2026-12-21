@@ -92,30 +92,33 @@ export function WhereProject({
           if (picked !== undefined) onPick(picked.path);
         }}
       />
-      {selected === undefined ? null : (
-        <div className="mt-1" data-where-link={selected.id}>
-          <button
-            aria-expanded={linking}
-            className="min-h-[44px] text-meta font-medium text-muted underline hover:text-fg sm:min-h-[28px]"
-            data-where-link-github={selected.id}
-            onClick={() => setLinking(current => !current)}
-            type="button"
-          >
-            {linked ? 'GitHub accounts' : 'Link GitHub'}
-          </button>
-          {linking ? (
-            <div className="mt-1" data-where-link-panel={selected.id}>
-              <ProjectAccountLinks
-                client={client}
-                connect={{ provided: connectAccount }}
-                edit={{ projectId: selected.id, onSaved: () => void store.refresh().catch(() => {}) }}
-                project={selected}
-                startEditing={!linked}
-              />
-            </div>
-          ) : null}
-        </div>
-      )}
+      {/* The slot is there before a project is chosen, so choosing one never moves the controls below. */}
+      <div className="mt-1 min-h-[44px] sm:min-h-[28px]" data-where-link={selected?.id ?? ''}>
+        {selected === undefined ? null : (
+          <>
+            <button
+              aria-expanded={linking}
+              className="min-h-[44px] text-meta font-medium text-muted underline hover:text-fg sm:min-h-[28px]"
+              data-where-link-github={selected.id}
+              onClick={() => setLinking(current => !current)}
+              type="button"
+            >
+              {linked ? 'GitHub accounts' : 'Link GitHub'}
+            </button>
+            {linking ? (
+              <div className="mt-1" data-where-link-panel={selected.id}>
+                <ProjectAccountLinks
+                  client={client}
+                  connect={{ provided: connectAccount }}
+                  edit={{ projectId: selected.id, onSaved: () => void store.refresh().catch(() => {}) }}
+                  project={selected}
+                  startEditing={!linked}
+                />
+              </div>
+            ) : null}
+          </>
+        )}
+      </div>
     </div>
   );
 }
