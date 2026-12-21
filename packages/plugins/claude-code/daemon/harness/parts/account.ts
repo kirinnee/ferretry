@@ -1,7 +1,7 @@
 import { LaunchRefusal, type LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { MAX_ROOT_WINDOW_BYTES, type FencedPath, type RootHandle } from '@ferretry/kernel/contract';
 import { CLAUDE_CODE_LAUNCH_SETTINGS } from '../../../contract/index.ts';
-import { claudeTranscriptPath, isConversationId } from '../../lib/harness/claude-path.ts';
+import { claudeProjectFolder, claudeTranscriptPath, isConversationId } from '../../lib/harness/claude-path.ts';
 import { ownedAs, ownerState, type OwnerState } from '../../lib/harness/session-owner.ts';
 import { type ClaudeCore, claudeHome } from './core.ts';
 import { asObject, includesSubagent, type Json, linesOf, MAX_FORK_BYTES, sourceBytes } from './fork.ts';
@@ -16,6 +16,12 @@ const NOT_PROVEN =
 const NOT_FOUND =
   "this conversation could not be found where Claude Code keeps it, so it could not be made this login's own and Claude Code would not resume it; start a new conversation on this login instead";
 const TOO_LARGE = 'that conversation is too large to copy (over 256 MB)';
+
+/** What a launch resumes: the conversation id, and the project folder Claude keeps it in when that is not the launch folder's own spelling. */
+export interface Resumed {
+  readonly id: string;
+  readonly project?: string;
+}
 
 /** The longest line looked at for an owner record: a record is a few hundred bytes, so a longer line is never one. */
 const MAX_OWNER_LINE = 64 * 1024;
@@ -121,35 +127,47 @@ async function sourceOf(
  * matching and changes nothing. The owner records are read in windows, so a conversation of any size is resumed on the same
  * account; the 256 MB bound applies only to a copy. The transcript is found under either spelling of the folder (logical, or
  * the physical one Claude keys a linked folder by).
- * Answers the id to resume: `conversation` itself unless a copy was made. Refuses (a {@link LaunchRefusal}, one plain
+ * Answers the id to resume: `conversation` itself unless a copy was made, and the project folder Claude keeps it in when that is
+ * not the spelling of the launch folder (the launch record keeps it, so Ferretry's own reader opens the same file). Refuses (a {@link LaunchRefusal}, one plain
  * sentence, nothing started) when the owner is another account's but the target's ids cannot be read (unless this is the same
  * login as the last launch), when the conversation ran a subagent or is too large to copy, when it cannot be found, or when
  * the copy would not be found.
  */
-export async function resumableAs(core: ClaudeCore, spec: LaunchSpec, conversation: string): Promise<string> {
-  if (!isConversationId(conversation) || !spec.folder.startsWith('/')) return conversation;
+export async function resumableAs(core: ClaudeCore, spec: LaunchSpec, conversation: string): Promise<Resumed> {
+  const as = (id: string): Resumed => ({ id });
+  if (!isConversationId(conversation) || !spec.folder.startsWith('/')) return as(conversation);
   // Where the home's `projects` really is, as `hasConversation` looks: the shared pool behind its link, else the home's own folder.
   const home = claudeHome(core, spec.ferret);
   const projectsInHome = home.resolve('projects');
   const kind = projectsInHome.ok ? (await home.lstat(projectsInHome.value))?.kind : undefined;
-  if (kind !== 'symlink' && kind !== 'directory') return conversation;
+  if (kind !== 'symlink' && kind !== 'directory') return as(conversation);
   const pooled = kind === 'symlink';
   const pool = pooled ? core.deps.roots.historyPool() : home;
   const projects = pool.resolve('projects');
-  if (!projects.ok) return conversation;
+  if (!projects.ok) return as(conversation);
   const found = await sourceOf(pool, pooled, projects.value, spec.folder, conversation);
   // A listing that cannot say is Claude's to find; with no account to align there is nothing to say either.
-  if (found === 'unknown' || (found === 'absent' && spec.account === undefined)) return conversation;
+  if (found === 'unknown' || (found === 'absent' && spec.account === undefined)) return as(conversation);
   if (found === 'absent') throw new LaunchRefusal(NOT_FOUND);
   const { owners, size } = await scanOwners(pool, found.file);
   const state: OwnerState = ownerState(owners, spec.account);
-  if (state === 'none' || state === 'same') return conversation;
+  // Where Claude keeps it when that is not the folder's own spelling: the launch record names it for Ferretry's reader.
+  const folderName = found.relative.split('/')[1];
+  const keptIn = folderName === undefined || folderName === claudeProjectFolder(spec.folder) ? undefined : folderName;
+  const resumed = (id: string): Resumed => (keptIn === undefined ? { id } : { id, project: keptIn });
+  if (state === 'none' || state === 'same') return resumed(conversation);
   if (state === 'unknown' || spec.account === undefined) {
-    // A relaunch on the very login the last launch ran on (its runtime and its login, both recorded) changes no account,
+    // A relaunch on the very login the last launch ran on (its runtime and its login) changes no account,
     // so there is nothing to align and nothing to refuse, however the account file reads now.
     const last = await core.deps.state.read(CLAUDE_CODE_LAUNCH_SETTINGS, spec.ferret).catch(() => undefined);
-    if (last?.ok && last.value !== undefined && last.value.runtime === spec.runtime && last.value.login === spec.login)
-      return conversation;
+    // A record from before the login was kept names the runtime alone: the same runtime is then the same login.
+    if (
+      last?.ok &&
+      last.value !== undefined &&
+      last.value.runtime === spec.runtime &&
+      (last.value.login === undefined || last.value.login === spec.login)
+    )
+      return resumed(conversation);
     throw new LaunchRefusal(UNREADABLE);
   }
   if (size > MAX_FORK_BYTES) throw new LaunchRefusal(TOO_LARGE);
@@ -191,5 +209,5 @@ export async function resumableAs(core: ClaudeCore, spec: LaunchSpec, conversati
     await pool.remove(file.value).catch(() => undefined);
     throw new LaunchRefusal(NOT_PROVEN);
   }
-  return id;
+  return resumed(id);
 }

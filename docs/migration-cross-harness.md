@@ -26,8 +26,8 @@ file is never edited; the new id is the ferret's conversation from then on, and 
 The target's two ids come from Logins (`LoginKind.account`, read from the login's own account file: ids only, never a token or an
 email). The same account, or a conversation with no owner record, changes nothing. When the owner is another account's but the
 target's ids cannot be read, or the conversation ran a subagent (whose separate transcript is not copied), the launch is refused
-with one plain sentence and starts nothing; a relaunch on the runtime and login the last launch ran on never refuses, whatever the account file reads now.
-The 256 MB bound applies only to a copy (an ordinary resume reads the owner records in windows, whatever the size); the transcript is found under the logical or the physical (linked-folder) spelling Claude keys it by, the copy is written beside it, and a conversation found under neither is said, not skipped. Nobody ever chooses
+with one plain sentence and starts nothing; a relaunch on the runtime and login the last launch ran on never refuses, whatever the account file reads now (a launch record from before the login was kept names the runtime alone, and the same runtime is then the same login).
+The 256 MB bound applies only to a copy (an ordinary resume reads the owner records in windows, whatever the size); the transcript is found under the logical or the physical (linked-folder) spelling Claude keys it by, the copy is written beside it, the launch record names that folder (`project`) so Ferretry's own transcript reader (the mailbox's proof of a send) opens the file Claude resumes, and a conversation found under neither is said, not skipped. Nobody ever chooses
 "Change login".
 
 ## Who moved it, and a relaunch that fails

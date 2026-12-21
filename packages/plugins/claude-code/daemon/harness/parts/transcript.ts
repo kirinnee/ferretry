@@ -98,14 +98,14 @@ export async function resolveTranscriptFile(
     return undefined;
   }
   if (typeof identity !== 'object' || identity === null) return undefined;
-  const { format, id, cwd } = identity as { format?: unknown; id?: unknown; cwd?: unknown };
+  const { format, id, cwd, project } = identity as { format?: unknown; id?: unknown; cwd?: unknown; project?: unknown };
   if (format !== 1 || !isConversationId(id) || typeof cwd !== 'string' || !cwd.startsWith('/')) return undefined;
   // `projects` is a link to the shared pool in a pooled home: the root never follows a link out, so the transcript is
   // read through the pool's own handle at the same relative path.
   const projects = home.resolve('projects');
   const pooled = projects.ok && (await home.lstat(projects.value))?.kind === 'symlink';
   const root = pooled ? core.deps.roots.historyPool() : home;
-  const file = root.resolve(claudeTranscriptPath(cwd, id));
+  const file = root.resolve(claudeTranscriptPath(cwd, id, project));
   if (!file.ok) return undefined;
   const stat = await root.stat(file.value);
   if (stat?.kind !== 'file') return undefined;

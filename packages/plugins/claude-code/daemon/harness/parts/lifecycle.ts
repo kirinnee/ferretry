@@ -55,7 +55,7 @@ export const lifecyclePart = (
     // or is refused here: Claude Code would stop at "This session belongs to another account". Nothing is started yet.
     const resumed =
       conversation.kind === 'resume'
-        ? { kind: 'resume' as const, id: await resumableAs(core, spec, conversation.id) }
+        ? { kind: 'resume' as const, ...(await resumableAs(core, spec, conversation.id)) }
         : conversation;
     const run = claudeRun({ spec, env, binary: found.binary, inputs, tokenLogin, conversation: resumed });
     await recordLaunchSettings(core, spec.ferret, inputs);
