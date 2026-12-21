@@ -20,7 +20,8 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:net';
-import { bunSpawn } from '@ferretry/kernel/host';
+import { bunSpawn, config, scopedLog, state } from '@ferretry/kernel/host';
+import manifest from '../../../manifest.ts';
 import { tmpdir, userInfo } from 'node:os';
 import { GrantAgents } from '../../../daemon/lib/ssh-keys/grant-agents.ts';
 import { SshGrants } from '../../../daemon/lib/ssh-keys/grants.ts';
@@ -240,6 +241,93 @@ const exec = async (program: string, argv: readonly string[]) =>
   });
 
 describe.skipIf(!runnable)('a ferret’s ssh to a real server, with a key it cannot read', () => {
+  test('a real disk reload kills the live grant as Never takes effect, before directory diagnostics finish', async () => {
+    const w = await world();
+    await w.directory.putAccount('DEPLOY', { label: 'Deploy', kind: 'ssh-key' });
+    const made = await w.keys.putKey('DEPLOY', { make: true });
+    const { port } = await sshServer(w.dir, made.ssh?.publicKey as string);
+    const user = userInfo().username;
+    const server = (await w.keys.addServer('DEPLOY', `${user}@127.0.0.1:${String(port)}`)).ssh?.servers[0]?.id as never;
+    const seen = await w.keys.lookAtHostKeys('DEPLOY', server);
+    await w.keys.pinHostKey(
+      'DEPLOY',
+      server,
+      (seen.seen.find(key => key.type === 'ssh-ed25519') as { fingerprint: string }).fingerprint,
+    );
+    const args = ['-p', String(port), `${user}@127.0.0.1`, 'echo', 'before-disk-never'];
+    await w.approve('ferret-a', args);
+    const plan = await w.use.plan('ferret-a', args);
+    if (plan.kind !== 'run') throw new Error('expected an approved SSH plan');
+    expect((await exec(plan.program, plan.argv)).status).toBe(0);
+
+    const endGrants = SshGrants.prototype.accountEnded;
+    const endAgents = GrantAgents.prototype.accountEnded;
+    const grantsRevoked = spyOn(SshGrants.prototype, 'accountEnded').mockImplementation(async id => {
+      await endGrants.call(w.grants, id);
+    });
+    const agentsRevoked = spyOn(GrantAgents.prototype, 'accountEnded').mockImplementation(async (id, reason) => {
+      await endAgents.call(w.agents, id, reason);
+    });
+    const h = await testHost({
+      plugins: [accounts],
+      fakes: {
+        gate: { audit: async () => undefined },
+        vault: new FakeVault(),
+        asks: new StubAsksV2Store().view('accounts'),
+        sealed: new FakeSealedDocuments(),
+      },
+    });
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let loading: Promise<void> | undefined;
+    try {
+      const def = manifest.data.config[0];
+      if (def?.shape !== 'file') throw new Error('accounts config is a file');
+      const disk = state.createNodeHostFs();
+      let pause = false;
+      const fs = new Proxy(disk, {
+        get(target, key) {
+          if (key === 'list')
+            return async (path: string) => {
+              if (pause && path === `${w.dir}/config` && effective()?.switches?.DEPLOY === 'never') {
+                entered.resolve();
+                await release.promise;
+              }
+              return await target.list(path);
+            };
+          const value = Reflect.get(target, key);
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      const files = config.createConfigFiles({
+        home: w.dir,
+        fs,
+        clock: h.clock,
+        log: scopedLog(() => undefined, 'disk-never'),
+        binary: 'fy',
+        defs: [{ plugin: 'accounts', def }],
+      });
+      const effective = () => files.port('accounts').file(def) as { switches?: Record<string, string> } | undefined;
+      await files.write('accounts', def, undefined, 'switches:\n  DEPLOY: ask-first\n');
+      files.port('accounts').watch(def, () => h.setConfig('accounts.yaml', effective()));
+      writeFileSync(`${w.dir}/config/accounts.yaml`, 'switches:\n  DEPLOY: never\n');
+      pause = true;
+      loading = files.reload();
+      await entered.promise;
+      expect(effective()?.switches?.DEPLOY).toBe('never');
+      expect(grantsRevoked).toHaveBeenCalledWith('DEPLOY');
+      expect(agentsRevoked).toHaveBeenCalledWith('DEPLOY', 'switch-changed');
+      expect((await exec(plan.program, plan.argv)).status).not.toBe(0);
+      expect(await w.use.plan('ferret-a', args)).toMatchObject({ kind: 'refused' });
+    } finally {
+      release.resolve();
+      await loading;
+      await h.stop();
+      grantsRevoked.mockRestore();
+      agentsRevoked.mockRestore();
+    }
+  }, 60_000);
+
   test.each([false, true])(
     'a file Never edit revokes the live agent and approval (immediate Ask first: %s)',
     async restore => {
