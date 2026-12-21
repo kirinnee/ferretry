@@ -42,6 +42,12 @@ export FY_UPDATE_CHECK="${FY_UPDATE_CHECK:-off}"
 
 root_dir="$(git rev-parse --show-toplevel)"
 cd "${root_dir}" || exit 1
+# The diff, the graph and Bun must describe one tree. Ref aliases with the same tree are safe; another tree is not.
+head_tree="$(git rev-parse --verify "${head}^{tree}" 2>/dev/null)" || { echo "❌ head tree does not match: cannot resolve ${head}" >&2 && exit 1; }
+checkout_tree="$(git rev-parse --verify 'HEAD^{tree}')" || exit 1
+[[ ${head_tree} == "${checkout_tree}" ]] || { echo "❌ head tree does not match the checkout; select and run the same tree" >&2 && exit 1; }
+tracked="$(git status --porcelain --untracked-files=no)" || exit 1
+[[ -z ${tracked} ]] || { echo "❌ tracked changes prevent proving the checkout tree" >&2 && exit 1; }
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 

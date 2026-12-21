@@ -50,16 +50,18 @@ const full = (decision: ReturnType<typeof choose>): string => {
   return decision.reason;
 };
 
-test('a changed file selects exactly the tests whose closure holds it, in every tier', () => {
+test('a changed file selects unit closures and keeps the unmodeled runtime tiers full', () => {
   const decision = choose(['packages/plugins/a/daemon/x.ts']);
   expect(ran(decision)).toEqual([
     'packages/plugins/a/tests/integration/a.test.ts',
     'packages/plugins/a/tests/unit/a.test.ts',
     'packages/plugins/b/tests/unit/b.test.ts',
+    'packages/plugins/c/tests/integration/c.test.ts',
+    'packages/plugins/c/tests/sit/c.test.ts',
     'scripts/ci/tool.test.ts',
   ]);
-  // c's tests (unit, integration, SIT) do not import the file: skipped, in every tier.
-  expect(decision.mode === 'scoped' && decision.skip.map(item => item.tier).sort()).toEqual(['int', 'sit', 'unit']);
+  // Only c's unit test has enough information to prove it unaffected.
+  expect(decision.mode === 'scoped' && decision.skip.map(item => item.tier)).toEqual(['unit']);
 });
 
 test('a changed test file selects itself', () => {
@@ -102,7 +104,7 @@ test('a change that reaches every test says FULL, naming why nothing could be sk
   expect(full(all)).toContain('nothing could be skipped');
 });
 
-test('an inert path reaches only what imports or declares it, and no doubt runs for it', () => {
+test('an inert path still reaches every reader, opaque import and unmodeled runtime tier', () => {
   const tests = [
     ...TESTS,
     test1('packages/plugins/d/tests/unit/d.test.ts', 'unit', ['docs/notes.md']),
@@ -110,7 +112,12 @@ test('an inert path reaches only what imports or declares it, and no doubt runs 
     test1('packages/plugins/f/tests/unit/f.test.ts', 'unit', [], { reader: 'reads the source tree' }),
   ];
   expect(ran(choose(['docs/notes.md'], tests))).toEqual([
+    'packages/plugins/a/tests/integration/a.test.ts',
+    'packages/plugins/c/tests/integration/c.test.ts',
+    'packages/plugins/c/tests/sit/c.test.ts',
     'packages/plugins/d/tests/unit/d.test.ts',
+    'packages/plugins/e/tests/unit/e.test.ts',
+    'packages/plugins/f/tests/unit/f.test.ts',
     'scripts/ci/tool.test.ts',
   ]);
   // The same doubts DO run when source changed.
@@ -170,8 +177,8 @@ test('tierOf places each file in the tier its runner owns', () => {
 
 test('describeAffected says the counts per tier, and FULL says every test runs', () => {
   const lines = describeAffected(choose(['packages/plugins/a/daemon/x.ts']), TESTS.length);
-  expect(lines[0]).toContain('SCOPED - 4 of 7');
-  expect(lines.join('\n')).toContain('int     1 run, 1 skipped');
+  expect(lines[0]).toContain('SCOPED - 6 of 7');
+  expect(lines.join('\n')).toContain('int     2 run, 0 skipped');
   expect(describeAffected(choose([]), 7)[0]).toContain('FULL');
 });
 
@@ -205,12 +212,12 @@ test('facts: closure through a package import, a declaration, the unit-tier read
   expect(facts.get('alone.test.ts')?.always).toBeUndefined();
   expect(facts.get('alone.test.ts')?.reader).toBeUndefined();
   expect(facts.get('reads.test.ts')?.reader).toContain('reads a path not provably under a temp folder');
-  expect(facts.get('declared.test.ts')?.reader).toBeUndefined();
+  expect(facts.get('declared.test.ts')?.reader).toContain('reads a path not provably under a temp folder');
   expect([...(facts.get('declared.test.ts')?.declaredFiles ?? [])]).toContain(lib);
   expect(facts.get('computed.test.ts')?.always).toContain('has no literal specifier');
   expect(facts.get('int.test.ts')?.tier).toBe('int');
-  expect(facts.get('int.test.ts')?.visited.has('packages/plugins/user/daemon/own.ts')).toBe(true);
-  // The integration tier is never marked a reader (the declared gap), whatever it reads.
+  // No graph walk is needed for a tier selected unconditionally.
+  expect(facts.get('int.test.ts')?.visited.size).toBe(1);
   expect(facts.get('int.test.ts')?.reader).toBeUndefined();
   expect(join(fx.root, lib).length).toBeGreaterThan(0);
 });

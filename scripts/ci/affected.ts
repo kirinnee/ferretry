@@ -1,45 +1,14 @@
 /**
- * THE AFFECTED SELECTION: which test files a change can reach, at FILE level, for every tier.
+ * File-level affected selection for the server node proof. A wrong selection silently skips a red test, so uncertainty
+ * always runs the test, and unknown runner/configuration inputs run the whole suite. Unit tests use their import and
+ * preload closures plus additive declarations; source-tree readers always run. Integration, SIT and script tests stay
+ * full until their runtime inputs can be proved. Every package source change invalidates generated consumers: registry
+ * discovery uses existence, imports and content, including entries absent after a deletion or rename.
  *
- * The Quick scope (`scope.ts`) selects whole plugin packages and only for the unit tier; this selects the test files whose
- * own import closure contains a changed file, for unit, integration, SIT and the repository's script tests. It is for the
- * server node proof (`scripts/ci/node-proof.sh`): a node runs the tests its change can reach and no others. GitHub's Quick
- * and the root runs keep the full set until the result cache (the plan's PR 5-8) can vouch for what they skip.
- *
- * A WRONG SELECTION SKIPS TESTS SILENTLY, so every doubt RUNS the test and every path this module cannot place makes the
- * whole tier run (FULL):
- *
- *   1. No base or head, no merge-base, an empty diff, a path that is not a plain repository path: FULL.
- *   2. A changed path is one of four kinds, and a path of NO kind is FULL (the allowlist is the only list):
- *        - a file under `packages/` (not a `package.json`, a `ports-pending` record: those are FULL, as in `scope.ts`);
- *        - a file under `scripts/`: it reaches the tests that import it AND every script test (they spawn and read them);
- *        - an INERT path (`docs/`, markdown, `migration/`, `Casks/`, `.github/`, `config/test-groups.json`, ...): it
- *          reaches only the tests that import or declare it, and the script tests that read the tree;
- *        - nothing else. `bun.lock`, `bunfig.*`, `Taskfile.yaml`, `tsconfig*`, `nix/`, the root manifests: FULL.
- *   3. A test runs when ONE of these holds:
- *        - its own import closure (`perf-scope.ts`'s `reachOf`: every static, re-exported and literal dynamic import,
- *          followed through every file, a template with a relative prefix landing under it) holds a changed file, or the
- *          test file itself changed;
- *        - it carries a checked `// scope-deps:` declaration (or declares one above a computed `import()`) that names a
- *          changed file, a changed folder or a changed package;
- *        - it has a DOUBT it cannot resolve: a computed `import()` with no declaration, an import that resolves to no file,
- *          a file that does not parse, a wrong or `all` declaration. A doubt always runs (but not on an inert-only change);
- *        - UNIT tier only: it reads the source tree by path with no declaration (`scope-readers.ts`, Quick's rule, helpers
- *          included). A test that loads plugin manifests by a computed `import()` marked `// scope-deps: manifests` reaches
- *          every manifest file;
- *        - it is a script test (`scripts/**`): the repository's own tools read the whole tree, and they are 3.7% of the suite.
- *   4. A manifest (`manifest.ts`, anything under `manifest/`) is an input of the generated registries, which are not in
- *      git: a changed manifest counts as a change of every `generated/` file a test reaches.
- *
- * DECLARED GAPS (the same two Quick has, accepted because the root still runs the full set until the cache lands, and the
- * nightly full run compares the verdicts): an integration or SIT test that READS the source tree by path or SPAWNS a process
- * that loads code the test never imports reaches inputs the import graph cannot see. The unit tier closes the first with
- * `scope-readers.ts`; applying that rule to integration marks 90% of its seconds as readers (every fixture path is
- * anchored on `import.meta.dir`), which would select the whole tier, so it is NOT applied there.
- *
- * `selectAffected` is pure; the git and file-system reads are below it, and every failure there ends in FULL.
+ * Git selection requires a clean tracked checkout of the requested head tree. Repository read failures become FULL;
+ * failed enumeration also exits nonzero, so the proof cannot mistake an empty list for success.
  */
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Workspace } from '../gen/lib/workspace.ts';
 import { changedFiles, git } from './changed-files.ts';
@@ -55,7 +24,7 @@ export interface TestFacts {
   /** Repo-relative path, `/`-separated. */
   readonly file: string;
   readonly tier: Tier;
-  /** Every repo-relative file it imports, transitively (itself included). */
+  /** Unit import/preload closure (itself included); always-full tiers need only their own file. */
   readonly visited: ReadonlySet<string>;
   /** Repo-relative files a checked `scope-deps` declaration (or the manifests marker) names. */
   readonly declaredFiles: ReadonlySet<string>;
@@ -63,7 +32,7 @@ export interface TestFacts {
   readonly declaredFolders: ReadonlySet<string>;
   /** Why it always runs, when it does (a doubt). */
   readonly always?: string;
-  /** Unit tier only: why it may read the source tree with no declaration. */
+  /** Why it may read the source tree: declarations never erase this uncertainty. */
   readonly reader?: string;
 }
 
@@ -78,22 +47,18 @@ export type AffectedDecision =
 
 const full = (reason: string): AffectedDecision => ({ mode: 'full', reason });
 
-/** Paths outside `packages/` and `scripts/` that reach a test only through an import or a declaration (rule 2). */
+/** Known data paths: they still reach all readers, opaque imports and unmodeled tiers. */
 const INERT: readonly RegExp[] = [
   /^docs\//,
   /^[^/]+\.md$/,
   /^migration\//,
   /^Casks\//,
-  /^\.github\//,
   /^Changelog(\.old)?\.md$/,
   /^VERSION$/,
   /^LICENSE[^/]*$/,
-  /^config\/(test-groups\.json|perf-seconds\.tsv)$/,
   /^composition\.tsv$/,
 ];
 export const isInertPath = (path: string): boolean => INERT.some(pattern => pattern.test(path));
-
-const isManifest = (path: string): boolean => /^packages\/[^/]+\/[^/]+\/(manifest\.ts|manifest\/)/.test(path);
 
 /** The tier a repo-relative test file belongs to, or undefined for a file no tier here runs (perf, realworld). */
 export function tierOf(file: string): Tier | undefined {
@@ -121,8 +86,7 @@ export function selectAffected(input: {
 
   const touched = new Set<string>();
   const folders: string[] = [];
-  let manifestChanged = false;
-  let inertOnly = true;
+  let packageChanged = false;
   for (const path of input.changed) {
     if (!cleanPath(path)) return full(`the changed path ${JSON.stringify(path)} is not a plain repository path`);
     if (path.split('/').some(segment => segment === 'ports-pending' || segment.startsWith('ports-pending.')))
@@ -130,15 +94,20 @@ export function selectAffected(input: {
     if (path.startsWith('packages/')) {
       if (path.split('/').at(-1) === 'package.json')
         return full(`${path} changes a package's dependency declaration, which every test can reach`);
-      if (isManifest(path)) manifestChanged = true;
-      inertOnly = false;
-    } else if (path.startsWith('scripts/')) inertOnly = false;
-    else if (!isInertPath(path))
+      // Package location alone proves nothing about config, assets or other runtime inputs.
+      if (!CODE.test(path)) return full(`${path} is an unknown package-local input`);
+      if (/(^|\/)(tsconfig[^/]*|bunfig[^/]*|[^/]*\.config\.[^/]+)$/.test(path))
+        return full(`${path} changes runner or build configuration`);
+      packageChanged = true;
+    } else if (path.startsWith('scripts/')) {
+      if (path.startsWith('scripts/gen/') || !/\.test\.tsx?$/.test(path))
+        return full(`${path} changes repository tooling or generated-registry inputs`);
+    } else if (!isInertPath(path))
       return full(`${path} is outside the packages and is not known to be inert for the tests`);
     touched.add(path);
     folders.push(path);
   }
-  if (manifestChanged)
+  if (packageChanged)
     for (const test of input.tests)
       for (const file of test.visited) if (/(^|\/)generated\//.test(file)) touched.add(file);
 
@@ -152,15 +121,17 @@ export function selectAffected(input: {
     const why =
       test.tier === 'scripts'
         ? "a script test: the repository's own tools read the whole tree"
-        : test.always !== undefined && !inertOnly
-          ? `always runs: ${test.always}`
-          : reached !== undefined
-            ? `it imports the changed ${reached}`
-            : declared !== undefined
-              ? `it declares scope-deps on the changed ${declared}`
-              : test.reader !== undefined && !inertOnly
-                ? `it may read the source tree: ${test.reader}`
-                : undefined;
+        : test.tier === 'int' || test.tier === 'sit'
+          ? 'runtime inputs are not fully modeled: the whole integration/SIT tier runs'
+          : test.always !== undefined
+            ? `always runs: ${test.always}`
+            : reached !== undefined
+              ? `it imports the changed ${reached}`
+              : declared !== undefined
+                ? `it declares scope-deps on the changed ${declared}`
+                : test.reader !== undefined
+                  ? `it may read the source tree: ${test.reader}`
+                  : undefined;
     if (why === undefined) skip.push({ file: test.file, tier: test.tier });
     else run.push({ file: test.file, tier: test.tier, why });
   }
@@ -207,11 +178,30 @@ export function readTestFacts(ws: Workspace, root: string): TestFacts[] {
   );
   const memo = new Map();
   const readCache = new Map();
+  // A preload executes before every unit test even when no test imports it. Other tiers are already full.
+  const preloads = new Map<Tier, { visited: Set<string>; always?: string }>();
+  for (const tier of ['unit'] as const) {
+    const config = join(root, `bunfig.${tier}.toml`);
+    const visited = new Set<string>();
+    let always: string | undefined;
+    if (existsSync(config)) {
+      const parsed = Bun.TOML.parse(readFileSync(config, 'utf8')) as { test?: { preload?: unknown } };
+      const entries = parsed.test?.preload ?? [];
+      if (!Array.isArray(entries) || entries.some(entry => typeof entry !== 'string'))
+        throw new Error(`invalid preload list in ${config}`);
+      for (const entry of entries) {
+        const reach = reachOf(ws, join(root, entry), memo);
+        for (const file of reach.visited) visited.add(file);
+        always ??= reach.always;
+      }
+    }
+    preloads.set(tier, { visited, ...(always === undefined ? {} : { always }) });
+  }
   return tests.map(file => {
     const tier = tierOf(file) as Tier;
     const abs = join(root, file);
     const base = { file, tier, declaredFiles: new Set<string>(), declaredFolders: new Set<string>() };
-    if (tier === 'scripts') return { ...base, visited: new Set([file]) };
+    if (tier !== 'unit') return { ...base, visited: new Set([file]) };
     let reach: { visited: Set<string>; always?: string };
     try {
       reach = reachOf(ws, abs, memo);
@@ -224,17 +214,19 @@ export function readTestFacts(ws: Workspace, root: string): TestFacts[] {
     }
     const declaredFiles = new Set<string>();
     const declaredFolders = new Set<string>();
-    let always = reach.always;
+    const preload = preloads.get(tier);
+    const visited = reach.visited;
+    for (const file of preload?.visited ?? []) visited.add(file);
+    let always = reach.always ?? preload?.always;
     let reader: string | undefined;
     if ([...reach.visited].some(visited => loadsManifests.has(visited)))
       for (const m of manifests) declaredFiles.add(m);
     const declaration = declarationOf(readFileSync(abs, 'utf8'));
-    if (declaration === undefined) {
-      if (tier === 'unit') {
-        const why = readersOf(ws, abs, readCache);
-        if (why.length > 0) reader = why[0];
-      }
-    } else {
+    if (tier === 'unit') {
+      const why = readersOf(ws, abs, readCache);
+      if (why.length > 0) reader = why[0];
+    }
+    if (declaration !== undefined) {
       const resolved = resolveDeclaration(ws, files, declaration);
       if (resolved.problems.length > 0) always ??= `its scope-deps declaration is wrong: ${resolved.problems[0]}`;
       if (resolved.all) always ??= 'declares scope-deps: all';
@@ -246,7 +238,7 @@ export function readTestFacts(ws: Workspace, root: string): TestFacts[] {
     }
     return {
       ...base,
-      visited: reach.visited,
+      visited,
       declaredFiles,
       declaredFolders,
       ...(always === undefined ? {} : { always }),
@@ -267,7 +259,16 @@ export async function decideAffected(
       const run = git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]);
       return run.ok ? run.out.trim() : '';
     };
-    const changed = changedFiles(root, sha(baseRef), sha(headRef));
+    const head = sha(headRef);
+    const tree = (ref: string): string => {
+      const run = git(root, ['rev-parse', '--verify', '--quiet', `${ref}^{tree}`]);
+      return run.ok ? run.out.trim() : '';
+    };
+    if (head === '' || tree(head) === '' || tree(head) !== tree('HEAD'))
+      throw new Error('head tree does not match the checkout; select and run the same tree');
+    const status = git(root, ['status', '--porcelain', '--untracked-files=no']);
+    if (!status.ok || status.out.trim() !== '') throw new Error('tracked changes prevent proving the checkout tree');
+    const changed = changedFiles(root, sha(baseRef), head);
     const { loadWorkspace } = await import('../gen/lib/workspace.ts');
     tests = readTestFacts(loadWorkspace(root), root);
     const decision = selectAffected({
