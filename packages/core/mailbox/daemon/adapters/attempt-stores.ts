@@ -1,0 +1,135 @@
+import { MAX_STATE_TAIL_BYTES, type StatePort } from '@ferretry/kernel/contract';
+import { AttemptsFile } from '../../contract/attempts.state.ts';
+import { KeyedSerialExecutor } from '../../contract/serial.ts';
+import { lastAttempt } from '../lib/attempts/rules.ts';
+import { AttemptStateStore, type AttemptState } from './attempt-store.ts';
+
+interface Handle {
+  closed: boolean;
+  readonly io: KeyedSerialExecutor;
+  readonly store: Promise<AttemptStateStore>;
+}
+
+const live = (handle: Handle): void => {
+  if (handle.closed) throw new Error('the attempt ledger belongs to a purged ferret');
+};
+
+/** One store per ferret: a second reader must never compact a stale snapshot over a live writer. */
+export class AttemptStores {
+  private readonly handles = new Map<string, Handle>();
+  private readonly warned = new Set<string>();
+
+  constructor(
+    private readonly deps: {
+      readonly state: StatePort;
+      readonly purgeDone: (ferret: string) => Promise<boolean | undefined>;
+      readonly yieldToLoop: () => Promise<void>;
+      readonly closed?: (ferret: string) => void;
+      readonly warn: (message: string) => void;
+    },
+  ) {}
+
+  open(ferret: string): Promise<AttemptStateStore> {
+    const held = this.handles.get(ferret);
+    if (held !== undefined) {
+      live(held);
+      return held.store;
+    }
+    const handle: Handle = {
+      closed: false,
+      io: new KeyedSerialExecutor(),
+      store: Promise.resolve().then(() => this.load(ferret, handle)),
+    };
+    this.handles.set(ferret, handle);
+    void handle.store.catch(() => {
+      if (this.handles.get(ferret) === handle) this.handles.delete(ferret);
+      if (!this.warned.has(ferret)) {
+        this.warned.add(ferret);
+        try {
+          this.deps.warn(`the attempt ledger for ${ferret} could not be read; its Tail sends and purge stay closed`);
+        } catch {
+          /* Reporting must not turn an already handled storage refusal into a rejected promise. */
+        }
+      }
+    });
+    return handle.store;
+  }
+
+  async inUse(ferret: string): Promise<string | undefined> {
+    try {
+      const store = await this.open(ferret);
+      const entries = (await store.snapshot()).entries;
+      if (entries.some(entry => lastAttempt(entry)?.phase === 'prepared')) return 'a send is prepared';
+      if (entries.some(entry => lastAttempt(entry)?.phase === 'handed')) return 'a handed send has not answered';
+      return undefined;
+    } catch {
+      return 'its attempt ledger could not be read';
+    }
+  }
+
+  /** The caller has positive evidence of a completed purge. Close old writers before deleting their file. */
+  async removePurged(ferret: string): Promise<void> {
+    const handle = this.handles.get(ferret);
+    if (handle !== undefined) handle.closed = true;
+    try {
+      this.deps.closed?.(ferret);
+    } finally {
+      try {
+        const remove = async () => await this.deps.state.remove(AttemptsFile, ferret);
+        if (handle === undefined) await remove();
+        else await handle.io.runExclusive(remove);
+      } finally {
+        if (this.handles.get(ferret) === handle) this.handles.delete(ferret);
+      }
+    }
+  }
+
+  /** A one-shot job AFTER listen. Unknown answers wait until the next boot; no retry loop. */
+  async reconcile(signal: AbortSignal): Promise<void> {
+    let names: readonly string[];
+    try {
+      names = await this.deps.state.list(AttemptsFile);
+    } catch {
+      this.deps.warn('the Mailbox could not list attempt files for purge cleanup');
+      return;
+    }
+    for (let at = 0; at < names.length; at += 1) {
+      if (signal.aborted) return;
+      const ferret = names[at] as string;
+      try {
+        const done = await this.deps.purgeDone(ferret);
+        if (signal.aborted) return;
+        if (done === true) await this.removePurged(ferret);
+      } catch {
+        this.deps.warn('the Mailbox could not reconcile an attempt file with a completed purge');
+      }
+      if (at % 8 === 7) await this.deps.yieldToLoop();
+    }
+  }
+
+  private async load(ferret: string, handle: Handle): Promise<AttemptStateStore> {
+    const purged = await this.deps.purgeDone(ferret);
+    if (purged !== false) throw new Error('the ferret is purged or its purge status is unavailable');
+    live(handle);
+    const read = await this.deps.state.checkedRecords(AttemptsFile, { name: ferret, maxBytes: MAX_STATE_TAIL_BYTES });
+    if (!read.ok || (read.value !== undefined && read.value.unreadable - Number(read.value.tornTail === true) !== 0))
+      throw new Error('the attempt ledger has unreadable records');
+    live(handle);
+    const state: AttemptState = {
+      lines: this.deps.state.lines.bind(this.deps.state),
+      append: (file, entry, name) =>
+        handle.io.runExclusive(async () => {
+          live(handle);
+          return await this.deps.state.append(file, entry, name);
+        }),
+      write: (file, value, name) =>
+        handle.io.runExclusive(async () => {
+          live(handle);
+          return await this.deps.state.write(file, value, name);
+        }),
+    };
+    const store = await AttemptStateStore.open(state, ferret, {}, read.value?.records ?? []);
+    live(handle);
+    return store;
+  }
+}

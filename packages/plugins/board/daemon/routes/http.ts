@@ -1,5 +1,5 @@
 import { ApiError, type ApiResponse, type CallContext, decodeParameter, jsonResponse } from '@ferretry/kernel/contract';
-import { callerIsAgent, parseActor } from '@ferretry/core-gate/contract';
+import { CAPABILITIES, callerIsAgent, parseActor } from '@ferretry/core-gate/contract';
 import type { ZodType } from 'zod';
 import { BOARD_UNAVAILABLE_MESSAGE, BoardError, BoardUnavailableError, type BoardCaller } from '../lib/board/index.ts';
 import { BoardSwitchUnavailableError, LaneSetUnavailableError } from '../lib/lanes/index.ts';
@@ -44,6 +44,13 @@ export async function parseBody<T>(call: Pick<CallContext, 'request'>, schema: Z
 }
 
 /**
+ * Whether a governed device holds `fleet.configure`, the capability that starts ferrets (as `POST /v1/rounds/:task/start` asks). A caller Gate does
+ * not govern, or one whose governance is not known, is recorded as before: only a device PROVED to lack it is marked (Work E6h item 6).
+ */
+const mayStartFerrets = (governance: CallContext['governance']): boolean =>
+  governance?.governed !== true || governance.decide({ capability: CAPABILITIES.fleet, axis: 'configure' }).allowed;
+
+/**
  * Who is writing, from the SERVER-DERIVED actor and credential, never from the body.
  *
  * - A ferret is its own bearer: such a caller is never the owner whatever its headers say.
@@ -53,7 +60,7 @@ export async function parseBody<T>(call: Pick<CallContext, 'request'>, schema: Z
  *
  * Anything else (a warden, an agent with no ferret to name) is refused, never guessed at.
  */
-export const boardCaller = (call: Pick<CallContext, 'actor' | 'credential'>): BoardCaller => {
+export const boardCaller = (call: Pick<CallContext, 'actor' | 'credential' | 'governance'>): BoardCaller => {
   const credential = call.credential;
   if (credential?.tokenClass === 'ferret') return { kind: 'ferret', ferret: credential.ferret };
   const parsed = parseActor(call.actor ?? '');
@@ -64,7 +71,7 @@ export const boardCaller = (call: Pick<CallContext, 'actor' | 'credential'>): Bo
   }
   if (parsed.kind === 'admin-cli' || parsed.kind === 'admin-ui') return { kind: 'owner', via: 'admin-token' };
   if (credential?.tokenClass === 'device' || (parsed.kind === 'device' && parsed.id !== undefined && parsed.id !== ''))
-    return { kind: 'owner' };
+    return mayStartFerrets(call.governance) ? { kind: 'owner' } : { kind: 'owner', via: 'limited-device' };
   throw new ApiError(403, 'only a ferret in its own pane or the owner may write to the board', 'forbidden');
 };
 

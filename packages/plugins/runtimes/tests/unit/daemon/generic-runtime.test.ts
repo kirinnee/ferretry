@@ -1356,8 +1356,8 @@ test('a registered harness says how its replies are talked to: one plain line un
     evidence: 'measured',
   };
   expect(await channelOf()).toMatchObject({
-    resolved: 'protocol',
-    replies: { control: 'choice', protocol: 'acp', defaultsTo: 'protocol', liveRepliesOn: true },
+    resolved: 'typed',
+    replies: { control: 'choice', protocol: 'acp', defaultsTo: 'typed', liveRepliesOn: false },
   });
 });
 

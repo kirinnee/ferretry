@@ -9,10 +9,14 @@ import { boardJoin } from './lib/join-command.ts';
 import { extrasOf, filesOf, ownFerretOf } from './lib/context.ts';
 import { CliInputError } from './lib/errors.ts';
 import { ClientBoardGateway, ClientLaneGateway } from './lib/gateway.ts';
+import { ClientTopicsGateway } from './lib/topics-gateway.ts';
+import { TopicsController } from './lib/topics-controller.ts';
 import { list, listOrUndefined, on, text, wantsJson } from './lib/invocation.ts';
 import { LaneController } from './lib/lane-controller.ts';
+import { ClientProjectHistoryGateway, ProjectHistoryCommand } from './lib/project-history.ts';
 import type { BoardOutput } from './lib/ports.ts';
 import { RelatedCheck } from './lib/related.ts';
+import { ClientSpecGateway, SpecController } from './lib/spec-commands.ts';
 import { ClientWorkGateway, WorkController } from './lib/work-commands.ts';
 
 /** The binary name the help texts quote; the shell single-sources it (`packages/cli/package.json` `bin`). */
@@ -55,6 +59,7 @@ export default implementCli(manifest, {
     const output = outputOf(io);
     const gateway = new ClientBoardGateway(client);
     const lanes = new LaneController(new ClientLaneGateway(client), output, BINARY);
+    const history = new ProjectHistoryCommand(new ClientProjectHistoryGateway(client), output, BINARY);
     const own = ownFerretOf(extras);
     const board = new BoardController({
       gateway,
@@ -65,8 +70,15 @@ export default implementCli(manifest, {
       environment: extras.env !== undefined,
       related: new RelatedCheck(gateway, output, own),
     });
+    const topics = new TopicsController(new ClientTopicsGateway(client), output, BINARY);
     const work = new WorkController({
       gateway: new ClientWorkGateway(client),
+      output,
+      files: filesOf(extras),
+      binary: BINARY,
+    });
+    const spec = new SpecController({
+      gateway: new ClientSpecGateway(client),
       output,
       files: filesOf(extras),
       binary: BINARY,
@@ -94,6 +106,35 @@ export default implementCli(manifest, {
             query: text(invocation, 'query'),
             json: json(invocation),
             md: on(invocation, 'md'),
+          });
+        }),
+        'board decisions': verb(async invocation => {
+          await topics.decisions(text(invocation, 'topic'), json(invocation));
+        }),
+        'topic tasks': verb(async invocation => {
+          await topics.tasks(first(invocation), json(invocation));
+        }),
+        'topic split': verb(async invocation => {
+          await topics.split(first(invocation), rest(invocation), {
+            title: text(invocation, 'title'),
+            why: text(invocation, 'why'),
+            json: json(invocation),
+          });
+        }),
+        'topic move': verb(async invocation => {
+          await topics.move(first(invocation), rest(invocation), {
+            to: text(invocation, 'to'),
+            agenda: text(invocation, 'agenda'),
+            json: json(invocation),
+          });
+        }),
+        'board history': verb(async invocation => {
+          await history.run({
+            project: text(invocation, 'project'),
+            topic: text(invocation, 'topic'),
+            before: text(invocation, 'before'),
+            limit: text(invocation, 'limit'),
+            json: json(invocation),
           });
         }),
         'board status': verb(async invocation => {
@@ -191,6 +232,23 @@ export default implementCli(manifest, {
             discoveryFile: text(invocation, 'discoveryFile'),
             clear: on(invocation, 'clear'),
             settle: list(invocation, 'settle'),
+          });
+        }),
+        'task spec': verb(async invocation => {
+          await spec.spec(first(invocation), {
+            json: json(invocation),
+            file: text(invocation, 'file') ?? text(invocation, 'f'),
+            template: text(invocation, 'template'),
+          });
+        }),
+        'task approve': verb(async invocation => {
+          await spec.approve(first(invocation), { json: json(invocation), version: text(invocation, 'version') });
+        }),
+        'task supersede': verb(async invocation => {
+          await spec.supersede(first(invocation), {
+            json: json(invocation),
+            words: text(invocation, 'words'),
+            file: text(invocation, 'file') ?? text(invocation, 'f'),
           });
         }),
         'task progress': verb(async invocation => {

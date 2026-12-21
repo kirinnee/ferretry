@@ -33,6 +33,7 @@ import {
 import type { IndexMask } from '@ferretry/std';
 import type { Clock } from '@ferretry/kernel/contract';
 import { SELF_CALLER, requestDigest } from '@ferretry/kernel/worker-db';
+import { TOPIC_ASK_SQL } from './board-db-schema.ts';
 import type { BoardDb } from './lazy-db.ts';
 import {
   type IndexStatement,
@@ -66,7 +67,7 @@ export interface TaskSearchRequest {
   /** An exact task id: found whatever its age, the window never applies. */
   readonly named?: string;
   readonly project?: string;
-  /** An agenda item by its qualified key (`lead/A12`): its top tasks and every task under them. */
+  /** An agenda item by its qualified key (`lead/A12`) or its bare id (`A12`, whatever ferret's key a task names it under): its top tasks and every task under them. */
   readonly topic?: string;
   /** Candidates wanted, best first. */
   readonly limit: number;
@@ -131,11 +132,17 @@ export const taskSearchPlans = (request: TaskSearchRequest, match: string): { pa
     where.push('project = ?');
     params.push(request.project);
   }
+  // A qualified key seeks `tasks_topic` by equality; a bare id seeks `tasks_topic_ask` (the ask id alone, whichever ferret's key the
+  // task names the topic under), the same lookup the topic's running count uses.
+  const seed =
+    request.topic?.includes('/') === false
+      ? `INDEXED BY tasks_topic_ask WHERE ${TOPIC_ASK_SQL} = ? AND topic IS NOT NULL`
+      : 'WHERE topic = ?';
   const cte =
     request.topic === undefined
       ? ''
       : `WITH RECURSIVE tree(id) AS (
-      SELECT id FROM tasks WHERE topic = ?
+      SELECT id FROM tasks ${seed}
       UNION SELECT c.id FROM tasks c JOIN tree ON c.parent = tree.id LIMIT ${TOPIC_TREE_CAP}) `;
   const lead = request.topic === undefined ? [] : [request.topic];
   if (request.topic !== undefined) where.push('task_id IN (SELECT id FROM tree)');

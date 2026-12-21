@@ -87,7 +87,7 @@ export const mergedBefore = (mergedAt: string | null | undefined, sentBack: numb
 };
 
 /** The PRs that can still say where the task belongs: not closed unmerged, and not merged before it was sent back. */
-const livePrs = (task: Task, prs: readonly PrLink[]): readonly PrLink[] => {
+const reviewablePrs = (task: Task, prs: readonly PrLink[]): readonly PrLink[] => {
   const sentBack = lastSentBackMs(task);
   return prs.filter(pr => pr.state !== 'closed' && !(pr.state === 'merged' && mergedBefore(pr.mergedAt, sentBack)));
 };
@@ -155,7 +155,7 @@ export const laneFromFacts = (task: Task, laneSet: LaneSet, workflow: Workflow, 
   const category = categoryOf(laneSet, task.laneId);
   if (!category.ok || category.value === 'closed') return null;
   const manual = lastSentBackMs(task);
-  for (const candidate of candidatesOf(livePrs(task, facts.prs), facts.runningVersion)) {
+  for (const candidate of candidatesOf(reviewablePrs(task, facts.prs), facts.runningVersion)) {
     if (manual !== null && (candidate.atMs === null || candidate.atMs <= manual)) continue;
     const found = laneForTrigger(laneSet, workflow, candidate.trigger);
     if (!found.ok || found.value === null || !factMayEnter(found.value, laneSet)) continue;

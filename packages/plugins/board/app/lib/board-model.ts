@@ -14,6 +14,7 @@
  * browser is {@link runningOn}, because only the browser knows every paired daemon's version.
  */
 
+import { livePrs, matchesPrState } from '../../contract/pr-selection.ts';
 import {
   type BoardActivityFilter,
   BoardActivityFilterSchema,
@@ -406,24 +407,6 @@ const matchesActivity = (filter: BoardActivityFilter, task: TaskView): boolean =
   }
 };
 
-const matchesPr = (filter: BoardPrStateFilter, task: TaskView): boolean => {
-  const prs = task.links.prs;
-  switch (filter) {
-    case 'none':
-      return prs.length === 0;
-    case 'draft':
-      return prs.some(pr => pr.state === 'open' && pr.draft);
-    case 'open':
-      return prs.some(pr => pr.state === 'open' && !pr.draft);
-    case 'ci_red':
-      return prs.some(pr => pr.state === 'open' && pr.checks === 'failing');
-    case 'merged':
-      return prs.some(pr => pr.state === 'merged');
-    case 'released':
-      return task.shippedIn !== null;
-  }
-};
-
 /**
  * Whether a task the daemon just sent belongs in a read made with this query. A live update re-reads one
  * task, not the board, so the page must decide for itself whether that task still belongs to the view; it
@@ -448,7 +431,7 @@ export const taskMatchesQuery = (task: TaskView, laneSet: LaneSet | null, query:
   if (category === null && query.state !== 'all' && (task.dropped !== null) !== (query.state === 'dropped')) {
     return false;
   }
-  if (query.pr !== null && !matchesPr(query.pr, task)) return false;
+  if (query.pr !== null && !matchesPrState(query.pr, livePrs(task))) return false;
   return query.activity === null || matchesActivity(query.activity, task);
 };
 

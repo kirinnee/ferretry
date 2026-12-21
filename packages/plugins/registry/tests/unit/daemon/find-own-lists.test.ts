@@ -35,6 +35,7 @@ const registries = async () =>
 
 const install = (itemId: string, version: number, over: Record<string, unknown> = {}) => ({
   provenance: {
+    source: 'registry',
     publisher: 'them',
     registryId: THEIRS,
     registryName: 'Theirs',
@@ -92,4 +93,13 @@ test('live install facts keep the newest version without reading a registry', ()
     installs: [install('x', 1), install('x', 3), install('x', 2)],
   } as unknown as RegistryInstallList);
   expect(facts).toEqual([{ match: `registry:${THEIRS}/x`, version: '3' }]);
+});
+
+test('public install facts mark only their exact list entry; a direct download invents no list', () => {
+  const publicOrigin = { source: 'public', revision: '2.3.4', find: { list: 'mcp', key: 'io.example/weather' } };
+  expect(
+    findInstalledFacts({
+      installs: [{ provenance: publicOrigin }, { provenance: { ...publicOrigin, find: undefined } }],
+    } as unknown as RegistryInstallList),
+  ).toEqual([{ match: 'public:mcp/io.example/weather', version: '2.3.4' }]);
 });

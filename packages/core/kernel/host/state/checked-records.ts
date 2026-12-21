@@ -29,7 +29,7 @@ export function checkedJsonlBytes<Shape>(
     if (shape.ok) records.push(shape.value);
     else unreadable += 1;
   }
-  return ok({ records, unreadable });
+  return ok({ records, unreadable, ...(scan.tornTail ? { tornTail: true as const } : {}) });
 }
 
 /** One bounded filesystem read also establishes absence, avoiding a separate version/read race. */

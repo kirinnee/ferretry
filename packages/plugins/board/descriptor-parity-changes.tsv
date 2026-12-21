@@ -5,3 +5,4 @@ route	POST /v1/board/tasks/:taskId/start	changed	5.0 adds the fleet configure ca
 tool	task_progress	added	new in 5.0: writes one task's progress (design §3.3)
 tool	card_progress	added	new in 5.0 as the first name of task_progress; kept as its old name on the same handler (O18)
 route	GET /v1/board/tasks/:taskId	changed	B3: the task read is held on the device (keep: true), so it no longer says noStore; the at-rest reason is written beside it in the manifest and in docs/security/held-board.md; it answers an etag over its body, and every write still reads the task itself, never the held copy
+route	GET /v1/board/history	added	new in 5.0 (E20b): what happened to tasks across a project or a topic, newest first, a page at a time; public tasks and structural events only

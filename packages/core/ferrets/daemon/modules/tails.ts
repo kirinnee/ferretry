@@ -1,10 +1,12 @@
 import type { BusPeer, BusRequestId } from '@ferretry/kernel/contract/bus';
+import { instantFromEpochMs } from '@ferretry/std';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
-import type { FerretId, HarnessKey } from '../../contract/index.ts';
+import type { FerretId, HarnessKey, RunnerLook } from '../../contract/index.ts';
 import type { TailApi } from '../../contract/ports/tail.port.ts';
 import type manifest from '../../manifest.ts';
 import type { TailsApi } from '../../tail/lib/api.ts';
 import { createTailDeliveryListener } from '../../tail/lib/delivery.ts';
+import { createLookSender, paneLookOf } from '../../tail/lib/looks.ts';
 import { createTailMirror } from '../../tail/lib/mirror.ts';
 import { createTailRoster } from '../../tail/lib/roster.ts';
 import { createTailSupervisor } from '../../tail/lib/supervisor.ts';
@@ -17,14 +19,22 @@ const TAIL_ROSTER_SWEEP_MS = 5_000;
 export interface TailsDeps {
   readonly kernel: Pick<DaemonContext<typeof manifest>['kernel'], 'clock' | 'hosted' | 'lifecycle'>;
   readonly registry: Pick<FerretRegistry, 'list' | 'get'>;
-  readonly harnessOf: (
-    key: HarnessKey,
-  ) => { readonly transcriptStamp?: (ferret: FerretId) => Promise<{ readonly file: string } | undefined> } | undefined;
+  readonly harnessOf: (key: HarnessKey) =>
+    | {
+        readonly tailFile?: (ferret: FerretId) => Promise<{ readonly file: string } | undefined>;
+        readonly transcriptStamp?: (ferret: FerretId) => Promise<{ readonly file: string } | undefined>;
+      }
+    | undefined;
 }
 
 export interface Tails {
   /** This ferret started, changed state or was handed a message: ask again which transcript it writes. */
   refresh(ferret: string): void;
+  /**
+   * The turn watch took this masked look at the ferret's pane: hand it to the ferret's tail (an unchanged screen is sent again
+   * only after 30 s; a look with no link, or for a ferret with no tail, is dropped). Never throws, never waits.
+   */
+  look(ferret: string, look: RunnerLook): void;
   /** What the ferrets port publishes of the mirror. */
   readonly port: Required<TailApi>;
 }
@@ -44,9 +54,10 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
         .map(ferret => ({ ferretId: ferret.id, harness: ferret.harness })),
     transcript: async ferret => {
       const record = registry.get(ferret as FerretId);
-      const stamp =
-        record === undefined ? undefined : await harnessOf(record.harness)?.transcriptStamp?.(ferret as FerretId);
-      return stamp?.file;
+      const harness = record === undefined ? undefined : harnessOf(record.harness);
+      // A harness that names its tail file apart from the live readout is asked that first; the rest name the file they prove.
+      const named = (harness?.tailFile ?? harness?.transcriptStamp)?.call(harness, ferret as FerretId);
+      return (await named)?.file;
     },
   });
   let requests = 0;
@@ -55,6 +66,15 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
     requests += 1;
     return `tails-${boot}-${requests}` as BusRequestId;
   };
+  const looks = createLookSender({
+    clock: kernel.clock,
+    newId,
+    attached: ferret => {
+      const item = roster.list().find(held => held.ferretId === ferret);
+      return item === undefined ? undefined : `${item.harness}\0${item.file}`;
+    },
+  });
+  const stopRoster = roster.onChange(() => looks.keep(new Set(roster.list().map(item => item.ferretId))));
   const mirror = createTailMirror({ newId, clock: kernel.clock });
   // A tail send: the Tail host announces an attempt and this puts it on the channel (the Mailbox registers how).
   const delivery = createTailDeliveryListener({ newId });
@@ -69,15 +89,21 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
     supervisor.onState(state);
     sweep.onState(state);
     delivery.onState(state, () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>);
+    looks.onState(state, () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>);
   });
   kernel.lifecycle.onStop(async () => {
     sweep.stop();
     stopState();
+    stopRoster();
     supervisor.stop();
     delivery.stop();
   });
   return {
     refresh: ferret => void roster.refreshFerret(ferret),
+    look: (ferret, look) => {
+      const pane = paneLookOf(look, instantFromEpochMs(kernel.clock.nowMs()));
+      if (pane !== undefined) looks.offer(ferret, pane);
+    },
     port: {
       tailFeed: mirror.feed,
       tailView: ferret => mirror.view(ferret),
