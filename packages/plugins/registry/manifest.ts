@@ -727,15 +727,13 @@ export default definePlugin({
         ],
       }),
       verb('registry public', {
-        summary: 'let anyone read and install this registry, or stop public sharing',
+        summary:
+          'stop public sharing ("off"); making a registry public ("on") needs a passkey, so it is done from the app',
         args: [
           { name: 'registry', help: 'the registry id or name' },
-          { name: 'state', help: 'on or off' },
+          { name: 'state', help: 'off stops public sharing; on only says to use the app, where the passkey is asked' },
         ],
-        options: [
-          { flag: '-y, --yes', help: 'make it public without another terminal question' },
-          { flag: '--json', help: 'print the response as JSON' },
-        ],
+        options: [{ flag: '--json', help: 'print the response as JSON' }],
       }),
       verb('registry link', {
         summary: 'copy the public link for a public registry',

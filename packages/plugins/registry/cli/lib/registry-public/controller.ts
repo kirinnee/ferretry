@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { OwnedRegistryList } from '../../../contract/wire/shared-registry-owner.ts';
 import type { RegistryPublicLink } from '../../../contract/wire/registry-public.ts';
 import { resolveRegistry } from '../registry/resolve.ts';
-import type { IRegistryOutput, IRegistryPrompt } from '../registry/ports.ts';
+import type { IRegistryOutput } from '../registry/ports.ts';
 
 interface PublicGateway {
   list(): Promise<Pick<OwnedRegistryList, 'registries'>>;
@@ -13,28 +13,24 @@ export class PublicRegistryController {
   constructor(
     private readonly gateway: PublicGateway,
     private readonly out: IRegistryOutput,
-    private readonly prompt: IRegistryPrompt,
-    private readonly interactive: boolean,
   ) {}
 
-  async public(registry: string, state: string, options: { yes?: boolean; json?: boolean }): Promise<void> {
+  /**
+   * Turning public sharing OFF narrows access and works from here. Turning it ON outlasts any one login, so the
+   * daemon always wants a fresh passkey for it — which a terminal cannot give, whatever token it holds (the host's
+   * admin token included). So this says plainly where to do it and sends nothing.
+   */
+  async public(registry: string, state: string, options: { json?: boolean }): Promise<void> {
     const parsed = z.enum(['on', 'off']).safeParse(state);
     if (!parsed.success) throw new Error('Choose on or off.');
     const found = resolveRegistry((await this.gateway.list()).registries, registry);
-    if (parsed.data === 'on' && options.yes !== true) {
-      if (!this.interactive) throw new Error('Pass --yes to make this registry public.');
-      const answer = await this.prompt.ask(
-        `Anyone can read and install ${found.name}. Code plugins stay members only. Copies already taken stay. Make it public? [y/N]`,
+    if (parsed.data === 'on')
+      throw new Error(
+        `Making ${found.name} public needs a fresh passkey confirmation, which a terminal cannot give. Do it from the app: Registries › ${found.name} › Public. Nothing was changed.`,
       );
-      if (!/^(?:y|yes)$/iu.test(answer.trim())) throw new Error('Cancelled. Nothing was changed.');
-    }
-    const value = await this.gateway.setVisibility(found.id, parsed.data === 'on' ? 'public' : 'members');
+    const value = await this.gateway.setVisibility(found.id, 'members');
     this.out.success(
-      options.json
-        ? JSON.stringify(value, null, 2)
-        : parsed.data === 'on'
-          ? 'Anyone can read and install this registry. Code plugins stay members only.'
-          : 'Public sharing stopped. Copies already taken stay.',
+      options.json ? JSON.stringify(value, null, 2) : 'Public sharing stopped. Copies already taken stay.',
     );
   }
 

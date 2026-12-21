@@ -42,6 +42,19 @@ class MemoryDeviceMode implements SessionMode {
   }
 }
 
+/** A `guest` mode that admits the one public registry named `public`. */
+class PublicGuestMode implements SessionMode {
+  readonly principalKind = 'guest' as const;
+  async admit(proof: ModeProof) {
+    return (proof.body as { registryId: string }).registryId === 'public'
+      ? { holder: 'guest:public' as HolderId }
+      : undefined;
+  }
+  watch(): () => void {
+    return () => undefined;
+  }
+}
+
 /** Let every pending seal, open and dispatch settle. */
 export async function settle(rounds = 30): Promise<void> {
   for (let round = 0; round < rounds; round += 1) await new Promise(resolve => setImmediate(resolve));
@@ -52,15 +65,18 @@ export interface RealSessionLayer {
   readonly daemonId: string;
   /** Pairs a device with the mode, then runs hs1 → hs2 and a signed `auth` record over `link`, as a browser would. */
   proveDevice(link: CarrierLink, sessionId: SessionId): Promise<void>;
+  /** Runs hs1 → hs2 and sends the sealed keyless `guest` claim for registry `public` over `link`, as a browser would. */
+  claimGuest(link: CarrierLink, sessionId: SessionId): Promise<void>;
 }
 
 export async function realSessionLayer(): Promise<RealSessionLayer> {
   const identity = await testIdentity();
   const device = new MemoryDeviceMode();
+  const guestMode = new PublicGuestMode();
   const layer = createSessionLayer({
     crypto: sessionCrypto,
     identity: identity.key,
-    modes: key => (key === 'device' ? device : undefined),
+    modes: key => (key === 'device' ? device : key === 'guest' ? guestMode : undefined),
     dispatch: async request => jsonResponse({ path: request.path }),
     sockets: { upgrade: async () => ({ outcome: 'unclaimed' }), reauthorize: () => true },
     // Timers never fire: no deadline, lease or renewal interferes with the admission under test.
@@ -107,7 +123,39 @@ export async function realSessionLayer(): Promise<RealSessionLayer> {
       throw new Error(`the device proof was not accepted: ${layer.report().lastRefusal ?? 'no refusal reported'}`);
     await settle();
   };
-  return { layer, daemonId: identity.daemonId, proveDevice };
+  const claimGuest = async (link: CarrierLink, sessionId: SessionId): Promise<void> => {
+    const appSession = toBase64Url(sessionCrypto.randomBytes(16));
+    const pending = await startClientHandshake(sessionCrypto, sessionId, identity.daemonId);
+    link.inbound(
+      encodeFrame({
+        kind: FRAME_KINDS.handshake,
+        sessionId,
+        sequence: 0,
+        payload: utf8Bytes(JSON.stringify(pending.hello)),
+      }),
+    );
+    const daemonHello = decodeDaemonHello(await nextHandshake(link));
+    if (daemonHello === null) throw new Error('the daemon hello is unreadable');
+    const done = await completeClientHandshake(sessionCrypto, pending, daemonHello);
+    if (!done.ok) throw new Error(done.reason);
+    const sealed = await sealRecord(
+      sessionCrypto,
+      openChannel(sessionId, done.keys, 'client'),
+      utf8Bytes(JSON.stringify({ t: 'guest', protocol: SESSION_PROTOCOL_ID, registryId: 'public', appSession })),
+    );
+    if (!sealed.ok) throw new Error(sealed.reason);
+    const before = layer.report().preCredential;
+    link.inbound(encodeFrame(sealed.frame));
+    // The claim is opened with real WebCrypto: wait for the session to leave the pre-credential set (seated) or end (refused).
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      if (layer.report().preCredential < before) break;
+      const next = link.outbound.next();
+      if (next !== undefined && 'code' in next) break;
+    }
+    await settle();
+  };
+  return { layer, daemonId: identity.daemonId, proveDevice, claimGuest };
 }
 
 /** Pulls from the browser's side of `link` until the daemon's handshake frame arrives. */

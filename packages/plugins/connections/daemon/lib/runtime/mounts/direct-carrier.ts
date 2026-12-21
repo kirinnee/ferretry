@@ -23,6 +23,10 @@
  * at most {@link MAX_DIRECT_GUESTS_PER_PEER} per address (a newer one ends the peer's oldest), its upgrade moved off the
  * shared per-address budget onto a guest budget of the same size, and the OLDEST guest ended before a full carrier
  * refuses a newcomer. So a paired device or member behind the same NAT or proxy as guests is never refused for them.
+ * The mode is only known from the session's first sealed record, so an upgrade is charged to the shared window first —
+ * and the guest claim then checks the GUEST window BEFORE anything else: a guest the guest budget refuses gets that
+ * shared charge REFUNDED (the device window is left exactly as it was) and is charged to a third, per-address
+ * refused-guest window instead, whose size is the one bound on what refused guest handshakes can cost.
  * (Every per-address bound keys by the address's network: an IPv6 /64 is one address, as on the tunnel.)
  *
  * A SLOT IS TAKEN WHEN THE UPGRADE IS ADMITTED, not when the socket attaches. Counting at attach let a
@@ -39,6 +43,7 @@
 import { ApiError } from '@ferretry/kernel/contract';
 import type { Arrival, CarrierKey, SocketRoute } from '@ferretry/kernel/contract';
 import {
+  DIRECT_REFUSED_GUESTS_PER_PEER,
   DIRECT_UPGRADE_WINDOW_MS,
   DIRECT_UPGRADES_PER_PEER,
   type DirectCarrierDependencies,
@@ -124,6 +129,16 @@ function boundedRoute(deps: DirectCarrierDependencies, carrier: CarrierKey): Soc
   const peers = new Map<string, PeerWindow>();
   /** The upgrades that turned out to be guests, kept apart so guest churn never spends a device's budget. */
   const guestPeers = new Map<string, PeerWindow>();
+  /** The guest handshakes a guest budget refused, kept on their own so a refusal never spends a device's budget. */
+  const refusedGuestPeers = new Map<string, PeerWindow>();
+  const mayRefuse = (peer: string, now: number): boolean => {
+    const window = refusedGuestPeers.get(peer);
+    return (
+      window === undefined ||
+      now - window.startedAtMs >= DIRECT_UPGRADE_WINDOW_MS ||
+      window.upgrades < DIRECT_REFUSED_GUESTS_PER_PEER
+    );
+  };
 
   /** Whether this peer may make one more upgrade in its window. Asking spends nothing. */
   const mayUpgrade = (windows: Map<string, PeerWindow>, peer: string, now: number): boolean => {
@@ -198,23 +213,30 @@ function boundedRoute(deps: DirectCarrierDependencies, carrier: CarrierKey): Soc
   };
 
   /**
-   * A guest's claim arrived, BEFORE the kernel does any guest admission work or seats it. A peer whose guest budget is
-   * spent is refused here — its socket ended, its arrival charge KEPT (a refused guest earns no refund, so refused
-   * handshakes stay bounded by the shared budget) and nobody seated. An allowed one leaves the unproven count, its
-   * upgrade moves off the shared budget onto the guest budget, and a peer holding more guests than it may has its
-   * oldest one ended.
+   * A guest's claim arrived, BEFORE the kernel does any guest admission work or seats it. The guest budget is checked
+   * FIRST. A peer whose guest budget is spent is refused here — its socket ended, nobody seated, the shared arrival
+   * charge it took at the upgrade REFUNDED (a refused guest never spends what a device behind the same address needs) and
+   * the refusal counted against the address's own refused-guest window, which is what bounds the cost of refused
+   * handshakes. An allowed one leaves the unproven count, its upgrade moves off the shared budget onto the guest budget,
+   * and a peer holding more guests than it may has its oldest one ended.
    */
   const becomeGuest = (reservation: Reservation): boolean => {
     if (reservation.released) return false;
     if (reservation.guest) return true;
     const now = deps.clock.now();
+    const refundShared = (): void => {
+      if (reservation.charged !== undefined && reservation.charged.upgrades > 0) reservation.charged.upgrades -= 1;
+      reservation.charged = undefined;
+    };
     if (reservation.bounded && !mayUpgrade(guestPeers, reservation.peer, now)) {
+      refundShared();
+      spend(refusedGuestPeers, reservation.peer, now);
       evict(reservation);
       return false;
     }
     leaveUnproven(reservation);
     reservation.guest = true;
-    if (reservation.charged !== undefined && reservation.charged.upgrades > 0) reservation.charged.upgrades -= 1;
+    refundShared();
     guests.push(reservation);
     if (!reservation.bounded) return true;
     guestsByPeer.set(reservation.peer, (guestsByPeer.get(reservation.peer) ?? 0) + 1);
@@ -276,6 +298,13 @@ function boundedRoute(deps: DirectCarrierDependencies, carrier: CarrierKey): Soc
         throw new ApiError(429, 'this address already has sessions waiting to prove a device', 'rendezvous_busy');
       if (live >= MAX_DIRECT_SESSIONS && unproven.length === 0 && guests.length === 0)
         throw new ApiError(429, 'this daemon is carrying as many direct sessions as it allows', 'rendezvous_busy');
+      // Guest handshakes the guest budget refused were refunded the shared charge; the address pays for them here.
+      if (bounded && !mayRefuse(peer, now))
+        throw new ApiError(
+          429,
+          'too many refused public-registry sessions from this address; wait a minute',
+          'rendezvous_busy',
+        );
       if (!peerMayUpgrade(peer, now))
         throw new ApiError(429, 'too many direct sessions from this address; wait a minute', 'rendezvous_busy');
       // Admitted. Only now is the peer's budget spent and room made.

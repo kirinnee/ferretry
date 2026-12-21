@@ -74,6 +74,23 @@ it('asks for a fresh publish-registry proof for sharing.configure, spends it onc
   ).toBe(200);
   expect(r.changes).toEqual([`${ID}:public`, `${ID}:members`]);
 });
+it('refuses publication from a caller with no passkey proof at all — no governance, no bypass — and still turns it off', async () => {
+  const r = rig();
+  const params = { id: ID };
+  const refused = await callRoute(r.routes, 'PUT', '/v1/registries/:id/visibility', {
+    params,
+    body: { visibility: 'public' },
+  });
+  expect(status(refused)).toBe(403);
+  expect(bodyOf(refused)).toMatchObject({ code: 'grant_step_up_required', demand: { act: 'publish-registry' } });
+  expect(r.changes).toEqual([]);
+  expect(
+    status(
+      await callRoute(r.routes, 'PUT', '/v1/registries/:id/visibility', { params, body: { visibility: 'members' } }),
+    ),
+  ).toBe(200);
+  expect(r.changes).toEqual([`${ID}:members`]);
+});
 it('refuses agents and invalid ids, and only returns a code-free public link while public', async () => {
   const r = rig();
   const params = { id: ID };
@@ -95,7 +112,11 @@ it('refuses agents and invalid ids, and only returns a code-free public link whi
       }),
     ),
   ).toBe(404);
-  await callRoute(r.routes, 'PUT', '/v1/registries/:id/visibility', { params, body: { visibility: 'public' } });
+  await callRoute(r.routes, 'PUT', '/v1/registries/:id/visibility', {
+    params,
+    body: { visibility: 'public' },
+    proof: () => true,
+  });
   const answer = bodyOf(await callRoute(r.routes, 'GET', '/v1/registries/:id/public-link', { params })) as {
     link: string;
     notice: string;
@@ -138,7 +159,7 @@ it('preserves domain refusals', async () => {
     },
     target: () => ({ kind: 'unavailable', reason: 'No carrier.' }),
   });
-  const call = { params: { id: ID }, body: { visibility: 'public' } };
+  const call = { params: { id: ID }, body: { visibility: 'public' }, proof: () => true };
   expect(status(await callRoute(routes, 'PUT', '/v1/registries/:id/visibility', call))).toBe(404);
   missing = false;
   expect(status(await callRoute(routes, 'PUT', '/v1/registries/:id/visibility', call))).toBe(200);

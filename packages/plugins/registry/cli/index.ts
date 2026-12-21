@@ -63,12 +63,7 @@ export default implementCli(manifest, {
       terminal.interactive,
       workingDirectory(),
     );
-    const publicRegistries = new PublicRegistryController(
-      new ClientPublicRegistryGateway(ctx.client),
-      terminal.out,
-      terminal.prompt,
-      terminal.interactive,
-    );
+    const publicRegistries = new PublicRegistryController(new ClientPublicRegistryGateway(ctx.client), terminal.out);
     const installs = new RegistryInstallController({
       gateway: new ClientRegistryInstallGateway(ctx.client),
       files: terminal.reader,
@@ -153,9 +148,9 @@ export default implementCli(manifest, {
         }),
         'registry public': verb(
           2,
-          'registry public <registry> on|off [--yes]',
+          'registry public <registry> on|off [--json]',
           async ([registry, state], invocation) => {
-            await publicRegistries.public(String(registry), String(state), confirmed(invocation));
+            await publicRegistries.public(String(registry), String(state), json(invocation));
           },
         ),
         'registry link': verb(1, 'registry link <registry>', async ([registry], invocation) => {

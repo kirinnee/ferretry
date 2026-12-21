@@ -8,6 +8,7 @@ import type { ApiRequest, SocketDownstream, SocketHandler } from '@ferretry/kern
 import { realSessionLayer } from '../../support/kernel-layer.ts';
 import { openKernelSession } from '../../../daemon/index.ts';
 import {
+  DIRECT_REFUSED_GUESTS_PER_PEER,
   DIRECT_UPGRADES_PER_PEER,
   EVICTED_REASON,
   MAX_DIRECT_GUESTS_PER_PEER,
@@ -135,13 +136,17 @@ describe('guests on the direct and tunnel carriers', () => {
     route.stop();
   });
 
-  test('a refused guest keeps the shared arrival charge, so refused handshakes stay bounded', async () => {
+  test('a refused guest gets the shared arrival charge back and pays a bounded refused-guest window instead', async () => {
     const { route, arrive } = await rig();
     const nat = '203.0.113.9';
     for (let index = 0; index < DIRECT_UPGRADES_PER_PEER; index += 1) (await arrive(nat)).becomeGuest?.();
-    // Each of these is refused as a guest, and none gives its arrival charge back.
-    for (let index = 0; index < DIRECT_UPGRADES_PER_PEER; index += 1)
-      expect((await arrive(nat)).becomeGuest?.()).toBe(false);
+    // Each of these is refused as a guest; the shared (device) window is left exactly as it was.
+    for (let index = 0; index < DIRECT_REFUSED_GUESTS_PER_PEER; index += 1) {
+      const over = await arrive(nat);
+      expect(over.becomeGuest?.()).toBe(false);
+      expect(over.closed).toEqual({ code: 4429, reason: EVICTED_REASON });
+    }
+    // ... until the address's refused-guest budget is spent: then it is refused at the door, which is the bound.
     await expect(arrive(nat)).rejects.toMatchObject({ status: 429 });
     route.stop();
   });

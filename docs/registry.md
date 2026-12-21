@@ -1194,8 +1194,14 @@ Public means anyone can read and install the registry. No code or sign-in is nee
 Code plugins are never offered through public sharing. Making a registry public does not publish it in a marketplace.
 
 The owner makes a registry first, then turns on public sharing. `PUT /v1/registries/:id/visibility`
-accepts `{ visibility: 'public' | 'members' }`. A governed device needs a fresh passkey for
-`publish-registry`, claimed once. Turning public sharing off asks for no new passkey.
+accepts `{ visibility: 'public' | 'members' }`. **Making a registry public ALWAYS takes a fresh passkey for
+`publish-registry`, claimed once, whoever arrives** (owner rule: an act that outlasts one login always needs a fresh
+passkey, as Secrets' reveal does). There is no bypass: the host's admin token holds no device and so can never hold the
+proof, and a ferret's credential is refused outright — both are answered `403`, and only a governed device that holds
+`sharing.configure` and just proved `publish-registry` can publish, once (the proof is spent by the claim and does not
+buy a second publication). Turning public sharing off narrows access, so the proof is not asked for it — from the
+host's admin token or a device — though Gate's ordinary unlock and `sharing.configure` checks still apply before the
+handler runs.
 Creating or patching a registry with `visibility: 'public'` is refused: use the visibility action.
 The visibility route needs `sharing.configure` (a device with only `sharing.use` is refused, public or private);
 copying the link needs `sharing.use`. A ferret cannot change public access or copy its link. The security log
@@ -1219,14 +1225,21 @@ use member passkeys or reach the main API. Members cannot use guest routes.
 
 **A stranger cannot crowd out the owner or the members on this machine.** Guests have a pool of their own on each
 carrier: at most 4 at once on the direct and tunnel carriers and 2 on the relay. A newer guest ends the oldest. A guest
-is never reported as proved, so its socket stays evictable. The direct and tunnel carriers decide a guest's budget
-**before** the kernel does any guest admission work or seats it: an address whose guest budget is spent is closed right
-there, keeps the shared arrival charge it already spent (a refused guest earns no refund, so refused handshakes stay
-bounded) and displaces no seated guest. A guest the carrier lets through is held on its own bounds instead of the
+is never reported as proved, so its socket stays evictable. A socket's mode is only known from its first sealed record,
+so the direct and tunnel carriers charge an upgrade to the shared per-address window first — and the guest claim then
+checks the **guest window FIRST**, before the kernel does any guest admission work or seats it. An address whose guest
+budget is spent is closed right there, **refunded the shared charge** (the shared window a paired device or a member uses is
+left exactly as it was) and charged to a third window of its own instead: at most 120 refused guest handshakes an address
+may have in a minute, after which its further upgrades are refused at the door. That third window is the one bound on
+what refused guest handshakes cost, and it is the declared residual: an attacker who spends 30 guest and 120 refused
+handshakes in one minute from one address (or IPv6 /64) can still make that address's next upgrade `429` for the
+rest of the minute — about five times the work the old shared window asked, and still bounded. A refused guest displaces no
+seated guest _at admission_: the carrier-wide check that runs before the kernel seats a guest can already have ended
+the oldest guest if the carrier was full when the upgrade arrived. A guest the carrier lets through is held on its own bounds instead of the
 unproven ones: at most 2 per address (a third ends that address's oldest), its upgrade counted against a guest budget of
-its own and not the shared per-address budget, and the oldest guest ended before a full carrier refuses a newcomer. So a paired device or a member behind the same NAT or
-proxy as guests is still let in. Every per-address bound keys an IPv6 address by its /64, on the direct carrier as on
-the tunnel. A guest session ends after 30 seconds with no request and after 2 minutes at most; it cannot renew, and
+its own and not the shared per-address budget, and the oldest guest ended before a full carrier refuses a newcomer. So a
+paired device or a member behind the same NAT or proxy as guests is still let in, whether the guests are within their
+budget or not. Every per-address bound keys an IPv6 address by its /64, on the direct carrier as on the tunnel. A guest session ends after 30 seconds with no request and after 2 minutes at most; it cannot renew, and
 the app opens a new one when it needs one.
 
 **Declared gap: the hosted relay cannot tell a guest from anyone else.** The relay worker assigns a slot and charges its
@@ -1273,8 +1286,9 @@ Turning public sharing off or deleting the registry ends its live guest sessions
 Copies already taken stay. Installing still uses the installer's ordinary review, safety signals and
 public wait; public access gives no permission to install on another machine.
 
-At the terminal: `fy registry public <registry> on|off [--yes]` and `fy registry link <registry>`.
-The first asks before making it public; off asks nothing. `fy registry ls` shows visibility.
+At the terminal: `fy registry public <registry> off` and `fy registry link <registry>`. `fy registry public <registry> on`
+sends nothing: a terminal cannot give the fresh passkey that publishing always needs, so it says to make the registry
+public from the app (Registries › the registry › Public). Off asks nothing. `fy registry ls` shows visibility.
 
 ## Members (phase 2)
 

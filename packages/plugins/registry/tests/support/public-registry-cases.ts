@@ -1,12 +1,55 @@
 import { expect } from 'bun:test';
+import { STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { registriesFixture, makeRegistry } from './daemon-host.ts';
+
+const device = { kind: 'device', holder: `fy_device_id_${'D'.repeat(22)}` } as const;
+type Fixture = Awaited<ReturnType<typeof registriesFixture>>;
+
+/**
+ * Publishing is the only act the host's admin token can NOT do: a governed device holding a fresh, single-use
+ * `publish-registry` proof does it, exactly as the app does.
+ */
+export async function publish(fx: Fixture, id: string, visibility: 'public' | 'members' = 'public') {
+  fx.callers.device.stepUp = true;
+  fx.callers.fresh.add(STEP_UP_ACTS.publishRegistry);
+  return await fx.host.request('PUT', `/v1/registries/${id}/visibility`, { as: device, body: { visibility } });
+}
 
 export async function publicRegistryRoundTrip(): Promise<void> {
   const fx = await registriesFixture();
   const id = await makeRegistry(fx, 'Public skills');
   const second = await makeRegistry(fx, 'Private skills');
-  const on = await fx.host.request('PUT', `/v1/registries/${id}/visibility`, { body: { visibility: 'public' } });
-  expect(on.status).toBe(200);
+  // Through the real daemon route: the host admin token and a ferret are refused, and nothing opens.
+  const refusedAdmin = await fx.host.request('PUT', `/v1/registries/${id}/visibility`, {
+    body: { visibility: 'public' },
+  });
+  expect(refusedAdmin.status).toBe(403);
+  expect(refusedAdmin.json<{ code: string }>().code).toBe('grant_step_up_required');
+  const refusedFerret = await fx.host.request('PUT', `/v1/registries/${id}/visibility`, {
+    as: { kind: 'ferret', id: 'F1936' },
+    body: { visibility: 'public' },
+  });
+  expect(refusedFerret.status).toBe(403);
+  // A governed device holding sharing.configure but NO fresh proof is refused too.
+  fx.callers.device.stepUp = true;
+  const noProof = await fx.host.request('PUT', `/v1/registries/${id}/visibility`, {
+    as: device,
+    body: { visibility: 'public' },
+  });
+  expect(noProof.status).toBe(403);
+  expect(noProof.json<{ demand: { act: unknown } }>().demand.act).toEqual(
+    JSON.parse(JSON.stringify(STEP_UP_ACTS.publishRegistry)),
+  );
+  const closed = await fx.open().handshake();
+  await closed.send({ t: 'guest', protocol: 'ferretry-relay/2', registryId: id, appSession: 'A'.repeat(22) });
+  await closed.pump(() => closed.end !== undefined);
+  expect(closed.end?.code).toBe(4403);
+  // With the proof it publishes once; the proof is not reusable.
+  expect((await publish(fx, id)).status).toBe(200);
+  expect(
+    (await fx.host.request('PUT', `/v1/registries/${id}/visibility`, { as: device, body: { visibility: 'public' } }))
+      .status,
+  ).toBe(403);
   const link = await fx.host.request('GET', `/v1/registries/${id}/public-link`);
   expect(link.status).toBe(200);
   expect(link.json<{ link: string }>().link).toContain(`registry=${id}`);
@@ -53,7 +96,7 @@ export async function guestRouteSurfaceSweep(): Promise<void> {
   const { browser, joinWith, memberSession, mintShare, unlock } = await import('./daemon-host.ts');
   const fx = await registriesFixture();
   const id = await makeRegistry(fx, 'Public');
-  await fx.host.request('PUT', `/v1/registries/${id}/visibility`, { body: { visibility: 'public' } });
+  expect((await publish(fx, id)).status).toBe(200);
   const guest = await fx.open().handshake();
   await guest.send({ t: 'guest', protocol: 'ferretry-relay/2', registryId: id, appSession: 'A'.repeat(22) });
   await guest.pump(() => guest.records.length > 0);

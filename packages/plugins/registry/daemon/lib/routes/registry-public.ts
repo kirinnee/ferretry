@@ -13,6 +13,9 @@ import { memberFailure } from '../registry-members/shared-routes.ts';
 const SHARING_USE = { capability: CAPABILITIES.sharing, axis: 'use' } as const;
 /** Making a registry public, or private again, is the owner's setting: `sharing.configure`, not only `sharing.use`. */
 const SHARING_CONFIGURE = { capability: CAPABILITIES.sharing, axis: 'configure' } as const;
+/** Said to anyone refused: the CLI repeats it, so a person at a terminal learns where the passkey lives. */
+export const PUBLISH_NEEDS_PASSKEY =
+  'Making a registry public needs a fresh passkey confirmation. Do it from the app: Registries › the registry › Public.';
 function idOf(context: RouteContext): string {
   const id = SharedRegistryIdSchema.safeParse(decodeParameter(context.params.get('id') ?? ''));
   if (!id.success) throw new ApiError(404, 'there is no such registry', 'registry_unknown');
@@ -37,14 +40,14 @@ export function registryPublicRoutes(deps: {
         if (isAgentCaller(context)) throw new ApiError(403, 'The owner changes public sharing.', 'forbidden');
         const registryId = idOf(context);
         const { visibility } = await parseBody(context.request, RegistryVisibilityRequestSchema);
-        if (
-          visibility === 'public' &&
-          context.governance?.governed === true &&
-          context.claimFreshStepUp?.(STEP_UP_ACTS.publishRegistry) !== true
-        )
+        // Publishing outlasts any one login, so it ALWAYS takes the one-use `publish-registry` passkey proof, whoever
+        // arrives and however: there is no `governed === false` bypass. The host's admin token holds no device and so
+        // can never hold the proof — it is refused, and says to do this from the app. Going private again narrows
+        // access and asks for nothing.
+        if (visibility === 'public' && context.claimFreshStepUp?.(STEP_UP_ACTS.publishRegistry) !== true)
           return jsonResponse(
             {
-              error: 'Making a registry public needs a fresh passkey confirmation.',
+              error: PUBLISH_NEEDS_PASSKEY,
               code: STEP_UP_REQUIRED_CODE,
               demand: { ...SHARING_CONFIGURE, act: STEP_UP_ACTS.publishRegistry },
             },

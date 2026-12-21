@@ -34,6 +34,12 @@ export const DIRECT_UPGRADES_PER_PEER = 30;
 export const MAX_DIRECT_UNPROVEN_PER_PEER = 2;
 /** Admitted public-registry guests one remote address may hold at once; a newer guest ends its oldest. */
 export const MAX_DIRECT_GUESTS_PER_PEER = 2;
+/**
+ * Guest handshakes one address may have REFUSED by its guest budget in a window before its further upgrades are refused
+ * at the door. A refused guest refunds the shared upgrade charge (it must never spend what a device behind the same
+ * address needs), so this is what keeps a refused handshake's cost bounded: the address pays here instead.
+ */
+export const DIRECT_REFUSED_GUESTS_PER_PEER = 4 * DIRECT_UPGRADES_PER_PEER;
 export const EVICTED_REASON = 'too many sessions are awaiting a credential';
 export const DIRECT_UPGRADE_WINDOW_MS = 60_000;
 export interface DirectCarrierDependencies {
