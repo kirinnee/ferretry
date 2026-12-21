@@ -67,6 +67,7 @@ class Rig {
       hold: async (ferret, caller, what) => {
         this.held.push({ ferret, caller, what });
       },
+      clientName: 'fy',
       newRequestId: () => `generated-${++this.ids}`,
       sleep: async ms => {
         this.slept.push(ms);
@@ -244,7 +245,8 @@ describe('FerretSettingsService.change', () => {
       ...ports,
       control: async (...args) => {
         calls += 1;
-        if (calls === 2) throw new RuntimeControlError('busy', 'busy');
+        // The effort finds the pane busy, and so does the second look right after it is put back.
+        if (calls === 2 || calls === 3) throw new RuntimeControlError('busy', 'busy');
         await control(...args);
       },
     });
@@ -370,7 +372,12 @@ describe('FerretSettingsService: review round 1', () => {
       rig.busy = false;
       rig.refuse.set('model', new RuntimeControlError('refused', 'forbidden'));
       await service.turnEnded(SELF);
-      expect(rig.rows().map(row => [row.event, row.data.by])).toEqual([['control.settings_failed', 'f1']]);
+      // The model failed as the ferret that asked for it; the effort behind it is dropped, as the person that asked for it.
+      expect(rig.rows().map(row => [row.event, row.data.by])).toEqual([
+        ['control.settings_failed', 'f1'],
+        ['control.settings_failed', 'a person'],
+      ]);
+      expect(rig.controlled).toEqual([]);
     });
   });
 
@@ -481,8 +488,9 @@ describe('FerretSettingsService: review round 1', () => {
       expect(rig.checked).toEqual([{ action: 'model', model: 'haiku' }]);
       rig.checked.length = 0;
       await service.change(SELF, 'f1', { effort: 'high' }, 'r2');
-      // A model is already waiting, so this effort is not read against the model in force either.
-      expect(rig.checked).toEqual([]);
+      // A model is already waiting, so this effort is not read against the model in force: the waiting model stands in, which
+      // still asks whether this caller may touch the ferret.
+      expect(rig.checked).toEqual([{ action: 'model', model: 'haiku' }]);
     });
 
     it('an effort alone is asked of the model in force', async () => {
@@ -525,6 +533,19 @@ describe('FerretSettingsService: review round 1', () => {
           data: { by: 'f1', outcome: 'applied', change: { effort: 'low' } },
         },
       ]);
+    });
+
+    it('a history that cannot be written is warned about and never fails the change', async () => {
+      const ports = rig.ports();
+      service = new FerretSettingsService({
+        ...ports,
+        journal: async () => {
+          throw new Error('the journal is not writable');
+        },
+      });
+      const receipt = await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+      expect(receipt.outcome).toBe('applied');
+      expect(rig.warned).toEqual(['a ferret settings request could not be journalled']);
     });
 
     it('a held ask is recorded as held', async () => {

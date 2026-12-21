@@ -119,12 +119,3 @@ test('a Warden is refused on the tool, and reaches nothing: it is no unscoped ca
   expect(refused.text).not.toContain('cannot have its model, effort or fast mode changed');
   await host.stop();
 });
-
-test('a Warden whose call reaches the handler is still refused there (lineage always applies)', async () => {
-  const host = await boot();
-  const refused = await host.tool('ferret_settings', { model: 'haiku', ferret: 'f2' }, { as: warden() });
-  expect(refused.isError).toBe(true);
-  expect(refused.text).toContain('Warden');
-  expect(refused.text).not.toContain('cannot have its model, effort or fast mode changed');
-  await host.stop();
-});

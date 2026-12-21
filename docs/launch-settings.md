@@ -30,7 +30,9 @@ runtime, or whose runtime serves no model, answers `503 runtime_catalog_unavaila
 
 A ferret may change **its own** model, thinking effort and fast mode — or a helper's — with the `ferret_settings` tool, or
 at a shell with the verbs below. Each is one change through the same runtime control as the browser's chips (above), so
-**who may touch whom is unchanged**: a ferret reaches itself and its helpers, never its lead; a person reaches any.
+**who may touch whom is unchanged**: a ferret reaches itself and its helpers, never its lead; a person reaches any. The
+tool is admitted exactly as the route is (`operator` on `fleet.configure`): **a Warden is refused on both**, and a Warden is
+never read as a person.
 
 | Verb                                         | Changes                                         |
 | -------------------------------------------- | ----------------------------------------------- |
@@ -42,24 +44,46 @@ at a shell with the verbs below. Each is one change through the same runtime con
 The `ferret_settings` tool takes `{ model?, effort?, fast?, ferret? }` and runs the very same change, so a ferret and a
 person get one behaviour. "Thinking" is the effort: the levels a model takes are its harness's own catalog's.
 
-**When it applies.** An idle ferret applies it now. A ferret that asks **from inside its own turn** (the usual case: its pane
-is busy) is **never refused as busy**: the change is **queued and applied the moment that turn ends** — on the ferret's
-`working → idle` change, as the same caller, so the same reach is asked again — and the receipt says _"It applies after
-this turn."_ Asking twice before the turn ends folds into one change per kind (the later model wins); a turn the turn
-watch reports twice applies it once, with one `control.settings_applied` row in the ferret's journal. If the pane is not at
-its prompt yet when the turn ends it is looked at again a few times (1 s apart) and then kept for the next turn end. A
-ferret that stops loses its queue (the queue is in the daemon's memory, not on disk).
+**Model and effort.** A model and an effort are two controls where the harness takes them one at a time (**Claude**: the
+model first, then the effort, never one combined control, which Claude refuses) and one picker drive where it takes both
+(**Codex**, whose effort has no command of its own: an effort alone is refused in Codex's words unless the model has an
+effort to target, so name the model with it). The effort is judged against the model it is switched to, not the one in force.
+**A model and fast mode in one request are refused** with a sentence, because fast mode is judged against the model then in
+force: change the model, then ask for fast mode.
+
+**When it applies.** The change is **written to the ferret's queue first**, then applied if its pane will take it: an idle
+ferret applies it now, and a ferret that asks **from inside its own turn** (the usual case: its pane is busy) is **never
+refused as busy** — the rest stays queued and is applied the moment that turn ends (the ferret's `idle` change), and the
+receipt says _"It applies after this turn."_ Queue first, apply second, and an apply that finds the pane busy puts the rest
+back and looks once more, so a turn that ends at any moment in between cannot strand a change. **Every control keeps the
+caller that asked for it** — it is applied, authorised and journalled as that caller, so a later ask by somebody else never lends
+its authority to an earlier one. Asking twice before the turn ends folds into one control per kind (the later one wins, with
+its own caller); a turn the turn watch reports twice applies it once, with one `control.settings_applied` row per caller in
+the ferret's journal. If the pane is not at its prompt yet when the turn ends it is looked at again a few times (1 s apart)
+and then kept for the next turn end. A ferret that stops loses its queue (the queue is in the daemon's memory, not on disk).
+
+**Fast mode on is the owner's.** Turning fast mode **off** is the ferret's own. Turning it **on** spends more, and the harness
+keeps the switch in the login's own settings (see [fast-mode.md](fast-mode.md): a live `/fast` rewrites it), so a ferret
+started later on that login inherits it; the harness has no session-local fast switch. A ferret's ask is therefore **held**:
+nothing is typed, the receipt is `held` and says so in one sentence, the owner gets an agenda notice about the ferret, and
+**the owner's own `fy ferret fast on --ferret <id>` is the confirmation** (a person is never held). The rest of the same
+change goes ahead. Held asks are checked first, so a model with no fast mode is still refused in the harness's words.
 
 **Refusals use the harness's own words.** A model the runtime does not serve, a level the model does not take, a fast mode
 it does not have: refused `422 runtime_control_unsupported` with the catalog's reason, `fy` exits non-zero and the tool
 answers an error — and it is refused **before** it is queued, so a queued change is one that can be applied. A change that
-is refused at the turn end (the picker did not take it) is journalled as `control.settings_failed` and logged.
+is refused at the turn end (the picker did not take it) is journalled as `control.settings_failed` and logged, as the caller
+that asked for it; what was behind it is dropped, never typed on.
 
-**Audit.** Each request — applied or queued — is one `fleet.configured:ferret-settings` row (the ferret, the caller; names and
-ids only), whichever door it came through.
+**Audit.** Each request — applied, queued or held — is one `fleet.configured:ferret-settings` row, whichever door it came
+through, and one `control.settings_requested` row in the **target ferret's** own history naming the caller, the outcome and
+the change (the tool's audit row has no field for the target ferret).
 
 **Claude's "Switch model?" confirm.** Claude asks it after a switch it did not type itself. The startup-screens path answers it
-(`HarnessQuirkService.afterInject` → `Runner.answerModelSwitch`, PR 4014), so no dialog is left for a person; until that lands on the base the dialog waits for one.
+(`HarnessQuirkService.afterInject` → `Runner.answerModelSwitch`, PR 4014 — the same train-16 node), so no dialog is left for
+a person. **Until that lands on the base, a model switch here that leaves the pane at the confirmation fails with a sentence**
+that names it, and types nothing more into it (the effort behind it is dropped): press Enter in the ferret's pane, or switch the model
+from the app.
 
 ## On restart
 

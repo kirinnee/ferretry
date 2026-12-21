@@ -31,6 +31,7 @@ import {
   type RuntimeSwitchPane,
 } from '../../../../contract/index.ts';
 import type { ClockPort, SerialExecutor } from '../../ports.ts';
+import { byRecordedHarness } from '../../../../contract/records.ts';
 import { parseSessionId, type SessionId } from '../../session-id.ts';
 import type { SessionEffectLedger } from '../effects/types.ts';
 import type { CodexRuntimeCatalogCache, HarnessRuntimeCatalogs, PickerSleeper } from '../peers/harness.ts';
@@ -68,6 +69,9 @@ export interface FerretRuntimeControlDeps {
   /** The CLI a quarantined session tells a human to type. */
   readonly clientName: string;
 }
+
+/** The title Claude puts over the confirmation it asks after a model switch it did not type itself. */
+const MODEL_CONFIRMATION = /Switch model\?/u;
 
 /** A refusal the harness seam answered, as one sentence; the closed code only, never pane text. */
 function refusalSentence(failure: unknown): string {
@@ -221,6 +225,39 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
   async check(caller: FerretId | undefined, target: string, request: RuntimeControlRequest): Promise<void> {
     const { ferret, service } = await this.#open(caller, target);
     await this.#refused(async () => await service.check(ferret, request));
+  }
+
+  /**
+   * Whether this ferret's harness takes a model and its effort in ONE drive (Codex's picker does) rather than as a control
+   * each (Claude refuses the pair). A ferret that cannot be read, or a harness this does not know, is not asked to combine.
+   */
+  async takesEffortWithModel(ferret: FerretId): Promise<boolean> {
+    const view = await this.deps.view(parseSessionId(ferret));
+    if (view === undefined) return false;
+    try {
+      return byRecordedHarness(view.config.harness, { claude: () => false, codex: () => true });
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Whether the ferret's pane is parked at Claude's "Switch model?" confirmation, which Claude asks after a switch it did not
+   * type itself. Reads the screen and presses nothing; a pane that cannot be read says no (the change is judged by what the
+   * pane shows, never failed by a look). Reach is asked as for a control. PR 4014's startup-screens handler answers the
+   * dialog; until it is on this base, a person is the only one who can.
+   */
+  async modelConfirmOpen(caller: FerretId | undefined, target: string): Promise<boolean> {
+    const ferret = await this.deps.resolve(target);
+    if (ferret === undefined) return false;
+    const seam = await this.deps.seam(ferret, caller);
+    if (seam === undefined) return false;
+    try {
+      const frame = await ferretRuntimePane(seam, async () => undefined).observe();
+      return MODEL_CONFIRMATION.test(frame.visible);
+    } catch {
+      return false;
+    }
   }
 
   /** The service for one ferret, or the refusal that says why there is none. */

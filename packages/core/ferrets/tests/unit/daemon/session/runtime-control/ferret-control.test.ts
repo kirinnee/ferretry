@@ -596,6 +596,15 @@ describe('what a settings change asks of the harness beyond the control itself',
       should(await world({ claude: true }).control.takesEffortWithModel(FERRET)).equal(false);
     });
 
+    it('a harness this does not know is not asked to combine', async () => {
+      const w = world({ claude: true });
+      const unknown = new FerretRuntimeControl({
+        ...(w.control as unknown as { deps: FerretRuntimeControlDeps }).deps,
+        view: async () => ({ ...CLAUDE_VIEW(), config: { ...CLAUDE_VIEW().config, harness: 'some-other-harness' } }),
+      });
+      should(await unknown.takesEffortWithModel(FERRET)).equal(false);
+    });
+
     it('a ferret that cannot be read is not asked to combine', async () => {
       should(await world({ viewAnswer: 'missing' }).control.takesEffortWithModel(FERRET)).equal(false);
     });

@@ -78,5 +78,5 @@ agent without its permission mode. An owner's own `--settings` in `harnessFlags`
 - Claude's gate is the name rule above. A catalog entry's own `fast_mode` flag, which the CLI honours first
   when its server sends one, is not visible to the daemon; a wrong guess is answered by the CLI itself
   (`Fast mode unavailable: …`) and the switch stays unconfirmed.
-- No `fy` command switches model or effort on a running ferret today, so there is no fast flag to add
-  there; the running switch is the `runtime` route above.
+- `fy ferret fast on|off` and the `ferret_settings` tool switch it on a running ferret ([launch-settings.md](launch-settings.md#a-ferret-changes-its-own-settings)).
+  A ferret's own ask to turn it **on** is held for the owner, because the CLI saves the switch for the whole login.

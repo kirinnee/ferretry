@@ -933,7 +933,7 @@ const FERRET_SETTINGS_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'ferret_settings',
     description:
-      'Change your own model, thinking effort or fast mode. Name at least one. Asked mid-turn (the usual case) it is queued and applies when your turn ends; the answer says which. Refused, in the harness’s own words, if your model cannot do it. ferret: a helper’s id instead of yourself.',
+      'Change your own model, thinking effort or fast mode. Name at least one; a model and fast mode go in two requests. Asked mid-turn (the usual case) it is queued and applies when your turn ends; the answer says which. Turning fast mode on is the owner’s: it is held and they are told. Refused, in the harness’s own words, if your model cannot do it. ferret: a helper’s id instead of yourself.',
     inputSchema: object({
       model: {
         type: 'string',

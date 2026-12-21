@@ -30,13 +30,15 @@ export default fragment({
   ],
   agentTools: [
     tool('ferret_settings', {
-      minimum: 'authenticated',
+      // The route's own admission: an operator on fleet.configure. A Warden is neither, and a ferret is held to its lineage.
+      minimum: 'operator',
       caller: 'any',
+      capability: FLEET_CONFIGURE,
       audit: SETTINGS_CHANGED,
       guard: { none: 'the ferret id, a model name, an effort level and a fast switch; no pane text' },
       input: FerretSettingsToolInputSchema,
       summary:
-        'Change your own model, thinking effort or fast mode (or a helper’s, with ferret). Mid-turn it is queued and applies when your turn ends.',
+        'Change your own model, thinking effort or fast mode (or a helper’s, with ferret). Mid-turn it is queued and applies when your turn ends. Turning fast mode on is the owner’s: it is held and they are told.',
     }),
   ],
   cli: [

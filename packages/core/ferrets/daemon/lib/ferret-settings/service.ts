@@ -3,26 +3,44 @@
  *
  * THIS SERVICE ADDS ONE THING TO THE RUNTIME CONTROL: what to do when the ferret asking is in the middle of a turn. The
  * runtime control types `/model` into the ferret's pane and so refuses a busy one (`busy`) — right for a person at a
- * screen, wrong for a ferret that asks FROM INSIDE its own turn, whose pane is busy by definition. A busy refusal is
- * therefore QUEUED here, and the queue is applied when that turn ends (`turnEnded`, driven by the ferret's
- * `working → idle` change). The caller is told, in the receipt, that it "applies after this turn": it was neither refused
- * nor typed into a busy pane.
+ * screen, wrong for a ferret that asks FROM INSIDE its own turn, whose pane is busy by definition. A change is therefore
+ * written to a queue FIRST and then applied if the pane will take it; what the pane would not take stays queued and is
+ * applied when that turn ends (`turnEnded`, driven by the ferret's `working → idle` change). Queue first, apply second:
+ * a turn that ends at any moment in between finds the change waiting, and an apply that finds the pane busy looks once more
+ * after putting the rest back, so no end of a turn is ever missed.
  *
  * NO NEW AUTHORITY. Who may change whose ferret is the runtime control's own rule (a ferret reaches itself and its
- * helpers, never its lead; a person reaches any). It is asked at queue time (`check`) and asked again at apply time,
- * as the same caller, so a ferret that lost its reach in between applies nothing.
+ * helpers, never its lead; a person reaches any). It is asked when the change is made (`check`) and asked again when each
+ * control is applied, as the caller that asked for THAT control (a later ask never lends its caller to an earlier one), so
+ * a ferret that lost its reach in between applies nothing.
+ *
+ * SPEND IS THE OWNER'S. A ferret may turn fast mode OFF; turning it ON spends more, and the harness keeps it in the login's
+ * own settings for every ferret that starts on that login after it. The harness has no session-local fast switch, so a
+ * ferret's ask is HELD: nothing is typed, the owner is told, and the owner's own `fy ferret fast on` is the confirmation.
  *
  * REFUSALS ARE THE HARNESS'S OWN WORDS. A change the harness cannot express (a model it does not list, a level the model
  * does not take, a fast mode it does not have) is refused before it is queued, with the catalog's reason, so a queued
- * change is one that can be applied.
+ * change is one that can be applied. An effort or fast switch that follows a model change is judged when it is applied,
+ * against the model that is then in force, because that is the model it is for.
  */
 import { type FerretId, RuntimeControlError, type RuntimeControlRequest } from '../../../contract/index.ts';
 import type { FerretSettingsChange, FerretSettingsReceipt } from '../../../contract/ferret-settings.ts';
-import { changeOf, controlsOf, foldControl, type PlannedControl, wordsOf } from './plan.ts';
+import {
+  bundleRefusal,
+  changeOf,
+  controlsOf,
+  dependsOnModel,
+  foldControl,
+  heldSpend,
+  type PlannedControl,
+  wordsOf,
+} from './plan.ts';
 
 /** How often a turn end finds the pane not yet at its prompt and waits for it, and how long between looks. */
 export const TURN_END_ATTEMPTS = 5;
 export const TURN_END_RETRY_MS = 1_000;
+/** How long after a model switch the pane is given to put up a confirmation before it is looked at. */
+export const CONFIRM_LOOK_MS = 500;
 
 export interface FerretSettingsPorts {
   /** The ferret an id or a name addresses, or none. */
@@ -36,6 +54,12 @@ export interface FerretSettingsPorts {
   ) => Promise<unknown>;
   /** The same decision as `control`, without touching the pane: refuses what the harness cannot express. */
   readonly check: (caller: FerretId | undefined, target: FerretId, request: RuntimeControlRequest) => Promise<void>;
+  /** Whether the harness takes a model and its effort in one drive (Codex) rather than one control each (Claude). */
+  readonly combinesEffort: (ferret: FerretId) => Promise<boolean>;
+  /** Whether the ferret's pane is waiting at Claude's "Switch model?" confirmation: a person's to answer until PR 4014. */
+  readonly modelConfirmOpen: (caller: FerretId | undefined, ferret: FerretId) => Promise<boolean>;
+  /** Tells the owner a ferret's ask was held (an agenda notice). Throws when it could not. */
+  readonly hold: (ferret: FerretId, caller: FerretId | undefined, what: { readonly fast: true }) => Promise<void>;
   readonly journal: (ferret: FerretId, event: string, data: Readonly<Record<string, unknown>>) => Promise<void>;
   readonly newRequestId: () => string;
   readonly sleep: (ms: number) => Promise<void>;
@@ -43,12 +67,8 @@ export interface FerretSettingsPorts {
     message: string,
     fields: Readonly<Record<string, string | number | boolean | null | undefined>>,
   ) => void;
-}
-
-/** What waits for a ferret's turn to end, and who asked (the caller it is applied as). */
-interface Pending {
-  readonly caller: FerretId | undefined;
-  readonly controls: readonly PlannedControl[];
+  /** The binary's name, for the command the owner is told to run. */
+  readonly clientName: string;
 }
 
 const who = (caller: FerretId | undefined): string => caller ?? 'a person';
@@ -56,14 +76,29 @@ const who = (caller: FerretId | undefined): string => caller ?? 'a person';
 /** The words a refusal carries, for the journal. */
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : 'it could not be applied');
 
+const CONFIRM_WAITING =
+  'the model switch is waiting at Claude’s “Switch model?” confirmation and nothing on this machine answers it yet (the startup-screens handler of PR 4014 is not here): press Enter in the ferret’s pane or switch the model from the app; nothing else was typed into it';
+
+/** Adjacent controls of one caller, as one journal row each. */
+function byCaller(controls: readonly PlannedControl[]): ReadonlyArray<readonly PlannedControl[]> {
+  const groups: PlannedControl[][] = [];
+  for (const control of controls) {
+    const last = groups.at(-1);
+    if (last !== undefined && last[0]?.caller === control.caller) last.push(control);
+    else groups.push([control]);
+  }
+  return groups;
+}
+
 export class FerretSettingsService {
-  readonly #pending = new Map<FerretId, Pending>();
+  readonly #pending = new Map<FerretId, readonly PlannedControl[]>();
 
   constructor(private readonly ports: FerretSettingsPorts) {}
 
   /**
    * One change, as `caller` (a ferret; nobody for a person), to `target`. Applied now when the pane is at its prompt,
-   * queued for the end of the turn when it is not. `requestId` makes a retried call one change.
+   * queued for the end of the turn when it is not, held for the owner when it is a ferret turning fast mode on.
+   * `requestId` makes a retried call one change.
    */
   async change(
     caller: FerretId | undefined,
@@ -73,64 +108,45 @@ export class FerretSettingsService {
   ): Promise<FerretSettingsReceipt> {
     const ferret = await this.ports.resolve(target);
     if (ferret === undefined) throw new RuntimeControlError('not_found', `no ferret ${target}`);
-    const controls = controlsOf(change, requestId ?? this.ports.newRequestId());
-    const left = await this.#applyNow(caller, ferret, controls);
-    if (left.length === 0)
-      return {
-        ferret,
-        outcome: 'applied',
-        change: changeOf(controls),
-        summary: `Applied to ${target}: ${wordsOf(changeOf(controls))}.`,
-      };
-    // Busy. Asked of the harness BEFORE it is queued: a change it would refuse is refused now, in its own words.
-    for (const control of left) await this.ports.check(caller, ferret, control.request);
-    const held = this.#pending.get(ferret);
-    this.#pending.set(ferret, {
+    const bundle = bundleRefusal(change);
+    if (bundle !== undefined) throw new RuntimeControlError('invalid', bundle);
+    const { change: rest, held } = heldSpend(change, caller);
+    const controls = controlsOf(rest, requestId ?? this.ports.newRequestId(), {
+      combine: await this.ports.combinesEffort(ferret),
       caller,
-      controls: left.reduce<readonly PlannedControl[]>(foldControl, held?.controls ?? []),
     });
-    const queued = changeOf(left);
-    return {
-      ferret,
-      outcome: 'queued',
-      change: queued,
-      summary: `Queued for ${target}: ${wordsOf(queued)}. It applies after this turn.`,
-    };
+    await this.#validate(caller, ferret, controls, held === undefined ? undefined : { action: 'fast', fast: true });
+
+    const told = held === undefined ? true : await this.#hold(ferret, caller);
+    const ours = new Set(controls.map(control => control.requestId));
+    if (controls.length > 0) {
+      for (const control of controls) this.#add(ferret, control);
+      for (let round = 0; round < 2; round += 1) if ((await this.#drainOnce(ferret, ours)) === 0) break;
+    }
+    const waiting = (this.#pending.get(ferret) ?? []).filter(control => ours.has(control.requestId));
+    const done = waiting.length === 0 ? changeOf(controls) : changeOf(waiting);
+    const outcome = controls.length === 0 ? 'held' : waiting.length === 0 ? 'applied' : 'queued';
+    const clause = held === undefined ? '' : heldClause(target, this.ports.clientName, told);
+    const summary =
+      outcome === 'held'
+        ? `Nothing changed for ${target}: ${clause}`
+        : `${outcome === 'applied' ? 'Applied to' : 'Queued for'} ${target}: ${wordsOf(done)}.${
+            outcome === 'queued' ? ' It applies after this turn.' : ''
+          }${held === undefined ? '' : ` Also, ${clause}`}`;
+    await this.#requested(ferret, caller, outcome, done, held);
+    return { ferret, outcome, change: done, ...(held === undefined ? {} : { held }), summary };
   }
 
   /**
-   * The ferret's turn ended: apply what it asked for during it. Taken off the queue FIRST, so a second signal for the
-   * same turn (the turn watch can say it twice) finds nothing and types nothing: one change, one receipt.
+   * The ferret's turn ended: apply what was asked for during it. Each look takes the queue off FIRST, so a second signal
+   * for the same turn (the turn watch can say it twice) finds nothing and types nothing: one change, one receipt. A pane
+   * not yet at its prompt is looked at again a few times, then what is left stays for the next turn end.
    */
   async turnEnded(ferret: FerretId): Promise<void> {
-    const taken = this.#pending.get(ferret);
-    if (taken === undefined) return;
-    this.#pending.delete(ferret);
-    let left = taken.controls;
     for (let attempt = 0; attempt < TURN_END_ATTEMPTS; attempt += 1) {
-      try {
-        left = await this.#applyNow(taken.caller, ferret, left);
-      } catch (error) {
-        await this.#failed(ferret, taken, left, error);
-        return;
-      }
-      if (left.length === 0) {
-        await this.ports.journal(ferret, 'control.settings_applied', {
-          queued: true,
-          change: changeOf(taken.controls),
-          by: who(taken.caller),
-        });
-        return;
-      }
+      if ((await this.#drainOnce(ferret, new Set())) === 0) return;
       if (attempt < TURN_END_ATTEMPTS - 1) await this.ports.sleep(TURN_END_RETRY_MS);
     }
-    // The pane never reached its prompt in time (the turn watch can say "ended" a moment early): keep what is left for the
-    // next turn end, under anything asked since.
-    const asked = this.#pending.get(ferret);
-    this.#pending.set(ferret, {
-      caller: asked?.caller ?? taken.caller,
-      controls: (asked?.controls ?? []).reduce<readonly PlannedControl[]>(foldControl, left),
-    });
   }
 
   /** The ferret stopped or is gone: what waited for it waits for nothing. */
@@ -149,33 +165,140 @@ export class FerretSettingsService {
   }
 
   /**
-   * Applies controls in order until the pane says it is busy; answers what is LEFT. A refusal that is not "busy" ends the
-   * run and throws as the runtime control worded it.
+   * Proves each control worth queueing (the caller may touch the ferret; the harness can express it). An effort or a fast
+   * switch behind a model change is not read against the model in force: it is for the model it is switched to. Reach is
+   * still asked, through the model control that is waiting or being asked for.
    */
-  async #applyNow(
+  async #validate(
     caller: FerretId | undefined,
     ferret: FerretId,
     controls: readonly PlannedControl[],
-  ): Promise<readonly PlannedControl[]> {
-    for (const [index, control] of controls.entries()) {
-      try {
-        await this.ports.control(caller, ferret, control.request, control.requestId);
-      } catch (error) {
-        if (error instanceof RuntimeControlError && error.failure === 'busy') return controls.slice(index);
-        throw error;
+    heldFast: RuntimeControlRequest | undefined,
+  ): Promise<void> {
+    const waitingModel = (this.#pending.get(ferret) ?? []).find(control => control.request.action === 'model');
+    const asked = controls.some(control => control.request.action === 'model');
+    for (const control of controls) {
+      if (!dependsOnModel(control) || (!asked && waitingModel === undefined)) {
+        await this.ports.check(caller, ferret, control.request);
+        continue;
       }
+      if (!asked && waitingModel !== undefined) await this.ports.check(caller, ferret, waitingModel.request);
     }
-    return [];
+    if (heldFast !== undefined) await this.ports.check(caller, ferret, heldFast);
   }
 
-  async #failed(ferret: FerretId, taken: Pending, left: readonly PlannedControl[], error: unknown): Promise<void> {
+  async #hold(ferret: FerretId, caller: FerretId | undefined): Promise<boolean> {
+    try {
+      await this.ports.hold(ferret, caller, { fast: true });
+      return true;
+    } catch (error) {
+      this.ports.warn('the owner could not be told that fast mode was asked for', { ferret, reason: reasonOf(error) });
+      return false;
+    }
+  }
+
+  /** One row in the target's own history per request: the tool's audit row carries no target of its own. */
+  async #requested(
+    ferret: FerretId,
+    caller: FerretId | undefined,
+    outcome: FerretSettingsReceipt['outcome'],
+    change: FerretSettingsReceipt['change'],
+    held: FerretSettingsReceipt['held'],
+  ): Promise<void> {
+    await this.ports
+      .journal(ferret, 'control.settings_requested', {
+        by: who(caller),
+        outcome,
+        change,
+        ...(held === undefined ? {} : { held }),
+      })
+      .catch((error: unknown) =>
+        this.ports.warn('a ferret settings request could not be journalled', { ferret, reason: reasonOf(error) }),
+      );
+  }
+
+  #add(ferret: FerretId, control: PlannedControl): void {
+    this.#pending.set(ferret, foldControl(this.#pending.get(ferret) ?? [], control));
+  }
+
+  /**
+   * Takes the whole queue and applies it in order until the pane says it is busy; what is left goes back UNDER anything
+   * asked since. Answers how many controls were put back. A failure of one of `ours` is thrown to the caller that asked for
+   * it; any other failure is the journal's and the log's, because it belongs to somebody who is not waiting for an answer.
+   */
+  async #drainOnce(ferret: FerretId, ours: ReadonlySet<string>): Promise<number> {
+    const taken = this.#pending.get(ferret);
+    if (taken === undefined || taken.length === 0) return 0;
+    this.#pending.delete(ferret);
+    const applied: PlannedControl[] = [];
+    let left: readonly PlannedControl[] = [];
+    let failure: { readonly at: number; readonly error: unknown } | undefined;
+    for (const [index, control] of taken.entries()) {
+      try {
+        await this.ports.control(control.caller, ferret, control.request, control.requestId);
+        if (control.request.action === 'model') await this.#confirmation(control, ferret);
+        applied.push(control);
+      } catch (error) {
+        if (error instanceof RuntimeControlError && error.failure === 'busy') left = taken.slice(index);
+        else failure = { at: index, error };
+        break;
+      }
+    }
+    await this.#journalApplied(
+      ferret,
+      applied.filter(control => !ours.has(control.requestId)),
+    );
+    if (left.length > 0) {
+      const asked = this.#pending.get(ferret) ?? [];
+      this.#pending.set(ferret, asked.reduce<readonly PlannedControl[]>(foldControl, left));
+    }
+    if (failure !== undefined) {
+      const lost = taken.slice(failure.at);
+      await this.#journalFailed(
+        ferret,
+        lost.filter(control => !ours.has(control.requestId)),
+        failure.error,
+      );
+      const mine = taken[failure.at];
+      if (mine !== undefined && ours.has(mine.requestId)) throw failure.error;
+    }
+    return left.length;
+  }
+
+  /** A model switch that left the pane at a confirmation nobody answers is a failure, said in words. */
+  async #confirmation(control: PlannedControl, ferret: FerretId): Promise<void> {
+    await this.ports.sleep(CONFIRM_LOOK_MS);
+    if (await this.ports.modelConfirmOpen(control.caller, ferret))
+      throw new RuntimeControlError('failed', CONFIRM_WAITING);
+  }
+
+  async #journalApplied(ferret: FerretId, controls: readonly PlannedControl[]): Promise<void> {
+    for (const group of byCaller(controls))
+      await this.ports.journal(ferret, 'control.settings_applied', {
+        queued: true,
+        change: changeOf(group),
+        by: who(group[0]?.caller),
+      });
+  }
+
+  async #journalFailed(ferret: FerretId, controls: readonly PlannedControl[], error: unknown): Promise<void> {
+    if (controls.length === 0) return;
     const reason = reasonOf(error);
     this.ports.warn('a queued ferret settings change could not be applied', { ferret, reason });
-    await this.ports.journal(ferret, 'control.settings_failed', {
-      queued: true,
-      change: changeOf(left.length === 0 ? taken.controls : left),
-      by: who(taken.caller),
-      reason,
-    });
+    for (const group of byCaller(controls))
+      await this.ports.journal(ferret, 'control.settings_failed', {
+        queued: true,
+        change: changeOf(group),
+        by: who(group[0]?.caller),
+        reason,
+      });
   }
+}
+
+/** The clause a receipt says about a ferret's fast-mode-on ask: not done, why, who decides, the command. */
+function heldClause(target: string, binary: string, told: boolean): string {
+  const command = `${binary} ferret fast on --ferret ${target}`;
+  return `fast mode was not turned on, because it costs more and later ferrets on the same login inherit it, so the owner decides (${
+    told ? 'they have been told; ' : 'they could not be told, so ask them; '
+  }they can run \`${command}\`).`;
 }

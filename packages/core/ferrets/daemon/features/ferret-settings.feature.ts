@@ -3,8 +3,8 @@ import { headerValue, jsonResponse } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { FERRET_SETTINGS_REQUEST_ID_HEADER } from '../../contract/ferret-settings.ts';
 import { RuntimeControlError } from '../../contract/index.ts';
-import { changeFromRoute, changeFromTool, FerretSettingsService } from '../lib/ferret-settings/index.ts';
-import { callerFerret } from './caller.ts';
+import { changeFromRoute, changeFromTool, FerretSettingsService, heldNotice } from '../lib/ferret-settings/index.ts';
+import { callerFerret, callerIsWarden } from './caller.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 /**
@@ -31,6 +31,17 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     },
     control: async (caller, target, request, requestId) => await runtime().control(caller, target, request, requestId),
     check: async (caller, target, request) => await runtime().check(caller, target, request),
+    combinesEffort: async ferret => await runtime().takesEffortWithModel(ferret),
+    modelConfirmOpen: async (caller, ferret) => await runtime().modelConfirmOpen(caller, ferret),
+    // The owner is told through Asks: a notice about the ferret, kept current while it is open (a second ask is the same item).
+    hold: async (ferret, caller) => {
+      await f.needs.asks.notify(heldNotice(ferret, caller, kernel.identity.binaries.client), {
+        requestId: `ferret-settings.hold:${randomUUID()}`,
+        raiseKey: `ferret-settings.fast:${ferret}`,
+        mode: 'standing',
+      });
+    },
+    clientName: kernel.identity.binaries.client,
     journal: async (ferret, event, data) => await f.appendHistory(ferret, event, data),
     newRequestId: () => randomUUID(),
     sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
@@ -41,7 +52,14 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       .observed(payload)
       .catch(error => log.warn('a queued settings change failed', { ferret: payload.ferret, error: String(error) }));
   };
-  late.settingsTool = async (call, input) => await changeFromTool(service, callerFerret(call), input);
+  late.settingsTool = async (call, input) =>
+    // A Warden acts as no ferret, so it would read as a person here: it is refused, as on the route (which needs an operator).
+    callerIsWarden(call)
+      ? {
+          text: 'A Warden may not change a ferret’s settings: it is not an operator, and acts as no ferret.',
+          isError: true,
+        }
+      : await changeFromTool(service, callerFerret(call), input);
   return {
     routes: {
       'POST /v1/ferrets/:ferretId/settings': async call => {

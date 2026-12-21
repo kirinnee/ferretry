@@ -32,13 +32,16 @@ export const FerretSettingsToolInputSchema = z
 export type FerretSettingsToolInput = z.infer<typeof FerretSettingsToolInputSchema>;
 
 /**
- * What came of it: `applied` (the pane took it now) or `queued` (the ferret was mid-turn, so it is applied the moment that
- * turn ends — never typed into a busy pane). Names and ids only; `summary` is the sentence the caller reads.
+ * What came of it: `applied` (the pane took it now), `queued` (the ferret was mid-turn, so it is applied the moment that
+ * turn ends — never typed into a busy pane) or `held` (only the owner may do it: a ferret's ask to turn fast mode ON,
+ * which spends more and is kept by the harness for every ferret on the login). `change` is what was applied or queued;
+ * `held` is the part that waits for the owner. Names and ids only; `summary` is the sentence the caller reads.
  */
 export const FerretSettingsReceiptSchema = z.strictObject({
   ferret: FerretIdSchema,
-  outcome: z.enum(['applied', 'queued']),
+  outcome: z.enum(['applied', 'queued', 'held']),
   change: z.strictObject(CHANGE_SHAPE),
+  held: z.strictObject({ fast: z.literal(true) }).optional(),
   summary: z.string().min(1),
 });
 export type FerretSettingsReceipt = z.infer<typeof FerretSettingsReceiptSchema>;
