@@ -72,7 +72,7 @@ test('only a complete USER supplies words, its own time and its exact source pos
       at: record().at,
     });
     expect(w.aliases).toEqual([]);
-    expect(w.proofs.native.aliases('invented-record')).toEqual([]);
+    expect(w.proofs.aliases('invented-record')).toEqual([]);
   } finally {
     w.proofs.dispose();
   }
@@ -106,7 +106,7 @@ test('clipped text still carries its exact native key, but never words or a word
   try {
     expect(w.seen).toEqual([{ key: 'invented-native-key', recordId: 'invented-record', via: 'transcript' }]);
     expect(w.proofs.textOf('invented-record')).toBeUndefined();
-    expect(w.proofs.native.aliases('invented-record')).toEqual(['invented-native-key']);
+    expect(w.proofs.aliases('invented-record')).toEqual(['invented-native-key']);
   } finally {
     w.proofs.dispose();
   }
@@ -128,5 +128,47 @@ test('live rows supply word proof while source gaps and resets signal doubt; dis
   expect(w.listeners.size).toBe(0);
   expect(w.upstream.port.listeners()).toBe(0);
   expect(w.proofs.sourceOf('invented-later')).toBeUndefined();
-  expect(typeof w.proofs.port.onProof(() => {})).toBe('function');
+  const cancelled = w.proofs.port.onProof(() => {});
+  expect(typeof cancelled).toBe('function');
+  cancelled();
+});
+
+test('the last complete USER source scopes ordering while native evidence remains exact and typed absence remains unknown', async () => {
+  const w = world([record({ sent: { key: 'invented-native-key', via: 'transcript' } })]);
+  try {
+    expect(w.proofs.lastSource()).toBe('0123456789abcdef');
+    w.push(
+      record({
+        recordId: 'invented-assistant',
+        kind: 'assistant-text',
+        source: { via: 'transcript', identity: 'fedcba9876543210', offset: 200, length: 300 },
+      }),
+    );
+    expect(w.proofs.lastSource()).toBe('0123456789abcdef');
+    const query = {
+      sendId: 'invented-send',
+      text: 'Invented original words.',
+      attempt: {
+        n: 1,
+        channel: 'app-server' as const,
+        phase: 'acked' as const,
+        key: 'invented-native-key',
+        at: record().at!,
+      },
+    };
+    expect(await w.proofs.look(query)).toMatchObject({ kind: 'found', proof: { recordId: 'invented-record' } });
+    expect(await w.proofs.look({ ...query, attempt: { ...query.attempt, channel: 'typed' } })).toEqual({
+      kind: 'unknown',
+    });
+    w.push(
+      record({
+        recordId: 'invented-next-user',
+        source: { via: 'transcript', identity: 'fedcba9876543210', offset: 300, length: 400 },
+      }),
+    );
+    expect(w.proofs.lastSource()).toBe('fedcba9876543210');
+  } finally {
+    w.proofs.dispose();
+  }
+  expect(w.proofs.lastSource()).toBeUndefined();
 });

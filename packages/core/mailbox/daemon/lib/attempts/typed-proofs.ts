@@ -5,7 +5,7 @@ import {
   type SendProof,
   type TailRecord,
 } from '@ferretry/core-ferrets/contract';
-import type { RecordTexts } from './ledger.ts';
+import type { AttemptEvidence, Evidence, RecordTexts } from './ledger.ts';
 import { NativeProofs } from './native-proofs.ts';
 
 /** A word receipt needs the complete USER row and its own time and proved source. Native keys stay independent. */
@@ -23,7 +23,7 @@ const complete = (record: TailRecord): boolean =>
   record.source.length > 0;
 
 /** The followed view supplies words; the native adapter alone supplies exact key aliases. No transcript is reread. */
-export class TypedProofs implements RecordTexts {
+export class TypedProofs implements RecordTexts, AttemptEvidence {
   readonly port: SendPort;
   readonly native: NativeProofs;
   private readonly listeners = new Set<(proof: SendProof) => void>();
@@ -63,6 +63,20 @@ export class TypedProofs implements RecordTexts {
   textOf(recordId: string): string | undefined {
     const record = this.record(recordId);
     return record?.text;
+  }
+
+  look(query: Parameters<AttemptEvidence['look']>[0]): Promise<Evidence> {
+    return this.native.look(query);
+  }
+
+  aliases(recordId: string): readonly string[] {
+    return this.native.aliases(recordId);
+  }
+
+  /** Only the last complete USER's source, never a claim about which runner is alive now. */
+  lastSource(): string | undefined {
+    if (this.stopped) return undefined;
+    return this.view.all().findLast(complete)?.source?.identity;
   }
 
   sourceOf(recordId: string): ReturnType<NonNullable<RecordTexts['sourceOf']>> {
