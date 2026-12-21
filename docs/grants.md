@@ -1021,11 +1021,12 @@ at admission, so one passkey buys one install. At the machine, nothing is asked 
 rule** (act `approve-paste-rule`, owner decision !A244) **and letting paste rules use programs in your own profile**
 (act `allow-profile-targets`, secrev-1334 M2) **and approving a plugin** (act `approve-plugin`, owner ruling
 2026-12-17, [code-plugins.md](code-plugins.md#approval)) **and choosing "Use automatically" for an account** (act
-`approve-account-default`, owner ruling 2026-12-17): those six are asked of EVERY caller, the admin token on loopback
+`approve-account-default`, owner ruling 2026-12-17) **and importing logins from another password manager's export** (act
+`import-accounts`, W4-2): those seven are asked of EVERY caller, the admin token on loopback
 included, and each proof is bound to the one thing it commits (`subject`: the staged save `st_…`, the staged
 the staged rule `srs_…`, the staged paste change `prs_…`, which only the device it is bound to
 gets a challenge for; never another's, or a plugin's `<id>@<hash of the folder the owner read>`, or an account
-default's `ad_<24 hex of the SHA-256 of that one line>`, nothing being staged for those two), opens no step-up window, and is never the fresh proof another act takes; a
+default's `ad_<24 hex of the SHA-256 of that one line>`, or an import's `imp_<24 hex of the SHA-256 of the staged import's id and the exact selection, seeds included>`, nothing being staged with Access for those three), opens no step-up window, and is never the fresh proof another act takes; a
 held window is never enough ([secrets.md](secrets.md#2fa-keys),
 [secure-copy.md](secure-copy.md#approving-in-advance)). Only an ADDED or CHANGED default is that act: removing a line, or a rename, merge or delete moving it to follow an account, asks nothing and is never held. The bound `ad_…` proof is the route's (`PUT /v1/accounts/defaults`); a paired device that writes the same line through the generic `PUT /v1/config/file` gives its ordinary fresh `loosen-config` passkey instead, and the machine's admin token is held there. A standing rule's
 proof is also a **stored proof** (`STEP_UP_ACTS_STORED_PROOF`): its challenge is derived from the rule's signed bytes
@@ -1054,7 +1055,7 @@ their capability demand, so the first challenge asks it; the machine's own owner
 the two not built yet — marking a secret **In every terminal** and **revealing or exporting** a secret — which join this
 list when they land. All five are claimed at the route, never read off the unlock, so none of them follows
 `asksStepUpPerAction`. **Two caveats on "every caller":** the rule for EVERY caller (admin token included) is
-`approve-plugin` and `approve-account-default`, besides the older `add-2fa-key`. **A catalog install and a ferret move still exempt the
+`approve-plugin`, `approve-account-default` and `import-accounts`, besides the older `add-2fa-key`. **A catalog install and a ferret move still exempt the
 local caller**: the `registry-install` and `relocate-ferret` proofs are asked of a governed device only, and the admin token at
 the machine installs from a file, or moves a ferret, without one.
 
@@ -1225,7 +1226,9 @@ What does **not** change: grants still narrow exactly as before (a `--limited` d
 still refuses), and revoked devices and `arrivedOnHost` are unchanged. **Fresh proofs are skipped too** (owner decision, 2026-12-11): the same one witness
 predicate satisfies every fresh claim, every stored-proof claim and its verification, so add-login, runtime import and clone, adding or widening
 a device, loosening config or security, cloning secrets, catalog install, connector approval and resume cut-off all succeed with no
-ceremony; the app starts none. Every act that would have asked a passkey and was admitted without one leaves a
+ceremony; the app starts none. **The two acts that return a plaintext value are the exception** (`reveal-value` and `export-accounts`,
+[Owner reveal and export](#owner-reveal-and-export)): no build skips them, and a claim is checked for its act and its staged subject before any bypass can
+accept it. Every act that would have asked a passkey and was admitted without one leaves a
 `step-up.skipped` record in the audit log ("passkey skipped: test build"), naming the device, the demand and the route. In every other
 build the fact is `false`, the branches it guards are dead code, and a configure act still asks its step-up.
 
@@ -1747,3 +1750,19 @@ through Gate's loosening hold. The app reports only on foreground use (page visi
 reconnect, from its background client, so a locked machine never prompts merely to save a reminder fact and an idle
 device does not move the prompt. A limited (`fleet.use`-only) device may report: only the prompt time moves. No
 budget reads this fact; the budget's separate `timeZone` keeps its loosening hold for every set, change or removal.
+
+## Owner reveal and export
+
+The every-caller acts `reveal-value` and `export-accounts` each require a fresh, single-use passkey
+for exactly one staged subject, even on an unlocked device, with `stepUpOnActions` off and **in a test build**.
+Their routes carry `boundProof` on the capability demand: admission still asks the grants, the device and the unlock but asks and spends
+no generic step-up, so the browser is asked exactly one passkey, the one bound to the staged reveal (with the per-act confirmation on or
+off, a step-up current or absent, and a window of zero minutes).
+Only governed paired devices holding `fleet.configure` (Accounts) or `secrets.configure` (Vault)
+qualify; host admin tokens and ferret credentials are refused before a body read. See
+[the exception's six rules](secrets.md#the-owners-reveal-and-export).
+
+`export-accounts` stages the sorted account ids and the seed/recovery inclusion flags. Its `ax_…`
+subject contains their SHA-256 digest and a random single-use nonce. The digest is metadata only;
+it never enters audit or notifications. An export proof cannot reveal a field or export another
+selection, and revocation ends both outstanding reveal and export stages.

@@ -4,12 +4,16 @@ import { acpSeamExemption } from './acp-seam-exemption.ts';
 import { boardPerfExemption } from './board-perf-exemption.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
 import { identityJourneyExemption } from './identity-journey-exemption.ts';
+import { importPasskeyProofExemption } from './import-passkey-proof-exemption.ts';
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
 import { mcpCodexRealExemption } from './mcp-codex-real-exemption.ts';
 import { mergeGrantStoresExemption } from './merge-grant-stores-exemption.ts';
 import { secureCopyOriginExemption } from './secure-copy-origin-exemption.ts';
 import { modelSwitchOwnerPathExemption } from './model-switch-owner-path-exemption.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
+import { registryRunInstalledExemption } from './registry-run-installed-exemption.ts';
+import { registryRunPublishExemption } from './registry-run-publish-exemption.ts';
+import { registryRunNpmExemption } from './registry-run-npm-exemption.ts';
 import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
 import { tailFenceExemption } from './tail-fence-exemption.ts';
 import { tailHostExemption } from './tail-host-exemption.ts';
@@ -309,6 +313,10 @@ const ROWS: readonly Row[] = [
     /\/claude-code\/daemon\/adapters\/(claude-harness|tmux-pane)\.ts$/u.test(edge.specifier),
 
   // The exemptions named in their own files, each with its own reason.
+  ({ edge }) => registryRunInstalledExemption(edge), // Exact registry proof seam
+  ({ edge }) => registryRunPublishExemption(edge), // Exact registry proof seam
+  ({ edge }) => registryRunNpmExemption(edge), // Exact registry proof seam
+  ({ edge }) => importPasskeyProofExemption(edge), // The exact-selection import passkey proof over real halves
   ({ edge }) => identityJourneyExemption(edge),
   ({ edge }) => isMoveRelayFixtureImport(edge),
   ({ edge }) => copilotDeliveryExemption(edge), // the eleventh exemption
