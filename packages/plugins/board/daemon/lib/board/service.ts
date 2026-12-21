@@ -40,15 +40,14 @@ import {
   standingOf,
 } from './authority.ts';
 import {
+  admitQuickStart,
   applyAction,
   type TaskOutcome,
   newTask,
   requireLocalTask,
   requireStanding,
-  withEvent,
 } from './task-actions.ts';
-import { waitingOn } from '../work/dependencies.ts';
-import { mayFreeRecordedDone, quickDoneAwaiting, quickFinish, quickRecordDone } from '../work/quick-path.ts';
+import { doneSignalled, RecordedDones } from '../work/recorded-done.ts';
 import { queueBehindClashes } from './clash-queue.ts';
 import { settleBoard } from './clash-settler.ts';
 import { queueMoved } from './queue-view.ts';
@@ -56,7 +55,7 @@ import { type FollowUps, heldThenFollowed, leftOrRun } from './section-followups
 import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope } from './derive.ts';
 import { gateAfterReconcile, readMergeGate, type GateReads, type StackReconciler } from './merge-gate.ts';
 import { BoardError, BoardUnavailableError } from './errors.ts';
-import { BoardIndex, blockedBy, taskCategory } from './graph.ts';
+import { BoardIndex, taskCategory } from './graph.ts';
 import { ancestorsOf } from './lineage.ts';
 import { requireLicence } from './licence.ts';
 import { decideAskedBy } from './origin.ts';
@@ -220,11 +219,13 @@ export const requireValidTask = (task: Task): Task => {
 
 export class BoardService {
   private readonly reads: BoardReads;
+  private readonly recorded: RecordedDones;
   /** A write inside the dependency section left the clash queue to a settle that has not succeeded yet: the next queue-dependent admission settles FIRST ({@link settlePending}). */
   private pending = false;
 
   constructor(private readonly ports: BoardServiceDependencies) {
     this.reads = new BoardReads(ports);
+    this.recorded = new RecordedDones(this, ports, message => ports.diagnostics.warn(message));
   }
 
   /** THE one write of a task: the store's read-decide-write; `card.moving` is asked of a lane change inside it (a no stores nothing), `board.card-moved` told once it landed. `options.archived`: a person's or a ferret's write refuses an archived board, the daemon's upkeep says `maintain`. */
@@ -564,6 +565,7 @@ export class BoardService {
     // The assignee may hand it down; the child does not exist yet, and `handOver` proves it is the lead's own.
     const standing = await this.standing({ kind: 'ferret', ferret: lead }, task);
     if (standing !== 'assignee') requireStanding('assign', standing, task);
+    admitQuickStart(task, await this.context(task, { kind: 'ferret', ferret: lead }));
     return task;
   }
 
@@ -597,34 +599,28 @@ export class BoardService {
     held: TaskHolders,
   ): Promise<Task> {
     // archived: refuse (default) — a person or a ferret starting work on a task of an archived board is turned away.
-    return await this.write(id, async current => {
-      const boardTask = this.requireCard(current, id);
-      await refuseArchived(this.ports.archived, boardTask.projectId);
-      // The caller's authority survives a change of assignee (a lead keeps the task it owns, the owner has it always), so
-      // authority alone cannot tell a second start from the first: the task must still be held as the start judged it.
-      if (boardTask.owner !== held.owner || boardTask.assignee !== held.assignee) {
-        throw new BoardError(
-          'version-conflict',
-          `${formatTaskRef(boardTask)} changed hands since you chose it (now held by ${effectiveAssignee(boardTask)}); nothing was assigned`,
-        );
-      }
-      if (boardTask.dropped !== null)
-        throw new BoardError(
-          'invalid',
-          `${formatTaskRef(boardTask)} is dropped: a finished task is not handed on (a new task is a new task); you cannot ${doing}`,
-        );
-      if (taskCategory(boardTask) === 'closed')
-        throw new BoardError(
-          'invalid',
-          `${formatTaskRef(boardTask)} is done: a finished task is not handed on (a new task is a new task); you cannot ${doing}`,
-        );
-      const applied = applyAction(
-        boardTask,
-        { action: 'assign', assignee: session },
-        await this.context(boardTask, caller, session),
+    // The handover is also the work starting: admitted (the quick-start dependency rule) and assigned in ONE write of the dependency section.
+    return await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
+      await this.settlePending(follow);
+      const assigned = await this.write(
+        id,
+        async current => {
+          const boardTask = this.requireCard(current, id);
+          await refuseArchived(this.ports.archived, boardTask.projectId);
+          requireHandable(boardTask, held, doing);
+          const context = await this.context(boardTask, caller, session);
+          admitQuickStart(boardTask, context);
+          const task = requireValidTask(
+            applyAction(boardTask, { action: 'assign', assignee: session }, context).task as Task,
+          );
+          return { task, result: task };
+        },
+        undefined,
+        undefined,
+        true,
       );
-      const task = requireValidTask(applied.task as Task);
-      return { task, result: task };
+      await this.settlePending(follow);
+      return assigned;
     });
   }
 
@@ -655,20 +651,9 @@ export class BoardService {
         await refuseArchived(this.ports.archived, current.projectId);
         const context = await this.context(current, caller);
         const noted = applyAction(current, { action: 'note', text: doneNote(message) }, context).task as Task;
-        // A quick task (a ferret started it without triage) has no spec to finish by: its helper's done builds and finishes it,
-        // when nothing holds it: no open PR AND no open dependency (the same `blocked-by` an explicit move to built or done meets).
-        let finished = noted;
-        const watching = this.ports.githubWatching?.() ?? true;
-        const waiting = blockedBy(noted, context.index).map(ref => ({ ref }));
-        // A done that arrives while a PR or a dependency of it is still open is recorded, not lost: it finishes when both clear.
-        const recorded = quickRecordDone(noted, context.now, watching, waiting);
-        if (recorded !== null) finished = { ...finished, work: recorded };
-        for (const step of quickFinish(noted, context.now, watching, waiting) ?? [])
-          finished = withEvent(
-            { ...finished, work: step.work, laneId: step.lane },
-            { type: 'staged', from: step.from, to: step.to, reason: step.reason, lane: step.lane },
-            context,
-          );
+        // A quick task (a ferret started it without triage) has no spec to finish by: its helper's done builds and finishes it when
+        // nothing holds it, and is recorded while a PR or a dependency does (`recorded-done.ts`).
+        const finished = doneSignalled(noted, context, this.ports.githubWatching?.() ?? true);
         return { task: requireValidTask(finished), result: { task: finished } };
       });
       // A done may close the task: its claims stop holding merges (the same trigger as every write: what it changed).
@@ -1227,56 +1212,7 @@ export class BoardService {
         .changed(session, { projectId, taskIds: [task.id] })
         .catch((error: unknown) => this.warn(`could not publish board.changed for ${formatTaskRef(task)}`, error));
     }
-    await this.finishRecordedDones(task);
-  }
-
-  /**
-   * A quick task's recorded done finishes when BOTH its holds clear (its dependencies and its open PRs), so a write that may have
-   * settled a dependency, or the task's own dependency, asks the quick tasks owing a done whether they are free now. Each is
-   * judged inside its own write, in the dependency section, by the same rule `signalDone` applies; a task that finishes is told like
-   * any write, so a chain of them follows. It never fails the write that asked.
-   */
-  private async finishRecordedDones(settled: Task): Promise<void> {
-    if (!mayFreeRecordedDone(settled)) return;
-    try {
-      const watching = this.ports.githubWatching?.() ?? true;
-      const around = await this.ports.store.neighbourhood(settled.id);
-      for (const owing of quickDoneAwaiting(settled, around)) {
-        const finished = await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
-          await this.settlePending(follow);
-          let before: Task | undefined;
-          const written = await this.write<Task | null>(
-            owing.id,
-            async current => {
-              before = current;
-              if (current === undefined || (await isArchivedBoard(this.ports.archived, current.projectId)))
-                return { task: null, result: null };
-              const now = this.ports.clock.now();
-              const steps = quickFinish(current, now, watching, await waitingOn(current, this.ports));
-              if (steps === null) return { task: null, result: null };
-              const context = { now, actor: await actorOf({ kind: 'daemon' }, this.ports.names) };
-              let next = current;
-              for (const step of steps)
-                next = withEvent(
-                  { ...next, work: step.work, laneId: step.lane },
-                  { type: 'staged', from: step.from, to: step.to, reason: step.reason, lane: step.lane },
-                  context,
-                );
-              const stored = requireValidTask(next);
-              return { task: stored, result: stored };
-            },
-            undefined,
-            { archived: 'maintain' },
-            true,
-          );
-          if (written !== null && queueMoved(before, written)) await this.settleBoard(follow);
-          return written;
-        });
-        if (finished !== null) await this.afterWrite({ kind: 'daemon' }, finished, [finished.projectId]);
-      }
-    } catch (error) {
-      this.warn(`could not finish the recorded done of a task waiting on ${formatTaskRef(settled)}`, error);
-    }
+    await this.recorded.settled(task);
   }
 
   /** A daemon write named by its cause `key`: the same event twice is ONE write (the second answers `ifReplayed`). */

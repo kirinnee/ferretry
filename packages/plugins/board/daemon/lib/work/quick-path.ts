@@ -127,7 +127,7 @@ export const quickRecordDone = (
 };
 
 /** A quick task whose helper's done is recorded and is still to finish: the watcher and a settling dependency both ask it. */
-const quickDoneRecorded = (task: Task): boolean =>
+export const quickDoneRecorded = (task: Task): boolean =>
   isQuick(task) &&
   task.dropped === null &&
   task.work.doneSignalledAt !== undefined &&
@@ -162,27 +162,3 @@ export const quickFinish = (
   }
   return steps;
 };
-
-/** The stages a task holds before it is worked: a task there frees nothing a recorded done waits on. */
-const BEFORE_WORK: readonly string[] = ['triage', 'discovery', 'spec', 'plans'];
-
-/**
- * Whether a write that left `task` as it is may have settled a dependency a quick task's recorded done waits on: the task is
- * built, proven, done, dropped or ended, has a merged PR (a wait that frees on a merge), or is itself a quick task owing a done.
- * A task that is still being worked, with no merged PR, frees nothing, so a write of it asks no neighbour.
- */
-export const mayFreeRecordedDone = (task: Task): boolean =>
-  task.dropped !== null ||
-  task.work.doneSignalledAt !== undefined ||
-  livePrs(task).some(pr => pr.state === 'merged') ||
-  !(BEFORE_WORK.includes(task.work.stage) || task.work.stage === 'work' || task.work.stage === 'parked');
-
-/**
- * The quick tasks whose recorded done a write of `settled` may let finish: `settled` itself (its own dependency was removed or
- * freed) and every task of `around` (its neighbourhood) that waits on it.
- */
-export const quickDoneAwaiting = (settled: Task, around: readonly Task[]): readonly Task[] =>
-  around.filter(
-    task =>
-      (task.id === settled.id || task.dependsOn.some(wait => wait.task.id === settled.id)) && quickDoneRecorded(task),
-  );

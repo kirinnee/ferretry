@@ -3,14 +3,8 @@ import { CardActionRequestSchema, PrLinkSchema, type PrLink, type Task } from '.
 import { BoardService } from '../../../daemon/lib/board/service.ts';
 import { waitingOn } from '../../../daemon/lib/work/dependencies.ts';
 import { githubMoved } from '../../../daemon/lib/work/github-moves.ts';
-import {
-  mayFreeRecordedDone,
-  quickDoneAwaiting,
-  quickFinish,
-  quickRecordDone,
-  quickStart,
-  quickStartRefusal,
-} from '../../../daemon/lib/work/quick-path.ts';
+import { mayFreeRecordedDone, quickDoneAwaiting } from '../../../daemon/lib/work/recorded-done.ts';
+import { quickFinish, quickRecordDone, quickStart, quickStartRefusal } from '../../../daemon/lib/work/quick-path.ts';
 import { stagedWork } from '../../../daemon/lib/work/stage-rules.ts';
 import { boardTask, FakeFocus, MemoryBoardStore, NOW, PROJECT, world } from '../../support/board.ts';
 import { workTask, workWorld } from '../../support/work.ts';
@@ -272,10 +266,11 @@ describe('the pure rules of a recorded done', () => {
   });
 
   it('should ask a neighbour only when a write may have settled something', () => {
-    expect(mayFreeRecordedDone(working({ dependsOn: [] }))).toBe(false);
     expect(mayFreeRecordedDone(recorded(working()))).toBe(true);
     expect(mayFreeRecordedDone(withPrs(working(), pr('merged')))).toBe(true);
     expect(mayFreeRecordedDone(built())).toBe(true);
+    // an approved spec frees a spec-after wait wherever the blocker then sits (plans, or work: no merged PR, nothing built)
+    expect(mayFreeRecordedDone(working({ dependsOn: [] }))).toBe(true);
     expect(
       mayFreeRecordedDone({ ...working(), dropped: { at: NOW, by: { kind: 'owner' }, reason: 'x' } as never }),
     ).toBe(true);

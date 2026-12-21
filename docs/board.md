@@ -327,7 +327,8 @@ good, the Board gives it a **quick path**:
    no other. **A dependency holds it like any stage move**: the quick path uses the same admission as an explicit move (the stage
    rules, handed what the task still waits on, read inside the write after the clash queue is settled). A start or a claim of a task
    with an open blocking dependency (`build-after` and the rest) is refused `blocked-by` with the same reason, and the task stays
-   where it is, unassigned.
+   where it is, unassigned. **Every path that hands a task to a ferret asks the one admission** (`admitQuickStart`, inside its own
+   write): `fy start --task`, `fy new --task` and a claim, so a handover of a blocked task assigns nothing and anchors nothing.
 2. A merged PR whose checks are green moves it to **built** (Built); it needs no spec to ask for it.
 3. `fy signal done` from its helper moves a quick task to **done** (through built when it has not been built yet) when no PR of
    it is open (**open** means neither merged nor closed, so a PR that was just linked and GitHub has not answered for yet counts).
@@ -342,8 +343,8 @@ good, the Board gives it a **quick path**:
    **An open dependency holds the done the same way**: the done is recorded (`work.doneSignalledAt`) and the task is never built or
    done while a dependency is open, so no downstream wait is freed early. A recorded done finishes only when BOTH holds clear (no
    open PR and no open dependency) and is looked at again whenever either changes: a PR merges or closes (the watcher's write), or a
-   write settles a dependency of it or removes one (`BoardService.afterWrite` asks the cards owing a done; a finish is itself such a
-   write, so a chain of them follows). A green merge of a quick task with no recorded done that finds a dependency open builds it on
+   write leaves a task of which a dependency event has happened (a spec approved, a build, a proof, a merge, a done, a release, a drop) or
+   removes the dependency (`RecordedDones`, asked by `BoardService.afterWrite`; a finish is itself such a write, so a chain of them follows). A green merge of a quick task with no recorded done that finds a dependency open builds it on
    the watcher's next tick after the dependency clears.
 
 A task someone triaged (`fy task triage`) keeps its spec: it needs the spec, the owner's or lead's yes, and its own Built check.
