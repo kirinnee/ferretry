@@ -56,6 +56,7 @@ function register({
                 exactSettings: true,
                 stillAllowed,
                 holdRevision: () => host.terminals?.()?.paneHoldRevision?.(id as FerretId),
+                claimForStop: () => host.terminals?.()?.claimForStop?.(id as FerretId),
               },
             });
             return moved.ok ? { ok: true } : { ok: false, code: moved.error.code };

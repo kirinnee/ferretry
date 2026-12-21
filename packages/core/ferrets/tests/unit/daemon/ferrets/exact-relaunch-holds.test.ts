@@ -97,6 +97,19 @@ test('the parameterised path releases and launches when no Console opens', () =>
   expect(baseline.w.runner.starts).toBe(1);
 });
 
+// A Console may open AND expire during admission, before the first settings read. Its changed revision must
+// still invalidate the attempt: capturing the baseline after admission loses all six of these early races.
+const earlySteps = baseline.steps.slice(0, baseline.steps.indexOf('launch-facts:1'));
+test.each(earlySteps)('a Console opened and released during early %s refuses the stop', async step => {
+  const { w, handle, result, stops } = await attempt(step, true);
+  expect({ ok: result.ok, stops, starts: w.runner.starts, alive: await w.runner.alive(handle, w.id) }).toEqual({
+    ok: false,
+    stops: 0,
+    starts: 0,
+    alive: true,
+  });
+});
+
 test.each(baseline.steps)('opening the Console during awaited %s never releases its pane', async step => {
   const { w, handle, result, stops } = await attempt(step);
   expect(result.ok).toBe(false);

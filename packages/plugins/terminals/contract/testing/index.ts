@@ -52,6 +52,7 @@ export function fakeTerminals(terminals: readonly TerminalView[] = [], panes: Fa
       panes.browsers?.[ferret] ?? { kind: 'observed', toolCommandRunning: false, browsers: [] },
     paneWatchers: async (ferret: FerretId) => panes.watchers?.[ferret] ?? { kind: 'read', watchers: 0 },
     paneHoldRevision: () => 0,
+    claimForStop: () => ({ release: () => {} }),
     paneBrowserStill: async (ferret: FerretId, browser: PaneBrowser) => {
       if (panes.still !== undefined) return await panes.still(ferret, browser);
       const read = panes.browsers?.[ferret];

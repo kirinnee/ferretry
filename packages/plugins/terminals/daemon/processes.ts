@@ -354,8 +354,24 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
       'GET /v1/ferrets/:ferretId/processes': handlers.list,
       'GET /v1/ferrets/:ferretId/processes/:processId/output': handlers.output,
       'POST /v1/ferrets/:ferretId/processes/:processId/stop': handlers.stop,
-      'POST /v1/ferrets/:ferretId/console/input': consoleInputHandler(console, deps.ferrets),
-      'GET /v1/ferrets/:ferretId/attach': attachHandler(attach, deps.ferrets),
+      'POST /v1/ferrets/:ferretId/console/input': consoleInputHandler(
+        {
+          write: async (id, bytes) =>
+            deps.watch === undefined
+              ? await console.write(id, bytes)
+              : await deps.watch.use(id, async () => await console.write(id, bytes)),
+        },
+        deps.ferrets,
+      ),
+      'GET /v1/ferrets/:ferretId/attach': attachHandler(
+        {
+          resolve: async id =>
+            deps.watch === undefined
+              ? await attach.resolve(id)
+              : await deps.watch.use(id, async () => await attach.resolve(id)),
+        },
+        deps.ferrets,
+      ),
       'GET /v1/cgroups/config': limitsHandler({
         view: async () => {
           const view = await (await built).service.view();

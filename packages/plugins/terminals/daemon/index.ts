@@ -956,6 +956,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     // Who has the ferret's OWN pane open: the Console's polling lease and any person's tmux client (read only).
     paneWatchers: async ferret => await processes.look.watchers(ferret),
     paneHoldRevision: ferret => consoleWatch.revision(ferret),
+    claimForStop: ferret => consoleWatch.claimForStop(ferret),
     // Re-proved fresh just before Browsers signals one: anything it cannot prove is not that browser.
     paneBrowserStill: async (ferret, browser) =>
       await processes.look.still(ferret, browser).catch(() => ({ still: false as const, why: 'not-proved' as const })),
@@ -986,28 +987,27 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       // The ferret's pane as text, redacted inside one read of the pane's target (a hold refuses it).
       'GET /v1/ferrets/:ferretId/snapshot': async (call: CallContext) =>
         await snapshotRoute(call, ferrets, {
-          capture: async (ferret, extent, ink) => {
-            // An open Console polls this every 3 s: the lease the Warden's "held" reads (a hold refusing the read still counts).
-            consoleWatch.read(ferret);
-            const pane = await panes.of(ferret as FerretId);
-            if (pane === undefined) return undefined;
-            const answer = await kernel.act(targetRef('terminal', pane.paneId), 'read', async () => {
-              // `-e` keeps the SGR codes, for a viewer that draws them; they are masked cell for cell, never stripped.
-              const args = [
-                'capture-pane',
-                ...(ink ? ['-e', '-p'] : ['-p']),
-                ...(extent === 'screen' ? [] : ['-S', `-${String(SNAPSHOT_HISTORY_LINES)}`]),
-              ];
-              const captured = await tmux.execute([...args, '-t', pane.paneId]);
-              if (captured.code !== 0) throw new Error(captured.stderr.trim() || `tmux exited ${captured.code}`);
-              return await kernel.redaction.read(async scope => ({
-                kind: 'content' as const,
-                text: await (ink ? maskedInk : maskedText)(scope, captured.stdout),
-              }));
-            });
-            if (!answer.ok) throw new ApiError(423, 'the pane is held; it cannot be read now', 'held');
-            return answer.value.text;
-          },
+          capture: async (ferret, extent, ink) =>
+            await consoleWatch.use(ferret, async () => {
+              const pane = await panes.of(ferret as FerretId);
+              if (pane === undefined) return undefined;
+              const answer = await kernel.act(targetRef('terminal', pane.paneId), 'read', async () => {
+                // `-e` keeps the SGR codes, for a viewer that draws them; they are masked cell for cell, never stripped.
+                const args = [
+                  'capture-pane',
+                  ...(ink ? ['-e', '-p'] : ['-p']),
+                  ...(extent === 'screen' ? [] : ['-S', `-${String(SNAPSHOT_HISTORY_LINES)}`]),
+                ];
+                const captured = await tmux.execute([...args, '-t', pane.paneId]);
+                if (captured.code !== 0) throw new Error(captured.stderr.trim() || `tmux exited ${captured.code}`);
+                return await kernel.redaction.read(async scope => ({
+                  kind: 'content' as const,
+                  text: await (ink ? maskedInk : maskedText)(scope, captured.stdout),
+                }));
+              });
+              if (!answer.ok) throw new ApiError(423, 'the pane is held; it cannot be read now', 'held');
+              return answer.value.text;
+            }),
         }),
       'GET /v1/ferrets/:ferretId/surfaces/terminals/control': async (call: CallContext) =>
         jsonResponse(await tools.controlView(pathFerret(call))),

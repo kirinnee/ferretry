@@ -278,6 +278,8 @@ export interface MoveOptions {
     /** Synchronous owner-screen generation, captured before preparation and compared at every effect boundary.
      * A missing/unreadable generation from a supplied callback refuses. Never set by a route. */
     readonly holdRevision?: () => number | undefined;
+    /** Last synchronous step before stopping: hold this claim through runner discovery and replacement. */
+    readonly claimForStop?: () => { release(): void } | undefined;
   };
   readonly allowContextDowngrade?: boolean;
   readonly forceInflight?: boolean;

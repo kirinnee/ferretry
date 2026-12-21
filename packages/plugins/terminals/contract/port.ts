@@ -94,6 +94,12 @@ export interface TerminalsApi {
   paneWatchers(ferret: FerretId): Promise<PaneWatchers>;
   /** Synchronous Console hold generation, changed on a live read or lease expiry. External tmux clients are async-only. */
   paneHoldRevision?(ferret: FerretId): number;
+  /**
+   * Synchronously claim the ferret's pane for stopping/replacement. Refused while a Console holds or is acquiring it.
+   * While claimed, Console acquisition answers "restarting, try again". Release after replacement (or any failure).
+   * External raw tmux clients cannot be fenced by this daemon-local claim.
+   */
+  claimForStop?(ferret: FerretId): { release(): void } | undefined;
 }
 
 export const TerminalsPort = definePort<TerminalsApi>('terminals');

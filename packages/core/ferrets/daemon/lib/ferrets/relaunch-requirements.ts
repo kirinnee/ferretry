@@ -58,6 +58,7 @@ async function settingsRefusal(
 export interface RelaunchGuard {
   check(): Promise<string | undefined>;
   current(): boolean;
+  claim?(): boolean;
 }
 
 /** Capture BEFORE async preparation. A take and release during any await still invalidates this attempt. */

@@ -118,6 +118,9 @@ describe('MCP catch-up in the Warden', () => {
     });
     should(w.moves[0]?.options.forceInflight).be.undefined();
     should(w.moves[0]?.options.require?.exactSettings).be.true();
+    const claim = w.moves[0]?.options.require?.claimForStop?.();
+    should(claim).not.be.undefined();
+    claim!.release();
     should(w.moves[0]?.options.require?.holdRevision?.()).eql(0);
     w.console.revision += 1;
     should(w.moves[0]?.options.require?.holdRevision?.()).eql(1);

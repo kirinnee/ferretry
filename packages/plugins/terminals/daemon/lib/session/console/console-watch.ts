@@ -1,3 +1,5 @@
+import { ApiError } from '@ferretry/kernel/contract';
+
 /** How long after its last live read a Console still counts as open: three of its 3 s polls, so one slow or dropped poll never reads as "closed". */
 export const CONSOLE_WATCH_MS = 10_000;
 
@@ -9,16 +11,49 @@ export const CONSOLE_WATCH_MS = 10_000;
  * leaves, and this keeps the time of the last one per ferret. It is a LEASE on the daemon's own clock, never a count: a
  * Console that stopped polling stops holding after {@link CONSOLE_WATCH_MS}, and nothing here is ever written to disk.
  *
- * It only ever makes the Warden wait (`interactive-gate.ts`): nothing sits on the path of a person's read.
+ * A stop claim serializes pane replacement with Console acquisition. A Console arriving after the claim is told to
+ * retry; a Console already resolving or using its pane refuses the claim, even if its polling lease expires meanwhile.
  */
 export class ConsoleWatch {
   readonly #lastReadAt = new Map<string, number>();
   readonly #revisions = new Map<string, number>();
+  readonly #using = new Map<string, number>();
+  readonly #stopping = new Set<string>();
 
   constructor(private readonly nowMs: () => number) {}
 
+  /** Take before the FIRST pane lookup, retaining ownership through the read/write/attach proof. */
+  async use<T>(ferret: string, work: () => Promise<T>): Promise<T> {
+    this.read(ferret);
+    this.#using.set(ferret, (this.#using.get(ferret) ?? 0) + 1);
+    try {
+      return await work();
+    } finally {
+      // A slow acquisition may outlast its entry lease: the newly answered Console still holds the screen.
+      this.read(ferret);
+      const left = this.#using.get(ferret)! - 1;
+      if (left === 0) this.#using.delete(ferret);
+      else this.#using.set(ferret, left);
+    }
+  }
+
+  /** Synchronous general stop fence. Keep it through discovery, kill and replacement; release however they end. */
+  claimForStop(ferret: string): { release(): void } | undefined {
+    if (this.#stopping.has(ferret) || this.#using.has(ferret) || this.open(ferret)) return undefined;
+    this.#stopping.add(ferret);
+    let released = false;
+    return {
+      release: () => {
+        if (released) return;
+        released = true;
+        this.#stopping.delete(ferret);
+      },
+    };
+  }
+
   /** A person's Console just read this ferret's live pane. */
   read(ferret: string): void {
+    if (this.#stopping.has(ferret)) throw new ApiError(409, 'the ferret is restarting; try again', 'pane_restarting');
     const now = this.nowMs();
     this.#lastReadAt.set(ferret, now);
     this.#changed(ferret);
