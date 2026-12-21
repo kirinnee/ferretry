@@ -37,4 +37,14 @@ describe('quotaChip', () => {
     expect(quotaChip({ atLimit: true, fiveHourPercent: 100 }, 50)).toMatchObject({ atLimit: true });
     expect(quotaChip({ authOk: false }, 50)).toMatchObject({ authOk: false });
   });
+  it('an at-limit or signed-out account whose windows are both under the line keeps its badge and drops the numbers', () => {
+    const limited = quotaChip({ atLimit: true, fiveHourPercent: 30, weeklyPercent: 12 }, 50);
+    expect(limited).toMatchObject({ atLimit: true });
+    expect(limited?.fiveHourPercent).toBeUndefined();
+    expect(limited?.weeklyPercent).toBeUndefined();
+    const signedOut = quotaChip({ authOk: false, fiveHourPercent: 4, weeklyPercent: 49 }, 50);
+    expect(signedOut).toMatchObject({ authOk: false });
+    expect(signedOut?.fiveHourPercent).toBeUndefined();
+    expect(signedOut?.weeklyPercent).toBeUndefined();
+  });
 });

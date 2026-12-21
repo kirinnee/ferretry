@@ -111,37 +111,34 @@ function FerretRowView({
         >
           <StatusMark ferret={ferret} />
           <span className="fy-sbar__title">
-            <span className="fy-sbar__name">{title}</span>
-            {/* Truncated from the left (`direction: rtl`), so the folder's own name survives; `bdi` keeps the path's
-                slashes reading left to right inside it. Drawn only when it is not the group's own folder. */}
-            {suffix === null ? null : (
-              <span className="fy-sbar__dir" data-sbar-dir="" title={ferret.folder}>
-                <bdi>{suffix}</bdi>
-              </span>
-            )}
-            {needsYou === undefined ? null : (
-              <span
-                aria-label={waitingWords(needsYou.count)}
-                className="fy-sbar__unread"
-                data-sbar-unread=""
-                role="img"
-              >
-                {needsYou.count}
-              </span>
-            )}
-            {/* The question it waits on is an icon here, never a second line: the words are on hover (and in the row's own
+            {/* The head: the title, its count and the question. One non-wrapping unit, so the three stay on the line together and the
+                TITLE gives way first (it ellipsizes); everything after it wraps out of the one clipped line when it does not fit. */}
+            <span className="fy-sbar__head">
+              <span className="fy-sbar__name">{title}</span>
+              {needsYou === undefined ? null : (
+                <span
+                  aria-label={waitingWords(needsYou.count)}
+                  className="fy-sbar__unread"
+                  data-sbar-unread=""
+                  role="img"
+                >
+                  {needsYou.count}
+                </span>
+              )}
+              {/* The question it waits on is an icon here, never a second line: the words are on hover (and in the row's own
                 tooltip), the open item itself is in the Inbox. */}
-            {needsYou === undefined || needsYou.ask === '' ? null : (
-              <span
-                aria-label={`Waiting on you: ${needsYou.ask}`}
-                className="fy-sbar__ask-mark"
-                data-sbar-ask=""
-                role="img"
-                title={needsYou.ask}
-              >
-                <CircleHelp aria-hidden="true" size={14} />
-              </span>
-            )}
+              {needsYou === undefined || needsYou.ask === '' ? null : (
+                <span
+                  aria-label={`Waiting on you: ${needsYou.ask}`}
+                  className="fy-sbar__ask-mark"
+                  data-sbar-ask=""
+                  role="img"
+                  title={needsYou.ask}
+                >
+                  <CircleHelp aria-hidden="true" size={14} />
+                </span>
+              )}
+            </span>
             <OutdatedMark ferret={ferret} overlayKey={overlayKey} />
             {/* Marks other plugins own are drawn through the slot Ferrets offers. Usage draws the quota only from
                 `minPercent` (a tiny chip when a window runs high); below it the number lives in the info pane. */}
@@ -162,6 +159,13 @@ function FerretRowView({
                 />
               </span>
             )}
+            {/* Truncated from the left (`direction: rtl`), so the folder's own name survives; `bdi` keeps the path's
+                slashes reading left to right inside it. Drawn only when it is not the group's own folder. */}
+            {suffix === null ? null : (
+              <span className="fy-sbar__dir" data-sbar-dir="" title={ferret.folder}>
+                <bdi>{suffix}</bdi>
+              </span>
+            )}
           </span>
           {/* A machine that cannot be reached is the one thing a row says on a second line: it is rare, and it is why the row's
               ferret does nothing. */}
@@ -179,11 +183,12 @@ function FerretRowView({
             aria-label={`${branch.open ? 'Hide' : 'Show'} ${branch.count} sub-${branch.count === 1 ? 'ferret' : 'ferrets'} of ${title}`}
             className="fy-sbar__branch"
             data-sbar-branch-toggle=""
+            data-sbar-wide={branch.count > 99 ? '' : undefined}
             onClick={branch.toggle}
             type="button"
           >
             {branch.open ? <ChevronDown aria-hidden="true" size={14} /> : <ChevronRight aria-hidden="true" size={14} />}
-            <span>{branch.count}</span>
+            <span>{branch.count > 99 ? '99+' : branch.count}</span>
           </button>
         )}
         {onPin === undefined ? null : (

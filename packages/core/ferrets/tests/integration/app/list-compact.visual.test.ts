@@ -349,3 +349,172 @@ describe('what fits on the title line', () => {
     });
   }
 });
+
+// THE TIGHT EDGES (round 3 review, boaz): the head (title, count, question) never splits, a clipped part is never a focusable
+// control, Browser outranks Usage on one row, and a count past 99 never overlaps the chip.
+describe('the tight edges of the title line', () => {
+  const HEADS = [
+    {
+      name: 'accessible-320-phone',
+      style: 'accessible',
+      width: 320,
+      height: 800,
+      drawer: 'min(320px, 86vw)',
+      phone: true,
+    },
+    { name: 'accessible-220-desktop', style: 'accessible', width: 1_280, height: 800, drawer: '220px', phone: false },
+    { name: 'studio-220-desktop', style: 'studio', width: 1_280, height: 800, drawer: '220px', phone: false },
+  ] as const;
+  for (const variant of HEADS) {
+    it(`${variant.name}: the title, its count and the question stay on line one; the title shrinks first`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: variant.width, height: variant.height },
+        deviceScaleFactor: variant.phone ? 2 : 1,
+        hasTouch: variant.phone,
+        isMobile: variant.phone,
+      });
+      try {
+        const tab = await context.newPage();
+        tab.setDefaultTimeout(8_000);
+        await tab.goto(
+          `${server?.url.origin ?? ''}/?theme=studio-light&style=${variant.style}&tight=1&width=${variant.drawer}`,
+        );
+        await tab.waitForSelector('[data-sbar-session="t-1"]');
+        await tab.waitForTimeout(200);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `tight-${variant.name}-${label}.png`) });
+        const read = await tab.evaluate(() => {
+          const box = (node: Element) => node.getBoundingClientRect();
+          const row = document.querySelector('[data-sbar-session="t-1"]') as Element;
+          const line = box(row.querySelector('.fy-sbar__title') as Element);
+          const at = (selector: string) => {
+            const node = row.querySelector(selector);
+            return node === null ? null : box(node);
+          };
+          const name = at('.fy-sbar__name');
+          const unread = at('[data-sbar-unread]');
+          const ask = at('[data-sbar-ask]');
+          const inLine = (rect: DOMRect | null): boolean =>
+            rect !== null && rect.width > 0 && rect.top >= line.top - 1 && rect.bottom <= line.bottom + 1;
+          return {
+            nameInLine: inLine(name),
+            unreadInLine: inLine(unread),
+            askInLine: inLine(ask),
+            nameWidth: name?.width ?? 0,
+            nameRight: name?.right ?? 0,
+            unreadLeft: unread?.left ?? 0,
+            askLeft: ask?.left ?? 0,
+            lineRight: line.right,
+            askRight: ask?.right ?? 0,
+          };
+        });
+        if (!asserting) return;
+        expect(read.nameInLine, 'the title is on line one').toBe(true);
+        expect(read.unreadInLine, 'the count is on line one').toBe(true);
+        expect(read.askInLine, 'the question is on line one, not wrapped below the title').toBe(true);
+        expect(read.nameRight, 'the title ends before the count').toBeLessThanOrEqual(read.unreadLeft + 0.5);
+        expect(read.askRight, 'the question is inside the line').toBeLessThanOrEqual(read.lineRight + 0.5);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+
+  const TWO = [
+    { name: '1280-365', drawer: '365px' },
+    { name: '1280-280', drawer: '280px' },
+  ] as const;
+  for (const variant of TWO) {
+    it(`${variant.name}: Browser outranks Usage on one tight row, and Relocate's mark is text, never a clipped link`, async () => {
+      const context = await browser.newContext({ viewport: { width: 1_280, height: 800 } });
+      try {
+        const tab = await context.newPage();
+        tab.setDefaultTimeout(8_000);
+        await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-light&tight=1&width=${variant.drawer}`);
+        await tab.waitForSelector('[data-sbar-session="t-2"]');
+        await tab.hover('[data-sbar-session="t-2"]');
+        await tab.waitForTimeout(200);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `tight-marks-${variant.name}-${label}.png`) });
+        const read = await tab.evaluate(() => {
+          const row = document.querySelector('[data-sbar-session="t-2"]') as Element;
+          const line = (row.querySelector('.fy-sbar__title') as Element).getBoundingClientRect();
+          const shown = (node: Element | null): boolean => {
+            if (node === null) return false;
+            const at = node.getBoundingClientRect();
+            return at.width > 0 && at.top >= line.top - 1 && at.bottom <= line.bottom + 1;
+          };
+          const browserMark = row.querySelector('[data-browser-opened-mark]');
+          const chip = row.querySelector('[data-quota-mark]');
+          const order = (node: Element | null): number =>
+            node === null
+              ? Number.NaN
+              : Number(getComputedStyle(node.parentElement?.classList.contains('fy-panel') ? node : node).order);
+          const moved = document.querySelector('[data-sbar-session="t-3"]') as Element;
+          return {
+            browserShown: shown(browserMark),
+            chipShown: shown(chip),
+            browserOrder: order(browserMark),
+            chipOrder: order(chip),
+            movedLinks: moved.querySelectorAll('a[data-moved-to], [data-moved-to] a').length,
+            movedIsText: moved.querySelector('[data-moved-to]')?.tagName === 'SPAN',
+          };
+        });
+        if (!asserting) return;
+        expect(read.browserOrder, 'Browser has its own, earlier order than the usage chip').toBeLessThan(
+          read.chipOrder,
+        );
+        if (read.chipShown)
+          expect(read.browserShown, 'the lower part never shows when a higher one is hidden').toBe(true);
+        if (variant.drawer === '365px') {
+          expect(read.browserShown, 'both marks fit on one 365px row: browser').toBe(true);
+          expect(read.chipShown, 'both marks fit on one 365px row: the 88% chip').toBe(true);
+        }
+        if (variant.drawer === '280px')
+          expect(read.browserShown, 'the browser mark fits in the default drawer').toBe(true);
+        expect(read.movedLinks, 'a row never holds a link that a clip could hide').toBe(0);
+        expect(read.movedIsText).toBe(true);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+
+  it('1280-280: a count past 99 reads "99+" and the chevron sits clear of the chip and the title', async () => {
+    const context = await browser.newContext({ viewport: { width: 1_280, height: 800 } });
+    try {
+      const tab = await context.newPage();
+      tab.setDefaultTimeout(8_000);
+      await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-light&worst=1&kids=100&width=280px`);
+      await tab.waitForSelector('[data-sbar-session="p"]');
+      await tab.hover('[data-sbar-session="p"]');
+      await tab.waitForTimeout(200);
+      if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `tight-chevron-100-${label}.png`) });
+      const read = await tab.evaluate(() => {
+        const row = document.querySelector('[data-sbar-session="p"]') as Element;
+        const li = row.closest('li') as Element;
+        const chevron = li.querySelector(':scope > .fy-sbar__line > [data-sbar-branch-toggle]') as Element;
+        const chevronBox = chevron.getBoundingClientRect();
+        const rights = [...row.querySelectorAll('.fy-sbar__title > *, .fy-sbar__marks .fy-panel > *')]
+          .filter(node => node.getBoundingClientRect().width > 0)
+          .map(node => node.getBoundingClientRect())
+          .filter(rect => {
+            const line = (row.querySelector('.fy-sbar__title') as Element).getBoundingClientRect();
+            return rect.top >= line.top - 1 && rect.bottom <= line.bottom + 1;
+          });
+        return {
+          text: chevron.textContent?.trim() ?? '',
+          label: chevron.getAttribute('aria-label') ?? '',
+          chevronLeft: chevronBox.left,
+          partsRight: Math.max(...rights.map(rect => rect.right)),
+        };
+      });
+      if (!asserting) return;
+      expect(read.text).toBe('99+');
+      expect(read.label, 'the full count is in the accessible name').toContain('100 sub-ferrets');
+      expect(read.partsRight, 'nothing on the title line reaches under the chevron').toBeLessThanOrEqual(
+        read.chevronLeft + 0.5,
+      );
+    } finally {
+      await context.close();
+    }
+  });
+});

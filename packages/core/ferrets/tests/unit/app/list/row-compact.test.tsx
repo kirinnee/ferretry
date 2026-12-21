@@ -107,6 +107,35 @@ describe('rule 1: one line', () => {
   });
 });
 
+describe('the sub-ferret count on the chevron', () => {
+  const withKids = async (count: number): Promise<Element> => {
+    mounted = await mount(
+      <ul>
+        <FerretRow
+          active={false}
+          branch={{ count, open: false, toggle: () => undefined }}
+          daemon="alpha"
+          ferret={summary('a', { title: 'T' })}
+        >
+          {undefined}
+        </FerretRow>
+      </ul>,
+    );
+    return must(mounted.container.querySelector('[data-sbar-branch-toggle]'), 'the chevron');
+  };
+  it('reads the count as it is up to 99, and the slot keeps its usual width', async () => {
+    const chevron = await withKids(99);
+    expect(chevron.textContent).toBe('99');
+    expect(chevron.hasAttribute('data-sbar-wide')).toBe(false);
+  });
+  it('reads "99+" from 100, with the full count in its accessible name and a slot that grows to the rendered width', async () => {
+    const chevron = await withKids(100);
+    expect(chevron.textContent).toBe('99+');
+    expect(chevron.getAttribute('aria-label')).toContain('100 sub-ferrets');
+    expect(chevron.hasAttribute('data-sbar-wide')).toBe(true);
+  });
+});
+
 describe('rule 3: usage only when it matters', () => {
   it('the row asks the mark slot to draw from 50 percent, and the ring of states is the Usage plugin’s', async () => {
     const asked: unknown[] = [];

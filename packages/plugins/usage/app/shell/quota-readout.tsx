@@ -90,6 +90,15 @@ export function quotaChip(quota: Quota | null | undefined, minPercent: number): 
   if (!quota || !quotaReaches(quota, minPercent)) return null;
   const five = quota.fiveHourPercent ?? -1;
   const week = quota.weeklyPercent ?? -1;
+  // At limit or signed out with BOTH windows under the line: the badge stands alone, never beside a number that is not why it is there.
+  if (Math.max(five, week) < minPercent)
+    return {
+      ...quota,
+      fiveHourPercent: undefined,
+      fiveHourResetAt: undefined,
+      weeklyPercent: undefined,
+      weeklyResetAt: undefined,
+    };
   // At limit or signed out with no figure reaching it: the readout's own sentence ("at limit", "quota auth!") stands alone.
   const fiveWins = five >= week;
   return {

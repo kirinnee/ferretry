@@ -376,6 +376,11 @@
   right: calc(var(--sbar-more) * var(--w-more) + var(--sbar-pin) * var(--w-pin) + 2px);
   min-width: var(--target-min);
 }
+/* A count past 99 reads "99+": three glyphs, a chevron wider than the reserved slot, so the slot grows to the rendered width (the
+   link reserves it, nothing is drawn under the chevron). */
+.fy-sbar__line:has(> .fy-sbar__branch[data-sbar-wide]) {
+  --w-branch: 38px;
+}
 /* The ⋯ and the pin are drawn on hover (and always on a coarse pointer; a pinned ferret's pin always). */
 .fy-sbar__more,
 .fy-sbar__pin {
@@ -460,17 +465,29 @@
   /* ONE line: the line's height, not a fixed number of pixels. */
   height: calc(var(--text-sm) * 1.5);
 }
-.fy-sbar__name {
-  flex: 1 1 5em;
+/* The HEAD is the title, its count and the question as ONE non-wrapping unit: the three always share the first line, and the title is the
+   one part that gives way (it ellipsizes), so the question never drops under it in any theme. Its basis (about eight letters) is what
+   the parts after it must leave, or they wrap out of the line. */
+.fy-sbar__head {
+  display: flex;
   min-width: 0;
   max-width: 100%;
+  /* About nine letters of title plus the count and the question: sized in the row's own type, so a bigger theme asks for more. */
+  flex: 1 1 calc(var(--text-sm) * 5 + 38px);
+  align-items: center;
+  gap: 4px;
   order: 0;
 }
-.fy-sbar__unread {
-  order: 1;
+.fy-sbar__head > .fy-sbar__name {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+  /* The title line is exactly 1.5 of this type tall; a theme with a taller body line (Accessible's 1.6) must not outgrow it. */
+  line-height: 1.5;
 }
-.fy-sbar__ask-mark {
-  order: 2;
+.fy-sbar__head > .fy-sbar__unread,
+.fy-sbar__head > .fy-sbar__ask-mark {
+  flex: none;
 }
 .fy-outdated-mark {
   order: 3;
@@ -480,7 +497,14 @@
 .fy-sbar__marks .fy-panel {
   display: contents;
 }
+/* In priority order after the outdated mark: Relocate's "Moved to", the Browser page mark, then everything else (the usage chip). */
 .fy-sbar__marks .fy-panel > * {
+  order: 6;
+}
+.fy-sbar__marks .fy-panel > [data-moved-to] {
+  order: 4;
+}
+.fy-sbar__marks .fy-panel > .fy-browser-opened-mark {
   order: 5;
 }
 .fy-sbar__dir {
