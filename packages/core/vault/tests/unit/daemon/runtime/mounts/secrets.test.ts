@@ -596,6 +596,21 @@ describe('the secret routes', () => {
     should(error.status).equal(503);
     should(error.code).equal('identity_unavailable');
   });
+
+  it('refuses an export without governance before reading the offer or sealing anything', async () => {
+    const { handlers, seals } = subsystem();
+    const missing = { ...call(ownerStanding()), governance: undefined } as unknown as CallContext;
+    Object.assign(missing.request, {
+      text: async () => {
+        throw new Error('must not read the offer');
+      },
+    });
+
+    const error = await refusal(handlers['POST /v1/secrets/exports/:importId'](missing));
+
+    should([error.status, error.code]).eql([500, 'internal_error']);
+    should(seals()).equal(0);
+  });
 });
 
 describe('the secret routes: a domain failure answers as its HTTP status, never a 500', () => {
