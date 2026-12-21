@@ -22,6 +22,7 @@ import {
 } from './launch-options.ts';
 import { launchRecordOf, type LaunchFileSize } from './launch-record.ts';
 import { collectLaunchParts, harnessProgram, prepareLaunchHome, type PreparedLaunch } from './launch-preparation.ts';
+import { relaunchRequirements } from './relaunch-requirements.ts';
 import { launchCredentials } from './launch-credentials.ts';
 import type { FerretsCore } from './core.ts';
 import { readLaunchFacts, type SessionLaunchReads } from './launch-facts.ts';
@@ -1685,6 +1686,16 @@ export class FerretsService
             prepared = staged.value;
           }
         }
+        const exactRefusal = await relaunchRequirements(
+          options.require,
+          ferret,
+          target === undefined
+            ? this.registry.detailsOf(ferret)?.options
+            : movedLaunchOptions(this.registry.detailsOf(ferret)?.options, target),
+          fast,
+          this.ports.session,
+        );
+        if (exactRefusal !== undefined) return failed('refused', exactRefusal);
         await options.committed?.();
         // Everything that can refuse has passed: the cause is on disk before the live pane is released or the record written.
         const unwritten = await this.ports.causes?.begin(ferret, 'revive', reviver, reviveReason(options, replacing));
