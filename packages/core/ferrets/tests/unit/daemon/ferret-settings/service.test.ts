@@ -807,8 +807,10 @@ describe('FerretSettingsService: review round 3 (every call settles)', () => {
     const first = service.change(SELF, 'f1', { effort: 'low' }, 'r1');
     await Promise.resolve();
     const retry = service.change(SELF, 'f1', { effort: 'low' }, 'r1');
-    const [a, b] = await Promise.all([settles(first), settles(retry)]);
+    // The retry is answered while the first drive is still typing; the first is answered once its own drive returns.
+    const b = await settles(retry);
     release();
+    const a = await settles(first);
     expect(a.status).toBe('fulfilled');
     expect(b.status).toBe('fulfilled');
     if (a.status === 'fulfilled') expect(a.value.outcome).toBe('applied');

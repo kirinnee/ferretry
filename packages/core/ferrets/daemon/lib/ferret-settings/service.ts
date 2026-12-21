@@ -76,8 +76,18 @@ const who = (caller: FerretId | undefined): string => caller ?? 'a person';
 /** The words a refusal carries, for the journal. */
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : 'it could not be applied');
 
-/** What became of ONE control: it was applied, it waits for the end of a turn, or it failed (the reason, as thrown). */
-type Outcome = 'applied' | 'queued' | { readonly failed: unknown };
+/**
+ * What became of ONE control: it was applied, it waits for the end of a turn, it failed (the reason, as thrown), or a later
+ * ask replaced it in the queue before it was typed (said in words: what it was and what replaced it).
+ */
+type Outcome = 'applied' | 'queued' | { readonly failed: unknown } | { readonly superseded: string };
+
+const isFailed = (outcome: Outcome | undefined): outcome is { readonly failed: unknown } =>
+  typeof outcome === 'object' && 'failed' in outcome;
+const isSuperseded = (outcome: Outcome | undefined): outcome is { readonly superseded: string } =>
+  typeof outcome === 'object' && 'superseded' in outcome;
+
+const STOPPED = 'the ferret stopped before this change was applied';
 
 const CONFIRM_WAITING =
   'the model switch is waiting at Claude’s “Switch model?” confirmation and nothing on this machine answers it yet (the startup-screens handler of PR 4014 is not here): press Enter in the ferret’s pane or switch the model from the app; nothing else was typed into it';
@@ -96,11 +106,12 @@ function byCaller(controls: readonly PlannedControl[]): ReadonlyArray<readonly P
 export class FerretSettingsService {
   readonly #pending = new Map<FerretId, readonly PlannedControl[]>();
   /**
-   * The controls a `change` call is waiting to hear about, by request id. Whichever drain settles one — the call's own, or a
-   * turn end that took it first — resolves it ONCE with what actually happened to THAT control, so a receipt is read from the
-   * control's own result and never inferred from what is left in the queue.
+   * The calls waiting to hear about a control, by request id: a LIST, because a retried call carries the same request id as
+   * the one still in flight and each of them must hear. Whichever drain settles the control — the call's own, or a turn end
+   * that took it first — resolves every one of them ONCE with what actually happened to THAT control, so a receipt is read
+   * from the control's own result and never inferred from what is left in the queue.
    */
-  readonly #waiting = new Map<string, (outcome: Outcome) => void>();
+  readonly #waiting = new Map<string, Set<(outcome: Outcome) => void>>();
 
   constructor(private readonly ports: FerretSettingsPorts) {}
 
@@ -128,10 +139,15 @@ export class FerretSettingsService {
 
     const told = held === undefined ? true : await this.#hold(ferret, caller);
     const outcomes = await this.#apply(ferret, controls);
-    const failed = outcomes.find(outcome => typeof outcome === 'object');
+    const failed = outcomes.find(isFailed);
     if (failed !== undefined) throw failed.failed;
+    // A control a later ask replaced is not this request's any more: what is left is reported, and what was replaced is said.
+    const replaced = outcomes.filter(isSuperseded).map(outcome => outcome.superseded);
+    const mine = controls.filter((_, index) => !isSuperseded(outcomes[index]));
+    if (controls.length > 0 && mine.length === 0)
+      throw new RuntimeControlError('failed', `nothing was applied for ${target}: ${replaced.join('; ')}`);
     const waiting = controls.filter((_, index) => outcomes[index] === 'queued');
-    const done = waiting.length === 0 ? changeOf(controls) : changeOf(waiting);
+    const done = waiting.length === 0 ? changeOf(mine) : changeOf(waiting);
     const outcome = controls.length === 0 ? 'held' : waiting.length === 0 ? 'applied' : 'queued';
     const clause = held === undefined ? '' : heldClause(target, this.ports.clientName, told);
     const summary =
@@ -139,7 +155,9 @@ export class FerretSettingsService {
         ? `Nothing changed for ${target}: ${clause}`
         : `${outcome === 'applied' ? 'Applied to' : 'Queued for'} ${target}: ${wordsOf(done)}.${
             outcome === 'queued' ? ' It applies after this turn.' : ''
-          }${held === undefined ? '' : ` Also, ${clause}`}`;
+          }${replaced.length === 0 ? '' : ` Not applied: ${replaced.join('; ')}.`}${
+            held === undefined ? '' : ` Also, ${clause}`
+          }`;
     await this.#requested(ferret, caller, outcome, done, held);
     return { ferret, outcome, change: done, ...(held === undefined ? {} : { held }), summary };
   }
@@ -156,9 +174,11 @@ export class FerretSettingsService {
     }
   }
 
-  /** The ferret stopped or is gone: what waited for it waits for nothing. */
+  /** The ferret stopped or is gone: what waited for it waits for nothing, and every call still waiting is told so. */
   dropped(ferret: FerretId): void {
+    const gone = this.#pending.get(ferret) ?? [];
     this.#pending.delete(ferret);
+    for (const control of gone) this.#settle(control, { failed: new RuntimeControlError('failed', STOPPED) });
   }
 
   /**
@@ -224,8 +244,24 @@ export class FerretSettingsService {
       );
   }
 
+  /**
+   * Folds a newer control onto a queue. A control the fold replaces is settled HERE, with the words for what replaced it, so a
+   * call still waiting for it is never left waiting — unless the replacement carries the same request id (a retry of that
+   * very call), which the same waiters hear from instead.
+   */
+  #fold(queue: readonly PlannedControl[], next: PlannedControl): readonly PlannedControl[] {
+    const folded = foldControl(queue, next);
+    for (const gone of queue) {
+      if (folded.includes(gone) || folded.some(kept => kept.requestId === gone.requestId)) continue;
+      this.#settle(gone, {
+        superseded: `${wordsOf(changeOf([gone]))} was replaced by a later request (${wordsOf(changeOf([next]))}, from ${who(next.caller)}) before it was applied`,
+      });
+    }
+    return folded;
+  }
+
   #add(ferret: FerretId, control: PlannedControl): void {
-    this.#pending.set(ferret, foldControl(this.#pending.get(ferret) ?? [], control));
+    this.#pending.set(ferret, this.#fold(this.#pending.get(ferret) ?? [], control));
   }
 
   /**
@@ -233,8 +269,15 @@ export class FerretSettingsService {
    * then answers what became of each one, in order. A control a concurrent drain took has its outcome from THAT drain.
    */
   async #apply(ferret: FerretId, controls: readonly PlannedControl[]): Promise<readonly Outcome[]> {
+    const mine: Array<readonly [string, (outcome: Outcome) => void]> = [];
     const heard = controls.map(
-      control => new Promise<Outcome>(resolve => this.#waiting.set(control.requestId, resolve)),
+      control =>
+        new Promise<Outcome>(resolve => {
+          const waiters = this.#waiting.get(control.requestId) ?? new Set();
+          waiters.add(resolve);
+          this.#waiting.set(control.requestId, waiters);
+          mine.push([control.requestId, resolve]);
+        }),
     );
     try {
       for (const control of controls) this.#add(ferret, control);
@@ -244,16 +287,21 @@ export class FerretSettingsService {
       for (const held of this.#pending.get(ferret) ?? []) this.#settle(held, 'queued');
       return await Promise.all(heard);
     } finally {
-      for (const control of controls) this.#waiting.delete(control.requestId);
+      // Only this call's own waiters leave: a retry under the same request id keeps its own.
+      for (const [requestId, resolve] of mine) {
+        const waiters = this.#waiting.get(requestId);
+        waiters?.delete(resolve);
+        if (waiters?.size === 0) this.#waiting.delete(requestId);
+      }
     }
   }
 
   /** Tells whoever waits for this control what became of it; false when nobody does (it is the journal's, then). */
   #settle(control: PlannedControl, outcome: Outcome): boolean {
-    const resolve = this.#waiting.get(control.requestId);
-    if (resolve === undefined) return false;
+    const waiters = this.#waiting.get(control.requestId);
+    if (waiters === undefined || waiters.size === 0) return false;
     this.#waiting.delete(control.requestId);
-    resolve(outcome);
+    for (const resolve of waiters) resolve(outcome);
     return true;
   }
 
@@ -284,7 +332,10 @@ export class FerretSettingsService {
     }
     if (left.length > 0) {
       const asked = this.#pending.get(ferret) ?? [];
-      this.#pending.set(ferret, asked.reduce<readonly PlannedControl[]>(foldControl, left));
+      this.#pending.set(
+        ferret,
+        asked.reduce<readonly PlannedControl[]>((queue, control) => this.#fold(queue, control), left),
+      );
       // A caller's own apply looks once more before it says "queued", so only a turn end tells a waiting caller so here.
       if (tellQueued) for (const control of left) this.#settle(control, 'queued');
     }
