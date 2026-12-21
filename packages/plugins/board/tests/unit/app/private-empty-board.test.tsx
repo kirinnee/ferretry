@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
+import { boardPrivate } from '../../../app/lib/board-private-preference.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { THIS_MACHINE } from '../../../app/lib/machine.ts';
 import { BoardPage } from '../../../app/views/board-page.tsx';
@@ -9,6 +10,7 @@ let view: Mounted | null = null;
 afterEach(async () => {
   await view?.unmount();
   view = null;
+  boardPrivate.set(false);
 });
 
 it.each([false, true])(

@@ -5,7 +5,7 @@
  *
  * HEALTH is a plain reading of the tree, never a score:
  *   Off track   a task failed (its deadline passed while it waited or ran)
- *   At risk     an open task is stalled, waits on something, or waits on the owner
+ *   At risk     an open task is stalled or waits on something other than an ordinary approval
  *   On track    none of those
  * A topic with no task has no health: there is nothing to read.
  */
@@ -103,7 +103,7 @@ const LABEL: Readonly<Record<TopicHealthId, string>> = {
   'off-track': 'Off track',
 };
 
-/** The waits that are the owner's to clear: a decision, an owner action, an approval. */
+/** Owner waits that signal risk. An ordinary approval is expected progress. */
 const OWNER_WAITS: ReadonlySet<string> = new Set(['decision', 'owner-action']);
 
 const needsOwner = (task: TopicTask): boolean => task.waits.some(wait => OWNER_WAITS.has(wait.kind));
