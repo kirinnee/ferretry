@@ -17,8 +17,8 @@ const CODEX =
   'Folder access FOLDER Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. Folder settings can run code automatically, even without a model request. Continue only if you trust these files. Your trust decision will be saved. ';
 
 /**
- * No open-ended prose or guessed key: these two folder-trust screens only. The folder is compared literally: one that the outer
- * whitespace folding would change is no folder this can vouch for, and it is put in by function so no `$` in it is read as a pattern.
+ * No open-ended prose or guessed key: these two folder-trust screens only. The folder is compared literally: one the outer
+ * whitespace folding would change never matches the folded pane, and it is put in by function so no `$` in it is read as a pattern.
  */
 export function mechanicalKeys(
   watched: WatchedDialog,
@@ -26,7 +26,7 @@ export function mechanicalKeys(
   folder?: string,
 ): readonly FormKey[] | undefined {
   if (frame.blocking !== 'dialog' || watched.harness === undefined) return undefined;
-  if (watched.dialog.kind !== 'directory-trust' || folder === undefined || textOf(folder) !== folder) return undefined;
+  if (watched.dialog.kind !== 'directory-trust' || folder === undefined) return undefined;
   const text = textOf(frame.visible);
   return byRecordedHarness<readonly FormKey[] | undefined>(watched.harness, {
     claude: () => {
