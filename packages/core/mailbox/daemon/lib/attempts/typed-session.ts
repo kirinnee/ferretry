@@ -12,7 +12,7 @@ export function typedSession(deps: {
   readonly ferret: SessionId;
   readonly ferrets: Pick<FerretsApi, 'get' | 'harness'>;
   readonly ledger: SendLedger;
-  readonly store: NativeStore;
+  readonly store: Pick<NativeStore, 'snapshot'>;
   readonly clock: Pick<Clock, 'now' | 'after'>;
   readonly prepare: (entry: SendEntry) => Promise<{ readonly text: string; readonly matchWords: string }>;
 }) {

@@ -4,7 +4,6 @@ import { fixedClock } from '@ferretry/kernel/testing';
 import { ok } from '@ferretry/std';
 import { parseSessionId, type LedgerRecord, type SendLedger } from '../../../contract/index.ts';
 import { typedSession } from '../../../daemon/lib/attempts/typed-session.ts';
-import type { NativeStore } from '../../../daemon/lib/attempts/native-store-view.ts';
 import type { SendEntry } from '../../../daemon/lib/attempts/rules.ts';
 import { MemoryStore } from './support.ts';
 
@@ -34,7 +33,7 @@ function world() {
     typedSession({
       ferret: id,
       ferrets,
-      store: store as NativeStore,
+      store,
       ledger: { list: async () => rows } as unknown as SendLedger,
       clock,
       prepare: async () => ({ text: 'Invented pointer.', matchWords: 'invented-fingerprint' }),

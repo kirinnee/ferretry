@@ -149,7 +149,8 @@ function world(mode: 'take' | 'defer' | 'pass' | 'absent' | 'live', typedMode = 
         }) => {
           if (typedOnly && busy) return err({ refused: 'not_ready', why: 'busy' });
           await beforeWrite?.();
-          typed.push(text);
+          if (busy) queuedWords.push(text);
+          else typed.push(text);
           return ok({});
         },
         queue: async (text: string) => {
