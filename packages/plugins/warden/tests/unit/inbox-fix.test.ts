@@ -59,7 +59,7 @@ class Fake {
         action: {
           at: new Date(NOW).toISOString(),
           sessionId: 'ryu',
-          action: 'move' as const,
+          action: 'failover' as const,
           outcome: 'done' as const,
           by: 'warden' as const,
           detail: 'moved',
@@ -92,7 +92,7 @@ describe('WardenInboxFix', () => {
   it('should move a ferret behind a usage-limit menu by the existing move, and hand back its action', async () => {
     const fake = new Fake();
     const action = await fake.fix.fix(flag, view(), config, NOW);
-    should(action?.action).equal('move');
+    should(action?.action).equal('failover');
     should(fake.calls).eql(['dialog', 'move:codex-a:rate_limited']);
     should(fake.records).eql([
       { type: 'fleet.warden_inbox_fix', data: { sessionId: 'ryu', messageId: 'm1', outcome: 'moved', fix: 'move' } },
@@ -103,7 +103,7 @@ describe('WardenInboxFix', () => {
     const fake = new Fake();
     fake.away = false;
     const action = await fake.fix.fix(flag, view(), config, NOW);
-    should(action?.action).equal('move');
+    should(action?.action).equal('failover');
     should(fake.outcome()).equal('refused');
   });
 

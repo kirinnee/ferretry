@@ -602,7 +602,7 @@ const signInFix = (over: { held?: string; away?: boolean; kind?: string } = {}) 
         action: {
           at: iso(NOW),
           sessionId: subject.id,
-          action: 'move' as const,
+          action: 'failover' as const,
           outcome: 'done' as const,
           by: 'warden' as const,
           detail: 'Moved it to another login.',
@@ -629,7 +629,7 @@ describe('a queue stuck behind a usage-limit menu (WD-Q1)', () => {
 
     await subject.service.run({ force: false });
     should(calls).eql(['move:ryu']);
-    should(subject.state().actions?.map(action => action.action)).eql(['move']);
+    should(subject.state().actions?.map(action => action.action)).eql(['failover']);
     // Mailbox delivers once the ferret is ready: the Warden typed nothing.
     should(stuckInbox.acts).eql(['delivery:ryu']);
 
