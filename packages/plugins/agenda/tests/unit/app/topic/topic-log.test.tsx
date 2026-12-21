@@ -5,12 +5,12 @@
 
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
-import { ensureDom, type Mounted } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { TopicPage } from '../../../../app/features/agenda/topic-page.tsx';
 import { agendaLogEntry, topicLogLines } from '../../../../app/features/agenda/topic-log.tsx';
 import type { LogEntry } from '../../../../app/lib/places-log.ts';
 import { taskEntry } from '../../../../app/lib/task-history.ts';
-import { click, mountShell } from '../../../support/app/agenda-mount.tsx';
+import { click, mountShell, spin } from '../../../support/app/agenda-mount.tsx';
 import { summary, topicRead, topicWorld } from '../../../support/app/topic-world.ts';
 
 ensureDom();
@@ -102,6 +102,88 @@ describe('the merge', () => {
       detail: 'answered',
       title: 'Agenda 2',
     });
+  });
+});
+
+describe('how an ended agenda reads', () => {
+  it('names how it ended: an approved spec says approved, a refused one refused, never "dismissed"', () => {
+    const closed = (reason: string | undefined, state = 'dismissed') =>
+      agendaLogEntry(summary(2, { state, closeReason: reason, closedAt: '2026-12-19T11:00:00.000Z' })).detail;
+    expect(closed('approved')).toBe('approved');
+    expect(closed('refused')).toBe('refused');
+    expect(closed('withdrawn')).toBe('withdrawn');
+    expect(closed('superseded')).toBe('replaced');
+    expect(closed('expired')).toBe('expired');
+    expect(closed('source-gone')).toBe('no longer needed');
+    expect(closed('dismissed')).toBe('dismissed');
+    // The owner's own clear carries no reason, and an answer none either: the state speaks.
+    expect(closed(undefined)).toBe('dismissed');
+    expect(closed(undefined, 'answered')).toBe('answered');
+    // A reason this build has no words for falls back to the state, never to a blank.
+    expect(closed('something-new')).toBe('dismissed');
+  });
+
+  it('draws "approved" and the time it ENDED on the Log row of an approved spec’s agenda', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({
+      agendas: [
+        summary(2, {
+          state: 'dismissed',
+          closeReason: 'approved',
+          at: '2026-12-19T09:00:00.000Z',
+          closedAt: '2026-12-19T11:00:00.000Z',
+        }),
+        summary(3, { state: 'dismissed', closeReason: 'refused', at: '2026-12-18T09:00:00.000Z' }),
+      ],
+    });
+    const root = await draw(world);
+    const row = root.querySelector('[data-agenda="A2"]')?.textContent ?? '';
+    expect(row).toContain('approved · ');
+    expect(row).not.toContain('dismissed');
+    expect(row).toContain('11:00');
+    expect(root.querySelector('[data-agenda="A3"]')?.textContent).toContain('refused · ');
+  });
+});
+
+describe('the closed agendas stay in one run when the live first page shifts (Earlier)', () => {
+  const ended = (n: number) =>
+    summary(n, { state: 'answered', at: new Date(Date.UTC(2026, 11, 1) + n * 3_600_000).toISOString() });
+  const range = (from: number, to: number) => Array.from({ length: from - to + 1 }, (_, at) => ended(from - at));
+  const ids = (root: HTMLElement) => rows(root).filter(each => each.startsWith('A'));
+
+  it('keeps the row that fell off the live page’s end after Earlier was pressed, then another agenda closed', async () => {
+    const world = topicWorld();
+    // The live first page is A23..A4 (twenty); A3 and A2 are behind Earlier.
+    world.topic = topicRead({ agendas: range(23, 4), moreClosed: 'A4' as never });
+    world.closed = { agendas: [ended(3), ended(2)] };
+    const root = await draw(world);
+    await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(range(23, 2).map(each => each.id));
+    // A24 closes: the live first page is now A24..A5, and A4 is on no live page.
+    world.topic = topicRead({ agendas: range(24, 5), moreClosed: 'A5' as never });
+    await interact(() => world.changed());
+    await spin();
+    expect(ids(root)).toEqual(range(24, 2).map(each => each.id));
+  });
+
+  it('keeps it when the live page shifts BEFORE Earlier is pressed too, and a second Earlier stays contiguous', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({ agendas: range(23, 4), moreClosed: 'A4' as never });
+    const root = await draw(world);
+    world.topic = topicRead({ agendas: range(24, 5), moreClosed: 'A5' as never });
+    await interact(() => world.changed());
+    await spin();
+    world.closed = { agendas: [ended(4), ended(3)], next: 'A3' };
+    await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(range(24, 3).map(each => each.id));
+    world.closed = { agendas: [ended(2), ended(1)] };
+    await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(range(24, 1).map(each => each.id));
+    // Another closure now moves the live page again: nothing already read is lost.
+    world.topic = topicRead({ agendas: range(25, 6), moreClosed: 'A6' as never });
+    await interact(() => world.changed());
+    await spin();
+    expect(ids(root)).toEqual(range(25, 1).map(each => each.id));
   });
 });
 

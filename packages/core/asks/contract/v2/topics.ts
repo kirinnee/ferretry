@@ -8,6 +8,7 @@ import { requireOwner } from './authority.ts';
 import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
 import {
   type AnswerInput,
+  type CloseReason,
   AnswerInputSchema,
   MAX_CONTEXT,
   MAX_OPTION,
@@ -412,6 +413,8 @@ export interface AgendaSummary {
   readonly at: string;
   /** When it ended (answered, dismissed, withdrawn or archived); absent while it is open. */
   readonly closedAt?: string;
+  /** Why it closed without an answer (`approved`, `refused`, `withdrawn`…); absent while it is open and when the owner answered it. */
+  readonly closeReason?: CloseReason;
 }
 
 export interface AgendaRead {

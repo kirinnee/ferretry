@@ -67,7 +67,13 @@ export const factsOf = (view: TaskView): TaskFacts => {
       work?.spec?.markdown === undefined ? undefined : createHash('sha256').update(work.spec.markdown).digest('hex'),
     specApproved: work?.spec?.approved !== undefined,
     deadlineMs: deadline === undefined || Number.isNaN(deadline) ? undefined : deadline,
-    prUrl: livePrs(view)[0]?.url,
+    prs: livePrs(view).map(pr => ({
+      url: pr.url,
+      repo: pr.repo,
+      state: pr.state,
+      headRef: pr.headRefName,
+      revision: pr.changesRevision ?? pr.checksRevision,
+    })),
     holder: view.assignee ?? view.owner,
   };
 };

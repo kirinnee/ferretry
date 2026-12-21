@@ -1,7 +1,8 @@
 /**
  * WHEN AN AGENDA ENDED (`closedAt`, Work E16): a summary says when its agenda was raised (`at`, unchanged everywhere) and, once it has
  * ended, when (`closedAt`), on the topic read and on a page of the closed list alike. The topic page's Log orders an ended agenda by it.
- * An agenda still open has none. ONE counting clock serves Asks and the topics, so the instants order as real ones would.
+ * An agenda still open has none. HOW it ended without an answer (`closeReason`: approved, refused, withdrawn…) rides beside it, so the Log can word an
+ * approved spec's agenda "approved" and not "dismissed" (Asks keeps a closed-by-its-writer agenda in the `dismissed` state). ONE counting clock serves Asks and the topics, so the instants order as real ones would.
  */
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
@@ -82,5 +83,32 @@ describe('when an agenda ended', () => {
     expect(listed.agendas.map(each => each.id)).toEqual([ended.id]);
     expect(listed.agendas[0]?.closedAt).toBe(first.closedAt);
     expect(listed.agendas[0]?.at).toBe(first.at);
+  });
+
+  test('an agenda its writer closed carries the reason it was closed with (approved, refused, withdrawn), on the topic read and the closed list; an answered one carries none', async () => {
+    const topic = await make('/v1/topics', { topic: TOPIC });
+    const approved = await make('/v1/agendas', { agenda: agendaBody(topic.id, 'Approved.') });
+    const refused = await make('/v1/agendas', { agenda: agendaBody(topic.id, 'Refused.') });
+    const answered = await make('/v1/agendas', { agenda: agendaBody(topic.id, 'Answered.') });
+    const service = rig.service().view('asks');
+    await service.close(approved.id as never, { reason: 'approved' }, { requestId: 'close-approved', by: 'host' });
+    await service.close(refused.id as never, { reason: 'refused' }, { requestId: 'close-refused', by: 'host' });
+    await send('POST', `/v1/agendas/${answered.id}/answer`, human, { etag: answered.etag, reply: { type: 'got-it' } });
+
+    const read = await readTopic(topic.id);
+    const reasonOf = (id: string): string | undefined =>
+      read.agendas.find((each: { id: string }) => each.id === id).closeReason;
+    expect(reasonOf(approved.id)).toBe('approved');
+    expect(reasonOf(refused.id)).toBe('refused');
+    expect(reasonOf(answered.id)).toBeUndefined();
+
+    const listed = jsonBody(await send('GET', `/v1/agendas?topic=${topic.id}&state=closed`, human)) as {
+      agendas: { id: string; state: string; closeReason?: string }[];
+    };
+    expect(listed.agendas.find(each => each.id === approved.id)).toMatchObject({
+      state: 'dismissed',
+      closeReason: 'approved',
+    });
+    expect(listed.agendas.find(each => each.id === refused.id)?.closeReason).toBe('refused');
   });
 });

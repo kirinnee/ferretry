@@ -70,6 +70,7 @@ import {
 } from './assess.ts';
 import { type Checkpoint, CheckpointSchema, runCheckpoint } from './checkpoint.ts';
 import { stoppedWhen, tripAsk, tripOutcome } from './breaker.ts';
+import { runPullUrl } from './pull.ts';
 import { QUICK_FIX_SLOT, quickFixDue, quickFixPrompt, quickFixTools } from './quick-fix.ts';
 import { pendingName, verifierPrompt, verifyQueue, verifySlot } from './verify.ts';
 import type { Epoch, Ledger, OutboxEntry, PendingEntry, StartIntent, StartSeat, StepOptions } from './ledger.ts';
@@ -1141,7 +1142,7 @@ export class RoundRunner {
           n: round.n,
           head,
           base: opened?.baseSha,
-          prUrl: facts.prUrl,
+          prUrl: runPullUrl(facts.prs, run.config, head),
           rounds: history,
           rulings: await rounds.rulings(run.task),
           newFiles: unseenFiles(marks, open),
@@ -1191,7 +1192,13 @@ export class RoundRunner {
           kind: 'pass',
           terminal: true,
           recipient: step.run.lead,
-          message: { type: 'pass', sha: head, spec: step.digest, unverified, pr: step.facts.prUrl ?? null },
+          message: {
+            type: 'pass',
+            sha: head,
+            spec: step.digest,
+            unverified,
+            pr: runPullUrl(step.facts.prs, step.run.config, head) ?? null,
+          },
         },
       ],
     );

@@ -190,8 +190,16 @@ export const AnswerInputSchema = z.strictObject({
 });
 export type AnswerInput = z.infer<typeof AnswerInputSchema>;
 
-/** Why an ask closed without an answer. */
-export const CLOSE_REASONS = ['withdrawn', 'superseded', 'source-gone', 'expired', 'dismissed'] as const;
+/** Why an ask closed without an answer (`approved` / `refused`: its writer closed it because the thing it asked was settled another way, the yes or the no). */
+export const CLOSE_REASONS = [
+  'withdrawn',
+  'superseded',
+  'source-gone',
+  'expired',
+  'dismissed',
+  'approved',
+  'refused',
+] as const;
 export const CloseReasonSchema = z.enum(CLOSE_REASONS);
 export type CloseReason = z.infer<typeof CloseReasonSchema>;
 

@@ -16,7 +16,7 @@ import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import { askAge, pacificMoment } from '../../lib/ask-time.ts';
 import { type LogEntry, mergeLog } from '../../lib/places-log.ts';
-import { endedAgendas, endedAt } from '../../lib/topic-model.ts';
+import { endedAgendas, endedAt, endedWords } from '../../lib/topic-model.ts';
 import { type AgendaSummaryRead, readClosedAgendas } from '../../lib/topic-read.ts';
 import { Button, RouteLink } from '../../shell.ts';
 
@@ -28,7 +28,7 @@ export const agendaLogEntry = (agenda: AgendaSummaryRead): LogEntry => ({
   kind: 'closed',
   at: endedAt(agenda),
   title: agenda.title,
-  detail: agenda.state,
+  detail: endedWords(agenda),
 });
 
 /** The Log's lines: the ended agendas and the task history, merged newest first (a source with more behind it holds back what it could outrank). */
@@ -79,9 +79,12 @@ export function TopicLog({
     if (next === undefined) return;
     setReading(true);
     setFailed(false);
+    const loaded = agendas.filter(agenda => agenda.state !== 'open');
     try {
       const page = await readClosedAgendas(runtime.client, topic, next);
-      setPaged(current => ({ older: [...(current?.older ?? []), ...page.agendas], next: page.next }));
+      // The first press keeps the closed agendas the live read held WHEN it went (the cursor is that read's): the live first page shifts when
+      // another agenda closes, and a row that fell off its end would otherwise be in neither list, a hole between it and the page just read.
+      setPaged(current => ({ older: [...(current?.older ?? loaded), ...page.agendas], next: page.next }));
     } catch {
       setFailed(true);
     } finally {

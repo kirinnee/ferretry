@@ -11,7 +11,7 @@ import {
 } from '../../daemon/lib/rounds/assess.ts';
 import { RoundAuthority } from '../../daemon/lib/round-authority.ts';
 import { RoundsService } from '../../daemon/lib/rounds-service.ts';
-import { HEAD_A, HEAD_B, HEAD_C, SPEC } from '../support/rounds-facts.ts';
+import { facts, HEAD_A, HEAD_B, HEAD_C, pr, SPEC } from '../support/rounds-facts.ts';
 import { NEED, type Rig, review, rig, toReviewing } from '../support/rounds-rig.ts';
 
 const HEAD_D = 'd'.repeat(40);
@@ -363,6 +363,40 @@ describe('what the design reviewer is told', () => {
     expect(prompt).toContain('gh pr view https://github.com/o/r/pull/9 --json baseRefName,baseRefOid');
     expect(prompt).toContain(`git diff <baseRefOid>...${HEAD_C}`);
     expect(prompt).not.toContain(`git diff ${HEAD_A}`);
+  });
+});
+
+describe('which pull request the design reviewer is sent to', () => {
+  const OTHER = 'https://github.com/o/other/pull/8';
+  const MINE = 'https://github.com/o/r/pull/9';
+  const designer = async (prs: ReturnType<typeof pr>[]): Promise<string> => {
+    const r = await rig(undefined, fakes => {
+      fakes.task = facts({ prs });
+    });
+    await changes(r, 1, HEAD_A, 'src/a.ts');
+    await changes(r, 2, HEAD_B, 'src/b.ts', 'fnd-1');
+    await changes(r, 3, HEAD_C, 'src/c.ts', 'fnd-2');
+    await r.ticks(1);
+    return r.fakes.started.find(each => each.requestId === 'round:F12:3:design')?.prompt ?? '';
+  };
+
+  test('a task with PRs in two repositories sends it to the run’s own, not the first link', async () => {
+    const prompt = await designer([pr(OTHER, { headRef: 'work/x' }), pr(MINE)]);
+    expect(prompt).toContain(`gh pr view ${MINE} --json baseRefName,baseRefOid`);
+    expect(prompt).not.toContain(OTHER);
+  });
+
+  test('a PR of the run’s repository from another branch is not the run’s', async () => {
+    const prompt = await designer([pr('https://github.com/o/r/pull/4', { headRef: 'work/y' }), pr(MINE)]);
+    expect(prompt).toContain(`gh pr view ${MINE} `);
+    expect(prompt).not.toContain('pull/4');
+  });
+
+  test('no PR that is the run’s: the recorded change base, never another PR', async () => {
+    const prompt = await designer([pr(OTHER)]);
+    expect(prompt).not.toContain('gh pr view');
+    expect(prompt).not.toContain(OTHER);
+    expect(prompt).toMatch(/git diff [0-9a-f]{40}\.\.c{40}/u);
   });
 });
 

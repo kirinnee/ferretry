@@ -7,6 +7,7 @@ import {
   type AutonomyDraft,
   type SpecApprovalDraft,
   type SpecAsks,
+  type SpecClose,
 } from '../lib/work/spec-service.ts';
 import { boardKeyOf } from './asks.ts';
 
@@ -106,7 +107,7 @@ export class AsksSpecAsks implements SpecAsks {
     });
   }
 
-  async withdraw(entry: string, reason: 'withdrawn' | 'superseded'): Promise<void> {
+  async withdraw(entry: string, reason: SpecClose): Promise<void> {
     const open = await this.asks.find({ key: boardKeyOf(entry), state: ['open'] });
     for (const ask of open.rows)
       await this.asks.close(ask.id, { reason }, { requestId: requestIdOf('spec-close', ask.id, reason) });

@@ -14,6 +14,7 @@ import {
   type AgendaAction,
   type AgendaClosedAs,
   type AskId,
+  type CloseReason,
   AskForbiddenError,
   AskIdSchema,
   AskNotFoundError,
@@ -138,6 +139,8 @@ interface SummaryRow {
   readonly action: AgendaSummary['action'];
   /** When it ended, or null while it is open. */
   readonly closed_at: string | null;
+  /** Why it closed without an answer, or null. */
+  readonly close_reason: CloseReason | null;
   /** When its document was last written (a rewrite, a new round). */
   readonly changed_at: string;
 }
@@ -754,6 +757,7 @@ export class TopicsService {
         urgency: row.urgency,
         at: row.raised_at,
         ...(row.closed_at === null ? {} : { closedAt: row.closed_at }),
+        ...(row.close_reason === null ? {} : { closeReason: row.close_reason }),
       }),
     );
     const own = old !== undefined && isExisting(old) ? [existingSummary(old, now)] : [];

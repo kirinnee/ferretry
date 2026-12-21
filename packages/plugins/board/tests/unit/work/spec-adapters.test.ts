@@ -110,6 +110,18 @@ describe('AsksSpecAsks', () => {
 
     should(closed).eql([{ id: 'A5', reason: 'withdrawn' }]);
   });
+
+  it('should close the yes as approved and the no as refused, so the topic’s Log can say which', async () => {
+    const { closed, adapter } = view();
+
+    await adapter.withdraw('spec:F1:v1', 'approved');
+    await adapter.withdraw('spec:F1:v1', 'refused');
+
+    should(closed).eql([
+      { id: 'A5', reason: 'approved' },
+      { id: 'A5', reason: 'refused' },
+    ]);
+  });
 });
 
 describe('AsksSpecTopics', () => {

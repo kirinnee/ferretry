@@ -30,6 +30,7 @@ import {
   type AskTab,
   type AskVersion,
   type AsksApiV2,
+  CLOSE_REASONS,
   type CloseInput,
   checkRaiseAuthority,
   digestOf,
@@ -769,7 +770,7 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
 
     test('close, whatever its reason, is the owner’s or the raiser’s', async () => {
       const { api, other, agenda, input } = await make();
-      for (const reason of ['withdrawn', 'superseded', 'source-gone', 'expired', 'dismissed'] as const) {
+      for (const reason of CLOSE_REASONS) {
         const ref = await api.raise(input(1, { title: `T ${reason}` }), { requestId: `r-${reason}` });
         expect(await failure(other.close(ref, { reason }, { requestId: `x-${reason}` }))).toBeInstanceOf(
           AskForbiddenError,

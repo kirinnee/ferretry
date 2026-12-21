@@ -36,6 +36,21 @@ export const waitingAgendas = (agendas: readonly AgendaSummaryRead[]): readonly 
 /** When an ended agenda ended: its closing time (an event of the topic's Log), else the time it was raised. */
 export const endedAt = (agenda: AgendaSummaryRead): string => agenda.closedAt ?? agenda.at;
 
+/** How an agenda that closed without an answer reads in the Log: the word its writer closed it with, so an approved spec says "approved", never "dismissed". */
+const CLOSED_WORDS: Readonly<Record<string, string>> = {
+  approved: 'approved',
+  refused: 'refused',
+  withdrawn: 'withdrawn',
+  superseded: 'replaced',
+  'source-gone': 'no longer needed',
+  expired: 'expired',
+  dismissed: 'dismissed',
+};
+
+/** How an ended agenda ended, in words: an answered one says so; one closed without an answer names the reason it was closed with. */
+export const endedWords = (agenda: AgendaSummaryRead): string =>
+  agenda.closeReason === undefined ? agenda.state : (CLOSED_WORDS[agenda.closeReason] ?? agenda.state);
+
 /** The agendas that ended (answered, dismissed, archived), newest first. A parked one has not ended: it comes back to Decisions when its time does. */
 export const endedAgendas = (agendas: readonly AgendaSummaryRead[]): readonly AgendaSummaryRead[] =>
   agendas

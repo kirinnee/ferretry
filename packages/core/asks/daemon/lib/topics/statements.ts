@@ -288,7 +288,7 @@ export const planObject = (id: number): Plan => ({
  * `state` is one state, or `closed` for every state but `open`; `before` is the id the page goes on from (keyset).
  */
 export const planAgendasOf = (topicId: number, state: string | undefined, limit: number, before?: number): Plan => ({
-  sql: `SELECT a.id, a.title, a.state, a.waiting, a.urgency, a.raised_at, a.snoozed_until, a.closed_at, o.updated_at AS changed_at, o.action
+  sql: `SELECT a.id, a.title, a.state, a.waiting, a.urgency, a.raised_at, a.snoozed_until, a.closed_at, a.close_reason, o.updated_at AS changed_at, o.action
         FROM ask_objects o INDEXED BY ask_objects_topic JOIN asks a ON a.id = o.ask_id
         WHERE o.topic_id = ?${state === undefined ? '' : state === 'closed' ? " AND a.state <> 'open'" : ' AND a.state = ?'}${before === undefined ? '' : ' AND o.ask_id < ?'}
         ORDER BY o.ask_id DESC LIMIT ?`,

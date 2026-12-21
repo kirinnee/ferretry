@@ -440,6 +440,11 @@ describe('Approve in place, over the real board and the real Asks', () => {
     expect(task?.history.filter(event => event.type === 'spec-approved')).toHaveLength(1);
     // The row leaves: the agenda the spec raised is no longer open on the topic.
     expect(await openRows(made.id)).toEqual([]);
+    // The topic's Log words how it ended: approved (Asks keeps it in the dismissed state; the reason is what the Log reads).
+    const ended = (await topics.readTopic(made.id as never, { existing: false }))?.agendas.find(
+      each => each.id === waiting.agenda,
+    );
+    expect(ended).toMatchObject({ state: 'dismissed', closeReason: 'approved' });
     expect(await wiring.service.approvalState(id(21), OWNER)).toMatchObject({ state: 'approved', canApprove: false });
   });
 
@@ -461,6 +466,10 @@ describe('Approve in place, over the real board and the real Asks', () => {
     });
     // Only the new version's question stands, and it is the agenda the state names now (not the first version's).
     const rows = await openRows(made.id);
+    const replaced = (await topics.readTopic(made.id as never, { existing: false }))?.agendas.filter(
+      each => each.state !== 'open',
+    );
+    expect(replaced?.map(each => each.closeReason)).toEqual(['superseded']);
     expect(rows).toHaveLength(1);
     expect((await wiring.service.approvalState(id(22), OWNER)).agenda).toBe(rows[0]?.id);
   });

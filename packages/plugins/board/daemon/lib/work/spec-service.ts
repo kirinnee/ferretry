@@ -93,12 +93,15 @@ export interface AutonomyDraft {
   readonly topic: AskRef;
 }
 
+/** How a spec's question ends when its writer closes it: the yes (`approved`), the no (`refused`), a newer version (`superseded`), or taken back. */
+export type SpecClose = 'approved' | 'refused' | 'withdrawn' | 'superseded';
+
 /** The agendas a spec raises on its topic: the owner's yes to a spec, and the once-per-topic word. Both idempotent by their entry. */
 export interface SpecAsks {
   approval(draft: SpecApprovalDraft): Promise<void>;
   autonomy(draft: AutonomyDraft): Promise<void>;
-  /** Closes the open ask of an entry: the spec was approved another way, or replaced. */
-  withdraw(entry: string, reason: 'withdrawn' | 'superseded'): Promise<void>;
+  /** Closes the open ask of an entry: the spec was approved or refused another way, or replaced. */
+  withdraw(entry: string, reason: SpecClose): Promise<void>;
   /** The id of the OPEN agenda an entry raised, when there is one: the one agenda that is the owner's yes to that version of that spec. */
   open(entry: string): Promise<string | undefined>;
 }
@@ -236,7 +239,7 @@ export class SpecService {
       return await this.approved(held, decided, context.standing === 'owner-human' ? 'owner' : 'lead', context);
     });
     // The yes came another way (or this is the owner's own answer, whose agenda is closed already): no question is left open.
-    await this.asks.withdraw(specEntry(done.task.id, done.version), 'withdrawn').catch(() => undefined);
+    await this.asks.withdraw(specEntry(done.task.id, done.version), 'approved').catch(() => undefined);
     return done.response;
   }
 
@@ -411,6 +414,8 @@ export class SpecService {
       );
       return this.waiting(noted, decided, context);
     });
+    // The owner said no to this version (changes, or not now): its question ends as a refusal, never as a withdrawn one.
+    await this.asks.withdraw(specEntry(done.task.id, request.version), 'refused').catch(() => undefined);
     return done.response;
   }
 
@@ -435,6 +440,8 @@ export class SpecService {
       );
       return this.waiting(parked, decided, context, false);
     });
+    // The owner said no to this version (changes, or not now): its question ends as a refusal, never as a withdrawn one.
+    await this.asks.withdraw(specEntry(done.task.id, request.version), 'refused').catch(() => undefined);
     return done.response;
   }
 
