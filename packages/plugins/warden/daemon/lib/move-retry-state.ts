@@ -13,6 +13,8 @@ export const FailedMovesSchema = z.object({
   count: z.number(),
   /** The owner was told that no login is left to try: said once an episode. */
   told: z.literal(true).optional(),
+  /** The lead was handed this episode's one report that no login could take it: set only once the lead call confirmed. */
+  reported: z.literal(true).optional(),
 });
 export const LaunchReadHoldSchema = z.object({
   key: z.string(),

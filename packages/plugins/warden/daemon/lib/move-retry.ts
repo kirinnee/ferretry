@@ -68,14 +68,36 @@ export function failedOnto(
   }));
 }
 
-/** Whether the owner already heard, this episode, that no login is left. */
-export const exhaustedTold = (memory: AutoMoveMemory, subject: AutoMoveSubject): boolean =>
-  sessionMemory(memory, subject.id).failedMoves?.told === true;
+const flagged = (memory: AutoMoveMemory, subject: AutoMoveSubject, flag: 'told' | 'reported'): boolean => {
+  const failed = sessionMemory(memory, subject.id).failedMoves;
+  return failed?.key === episodeKey(subject) && failed[flag] === true;
+};
 
-export const markExhaustedTold = (memory: AutoMoveMemory, sessionId: string): AutoMoveMemory =>
-  withSession(memory, sessionId, entry =>
-    entry.failedMoves === undefined ? entry : { ...entry, failedMoves: { ...entry.failedMoves, told: true } },
-  );
+/** Whether the owner already heard, this episode, that no login is left (by either failure path). */
+export const exhaustedTold = (memory: AutoMoveMemory, subject: AutoMoveSubject): boolean =>
+  flagged(memory, subject, 'told');
+
+/** Whether the lead was already handed this episode's one report (the lead call confirmed it). */
+export const exhaustedReported = (memory: AutoMoveMemory, subject: AutoMoveSubject): boolean =>
+  flagged(memory, subject, 'reported');
+
+/**
+ * Remember, in the ledger the caller writes together with the act, that the owner was told or the lead handed the
+ * report. `create`: no move has failed yet (a sweep that found no login at all), so the episode's record starts here.
+ */
+export function markExhausted(
+  memory: AutoMoveMemory,
+  subject: AutoMoveSubject,
+  flag: 'told' | 'reported',
+  create: boolean,
+): AutoMoveMemory {
+  const key = episodeKey(subject);
+  return withSession(memory, subject.id, entry => {
+    const same = entry.failedMoves?.key === key ? entry.failedMoves : undefined;
+    if (same === undefined && !create) return entry;
+    return { ...entry, failedMoves: { ...(same ?? { key, to: [], count: 0 }), [flag]: true } };
+  });
+}
 
 export function retryPending(memory: AutoMoveMemory, subject: AutoMoveSubject, nowMs: number): boolean {
   const retry = sessionMemory(memory, subject.id).retry;

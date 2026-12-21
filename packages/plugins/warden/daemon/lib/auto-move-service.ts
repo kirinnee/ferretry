@@ -54,10 +54,11 @@ import { type MoveProposal, proposalKey, proposalOfKey, proposedLine } from './m
 import { causeDetail, type LeadCause } from './lead-report.ts';
 import {
   anotherLoginMayTakeIt,
+  exhaustedReported,
   exhaustedTold,
   failedOnto,
   failedTargets,
-  markExhaustedTold,
+  markExhausted,
   readMoveLaunch,
   retryableMoveRefusal,
   retryLater,
@@ -744,10 +745,7 @@ export class WardenAutoMoveService {
           why: { code: 'no_login', tried: triedLine(ranked.tried) },
           ...resetFacts(subject, config, nowMs),
         };
-        // The owner already heard this episode that no login is left (a failed move): once an episode, across both ways.
-        return exhaustedTold(memory, subject)
-          ? await this.holdAndLead(subject, memory, nowMs, 'no_target', detail, cause)
-          : await this.holdAndTell(subject, memory, nowMs, 'no_target', detail, cause);
+        return await this.holdNoTarget(subject, memory, nowMs, detail, cause);
       }
       target = first;
       reading = noFreshReading(first, facts);
@@ -1283,9 +1281,8 @@ export class WardenAutoMoveService {
       const detail = `Tried to move it from ${subject.agent} to ${target.wrapper} because ${because}, and the move did not take: ${failureMessage(error)}.${another === false ? '' : ' The Warden will try another login.'}`;
       // The owner, and the lead, hear of it only when no other login is left to try: once an episode.
       const exhausted = another === false;
-      const toldBefore = exhaustedTold(next, subject);
-      if (exhausted && !toldBefore) {
-        next = markExhaustedTold(next, subject.id);
+      if (exhausted && !exhaustedTold(next, subject)) {
+        next = markExhausted(next, subject, 'told', false);
         await this.tell(subject, `Moving ${subject.id} failed`, detail);
         await this.listFailed(subject.id, detail);
       }
@@ -1296,13 +1293,17 @@ export class WardenAutoMoveService {
         why: { code: 'move_refused', to: target.wrapper, reason: failureMessage(error) },
         ...resetFacts(subject, config, nowMs),
       };
-      // One report an episode: a rotating move marks the owner told, and that same flag keeps the lead's one report one.
-      if (!approved && exhausted && (!toldBefore || !rotate))
-        await this.toLead(
-          subject.id,
-          `${autoMoveHoldKey(subject, 'failed')}>${target.wrapper}:${episodeOf(subject, nowMs)}`,
-          failure,
-        );
+      if (!approved && exhausted) {
+        // A rotating move's one report is the episode's (either path, any target, across a restart); another failure
+        // keeps its own (the pause makes it one).
+        if (rotate) next = await this.reportExhausted(subject, next, nowMs, failure);
+        else
+          await this.toLead(
+            subject.id,
+            `${autoMoveHoldKey(subject, 'failed')}>${target.wrapper}:${episodeOf(subject, nowMs)}`,
+            failure,
+          );
+      }
       return { memory: next, action: { ...base, outcome: 'failed', detail }, moved: false, failure };
     }
     const detail =
@@ -1330,6 +1331,51 @@ export class WardenAutoMoveService {
     }));
     const moved = observeStay(counted, subject.id, target.wrapper, nowMs);
     return { memory: moved, action: { ...base, outcome: 'done', detail }, moved: true };
+  }
+
+  /**
+   * Hand the lead this episode's ONE report that no login could take the ferret. Keyed by the episode (trigger, login,
+   * limit) and not by the target or the words, so a target that changed or disappeared tells nothing twice; the ledger
+   * remembers it only once the lead call confirmed, so an outbox that could not take it is tried again, never lost.
+   */
+  private async reportExhausted(
+    subject: AutoMoveSubject,
+    memory: AutoMoveMemory,
+    nowMs: number,
+    cause: LeadCause,
+  ): Promise<AutoMoveMemory> {
+    if (exhaustedReported(memory, subject) || this.ports.lead === undefined) return memory;
+    const outcome = await this.ports
+      .lead({
+        sessionId: subject.id,
+        causeKey: `exhausted|${subject.trigger}|${subject.agent}|${episodeOf(subject, nowMs)}`,
+        cause,
+        ownerFallback: false,
+      })
+      .catch(() => undefined);
+    // 'unsent' and 'unread' say the lead was not told; the next sweep says it again.
+    return outcome === undefined || outcome === 'unsent' || outcome === 'unread'
+      ? memory
+      : markExhausted(memory, subject, 'reported', true);
+  }
+
+  /** No login can take it: recorded once, the owner told once an episode (whichever way it failed), the lead once. */
+  private async holdNoTarget(
+    subject: AutoMoveSubject,
+    memory: AutoMoveMemory,
+    nowMs: number,
+    detail: string,
+    cause: LeadCause,
+  ): Promise<Considered> {
+    const held = this.hold(subject, memory, nowMs, 'no_target', detail);
+    let next = held.memory;
+    // A login's end is ONE item for the whole login (Logins' notices), never one notice per ferret.
+    if (held.action !== undefined && subject.trigger !== 'login_ended' && !exhaustedTold(next, subject)) {
+      next = markExhausted(next, subject, 'told', true);
+      await this.tell(subject, `${subject.id} could not be moved`, detail);
+    }
+    next = await this.reportExhausted(subject, next, nowMs, cause);
+    return { ...held, memory: next };
   }
 
   /** Whether a ready login has not yet failed this ferret; `undefined` when the facts cannot be read (unknown, not "none"). */

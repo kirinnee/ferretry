@@ -17,7 +17,7 @@ import { moveNote, type StoppedAgentJobs, WardenAutoMoveService } from '../../da
 import { type MoveProposal, proposalKey, proposalWords } from '../../daemon/lib/move-proposal.ts';
 import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
 import { wardenAsks } from '../support/asks.ts';
-import type { LeadRequest } from '../../daemon/lib/lead-teller.ts';
+import type { LeadOutcome, LeadRequest } from '../../daemon/lib/lead-teller.ts';
 import { FactsUnavailableError } from '../../daemon/lib/facts-unavailable.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';
@@ -148,6 +148,8 @@ function subject(
     /** What the mover is told when the facts cannot be read, for a provider outage a test can end. */
     readonly failed?: (sessionId: string, detail: string) => void;
     readonly resume?: () => Promise<void> | void;
+    /** What the lead's outbox answers each telling with (default: it is recorded, `pending`). */
+    readonly leadOutcome?: (request: LeadRequest) => LeadOutcome;
     /** Throws from this call of `agentOf` on (1-based), for a read that fails mid-run. */
     readonly agentOfThrowsFrom?: number;
     /** From this call of `agentOf` on (1-based), the ferret reads as already on another login. */
@@ -183,7 +185,7 @@ function subject(
   const service = new WardenAutoMoveService({
     lead: async request => {
       recorded.leads.push(request);
-      return 'pending';
+      return options.leadOutcome?.(request) ?? 'pending';
     },
     facts: options.facts ?? (async () => fleetFacts),
     launchOf: options.launchOf ?? (async () => ({ model: 'exact-model' })),
@@ -2925,6 +2927,97 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
 
     should(it_.recorded.notices).have.length(1);
     should(it_.listed).have.length(1);
+  });
+
+  it('tells the owner once across BOTH failure paths: unreadable logins, then no login, then the last login failing', async () => {
+    type Mode = 'three' | 'unreadable' | 'alone';
+    let mode: Mode = 'three';
+    const lonely = facts({
+      runtimes: [runtime('claude-a')],
+      credentials: [credential('claude-a-login', { allowAutoMove: true })],
+      tools: [tool('claude', true)],
+    });
+    const attempted: string[] = [];
+    const it_ = subject({
+      facts: async () => {
+        if (mode === 'unreadable') throw new Error('logins did not answer');
+        return mode === 'alone' ? lonely : three();
+      },
+      move: () => {
+        const to = it_.nextTarget();
+        attempted.push(to);
+        if (to === 'claude-b-wrapper') mode = 'unreadable';
+        throw new Error('the relaunch failed');
+      },
+    });
+    await it_.sweep();
+    should(it_.recorded.notices).be.empty();
+    mode = 'alone';
+    await it_.sweep(NOW + 20 * MINUTE);
+    should(it_.recorded.notices).have.length(1);
+    mode = 'three';
+
+    await it_.sweep(NOW + 3 * HOUR);
+    await it_.sweep(NOW + 9 * HOUR);
+
+    should(attempted.length).be.aboveOrEqual(2);
+    should(it_.recorded.notices).have.length(1);
+  });
+
+  it('reports to the lead once an exhausted episode, though a login later disappears or the daemon restarts', async () => {
+    let alone = false;
+    const lonely = facts({
+      runtimes: [runtime('claude-a')],
+      credentials: [credential('claude-a-login', { allowAutoMove: true })],
+      tools: [tool('claude', true)],
+    });
+    const before = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']), {
+      facts: async () => (alone ? lonely : three()),
+    });
+    await before.sweep();
+    await before.sweep(NOW + 20 * MINUTE);
+    should(before.recorded.leads).have.length(1);
+
+    // A login disappears: no target is ready, in the same limit episode.
+    alone = true;
+    await before.sweep(NOW + 3 * HOUR);
+    should(before.recorded.leads).have.length(1);
+
+    // The daemon restarts from the persisted ledger and the logins are back, still failing.
+    const after = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']), { ledger: before.ledger() });
+    await after.sweep(NOW + 6 * HOUR);
+    await after.sweep(NOW + 12 * HOUR);
+    should(after.recorded.leads).be.empty();
+    should(after.recorded.notices).be.empty();
+  });
+
+  it('retries a lead report its outbox could not take, then reports it once', async () => {
+    let outbox: LeadOutcome = 'unsent';
+    const two = facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b')],
+      credentials: ['claude-a-login', 'claude-b-login'].map((id, index) =>
+        credential(id, { allowAutoMove: true, usage: { fiveHour: { usedPercent: 10 * index }, weekly: {} } }),
+      ),
+      tools: [tool('claude', true)],
+    });
+    const it_ = failingOn(new Set(['claude-b-wrapper']), {
+      facts: async () => two,
+      leadOutcome: () => outbox,
+    });
+    await it_.sweep();
+    should(it_.recorded.leads).have.length(1);
+    should(it_.ledger().sessions.s1?.failedMoves?.reported).be.undefined();
+
+    outbox = 'pending';
+    await it_.sweep(NOW + 20 * MINUTE);
+    should(it_.recorded.leads).have.length(2);
+    should(it_.recorded.leads[1]?.causeKey).equal(it_.recorded.leads[0]?.causeKey);
+    should(it_.ledger().sessions.s1?.failedMoves?.reported).equal(true);
+
+    await it_.sweep(NOW + 3 * HOUR);
+    await it_.sweep(NOW + 9 * HOUR);
+    should(it_.recorded.leads).have.length(2);
+    should(it_.recorded.notices).have.length(1);
   });
 
   it('reports a failed try to the lead only once no login is left, one report an episode', async () => {

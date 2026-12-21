@@ -544,7 +544,7 @@ describe('a ferret that cannot be moved: the lead hears why', () => {
       resumesItself: true,
     });
     should(why(r.told[0])).eql({ code: 'move_refused', to: 'claude-b-wrapper', reason: 'the pane is busy' });
-    should(r.told[0]?.causeKey).containEql('>claude-b-wrapper:');
+    should(r.told[0]?.causeKey).equal('exhausted|rate_limited|claude-a-wrapper|r' + String(NOW + HOUR));
     should(r.notices).have.length(1);
   });
 
