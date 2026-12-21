@@ -20,6 +20,7 @@ import { lineageArchive } from './lib/registry/archive-membership.ts';
 import { durableLineage, gatedLineageReads, lazyLineageStore, revivalAnnouncer } from './lib/registry/lineage-store.ts';
 import { forkPortFor } from './features/forks.feature.ts';
 import { worktreePortFor } from './features/worktrees.feature.ts';
+import { harnessVersionReader } from './lib/ferrets/harness-version.ts';
 import { RelocationFence, relocationPortFor } from './features/relocation-source.feature.ts';
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
 import {
@@ -632,7 +633,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       write: async (ferret, basis) => await kernel.state.write(FerretLaunchBasisFiles, basis, ferret),
       forget: async ferret => await kernel.state.remove(FerretLaunchBasisFiles, ferret),
     },
-    harnessVersion: async key => await harnessVersionOf(key),
+    harnessVersion: async (key, options) => await harnessVersionOf(key, options),
     ready,
     // Every start asks it (secure-browser.ts), so no caller of `FerretsApi.start` can skip a project's secure default.
     projectSecureBrowser: async folder => await projectSecureBrowser(folder),
@@ -1082,20 +1083,14 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   };
   const body = async (call: CallContext): Promise<unknown> => parseJson(await call.request.text());
 
-  // The harness version installed now (`discover()`, which may start the tool to ask), kept for a minute per harness and
-  // read the same way at a launch and at every comparison, so one build of the CLI always says one string. A harness that
+  // The harness version installed now (`discover()`, which may start the tool to ask), kept for a minute per harness: the cache
+  // holds the READ (concurrent callers share one probe) and a launch asks for a fresh one that replaces it. A harness that
   // cannot be read answers nothing, and nothing is never compared.
-  const versions = new Map<string, { readonly at: number; readonly version: string | undefined }>();
-  const harnessVersionOf = async (key: HarnessKey): Promise<string | undefined> => {
-    const held = versions.get(key);
-    if (held !== undefined && kernel.clock.nowMs() - held.at < 60_000) return held.version;
-    const found = await harnessOf(key)
-      ?.discover()
-      .catch(() => undefined);
-    const version = found?.found === true ? found.version.slice(0, 64) : undefined;
-    versions.set(key, { at: kernel.clock.nowMs(), version });
-    return version;
-  };
+  const harnessVersionOf = harnessVersionReader<HarnessKey>({
+    discover: async key => await harnessOf(key)?.discover(),
+    nowMs: () => kernel.clock.nowMs(),
+    ttlMs: 60_000,
+  });
   // Whether a RUNNING ferret needs a restart, and why (docs/launch-settings.md, "Restart only when it is needed"): only for
   // what a restart alone applies. The harness it runs was upgraded, or a launch setting the person changed (runtime, login,
   // model, or the harness's own settings, hooks and permission mode). The words of Ferretry's own instructions never mark

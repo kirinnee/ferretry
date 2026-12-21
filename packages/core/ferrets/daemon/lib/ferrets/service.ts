@@ -325,8 +325,11 @@ export interface FerretsPorts {
     write(ferret: FerretId, basis: LaunchBasis): Promise<void>;
     forget(ferret: FerretId): Promise<void>;
   };
-  /** The harness version installed now, or `undefined` when it cannot be read (a launch then records no version). */
-  harnessVersion?(harness: HarnessKey): Promise<string | undefined>;
+  /**
+   * The harness version installed now, or `undefined` when it cannot be read (a launch then records no version). `fresh` bypasses the
+   * minute the daemon holds an answer for and replaces it: a launch records what it really ran on.
+   */
+  harnessVersion?(harness: HarnessKey, options?: { readonly fresh?: boolean }): Promise<string | undefined>;
   /** Where every start, stop and revive writes its cause FIRST, and "your stop sticks" is asked (unbound in a unit fixture only). */
   causes?: CauseLedger;
   /** `limits.yaml` as it is now (the kernel's config port), read fresh for every agent-control answer. */
@@ -2430,7 +2433,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     // A write that fails leaves no record at all (never the previous launch's), so nothing is compared against it.
     const basis = this.ports.launchBasis;
     if (basis !== undefined) {
-      const version = await this.ports.harnessVersion?.(record.harness).catch(() => undefined);
+      const version = await this.ports.harnessVersion?.(record.harness, { fresh: true }).catch(() => undefined);
       const { model } = spec;
       await basis
         .write(record.id, {

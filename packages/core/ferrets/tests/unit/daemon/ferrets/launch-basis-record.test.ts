@@ -33,6 +33,7 @@ const BOARD: InstructionEntry = {
 function fixture(records: readonly FerretRecord[], failWrite: () => boolean) {
   const kept = new Map<FerretId, LaunchBasis>();
   const forgotten: FerretId[] = [];
+  const asked: boolean[] = [];
   const ports: FerretsPorts = {
     now: () => T0,
     newId: () => ferretId('f1'),
@@ -50,7 +51,10 @@ function fixture(records: readonly FerretRecord[], failWrite: () => boolean) {
     changed: () => {},
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
     asks: NO_ASKS,
-    harnessVersion: async () => '3.1.4',
+    harnessVersion: async (_key, options) => {
+      asked.push(options?.fresh === true);
+      return '3.1.4';
+    },
     launchBasis: {
       write: async (ferret, basis) => {
         if (failWrite()) throw new Error('disk full');
@@ -64,6 +68,7 @@ function fixture(records: readonly FerretRecord[], failWrite: () => boolean) {
   };
   return {
     kept,
+    asked,
     forgotten,
     service: new FerretsService(new FerretRegistry(records), new FerretTokenDirectory(), ports),
   };
@@ -91,6 +96,8 @@ describe('R-0128 the launch record of what a ferret ran on', () => {
     if (!resumed.ok) throw new Error(resumed.error.reason);
     expect([...f.kept.keys()]).toEqual([ferretId('old')]);
     expect(f.kept.get(ferretId('old'))).toEqual({ harnessVersion: '3.1.4' });
+    // The launch reads the version FRESH (an auto-update inside the daemon's held minute must not record the old one).
+    expect(f.asked).toEqual([true]);
     // Not a word of the instructions the launch told is kept.
     expect(JSON.stringify([...f.kept.values()])).not.toContain('board');
     expect(f.forgotten).toEqual([]);
