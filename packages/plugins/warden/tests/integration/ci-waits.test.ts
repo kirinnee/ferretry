@@ -54,13 +54,23 @@ interface Options {
   readonly ended?: boolean;
   /** The Mailbox types a send to the worker and then answers `send_unconfirmed`, as the real one does when nothing proved it landed. */
   readonly unconfirmed?: boolean;
+  /** The Warden's next write after a notice reaches the lead is lost (an interrupt): Mailbox holds the receipt, Warden's memory does not. */
+  readonly loseReceiptWrite?: boolean;
+  /** The lead has a lead of its own (`chief`), who takes over when it stops. */
+  readonly chief?: boolean;
 }
 
 function world(options: Options) {
   const fake = fakeKernel({ config: wardenConfig({ enabled: true }), start: START });
   const ferrets = new FakeFerrets();
   Object.assign(ferrets, { rosterComplete: async () => true });
-  ferrets.add({ id: ferretId('boss'), mode: 'auto', state: 'working' });
+  if (options.chief === true) ferrets.add({ id: ferretId('chief'), mode: 'auto', state: 'working' });
+  ferrets.add({
+    id: ferretId('boss'),
+    mode: 'auto',
+    state: 'working',
+    ...(options.chief === true ? { parent: ferretId('chief') } : {}),
+  });
   ferrets.add({
     id: ferretId('worker'),
     mode: 'auto',
@@ -70,18 +80,38 @@ function world(options: Options) {
   ferrets.setPrompt(ferretId('boss'), { turnState: 'working' });
   ferrets.setPrompt(ferretId('worker'), { turnState: 'working' });
   const plain = fakeConversation({ now: () => new Date(fake.clock.nowMs()).toISOString() as never });
-  const conversation: typeof plain =
-    options.unconfirmed === true
+  let lose = false;
+  const stateUpdate = fake.kernel.state.update.bind(fake.kernel.state);
+  Object.assign(fake.kernel.state, {
+    update: async (...args: Parameters<typeof stateUpdate>) => {
+      if (!lose) return await stateUpdate(...args);
+      lose = false;
+      return { ok: false as const, error: { sentence: 'interrupted' } };
+    },
+  });
+  const sending: typeof plain =
+    options.loseReceiptWrite === true
       ? {
           ...plain,
           send: async (ferret, caller, request) => {
             const answer = await plain.send(ferret, caller, request);
+            if (answer.ok && answer.value.fate === 'delivered' && ferret !== ferretId('worker')) lose = true;
+            return answer;
+          },
+        }
+      : plain;
+  const conversation: typeof plain =
+    options.unconfirmed === true
+      ? {
+          ...sending,
+          send: async (ferret, caller, request) => {
+            const answer = await sending.send(ferret, caller, request);
             return ferret === ferretId('worker') && answer.ok
               ? { ok: false, error: { code: 'send_unconfirmed', message: `not proven (send ${request.sendId})` } }
               : answer;
           },
         }
-      : plain;
+      : sending;
   const { asks } = wardenAsks();
   const ci = fakeCiRuns(options.answers);
   let baseReads = 0;
@@ -151,6 +181,10 @@ function world(options: Options) {
     },
     /** The ferret holding the pull request stops. */
     stopWorker: () => ferrets.setState(ferretId('worker'), 'stopped'),
+    /** The ferret holding the pull request is resumed. */
+    resumeWorker: () => ferrets.setState(ferretId('worker'), 'working'),
+    /** The lead stops. */
+    stopBoss: () => ferrets.setState(ferretId('boss'), 'stopped'),
     typedTo: async (ferret: string) => (await conversation.sends(ferretId(ferret))).sends.map(send => send.message),
     /** What reached the owner's list about CI (the test ferrets sit still, so other notices stand there too). */
     owner: async () => (await daemonNotices(asks)).filter(notice => notice.key.includes('ci_wait')),
@@ -322,6 +356,32 @@ describe('a conflict that stops CI', () => {
 
     should(await mine(w, 'worker')).eql([]);
     should(await mine(w, 'boss')).have.length(1);
+    should(await w.owner()).eql([]);
+  });
+
+  it('should not type a builder that resumed, nor call the report undelivered, when Mailbox holds the receipt the Warden lost', async () => {
+    const w = world({ answers, ended: true, loseReceiptWrite: true, prUnknownAt: 3 });
+
+    await w.pass(3 * 60);
+    w.restart();
+    w.resumeWorker();
+    await w.pass(30 * 60);
+
+    should(await mine(w, 'boss')).have.length(1);
+    should(await mine(w, 'worker')).eql([]);
+    should(await w.owner()).eql([]);
+  });
+
+  it('should send the next lead nothing, when the first lead holds the receipt the Warden lost and the next read does not answer', async () => {
+    const w = world({ answers, ended: true, loseReceiptWrite: true, chief: true, prUnknownAt: 3 });
+
+    await w.pass(3 * 60);
+    w.stopBoss();
+    w.restart();
+    await w.pass(30 * 60);
+
+    should(await mine(w, 'boss')).have.length(1);
+    should(await mine(w, 'chief')).eql([]);
     should(await w.owner()).eql([]);
   });
 

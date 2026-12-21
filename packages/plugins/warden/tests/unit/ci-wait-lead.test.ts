@@ -3,6 +3,7 @@ import should from 'should';
 import { buildLeadReport, causeDetail, githubText, leadMessage, type LeadCause } from '../../daemon/lib/lead-report.ts';
 import {
   parseLeadToldMemory,
+  receiptOf,
   WardenLeadTeller,
   type LeadRequest,
   type LeadStill,
@@ -48,7 +49,15 @@ const CONFLICT: LeadStill = {
   holder: 'child',
 };
 
-function teller(fleet: readonly WardenSessionView[], nudgeFails = false, still: 'none' | boolean | 'throws' = 'none') {
+type Landed = 'received' | 'never' | 'unknown' | 'throws' | 'absent';
+
+function teller(
+  fleet: readonly WardenSessionView[],
+  nudgeFails = false,
+  still: 'none' | boolean | 'throws' = 'none',
+  landed: Landed = 'never',
+) {
+  const asked: { lead: string; sendId: string }[] = [];
   const nudges: { lead: string; message: string; sendId?: string }[] = [];
   const notes: unknown[] = [];
   const journal: string[] = [];
@@ -73,6 +82,15 @@ function teller(fleet: readonly WardenSessionView[], nudgeFails = false, still: 
     },
     journal: { record: type => journal.push(type) },
     nowMs: () => now,
+    ...(landed === 'absent'
+      ? {}
+      : {
+          received: async (lead, sendId) => {
+            asked.push({ lead, sendId });
+            if (landed === 'throws') throw new Error('unreadable');
+            return landed;
+          },
+        }),
     ...(still === 'none'
       ? {}
       : {
@@ -95,6 +113,7 @@ function teller(fleet: readonly WardenSessionView[], nudgeFails = false, still: 
     nudges,
     notes,
     journal,
+    asked,
     records: () => Object.values(parseLeadToldMemory(stored)),
     advance: (ms: number) => {
       now += ms;
@@ -349,6 +368,76 @@ describe('a report that was dropped, and a row that cannot be read', () => {
     await delivered.reconcile();
     should(await delivered.reopen('conflict|o/r#7|a')).be.false();
     should(delivered.nudges).have.length(1);
+  });
+
+  /** A report whose lead committed the receipt while the write that said so was lost: a pending row to `lead`. */
+  const interrupted = async (landed: Landed, still: boolean | 'throws', sendId?: string) => {
+    const t = teller([view('child', 'boss'), view('boss')], false, still, landed);
+    await t.tell(conflict(sendId === undefined ? {} : { sendId }));
+    const [key, row] = Object.entries(t.stored() as Record<string, object>)[0] ?? [];
+    t.seed({ [key ?? 'k']: { ...row, to: 'lead', lead: 'old-lead', pending: true } });
+    return t;
+  };
+
+  it('should call a report told, never dropped, when Mailbox holds its receipt whatever the read says now', async () => {
+    for (const still of [false, 'throws'] as const) {
+      const t = await interrupted('received', still, 'warden-ci-x');
+
+      await t.reconcile();
+
+      should(t.asked).eql([{ lead: 'old-lead', sendId: 'warden-ci-x' }]);
+      should(t.records()[0]).containDeep({ to: 'lead', lead: 'old-lead' });
+      should(t.records()[0]?.dropped).be.undefined();
+      should(t.records()[0]?.pending).be.undefined();
+      should(t.nudges).eql([]);
+      should(t.journal).not.containEql('fleet.warden_lead_dropped');
+      should(await t.reopen('conflict|o/r#7|a')).be.false();
+    }
+  });
+
+  it('should treat a record that cannot be read, or a Mailbox that cannot be asked, as delivered', async () => {
+    for (const landed of ['unknown', 'throws', 'absent'] as const) {
+      const t = await interrupted(landed, false);
+
+      await t.reconcile();
+
+      should(t.records()[0]).containDeep({ to: 'lead', lead: 'old-lead' });
+      should(t.records()[0]?.dropped).be.undefined();
+      should(t.nudges).eql([]);
+    }
+  });
+
+  it('should still drop, and let a cause be told afresh, a report Mailbox provably never received', async () => {
+    const t = await interrupted('never', false);
+
+    await t.reconcile();
+
+    should(t.records()[0]?.dropped).be.true();
+    should(t.asked).have.length(1);
+    should(await t.reopen('conflict|o/r#7|a')).be.true();
+  });
+
+  it('should not reopen a dropped report whose Mailbox record turns out to hold a receipt, and keeps it as told', async () => {
+    const t = teller([view('child', 'boss'), view('boss')], false, false, 'never');
+    await t.tell(conflict());
+    await t.reconcile();
+    should(t.records()[0]?.dropped).be.true();
+    should(t.records()[0]?.lead).equal('boss');
+
+    for (const landed of ['received', 'unknown', 'throws', 'absent'] as const) {
+      const late = teller([view('child', 'boss'), view('boss')], false, false, landed);
+      late.seed(t.stored());
+      should(await late.reopen('conflict|o/r#7|a')).be.false();
+      should(late.records()[0]?.dropped).be.undefined();
+      should(late.records()[0]).containDeep({ to: 'lead', lead: 'boss' });
+    }
+  });
+
+  it('should read a Mailbox record as received unless there is none or it was taken back', () => {
+    should(receiptOf(undefined)).equal('never');
+    should(receiptOf({ fate: 'cancelled' })).equal('never');
+    should(receiptOf({ fate: 'delivered' })).equal('received');
+    should(receiptOf({})).equal('received');
   });
 
   it('should answer a reopen that cannot read the memory with no', async () => {

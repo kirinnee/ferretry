@@ -225,6 +225,12 @@ export interface WardenLeadTellerPorts {
   stillTrue?(still: LeadStill, fleet: readonly WardenSessionView[]): Promise<boolean>;
   /** Whether the lead has read a notice stored under `sendId`. Absent or failing counts as unknown: nothing falls back. */
   passiveRead?(lead: string, sendId: string): Promise<'read' | 'unread' | 'absent'>;
+  /**
+   * What Mailbox's OWN record says of the report stored under `sendId` for `lead`: `received` (a row exists), `never` (it
+   * provably has none, or only a taken-back one). Absent or failing is `unknown`, and unknown counts as received: a report
+   * Warden cannot prove was not delivered is assumed delivered, so it is never dropped, reopened or sent to anyone else.
+   */
+  received?(lead: string, sendId: string): Promise<'received' | 'never' | 'unknown'>;
   /** Vault masking at the notification boundary. A failure sends and stores nothing unmasked. */
   mask(text: string): Promise<string>;
   /** Whether the exact existing owner item still covers this incident. Unknown counts as absent. */
@@ -283,6 +289,10 @@ const unresolvedCause = (cause: LeadCause): boolean =>
       cause.kind !== 'stop_unfinished' &&
       cause.kind !== 'prompt_stuck' &&
       cause.kind !== 'ci_wait';
+
+/** What Mailbox's record of a send says: a row is received, none (or one that was taken back) is never. */
+export const receiptOf = (record: { readonly fate?: string } | undefined): 'received' | 'never' =>
+  record === undefined || record.fate === 'cancelled' ? 'never' : 'received';
 
 /** The id one incident is stored under for one lead: a restart or a replay finds the same receipt, never a second one. */
 const leadSendId = (key: string, lead: string): string =>
@@ -433,6 +443,13 @@ export class WardenLeadTeller {
     const run = this.chain.then(async () => {
       const { [key]: record, ...rest } = parseLeadToldMemory(await this.ports.memory.read());
       if (record?.dropped !== true || record.pending === true) return false;
+      // Dropped is a claim that nothing was delivered: Mailbox is asked again before the cause is told afresh.
+      const sendId = record.payload?.sendId ?? (record.lead === undefined ? undefined : leadSendId(key, record.lead));
+      if (record.lead !== undefined && sendId !== undefined && (await this.mayHaveLanded(record.lead, sendId))) {
+        const { dropped: _dropped, ...told } = record;
+        await this.ports.memory.write({ ...rest, [key]: { ...told, to: 'lead' } });
+        return false;
+      }
       await this.ports.memory.write(rest);
       return true;
     });
@@ -551,6 +568,12 @@ export class WardenLeadTeller {
     await write.catch(() => undefined);
   }
 
+  /** Whether Mailbox may already hold this report for `lead`: anything but a proof that it never did. */
+  private async mayHaveLanded(lead: string, sendId: string): Promise<boolean> {
+    const answer = await this.ports.received?.(lead, sendId).catch((): 'unknown' => 'unknown');
+    return answer !== 'never';
+  }
+
   private async deliver(
     key: string,
     payload: LeadPayload,
@@ -603,13 +626,31 @@ export class WardenLeadTeller {
     const attempts = attempt === undefined ? {} : { tries: attempt, last: at };
     // The attempt is durable BEFORE the side effect. A crash retries the SAME Mailbox id, never a fresh send.
     if (lead !== undefined) {
+      // An interrupted write leaves a pending row whose send may have committed: Mailbox's own record decides, never the row.
+      if (
+        payload.still !== undefined &&
+        previous?.pending === true &&
+        previous.to === 'lead' &&
+        previous.lead !== undefined
+      ) {
+        if (await this.mayHaveLanded(previous.lead, payload.sendId ?? leadSendId(key, previous.lead))) {
+          await remember({ at: previous.at, to: 'lead', lead: previous.lead, payload });
+          return 'lead';
+        }
+      }
       // A report that says something about the world is true when it is sent, or it is never sent: read again, not at the sweep that wrote it.
       if (payload.still !== undefined && !(await this.ports.stillTrue?.(payload.still, fleet).catch(() => false))) {
         this.ports.journal.record('fleet.warden_lead_dropped', {
           sessionId: payload.sessionId,
           anomalyKind: payload.anomalyKind,
         });
-        await remember({ at, to: 'unsent', dropped: true, payload: { ...payload, unresolved: false } });
+        await remember({
+          at,
+          to: 'unsent',
+          dropped: true,
+          ...(previous?.lead === undefined ? { lead } : { lead: previous.lead }),
+          payload: { ...payload, unresolved: false },
+        });
         return 'unsent';
       }
       if (!(await remember({ at, to: 'lead', lead, pending: true, ...attempts, payload }))) return 'unsent';

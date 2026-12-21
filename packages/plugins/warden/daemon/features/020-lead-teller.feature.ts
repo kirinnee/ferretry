@@ -3,7 +3,7 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { StateLeadTold } from '../adapters/index.ts';
 import { stillTrueOf } from '../ci-waits.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
-import { WardenLeadTeller } from '../lib/lead-teller.ts';
+import { receiptOf, WardenLeadTeller } from '../lib/lead-teller.ts';
 import { type WardenContext, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -37,6 +37,9 @@ function register({
     // A CI report about the world is read again here and dropped unless it is still true (`ci-waits.ts`).
     stillTrue: stillTrueOf(() => host.pulls?.()),
     passiveRead: async (lead, sendId) => (await conversation.passiveRead?.(lead as FerretId, sendId)) ?? 'absent',
+    // Mailbox's own record of the report for this lead; one that cannot be read is unknown.
+    received: async (lead, sendId) =>
+      await conversation.sendRecord(lead as FerretId, sendId).then(receiptOf, (): 'unknown' => 'unknown'),
     mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
     noteOwner: async notice =>
       (
