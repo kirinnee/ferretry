@@ -116,8 +116,10 @@ export class FerretSettingsService {
    * to THAT control, so a receipt is read from the control's own result and never inferred from what is left in the queue.
    */
   readonly #waiting = new Map<string, Set<(outcome: Outcome) => void>>();
-  /** The controls a drain has taken off the queue and not yet settled, by (ferret, request id): a retry of one JOINS it. */
-  readonly #driving = new Set<string>();
+  /** The controls a drain has taken off the queue and not yet settled, by (ferret, request id): an identical retry of one JOINS it. */
+  readonly #driving = new Map<string, PlannedControl>();
+  /** The controls a caller was told are "queued" and that have not been applied or discarded since: a discard owes them a history row. */
+  readonly #told = new Set<string>();
   /** Controls discarded with nobody waiting for them: the history is told why (a receipt already said "queued"). */
   readonly #unsaid: Array<{ readonly ferret: FerretId; readonly control: PlannedControl; readonly reason: string }> =
     [];
@@ -191,8 +193,7 @@ export class FerretSettingsService {
     const gone = this.#pending.get(ferret) ?? [];
     this.#pending.delete(ferret);
     for (const control of gone)
-      if (!this.#settle(ferret, control, { failed: new RuntimeControlError('failed', STOPPED) }))
-        this.#unsaid.push({ ferret, control, reason: STOPPED });
+      this.#discard(ferret, control, { failed: new RuntimeControlError('failed', STOPPED) }, STOPPED);
     await this.#flush();
   }
 
@@ -270,9 +271,19 @@ export class FerretSettingsService {
     for (const gone of queue) {
       if (folded.includes(gone) || folded.some(kept => kept.requestId === gone.requestId)) continue;
       const reason = `${wordsOf(changeOf([gone]))} was replaced by a later request (${wordsOf(changeOf([next]))}, from ${who(next.caller)}) before it was applied`;
-      if (!this.#settle(ferret, gone, { superseded: reason })) this.#unsaid.push({ ferret, control: gone, reason });
+      this.#discard(ferret, gone, { superseded: reason }, reason);
     }
     return folded;
+  }
+
+  /**
+   * A control that will never apply: whoever waits for it is told, and the history records why when ANY earlier call was
+   * already given a "queued" receipt for it — even if a retry of it is the one waiting now, since that receipt is owed a row.
+   */
+  #discard(ferret: FerretId, control: PlannedControl, outcome: Outcome, reason: string): void {
+    const heard = this.#settle(ferret, control, outcome);
+    const receipted = this.#told.delete(keyOf(ferret, control));
+    if (!heard || receipted) this.#unsaid.push({ ferret, control, reason });
   }
 
   #add(ferret: FerretId, control: PlannedControl): void {
@@ -295,6 +306,8 @@ export class FerretSettingsService {
    * then answers what became of each one, in order. A control a concurrent drain took has its outcome from THAT drain.
    */
   async #apply(ferret: FerretId, controls: readonly PlannedControl[]): Promise<readonly Outcome[]> {
+    // Refused before anything is registered or queued, so the call that owns the id is never disturbed.
+    this.#refuseReusedId(ferret, controls);
     const mine: Array<readonly [string, (outcome: Outcome) => void]> = [];
     const heard = controls.map(
       control =>
@@ -315,7 +328,11 @@ export class FerretSettingsService {
         if ((await this.#drainOnce(ferret, false)) === 0) break;
       // What is still waiting for the pane is queued; what a concurrent drain holds is settled by that drain.
       if (fresh.length > 0) for (const held of this.#pending.get(ferret) ?? []) this.#settle(ferret, held, 'queued');
-      return await Promise.all(heard);
+      const outcomes = await Promise.all(heard);
+      controls.forEach((control, index) => {
+        if (outcomes[index] === 'queued') this.#told.add(keyOf(ferret, control));
+      });
+      return outcomes;
     } finally {
       // Only this call's own waiters leave: a retry under the same request id keeps its own.
       for (const [key, resolve] of mine) {
@@ -323,6 +340,23 @@ export class FerretSettingsService {
         waiters?.delete(resolve);
         if (waiters?.size === 0) this.#waiting.delete(key);
       }
+    }
+  }
+
+  /**
+   * A request id names ONE change. A control whose id is already queued or being driven is the same change only when it asks
+   * for the same thing; otherwise it would share the first one's outcome and be told "applied" for a setting that never ran.
+   */
+  #refuseReusedId(ferret: FerretId, controls: readonly PlannedControl[]): void {
+    for (const control of controls) {
+      const key = keyOf(ferret, control);
+      const there =
+        this.#driving.get(key) ?? (this.#pending.get(ferret) ?? []).find(held => held.requestId === control.requestId);
+      if (there !== undefined && JSON.stringify(there.request) !== JSON.stringify(control.request))
+        throw new RuntimeControlError(
+          'invalid',
+          `request id ${control.requestId.replace(/:\d+$/, '')} is already in use for a different change`,
+        );
     }
   }
 
@@ -352,7 +386,7 @@ export class FerretSettingsService {
     const taken = this.#pending.get(ferret);
     if (taken === undefined || taken.length === 0) return 0;
     this.#pending.delete(ferret);
-    for (const control of taken) this.#driving.add(keyOf(ferret, control));
+    for (const control of taken) this.#driving.set(keyOf(ferret, control), control);
     const applied: PlannedControl[] = [];
     let left: readonly PlannedControl[] = [];
     let failure: { readonly at: number; readonly error: unknown } | undefined;
@@ -379,6 +413,7 @@ export class FerretSettingsService {
     }
     const unheard = applied.filter(control => {
       this.#idle(ferret, control);
+      this.#told.delete(keyOf(ferret, control));
       return !this.#settle(ferret, control, 'applied');
     });
     await this.#flush();
@@ -389,6 +424,7 @@ export class FerretSettingsService {
       const lost = taken.slice(at).filter((control, offset) => {
         const outcome = offset === 0 ? error : behind(reason);
         this.#idle(ferret, control);
+        this.#told.delete(keyOf(ferret, control));
         return !this.#settle(ferret, control, { failed: outcome });
       });
       await this.#journalFailed(ferret, lost, error);
