@@ -518,10 +518,11 @@ describe('the ferret’s project', () => {
   test('a folder in a project reads its tools; one outside, or in a project with none, reads nothing', async () => {
     const { service } = world();
     await service.add(addRequest());
-    expect(await service.toolsForFolder('/work/ferretry')).toEqual(['aws']);
-    expect(await service.toolsForFolder('/work/ferretry/.worktrees/x')).toEqual(['aws']);
-    expect(await service.toolsForFolder('/work/ferretry-other')).toEqual([]);
-    expect(await service.toolsForFolder('/work/liftoff')).toEqual([]);
+    const toolsOf = async (folder: string) => (await service.launchFor(folder))?.tools ?? [];
+    expect(await toolsOf('/work/ferretry')).toEqual(['aws']);
+    expect(await toolsOf('/work/ferretry/.worktrees/x')).toEqual(['aws']);
+    expect(await toolsOf('/work/ferretry-other')).toEqual([]);
+    expect(await toolsOf('/work/liftoff')).toEqual([]);
   });
 
   test('the project of a folder is the one Projects names for it, even a hand-made work tree under a broader project', async () => {
@@ -539,9 +540,47 @@ describe('the ferret’s project', () => {
       now: () => NOW,
     });
     await service.add(addRequest());
-    expect(await service.toolsForFolder('/home/k/scratch/wt')).toEqual(['aws']);
-    expect(await service.toolsForFolder('/work/ferretry')).toEqual([]);
+    expect((await service.launchFor('/home/k/scratch/wt'))?.tools).toEqual(['aws']);
+    expect(await service.launchFor('/work/ferretry')).toBeUndefined();
+    // ONE question per launch: the project is asked once, not once for the tools and again for the wrappers.
     expect(asked).toEqual(['/home/k/scratch/wt', '/work/ferretry']);
+  });
+
+  test('a launch is ONE snapshot: an owner that changes between reads cannot pair one project’s tools with another’s wrapper folder', async () => {
+    const { installs, packages } = world();
+    let asked = 0;
+    // The first read names ferretry; any later read of the same folder would name liftoff-infra (a scan moved the owner).
+    const service = new ToolsService({
+      packages,
+      installs,
+      projects: async () => PROJECTS,
+      projectOf: async () => PROJECTS[asked++ === 0 ? 0 : 1],
+      now: () => NOW,
+    });
+    await service.add(addRequest());
+    await service.add(
+      addRequest({
+        project: 'liftoff-infra',
+        as: 'x',
+        package: {
+          manifest: manifest({ name: 'jq', setup: { kind: 'none' }, expiry: 'never', secrets: [] }),
+          skill: skill(),
+        },
+      }),
+    );
+    const published: [string, string[]][] = [];
+    const source = toolLaunchSource({
+      launchFor: async folder => await service.launchFor(folder),
+      publish: async (project, wrappers) => {
+        published.push([project, wrappers.map(wrapper => wrapper.tool)]);
+        return '/shims';
+      },
+      warn: () => {},
+    });
+    await source.parts({ ferret: 'f1', harness: 'codex', folder: '/work/ferretry' } as never);
+    // Ferretry's tool list, Ferretry's revisions and Ferretry's folder: never liftoff-infra's jq published into Ferretry's shims.
+    expect(published).toEqual([[ID_A, ['aws']]]);
+    expect(asked).toBe(1);
   });
 
   test('a project is found by id, folder or name, and an ambiguous or unknown name is refused', async () => {
@@ -575,9 +614,10 @@ describe('the launch source', () => {
   const spec = { ferret: 'f1', harness: 'codex', folder: '/work/ferretry' } as never;
   test('a ferret in a project with installs gets their skills', async () => {
     const source = toolLaunchSource({
-      toolsFor: async folder => (folder === '/work/ferretry' ? ['aws'] : []),
-      tree: async tool => ({ tree: tool }) as never,
-      wrappersFor: async () => undefined,
+      launchFor: async folder =>
+        folder === '/work/ferretry'
+          ? { project: ID_A, tools: ['aws'], tree: async tool => ({ tree: tool }) as never, wrappers: [] }
+          : undefined,
       publish: async () => '',
       warn: () => {},
     });
@@ -588,22 +628,18 @@ describe('the launch source', () => {
   test('a store that fails starts the ferret without them and says so once, in words', async () => {
     const warned: string[] = [];
     const source = toolLaunchSource({
-      toolsFor: async () => {
+      launchFor: async () => {
         throw new Error('state is damaged');
       },
-      tree: async () => undefined,
-      wrappersFor: async () => undefined,
       publish: async () => '',
       warn: sentence => void warned.push(sentence),
     });
     expect(await source.parts(spec)).toEqual([]);
     expect(warned).toEqual(['Tools: ferret f1 started without its tool skills and wrappers (state is damaged)']);
     const other = toolLaunchSource({
-      toolsFor: async () => {
+      launchFor: async () => {
         throw 'plain';
       },
-      tree: async () => undefined,
-      wrappersFor: async () => undefined,
       publish: async () => '',
       warn: sentence => void warned.push(sentence),
     });

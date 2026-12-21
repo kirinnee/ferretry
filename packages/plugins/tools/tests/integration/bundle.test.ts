@@ -100,8 +100,10 @@ async function fixture(existingHome?: string) {
           provides: {
             projects: {
               list: async () => PROJECTS,
-              ownerOfFolder: async (folder: string) =>
-                PROJECTS.find(each => folder === each.path || folder.startsWith(`${each.path}/`)),
+              ownershipOfFolder: async (folder: string) => ({
+                project: PROJECTS.find(each => folder === each.path || folder.startsWith(`${each.path}/`)),
+                commonDirectory: undefined,
+              }),
             } as never,
           },
         }),

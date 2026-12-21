@@ -19,8 +19,11 @@ export const projectsPort = (
 ): ProjectsApi => ({
   list: () => registry.list(),
   find: id => registry.find(id),
-  ownerOfFolder: async folder =>
-    projectOwningFolder(await registry.list(), folder, await commonDirectoryOf(folder).catch(() => undefined)),
+  ownershipOfFolder: async folder => {
+    const projects = await registry.list();
+    const commonDirectory = await commonDirectoryOf(folder).catch(() => undefined);
+    return { project: projectOwningFolder(projects, folder, commonDirectory), commonDirectory };
+  },
   register: request => registry.register(request),
   remove: id => registry.remove(id),
   mergeConsent: async id => mergeConsentOf(config.collection(PROJECT_SETTINGS_CONFIG).get(id)),

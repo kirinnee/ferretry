@@ -63,6 +63,8 @@ export interface GitAccountsOverrides {
   readonly runFolder?: RunFolder;
   /** A test's own process table for the boot sweep: it must never see (or signal) a real process of the machine it runs on. */
   readonly agentProcesses?: AgentProcessTable;
+  /** A test's hook on the boot that brings the project keys back (it is not awaited by the host): called once per build with that run's boot. */
+  readonly booted?: (done: Promise<void>) => void;
 }
 
 export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
@@ -385,7 +387,10 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           // A change made while the daemon was off is caught up a minute after it starts.
           backup.changed();
           merge.sweep();
-          void boot().catch(() => kernel.log.warn('git-accounts: the project keys were not brought back at boot'));
+          const started = boot().catch(() =>
+            kernel.log.warn('git-accounts: the project keys were not brought back at boot'),
+          );
+          overrides.booted?.(started);
         },
         provides: { gitAccounts: gitAccountsProvides(service, keyService, agents) },
       };

@@ -121,8 +121,10 @@ async function boot(store: StubAsksV2Store, again?: string) {
           provides: {
             projects: {
               list: async () => [PROJECT, OTHER],
-              ownerOfFolder: async (folder: string) =>
-                [PROJECT, OTHER].find(each => folder === each.path || folder.startsWith(`${each.path}/`)),
+              ownershipOfFolder: async (folder: string) => ({
+                project: [PROJECT, OTHER].find(each => folder === each.path || folder.startsWith(`${each.path}/`)),
+                commonDirectory: undefined,
+              }),
             } as never,
           },
         }),

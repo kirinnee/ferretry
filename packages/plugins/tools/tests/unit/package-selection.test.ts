@@ -36,10 +36,11 @@ test('project summaries, wrappers, skills, bundle snapshots and adds use its com
   expect((await w.service.list('ferretry')).installs[0]!.setup).toBe('none');
   expect((await w.service.list('ferretry')).packages[0]!.flake).toEqual(w.older.flake);
   expect(await w.service.packageFiles('aws', 'ferretry')).toEqual({ manifest: w.older, skill: skill() });
-  expect((await w.service.wrappersForFolder('/work/ferretry'))!.wrappers[0]!.name).toBe('aws-old');
-  expect(await w.service.skillTree('aws', '/unknown')).toBeUndefined();
-  expect(await w.service.skillTree('absent', '/work/ferretry')).toBeUndefined();
-  expect(await w.service.skillTree('aws', '/work/ferretry')).toMatchObject({ shared: 'aws' });
+  const launch = (await w.service.launchFor('/work/ferretry'))!;
+  expect(launch.wrappers[0]!.name).toBe('aws-old');
+  expect(await w.service.launchFor('/unknown')).toBeUndefined();
+  expect(await launch.tree('absent')).toBeUndefined();
+  expect(await launch.tree('aws')).toMatchObject({ shared: 'aws' });
   const contents = await bundleContents(w.packages, w.installs, ID_A, ['aws']);
   expect(contents.packages.aws).toEqual({ manifest: w.older, skill: skill() });
   const hash = installApproval(w.older, skill()).packageHash;

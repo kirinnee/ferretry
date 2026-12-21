@@ -29,21 +29,26 @@ export type ScopeVerdict =
   | { readonly ok: false; readonly why: Extract<FerretPullWhy, 'no-project' | 'no-account' | 'no-repo'> };
 
 /**
- * `folder` is the ferret's real work folder. The project is the one the shared resolver names (it holds the folder, or owns the
- * common directory of the managed worktree it stands in); the repository is the deepest one of that project holding it, else the
- * one whose common directory it shares, else the project's only repository. The account is the repository's own, else the project's
- * first, and it must still exist.
+ * `folder` is the ferret's real work folder and `common` its Git common directory (the folder's own Git identity, or the one a
+ * managed worktree records; `undefined` outside a repository). The project is the one the shared resolver names (the owner of that
+ * repository ahead of a project that merely contains the folder); the repository is the one of that project whose common directory
+ * it shares, else the deepest one holding the folder, else the project's only repository. The account is the repository's own,
+ * else the project's first, and it must still exist.
  */
+/** The folder's Git common directory: its own, read from Git, else the one a managed worktree standing in it records. */
+export const commonDirectoryFor = (
+  folder: string,
+  real: string | undefined,
+  worktrees: readonly { readonly path: string; readonly commonDirectory: string }[] = [],
+): string | undefined => real ?? worktrees.find(tree => holds(plain(tree.path), plain(folder)))?.commonDirectory;
+
 export function scopeOfFolder(
   folder: string,
   projects: readonly ProjectInfo[],
   exists: (account: string) => boolean,
-  /** The managed worktrees (path → repository common directory) so a checkout outside the project folder still joins it. */
-  worktrees: readonly { readonly path: string; readonly commonDirectory: string }[] = [],
+  common?: string,
 ): ScopeVerdict {
   const at = plain(folder);
-  // A managed worktree (anywhere on the disk) is known by its repository's common directory.
-  const common = worktrees.find(tree => holds(plain(tree.path), at))?.commonDirectory;
   const project = projectOwningFolder(projects, at, common);
   if (project === undefined) return { ok: false, why: 'no-project' };
   const root = plain(project.path);
@@ -54,9 +59,9 @@ export function scopeOfFolder(
     if (!holds(where, at)) continue;
     if (held === undefined || candidate.path.length > held.path.length) held = candidate;
   }
-  // A work tree outside the folder is still its repository's: matched by the common directory the row records.
+  // The folder's own repository answers before where it stands: a work tree made by hand anywhere is still its repository's.
   const byCommon =
-    held !== undefined || common === undefined
+    common === undefined
       ? undefined
       : repos.find(candidate => repoCommonDirectories(root, candidate).includes(plain(common)));
   // A repository from elsewhere (its folder, or a work tree of it) names no account of its own: the project's first.
@@ -65,7 +70,7 @@ export function scopeOfFolder(
       holds(plain(candidate.path), at) || (common !== undefined && plain(candidate.commonDirectory) === plain(common)),
   );
   const only = repos.filter(candidate => repoOfRemote(candidate.remote) !== undefined);
-  const chosen = held ?? byCommon ?? extra ?? (only.length === 1 ? only[0] : undefined);
+  const chosen = byCommon ?? held ?? extra ?? (only.length === 1 ? only[0] : undefined);
   const named = (chosen !== undefined && 'account' in chosen ? chosen.account : undefined) ?? project.accounts?.[0];
   if (named === undefined || !exists(named)) return { ok: false, why: 'no-account' };
   const repo = repoOfRemote(chosen?.remote);

@@ -154,7 +154,12 @@ async function boot(github: KeyGithub, initial: Project[], sealed: SpySealed = n
   folders.push(runFolder);
   const projects = { list: [...initial] as Project[], down: false };
   const held: { source?: Source } = {};
+  /** The boot the host started for the latest build (it does not wait for it): a test that needs a quiet daemon waits for this. */
+  let latestBoot: Promise<void> = Promise.resolve();
   const impl = gitAccountsDaemon({
+    booted: done => {
+      latestBoot = done;
+    },
     runFolder,
     commonDirectory: folder =>
       fakeCheckouts(projects.list as never, {
@@ -216,7 +221,23 @@ async function boot(github: KeyGithub, initial: Project[], sealed: SpySealed = n
     throw new Error(`the keys never reached the expected state: ${JSON.stringify(await read())}`);
   };
   responses.length = 0;
-  return { host, rec, sealed, gate, github, projects, request, connect, read, until, runFolder, held, responses };
+  const booted = async () => await latestBoot;
+  return {
+    host,
+    rec,
+    sealed,
+    gate,
+    github,
+    projects,
+    request,
+    connect,
+    read,
+    until,
+    runFolder,
+    held,
+    responses,
+    booted,
+  };
 }
 
 const app = (extra: Partial<Project> = {}): Project => ({
@@ -453,16 +474,18 @@ describe('a launch gets the project’s key', () => {
   test('a daemon boot brings the signing-only .sig path back with no launch: a ferret that outlived the restart finds it answering', async () => {
     const github = new KeyGithub();
     const world = await boot(github, [app({ accounts: [A] })], new StickySealed());
+    // The first boot runs on its own after the daemon listens: let it finish (it has no key to warm), or it could warm the key this
+    // test makes next and put the signing socket there itself.
+    await world.booted();
     await world.connect({ id: 4242, login: 'octo-fake' });
     await world.until(each => each.keys.length === 1);
     const socket = `${world.runFolder.path}/${agentKey(P1, A)}.sig`;
     // Making the key started no signing socket: nothing but the boot below can have put one there.
     expect(existsSync(socket)).toBe(false);
     const restarted = await world.host.restart();
-    for (let round = 0; round < 3000 && !existsSync(socket); round += 1) {
-      await restarted.settle();
-      await new Promise(resolve => setTimeout(resolve, 5));
-    }
+    // The SECOND instance's own boot, not the leftover of the first, binds it.
+    await world.booted();
+    await restarted.settle();
     expect(existsSync(socket)).toBe(true);
     // It answers a protocol frame (an agent that is not there is answered as a refusal, SSH_AGENT_FAILURE = 5).
     const answer = await new Promise<Uint8Array>((done, fail) => {

@@ -6,6 +6,12 @@ import type { ProjectSettings } from './settings.ts';
 import { ProjectIdSchema } from './wire.ts';
 import type { MergeConsentSetting } from './settings.ts';
 
+/** A folder's project and Git identity, read together ({@link ProjectsApi.ownershipOfFolder}). */
+export interface FolderOwnership {
+  readonly project: ProjectInfo | undefined;
+  readonly commonDirectory: string | undefined;
+}
+
 /**
  * The project list, read and written through one port (§2.3). Board and the project pickers read it; the folder a
  * ferret may open is NOT decided here, it is checked by the core (`WorkFolders`).
@@ -15,10 +21,12 @@ export interface ProjectsApi {
   list(): Promise<readonly ProjectInfo[]>;
   find(id: ProjectId): Promise<ProjectInfo | undefined>;
   /**
-   * The project a folder is in, by the one resolver (`projectOwningFolder`) with the folder's own Git common directory: the project
-   * that holds its repository ahead of a broad one that only contains it. `undefined` when no project holds or owns it.
+   * What a folder is, from ONE read of the registry and ONE read of the folder's Git: the project it is in by the one resolver
+   * (`projectOwningFolder`: the project that owns its repository ahead of a broad one that only contains it; `undefined` when
+   * none does) and the folder's own Git common directory (`undefined` outside a repository or when Git cannot be read). A caller
+   * that needs the owner AND the repository (Pulls picks the repository row by it) reads both from here, never by asking twice.
    */
-  ownerOfFolder(folder: string): Promise<ProjectInfo | undefined>;
+  ownershipOfFolder(folder: string): Promise<FolderOwnership>;
   /**
    * Registers a folder. A folder (or git repository) already registered answers with the record that is already
    * there (the daemon's own dedupe), so the call is idempotent.

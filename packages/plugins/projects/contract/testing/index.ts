@@ -34,7 +34,10 @@ export function fakeProjects(options: FakeProjectsOptions = {}): ProjectsApi {
     list: async () => [...projects],
     find: async id => projects.find(project => project.id === id),
     // A fake reads no Git: the path-only half of the one resolver.
-    ownerOfFolder: async folder => projectOwningFolder(projects, folder, undefined),
+    ownershipOfFolder: async folder => ({
+      project: projectOwningFolder(projects, folder, undefined),
+      commonDirectory: undefined,
+    }),
     register: async request => {
       const parsed = RegisterProjectRequestSchema.safeParse(request);
       if (!parsed.success)

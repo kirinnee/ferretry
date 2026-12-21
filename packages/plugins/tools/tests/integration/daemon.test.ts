@@ -71,8 +71,10 @@ async function boot(home: string): Promise<RunningHost> {
           provides: {
             projects: {
               list: async () => [PROJECT],
-              ownerOfFolder: async (folder: string) =>
-                [PROJECT].find(each => folder === each.path || folder.startsWith(`${each.path}/`)),
+              ownershipOfFolder: async (folder: string) => ({
+                project: [PROJECT].find(each => folder === each.path || folder.startsWith(`${each.path}/`)),
+                commonDirectory: undefined,
+              }),
             } as never,
           },
         }),

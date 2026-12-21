@@ -42,7 +42,7 @@ export default implementDaemon(manifest, {
     const installs = new ConfigInstallFiles(kernel.config);
     const packages = new StatePackageFiles(kernel.state, kernel.roots, installs);
     const projects = async () => await uses.projects.current()?.list();
-    const projectOf = async (folder: string) => await uses.projects.current()?.ownerOfFolder(folder);
+    const projectOf = async (folder: string) => (await uses.projects.current()?.ownershipOfFolder(folder))?.project;
     const service = new ToolsService({
       packages,
       installs,
@@ -214,9 +214,7 @@ export default implementDaemon(manifest, {
           {
             id: 'tools',
             item: toolLaunchSource({
-              toolsFor: async folder => await service.toolsForFolder(folder),
-              tree: (tool, folder) => service.skillTree(tool, folder),
-              wrappersFor: async folder => await service.wrappersForFolder(folder),
+              launchFor: async folder => await service.launchFor(folder),
               publish: async (project, wrappers) => await shims.publish(project, wrappers),
               warn: sentence => kernel.log.warn(sentence),
             }),

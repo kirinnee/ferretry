@@ -1,7 +1,9 @@
 /**
  * WHICH BOARD A FERRET WORKS ON (`board-design.md` §2.2). The first rule that answers wins:
  *
- *   1. the PARENT's board, when the folder is inside that project, a worktree of it, or a temp/scratch folder;
+ *   1. the PARENT's board, when the folder is inside that project, a worktree of it, or a temp/scratch folder. A folder in a
+ *      repository is the parent's only when the ONE resolver (below) also names the parent's project: a work tree made by hand
+ *      under the parent's broad folder, of a repository another project owns, files under that project;
  *   2. the registered project the ONE resolver names (`projectOwningFolder`, the order Pulls and Tools run): the project that
  *      holds the folder (its folder or a repository from elsewhere, the deepest wins), else the one that owns the folder's
  *      git common directory (its own repository, a repository found inside it, every clone and work tree of one, or a
@@ -53,6 +55,11 @@ const inheritedProject = (input: ProjectResolutionInput): BoardProjectId | undef
   if (parent === UNFILED_PROJECT_ID) return undefined;
   const project = input.projects.find(candidate => candidate.id === parent);
   if (project === undefined) return undefined;
+  // A folder in a repository answers to the repository's owner (the same rule as the fallback below), not to the parent's path.
+  if (input.commonDirectory !== null) {
+    const owner = projectOwningFolder(input.projects, input.folder, input.commonDirectory);
+    if (owner !== undefined) return owner.id === parent ? parent : undefined;
+  }
   const sameRepository = projectOwningCommon([project], input.commonDirectory) !== undefined;
   return sameRepository || projectHoldingFolder([project], input.folder) !== undefined ? parent : undefined;
 };

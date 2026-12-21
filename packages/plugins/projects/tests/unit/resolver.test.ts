@@ -155,4 +155,44 @@ describe('one answer when a project encloses another', () => {
     expect(projectOwningFolder([a, c], '/w/a/wt', '/elsewhere/c/.git')).toBe(c);
     expect(projectOwningFolder([a, c], '/w/a/docs', null)).toBe(a);
   });
+
+  describe('a repository found by a scan owns its work trees ahead of the folder they stand in', () => {
+    const home = make('eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', '/home/k');
+    const box = make('ffffffff-ffff-4fff-8fff-ffffffffffff', '/srv/box', {
+      repos: [{ path: 'demo', commonDirectories: ['/srv/box/demo/.git'] }],
+    });
+    const tree = '/home/k/wt/demo-x';
+
+    test('a non-Git container B’s scan row beats the home project that contains the hand-made work tree', () => {
+      expect(projectOwningFolder([home, box], tree, '/srv/box/demo/.git')).toBe(box);
+      expect(projectOwningFolder([box, home], tree, '/srv/box/demo/.git')).toBe(box);
+    });
+
+    test('so does the one of two scans that lists it deepest, whether or not the home project lists the checkout too', () => {
+      const homeToo = { ...home, repos: [{ path: 'wt/demo-x', commonDirectories: ['/srv/box/demo/.git'] }] };
+      // The same rule Git accounts use (own repository, then the deepest folder): the answer never follows list order.
+      for (const list of [
+        [homeToo, box],
+        [box, homeToo],
+      ])
+        expect(projectOwningFolder(list, tree, '/srv/box/demo/.git')).toBe(box);
+      const deeper = { ...box, path: '/home/k/box' };
+      for (const list of [
+        [homeToo, deeper],
+        [deeper, homeToo],
+      ])
+        expect(projectOwningFolder(list, tree, '/srv/box/demo/.git')).toBe(deeper);
+    });
+
+    test('the ordinary cases stay: a plain checkout in its own project, the home project’s own repositories, and a folder in no scan', () => {
+      const plain = make('0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a', '/home/k/plain', {
+        git: { commonDirectory: '/home/k/plain/.git' },
+      });
+      expect(projectOwningFolder([home, plain], '/home/k/plain/src', '/home/k/plain/.git')).toBe(plain);
+      const mine = { ...home, repos: [{ path: 'notes', commonDirectories: ['/home/k/notes/.git'] }] };
+      expect(projectOwningFolder([mine, box], '/home/k/notes/src', '/home/k/notes/.git')).toBe(mine);
+      expect(projectOwningFolder([mine, box], '/home/k/docs', '/home/k/other/.git')).toBe(mine);
+      expect(projectOwningFolder([mine, box], '/home/k/docs', undefined)).toBe(mine);
+    });
+  });
 });

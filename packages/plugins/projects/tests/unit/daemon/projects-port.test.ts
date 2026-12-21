@@ -52,7 +52,7 @@ describe('projectsPort', () => {
     ]);
   });
 
-  test('ownerOfFolder answers by the one resolver with the folder’s own Git repository', async () => {
+  test('ownershipOfFolder answers by the one resolver with the folder’s own Git repository, and says that repository', async () => {
     const at = '2026-12-19T09:00:00.000Z' as never;
     const make = (id: string, path: string, extra: object = {}) => ({
       id: id as ProjectId,
@@ -67,9 +67,12 @@ describe('projectsPort', () => {
       git: { commonDirectory: '/work/repo/.git' },
     });
     const { port } = harness(new Map([['/home/k/scratch/wt', '/work/repo/.git']]), [broad, repo]);
-    expect((await port.ownerOfFolder('/home/k/scratch/wt'))?.id).toBe(repo.id);
-    expect((await port.ownerOfFolder('/home/k/docs'))?.id).toBe(broad.id);
-    expect(await port.ownerOfFolder('/nowhere')).toBeUndefined();
+    const tree = await port.ownershipOfFolder('/home/k/scratch/wt');
+    expect(tree.project?.id).toBe(repo.id);
+    expect(tree.commonDirectory).toBe('/work/repo/.git');
+    expect((await port.ownershipOfFolder('/home/k/docs')).project?.id).toBe(broad.id);
+    expect((await port.ownershipOfFolder('/home/k/docs')).commonDirectory).toBeUndefined();
+    expect(await port.ownershipOfFolder('/nowhere')).toEqual({ project: undefined, commonDirectory: undefined });
   });
 
   test('settings, mergeConsent and homeProfileOf read the project file through the kernel config', async () => {
