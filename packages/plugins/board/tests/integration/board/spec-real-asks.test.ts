@@ -324,7 +324,6 @@ describe('a task made the normal way reaches the owner’s approval in the real 
       async () => undefined,
       { warn: () => undefined },
       () => Date.now(),
-      async () => undefined,
     );
     view.registerSource({
       apply: async (answer: ApplyingAnswer) => {

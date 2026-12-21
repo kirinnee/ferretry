@@ -71,18 +71,11 @@ const tasks = [
   work('F7', 'Settings page', 'built', 'make', 'built', { activity: 'idle' }),
   work('F8', 'Watch weekend errors', 'proving', 'watch', 'built', { activity: 'idle' }),
   work('F9', 'Retire inbox route', 'parked', 'make', 'parked', { activity: 'idle' }),
-  boardTask('F11', { title: 'Tidy scratch folder', owner: LEAD, laneId: 'new', badges: [] }),
-  // Plain tasks the board files under their lane.
-  boardTask('F13', { title: 'Port the old importer', owner: LEAD, laneId: 'doing', badges: [] }),
-  boardTask('F14', { title: 'Ship the changelog', owner: LEAD, laneId: 'done', badges: [] }),
-  // A parked task beside the Work one.
-  boardTask('F15', {
-    title: 'Reprint the old manual',
-    owner: LEAD,
-    laneId: 'parked',
-    lane: 'parked',
-    badges: [],
-  }),
+  work('F11', 'Tidy scratch folder', 'new', 'make', 'triage'),
+  work('F13', 'Port the old importer', 'doing', 'make', 'work', { assignee: LEAD }),
+  work('F14', 'Ship the changelog', 'done', 'make', 'done'),
+  // A second parked task beside the first.
+  work('F15', 'Reprint the old manual', 'parked', 'make', 'parked'),
 ];
 
 const env = fakeEnvironment();

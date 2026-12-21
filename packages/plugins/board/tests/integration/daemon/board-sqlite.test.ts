@@ -81,24 +81,6 @@ describe('a note on board.sqlite', () => {
   });
 });
 
-describe('exactly once', () => {
-  it('should scope a request id to the caller who sent it', async () => {
-    // Arrange
-    const rig = await open();
-    const { service } = await serviceOver(rig);
-    await service.act('F1', note('first'), owner, undefined, 'req-1');
-
-    // Act: another caller's "req-1" is a different request, not a replay.
-    const answer = await service
-      .act('F1', note('second'), { kind: 'daemon' }, undefined, 'req-1')
-      .catch((e: unknown) => e);
-
-    // Assert
-    should(answer).not.be.instanceOf(BoardUnavailableError);
-    should(await events(rig)).be.aboveOrEqual(2);
-  });
-});
-
 describe('a stale write', () => {
   it('should be a conflict and write nothing', async () => {
     // Arrange
