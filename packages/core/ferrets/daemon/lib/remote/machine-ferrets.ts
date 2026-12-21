@@ -36,6 +36,9 @@ const STARTED = auditKind('ferret.linked-start');
 const STOPPED = auditKind('ferret.linked-stop');
 
 /** What every ferret on a linked machine is told: it has none of what this daemon would offer it. */
+/** Every ferret on a linked machine has one launch: a resume or restart there is not built. */
+export const LINKED_LAUNCH = 1;
+
 export const LINKED_INSTRUCTIONS =
   "You are running on a linked machine: another computer of your owner's, not the one the Ferretry daemon runs on. " +
   'You have no `fy` command, no Ferretry tools and no MCP servers here. Work in this folder, and say in your reply when you are done or blocked.';
@@ -44,6 +47,11 @@ const PROMPT_NOTICE = {
   'not-typed': 'its first message was NOT typed: it is waiting at an empty prompt on that machine',
   unknown: 'its first message may or may not have been typed: look on that machine before sending it again',
 } as const;
+/**
+ * What a host says about its OWN ferrets (that one runs, that one ended) cannot be confirmed from here: a machine that is
+ * compromised can say anything of what it runs. So a state that came from the host's word is shown as its word.
+ */
+const REPORTED = (host: string): string => `reported by machine ${host}, and not confirmed here`;
 const UNANSWERED = 'that machine has not said yet whether it started; it is being asked, and nothing is started twice';
 const REPLACED =
   "that machine's records were replaced, so it cannot say whether this ferret still runs; remove the machine to clear it";
@@ -164,7 +172,7 @@ export function createMachineFerrets(deps: MachineFerretsDeps): MachineFerrets {
   };
 
   const running = async (current: FerretRecord, prompt: 'not-typed' | 'unknown' | undefined): Promise<void> => {
-    await notice(current.id, prompt === undefined ? undefined : PROMPT_NOTICE[prompt]);
+    await notice(current.id, prompt === undefined ? REPORTED(current.machine as string) : PROMPT_NOTICE[prompt]);
     await seat.write({ ...current, state: 'working', stateAt: seat.ports.now() as never }, current.state, 'state');
   };
 
@@ -172,6 +180,10 @@ export function createMachineFerrets(deps: MachineFerretsDeps): MachineFerrets {
     const kind = current.state === 'starting' ? 'start_failed' : 'terminal_gone';
     await seat.settle(current, 'stopped', 'stopped', { kind, explained: explained(why) });
   };
+
+  /** The end of a ferret on the host's own word: said as its word. */
+  const reportedEnd = async (current: FerretRecord, why: string): Promise<void> =>
+    await ended(current, `${why} (${REPORTED(current.machine as string)})`);
 
   /** Applies `work` to the record as it is now, on the ferret's own lane; nothing to do once it has ended. */
   const onRecord = async (ferret: FerretId, work: (current: FerretRecord) => Promise<void>): Promise<void> => {
@@ -194,7 +206,8 @@ export function createMachineFerrets(deps: MachineFerretsDeps): MachineFerrets {
     // Built and parsed BEFORE anything is written: what that machine would not take is refused here.
     const wire = HostStartRequestSchema.safeParse({
       ferretId: id,
-      launch: 1,
+      ledger: held.ledger,
+      launch: LINKED_LAUNCH,
       harness: request.harness ?? 'claude-code',
       login: 'host',
       folder: request.folder,
@@ -285,7 +298,8 @@ export function createMachineFerrets(deps: MachineFerretsDeps): MachineFerrets {
         if (current.state !== 'starting') return;
         if (answer.answer === 'running') await running(current, answer.prompt);
         else if (answer.answer === 'unknown') await notice(current.id, UNANSWERED);
-        else await ended(current, no ?? 'it had already ended on that machine');
+        else if (no !== undefined) await ended(current, no);
+        else await reportedEnd(current, 'it had already ended on that machine');
       });
       return no === undefined ? ok(born.id) : refused(no);
     } finally {
@@ -323,14 +337,15 @@ export function createMachineFerrets(deps: MachineFerretsDeps): MachineFerrets {
       if (held?.launches === undefined || held.launches === null) return;
       for (const ferret of asked)
         await onRecord(ferret, async current => {
-          const entry = held.launches?.find(each => each.ferretId === ferret && each.launch === 1);
+          const entry = held.launches?.find(each => each.ferretId === ferret && each.launch === LINKED_LAUNCH);
           if (entry === undefined) {
-            if (held.ledger === current.machineLedger) await ended(current, 'it is no longer running on that machine');
+            if (held.ledger === current.machineLedger)
+              await reportedEnd(current, 'it is no longer running on that machine');
             return;
           }
           if (entry.state === 'running' && current.state === 'starting') await running(current, entry.prompt);
-          if (entry.state === 'stopped') await ended(current, 'it ended on that machine');
-          if (entry.state === 'failed') await ended(current, 'it did not start on that machine');
+          if (entry.state === 'stopped') await reportedEnd(current, 'it ended on that machine');
+          if (entry.state === 'failed') await reportedEnd(current, 'it did not start on that machine');
         });
     } finally {
       looking.delete(host);
@@ -341,7 +356,8 @@ export function createMachineFerrets(deps: MachineFerretsDeps): MachineFerrets {
     start,
     look,
     end: async (current, how) => {
-      let outcome = await deps.stop(current.id, how);
+      if (current.machineLedger === undefined) return { outcome: 'refused', reason: REPLACED };
+      let outcome = await deps.stop(current.id, how, { ledger: current.machineLedger, launch: LINKED_LAUNCH });
       if (outcome.outcome === 'refused') {
         // A start that never reached the machine is refused as unknown there: the same ledger shows nothing runs.
         const held = await deps.bus.held(current.machine as TailHostId);

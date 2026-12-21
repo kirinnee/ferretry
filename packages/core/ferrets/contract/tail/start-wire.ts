@@ -30,8 +30,13 @@ const Text = z
   .max(HOST_START_TEXT_MAX)
   .refine(value => !value.includes('\0'));
 
+/** A launch ledger's id, as a host names it (`HostHeld.ledger`). */
+export const LEDGER_ID = z.string().min(1).max(64);
+
 export const HostStartRequestSchema = z.strictObject({
   ferretId: z.string().regex(FERRET),
+  /** The ledger the daemon read last and placed this start against: a host whose records were replaced since refuses. */
+  ledger: LEDGER_ID,
   /** Counts this ferret's launches, from 1. */
   launch: z.number().int().min(1).max(2_147_483_647),
   /** A plugin id: which ones this machine runs is its consent's to say, per folder. */
@@ -69,7 +74,7 @@ export type HostStartAnswerWire = z.infer<typeof HostStartAnswerSchema>;
  * not listed ended only when the ledger id is the one the start was sent to.
  */
 export const HostHeldSchema = z.object({
-  ledger: z.string().min(1).max(64).nullable(),
+  ledger: LEDGER_ID.nullable(),
   launches: z
     .array(
       z.object({

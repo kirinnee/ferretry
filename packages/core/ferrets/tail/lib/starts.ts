@@ -110,6 +110,9 @@ export interface Starts {
 const live = (entry: LaunchEntry): boolean => entry.state === 'starting' || entry.state === 'running';
 /** A start for a number the ledger pruned: asked, ended, and not to be made again. */
 const PRUNED = 'that start was asked before and has ended here; it is not made again';
+/** The sentence for an act aimed at a ledger this machine no longer has. */
+const REPLACED = (done: 'started' | 'stopped'): string =>
+  `this machine’s records are not the ones the daemon last read (they were replaced): nothing was ${done}`;
 const refuse = (reason: string) => ({ answer: 'refused' as const, reason: reason.slice(0, 512) });
 
 /** Work for one key runs one after the other, in the order it was asked; a failure does not stop the next. */
@@ -177,6 +180,8 @@ export function createStarts(ports: StartPorts): Starts {
   const startOne = async (request: HostStartRequest): Promise<HostStartAnswerWire> => {
     const id = request.ferretId;
     const digest = ports.digest(spelled(request));
+    // The records this start was placed against must be the ones here: a state folder that was replaced is another ledger.
+    if ((await ports.ledger.id()) !== request.ledger) return refuse(REPLACED('started'));
     const held = (await ports.ledger.all()).get(id);
     if (held !== undefined) {
       if (request.launch < held.launch) return refuse('a later start of this ferret was already asked');
@@ -244,9 +249,16 @@ export function createStarts(ports: StartPorts): Starts {
   };
 
   /** Stops one ferret this machine holds; the caller has its turn. */
-  const stopHeld = async (ferret: string, how: 'polite' | 'now'): Promise<HostControlAnswerWire> => {
+  const stopHeld = async (
+    ferret: string,
+    how: 'polite' | 'now',
+    bound?: { readonly ledger: string; readonly launch: number },
+  ): Promise<HostControlAnswerWire> => {
+    if (bound !== undefined && (await ports.ledger.id()) !== bound.ledger) return refuse(REPLACED('stopped'));
     const held = (await ports.ledger.all()).get(ferret);
     if (held === undefined) return refuse('this machine did not start that ferret');
+    if (bound !== undefined && held.launch !== bound.launch)
+      return refuse('that is not the launch of this ferret that runs here: nothing was stopped');
     if (!live(held)) {
       stubborn.delete(ferret);
       return { answer: 'done' };
@@ -309,7 +321,8 @@ export function createStarts(ports: StartPorts): Starts {
     stop: async body => {
       const parsed = HostStopRequestSchema.safeParse(body);
       if (!parsed.success) return refuse('bad request');
-      return await inTurn(parsed.data.ferretId, async () => await stopHeld(parsed.data.ferretId, parsed.data.how));
+      const { ferretId, how, ledger, launch } = parsed.data;
+      return await inTurn(ferretId, async () => await stopHeld(ferretId, how, { ledger, launch }));
     },
     stopAll: async (folders, why) => {
       if (quietAt === begun) return;

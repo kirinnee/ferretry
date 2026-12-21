@@ -736,6 +736,15 @@ yet** (no machine picker), and a linked ferret has **no conversation view, no se
 - **"Not listed" ends it only from the same ledger.** Each linked machine names its launch ledger. When that name changed
   (the host's state folder was replaced), the daemon cannot tell whether an old ferret still runs and changes nothing:
   revoke the machine to clear it.
+- **Every act is aimed at a ledger and a launch.** A start names the ledger id the daemon last read, and a stop names the
+  ledger and the launch the record was started on. The host refuses either when its own ledger has another id (its records
+  were replaced) or holds another launch of that ferret, so a reconnect to a replaced state folder cannot be made to start
+  or stop work on the strength of an old reading. State is read-only: the host's answer names its ledger, and the daemon
+  compares it with the record's before it believes "not listed".
+- **What a machine says of its OWN ferrets cannot be confirmed (declared).** That one runs, that one ended, that its first
+  prompt was typed: a compromised machine can say anything about what it runs. The daemon shows such a state as the
+  machine's word ("reported by machine …, and not confirmed here", on the ferret's notice and on the reason it ended)
+  and never as proved. It still cannot be made to say a ferret is another machine's, or to start or end one that is not its own.
 - **A stop** is never held for a link that is down, and says so. One sent and not answered in time says it may still happen.
 - **A revoked machine's ferrets** are marked ended here, saying they may run there until that machine next reaches the
   daemon.

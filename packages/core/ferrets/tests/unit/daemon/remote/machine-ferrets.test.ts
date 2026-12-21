@@ -37,6 +37,7 @@ function rig() {
     upAfterEnsure: undefined as boolean | undefined,
   };
   const sent: HostStartRequest[] = [];
+  const bounds: unknown[] = [];
   const asked: string[] = [];
   const audits: AuditDraft[] = [];
   const said: string[] = [];
@@ -65,7 +66,8 @@ function rig() {
           return host.held;
         },
       },
-      stop: async (ferret, how) => {
+      stop: async (ferret, how, bound) => {
+        bounds.push(bound);
         asked.push(`stop ${ferret} ${how}`);
         return host.stop;
       },
@@ -112,6 +114,7 @@ function rig() {
     host,
     machines,
     sent,
+    bounds,
     asked,
     audits,
     said,
@@ -175,6 +178,7 @@ describe('a start on a linked machine', () => {
     expect(world.sent).toEqual([
       {
         ferretId: world.id,
+        ledger: 'L1',
         launch: 1,
         harness: 'claude-code',
         login: 'host',
@@ -200,6 +204,7 @@ describe('a start on a linked machine', () => {
     });
     expect('folder' in world.record()).toBe(false);
     expect(world.details.get(world.id)).toEqual({
+      notice: 'reported by machine h1, and not confirmed here',
       options: { mode: 'interactive', model: 'sonnet', effort: 'high' },
       title: 'Fix it',
       titleSource: 'owner',
@@ -224,7 +229,10 @@ describe('a start on a linked machine', () => {
     expect(world.sent[0]).not.toHaveProperty('prompt');
     expect(world.sent[0]).not.toHaveProperty('model');
     expect(world.record().mode).toBe('auto');
-    expect(world.details.get(world.id)).toEqual({ options: { mode: 'auto' } });
+    expect(world.details.get(world.id)).toEqual({
+      notice: 'reported by machine h1, and not confirmed here',
+      options: { mode: 'auto' },
+    });
   });
 
   test('is a person’s only: a ferret, a plugin, or the daemon itself starts nothing there', async () => {
@@ -309,7 +317,10 @@ describe('a start on a linked machine', () => {
     expect(await other.start()).toEqual({ ok: true, value: other.id });
     expect(other.record()).toMatchObject({
       state: 'stopped',
-      cause: { kind: 'start_failed', explained: 'it had already ended on that machine' },
+      cause: {
+        kind: 'start_failed',
+        explained: 'it had already ended on that machine (reported by machine h1, and not confirmed here)',
+      },
     });
   });
 
@@ -417,7 +428,8 @@ describe('what the host holds settles the record', () => {
 
     const typed = await unanswered();
     await typed.holds('running');
-    expect(typed.notice()).toBeUndefined();
+    // What the machine says of its own ferret is shown as its word, never as proved.
+    expect(typed.notice()).toBe('reported by machine h1, and not confirmed here');
   });
 
   test('still starting there: nothing changes', async () => {
@@ -429,13 +441,16 @@ describe('what the host holds settles the record', () => {
   test('stopped or failed there: ended here', async () => {
     const stopped = await unanswered();
     await stopped.holds('stopped');
-    expect(stopped.record()).toMatchObject({ state: 'stopped', cause: { explained: 'it ended on that machine' } });
+    expect(stopped.record()).toMatchObject({
+      state: 'stopped',
+      cause: { explained: 'it ended on that machine (reported by machine h1, and not confirmed here)' },
+    });
 
     const failed = await unanswered();
     await failed.holds('failed');
     expect(failed.record()).toMatchObject({
       state: 'stopped',
-      cause: { explained: 'it did not start on that machine' },
+      cause: { explained: 'it did not start on that machine (reported by machine h1, and not confirmed here)' },
     });
   });
 
@@ -537,6 +552,19 @@ describe('a stop the machine refuses', () => {
     await world.f.service.stop(world.id, 'now');
     expect(world.record().state).toBe('stopped');
     expect(world.audits.at(-1)).toMatchObject({ event: 'ferret.linked-stop', outcome: 'succeeded' });
+  });
+
+  test('names the ledger and the launch it started on, so the host stops that and nothing else', async () => {
+    const world = await running();
+    await world.machines.end(world.record(), 'now');
+    expect(world.bounds).toEqual([{ ledger: 'L1', launch: 1 }]);
+  });
+
+  test('a record that never named a ledger asks nobody to stop anything', async () => {
+    const world = await running();
+    const { machineLedger: _none, ...bare } = world.record();
+    expect((await world.machines.end(bare, 'now')).outcome).toBe('refused');
+    expect(world.bounds).toEqual([]);
   });
 
   test('is done when the same ledger lists it as ended', async () => {

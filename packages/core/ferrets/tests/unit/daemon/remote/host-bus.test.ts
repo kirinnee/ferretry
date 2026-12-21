@@ -131,7 +131,7 @@ describe('held', () => {
 });
 
 describe('control', () => {
-  const stop = { ferretId: 'f-1', how: 'now' } as const;
+  const stop = { ferretId: 'f-1', how: 'now', ledger: 'L1', launch: 1 } as const;
 
   test("done and refused are the host's own answers", async () => {
     const done = rig(() => ({ ok: true, value: { answer: 'done' } }));

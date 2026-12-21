@@ -50,6 +50,12 @@ interface RemoteDeps {
   readonly say: (line: string) => void;
 }
 
+/** The launch ledger and launch number a ferret was started on, put on every act aimed at it. */
+export interface LaunchBinding {
+  readonly ledger: string;
+  readonly launch: number;
+}
+
 /** What a stop of a remote ferret came to; `since` is the instant an unreachable machine went away. */
 export type RemoteOutcome =
   | { readonly outcome: 'done' }
@@ -68,7 +74,8 @@ export interface RemoteFerrets {
   claims(host: TailHostId, ferret: FerretId): boolean;
   /** One attempt for a ferret on another machine, through the host's link: handed, held while the link is down, or refused. */
   send(ferret: FerretId, request: DeliverRequest): Promise<HandOutcome>;
-  stop(ferret: FerretId, how: 'polite' | 'now'): Promise<RemoteOutcome>;
+  /** `bound`: the ledger and launch the record says it was started on: the host stops that and nothing else. */
+  stop(ferret: FerretId, how: 'polite' | 'now', bound: LaunchBinding): Promise<RemoteOutcome>;
   /** The chip for this ferret's row. */
   chip(ferret: FerretId): LinkChip;
   /**
@@ -187,12 +194,12 @@ export function createRemoteFerrets(deps: RemoteDeps): RemoteFerrets {
     );
   };
 
-  const stop = async (ferret: FerretId, how: 'polite' | 'now'): Promise<RemoteOutcome> => {
+  const stop = async (ferret: FerretId, how: 'polite' | 'now', bound: LaunchBinding): Promise<RemoteOutcome> => {
     const host = deps.machineOf(ferret);
     if (host === undefined) return { outcome: 'refused', reason: 'this ferret is on this machine' };
     if (removed.has(host)) return { outcome: 'removed' };
     if (deps.link.reach(host).state !== 'up') return unreachable(host);
-    const answer = await deps.bus.control(host, 'tails.stop', { ferretId: ferret, how });
+    const answer = await deps.bus.control(host, 'tails.stop', { ferretId: ferret, how, ...bound });
     if (answer.outcome === 'done' || answer.outcome === 'late') return { outcome: answer.outcome };
     if (answer.outcome === 'unreachable') return unreachable(host);
     if (answer.outcome === 'unsupported')
