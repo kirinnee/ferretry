@@ -1,11 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import {
-  AcpRecordSchema,
-  type AcpRecord,
-  MAX_RECORD_TEXT,
-  RESTART_CUT_OFF,
-  type SessionUpdate,
-} from '../../contract/index.ts';
+import { type AcpRecord, MAX_RECORD_TEXT, RESTART_CUT_OFF, type SessionUpdate } from '../../contract/index.ts';
 import { holdRequest } from '../../daemon/lib/permission.ts';
 import {
   FRESH_VIEW,
