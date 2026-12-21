@@ -82,7 +82,7 @@ async function lingerLine(facts: ProgramFacts): Promise<DoctorLine> {
     ...base,
     state: 'warn',
     detail: 'off',
-    fix: 'The daemon stops when you log out and does not start at boot. Run `loginctl enable-linger $USER` once.',
+    fix: "Without linger, systemd normally stops the daemon's user service when you log out (unless logind is set to keep user services) and does not start it at boot. Run `loginctl enable-linger $USER` once.",
   };
 }
 

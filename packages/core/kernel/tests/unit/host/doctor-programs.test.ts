@@ -132,6 +132,9 @@ test('the linger row: off warns with the one command, on and unreadable are ok, 
     detail: 'off',
     fix: expect.stringContaining('loginctl enable-linger $USER'),
   });
+  // logind can be set to keep user services after logout (UserStopDelaySec=infinity): never claim a definite stop.
+  expect((await row('linux', async () => false))?.fix).toContain('normally stops');
+  expect((await row('linux', async () => false))?.fix).toContain('unless logind is set to keep user services');
   expect(await row('linux', async () => true)).toMatchObject({ state: 'ok', detail: expect.stringContaining('on:') });
   expect(await row('linux', async () => undefined)).toMatchObject({
     state: 'ok',
