@@ -160,7 +160,9 @@ describe('the person cutting the voice off (round 9)', () => {
     const r = rig();
     mounted = await mount(r.tree(START));
     const ask = person('u1');
-    const working = (text: string): Page => ({ rows: [person('u0'), ask, ferret(text)], turn: 'working', at: 1_000 });
+    // The reply grows as a draft (`draft:<id>`, never final); the transcript's own message covers it when it is finished.
+    const grow = (text: string): PickerRow => ({ ...ferret(text), id: 'draft:d1' });
+    const working = (text: string): Page => ({ rows: [person('u0'), ask, grow(text)], turn: 'working', at: 1_000 });
     await mounted.render(r.tree(working('<voice>On it.</voice>')));
     await interact(async () => r.cut());
     // The ferret writes on and finishes: a later line, and the end of the turn with a line nobody said.
@@ -275,7 +277,9 @@ describe('live voice lines on the page', () => {
     const history: Page = { ...START, rows: [person('u0'), { ...ferret('<voice>Old news.</voice>'), id: 'a0' }] };
     mounted = await mount(r.tree(history));
     const ask = person('u1');
-    const working = (text: string): Page => ({ rows: [person('u0'), ask, ferret(text)], turn: 'working', at: 1_000 });
+    // The reply grows as a draft (`draft:<id>`, never final); the transcript's own message covers it once it is finished.
+    const grow = (text: string): PickerRow => ({ ...ferret(text), id: 'draft:d1' });
+    const working = (text: string): Page => ({ rows: [person('u0'), ask, grow(text)], turn: 'working', at: 1_000 });
     await mounted.render(r.tree(working('<voice>On it.</voice>')));
     await mounted.render(r.tree(working('<voice>On it.</voice>\n\nRan it.\n\n<voice>Tests are running.</voice>')));
     // A line still being written is not said.
@@ -287,7 +291,8 @@ describe('live voice lines on the page', () => {
       { text: 'Tests are running.', kind: 'line' },
     ]);
     const done = '<voice>On it.</voice>\n\n<voice>Tests are running.</voice>\n\n<voice>All green.</voice>';
-    await mounted.render(r.tree({ rows: [person('u0'), ask, ferret(done)], turn: 'your-turn', at: 10_000 }));
+    const landed = { ...ferret(done), speechId: 'draft:d1' };
+    await mounted.render(r.tree({ rows: [person('u0'), ask, landed], turn: 'your-turn', at: 10_000 }));
     expect(r.said.map(({ id: _id, ...line }) => line).at(-1)).toEqual({ text: 'All green.', kind: 'line' });
   });
 
@@ -832,12 +837,12 @@ describe('Speak progress off (the default in the app): the opener and the answer
 describe('every block is said once, as soon as it is final (review 4015, round 1)', () => {
   const ask = person('u1');
 
-  test('an unclosed block of a transcript row that never was a draft is said the moment the turn ends, not left to the reading after it', async () => {
+  test('an unclosed block of a finished transcript row (never a draft) is said as it lands, not left to the reading after the turn ends', async () => {
     const r = rig({ speakProgress: true });
     mounted = await mount(r.tree(START));
     const rows = [person('u0'), ask, ferret('<voice>The answer, never closed.')];
     await mounted.render(r.tree({ rows, turn: 'working', at: 1_000 }));
-    expect(r.said).toEqual([]);
+    expect(r.said.map(line => line.text)).toEqual(['The answer, never closed.']);
     await mounted.render(r.tree({ rows, turn: 'your-turn', at: 10_000 }));
     expect(r.said.map(line => line.text)).toEqual(['The answer, never closed.']);
     await settle();
@@ -859,11 +864,44 @@ describe('every block is said once, as soon as it is final (review 4015, round 1
   test("the turn before's last block, closing in the same update as his next message, is said at once even while progress is held", async () => {
     const r = rig({ speakProgress: false });
     mounted = await mount(r.tree(START));
-    const half = ferret('<voice>Opener here.</voice>\n\n<voice>Final bit');
+    const half = ferret('<voice>Opener here.</voice>');
     await mounted.render(r.tree({ rows: [person('u0'), ask, half], turn: 'working', at: 1_000 }));
     expect(r.said.map(line => line.text)).toEqual(['Opener here.']);
     const closed = ferret('<voice>Opener here.</voice>\n\n<voice>Final bit.</voice>');
     await mounted.render(r.tree({ rows: [person('u0'), ask, closed, person('u2')], turn: 'working', at: 1_000 }));
     expect(r.said.map(line => line.text)).toEqual(['Opener here.', 'Final bit.']);
+  });
+});
+
+describe('Speak progress off never takes a closed block out of the real machine queue (review 4015, round 2)', () => {
+  const ask = person('u1');
+
+  test('a tool call and the answer arriving in the end-of-turn update leave the held narration queued and said, in order', async () => {
+    const r = rig({ sink: 'real', speakProgress: false });
+    mounted = await mount(r.tree(START));
+    const opener = ferret('<voice>Checking the build now.</voice>');
+    const step = ferret('<voice>Reading the logs.</voice>', 'a2');
+    await mounted.render(r.tree({ rows: [person('u0'), ask, opener, tool(), step], turn: 'working', at: 1_000 }));
+    expect(r.machine.spoken.map(line => line.text)).toEqual(['Checking the build now.']);
+    // The narration was held; the tool after it and the answer arrive in the very update that ends the turn.
+    const answer = ferret('<voice>Found the cause.</voice>', 'a3');
+    await mounted.render(
+      r.tree({ rows: [person('u0'), ask, opener, tool(), step, tool('t2'), answer], turn: 'your-turn', at: 10_000 }),
+    );
+    await settle();
+    expect(r.machine.dropped).toEqual([]);
+    expect(r.machine.spoken.map(line => line.text)).toEqual([
+      'Checking the build now.',
+      'Reading the logs.',
+      'Found the cause.',
+    ]);
+  });
+
+  test('a finished transcript row (not a draft) counts as landed: its unclosed block is said then, while the state still says working', async () => {
+    const r = rig({ speakProgress: true });
+    mounted = await mount(r.tree(START));
+    const rows = [person('u0'), ask, ferret('<voice>Opener here.</voice>\n\n<voice>The answer, never closed.')];
+    await mounted.render(r.tree({ rows, turn: 'working', at: 1_000 }));
+    expect(r.said.map(line => line.text)).toEqual(['Opener here.', 'The answer, never closed.']);
   });
 });
