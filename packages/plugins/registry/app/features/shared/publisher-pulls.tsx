@@ -202,7 +202,7 @@ export function PublisherPulls({
             type="button"
             size="sm"
             variant={unblocked ? 'ghost' : 'outline'}
-            className="kt-btn--flush-start"
+            {...(unblocked ? { className: 'kt-btn--flush-start' } : {})}
             busy={toggleBlock.spinner}
             busyLabel="Working…"
             disabled={toggleBlock.pending}
