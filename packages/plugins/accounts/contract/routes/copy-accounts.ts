@@ -30,7 +30,7 @@ import {
  * way a sign-in goes (a provider link names an account by a key this machine does not have), observed facts, the password
  * history and the use log, "keep apart" links, and which browser profile a sign-in lives in.
  */
-export const COPY_ACCOUNTS_PART_VERSION = 1 as const;
+const COPY_ACCOUNTS_PART_VERSION = 1 as const;
 
 const FactorLabel = oneLine(TWO_FACTOR_LABEL_MAX_LENGTH);
 

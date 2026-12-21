@@ -239,7 +239,7 @@ export interface CloneAuditRecord {
 export type CloneAudit = (record: CloneAuditRecord) => void;
 
 /** The accounts part's provider, read when a copy needs it: `undefined` while Accounts is off or has not bound one. */
-export type CloneAccountsSource = () => SecretCloneAccounts | undefined;
+type CloneAccountsSource = () => SecretCloneAccounts | undefined;
 
 /** Everything the TARGET needs. */
 export interface SecretImportDependencies {
