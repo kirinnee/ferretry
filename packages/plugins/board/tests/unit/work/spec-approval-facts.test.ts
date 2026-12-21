@@ -264,4 +264,30 @@ describe('r6: a spec that does not say, asks (an unresolved undo, a new decision
     ])
       expect([bounded, boundStatedIn(bound(bounded))]).toEqual([bounded, true]);
   });
+
+  test("E3'f round 2: the whole Bound section is read, so where a line breaks never changes the answer", () => {
+    const sentences = ['Step one takes at most 5 minutes.', 'Then run as long as needed.'] as const;
+    for (const joiner of [' ', '\n', '\n\n'])
+      expect([joiner, boundStatedIn(bound(sentences.join(joiner)))]).toEqual([joiner, false]);
+    expect(who({ kind: 'find-out' }, bound(sentences.join('\n')))).toBe('lead');
+    expect(who({ kind: 'find-out' }, bound(sentences.join(' ')))).toBe('lead');
+    for (const open of [
+      'At most 5 minutes.\nOr longer if needed.',
+      '- At most 5 minutes\n- or longer if needed',
+      'Up to 2 hours,\nthen continue until we know the answer.',
+    ])
+      expect([open, boundStatedIn(bound(open))]).toEqual([open, false]);
+  });
+
+  test("E3'f round 2: separate dimensions stay separate, and a decimal point does not end a sentence", () => {
+    for (const bounded of [
+      'Time: 20 minutes\nMoney: none',
+      '- Time: 20 minutes\n- Money: none',
+      '- Time: at most 20 minutes\n- Money: as needed',
+      'At most 1.5 hours or until we know the answer, whichever comes first.',
+      'At most 1.5 hours or\nuntil we know the answer, whichever comes first.',
+    ])
+      expect([bounded, boundStatedIn(bound(bounded))]).toEqual([bounded, true]);
+    expect(boundStatedIn(bound('Time: none\nMoney: none'))).toBe(false);
+  });
 });
