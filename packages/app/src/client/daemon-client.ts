@@ -587,6 +587,17 @@ export class DaemonClient {
     return () => this.#unaskedListeners.delete(listener);
   }
 
+  /**
+   * A stream refused for want of the unlock (Device Sync's): nobody pressed anything, so it is told to the shell like any read
+   * nobody caused, and the shell's one Unlock line appears. The same word the stream's keeper waits on.
+   */
+  streamLocked(refusal: { readonly status: number; readonly body: unknown }): boolean {
+    const need = this.#passkey?.handler.need(refusal, this.#passkey.daemon.daemon);
+    if (need?.kind !== 'unlock') return false;
+    this.#setUnasked(need);
+    return true;
+  }
+
   #setUnasked(need: PasskeyNeed | undefined): void {
     // The unlock comes first: while it is wanted nothing else can be read, so a step-up never replaces it.
     if (need !== undefined && this.#unasked?.kind === 'unlock') return;

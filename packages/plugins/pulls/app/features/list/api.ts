@@ -15,13 +15,25 @@ const PATCH_ROUTE = 'PATCH /v1/pulls/watch/:project';
 /** Projects' own list, read by route key like every half that needs a project's name (it is not a dependency). */
 const PROJECTS_ROUTE = 'GET /v1/projects';
 
-/** The page's own read is quiet; a Try again's `press` (`quiet: false`) is the person's, and may open the passkey prompt. */
+/**
+ * The page's own read is quiet; a Try again's `press` (`quiet: false`) is the person's, and may open the passkey prompt.
+ * `passive` asks for the same snapshot WITHOUT telling the watch a screen is open (the default read does, and keeps the
+ * watch at its faster pace): a surface that only wants a count, like a project page's strip, reads this way.
+ */
 export const readOverview = async (
   client: ListClient,
   signal?: AbortSignal,
   press: ReadPress = {},
+  passive = false,
 ): Promise<WatchOverview> =>
-  WatchOverviewSchema.parse(await client.call(WATCH_ROUTE, { quiet: true, ...(signal ? { signal } : {}), ...press }));
+  WatchOverviewSchema.parse(
+    await client.call(WATCH_ROUTE, {
+      quiet: true,
+      ...(passive ? { query: { passive: '1' } } : {}),
+      ...(signal ? { signal } : {}),
+      ...press,
+    }),
+  );
 
 /** What the screen reads of a project: its id, its name and, when the record has one, the repositories last found in it. */
 const ProjectFactsSchema = z.looseObject({

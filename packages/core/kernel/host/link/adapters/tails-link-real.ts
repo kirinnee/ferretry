@@ -8,7 +8,7 @@ import type { GeneratedHosted } from '../../generated-registry.ts';
 import { harnessTranscriptRoots, makePrivateFolder, releaseBuild } from '../../hosted/adapters/real.ts';
 import { WebCryptoSessionCrypto } from '../../session/adapters/web-crypto.ts';
 import { homeOf } from '../../settings.ts';
-import { hostOffer } from '../lib/consent.ts';
+import { allowedFolder, hostOffer, stopOrders } from '../lib/consent.ts';
 import { runTailsLink, tailsLinkFolder, type TailsLinkFiles, type TailsLinkPorts } from '../lib/tails-link.ts';
 import { consentPlaces, consentStore, hostLogins } from './consent-files.ts';
 import { dialDirect, dialRendezvous, type DirectSocket, RELAY_LINK_PING_MS } from './direct-carrier.ts';
@@ -71,6 +71,16 @@ export function realTailsLinkPorts(args: readonly string[], registry: GeneratedH
         hostLogins(registry.tailHalves, homedir(), process.env),
         line => void process.stderr.write(`fyd tails: ${line}\n`),
       ),
+    consent: {
+      folder: async (daemonId, name) =>
+        await allowedFolder(
+          consentStore(tailsLinkFolder(home)),
+          consentPlaces(homedir(), home, process.env),
+          daemonId,
+          name,
+        ),
+      stops: async daemonId => await stopOrders(consentStore(tailsLinkFolder(home)), daemonId),
+    },
     stopped: stopSignal,
   };
 }

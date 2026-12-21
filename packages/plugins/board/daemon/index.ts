@@ -35,12 +35,15 @@ import { workUnitsRoutes } from './routes/work-units.ts';
 import { WorkUnitsRead } from './lib/work/units-read.ts';
 import { workTrainsRoutes } from './routes/work-trains.ts';
 import { WorkTrainsRead } from './lib/work/trains-read.ts';
+import { workJoinRead } from './work-join-wiring.ts';
+import { workJoinRoutes } from './routes/work-join.ts';
 import { WORK_PLAN_INTERVAL_MS, WORK_PLAN_JOB } from './lib/work/plan-job.ts';
 import { ConversationMessages } from './adapters/messages.ts';
 import { boardTell, workPlanner } from './work-wiring.ts';
 import { dispatchLine } from './lib/work/dispatch.ts';
 import { KickGate } from './lib/work/kick-gate.ts';
 import { boardProjectRoutes } from './routes/lanes.ts';
+import { projectNeeds } from './project-needs-wiring.ts';
 import { reraiseBoardError } from './routes/http.ts';
 
 const stateOf = (name: string): StateFileDef =>
@@ -203,6 +206,15 @@ export default implementDaemon(manifest, {
       machineId: () => machineIdOf(kernel),
       now: () => kernel.clock.now() as string,
     });
+    const join = workJoinRead({
+      roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
+      standing: (caller, task) => world.service.standing(caller, task),
+      store: world.store,
+      lanes: world.lanes,
+      machineId: () => machineIdOf(kernel),
+      running: async () => new Set((await ctx.needs.ferrets.list({ live: true })).map(ferret => ferret.id as string)),
+      now: () => kernel.clock.now() as string,
+    });
 
     // ── jobs: the sweep, the gates' reconcile, the GitHub watch ─────────────────────────────────────────────────
     kernel.jobs.add({
@@ -244,13 +256,26 @@ export default implementDaemon(manifest, {
     if (world.watchEnabled()) kernel.jobs.add(github.watch);
     kernel.jobs.add(github.refile);
 
-    const lanes = boardProjectRoutes(world.lanes, world.switches, {
-      nameOf: async ferret => (await ctx.needs.ferrets.get(ferret as FerretId))?.name ?? ferret,
-      helperRefusal: async ferret => {
-        const lead = await world.helpers.leadOf(ferret);
-        return lead === undefined ? null : "You are a helper, so you can't edit the board lanes. Ask your lead.";
-      },
+    const needsRead = projectNeeds({
+      service,
+      waiting: world.waiting,
+      asks: ctx.needs.asks,
+      laneFacts: world.laneFacts,
+      links: world.askLinks,
+      nowMs: () => kernel.clock.nowMs(),
     });
+    const lanes = boardProjectRoutes(
+      world.lanes,
+      world.switches,
+      {
+        nameOf: async ferret => (await ctx.needs.ferrets.get(ferret as FerretId))?.name ?? ferret,
+        helperRefusal: async ferret => {
+          const lead = await world.helpers.leadOf(ferret);
+          return lead === undefined ? null : "You are a helper, so you can't edit the board lanes. Ask your lead.";
+        },
+      },
+      needsRead.reader,
+    );
 
     const writeProgress: ToolHandler = async (call, input) => {
       const asked = TaskProgressToolInputSchema.safeParse(input);
@@ -283,6 +308,7 @@ export default implementDaemon(manifest, {
         ...workPlanRoutes(planner),
         ...workUnitsRoutes(units),
         ...workTrainsRoutes(trains),
+        ...workJoinRoutes(join),
       },
       tools: {
         task_progress: writeProgress,
@@ -326,7 +352,10 @@ export default implementDaemon(manifest, {
       },
       subscribers: {
         // Anything about the machine's asks changed: the tasks' asks are read once more, then kept until the next change.
-        'asks.v2.changed': () => world.asksChanged(),
+        'asks.v2.changed': () => {
+          world.asksChanged();
+          needsRead.asksChanged();
+        },
         'asks.v2.answered': async wake => {
           if (wake.raiser !== manifest.id) return;
           // A wake-up is never the truth: the answers feed is read from the board's durable cursor, and every answer past

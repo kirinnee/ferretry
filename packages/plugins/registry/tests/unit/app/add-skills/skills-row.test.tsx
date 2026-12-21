@@ -91,8 +91,7 @@ describe('Registries contributes to the skills.row slot Skills offers', () => {
     );
     await settleUntil(() => q('[data-row-more]') !== null, 'the ⋯', interact);
     await openMenuOf('ocr');
-    expect(menuLabels()).toHaveLength(1);
-    expect(menuLabels()[0]).toStartWith('Publish');
+    expect(menuLabels()).toEqual([expect.stringContaining('Publish'), 'Share…']);
     await view.unmount();
   });
 
