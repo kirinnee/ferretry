@@ -305,7 +305,7 @@ describe('the machine speaker', () => {
     expect(late.hushes()).toBe(1);
   });
 
-  test('V3: the person’s stop says where their ears were; a reading replaced, or failed, is only flushed', () => {
+  test('V3: the person’s stop says where their ears were; a reading failed is only flushed, and a new reading hushes nothing', () => {
     const stopped = rig();
     stopped.start(['One.']);
     stopped.speaker.onSpeech({ id: 0, event: 'started' });
@@ -320,7 +320,7 @@ describe('the machine speaker', () => {
     replaced.start(['First.']);
     replaced.speaker.onSpeech({ id: 0, event: 'started' });
     replaced.speaker.speak(replaced.request(['Second.']), event => void replaced.events.push(event));
-    expect([replaced.hushes(), replaced.interrupts()]).toEqual([1, 0]);
+    expect([replaced.hushes(), replaced.interrupts()]).toEqual([0, 0]);
     const failed = rig();
     failed.start(['One.']);
     failed.speaker.onSpeech({ id: 0, event: 'started' });
@@ -328,16 +328,102 @@ describe('the machine speaker', () => {
     expect([failed.hushes(), failed.interrupts()]).toEqual([1, 0]);
   });
 
-  test('a new reading replaces the one before it, which is hushed', () => {
+  test('a new reading queues behind the one being said: nothing is hushed, and it begins whole once the one before it is over', () => {
+    const r = rig();
+    r.start(['First.', 'Also first.']);
+    r.speaker.onSpeech({ id: 0, event: 'started' });
+    const second: SpeakerEvent[] = [];
+    r.speaker.speak(r.request(['Second.']), event => void second.push(event));
+    // Nothing of the second is sent, nothing is hushed, the first is not told it was stopped.
+    expect(r.hushes()).toBe(0);
+    expect(r.sent).toEqual(['First.', 'Also first.']);
+    expect(r.events).toEqual([{ type: 'segment', index: 0 }]);
+    expect(second).toEqual([]);
+    // The first is said to its end; only then does the second begin, in order, and say its own events.
+    r.speaker.onSpeech({ id: 0, event: 'finished' });
+    r.speaker.onSpeech({ id: 1, event: 'started' });
+    r.speaker.onSpeech({ id: 1, event: 'finished' });
+    r.tick();
+    expect(r.events.at(-1)).toEqual({ type: 'end' });
+    expect(r.sent).toEqual(['First.', 'Also first.', 'Second.']);
+    expect(r.hushes()).toBe(0);
+    r.speaker.onSpeech({ id: 2, event: 'started' });
+    expect(second).toEqual([{ type: 'segment', index: 0 }]);
+    r.speaker.onSpeech({ id: 2, event: 'finished' });
+    r.tick();
+    expect(second.at(-1)).toEqual({ type: 'end' });
+    expect(r.hushes()).toBe(0);
+  });
+
+  test('only a reading that says it restarts the one being said takes its place (the same reply’s unsaid words again); a queued one stays behind it', () => {
+    const r = rig();
+    r.start(['One.', 'Two.']);
+    r.speaker.onSpeech({ id: 0, event: 'started' });
+    const later: SpeakerEvent[] = [];
+    r.speaker.speak(r.request(['Another block.']), event => void later.push(event));
+    r.speaker.speak({ ...r.request(['One.', 'Two.']), restarts: true }, () => undefined);
+    // The restart hushes the first (all of it is in the restart), says itself first, and the other block still follows it.
+    expect(r.hushes()).toBe(1);
+    expect(r.events.at(-1)).toEqual({ type: 'stopped' });
+    expect(r.sent).toEqual(['One.', 'Two.', 'One.', 'Two.']);
+    expect(later).toEqual([]);
+  });
+
+  test('a stop is for everything the voice had to say: the queued readings go with the one being said', () => {
     const r = rig();
     r.start(['First.']);
     r.speaker.onSpeech({ id: 0, event: 'started' });
-    r.speaker.speak(r.request(['Second.']), event => void r.events.push(event));
-    expect(r.hushes()).toBe(1);
-    expect(r.events).toContainEqual({ type: 'stopped' });
-    expect(r.sent).toEqual(['First.', 'Second.']);
+    const second: SpeakerEvent[] = [];
+    r.speaker.speak(r.request(['Second.']), event => void second.push(event));
+    r.speaker.speak(r.request(['Third.']), event => void second.push(event));
+    r.speaker.stop('person');
+    expect([r.hushes(), r.interrupts()]).toEqual([1, 1]);
+    expect(r.events.at(-1)).toEqual({ type: 'stopped' });
+    r.tick();
     r.speaker.onSpeech({ id: 1, event: 'started' });
-    expect(r.events.at(-1)).toEqual({ type: 'segment', index: 0 });
+    expect(r.sent).toEqual(['First.']);
+    expect(second).toEqual([]);
+  });
+
+  test('a queued reading with nothing to say, or while the voice is gone, never strands the ones behind it', () => {
+    const r = rig();
+    r.start(['First.']);
+    r.speaker.onSpeech({ id: 0, event: 'started' });
+    const empty: SpeakerEvent[] = [];
+    const third: SpeakerEvent[] = [];
+    r.speaker.speak(r.request(['  ']), event => void empty.push(event));
+    r.speaker.speak(r.request(['Third.']), event => void third.push(event));
+    r.speaker.onSpeech({ id: 0, event: 'finished' });
+    r.tick();
+    expect(empty).toEqual([{ type: 'error', reason: 'unavailable' }]);
+    expect(r.sent).toEqual(['First.', 'Third.']);
+  });
+
+  test('a reading still being said when the stream ends goes on in the next stream, and the reading queued behind it follows, in order', () => {
+    const r = rig();
+    r.start(['One two.', 'Three four.']);
+    r.speaker.onSpeech({ id: 0, event: 'started' });
+    r.speaker.onSpeech({ id: 0, event: 'finished' });
+    const second: SpeakerEvent[] = [];
+    r.speaker.speak(r.request(['Next block.']), event => void second.push(event));
+    // The stream is lost with the second caption still unsaid.
+    r.speaker.onStreamCut({ through: 0 });
+    r.lose();
+    r.tick();
+    r.reopen();
+    r.tick();
+    // The next stream is handed what was not heard of the first reading (not the part already said), and nothing was hushed.
+    expect(r.sent).toEqual(['One two.', 'Three four.', 'Three four.']);
+    expect(r.hushes()).toBe(0);
+    r.speaker.onSpeech({ id: 0, event: 'started' });
+    r.speaker.onSpeech({ id: 0, event: 'finished' });
+    r.tick();
+    expect(r.events.at(-1)).toEqual({ type: 'end' });
+    // Then the queued reading, in that same stream.
+    expect(r.sent.at(-1)).toBe('Next block.');
+    expect(second).toEqual([]);
+    r.speaker.onSpeech({ id: 1, event: 'started' });
+    expect(second).toEqual([{ type: 'segment', index: 0 }]);
   });
 });
 

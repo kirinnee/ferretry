@@ -45,6 +45,12 @@ export interface SpeakRequest {
   readonly voice?: SpeakerVoice | null;
   /** BCP 47 language of the text, for a speaker that has to choose its own voice. */
   readonly language?: string;
+  /**
+   * This reading RESTARTS the one being said, which holds words of the very same reply that are in this one too (a line that failed
+   * is read again with the lines not yet said): it takes its place instead of waiting behind it. Any other reading, a new agent block
+   * included, waits for the one before it (the machine's voice) and never hushes it.
+   */
+  readonly restarts?: boolean;
 }
 
 /** Who stopped a reading: the person (a cut-off, which the ferret is told of) or anything else (no one's choice, told to no one). */

@@ -247,7 +247,7 @@ describe('Voice mode inline: no overlay', () => {
             t: 'start',
             v: 2,
             codec: 'opus',
-            class: 'a',
+            class: 'clean', // a call opens clean whatever the cold link reads
             purpose: 'chat',
             ferretId: 'ferret-1',
             session: expect.stringMatching(/^vm-[0-9a-f-]{36}$/u),

@@ -25,9 +25,12 @@
  *   - `segment` when a caption's first sound arrives, `end` once all of it has arrived AND been played, `stopped` after
  *     `stop()` (the person's own "stop", or barge-in).
  *
- * `stop()` silences the player and tells the machine to drop what it has not yet spoken. When it is the PERSON who stopped (the
- * reason says so), it also tells where their ears were, so the ferret can be told what was heard; any other stop (a reading
- * replaced, the tab going to the background) is a plain hush. Nothing here keeps the words beyond the reading being said.
+ * A NEW READING QUEUES BEHIND THE ONE BEING SAID (owner call 2026-12-20: "even if it sends a voice block back, it doesn't speak it").
+ * Every agent voice block is spoken, in order, once: a reading that arrives while another is still being said waits here, whole,
+ * and begins when the one before it is over, so a new block never hushes the unspoken lines of the one before it. Only a stop
+ * ends them: `stop()` silences the player, tells the machine to drop what it has not yet spoken, and empties the queue as well.
+ * When it is the PERSON who stopped (the reason says so), it also tells where their ears were, so the ferret can be told what was
+ * heard; any other stop (the tab going to the background) is a plain hush. Nothing here keeps the words beyond the readings.
  */
 import type { ReplyState } from '../../../contract/index.ts';
 import type { SpeakerEvent, SpeakerPort, SpeakRequest, SpokenWord } from '../voice-chat/ports.ts';
@@ -169,6 +172,8 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
   const every = deps.every ?? setIntervalClock;
   const after = deps.after ?? setTimeoutClock;
   let current: Reading | null = null;
+  /** Readings asked for while one was being said: each begins, whole, when the one before it ends. Only a stop empties it. */
+  const queued: { readonly request: SpeakRequest; readonly onEvent: (event: SpeakerEvent) => void }[] = [];
   const wordListeners = new Set<(word: SpokenWord) => void>();
 
   /** The reading is no longer waiting for sound: the panel stops saying it is catching up (only if it was told so). */
@@ -189,6 +194,7 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     else if (hush === 'flush') deps.stream()?.hush();
     deps.onActive?.(false);
     reading.onEvent(event);
+    beginNext();
   };
 
   const heardWord = (): HeardWord | undefined => {
@@ -275,6 +281,74 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     finish(reading, reading.heard || !reading.skipped ? { type: 'end' } : { type: 'error', reason: 'failed' }, 'none');
   };
 
+  /** The reading that was asked for next begins now, behind what was said (nothing was hushed for it). */
+  function beginNext(): void {
+    const next = queued.shift();
+    if (next !== undefined) begin(next.request, next.onEvent);
+  }
+
+  /** Starts a reading now: nothing is being said. */
+  function begin(request: SpeakRequest, onEvent: (event: SpeakerEvent) => void): void {
+    const todo = request.segments.flatMap((text, caption) => (text.trim() === '' ? [] : [{ caption, start: 0, text }]));
+    // Gone is the machine's voice being absent. No stream right now is a reconnect, not a gone voice: the reading waits for it.
+    if (deps.replyState() === 'absent' || todo.length === 0) {
+      onEvent({ type: 'error', reason: 'unavailable' });
+      beginNext();
+      return;
+    }
+    const reading: Reading = {
+      onEvent,
+      todo,
+      via: undefined,
+      lines: new Map(),
+      begun: new Set(),
+      at: undefined,
+      heard: false,
+      skipped: false,
+      hold: 0,
+      waiting: false,
+      caption: -1,
+      timed: createLineTimings(),
+      stopTick: null,
+      stopWaiting: null,
+    };
+    current = reading;
+    feed(reading);
+    // The word sounding now, told when it changes (what marks the words said on the page); the next lines; and the end.
+    let told = -1;
+    let toldLine = -1;
+    reading.stopTick = every(() => {
+      if (current !== reading) return;
+      if (deps.replyState() === 'absent') {
+        // The voice went while the reading waited: the device reads it if none of it was heard.
+        finish(reading, { type: 'error', reason: reading.heard ? 'failed' : 'unavailable' }, 'flush');
+        return;
+      }
+      const heard = heardWord();
+      if (heard !== undefined) {
+        const line = reading.lines.get(heard.line);
+        if (line !== undefined) reading.at = { line: heard.line, charEnd: heard.charEnd - line.start };
+      }
+      if (reading.hold > 0) reading.hold -= 1;
+      feed(reading);
+      settle(reading);
+      if (current !== reading || heard === undefined || (heard.word === told && heard.line === toldLine)) return;
+      told = heard.word;
+      toldLine = heard.line;
+      // The page marks the words of the NEWEST reading: while an older one is still being said and a newer one waits, nothing is marked.
+      if (queued.length === 0)
+        for (const listener of [...wordListeners]) listener({ segment: heard.caption, charEnd: heard.charEnd });
+    }, TICK_MS);
+    // No sound yet: the reading waits (behind what is queued) and the panel says so. It never moves to another voice.
+    reading.stopWaiting = after(() => {
+      reading.stopWaiting = null;
+      if (current !== reading || reading.heard) return;
+      reading.waiting = true;
+      deps.onWaiting?.(true);
+    }, CATCHING_UP_MS);
+    deps.onActive?.(true);
+  }
+
   return {
     supported: true,
     voices: () => [],
@@ -286,66 +360,18 @@ export function createMachineSpeaker(deps: MachineSpeakerDeps): MachineSpeaker {
     },
     unlock: () => undefined,
     speak(request: SpeakRequest, onEvent) {
-      if (current !== null) finish(current, { type: 'stopped' }, 'flush');
-      const todo = request.segments.flatMap((text, caption) =>
-        text.trim() === '' ? [] : [{ caption, start: 0, text }],
-      );
-      // Gone is the machine's voice being absent. No stream right now is a reconnect, not a gone voice: the reading waits for it.
-      if (deps.replyState() === 'absent' || todo.length === 0) {
-        onEvent({ type: 'error', reason: 'unavailable' });
-        return;
-      }
-      const reading: Reading = {
-        onEvent,
-        todo,
-        via: undefined,
-        lines: new Map(),
-        begun: new Set(),
-        at: undefined,
-        heard: false,
-        skipped: false,
-        hold: 0,
-        waiting: false,
-        caption: -1,
-        timed: createLineTimings(),
-        stopTick: null,
-        stopWaiting: null,
-      };
-      current = reading;
-      feed(reading);
-      // The word sounding now, told when it changes (what marks the words said on the page); the next lines; and the end.
-      let told = -1;
-      let toldLine = -1;
-      reading.stopTick = every(() => {
-        if (current !== reading) return;
-        if (deps.replyState() === 'absent') {
-          // The voice went while the reading waited: the device reads it if none of it was heard.
-          finish(reading, { type: 'error', reason: reading.heard ? 'failed' : 'unavailable' }, 'flush');
-          return;
-        }
-        const heard = heardWord();
-        if (heard !== undefined) {
-          const line = reading.lines.get(heard.line);
-          if (line !== undefined) reading.at = { line: heard.line, charEnd: heard.charEnd - line.start };
-        }
-        if (reading.hold > 0) reading.hold -= 1;
-        feed(reading);
-        settle(reading);
-        if (current !== reading || heard === undefined || (heard.word === told && heard.line === toldLine)) return;
-        told = heard.word;
-        toldLine = heard.line;
-        for (const listener of [...wordListeners]) listener({ segment: heard.caption, charEnd: heard.charEnd });
-      }, TICK_MS);
-      // No sound yet: the reading waits (behind what is queued) and the panel says so. It never moves to another voice.
-      reading.stopWaiting = after(() => {
-        reading.stopWaiting = null;
-        if (current !== reading || reading.heard) return;
-        reading.waiting = true;
-        deps.onWaiting?.(true);
-      }, CATCHING_UP_MS);
-      deps.onActive?.(true);
+      // A reading asked for while another is being said waits behind it, whole: nothing is hushed for it.
+      if (current === null) begin(request, onEvent);
+      else if (request.restarts === true) {
+        // The same reply's unsaid words, asked for again with the lines being said: it takes the place of the one being said (which
+        // is hushed: all of it is in this one), ahead of what was queued behind it.
+        queued.unshift({ request, onEvent });
+        finish(current, { type: 'stopped' }, 'flush');
+      } else queued.push({ request, onEvent });
     },
     stop(reason) {
+      // A stop is for everything the voice had to say: the queue goes with the reading being said.
+      queued.length = 0;
       if (current !== null) finish(current, { type: 'stopped' }, reason === 'person' ? 'person' : 'flush');
     },
     onWords(words) {

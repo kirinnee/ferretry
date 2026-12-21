@@ -492,3 +492,120 @@ describe("a multi-block turn: an earlier block is not spoken again under the nex
     expect(reader.observe([...base, a3], LIVE).lines).toEqual([]);
   });
 });
+
+describe('a block is spoken as soon as it is final, in the draft or in the transcript, once (owner call 2026-12-20)', () => {
+  const draft = (text: string, id = 'draft:d1'): LiveRow => ({ id, kind: 'assistant', text });
+  /** The transcript's message that covered the draft: landed, and the same reply by `speechId`. */
+  const landed = (text: string): LiveRow => ({ id: 'a9', speechId: 'draft:d1', kind: 'assistant', text, landed: true });
+  const start = (): { reader: ReturnType<typeof createLiveReader>; ask: LiveRow } => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    return { reader, ask: person('u1') };
+  };
+
+  test('a draft block that closed is spoken from the draft; the transcript block that lands says only what the draft had not', () => {
+    const { reader, ask } = start();
+    expect(
+      reader.observe([ask, draft('<voice>On it.</voice>\n\n<voice>Second.</voice>\n\nworking')], LIVE).lines,
+    ).toEqual([
+      { id: 'draft:d1#0', text: 'On it.', kind: 'first' },
+      { id: 'draft:d1#1', text: 'Second.', kind: 'line' },
+    ]);
+    // The same reply lands as the transcript's message: the draft's two lines are not said again, the rest is said once.
+    const final = '<voice>On it.</voice>\n\n<voice>Second.</voice>\n\nworking\n\n<voice>Done.</voice>';
+    expect(reader.observe([ask, landed(final)], LIVE).lines).toEqual([
+      { id: 'draft:d1#2', text: 'Done.', kind: 'line' },
+    ]);
+    expect(reader.observe([ask, landed(final)], LIVE).lines).toEqual([]);
+  });
+
+  test('a block the draft never closed is spoken the moment its transcript message lands, not at the end of the turn, and once', () => {
+    const { reader, ask } = start();
+    // The draft's tail is still open: it is drawn, never said.
+    expect(reader.observe([ask, draft('<voice>Give me about a minute.')], LIVE).lines).toEqual([]);
+    expect(reader.observe([ask, draft('<voice>Give me about a minute.')], LIVE).lines).toEqual([]);
+    // The transcript's message lands (the draft is gone), its block unclosed, and NOTHING comes after it: it is final all the same.
+    const message = landed('<voice>Give me about a minute.');
+    expect(reader.observe([ask, message], LIVE).lines).toEqual([
+      { id: 'draft:d1#0', text: 'Give me about a minute.', kind: 'first' },
+    ]);
+    reader.accepted('draft:d1#0')('played');
+    // The reply's end finds it said: nothing is owed.
+    expect(
+      reader.unsaid({ markdown: message.text, rows: [{ id: 'a9', speechId: 'draft:d1', text: message.text }] }),
+    ).toBe('');
+  });
+
+  test('a transcript message that was never a draft may still be growing: its unclosed last block waits for the end of the turn', () => {
+    const { reader, ask } = start();
+    const message: LiveRow = { id: 'a1', kind: 'assistant', text: '<voice>All green.' };
+    expect(reader.observe([ask, message], LIVE).lines).toEqual([]);
+    // The turn's end reading finds it owed and says it, once.
+    expect(reader.unsaid({ markdown: message.text, rows: [{ id: 'a1', text: message.text }] })).toBe(
+      message.text, // nothing was said live, so the whole reply is owed
+    );
+  });
+
+  test("without `landed` (a draft, or the tail host's growing records) an unclosed last block still waits", () => {
+    const { reader, ask } = start();
+    expect(reader.observe([ask, ferret('<voice>Half a sen')], LIVE).lines).toEqual([]);
+  });
+});
+
+describe('voice mode speaks only the `<voice>` blocks that arrive after it was turned on (owner call 2026-12-20)', () => {
+  const ask = person('u1');
+  const pickOf = (row: LiveRow) => ({ markdown: row.text, rows: [{ id: row.id, text: row.text }] });
+
+  test('turned on mid-reply: the reply on screen is history, said by nobody, at the turn’s end either (its plain text is never read)', () => {
+    const reader = createLiveReader();
+    const onScreen = ferret('Plain text first.\n\n<voice>Old line.</voice>\n\nMore plain text.');
+    // The first look finds the reply under way: nothing is said now…
+    expect(reader.observe([ask, onScreen], LIVE).lines).toEqual([]);
+    // …and the turn's end reading, which used to say the whole reply, owes nothing of it.
+    expect(reader.unsaid(pickOf(onScreen))).toBe('');
+  });
+
+  test('the next new block of that very reply IS spoken, once, and only it is owed at the end', () => {
+    const reader = createLiveReader();
+    const onScreen = ferret('Plain text first.\n\n<voice>Old line.</voice>\n\nMore plain text.');
+    reader.observe([ask, onScreen], LIVE);
+    const grown = ferret(`${onScreen.text}\n\n<voice>New line.</voice>`);
+    expect(reader.observe([ask, grown], LIVE).lines).toEqual([{ id: 'a1#1', text: 'New line.', kind: 'first' }]);
+    reader.accepted('a1#1')('played');
+    expect(reader.unsaid(pickOf(grown))).toBe('');
+    // A line that failed is still owed, and only that one, as a voice block (never the old line or the plain text).
+    const failing = createLiveReader();
+    failing.observe([ask, onScreen], LIVE);
+    failing.observe([ask, grown], LIVE);
+    failing.accepted('a1#1')('failed');
+    expect(failing.unsaid(pickOf(grown))).toBe('<voice>New line.</voice>');
+  });
+
+  test('a draft on screen when it was turned on is history; a new block closed in it afterwards, or in the transcript that covers it, is spoken once', () => {
+    const reader = createLiveReader();
+    const draft = (text: string): LiveRow => ({ id: 'draft:d1', kind: 'assistant', text });
+    reader.observe([ask, draft('<voice>Old one.</voice>\n\n<voice>Half a sen')], LIVE);
+    expect(
+      reader.observe([ask, draft('<voice>Old one.</voice>\n\n<voice>Half a sentence.</voice>')], LIVE).lines,
+    ).toEqual([{ id: 'draft:d1#1', text: 'Half a sentence.', kind: 'first' }]);
+    const landed: LiveRow = {
+      id: 'a9',
+      speechId: 'draft:d1',
+      kind: 'assistant',
+      landed: true,
+      text: '<voice>Old one.</voice>\n\n<voice>Half a sentence.</voice>\n\n<voice>Tail never closed',
+    };
+    expect(reader.observe([ask, landed], LIVE).lines).toEqual([
+      { id: 'draft:d1#2', text: 'Tail never closed', kind: 'line' },
+    ]);
+  });
+
+  test('a reply that began after it was turned on, with nothing said live, is read whole at its end, as before', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const fresh = ferret('Plain intro.\n\n<voice>All done.</voice>');
+    reader.observe([ask, fresh], LIVE);
+    reader.accepted('a1#0')('failed');
+    expect(reader.unsaid(pickOf(fresh))).toBe(fresh.text);
+  });
+});

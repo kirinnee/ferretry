@@ -47,8 +47,6 @@ export interface LiveVoiceLinesInput {
   readonly sink: () => LiveSink | undefined;
   /** Hears the person cutting the voice off (talking over it, typing, muting it); returns how to stop hearing. Absent: nothing to hear. */
   readonly onCut?: (listener: () => void) => () => void;
-  /** A new turn began (the person sent a message) while the voice may still be saying the one before: whatever is playing or waiting is stopped. */
-  readonly onNewTurn?: () => void;
 }
 
 /**
@@ -88,11 +86,10 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
       return;
     }
     const sink = latest.current.sink();
-    const looked = current.observe(rows, { live, visible });
-    // The person typed or spoke a new message: the voice stops saying the turn before it (before this turn's own lines are handed on).
-    if (looked.newTurn === true) latest.current.onNewTurn?.();
-    // A new turn drops what the turn before still held.
-    if (looked.newTurn === true) held.current = [];
+    const looked = current.observe(rows.map(landedRow), { live, visible });
+    // The person typed or spoke a new message. The voice of the turn before it is NOT stopped (only the person cutting in stops it:
+    // `onCut`, a stop or the tab going away): what that turn still said is spoken, and this turn's lines follow it, in order.
+    const before = looked.newTurn === true ? held.current.splice(0) : [];
     // Progress is known only AFTER the fact (a tool followed): a held line that proves to be progress is never said. A line that
     // arrives in the same update as the tool call after it is progress too, so it is judged here as well (the opener never is).
     const gone = new Set(looked.progress);
@@ -105,7 +102,7 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
     const progressNow = (line: { id: string; kind: LineKind }): boolean => quiet && sameUpdate(line);
     for (const line of looked.lines) if (progressNow(line)) current.accepted(line.id)('dropped');
     // The turn is over (or progress is spoken): whatever was held is the reply, and is said now, oldest first.
-    const due = holding ? [] : held.current.splice(0);
+    const due = [...before, ...(holding ? [] : held.current.splice(0))];
     // The opener is never held: it is what tells the person the ferret has started, before any tool runs.
     const said = looked.lines.filter(line => !progressNow(line) && (!holding || line.kind === 'first'));
     say(current, sink, due, said, visible);
@@ -148,6 +145,13 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
   );
   return { unsaid: unsaid.current };
 }
+
+/**
+ * A row that covered a draft (`speechId`) is the transcript's finished message of that reply: a draft exists only for a harness whose
+ * transcript gets a message when it is finished (`docs/reply-streaming.md`), so an unclosed block in it is its spoken answer. Any other
+ * row may still be growing, so it is never taken as final here (the end of the turn says what it left).
+ */
+const landedRow = (row: LiveRow): LiveRow => (row.speechId === undefined ? row : { ...row, landed: true });
 
 /** What the transcript says, not which array carries it: the row count, the last row and how much of it is written. */
 function transcriptSignature(rows: readonly LiveRow[]): string {

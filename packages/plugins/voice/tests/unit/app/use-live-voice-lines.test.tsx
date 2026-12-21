@@ -80,7 +80,6 @@ function rig(
   const settings = new LiveVoiceSettingsStore({ getItem: () => null, setItem: () => undefined });
   const said: LiveLine[] = [];
   const quieted: number[] = [];
-  const newTurns: number[] = [];
   const cutListeners = new Set<() => void>();
   const machine = realSink();
   const sink: LiveSink | undefined =
@@ -112,7 +111,6 @@ function rig(
         cutListeners.add(listener);
         return () => void cutListeners.delete(listener);
       },
-      onNewTurn: () => void newTurns.push(1),
     });
     useAutoRead({
       scope: 'd/s',
@@ -138,7 +136,6 @@ function rig(
     synth,
     said,
     quieted,
-    newTurns,
     /** The person cuts the voice off (talking over it, typing, muting it). */
     cut: () => {
       for (const listener of [...cutListeners]) listener();
@@ -188,23 +185,85 @@ describe('the person cutting the voice off (round 9)', () => {
     expect(r.said.map(line => line.text)).toEqual(['On it.', 'Fresh.']);
   });
 
-  test('a message the person types or speaks stops the voice of the turn before it, once, before the new turn’s own lines', async () => {
-    const r = rig();
+  test('a new message from the person stops nothing: the turn before keeps its place in the queue, then the new turn’s lines follow', async () => {
+    const r = rig({ sink: 'real' });
     mounted = await mount(r.tree(START));
     const ask = person('u1');
+    const first = ferret('<voice>On it.</voice>\n\n<voice>Checking the build.</voice>');
+    await mounted.render(r.tree({ rows: [person('u0'), ask, first], turn: 'working', at: 1_000 }));
+    // Nothing has played yet (the machine is still making the first line) when the person's next message arrives.
+    const next = person('u2');
     await mounted.render(
-      r.tree({ rows: [person('u0'), ask, ferret('<voice>On it.</voice>')], turn: 'working', at: 1_000 }),
+      r.tree({
+        rows: [person('u0'), ask, first, next, ferret('<voice>Next one.</voice>', 'a2')],
+        turn: 'working',
+        at: 20_000,
+      }),
     );
-    expect(r.newTurns).toHaveLength(1);
+    // The owner's call 2026-12-20: nothing the turn before still had to say was hushed or taken back for it.
+    expect(r.machine.spoken.map(line => line.text)).toEqual(['On it.', 'Checking the build.', 'Next one.']);
+    expect(r.machine.dropped).toEqual([]);
+    expect(r.quieted).toHaveLength(0);
+  });
+
+  test('a reply that was a draft: its closed lines are said from the draft, and the transcript message that lands says the unclosed rest once, at once', async () => {
+    const r = rig({ sink: 'real' });
+    mounted = await mount(r.tree(START));
+    const ask = person('u1');
+    const spoken = () => r.machine.spoken.map(line => line.text);
+    const draft = (text: string): PickerRow => ({ id: 'draft:d1', kind: 'assistant', text, at: AT + 5_000 });
     await mounted.render(
-      r.tree({ rows: [person('u0'), ask, ferret('<voice>On it.</voice>'), person('u2')], turn: 'working', at: 2_000 }),
+      r.tree({
+        rows: [person('u0'), ask, draft('<voice>On it.</voice>\n\n<voice>Give me about')],
+        turn: 'working',
+        at: 1_000,
+      }),
     );
-    expect(r.newTurns).toHaveLength(2);
-    // The same message seen again says nothing more.
-    await mounted.render(
-      r.tree({ rows: [person('u0'), ask, ferret('<voice>On it.</voice>'), person('u2')], turn: 'working', at: 3_000 }),
-    );
-    expect(r.newTurns).toHaveLength(2);
+    expect(spoken()).toEqual(['On it.']);
+    // The draft is replaced by the transcript's message: the block it never closed is its spoken answer, said now, with nothing after it.
+    const landed: PickerRow = {
+      id: 'a1',
+      kind: 'assistant',
+      text: '<voice>On it.</voice>\n\n<voice>Give me about a minute.',
+      at: AT + 5_000,
+      speechId: 'draft:d1',
+    };
+    await mounted.render(r.tree({ rows: [person('u0'), ask, landed], turn: 'working', at: 1_000 }));
+    expect(spoken()).toEqual(['On it.', 'Give me about a minute.']);
+    // The turn ends: nothing is owed, so nothing is read again.
+    await mounted.render(r.tree({ rows: [person('u0'), ask, landed], turn: 'your-turn', at: 9_000 }));
+    expect(spoken()).toEqual(['On it.', 'Give me about a minute.']);
+  });
+
+  test('voice mode turned on mid-reply speaks nothing of the reply on screen (nor its plain text) at its end; the next NEW voice block is spoken once', async () => {
+    const r = rig();
+    const ask = person('u1');
+    const onScreen = ferret('Looking at the build.\n\n<voice>Old line.</voice>\n\nMore plain text.');
+    // The reply is under way with voice mode OFF; it is switched on in the middle of it.
+    mounted = await mount(r.tree({ rows: [person('u0'), ask, onScreen], turn: 'working', at: 1_000, active: false }));
+    await mounted.render(r.tree({ rows: [person('u0'), ask, onScreen], turn: 'working', at: 1_000 }));
+    // The turn ends: nothing of the old reply is said live, and the end-of-turn reading reads none of it either.
+    await mounted.render(r.tree({ rows: [person('u0'), ask, onScreen], turn: 'your-turn', at: 9_000 }));
+    await interact(() => new Promise(resolve => setTimeout(resolve, 700)));
+    expect(r.said).toHaveLength(0);
+    expect(r.synth.spoken).toHaveLength(0);
+    // The next new block is spoken, once.
+    const next = person('u2');
+    const fresh = ferret('<voice>New block.</voice>', 'a2');
+    await mounted.render(r.tree({ rows: [person('u0'), ask, onScreen, next, fresh], turn: 'working', at: 12_000 }));
+    expect(r.said.map(line => line.text)).toEqual(['New block.']);
+  });
+
+  test('lines the turn before still held (Speak progress off) are said when the next message begins a new turn, never dropped', async () => {
+    const r = rig({ speakProgress: false });
+    mounted = await mount(r.tree(START));
+    const ask = person('u1');
+    const answer = ferret('<voice>On it.</voice>\n\n<voice>All green.</voice>');
+    await mounted.render(r.tree({ rows: [person('u0'), ask, answer], turn: 'working', at: 1_000 }));
+    // The opener is said; the answer is held until the turn ends.
+    expect(r.said.map(line => line.text)).toEqual(['On it.']);
+    await mounted.render(r.tree({ rows: [person('u0'), ask, answer, person('u2')], turn: 'working', at: 2_000 }));
+    expect(r.said.map(line => line.text)).toEqual(['On it.', 'All green.']);
   });
 });
 

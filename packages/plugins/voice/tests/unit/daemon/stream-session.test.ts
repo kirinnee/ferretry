@@ -754,7 +754,7 @@ describe('the voice stream: malformed is fatal', () => {
     expect(r.closes).toEqual([]);
   });
 
-  test('the credit is the measured stall, capped, and repeated gaps do not add up', async () => {
+  test('the credit is every measured stall: the stalls inside one window add up, and the sum is capped at one window', async () => {
     const unit = uplink('clean');
     // A 4 s gap earns 99 units: the base 156 plus 99 is the most one window takes; one more trips.
     const one = await rig();
@@ -766,23 +766,81 @@ describe('the voice stream: malformed is fatal', () => {
     one.stream.fromClient(unit);
     expect(one.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
 
-    // A smaller gap after it (1 s) does not stack on the 4 s one: the allowance stays base plus the largest gap.
+    // A second gap (1 s, 24 units) inside the same window ADDS to the 4 s one: the allowance is the base plus 99 plus 24.
     const repeated = await rig();
     repeated.start(test_);
     repeated.stream.fromClient(unit);
     await repeated.clock.advance(4_000);
     for (let index = 0; index < 100; index += 1) repeated.stream.fromClient(unit);
     await repeated.clock.advance(1_000);
-    for (let index = 0; index < 200; index += 1) repeated.stream.fromClient(unit);
+    for (let index = 0; index < 179; index += 1) repeated.stream.fromClient(unit);
+    expect(repeated.closes).toEqual([]);
+    repeated.stream.fromClient(unit);
     expect(repeated.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
 
-    // A gap earns at most one window's worth: a 4.9 s gap allows 156 + 122, not 156 + more.
+    // The sum never passes one window's worth: two 4 s gaps (99 + 99) earn 156, so the window takes 156 + 156, not 156 + 198.
+    const capped = await rig();
+    capped.start(test_);
+    capped.stream.fromClient(unit);
+    await capped.clock.advance(4_000);
+    for (let index = 0; index < 100; index += 1) capped.stream.fromClient(unit);
+    await capped.clock.advance(4_000);
+    for (let index = 0; index < 212; index += 1) capped.stream.fromClient(unit);
+    expect(capped.closes).toEqual([]);
+    capped.stream.fromClient(unit);
+    expect(capped.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
+
+    // A gap earns at most one window's worth: a 4.9 s gap allows 156 + 121, not 156 + more.
     const long = await rig();
     long.start(test_);
     long.stream.fromClient(unit);
     await long.clock.advance(4_900);
     for (let index = 0; index < 400; index += 1) long.stream.fromClient(unit);
     expect(long.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
+  });
+
+  test('a tunnel that delivers in bursts but averages real time is never closed (owner call 2026-12-20: 1008 twice in 3 min)', async () => {
+    // The measured shape of the call: three stalls (2.4 s, 1.76 s, 0.32 s) each delivered as one burst, real-time units between
+    // them. The whole run is exactly real time (the phone sent one unit per 40 ms), and the busiest window holds more than the base
+    // allowance plus the largest single stall's credit, which closed the stream with 1008 before every measured gap counted.
+    const r = await rig();
+    r.start(test_);
+    const unit = uplink('clean');
+    const live = async (count: number): Promise<void> => {
+      for (let index = 0; index < count; index += 1) {
+        await r.clock.advance(40);
+        r.stream.fromClient(unit);
+      }
+    };
+    const burst = async (stallMs: number): Promise<void> => {
+      await r.clock.advance(stallMs);
+      for (let index = 0; index < Math.round(stallMs / 40); index += 1) r.stream.fromClient(unit);
+    };
+    await live(3);
+    await burst(2_400);
+    await live(7);
+    await burst(1_760);
+    await live(62);
+    await burst(320);
+    await live(60);
+    expect(r.closes).toEqual([]);
+  });
+
+  test('a sender over real time across the window is still closed, whatever stalls it shows', async () => {
+    const r = await rig();
+    r.start(test_);
+    const unit = uplink('clean');
+    // Three times real time on average: 125 units in a second at an 8 ms cadence, then a 1 s stall (24 units) delivered at once, over
+    // and over. The stalls' credit is capped at one window, so the allowance never passes 156 + 156 = 312 per 5 s (2.5x real time).
+    for (let round = 0; round < 12 && r.closes.length === 0; round += 1) {
+      for (let index = 0; index < 125 && r.closes.length === 0; index += 1) {
+        await r.clock.advance(8);
+        r.stream.fromClient(unit);
+      }
+      await r.clock.advance(1_000);
+      for (let index = 0; index < 24 && r.closes.length === 0; index += 1) r.stream.fromClient(unit);
+    }
+    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
   });
 
   test('a sender that is only a little over real time still trips, stall or not', async () => {
