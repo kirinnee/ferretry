@@ -80,10 +80,21 @@ const nowhere = facts({
 
 const job: AgentJob = { pid: 4242, command: 'bun run dev' };
 
+/** The owner approved this one: the approval path carries it out. */
+const approvedProposal: MoveProposal = {
+  sessionId: 's1',
+  from: 'claude-a-wrapper',
+  to: 'claude-b-wrapper',
+  trigger: 'rate_limited',
+  episode: 'r1',
+};
+
 interface Options {
   readonly mask?: (text: string) => Promise<string>;
   readonly facts?: () => Promise<ReturnType<typeof facts>>;
   readonly jobs?: readonly AgentJob[];
+  /** The job read itself fails (port absent, Ferrets error). */
+  readonly jobsError?: Error;
   readonly survivors?: readonly AgentJob[];
   readonly move?: () => Promise<void>;
   readonly resume?: () => Promise<void>;
@@ -113,7 +124,10 @@ function rig(options: Options = {}) {
     ...(options.mask === undefined ? {} : { mask: options.mask }),
     facts: options.facts ?? (async () => markedPair),
     ownerHold: async () => options.hold,
-    blockingJobs: async () => options.jobs ?? [],
+    blockingJobs: async () => {
+      if (options.jobsError !== undefined) throw options.jobsError;
+      return options.jobs ?? [];
+    },
     stopJobs: async () => ({ stopped: [], survivors: options.survivors ?? [] }),
     move: async (sessionId, request) => {
       await options.move?.();
@@ -318,7 +332,7 @@ describe('the owner said No, or approving it was refused: the lead hears it', ()
     const r = rig({ approved: true, jobs: [job] });
     await r.service.approve(proposal, config(), NOW, 'A1');
     should(r.told).have.length(1);
-    should(why(r.told[0])).eql({ code: 'jobs', jobs: 'pid 4242 (bun)' });
+    should(why(r.told[0])).eql({ code: 'jobs', jobs: 'pid 4242 (bun)', approved: true });
   });
 
   it('should hear the owner’s No, once, in the words of the limit', async () => {
@@ -361,6 +375,7 @@ describe('the owner said No, or approving it was refused: the lead hears it', ()
     should(why(gone.told[0])).eql({
       code: 'refused',
       reason: 'it is no longer on claude-a-wrapper, so it was not moved',
+      approved: true,
     });
     should(done).equal('moved');
     should(moved.told).have.length(0);
@@ -453,6 +468,40 @@ describe('a ferret that cannot be moved: the lead hears why', () => {
     should(r.told).have.length(1);
     should(why(r.told[0])).eql({ code: 'jobs', jobs: 'pid 4242 (bun)' });
     should(r.told[0]?.cause).containEql({ to: 'claude-b-wrapper' });
+  });
+
+  it('should say a scheduled move will be checked again, and an approved one needs a new approval', async () => {
+    // Arrange
+    const scheduled = rig({ jobs: [job] });
+    const approved = rig({ approved: true, jobs: [job] });
+
+    // Act
+    const sweep = await scheduled.run([limited()]);
+    await approved.service.approve(approvedProposal, config(), NOW, 'A1');
+
+    // Assert
+    should(sweep.actions[0]?.detail).containEql("The Warden does not stop a ferret's background jobs yet");
+    should(sweep.actions[0]?.detail).containEql('The Warden will check again.');
+    should(sweep.actions[0]?.detail).not.containEql('Approve it again');
+    should(approved.told[0]?.cause).containEql({ why: { code: 'jobs', jobs: 'pid 4242 (bun)', approved: true } });
+  });
+
+  it('should name an unreadable job read by path: scheduled is checked again, approved needs a new click', async () => {
+    // Arrange
+    const scheduled = rig({ jobsError: new Error('pane gone') });
+    const approved = rig({ approved: true, jobsError: new Error('pane gone') });
+
+    // Act
+    const sweep = await scheduled.run([limited()]);
+    const answer = await approved.service.approve(approvedProposal, config(), NOW, 'A1');
+
+    // Assert
+    should(sweep.actions[0]?.detail).containEql(
+      'its background jobs could not be read (pane gone). The Warden will check again.',
+    );
+    should(why(scheduled.told[0])).eql({ code: 'jobs_unread', reason: 'pane gone' });
+    should(why(approved.told[0])).eql({ code: 'jobs_unread', reason: 'pane gone', approved: true });
+    should((answer as { refused: string }).refused).containEql('Approve it again once that is fixed.');
   });
 
   it('should hear that jobs survived the Warden stopping them', async () => {

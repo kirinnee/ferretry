@@ -25,7 +25,7 @@
  * is reported as a survivor.
  */
 
-import { type AgentJob, blockingAgentJobs, unobservedJobsReason } from './agent-jobs.ts';
+import { type AgentJob, blockingAgentJobs } from './agent-jobs.ts';
 import type { InflightReport, ProcessInfo } from './inflight-report.ts';
 import type { ProcRow } from './process-table.ts';
 import { verdictBlocksMove } from './verdict.ts';
@@ -109,9 +109,6 @@ export class AgentJobStopper {
 
   async stop(): Promise<StoppedJobs> {
     const first = await this.ports.inspect();
-    const unobserved = unobservedJobsReason(first);
-    // Nothing is signalled on a look that missed part of the pane.
-    if (unobserved !== undefined) throw new Error(`the pane could not be observed: ${unobserved}`);
     const firstAtMs = this.ports.nowMs();
     const jobs = blockingAgentJobs(first);
     const all: readonly SeenProcess[] = jobProcesses(first).map(row => ({

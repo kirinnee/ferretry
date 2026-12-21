@@ -995,7 +995,7 @@ export class WardenAutoMoveService {
           from: proposal.from,
           to: proposal.to,
           because: await this.proposalBecause(proposal),
-          why: { code: 'refused', reason: result.refused },
+          why: { code: 'refused', reason: result.refused, approved: true },
         },
       );
     return result;
@@ -1175,13 +1175,14 @@ export class WardenAutoMoveService {
       const reason = `its background jobs could not be read (${failureMessage(error)})`;
       return await heldCause(
         'jobs',
-        `Not moved although ${because}: ${reason}. The Warden will check again.`,
+        // An approval stays open and needs a new click; only a scheduled move is looked at again by itself.
+        `Not moved although ${because}: ${reason}. ${approved ? 'Approve it again once that is fixed.' : 'The Warden will check again.'}`,
         {
           kind: 'move_rejected',
           from: subject.agent,
           to: target.wrapper,
           because,
-          why: { code: 'refused', reason },
+          why: { code: 'jobs_unread', reason: failureMessage(error), ...(approved ? { approved: true as const } : {}) },
           ...resetFacts(subject, config, nowMs),
         },
         false,
@@ -1193,13 +1194,13 @@ export class WardenAutoMoveService {
       if (!config.autoMove.forceStopBackground || this.ports.stopsJobs?.() === false)
         return await heldCause(
           'jobs',
-          `Not moved although ${because}: its background jobs are still running (${jobList(jobs)}), and the Warden may not stop them.`,
+          `Not moved although ${because}: its background jobs are still running (${jobList(jobs)}). The Warden does not stop a ferret's background jobs yet. ${approved ? 'Approve it again once they have ended.' : 'The Warden will check again.'}`,
           {
             kind: 'move_rejected',
             from: subject.agent,
             to: target.wrapper,
             because,
-            why: { code: 'jobs', jobs: jobList(jobs) },
+            why: { code: 'jobs', jobs: jobList(jobs), ...(approved ? { approved: true as const } : {}) },
             ...resetFacts(subject, config, nowMs),
           },
           false,

@@ -186,17 +186,50 @@ describe('what a lead is told about a move that was refused', () => {
     const jobs = buildLeadReport(WREN, { ...base, why: { code: 'jobs', jobs: 'pid 41 (bun)' } });
     const survivors = buildLeadReport(WREN, { ...base, why: { code: 'survivors', jobs: 'pid 41 (bun)' } });
 
+    const approved = buildLeadReport(WREN, { ...base, why: { code: 'jobs', jobs: 'pid 41 (bun)', approved: true } });
+
     // Assert
-    should(jobs.why).containEql('still running (pid 41 (bun)), and the Warden may not stop them');
+    should(jobs.why).containEql(
+      "still running (pid 41 (bun)). The Warden does not stop a ferret's background jobs yet",
+    );
+    should(jobs.why).containEql('will check again');
+    should(jobs.why).not.containEql('approv');
+    should(approved.why).containEql('the owner must approve again once they have ended');
     should(survivors.why).containEql('still running after the Warden stopped them: pid 41 (bun)');
   });
 
   it('should carry the sentence of an approved move that was refused', () => {
     // Act
+    const report = buildLeadReport(WREN, {
+      ...base,
+      why: { code: 'refused', reason: 'claude-b cannot take it now', approved: true },
+    });
+
+    // Assert
+    should(report.why).containEql('Approving it did not move it: claude-b cannot take it now');
+  });
+
+  it('should not say "approving" for a scheduled move the gate refused', () => {
+    // Act
     const report = buildLeadReport(WREN, { ...base, why: { code: 'refused', reason: 'claude-b cannot take it now' } });
 
     // Assert
-    should(report.why).containEql('claude-b cannot take it now');
+    should(report.why).equal('The Warden did not move it: claude-b cannot take it now.');
+  });
+
+  it('should say what a job read that failed did, by path', () => {
+    // Act
+    const scheduled = buildLeadReport(WREN, { ...base, why: { code: 'jobs_unread', reason: 'pane gone' } });
+    const approved = buildLeadReport(WREN, {
+      ...base,
+      why: { code: 'jobs_unread', reason: 'pane gone', approved: true },
+    });
+
+    // Assert
+    should(scheduled.why).equal(
+      'Its background jobs could not be read (pane gone), so the Warden did not move it and will check again.',
+    );
+    should(approved.why).containEql('so approving it did not move it: the owner must approve again once that is fixed');
   });
 
   it('should identify a proposal-raise refusal without implying approval was given', () => {

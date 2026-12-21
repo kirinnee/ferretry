@@ -114,9 +114,9 @@ describe('investigation refusal wording', () => {
     should(answer).not.equal('moved');
     should(recorded.stoppedFor).eql([]);
     should(recorded.moves).have.length(0);
-    should(JSON.stringify(recorded.leads)).containEql(
-      'its background jobs could not be read (the pane could not be read)',
-    );
+    should(JSON.stringify(recorded.leads)).containEql('the pane could not be read');
+    should((answer as { refused: string }).refused).containEql('Approve it again once that is fixed.');
+    should((answer as { refused: string }).refused).not.containEql('will check again');
   });
 
   it('should distinguish a refused proposal raise from an approved move that failed', async () => {
@@ -566,7 +566,7 @@ describe('WardenAutoMoveService.run', () => {
     should(recorded.stoppedFor).deepEqual([]);
     should(recorded.moves).deepEqual([]);
     should((outcome as { refused: string }).refused).match(
-      /its background jobs are still running \(pid 4242 \(bun\)\), and the Warden may not stop them/,
+      /its background jobs are still running \(pid 4242 \(bun\)\)\. The Warden does not stop a ferret's background jobs yet\. Approve it again once they have ended\./,
     );
   });
 

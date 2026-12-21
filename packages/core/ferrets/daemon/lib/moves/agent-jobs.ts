@@ -1,5 +1,5 @@
 import { isHarnessCommand, type KnownProcess } from './harness-provenance.ts';
-import type { InflightReport } from './inflight-report.ts';
+import type { InflightReport, ProcessInfo } from './inflight-report.ts';
 import type { ProcRow } from './process-table.ts';
 import { age, truncate } from './render-text.ts';
 import { verdictBlocksMove } from './verdict.ts';
@@ -68,14 +68,30 @@ export interface AgentJob {
  * where stopping these is the whole remedy.
  */
 export function blockingAgentJobs(report: InflightReport): readonly AgentJob[] {
-  return report.processes
-    .filter(entry => entry.toolShell !== undefined && verdictBlocksMove(entry.verdict))
-    .map(entry => ({
-      pid: entry.pid,
-      command: truncate(entry.argv, COMMAND_WIDTH),
-      ...(entry.startedSecondsAgo === undefined ? {} : { age: age(entry.startedSecondsAgo) }),
-    }));
+  return report.processes.filter(entry => entry.toolShell !== undefined && verdictBlocksMove(entry.verdict)).map(toJob);
 }
+
+/**
+ * What the Warden's READ names before it holds a move: the jobs {@link blockingAgentJobs} selects, plus the background
+ * jobs the process table positively marked as ones Ferretry is not keeping (`unkeptJob`: a Codex app-server's command,
+ * an ordinary program with no tool shell above it). ADVISORY and for NAMING only — nothing selects this list to stop a
+ * process, and a job that is not positively identified here is simply not named: the move's own gate still decides.
+ */
+export function visibleAgentJobs(report: InflightReport): readonly AgentJob[] {
+  return report.processes
+    .filter(
+      entry =>
+        verdictBlocksMove(entry.verdict) &&
+        (entry.toolShell !== undefined || (entry.unkeptJob === true && entry.known === undefined)),
+    )
+    .map(toJob);
+}
+
+const toJob = (entry: ProcessInfo): AgentJob => ({
+  pid: entry.pid,
+  command: truncate(entry.argv, COMMAND_WIDTH),
+  ...(entry.startedSecondsAgo === undefined ? {} : { age: age(entry.startedSecondsAgo) }),
+});
 
 /**
  * The words the agent gets. Who sent it is the queue entry's `by`, never text here; the pids are named
@@ -118,15 +134,4 @@ function fnv1a(text: string): string {
     hash = Math.imul(hash, 0x01000193) >>> 0;
   }
   return hash.toString(16).padStart(8, '0');
-}
-
-/**
- * Why a report cannot say what the agent has running, or `undefined` when it can: a blind spot — a pane the runner could
- * not identify, a process table that could not be read, a footer that could not be read, a session that reports work
- * nothing in its pane accounts for — means "could not look", and an unreadable pane lists NO processes, which is not
- * the same as listing none. A pane PROVED gone has no blind spot and is genuinely empty. Anyone who would act on the
- * jobs of a report (hold a move for them, stop them) asks this first.
- */
-export function unobservedJobsReason(report: InflightReport): string | undefined {
-  return report.blindSpots.length === 0 ? undefined : report.blindSpots.join('; ');
 }

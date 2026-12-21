@@ -2,14 +2,14 @@ import { describe, expect, test } from 'bun:test';
 import { MovePreflight } from '../../../../../daemon/lib/moves/preflight-service.ts';
 import type { ProcessInventoryPort } from '../../../../../daemon/lib/moves/process-inventory-port.ts';
 import type { ProcessObservation } from '../../../../../daemon/lib/moves/inflight-report.ts';
-import { SessionMoveError } from '../../../../../daemon/lib/runtime/mounts/session-move.ts';
 import { sessionMoveModule } from '../../../../../daemon/modules/session-move.ts';
 import { sessionView } from '../../../../support/daemon/session-view.ts';
 import { sessionMoveNeedsForTest } from './fixture.ts';
 
 /**
  * What the Warden reads before it moves a ferret (`blockingJobs`): the agent's own background jobs from the move's own
- * safety check. A pane it could not READ lists no processes, and that must never read as "no jobs".
+ * safety check. ADVISORY: it names what the report positively identifies; a pane that cannot be observed names nothing and
+ * the move's own gate (the final authority) refuses it, exactly as it does without the Warden.
  */
 
 /** A background job the agent's tool shell left running: a `bash -c` child of the harness CLI. */
@@ -53,17 +53,29 @@ describe('blockingJobs', () => {
     expect(await blocking({ kind: 'observed', processes: [] })).toEqual([]);
   });
 
-  test('REJECTS for a pane that could not be observed, instead of answering empty', async () => {
-    const failure = await blocking({
+  test('names an app-server child with no tool shell (a `bun run dev` background job)', async () => {
+    const jobs = await blocking({
+      kind: 'observed',
+      processes: [
+        { pid: 300, ppid: 100, argv: 'bun run dev', startedSecondsAgo: 30, verdict: 'unknown', unkeptJob: true },
+      ],
+    });
+    expect(jobs.map(job => job.pid)).toEqual([300]);
+  });
+
+  test('does not name a process it cannot positively call a job', async () => {
+    const jobs = await blocking({
+      kind: 'observed',
+      processes: [{ pid: 301, ppid: 100, argv: 'mystery --serve', startedSecondsAgo: 30, verdict: 'unknown' }],
+    });
+    expect(jobs).toEqual([]);
+  });
+
+  test('answers empty, never rejects, for a pane that could not be observed: the gate refuses it', async () => {
+    const jobs = await blocking({
       kind: 'unobservable',
       reason: 'the runner could not say which process the pane runs',
-    }).then(
-      () => undefined,
-      (error: unknown) => error,
-    );
-
-    expect(failure).toBeInstanceOf(SessionMoveError);
-    expect((failure as SessionMoveError).failure).toBe('refused');
-    expect((failure as Error).message).toContain('the runner could not say which process the pane runs');
+    });
+    expect(jobs).toEqual([]);
   });
 });

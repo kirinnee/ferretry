@@ -10,7 +10,7 @@ import { StateMoveReportStore } from '../adapters/moves/state-move-report.ts';
 import { KeyedSerialExecutor } from '../adapters/storage/keyed-serial-executor.ts';
 import { type DaemonStorage, InvalidStateDocumentError } from '../adapters/storage/session-storage.ts';
 import { type AgentJobControl, AgentJobStopper } from '../lib/moves/stop-jobs.ts';
-import { agentJobsMessage, agentJobsMessageId, unobservedJobsReason } from '../lib/moves/agent-jobs.ts';
+import { agentJobsMessage, agentJobsMessageId } from '../lib/moves/agent-jobs.ts';
 import type { ObservedSession } from '../lib/moves/outcome-render.ts';
 import type { MovePreflight } from '../lib/moves/preflight-service.ts';
 import type { MovePane } from '../lib/moves/process-inventory-port.ts';
@@ -323,13 +323,10 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
     // The Warden's own reach into a move's way (`warden/auto-move-service.ts`); no route serves either.
     blockingJobs: async reference => {
       const id = existing(reference);
-      const report = await inspect(id, await subject(id));
-      // A pane that could not be read lists no processes: that is "could not look", never "nothing in the way". A pane
-      // PROVED gone has no blind spot and answers empty. The Warden holds the move (retryable) on this rejection.
-      const unobserved = unobservedJobsReason(report);
-      if (unobserved !== undefined)
-        throw new SessionMoveError('refused', `its background jobs cannot be told apart from nothing: ${unobserved}`);
-      return parts.preflight.agentJobs(report);
+      // ADVISORY: names only the jobs the move's report POSITIVELY identifies. The move's own gate (unforced) stays the
+      // final authority on every move, so a pane that cannot be observed answers no jobs here and the gate refuses it, as it
+      // does without the Warden — this read can never wedge a move that would otherwise go through.
+      return parts.preflight.visibleJobs(await inspect(id, await subject(id)));
     },
     // Serialized with moves of the same session, so a move never reads the tree while it is being cleared.
     stopAgentJobs: async reference => {

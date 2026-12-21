@@ -322,35 +322,3 @@ describe('AgentJobStopper', () => {
     should(result.survivors.map(job => job.pid)).deepEqual([200, 201]);
   });
 });
-
-describe('a look that missed part of the pane', () => {
-  it('should signal nothing and refuse, because a pane it could not read lists no processes — not none', async () => {
-    // Arrange: the report names a job but also a blind spot (the pane's process table could not be read).
-    const signals: [number, StopSignal][] = [];
-    const service = new AgentJobStopper({
-      inspect: async () => ({
-        ...report([shell, server]),
-        blindSpots: ['the process table could not be read: ps failed'],
-      }),
-      lookup: async () => new Map(),
-      signal: (pid, signal) => {
-        signals.push([pid, signal]);
-        return true;
-      },
-      sleep: async () => {},
-      nowMs: () => T0,
-      protectedPids: new Set(),
-    });
-
-    // Act
-    const failure = await service.stop().then(
-      () => undefined,
-      (error: unknown) => error,
-    );
-
-    // Assert
-    should(String(failure)).containEql('the pane could not be observed');
-    should(String(failure)).containEql('ps failed');
-    should(signals).deepEqual([]);
-  });
-});
