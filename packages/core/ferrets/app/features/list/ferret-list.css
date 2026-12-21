@@ -313,12 +313,14 @@
 }
 /* THE ROW'S LINE AND ITS CONTROLS. A row is its LINE (the link and the three buttons that sit at its right edge) and, under it, its
    sub-ferrets' list. The buttons are positioned against the LINE, never the whole row, so a parent's buttons can never cover a child's
-   row, and a hover on the line (not on a child) reveals them. Each control that is drawn takes one SLOT from the right edge, in
-   the order ⋯, pin, chevron; the link reserves exactly those slots, so the title and its marks (count, question, outdated, usage)
-   always end before the controls begin and nothing is drawn under one. A slot is 24px + a step on a desktop pointer, the touch floor
-   on a phone. */
+   row, and a hover on the line (not on a child) reveals them. Each control that is drawn takes its own WIDTH from the right edge, in
+   the order ⋯, pin, chevron; the link reserves exactly those widths, so the title and its marks (count, question, outdated, usage)
+   always end before the controls begin and nothing is drawn under one. A desktop control is 24px (WCAG 2.5.8) with 2px between;
+   on touch the ⋯ is the full 44px floor and the pin and chevron are 32px wide by 44px tall, so the title keeps its room. */
 .fy-sbar__line {
-  --sbar-slot: calc(var(--target-min) + var(--gap-xs));
+  --w-more: calc(var(--target-min) + 2px);
+  --w-pin: calc(var(--target-min) + 2px);
+  --w-branch: calc(var(--target-min) + 2px);
   --sbar-more: 0;
   --sbar-pin: 0;
   --sbar-branch: 0;
@@ -334,7 +336,15 @@
   --sbar-branch: 1;
 }
 .fy-sbar__line > .fy-sbar__session {
-  padding-right: calc(var(--sbar-slot) * (var(--sbar-more) + var(--sbar-pin) + var(--sbar-branch)) + var(--gap-xs));
+  padding-right: calc(
+    var(--sbar-more) *
+    var(--w-more) +
+    var(--sbar-pin) *
+    var(--w-pin) +
+    var(--sbar-branch) *
+    var(--w-branch) +
+    2px
+  );
 }
 .fy-sbar__more,
 .fy-sbar__branch,
@@ -342,7 +352,6 @@
   position: absolute;
   top: 50%;
   display: inline-flex;
-  min-width: var(--target-min);
   min-height: var(--target-min);
   align-items: center;
   justify-content: center;
@@ -356,13 +365,16 @@
   transform: translateY(-50%);
 }
 .fy-sbar__more {
-  right: var(--gap-xs);
+  right: 2px;
+  min-width: var(--target-min);
 }
 .fy-sbar__pin {
-  right: calc(var(--sbar-slot) * var(--sbar-more) + var(--gap-xs));
+  right: calc(var(--sbar-more) * var(--w-more) + 2px);
+  min-width: var(--target-min);
 }
 .fy-sbar__branch {
-  right: calc(var(--sbar-slot) * (var(--sbar-more) + var(--sbar-pin)) + var(--gap-xs));
+  right: calc(var(--sbar-more) * var(--w-more) + var(--sbar-pin) * var(--w-pin) + 2px);
+  min-width: var(--target-min);
 }
 /* The ⋯ and the pin are drawn on hover (and always on a coarse pointer; a pinned ferret's pin always). */
 .fy-sbar__more,
@@ -389,7 +401,9 @@
 }
 @media (pointer: coarse) {
   .fy-sbar__line {
-    --sbar-slot: var(--target-floor, 44px);
+    --w-more: var(--target-floor, 44px);
+    --w-pin: 32px;
+    --w-branch: 32px;
   }
   .fy-sbar__session {
     min-height: var(--target-floor, 44px);
@@ -397,51 +411,85 @@
   .fy-sbar__more,
   .fy-sbar__branch,
   .fy-sbar__pin {
-    min-width: var(--target-floor, 44px);
     min-height: var(--target-floor, 44px);
     top: 0;
     transform: none;
   }
   .fy-sbar__more {
     right: 0;
-  }
-  .fy-sbar__pin {
-    right: calc(var(--sbar-slot) * var(--sbar-more));
+    min-width: var(--target-floor, 44px);
     opacity: 1;
   }
-  .fy-sbar__more {
+  .fy-sbar__pin {
+    right: calc(var(--sbar-more) * var(--w-more));
     opacity: 1;
   }
   .fy-sbar__branch {
-    right: calc(var(--sbar-slot) * (var(--sbar-more) + var(--sbar-pin)));
+    right: calc(var(--sbar-more) * var(--w-more) + var(--sbar-pin) * var(--w-pin));
+  }
+  /* The app's touch floor (design-system.css `:root button`) makes every button 44px each way; the pin and the chevron are 44px
+     TALL and 32px wide (well over WCAG 2.5.8's 24px), so a title shares a 320px phone's row with them. */
+  :root .fy-sbar__pin,
+  :root .fy-sbar__branch {
+    min-width: 32px;
   }
   .fy-sbar__line > .fy-sbar__session {
-    padding-right: calc(var(--sbar-slot) * (var(--sbar-more) + var(--sbar-pin) + var(--sbar-branch)) + var(--gap-xs));
+    padding-right: calc(
+      var(--sbar-more) *
+      var(--w-more) +
+      var(--sbar-pin) *
+      var(--w-pin) +
+      var(--sbar-branch) *
+      var(--w-branch) +
+      2px
+    );
   }
 }
-/* WHAT FITS ON THE TITLE LINE. The line is a size container: the title keeps a readable minimum, and the optional marks give way
-   to it in order of worth: the folder name, then the usage chip (the full figures are in the ferret's own view), then the
-   question icon (the count beside it says the same). The count and the outdated mark are small and always stay. */
+/* WHAT FITS ON THE TITLE LINE: each part hides only when IT does not fit in the space the parts before it left. The title line is a
+   wrapping flex row exactly one line tall with the overflow clipped; a part that does not fit wraps to a second line that is
+   never seen. The parts are packed in PRIORITY order (`order`): the title (never narrower than about eight letters; it grows to take
+   what is left), the count, the QUESTION ("needs you", so it outlasts everything below it), the outdated mark, the browser-page
+   mark, the usage chip, and last the folder name. No fixed width decides any of it. A plugin's mark (the slot's wrappers draw no box of
+   their own) is one item of this line, so the browser mark and the usage chip wrap on their own. */
 .fy-sbar__title {
-  container-type: inline-size;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  align-items: center;
+  gap: 0 4px;
+  overflow: hidden;
+  /* ONE line: the line's height, not a fixed number of pixels. */
+  height: calc(var(--text-sm) * 1.5);
 }
 .fy-sbar__name {
-  min-width: min(6ch, 100%);
+  flex: 1 1 5em;
+  min-width: 0;
+  max-width: 100%;
+  order: 0;
 }
-@container (max-width: 240px) {
-  .fy-sbar__dir {
-    display: none;
-  }
+.fy-sbar__unread {
+  order: 1;
 }
-@container (max-width: 175px) {
-  .fy-sbar__marks {
-    display: none;
-  }
+.fy-sbar__ask-mark {
+  order: 2;
 }
-@container (max-width: 130px) {
-  .fy-sbar__ask-mark {
-    display: none;
-  }
+.fy-outdated-mark {
+  order: 3;
+}
+.fy-sbar__marks,
+.fy-sbar__marks .fy-slot,
+.fy-sbar__marks .fy-panel {
+  display: contents;
+}
+.fy-sbar__marks .fy-panel > * {
+  order: 5;
+}
+.fy-sbar__dir {
+  order: 9;
+}
+/* The browser-page mark is a dot in a row (its words are its accessible name and its tooltip): the compact mark fits where "Browser page" would not. */
+.fy-sbar__marks .fy-browser-opened-mark {
+  font-size: 0;
+  gap: 0;
 }
 /* DENSITY (the device's `density`): full is the list as drawn above. Compact drops the folder and the marks (the title,
    the ferret and what it asks stay); minimal is one line, the title and its badge. */

@@ -91,6 +91,15 @@ describe('the compact ferret list', () => {
             return { left: at.left, right: at.right, top: at.top, bottom: at.bottom, height: at.height };
           };
           const drawer = box(document.querySelector('[data-drawer-box]') as Element);
+          // Drawn = it has a box AND it lies inside its row's one title line (a part that does not fit wraps below it, clipped).
+          const shown = (node: Element | null): boolean => {
+            if (node === null || node.getClientRects().length === 0) return false;
+            const line = node.closest('.fy-sbar__title');
+            if (line === null) return false;
+            const at = node.getBoundingClientRect();
+            const within = line.getBoundingClientRect();
+            return at.width > 0 && at.top >= within.top - 1 && at.bottom <= within.bottom + 1;
+          };
           const rows = [...document.querySelectorAll('[data-sbar-session]')].map(row => ({
             id: row.getAttribute('data-sbar-session'),
             height: box(row).height,
@@ -105,7 +114,7 @@ describe('the compact ferret list', () => {
             chip: row.querySelector('[data-quota-mark]')?.textContent ?? null,
             // the vertical centre of each thing on the title line: all within a few px of one another
             centres: [...row.querySelectorAll('.fy-sbar__name, [data-sbar-dir], [data-quota-mark], [data-sbar-unread]')]
-              .filter(node => node.getClientRects().length > 0)
+              .filter(shown)
               .map(node => (box(node).top + box(node).bottom) / 2),
           }));
           const badge = box(document.querySelector('[data-sbar-options-badge]') as Element);
@@ -188,6 +197,16 @@ describe('the worst row', () => {
               height: at.height,
             };
           };
+
+          // Drawn = it has a box AND it lies inside its row's one title line (a part that does not fit wraps below it, clipped).
+          const shown = (node: Element | null): boolean => {
+            if (node === null || node.getClientRects().length === 0) return false;
+            const line = node.closest('.fy-sbar__title');
+            if (line === null) return false;
+            const at = node.getBoundingClientRect();
+            const within = line.getBoundingClientRect();
+            return at.width > 0 && at.top >= within.top - 1 && at.bottom <= within.bottom + 1;
+          };
           const parent = document.querySelector('[data-sbar-session="p"]') as Element;
           const li = parent.closest('li') as Element;
           const controls = [
@@ -196,8 +215,10 @@ describe('the worst row', () => {
             ),
             ...li.querySelectorAll(':scope > .fy-sbar__line > button'),
           ].map(box);
-          const marks = [...parent.querySelectorAll('.fy-sbar__title > *:not(.fy-sbar__name)')]
-            .filter(node => getComputedStyle(node).display !== 'none' && box(node).width > 0)
+          const marks = [
+            ...parent.querySelectorAll('.fy-sbar__title > *:not(.fy-sbar__marks), .fy-sbar__marks .fy-panel > *'),
+          ]
+            .filter(shown)
             .map(box);
           const quota = parent.querySelector('[data-quota-mark]');
           return {
@@ -207,11 +228,13 @@ describe('the worst row', () => {
             ),
             controls,
             marks,
-            quotaShown:
-              quota !== null &&
-              getComputedStyle(quota.parentElement as Element).display !== 'none' &&
-              box(quota).width > 0,
+            quotaShown: shown(quota),
+            dirShown: shown(parent.querySelector('[data-sbar-dir]')),
             name: box(parent.querySelector('.fy-sbar__name') as Element),
+            askShown: shown(parent.querySelector('[data-sbar-ask]')),
+            askWidth: ((node: Element | null) => (node === null ? 0 : box(node).width))(
+              parent.querySelector('[data-sbar-ask]'),
+            ),
           };
         });
         if (!asserting) return;
@@ -231,7 +254,95 @@ describe('the worst row', () => {
             );
         }
         // (3) the title stays readable; the quota gives way before it does
-        expect(read.name.width, 'the title keeps a readable width').toBeGreaterThanOrEqual(50);
+        expect(read.name.width, 'the title keeps room for about eight letters').toBeGreaterThanOrEqual(56);
+        // "Needs you" is never hidden: the question icon is drawn at every width; the folder and the usage give way first.
+        expect(read.askShown, 'the question icon is drawn').toBe(true);
+        // PRIORITY: title > question > browser mark > usage chip > folder. A part is hidden only when it does not fit, so once
+        // one is hidden every part below it is hidden too.
+        const order = [read.askShown, read.quotaShown, read.dirShown];
+        const firstHidden = order.indexOf(false);
+        if (firstHidden >= 0) expect(order.slice(firstHidden), 'lower priorities give way first').not.toContain(true);
+        // A desktop drawer has the room for a high usage chip; a 320px phone may hide it.
+        if (!variant.phone) expect(read.quotaShown, 'a desktop row shows its ≥50% usage chip').toBe(true);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+// WHAT FITS (review of 4017): each part hides only when IT does not fit in what the parts before it left, never at a fixed width.
+describe('what fits on the title line', () => {
+  const FITS = [
+    { name: '1280-280', width: 1_280, height: 800, drawer: '280px' },
+    { name: '1280-365', width: 1_280, height: 800, drawer: '365px' },
+  ] as const;
+  for (const variant of FITS) {
+    it(`${variant.name}: a short worktree name shows in a default drawer; a long one never pushes the chip under a control`, async () => {
+      const context = await browser.newContext({ viewport: { width: variant.width, height: variant.height } });
+      try {
+        const tab = await context.newPage();
+        tab.setDefaultTimeout(8_000);
+        await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-light&extra=1&width=${variant.drawer}`);
+        await tab.waitForSelector('[data-sbar-session="f-7"]');
+        await tab.hover('[data-sbar-session="f-7"]');
+        await tab.waitForTimeout(200);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `fits-${variant.name}-${label}.png`) });
+        const read = await tab.evaluate(() => {
+          const box = (node: Element) => node.getBoundingClientRect();
+          const shown = (node: Element | null): boolean => {
+            if (node === null || node.getClientRects().length === 0) return false;
+            const line = node.closest('.fy-sbar__title') as Element;
+            const at = box(node);
+            const within = box(line);
+            return at.width > 0 && at.top >= within.top - 1 && at.bottom <= within.bottom + 1;
+          };
+          const row = (id: string) => document.querySelector(`[data-sbar-session="${id}"]`) as Element;
+          const controls = (id: string) =>
+            [...(row(id).closest('li') as Element).querySelectorAll(':scope > .fy-sbar__line > button')].map(box);
+          const over = (id: string) => {
+            const parts = [
+              ...row(id).querySelectorAll('.fy-sbar__title > *:not(.fy-sbar__marks), .fy-sbar__marks .fy-panel > *'),
+            ].filter(shown);
+            return parts.some(part =>
+              controls(id).some(
+                control =>
+                  box(part).left < control.right - 0.5 &&
+                  control.left < box(part).right - 0.5 &&
+                  box(part).top < control.bottom - 0.5 &&
+                  control.top < box(part).bottom - 0.5,
+              ),
+            );
+          };
+          const dir = (id: string) => row(id).querySelector('[data-sbar-dir]');
+          return {
+            shortDirShown: shown(dir('f-6')),
+            shortDirText: dir('f-6')?.textContent ?? null,
+            longChipShown: shown(row('f-7').querySelector('[data-quota-mark]')),
+            longDirShown: shown(dir('f-7')),
+            longOver: over('f-7'),
+            shortOver: over('f-6'),
+            browserName: row('f-6').querySelector('[data-browser-opened-mark]')?.getAttribute('aria-label') ?? null,
+            browserTitle: row('f-6').querySelector('[data-browser-opened-mark]')?.getAttribute('title') ?? null,
+            browserShown: shown(row('f-6').querySelector('[data-browser-opened-mark]')),
+            browserWidth: row('f-6').querySelector('[data-browser-opened-mark]')?.getBoundingClientRect().width ?? 0,
+          };
+        });
+        if (!asserting) return;
+        expect(read.shortDirShown, 'a short worktree name is visible in the default drawer').toBe(true);
+        expect(read.shortDirText).toBe('queue-tab');
+        expect(read.longChipShown, 'the ≥50% chip is visible (the folder gives way first)').toBe(true);
+        expect(read.longOver, 'nothing is under a control').toBe(false);
+        expect(read.shortOver, 'nothing is under a control').toBe(false);
+        // The browser-page mark is a compact dot in a row, and keeps its accessible name and tooltip.
+        expect(read.browserName).toBe('The agent opened a browser page');
+        expect(read.browserTitle).toBe('The agent opened a browser page');
+        expect(read.browserShown, 'the browser mark outranks the usage chip and the folder, so it fits here').toBe(
+          true,
+        );
+        expect(read.browserWidth, 'a dot, not the words "Browser page"').toBeLessThanOrEqual(12);
+        if (variant.drawer === '280px')
+          expect(read.longDirShown, 'the long folder name does not fit and is hidden').toBe(false);
       } finally {
         await context.close();
       }

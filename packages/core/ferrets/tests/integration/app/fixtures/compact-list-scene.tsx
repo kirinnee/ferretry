@@ -8,6 +8,7 @@
  *   ?worst=1   the worst row there is: a pinned parent with three open sub-ferrets, a Needs-you count and its question, the
  *              outdated mark and both quota windows high (and a long title); use it in a 320px phone's drawer
  *   ?width=<css width> the drawer's width
+ *   ?extra=1   two more rows: a worktree with nothing else to say, and one in a LONG worktree name with a high usage chip
  */
 import { deviceControls } from '@ferretry/app';
 import { RouterProvider } from '@ferretry/app/testing/router';
@@ -48,15 +49,22 @@ const WORST = [
   { ...ferret('c2', 'Second sub-ferret', HOME, 'low'), ...pinned, parent: 'p' },
   { ...ferret('c3', 'Third sub-ferret', HOME, 'low'), ...pinned, parent: 'p' },
 ];
-const FERRETS = worst
-  ? WORST
-  : [
-      ferret('f-1', 'Fix the stuck sign-in', HOME, 'low'),
-      ferret('f-2', 'Release train', HOME, 'low'),
-      ferret('f-3', 'Queue tab two sections', `${HOME}/.worktrees/queue-tab`, 'high'),
-      ferret('f-4', 'A very long task name that must give way to the marks at the end of its one line', HOME, 'high'),
-      ferret('f-5', 'Docs sweep', HOME, 'low'),
-    ];
+const extra = params.get('extra') === '1';
+const EXTRA = [
+  { ...ferret('f-6', 'Short task', `${HOME}/.worktrees/queue-tab`, 'low'), outdated: undefined },
+  ferret('f-7', 'Long folder', `${HOME}/.worktrees/fix-the-stuck-sign-in-and-the-queue-tab-too`, 'high'),
+];
+const FERRETS = extra
+  ? EXTRA
+  : worst
+    ? WORST
+    : [
+        ferret('f-1', 'Fix the stuck sign-in', HOME, 'low'),
+        ferret('f-2', 'Release train', HOME, 'low'),
+        ferret('f-3', 'Queue tab two sections', `${HOME}/.worktrees/queue-tab`, 'high'),
+        ferret('f-4', 'A very long task name that must give way to the marks at the end of its one line', HOME, 'high'),
+        ferret('f-5', 'Docs sweep', HOME, 'low'),
+      ];
 const client = { call: (async () => FERRETS) as never };
 const QUOTA: Record<string, { fiveHourPercent: number; weeklyPercent: number }> = {
   low: { fiveHourPercent: 0, weeklyPercent: 0 },
@@ -68,8 +76,30 @@ const QUOTA: Record<string, { fiveHourPercent: number; weeklyPercent: number }> 
 // unit suite owns the rule, `quota-reaches.test.ts`) and the same markup as its readout.
 const reaches = (quota: { fiveHourPercent: number; weeklyPercent: number } | null, min: number): boolean =>
   quota !== null && Math.max(quota.fiveHourPercent, quota.weeklyPercent) >= min;
+// Browsers' own mark (its markup and its tooltip): drawn for the extra short-task ferret only.
+const BrowserMark = ({ ferret: id }: { ferret: string }) =>
+  id !== 'f-6' ? null : (
+    <span
+      aria-label="The agent opened a browser page"
+      className="fy-browser-opened-mark"
+      data-browser-opened-mark=""
+      role="img"
+      title="The agent opened a browser page"
+    >
+      <span
+        aria-hidden="true"
+        style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--accent)', display: 'inline-block' }}
+      />
+      Browser page
+    </span>
+  );
 const slots = {
   'ferrets.list-row-mark': [
+    {
+      plugin: 'browsers',
+      id: 'page-opened',
+      view: (props: Record<string, unknown>) => <BrowserMark ferret={String(props.ferret)} />,
+    },
     {
       plugin: 'usage',
       id: 'quota',
