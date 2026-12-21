@@ -3,7 +3,7 @@ import { type CloneSealer, CloneAccountsRefused } from '@ferretry/core-vault/con
 import should from 'should';
 import type { Place } from '../../../contract/routes/index.ts';
 import { AccountsClone } from '../../../daemon/lib/copy-accounts.ts';
-import { AccountVault, LoginStoreLock } from './lib.ts';
+import { AccountVault, LoginEntryError, LoginStoreLock } from './lib.ts';
 import {
   CLOCK,
   daemonOver,
@@ -197,6 +197,49 @@ describe('copying accounts to another machine', () => {
     should(await refusal(t.clone.file(part, { ids: ['OTHER'], seeds: false }))).equal('accounts_refused');
     should(await refusal(t.clone.file(part, { ids: ['GITHUB'], seeds: true }))).equal('accounts_refused');
     should((await t.directory.listAll()).accounts).have.length(0);
+  });
+
+  it('refuses an account whose value was lost, and lets a failure that is not a refusal through', async () => {
+    const w = await source();
+    await w.sealed.write({ format: 1, cipher: 'FAKE-REVERSED', entries: {} } as never);
+    const s = sealer();
+
+    should(await refusal(w.clone.seal({ ids: ['GITHUB'], seeds: false }, s.stand))).equal('accounts_refused');
+    should(s.seen).have.length(0);
+    const broken = new AccountsClone({
+      directory: w.directory,
+      vault: {
+        copyOut: async () => {
+          throw new TypeError('boom');
+        },
+      } as never,
+    });
+    const thrown = await broken.seal({ ids: ['GITHUB'], seeds: false }, s.stand).catch((error: unknown) => error);
+    should(thrown).be.instanceOf(TypeError);
+  });
+
+  it('answers a store that refuses the filing with a refusal that says nothing was copied, and lets other failures through', async () => {
+    const w = await source();
+    const part = await carried(w, false);
+    const refusing = new AccountsClone({
+      directory: {
+        transact: async () => {
+          throw new LoginEntryError('invalid_change', 'the store is full');
+        },
+      } as never,
+    });
+    const crashing = new AccountsClone({
+      directory: {
+        transact: async () => {
+          throw new TypeError('boom');
+        },
+      } as never,
+    });
+
+    should(await refusal(refusing.file(part, { ids: ['GITHUB'], seeds: false }))).equal('accounts_refused');
+    should(await crashing.file(part, { ids: ['GITHUB'], seeds: false }).catch((error: unknown) => error)).be.instanceOf(
+      TypeError,
+    );
   });
 
   it('refuses to copy out when this machine cannot open values', async () => {

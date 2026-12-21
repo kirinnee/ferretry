@@ -1022,6 +1022,23 @@ describe('copying accounts with the secrets', () => {
     }
   });
 
+  it('records a copy of secrets alone with no accounts in it, and refuses an accounts part whose nonce is not a nonce', async () => {
+    const records: CloneAuditRecord[] = [];
+    const { source, target, offer } = await withAccounts({ audit: record => records.push(record) });
+    const plain = await source.exports.seal(offer.importId, { offer, names: named('API_KEY') });
+    await target.imports.complete(offer.importId, plain.bundle);
+    should(records.map(record => record.accounts)).deepEqual([undefined, undefined]);
+
+    const second = await withAccounts();
+    const { bundle } = await second.source.exports.seal(second.offer.importId, {
+      offer: second.offer,
+      names: named('API_KEY'),
+      accounts: ASK,
+    });
+    const bad = { ...bundle, accounts: { ...(bundle.accounts as NonNullable<typeof bundle.accounts>), nonce: '!!' } };
+    should(await refusal(second.target.imports.complete(second.offer.importId, bad))).equal('bundle_invalid');
+  });
+
   it('records the import id, the accounts by handle and counts on both machines: never a value', async () => {
     const records: CloneAuditRecord[] = [];
     const { source, target, offer } = await withAccounts({ audit: record => records.push(record) });
