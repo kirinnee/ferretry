@@ -1395,3 +1395,150 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
     expect((await service.change(SELF, 'f1', { effort: 'high' }, 'r2')).outcome).toBe('applied');
   });
 });
+
+/**
+ * REDESIGN RED TESTS (review round 10). Each of these failed on fc42eaa19d: the request had three owners and was driven by
+ * edges, so an edge that fell in the wrong place was lost, and a stop was only noticed by the path that happened to look.
+ */
+describe('FerretSettingsService: round 10, the holes an edge-triggered queue left', () => {
+  /** A clock the test moves: `sleep` resolves only when time is advanced past it. */
+  class FakeClock {
+    now = 0;
+    readonly #timers: Array<{ at: number; wake: () => void }> = [];
+    readonly sleep = async (ms: number): Promise<void> =>
+      await new Promise<void>(resolve => {
+        this.#timers.push({ at: this.now + ms, wake: resolve });
+      });
+
+    async advance(ms: number): Promise<void> {
+      const target = this.now + ms;
+      for (;;) {
+        await new Promise(resolve => setImmediate(resolve));
+        const due = this.#timers.filter(timer => timer.at <= target).sort((a, b) => a.at - b.at)[0];
+        if (due === undefined) break;
+        this.#timers.splice(this.#timers.indexOf(due), 1);
+        this.now = due.at;
+        due.wake();
+      }
+      this.now = target;
+      await new Promise(resolve => setImmediate(resolve));
+    }
+  }
+
+  const latch = () => {
+    let release: () => void = () => undefined;
+    const open = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let entered: () => void = () => undefined;
+    const reached = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    return { open, release, entered, reached };
+  };
+
+  const heard = async (work: Promise<unknown>): Promise<unknown> =>
+    await work.then(
+      value => value,
+      (error: unknown) => error,
+    );
+
+  it('r10 #1: an idle event that fell during admission is not the only chance: a timer applies it with no further events', async () => {
+    // Arrange — the ferret is idle already; its idle event fires while the harness check is blocked; then the pane answers
+    // busy twice (the prompt is not up yet) and is ok afterwards. No other event ever arrives.
+    const rig = new Rig();
+    const clock = new FakeClock();
+    const service = new FerretSettingsService({ ...rig.ports(), sleep: clock.sleep });
+    const gate = latch();
+    rig.onCheck = async () => {
+      rig.onCheck = undefined;
+      void service.observed({ ferret: SELF, state: 'idle' });
+      gate.entered();
+      await gate.open;
+    };
+    rig.busyFor = 2;
+    const call = service.change(SELF, 'f1', { effort: 'high' }, 'r1');
+    await gate.reached;
+    gate.release();
+
+    // Act
+    const receipt = await call;
+    for (let minute = 0; minute < 3; minute += 1) await clock.advance(30_000);
+
+    // Assert
+    expect(receipt.outcome).toBe('queued');
+    expect(rig.controlled.map(c => c.request)).toEqual([{ action: 'effort', effort: 'high' }]);
+    expect(rig.rows().map(row => row.event)).toEqual(['control.settings_applied']);
+  });
+
+  it('r10 #2a: a stop that lands during admission ends the request: STOPPED, nothing held, nobody told', async () => {
+    // Arrange — a ferret asks for fast on (held for the owner); it stops while the harness check is blocked.
+    const rig = new Rig();
+    const service = new FerretSettingsService(rig.ports());
+    const gate = latch();
+    rig.onCheck = async () => {
+      gate.entered();
+      await gate.open;
+    };
+    const call = heard(service.change(SELF, 'f1', { fast: true }, 'r1'));
+    await gate.reached;
+    await service.dropped(SELF);
+    gate.release();
+
+    // Act
+    const outcome = await call;
+
+    // Assert
+    expect(outcome).toBeInstanceOf(RuntimeControlError);
+    expect((outcome as Error).message).toContain('stopped');
+    expect(rig.held).toEqual([]);
+  });
+
+  it('r10 #2b: a stop while step 0 is being typed: step 0 completes, step 1 is never sent, the caller hears STOPPED', async () => {
+    // Arrange — Claude takes the model and the effort as two controls; the ferret stops while the first is typed.
+    const rig = new Rig();
+    rig.combine = false;
+    const service = new FerretSettingsService(rig.ports());
+    const gate = latch();
+    rig.onControl = async () => {
+      rig.onControl = undefined;
+      gate.entered();
+      await gate.open;
+    };
+    const call = heard(service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1'));
+    await gate.reached;
+    await service.dropped(SELF);
+    gate.release();
+
+    // Act
+    const outcome = await call;
+
+    // Assert
+    expect(rig.controlled.map(c => c.request.action)).toEqual(['model']);
+    expect(outcome).toBeInstanceOf(RuntimeControlError);
+    expect((outcome as Error).message).toContain('stopped');
+  });
+
+  it('r10 #2c: step 0 ok, the ferret stops before step 1: no further control is sent, and nothing says applied', async () => {
+    // Arrange — the stop lands in the look at the confirmation dialog that follows the model switch.
+    const rig = new Rig();
+    rig.combine = false;
+    let service: FerretSettingsService;
+    service = new FerretSettingsService({
+      ...rig.ports(),
+      sleep: async () => {
+        await service.dropped(SELF);
+      },
+    });
+
+    // Act
+    const outcome = await heard(service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1'));
+
+    // Assert
+    expect(rig.controlled.map(c => c.request.action)).toEqual(['model']);
+    expect(outcome).toBeInstanceOf(RuntimeControlError);
+    expect(rig.rows().some(row => row.event === 'control.settings_applied' && row.data.change.effort === 'low')).toBe(
+      false,
+    );
+  });
+});
