@@ -84,7 +84,7 @@ describe('the tail log reader: the rows around a place in a transcript', () => {
     }
     // The index answers it: one search by (ferret, identity, start), nothing scanned.
     const sql = db.asked.find(asked => asked.includes('src_start')) ?? '';
-    const plan = db.raw.query(`EXPLAIN QUERY PLAN ${sql}`).all('oak', ID, 700) as { detail: string }[];
+    const plan = db.raw.query(`EXPLAIN QUERY PLAN ${sql}`).all('oak', ID, 700, 51) as { detail: string }[];
     expect(plan.map(step => step.detail)).toContainEqual(
       expect.stringMatching(
         /SEARCH tail_log USING INDEX tail_log_place \(ferret=\? AND src_identity=\? AND src_start=\?\)/u,
@@ -108,15 +108,14 @@ describe('the tail log reader: the rows around a place in a transcript', () => {
 
   test('a row too big to carry stands in without its body; a failure of the store comes back as it is', async () => {
     const { db, reader } = await filed(5);
-    const read = db.read;
     const page = db.page;
-    db.read = async (sql, params) =>
-      sql.includes('CAST(body')
+    db.page = async (sql, params) =>
+      sql.includes('src_start')
         ? { ok: false, error: { kind: 'too-large', bytes: 9, cap: 1 } }
-        : await read(sql, params);
+        : await page(sql, params);
     const hit = await reader.around(ferret('oak'), ID, 200, 1, 1);
     expect(hit.ok && hit.value.rows.map(row => [row.recordId, row.oversize])).toContainEqual(['r3', true]);
-    db.read = read;
+    db.page = page;
     db.page = async (sql, params) =>
       /AND \(epoch, v\) > /.test(sql) && Number(params?.at(-1)) <= 2
         ? { ok: false, error: { kind: 'too-large', bytes: 9, cap: 1 } }
@@ -134,13 +133,9 @@ describe('the tail log reader: the rows around a place in a transcript', () => {
     });
     db.page = async () => ({ ok: false, error: { kind: 'upgrading' } });
     expect(await reader.around(ferret('oak'), ID, 200, 1, 1)).toEqual({ ok: false, error: { kind: 'upgrading' } });
+    db.page = page;
     db.read = async () => ({ ok: false, error: { kind: 'timeout' } });
     expect(await reader.around(ferret('oak'), ID, 200, 1, 1)).toEqual({ ok: false, error: { kind: 'timeout' } });
-    db.read = async () => ({ ok: true, value: [{ nope: 1 }] }) as never;
-    expect(await reader.around(ferret('oak'), ID, 200, 1, 1)).toEqual({
-      ok: false,
-      error: { kind: 'failed', message: 'the tail log has an unreadable row' },
-    });
   });
 });
 

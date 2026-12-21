@@ -116,7 +116,12 @@ describe('log history joined with the shared sync store', () => {
     const history = new ConversationHistory({
       page: async () => {
         calls++;
-        return page([calls > 10 ? 'a' : `bridge-${calls}`], calls < 12 ? `1.${100 - calls}` : null);
+        // Each backward page advances in log version; the last one reaches the held prefix.
+        const seqs = calls > 10 ? Array.from({ length: 15 }, (_, i) => 97 + i) : [122 - calls];
+        return {
+          ...page([], calls > 10 ? null : `1.${122 - calls}`),
+          rows: seqs.map(seq => ({ ...row(seq === 97 ? 'a' : `bridge-${seq}`), version: { epoch: 1, seq } })),
+        };
       },
     });
     history.accept(view(['a']));

@@ -19,6 +19,19 @@ describe('conversation manifest', () => {
   test('conversation log snapshots are held by Device Sync; no old page body is held by a route', () => {
     expect(routes.filter(route => route.keep === true)).toEqual([]);
   });
+  test('scroll back: the three old-row reads are fleet.use reads under the secrets guard, held nowhere on the device', () => {
+    const back = routes.filter(route => /\/conversation-(rows|around)/.test(route.path));
+    expect(back.map(route => route.key).sort()).toEqual([
+      'GET /v1/ferrets/:ferretId/conversation-around',
+      'GET /v1/ferrets/:ferretId/conversation-rows',
+      'GET /v1/ferrets/:ferretId/conversation-rows/:recordId',
+    ]);
+    for (const route of back) {
+      expect(route.guard).toBe('secrets');
+      expect(route.capability).toBeDefined();
+      expect(route.noStore).toBe(true);
+    }
+  });
   test('no route keeps the old session or import spelling', () => {
     for (const route of [...routes, ...manifest.actions.sockets])
       expect(route.path).not.toMatch(/\/v1\/sessions\/|\/v1\/imports\//);

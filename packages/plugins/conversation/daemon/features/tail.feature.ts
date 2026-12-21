@@ -28,6 +28,7 @@ export default {
       sentence: 'The Tail is not wired yet, so older rows cannot be read now. Try again in a moment.',
     } as const;
     const older = olderRoutes({
+      redaction: f.kernel.redaction,
       reads: {
         page: async (ferret, before, max) => (await f.ferrets.tailPage?.(ferret as FerretId, before, max)) ?? absent,
         record: async (ferret, recordId) => (await f.ferrets.tailRecord?.(ferret as FerretId, recordId)) ?? absent,
@@ -41,6 +42,13 @@ export default {
       },
     });
     return {
+      // These routes build their answer inside their own redaction read and mask BEFORE they clip and count it (the composition's
+      // mask comes after the handler, when a cut has already fallen where it fell and the budget is already spent).
+      scrubsItsOwnBody: [
+        'GET /v1/ferrets/:ferretId/conversation-rows',
+        'GET /v1/ferrets/:ferretId/conversation-around',
+        'GET /v1/ferrets/:ferretId/conversation-rows/:recordId',
+      ],
       routes: {
         'GET /v1/ferrets/:ferretId/conversation-rows': older.rows,
         'GET /v1/ferrets/:ferretId/conversation-around': older.around,

@@ -147,9 +147,21 @@ export const draftCovers = (
 ): TranscriptEntry | undefined => {
   const prefix = normalizeForCover(draft.text).slice(0, COVER_PREFIX_CHARS);
   if (prefix === '') return undefined;
-  const lastOpening = entries.findLastIndex(entry => opensTurn(entry, before));
+  const openedBeforeDraft = (entry: TranscriptEntry): boolean => {
+    const after = draft.after,
+      version = entry.version;
+    if (after === undefined) return true;
+    return version === undefined
+      ? before.has(entry.id)
+      : version.epoch < after.epoch || (version.epoch === after.epoch && version.seq <= after.seq);
+  };
+  const lastOpening = entries.findLastIndex(entry => opensTurn(entry, before) && openedBeforeDraft(entry));
+  const nextOpening =
+    draft.after === undefined
+      ? -1
+      : entries.findIndex((entry, index) => index > lastOpening && opensTurn(entry, before));
   return entries
-    .slice(lastOpening + 1)
+    .slice(lastOpening + 1, nextOpening < 0 ? undefined : nextOpening)
     .find(
       entry =>
         entry.kind === 'assistant' &&
@@ -166,6 +178,18 @@ export const draftCovers = (
 /** Is the draft still worth drawing at `now` (an ended one lingers {@link DRAFT_LINGER_MS}) and has no newer turn opened since it ended? */
 const drawable = (entries: readonly TranscriptEntry[], draft: HeldDraft, note: DraftNote, now: number): boolean => {
   if (draft.endedAt !== undefined && now - draft.endedAt >= DRAFT_LINGER_MS) return false;
+  const after = draft.after;
+  if (
+    draft.ended === true &&
+    after !== undefined &&
+    entries.some(
+      entry =>
+        entry.kind === 'assistant' &&
+        entry.version !== undefined &&
+        (entry.version.epoch > after.epoch || (entry.version.epoch === after.epoch && entry.version.seq > after.seq)),
+    )
+  )
+    return false;
   // An ended draft that no message covered is dropped when a newer turn-opening row appears: the turn moved on. The rows
   // are compared by id against what the chat held when the draft ended — never the daemon's clock against this device's.
   const atEnd = note.rowsAtEnd;

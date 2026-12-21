@@ -3,6 +3,7 @@ import type { ChatLogRow } from './conversation-rows.ts';
 export type BodyReadState =
   | { readonly kind: 'loading' }
   | { readonly kind: 'failed'; readonly reason: string }
+  | { readonly kind: 'limited' }
   | { readonly kind: 'shortened'; readonly length: number };
 interface WholeAnswer {
   readonly row: ChatLogRow;
@@ -18,6 +19,7 @@ const sameVersion = (a: ChatLogRow, b: ChatLogRow): boolean =>
 export class ConversationBodies {
   readonly #listeners = new Set<() => void>();
   readonly #pending = new Map<string, Promise<void>>();
+  readonly #owners = new Map<string, Set<symbol | undefined>>();
   #view: BodiesView = { records: new Map(), states: new Map() };
   #generation = 0;
   #stopped = false;
@@ -45,8 +47,11 @@ export class ConversationBodies {
       return full !== undefined && sameVersion(full, row) ? full : row;
     });
   }
-  load(row: ChatLogRow): Promise<void> {
+  load(row: ChatLogRow, owner?: symbol): Promise<void> {
     if (this.#stopped) return Promise.resolve();
+    const owners = this.#owners.get(row.id) ?? new Set<symbol | undefined>();
+    owners.add(owner);
+    this.#owners.set(row.id, owners);
     const full = this.#view.records.get(row.id);
     if (full !== undefined && sameVersion(row, full)) return Promise.resolve();
     const key = JSON.stringify([row.id, row.version]);
@@ -84,6 +89,7 @@ export class ConversationBodies {
         states.delete(row.id);
         const length = answer.row.clippedFrom;
         if (length !== undefined) states.set(row.id, { kind: 'shortened', length });
+        if (answer.row.shortened === true) states.set(row.id, { kind: 'limited' });
         this.#say(records, states);
       })
       .catch((reason: unknown) => {
@@ -97,7 +103,11 @@ export class ConversationBodies {
           );
       });
   }
-  cancel(id: string): void {
+  cancel(id: string, owner?: symbol): void {
+    const owners = this.#owners.get(id);
+    owners?.delete(owner);
+    if (owners !== undefined && owners.size > 0) return;
+    this.#owners.delete(id);
     for (let index = this.#queue.length - 1; index >= 0; index--) {
       const task = this.#queue[index]!;
       if (task.row.id !== id) continue;
@@ -116,6 +126,7 @@ export class ConversationBodies {
     this.#stopped = true;
     this.#generation += 1;
     this.#pending.clear();
+    this.#owners.clear();
     for (const task of this.#queue.splice(0)) task.done();
   }
 }

@@ -28,13 +28,38 @@ export const ChatLogRowSchema = z.strictObject({
   by: RecordFieldsSchema.shape.by,
   clippedFrom: RecordFieldsSchema.shape.clipped,
   clipped: z.literal(true).optional(),
+  shortened: z.literal(true).optional(),
   omitted: count.optional(),
   reason: z.enum(['reconnect', 'too-large', 'source-rotated', 'unreadable']).optional(),
   filledBy: z.string().optional(),
 });
-export type ChatLogRow = z.infer<typeof ChatLogRowSchema>;
+type RowVersion = z.infer<typeof ChatLogRowSchema.shape.version>;
+export type ChatLogRow = z.infer<typeof ChatLogRowSchema> & {
+  /** App-only proof retained independently of the placeholder's display fields. Never accepted from the wire. */
+  readonly damaged?: { readonly id?: string; readonly version?: RowVersion };
+};
+export const rowCoordinates = (row: ChatLogRow): { readonly id?: string; readonly version?: RowVersion } =>
+  row.damaged ?? { id: row.id, version: row.version };
+
+/** Skip wholly unproved placeholders and use a durable id, otherwise a proved log version. */
+export function conversationCursor(rows: readonly ChatLogRow[], direction: 'before' | 'after') {
+  for (
+    let i = direction === 'before' ? 0 : rows.length - 1;
+    i >= 0 && i < rows.length;
+    i += direction === 'before' ? 1 : -1
+  ) {
+    const place = rowCoordinates(rows[i]!);
+    if (place.id !== undefined) return direction === 'before' ? { beforeId: place.id } : { afterId: place.id };
+    if (place.version !== undefined) {
+      const cursor = `${place.version.epoch}.${place.version.seq}`;
+      return direction === 'before' ? { before: cursor } : { after: cursor };
+    }
+  }
+  return undefined;
+}
 // Sync documents and pages are immutable. Unchanged records need no second schema walk on each append.
 const provedRows = new WeakMap<object, ChatLogRow>();
+let unknownGap = 0;
 
 /** A bad record keeps its position as a gap; only an unreadable document refuses the whole view. */
 export function readConversationRows(value: unknown): readonly ChatLogRow[] | undefined {
@@ -47,13 +72,24 @@ export function readConversationRows(value: unknown): readonly ChatLogRow[] | un
       provedRows.set(raw as object, parsed.data);
       return parsed.data;
     }
-    const place = z.object({ id: z.string().min(1), version: ChatLogRowSchema.shape.version }).safeParse(raw);
-    return {
-      id: place.success ? place.data.id : `gap:unreadable:${index}`,
+    const identity = z.object({ id: z.string().min(1) }).safeParse(raw);
+    const place = z.object({ version: ChatLogRowSchema.shape.version }).safeParse(raw);
+    const gap: ChatLogRow = {
+      id: identity.success
+        ? identity.data.id
+        : place.success
+          ? `gap:unreadable:${place.data.version.epoch}.${place.data.version.seq}`
+          : `gap:unreadable:unknown:${unknownGap++}`,
       version: place.success ? place.data.version : { epoch: 0, seq: index },
       kind: 'gap',
       reason: 'unreadable',
+      damaged: {
+        ...(identity.success ? { id: identity.data.id } : {}),
+        ...(place.success ? { version: place.data.version } : {}),
+      },
     };
+    if (raw !== null && typeof raw === 'object') provedRows.set(raw, gap);
+    return gap;
   });
 }
 
@@ -116,7 +152,7 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
       id: row.id,
       text,
       version: row.version,
-      ...(row.clipped === true || row.clippedFrom !== undefined ? { rest: row.id } : {}),
+      ...(row.clipped === true || row.shortened === true || row.clippedFrom !== undefined ? { rest: row.id } : {}),
       ...(row.source?.identity === undefined ? {} : { sourceIdentity: row.source.identity }),
       ...at,
       ...offset,
@@ -134,7 +170,7 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
         if (pointer !== undefined && !isHandoffRead({ use }, pointer)) pointer = undefined;
         const call: MutableCall = {
           key: row.id,
-          ...(row.clipped === true || row.clippedFrom !== undefined ? { rest: row.id } : {}),
+          ...(row.clipped === true || row.shortened === true || row.clippedFrom !== undefined ? { rest: row.id } : {}),
           use,
           ...(id === undefined ? {} : { callId: id }),
           ...(row.at === undefined ? {} : { ts: row.at }),
@@ -150,7 +186,11 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
           text,
           ...(row.failed === true ? { isError: true } : {}),
           ...(row.images === undefined ? {} : { images: imagesOf(row) }),
-          ...(row.omitted === undefined ? {} : { omitted: row.omitted, recordId: row.id }),
+          ...(row.omitted === undefined
+            ? row.shortened === true
+              ? { recordId: row.id }
+              : {}
+            : { omitted: row.omitted, recordId: row.id }),
         };
         if (call !== undefined) {
           if (!metadataOnly) call.result = result;

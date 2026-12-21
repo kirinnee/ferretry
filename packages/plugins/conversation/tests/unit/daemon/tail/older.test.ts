@@ -2,14 +2,25 @@ import { describe, expect, test } from 'bun:test';
 import type { TailOlderResult, TailPageView, TailRecordView } from '@ferretry/core-ferrets/contract';
 import { jsonBytes, ROW_MAX_BYTES } from '../../../../daemon/lib/tail/rows.ts';
 import {
-  afterOf,
-  aroundOf,
+  afterOf as maskedAfterOf,
+  aroundOf as maskedAroundOf,
   OLDER_PAGE_BYTES,
-  olderOf,
-  wholeOf,
+  olderOf as maskedOlderOf,
+  wholeOf as maskedWholeOf,
   type OlderDeps,
+  type StoredMasks,
 } from '../../../../daemon/lib/tail/older.ts';
 import { record } from './support.ts';
+
+/** No secret is known: these tests are about paging, and the masks have their own file (older-masked.test.ts). */
+const NO_MASKS: StoredMasks = { text: async text => text, heldBack: () => 0 };
+const olderOf = (deps: OlderDeps, ferret: string, query: Parameters<typeof maskedOlderOf>[2]) =>
+  maskedOlderOf(deps, ferret, query, NO_MASKS);
+const afterOf = (deps: OlderDeps, ferret: string, query: Parameters<typeof maskedAfterOf>[2]) =>
+  maskedAfterOf(deps, ferret, query, NO_MASKS);
+const aroundOf = (deps: OlderDeps, ferret: string, query: Parameters<typeof maskedAroundOf>[2]) =>
+  maskedAroundOf(deps, ferret, query, NO_MASKS);
+const wholeOf = (deps: OlderDeps, ferret: string, recordId: string) => maskedWholeOf(deps, ferret, recordId, NO_MASKS);
 
 const seqs = (rows: readonly { readonly [key: string]: unknown }[]): unknown[] => rows.map(row => row.id);
 

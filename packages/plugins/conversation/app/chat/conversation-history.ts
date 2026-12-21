@@ -1,7 +1,7 @@
 import type { ObjectView } from '@ferretry/app';
 import type { ReadPress } from '@ferretry/app/ui';
 import type { ChatLogRow } from './conversation-rows.ts';
-import { readConversationRows } from './conversation-rows.ts';
+import { conversationCursor, readConversationRows, rowCoordinates } from './conversation-rows.ts';
 import { insertConversationPiece } from './conversation-pieces.ts';
 
 export interface ConversationPage {
@@ -41,16 +41,9 @@ export interface ConversationHistoryView {
 }
 
 interface Hole {
-  query: ConversationQuery;
+  query: ConversationQuery | undefined;
   readonly direction?: 'down';
   pending?: Promise<void>;
-}
-
-/** Join only on durable record ids, keeping the first place and the latest description. */
-function join(...pages: readonly (readonly ChatLogRow[])[]): readonly ChatLogRow[] {
-  const rows = new Map<string, ChatLogRow>();
-  for (const page of pages) for (const row of page) rows.set(row.id, row);
-  return [...rows.values()];
 }
 
 /** History lives beside the shared sync object, never in its cache or its resume version. */
@@ -98,12 +91,15 @@ export class ConversationHistory {
     };
   }
 
-  #insert(rows: readonly ChatLogRow[]): Pick<ConversationHistoryView, 'rows' | 'holes'> {
+  #insert(rows: readonly ChatLogRow[], live = false): Pick<ConversationHistoryView, 'rows' | 'holes'> {
     const inserted = insertConversationPiece(this.#view.rows, new Set(this.#holes.keys()), rows);
     const holes = new Map<string, ConversationHoleState>();
     const next = new Map<string, Hole>();
     for (const gap of inserted.holes) {
-      next.set(gap.row.id, this.#holes.get(gap.row.id) ?? { query: { afterId: gap.afterId }, direction: 'down' });
+      next.set(
+        gap.row.id,
+        this.#holes.get(gap.row.id) ?? (live ? { query: gap.before } : { query: gap.after, direction: 'down' }),
+      );
       holes.set(gap.row.id, this.#view.holes.get(gap.row.id) ?? { loading: false });
     }
     this.#holes.clear();
@@ -142,33 +138,17 @@ export class ConversationHistory {
       this.#say({ status: 'unreadable', error: 'Transcript: the conversation log could not be read.' });
       return;
     }
-    const before = this.#view.rows;
-    const incoming = new Set(rows.map(row => row.id));
-    const overlap = before.findIndex(row => incoming.has(row.id));
-    let joined: readonly ChatLogRow[];
-    if (before.length === 0 || rows.length === 0) joined = rows;
-    // By definition no incoming id occurs before the first overlap: that settled prefix is disjoint.
-    else if (overlap >= 0) joined = overlap === 0 ? rows : [...before.slice(0, overlap), ...rows];
-    else {
-      const gap: ChatLogRow = {
-        id: `gap:reconnect:${object.version?.epoch}:${object.version?.seq}`,
-        version: object.version ?? { epoch: 0, seq: 0 },
-        kind: 'gap',
-        reason: 'reconnect',
-      };
-      joined = join(before, [gap], rows);
-      const first = rows[0];
-      if (first !== undefined) this.#holes.set(gap.id, { query: { beforeId: first.id } });
-    }
+    const previousHoles = new Set(this.#holes.keys());
+    const inserted = this.#insert(rows, true);
     const history = this.#view.history === 'unavailable' ? (object.more ? 'more' : 'start') : this.#view.history;
     this.#say({
-      rows: joined,
+      ...inserted,
       status: object.status,
       heldAt: object.status === 'live' ? undefined : object.asOf,
       history,
     });
     for (const [id, hole] of this.#holes)
-      if (!this.#view.holes.has(id) && hole.pending === undefined) void this.fillGap(id);
+      if (!previousHoles.has(id) && hole.pending === undefined) void this.fillGap(id);
   }
 
   readonly fillGap = (id: string, press?: ReadPress): Promise<void> => {
@@ -186,39 +166,42 @@ export class ConversationHistory {
     const generation = this.#generation;
     try {
       for (let count = 0; count < 10; count++) {
+        if (hole.query === undefined) throw new Error('This gap has no proved log position to read from.');
         const page = await this.deps.page(hole.query, press);
         if (this.#stopped || generation !== this.#generation) return;
         if (page.head !== null && this.#epoch !== undefined && page.head.epoch !== this.#epoch)
           throw new Error('The conversation log changed while the gap was loading.');
-        const at = this.#view.rows.findIndex(row => row.id === id);
-        if (at < 0) return;
-        const left = this.#view.rows.slice(0, at);
-        const incoming = new Set(page.rows.map(row => row.id));
-        const right = this.#view.rows.slice(at + 1);
+        if (!this.#holes.has(id)) return;
         const down = hole.direction === 'down';
-        const overlap = (down ? right : left).findIndex(row => incoming.has(row.id));
-        if (overlap >= 0) {
-          this.#holes.delete(id);
-          const holes = new Map(this.#view.holes);
-          holes.delete(id);
-          this.#say({
-            rows: down ? join(left, page.rows, right.slice(overlap)) : join(left.slice(0, overlap), page.rows, right),
-            holes,
-          });
-          return;
+        const previous = down ? hole.query.after : hole.query.before;
+        const anchorId = down ? hole.query.afterId : hole.query.beforeId;
+        const anchorRow = this.#view.rows.find(row => row.id === anchorId);
+        const anchor = anchorRow === undefined ? undefined : rowCoordinates(anchorRow).version;
+        this.#say(this.#insert(page.rows));
+        if (!this.#holes.has(id)) return;
+        // A byte-limited page may report head before sync's known right boundary.
+        // Keep its last advancing cursor even when this automatic burst ends.
+        const boundary = conversationCursor(page.rows, down ? 'after' : 'before');
+        const boundaryRow = (down ? [...page.rows].reverse() : page.rows).find(
+          row => rowCoordinates(row).version !== undefined,
+        );
+        const version = boundaryRow === undefined ? undefined : rowCoordinates(boundaryRow).version;
+        const next = page.next ?? (version === undefined ? null : `${version.epoch}.${version.seq}`);
+        if (next !== null) {
+          const [epoch = 0, seq = 0] = next.split('.').map(Number);
+          const [oldEpoch, oldSeq] =
+            previous === undefined ? [anchor?.epoch, anchor?.seq] : previous.split('.').map(Number);
+          const change = oldEpoch === undefined || oldSeq === undefined ? undefined : epoch - oldEpoch || seq - oldSeq;
+          if (change !== undefined && (down ? change <= 0 : change >= 0))
+            throw new Error('The conversation page did not advance.');
+          hole.query = down ? { after: next } : { before: next };
+        } else if (boundary !== undefined) {
+          hole.query = boundary;
         }
-        this.#say({
-          rows: down
-            ? join(left, page.rows, [this.#view.rows[at]!], right)
-            : join(left, [this.#view.rows[at]!], page.rows, right),
-        });
         if (page.below !== 'more' || page.next === null) return;
-        if ((down ? hole.query.after : hole.query.before) === page.next)
-          throw new Error('The conversation page did not advance.');
-        hole.query = down ? { after: page.next } : { before: page.next };
       }
     } catch (reason) {
-      if (!this.#stopped && generation === this.#generation)
+      if (!this.#stopped && generation === this.#generation && this.#holes.has(id))
         this.#say({
           holes: new Map(this.#view.holes).set(id, {
             loading: false,
@@ -235,7 +218,8 @@ export class ConversationHistory {
     if (this.#pending !== undefined) return this.#pending;
     if (this.#stopped || this.#view.history === 'start' || this.#view.history === 'gone') return Promise.resolve();
     const first = this.#view.rows[0];
-    const query = this.#cursor ?? (first === undefined ? {} : { beforeId: first.id });
+    const query = this.#cursor ?? conversationCursor(this.#view.rows, 'before') ?? {};
+    const previousHistory = this.#view.history;
     const generation = this.#generation;
     this.#say({ history: 'loading', error: null });
     this.#pending = this.deps
@@ -245,10 +229,17 @@ export class ConversationHistory {
         if (page.head !== null && this.#epoch !== undefined && page.head.epoch !== this.#epoch)
           throw new Error('The conversation log changed while older rows were loading.');
         const sameAnchor = this.#view.rows[0]?.id === first?.id;
-        if (sameAnchor) this.#cursor = page.next === null ? undefined : { before: page.next };
+        const inserted = this.#insert(page.rows);
+        const extendsStart = page.rows.some(row => row.id === inserted.rows[0]?.id);
+        if (sameAnchor || extendsStart) this.#cursor = page.next === null ? undefined : { before: page.next };
         this.#say({
-          ...this.#insert(page.rows),
-          ...(sameAnchor ? { history: page.below } : {}),
+          ...inserted,
+          history:
+            sameAnchor || extendsStart
+              ? page.below
+              : this.#view.history === 'loading'
+                ? previousHistory
+                : this.#view.history,
           error: null,
           ...(this.#view.status === 'gone' ? { status: 'live' as const } : {}),
         });

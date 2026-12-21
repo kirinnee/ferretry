@@ -112,7 +112,11 @@ export interface ConversationRowToolCall {
   /** ISO instant the call started, when known. */
   readonly ts?: string;
   /** What came back, once it has: the answer's text (cut at {@link ROW_TOOL_TEXT_LIMIT} characters) and whether it failed. */
-  readonly result?: { readonly text: string; readonly isError?: boolean };
+  readonly result?: { readonly text: string; readonly isError?: boolean; readonly omitted?: number };
+  /** Ask for this result's full masked record through the chat's bounded body queue while mounted. */
+  readonly loadResult?: () => Promise<void>;
+  /** Release a queued read when the consumer leaves the view. */
+  readonly cancelResult?: () => void;
 }
 
 /** The most characters of a command's answer a slot is handed; a longer answer is cut. */
