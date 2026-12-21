@@ -23,6 +23,7 @@ panels:
       ferret-warden,
       mcp-servers,
       helpers,
+      pack,
       skills,
       instructions,
       ferret-info,

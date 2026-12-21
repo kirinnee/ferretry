@@ -1,5 +1,5 @@
 /** A single thin row: one tab for each open instance and + for opening another. */
-import { LayoutGrid, Plus, X } from 'lucide-react';
+import { LayoutGrid, Maximize2, Minimize2, Plus, X } from 'lucide-react';
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 import { ContextMenu, type ContextMenuItem } from '../ui/context-menu.tsx';
 import { useInputModality } from '../ui/hooks/use-input-modality.ts';
@@ -19,6 +19,8 @@ export interface SideTabRowProps {
   readonly label?: string;
   /** A phone: a button beside + opens every tab as a grid of cards. */
   readonly grid?: boolean;
+  /** Wide screens: the button that gives the column the whole row ("Expand") and takes it back ("Back to chat"). */
+  readonly expand?: { readonly expanded: boolean; readonly onToggle: () => void };
 }
 export function SideTabRow({
   rowId,
@@ -30,6 +32,7 @@ export function SideTabRow({
   onChoose,
   label = 'Side panel tabs',
   grid = false,
+  expand,
 }: SideTabRowProps) {
   const chips = useRef(new Map<string, HTMLButtonElement>());
   const pills = useRef(new Map<string, HTMLDivElement>());
@@ -194,6 +197,18 @@ export function SideTabRow({
             }}
           >
             <Plus size={14} aria-hidden="true" />
+          </button>
+        )}
+        {expand === undefined ? null : (
+          <button
+            type="button"
+            className="kt-tab shrink-0 !px-2"
+            aria-label={expand.expanded ? 'Back to chat' : 'Expand'}
+            title={expand.expanded ? 'Back to chat (Esc)' : 'Expand'}
+            data-side-expand={expand.expanded ? 'on' : 'off'}
+            onClick={expand.onToggle}
+          >
+            {expand.expanded ? <Minimize2 size={14} aria-hidden="true" /> : <Maximize2 size={14} aria-hidden="true" />}
           </button>
         )}
       </div>

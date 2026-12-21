@@ -413,7 +413,23 @@
 .fy-ferret-row {
   position: relative;
 }
+/* EXPANDED (a row of 720 or more): the side column takes the whole row; the chat and the grab strip stay mounted but are not drawn,
+   so a draft, a scroll position and a stream survive. Below 720 the row is already stacked and has no button (`data-side-expand`). */
+@container ferret-row (min-width: 720px) {
+  .fy-ferret-row[data-side-expanded] > :not(.fy-ferret-side) {
+    display: none;
+  }
+  .fy-ferret-row[data-side-expanded] > .fy-ferret-side {
+    flex: 1 1 auto;
+    width: auto;
+    max-width: none;
+    border-left: 0;
+  }
+}
 @container ferret-row (max-width: 719.98px) {
+  [data-side-expand] {
+    display: none;
+  }
   .fy-ferret-row {
     flex-direction: column;
   }
