@@ -180,12 +180,50 @@ describe('resolveFerretProject: a project that encloses another does not take it
         via: 'repository',
       });
   });
-  it('a work tree of B’s repository inside A’s folder files under A, the answer Pulls and Tools give', () => {
+  it('a work tree of B’s repository inside A’s folder files under B, the answer Pulls, Tools and the Git account give', () => {
     const a = project(FERRETRY_ID, '/w/a');
     const b = project(DOCS_ID, '/w/b', '/w/b/.git');
     should(resolve({ folder: '/w/a/wt', commonDirectory: '/w/b/.git', projects: [a, b] })).deepEqual({
-      projectId: FERRETRY_ID,
-      via: 'path',
+      projectId: DOCS_ID,
+      via: 'repository',
+    });
+  });
+
+  describe('a child started in a hand-made work tree under the parent’s broad project', () => {
+    const a = project(FERRETRY_ID, '/w/a');
+    const b = project(DOCS_ID, '/w/b', '/w/b/.git');
+    const viaParent = (projects: never[], over = {}) =>
+      resolve({ folder: '/w/a/wt', commonDirectory: '/w/b/.git', parentProjectId: FERRETRY_ID, projects, ...over });
+
+    it('files under the repository’s project, not the parent’s home board', () => {
+      should(viaParent([a, b] as never[])).deepEqual({ projectId: DOCS_ID, via: 'repository' });
+    });
+    it('does so when the parent’s own scan lists the checkout', () => {
+      const listing = { ...a, repos: [{ path: 'wt', commonDirectories: ['/w/b/.git'] }] };
+      for (const projects of [
+        [listing, b],
+        [b, listing],
+      ] as never[][])
+        should(viaParent(projects)).deepEqual({ projectId: DOCS_ID, via: 'repository' });
+    });
+    it('does so when the repository is found by a scan of a non-Git container project', () => {
+      const box = { ...project(DOCS_ID, '/w/box'), repos: [{ path: 'demo', commonDirectories: ['/w/box/demo/.git'] }] };
+      should(viaParent([a, box] as never[], { commonDirectory: '/w/box/demo/.git' })).deepEqual({
+        projectId: DOCS_ID,
+        via: 'repository',
+      });
+    });
+    it('keeps the parent’s board for its own repository, in a scratch folder, and with no repository at all', () => {
+      const own = project(FERRETRY_ID, '/w/a', '/w/a/.git');
+      should(viaParent([own, b] as never[], { commonDirectory: '/w/a/.git' })).deepEqual({
+        projectId: FERRETRY_ID,
+        via: 'parent',
+      });
+      should(viaParent([a, b] as never[], { folder: '/tmp/x' })).deepEqual({ projectId: FERRETRY_ID, via: 'parent' });
+      should(viaParent([a, b] as never[], { commonDirectory: null })).deepEqual({
+        projectId: FERRETRY_ID,
+        via: 'parent',
+      });
     });
   });
 });
