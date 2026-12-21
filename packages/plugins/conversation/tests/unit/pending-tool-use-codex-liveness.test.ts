@@ -6,6 +6,7 @@ import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import { CONVERSATION_STATE, ConversationPort } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
 import { memoryStatePort } from '../support/state.ts';
+import { codexLaunchStandIn } from '../support/codex-launch-plugin.ts';
 import { wardenStandIn } from '../support/warden-plugin.ts';
 
 /**
@@ -83,16 +84,9 @@ async function pendingOf(run: Case): Promise<unknown> {
       daemon.build?.({ ...ctx, kernel: { ...ctx.kernel, state: memoryStatePort(CONVERSATION_STATE) } }),
   } as typeof daemon;
   const host = await testHost({
-    plugins: [conversation, wardenStandIn],
+    plugins: [conversation, wardenStandIn, codexLaunchStandIn(async () => await run.launch())],
     clock: fixedClock('2026-11-07T09:00:00Z'),
     fakes: { mailbox: new FakeMailbox(), ferrets, asks: new StubAsksV2() },
-    uses: {
-      codex: {
-        view: async () => undefined,
-        discovery: async () => undefined,
-        recordedLaunch: async () => await run.launch(),
-      },
-    },
   });
   try {
     return await host.provided(ConversationPort, 'warden').pendingToolUse?.(id);

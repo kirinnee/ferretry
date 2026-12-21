@@ -95,6 +95,8 @@ const answer = (
 export const askAnswers = (source: AnswerSource): readonly AskAnswer[] => {
   const resolve = (key: string, label: string, primary: boolean, response?: AnswerResponse): AskAnswer =>
     answer(key, label, primary, false, resolveWith(source, response));
+  // An agenda (or a topic) is answered in its own round, read from its own route: no generic answer stands for it, whoever raised it.
+  if (source.type === 'agenda' || source.type === 'topic') return [];
   if (isMachineAsk(source)) return [resolve('done', source.type === 'notice' ? 'Got it' : 'Done', true)];
   switch (source.type) {
     case 'notice':
@@ -147,6 +149,13 @@ export const askAnswers = (source: AnswerSource): readonly AskAnswer[] => {
       ];
   }
 };
+
+/**
+ * The only kind of ask whose description plugins may change on screen: a notice (open or closed). Every other kind (a question,
+ * an option, a permission, a plan, a review, an input, a reply, a form, or one this app does not know) is drawn as written.
+ */
+export const descriptionTextTarget = (type: string): 'agenda-text' | undefined =>
+  type === 'notice' ? 'agenda-text' : undefined;
 
 /** Whether a body carries the owner's words: a note, or any response (an answer to a prompt is its words). */
 export const carriesWords = (body: AnswerBody): boolean =>

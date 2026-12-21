@@ -1,7 +1,10 @@
+import { fileFingerprint } from '../../../tail/lib/cursor.ts';
 import { describe, expect, it } from 'bun:test';
 import type { TranslatorOutput } from '@ferretry/core-ferrets/contract';
 import { codexTailImplementation } from '../../../tail/index.ts';
 import { AT, bytesOf, event, fixtureBytes, item, line, read, translator, turnOf } from './support.ts';
+
+const positional = (offset: number): string => `codex:${fileFingerprint('/demo/rollout-a.jsonl')}:${offset}`;
 
 const VERSIONS = ['0.145.0', '0.170.0'] as const;
 const turnA = (version: string): string => `0000demo-${version.replaceAll('.', '')}-turn-a`;
@@ -24,7 +27,7 @@ describe('Codex rollout: what a turn becomes', () => {
       const bytes = fixtureBytes(version, 'plain-turn');
       const out = read(bytes);
       const turn = turnA(version);
-      const userId = `codex:${offsetOf(bytes, '"user_message"')}`;
+      const userId = positional(offsetOf(bytes, '"user_message"'));
       expect<unknown>(out.records.map(record => [record.kind, record.text, record.recordId])).toEqual([
         ['turn', 'start', `${turn}:start`],
         ['user', 'Say hello to the demo.', userId],
@@ -275,9 +278,9 @@ describe('Codex rollout: position and torn input', () => {
     const out = read(fixtureBytes('0.170.0', 'tool-turn'), {
       file: '/home/someone/.codex/sessions/2026/12/01/secret-name.jsonl',
     });
-    expect<unknown>(out.cursor).toMatch(/^\{"v":1,"f":"[0-9a-f]{8}","o":\d+,"k":0,"t":null,"p":false\}$/u);
+    expect<unknown>(out.cursor).toMatch(/^\{"v":1,"f":"[0-9a-f]{16}","o":\d+,"k":0,"t":null,"p":false\}$/u);
     const open = read(bytesOf(event('task_started', { turn_id: 'turn-x' })));
-    expect<unknown>(open.cursor).toMatch(/^\{"v":1,"f":"[0-9a-f]{8}","o":\d+,"k":0,"t":"turn-x","p":false\}$/u);
+    expect<unknown>(open.cursor).toMatch(/^\{"v":1,"f":"[0-9a-f]{16}","o":\d+,"k":0,"t":"turn-x","p":false\}$/u);
   });
 
   it('numbers a line with no id of its own by where it begins in the file', () => {
@@ -286,8 +289,8 @@ describe('Codex rollout: position and torn input', () => {
     const first = JSON.stringify(user);
     const out = read(bytesOf(user, reply), { from: 100 });
     expect<unknown>(out.records.map(record => record.recordId)).toEqual([
-      'codex:100',
-      `codex:${100 + first.length + 1}`,
+      positional(100),
+      positional(100 + first.length + 1),
     ]);
   });
 });
@@ -310,8 +313,8 @@ describe('Codex rollout: registers', () => {
   it('works from a boundary with no turn id, and ends a turn by the id it was inside', () => {
     const out = read(bytesOf(event('task_started'), event('task_complete')));
     expect<unknown>(out.records.map(record => [record.recordId, record.turnId])).toEqual([
-      ['codex:0', undefined],
-      [`codex:${JSON.stringify(event('task_started')).length + 1}`, undefined],
+      [positional(0), undefined],
+      [positional(JSON.stringify(event('task_started')).length + 1), undefined],
     ]);
     const named = read(bytesOf(event('task_started', { turn_id: 'turn-y' }), event('task_complete')));
     expect<unknown>(named.records.at(-1)).toMatchObject({ recordId: 'turn-y:end', turnId: 'turn-y' });
@@ -382,7 +385,7 @@ describe('Codex rollout: what a line is', () => {
           { type: 'refusal', text: 'c' },
         ]),
       ).records[0],
-    ).toMatchObject({ kind: 'assistant-text', text: 'a\nb', recordId: 'codex:0' });
+    ).toMatchObject({ kind: 'assistant-text', text: 'a\nb', recordId: positional(0) });
     for (const empty of [[], 'plain string', [{ type: 'output_text', text: '' }], [{ type: 'input_image' }]])
       expect<unknown>(nothing(one(reply(empty)))).toEqual([[], [], []]);
   });
@@ -469,6 +472,6 @@ describe('Codex rollout: other inputs', () => {
   it('is the codex harness, exported as the plugin’s tail half', () => {
     expect<unknown>(translator.harness).toBe('codex');
     expect<unknown>([codexTailImplementation.half, codexTailImplementation.plugin]).toEqual(['tail', 'codex']);
-    expect<unknown>(codexTailImplementation.translator.harness).toBe('codex');
+    expect<unknown>(codexTailImplementation.translator?.harness).toBe('codex');
   });
 });

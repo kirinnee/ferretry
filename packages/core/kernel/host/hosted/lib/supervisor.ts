@@ -115,6 +115,11 @@ export class HostedSupervisor {
 
   /** Starts it (the owner's yes). A parked process gets a clean slate; one already running is left alone. */
   async start(): Promise<void> {
+    this.stopAsked = false;
+    if (this.starting !== undefined) {
+      await this.starting;
+      if (this.stopAsked) return;
+    }
     const ending = this.run;
     if (ending !== undefined && (ending.phase === 'ending' || ending.asked)) {
       // An explicit start replaces an ending run (or one already asked to end: a stop still draining), but cannot overlap the child it is replacing.
@@ -140,6 +145,7 @@ export class HostedSupervisor {
     if (this.starting !== undefined) {
       // Join the probe/spawn before inspecting the live run it may have produced.
       await this.starting;
+      if (!this.stopAsked) return;
     }
     const run = this.run;
     if (run === undefined) {

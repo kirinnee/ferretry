@@ -8,6 +8,7 @@ export type { FreshStepUpContext } from '../../contract/items/index.ts';
 import type { FreshStepUpContext } from '../../contract/items/index.ts';
 /** Today's installer calls, routed to the provider of the named kind. */
 export interface ItemRuntime {
+  mcpUse?(name: string): Promise<import('../../contract/wire/index.ts').RegistryMcpUse>;
   runtimes(): Promise<{ readonly runtimes: readonly RegistryRuntimeTarget[] }>;
   profiles(): Promise<{ readonly profiles: readonly RegistryProfileTarget[] }>;
   storedComponent(kind: 'mcp' | 'skills', name: string): Promise<unknown>;

@@ -94,9 +94,9 @@ test('regression: an uninstalled skill is not still offered an Uninstall when Sk
   const labelled = q('[data-row-from]') !== null;
   const menu = await menuOf(document.body);
   await second.unmount();
-  expect({ labelled, menu: menu.map(label => label?.startsWith('Publish')) }).toEqual({
+  expect({ labelled, menu }).toEqual({
     labelled: false,
-    menu: [true],
+    menu: [expect.stringContaining('Publish'), 'Share…'],
   });
 });
 
@@ -117,7 +117,7 @@ test('regression: a local project copy does not offer to uninstall a different r
   await view.unmount();
   expect({ labelled, menu, deleted }).toEqual({
     labelled: false,
-    menu: [expect.stringContaining('Publish')],
+    menu: [expect.stringContaining('Publish'), 'Share…'],
     deleted: [],
   });
 });
@@ -151,7 +151,7 @@ test('a runtime copy and a project copy of one name each own only their own inst
   expect(q('[data-copy="runtime"] [data-registry-remove-confirm]')?.textContent).toContain(runtime.destination);
   await click(q('[data-copy="runtime"] [data-registry-remove-no]'));
   const otherMenu = await menuOf(q('[data-copy="other"]'));
-  expect(otherMenu).toEqual([expect.stringContaining('Publish')]);
+  expect(otherMenu).toEqual([expect.stringContaining('Publish'), 'Share…']);
   await view.unmount();
   expect(calls.filter(call => call.key.startsWith('DELETE'))).toEqual([]);
 });

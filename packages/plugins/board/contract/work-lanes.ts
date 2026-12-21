@@ -8,7 +8,7 @@
  * Blocked, stalled, failed and the rest are BADGES on a task, never lanes ({@link workBadges}).
  */
 import { z } from 'zod';
-import type { LaneCategory, StoredUntil } from './lanes.ts';
+import type { Lane, LaneCategory, LaneSet, StoredUntil } from './lanes.ts';
 import type { CardStage } from './work/phases.ts';
 import type { WorkBlock } from './work-wire.ts';
 
@@ -48,6 +48,15 @@ export const WORK_LANES: readonly WorkLane[] = [
   { id: 'done', name: 'Done', category: 'closed' },
   { id: 'parked', name: 'Parked', category: 'backlog' },
 ];
+
+/**
+ * THE LANES A PROJECT'S BOARD READS: the lane set's own lanes, then every Work lane the set does not name (a Work task is
+ * stored under its Work lane, which no lane set lists). The one rule the app's plan of reads and the daemon's counts share.
+ */
+export const lanesOfProject = (laneSet: LaneSet | null): readonly (Lane | WorkLane)[] => {
+  const own = laneSet?.lanes ?? [];
+  return [...own, ...WORK_LANES.filter(work => own.every(lane => lane.id !== work.id))];
+};
 
 const CATEGORY_BY_LANE: Readonly<Record<WorkLaneId, LaneCategory>> = Object.fromEntries(
   WORK_LANES.map(lane => [lane.id, lane.category]),
@@ -237,3 +246,17 @@ export const workLaneOfTask = (task: {
   task.work === undefined
     ? undefined
     : workLaneOf(task.work.stage, { working: task.assignee !== null, proving: task.work.proof !== undefined });
+
+/** The spec version a PR linked NOW is linked under: the stored spec's, none for a task with no spec. */
+export const linkedUnder = (work: WorkBlock | undefined): { readonly specVersion?: number } =>
+  work?.spec === undefined ? {} : { specVersion: work.spec.version };
+
+/**
+ * Whether a PR covers the spec that stands: it was linked under that version (a link made before versions were kept reads as
+ * version 1). A PR of an older version stays on the task as history and never builds, checks or proves the version that replaced it.
+ */
+export const prCoversSpec = (pr: { readonly specVersion?: number | undefined }, work: WorkBlock | undefined): boolean =>
+  work?.spec === undefined || (pr.specVersion ?? 1) === work.spec.version;
+
+/** The one place a task's PR links are chosen (see the module): re-exported with the work-lane facts they decide. */
+export * from './pr-selection.ts';

@@ -1,6 +1,6 @@
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
-import type { ApiRequest, CallContext } from '@ferretry/kernel/contract';
+import { NO_HOSTED_PORT, type ApiRequest, type CallContext } from '@ferretry/kernel/contract';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
 import {
   byRecordedHarnessKey,
@@ -39,9 +39,11 @@ describe('the sessions MCP lists, over the mounted route', () => {
         logins: { current: () => undefined },
         projects: { current: () => undefined },
         runtimes: { current: () => undefined },
+        hostMcp: { current: () => undefined },
       },
       hooks: {} as never,
       kernel: {
+        hosted: NO_HOSTED_PORT,
         jobs: { add: () => undefined },
         identity: { binaries: { client: 'fy' } },
         config: { collection: () => new Map() },

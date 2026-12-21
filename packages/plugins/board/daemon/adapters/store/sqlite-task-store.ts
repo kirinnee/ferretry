@@ -37,6 +37,7 @@ import {
   TASK_KIND_PREFIX,
 } from '../../../contract/index.ts';
 import type { DbFailure, DbResult } from '@ferretry/kernel/worker-db';
+import { readClosedCount } from './closed-count.ts';
 import type { BoardDb } from './lazy-db.ts';
 import {
   type BoardChanges,
@@ -45,6 +46,7 @@ import {
   type BoardEventsPage,
   type BoardScope,
   type BoardSnapshot,
+  type WorkAtOptions,
   type BoardStore,
   BoardUnavailableError,
   type BoardWrite,
@@ -74,6 +76,8 @@ import { gatherRows } from './gather-rows.ts';
 import { readDropped, readSnoozed } from './snoozed-lanes.ts';
 import { requireRowBudget } from './row-budget.ts';
 import { SPEC_COLUMNS, type SpecText, specStatements, withSpecText } from './work-rows.ts';
+import { type Window, windowSql } from './card-window.ts';
+import { TopicWake } from './topic-wake.ts';
 import { workHeldBy } from './work-held.ts';
 import { workAtSql } from './work-at.ts';
 import { readWorkAt } from '../../lib/work/work-at.ts';
@@ -103,18 +107,12 @@ const MAX_EVENTS_PAGE = 100;
 /** The newest events of any kind a task read carries beside its structural ones, by default. */
 const DEFAULT_TAIL = 5;
 
-/** What a task read takes of a card's history. */
-export interface Window {
-  /** The newest this many structural (non-bulk) events. */
-  readonly structural: number;
-  /** The newest this many events of any kind. */
-  readonly tail: number;
-}
-
 /** A scan of the open set: the structural events the derivations walk and the newest few. */
 const OPEN_WINDOW: Window = { structural: 60, tail: DEFAULT_TAIL };
 /** A scan of every card (closed ones included): the same structural events, and only the newest one besides. */
 const ALL_WINDOW: Window = { structural: 60, tail: 1 };
+
+export type { Window };
 
 interface StoredCard extends CardRow {
   readonly version: number;
@@ -172,26 +170,6 @@ export const cardsByIdSql = (count: number): string => `${SELECT_CARD} WHERE id 
 export const archivedAmongSql = (count: number): string =>
   `SELECT id FROM tasks WHERE id IN (${marks(count)}) AND archived_at IS NOT NULL`;
 
-/**
- * The events of these cards that a window takes, in one statement: per card, its newest `structural` structural events
- * and its newest `tail` events of any kind (each a bounded index read), joined with `UNION ALL`.
- */
-const windowSql = (count: number, window: Window): string =>
-  Array.from({ length: count }, () =>
-    [
-      ...(window.structural > 0
-        ? [
-            `SELECT * FROM (SELECT card_id, seq, data FROM card_events WHERE card_id = ? AND bulk = 0 ORDER BY seq DESC LIMIT ${window.structural})`,
-          ]
-        : []),
-      ...(window.tail > 0
-        ? [
-            `SELECT * FROM (SELECT card_id, seq, data FROM card_events WHERE card_id = ? ORDER BY seq DESC LIMIT ${window.tail})`,
-          ]
-        : []),
-    ].join(' UNION ALL '),
-  ).join(' UNION ALL ');
-
 /** What the store needs besides the database. */
 export interface SqliteTaskStoreOptions {
   readonly db: BoardDb;
@@ -203,6 +181,8 @@ export interface SqliteTaskStoreOptions {
   readonly machineId: () => string | undefined;
   /** The time a restarted archive is stamped with (the kernel clock). */
   readonly now: () => string;
+  /** A write changed what makes a card run on a topic: that topic's ask id, before and after (`topic-wake.ts`); called AFTER the write committed. */
+  readonly attached?: (topicAskId: string) => Promise<void>;
 }
 
 interface Loaded {
@@ -214,6 +194,8 @@ interface Loaded {
 export class SqliteTaskStore implements BoardStore {
   /** The tree rules of a write: depth, and the tasks below a moved topic or parent (`work-tree.ts`). */
   private readonly tree: WorkTree;
+  /** Which topics a write may have put to work (`topic-wake.ts`). */
+  private readonly topicWake: TopicWake;
 
   constructor(private readonly options: SqliteTaskStoreOptions) {
     this.tree = new WorkTree(
@@ -221,6 +203,14 @@ export class SqliteTaskStore implements BoardStore {
       task => (task.parent !== null && this.local(task.parent.machineId) ? task.parent.id : undefined),
       options.now,
     );
+    this.topicWake = new TopicWake({
+      attached: options.attached,
+      diagnostics: options.diagnostics,
+      machineId: options.machineId,
+      tree: this.tree,
+      many: async ids => await this.many(ids),
+      get: async id => await this.get(id),
+    });
     this.writing = {
       db: options.db,
       serial: options.serial,
@@ -231,6 +221,7 @@ export class SqliteTaskStore implements BoardStore {
       nextOf: prefix => this.nextOf(prefix),
       cardStatements: (task, loaded, category) => this.cardStatements(task, loaded, category),
       unwrap: result => this.unwrap(result),
+      wrote: async (task, before) => await this.topicWake.written(task, before),
     };
   }
 
@@ -298,6 +289,7 @@ export class SqliteTaskStore implements BoardStore {
       });
       await this.tree.refuse(sent, task, tree.depthAt);
       if (this.unwrap(sent).replayed) throw staleError();
+      await this.topicWake.written(task, undefined);
       return { id, replayed: false, result: decision.result };
     });
   }
@@ -432,6 +424,11 @@ export class SqliteTaskStore implements BoardStore {
     });
   }
 
+  /** A watch that starts on a stored card keeps its topic too, whatever lane the card is in. */
+  async wakeTopicOf(id: TaskId): Promise<void> {
+    await this.topicWake.ofCard(id);
+  }
+
   // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
   // the outbox: effects written with a change, leased to a drainer
   // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -557,15 +554,18 @@ export class SqliteTaskStore implements BoardStore {
   }
 
   /** The Work tasks standing at these stages (see `work-at.ts`). */
-  async workAt(stages: readonly CardStage[]): Promise<readonly Task[]> {
+  async workAt(stages: readonly CardStage[], options?: WorkAtOptions): Promise<readonly Task[]> {
     if (stages.length === 0) return [];
-    return await readWorkAt({
-      rows: async (after, limit) => {
-        const read = await this.db.read<StoredCard>(workAtSql(stages.length, limit), [...stages, after]);
-        return !read.ok && read.error.kind === 'too-large' ? 'too-large' : this.unwrap(read);
+    return await readWorkAt(
+      {
+        rows: async (after, limit) => {
+          const read = await this.db.read<StoredCard>(workAtSql(stages.length, limit), [...stages, after]);
+          return !read.ok && read.error.kind === 'too-large' ? 'too-large' : this.unwrap(read);
+        },
+        join: async rows => await this.joinRows(rows, OPEN_WINDOW),
       },
-      join: async rows => (await this.joinRows(rows, OPEN_WINDOW)).tasks,
-    });
+      options,
+    );
   }
 
   /** One Work task per live ferret per project it holds Work in, whatever became of it (see `work-held.ts`). */
@@ -658,27 +658,7 @@ export class SqliteTaskStore implements BoardStore {
   }
 
   /** How many closed cards the scope holds (not dropped, not archived): one indexed count, nothing read. */
-  async closedCount(scope: ClosedCountScope): Promise<number> {
-    const where = [
-      "category = 'closed'",
-      'dropped = 0',
-      'archived_at IS NULL',
-      ...(scope.project === undefined ? [] : ['project = ?']),
-      ...(scope.visibility === undefined ? [] : ['visibility = ?']),
-      ...(scope.ferret === undefined ? [] : ['(owner = ? OR assignee = ?)']),
-      ...(scope.kind === undefined ? [] : ['substr(id, 1, 1) = ?']),
-    ];
-    const params = [
-      ...(scope.project === undefined ? [] : [scope.project]),
-      ...(scope.visibility === undefined ? [] : [scope.visibility]),
-      ...(scope.ferret === undefined ? [] : [scope.ferret, scope.ferret]),
-      ...(scope.kind === undefined ? [] : [TASK_KIND_PREFIX[scope.kind]]),
-    ];
-    const row = this.unwrap(
-      await this.db.read<{ n: number }>(`SELECT count(*) AS n FROM tasks WHERE ${where.join(' AND ')} LIMIT 1`, params),
-    )[0];
-    return row?.n ?? 0;
-  }
+  closedCount = async (scope: ClosedCountScope) => this.unwrap(await readClosedCount(this.db, scope));
 
   // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 

@@ -16,6 +16,7 @@ import {
   formatTaskRef,
   type LaneSet,
   type PrLink,
+  prHistory,
 } from '@ferretry/plugin-board/contract';
 
 /** A ferret's focus task, with the lanes of its board so the lane reads by name. */
@@ -85,7 +86,7 @@ export function focusTaskBrief(boardTask: WardenFocusTask): string {
   for (const clarification of task.clarifications)
     lines.push('', `Clarified, verbatim (${clarification.source}):`, clarification.text);
   const links = [
-    ...task.links.prs.map(prLine),
+    ...prHistory(task).map(prLine),
     ...(task.links.branch === null ? [] : [`branch ${task.links.branch}`]),
     ...task.links.commits.map(commit => `commit ${commit}`),
     ...task.links.docs.map(doc => `doc ${doc}`),

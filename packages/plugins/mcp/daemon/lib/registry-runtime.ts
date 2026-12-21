@@ -12,7 +12,7 @@ import type { McpItem } from '../../contract/index.ts';
 type InstallRuntimes = Pick<RuntimesApi, 'list' | 'profiles' | 'changeProfileLayers'>;
 
 export interface McpRegistryRuntimeDeps {
-  /** Runtimes, when that plugin is on; `undefined` makes every install refuse in words and writes nothing. */
+  /** Runtimes, when that plugin is on; stored-only setups and removals also work while it is off. */
   readonly runtimes: () => InstallRuntimes | undefined;
   /** The server items this machine has, live. */
   readonly items: () => ReadonlyMap<string, McpItem>;
@@ -75,7 +75,24 @@ export function mcpRegistryRuntime(deps: McpRegistryRuntimeDeps): RegistryRuntim
     return held;
   };
   const removals = new Map<string, string>();
+  const mcpUse = async (name: string) => {
+    const item = deps.items().get(name);
+    if (item === undefined) return { everywhere: false, profiles: [] };
+    const reader = deps.runtimes();
+    if (reader === undefined)
+      throw new RegistryItemRefusal(
+        'registry_not_installable',
+        'This machine cannot tell who has this server on. Turn on Runtimes before replacing it.',
+      );
+    return {
+      everywhere: item.everywhere === true,
+      profiles: (await reader.profiles())
+        .filter(profile => profile.layers.includes(layerOf(name)))
+        .map(profile => profile.name),
+    };
+  };
   return {
+    mcpUse,
     runtimes: async () => ({
       runtimes: ((await deps.runtimes()?.list()) ?? []).map(runtime => ({
         id: runtime.id,
@@ -99,25 +116,32 @@ export function mcpRegistryRuntime(deps: McpRegistryRuntimeDeps): RegistryRuntim
       removals.delete(id);
       if (name === undefined)
         throw new RegistryItemRefusal('fleet_change_unknown', 'The server removal proposal is no longer held.');
-      const layers = await runtimes().changeProfileLayers(
-        { kind: 'remove-everywhere', layer: layerOf(name) },
-        governance,
-      );
-      if (layers.kind !== 'written') throw layerRefusal(layers);
+      const held = deps.runtimes();
+      if (held !== undefined) {
+        const layers = await held.changeProfileLayers({ kind: 'remove-everywhere', layer: layerOf(name) }, governance);
+        if (layers.kind !== 'written') throw layerRefusal(layers);
+      }
       const removed = await deps.removeItem(name);
       if (removed.kind !== 'written') throw itemRefusal(removed);
-      return { removed: name };
+      return {
+        removed: name,
+        ...(held === undefined
+          ? { notes: ['The server was removed. Runtimes is off, so a profile may still name it.'] }
+          : {}),
+      };
     },
     installRegistryItem: async (change: RegistryInstallChange, governance) => {
+      if ('storeOnly' in change && (change.storeOnly !== true || 'profile' in change))
+        throw new RegistryItemRefusal('registry_not_installable', 'A store-only MCP setup cannot also name a profile.');
       const { name, component, profile, installedFrom, replace } = change;
       if (component.kind !== 'mcp')
         throw new RegistryItemRefusal(
           'registry_not_installable',
           `${name} is not an MCP server, so MCP cannot install it.`,
         );
-      const held = runtimes();
-      const target = (await held.profiles()).find(candidate => candidate.name === profile);
-      if (target === undefined)
+      const held = change.storeOnly === true ? undefined : runtimes();
+      const target = (await held?.profiles())?.find(candidate => candidate.name === profile);
+      if (change.storeOnly !== true && target === undefined)
         throw new RegistryItemRefusal('registry_target_unknown', `${profile} is not a profile on this machine.`);
       const existed = deps.items().has(name);
       if (existed && !replace)
@@ -128,9 +152,21 @@ export function mcpRegistryRuntime(deps: McpRegistryRuntimeDeps): RegistryRuntim
       const patch: Record<string, unknown> = { installedFrom };
       for (const key of DEFINITION_KEYS) patch[key] = component[key as keyof typeof component];
       try {
+        if (change.reviewedMcpUse !== undefined) {
+          const current = await mcpUse(name);
+          const seen = change.reviewedMcpUse;
+          if (
+            current.everywhere !== seen.everywhere ||
+            current.profiles.sort().join('\n') !== [...seen.profiles].sort().join('\n')
+          )
+            throw new RegistryItemRefusal(
+              'registry_install_conflict',
+              'Who has this server on changed since the review. Read it again before confirming.',
+            );
+        }
         const written = await deps.writeItem(name, patch, existed ? undefined : 'absent');
         if (written.kind !== 'written') throw itemRefusal(written);
-        if (!target.layers.includes(layerOf(name))) {
+        if (held !== undefined && target !== undefined && !target.layers.includes(layerOf(name))) {
           const layered = await held.changeProfileLayers(
             { kind: 'add', profile: target.name, layer: layerOf(name), ifMatch: target.etag },
             governance,

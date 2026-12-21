@@ -1,3 +1,4 @@
+import { clipText } from './text.ts';
 import { z } from 'zod';
 import { AskQueryError } from './api.ts';
 import { type AnswerId, type AskAnswerV2, answerCursor, compareAnswers, parseAnswerCursor } from './answers.ts';
@@ -41,14 +42,23 @@ export function parseFindQuery(query: AskFindQuery): AskFindParsed {
 export function fitRow(row: AskRow): AskRow {
   let fitted = row;
   while (bytes(fitted) > ASK_ROW_MAX_BYTES && fitted.summary !== undefined) {
-    const next = fitted.summary.slice(0, Math.max(0, fitted.summary.length - 40));
+    const next = clipText(fitted.summary, Math.max(0, fitted.summary.length - 40));
     const { summary: _drop, ...rest } = fitted;
     fitted = next === '' ? rest : { ...rest, summary: next };
   }
   while (bytes(fitted) > ASK_ROW_MAX_BYTES && fitted.title.length > 20)
-    fitted = { ...fitted, title: `${fitted.title.slice(0, fitted.title.length - 20)}…` };
+    fitted = { ...fitted, title: `${clipText(fitted.title, fitted.title.length - 20)}…` };
   return fitted;
 }
+
+/**
+ * The ferrets whose board an ask is on: the one that raised it and the one it is about (an ask with neither is on no ferret's
+ * board). The one rule of "this ferret's asks" for a list scope and for a reader that groups asks by ferret.
+ */
+export const ferretsOfAsk = (row: Pick<AskRow, 'from' | 'about'>): readonly string[] => [
+  ...(row.from === undefined ? [] : [row.from]),
+  ...(row.about.kind === 'ferret' && row.about.ref !== row.from ? [row.about.ref] : []),
+];
 
 const inScope = (row: AskRow, scope: string | undefined): boolean => {
   if (scope === undefined || scope === 'machine') return true;
@@ -56,7 +66,7 @@ const inScope = (row: AskRow, scope: string | undefined): boolean => {
   if (scope === 'me') return row.state === 'open' && row.waiting === 'owner';
   // (`waiting: 'snoozed'` is not the owner's turn, so a snoozed ask is never "me".)
   const [kind, ref] = [scope.slice(0, scope.indexOf(':')), scope.slice(scope.indexOf(':') + 1)];
-  if (kind === 'ferret') return row.from === ref || (row.about.kind === 'ferret' && row.about.ref === ref);
+  if (kind === 'ferret') return ferretsOfAsk(row).includes(ref);
   return row.about.kind === kind && 'ref' in row.about && row.about.ref === ref;
 };
 

@@ -693,7 +693,9 @@ what `full` needs: the machine, or a device that holds every capability (with it
 3. **Link.** The host opens a `link` session (relay-protocol §18) as that id. A hello from a host on another build is refused with a
    sentence that tells the owner to update that machine; there is one build, never a negotiation.
 4. **Revoke.** Settings › Devices › Linked hosts, or `DELETE /v1/hosts/:id`. The host is removed and **every open link of it ends at once**
-   (`4403`); it cannot renew a lease it no longer holds.
+   (`4406`, relay-protocol §18); it cannot renew a lease it no longer holds. A linked machine that hears `4406` twice, ten
+   minutes apart, stops the ferrets it runs for this daemon; a daemon where linking is only switched off says `4403`, and
+   stops nothing.
 
 ### What the linked machine allows
 
@@ -702,7 +704,12 @@ Nothing is allowed on a linked machine until its owner types it **there**:
 - `fyd tails allow <folder> --harness claude-code [--auto] [--name <name>]`: a ferret may be started in that folder. `--auto`
   also allows unattended ferrets. The folder's real path is kept; it is refused inside the Ferretry home or a harness home,
   **and as a parent of one** (so not `~` and not `/`). Allowing the same folder again replaces what was allowed for it.
-- `fyd tails deny <folder or name>` takes it back; `fyd tails allowed` shows the list and the logins.
+- `fyd tails deny <folder or name> [--stop]` takes it back; `--stop` also has this machine stop the ferrets running in
+  that folder (within a second, or when its link process next starts). `fyd tails allowed` shows the list and the logins.
+
+A folder is remembered by its path **and** which folder that was (device, inode, birth time). One that was moved, deleted
+and made again, or replaced is refused until it is allowed again. A filesystem with no birth time may give a new folder the
+old one's inode; that case is not caught.
 
 The list is `allow.json`, `0600` beside the host key, and it is given to **one daemon**: `allow` needs a pairing first, and
 after pairing with another daemon the old list allows nothing, and a link still running to the earlier daemon ends itself
@@ -711,8 +718,30 @@ allows nothing. The daemon can ask what is offered (`tails.offer`): folder **nam
 look signed in), never a path or a credential.
 
 **What this does not protect.** An allowed folder is where an agent starts, not a sandbox: a ferret there can do what the
-host's user can, including editing `allow.json`. A separate OS user for the host is the boundary. Starting ferrets on a
-linked machine is not built yet, and nothing on the daemon asks `tails.offer` yet.
+host's user can, including editing `allow.json`. A separate OS user for the host is the boundary. **The daemon asks for no
+ferret yet**: the linked machine can run one, but nothing sends it `tails.start` or asks `tails.offer`.
+
+### What runs a ferret there
+
+The daemon names a harness, a model, an effort, a mode, a conversation, the text of its instructions and first prompt, and
+an allowed folder. It sends no command, path, environment or tool setup: the linked machine builds those itself, reads
+consent again, and starts the ferret in `tmux`.
+
+- **What it needs:** `tmux` and Claude Code (the only harness built), found on the `PATH` of the link process. The
+  harness settings files of this machine are not read there.
+- **A private terminal server:** a socket in the host's state folder, started with no user `tmux.conf`. A state folder
+  whose socket path is over 100 bytes is refused when the link starts.
+- **A private home per ferret** (`0700`, files `0600`) with its instructions. When the ferret is gone only the
+  conversation stays, so it can be resumed; nothing removes those conversations in this version.
+- **The sign-in** is the machine's own Claude sign-in, read where Claude keeps it. Nothing is copied.
+- **The environment** is `HOME`, `PATH`, `LANG`, `LC_*`, `TERM`, `SHELL`, `USER`, `LOGNAME` and `TMPDIR`. **Not passed:**
+  API keys, proxies and `SSH_AUTH_SOCK` (so `git push` through an ssh agent does not work there), and no `FY_` name. A
+  machine that reaches the model only through a proxy or an API key cannot run one.
+- **No tools, MCP servers, hooks, skills or lessons** from either machine, and no `fy` in the pane. The ferret asks before
+  anything risky, unattended ones included.
+- **No memory or CPU limits** (docs/ferret-limits.md); at most eight ferrets.
+- **Under systemd**, set `KillMode=process` in the unit that runs `fyd tails link`. With the default, stopping or
+  restarting the unit ends the ferrets too. No unit is installed for you.
 
 The Tail host on **this** machine is paired by the admin token over the local listener (`POST /v1/hosts/local`, decided only by
 `arrivedOnHost`: how the call arrived, never a peer address or a header). The same key answers the host already paired.

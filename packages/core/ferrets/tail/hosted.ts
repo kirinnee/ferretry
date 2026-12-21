@@ -6,19 +6,23 @@
  * It refuses to start (and says why) when the daemon named no state folder or the database cannot be opened: a host that
  * could not keep its log would serve a conversation that a crash loses.
  */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { BusPayload, BusRequestId, HostedProgramFactory } from '@ferretry/kernel/contract/bus';
-import { openLocalWorkerDb } from '@ferretry/kernel/worker-db';
+import type { BusPayload, BusRequestId, HostedHandler, HostedProgramFactory } from '@ferretry/kernel/contract/bus';
+import { openLocalWorkerDb, SELF_CALLER } from '@ferretry/kernel/worker-db';
 import { TAIL_LOG_SCHEMA } from '../daemon/lib/tail-log/schema.ts';
+import { LAUNCH_LEDGER_FILE, LAUNCH_SCHEMA, launchLedger } from './adapters/launch-ledger.ts';
 import { nodeTranscriptFiles } from './adapters/transcript-files.ts';
+import { runnerOf, withStarts } from './lib/linked.ts';
 import { createMaskSupply, type MaskTransport } from './lib/remote-masker.ts';
 import { withOffer } from './lib/offer.ts';
+import { createStarts } from './lib/starts.ts';
 import { createTailProcess } from './lib/process.ts';
 import { transcriptRootsOf } from './lib/roots.ts';
 import { TAIL_MASK_DEADLINE_MS, TAIL_STATE_FILE } from './lib/names.ts';
 import type { TailHost } from './lib/host.ts';
+import { mergeTailServices } from './lib/services.ts';
 
 const program: HostedProgramFactory = {
   word: 'tails',
@@ -42,6 +46,16 @@ const program: HostedProgramFactory = {
       return { refused: `the Tail host could not open its tail log${why}` };
     }
     const db = opened.value;
+    // Only a linked machine starts ferrets, so only it keeps a ledger of them.
+    const consent = context.consent;
+    const ledger =
+      consent === undefined
+        ? undefined
+        : openLocalWorkerDb({ file: join(folder, LAUNCH_LEDGER_FILE), schema: LAUNCH_SCHEMA, clock: context.clock });
+    if (ledger !== undefined && !ledger.ok) {
+      db.close();
+      return { refused: 'the Tail host could not open its launch ledger' };
+    }
     const transport: MaskTransport = {
       ask: (ferret, texts) =>
         context.host(
@@ -73,19 +87,56 @@ const program: HostedProgramFactory = {
         proof: event => context.announce('tails.proof', event as unknown as BusPayload),
       },
     });
-    const served = withOffer(host, context.offer);
+    const offered = withOffer(host, context.offer);
+    // Only on a linked machine. Where the machine cannot run ferrets, a start that consent allows is `not-available`.
+    const linked =
+      consent === undefined || ledger === undefined
+        ? undefined
+        : withStarts(offered, {
+            starts: createStarts({
+              ledger: launchLedger(ledger.value, SELF_CALLER),
+              folder: consent.folder,
+              ...(context.ferrets === undefined ? {} : { runner: runnerOf(context.ferrets) }),
+              signedIn: async harness =>
+                (await context.offer?.())?.logins.some(login => login.harness === harness && login.signedIn) === true,
+              digest: text => createHash('sha256').update(text, 'utf8').digest('hex'),
+              say: context.say,
+              nowMs: () => context.clock.nowMs(),
+            }),
+            stops: consent.stops,
+            clock: context.clock,
+            say: context.say,
+          });
+    const served = linked ?? offered;
+    // Other plugins' services (the MCP wrappers) answer beside the tails; neither one's failure stops the other.
+    const services = mergeTailServices({
+      halves: context.halves,
+      context,
+      taken: new Set([...Object.keys(served.methods), ...Object.keys(served.handlers)]),
+    });
     return {
-      methods: served.methods,
-      handlers: served.handlers as never,
+      methods: { ...services.methods, ...served.methods },
+      handlers: { ...services.handlers, ...(served.handlers as unknown as Record<string, HostedHandler>) },
       sources: host.sources as never,
+      // A tails start failure ends the process (the supervisor starts it again); a service fails alone, said once.
       start: () => {
+        linked?.start();
         host.start();
         void masks.probe();
+        services.start();
       },
+      // Both at once: a service whose stop is slow never holds up the tails' flush (its own wait is bounded).
       stop: async () => {
-        masks.stop();
-        await host.stop();
-        db.close();
+        linked?.stop();
+        await Promise.all([
+          services.stop(),
+          (async () => {
+            masks.stop();
+            await host.stop();
+            ledger?.value.close();
+            db.close();
+          })(),
+        ]);
       },
     };
   },

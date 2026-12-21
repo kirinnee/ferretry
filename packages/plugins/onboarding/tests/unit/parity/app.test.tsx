@@ -38,6 +38,7 @@ describe('the feature, its routes and its settings entry', () => {
       'permissions-step',
       'host-tools-step',
       'appearance-step',
+      'mcp-step',
     ]);
     expect((manifest.ui?.panels ?? []).map(panel => `${panel.slot}.${panel.id}`)).toEqual([
       'daemon.status.first-run-stepper',
@@ -47,6 +48,7 @@ describe('the feature, its routes and its settings entry', () => {
       'onboarding.step.permissions-step',
       'onboarding.step.host-tools-step',
       'onboarding.step.appearance-step',
+      'onboarding.step.mcp-step',
     ]);
     // The flow is drawn alone: no drawer, bars or side column.
     expect(manifest.ui?.screens?.find(screen => screen.id === 'flow')).toMatchObject({
@@ -61,6 +63,7 @@ describe('the feature, its routes and its settings entry', () => {
       expect.objectContaining({ id: 'name' }),
       expect.objectContaining({ id: 'permissions' }),
       expect.objectContaining({ id: 'host-tools', informational: true }),
+      expect.objectContaining({ id: 'mcp', informational: true }),
       expect.objectContaining({ id: 'appearance', side: 'client' }),
     ]);
   });

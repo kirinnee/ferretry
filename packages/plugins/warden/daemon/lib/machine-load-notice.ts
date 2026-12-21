@@ -11,7 +11,7 @@ export class MachineReadingNotice {
 
   async sync(hold: MachineHold | undefined): Promise<void> {
     if (hold === undefined) return;
-    const missing = hold.reason === 'unknown';
+    const missing = hold.reason === 'unknown' || hold.pressureMissing === true;
     if (missing === this.raised) return;
     // A write that fails part-way may still have landed: until it completes, what stands is unknown and both ways are retried.
     this.raised = undefined;
@@ -21,7 +21,7 @@ export class MachineReadingNotice {
         {
           title: 'The machine pressure reading is missing',
           subject: 'Warden paused its optional investigations',
-          why: 'The machine pressure sampler did not return a usable reading. Ferret starts remain available.',
+          why: 'The machine pressure sampler did not return a usable reading.',
           howToResolve: 'This notice clears automatically when a usable pressure reading returns.',
           notice: true,
         },

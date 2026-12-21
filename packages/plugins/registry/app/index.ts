@@ -4,6 +4,18 @@ import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { registriesCommands } from './command-bar.ts';
 import { lazyComponent } from './lazy.ts';
+import type { DeviceViewProps } from '@ferretry/app';
+
+const loadDownload = (): Promise<Record<string, unknown>> => import('./views/download-link-view.tsx');
+const downloadScreen = (ports: DaemonlessPorts): DaemonlessViews[string] =>
+  lazyComponent<DaemonlessScreenProps>(async () =>
+    (
+      (await loadDownload()).createDownloadLinkScreen as (ports: DaemonlessPorts) => AppComponent<DaemonlessScreenProps>
+    )(ports),
+  ) as DaemonlessViews[string];
+const downloadPairReturn = lazyComponent<DeviceViewProps>(
+  async () => (await loadDownload()).DownloadLinkPairReturn as AppComponent<DeviceViewProps>,
+);
 
 /**
  * The views module (React), loaded on first use. The specifier is a Vite dynamic-import path, which keeps this module
@@ -43,6 +55,13 @@ const mcpInstallPanel = (client: PluginClient): AppComponent<PanelProps> =>
     ((await loadAddSkills()).createMcpInstallPanel as (client: PluginClient) => AppComponent<PanelProps>)(client),
   );
 
+const loadFind = (): Promise<Record<string, unknown>> => import('./views/find-views.tsx');
+
+const findScreen = (client: PluginClient): AppComponent<ScreenProps> =>
+  lazyComponent<ScreenProps>(async () =>
+    ((await loadFind()).createFindScreen as (client: PluginClient) => AppComponent<ScreenProps>)(client),
+  );
+
 const sharingScreen = (client: PluginClient): AppComponent<ScreenProps> =>
   lazyComponent<ScreenProps>(async () =>
     ((await loadViews()).createSharingScreen as (client: PluginClient) => AppComponent<ScreenProps>)(client),
@@ -79,10 +98,12 @@ export default provideToShell(
     build: ({ client }) => ({
       screens: {
         sharing: sharingScreen(client),
+        find: findScreen(client),
         'add-skills': addSkillsScreen(client),
         // `join` and `shared` are daemon-less: the shell draws them from `shell.daemonless`, never from a machine's half.
         join: daemonlessPlaceholder,
         shared: daemonlessPlaceholder,
+        get: daemonlessPlaceholder,
       },
       panels: {
         'add-skills': addSkillsPanel(client),
@@ -100,8 +121,17 @@ export default provideToShell(
     // A share link's whole fragment on `/join` is the shell's to take (shell contract S3): it leaves the address bar
     // and the history entry before the first render and before the views chunk is asked for, and is held in memory
     // until the join screen takes it. Beneath `/join` it is stripped and dropped.
-    fragments: [{ form: 'path', screen: 'join' }],
+    fragments: [
+      { form: 'path', screen: 'join' },
+      { form: 'path', screen: 'get' },
+    ],
+    device: {
+      'download-pair-return': downloadPairReturn as NonNullable<
+        import('@ferretry/app').ShellProvides['device']
+      >[string],
+    },
     daemonless: ports => ({
+      get: downloadScreen(ports),
       join: daemonlessScreen(views => (views.createJoinScreen as DaemonlessFactory)()),
       shared: daemonlessScreen(views => (views.createSharedScreen as SharedFactory)(ports)),
     }),

@@ -27,6 +27,7 @@ setDefaultTimeout(240_000);
 const appScene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
 const onboardingScene = new URL('./fixtures/onboarding-e2e-scene.tsx', import.meta.url).pathname;
 const ferretScene = new URL('./fixtures/ferret-asks-scene.tsx', import.meta.url).pathname;
+const styledFerretScene = new URL('./fixtures/ferret-scene-styled.tsx', import.meta.url).pathname;
 const logIt = process.env.FY_LAYOUT_SHIFT_LOG === '1';
 const shotsDir = process.env.FY_LAYOUT_SHIFT_SHOTS_DIR ?? '';
 
@@ -44,7 +45,7 @@ type Viewport = (typeof VIEWPORTS)[number];
 
 let browser: Browser;
 const servers: { kill: () => void }[] = [];
-const origins = { app: '', onboarding: '', ferret: '' };
+const origins = { app: '', onboarding: '', ferret: '', styledFerret: '' };
 
 const serve = async (entry: string): Promise<string> => {
   const child = Bun.spawn(sceneServerCommand(entry), { stderr: 'inherit', stdout: 'pipe' });
@@ -63,6 +64,7 @@ beforeAll(async () => {
   origins.app = await serve(appScene);
   origins.onboarding = await serve(onboardingScene);
   origins.ferret = await serve(ferretScene);
+  origins.styledFerret = await serve(styledFerretScene);
 }, 200_000);
 
 afterAll(() => {
@@ -189,6 +191,60 @@ const still = async (
   for (const [key, box] of boxes ? Object.entries(reading.boxes) : []) {
     if (box.w[1] - box.w[0] > BOX_TOLERANCE) found.push(`${label}: ${key} changed width ${JSON.stringify(box.w)}`);
     if (box.h[1] - box.h[0] > BOX_TOLERANCE) found.push(`${label}: ${key} changed height ${JSON.stringify(box.h)}`);
+  }
+};
+
+/** What the instance-tab case samples around one tap (see the act in it). */
+interface TerminalSwitch {
+  before: boolean;
+  stamped: number;
+  stage: (number[] | null)[];
+  keys: (number[] | null)[];
+}
+
+/**
+ * After a tap that went from one terminal to another (the terminals panel was shown before AND is now): the canvases that were
+ * on screen are the same nodes (a remount re-attaches the stream and rebuilds xterm), the stage never changed size or went away,
+ * and the key row under the deck never went away or changed size for a frame (it is drawn only while a canvas publishes its input
+ * port, so a canvas rebuilt on a switch made it blink). Nothing is asserted for a switch to or from another panel.
+ */
+const checkTerminalSwitch = async (tab: Page, label: string): Promise<void> => {
+  const read = await tab.evaluate(() => {
+    const mine = window as unknown as { __terminal: TerminalSwitch };
+    return {
+      ...mine.__terminal,
+      after: !!document.querySelector('[data-panel][data-phone-shown] [data-terminals-panel]'),
+      kept: document.querySelectorAll('[data-terminal-canvas][data-stamped]').length,
+    };
+  });
+  if (logIt)
+    console.log(
+      `[layout-shift] ${label}: terminal switch ${JSON.stringify({ before: read.before, after: read.after, stamped: read.stamped, kept: read.kept, frames: read.stage.length, keysSeen: read.keys.filter(box => box !== null).length })}`,
+    );
+  if (!read.before || !read.after) return;
+  if (read.kept !== read.stamped)
+    found.push(
+      `${label}: ${read.stamped - read.kept} of ${read.stamped} terminal canvas(es) were rebuilt by the switch`,
+    );
+  for (const [name, boxes] of [
+    ['terminal stage', read.stage],
+    ['key row', read.keys],
+  ] as const) {
+    const present = boxes.filter((box): box is number[] => box !== null);
+    if (name === 'terminal stage' && present.length === 0)
+      found.push(`${label}: the terminal stage was never measured`);
+    if (present.length === 0) continue;
+    const first = boxes.findIndex(box => box !== null);
+    if (boxes.slice(first).some(box => box === null))
+      found.push(`${label}: the ${name} disappeared for a frame during the switch`);
+    const spread = [2, 3].map(
+      axis =>
+        Math.max(...present.map(box => box[axis] as number)) - Math.min(...present.map(box => box[axis] as number)),
+    );
+    if (spread.some(extent => extent > BOX_TOLERANCE))
+      found.push(
+        `${label}: the ${name} changed size during the switch (width, height spread ${JSON.stringify(spread)})`,
+      );
   }
 };
 
@@ -328,7 +384,7 @@ describe('the ferret page side panel', () => {
       journey(
         `tapping each open instance tab shows its panel without moving the tab bar at ${viewport.name}, ${dark ? 'dark' : 'light'}`,
         async () => {
-          const { tab, context, problems } = await open(viewport, dark, origins.ferret, `${CHAT}&instances=1`);
+          const { tab, context, problems } = await open(viewport, dark, origins.styledFerret, `${CHAT}&instances=1`);
           try {
             await tab.waitForSelector('[data-phone-chip]', { timeout: 30_000 });
             // The instances arrive from the (fake) daemon after Chat is drawn: wait for them, and let the count below say if they never do.
@@ -362,12 +418,44 @@ describe('the ferret page side panel', () => {
                     };
                     requestAnimationFrame(sample);
                   });
+                  // A terminal-to-terminal switch must not rebuild the shell's canvas: the canvases on screen are stamped now and
+                  // must be the same nodes afterwards, and the stage and the key row under it are sampled on every frame.
+                  await tab.evaluate(
+                    ({ shown, stage, keys }) => {
+                      const mine = window as unknown as { __terminal: TerminalSwitch };
+                      const canvases = [...document.querySelectorAll('[data-terminal-canvas]')];
+                      for (const canvas of canvases) canvas.setAttribute('data-stamped', '');
+                      mine.__terminal = {
+                        before: !!document.querySelector(shown + ' [data-terminals-panel]'),
+                        stamped: canvases.length,
+                        stage: [],
+                        keys: [],
+                      };
+                      const box = (selector: string): number[] | null => {
+                        const rect = document.querySelector(shown + ' ' + selector)?.getBoundingClientRect();
+                        return rect === undefined ? null : [rect.x, rect.y, rect.width, rect.height];
+                      };
+                      const sample = (): void => {
+                        mine.__terminal.stage.push(box(stage));
+                        mine.__terminal.keys.push(box(keys));
+                        requestAnimationFrame(sample);
+                      };
+                      requestAnimationFrame(sample);
+                    },
+                    {
+                      shown: '[data-panel][data-phone-shown]',
+                      stage: '.kt-webterm__stage',
+                      keys: '[data-terminals-panel] [data-safe-bottom]',
+                    },
+                  );
                   await chips.nth(pick).tap();
                   await pane(tab, label, '[data-panel][data-phone-shown]');
                 },
-                // The panel's own box is not asserted here: a panel may still be filling in while the bar must hold still.
-                { shifts: false, boxes: false },
+                // The page is styled, so the shown panel's own box is asserted too: a switch (terminal to terminal, or to a page) must
+                // not resize it, and the tab bar must hold still. Layout shifts are not summed: the panel's content may still fill in.
+                { shifts: false },
               );
+              await checkTerminalSwitch(tab, label);
               const bar = await tab.evaluate(() => (window as unknown as { __bar: number[][] }).__bar);
               const spread = [0, 1, 2, 3].map(
                 axis =>

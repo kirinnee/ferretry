@@ -55,7 +55,7 @@ const installId = (project: string, tool: string, entry: ToolInstalls): string =
     Object.values(entry.installs)
       .map(install => install.addedAt)
       .toSorted()[0] ?? ''
-  }`;
+  }${entry.packageRevision === undefined ? '' : `/${entry.packageRevision}`}`;
 
 const build = (flake: ToolFlake, version: string | undefined): ToolBuild => ({
   ref: flake.ref,
@@ -94,7 +94,7 @@ export class ToolUpdates {
     );
     const rows = await Promise.all(
       found.map(async ({ project, tool, entry }): Promise<ToolUpdateRow | undefined> => {
-        const installed = await this.#installed(tool);
+        const installed = await this.#installed(tool, entry.packageRevision);
         if (installed === undefined) return undefined;
         const version = await this.#version(installed.pkg, entry);
         const listed = await this.deps.list(installed.attribute);
@@ -137,8 +137,8 @@ export class ToolUpdates {
    */
   async offer(projectId: string, tool: string): Promise<ToolApproval | { readonly refused: string }> {
     await this.deps.kept.ready;
-    const installed = await this.#installed(tool);
     const entry = this.deps.installs.all().get(projectId)?.tools[tool];
+    const installed = await this.#installed(tool, entry?.packageRevision);
     if (installed === undefined || entry === undefined) return { refused: this.#notUpdatable(tool) };
     const listed = await this.deps.list(installed.attribute);
     if ('unavailable' in listed) return { refused: listed.unavailable };
@@ -168,10 +168,10 @@ export class ToolUpdates {
   async update(request: ToolUpdateRequest): Promise<ToolMovedAnswer | ToolHeldAnswer> {
     await this.deps.kept.ready;
     const project = await this.#holder(request.tool, request.project);
-    const installed = await this.#installed(request.tool);
+    const entry = this.deps.installs.all().get(project.id)?.tools[request.tool];
+    const installed = await this.#installed(request.tool, entry?.packageRevision);
     if (installed === undefined) throw new ToolsRefused(409, this.#notUpdatable(request.tool));
     const { from, to } = request.approve;
-    const entry = this.deps.installs.all().get(project.id)?.tools[request.tool];
     // "Try again": what is asked for is what the project already asks for, so only its build starts again.
     if (entry !== undefined && sameBuild(from, to) && sameBuild(to, pinnedFlake(installed.pkg, entry.pin))) {
       this.deps.programs.prepare(pinnedFlake(installed.pkg, entry.pin), binOf(installed.pkg));
@@ -190,19 +190,20 @@ export class ToolUpdates {
   /** Applies an approval to the project's tool. The caller has decided that it was approved; this checks it still holds. */
   async move(project: KnownProject, tool: string, approval: ToolApproval): Promise<ToolMovedAnswer | ToolHeldAnswer> {
     await this.deps.kept.ready;
-    const installed = await this.#installed(tool);
+    const revision = this.deps.installs.all().get(project.id)?.tools[tool]?.packageRevision;
+    const installed = await this.#installed(tool, revision);
     if (installed === undefined) throw new ToolsRefused(409, this.#notUpdatable(tool));
     const rev = revisionOf(approval.to.ref);
     if (rev === undefined || nixpkgsRef(rev, installed.attribute) !== approval.to.ref)
       throw new ToolsRefused(409, `${CHANGED_SINCE}: that is not a newer version of this tool`);
-    const step = await this.prepare(tool, rev);
+    const step = await this.prepare(tool, rev, revision);
     if (step.pin.lock !== approval.to.lock) throw new ToolsRefused(409, `${CHANGED_SINCE}: the new program is another`);
     return await this.deps.change(project.id, async tx => await tx.update({ ...step, approval }));
   }
 
   /** The slow half of an update, done BEFORE the project's lock: fetches the revision and reads the version there. */
-  async prepare(tool: string, rev: string): Promise<PreparedUpdate> {
-    const installed = await this.#installed(tool);
+  async prepare(tool: string, rev: string, revision?: string): Promise<PreparedUpdate> {
+    const installed = await this.#installed(tool, revision);
     if (installed === undefined) throw new ToolsRefused(409, this.#notUpdatable(tool));
     const target = await this.#target(installed.attribute, rev);
     if ('refused' in target) throw new ToolsRefused(503, target.refused);
@@ -213,7 +214,7 @@ export class ToolUpdates {
 
   /** An update's move of a tool's entry, inside a change (`ToolsService.change`). Writes nothing. */
   async apply(project: KnownProject, entry: ToolInstalls, { tool, pin, approval }: PreparedUpdate): Promise<Moved> {
-    const installed = await this.#installed(tool);
+    const installed = await this.#installed(tool, entry.packageRevision);
     if (installed === undefined) throw new ToolsRefused(409, this.#notUpdatable(tool));
     const current = pinnedFlake(installed.pkg, entry.pin);
     const version = await this.#version(installed.pkg, entry);
@@ -259,7 +260,7 @@ export class ToolUpdates {
     const before = entry.previous;
     if (before === undefined) throw new ToolsRefused(409, `${tool} has no update to undo in ${project.name}`);
     const { pin, previous: _previous, ...rest } = entry;
-    const installed = await this.#installed(tool);
+    const installed = await this.#installed(tool, entry.packageRevision);
     return {
       entry: before.pin === undefined ? rest : { ...rest, pin: before.pin },
       answer: this.#moved(project, tool, before.pin?.version ?? before.version, pin?.version),
@@ -285,8 +286,8 @@ export class ToolUpdates {
     return `${tool} cannot be updated here: update is only for a tool built from one package of nixpkgs`;
   }
 
-  async #installed(tool: string): Promise<Installed | undefined> {
-    const pkg = (await this.deps.packages.read(tool))?.package;
+  async #installed(tool: string, revision?: string): Promise<Installed | undefined> {
+    const pkg = (await this.deps.packages.read(tool, revision))?.package;
     const attribute = pkg === undefined ? undefined : nixpkgsAttribute(pkg.flake.ref);
     return pkg === undefined || attribute === undefined ? undefined : { pkg, attribute };
   }

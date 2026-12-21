@@ -26,6 +26,7 @@ function held(n: number, createdAt = 1_000, caller = CALLER): HeldPreview {
     expiresAt: createdAt + TTL,
     item,
     provenance: {
+      source: 'registry',
       publisher: DAEMON,
       publisherName: 'kirin-box',
       registryId: item.registryId,
@@ -39,6 +40,7 @@ function held(n: number, createdAt = 1_000, caller = CALLER): HeldPreview {
     revision: 1,
     target: { scope: 'project', projectRoot: '/srv/app', harness: 'claude' },
     allowOlder: false,
+    predecessorInstallId: null,
     placeholders: [],
   };
 }

@@ -269,6 +269,7 @@ export function WithRegisteredSurfaces({
       blocked.includes(id) ? { state: 'blocked', reason: 'off' } : { state: 'allowed' },
     // No plugin's app hook is provided here: a surface that reads one (Board's, for the agenda) is drawn without it.
     appHook: (): unknown => undefined,
+    deviceSync: (): undefined => undefined,
     subscribe: () => () => undefined,
   };
   return (
@@ -301,6 +302,21 @@ export function registeredScreen(
     | undefined;
   const view = built?.screens?.[id];
   if (view === undefined) throw new Error(`${plugin} registers no screen ${id}`);
+  return view;
+}
+
+/** One Settings tab a plugin REGISTERS, built through the same registry as its panels and screens. */
+export function registeredSettings(
+  plugin: string,
+  id: string,
+  client: unknown,
+): (props: Record<string, unknown>) => ReactNode {
+  const half = generated.surfaces.find(entry => entry.id === plugin)?.app;
+  const built = half?.build?.({ client } as never) as unknown as
+    | { readonly settings?: Readonly<Record<string, (props: Record<string, unknown>) => ReactNode>> }
+    | undefined;
+  const view = built?.settings?.[id];
+  if (view === undefined) throw new Error(`${plugin} registers no Settings tab ${id}`);
   return view;
 }
 

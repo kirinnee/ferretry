@@ -7,11 +7,12 @@ import type { GeneratedHosted } from '../../generated-registry.ts';
 import { harnessTranscriptRoots, makePrivateFolder, releaseBuild } from '../../hosted/adapters/real.ts';
 import { WebCryptoSessionCrypto } from '../../session/adapters/web-crypto.ts';
 import { homeOf } from '../../settings.ts';
-import { hostOffer } from '../lib/consent.ts';
+import { allowedFolder, hostOffer, stopOrders } from '../lib/consent.ts';
 import { runTailsLink, tailsLinkFolder, type TailsLinkFiles, type TailsLinkPorts } from '../lib/tails-link.ts';
 import { consentPlaces, consentStore, hostLogins } from './consent-files.ts';
 import { dialDirect, dialRendezvous, type DirectSocket, RELAY_LINK_PING_MS } from './direct-carrier.ts';
 import { HostKeyFile } from './host-key-file.ts';
+import { linkedFerretsOn } from './linked-ferrets-real.ts';
 
 /** A signal that asks this process to stop: the operator's ^C, or the service manager's stop. */
 const stopSignal = (): Promise<void> =>
@@ -41,6 +42,7 @@ const openSocket = (address: string): DirectSocket => new WebSocket(address) as 
 export function realTailsLinkPorts(args: readonly string[], registry: GeneratedHosted): TailsLinkPorts {
   const home = homeOf(process.env, homedir()).value;
   const clock = systemClock();
+  const panes = registry.linkedPanes?.[0];
   return {
     args,
     home,
@@ -69,6 +71,31 @@ export function realTailsLinkPorts(args: readonly string[], registry: GeneratedH
         hostLogins(registry.tailHalves, homedir(), process.env),
         line => void process.stderr.write(`fyd tails: ${line}\n`),
       ),
+    consent: {
+      folder: async (daemonId, name) =>
+        await allowedFolder(
+          consentStore(tailsLinkFolder(home)),
+          consentPlaces(homedir(), home, process.env),
+          daemonId,
+          name,
+        ),
+      stops: async daemonId => await stopOrders(consentStore(tailsLinkFolder(home)), daemonId),
+    },
+    ...(panes === undefined
+      ? {}
+      : {
+          ferrets: ({ stateFolder, folder }) =>
+            linkedFerretsOn({
+              stateFolder,
+              folder,
+              registry,
+              panes,
+              environment: process.env,
+              now: () => clock.nowMs(),
+              sleep: async ms => await clock.sleep(milliseconds(ms)),
+              say: line => void process.stderr.write(`fyd tails: ${line}\n`),
+            }),
+        }),
     stopped: stopSignal,
   };
 }

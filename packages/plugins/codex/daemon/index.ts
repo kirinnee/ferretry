@@ -1,4 +1,9 @@
-import { harnessFallbackDirectories, type FerretId, type RuntimeModelChoice } from '@ferretry/core-ferrets/contract';
+import {
+  harnessFallbackDirectories,
+  liveRepliesOn,
+  type FerretId,
+  type RuntimeModelChoice,
+} from '@ferretry/core-ferrets/contract';
 import type { ConfigCollectionDef, ConfigFileDef } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds, seconds } from '@ferretry/std';
@@ -269,7 +274,7 @@ export default implementDaemon(manifest, {
       uncommitted,
       protocol: {
         threads: protocolThreads,
-        liveReplies: () => kernel.plugins.inventory().some(plugin => plugin.id === 'streaming' && plugin.on),
+        liveReplies: () => liveRepliesOn(kernel),
       },
       // A pane draft's capture: the ferret's own pane through Ferrets' harness seam (read late: Ferrets takes this harness).
       replyPane: async ferret => {
@@ -346,6 +351,8 @@ export default implementDaemon(manifest, {
       hooks: {
         // The Warden's read of the screens this plugin draws (it has no nudge to add: a declined Codex screen says nothing).
         'warden.dialog-rules.codex:dialog-rules': { rules: CODEX_DIALOG_RULES },
+        // Conversation's read of this launch's record (a pane ferret's pending call is live only if this launch wrote it).
+        'conversation.launch-record:codex': { recordedLaunch },
         // Runtimes' read of the `settings` components a profile names for Codex: this plugin's own items, live, no cache.
         'runtimes.components.settings.codex:components': {
           ...codexSettingsSource(

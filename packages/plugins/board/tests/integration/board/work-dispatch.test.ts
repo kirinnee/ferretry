@@ -6,8 +6,11 @@
  */
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
-import type { TaskId } from '../../../contract/index.ts';
-import { NOW } from '../../support/board.ts';
+import type { Task, TaskId, WorkBlock } from '../../../contract/index.ts';
+import { WorkUnitsRead } from '../../../daemon/lib/work/units-read.ts';
+import { WorkTrainsRead } from '../../../daemon/lib/work/trains-read.ts';
+import { FakeLanes, MACHINE, NOW } from '../../support/board.ts';
+import { HandOverSender } from '../../../daemon/adapters/hand-over-send.ts';
 import { workPlanner } from '../../../daemon/work-wiring.ts';
 import { child, clock, disposeRigs, roster, stored, top, world } from '../../support/work-dispatch-world.ts';
 
@@ -397,3 +400,225 @@ describe('the planning tick that acts, on board.sqlite', () => {
     should(ticks[1]?.plan?.assign.map(each => each.card)).containEql('F3');
   });
 });
+
+describe('one agent per unit, on board.sqlite (W1)', () => {
+  const room = (running: number) => ({
+    capacity: { defaultProject: { maxRunning: running }, machine: { maxRunning: 12 } },
+  });
+  const claims = (id: string, files: string[], work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task =>
+    child(id, work, { files, ...over });
+
+  it('should start an agent on every ready unit up to the cap, and one per unit however many steps are ready', async () => {
+    // Arrange: three units (F2+F3 share a file, F4, F5), two places
+    const { rig, planner, ferrets } = await world(
+      [top(), claims('F2', ['a']), claims('F3', ['a']), claims('F4', ['b']), claims('F5', ['c'])],
+      room(2),
+    );
+
+    // Act
+    const first = await planner.tick();
+    const second = await planner.tick();
+
+    // Assert: F2 (unit a) and F4 (unit b) start; F3 waits behind F2, F5 waits for a place; the next tick starts nothing more
+    should(first.dispatch?.started.map(each => each.task)).deepEqual(['F2', 'F4']);
+    should(second.dispatch?.started).deepEqual([]);
+    should(ferrets.calls.starts).deepEqual(['work:F2:0', 'work:F4:0']);
+    should((await stored(rig, 'F3'))?.assignee).equal(null);
+    should((await stored(rig, 'F3'))?.work?.stage).equal('stalled');
+  });
+
+  it('should hand a unit’s next step to the SAME agent: no new ferret, even with one place in all', async () => {
+    // Arrange: h-9 built F2 and is idle but alive; F3 (same unit) is ready; F4 is another unit; one place, and h-9 holds it
+    const ferrets = roster(['lead', 'h-9']);
+    const { rig, planner, told } = await world(
+      [top(), claims('F2', ['a'], { stage: 'built' }, { assignee: 'h-9' }), claims('F3', ['a']), claims('F4', ['z'])],
+      room(1),
+      ferrets,
+    );
+
+    // Act
+    const out = await planner.tick();
+
+    // Assert: F3 is h-9's, nothing was started, h-9 was told; F4 waits for a place
+    should(out.dispatch?.continued).deepEqual([{ task: 'F3', ferret: 'h-9' }]);
+    should(out.dispatch?.started).deepEqual([]);
+    should(ferrets.calls.starts).deepEqual([]);
+    const f3 = await stored(rig, 'F3');
+    should(f3?.assignee).equal('h-9');
+    should(f3?.work?.starts).equal(1);
+    should(told.some(each => each.ferret === 'h-9' && each.message.includes('next step of your unit'))).equal(true);
+    should((await stored(rig, 'F4'))?.work?.stage).equal('stalled');
+  });
+
+  it('should start a NEW agent for the next step when the unit’s agent is gone', async () => {
+    // Arrange: h-9 ended after building F2
+    const { rig, planner, ferrets } = await world(
+      [top(), claims('F2', ['a'], { stage: 'built' }, { assignee: 'h-9' }), claims('F3', ['a'])],
+      room(2),
+      roster(['lead']),
+    );
+
+    // Act
+    const out = await planner.tick();
+
+    // Assert
+    should(out.dispatch?.continued).deepEqual([]);
+    should(out.dispatch?.started).deepEqual([{ task: 'F3', ferret: 'h-1' }]);
+    should(ferrets.calls.starts).deepEqual(['work:F3:0']);
+    should((await stored(rig, 'F3'))?.assignee).equal('h-1');
+  });
+});
+
+describe('the units of the plan are W2’s own, on board.sqlite (E6h, W1 r1 4)', () => {
+  it('should treat a proven file-only bridge (stored in the closed lane) as joining its two neighbours: ONE agent, not two', async () => {
+    // Arrange: F2 is proven and claims a and b; F3 claims a, F4 claims b; the open board does not show F2
+    const { planner, ferrets } = await world(
+      [
+        top(),
+        child('F2', { stage: 'proven' }, { files: ['a', 'b'] }),
+        child('F3', {}, { files: ['a'] }),
+        child('F4', {}, { files: ['b'] }),
+      ],
+      { capacity: { defaultProject: { maxRunning: 8 }, machine: { maxRunning: 12 } } },
+    );
+
+    // Act
+    const out = await planner.tick();
+
+    // Assert: one agent for the one unit
+    should(out.dispatch?.started.map(each => each.task)).deepEqual(['F3']);
+    should(ferrets.calls.starts).deepEqual(['work:F3:0']);
+  });
+
+  it('should hand the next step to the agent of a finished predecessor (work -> done leaves its unit)', async () => {
+    // Arrange: h-9 finished F2 (done) and is alive; F3 waits for F2 (freed) and is ready
+    const ferrets = roster(['lead', 'h-9']);
+    const { rig, planner } = await world(
+      [
+        top(),
+        child('F2', { stage: 'done' }, { assignee: 'h-9', files: ['a'] }),
+        child('F3', {}, { files: ['a'], dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] as never }),
+      ],
+      { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 12 } } },
+      ferrets,
+    );
+
+    // Act
+    const out = await planner.tick();
+
+    // Assert
+    should(out.dispatch?.continued).deepEqual([{ task: 'F3', ferret: 'h-9' }]);
+    should(ferrets.calls.starts).deepEqual([]);
+    should((await stored(rig, 'F3'))?.assignee).equal('h-9');
+  });
+});
+
+it('should retain file-only continuity after completion without a dependency and leave W2 eligibility alone', async () => {
+  // Arrange: completed F2 no longer appears in W2; its live helper is idle in this project.
+  const ferrets = roster(['lead', 'h-9']);
+  const { rig, planner } = await world(
+    [top(), child('F2', { stage: 'done' }, { assignee: 'h-9', files: ['a.ts'] }), child('F3', {}, { files: ['a.ts'] })],
+    { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 12 } } },
+    ferrets,
+  );
+
+  // Act
+  const out = await planner.tick();
+
+  // Assert
+  should(out.dispatch?.continued).deepEqual([{ task: 'F3', ferret: 'h-9' }]);
+  should(ferrets.calls.starts).deepEqual([]);
+  should((await stored(rig, 'F3'))?.assignee).equal('h-9');
+});
+
+it('should reconcile a failed make task with live round roles even when another task represents the helper’s held capacity', async () => {
+  // Arrange: the failed task is closed, and a lower-id built task is the live helper's capacity representative.
+  const ferrets = roster(['lead', 'h-9']);
+  const { needs, dispatch, sources, takers } = await world(
+    [top(), child('F2', { stage: 'built' }, { assignee: 'h-9' }), child('F3', { kind: 'make', stage: 'failed' })],
+    {},
+    ferrets,
+  );
+  sources.push({ liveRoles: async () => [{ task: 'F3', ferret: 'h-9', project: top().projectId }] });
+  let orders = 0;
+  takers.push({
+    dispatch: async () => {
+      orders++;
+      return { taken: true };
+    },
+  });
+  const planner = workPlanner(needs(), dispatch);
+
+  // Act: it was failed before this tick, so only reconciliation can find it.
+  await planner.tick();
+
+  // Assert
+  should(orders).equal(1);
+});
+
+it('should replace an unreachable idle carrier after four durable retries even with one project slot', async () => {
+  // Arrange: Conversation stays off; the pending intent must survive ticks and release the old helper's slot.
+  const ferrets = roster(['lead', 'h-9']);
+  const { rig, needs, dispatch } = await world(
+    [top(), child('F2', { stage: 'done' }, { assignee: 'h-9', files: ['a.ts'] }), child('F3', {}, { files: ['a.ts'] })],
+    { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 12 } } },
+    ferrets,
+  );
+  const sender = new HandOverSender(
+    () => undefined,
+    () => Date.parse(clock.now),
+    { warn: () => undefined },
+  );
+  const job = workPlanner(needs(), { ...dispatch, handOver: sender });
+  await job.tick();
+
+  // Act: retry at one, two, four and eight minutes; the next tick reconciles exhaustion.
+  for (const minutes of [1, 2, 4, 8]) {
+    clock.now = new Date(Date.parse(clock.now) + minutes * 60_000).toISOString();
+    await job.tick();
+  }
+  const replaced = await job.tick();
+
+  // Assert: one real launch replaces the unreachable carrier through the ordinary planner and its caps.
+  should(ferrets.calls.stops).deepEqual(['h-9']);
+  should(replaced.dispatch?.started).deepEqual([{ task: 'F3', ferret: 'h-1' }]);
+  should((await stored(rig, 'F3'))?.work?.launches).equal(1);
+});
+
+it.each(['off', 'on'] as const)(
+  'should keep units and trains readable with quarantine notices while dispatch is %s, and require whole data only for dispatch',
+  async mode => {
+    // Arrange: a quarantined proven bridge is invisible to the open board, but belongs to W2.
+    const w = await world(
+      [
+        top(),
+        child('F2', { stage: 'proven' }, { files: ['a.ts', 'b.ts'] }),
+        child('F3', {}, { files: ['a.ts'] }),
+        child('F4', {}, { files: ['b.ts'] }),
+      ],
+      { dispatch: mode },
+    );
+    await w.rig.db.mutate({
+      request: { caller: 'self', requestId: 'quarantine-bridge', digest: 'quarantine-bridge', result: 'null' },
+      statements: [{ sql: "UPDATE tasks SET body = '{}' WHERE id = 'F2'" }],
+    });
+
+    // Act: both owner reads answer instead of throwing; only the dispatcher refuses incomplete data.
+    const units = await new WorkUnitsRead({ store: w.rig.store, now: () => clock.now }).read();
+    const trains = await new WorkTrainsRead({
+      store: w.rig.store,
+      lanes: new FakeLanes(),
+      machineId: () => MACHINE,
+      now: () => clock.now,
+    }).read();
+    const tick = await w.planner.tick();
+
+    // Assert
+    should(units.unreadable).deepEqual(['F2']);
+    should(units.units.map(unit => unit.tasks)).deepEqual([['F3'], ['F4']]);
+    should(trains.unreadable).deepEqual(['F2']);
+    should(w.ferrets.calls.starts).deepEqual([]);
+    if (mode === 'on') should(tick.plan).equal(null);
+    else should(tick.dispatch?.held).equal('dispatch off');
+  },
+);

@@ -1,5 +1,11 @@
 import type { ConversationStageSource } from '@ferretry/core-ferrets/contract';
-import { LinkKept, SearchSources, TranscriptParsers } from '../../contract/index.ts';
+import {
+  CODEX_LAUNCH_RECORD_KEY,
+  LaunchRecords,
+  LinkKept,
+  SearchSources,
+  TranscriptParsers,
+} from '../../contract/index.ts';
 import { openingAttachmentsSource } from '../attachments/adapters/opening-attachments.ts';
 import { buildReading } from '../reading.ts';
 import type { ConversationFeature } from './types.ts';
@@ -16,7 +22,8 @@ export default {
       kernel: f.kernel,
       ferrets: f.ferrets,
       asks: f.asks,
-      codexLaunch: async ferret => await f.daemon.uses.codex.current()?.recordedLaunch?.(ferret),
+      codexLaunch: async ferret =>
+        await f.hooks.provider(LaunchRecords, CODEX_LAUNCH_RECORD_KEY)?.recordedLaunch(ferret),
       onKept: (ferret, link) => f.kernel.events.publish(LinkKept, { ferret, link }),
       workSources: () => f.hooks.contributions(SearchSources).map(contribution => contribution.item),
       // The parsers harness plugins declare for their own transcript formats, asked on the first read (all plugins are built by then).

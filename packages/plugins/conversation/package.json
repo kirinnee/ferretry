@@ -28,7 +28,6 @@
     "@ferretry/plugin-access": "workspace:*",
     "@ferretry/plugin-acp": "workspace:*",
     "@ferretry/plugin-claude-code": "workspace:*",
-    "@ferretry/plugin-codex": "workspace:*",
     "@ferretry/plugin-connections": "workspace:*",
     "@ferretry/plugin-ferretry-harness": "workspace:*",
     "@ferretry/app": "workspace:*",
@@ -41,7 +40,8 @@
     "micromark": "4.0.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "yaml": "2.9.0"
+    "yaml": "2.9.0",
+    "@ferretry/plugin-mcp": "workspace:*"
   },
   "sideEffects": false,
   "devDependencies": {

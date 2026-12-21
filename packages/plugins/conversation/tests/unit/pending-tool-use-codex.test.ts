@@ -8,6 +8,7 @@ import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import { CONVERSATION_STATE, ConversationPort, pendingToolUseIn, type TranscriptEvent } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
 import { memoryStatePort } from '../support/state.ts';
+import { codexLaunchStandIn } from '../support/codex-launch-plugin.ts';
 import { wardenStandIn } from '../support/warden-plugin.ts';
 import { TranscriptReadService } from '../../daemon/reader/lib/reads.ts';
 import { CodexTranscriptParser } from '../../daemon/reader/lib/transcript/codex.ts';
@@ -60,7 +61,6 @@ describe('transcript candidates require a proved Codex pane launch', () => {
     'typed, no launch id',
     'protocol',
     'unrecorded',
-    'no method',
     'no port',
     'throws',
   ] as const) {
@@ -110,39 +110,24 @@ describe('transcript candidates require a proved Codex pane launch', () => {
         build: (ctx: Parameters<NonNullable<typeof daemon.build>>[0]) =>
           daemon.build?.({ ...ctx, kernel: { ...ctx.kernel, state: memoryStatePort(CONVERSATION_STATE) } }),
       } as typeof daemon;
+      const launchOf = async () => {
+        if (channel === 'throws') throw new Error('unreadable launch');
+        if (channel === 'unrecorded') return undefined;
+        if (channel === 'protocol') return { channel, launchId: 'A', rollout: { position: 0 } };
+        if (channel === 'typed, no position') return { channel: 'typed' as const, launchId: 'A' };
+        if (channel === 'typed, no launch id') return { channel: 'typed' as const, rollout: { position: 0 } };
+        // The launch began AFTER the call (at the end of the file): the call belongs to an earlier process.
+        if (channel === 'typed, launched after the call')
+          return { channel: 'typed' as const, launchId: 'A', rollout: { position: bytes.length } };
+        return { channel: 'typed' as const, launchId: 'A', rollout: { position: 0 } };
+      };
       const host = await testHost({
-        plugins: [conversation, wardenStandIn],
+        plugins: [conversation, wardenStandIn, ...(channel === 'no port' ? [] : [codexLaunchStandIn(launchOf)])],
         clock: fixedClock('2026-11-07T09:00:00Z'),
         fakes: {
           mailbox: new FakeMailbox(),
           ferrets,
           asks: new StubAsksV2(),
-        },
-        uses: {
-          ...(channel === 'no port'
-            ? {}
-            : {
-                codex: {
-                  view: async () => undefined,
-                  discovery: async () => undefined,
-                  ...(channel === 'no method'
-                    ? {}
-                    : {
-                        recordedLaunch: async () => {
-                          if (channel === 'throws') throw new Error('unreadable launch');
-                          if (channel === 'unrecorded') return undefined;
-                          if (channel === 'protocol') return { channel, launchId: 'A', rollout: { position: 0 } };
-                          if (channel === 'typed, no position') return { channel: 'typed' as const, launchId: 'A' };
-                          if (channel === 'typed, no launch id')
-                            return { channel: 'typed' as const, rollout: { position: 0 } };
-                          // The launch began AFTER the call (at the end of the file): the call belongs to an earlier process.
-                          if (channel === 'typed, launched after the call')
-                            return { channel: 'typed' as const, launchId: 'A', rollout: { position: bytes.length } };
-                          return { channel: 'typed' as const, launchId: 'A', rollout: { position: 0 } };
-                        },
-                      }),
-                },
-              }),
         },
       });
       try {

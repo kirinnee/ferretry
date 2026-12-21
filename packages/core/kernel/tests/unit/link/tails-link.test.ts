@@ -99,13 +99,13 @@ function recordingProgram(
   options: { readonly refused?: string; readonly owner?: string | null; readonly stopFails?: boolean } = {},
 ) {
   const holder: { value: Parameters<HostedProgramFactory['build']>[0] | undefined } = { value: undefined };
-  const built: { environment: Readonly<Record<string, string>>; identity: unknown }[] = [];
+  const built: { environment: Readonly<Record<string, string>>; identity: unknown; linked: boolean | undefined }[] = [];
   const events: string[] = [];
   const factory: HostedProgramFactory = {
     word: 'tails',
     ...(options.owner === null ? {} : { owner: options.owner ?? 'ferrets' }),
     build: async context => {
-      built.push({ environment: context.environment, identity: context.identity });
+      built.push({ environment: context.environment, identity: context.identity, linked: context.linked });
       holder.value = context;
       if (options.refused !== undefined) return { refused: options.refused };
       const program: HostedProgram = {
@@ -317,6 +317,8 @@ describe('`fyd tails link`', () => {
       {
         environment: { STATE: tailsStateFolder(HOME), ROOTS: JSON.stringify(['/home/box/.claude']) },
         identity: expect.objectContaining({ kind: 'tails', owner: 'ferrets', instance: 'host-1' }),
+        // A host that runs on its own machine says so: a plugin's service in it refuses what only the daemon's own host may do.
+        linked: true,
       },
     ]);
     expect(program.events).toEqual(['start', 'stop']);
@@ -463,6 +465,143 @@ describe('`fyd tails link`', () => {
       expect(said.join('\n')).toContain('paired with another daemon since');
     },
   );
+
+  test('believes a revoke only after the daemon said it twice, ten minutes apart, and starts nothing meanwhile', async () => {
+    // Arrange: a linked machine whose owner allowed one folder and typed --stop for another.
+    const program = recordingProgram();
+    const { ports, rig, stop, said } = await world({ program });
+    const asked: string[] = [];
+    const consent = {
+      folder: async (daemonId: string, name: string) => {
+        asked.push(`${daemonId}/${name}`);
+        return { refused: 'asked the folder list' };
+      },
+      stops: async () => ['old'],
+    };
+    const running = runTailsLink(
+      ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId], { consent, clock: rig.clock }),
+    );
+    await until(() => program.events.includes('start'), 'the host linked');
+    const held = program.context()?.consent;
+    expect(await held?.folder('work')).toEqual({ refused: 'asked the folder list' });
+    expect(await held?.stops()).toEqual({ revoked: false, folders: ['old'] });
+    expect(asked).toEqual([`${rig.daemonId}/work`]);
+
+    // Act: the daemon revokes it, and says so to every walk back.
+    rig.mode.keys.clear();
+    rig.mode.wasRevoked = async () => true;
+    rig.mode.watches.at(-1)?.revoked();
+    const advance = async (until_: () => Promise<boolean>, step: number) => {
+      for (let turn = 0; turn < 600 && !(await until_()); turn += 1) {
+        await rig.clock.advance(milliseconds(step));
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+    };
+    await advance(async () => said.some(line => line.includes('this machine was revoked')), 100);
+    const sighted = await held?.stops();
+    const refused = await held?.folder('work');
+    await advance(async () => (await held?.stops())?.revoked === true, 30_000);
+    const believed = await held?.stops();
+    stop();
+    await running;
+
+    // Assert
+    expect(sighted).toEqual({ revoked: false, folders: ['old'] });
+    expect(refused).toEqual({ refused: 'the daemon revoked this machine' });
+    expect(believed).toEqual({ revoked: true, folders: ['old'] });
+  });
+
+  test.each([
+    ['clears the homes of ended ferrets first', false],
+    ['says when those homes cannot be cleared, and links all the same', true],
+  ])('hands the program the means to run ferrets, and %s', async (_name, sweepFails) => {
+    const program = recordingProgram();
+    const { ports, rig, stop, said } = await world({ program });
+    const consent = { folder: async () => ({ refused: 'none' }), stops: async () => [] };
+    const made: string[] = [];
+    const running = runTailsLink(
+      ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId], {
+        consent,
+        ferrets: ({ stateFolder, folder }) => {
+          made.push(stateFolder);
+          return {
+            start: async asked => ({ failed: JSON.stringify(await folder(asked.folder.name)) }),
+            stop: async () => true,
+            alive: async () => false,
+            sweep: async () => {
+              made.push('swept');
+              if (sweepFails) throw new Error('busy');
+            },
+          };
+        },
+      }),
+    );
+    await until(() => program.events.includes('start'), 'the host linked');
+    const held = program.context()?.ferrets;
+    expect(made).toEqual([tailsStateFolder(HOME), 'swept']);
+    expect(await held?.alive('f1')).toBe(false);
+    expect(await held?.start({ folder: { name: 'work' } } as never)).toEqual({ failed: '{"refused":"none"}' });
+    expect(said.some(line => line.includes('could not be cleared'))).toBe(sweepFails);
+    stop();
+    await running;
+  });
+
+  test('a machine that cannot run ferrets says why and does not link', async () => {
+    const program = recordingProgram();
+    const { ports, rig, said } = await world({ program });
+    const consent = { folder: async () => ({ refused: 'none' }), stops: async () => [] };
+    const code = await runTailsLink(
+      ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId], {
+        consent,
+        ferrets: () => ({ refused: 'the state folder path is too long' }),
+      }),
+    );
+    expect(code).toBe(64);
+    expect(said).toContain('the state folder path is too long');
+    expect(program.built).toEqual([]);
+  });
+
+  test('says when a revoke cannot be noted, and lets a note that cannot be cleared be', async () => {
+    // Arrange: a disk that refuses the note.
+    const program = recordingProgram();
+    const { ports, rig, stop, said, machine } = await world({ program });
+    const write = machine.files.write;
+    let refuses = true;
+    let tried = 0;
+    machine.files.write = async (path, text) => {
+      if (path.endsWith('/revoked.json')) {
+        tried += 1;
+        if (refuses) throw new Error('disk full');
+      }
+      await write(path, text);
+    };
+    const running = runTailsLink(ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId], { clock: rig.clock }));
+    await until(() => program.events.includes('start'), 'the host linked');
+    const key = [...rig.mode.keys.values()][0] as string;
+    const advance = async (done: () => boolean) => {
+      for (let turn = 0; turn < 600 && !done(); turn += 1) {
+        await rig.clock.advance(milliseconds(500));
+        await new Promise(resolve => setTimeout(resolve, 5));
+      }
+    };
+
+    // Act: revoked while the disk is full; then noted; then accepted again while it cannot be cleared.
+    rig.mode.keys.clear();
+    rig.mode.wasRevoked = async () => true;
+    rig.mode.watches.at(-1)?.revoked();
+    await advance(() => said.includes('tails link: the revoke could not be noted'));
+    refuses = false;
+    await advance(() => said.some(line => line.includes('this machine was revoked')));
+    refuses = true;
+    const noted = tried;
+    rig.mode.keys.set('host-1', key);
+    await advance(() => tried > noted);
+    stop();
+
+    // Assert: the link went on either way.
+    expect(await running).toBe(0);
+    expect(tried).toBeGreaterThan(noted);
+  });
 
   test("a relay that refuses this machine is left alone for five minutes by the host's own clock", async () => {
     // Arrange: paired already, then the daemon's address answers nothing and the relay says no.

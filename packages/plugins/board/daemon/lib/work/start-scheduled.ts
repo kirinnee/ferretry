@@ -11,8 +11,10 @@ import type { WorkTask } from './to-scheduler.ts';
 
 /** The name of one start of one task: the same name twice is ONE ferret (the F0 crash-safe start), the next hand-over is a new one. */
 export const startKeyOf = (
-  task: Pick<Task, 'id'> & { readonly work?: { readonly starts?: number | undefined } },
-): string => `work:${task.id}:${task.work?.starts ?? 0}`;
+  task: Pick<Task, 'id'> & {
+    readonly work?: { readonly starts?: number | undefined; readonly startGeneration?: number | undefined };
+  },
+): string => `work:${task.id}:${task.work?.startGeneration ?? task.work?.starts ?? 0}`;
 
 /**
  * The first turn of a helper the scheduler starts. STABLE for a start key: the task's id and how to read it, and nothing that
@@ -30,12 +32,22 @@ export const scheduledBrief = (task: Pick<Task, 'id'>, bin: string): string => {
   ].join('\n');
 };
 
+/**
+ * Whether a refused start is TERMINAL for its key: Ferrets says the request id already started a ferret that is gone, or one whose launch never
+ * ran, and that "a new request id" is needed. Matched on that sentence (Ferrets' own wording), so a transient refusal keeps its key.
+ */
+export const isTerminalStart = (error: string): boolean => /use a new request id/u.test(error);
+
 /** The ferret's title for a start: the task's ref, never its title (which can change before a replay). */
 export const scheduledTitle = (task: Pick<Task, 'id'>): string => `Work ${formatTaskRef({ id: task.id })}`;
 
 /** What a lead is told when the scheduler hands it a parent task (the message of its resume, or of a note to a live lead). */
 export const leadHandOver = (task: WorkTask): string =>
   `The scheduler gave you task ${formatTaskRef({ id: task.id })}: ${task.title}. It is yours to run through its children; read it and carry on.`;
+
+/** What a unit's agent is told when the scheduler hands it the next step of its unit (the same agent builds a unit's steps in order). */
+export const unitNextStep = (task: WorkTask): string =>
+  `The scheduler gave you the next step of your unit: task ${formatTaskRef({ id: task.id })}: ${task.title}. Read it with \`task show\` and carry on, on the same branch.`;
 
 /** What a lead is told when a task of its own failed on its deadline. */
 export const leadFailedNote = (task: WorkTask): string =>

@@ -89,6 +89,12 @@ describe('the real ports of `fyd tails link`', () => {
     expect(ports.build).toMatch(/^[0-9a-f]{64}$/u);
   });
 
+  test('read consent under FY_HOME at each call: nothing allowed yet is a refusal, and nothing to stop', async () => {
+    const consent = realTailsLinkPorts([], REGISTRY).consent;
+    expect(await consent?.folder('daemon-one', 'work')).toEqual({ refused: expect.any(String) });
+    expect(await consent?.stops('daemon-one')).toEqual([]);
+  });
+
   test('dial reaches a daemon that answers and says nothing when none does; say writes to stderr; a signal stops the host', async () => {
     // Arrange
     const server = Bun.serve({
@@ -148,6 +154,46 @@ describe('the real ports of `fyd tails link`', () => {
       expect(realTailsLinkPorts([], REGISTRY).relayDirectory).toBeUndefined();
     } finally {
       server.stop(true);
+    }
+  });
+
+  test('can run ferrets when a package brought a tmux half, on its own state folder, clock and error output', async () => {
+    // Arrange: a half that uses what it is handed, and reports nothing of a ferret running.
+    const used: unknown[] = [];
+    const registry: GeneratedHosted = {
+      ...REGISTRY,
+      linkedPanes: [
+        ports => ({
+          start: async () => ({}),
+          stop: async () => true,
+          alive: async () => {
+            await ports.sleep(1);
+            used.push(ports.socketPath, typeof ports.now());
+            return false;
+          },
+        }),
+      ],
+    };
+    const said: string[] = [];
+    const errors = spyOn(process.stderr, 'write').mockImplementation(line => {
+      said.push(String(line));
+      return true;
+    });
+    try {
+      // Act: a name no folder can have makes the clearing fail, which is said.
+      const ferrets = realTailsLinkPorts([], registry).ferrets?.({
+        stateFolder: folder,
+        folder: async () => ({ refused: 'no' }),
+      });
+      if (ferrets === undefined || 'refused' in ferrets) throw new Error('no ferrets');
+      await ferrets.alive('..');
+
+      // Assert
+      expect(used).toEqual([`${folder}/t.sock`, 'number']);
+      expect(said).toEqual(['fyd tails: the home of ferret .. could not be cleared\n']);
+      expect(realTailsLinkPorts([], REGISTRY).ferrets).toBeUndefined();
+    } finally {
+      errors.mockRestore();
     }
   });
 

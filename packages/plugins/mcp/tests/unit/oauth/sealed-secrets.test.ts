@@ -1,6 +1,6 @@
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
-import type { StatePort } from '@ferretry/kernel/contract';
+import { NO_HOSTED_PORT, type StatePort } from '@ferretry/kernel/contract';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
 import { state } from '@ferretry/kernel/host';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
@@ -180,9 +180,11 @@ describe('MCP sign-in secrets: the use path', () => {
         codex: { current: () => undefined },
         projects: { current: () => undefined },
         runtimes: { current: () => undefined },
+        hostMcp: { current: () => undefined },
       },
       hooks: {} as never,
       kernel: {
+        hosted: NO_HOSTED_PORT,
         jobs: { add: () => undefined },
         state: own,
         // U7: the launch's headersHelper names the product's client binary, read when the half is built.
@@ -194,9 +196,9 @@ describe('MCP sign-in secrets: the use path', () => {
 
     expect(sealed.opened.map(entry => entry.document)).toEqual([MCP_OAUTH_SECRETS]);
     expect(sealed.opened[0]?.own).toBe(own);
-    // Building opens no value; the provided port answers inventories, checks and connection facts only.
+    // Building opens no value; screen decisions also expose no stored credential.
     expect(sealed.reads).toEqual([]);
-    expect(Object.keys(half?.provides?.mcp ?? {}).sort()).toEqual(['check', 'connections', 'inventory']);
+    expect(Object.keys(half?.provides?.mcp ?? {}).sort()).toEqual(['allowScreen', 'check', 'connections', 'inventory']);
     expect(Object.keys(half?.routes ?? {}).some(key => /secret|sealed/u.test(key))).toBe(false);
     // The one named exception (docs/secrets.md): a running ferret's own renewed token, over its self-only route.
     expect(Object.keys(half?.routes ?? {}).filter(key => /token/u.test(key))).toEqual([

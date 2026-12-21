@@ -25,6 +25,8 @@ interface Config {
   readonly deadlines?: McpAppHostProps['deadlines'];
   /** Make `fetchHtml` return this instead of `html` (a hash-mismatch case). */
   readonly serve?: string;
+  readonly refusal?: string;
+  readonly reviewHref?: string;
 }
 
 interface Log {
@@ -62,6 +64,7 @@ const render = (config: Config, active: boolean, runId = config.runId ?? 'run-1'
     draft: draft => void log.drafts.push(draft),
     async fetchHtml() {
       log.fetched += 1;
+      if (config.refusal !== undefined) throw Object.assign(new Error(config.refusal), { code: 'mcp_screen_refused' });
       return config.serve ?? config.html;
     },
     openLink: url => void log.opened.push(url),
@@ -73,6 +76,7 @@ const render = (config: Config, active: boolean, runId = config.runId ?? 'run-1'
         appName="Chart"
         deadlines={config.deadlines}
         enabled={config.enabled ?? true}
+        reviewHref={config.reviewHref}
         ferretActive={active}
         ferretId="ferret-1"
         runId={runId}

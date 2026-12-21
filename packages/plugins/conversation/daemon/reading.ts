@@ -2,11 +2,11 @@ import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { ConversationStageSource, FerretId, FerretsApi, HarnessKey } from '@ferretry/core-ferrets/contract';
 import { ApiError, type KernelPorts, type RouteHandler } from '@ferretry/kernel/contract';
 import type { ToolHandler } from '@ferretry/kernel/manifest';
-import type { RecordedLaunch } from '@ferretry/plugin-codex/contract';
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
 import {
   type ConversationApi,
   type ConversationRefusal,
+  type LaunchRecord,
   type PendingToolUse,
   pendingToolUseIn,
   type RenderBody,
@@ -193,7 +193,7 @@ export function buildReading(deps: {
    * What Codex's record of the ferret's CURRENT launch says (its route, identity and starting position), never the runtime's
    * current preference; absent or unproved means no pane candidate.
    */
-  readonly codexLaunch?: (ferret: FerretId) => Promise<RecordedLaunch | undefined>;
+  readonly codexLaunch?: (ferret: FerretId) => Promise<LaunchRecord | undefined>;
 }): ReadingHalf {
   const { kernel, ferrets, asks } = deps;
 

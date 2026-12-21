@@ -15,6 +15,7 @@
  * LoginsPort is required and supplies safe sign-in facts: they are also what the model's logins are read from.
  */
 import type { ConfigCollectionDef, ConfigFileDef, DoctorFinding } from '@ferretry/kernel/contract';
+import { liveRepliesOn } from '@ferretry/core-ferrets/contract';
 import { implementDaemon, type DaemonContext } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import { profileSecretNames } from './lib/service/profile-references.ts';
@@ -40,6 +41,7 @@ import {
   type RuntimeId,
   type RuntimesFile,
   type ToolInstallProgress,
+  type HostMcpTable,
 } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import type { HarnessKind } from './lib/manifest.ts';
@@ -50,6 +52,7 @@ import {
   fileAssembly,
   checkEnvironmentSource,
   hostClaudeAccountText,
+  hostMcpSource,
   launchFactsSource,
   MANIFEST_REPAIR_JOB,
   manifestUnreadableProbe,
@@ -141,6 +144,8 @@ export interface RuntimesAssembly {
   readonly launchFacts?: RuntimeLaunchFactsSource;
   /** The text of the person's own Claude account file, for the channel's default of a host-kept login. Absent: none is read. */
   readonly hostClaudeAccount?: () => Promise<string | undefined>;
+  /** The MCP server tables of the host's own setup files, read now. Absent: none is read. */
+  readonly hostMcp?: (kits: ReturnType<typeof harnessKits>) => Promise<readonly HostMcpTable[]>;
   /** What a published runtime's launch carries, for a consumer that fills `${VAR}` from it. Absent: nothing is offered. */
   readonly checkEnvironment?: (runtime: string) => Promise<RuntimeCheckEnvironment | undefined>;
   /**
@@ -309,6 +314,7 @@ export const hostAssembly: RuntimesAssembler = ctx => {
     },
     launchFacts: launchFactsSource(ctx.kernel, publication, repairRequester(ctx.kernel, repair)),
     hostClaudeAccount: hostClaudeAccountText(ctx.kernel),
+    hostMcp: hostMcpSource(ctx.kernel),
     checkEnvironment: checkEnvironmentSource(ctx.kernel, publication, repairRequester(ctx.kernel, repair)),
     manifestUnreadable: manifestUnreadableProbe(ctx.kernel, publication),
     repair,
@@ -580,11 +586,11 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       };
 
       // How a runtime's replies are talked to (`replies-catalog.ts`): its file's `channel` and what its harness declares.
-      // GAP: Live replies has no hook to read until the streaming plugin lands, so it reads as on; this is where it plugs in.
+      // The kernel inventory is the applied Live replies plugin switch, also read by Codex's draft provider. No entry = off.
       const replies: RepliesSource = {
         asked: name => config.collection(runtimeItems).get(name)?.channel,
         protocol: harness => ctx.needs.ferrets.harnessFacts(harness)?.protocol,
-        liveOn: () => true,
+        liveOn: () => liveRepliesOn(ctx.kernel),
       };
       const listed = async () =>
         repliesCatalog(await startableCatalog(await assembly.catalog.runtimes(), api), replies);
@@ -647,6 +653,11 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
           ...ferretRuntimeRoutes(assembly.runtime ?? ctx.needs.ferrets.runtimeControl),
         },
         provides: {
+          // Read per call, inside the request that asks: nothing is kept (`contract/host-mcp.ts`).
+          runtimesHostMcp: {
+            read: async () =>
+              (await assembly.hostMcp?.(harnessKits(hook => ctx.hooks.provider(hook, PROFILE_COMPONENTS_KEY)))) ?? [],
+          },
           runtimes: {
             ...api,
             ...layers,

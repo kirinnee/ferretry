@@ -1,3 +1,4 @@
+import { NO_HOSTED_PORT } from '@ferretry/kernel/contract';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { LaunchPart, LaunchPartSource, LaunchSpec } from '@ferretry/core-ferrets/contract';
@@ -8,7 +9,13 @@ import type { DaemonContext } from '@ferretry/kernel/manifest';
 import type { RuntimeId } from '@ferretry/plugin-runtimes/contract';
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
 import { ok } from '@ferretry/std';
-import { MCP_OAUTH_SECRETS, MCP_OAUTH_STATE, type McpItem, mcpOAuthSecretNames } from '../../contract/index.ts';
+import {
+  MCP_CATALOG_STATE,
+  MCP_OAUTH_SECRETS,
+  MCP_OAUTH_STATE,
+  type McpItem,
+  mcpOAuthSecretNames,
+} from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
 import manifest from '../../manifest.ts';
@@ -249,10 +256,10 @@ describe('MCP launch renewal through the daemon half', () => {
     if (refreshToken === undefined) throw new Error('the sign-in filed no refresh token');
     const vault = new FakeVault();
     await vault.put(NAMES.access as SecretName, 'fake-access-value');
-    const written: unknown[] = [];
+    const written: { readonly path: string; readonly value: unknown }[] = [];
     const state = {
       read: async (file: { readonly path: string }) => ok(file.path === MCP_OAUTH_STATE.path ? carried : undefined),
-      write: async (_file: unknown, value: unknown) => void written.push(value),
+      write: async (file: { readonly path: string }, value: unknown) => void written.push({ path: file.path, value }),
     };
     const sealed = new FakeSealedDocuments();
     await sealed.open(state as never, MCP_OAUTH_SECRETS).put(NAMES.refresh as never, refreshToken);
@@ -272,9 +279,11 @@ describe('MCP launch renewal through the daemon half', () => {
         projects: { current: () => undefined },
         // The launch's runtime carries both items, so the sign-in is renewed.
         runtimes: { current: () => runtimes },
+        hostMcp: { current: () => undefined },
       },
       hooks: {} as never,
       kernel: {
+        hosted: NO_HOSTED_PORT,
         jobs: { add: () => undefined },
         identity: { binaries: { client: 'fy' } },
         config: { collection: () => ITEMS },
@@ -306,8 +315,13 @@ describe('MCP launch renewal through the daemon half', () => {
     expect(w.provider.tokenRequests[1]?.get('grant_type')).toBe('refresh_token');
     expect(w.provider.tokenRequests[1]?.get('refresh_token')).toBe(refreshToken);
     // …the renewed sign-in was filed with a later expiry…
-    const filed = written.at(-1) as typeof carried | undefined;
+    const filed = written.findLast(write => write.path === MCP_OAUTH_STATE.path)?.value as typeof carried | undefined;
     expect(Date.parse(filed?.connections.linear?.expiresAt ?? '')).toBeGreaterThan(Date.parse(record.expiresAt ?? ''));
+    // Recording the launch bindings writes its own catalog, never another OAuth document.
+    expect(written.filter(write => write.path === MCP_OAUTH_STATE.path)).toHaveLength(1);
+    const bindings = written.find(write => write.path === MCP_CATALOG_STATE.path)?.value;
+    expect(bindings).toHaveProperty('screenBindings');
+    expect(bindings).not.toHaveProperty('connections');
     // …and the launch names no token at all: a signed-in server goes through its wrapper, which this stub kernel cannot start
     // (no spawn port), so the server is left out rather than ever being written with a token variable.
     expect(envOf(parts)).toEqual({});

@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { Harness, RunSpec } from '@ferretry/core-ferrets/contract';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
+import type { LaunchRecordSource } from '@ferretry/plugin-conversation/contract';
 import type { CodexApi } from '../../contract/index.ts';
+import manifest from '../../manifest.ts';
 import { registeredCodex } from '../support/registered.ts';
 
 /**
@@ -21,7 +23,9 @@ function world() {
   const half = box.buildHalf();
   const harness = half.hooks['harnesses:codex'] as Harness;
   const codex = (half.provides as { codex: CodexApi }).codex;
-  return { box, harness, recorded: async () => await codex.recordedLaunch?.(FERRET) };
+  // Conversation reads the record through the hook this plugin provides (it names no Codex port); the port answers the same.
+  const source = half.hooks['conversation.launch-record:codex'] as LaunchRecordSource;
+  return { box, harness, codex, recorded: async () => await source.recordedLaunch(FERRET) };
 }
 
 const line = (type: string, payload: unknown) =>
@@ -32,6 +36,22 @@ const rollout = (id: string, home: string) =>
     cwd: '/work/project',
     runtime_workspace_roots: [`${home}/codex-correlation/unreachable`],
   }) + line('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'done' }] });
+
+describe('Conversation reads the launch record through a hook, not through a use of this plugin', () => {
+  test('the manifest takes conversation.launch-record under its one key and Conversation is not a use of it', () => {
+    expect(
+      manifest.hooks?.takes?.some(take => take.hook.name === 'conversation.launch-record' && take.key === 'codex'),
+    ).toBe(true);
+    expect(Object.keys(manifest.uses ?? {})).not.toContain('conversation');
+  });
+
+  test('the hook and the port answer the same record', async () => {
+    const { box, harness, codex, recorded } = world();
+    await harness.start(box.spec('f1'), box.runner, ENV);
+    expect(await recorded()).toEqual(await codex.recordedLaunch?.(FERRET));
+    expect(await recorded()).toMatchObject({ channel: 'typed' });
+  });
+});
 
 describe('the recorded launch says where in the conversation this launch began', () => {
   test('a fresh start began at the start of the file it will create', async () => {

@@ -11,7 +11,14 @@ import {
   tool,
   verb,
 } from '@ferretry/kernel/manifest';
-import { AgendaContext, AskAnsweredV2, AsksChangedV2, AsksPortV2, askReference } from '@ferretry/core-asks/contract/v2';
+import {
+  AgendaContext,
+  AskAnsweredV2,
+  AsksChangedV2,
+  AsksPortV2,
+  TopicActivity,
+  askReference,
+} from '@ferretry/core-asks/contract/v2';
 import {
   ArchiveKeeps,
   FerretChanged,
@@ -22,6 +29,7 @@ import {
   StartDecide,
 } from '@ferretry/core-ferrets/contract';
 import { ConversationPort, ReferenceCatalog, SearchSources, TurnEnded } from '@ferretry/plugin-conversation/contract';
+import { LoopsWatchStartedV1 } from '@ferretry/plugin-loops/contract';
 import { UsagePort } from '@ferretry/plugin-usage/contract';
 import { BoardDbFile } from './contract/board-db.ts';
 import {
@@ -35,6 +43,7 @@ import {
   TASK_ACTED_AUDIT,
   TASK_CREATED_AUDIT,
   TASK_STARTED_AUDIT,
+  TOPIC_SPLIT_AUDIT,
   CardProgressToolInputSchema,
   TaskProgressToolInputSchema,
   CardMoved,
@@ -47,6 +56,8 @@ import {
   LANES_CHANGED_AUDIT,
   AnswersFileSchema,
   SweepFileSchema,
+  TOPIC_TASKS_SLOT,
+  TOPIC_HEALTH_SLOT,
 } from './contract/index.ts';
 
 // state/board/ (§9.2). A task is one file; a collection path holds one `*`.
@@ -184,6 +195,14 @@ export default definePlugin({
         audit: read,
         guard: taskText,
       }),
+      route('GET /v1/board/work/join/:taskId', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
       ...taskRoute('GET /v1/board/tasks', {
         minimum: 'operator',
         caller: 'any',
@@ -252,6 +271,16 @@ export default definePlugin({
         audit: read,
         guard: taskText,
       }),
+      // What happened to tasks across a project (or one topic), newest first, a page at a time: the agenda's Log and a topic's Log tab.
+      // Public tasks and structural events only (never a private step, never the pile of notes). Live only: its tail moves with every write.
+      route('GET /v1/board/history', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
       ...taskRoute('POST /v1/board/tasks/:taskId', {
         minimum: 'operator',
         caller: 'any',
@@ -282,6 +311,70 @@ export default definePlugin({
         naturallyIdempotent: KEYED,
       }),
       route('POST /v1/board/tasks/:taskId/stage', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
+      // Work wiring E7b: a topic's tree and live to-do list, a split that moves its top tasks, and the owner's decisions ranked by what they free.
+      route('GET /v1/board/topics/:ask', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
+      route('POST /v1/board/topics/:ask/move', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TOPIC_SPLIT_AUDIT },
+        guard: taskText,
+        naturallyIdempotent:
+          'names the tasks and the topic they go to: a task already there is left as it is, so a repeat moves nothing twice',
+      }),
+      route('GET /v1/board/work/decisions', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
+      // Work (E3'): a spec is written whole (a new version each time), the yes is said once, a change of mind supersedes. The same grant, audit and keyed replay as any act on a task.
+      // Where approval stands now, as the daemon decides it for the stored task: the label and the button of the detail.
+      route('GET /v1/board/tasks/:taskId/spec', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
+      route('PUT /v1/board/tasks/:taskId/spec', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
+      route('POST /v1/board/tasks/:taskId/spec/approve', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
+      route('POST /v1/board/tasks/:taskId/supersede', {
         minimum: 'operator',
         caller: 'any',
         capability: fleetUse,
@@ -323,6 +416,15 @@ export default definePlugin({
         guard: { none: 'lanes only' },
         // A propose takes a NEW lane-set version and raises a new ask on every call, so a repeat is not harmless (CORE-8b).
         idempotent: { via: 'kernel', reconcile: 'GET /v1/board/projects/:projectId/lanes' },
+      }),
+      // Task counts and a task id: the same grant as the Board's own reads (`GET /v1/board/counts`). A ferret reads the tasks alone.
+      route('GET /v1/board/projects/:projectId/needs', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: { none: 'two counts and the id of one task or ask' },
       }),
       route('GET /v1/board/projects/:projectId/switch', {
         minimum: 'operator',
@@ -390,6 +492,57 @@ export default definePlugin({
           { flag: '--md', help: 'render the board as markdown' },
         ],
       }),
+      verb('board decisions', {
+        summary: 'the owner’s open decisions, ranked by how much work each frees',
+        args: [],
+        options: [
+          { flag: '--topic <ask>', help: 'only decisions on this topic (A12)' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+        ],
+      }),
+      verb('topic tasks', {
+        summary: 'a topic’s tasks: lanes, counts and the live to-do list',
+        args: [{ name: 'topic', help: 'the topic’s ask id: A12' }],
+        options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
+      }),
+      verb('topic split', {
+        summary: 'suggest splitting a topic: raises ONE agenda for the owner (Split / Not now)',
+        args: [
+          { name: 'topic', help: 'the topic’s ask id: A12' },
+          { name: 'tasks', help: 'the top tasks that would move: &F21 &F22', variadic: true },
+        ],
+        options: [
+          { flag: '--title <text>', help: 'what the new topic is called' },
+          { flag: '--why <text>', help: 'why it should split: one or two sentences the owner reads' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+        ],
+      }),
+      verb('topic move', {
+        summary: 'move top tasks onto another topic: the owner, or the lead with the owner’s yes',
+        args: [
+          { name: 'topic', help: 'the topic they leave: A12' },
+          { name: 'tasks', help: 'the top tasks to move: &F21 &F22', variadic: true },
+        ],
+        options: [
+          { flag: '--to <ask>', help: 'the topic they go to (make it first with fy topic new)' },
+          {
+            flag: '--agenda <ask>',
+            help: 'the agenda the owner answered Split (a ferret needs it; the owner does not)',
+          },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+        ],
+      }),
+      verb('board history', {
+        summary: 'what happened to tasks across a project, newest first',
+        args: [],
+        options: [
+          { flag: '--project <id>', help: 'only this project (its id, or unfiled); default: every project' },
+          { flag: '--topic <ask>', help: 'only the tasks of this topic (an ask: A12 or ^A12)' },
+          { flag: '--before <cursor>', help: 'the page after the one that named this cursor' },
+          { flag: '--limit <n>', help: 'entries a page holds, 1 to 50 (default 25)' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+        ],
+      }),
       verb('board plan', {
         summary: 'what the scheduler would start, pause or leave waiting now; it changes nothing',
         args: [],
@@ -404,6 +557,18 @@ export default definePlugin({
         summary: 'which ready units merge together in each train, and why a unit waits; it changes nothing',
         args: [],
         options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
+      }),
+      verb('board join', {
+        summary: 'preview how a shaped intent fits into the work graph; it changes nothing',
+        args: [{ name: 'id', help: 'the shaped intent task, like &F21' }],
+        options: [
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          {
+            flag: '--replaces <ids>',
+            help: 'propose replacements as the verified lead or owner (comma-separated ids)',
+          },
+          { flag: '--reason <text>', help: 'why this intent replaces their goal' },
+        ],
       }),
       verb('board status', {
         summary: 'whether this project uses the board',
@@ -644,6 +809,38 @@ export default definePlugin({
             flag: '--discovery-file <path>',
             help: 'while in discovery: what it found, as YAML or JSON: outcome (clear, inconclusive or fanned-out), settle and add',
           },
+        ],
+      }),
+      verb('task spec', {
+        summary: 'write a task’s spec (a new version) from a Markdown file, or print the template to fill in',
+        args: [{ name: 'id', help: 'the task id: &F21 (or F21)', optional: true }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '-f, --file <path>', help: 'the spec as Markdown (- reads standard input)' },
+          {
+            flag: '--template <kind>',
+            help: 'print the spec template of a kind (find-out | make | act | watch) and write nothing',
+          },
+        ],
+      }),
+      verb('task approve', {
+        summary: 'say yes to a task’s spec (only who the model names may: the owner, or the lead)',
+        args: [{ name: 'id', help: 'the task id: &F21 (or F21)' }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--version <n>', help: 'the spec version you read (refused when the task holds another)' },
+        ],
+      }),
+      verb('task supersede', {
+        summary: 'a change of mind: the owner’s new words replace an approved spec with its next version',
+        args: [{ name: 'id', help: 'the task id: &F21 (or F21)' }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--words <text>', help: 'the new words that contradict the approved spec' },
+          { flag: '-f, --file <path>', help: 'the new spec as Markdown (the old text is kept when left out)' },
         ],
       }),
       verb('task progress', {
@@ -961,6 +1158,9 @@ export default definePlugin({
     panels: [
       panel('ferret.side', { id: 'cards-of-ferret', order: 20 }),
       panel('card.detail', { id: 'card-progress', order: 10 }),
+      // The Agenda's topic page (Work E16): the topic's tasks in the nine lanes, and its health line (`app/views/topic-tasks.tsx`).
+      panel(TOPIC_TASKS_SLOT, { id: 'topic-tasks', order: 10 }),
+      panel(TOPIC_HEALTH_SLOT, { id: 'topic-health', order: 10 }),
     ],
     settings: [settingsTab('board', { icon: 'columns', group: 'agent-settings', label: 'Board', order: 40 })],
     renderers: [
@@ -974,9 +1174,10 @@ export default definePlugin({
   data: {
     state: [CARDS, BOARDS, SWEEP, ANSWERS, GITHUB, PLANNING_SKILL],
     config: [BOARD_CONFIG],
-    readModels: ['cards', 'progress', 'lanes'],
+    readModels: ['tasks', 'progress', 'lanes'],
     publishes: [CardMoved, BoardChanged],
-    subscribes: [AskAnsweredV2, AsksChangedV2],
+    // `loops.v1.watch-started`: a watch now runs on a task, so the topic it hangs on is brought back if it was archived.
+    subscribes: [AskAnsweredV2, AsksChangedV2, LoopsWatchStartedV1],
   },
 
   hooks: {
@@ -996,6 +1197,8 @@ export default definePlugin({
       { hook: ArchiveKeeps },
       // Asks' agenda reads a ferret's focus task, the to-test lane and a task's gate ask from here (`agenda.context`).
       { hook: AgendaContext, key: 'board' },
+      // How many tasks still run on a topic: Asks reads it before it archives the topic (`topic.activity`).
+      { hook: TopicActivity, key: 'board' },
       // What a launch's compaction texts say of a ferret's task: Board's words, added while Board is on (`compaction` part).
       { hook: LaunchParts },
     ],
