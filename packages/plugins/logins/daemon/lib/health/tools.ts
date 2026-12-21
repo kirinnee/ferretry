@@ -29,7 +29,7 @@ import { parseSecondsLeft, toolDueAt, expiresAtOf, type ToolFacts, toolSkip, typ
 
 /** A tool's time-left command runs at most this often (one a minute), whatever else asks. */
 export const TIME_LEFT_MIN_GAP_MS = 60 * 1_000;
-/** One time-left run's own time (the runner's default is two minutes: a status command takes seconds). */
+/** One whole time-left reading, including package IO, Vault, the child and masking. */
 export const TIME_LEFT_RUN_MS = 20 * 1_000;
 /** One pass's time for this group; what is left goes to the next pass. */
 export const TOOLS_BUDGET_MS = 40_000;
@@ -134,7 +134,7 @@ export class ToolRenewals implements RenewalGroup {
       if (signal.aborted || this.ports.clock.nowMs() - started >= TOOLS_BUDGET_MS) break;
       const facts = all[(first + offset) % all.length] as ToolFacts;
       this.#cursor = first + offset + 1;
-      await this.#walk(tools, facts).catch(() => {
+      await this.#walk(tools, facts, started + TOOLS_BUDGET_MS).catch(() => {
         // A tool whose walk threw is "unknown": never fine, never fatal to the next tool.
         this.ports.warn('a tool could not be checked; the next pass tries again', { tool: facts.label });
         this.#set(facts, { state: 'unknown' });
@@ -142,7 +142,7 @@ export class ToolRenewals implements RenewalGroup {
     }
   }
 
-  async #walk(tools: ToolsRunner, facts: ToolFacts): Promise<void> {
+  async #walk(tools: ToolsRunner, facts: ToolFacts, deadline: number): Promise<void> {
     const skip = toolSkip(facts);
     if (skip !== undefined) {
       this.#readings.delete(facts.key);
@@ -153,7 +153,7 @@ export class ToolRenewals implements RenewalGroup {
     let secondsLeft: number | undefined;
     let readAt = now;
     if (facts.timeLeft !== undefined) {
-      const reading = await this.#reading(tools, facts, facts.timeLeft);
+      const reading = await this.#reading(tools, facts, facts.timeLeft, deadline);
       secondsLeft = reading.secondsLeft;
       readAt = reading.at;
       if (secondsLeft === undefined) {
@@ -167,7 +167,7 @@ export class ToolRenewals implements RenewalGroup {
       return;
     }
     const dueAt = toolDueAt(facts, expiresAt);
-    this.#set(facts, { state: this.#due(now, dueAt), expiresAt, dueAt });
+    this.#set(facts, { state: this.#due(this.ports.clock.nowMs(), dueAt), expiresAt, dueAt });
   }
 
   /** Due, and the renewal is a person's step (the Registry entry names no renew command): see the declared GAP above. */
@@ -179,39 +179,49 @@ export class ToolRenewals implements RenewalGroup {
    * The tool's time left: a kept reading while the last run is younger than {@link TIME_LEFT_MIN_GAP_MS}, else ONE run (a run
    * already going is joined, never doubled). A failed run is kept too, so a broken command is not retried inside the minute.
    */
-  async #reading(tools: ToolsRunner, facts: ToolFacts, argv: readonly string[]): Promise<Reading> {
+  async #reading(tools: ToolsRunner, facts: ToolFacts, argv: readonly string[], deadline: number): Promise<Reading> {
     const source = JSON.stringify([facts.packageRevision, facts.expiry, facts.selfMaintaining, argv]);
-    const reading = await this.#flight.run(facts.key, async () => {
-      const kept = this.#readings.get(facts.key);
-      if (kept !== undefined && kept.source === source && this.ports.clock.nowMs() - kept.at < TIME_LEFT_MIN_GAP_MS)
-        return kept;
-      const at = this.ports.clock.nowMs();
-      // The runner is the Registry's own (REG-W4b): argv only, this install's secrets in that child alone, masked output. `quiet`:
-      // a background run, and no ferret is named.
-      const ran = await tools
-        .runCommand({
-          project: facts.project,
-          tool: facts.tool,
-          install: facts.install,
-          argv,
-          timeoutMs: TIME_LEFT_RUN_MS,
-          quiet: true,
-          renewal: {
-            ...(facts.packageRevision === undefined ? {} : { packageRevision: facts.packageRevision }),
-            expiry: facts.expiry,
-            selfMaintaining: facts.selfMaintaining,
-          },
-        })
-        .catch((): ToolCommandResult => ({ ran: false, refused: 'the run could not be made' }));
-      const secondsLeft = ran.ran && ran.exitCode === 0 && !ran.truncated ? parseSecondsLeft(ran.stdout) : undefined;
-      const reading = { at, source, secondsLeft };
-      this.#readings.set(facts.key, reading);
-      // Said when a readable tool turns unreadable (or is first seen so), not once a minute.
-      if (secondsLeft === undefined && (kept === undefined || kept.secondsLeft !== undefined))
-        this.ports.warn('a tool’s time left could not be read; it counts as unknown', { tool: facts.label });
-      return reading;
-    });
-    return reading.source === source ? reading : { at: this.ports.clock.nowMs(), source, secondsLeft: undefined };
+    const kept = this.#readings.get(facts.key);
+    const at = this.ports.clock.nowMs();
+    if (kept !== undefined && kept.source === source && at - kept.at < TIME_LEFT_MIN_GAP_MS) return kept;
+    const timeoutMs = Math.min(TIME_LEFT_RUN_MS, deadline - at);
+    // The deadline wraps the WHOLE call. SingleFlight owns the underlying promise until it settles, even after this
+    // waiter times out: a stalled Vault or mask frees the worker lane without starting duplicate work for this install.
+    const found = await this.#within(
+      () =>
+        this.#flight.run(facts.key, async () => {
+          // The runner is the Registry's own (REG-W4b): argv only, this install's secrets in that child alone, masked output. `quiet`:
+          // a background run, and no ferret is named.
+          const ran = await tools
+            .runCommand({
+              project: facts.project,
+              tool: facts.tool,
+              install: facts.install,
+              argv,
+              timeoutMs,
+              quiet: true,
+              renewal: {
+                ...(facts.packageRevision === undefined ? {} : { packageRevision: facts.packageRevision }),
+                expiry: facts.expiry,
+                selfMaintaining: facts.selfMaintaining,
+              },
+            })
+            .catch((): ToolCommandResult => ({ ran: false, refused: 'the run could not be made' }));
+          const secondsLeft =
+            this.ports.clock.nowMs() < at + timeoutMs && ran.ran && ran.exitCode === 0 && !ran.truncated
+              ? parseSecondsLeft(ran.stdout)
+              : undefined;
+          return { at, source, secondsLeft };
+        }),
+      timeoutMs,
+    );
+    // Nothing inside the underlying promise publishes a result. A late answer or one for a previous revision stays unknown.
+    const reading = found?.source === source ? found : { at, source, secondsLeft: undefined };
+    this.#readings.set(facts.key, reading);
+    // Said when a readable tool turns unreadable (or is first seen so), not once a minute.
+    if (reading.secondsLeft === undefined && (kept === undefined || kept.secondsLeft !== undefined))
+      this.ports.warn('a tool’s time left could not be read; it counts as unknown', { tool: facts.label });
+    return reading;
   }
 
   #set(facts: ToolFacts, found: Pick<ToolRenewalStatus, 'state' | 'skip' | 'expiresAt' | 'dueAt'>): void {
