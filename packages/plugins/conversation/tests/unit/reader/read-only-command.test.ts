@@ -440,3 +440,48 @@ describe('round 7: no git command is ever counted', () => {
     expect(namesPlaceOutright(command)).toBe(false);
   });
 });
+
+describe('round 8: no sort, no rg, and a process path is never an operand', () => {
+  // GNU sort writes temporary runs past its memory buffer; rg reads RIPGREP_CONFIG_PATH (a relative one differs per folder).
+  test.each([
+    'sort a.txt',
+    'sort -rn /p/a.txt',
+    'sort -u /p/a.txt | uniq -c',
+    'cat /p/a.txt | sort',
+    'rg needle /p/src',
+    'rg -n -A 2 needle /p/src',
+    "rg 'two words' /p/src",
+    'rg needle',
+    'cat /p/a.txt | rg needle',
+    // a process-relative operand is wrong even when the folder is known
+    'cat /proc/self/stat',
+    'cat /proc/self/cwd/README.md',
+    'ls /proc',
+    'cat /dev/fd/3',
+    'cat /dev/stdin',
+    'cat /p/../proc/self/stat',
+    'cat /p/./a',
+    'cat /p//a',
+    'cat ../README.md',
+    'cat a/../../README.md',
+    'grep -n needle /proc/self/status',
+    'find /proc -name stat',
+    'head -n 5 /dev/stdin',
+  ])('is not counted at all: %s', command => {
+    expect(isReadOnlyCommand(command)).toBe(false);
+    expect(namesPlaceOutright(command)).toBe(false);
+  });
+
+  test.each([
+    'cat README.md',
+    'cat ./README.md',
+    'cat src/a.ts src/b.ts',
+    'ls -la src',
+    'grep -rn needle src',
+    'cat /p/a.txt',
+    'cat /procs/a',
+    'cat /dev/null',
+  ])('a stable operand is still a read: %s', command => {
+    expect(isReadOnlyCommand(command)).toBe(true);
+  });
+});

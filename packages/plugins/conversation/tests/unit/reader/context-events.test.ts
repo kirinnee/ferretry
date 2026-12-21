@@ -695,6 +695,23 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
     ]);
   });
 
+  test('no sort, no rg, and a process path is never a repeatable read, even from a stable folder', async () => {
+    const run = (id: string, input: object, name = 'exec_command') =>
+      at({ kind: 'tool-call', call: { id, name, input } });
+    const { page } = await projecting([
+      run('a', { cmd: 'cat /proc/self/stat', workdir: '/p/one' }),
+      run('b', { cmd: 'cat /dev/stdin', workdir: '/p/one' }),
+      run('c', { cmd: 'cat ../README.md', workdir: '/p/one' }),
+      run('d', { cmd: 'sort -rn counts.txt', workdir: '/p/one' }),
+      run('e', { command: 'rg needle /p/src' }, 'Bash'),
+      run('f', { cmd: 'rg needle /p/src', workdir: '/p/one' }),
+      run('g', { cmd: 'cat README.md', workdir: '/p/one' }),
+      run('h', { command: 'grep -rn needle /p/src' }, 'Bash'),
+    ]);
+    const access = page.events.map(event => (event as { access?: string }).access);
+    expect(access).toEqual([undefined, undefined, undefined, undefined, undefined, undefined, 'command', 'command']);
+  });
+
   test('a write spelled so the shell hides it, or a search that reaches outside its named places, is no repeatable read', async () => {
     const run = (id: string, input: object, name = 'exec_command') =>
       at({ kind: 'tool-call', call: { id, name, input } });
