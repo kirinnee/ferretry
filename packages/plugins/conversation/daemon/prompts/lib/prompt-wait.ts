@@ -82,17 +82,27 @@ export function promptRefOfKey(key: string): PromptAskRef | undefined {
 }
 
 const SUBJECT_KIND: Readonly<Record<PromptAskRef['kind'], string>> = {
-  permission: 'a permission answer',
-  dialog: 'an answer to a dialog',
-  prompt: 'an answer',
+  permission: 'a permission prompt',
+  dialog: 'a dialog',
+  prompt: 'a prompt',
 };
 
-/** The card's subject, v4's words: who waits and on what kind of answer. The prompt's own words are the context. */
-export const promptSubject = (ferret: string, ref: PromptAskRef): string => `${ferret} needs ${SUBJECT_KIND[ref.kind]}`;
+/** Who a card says is waiting when no name can be read. Never the ferret's id: an id is not a word the owner knows. */
+const UNNAMED = 'A ferret';
+
+/**
+ * The card's subject: WHO waits (the ferret's name, its callsign) and on what. The prompt's own words are the context.
+ * A blank name reads as no name: the card says "A ferret", never the id.
+ */
+export const promptSubject = (name: string | undefined, ref: PromptAskRef): string =>
+  `${name?.trim() || UNNAMED} is waiting on ${SUBJECT_KIND[ref.kind]}`;
+
+/** The card's one line of what to do: the subject already says who and on what, so this only says where and when it ends. */
+export const PROMPT_WHY = 'Answer it in its console; this card closes when the wait ends.';
 
 /**
  * The card's entry id: the ferret, the prompt and which OCCURRENCE of waiting it is. The same prompt of the same ferret
  * is the same card for as long as the wait lasts, and the same prompt asked again after the wait ended is a new one.
  */
 export const promptEntry = (ferret: string, ref: PromptAskRef, occurrence: number): string =>
-  `p:${createHash('sha256').update(ferret).update('\0').update(ref.kind).update('\0').update(ref.prompt).update('\0').update(String(occurrence)).digest('hex').slice(0, 40)}`;
+  `p:${ref.kind}:${createHash('sha256').update(ferret).update('\0').update(ref.kind).update('\0').update(ref.prompt).update('\0').update(String(occurrence)).digest('hex').slice(0, 40)}`;

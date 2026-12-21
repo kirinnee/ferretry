@@ -34,6 +34,7 @@ function board(options: { failRaise?: () => boolean; failClose?: () => boolean }
         entry: entryOf(meta.raiseKey),
         kind: input.kind,
         subject: input.title,
+        why: input.why,
         context: input.context,
         ferret: input.from,
         urgency: input.urgency,
@@ -74,6 +75,7 @@ interface Draft {
   readonly entry: string;
   readonly kind: string;
   readonly subject: string;
+  readonly why: string;
   readonly context: string | undefined;
   readonly ferret: string | undefined;
   readonly urgency: number | undefined;
@@ -130,7 +132,8 @@ describe('a ferret parked on a prompt', () => {
     expect(asks.open()).toHaveLength(1);
     expect(asks.raises[0]).toMatchObject({
       kind: 'task',
-      subject: 'f1 needs a permission answer',
+      subject: 'A ferret is waiting on a permission prompt',
+      why: 'Answer it in its console; this card closes when the wait ends.',
       context: 'Permission: Bash ls. Do you want to proceed?',
       ferret: 'f1',
       urgency: 2,
@@ -146,6 +149,34 @@ describe('a ferret parked on a prompt', () => {
     ]);
     expect(store.files.get('f1')).toMatchObject({ waiting: false, occurrence: 1 });
     expect(store.files.get('f1')?.ask).toBeUndefined();
+  });
+
+  test('says the ferret’s NAME in the card’s subject and never its id, and one short sentence of what to do', async () => {
+    const { prompts, asks, state } = harness();
+    const id = 'mxkpfrbl-1dcb94eb';
+    state.read = () => ({ turnState: 'needs-input', dialog: { id: 'abc', title: 'Hooks need review' } });
+
+    await prompts.sweep([{ id, name: 'zelda', state: 'idle' }]);
+
+    expect(asks.raises).toHaveLength(1);
+    expect(asks.raises[0]).toMatchObject({
+      subject: 'zelda is waiting on a dialog',
+      why: 'Answer it in its console; this card closes when the wait ends.',
+      context: 'Dialog: Hooks need review',
+      ferret: id,
+    });
+    expect(asks.raises[0]?.subject).not.toContain(id);
+    expect(asks.raises[0]?.why).not.toContain(id);
+    // The kind rides in the entry, so Asks' chat panel can tell a dialog or permission card from a pane's own words.
+    expect(asks.raises[0]?.entry).toMatch(/^p:dialog:[0-9a-f]{40}$/u);
+  });
+
+  test('falls back to "A ferret" when the roster carries no name, never the id', async () => {
+    const { prompts, asks } = harness();
+
+    await prompts.sweep([{ id: 'mxkpfrbl-1dcb94eb', state: 'idle' }]);
+
+    expect(asks.raises[0]?.subject).toBe('A ferret is waiting on a permission prompt');
   });
 
   test('the same prompt again after a working turn is a new open card', async () => {
