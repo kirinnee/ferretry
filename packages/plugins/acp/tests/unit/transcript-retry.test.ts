@@ -138,6 +138,22 @@ const idle = async (): Promise<void> => {
 };
 
 describe('one retry timer per file, and a gap that cannot be written is not forgotten', () => {
+  test('an append made as a retry settles cannot be stranded behind the finishing drain', async () => {
+    const { written, control, state } = disk();
+    const clock = timers();
+    const files = new TranscriptFiles(realClock, state, plain, { after: clock.after });
+    control.refusing = true;
+    await files.append('f', [said('one')]);
+    const waiter = files.settled('f').then(() => files.append('f', [said('two')]));
+    await idle();
+    control.refusing = false;
+    clock.fire();
+    await waiter;
+    await idle();
+    expect(written.map(row => (row as { text: string }).text)).toEqual(['one', 'two']);
+    expect(clock.live()).toBe(0);
+  });
+
   test('a pairing-reset gap does not absorb later write-loss counts or their separate explanation', async () => {
     const { written, control, state } = disk();
     const clock = timers();

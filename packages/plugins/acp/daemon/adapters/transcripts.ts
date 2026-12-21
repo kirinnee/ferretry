@@ -209,6 +209,8 @@ export class TranscriptFiles {
       .then(() => this.#drain(name))
       .finally(() => {
         this.#draining.delete(name);
+        const held = this.#holdOf(name);
+        if (held.records.length > 0 && held.retry === undefined && !this.#stopped) return this.#flush(name);
       });
     this.#draining.set(name, next);
     this.#chains.set(name, next);
