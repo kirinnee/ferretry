@@ -6,12 +6,12 @@ export type NextPage =
 
 /**
  * EXACTLY what GitHub's REST API sends, and nothing else: an `https://api.github.com/` target (path characters, then an
- * optional query; no `@`, no brackets, no `#`, no whitespace) and `; rel="<next|prev|first|last>"` with one space. This is an
+ * optional query; no `@`, no brackets, no `#`, no whitespace; a `%` only as a whole escape, `%` and two hex digits: no bare `%`, no malformed escape) and `; rel="<next|prev|first|last>"` with one space. This is an
  * allowlist, not a URI validator: a legal-but-unusual spelling (another case, extra spaces, a bare or other relation, another
  * parameter) is refused the same as a malformed one.
  */
 const ELEMENT =
-  /^<(https:\/\/api\.github\.com\/[A-Za-z0-9/._~%!$&'()*+,;=:-]*(?:\?[A-Za-z0-9/._~%!$&'()*+,;=:?-]*)?)>; rel="(next|prev|first|last)"$/u;
+  /^<(https:\/\/api\.github\.com\/(?:[A-Za-z0-9/._~!$&'()*+,;=:-]|%[0-9A-Fa-f]{2})*(?:\?(?:[A-Za-z0-9/._~!$&'()*+,;=:?-]|%[0-9A-Fa-f]{2})*)?)>; rel="(next|prev|first|last)"$/u;
 
 /** Each relation's target, or `undefined` when any element is anything but GitHub's own spelling (or a relation repeats). */
 function parse(header: string): ReadonlyMap<string, string> | undefined {

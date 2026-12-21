@@ -344,6 +344,38 @@ describe('branchPulls: whether a PR is a draft, and every page of its CI', () =>
     }
   });
 
+  // A `%` that is not a whole escape, in a NON-next element beside a good next link: the old reader refused these explicitly.
+  const BAD_ESCAPES = [
+    '<https://api.github.com/a%zz>; rel="prev"',
+    '<https://api.github.com/a%2>; rel="prev"',
+    '<https://api.github.com/a%>; rel="last"',
+    '<https://api.github.com/a?q=%>; rel="first"',
+    '<https://api.github.com/a?q=%G1>; rel="prev"',
+  ];
+
+  test('a bare or malformed percent escape in any element leaves the CI word out: a passing first page is never ci=passing', async () => {
+    for (const bad of BAD_ESCAPES) {
+      for (const link of [`${bad}, <${PAGE2}>; rel="next"`, `<${PAGE2}>; rel="next", ${bad}`]) {
+        const { w, seen } = linking(link);
+        expect({ link, ci: (await pull(w))?.ci }).toEqual({ link, ci: undefined });
+        expect(seen).not.toContain('2');
+      }
+    }
+  });
+
+  test('a bare or malformed percent escape on the branch’s own PR list is not a complete list: the branch is unknown', async () => {
+    for (const bad of BAD_ESCAPES) {
+      for (const link of [`${bad}, <https://api.github.com/repos/octo/demo/pulls?page=2>; rel="next"`, bad]) {
+        const w = world();
+        w.github.set(`/repos/octo/demo/commits/${SHA('1')}/check-runs?per_page=100`, { check_runs: [passing] });
+        w.github.set(`/repos/octo/demo/actions/runs?head_sha=${SHA('1')}&per_page=50`, { workflow_runs: [] });
+        w.github.on('GET', '/repos/octo/demo/pulls', () => ({ status: 200, body: [pr(1, 'b')], headers: { link } }));
+        const [result] = await readBranchPulls(w.client, SCOPE, ['b']);
+        expect({ link, outcome: result?.outcome }).toEqual({ link, outcome: 'unknown' });
+      }
+    }
+  });
+
   test('follows the next page of the branch’s own PR list, spelled as GitHub spells it', async () => {
     const w = world();
     const first = '/repos/octo/demo/pulls';
