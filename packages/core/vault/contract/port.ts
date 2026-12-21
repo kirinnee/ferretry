@@ -84,6 +84,8 @@ export const mintedValueOf = (api: VaultApi): MintedValueReader | undefined =>
  * `authorizeFetch` places ONE named secret on ONE request to an allowlisted host and returns only what came back.
  */
 export interface VaultApi {
+  /** Accounts only: masks a just-revealed current TOTP code from every other read for two minutes. */
+  maskOwnerCode?(code: string): void;
   names(): Promise<readonly SecretSummary[]>;
   /** Whether a secret of this name is held. Never its value. */
   has(name: SecretName): Promise<boolean>;

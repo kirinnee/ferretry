@@ -1,3 +1,4 @@
+import { testArrival, device as testDevice } from '@ferretry/kernel/testing';
 import { expect, test } from 'bun:test';
 import type { CallContext } from '@ferretry/kernel/contract';
 import type { GateApi, OwnerValues, OwnerValueSubject } from '@ferretry/core-gate/contract';
@@ -78,7 +79,7 @@ function call(): CallContext {
       path: '/v1/secrets/reveal',
       query: new Map(),
       headers: new Map(),
-      arrival: { kind: 'carried', carrier: 'relay' },
+      arrival: testArrival(testDevice('phone')),
       principal: standing.credential?.tokenClass === 'device' ? standing.credential.principal : undefined,
       text: async () => '{"name":"API_KEY","scope":{"scope":"project","id":"shop"}}',
     },
@@ -107,7 +108,7 @@ test('the route refuses the host before body, fails closed without authority, an
   expect(reads).toBe(0);
   await expect(route(c)).rejects.toThrow('unavailable');
   const subject = 'rv_000000000000000000000001' as OwnerValueSubject;
-  const values = { stage: () => subject } as OwnerValues;
+  const values = { stage: () => subject } as unknown as OwnerValues;
   const refused = await secretRevealRoute({ ownerValues: values } as GateApi, holder)(c);
   expect(refused.status).toBe(403);
   expect(JSON.parse(refused.body).demand).toMatchObject({ capability: 'secrets', act: 'reveal-value', subject });

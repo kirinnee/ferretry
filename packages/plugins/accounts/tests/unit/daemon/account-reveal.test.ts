@@ -1,3 +1,4 @@
+import { testArrival, device as testDevice } from '@ferretry/kernel/testing';
 import { expect, test } from 'bun:test';
 import type { CallContext } from '@ferretry/kernel/contract';
 import { deviceStanding, ownerStanding, ferretStanding } from '@ferretry/core-gate/contract/testing';
@@ -26,7 +27,13 @@ async function world() {
     note: { text: 'private-note-123', private: true },
     recoveryCodes: ['recovery-code-1', 'recovery-code-2'],
   });
-  const holder = new AccountReveal(index, sealed, cipher, () => 0);
+  const holder = new AccountReveal(
+    index,
+    sealed,
+    cipher,
+    () => 0,
+    () => {},
+  );
   return { index, sealed, cipher, directory, account, holder };
 }
 
@@ -108,7 +115,7 @@ function call(body = '{"field":"password"}'): CallContext {
       path: '/v1/accounts/WORK/reveal',
       query: new Map(),
       headers: new Map(),
-      arrival: { kind: 'carried', carrier: 'relay' },
+      arrival: testArrival(testDevice('phone')),
       principal: standing.credential?.tokenClass === 'device' ? standing.credential.principal : undefined,
       text: async () => body,
     },
@@ -117,8 +124,8 @@ function call(body = '{"field":"password"}'): CallContext {
 }
 
 test('the route refuses host and ferret before body; no provider fails closed', async () => {
-  const { holder } = await world();
-  const route = accountRevealRoute({} as GateApi, holder);
+  const { holder, directory } = await world();
+  const route = accountRevealRoute({} as GateApi, holder, directory);
   let read = 0;
   const c = call();
   const request = {
@@ -135,7 +142,7 @@ test('the route refuses host and ferret before body; no provider fails closed', 
 });
 
 test('the route requires a subject-bound proof; successful response is no-store, with names-only records and a late revocation check', async () => {
-  const { holder } = await world();
+  const { holder, directory } = await world();
   let live = true;
   const records: unknown[] = [];
   const subject = 'rv_000000000000000000000001' as OwnerValueSubject;
@@ -151,7 +158,7 @@ test('the route requires a subject-bound proof; successful response is no-store,
       records.push(args);
     },
   };
-  const route = accountRevealRoute({ ownerValues: values } as GateApi, holder);
+  const route = accountRevealRoute({ ownerValues: values } as GateApi, holder, directory);
   const c = call();
   const refused = await route(c);
   expect(refused.status).toBe(403);
@@ -170,4 +177,23 @@ test('the route requires a subject-bound proof; successful response is no-store,
     route({ ...proved, request: { ...proved.request, text: async () => '{"field":"extra:missing"}' } }),
   ).rejects.toThrow('no saved value');
   expect(records.at(-1)).toEqual(['phone', { kind: 'account', account: 'WORK', field: 'extra:missing' }, 'refused']);
+});
+
+test('a current code is masked before it leaves its holder; an absent masking port refuses', async () => {
+  const { index, sealed, cipher, directory } = await world();
+  await plantSeed(directory, 'WORK', SEED);
+  const masked: string[] = [];
+  const code = await new AccountReveal(
+    index,
+    sealed,
+    cipher,
+    () => 0,
+    value => {
+      masked.push(value);
+    },
+  ).reveal('WORK', 'totp-code-now');
+  expect(masked).toEqual([code]);
+  await expect(new AccountReveal(index, sealed, cipher, () => 0).reveal('WORK', 'totp-code-now')).rejects.toThrow(
+    'masking is unavailable',
+  );
 });

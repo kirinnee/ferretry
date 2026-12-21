@@ -258,7 +258,18 @@ export function buildAccounts(
     ...baseRoutes,
     'POST /v1/accounts/:id/reveal': accountRevealRoute(
       ctx.needs.gate,
-      new AccountReveal(index, sealed, cipher, () => kernel.clock.nowMs()),
+      new AccountReveal(
+        index,
+        sealed,
+        cipher,
+        () => kernel.clock.nowMs(),
+        code => {
+          if (ctx.needs.vault.maskOwnerCode === undefined)
+            throw new ApiError(503, 'Code masking is unavailable.', 'reveal_mask_unavailable');
+          ctx.needs.vault.maskOwnerCode(code);
+        },
+      ),
+      accounts,
     ),
   };
 

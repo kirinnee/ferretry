@@ -112,8 +112,7 @@ simply be false, and only redaction would keep the transcript clean.
 resolves it and spawns a child with the value in _that child's_ environment; only the child's output
 comes back, scrubbed. There is nothing in the agent's own process to echo into its conversation.
 
-**There is no route, command or API that returns a secret value** (two named, narrow exceptions, both a running ferret getting its OWN renewed token, and one bus command that carries a token without returning it: [a running ferret gets its own renewed MCP token](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token), [the token a wrapper is handed](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host)). Not to an agent, not to `fy`, not
-to the browser, not to a debug endpoint. This is enforced by the types rather than by a check: the
+**There is no ordinary route, command or API that returns a secret value**. The named, narrow exceptions are [the owner’s reveal and export](#the-owners-reveal-and-export), the running ferret getting its OWN renewed token, and the bus command carrying a token without returning it: [a running ferret gets its own renewed MCP token](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token), [the token a wrapper is handed](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host). Ordinary routes return no value to an agent, to `fy`, to the browser or to a debug endpoint. This is enforced by the types rather than by a check: the
 route table is handed a `SecretDirectory`, which has no method that opens ciphertext. Only six
 things hold a `SecretVault` — the redactor, the use executor, the fleet launch environment that
 resolves a runtime's credential and profile into the pane being started, the [MCP sign-in](mcp-oauth.md)
@@ -122,7 +121,7 @@ its own sealed document of refresh tokens and client secrets), the
 [outbound provider authorizer](#speed-up-keys-the-fifth-holder), and the
 [secret export](#copying-secrets-to-another-machine), which answers only ciphertext that another machine
 alone can open — and none of them returns what it read.
-A getter added "just for testing" would delete the whole property.
+A getter added "just for testing" would delete the whole property. The separately constructed `SecretOwnerReveal` holder opens one scoped entry for its own owner-device route; it holds the store and cipher directly, and adds no getter to either class.
 
 ### The owner's reveal and export
 
@@ -144,7 +143,7 @@ never-opening directory. Responses use `Cache-Control: no-store`. The app keeps 
 only in memory, hides them after 30 seconds, and copies only on an explicit tap; IndexedDB,
 Cache Storage and the service worker never store them. There is no CLI reveal or export verb.
 
-Account export streams Bitwarden-compatible CSV directly to the paired browser's download;
+The stacked export slice streams Bitwarden-compatible CSV directly to the paired browser's download;
 the daemon writes no plaintext file, including temporary files. Only selected accounts and
 explicitly selected seeds/recovery codes are included, and the passkey summary names exactly
 what is included. Sealed machine-to-machine export remains a separate operation.

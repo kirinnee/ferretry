@@ -3,8 +3,8 @@ import { RevealedAccountValueSchema } from '../../../contract/routes/reveal.ts';
 /**
  * ONE ACCOUNT: Details (username, a write-only password), 2FA keys and Sign-ins.
  *
- * Nothing here can show a value. The password box is a fresh empty field every time and the page only says whether one
- * is saved; a 2FA key is listed by its label and plain facts. A seed is set up by the SAME panel the code card uses,
+ * The password replacement box is a fresh empty field every time. Reveals use their own passkey-bound,
+ * 30-second sheet; ordinary detail responses only say whether a value is saved; a 2FA key is listed by its label and plain facts. A seed is set up by the SAME panel the code card uses,
  * so the passkey that binds the save is asked in one place only.
  */
 

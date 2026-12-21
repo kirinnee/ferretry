@@ -12,7 +12,12 @@ import { isFerretCall } from './standing.ts';
 
 export type OwnerValueSubject = StepUpSubjectOf<typeof STEP_UP_ACTS.revealValue>;
 export const OwnerValueTargetSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('account'), account: z.string(), field: z.string() }),
+  z.strictObject({
+    kind: z.literal('account'),
+    account: z.string(),
+    field: z.string(),
+    fieldLabel: z.string().optional(),
+  }),
   z.strictObject({
     kind: z.literal('secret'),
     name: z.string(),

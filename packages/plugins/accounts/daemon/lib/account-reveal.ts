@@ -11,6 +11,7 @@ export class AccountReveal {
     private readonly sealed: SecretDocumentStore,
     private readonly cipher: SecretCipherPort,
     private readonly now: () => number,
+    private readonly maskCode?: (code: string) => void,
   ) {}
 
   async reveal(id: AccountId, field: string): Promise<string> {
@@ -59,6 +60,8 @@ export class AccountReveal {
     const code =
       factor?.kind === 'totp' && factor.params !== undefined ? totpCode(value, factor.params, this.now()) : undefined;
     if (code === undefined) throw new ApiError(422, 'This 2FA key cannot make a code.', 'invalid_totp');
+    if (this.maskCode === undefined) throw new ApiError(503, 'Code masking is unavailable.', 'reveal_mask_unavailable');
+    this.maskCode(code);
     return code;
   }
 }

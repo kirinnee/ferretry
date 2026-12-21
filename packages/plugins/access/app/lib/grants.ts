@@ -133,6 +133,7 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'approve-plugin': 'approve a plugin to run with your rights, exactly as you read it',
   'approve-account-default': 'use this account automatically',
   'relocate-ferret': 'move a ferret to another machine',
+  'reveal-value': 'reveal this one value',
 };
 
 /**

@@ -153,6 +153,7 @@ export const AUDIT_KIND_NAMES = [
   'fleet.configured',
   'grants.changed',
   'secrets.used',
+  'secrets.revealed',
   'secrets.changed',
   'registry.changed',
   'registry.exported',

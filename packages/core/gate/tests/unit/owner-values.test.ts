@@ -1,3 +1,4 @@
+import { testArrival, device as testDevice, owner as testOwner } from '@ferretry/kernel/testing';
 import { describe, expect, test } from 'bun:test';
 import type { CallContext, FerretId } from '@ferretry/kernel/contract';
 import {
@@ -41,7 +42,7 @@ function world() {
       path: '/v1/accounts/WORK/reveal',
       query: new Map(),
       headers: new Map(),
-      arrival: { kind: 'carried', carrier: 'relay' },
+      arrival: testArrival(testDevice('phone')),
       principal,
       text: async () => '{"field":"password"}',
     },
@@ -65,7 +66,7 @@ describe('the owner value authority', () => {
       ownerValueDevice(
         {
           ...call,
-          request: { ...call.request, arrival: { kind: 'local', privileged: false } },
+          request: { ...call.request, arrival: testArrival(testOwner()) },
           presentation: { ...call.presentation!, adminToken: true },
         },
         'fleet',
@@ -117,7 +118,7 @@ describe('the owner value authority', () => {
     expect(stepUpSkippableAtMachine(STEP_UP_ACTS.revealValue)).toBe(false);
     const refused = await claimOwnerValue(call, stages, 'phone', target, 'fleet');
     expect(refused?.status).toBe(403);
-    const subject = JSON.parse(refused?.body).demand.subject;
+    const subject = JSON.parse(refused?.body ?? '{}').demand.subject;
     let proof = subject;
     const proved = {
       ...call,
@@ -152,7 +153,9 @@ describe('the owner value authority', () => {
     advance(300_000);
     expect(stages.subjectOf(id, 'phone')).toBeUndefined();
     const fresh = stages.stage('phone', target);
+    expect(stages.live('phone')).toBe(true);
     stages.revoke('phone');
+    expect(stages.live('phone')).toBe(false);
     expect(stages.subjectOf(fresh, 'phone')).toBeUndefined();
     expect(() => stages.stage('phone', target)).toThrow('revoked');
     await expect(stages.record('phone', target, 'succeeded')).rejects.toThrow('revoked');

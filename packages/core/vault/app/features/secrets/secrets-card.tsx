@@ -2,10 +2,8 @@ import { OwnerReveal } from '@ferretry/app/ui';
 /**
  * Managing this daemon's secrets from a browser.
  *
- * WRITE-ONLY. A person can create a secret, replace one, and delete one. They cannot read one back, and neither can
- * this browser: the daemon serves no route that returns a value, so there is nothing here to hide behind a "reveal"
- * affordance. The mask is not a UI decision that could be undone by a button — it is the only thing that exists. A
- * listed secret shows its name, that it exists, and when it last changed (S4).
+ * Rows show names and instants only. The governed owner may reveal one scoped value with a fresh passkey,
+ * through its own no-store route and 30-second sheet. Ordinary reads and all ferret reads remain masked.
  *
  * THE VALUE IS HELD ONLY IN THE UNCONTROLLED FIELD, read through a ref when Save is pressed. It is never a `value` prop:
  * React copies a controlled value into the input's `value` attribute, where outerHTML and DOM snapshots show it. React
