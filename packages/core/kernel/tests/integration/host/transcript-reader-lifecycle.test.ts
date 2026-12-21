@@ -239,7 +239,7 @@ test('a cached image is not served once the harness proves no transcript', async
   try {
     w.harness.bytes.set(ferretId(w.id), conversation());
     const logs = await get(w, 'logs');
-    const handle = /\[fy-image ([0-9.]+) /u.exec(logs.body)?.[1];
+    const handle = /\[fy-image ([0-9a-f]{16}@[0-9.]+) /u.exec(logs.body)?.[1];
     expect(handle).toBeDefined();
     expect((await get(w, `transcript-images/${handle}`)).status).toBe(200);
     w.harness.bytes.delete(ferretId(w.id));
