@@ -144,6 +144,24 @@ describe('constrained npm account use', () => {
     expect(w.calls[0]?.command.slice(0, 3)).toEqual(['/installed/node', '/installed/npm-cli.js', 'whoami']);
   });
 
+  test('the final Vault admission refuses a lease whose destination no longer matches the request', async () => {
+    const lease = { registry: 'registry.npmjs.org', check: async () => true, holds: () => true, claim: () => true };
+    let admitted = true;
+    const w = world({
+      authority: { acquire: async () => ({ lease }) },
+      use: async (_ferret, _command, boundary) => {
+        expect(await boundary.verify()).toBe(true);
+        lease.registry = 'other.example';
+        expect(await boundary.verify()).toBe(false);
+        admitted = boundary.holds();
+        return undefined;
+      },
+    });
+    expect(await w.service.run('f1', run('npm', ['whoami']))).toMatchObject({ status: 'refused' });
+    expect(admitted).toBe(false);
+    expect(w.calls).toEqual([]);
+  });
+
   test('hands only the authenticated tarball step to Vault and writes references, never the token', async () => {
     const w = world();
     const answer = await w.service.run('f1', run());

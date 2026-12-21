@@ -61,6 +61,8 @@ export interface PathsPort {
    * canonical ancestor must be root-owned and not writable by this process (ACLs included). Group/world write is
    * refused except on root-owned sticky directories (the multi-user Nix store), which protect root-owned entries.
    * The canonical basename must retain the requested program name, so a client-name link to a shell is refused.
+   * Standard bin/npm links to lib/node_modules/npm/bin/npm-cli.js instead bind the entry script plus the same
+   * installation's bin/node; `program` is that canonical runtime and `args` contains the canonical script.
    * Exceptions: the product client beside the running daemon's canonical executable (user-owned ~/.local/bin),
    * and gh/git in fixed Homebrew/Linuxbrew bin/Cellar locations or the Nix store. Other user installs, worktrees,
    * downloads and temporary folders are refused; package-prefix symlinks into those locations are refused too.

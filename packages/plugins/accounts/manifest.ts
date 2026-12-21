@@ -1261,7 +1261,7 @@ export default definePlugin({
 
   // Only the constrained npm phase runs; tarballs are snapshotted through the fenced read-only imports root.
   permissions: {
-    spawn: ['npm'],
+    spawn: ['npm', 'node'],
     roots: ['imports'],
     hostFacts: true,
     which: true,

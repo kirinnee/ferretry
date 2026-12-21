@@ -35,6 +35,17 @@ describe('proven npm program lookup', () => {
       (await locateProgram('npm', { ...ports('/opt/npm'), daemonPath: () => undefined } as never))?.searchPath,
     ).toBe('/opt');
   });
+  test('carries the bound Node/npm pair, refusing an entry point inside the state home', async () => {
+    const make = (entry: string) => ({
+      ...ports('/usr/bin/npm', true),
+      bindProgram: async () => ({ program: '/usr/bin/node', args: [entry], verify: async () => true }),
+    });
+    const program = await locateProgram('npm', make('/usr/lib/node_modules/npm/bin/npm-cli.js') as never);
+    expect(program?.path).toBe('/usr/bin/node');
+    expect(program?.args).toEqual(['/usr/lib/node_modules/npm/bin/npm-cli.js']);
+    expect(await locateProgram('npm', make('/state/npm-cli.js') as never)).toBeUndefined();
+    expect(await locateProgram('npm', make('relative') as never)).toBeUndefined();
+  });
 });
 
 describe('fenced prepared-archive snapshot', () => {
