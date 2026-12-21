@@ -385,6 +385,21 @@ describe('renderImportPreview', () => {
     should(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text.replaceAll('\n', ''))).be.false();
     should(text).containEql('cannot be saved (username unusable)');
   });
+  it('should escape U+2028 and U+2029 between ordinary characters of a rejected username', () => {
+    for (const [separator, shown] of [
+      ['\u2028', '\\u{2028}'],
+      ['\u2029', '\\u{2029}'],
+    ] as const) {
+      const text = renderImportPreview(preview(`oc${separator}to`, 'username_unusable'));
+      should(/[\p{Zl}\p{Zp}]/u.test(text)).be.false();
+      should(text).containEql(`oc${shown}to`);
+    }
+  });
+  it('should print an unpaired surrogate in a username as a visible escape', () => {
+    const text = renderImportPreview(preview('oc\uD800to', 'username_unusable'));
+    should(/[\uD800-\uDFFF\uFFFD]/u.test(text)).be.false();
+    should(text).containEql('oc\\u{D800}to');
+  });
   it('should print a clean username as it is', () => {
     should(renderImportPreview(preview('octo'))).containEql('(mail.example · octo)');
   });

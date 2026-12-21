@@ -175,6 +175,49 @@ describe('the preview', () => {
     should((long.rows[0]?.username ?? '').length).be.belowOrEqual(256);
   });
 
+  it('should flag an unpaired surrogate in a username at the first preview, in every later one and at commit, saving nothing', async () => {
+    const { imports, index } = world();
+    for (const cell of ['oc\uD800to', 'octo\uDC00', '\uDBFFoctо']) {
+      const preview = await imports.stage([HEADER, `Mail,mail.example,"${cell}",pw-long-enough,,0,0,,`].join('\n'));
+      should([cell, preview.rows[0]?.problem]).eql([cell, 'username_unusable']);
+      // Neither the first answer nor any later one carries the surrogate raw or as a replacement character.
+      const seen = [preview, ...(await imports.list()), await imports.view(preview.id)].map(each => each.rows[0]);
+      for (const row of seen) {
+        should(row?.problem).equal('username_unusable');
+        should(/[\uD800-\uDFFF\uFFFD]/u.test(row?.username ?? '')).be.false();
+      }
+      should(
+        (await refusalOf(imports.commit(preview.id, { items: [{ row: 0 }], seeds: false }, () => true)))?.code,
+      ).equal('invalid_import_selection');
+      imports.cancel(preview.id);
+    }
+    should(Object.keys(index.accounts.accounts)).eql([]);
+  });
+
+  it('should carry username_unusable even when another field of the same row is also unusable', async () => {
+    const { imports } = world();
+    const edge = await imports.stage([HEADER, 'Short,short.example," octo ",abc,,0,0,,'].join('\n'));
+    should(edge.rows[0]?.problem).equal('username_unusable');
+    const hidden = await imports.stage([HEADER, `Short,short.example,"oc\u200Bto",abc,${'bad-seed'},0,0,,`].join('\n'));
+    should(hidden.rows[0]?.problem).equal('username_unusable');
+    const site = await imports.stage([HEADER, 'Site,"http://",oc\u0007to,pw-long-enough,,0,0,,'].join('\n'));
+    should(site.rows[0]?.problem).equal('username_unusable');
+  });
+
+  it('should escape U+2028 and U+2029 between ordinary characters of a rejected username', async () => {
+    const { imports } = world();
+    for (const [separator, shown] of [
+      ['\u2028', '\\u{2028}'],
+      ['\u2029', '\\u{2029}'],
+    ] as const) {
+      const preview = await imports.stage(
+        [HEADER, `Mail,mail.example,"oc${separator}to",pw-long-enough,,0,0,,`].join('\n'),
+      );
+      should(preview.rows[0]?.problem).equal('username_unusable');
+      should(preview.rows[0]?.username).equal(`oc${shown}to`);
+    }
+  });
+
   it('should keep a username exactly as supplied, interior spaces included, and tell two spellings apart', async () => {
     const { imports, directory, index } = world();
     await directory.putAccount('SINGLE', { label: 'Single', username: 'a b', password: 'pw-old-password' });

@@ -153,4 +153,25 @@ describe('the import routes', () => {
       { status: 404 },
     );
   });
+
+  it('should flag a username with an unpaired surrogate in the first preview, the list and the commit, and save nothing', async () => {
+    const { routes: table, directory } = routes();
+    const file = ['name,url,username,password', 'Mail,mail.example,"oc\uD800to",pw-long-enough-1'].join('\n');
+    const staged = json(await table['POST /v1/accounts/imports'](callOf(ownerStanding(), stageBody(file))));
+    const id = staged.id as string;
+    const rowOf = (answer: Record<string, unknown>) => (answer.rows as { problem?: string; username?: string }[])[0];
+    should(rowOf(staged)?.problem).equal('username_unusable');
+    const listed = json(await table['GET /v1/accounts/imports'](callOf(ownerStanding(), '')));
+    should(rowOf((listed.imports as Record<string, unknown>[])[0] as Record<string, unknown>)?.problem).equal(
+      'username_unusable',
+    );
+    // Never shown raw, and never read back as a replacement character.
+    should(JSON.stringify(listed)).not.match(/\uD800|\uFFFD/u);
+    await should(
+      table['POST /v1/accounts/imports/:id/commit'](
+        callOf(ownerStanding(), JSON.stringify({ items: [{ row: 0 }], seeds: false }), { id }),
+      ),
+    ).be.rejectedWith({ status: 400, code: 'invalid_import_selection' });
+    should((await directory.list()).accounts).eql([]);
+  });
 });
