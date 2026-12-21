@@ -201,7 +201,7 @@ export class ConversationHistory {
         if (page.below !== 'more' || page.next === null) return;
       }
     } catch (reason) {
-      if (!this.#stopped && generation === this.#generation)
+      if (!this.#stopped && generation === this.#generation && this.#holes.has(id))
         this.#say({
           holes: new Map(this.#view.holes).set(id, {
             loading: false,

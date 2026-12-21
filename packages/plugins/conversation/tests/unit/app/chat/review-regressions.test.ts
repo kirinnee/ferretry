@@ -229,3 +229,62 @@ test('X6 concurrent recovery and older paging settle the older status', async ()
   expect(history.get().rows[0]?.id).toBe('r50');
   expect(history.get().history).toBe('more');
 });
+
+test('X10 unproved trailing rows keep their place across a live append', () => {
+  const history = new ConversationHistory({ page: async () => page([]) });
+  history.accept({ ...view([100]), value: JsonValueSchema.parse([row(100), null]) });
+  history.accept({ ...view([100, 102]), value: JsonValueSchema.parse([row(100), null, row(102)]) });
+  expect(
+    history
+      .get()
+      .rows.filter(r => r.kind !== 'gap')
+      .map(r => r.id),
+  ).toEqual(['r100', 'r102']);
+  expect(history.get().rows).toHaveLength(3);
+  expect(history.get().holes.size).toBe(0);
+});
+
+test('X7 a complete forward page replaces an unproved boundary placeholder', async () => {
+  const queries: unknown[] = [];
+  const history = new ConversationHistory({
+    page: async q => {
+      queries.push(q);
+      return page(Array.from({ length: 10 }, (_, i) => 101 + i));
+    },
+    around: async () => around(110),
+  });
+  history.accept({ ...view([100]), value: JsonValueSchema.parse([row(100), null]) });
+  await history.reach(110, source.identity);
+  await history.fillGap(history.get().rows.find(r => history.get().holes.has(r.id))!.id);
+  expect(queries).toEqual([{ afterId: 'r100' }]);
+  expect(history.get().holes.size).toBe(0);
+  expect(history.get().rows.map(r => r.id)).toEqual(Array.from({ length: 11 }, (_, i) => `r${100 + i}`));
+});
+
+test('X6 a late rejected request cannot resurrect a gap resolved by live rows', async () => {
+  let reject!: (reason: Error) => void;
+  const history = new ConversationHistory({
+    page: async () =>
+      await new Promise((_resolve, no) => {
+        reject = no;
+      }),
+  });
+  history.accept(view([100]));
+  history.accept(view([104]));
+  const pending = history.fillGap(history.get().rows.find(r => history.get().holes.has(r.id))!.id);
+  history.accept(view([100, 101, 102, 103, 104]));
+  reject(new Error('Invented late rejection'));
+  await pending;
+  expect(history.get().holes.size).toBe(0);
+});
+
+test('X5 an ended draft is removed once a newer assistant row exists even when its opener was not ingested at sampling', () => {
+  const entries = conversationEntries([
+    { ...row(4), text: 'Old answer' },
+    { ...row(5), kind: 'user' },
+    { ...row(6), text: 'New answer' },
+  ]);
+  const draft = { id: 'lagged', text: 'New answer', after: { epoch: 1, seq: 4 }, ended: true as const, endedAt: 100 };
+  const drawn = withDraft(entries, draft, new Map(), 100);
+  expect(drawn.entries.map(r => r.id)).toEqual(['r4', 'r5', 'r6']);
+});

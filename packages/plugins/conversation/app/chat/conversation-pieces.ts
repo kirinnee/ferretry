@@ -1,4 +1,5 @@
 import { conversationCursor, rowCoordinates, type ChatLogRow } from './conversation-rows.ts';
+import { restoreConversationPlaces, splitConversationPlaces } from './conversation-places.ts';
 
 type Version = ChatLogRow['version'];
 const compare = (a: Version, b: Version): number => a.epoch - b.epoch || a.seq - b.seq;
@@ -58,6 +59,10 @@ export function insertConversationPiece(
   holes: ReadonlySet<string>,
   incoming: readonly ChatLogRow[],
 ) {
+  const heldPlaces = splitConversationPlaces(held, holes);
+  const newPlaces = splitConversationPlaces(incoming, new Set());
+  held = heldPlaces.rows;
+  incoming = newPlaces.rows;
   const pieces: (readonly ChatLogRow[])[] = [];
   const gaps: { left: ChatLogRow; right: ChatLogRow; row: ChatLogRow }[] = [];
   let start = 0;
@@ -120,5 +125,5 @@ export function insertConversationPiece(
     rows.push(...piece);
     previous = piece;
   }
-  return { rows, holes: remaining };
+  return { rows: restoreConversationPlaces(rows, heldPlaces.places, newPlaces.places, incoming), holes: remaining };
 }

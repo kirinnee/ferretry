@@ -178,6 +178,18 @@ export const draftCovers = (
 /** Is the draft still worth drawing at `now` (an ended one lingers {@link DRAFT_LINGER_MS}) and has no newer turn opened since it ended? */
 const drawable = (entries: readonly TranscriptEntry[], draft: HeldDraft, note: DraftNote, now: number): boolean => {
   if (draft.endedAt !== undefined && now - draft.endedAt >= DRAFT_LINGER_MS) return false;
+  const after = draft.after;
+  if (
+    draft.ended === true &&
+    after !== undefined &&
+    entries.some(
+      entry =>
+        entry.kind === 'assistant' &&
+        entry.version !== undefined &&
+        (entry.version.epoch > after.epoch || (entry.version.epoch === after.epoch && entry.version.seq > after.seq)),
+    )
+  )
+    return false;
   // An ended draft that no message covered is dropped when a newer turn-opening row appears: the turn moved on. The rows
   // are compared by id against what the chat held when the draft ended — never the daemon's clock against this device's.
   const atEnd = note.rowsAtEnd;
