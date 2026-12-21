@@ -149,7 +149,7 @@ if jq -e '.pull_requests | length == 0' <<<"${run}" >/dev/null; then
   job_log="$(gh api "repos/${repo}/actions/jobs/${job_id}/logs" --allow-escape-sequences)" ||
     no "API error reading Full CI job ${job_id} identity"
   # Only the runner's closed setup group for THIS verdict command counts. Env-like script output later in the
-  # log is not evidence. Require each field exactly once and reject duplicate groups, missing fields or conflicts.
+  # log is not evidence. Require one env block and each field exactly once; reject duplicates, missing fields or conflicts.
   identity_ok="$(awk -v pr="${number}" -v base="${base}" -v head="${head}" -v ref="${head_ref}" '
     {
       gsub(/\033\[[0-?]*[ -/]*[@-~]/, "")
@@ -158,14 +158,14 @@ if jq -e '.pull_requests | length == 0' <<<"${run}" >/dev/null; then
     }
     $0 == "##[group]Run ./scripts/ci/full-status.sh verdict" { groups++; setup = 1; env = 0; next }
     setup && $0 == "##[endgroup]" { closed++; setup = 0; next }
-    setup && $0 ~ /^ *env:$/ { env = 1; next }
+    setup && $0 ~ /^ *env:$/ { env_blocks++; env = 1; next }
     setup && env && $0 ~ /^  (PR_NUMBER|BASE_REF|HEAD_REF|HEAD_SHA|EVENT_NAME): / {
       key = $0; sub(/^  /, "", key); sub(/:.*/, "", key)
       value = $0; sub(/^  [A-Z_]+: /, "", value)
       count[key]++; values[key] = value
     }
     END {
-      ok = (groups == 1 && closed == 1 && !setup \
+      ok = (groups == 1 && closed == 1 && env_blocks == 1 && !setup \
         && count["PR_NUMBER"] == 1 && "@" values["PR_NUMBER"] == "@" pr \
         && count["BASE_REF"] == 1 && "@" values["BASE_REF"] == "@" base \
         && count["HEAD_REF"] == 1 && "@" values["HEAD_REF"] == "@" ref \

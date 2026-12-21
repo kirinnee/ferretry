@@ -931,6 +931,17 @@ train is open at a time and the base does not move under it, so the merge commit
 A status is only a claim; rule e reads the run behind it. The decision is `Train proof reuse: YES - tree <T> passed the full set in <run url> (train PR #N head <H>)`
 or `Train proof reuse: NO - <reason>. The integration gate applies its window as before.`
 
+Rule e also binds the run to the landed PR number, head and base. Nonempty PR associations must match that identity.
+When GitHub clears the associations after merge, the gate reads the cited run's unique successful `Full CI` job and
+its verdict-step log. It requires one closed verdict group, exactly one `env:` block, and exactly one matching
+`PR_NUMBER`, `BASE_REF`, `HEAD_REF`, `HEAD_SHA` and `EVENT_NAME` field. Missing, duplicate or conflicting evidence
+falls through to the normal integration gate.
+
+**Declared GAP — log provenance.** Identity on the empty-association path comes from the run's own log, which the
+triggering revision controls; same trust as the Full CI verdict itself. A `pull_request` workflow and its verdict
+execute from that revision. Train roots are lead-made from reviewed branches, and the same-repository check excludes
+fork PRs. This path does not independently attest the workflow revision or event identity.
+
 **What a yes does.**
 
 - `gate` outputs `run=false`, `proved=true` and `proof=<run url>`, and **skips the 2 h window step**. `int-shards` and `int` skip on `run != true`. A proof counts only when a **seal** step ran after the decision (the same `decided` pattern as `proof` in ci.yaml); the decision step is `continue-on-error`, so a crash is "not proved" and the window decides as before. `gate` gets read-only `pull-requests` and `statuses` for this step.

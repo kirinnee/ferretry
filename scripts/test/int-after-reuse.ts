@@ -591,6 +591,7 @@ try {
     ['missing base', (f: Fixture) => (f.jobLog = f.jobLog.replace('  BASE_REF:', '  UNUSED:'))],
     ['duplicate PR number', (f: Fixture) => (f.jobLog = f.jobLog.replace('env:', 'env:\n  PR_NUMBER: 7'))],
     ['duplicate base', (f: Fixture) => (f.jobLog = f.jobLog.replace('env:', `env:\n  BASE_REF: ${baseRef}`))],
+    ['duplicate env block', (f: Fixture) => (f.jobLog = f.jobLog.replace('env:', 'env:\nenv:'))],
     ['duplicate verdict group', (f: Fixture) => (f.jobLog += `\n${verdictLog()}`)],
     ['unclosed verdict group', (f: Fixture) => (f.jobLog = f.jobLog.replace('##[endgroup]', ''))],
     [
