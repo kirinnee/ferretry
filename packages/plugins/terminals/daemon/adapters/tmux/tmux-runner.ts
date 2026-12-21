@@ -766,7 +766,11 @@ export class TmuxRunner implements Runner {
    * development-channels answer uses (one key, acted on under `kernel.act(terminal %n, 'keys')`), and only for the model
    * `requested` — the one a Ferretry-sent `/model` named. No second key-presser exists for it.
    */
-  async answerModelSwitch(handle: RunnerHandle, requested: string, ferret?: FerretId): Promise<'answered' | 'absent'> {
+  async answerModelSwitch(
+    handle: RunnerHandle,
+    requested: string,
+    ferret?: FerretId,
+  ): Promise<'answered' | 'absent' | 'awaiting'> {
     // The key is written only if tmux still finds the dialog and its selected first row on screen IN the write.
     const pane = await this.guardedPane(handle, ferret, MODEL_SWITCH_ON_SCREEN);
     try {

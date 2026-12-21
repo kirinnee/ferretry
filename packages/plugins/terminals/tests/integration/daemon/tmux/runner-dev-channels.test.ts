@@ -154,12 +154,12 @@ describe('answering the "Switch model?" confirm, through the same guarded bindin
     expect(enters(world)).toBe(0);
   });
 
-  it('presses nothing for another model', async () => {
+  it('presses nothing for another model, and says the confirm is still waiting', async () => {
     const world = subject();
     world.server.modalReplacesComposer = true;
     world.server.modal = await dialog('claude-2.1.353-model-switch.txt');
 
-    expect(await world.runner.answerModelSwitch(world.handle, 'claude-opus-5-5')).toBe('absent');
+    expect(await world.runner.answerModelSwitch(world.handle, 'claude-opus-5-5')).toBe('awaiting');
 
     expect(enters(world)).toBe(0);
   });

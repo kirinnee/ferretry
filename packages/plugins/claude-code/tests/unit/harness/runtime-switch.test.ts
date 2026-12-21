@@ -217,6 +217,20 @@ describe('the confirm Claude Code asks after a typed /model', () => {
     should(asked).eql(['claude-sonnet-5-5']);
   });
 
+  it('should say a confirm is still waiting when the pane found it but could not answer it, and nothing otherwise', async () => {
+    const outcomes: ('answered' | 'absent' | 'awaiting')[] = ['awaiting', 'answered', 'absent'];
+    const switched = claudeRuntimeSwitchFor({ answerModelSwitch: async () => outcomes.shift()! });
+    const plan = inject({ command: '/model claude-sonnet-5-5', requestedModel: 'claude-sonnet-5-5' });
+
+    const waiting = await switched.quirks.afterInject!(plan);
+    const answered = await switched.quirks.afterInject!(plan);
+    const none = await switched.quirks.afterInject!(plan);
+
+    should(waiting).match({ awaiting: /a Switch model\? confirm is waiting on the screen/u });
+    should(answered).equal(undefined);
+    should(none).equal(undefined);
+  });
+
   it('should do nothing when the pane offers no such answer, and keep everything else of the switch', async () => {
     const switched = claudeRuntimeSwitchFor({});
 

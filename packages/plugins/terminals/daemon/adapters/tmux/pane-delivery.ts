@@ -313,7 +313,7 @@ export class TmuxPaneDelivery {
     requested: string,
     /** Told the exact rows the answer was read from, BEFORE its key: the write re-finds them (`WriteGuard.onScreenRows`). */
     expectRows?: (rows: readonly string[]) => void,
-  ): Promise<'answered' | 'absent'> {
+  ): Promise<'answered' | 'absent' | 'awaiting'> {
     let idle = false;
     for (const delay of retryDelays(this.settings.readinessAttempts)) {
       const frame = await captureFrame(this.tmux, session);
@@ -326,7 +326,9 @@ export class TmuxPaneDelivery {
         await this.sleep(this.settings.dialogSettleMs);
         return 'answered';
       }
-      if (modelSwitchShown(frame.visible)) return 'absent';
+      // A confirm is up that the proof did not accept (another model, or a spelling it does not equate): nothing was
+      // pressed, and the caller must know the pane still waits on it.
+      if (modelSwitchShown(frame.visible)) return 'awaiting';
       if (frame.promptReady && !blockedByDialog(frame.visible)) {
         if (idle) return 'absent';
         idle = true;

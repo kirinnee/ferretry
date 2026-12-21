@@ -34,6 +34,7 @@ const SERVED: RuntimeModelCatalog = {
   choices: [
     { value: 'claude-opus-5-5', label: 'Opus 5.5', fast: false, isDefault: true, reasoningEfforts: [] },
     { value: 'claude-sonnet-5-5', label: 'Sonnet 5.5', fast: false, reasoningEfforts: [] },
+    { value: 'sonnet', label: 'Sonnet', fast: false, reasoningEfforts: [] },
   ],
 };
 
@@ -117,7 +118,7 @@ describe('a composer model change reaches Claude and is reported done once the c
     });
   });
 
-  it('answers nothing, and reports the switch as not done, when the confirm names ANOTHER model', async () => {
+  it('answers nothing, and reports the switch as NOT done, while a confirm for ANOTHER model stands on the screen', async () => {
     const { control, server, enters } = await owner();
     const opus = (await readFile(CONFIRM, 'utf8')).trimEnd().replace('Sonnet 5.5', 'Opus 5.5');
     const raise = server.onSubmit!;
@@ -126,12 +127,43 @@ describe('a composer model change reaches Claude and is reported done once the c
       server.modal = opus;
     };
 
-    const view = await control.control(undefined, 'alice', { action: 'model', model: 'claude-sonnet-5-5' }, 'req-2');
+    const failure = await control
+      .control(undefined, 'alice', { action: 'model', model: 'claude-sonnet-5-5' }, 'req-2')
+      .then(
+        () => undefined,
+        (error: unknown) => error as Error,
+      );
 
-    // The confirm for the OTHER model is left for a person; the Ferretry-sent command still went, so the control is done,
-    // but no answer was pressed and the model did not change.
+    // The confirm for the OTHER model is left for a person: nothing was pressed, and the control does not say it is done.
+    expect(failure?.message).toContain('a Switch model? confirm is waiting on the screen');
     expect(enters()).toBe(1);
     expect(server.modal).toBe(opus);
-    expect(view.state.observedModel).toBe('claude-opus-5-5');
+  });
+
+  it('reports the same non-success, pressing nothing, when the confirm names the asked-for model in a form the proof does not equate (an alias id vs its display name)', async () => {
+    const { control, server, enters } = await owner();
+
+    // `sonnet` is a served alias; the screen draws the model as "Sonnet 5.5", which is not the same word.
+    const failure = await control.control(undefined, 'alice', { action: 'model', model: 'sonnet' }, 'req-3').then(
+      () => undefined,
+      (error: unknown) => error as Error,
+    );
+
+    expect(failure?.message).toContain('a Switch model? confirm is waiting on the screen');
+    expect(enters()).toBe(1);
+    expect(server.modal).toContain('Sonnet 5.5');
+  });
+  it('reports a successful switch done and journals it when a quoted "Switch model?" line sits in the transcript above a ready composer', async () => {
+    const { control, server, journal } = await owner();
+    // No confirm is raised (the switch needs none), but an earlier message quoted the title in the visible transcript.
+    server.onSubmit = () => {
+      server.working = false;
+    };
+    server.transcript = 'the last frame\nSwitch model?\nan earlier reply quoting the title';
+
+    const view = await control.control(undefined, 'alice', { action: 'model', model: 'claude-sonnet-5-5' }, 'req-4');
+
+    expect(view.state.observedModel).toBe('claude-sonnet-5-5');
+    expect(journal.map(entry => entry.event)).toContain('control.runtime_model');
   });
 });

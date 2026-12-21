@@ -1229,6 +1229,61 @@ describe('claude "Switch model?" screen, answered only for the model Ferretry as
     ]).deepEqual([true, false, false]);
   });
 
+  it('should NOT say the screen is up for a title quoted above a ready composer, or a confirm with anything drawn after it', () => {
+    const quoted = `${screen().split('\n')[0]}\nSwitch model?\nan earlier reply\n\n> `;
+    const withComposer = `${screen().trimEnd()}\n> `;
+    should([modelSwitchShown(quoted), modelSwitchShown(withComposer), modelSwitchShown('Switch model?\n> ')]).deepEqual(
+      [false, false, false],
+    );
+  });
+
+  // What the TUI draws in a narrower pane: every line word-wrapped at `width`, a continuation keeping its line's indent.
+  const wrappedAt = (width: number): string =>
+    screen()
+      .split('\n')
+      .flatMap(line => {
+        const indent = /^\s*/u.exec(line)?.[0] ?? '';
+        const out: string[] = [];
+        let row = '';
+        for (const word of line.trim().split(/\s+/u)) {
+          const joined = row === '' ? indent + word : `${row} ${word}`;
+          if (row !== '' && joined.length > width) {
+            out.push(row);
+            row = `${indent}${word}`;
+          } else row = joined;
+        }
+        out.push(row);
+        return out;
+      })
+      .join('\n');
+
+  it('should say the confirm is up when its lead and rows wrap in a 24-, 48-, 80- or 120-column pane', () => {
+    for (const width of [24, 48, 80, 120]) {
+      const pane = wrappedAt(width);
+      should([width, pane.split('\n').every(line => line.length <= width), modelSwitchShown(pane)]).deepEqual([
+        width,
+        true,
+        true,
+      ]);
+    }
+    // The confirm reads as a wrapped lead at 48 columns: more than one row before the first numbered row.
+    should(wrappedAt(48).split('\n').indexOf('  Switch model?')).greaterThan(-1);
+    should(wrappedAt(48).split('\n').length).greaterThan(screen().split('\n').length);
+  });
+
+  it('should NOT say a wrapped confirm is up when the quoted title sits above a ready composer or anything is drawn after it', () => {
+    for (const width of [24, 48, 80, 120]) {
+      const pane = wrappedAt(width);
+      should([
+        width,
+        modelSwitchShown(`${pane}\n\n> `),
+        modelSwitchShown(`${pane.trimEnd()}\n> `),
+        modelSwitchShown(`${pane.split('\n').slice(0, -2).join('\n')}\n> `),
+        modelSwitchShown(`${pane}\n  ❯ run rm -rf`),
+      ]).deepEqual([width, false, false, false, false]);
+    }
+  });
+
   it('should never be answered by the generic startup answer: only a Ferretry-sent switch names the model', () => {
     should(startupDialogAction(screen())).equal(undefined);
   });
