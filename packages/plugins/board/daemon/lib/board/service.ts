@@ -79,7 +79,7 @@ import type {
   FerretNames,
   FerretParents,
 } from './ports.ts';
-import { githubUpdated } from '../work/github-moves.ts';
+import { githubUpdated, prUpdateRequestName } from '../work/github-moves.ts';
 import type { PrBatch, PrUpdate, PrUpdateOutcome } from './pr-cache.ts';
 import { countsOf, inScope, pageOf, passesFilters } from './query.ts';
 import { returnTask, returnLead } from './return-to-lead.ts';
@@ -785,7 +785,7 @@ export class BoardService {
     // archived: skip — a task's stage change waits for the unarchive (the typed skip; a later poll tries again).
     const outcome = await this.daemonWrite(
       id,
-      seen === undefined ? undefined : `pr-update:${id}:r${seen}`,
+      seen === undefined ? undefined : prUpdateRequestName(id, seen, update),
       update,
       { task: null, nudges: [] },
       async current => {
