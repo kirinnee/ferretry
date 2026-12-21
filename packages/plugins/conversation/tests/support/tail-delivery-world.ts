@@ -48,6 +48,7 @@ export function tailDeliveryWorld() {
   const requests: TailDeliveryRequest[] = [];
   const executionOrder: string[] = [];
   const notices: string[] = [];
+  const physicalEvents: { sendId: string; active: string; typed: boolean }[] = [];
   const faults = new Map<string, TailFault>();
   const queueEvents: QueueEvent[] = [];
   let active = '';
@@ -73,6 +74,7 @@ export function tailDeliveryWorld() {
     const fault = faults.get(sendId);
     if (fault?.refuse === true) return;
     physical.set(sendId, (physical.get(sendId) ?? 0) + 1);
+    physicalEvents.push({ sendId, active, typed });
     executionOrder.push(sendId);
     sequence += 1;
     receipts.set(sendId, {
@@ -99,7 +101,7 @@ export function tailDeliveryWorld() {
       state: 'working',
       mode: 'interactive',
       harness: 'codex',
-      ...(faults.get(active)?.refuse === true ? { machine: 'invented-other-host' } : {}),
+      machine: 'invented-other-host',
     }),
     list: async () => [],
     tailView: () => view,
@@ -237,6 +239,7 @@ export function tailDeliveryWorld() {
     id,
     clock,
     physical,
+    physicalEvents,
     receipts,
     requests,
     executionOrder,

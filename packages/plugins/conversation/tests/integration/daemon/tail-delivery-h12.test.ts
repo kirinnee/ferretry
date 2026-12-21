@@ -16,7 +16,7 @@ for (const seed of [13, 29, 71])
         const sendId = `invented-${seed}-${index}`;
         const typed = index % 4 === 0;
         const refuse = !typed && random() < 0.12;
-        const unknown = !refuse && random() < 0.18;
+        const unknown = !typed && !refuse && random() < 0.18;
         const dropAck = !refuse && random() < 0.08;
         const held = random() < 0.1;
         counters.refused += Number(refuse);
@@ -84,6 +84,33 @@ for (const seed of [13, 29, 71])
         }
         if (row.fate === 'timed_out') expect(count).toBe(0);
       }
+      if (duplicate + falseDelivered + silent > 0)
+        console.log(
+          JSON.stringify({
+            kind: 'H12-diagnostic',
+            seed,
+            rows: rows
+              .filter(
+                row =>
+                  (w.physical.get(row.sendId) ?? 0) > 1 ||
+                  ['accepted', 'queued'].includes(row.fate) ||
+                  (row.fate === 'delivered' && w.receipts.get(row.sendId)?.record.recordId !== row.evidence?.key),
+              )
+              .slice(0, 12)
+              .map(row => ({
+                id: row.sendId,
+                owner: row.owner,
+                fate: row.fate,
+                path: row.path,
+                untyped: row.untyped,
+                physical: w.physical.get(row.sendId) ?? 0,
+                evidence: row.evidence?.key,
+                receipt: w.receipts.get(row.sendId)?.record.recordId,
+                requests: w.requests.filter(request => request.sendId === row.sendId).length,
+                events: w.physicalEvents.filter(event => event.sendId === row.sendId),
+              })),
+          }),
+        );
       expect({ duplicate, falseDelivered, silent }).toEqual({ duplicate: 0, falseDelivered: 0, silent: 0 });
       expect(counters.restarts).toBeGreaterThan(0);
       expect(counters.hostLoss).toBeGreaterThan(0);

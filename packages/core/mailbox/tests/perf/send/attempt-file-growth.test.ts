@@ -22,7 +22,7 @@ test('ten thousand equal and fenced attempts retain their original claims throug
         const line = args[1];
         if (typeof line === 'object' && line !== null && 'entries' in line && 'sourceGapThrough' in line)
           markerBytes = Buffer.byteLength(JSON.stringify(line));
-        await state.append(...args);
+        return await state.append(...args);
       },
       write: async (...args) => {
         compactions += 1;
