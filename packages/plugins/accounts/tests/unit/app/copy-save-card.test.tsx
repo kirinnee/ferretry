@@ -60,7 +60,12 @@ describe('the save-to-account card', () => {
   });
 
   it('should show the amber replace line when the field already holds a value', async () => {
-    const card = await draw(save({ field: { label: 'API key', replaces: true } }));
+    const card = await draw(
+      save({
+        field: { label: 'API key', replaces: true },
+        choices: { accounts: [{ id: 'ACME', label: 'Acme', fields: ['API key'], revision: 'r1' }], canCreate: false },
+      }),
+    );
     expect(card.q('[data-copy-save-replaces]')?.textContent).toBe(COPY_SAVE_WORDS.replaces);
   });
 

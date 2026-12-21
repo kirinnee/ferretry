@@ -47,7 +47,10 @@ if (root !== null)
   createRoot(root).render(
     <div className="mx-auto max-w-[640px] p-4" data-scene-ready="">
       <section className="kt-panel p-panel">
-        <CopySaveCard onDecide={async () => undefined} save={save} />
+        <CopySaveCard
+          onDecide={async decision => ({ ...save, state: decision === 'save' ? 'saved' : 'declined' })}
+          save={save}
+        />
       </section>
     </div>,
   );
