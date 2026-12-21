@@ -173,6 +173,28 @@ describe('the paste rules on disk', () => {
   });
 });
 
+describe('a rules file that is not a rules document', () => {
+  it('should refuse a body with no rules list, whatever shape it has, rather than read it as empty', async () => {
+    // Arrange
+    const { port } = await disk();
+    const file = fileOf('copy-rules');
+    const store = new FilePasteRuleStore(kernelStateDocument(port, file));
+    await port.write(file, { v: 1, settings: { allowProfileTargets: true } });
+    const missing = await store.read().catch((error: unknown) => error);
+    await port.write(file, { v: 1, rules: 'none', settings: { allowProfileTargets: true } });
+    const notAList = await store.read().catch((error: unknown) => error);
+
+    // Act
+    await port.write(file, 'just text');
+    const notAnObject = await store.read().catch((error: unknown) => error);
+
+    // Assert
+    should(missing).be.instanceOf(Error);
+    should(notAList).be.instanceOf(Error);
+    should(notAnObject).be.instanceOf(Error);
+  });
+});
+
 describe('a paste rule a task plan once wrote (plans are gone)', () => {
   it('should drop it on read, count it, and keep the owner’s own rules and settings', async () => {
     // Arrange
