@@ -112,6 +112,42 @@ describe('the Warden stops a ferret', () => {
 });
 
 describe('the Warden interrupts a ferret', () => {
+  it('R4: refuses a permission dialog that appears during the queued confirmation despite a working record', async () => {
+    const { ferrets, remedies, acted } = subject();
+    ferrets.add({ id: ferretId('f1'), state: 'working' });
+    let dialog = false,
+      keys = 0;
+    Object.assign(ferrets, {
+      harness: async () => ({
+        observe: async () =>
+          ok({
+            alive: true,
+            dead: false,
+            activeWork: true,
+            promptReady: false,
+            ...(dialog ? { blockingPrompt: 'permission dialog' } : {}),
+          }),
+        form: {
+          keyOnly: async (_key: string, only: { confirm: () => Promise<boolean> }) => {
+            if (!(await only.confirm())) return err({ refused: 'confirmation_declined', reason: 'blocked' });
+            keys++;
+            return ok(undefined);
+          },
+        },
+      }),
+    });
+    should(
+      await remedies.interrupt('f1', {
+        launch: '%old',
+        confirm: async () => {
+          dialog = true;
+          return true;
+        },
+      }),
+    ).eql({ pressed: false });
+    should(keys).equal(0);
+    should(acted).eql([]);
+  });
   it('presses only the captured launch through keyOnly, with a final confirmation', async () => {
     const { ferrets, remedies, conversation, acted } = subject();
     let keys = 0,
