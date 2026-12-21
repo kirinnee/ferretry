@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { FerretTailView, TailEvent, TailRecord } from '@ferretry/core-ferrets/contract';
+import type { FerretTailView, TailEvent, TailRecord, SendProof } from '@ferretry/core-ferrets/contract';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { KeyedSerialExecutor } from '../../../contract/index.ts';
 import { NativeSession } from '../../../daemon/lib/attempts/native-session.ts';
@@ -36,6 +36,7 @@ function world(store = new Store()) {
     },
   };
   const applied: SendEntry[] = [];
+  const aliases: SendProof[] = [];
   let linked = true;
   let identity: string | undefined = 'invented-process';
   let ordered = true;
@@ -60,6 +61,9 @@ function world(store = new Store()) {
         applied.push(entry);
         return true;
       },
+      alias: async proof => {
+        aliases.push(proof);
+      },
       warn: () => {},
     });
   const session = create();
@@ -71,6 +75,7 @@ function world(store = new Store()) {
     session,
     create,
     applied,
+    aliases,
     followers: () => listeners.size,
     linked: (value: boolean) => {
       linked = value;
@@ -111,6 +116,27 @@ test('native execution composes durable prepare/hand, immutable full text, exact
   expect(w.upstream.port.requests).toHaveLength(1);
   w.session.dispose();
   expect(w.followers()).toBe(0);
+});
+
+test('closed native fates release their followed window, retain late exact aliases, and follow again before a new hand', async () => {
+  const w = world();
+  try {
+    await w.session.send({ sendId: 'invented-one', text: 'Invented first words.', channel: 'app-server' });
+    w.upstream.port.settle(w.upstream.port.requests[0]!, { result: 'acked', key: 'invented-first-key' });
+    w.receipt('invented-first-key');
+    await flush();
+    expect(await w.store.pendingProjections()).toEqual([]);
+    expect(w.followers()).toBe(0);
+    const late = { key: 'invented-late-alias', recordId: 'record-invented-first-key', via: 'transcript' as const };
+    w.upstream.port.proof(late);
+    await flush();
+    expect(w.aliases).toContainEqual(late);
+    await w.session.send({ sendId: 'invented-two', text: 'Invented second words.', channel: 'app-server' });
+    expect(w.followers()).toBe(1);
+    expect(w.upstream.port.requests).toHaveLength(2);
+  } finally {
+    w.session.dispose();
+  }
 });
 
 test('host loss, an older Mailbox row, or unreadable process identity keep a send prepared without bytes', async () => {
