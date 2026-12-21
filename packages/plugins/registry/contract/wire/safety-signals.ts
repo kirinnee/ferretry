@@ -65,7 +65,7 @@ export const brandNewWords = (publishedAt: string, now: number, waits: boolean):
 // ── Look-alike names ─────────────────────────────────────────────────────────────────────────────
 
 /** Kinds that a name is compared within. */
-export type LookAlikeKind = 'skill' | 'mcp' | 'tool' | 'plugin' | 'artifact';
+type LookAlikeKind = 'skill' | 'mcp' | 'tool' | 'plugin' | 'artifact';
 
 /** Something to compare against. `origin` says who published it, so the same item is not its own look-alike. */
 export interface KnownItem {
@@ -84,7 +84,7 @@ export interface LookAlike {
 }
 
 /** Names people already know, per kind. A near-miss of one is the usual shape of a trick. */
-export const WELL_KNOWN_NAMES: Readonly<Record<LookAlikeKind, readonly string[]>> = {
+const WELL_KNOWN_NAMES: Readonly<Record<LookAlikeKind, readonly string[]>> = {
   mcp: [
     'github',
     'gitlab',
