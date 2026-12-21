@@ -30,6 +30,7 @@ import type { HarnessLocation, HarnessProbe, HarnessUpdateSubsystem } from '../.
 import type { CodexProtocolThreads } from '../../../contract/protocol-route.ts';
 import type { CodexEvent } from '../../lib/app-server/events.ts';
 import type { CodexView } from '../../lib/app-server/view.ts';
+import { launchSettingsSnapshot } from '../../lib/settings.ts';
 
 export interface CodexHarnessOptions {
   /** Shared app-server connections; the global switch suppresses drafts without changing an explicit protocol launch. */
@@ -49,6 +50,8 @@ export interface CodexHarnessOptions {
    * home, as v4's profile resolution gave `adaptProfile` only the resolved profile's. No runtime selects none.
    */
   readonly selected: (runtime: string | undefined) => Promise<SelectedComponents>;
+  /** Names only: report generated MCP aliases omitted from this launch, clearing the previous launch's report too. */
+  readonly mcpSettingsOmitted?: (ferret: FerretId, names: ReadonlySet<string>) => void;
   /** Whether the owner's own `~/.codex` history is offered to the conversation index (config `hostHistory`, default true). */
   readonly hostHistory?: () => boolean;
   /** The owner's own Codex home (`~/.codex`), which holds `sessions` and `session_index.jsonl`; the conversation index reads it in place. */
@@ -95,6 +98,8 @@ export interface HarnessContext {
   readonly permissionModeNow: () => HarnessConfig['permissionMode'];
   /** The settings items (`config/codex/settings/`) the runtime's profile selects, now: what a home written now would merge. */
   readonly settingsNow: (runtime: string | undefined) => Promise<ReadonlyMap<string, SettingsItem>>;
+  /** Home, argv and the recorded settings use one snapshot of a launch's selected settings. */
+  readonly settingsForLaunch: (spec: LaunchSpec) => Promise<ReadonlyMap<string, SettingsItem>>;
   /** Whether the owner's own `~/.codex` history may be read now: asked live, an unreadable setting counts as off. */
   readonly hostHistoryNow: () => boolean;
   /**
@@ -131,6 +136,12 @@ export function harnessContext(options: CodexHarnessOptions): HarnessContext {
     const { settings } = await options.selected(runtime);
     return new Map([...all].filter(([name]) => settings.has(name)));
   };
+  const settingsForLaunch = launchSettingsSnapshot(
+    settingsNow,
+    (ferret, names) => options.mcpSettingsOmitted?.(ferret, names),
+    (ferret, servers) =>
+      kernel.log.warn('Codex left out generated MCP servers because settings own their names', { ferret, servers }),
+  );
   const hooksNow = async (runtime: string | undefined): Promise<readonly (readonly [string, HooksItem])[]> => {
     const all =
       (kernel.config?.collection(CODEX_HOOKS as never) as ReadonlyMap<string, HooksItem> | undefined) ?? new Map();
@@ -253,6 +264,7 @@ export function harnessContext(options: CodexHarnessOptions): HarnessContext {
     linked,
     permissionModeNow,
     settingsNow,
+    settingsForLaunch,
     hooksNow,
     hostHistoryNow,
     rollouts,

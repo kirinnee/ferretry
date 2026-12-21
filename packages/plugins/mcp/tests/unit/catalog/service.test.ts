@@ -70,6 +70,36 @@ describe('the machine items a ferret may be given', () => {
 });
 
 describe('what a launch carries', () => {
+  test.each(['codex', 'kiro', 'ferretry-free', 'ferretry-strict'])(
+    '%s keeps approval and switches independent of an incompatible SSE transport',
+    async harness => {
+      const subject = { ...FERRET, harness };
+      const { catalog } = world(
+        { ferrets: { get: async () => subject } },
+        { '/work/app/.mcp.json': { mcpServers: { legacy: { type: 'sse', url: 'https://old.example.test/sse' } } } },
+      );
+      const row = async () =>
+        (await catalog.servers(subject, harness)).servers.find(entry => entry.origin?.layer === 'repo');
+      const pending = await row();
+      expect(pending?.runtimes).toEqual([{ runtime: FERRET.runtime, approval: 'pending' }]);
+      expect(pending?.catalog).toMatchObject({
+        enabled: false,
+        hidden: 'left out: this harness cannot renew an /sse sign-in',
+      });
+      await catalog.switch(subject.id, pending?.id ?? '', 'ferret', false);
+      expect((await row())?.runtimes).toEqual([{ runtime: FERRET.runtime, approval: 'pending' }]);
+      await catalog.approve(PROJECT, 'legacy', pending?.catalog?.digest ?? '', {});
+      expect((await row())?.runtimes).toEqual([{ runtime: FERRET.runtime, approval: 'approved' }]);
+      expect((await row())?.catalog).toMatchObject({ enabled: false, switches: { ferret: false } });
+      await catalog.switch(subject.id, pending?.id ?? '', 'ferret', true);
+      expect((await row())?.catalog).toMatchObject({
+        enabled: false,
+        hidden: 'left out: this harness cannot renew an /sse sign-in',
+      });
+      expect((await catalog.live(subject)).repo).toEqual([]);
+    },
+  );
+
   test.each(['kiro', 'ferretry-free', 'ferretry-strict'])(
     '%s excludes incompatible SSE before name arbitration',
     async harness => {

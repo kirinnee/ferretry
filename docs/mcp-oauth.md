@@ -514,6 +514,10 @@ The real-Codex merge proof checks the effective active server, rather than just 
 (`tests/integration/codex-real-merge.test.ts`). The visible Codex tool/server name changes for those wrapped repository entries.
 Codex contributes names from its selected, merged settings and kept MCP configuration flags through `mcp.launch-names`;
 MCP reads no private settings values. Disabled settings tables reserve their names too, keeping aliases stable when enabled.
+If settings acquire an alias name during a launch, that settings server wins: Codex omits the marked repository wrapper
+from both its home and argv, keeps the original name disabled, and logs the omitted name once. The inventory gives the
+original definition the reason `left out of this launch: settings now own its wrapper name`. Home, argv and the launch's
+settings record share one selected-settings snapshot; later edits apply on the next launch.
 
 **What the wrapper does.** It is its own process (`fyd --plugin-child mcp-wrapper`, a declared worker of this plugin), **outside the daemon's loop**,
 started **in this machine's Tail host** when it is up (a child of the host, which ends it when the host ends) and otherwise by

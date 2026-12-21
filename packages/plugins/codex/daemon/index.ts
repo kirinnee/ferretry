@@ -260,8 +260,12 @@ export default implementDaemon(manifest, {
     });
     kernel.lifecycle.onStop(() => protocolThreads.close());
 
+    const omittedMcpNames = new Map<string, ReadonlySet<string>>();
     const harness = codexHarness({
       kernel,
+      mcpSettingsOmitted: (ferret, names) => {
+        omittedMcpNames.set(ferret, names);
+      },
       protocol: {
         threads: protocolThreads,
         liveReplies: () => liveRepliesOn(kernel),
@@ -326,6 +330,8 @@ export default implementDaemon(manifest, {
           {
             id: 'codex',
             item: {
+              omittedNames: (harness: string, ferret: string) =>
+                harness === 'codex' ? (omittedMcpNames.get(ferret) ?? new Set<string>()) : new Set<string>(),
               reservedNames: async (harness: string, runtime: string | undefined) => {
                 if (harness !== 'codex') return new Set<string>();
                 const { settings } = await selectedComponents(ctx.uses.runtimes.current(), runtime);

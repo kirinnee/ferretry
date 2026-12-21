@@ -6,6 +6,7 @@
  */
 import { FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
 import { launchFlagsKept, type SettingsItem } from '../../contract/index.ts';
+import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -59,6 +60,48 @@ export function settingsMcpNames(items: ReadonlyMap<string, SettingsItem>): Read
     if (isPlainObject(table)) for (const name of Object.keys(table)) names.add(name);
   }
   return names;
+}
+
+/** Generated aliases yield to every effective settings name; ordinary launch parts keep their existing precedence. */
+export function mcpPartsForSettings(
+  parts: readonly LaunchPart[],
+  items: ReadonlyMap<string, SettingsItem>,
+): readonly LaunchPart[] {
+  if (!parts.some(part => part.kind === 'mcp' && part.yieldsTo === 'settings')) return parts;
+  const names = settingsMcpNames(items);
+  return parts.filter(part => part.kind !== 'mcp' || part.yieldsTo !== 'settings' || !names.has(part.name));
+}
+
+/** Home, argv and the settings record share one read; copied specs retain their launch's parts identity. */
+export function launchSettingsSnapshot(
+  read: (runtime: string | undefined) => Promise<ReadonlyMap<string, SettingsItem>>,
+  report: (ferret: LaunchSpec['ferret'], names: ReadonlySet<string>) => void,
+  warn: (ferret: LaunchSpec['ferret'], names: readonly string[]) => void,
+): (spec: LaunchSpec) => Promise<ReadonlyMap<string, SettingsItem>> {
+  const launches = new WeakMap<LaunchSpec['parts'], Promise<ReadonlyMap<string, SettingsItem>>>();
+  return spec => {
+    let snapshot = launches.get(spec.parts);
+    if (snapshot === undefined) {
+      snapshot = read(spec.runtime).then(items => {
+        const frozen = structuredClone(new Map(items));
+        const kept = new Set(mcpPartsForSettings(spec.parts, frozen));
+        const omitted = new Set(
+          spec.parts.flatMap(part => (part.kind === 'mcp' && !kept.has(part) ? [part.name] : [])),
+        );
+        report(spec.ferret, omitted);
+        if (omitted.size > 0) {
+          try {
+            warn(spec.ferret, [...omitted]);
+          } catch {
+            /* logging never refuses a launch */
+          }
+        }
+        return frozen;
+      });
+      launches.set(spec.parts, snapshot);
+    }
+    return snapshot;
+  };
 }
 
 /**

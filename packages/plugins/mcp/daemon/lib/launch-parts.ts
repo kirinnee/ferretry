@@ -362,6 +362,7 @@ export class McpLaunchParts implements LaunchPartSource {
             kind: 'mcp',
             name,
             config: wrappedConfig(addressEntry(server.url, format), address),
+            ...(format === 'toml' ? { yieldsTo: 'settings' as const } : {}),
             ...pinned,
           });
         }

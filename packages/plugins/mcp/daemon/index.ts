@@ -39,6 +39,7 @@ import { harnessFacts } from './features/harness-facts/index.ts';
 import { neutralMachine } from './features/neutral-launch/index.ts';
 import { ConfigTrustOrgs } from './adapters/trust-orgs.ts';
 import { McpCatalog } from './lib/catalog/service.ts';
+import { withLaunchOmissions } from './lib/catalog/launch-omissions.ts';
 import { REPO_MCP_FILE_SUFFIXES, projectRootMcpFile } from './adapters/project-root-files.ts';
 import { McpCheckService, mcpCheckBaseEnvironment } from './lib/inventory/check.ts';
 import {
@@ -335,7 +336,20 @@ export default implementDaemon(manifest, {
         claudeCode,
         harnessTrust: () => ctx.hooks.contributions(McpHarnessTrust).map(contribution => contribution.item),
       }),
-      catalog: { servers: async (ferret, harness) => await catalog.servers(ferret, harness) },
+      catalog: {
+        servers: async (ferret, harness) => {
+          const result = await catalog.servers(ferret, harness);
+          const names = new Set(
+            ctx.hooks
+              .contributions(McpLaunchNames)
+              .flatMap(({ item }) => [...(item.omittedNames?.(ferret.harness, ferret.id) ?? [])]),
+          );
+          return {
+            ...result,
+            servers: await withLaunchOmissions(result.servers, names, name => screenBindings.identity(ferret.id, name)),
+          };
+        },
+      },
       accounts,
       components: async () => await componentsOf(items(), runtimes.current()),
       folders,

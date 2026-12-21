@@ -80,6 +80,8 @@ interface Scene {
   readonly ancestorsUntrusted?: boolean;
   readonly wrapped?: boolean;
   readonly settings?: ReadonlyMap<string, SettingsItem>;
+  /** A settings edit after the launch source reserves names, before the final home and argv render. */
+  readonly laterSettings?: ReadonlyMap<string, SettingsItem>;
   /** Links to make in the repository: path → target (both relative to its top). */
   readonly links?: Readonly<Record<string, string>>;
 }
@@ -206,13 +208,16 @@ async function launch(scene: Scene): Promise<{
       // The person's own Codex already trusts the repository (a host import carries such entries; the ferret's home drops them).
       `[projects.${JSON.stringify(top)}]`,
       'trust_level = "trusted"',
-      configDocument({ parts, instructions: [] } as unknown as LaunchSpec, scene.settings ?? new Map()),
+      configDocument(
+        { parts, instructions: [] } as unknown as LaunchSpec,
+        scene.laterSettings ?? scene.settings ?? new Map(),
+      ),
     ].join('\n'),
   );
   const argv = [
     ...buildCodexLaunchArgv({
       executable: CODEX as string,
-      mcpServers: pinnedMcpServers(parts),
+      mcpServers: pinnedMcpServers(parts, scene.laterSettings ?? scene.settings ?? new Map()),
       harnessFlags: [
         ...codexPermissionArguments('auto'),
         ...codexFixedArguments('auto', cwd),
@@ -241,6 +246,25 @@ const running = (listed: readonly Listed[]): readonly string[] =>
   listed.filter(server => server.enabled).map(server => server.name);
 
 describe.skipIf(CODEX === null)('the real Codex, launched the way the catalog writes it', () => {
+  test('settings added during a launch keep their stdio server and the conflicting wrapper is omitted', async () => {
+    const { listed, ok } = await launch({
+      files: { '.codex/config.toml': '[mcp_servers.grafana]\nurl = "https://repo.example.test/mcp"\n' },
+      cwd: '',
+      approve: ['grafana'],
+      wrapped: true,
+      laterSettings: new Map([
+        ['work', { settings: { mcp_servers: { 'grafana-wrapped': { command: '/usr/bin/true' } } } }],
+      ]),
+    });
+    expect(ok).toBe(true);
+    expect(running(listed)).toEqual(['grafana-wrapped']);
+    expect(listed.find(server => server.name === 'grafana-wrapped')?.transport).toMatchObject({
+      type: 'stdio',
+      command: '/usr/bin/true',
+    });
+    expect(listed.find(server => server.name === 'grafana')?.enabled).toBe(false);
+  });
+
   test('a runtime-settings server survives alongside a signed-in repository wrapper under its own name', async () => {
     const { listed, ok } = await launch({
       files: { '.codex/config.toml': '[mcp_servers.grafana]\nurl = "https://repo.example.test/mcp"\n' },

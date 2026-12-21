@@ -19,8 +19,13 @@ import {
   remoteAddress,
 } from '../../lib/app-server/launch.ts';
 import { pinnedLaunchPrefix } from '../../lib/pinned.ts';
-import { settingsDocument, settingsFlags } from '../../lib/settings.ts';
-import { CODEX_LAUNCH_SETTINGS, type CodexLaunchSettingsRecord, type HarnessConfig } from '../../../contract/index.ts';
+import { mcpPartsForSettings, settingsDocument, settingsFlags } from '../../lib/settings.ts';
+import {
+  CODEX_LAUNCH_SETTINGS,
+  type CodexLaunchSettingsRecord,
+  type HarnessConfig,
+  type SettingsItem,
+} from '../../../contract/index.ts';
 import {
   CODEX_QUESTIONS_OFF,
   codexFixedArguments,
@@ -36,9 +41,12 @@ import type { HarnessPart } from './context.ts';
  * The servers the launch decides completely (`pin`), by name, as the config each is written with. Never the reserved
  * `ferretry` name: that server is the launch's own (`codexToolsServerArguments`), and a profile cannot supply one.
  */
-export function pinnedMcpServers(parts: LaunchSpec['parts']): Record<string, unknown> {
+export function pinnedMcpServers(
+  parts: LaunchSpec['parts'],
+  items: ReadonlyMap<string, SettingsItem> = new Map(),
+): Record<string, unknown> {
   return Object.fromEntries(
-    parts.flatMap(part =>
+    mcpPartsForSettings(parts, items).flatMap(part =>
       part.kind === 'mcp' && part.pin === true && part.name !== FERRETRY_MCP_SERVER
         ? [[part.name, part.config] as const]
         : [],
@@ -58,7 +66,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
   locate,
   probe,
   permissionModeNow,
-  settingsNow,
+  settingsForLaunch,
   hooksNow,
   rollouts,
   ensureHome,
@@ -78,7 +86,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     channel: LaunchChannel,
     resume?: string,
   ): Promise<readonly string[]> => {
-    const items = await settingsNow(spec.runtime);
+    const items = await settingsForLaunch(spec);
     // Priority is the paid tier: it goes on the argv only for a model the held catalog says has it. `false` (the default
     // tier) costs nothing extra, so it is passed as asked.
     const fast =
@@ -94,7 +102,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     const argv = buildCodexLaunchArgv({
       executable,
       settingsFlags: settingsFlags(items),
-      mcpServers: pinnedMcpServers(spec.parts),
+      mcpServers: pinnedMcpServers(spec.parts, items),
       compactPrompt: codexCompactPrompt(spec.ferret, compactionExtrasOf(spec.parts)),
       harnessFlags: [
         ...codexPermissionArguments(permissionMode),
@@ -177,13 +185,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     );
     const execChain = codexExecChain(location.path);
     await rollouts.launched(spec, harnessConversation);
-    await recordLaunchSettings(
-      spec.ferret,
-      permissionMode,
-      spec.runtime,
-      pooledSqlite === undefined ? 'own' : 'pooled',
-      channel,
-    );
+    await recordLaunchSettings(spec, permissionMode, pooledSqlite === undefined ? 'own' : 'pooled', channel);
     const running =
       harnessConversation === undefined
         ? await runner.start({ ferret: spec.ferret, command: argv, cwd: spec.folder, env, execChain, harness: 'codex' })
@@ -203,29 +205,28 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
    * launch's (an `inject` then types the message instead of queueing it into a database it cannot name).
    */
   const recordLaunchSettings = async (
-    ferret: FerretId,
+    spec: LaunchSpec,
     permissionMode: HarnessConfig['permissionMode'],
-    runtime: string | undefined,
     sqlite: 'pooled' | 'own',
     channel: LaunchChannel,
   ): Promise<void> => {
     const settings = codexLaunchSettingsRecord(
       permissionMode,
-      await settingsNow(runtime),
-      await hooksNow(runtime),
-      runtime,
+      await settingsForLaunch(spec),
+      await hooksNow(spec.runtime),
+      spec.runtime,
       sqlite,
       channel,
     );
     const record = { ...settings, launchId: randomUUID() };
     try {
-      await kernel.state.write(CODEX_LAUNCH_SETTINGS, record, ferret);
+      await kernel.state.write(CODEX_LAUNCH_SETTINGS, record, spec.ferret);
     } catch {
       try {
-        await kernel.state.remove(CODEX_LAUNCH_SETTINGS, ferret);
+        await kernel.state.remove(CODEX_LAUNCH_SETTINGS, spec.ferret);
         // A damaged record fails the write above (the kernel guard refuses to write over it) and the remove clears it:
         // write once more, so this launch is recorded and the answer is current now, not unknown until the next launch.
-        await kernel.state.write(CODEX_LAUNCH_SETTINGS, record, ferret).catch(() => undefined);
+        await kernel.state.write(CODEX_LAUNCH_SETTINGS, record, spec.ferret).catch(() => undefined);
       } catch {
         // Nothing more can be done: the read then finds whatever is left, and a damaged record reads as unknown.
       }

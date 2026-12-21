@@ -349,7 +349,7 @@ export class McpCatalog {
       };
       const server = entry.repoServer;
       const approval: McpApproval | undefined =
-        server === undefined ? undefined : entry.state === 'pending' ? 'pending' : 'approved';
+        server === undefined ? undefined : entry.approved === true ? 'approved' : 'pending';
       const remote = server?.declaration.transport !== undefined && server.declaration.transport !== 'stdio';
       const signIn: McpSignInTarget | undefined =
         server !== undefined && remote

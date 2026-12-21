@@ -1,6 +1,101 @@
 import { expect, test } from 'bun:test';
 import type { SettingsItem } from '../../contract/index.ts';
-import { selectedSettings, settingsMcpNames } from '../../daemon/lib/settings.ts';
+import {
+  launchSettingsSnapshot,
+  mcpPartsForSettings,
+  selectedSettings,
+  settingsMcpNames,
+} from '../../daemon/lib/settings.ts';
+import { configDocument } from '../../daemon/harness/parts/home.ts';
+import { pinnedMcpServers } from '../../daemon/harness/parts/lifecycle.ts';
+import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
+
+test('settings snapshots isolate concurrent launches, survive copied specs and log an omission only once even when logging throws', async () => {
+  const items = new Map<string, SettingsItem>([
+    ['work', { settings: { mcp_servers: { alias: { command: 'kept' } } } }],
+  ]);
+  const reports: string[][] = [];
+  let warnings = 0;
+  const snapshot = launchSettingsSnapshot(
+    async () => items,
+    (_ferret, names) => {
+      reports.push([...names]);
+    },
+    () => {
+      warnings++;
+      throw new Error('no logger');
+    },
+  );
+  const first = {
+    ferret: 'same',
+    parts: [
+      { kind: 'mcp', name: 'alias', config: { url: 'http://localhost/w/fake' }, yieldsTo: 'settings' },
+      { kind: 'instruction', id: 'i', text: 'hello' },
+    ],
+  } as LaunchSpec;
+  const old = await snapshot(first);
+  (items.get('work')?.settings.mcp_servers as Record<string, unknown>).alias = { command: 'changed' };
+  expect(await snapshot({ ...first })).toBe(old);
+  expect(settingsMcpNames(old)).toEqual(new Set(['alias']));
+  expect(old.get('work')?.settings).toEqual({ mcp_servers: { alias: { command: 'kept' } } });
+  const next = { ...first, parts: [...first.parts] };
+  expect((await snapshot(next)).get('work')?.settings).toEqual({ mcp_servers: { alias: { command: 'changed' } } });
+  expect(reports).toEqual([['alias'], ['alias']]);
+  expect(warnings).toBe(2);
+  const unmarked: readonly LaunchPart[] = [{ kind: 'mcp', name: 'alias', config: {} }];
+  expect(mcpPartsForSettings(unmarked, new Map([['bad', { settings: {}, flags: ['-cmcp_servers.[bad=true'] }]]))).toBe(
+    unmarked,
+  );
+});
+
+test('a repository wrapper yields to settings added after name reservation in home and argv', () => {
+  const parts = [
+    {
+      kind: 'mcp',
+      name: 'grafana-wrapped',
+      config: { url: 'http://localhost/w/fake' },
+      pin: true,
+      yieldsTo: 'settings',
+    },
+    { kind: 'mcp', name: 'grafana', config: { url: 'http://localhost.invalid/', enabled: false }, pin: true },
+  ] as unknown as readonly LaunchPart[];
+  const items: ReadonlyMap<string, SettingsItem> = new Map([
+    ['work', { settings: { mcp_servers: { 'grafana-wrapped': { command: '/usr/bin/true' } } } }],
+  ]);
+  const home = Bun.TOML.parse(configDocument({ parts } as LaunchSpec, items));
+  expect(home.mcp_servers).toEqual({
+    'grafana-wrapped': { command: '/usr/bin/true' },
+    grafana: { url: 'http://localhost.invalid/', enabled: false },
+  });
+  expect(pinnedMcpServers(parts, items)).toEqual({ grafana: { url: 'http://localhost.invalid/', enabled: false } });
+});
+
+test("yielding checks settings flags and disabled tables; an unmarked part keeps today's precedence", () => {
+  const items: ReadonlyMap<string, SettingsItem> = new Map([
+    [
+      'work',
+      {
+        settings: { mcp_servers: { disabled: { command: 'kept', enabled: false } } },
+        flags: ['-cmcp_servers.flag.command="kept"'],
+      },
+    ],
+  ]);
+  const parts = ['disabled', 'flag'].map(name => ({
+    kind: 'mcp',
+    name,
+    config: { url: 'http://localhost/w/fake' },
+    pin: true,
+    yieldsTo: 'settings',
+  })) as unknown as readonly LaunchPart[];
+  expect(pinnedMcpServers(parts, items)).toEqual({});
+  const unmarked: readonly LaunchPart[] = [
+    { kind: 'mcp', name: 'disabled', config: { command: 'override' }, pin: true },
+  ];
+  expect(Bun.TOML.parse(configDocument({ parts: unmarked } as LaunchSpec, items)).mcp_servers).toEqual({
+    disabled: { command: 'override' },
+  });
+  expect(pinnedMcpServers(unmarked, items)).toEqual({ disabled: { command: 'override' } });
+});
 
 test('effective settings reserve merged server names, including disabled names, in the selected profile only', () => {
   const items = new Map<string, SettingsItem>([
