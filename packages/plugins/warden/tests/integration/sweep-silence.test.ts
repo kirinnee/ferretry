@@ -17,6 +17,9 @@ import { WARDEN_STATE } from '../../contract/index.ts';
  */
 
 function world(options: { blocked?: () => number } = {}) {
+  // The daemon's own lateness, and a read of the Warden state file the test holds in flight (the notice adapter reads the listed members first).
+  const loopState = { blocked: 0, delay: false };
+  const hold: { reads?: Promise<void> } = {};
   const fake = fakeKernel({
     config: wardenConfig({ enabled: true, intervalMinutes: 1 }),
     start: '2026-12-20T18:00:00.000Z',
@@ -30,8 +33,8 @@ function world(options: { blocked?: () => number } = {}) {
     return cancel;
   }) as typeof fake.kernel.clock.every;
   (fake.kernel as { loop?: unknown }).loop = {
-    blockedMs: options.blocked ?? (() => 0),
-    machineHold: () => ({ reason: 'healthy', shedOptional: false, holdStarts: false }),
+    blockedMs: options.blocked ?? (() => loopState.blocked),
+    machineHold: () => ({ reason: loopState.delay ? 'delay' : 'healthy', shedOptional: false, holdStarts: false }),
   };
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('f1'), mode: 'auto', state: 'working' });
@@ -60,6 +63,7 @@ function world(options: { blocked?: () => number } = {}) {
   fake.kernel.state.read = (async (...args: Parameters<typeof stateRead>) => {
     if (fail.damaged && args[0] === WARDEN_STATE)
       return { ok: false, error: { sentence: 'The Warden state file is damaged.' } };
+    if (hold.reads !== undefined && args[0] === WARDEN_STATE) await hold.reads;
     return await stateRead(...args);
   }) as typeof stateRead;
   // A state file that refuses a write: the kernel's state port answers its refusal sentence for that one file.
@@ -79,7 +83,7 @@ function world(options: { blocked?: () => number } = {}) {
       await settle();
     }
   };
-  return { ...fake, subsystem, asks, fail, timers, settle, keys, run };
+  return { ...fake, subsystem, asks, fail, timers, settle, keys, run, hold, loopState };
 }
 
 describe('a silent or failing sweep, through the wiring', () => {
@@ -195,6 +199,50 @@ describe('a silent or failing sweep, through the wiring', () => {
     // Silent again: the record of the first episode is still on disk, and it must not hide this one.
     await w.run(4 * 60_000);
     should(await w.keys()).eql([SWEEP_SILENT_REF]);
+    disarm();
+  });
+
+  /** The sweep timer is dead, and the raise is held at its first read until the look has given up on it (5 s). */
+  async function heldRaise() {
+    const w = world();
+    const disarm = w.subsystem.arm();
+    await w.settle();
+    for (const timer of w.timers.filter(each => each.everyMs === 60_000)) timer.cancel();
+    await w.run(3 * 60_000);
+    let release!: () => void;
+    w.hold.reads = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    await w.run(90_000);
+    should(await w.keys()).eql([]);
+    return {
+      w,
+      disarm,
+      release: () => {
+        w.hold.reads = undefined;
+        release();
+      },
+    };
+  }
+
+  it('should leave no silent notice open when a timed-out raise lands after the watch was disarmed (r3)', async () => {
+    const { w, disarm, release } = await heldRaise();
+    disarm();
+    release();
+    await w.settle();
+    should(await w.keys()).eql([]);
+  });
+
+  it('should leave no silent notice open when a timed-out raise lands while the daemon is late (r3)', async () => {
+    const { w, disarm, release } = await heldRaise();
+    w.loopState.delay = true;
+    w.loopState.blocked += 30_000;
+    await w.run(15_000);
+    should((await w.subsystem.selfWatch()).state).equal('overloaded');
+    release();
+    await w.settle();
+    should(await w.keys()).eql([]);
+    should((await w.subsystem.selfWatch()).state).equal('overloaded');
     disarm();
   });
 });

@@ -18,7 +18,10 @@
  * - NO SUPPRESSION BY DURABLE MEMBERSHIP: a raise names the episode it belongs to as its member, so a stale listed-members record from
  *   an earlier episode can never hide the next one.
  *
- * Nothing new is written once disarmed; a write already in flight is left to settle, and the next arm starts again from "unknown".
+ * A raise that SETTLES is judged again at that moment, however late it is: if the watch is disarmed by then, or the daemon is late
+ * (the same test a look uses, read again), or a good sweep ended since the raise began, the raise is TAKEN BACK at once (the one write
+ * allowed after a disarm, and never a raise), and the ref's outcome is unknown so the next idle look reconciles it.
+ * Nothing new is raised once disarmed; a write already in flight is left to settle, and the next arm starts again from "unknown".
  */
 import type { MachineAgendaPort, MachineRaise } from './machine-notices.ts';
 import { SWEEP_NOTICE_TIMEOUT_MS, SWEEP_QUIET_MS, type SweepPulse } from './sweep-watch.ts';
@@ -95,6 +98,8 @@ interface Look {
   readonly carried: boolean;
   /** This look found the daemon late (at its start, or at any later check). */
   late: boolean;
+  /** The look has ended: a write that settles later measures against where it ended. */
+  done: boolean;
 }
 
 export class SweepSilence {
@@ -120,7 +125,7 @@ export class SweepSilence {
 
   async look(): Promise<void> {
     if (!this.ports.armed()) return;
-    const look: Look = { base: this.lastBlockedMs, carried: this.late, late: false };
+    const look: Look = { base: this.lastBlockedMs, carried: this.late, late: false, done: false };
     this.overloaded(look);
     const cadence = await this.cadence();
     await this.reconcile(this.silent, look, () => this.silentFault(cadence));
@@ -129,6 +134,7 @@ export class SweepSilence {
     this.overloaded(look);
     this.late = look.late;
     this.lastBlockedMs = this.ports.blockedMs();
+    look.done = true;
   }
 
   /**
@@ -160,10 +166,35 @@ export class SweepSilence {
     }
     const member = notice.episode;
     if (notice.confirmed === 'raised' || this.overloaded(look)) return;
-    const raised = await this.change(notice, 'raised', async () => {
-      await this.ports.notices.raiseOrUpdate(notice.ref, fault.request, [member]);
-    });
+    const began = finished;
+    const raised = await this.change(
+      notice,
+      'raised',
+      async () => {
+        await this.ports.notices.raiseOrUpdate(notice.ref, fault.request, [member]);
+      },
+      () => this.staleRaise(look, began),
+    );
     if (raised) this.ports.journal(`warden.${notice.kind}_raised`, fault.data);
+  }
+
+  /** Whether a raise that has just settled should not stand: disarmed, the daemon late right now, or a good sweep ended since it began. */
+  private staleRaise(look: Look, began: number): boolean {
+    if (!this.ports.armed() || this.ports.pulse.finished() > began) return true;
+    // A look that has ended measures from where it ended, and what the previous look found stays found.
+    return this.overloaded(
+      look.done ? { base: this.lastBlockedMs, carried: this.late, late: false, done: true } : look,
+    );
+  }
+
+  /** The one write allowed after a disarm: the raise that just landed is closed again. A refusal is left for the next idle look. */
+  private async takeBack(notice: Notice): Promise<void> {
+    try {
+      await this.ports.notices.resolve(notice.ref, 'Taken back: the watch no longer stands behind it.');
+      this.ports.journal(`warden.${notice.kind}_taken_back`, {});
+    } catch {
+      this.ports.journal(`warden.${notice.kind}_take_back_failed`, {});
+    }
   }
 
   /**
@@ -171,11 +202,22 @@ export class SweepSilence {
    * however late that is, and a refusal makes the outcome unknown again. Gives the look at most a short time; a write still running
    * after that keeps the chain busy, so the ref is skipped until it settles. `true` when it was confirmed within the time.
    */
-  private async change(notice: Notice, target: 'raised' | 'resolved', work: () => Promise<void>): Promise<boolean> {
+  private async change(
+    notice: Notice,
+    target: 'raised' | 'resolved',
+    work: () => Promise<void>,
+    staleAtSettle?: () => boolean,
+  ): Promise<boolean> {
     if (notice.inflight !== undefined || !this.ports.armed()) return false;
     const settled = work()
       .then(
-        () => {
+        async () => {
+          // Unknown until judged; a take-back leaves it unknown so the next idle look reconciles it.
+          notice.confirmed = undefined;
+          if (staleAtSettle?.() === true) {
+            await this.takeBack(notice);
+            return false;
+          }
           notice.confirmed = target;
           return true;
         },

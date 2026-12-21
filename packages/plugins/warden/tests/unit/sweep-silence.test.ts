@@ -410,10 +410,12 @@ describe('one write at a time per ref (r2: a late write never lands after a newe
     should(w.starts).eql([`raise ${SWEEP_SILENT_REF}`]);
     held.release();
     await turns();
-    should([...w.open]).eql([SWEEP_SILENT_REF]);
-    // The very next look takes it back, and a later good sweep cannot reopen it.
-    await w.watch.look();
+    // r3: it is judged when it lands: a good sweep ended since it began, so it is taken back at once, not at the next look.
     should([...w.open]).eql([]);
+    should(w.writes.filter(write => write.endsWith(SWEEP_SILENT_REF))).eql([
+      `raise ${SWEEP_SILENT_REF}`,
+      `resolve ${SWEEP_SILENT_REF}`,
+    ]);
     w.sweep(true);
     await w.watch.look();
     await w.watch.look();
@@ -465,15 +467,17 @@ describe('one write at a time per ref (r2: a late write never lands after a newe
     w.state.armed = false;
     held.release();
     await looking;
-    // What landed after the disarm stays (nothing is written once disarmed, not even a close), and no new write starts.
-    should([...w.open]).eql([SWEEP_SILENT_REF]);
+    // r3: what landed after the disarm is taken back at once (the one write allowed after a disarm), and nothing else is written.
+    should([...w.open]).eql([]);
+    should(w.writes).eql([`raise ${SWEEP_SILENT_REF}`, `resolve ${SWEEP_SILENT_REF}`]);
     w.sweep(true);
     await w.watch.look();
-    should(w.writes).eql([`raise ${SWEEP_SILENT_REF}`]);
-    // Armed again: the same facts are reconciled, and the leftover closes.
+    should(w.writes).eql([`raise ${SWEEP_SILENT_REF}`, `resolve ${SWEEP_SILENT_REF}`]);
+    // Armed again: the take-back left it unknown, so the same facts are reconciled (a close for the good sweep).
     w.state.armed = true;
     await w.watch.look();
     should([...w.open]).eql([]);
+    should(w.starts).eql([`raise ${SWEEP_SILENT_REF}`]);
   });
 });
 
@@ -495,13 +499,16 @@ describe('a daemon that turns late during an awaited write (r2: once per look, n
     w.state.blocked += SWEEP_DAEMON_LATE_MS;
     held.release();
     await looking;
-    should(w.writes).eql([`raise ${SWEEP_SILENT_REF}`]);
+    // r3: the raise that was already under way lands while the daemon is late, so it is taken back (status says overloaded, so the
+    // owner must not also see a notice), and the second one is never started.
+    should(w.writes).eql([`raise ${SWEEP_SILENT_REF}`, `resolve ${SWEEP_SILENT_REF}`]);
     should((await w.watch.read()).state).equal('overloaded');
-    // The look after it is the one more that a recovered daemon is given; then the failing notice is raised.
+    should([...w.open]).eql([]);
+    // The look after it is the one more that a recovered daemon is given; then both are raised.
     await w.watch.look();
-    should(w.writes).eql([`raise ${SWEEP_SILENT_REF}`]);
+    should([...w.open]).eql([]);
     await w.watch.look();
-    should(w.writes).eql([`raise ${SWEEP_SILENT_REF}`, `raise ${SWEEP_FAILING_REF}`]);
+    should([...w.open].sort()).eql([SWEEP_FAILING_REF, SWEEP_SILENT_REF]);
   });
 
   it('should not raise the second notice when the hold turned to delay while the first was being written', async () => {
@@ -513,7 +520,80 @@ describe('a daemon that turns late during an awaited write (r2: once per look, n
     w.state.delay = true;
     held.release();
     await looking;
-    should(w.writes).eql([`raise ${SWEEP_SILENT_REF}`]);
+    should(w.writes).eql([`raise ${SWEEP_SILENT_REF}`, `resolve ${SWEEP_SILENT_REF}`]);
+    should(w.starts).eql([`raise ${SWEEP_SILENT_REF}`]);
+  });
+
+  it('should take a timed-out raise back when the daemon is late by the time it lands (r3)', async () => {
+    const w = world({ cadence: MIN });
+    const held = gate();
+    w.hold.raise = held.promise;
+    w.advance(4 * MIN);
+    const looking = w.watch.look();
+    await turns();
+    w.advance(SWEEP_NOTICE_TIMEOUT_MS);
+    w.fire();
+    await looking;
+    w.state.delay = true;
+    w.state.blocked += SWEEP_DAEMON_LATE_MS;
+    await w.watch.look();
+    should((await w.watch.read()).state).equal('overloaded');
+    held.release();
+    await turns();
+    should([...w.open]).eql([]);
+    // The ref is unknown after a take-back: the daemon on time again, the next idle looks raise it.
+    w.state.delay = false;
+    await w.watch.look();
+    await w.watch.look();
+    should([...w.open]).eql([SWEEP_SILENT_REF]);
+  });
+
+  it('should take a timed-out raise back when it lands after the watch was disarmed (r3)', async () => {
+    const w = world({ cadence: MIN });
+    const held = gate();
+    w.hold.raise = held.promise;
+    w.advance(4 * MIN);
+    const looking = w.watch.look();
+    await turns();
+    w.advance(SWEEP_NOTICE_TIMEOUT_MS);
+    w.fire();
+    await looking;
+    w.state.armed = false;
+    held.release();
+    await turns();
+    should([...w.open]).eql([]);
+    should(w.starts).eql([`raise ${SWEEP_SILENT_REF}`]);
+  });
+
+  it('should leave a raise that lands on healthy facts standing, and note a refused take-back for the next idle look (r3)', async () => {
+    const w = world({ cadence: MIN });
+    const held = gate();
+    w.hold.raise = held.promise;
+    w.advance(4 * MIN);
+    const looking = w.watch.look();
+    await turns();
+    held.release();
+    await looking;
+    should([...w.open]).eql([SWEEP_SILENT_REF]);
+    // Same again, but the daemon is late when it lands and the take-back is refused: it stays unknown and the next idle look closes it.
+    const w2 = world({ cadence: MIN });
+    const held2 = gate();
+    w2.hold.raise = held2.promise;
+    w2.advance(4 * MIN);
+    const looking2 = w2.watch.look();
+    await turns();
+    w2.fail.resolve = true;
+    w2.state.delay = true;
+    held2.release();
+    await looking2;
+    should(w2.journal).containEql('warden.sweep_silent_take_back_failed');
+    should([...w2.open]).eql([SWEEP_SILENT_REF]);
+    w2.fail.resolve = false;
+    w2.state.delay = false;
+    w2.sweep(true);
+    await w2.watch.look();
+    await w2.watch.look();
+    should([...w2.open]).eql([]);
   });
 
   it('should not raise the failing notice when the loop was blocked 30 s during the awaited close of the silent one', async () => {
@@ -648,9 +728,31 @@ describe('any interleaving ends clean once the facts are healthy and the writes 
         () => {
           w.state.armed = !w.state.armed;
         },
+        // r3: a disarm or an overload that arrives while a write is pending, and then the write lands.
+        async () => {
+          w.state.armed = false;
+          if (raiseGate !== undefined) toggle('raise');
+          await turns();
+        },
+        async () => {
+          w.state.delay = true;
+          if (raiseGate !== undefined) toggle('raise');
+          await turns();
+        },
+        async () => {
+          w.state.blocked += SWEEP_DAEMON_LATE_MS;
+          if (raiseGate !== undefined) toggle('raise');
+          await turns();
+        },
         turns,
       ];
-      for (let step = 0; step < 60; step += 1) await operations[pick(operations.length)]?.();
+      for (let step = 0; step < 60; step += 1) {
+        const startedBefore = w.starts.length;
+        const wasArmed = w.state.armed;
+        await operations[pick(operations.length)]?.();
+        // Nothing is ever RAISED while disarmed (a take-back is a resolve, never a raise).
+        if (!wasArmed && !w.state.armed) should(w.starts.length).equal(startedBefore);
+      }
       // Healthy at last: everything released and settled, the daemon on time, writes working, armed, and a good sweep just ended.
       w.state.armed = true;
       w.state.delay = false;
