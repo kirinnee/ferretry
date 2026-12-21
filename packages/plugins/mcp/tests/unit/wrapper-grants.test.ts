@@ -237,6 +237,7 @@ describe('the saved grants', () => {
     expect(process.ofType('token')).toHaveLength(1);
     expect(wrappers.grants()).toEqual([
       {
+        version: expect.any(Number),
         server: 'linear',
         ferret: 'f1',
         grantedAt: 5,
@@ -296,6 +297,7 @@ describe('a port another process holds', () => {
     await settle();
     expect(launcher.processes).toHaveLength(1);
     expect(launcher.processes[0]!.ofType('configure')[0]?.port).toBe(43_210);
+    const restoredVersion = restored.grantList()[0]!.version;
     launcher.autoReady = true;
     launcher.processes[0]!.emit({ type: 'port-taken' });
     launcher.processes[0]!.crash(1);
@@ -307,8 +309,15 @@ describe('a port another process holds', () => {
     expect(behind).toEqual(['moved']);
     // The launch that held the old address is marked: it cannot reach the wrapper any more.
     expect(restored.grantList()).toEqual([
-      { ferret: 'f1', digest: credentialDigest(credentialOf(1)), grantedAt: 1, moved: true },
+      {
+        ferret: 'f1',
+        digest: credentialDigest(credentialOf(1)),
+        grantedAt: 1,
+        moved: true,
+        version: expect.any(Number),
+      },
     ]);
+    expect(restored.grantList()[0]!.version).toBeGreaterThan(restoredVersion);
     // No token went to the process that never listened.
     expect(launcher.processes[0]!.ofType('token')).toEqual([]);
     expect(launcher.processes[1]!.ofType('grant')).toEqual([]);

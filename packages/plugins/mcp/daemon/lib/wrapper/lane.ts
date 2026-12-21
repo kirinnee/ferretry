@@ -37,6 +37,8 @@ export interface WrapperTokens {
 
 /** One ferret launch's right to call this server: the digest of its credential, when it was given and whether the wrapper has moved since. */
 export interface LaneGrant {
+  /** Process-local write version. No sweep survives a daemon restart. */
+  readonly version: number;
   readonly ferret: string;
   readonly launchId?: string;
   /** Local preparation attempt; never persisted. */
@@ -60,7 +62,7 @@ export interface WrapperLaneDeps {
   /** A fresh credential for a ferret launch: 32 random bytes, base64url. */
   readonly credential: () => string;
   /** What the daemon remembered of this wrapper from before it restarted: the port it listened on and the grants it held (digests). */
-  readonly restored?: { readonly port?: number; readonly grants: readonly LaneGrant[] };
+  readonly restored?: { readonly port?: number; readonly grants: readonly Omit<LaneGrant, 'version'>[] };
   /** The grants or the port changed: the daemon saves them. Never throws. */
   readonly onChange?: () => void;
   /** Ferrets may be behind: a parked wrapper came back, or it moved to a new port. Never throws. */
@@ -73,6 +75,9 @@ export const WRAPPER_READY_TIMEOUT_MS = 10_000;
 export const WRAPPER_RESTART_DELAY_MS = 1_000;
 /** How long a sign-out waits for the old wrapper to be gone before it says so, in words, that it could not confirm it (it goes on trying). */
 export const WRAPPER_END_WAIT_MS = 5_000;
+
+/** Shared across lanes, including replacements, so a stale snapshot can never match a later write. */
+let grantVersion = 0;
 
 const PARKED_BY_START = (why: string): string =>
   `Ferretry could not start this server’s wrapper (${why.slice(0, 200)}). Sign in to the server again to try once more.`;
@@ -119,11 +124,16 @@ export class WrapperLane {
 
   constructor(private readonly deps: WrapperLaneDeps) {
     this.port = deps.restored?.port;
-    for (const grant of deps.restored?.grants ?? []) this.grants.set(grant.digest, grant);
+    for (const grant of deps.restored?.grants ?? [])
+      this.grants.set(grant.digest, { ...grant, version: ++grantVersion });
   }
 
   get upstream(): string {
     return this.deps.upstream;
+  }
+
+  get isStopped(): boolean {
+    return this.stopped;
   }
 
   status(): McpWrapperStatus {
@@ -137,6 +147,7 @@ export class WrapperLane {
     const credential = this.deps.credential();
     const digest = credentialDigest(credential);
     this.grants.set(digest, {
+      version: ++grantVersion,
       ferret,
       digest,
       grantedAt: this.deps.clock.nowMs(),
@@ -152,10 +163,11 @@ export class WrapperLane {
   }
 
   /** The ferret ended (or its launch no longer holds this server): its credential stops opening anything. */
-  revoke(ferret: string, digest?: string, version?: Pick<LaneGrant, 'launchId'>): void {
+  revoke(ferret: string, digest?: string, version?: Pick<LaneGrant, 'version'>): void {
     for (const grant of this.grants.values()) {
       if (grant.ferret !== ferret || (digest !== undefined && grant.digest !== digest)) continue;
-      if (version !== undefined && grant.launchId !== version.launchId) continue;
+      if (version !== undefined && grant.version !== version.version) continue;
+      grantVersion += 1;
       this.grants.delete(grant.digest);
       this.child?.send({ type: 'revoke', digest: grant.digest });
       this.deps.onChange?.();
@@ -167,7 +179,7 @@ export class WrapperLane {
     for (const grant of this.grants.values()) {
       if (grant.ferret !== ferret) continue;
       if (grant.attempt !== attempt) this.revoke(ferret, grant.digest);
-      else this.grants.set(grant.digest, { ...grant, launchId });
+      else this.grants.set(grant.digest, { ...grant, launchId, version: ++grantVersion });
     }
     this.deps.onChange?.();
   }
@@ -195,8 +207,10 @@ export class WrapperLane {
   acknowledged(digests: ReadonlySet<string>, ferrets?: ReadonlySet<string>): void {
     for (const grant of this.grants.values()) {
       if (!digests.has(grant.digest) || (ferrets !== undefined && !ferrets.has(grant.ferret))) continue;
-      if (grant.moved) this.grants.delete(grant.digest);
-      else if (grant.refused) this.grants.set(grant.digest, { ...grant, refused: false });
+      if (grant.moved) {
+        grantVersion += 1;
+        this.grants.delete(grant.digest);
+      } else if (grant.refused) this.grants.set(grant.digest, { ...grant, refused: false, version: ++grantVersion });
     }
     this.deps.onChange?.();
   }
@@ -254,6 +268,7 @@ export class WrapperLane {
    */
   async signedOut(): Promise<boolean> {
     this.generation += 1;
+    grantVersion += this.grants.size;
     this.grants.clear();
     this.unavailable = false;
     this.deps.onChange?.();
@@ -411,7 +426,8 @@ export class WrapperLane {
       this.port = undefined;
       this.moving = true;
       this.ready = undefined;
-      for (const grant of this.grants.values()) this.grants.set(grant.digest, { ...grant, moved: true });
+      for (const grant of this.grants.values())
+        this.grants.set(grant.digest, { ...grant, moved: true, version: ++grantVersion });
       this.deps.onChange?.();
       void this.start();
       return;
@@ -466,7 +482,8 @@ export class WrapperLane {
     if (this.generation !== generation || this.child !== child) return;
     if ('unavailable' in held) {
       this.unavailable = true;
-      for (const grant of this.grants.values()) this.grants.set(grant.digest, { ...grant, refused: true });
+      for (const grant of this.grants.values())
+        this.grants.set(grant.digest, { ...grant, refused: true, version: ++grantVersion });
       this.deps.onChange?.();
       child.send({ type: 'unavailable', reason: held.unavailable });
     } else {
