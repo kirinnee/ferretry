@@ -91,7 +91,7 @@ export interface McpLaunchWrappers {
 
 /** The launch's share of the sign-in service: make due tokens current. Never throws (`McpOAuthService.refreshForLaunch`). */
 interface McpLaunchRenewal {
-  refreshForLaunch(names: readonly SecretName[]): Promise<void>;
+  refreshForLaunch(names: readonly SecretName[]): Promise<ReadonlySet<SecretName> | void>;
 }
 
 export interface McpLaunchPartsDeps {
@@ -299,7 +299,7 @@ export class McpLaunchParts implements LaunchPartSource {
       repoSignedIn.set(entry.name, { names, url: declaration.url });
       named.add(names.access);
     }
-    if (renew && named.size > 0) await this.deps.renewal.refreshForLaunch([...named]);
+    const retryable = renew && named.size > 0 ? await this.deps.renewal.refreshForLaunch([...named]) : undefined;
     const held = signedIn.size + repoSignedIn.size === 0 ? new Set<SecretName>() : await this.deps.held();
     const env: Record<string, string> = {};
     const parts: LaunchPart[] = [];
@@ -314,7 +314,7 @@ export class McpLaunchParts implements LaunchPartSource {
       // harness would meet a 401 and start its own login (a localhost redirect a phone cannot finish). It reads as
       // "Needs sign-in" in the app until somebody signs in, and the next start carries it.
       if (!held.has(server.names.access)) {
-        if (renew) this.deps.signIn?.leftOut(part.name);
+        if (renew && !retryable?.has(server.names.access)) this.deps.signIn?.leftOut(part.name);
         continue;
       }
       if (this.wrapped(server.url)) {

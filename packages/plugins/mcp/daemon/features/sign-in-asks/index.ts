@@ -13,10 +13,11 @@ export interface SignInAsksDeps {
 export interface SignInAsksFeature {
   /** A launch left the server out because no token is held. Returns at once; never throws. */
   leftOut(server: string): void;
-  /** The provider refused to renew the sign-in. Returns at once; never throws. */
-  refused(server: string): void;
-  /** A sign-in finished: the request is withdrawn and the episode ends. Never throws. */
+  /** The provider refused renewal. Acknowledges only a durable episode; failure keeps the OAuth outbox pending. */
+  refused(server: string): Promise<void>;
+  /** A sign-in finished: durably queue withdrawal before acknowledging the OAuth outbox. */
   signedIn(server: string): Promise<void>;
+  retry(): Promise<void>;
 }
 
 /**
@@ -37,7 +38,10 @@ export function signInAsksFeature(deps: SignInAsksDeps): SignInAsksFeature {
   const say = (what: string): void => deps.kernel.log.warn(`the sign-in request could not be ${what}`);
   return {
     leftOut: server => void service.needed(server, 'no-token').catch(() => say('raised')),
-    refused: server => void service.needed(server, 'refused').catch(() => say('raised')),
-    signedIn: async server => await service.signedIn(server).catch(() => say('withdrawn')),
+    refused: async server => {
+      if ((await service.needed(server, 'refused')) === 'unknown') throw new Error('sign-in ledger unavailable');
+    },
+    signedIn: server => service.signedIn(server),
+    retry: async () => await service.retry().catch(() => say('withdrawn')),
   };
 }

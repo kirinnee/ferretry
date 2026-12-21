@@ -155,6 +155,8 @@ export interface McpOAuthRecord extends McpOAuthClientAuth {
   readonly resource: string;
   readonly scope?: string;
   readonly signedInAt: string;
+  readonly generation?: string;
+  readonly signInNotification?: 'refused' | 'signed-in';
   readonly expiresAt?: string;
   readonly renewable: boolean;
   /** The provider rejected the refresh token: only a new sign-in helps. */

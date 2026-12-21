@@ -14,6 +14,10 @@ export const McpSignInEpisodeSchema = z.strictObject({
   reason: z.enum(['no-token', 'refused']),
   /** When it began (epoch ms): part of the request's key, so each episode is its own request. */
   since: z.number().int().nonnegative(),
+  /** New episodes use a random identity; absent only in a ledger written by an older daemon. */
+  id: z.string().uuid().optional(),
+  /** Sign-in finished; retained until Asks acknowledges withdrawal. */
+  closing: z.literal(true).optional(),
   /** The request that was raised, once it was. Absent until the Asks port answered. */
   askId: z.string().min(1).max(256).optional(),
 });

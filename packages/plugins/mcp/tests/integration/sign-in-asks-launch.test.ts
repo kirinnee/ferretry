@@ -29,7 +29,6 @@ function machine() {
   const store = new StubAsksV2Store();
   let file: McpSignInAsksFile = EMPTY_MCP_SIGN_IN_ASKS;
   let held: readonly SecretName[] = [];
-  let now = 1_000;
   const state = {
     read: async () => ({ ok: true, value: file }),
     write: async (_def: unknown, value: McpSignInAsksFile) => {
@@ -39,7 +38,7 @@ function machine() {
   /** One daemon: its launch source and its request, over the machine's one ledger file and one Asks store. */
   const boot = () => {
     const signIn = signInAsksFeature({
-      kernel: { clock: { nowMs: () => (now += 1_000) }, log: { warn: () => undefined }, state } as never,
+      kernel: { clock: { nowMs: () => 1_000 }, log: { warn: () => undefined }, state } as never,
       asks: () => store.view('mcp'),
       nameOf: server => server,
     });

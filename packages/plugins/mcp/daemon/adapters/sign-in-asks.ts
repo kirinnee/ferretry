@@ -2,7 +2,13 @@
  * The two ports of the "Sign in again" request (`lib/sign-in-asks`): the Asks port it is raised on (as the daemon, about the machine, the
  * way the evening ask is) and the state file its open episodes are kept in.
  */
-import { AskConflictError, AskIdSchema, type AsksApiV2, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
+import {
+  ASK_STATES,
+  AskConflictError,
+  AskIdSchema,
+  type AsksApiV2,
+  RaiseKeySchema,
+} from '@ferretry/core-asks/contract/v2';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { EMPTY_MCP_SIGN_IN_ASKS, MCP_SIGN_IN_ASKS_STATE, type McpSignInAsksFile } from '../../contract/index.ts';
 import type { SignInAskPorts } from '../lib/sign-in-asks/service.ts';
@@ -31,18 +37,21 @@ export class AsksSignIn implements Pick<SignInAskPorts, 'raise' | 'close'> {
     } catch (error) {
       // The same key again is the same request: find it instead of raising a second.
       if (!(error instanceof AskConflictError)) return undefined;
-      const found = await asks.find({ key, state: ['open'], limit: 1 }).catch(() => undefined);
+      const found = await asks.find({ key, state: [...ASK_STATES], limit: 1 }).catch(() => undefined);
       return found?.rows[0]?.id;
     }
   }
 
-  async close(id: string, note: string): Promise<void> {
+  async close(id: string, note: string): Promise<boolean> {
     const parsed = AskIdSchema.safeParse(id);
     const asks = this.asks();
-    if (!parsed.success || asks === undefined) return;
-    await asks
-      .close(parsed.data, { reason: 'withdrawn', note }, { requestId: `mcp.sign-in.close:${parsed.data}` })
-      .catch(() => undefined);
+    if (!parsed.success || asks === undefined) return false;
+    try {
+      await asks.close(parsed.data, { reason: 'withdrawn', note }, { requestId: `mcp.sign-in.close:${parsed.data}` });
+      return true;
+    } catch {
+      return false;
+    }
   }
 }
 

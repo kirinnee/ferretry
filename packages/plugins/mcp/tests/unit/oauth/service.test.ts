@@ -42,6 +42,72 @@ async function signIn(w: ReturnType<typeof world>) {
 
 describe('McpOAuthService', () => {
   describe('starting a sign-in', () => {
+    it('replays an unacknowledged refusal after a restart without another renewal', async () => {
+      const w = world({ expiresIn: 10 }, undefined, undefined, () => {
+        throw new Error('stopped before notification');
+      });
+      await signIn(w);
+      w.clock.at += 20_000;
+      w.provider.refreshError = 'invalid_grant';
+      await w.service.refreshForLaunch([NAMES.access]);
+      const told: string[] = [];
+      const restarted = world({}, undefined, undefined, component => told.push(component));
+      restarted.state.document = w.state.document;
+      await restarted.service.reconcileSignInNotifications();
+      should(told).eql(['linear']);
+    });
+
+    it('ignores a late refusal from the sign-in replaced at the same address and clock tick', async () => {
+      const told: string[] = [];
+      const w = world({ expiresIn: 10 }, undefined, undefined, component => told.push(component));
+      await signIn(w);
+      let release!: () => void;
+      let started!: () => void;
+      const blocked = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const entered = new Promise<void>(resolve => {
+        started = resolve;
+      });
+      const request = w.http.request.bind(w.http);
+      w.http.request = async input => {
+        if (input.body?.includes('grant_type=refresh_token')) {
+          started();
+          await blocked;
+          return { status: 400, text: '{"error":"invalid_grant"}', header: () => undefined };
+        }
+        return await request(input);
+      };
+      const renewal = w.service.renewAhead(NAMES.access);
+      await entered;
+      await signIn(w);
+      release();
+      await renewal;
+      should(told).eql([]);
+      should(w.state.document.connections.linear?.needsSignIn).not.be.true();
+    });
+
+    it('local refresh faults and a 5xx invalid_grant body never report provider refusal', async () => {
+      for (const fault of ['missing-refresh', 'endpoint', '5xx']) {
+        const told: string[] = [];
+        const w = world({ expiresIn: 10 }, undefined, undefined, component => told.push(component));
+        await signIn(w);
+        w.clock.at += 20_000;
+        if (fault === 'missing-refresh') await w.internal.remove(NAMES.refresh);
+        if (fault === 'endpoint')
+          w.state.document = {
+            ...w.state.document,
+            connections: {
+              linear: { ...w.state.document.connections.linear!, tokenEndpoint: 'http://hostile.example/token' },
+            },
+          };
+        if (fault === '5xx')
+          w.http.request = async () => ({ status: 503, text: '{"error":"invalid_grant"}', header: () => undefined });
+        await w.service.refreshForLaunch([NAMES.access]);
+        should(told).eql([]);
+        should(w.state.document.connections.linear?.needsSignIn).not.be.true();
+      }
+    });
     it('should discover, register for the PWA address, and answer an S256 authorization URL', async () => {
       // Arrange
       const w = world();
@@ -580,7 +646,7 @@ describe('McpOAuthService', () => {
       should(w.secrets.entries.get(NAMES.access)).equal(w.provider.issued[0]);
     });
 
-    it('should mark a sign-in whose refresh token is gone as needing a new one', async () => {
+    it('should record a missing local refresh secret without claiming the provider refused', async () => {
       // Arrange
       const w = world({ expiresIn: 10 });
       await signIn(w);
@@ -591,7 +657,8 @@ describe('McpOAuthService', () => {
       await w.service.refreshForLaunch([NAMES.access]);
 
       // Assert
-      should(w.state.document.connections.linear?.needsSignIn).be.true();
+      should(w.state.document.connections.linear?.needsSignIn).be.undefined();
+      should(w.state.document.connections.linear?.lastRenewError).equal('no refresh token');
     });
 
     it('should never throw, even over a state document it cannot read', async () => {
@@ -772,7 +839,7 @@ describe('McpOAuthService', () => {
 
       // Assert
       should((await w.service.connections())[0]).containEql({
-        state: 'needs-sign-in',
+        state: 'expired',
         lastRenewError: 'no refresh token',
       });
       await refusedWith(w.service.refreshNow('linear'), 'mcp_auth_cannot_refresh');
@@ -1119,7 +1186,7 @@ describe('McpOAuthService — review hardening', () => {
     const signedOut = await w.service.signOut('linear');
 
     // Assert
-    should(marked).be.true();
+    should(marked).be.undefined();
     should(signedOut.revoked).be.false();
     should(w.http.requests.length).equal(before);
   });

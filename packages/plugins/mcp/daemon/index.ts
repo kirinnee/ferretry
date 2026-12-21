@@ -224,6 +224,7 @@ export default implementDaemon(manifest, {
     const oauth = new McpOAuthService({
       onRefreshed: component => void wrappersOf?.signInChanged(component).catch(() => undefined),
       onNeedsSignIn: component => signInAsks.refused(component),
+      onSignedIn: component => signInAsks.signedIn(component),
       servers,
       http: new FetchMcpOAuthHttp(kernel.fetch),
       crypto: webCryptoMcpOAuth,
@@ -552,7 +553,9 @@ export default implementDaemon(manifest, {
       bindings: async subject => await launch.bindings(subject),
       signInRequired: async name => await oauth.signInRequired(name),
       value: async name => await mintedValueOf(vault)?.mintedValue(name),
-      renew: async name => await oauth.refreshForLaunch([name]),
+      renew: async name => {
+        await oauth.refreshForLaunch([name]);
+      },
       now: () => kernel.clock.nowMs(),
     });
 
@@ -587,6 +590,14 @@ export default implementDaemon(manifest, {
       asks,
     });
     kernel.jobs.add({
+      id: 'mcp-sign-in-requests',
+      schedule: { every: milliseconds(30_000) },
+      run: async () => {
+        await oauth.reconcileSignInNotifications();
+        await signInAsks.retry();
+      },
+    });
+    kernel.jobs.add({
       id: 'evening-sign-ins',
       schedule: { every: milliseconds(60_000) },
       run: async () => evening.tick(),
@@ -619,7 +630,6 @@ export default implementDaemon(manifest, {
           complete: async (flow, request) => {
             const done = await oauth.complete(flow, request);
             wrapping.signInFinished(done.component);
-            void signInAsks.signedIn(done.component);
             return done;
           },
           cancel: async flow => oauth.cancel(flow),
@@ -658,6 +668,8 @@ export default implementDaemon(manifest, {
       },
       provides: { mcp: api },
       beforeListen: async () => {
+        await oauth.reconcileSignInNotifications();
+        await signInAsks.retry();
         // The wrappers the running ferrets still hold come back on their ports before anything else is asked of them.
         await wrapping.boot();
         await screenBindings.prune(new Set((await ferrets.list()).map(ferret => String(ferret.id))));

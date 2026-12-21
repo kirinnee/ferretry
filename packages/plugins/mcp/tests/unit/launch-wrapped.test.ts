@@ -52,6 +52,7 @@ function rig(
     format?: 'json' | 'toml' | undefined;
     acp?: boolean;
     enabled?: boolean;
+    retryable?: boolean;
   } = {},
 ) {
   const asked: Ask[] = [];
@@ -68,7 +69,7 @@ function rig(
     client: 'fy',
     items: () => ITEMS,
     held: async () => new Set(options.held ?? [NAMES.access, SSE_NAMES.access]),
-    renewal: { refreshForLaunch: async () => {} },
+    renewal: { refreshForLaunch: async () => (options.retryable ? new Set([NAMES.access]) : undefined) },
     mcpFormat: harness =>
       'format' in options
         ? options.format
@@ -92,6 +93,11 @@ const configOf = (parts: readonly LaunchPart[], name: string): unknown =>
 const WRAPPER = mcpWrapperUrl('127.0.0.1', 41_000, credentialOf('f1'));
 
 describe('a signed-in server reaches the harness through its wrapper', () => {
+  test('a missing access token during retryable recovery leaves the server out without asking for sign-in', async () => {
+    const { launch, leftOut } = rig({ held: [SSE_NAMES.access], retryable: true });
+    expect(configOf(await launch.parts(specFor('claude-code')), 'linear')).toBeUndefined();
+    expect(leftOut).toEqual([]);
+  });
   test('Claude gets a plain http entry at the wrapper: no header, no helper, no variable', async () => {
     const { launch, asked } = rig();
     const parts = await launch.parts(specFor('claude-code'));
