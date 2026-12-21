@@ -7,5 +7,6 @@ export * from './kinds.ts';
 export * from './phases.ts';
 export * from './repos.ts';
 export * from './spec.ts';
+export * from './spec-facts.ts';
 export * from './supersede.ts';
 export * from './triage.ts';

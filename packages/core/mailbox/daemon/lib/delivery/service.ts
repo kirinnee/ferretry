@@ -158,6 +158,8 @@ export interface SendOutcome {
 
 /** Options for re-attempting one send under its original id. */
 export interface ReattemptOptions {
+  /** The attempt whose absence the tracker proved, checked under the send lock. */
+  readonly expected?: Pick<SendRecord, 'attempt' | 'attemptAt'>;
   /** A person or the daemon asked, which decides what the journal says. */
   readonly by: 'person' | 'daemon';
   /**
@@ -401,6 +403,8 @@ export class SessionSendService {
     return await this.ports.serial.run(id, async () => {
       const current = (await this.ports.ledger.list(id)).find(entry => entry.sendId === sendId);
       if (current === undefined) throw new SendRefused(`session ${id} has no send ${sendId}`);
+      const judged = options.by === 'daemon' ? options.expected : undefined;
+      if (judged && (current.attempt !== judged.attempt || current.attemptAt !== judged.attemptAt)) return current;
       if (current.passive === true) throw new SendRefused('a passive notice can never be submitted');
       if (current.fate === 'delivered') throw new SendRefused(`send ${sendId} is already delivered`);
       // A PERSON may only retry what the daemon proved absent (or force an unconfirmed one); an open
@@ -432,7 +436,8 @@ export class SessionSendService {
           `session ${id} is still starting; its agent is holding an earlier message until startup ends, so send ${sendId} is not typed yet`,
           'busy',
         );
-      const sender = options.by === 'person' ? 'human' : (current.senderKind ?? 'daemon');
+      const author = options.by === 'person' ? 'human' : (current.senderKind ?? 'daemon');
+      const sender = options.by === 'daemon' && current.untyped !== true && author === 'human' ? 'daemon' : author;
       if (heldForTyping(observed, sender)) throw new SendRetypeWithheld(`a person is typing in session ${id}`, 'busy');
       const text = current.matchText ?? current.message;
       // EVERY retry is checked against the pane, the daemon's as well as a person's: a message still

@@ -273,3 +273,58 @@ describe('the index job reads a page of the dirty set in the order of an index, 
     }
   });
 });
+
+/** The statements the last release built (everything before Work wiring E7a, E22's search index included): any file on disk holds one of these prefixes or more. */
+const RELEASED = 28;
+
+test('every statement appended after the last release is one CREATE, the only kind the kernel builds on an existing file', () => {
+  // The worker-db opener builds an existing file's appended tail one statement at a time and refuses anything but a CREATE TABLE /
+  // INDEX / VIEW / TRIGGER (an ALTER needs a format step), so an ALTER here would leave every asks.sqlite on disk unopened.
+  for (const statement of ASKS_SCHEMA.slice(RELEASED))
+    expect(statement.trimStart()).toMatch(/^CREATE\s+(TABLE|(UNIQUE\s+)?INDEX|VIEW|TRIGGER)\b/i);
+});
+
+test('the released prefix ends where the search index does, and everything after it is the topic and agenda objects', () => {
+  expect(ASKS_SCHEMA[RELEASED - 1]).not.toContain('ask_objects');
+  expect(ASKS_SCHEMA[RELEASED]).toContain('CREATE TABLE ask_objects');
+});
+
+test('ask_objects carries its columns from its one CREATE', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const statement of ASKS_SCHEMA) db.run(statement);
+    const columns = db
+      .query<{ name: string }, []>("SELECT name FROM pragma_table_info('ask_objects')")
+      .all()
+      .map(row => row.name);
+    expect(columns).toEqual(['ask_id', 'topic_id', 'body_json', 'updated_at', 'action', 'answering', 'verify_pending']);
+  } finally {
+    db.close();
+  }
+});
+
+test('a topic and an agenda are ordinary asks rows to the search index: written they are marked, and the job indexes them like any ask', () => {
+  const db = new Database(':memory:');
+  try {
+    for (const statement of ASKS_SCHEMA) db.run(statement);
+    insertAsk(db, 1, 'plugin-a', 'daemon', null, null);
+    insertAsk(db, 2, 'plugin-a', 'daemon', null, null);
+    db.run("UPDATE asks SET kind = 'topic', title = 'Okapi census' WHERE id = 1");
+    db.run("UPDATE asks SET kind = 'agenda', title = 'Pick the tapir plan' WHERE id = 2");
+    db.run(
+      "INSERT INTO ask_objects (ask_id, topic_id, body_json, updated_at) VALUES (2, 1, '{}', '2030-01-01T00:00:00.000Z')",
+    );
+    expect(marks(db).map(mark => mark.ask_id)).toEqual([1, 2]);
+    for (const mark of marks(db)) index(db, mark.ask_id, mark.ver);
+    expect(marks(db)).toEqual([]);
+    const found = (word: string): unknown[] =>
+      db.query('SELECT rowid AS id FROM asks_fts WHERE asks_fts MATCH ?').all(`"${word}"`);
+    expect(found('okapi')).toEqual([{ id: 1 }]);
+    expect(found('tapir')).toEqual([{ id: 2 }]);
+    // Deleting an agenda leaves the index and the queue, as for any ask.
+    db.run('DELETE FROM asks WHERE id = 2');
+    expect(found('tapir')).toEqual([]);
+  } finally {
+    db.close();
+  }
+});

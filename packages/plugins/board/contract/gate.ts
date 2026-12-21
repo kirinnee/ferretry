@@ -10,6 +10,8 @@
 import { PositiveIntegerSchema } from '@ferretry/std';
 import { BoardInstantSchema as InstantSchema } from './refs.ts';
 import { z } from 'zod';
+import { livePrs } from './pr-selection.ts';
+import type { WorkBlock } from './work-wire.ts';
 
 export const MAX_GATE_ASK_OPTIONS = 3;
 export const MAX_GATE_OPTION_ID_LENGTH = 24;
@@ -220,6 +222,8 @@ interface GuidePr {
 export interface TryItTask {
   readonly howToTest: string | null | undefined;
   readonly links: { readonly prs: readonly GuidePr[]; readonly docs?: readonly string[] };
+  /** The task's Work block: the PRs of an older spec version are history, not where the work stands. */
+  readonly work?: WorkBlock | undefined;
 }
 
 /**
@@ -299,7 +303,7 @@ export const tryItText = (
     preview === undefined
       ? 'There is no preview for this one. Try it for real: the steps below say where.'
       : `**Try it on the preview:** ${preview}`;
-  const tail = standing(task.links.prs, product).join('\n');
+  const tail = standing(livePrs(task), product).join('\n');
   const frame = [head, tail].filter(text => text !== '');
   const used = frame.join('\n\n').length + 2;
   const middle =

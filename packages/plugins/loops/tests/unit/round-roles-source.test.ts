@@ -63,3 +63,19 @@ describe('Loops takes the board’s scheduler orders', () => {
     await w.host.stop();
   });
 });
+
+describe('a role of a round that has closed (E6h item 1)', () => {
+  test('is answered with open: false, so the board keeps its place but does not let it fill the run’s reservation; an open round’s role has no such key', async () => {
+    const source = roundRolesSource({
+      unendedRoles: async () =>
+        [
+          { ...role('F1', 'old'), open: 0 },
+          { ...role('F1', 'new'), open: 1 },
+        ] as never,
+    });
+    expect(await source.liveRoles(new Set(['old', 'new']))).toEqual([
+      { task: 'F1', ferret: 'old', project: 'P', open: false },
+      { task: 'F1', ferret: 'new', project: 'P' },
+    ]);
+  });
+});

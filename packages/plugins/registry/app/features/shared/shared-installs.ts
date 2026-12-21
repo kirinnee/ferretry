@@ -15,7 +15,8 @@ import type { InstallMachine } from './shared-item-sheet.tsx';
 export function installedNames(installs: readonly RegistryInstall[], publisher: string): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
   for (const install of installs) {
-    if (install.provenance.publisher === publisher) names.set(install.provenance.itemId, install.provenance.name);
+    if (install.provenance.source === 'registry' && install.provenance.publisher === publisher)
+      names.set(install.provenance.itemId, install.provenance.name);
   }
   return names;
 }
@@ -40,7 +41,7 @@ export function installedItems(
   for (const { machine, installs } of lists) {
     for (const install of installs) {
       const { provenance } = install;
-      if (provenance.publisher !== publisher) continue;
+      if (provenance.source !== 'registry' || provenance.publisher !== publisher) continue;
       const held = items.get(provenance.itemId);
       if (held === undefined || provenance.version < held.version)
         items.set(provenance.itemId, { name: provenance.name, version: provenance.version, install, machine });

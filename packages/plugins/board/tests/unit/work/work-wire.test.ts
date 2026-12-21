@@ -258,3 +258,25 @@ describe('the view', () => {
     expect(CardViewSchema.safeParse(view({ lane: 'todo' })).success).toBe(false);
   });
 });
+
+describe('what a change of mind and a crossed bound leave on the block', () => {
+  test('a spec records a crossed bound, and says nothing when there is none', () => {
+    expect(workSpecOf({ version: 2, markdown: 'x', boundCrossed: true })).toMatchObject({ boundCrossed: true });
+    expect('boundCrossed' in workSpecOf({ version: 2, markdown: 'x' })).toBe(false);
+    expect(
+      WorkBlockSchema.parse(workBlock({ spec: workSpecOf({ version: 2, markdown: 'x', boundCrossed: true }) })),
+    ).toBeDefined();
+  });
+  test('the old version’s build and proof are kept as history, by version', () => {
+    const earlier = [{ version: 1, builtAt: NOW, provenAt: NOW }, { version: 2 }];
+    expect(WorkBlockSchema.parse(workBlock({ milestones: { earlier } })).milestones?.earlier).toEqual(earlier);
+    expect(WorkBlockSchema.safeParse(workBlock({ milestones: { earlier: [{ builtAt: NOW }] } as never })).success).toBe(
+      false,
+    );
+    expect(
+      WorkBlockSchema.safeParse(
+        workBlock({ milestones: { earlier: Array.from({ length: 21 }, (_, at) => ({ version: at + 1 })) } }),
+      ).success,
+    ).toBe(false);
+  });
+});

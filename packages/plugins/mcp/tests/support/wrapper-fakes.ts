@@ -49,7 +49,9 @@ export const settle = async (): Promise<void> => {
 /** One fake wrapper process: it records what it was sent and lets the test say what it did. */
 export class FakeWrapperProcess implements WrapperProcess {
   readonly sent: McpWrapperCommand[] = [];
-  killed = false;
+  killed = 0;
+  /** `true`: a kill does not end the process; the test ends it (`crash`) when it wants. */
+  holdKill = false;
   private finish!: (code: number | null) => void;
   readonly exited = new Promise<number | null>(resolve => (this.finish = resolve));
 
@@ -60,8 +62,8 @@ export class FakeWrapperProcess implements WrapperProcess {
   }
 
   kill(): void {
-    this.killed = true;
-    this.finish(null);
+    this.killed += 1;
+    if (!this.holdKill) this.finish(null);
   }
 
   /** The process ends by itself. */

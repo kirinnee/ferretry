@@ -97,3 +97,48 @@ test('with no dispatcher a tick only plans, and a preview never dispatches', asy
   expect(asked).toEqual([]);
   expect('dispatch' in previewed).toBe(false);
 });
+
+// ── E6h (r8 4, r8 5) ─────────────────────────────────────────────────────────────────────────────────────────────
+test('a failed task a live ferret still holds is stopped AGAIN by the next tick (a stop that failed once is never dropped)', async () => {
+  const { wired, asked, r } = job(
+    [report(), report()],
+    [named('F1', { kind: 'find-out', stage: 'failed' }, { assignee: 'h-overdue' }), named('F2')],
+  );
+  r.set.live.add('h-overdue');
+  const first = await wired.tick();
+  await wired.tick();
+  // no deadline sweep fails it now (it failed earlier), yet BOTH ticks hand it to the dispatcher to stop
+  expect(first.stopping).toEqual(['F1']);
+  expect(asked.map(each => each.failed)).toEqual([['F1'], ['F1']]);
+});
+
+test('a failed task no live ferret holds is not asked again', async () => {
+  const { wired, asked } = job([report()], [named('F1', { kind: 'find-out', stage: 'failed' }, { assignee: 'gone' })]);
+  const out = await wired.tick();
+  expect(out.stopping).toEqual([]);
+  expect(asked[0]?.failed).toEqual([]);
+});
+
+test('a start the dispatcher was refused is read as unstartable by the SECOND plan of the same tick: the next startable task is considered', async () => {
+  const seen: (readonly string[])[] = [];
+  const tasks = [named('F12', { kind: 'find-out', priority: 'urgent' }), named('F14', { kind: 'find-out' })];
+  let pass = 0;
+  const dispatcher = {
+    run: async (planned: { plan: unknown }) => {
+      pass += 1;
+      seen.push((planned.plan as { assign: { card: string }[] } | null)?.assign.map(each => each.card) ?? []);
+      return pass === 1
+        ? report({ freed: true, refused: [{ task: 'F12', why: 'no ferret was started: boom' }] })
+        : report();
+    },
+  };
+  const r = rig(
+    tasks,
+    { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 1 } } },
+    { dispatching: true },
+    dispatcher,
+  );
+  const out = await r.planner.tick();
+  expect(seen).toEqual([['F12'], ['F14']]);
+  expect(out.plan?.stalled).toEqual([{ card: 'F12', code: 'start', why: expect.stringContaining('boom') }]);
+});

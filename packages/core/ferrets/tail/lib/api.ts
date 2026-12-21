@@ -7,6 +7,8 @@
  *   - `tails.resume`: what the host holds NOW: its boot and the newest committed version of every ferret it tails. The daemon's
  *     mirror asks for nothing older than what it already has (resume by version). A ferret whose log did not answer is
  *     listed in `unreadable`, never left out: an empty log and a failed read are different answers.
+ *   - `tails.look`: one masked look at a ferret's pane (the daemon's turn watch already took it), handed to that ferret's tail as a pane
+ *     input. Only a ferret the host tails takes one (`no-tail`), and a look older than `LOOK_MAX_AGE_MS` is `stale`: the next one is newer.
  *   - `tails.read`: one page (at most 50 rows, fewer when the answer would be too big) of a ferret's COMMITTED log after a
  *     version. It is how a mirror catches up: it pages from the version it holds until it reaches the head it was told of.
  *   - stream `tails.live`: ONE stream for every ferret (a bus allows a caller 128 streams and a host serves 300 tails), carrying
@@ -22,6 +24,7 @@
  */
 import type { Cancel } from '@ferretry/kernel/contract';
 import type { BusApi, BusPayload, BusResult, StreamFrom, StreamVersion } from '@ferretry/kernel/contract/bus';
+import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import type { TailRecord, TailRecordKind, TailsSendApi } from '../../contract/index.ts';
 
@@ -53,6 +56,16 @@ export const AttachSchema = z.object({
 });
 export const FerretOnlySchema = z.object({ ferretId: FerretNameSchema });
 export const ReadSchema = z.object({ ferretId: FerretNameSchema, epoch: count, after: count });
+
+/** The longest masked screen a look may carry: the live readout's status window is 4,096 characters; this leaves room and no more. */
+export const LOOK_TEXT_MAX = 16 * 1024;
+/** A look older than this when the host gets it is refused: the next one is newer, and an old one must not wait ahead of a file read. */
+export const LOOK_MAX_AGE_MS = 10_000;
+export const LookSchema = z.object({
+  ferretId: FerretNameSchema,
+  at: InstantSchema,
+  look: z.string().max(LOOK_TEXT_MAX),
+});
 
 export type HeadWire = { readonly epoch: number; readonly seq: number };
 export const DetachReplySchema = z.object({
@@ -122,6 +135,12 @@ export interface TailsApi extends BusApi {
       readonly effect: 'none';
     };
     readonly 'tails.resume': { readonly request: null; readonly response: ResumeWire; readonly effect: 'none' };
+    /** One masked look at a ferret's pane, handed to its tail as a pane input; the answer says only that the host took it. */
+    readonly 'tails.look': {
+      readonly request: z.infer<typeof LookSchema>;
+      readonly response: null;
+      readonly effect: 'none';
+    };
     readonly 'tails.read': {
       readonly request: z.infer<typeof ReadSchema>;
       readonly response: ReadWire;
