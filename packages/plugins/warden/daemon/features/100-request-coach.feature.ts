@@ -10,6 +10,7 @@ function register({
   kernel,
   conversation,
   asks,
+  ferrets,
   nowMs,
   remedies,
   fleetNow,
@@ -18,7 +19,7 @@ function register({
   late,
 }: Pick<
   WardenContext,
-  'kernel' | 'conversation' | 'asks' | 'nowMs' | 'remedies' | 'fleetNow' | 'ladderHeld' | 'currentConfig'
+  'kernel' | 'conversation' | 'asks' | 'ferrets' | 'nowMs' | 'remedies' | 'fleetNow' | 'ladderHeld' | 'currentConfig'
 > & { readonly late: Pick<WardenBindings, 'investigationsHeld' | 'service'> }) {
   // ── request coaching: a ferret that ended its turn on a question to the owner, with no Request open, is told once to raise one ──
   // Not a flag and not a sweep step: its own look on its own tick (`lib/request-coach.ts`). It types nothing at a ferret someone holds.
@@ -26,6 +27,7 @@ function register({
     ferretRequestCoachPorts(
       {
         asks,
+        ferrets,
         conversation,
         fleet: fleetNow,
         allowed: async () => {
@@ -40,7 +42,7 @@ function register({
       },
       {
         memory: new StateMachineMembers(kernel.state, REQUEST_COACH_REF),
-        kindMemory: new StateMachineMembers(kernel.state, REQUEST_COACH_KIND_REF),
+        kindMemory: new StateMachineMembers(kernel.state, REQUEST_COACH_KIND_REF, { strict: true }),
         record: (type, data) => kernel.log.info(type, scalars(data)),
         nowMs,
       },

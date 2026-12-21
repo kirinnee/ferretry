@@ -3,8 +3,10 @@ import should from 'should';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import {
+  ferretIsIdle,
   ferretLastWords,
   ferretNewsOnlyRequest,
+  openAskIds,
   ferretRequestCoachPorts,
   sayNowOrTakeBack,
 } from '../../daemon/request-coach.ts';
@@ -123,7 +125,7 @@ describe('ferretRequestCoachPorts', () => {
   it('should read a ferret’s open Requests from Asks, and pass the rest through', async () => {
     const asks = {
       find: async () => ({
-        rows: [{ raisedBy: 'agent', from: 'ryu', at: '2026-12-19T20:00:00.000Z' }],
+        rows: [{ id: 'A1', raisedBy: 'agent', from: 'ryu', at: '2026-12-19T20:00:00.000Z' }],
         next: null,
       }),
     } as unknown as AsksApiV2;
@@ -131,6 +133,7 @@ describe('ferretRequestCoachPorts', () => {
     const ports = ferretRequestCoachPorts(
       {
         asks,
+        ferrets: { get: async () => ({ state: 'idle' }) } as never,
         conversation: conversationOf([said('assistant', 'Which one do you want me to use?')]) as never,
         fleet: async () => [],
         allowed: async () => true,
@@ -147,7 +150,9 @@ describe('ferretRequestCoachPorts', () => {
         nowMs: () => 1,
       },
     );
-    should(await ports.newsOnlyRequest('ryu')).be.undefined();
+    should(await ports.newsOnlyRequest('ryu', new Set())).be.undefined();
+    should(await ports.ferretIdle('ryu')).be.true();
+    should([...(await ports.openAskIds())]).eql(['A1']);
     should(await ports.hasOpenRequest('ryu')).be.true();
     should(await ports.hasOpenRequest('other')).be.false();
     should(await ports.lastWords('ryu')).eql({ text: 'Which one do you want me to use?' });
@@ -163,6 +168,7 @@ describe('ferretRequestCoachPorts', () => {
 describe('ferretNewsOnlyRequest', () => {
   const row = (over: Record<string, unknown>) => ({
     id: 'A1',
+    ref: '^A1',
     type: 'yesno',
     title: 'PR 9 merged',
     state: 'open',
@@ -171,20 +177,125 @@ describe('ferretNewsOnlyRequest', () => {
     at: '2026-12-19T20:00:00.000Z',
     ...over,
   });
-  const asksOf = (rows: readonly Record<string, unknown>[]) =>
-    ({ find: async () => ({ rows, next: null }) }) as unknown as AsksApiV2;
+  /** The full ask Asks shows for a row: the row's words plus the reason. */
+  const full = (over: Record<string, unknown> = {}) => ({ ...row({}), why: 'For the record.', ...over });
+  const asksOf = (
+    rows: readonly Record<string, unknown>[],
+    shown: (id: string) => Record<string, unknown> | undefined | 'throws' = id => full({ id, ref: `^${id}` }),
+  ) =>
+    ({
+      find: async () => ({ rows, next: null }),
+      show: async (id: string) => {
+        const found = shown(id);
+        if (found === 'throws') throw new Error('unreadable');
+        return found;
+      },
+    }) as unknown as AsksApiV2;
+  const ryu = 'ryu' as never;
 
-  it('should be the id of the ferret’s one own open ask that is only news', async () => {
-    should(await ferretNewsOnlyRequest(asksOf([row({})]), 'ryu' as never)).equal('A1');
+  it('should be the id and ref of the ferret’s one own open ask that is verified to be only news', async () => {
+    should(await ferretNewsOnlyRequest(asksOf([row({})]), ryu)).eql({ id: 'A1', ref: '^A1' });
   });
 
   it('should be nothing for another ferret’s ask, a real question, or no ask', async () => {
-    should(await ferretNewsOnlyRequest(asksOf([row({ from: 'other' })]), 'ryu' as never)).be.undefined();
-    should(await ferretNewsOnlyRequest(asksOf([row({ title: 'Merge PR 9?' })]), 'ryu' as never)).be.undefined();
-    should(await ferretNewsOnlyRequest(asksOf([]), 'ryu' as never)).be.undefined();
+    should(await ferretNewsOnlyRequest(asksOf([row({ from: 'other' })]), ryu)).be.undefined();
+    should(await ferretNewsOnlyRequest(asksOf([row({ raisedBy: 'daemon' })]), ryu)).be.undefined();
+    should(await ferretNewsOnlyRequest(asksOf([row({ title: 'Merge PR 9?' })]), ryu)).be.undefined();
+    should(await ferretNewsOnlyRequest(asksOf([]), ryu)).be.undefined();
   });
 
-  it('should be nothing when two asks look like news: they are not told apart', async () => {
-    should(await ferretNewsOnlyRequest(asksOf([row({}), row({ id: 'A2' })]), 'ryu' as never)).be.undefined();
+  it('should judge the FULL ask: a row that reads as news is not news when its reason or recommendation asks for work', async () => {
+    for (const over of [
+      { why: 'Please review the diff and send me feedback.' },
+      { recommendation: 'Approve it.' },
+      { howToResolve: 'Reply with your thoughts' },
+      { context: 'Is it fine?' },
+      { options: [{ label: 'a' }, { label: 'b' }] },
+    ])
+      should(
+        await ferretNewsOnlyRequest(
+          asksOf([row({})], id => full({ id, ...over })),
+          ryu,
+        ),
+      ).be.undefined();
+  });
+
+  it('should be nothing, never news, when the full ask cannot be read, is gone, closed or another ask', async () => {
+    should(
+      await ferretNewsOnlyRequest(
+        asksOf([row({})], () => 'throws'),
+        ryu,
+      ),
+    ).be.undefined();
+    should(
+      await ferretNewsOnlyRequest(
+        asksOf([row({})], () => undefined),
+        ryu,
+      ),
+    ).be.undefined();
+    should(
+      await ferretNewsOnlyRequest(
+        asksOf([row({})], () => full({ state: 'dismissed' })),
+        ryu,
+      ),
+    ).be.undefined();
+    should(
+      await ferretNewsOnlyRequest(
+        asksOf([row({})], () => full({ id: 'A2' })),
+        ryu,
+      ),
+    ).be.undefined();
+  });
+
+  it('should skip asks already told and read the full ask only for the rest', async () => {
+    const shown: string[] = [];
+    const asks = asksOf([row({}), row({ id: 'A2', ref: '^A2' })], id => {
+      shown.push(id);
+      return full({ id, ref: `^${id}` });
+    });
+    should(await ferretNewsOnlyRequest(asks, ryu, new Set(['A1']))).eql({ id: 'A2', ref: '^A2' });
+    should(shown).eql(['A2']);
+    // A real ask is dropped by the cheap row test and never read in full.
+    shown.length = 0;
+    await ferretNewsOnlyRequest(
+      asksOf([row({ title: 'Merge PR 9?' })], id => (shown.push(id), full())),
+      ryu,
+    );
+    should(shown).eql([]);
+  });
+
+  it('should be nothing when two asks are news: they are not told apart', async () => {
+    should(await ferretNewsOnlyRequest(asksOf([row({}), row({ id: 'A2', ref: '^A2' })]), ryu)).be.undefined();
+  });
+});
+
+describe('openAskIds', () => {
+  it('should be the ids of every question open on the machine', async () => {
+    const asks = { find: async () => ({ rows: [{ id: 'A1' }, { id: 'A5' }], next: null }) } as unknown as AsksApiV2;
+    should([...(await openAskIds(asks))]).eql(['A1', 'A5']);
+  });
+});
+
+describe('ferretIsIdle', () => {
+  const ferretsOf = (found: Record<string, unknown> | undefined | 'throws') =>
+    ({
+      get: async () => {
+        if (found === 'throws') throw new Error('down');
+        return found;
+      },
+    }) as never;
+
+  it('should be true only for a ferret that is idle with no long work declared', async () => {
+    should(await ferretIsIdle(ferretsOf({ state: 'idle' }), 'ryu' as never)).be.true();
+    for (const state of ['working', 'starting', 'stopped'])
+      should(await ferretIsIdle(ferretsOf({ state }), 'ryu' as never)).be.false();
+    should(
+      await ferretIsIdle(ferretsOf({ state: 'idle', working: { until: '2026-12-19T20:00:00.000Z' } }), 'ryu' as never),
+    ).be.false();
+  });
+
+  it('should be false, never "idle", when the ferret is unknown or cannot be read', async () => {
+    should(await ferretIsIdle(ferretsOf(undefined), 'ryu' as never)).be.false();
+    should(await ferretIsIdle(ferretsOf('throws'), 'ryu' as never)).be.false();
   });
 });

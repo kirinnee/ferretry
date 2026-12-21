@@ -51,7 +51,7 @@ describe('endsOnQuestion', () => {
 
 describe('coachCandidate', () => {
   it('should name a live autonomous ferret at its prompt whose lead is the owner, by the instant its turn ended', () => {
-    should(verdictOf(idle())).eql({ kind: 'candidate', turnKey: ENDED });
+    should(verdictOf(idle())).eql({ kind: 'candidate', turnKey: ENDED, look: 'missing' });
   });
 
   it('should leave an interactive ferret alone: the owner is in it', () => {
@@ -94,6 +94,18 @@ describe('coachCandidate', () => {
         session({ id: 'a', status: 'awaiting_question', state: { turnState: 'your-turn', turnStateAt: ENDED } }),
       ),
     ).eql({ kind: 'skip', why: 'not_at_prompt' });
+  });
+
+  it('should name which look a candidate is for, and never judge an ask by the turn memory', () => {
+    const asking = session({
+      id: 'ryu',
+      status: 'awaiting_question',
+      state: { turnState: 'needs-input', turnStateAt: ENDED },
+    });
+    should(verdictOf(asking)).eql({ kind: 'candidate', turnKey: ENDED, look: 'ask-news' });
+    // A turn already judged for a missing ask does not hide a news ask behind an older real one.
+    should(verdictOf(asking, { ryu: [ENDED, 'checked'] })).eql({ kind: 'candidate', turnKey: ENDED, look: 'ask-news' });
+    should(verdictOf(idle())).have.property('look', 'missing');
   });
 
   it('should leave a ferret that is working or has a question open alone', () => {
@@ -153,24 +165,50 @@ describe('coachMessage', () => {
 });
 
 describe('isNewsOnlyRequest', () => {
-  const ask = (type: string, title: string, summary?: string) => ({
-    type,
-    title,
-    ...(summary === undefined ? {} : { summary }),
-  });
+  const ask = (type: string, title: string, over: Record<string, unknown> = {}) => ({ type, title, ...over });
 
   it('should be true for a yes/no-style ask that only reports something done', () => {
     should(isNewsOnlyRequest(ask('yesno', 'PR 123 merged'))).be.true();
-    should(isNewsOnlyRequest(ask('reply', 'Build finished, all green', 'Nothing else changed.'))).be.true();
-    should(isNewsOnlyRequest(ask('review', 'FYI: migration completed'))).be.true();
+    should(
+      isNewsOnlyRequest(ask('reply', 'Build finished, all green', { summary: 'Nothing else changed.' })),
+    ).be.true();
+    should(isNewsOnlyRequest(ask('review', 'FYI: migration completed', { why: 'The job ended at noon.' }))).be.true();
   });
 
   it('should be false for a question, a choice word, or a title that is not news', () => {
     should(isNewsOnlyRequest(ask('yesno', 'PR merged, ship it?'))).be.false();
     should(isNewsOnlyRequest(ask('yesno', 'Merged; should I release?'))).be.false();
-    should(isNewsOnlyRequest(ask('yesno', 'Release v5', 'merged and done'))).be.false();
+    should(isNewsOnlyRequest(ask('yesno', 'Release v5', { summary: 'merged and done' }))).be.false();
     should(isNewsOnlyRequest(ask('yesno', 'Need your approval: PR merged'))).be.false();
-    should(isNewsOnlyRequest(ask('yesno', 'PR merged', 'Which login should carry on?'))).be.false();
+    should(isNewsOnlyRequest(ask('yesno', 'PR merged', { summary: 'Which login should carry on?' }))).be.false();
+  });
+
+  it('should be false when a request word or a question sits in ANY text of the ask, not only the title and summary', () => {
+    // The reviewer's case: a "merged" title over a summary that asks for work.
+    should(
+      isNewsOnlyRequest(
+        ask('review', 'Please review the merged PR', { summary: 'Read the diff and send me feedback.' }),
+      ),
+    ).be.false();
+    should(
+      isNewsOnlyRequest(ask('yesno', 'PR 9 merged', { summary: 'Read the diff and send me feedback.' })),
+    ).be.false();
+    for (const text of [
+      'Please look at it.',
+      'Send me your feedback.',
+      'Is that fine?',
+      'I need your input.',
+      'Let me know.',
+      'Sign off when ready.',
+    ])
+      for (const field of ['why', 'recommendation', 'howToResolve', 'context'])
+        should(isNewsOnlyRequest(ask('yesno', 'PR 9 merged', { [field]: text }))).be.false();
+  });
+
+  it('should be false for an ask with options or fields, and true when they are empty', () => {
+    should(isNewsOnlyRequest(ask('yesno', 'PR 9 merged', { options: [{ label: 'a' }, { label: 'b' }] }))).be.false();
+    should(isNewsOnlyRequest(ask('yesno', 'PR 9 merged', { fields: [{ id: 'x' }] }))).be.false();
+    should(isNewsOnlyRequest(ask('yesno', 'PR 9 merged', { options: [], fields: [] }))).be.true();
   });
 
   it('should be false for a kind that carries options, input or a permission, and for a notice', () => {
@@ -178,7 +216,11 @@ describe('isNewsOnlyRequest', () => {
       should(isNewsOnlyRequest(ask(type, 'PR merged'))).be.false();
   });
 
-  it('should say where news goes and how to close the ask', () => {
-    should(newsCoachMessage()).containEql('fy notify').and.containEql('fy agenda dismiss');
+  it('should name the ask, say where news goes, how to close it, and that it is only if no decision is needed', () => {
+    const word = newsCoachMessage({ id: 'A12', ref: '^A12' });
+    should(word).containEql('fy notify').and.containEql('fy agenda dismiss A12').and.containEql('^A12');
+    should(word).containEql('needs no decision from the owner');
+    should(word).not.containEql('<id>');
+    should(word).not.containEql('the ask');
   });
 });

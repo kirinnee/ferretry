@@ -27,7 +27,7 @@ function world(
     readonly mayNudge?: boolean;
     /** The Mailbox refuses every Warden message (a stopped ferret: a stop stays stopped), counting each try. */
     readonly refuseSends?: boolean;
-    readonly state?: 'idle' | 'stopped';
+    readonly state?: 'idle' | 'stopped' | 'working';
     /** The Kernel says the machine is overloaded, read live. */
     readonly overloaded?: () => boolean;
   } = {},
@@ -195,12 +195,17 @@ describe('request coaching, through the real Warden', () => {
 });
 
 describe('the wrong kind of ask, through the real Warden', () => {
-  const raiseNews = async (w: ReturnType<typeof world>, title: string, kind: 'yesno' | 'choice' = 'yesno') => {
+  const raiseNews = async (
+    w: ReturnType<typeof world>,
+    title: string,
+    kind: 'yesno' | 'choice' = 'yesno',
+    why = 'for the record',
+  ) => {
     await w.store.view('f1').raise(
       {
         kind,
         title,
-        why: 'for the record',
+        why,
         raisedBy: 'agent',
         from: 'f1',
         ...(kind === 'choice' ? { options: [{ label: 'a' }, { label: 'b' }] } : {}),
@@ -216,6 +221,27 @@ describe('the wrong kind of ask, through the real Warden', () => {
     const told = await w.told();
     should(told).have.length(1);
     should(told[0]).containEql('fy notify');
+    // It names the ask, and only if it needs no decision.
+    should(told[0]).match(/your open ask \^A\d+ /u);
+    should(told[0]).match(/fy agenda dismiss A\d+/u);
+    should(told[0]).containEql('needs no decision from the owner');
+    w.stop();
+  });
+
+  it('should leave an ask alone whose title reads as news but whose reason asks for work', async () => {
+    const w = world({ text: 'All done.' });
+    await raiseNews(w, 'Please review the merged PR', 'yesno', 'Read the diff and send me feedback.');
+    await raiseNews(w, 'PR 9 merged', 'yesno', 'Read the diff and send me feedback.');
+    await w.look(4);
+    should(await w.told()).eql([]);
+    w.stop();
+  });
+
+  it('should never nudge a ferret that is really working, even though it has an ask open', async () => {
+    const w = world({ text: 'All done.', state: 'working' });
+    await raiseNews(w, 'PR 9 merged');
+    await w.look(5);
+    should(await w.told()).eql([]);
     w.stop();
   });
 

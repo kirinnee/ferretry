@@ -31,6 +31,12 @@ export const REQUEST_COACH_KIND_REF = 'warden:request-coach-kind';
 /** A turn that ended less than this ago is not judged yet: its last message may not have reached the transcript. */
 export const COACH_SETTLE_MS = 20_000;
 
+/**
+ * What one look at a candidate is about: a ferret that ended its turn on a question with NO ask open (`missing`), or one that has an ask of
+ * its own open (`ask-news`: it may be the wrong kind). The two never mix: an `ask-news` candidate is never told to raise an ask.
+ */
+export type CoachKind = 'ask-news' | 'missing';
+
 /** What the Warden judged of one ferret's ended turn: told, or looked at and left alone. */
 export type CoachOutcome = 'claimed' | 'coached' | 'checked' | 'failed';
 
@@ -73,7 +79,9 @@ export function coachCandidate(
   fleet: ReadonlyMap<string, WardenSessionView>,
   memory: CoachMemory,
   nowMs: number,
-): { readonly kind: 'candidate'; readonly turnKey: string } | { readonly kind: 'skip'; readonly why: CoachSkip } {
+):
+  | { readonly kind: 'candidate'; readonly turnKey: string; readonly look: CoachKind }
+  | { readonly kind: 'skip'; readonly why: CoachSkip } {
   const skip = (why: CoachSkip) => ({ kind: 'skip' as const, why });
   if (session.config.mode !== 'auto') return skip('not_autonomous');
   if (session.config.label === WARDEN_LABEL || session.config.wardenLineage === true) return skip('warden_own');
@@ -91,8 +99,10 @@ export function coachCandidate(
   const endedAt = turnKey === undefined ? Number.NaN : Date.parse(turnKey);
   if (turnKey === undefined || !Number.isFinite(endedAt)) return skip('turn_unknown');
   if (nowMs - endedAt < COACH_SETTLE_MS) return skip('settling');
-  if (judgedTurn(memory, session.config.id)?.turnKey === turnKey) return skip('already_judged');
-  return { kind: 'candidate', turnKey };
+  // An ask is judged by its own identity (the told-asks memory), never by the turn: the oldest ask names the turn, so a newer news ask
+  // would hide behind an older real one.
+  if (!asking && judgedTurn(memory, session.config.id)?.turnKey === turnKey) return skip('already_judged');
+  return { kind: 'candidate', turnKey, look: asking ? 'ask-news' : 'missing' };
 }
 
 /** Whether a line sits inside an open code fence, where a trailing `?` is code and not a question. */
@@ -137,31 +147,50 @@ const NEWS_MASQUERADES: readonly string[] = ['yesno', 'review', 'reply'];
 /** Words that only report something that happened. */
 const NEWS_WORDS =
   /\b(?:done|finished|completed|merged|shipped|released|deployed|passed|green|fyi|for your information|no action (?:is )?(?:needed|required)|nothing (?:is )?needed|heads[- ]up)\b/iu;
-/** Words that ask for, or offer, a choice. One of them anywhere makes the ask a real Request: the coach is conservative. */
-const CHOICE_WORDS =
-  /\b(?:should|shall|which|whether|approve|approval|decide|decision|choose|pick|confirm|permission|ok to|okay to|may i|can i|want me|do you|would you|your call|options?|either)\b/iu;
-
 /**
- * Whether an open ask a ferret raised is only news: a yes/no-style ask whose words report something done and neither ask
- * nor offer anything. A guess from words, so every doubt (a `?`, a choice word, a kind that carries options or input,
- * a title that does not read as news) says NO and leaves the ask alone.
+ * Words that ask for, or offer, a choice or a piece of work. One of them in ANY text of the ask makes it a real Request: the coach is
+ * conservative, and a word in the summary or the reason counts as much as one in the title.
  */
-export function isNewsOnlyRequest(ask: {
+const CHOICE_WORDS =
+  /\b(?:should|shall|which|whether|approve|approval|decide|decision|choose|pick|confirm|permission|ok to|okay to|may i|can i|want me|do you|would you|your call|options?|either|please|review|feedback|reply|respond|answer|let me know|tell me|sign[- ]off|thoughts|input|check|look at|read the|need(?:s)? (?:you|your|a|an|the|to)|ask(?:ing)?|request(?:ing)?)\b/iu;
+
+/** Every text an ask carries: what the owner would read to decide what it wants. */
+export interface NewsJudged {
   readonly type: string;
   readonly title: string;
   readonly summary?: string;
-}): boolean {
+  readonly why?: string;
+  readonly recommendation?: string;
+  readonly howToResolve?: string;
+  readonly context?: string;
+  readonly options?: readonly { readonly label: string; readonly description?: string }[];
+  readonly fields?: readonly unknown[];
+}
+
+/**
+ * Whether an open ask a ferret raised is only news: a yes/no-style ask with NO options and NO fields, whose title reports something
+ * done and whose every text (title, summary, reason, recommendation, how to resolve, context) neither asks nor offers anything.
+ * A guess from words, so every doubt (a `?` or a choice or request word anywhere, a kind that carries options or input, a title
+ * that does not read as news) says NO and leaves the ask alone. Judge the FULL ask, never a list row alone.
+ */
+export function isNewsOnlyRequest(ask: NewsJudged): boolean {
   if (!NEWS_MASQUERADES.includes(ask.type)) return false;
-  const words = `${ask.title}\n${ask.summary ?? ''}`;
+  if ((ask.options?.length ?? 0) > 0 || (ask.fields?.length ?? 0) > 0) return false;
+  const words = [ask.title, ask.summary, ask.why, ask.recommendation, ask.howToResolve, ask.context]
+    .filter((text): text is string => text !== undefined)
+    .join('\n');
   if (words.includes('?') || CHOICE_WORDS.test(words)) return false;
   return NEWS_WORDS.test(ask.title);
 }
 
-/** The word typed into a ferret whose open Request is only news: what it is, where news goes, how to close it. Said once per ask. */
-export function newsCoachMessage(): string {
+/**
+ * The word typed into a ferret whose open Request is only news: WHICH ask, where news goes, and how to close it. Names the ask (`ref`,
+ * `^A12`) and never says "the" ask. Said once per ask.
+ */
+export function newsCoachMessage(ask: { readonly id: string; readonly ref: string }): string {
   return (
-    "Ferretry's Warden: your open ask reads as news, not a decision for the owner. " +
-    'News goes to the Inbox: send it with `fy notify`, then close the ask with `fy agenda dismiss <id>`. ' +
+    `Ferretry's Warden: your open ask ${ask.ref} reads as news, not a decision for the owner. ` +
+    `Only if ${ask.ref} needs no decision from the owner: send it as news with \`fy notify\`, then close that ask with \`fy agenda dismiss ${ask.id}\`. ` +
     'Keep an ask only for what needs the owner to decide or do something. No reply is needed.'
   );
 }

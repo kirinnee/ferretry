@@ -168,9 +168,14 @@ export class StateLeadTold {
 
 /** The members one machine notice listed, kept in the sweep's file under `machineNotices.<ref>`. */
 export class StateMachineMembers implements MachineMembersStore {
+  /**
+   * `strict`: a memory that is PRESENT but is not an object of string lists (damaged) THROWS from `read` instead of reading as empty. For
+   * a memory whose loss would repeat an act (an ask told twice); absent is still empty. The default keeps the older tolerant reading.
+   */
   constructor(
     private readonly state: StatePort,
     private readonly ref: string,
+    private readonly options: { readonly strict?: boolean } = {},
   ) {}
 
   async read(): Promise<Readonly<Record<string, readonly string[]>>> {
@@ -178,6 +183,22 @@ export class StateMachineMembers implements MachineMembersStore {
     if (!read.ok) throw new WardenStateDamaged(read.error.sentence);
     const notices = (read.value as Record<string, unknown> | undefined)?.[NOTICE_KEY];
     const held = (notices as Record<string, unknown> | undefined)?.[this.ref];
+    if (
+      this.options.strict === true &&
+      notices !== undefined &&
+      (typeof notices !== 'object' || notices === null || Array.isArray(notices))
+    )
+      throw new WardenStateDamaged(`the memory ${this.ref} is damaged`);
+    if (this.options.strict === true && held !== undefined) {
+      const sound =
+        typeof held === 'object' &&
+        held !== null &&
+        !Array.isArray(held) &&
+        Object.values(held).every(
+          members => Array.isArray(members) && members.every((member: unknown) => typeof member === 'string'),
+        );
+      if (!sound) throw new WardenStateDamaged(`the memory ${this.ref} is damaged`);
+    }
     return typeof held === 'object' && held !== null ? (held as Record<string, readonly string[]>) : {};
   }
 

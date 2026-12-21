@@ -274,6 +274,50 @@ describe('B187 the members a machine notice listed', () => {
   });
 });
 
+describe('a strict memory of members', () => {
+  const planted = (value: unknown) => {
+    const state = wardenState();
+    state.folder.plant(WARDEN_STATE, JSON.stringify({ format: 1, ...(value as object) }));
+    return new StateMachineMembers(state, 'warden:request-coach-kind', { strict: true });
+  };
+
+  it('should read what it wrote, and read an absent memory as empty', async () => {
+    const state = wardenState();
+    const members = new StateMachineMembers(state, 'warden:request-coach-kind', { strict: true });
+    should(await members.read()).eql({});
+    await members.write({ A1: ['claimed'] });
+    should(await members.read()).eql({ A1: ['claimed'] });
+    // A file with no notices at all, or none for this ref, is absent and not damaged.
+    should(await planted({ format: 1 }).read()).eql({});
+    should(await planted({ machineNotices: { other: {} } }).read()).eql({});
+  });
+
+  it('should throw, never read as empty, for a memory that is present but damaged', async () => {
+    for (const damaged of [
+      { machineNotices: { 'warden:request-coach-kind': 'oops' } },
+      { machineNotices: { 'warden:request-coach-kind': null } },
+      { machineNotices: { 'warden:request-coach-kind': ['A1'] } },
+      { machineNotices: { 'warden:request-coach-kind': { A1: 'claimed' } } },
+      { machineNotices: { 'warden:request-coach-kind': { A1: [1] } } },
+      { machineNotices: 'oops' },
+      { machineNotices: null },
+      { machineNotices: [] },
+    ])
+      await planted(damaged)
+        .read()
+        .then(
+          () => should.fail('', '', `the read should have been refused: ${JSON.stringify(damaged)}`),
+          (error: Error) => should(error.name).equal('WardenStateDamaged'),
+        );
+  });
+
+  it('should keep the older tolerant reading when it is not strict', async () => {
+    const state = wardenState();
+    state.folder.plant(WARDEN_STATE, JSON.stringify({ format: 1, machineNotices: { 'warden:x': 'oops' } }));
+    should(await new StateMachineMembers(state, 'warden:x').read()).eql({});
+  });
+});
+
 describe('Jev checks by day', () => {
   const check = (at: string, sessionId = 's1') =>
     ({ at, sessionId, anomalyKind: 'sus_thinking', verdict: 'healthy', confidence: 0.9, costUsd: 0 }) as never;

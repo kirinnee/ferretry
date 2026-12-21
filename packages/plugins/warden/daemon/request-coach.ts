@@ -1,10 +1,10 @@
-import type { FerretId } from '@ferretry/core-ferrets/contract';
+import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import { findAll } from './ask-reads.ts';
+import { findAll, QUESTION_TYPES } from './ask-reads.ts';
 import { hasOpenQuestion } from './fleet.ts';
 import { isNewsOnlyRequest } from './lib/request-coaching.ts';
-import type { CoachLastWords, NudgeReceipt, RequestCoachPorts } from './lib/index.ts';
+import type { CoachLastWords, NewsAsk, NudgeReceipt, RequestCoachPorts } from './lib/index.ts';
 
 /** How many events of the transcript's tail the coach reads: the last words are in the newest few. */
 const TAIL_EVENTS = 40;
@@ -48,19 +48,47 @@ export async function sayNowOrTakeBack(
 }
 
 /**
- * The id of the ferret's own open Request that is only news, or `undefined`. Only an ask of the ferret's own is looked at, and only when
- * there is exactly one candidate: two news-looking asks are not told apart, so the ferret is left alone. Throws when Asks cannot be read.
+ * The ferret's own open Request that is VERIFIED to be only news, or `undefined`. Only an ask of the ferret's own is looked at, only rows not in
+ * `skip` (asks already told), and only when exactly ONE of them is news: two news-looking asks are not told apart, so the ferret is left alone.
+ * A row is a cheap first filter (kind and title); the FULL ask (`asks.show`: title, reason, recommendation, how to resolve, context, options) is
+ * what is judged, and one that cannot be read is not news. Throws when the ferret's asks cannot be listed.
  */
-export async function ferretNewsOnlyRequest(asks: AsksApiV2, ferret: FerretId): Promise<string | undefined> {
+export async function ferretNewsOnlyRequest(
+  asks: AsksApiV2,
+  ferret: FerretId,
+  skip: ReadonlySet<string> = new Set(),
+): Promise<NewsAsk | undefined> {
   const open = await findAll(asks, { in: `ferret:${ferret}`, state: ['open'], type: ['yesno', 'review', 'reply'] });
-  const news = open.filter(ask => ask.raisedBy === 'agent' && ask.from === ferret && isNewsOnlyRequest(ask));
-  return news.length === 1 ? news[0]?.id : undefined;
+  const rows = open.filter(
+    ask => ask.raisedBy === 'agent' && ask.from === ferret && !skip.has(ask.id) && isNewsOnlyRequest(ask),
+  );
+  const verified: NewsAsk[] = [];
+  for (const row of rows) {
+    const full = await asks.show(row.id).catch(() => undefined);
+    if (full !== undefined && full.id === row.id && full.state === 'open' && isNewsOnlyRequest(full))
+      verified.push({ id: row.id, ref: row.ref });
+  }
+  return verified.length === 1 ? verified[0] : undefined;
+}
+
+/** Every question-kind ask open on the machine, by id: what a told ask must still be to be kept in the memory. */
+export async function openAskIds(asks: AsksApiV2): Promise<ReadonlySet<string>> {
+  return new Set(
+    (await findAll(asks, { in: 'machine', state: ['open'], type: [...QUESTION_TYPES] })).map(ask => ask.id),
+  );
+}
+
+/** Whether the ferret ITSELF is idle at its prompt: not working, not starting, not stopped, and no long work declared. Unreadable is not idle. */
+export async function ferretIsIdle(ferrets: Pick<FerretsApi, 'get'>, ferret: FerretId): Promise<boolean> {
+  const found = await ferrets.get(ferret).catch(() => undefined);
+  return found !== undefined && found.state === 'idle' && found.working === undefined;
 }
 
 /** The coach's ports over the Warden's host: Asks for the open Requests, Conversation for the words, the nudge for the word. */
 export function ferretRequestCoachPorts(
   host: {
     readonly asks: AsksApiV2;
+    readonly ferrets: Pick<FerretsApi, 'get'>;
     readonly conversation: Pick<ConversationApi, 'transcriptEvents'>;
     readonly fleet: RequestCoachPorts['fleet'];
     readonly allowed: RequestCoachPorts['allowed'];
@@ -73,7 +101,9 @@ export function ferretRequestCoachPorts(
     allowed: host.allowed,
     fleet: host.fleet,
     hasOpenRequest: async sessionId => await hasOpenQuestion(host.asks, sessionId as FerretId),
-    newsOnlyRequest: async sessionId => await ferretNewsOnlyRequest(host.asks, sessionId as FerretId),
+    newsOnlyRequest: async (sessionId, skip) => await ferretNewsOnlyRequest(host.asks, sessionId as FerretId, skip),
+    openAskIds: async () => await openAskIds(host.asks),
+    ferretIdle: async sessionId => await ferretIsIdle(host.ferrets, sessionId as FerretId),
     lastWords: async sessionId => await ferretLastWords(host.conversation, sessionId as FerretId),
     ownerHold: host.ownerHold,
     nudge: host.nudge,
