@@ -171,7 +171,7 @@ describe('a ferret parked on a prompt', () => {
     expect(asks.raises[0]?.subject).not.toContain(id);
     expect(asks.raises[0]?.why).not.toContain(id);
     // The kind rides in the entry, so Asks' chat panel can tell a dialog or permission card from a pane's own words.
-    expect(asks.raises[0]?.entry).toMatch(/^p:dialog:[0-9a-f]{40}$/u);
+    expect(asks.raises[0]?.entry).toMatch(/^p:dialog:[0-9a-f]{16}:[0-9a-f]{40}$/u);
   });
 
   test('says the display form of a callsign: "Derron", never "derron"', async () => {

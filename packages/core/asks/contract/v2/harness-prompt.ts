@@ -6,6 +6,7 @@
  * imports the plugins: the keys are the whole agreement, and they are spelled here once, whichever form of the ask a reader
  * holds (the raise key, an item's `sourceRef`, a list row's flag).
  */
+import { sha256Hex } from '../snapshot/sha256.ts';
 
 /** The two cards the harness draws for a wait: a tool-permission prompt and one of its own dialogs. */
 export type HarnessPromptKind = 'permission' | 'dialog';
@@ -58,3 +59,17 @@ export const isHarnessPromptAsk = (item: { readonly sourceRef?: string | null | 
  */
 export const harnessCardShowsAsk = (kind: HarnessPromptKind | undefined, shown: ReadonlySet<string>): boolean =>
   kind !== undefined && shown.has(kind);
+
+/**
+ * WHICH prompt a wait's ask is for. Conversation's raise key carries a stamp of the prompt's own id (the id Ferrets reads off the
+ * pane: a dialog's or a permission request's), so another raiser that watches the SAME prompt (the Warden) can tell that this ask is
+ * for the dialog it holds, and not for an earlier or a later one on the same ferret. Conversation writes it into the key; the Warden
+ * compares it. Nothing else in the key means anything to a reader.
+ */
+export const harnessPromptStamp = (promptId: string): string => sha256Hex(promptId).slice(0, 16);
+
+const PROMPT_STAMP = /^conversation\.prompt:p:(?:permission|dialog|prompt):(?<stamp>[0-9a-f]{16}):/u;
+
+/** The stamp a Conversation raise key carries, or `undefined` for a key that has none (not Conversation's, or no stamp). */
+export const harnessPromptStampOfKey = (key: string | null | undefined): string | undefined =>
+  PROMPT_STAMP.exec(key ?? '')?.groups?.['stamp'];

@@ -4,6 +4,8 @@ import {
   type AsksApiV2,
   ASK_STATES,
   type HarnessPromptKind,
+  harnessPromptStamp,
+  harnessPromptStampOfKey,
   type AskId,
   type RaiseInput,
   NOTICE_BUZZ_URGENCY,
@@ -403,13 +405,26 @@ export class AsksWardenAgenda implements WardenAgendaPort {
   }
 
   /**
-   * Whether CONVERSATION's own ask for this ferret's wait on a permission prompt or dialog of `kind` is open: then the owner already
-   * has the one Inbox item for the wait. The rule that says which asks are such a wait's is Asks' (`harnessPrompt` on the row, from
-   * `harnessPromptKindOfKey`); the Warden's own notice for the same wait carries it too, so the raiser is read as well. Throws when the
-   * board cannot be read: the caller then raises its own.
+   * Whether CONVERSATION's own ask for THIS prompt (`promptId`: the dialog's or the permission request's own id, a card of `kind`)
+   * is open: then the owner already has the one Inbox item for the wait. Which asks are a harness wait's is Asks' rule (`harnessPrompt`
+   * on the row), and which prompt one is for is its raise key's stamp (`harnessPromptStampOfKey`): an ask that cannot be tied to
+   * this prompt (another prompt of the ferret, no stamp) is not it. `false` is a definite "no ask"; anything unreadable THROWS, so a
+   * caller never takes a failed read for an answer.
    */
-  async conversationAskOpen(sessionId: string, kind: HarnessPromptKind): Promise<boolean> {
-    return (await this.openOn(sessionId)).some(ask => ask.raiser === CONVERSATION_RAISER && ask.harnessPrompt === kind);
+  async conversationAskOpen(sessionId: string, kind: HarnessPromptKind, promptId: string): Promise<boolean> {
+    const stamp = harnessPromptStamp(promptId);
+    for (const ask of await this.openOn(sessionId)) {
+      if (ask.raiser !== CONVERSATION_RAISER || ask.harnessPrompt !== kind) continue;
+      const full = await this.asks.show(ask.id);
+      if (full === undefined) throw new Error('an open ask could not be read back');
+      if (harnessPromptStampOfKey(full.raiseKey) === stamp) return true;
+    }
+    return false;
+  }
+
+  /** Closes the notice standing under `sourceRef` on a ferret's board (none standing is fine). Unlike {@link resolveSource} it THROWS when it cannot. */
+  async closeNotice(sessionId: string, sourceRef: string): Promise<void> {
+    await this.close(await this.openByKey(this.entries.entryOf(sourceRef, sessionId)));
   }
 
   async resolveSource(sessionId: string, source: AgendaSource, sourceRef: string, _note: string): Promise<boolean> {

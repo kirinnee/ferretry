@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { harnessPromptStamp } from '@ferretry/core-asks/contract/v2';
 import { z } from 'zod';
 import { type PromptAskRef, PromptAskRefSchema } from '../../../contract/wire-prompt.ts';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
@@ -122,4 +123,4 @@ export const nameOfFerret = (ferret: {
  * is the same card for as long as the wait lasts, and the same prompt asked again after the wait ended is a new one.
  */
 export const promptEntry = (ferret: string, ref: PromptAskRef, occurrence: number): string =>
-  `p:${ref.kind}:${createHash('sha256').update(ferret).update('\0').update(ref.kind).update('\0').update(ref.prompt).update('\0').update(String(occurrence)).digest('hex').slice(0, 40)}`;
+  `p:${ref.kind}:${harnessPromptStamp(ref.prompt)}:${createHash('sha256').update(ferret).update('\0').update(ref.kind).update('\0').update(ref.prompt).update('\0').update(String(occurrence)).digest('hex').slice(0, 40)}`;

@@ -60,9 +60,7 @@ export async function ferretInventory(
 }
 
 /** The dialog notice port over the Warden's agenda: a plain notice on the ferret's own board, closed with its episode. */
-export function agendaDialogNotices(
-  agenda: Pick<AsksWardenAgenda, 'noticeOutcome' | 'resolveSource'>,
-): DialogNoticePort {
+export function agendaDialogNotices(agenda: Pick<AsksWardenAgenda, 'noticeOutcome' | 'closeNotice'>): DialogNoticePort {
   return {
     raise: async (notice: DialogNotice) => {
       const { write } = await agenda.noticeOutcome(notice.sessionId, {
@@ -77,18 +75,23 @@ export function agendaDialogNotices(
       return write === 'refreshed' ? 'unchanged' : write;
     },
     clear: async (sessionId, ref) => {
-      await agenda.resolveSource(sessionId, 'agent-raised', ref, 'The ferret is no longer at that dialog.');
+      await agenda.closeNotice(sessionId, ref);
     },
   };
 }
 
 /**
- * Whether Conversation's ask for a dialog's wait is open, read off Asks (the card Conversation draws for a `permission` prompt is
- * `permission`; every other screen is a `dialog`). Throws when Asks cannot be read: the watch then raises its own notice.
+ * Whether Conversation's ask for THIS dialog's wait is open, read off Asks (the card Conversation draws for a `permission` prompt is
+ * `permission`; every other screen is a `dialog`). `true`/`false` are definite; it THROWS when Asks cannot be read, which the watch
+ * takes as "unknown", never as "no ask".
  */
 export function conversationAsked(
   agenda: Pick<AsksWardenAgenda, 'conversationAskOpen'>,
 ): (watched: WatchedDialog) => Promise<boolean> {
   return async watched =>
-    await agenda.conversationAskOpen(watched.sessionId, watched.dialog.kind === 'permission' ? 'permission' : 'dialog');
+    await agenda.conversationAskOpen(
+      watched.sessionId,
+      watched.dialog.kind === 'permission' ? 'permission' : 'dialog',
+      watched.dialog.id,
+    );
 }
