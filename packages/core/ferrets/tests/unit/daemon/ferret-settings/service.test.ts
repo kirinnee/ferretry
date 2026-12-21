@@ -1154,3 +1154,244 @@ describe('FerretSettingsService: the request has an explicit life, and its slot 
     });
   });
 });
+
+/**
+ * The request's life as a table, one test per row (the same table is in the PR body). A request is in one of four phases:
+ * admitting, applying, queued, done. The slot is held in every phase but done, and `#done` is the only code that frees it.
+ * "slot held" is observed the way a caller sees it: a probe request (fast mode on: held for the owner, so it types nothing)
+ * is refused ALREADY_WAITING while the slot is held and accepted, and itself over at once, when it is free.
+ */
+describe('FerretSettingsService: the request lifecycle table, one test per row', () => {
+  const WAITING = 'a settings change is already waiting for this ferret; try again when it is applied';
+  let rig: Rig;
+  let service: FerretSettingsService;
+  let ids = 0;
+  const probes = (): number => {
+    ids += 1;
+    return ids;
+  };
+  beforeEach(() => {
+    rig = new Rig();
+    rig.combine = false;
+    service = new FerretSettingsService(rig.ports());
+    ids = 0;
+  });
+  const tick = async (): Promise<void> => await new Promise<void>(resolve => setTimeout(resolve, 5));
+  /** True when the ferret's slot is held (the probe was refused); false when it was free (the probe held and finished). */
+  const slotHeld = async (): Promise<boolean> =>
+    messageOf(await settles(service.change(SELF, 'f1', { fast: true }, `probe-${probes()}`))) === WAITING;
+  const gateControl = (): { release: () => void } => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    rig.onControl = async () => {
+      rig.onControl = undefined;
+      await gate;
+    };
+    return { release };
+  };
+  const failModel = (): void => {
+    rig.applyRefuse.set('model', new RuntimeControlError('failed', 'the picker failed'));
+  };
+
+  it('row 1 — admitting, admission refused (bad bundle, spent id, validation, a throw) → done: the slot is free', async () => {
+    await service.change(SELF, 'f1', { effort: 'low' }, 'spent');
+    const refusals: Array<() => Promise<unknown>> = [
+      async () => await service.change(SELF, 'f1', { model: 'haiku', fast: true }, 'a1'),
+      async () => await service.change(SELF, 'f1', { effort: 'low' }, 'spent'),
+      async () => {
+        rig.refuse.set('model', new RuntimeControlError('unsupported', 'no such model'));
+        return await service.change(SELF, 'f1', { model: 'nope' }, 'a3');
+      },
+      async () => {
+        rig.refuse.clear();
+        rig.onUsed = async () => {
+          rig.onUsed = undefined;
+          throw new Error('the ledger is unreadable');
+        };
+        return await service.change(SELF, 'f1', { effort: 'low' }, 'a4');
+      },
+    ];
+    for (const refuse of refusals) {
+      await expect(refuse()).rejects.toThrow();
+      expect(await slotHeld()).toBe(false);
+    }
+  });
+
+  it('row 2 — admitting, admission ok, zero controls (fast mode on only) → done: the slot is free', async () => {
+    expect((await service.change(SELF, 'f1', { fast: true }, 'r1')).outcome).toBe('held');
+    expect(await slotHeld()).toBe(false);
+  });
+
+  it('row 3 — admitting, admission ok with controls → applying: the slot is held while the step is typed', async () => {
+    const gate = gateControl();
+    const first = service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    await tick();
+    expect(await slotHeld()).toBe(true);
+    gate.release();
+    expect((await first).outcome).toBe('applied');
+  });
+
+  it('row 4 — admitting, idle signal → admitting: ignored, nothing drained, the slot still held', async () => {
+    let during: boolean | undefined;
+    rig.onCheck = async () => {
+      rig.onCheck = undefined;
+      await service.turnEnded(SELF);
+      during = await slotHeld();
+    };
+    const receipt = await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    expect(during).toBe(true);
+    expect(receipt.outcome).toBe('applied');
+    expect(rig.controlled.map(c => c.requestId)).toEqual(['r1:0']);
+  });
+
+  it('row 5 — admitting, stop → done: the slot is free and the caller is told the ferret stopped', async () => {
+    let during: boolean | undefined;
+    rig.onCheck = async () => {
+      rig.onCheck = undefined;
+      await service.dropped(SELF);
+      during = await slotHeld();
+    };
+    await expect(service.change(SELF, 'f1', { effort: 'low' }, 'r1')).rejects.toThrow('ferret stopped');
+    expect(during).toBe(false);
+    expect(rig.controlled).toEqual([]);
+  });
+
+  it('row 6 — applying, every step ok → done: the slot is free', async () => {
+    expect((await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1')).outcome).toBe('applied');
+    expect(await slotHeld()).toBe(false);
+  });
+
+  it('row 7 — applying, pane busy → queued: the steps are put back and the slot is held', async () => {
+    rig.busy = true;
+    expect((await service.change(SELF, 'f1', { effort: 'low' }, 'r1')).outcome).toBe('queued');
+    expect(await slotHeld()).toBe(true);
+    expect(rig.controlled).toEqual([]);
+  });
+
+  it('row 8 — applying, a step failed → done: the rest of the request failed and the slot is free', async () => {
+    failModel();
+    await expect(service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1')).rejects.toThrow(
+      'the picker failed',
+    );
+    expect(rig.controlled).toEqual([]);
+    expect(await slotHeld()).toBe(false);
+  });
+
+  it('row 9 — applying, idle signal → applying: it waits behind the drain, types nothing twice, the slot stays held', async () => {
+    const gate = gateControl();
+    const first = service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    await tick();
+    const idle = service.turnEnded(SELF);
+    await tick();
+    expect(await slotHeld()).toBe(true);
+    gate.release();
+    expect((await first).outcome).toBe('applied');
+    await idle;
+    expect(rig.controlled.map(c => c.requestId)).toEqual(['r1:0']);
+    expect(await slotHeld()).toBe(false);
+  });
+
+  it('row 10 — applying, stop → done: the waiting call is told the ferret stopped, the rest is never typed', async () => {
+    const gate = gateControl();
+    const first = settles(service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1'));
+    await tick();
+    await service.dropped(SELF);
+    rig.busy = true;
+    gate.release();
+    expect(messageOf(await first)).toContain('ferret stopped');
+    expect(rig.controlled.map(c => c.requestId)).toEqual(['r1:0']);
+    expect(await slotHeld()).toBe(false);
+  });
+
+  it('row 11 — applying, the caller returns while a drain holds the steps → applying: the slot stays held until the drain ends', async () => {
+    rig.busy = true;
+    const gate = gateControl();
+    let drain: Promise<void> | undefined;
+    rig.onJournal = async event => {
+      if (event !== 'control.settings_requested') return;
+      rig.onJournal = undefined;
+      rig.busy = false;
+      drain = service.turnEnded(SELF);
+      await tick();
+    };
+    expect((await service.change(SELF, 'f1', { effort: 'low' }, 'r1')).outcome).toBe('queued');
+    expect(await slotHeld()).toBe(true);
+    gate.release();
+    await drain;
+    expect(await slotHeld()).toBe(false);
+  });
+
+  it('row 12 — queued, idle signal and the pane takes every step → done: the slot is free', async () => {
+    rig.busy = true;
+    await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
+    rig.busy = false;
+    await service.turnEnded(SELF);
+    expect(rig.controlled.map(c => c.requestId)).toEqual(['r1:0', 'r1:1']);
+    expect(await slotHeld()).toBe(false);
+  });
+
+  it('row 13 — queued, idle signal and the pane is busy again → queued: the slot is held', async () => {
+    rig.busy = true;
+    await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    await service.turnEnded(SELF);
+    expect(await slotHeld()).toBe(true);
+    expect(rig.controlled).toEqual([]);
+  });
+
+  it('row 14 — queued, idle signal and a step fails → done: a failure row is written and the slot is free', async () => {
+    rig.busy = true;
+    await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
+    rig.busy = false;
+    failModel();
+    await service.turnEnded(SELF);
+    expect(rig.rows().map(row => row.event)).toEqual(['control.settings_failed']);
+    expect(await slotHeld()).toBe(false);
+  });
+
+  it('row 15 — queued, stop → done: the discard row is written and the slot is free', async () => {
+    rig.busy = true;
+    await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    await service.dropped(SELF);
+    expect(rig.rows().map(row => row.event)).toEqual(['control.settings_discarded']);
+    expect(await slotHeld()).toBe(false);
+  });
+
+  it('row 16 — queued, the caller returns with its queued receipt → queued: the slot is held for the idle that applies it', async () => {
+    rig.busy = true;
+    expect((await service.change(SELF, 'f1', { effort: 'low' }, 'r1')).outcome).toBe('queued');
+    expect(await slotHeld()).toBe(true);
+    rig.busy = false;
+    await service.observed({ ferret: SELF, state: 'idle' });
+    expect(rig.controlled.map(c => c.requestId)).toEqual(['r1:0']);
+  });
+
+  it('row 17 — any phase but done, a new request (a person, another id, the same id) → refused, the phase unchanged', async () => {
+    const refusedWhile = async (): Promise<string[]> => [
+      messageOf(await settles(service.change(undefined, 'f1', { model: 'opus' }, 'other'))),
+      messageOf(await settles(service.change(SELF, 'f1', { effort: 'low' }, 'r1'))),
+    ];
+    let admitting: string[] = [];
+    rig.onCheck = async () => {
+      rig.onCheck = undefined;
+      admitting = await refusedWhile();
+    };
+    const gate = gateControl();
+    const first = service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    await tick();
+    const applying = await refusedWhile();
+    gate.release();
+    expect((await first).outcome).toBe('applied');
+    expect(admitting).toEqual([WAITING, WAITING]);
+    expect(applying).toEqual([WAITING, WAITING]);
+    rig.busy = true;
+    await service.change(SELF, 'f1', { effort: 'high' }, 'r2');
+    expect(await refusedWhile()).toEqual([WAITING, WAITING]);
+  });
+
+  it('row 18 — done, a new request → accepted: a finished request never blocks the next', async () => {
+    await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    expect((await service.change(SELF, 'f1', { effort: 'high' }, 'r2')).outcome).toBe('applied');
+  });
+});
