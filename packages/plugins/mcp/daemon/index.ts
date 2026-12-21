@@ -1,5 +1,5 @@
 import { ScreenLaunchBindings } from './features/screens/launch.ts';
-import type { ConfigCollectionDef, FencedPath, FerretId } from '@ferretry/kernel/contract';
+import type { ConfigCollectionDef, FerretId } from '@ferretry/kernel/contract';
 import { hasLocalFolder, isRecordedHarnessKey } from '@ferretry/core-ferrets/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { maskedText } from './masked-text.ts';
@@ -60,6 +60,7 @@ import { McpLaunchParts } from './lib/launch-parts.ts';
 import type { McpWrappers } from './lib/wrapper/directory.ts';
 import { MCP_WRAPPER_URL } from './adapters/wrapper-process.ts';
 import { wrappersFeature } from './features/wrappers/index.ts';
+import { runningWrapperLaunches } from './adapters/wrapper-launches.ts';
 import { FerretMcpTokens } from './features/token/service.ts';
 import { tokenRoutes } from './features/token/routes.ts';
 import { hostImportPut, kernelConfigWrite } from './features/host-import/index.ts';
@@ -316,28 +317,13 @@ export default implementDaemon(manifest, {
       layered: async runtime => await layeredMcp(runtimes.current(), runtime),
       neutral: neutralMachine(kernel),
       client: kernel.identity.binaries.client,
-      wrappers,
+      wrappers: wrapping.launch,
       log: kernel.log,
     });
 
     // What the grants are checked against: who runs, what a launch would carry now, and what each server is configured as.
     wrapping.keep({
-      running: async () =>
-        (await ferrets.list())
-          .filter(ferret => ferret.state !== 'stopped')
-          .map(ferret => ({
-            id: String(ferret.id),
-            ...(hasLocalFolder(ferret)
-              ? {
-                  subject: {
-                    ferret: ferret.id,
-                    harness: ferret.harness,
-                    folder: ferret.folder as FencedPath,
-                    ...(ferret.runtime === undefined ? {} : { runtime: ferret.runtime }),
-                  },
-                }
-              : {}),
-          })),
+      running: async () => await runningWrapperLaunches(ferrets),
       wrappedBy: async subject => await launch.wrappedServers(subject),
       resolve: async server => {
         const found = (await servers.list()).find(
@@ -657,6 +643,7 @@ export default implementDaemon(manifest, {
       hooks: {
         'ferret.changed': async ({ ferret, change }) => {
           if (change === 'removed' || change === 'archived') await screenBindings.forget(ferret);
+          else await wrapping.committed(ferret);
         },
         // Registry shares and installs MCP servers through this one provider (its `registry.items` hook, key `mcp`).
         'registry.items:mcp': catalogItems,

@@ -78,15 +78,17 @@ export function mcpParts(
  * server's token, which the wrapper holds and adds to each call.
  */
 export interface McpLaunchWrappers {
+  preparing?(subject: McpLaunchSubject): Promise<string>;
   /** `undefined` when the wrapper is parked or cannot start: the server is then left out, never written with a token. */
   endpoint(request: {
     readonly server: string;
     readonly url: string;
     readonly access: SecretName;
     readonly ferret: string;
+    readonly attempt?: string;
   }): Promise<string | undefined>;
-  /** A launch finished: the servers it was given an address for. The ferret's grant on any other server ends. */
-  launched?(ferret: string, servers: ReadonlySet<string>): void;
+  /** Preparation finished; these grants remain pending until Ferrets confirms the replacement launch's durable commit. */
+  launched?(ferret: string, servers: ReadonlySet<string>, attempt?: string): void;
 }
 
 /** The launch's share of the sign-in service: make due tokens current. Never throws (`McpOAuthService.refreshForLaunch`). */
@@ -176,7 +178,8 @@ export class McpLaunchParts implements LaunchPartSource {
 
   async parts(spec: Omit<LaunchSpec, 'parts'>): Promise<readonly LaunchPart[]> {
     try {
-      return await this.compose(spec, true);
+      const attempt = await this.deps.wrappers?.preparing?.(spec);
+      return await this.compose(spec, true, undefined, attempt);
     } catch (error) {
       // A refusal carries its own plain sentence; any other error is the catalog's or a port's, whose text can carry launch
       // values, so the sentence names MCP and no error text.
@@ -223,8 +226,13 @@ export class McpLaunchParts implements LaunchPartSource {
     return this.deps.wrappers !== undefined && !isSseAddress(url);
   }
 
-  private async compose(spec: McpLaunchSubject, renew: boolean, wrapped?: Set<string>): Promise<readonly LaunchPart[]> {
-    // The servers this launch was given an address for (a launch, not a read): any other server's grant for this ferret ends.
+  private async compose(
+    spec: McpLaunchSubject,
+    renew: boolean,
+    wrapped?: Set<string>,
+    attempt?: string,
+  ): Promise<readonly LaunchPart[]> {
+    // Servers handed to this preparation; the running launch's older grants end only after the replacement commits.
     const given = renew ? new Set<string>() : wrapped;
     const live = await this.deps.catalog?.live({
       id: spec.ferret,
@@ -305,6 +313,7 @@ export class McpLaunchParts implements LaunchPartSource {
               url: server.url,
               access: server.names.access,
               ferret: spec.ferret,
+              ...(attempt === undefined ? {} : { attempt }),
             })
           : undefined;
         if (address !== undefined || !renew) given?.add(part.name);
@@ -341,6 +350,7 @@ export class McpLaunchParts implements LaunchPartSource {
               url: server.url,
               access: server.names.access,
               ferret: spec.ferret,
+              ...(attempt === undefined ? {} : { attempt }),
             })
           : undefined;
         if (address !== undefined || !renew) given?.add(entry.subject ?? entry.name);
@@ -384,7 +394,7 @@ export class McpLaunchParts implements LaunchPartSource {
         });
     if (Object.keys(env).length > 0) parts.push({ kind: 'env', env });
     if (renew) await this.deps.bindScreens?.(spec.ferret, screenBindingsOf(parts, items, repoServers));
-    if (renew) this.deps.wrappers?.launched?.(spec.ferret, given ?? new Set());
+    if (renew) this.deps.wrappers?.launched?.(spec.ferret, given ?? new Set(), attempt);
     return parts;
   }
 }
