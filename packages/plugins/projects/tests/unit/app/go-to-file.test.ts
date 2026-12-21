@@ -84,14 +84,14 @@ describe('Go to file', () => {
     expect(calls).toEqual([]);
   });
 
-  it('rests as one “Go to file” entry on a project’s page, which opens that project', () => {
+  it('rests as one “Go to file” entry on a project’s page, which opens its Files tab', () => {
     const { source, navigated } = harness(HERE);
     const [entry, ...rest] = entriesOf(source.list('', {}));
     expect(rest).toEqual([]);
     expect(entry?.label).toBe('Go to file');
     expect(entry?.resting).toBe(true);
     entry?.run();
-    expect(navigated).toEqual([HERE]);
+    expect(navigated).toEqual([`${HERE}?tab=files`]);
   });
 
   it('while typing says it is searching, then lists the daemon’s matches under Files', async () => {
@@ -129,7 +129,7 @@ describe('Go to file', () => {
     source.list('scan', {});
     await nextChange(changes, 0);
     entriesOf(source.list('scan', {}))[0]?.run();
-    expect(await navigatedTo(navigated)).toBe(`${HERE}?find=${encodeURIComponent(SCAN)}`);
+    expect(await navigatedTo(navigated)).toBe(`${HERE}?tab=files&find=${encodeURIComponent(SCAN)}`);
   });
 
   it('a ferret list that cannot be read falls back to the seeded project page, never to nowhere', async () => {
@@ -139,7 +139,7 @@ describe('Go to file', () => {
     source.list('scan', {});
     await nextChange(changes, 0);
     entriesOf(source.list('scan', {}))[0]?.run();
-    expect(await navigatedTo(navigated)).toBe(`${HERE}?find=${encodeURIComponent(SCAN)}`);
+    expect(await navigatedTo(navigated)).toBe(`${HERE}?tab=files&find=${encodeURIComponent(SCAN)}`);
   });
 
   it('a burst of keystrokes is one read, and the earlier text’s files are never listed under the new text', async () => {

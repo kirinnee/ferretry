@@ -159,9 +159,11 @@ const clippedText = async (tab: Page, scope: string): Promise<string[]> =>
     return cut;
   }, scope);
 
+// `dev` is a shell a ferret is using, so its tab carries the in-use dot (role img, "in use") and the tab's name is "dev in use".
+const DEV_TAB = 'dev in use';
 /** Shows a tab by its label: every tab is in the one row, which scrolls sideways, so a press brings it into view. */
 const instanceLabel = (label: string): string =>
-  label === 'Terminals' ? 'dev' : label === 'Browser' ? 'Invoice 88' : label;
+  label === 'Terminals' ? DEV_TAB : label === 'Browser' ? 'Invoice 88' : label;
 const pickTab = async (tab: Page, label: string): Promise<void> => {
   await tab.getByRole('tab', { name: instanceLabel(label), exact: true }).click();
 };
@@ -725,11 +727,11 @@ describe('open instances replace the kind row', () => {
           );
           await ask.locator('[data-close-ask-keep]').click();
           await ask.waitFor({ state: 'detached' });
-          expect(await tab.getByRole('tab', { name: 'dev', exact: true }).count(), 'kept: the tab stays').toBe(1);
+          expect(await tab.getByRole('tab', { name: DEV_TAB, exact: true }).count(), 'kept: the tab stays').toBe(1);
           await tab.getByRole('button', { name: 'Close dev', exact: true }).click();
           await ask.waitFor();
           await ask.locator('[data-close-ask-close]').click();
-          await tab.getByRole('tab', { name: 'dev', exact: true }).waitFor({ state: 'detached' });
+          await tab.getByRole('tab', { name: DEV_TAB, exact: true }).waitFor({ state: 'detached' });
           // An idle shell closes at once, with no question.
           await tab.getByRole('button', { name: 'Close logs', exact: true }).click();
           await tab.getByRole('tab', { name: 'logs', exact: true }).waitFor({ state: 'detached' });

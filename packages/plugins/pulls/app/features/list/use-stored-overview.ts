@@ -1,0 +1,17 @@
+/**
+ * The kept reading of the overview (`overview-store.ts`) as a hook: it holds the store while the page is visible and the
+ * caller is mounted, and draws what the store last read (at once, when it already read). The read is passive unless the
+ * caller is a PR screen (`active`).
+ */
+import { useDocumentVisible } from '@ferretry/app';
+import { useEffect, useSyncExternalStore } from 'react';
+import type { ListClient } from './api.ts';
+import { overviewStoreOf, type ReadMode, type Reading } from './overview-store.ts';
+
+export function useStoredOverview(client: ListClient, mode: ReadMode): { reading: Reading; refresh: () => void } {
+  const store = overviewStoreOf(client);
+  const visible = useDocumentVisible();
+  useEffect(() => (visible ? store.retain(mode) : undefined), [store, visible, mode]);
+  const reading = useSyncExternalStore(store.subscribe, store.snapshot, store.snapshot);
+  return { reading, refresh: store.refresh };
+}

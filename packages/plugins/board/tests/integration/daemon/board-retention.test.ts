@@ -265,6 +265,29 @@ describe('steps are not board cards', () => {
     should(await rig.store.closedCount({ visibility: 'public' })).equal(3);
     should(await rig.store.closedCount({ visibility: 'private' })).equal(40);
   });
+
+  it('should answer the closed count from its own index alone, whatever narrows it', async () => {
+    const rig = await open();
+    await seed(rig, { from: 1, count: 3, visibility: 'public', category: 'closed', closedAt: at(1) });
+    const project = boardTask({ id: 'F1' }).projectId;
+
+    for (const scope of [
+      {},
+      { project },
+      { project, visibility: 'public' as const },
+      { project, ferret: 's1' },
+      { kind: 'bug' as const },
+    ]) {
+      rig.calls.length = 0;
+      await rig.store.closedCount(scope as never);
+      const asked = rig.calls.at(-1) as string;
+      const params = Array.from({ length: asked.split('?').length - 1 }, () => 'x');
+      const plan = await rig.db.read<{ detail: string }>(`EXPLAIN QUERY PLAN ${asked}`, params);
+
+      // COVERING: no row of the table is fetched, so the cost is the live closed tasks' index entries only.
+      should(plan.ok && plan.value.map(row => row.detail).join('\n')).containEql('COVERING INDEX tasks_closed_count');
+    }
+  });
 });
 
 describe('the sweep at scale', () => {

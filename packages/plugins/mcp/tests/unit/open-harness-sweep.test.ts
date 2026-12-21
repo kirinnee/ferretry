@@ -39,6 +39,7 @@ describe('the sessions MCP lists, over the mounted route', () => {
         logins: { current: () => undefined },
         projects: { current: () => undefined },
         runtimes: { current: () => undefined },
+        hostMcp: { current: () => undefined },
       },
       hooks: {} as never,
       kernel: {

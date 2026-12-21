@@ -62,6 +62,8 @@ export const REGISTRY_INSTALL_WARNING_CODES = [
   'possible-secret',
   'code-plugin',
   'unsigned-public-source',
+  /** Publisher-only: prose names a person's folder; installers never receive this warning. */
+  'personal-path',
 ] as const;
 export const RegistryInstallWarningCodeSchema = z.enum(REGISTRY_INSTALL_WARNING_CODES);
 export type RegistryInstallWarningCode = z.infer<typeof RegistryInstallWarningCodeSchema>;

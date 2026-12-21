@@ -1,62 +1,47 @@
-/**
- * A TAP reads one ferret's transcript FILE and hands what it finds to that ferret's tail. It lives in the Tail host, not in
- * the daemon, because a transcript on another machine can only be read there (plan §8 Q3). Nothing here knows a harness: the
- * bytes go to the runtime, whose translator knows the format.
- *
- *   - One pass at a time per tap, and at most ONE more waiting: a burst of file events is one re-read, never a queue (S4: the
- *     hot case writes 40 lines/s; one pass ingests everything written since the last).
- *   - The read starts at the RUNTIME's position FOR THIS FILE, never the tap's own count. An ingest that outlived its deadline
- *     may still have saved its progress, and the tap must not read those bytes twice. A file the runtime never read starts at 0.
- *   - A pass is pinned to the file it began on and to its identity (device and inode): bytes are labelled with the file they
- *     were read from, a read that finishes after the tap moved to another file is thrown away, and a path that now names
- *     another object is read from its start.
- *   - A file shorter than the position was written over from the start: it is read from 0, and the translator says
- *     `source-rotated` because the offset it holds no longer matches.
- *   - A line longer than the chunk is read again with a larger chunk, up to {@link MAX_LINE_BYTES}; past that the tap says it is
- *     `stuck` rather than skip bytes silently.
- */
-import type { Cancel } from '@ferretry/kernel/contract';
-import type { Result } from '@ferretry/std';
+/** Bounded transcript reads, with one pass and one coalesced wake per ferret. */
+import type { Cancel, Clock } from '@ferretry/kernel/contract';
+import { type Result, err, milliseconds } from '@ferretry/std';
 import type { IngestFailure, TailRuntime } from '../../daemon/lib/tail/runtime.ts';
 
-/** The first read of a pass. The host's log answers 256 KiB at most, and a batch is 64 records or 1 MiB (S4, M). */
 export const READ_CHUNK_BYTES = 256 * 1024;
-/** The longest transcript line the tap will assemble (a tool result can be megabytes). */
 export const MAX_LINE_BYTES = 16 * 1024 * 1024;
 
 export interface TranscriptRead {
   readonly bytes: Uint8Array;
-  /** The file's size when it was read. */
   readonly size: number;
-  /** Which object was read (device and inode), from the same open descriptor as the bytes: a replaced file reads differently. */
+  /** Device and inode, from the same descriptor as the bytes. */
   readonly identity: string;
+  /** A stable generation only where the opened object reports its creation time; never the path. */
+  readonly sourceId?: string;
 }
-
-/** Reading a transcript, and being told it changed. The adapter fences the path; the tap never sees a directory. */
 export interface TranscriptFiles {
   read(file: string, from: number, max: number): Promise<Result<TranscriptRead, 'missing' | 'unreadable'>>;
-  /** `wake` is called when the file may have grown. It is a hint: the sweep covers a missed one. */
   watch(file: string, wake: () => void): Cancel;
 }
-
 type TapState = 'idle' | 'missing' | 'waiting' | 'stuck';
-
+type DrainResult = {
+  readonly state: 'complete' | 'incomplete' | 'refused';
+  readonly missing?: true;
+};
+type ReadResult = Awaited<ReturnType<TranscriptFiles['read']>>;
+interface Reading {
+  readonly answer: Promise<ReadResult>;
+}
 export interface Tap {
-  /** Something may have been written: read it. */
   poke(): void;
-  /** The ferret writes another file now (a new session, a rollout). It is read from its start. */
-  follow(file: string): void;
+  /** Drains a snapshot of the old EOF before switching. A failed durable write retains the old file for retry. */
+  follow(file: string): Promise<boolean>;
+  /** Reads the current EOF through the same bounded drain; true only when no bytes remain unread. */
+  drain(): Promise<boolean>;
   state(): TapState;
-  /** Resolves when no pass is running or waiting. */
   settled(): Promise<void>;
   stop(): void;
 }
-
 export interface TapDeps {
   readonly file: string;
   readonly files: TranscriptFiles;
-  readonly runtime: Pick<TailRuntime<never>, 'ingest' | 'position'>;
-  /** An ingest finished, whatever it answered: rows may be committed, so the window takes them. */
+  readonly runtime: Pick<TailRuntime<never>, 'ingest' | 'position' | 'skipping' | 'select'>;
+  readonly clock: Pick<Clock, 'after' | 'sleep' | 'nowMs'>;
   readonly onIngest: () => void;
 }
 
@@ -64,82 +49,166 @@ export function createTap(deps: TapDeps): Tap {
   let file = deps.file;
   let state: TapState = 'idle';
   let running: Promise<void> | undefined;
+  let changing: Promise<boolean> | undefined;
+  let draining: Promise<DrainResult> | undefined;
+  let nextFile: string | undefined;
   let again = false;
   let stopped = false;
-  /** Counts the files this tap has been pointed at: a pass that began under an earlier one is over. */
-  let generation = 0;
-  /** Where the next read starts when it is not the runtime's position: a file written over, or replaced. */
+  /** A switch is under way: only its own bounded drain reads, and a wake waits for what the switch came to. */
+  let parked = false;
+  let woken = false;
   let fromHere: number | undefined;
-  /** Which object the file's path named when it was last read. */
   let seen: string | undefined;
+  let skipping = false;
+  let bound: { ready: Promise<void>; end?: number } | undefined;
+  let expiresAt: number | undefined;
+  let progress = 0;
+  let inspectedThrough = 0;
+  const dataReads = new Map<string, Reading>();
+  const snapshots = new Map<string, Reading>();
+  const pending = new Set<{ file: string; cancel(failure: 'missing' | 'unreadable'): void }>();
   let unwatch: Cancel = deps.files.watch(file, () => poke());
-
   const failed = (error: IngestFailure): TapState => (error.kind === 'translator' ? 'stuck' : 'waiting');
 
+  const read = (target: string, from: number, max: number): ReturnType<TranscriptFiles['read']> => {
+    const reads = max === 0 ? snapshots : dataReads;
+    const held = reads.get(target);
+    if (held !== undefined) return held.answer;
+    const wait = Math.min(10_000, expiresAt === undefined ? 10_000 : expiresAt - deps.clock.nowMs());
+    if (wait <= 0) return Promise.resolve(err('unreadable'));
+    const answer = Promise.withResolvers<ReadResult>();
+    const mine: Reading = { answer: answer.promise };
+    reads.set(target, mine);
+    let done = false;
+    let cancelTimer: Cancel | undefined;
+    const operation = { file: target, cancel: (failure: 'missing' | 'unreadable') => finish(err(failure)) };
+    const finish = (result: Awaited<ReturnType<TranscriptFiles['read']>>): void => {
+      if (done) return;
+      done = true;
+      cancelTimer?.();
+      pending.delete(operation);
+      answer.resolve(result);
+    };
+    const complete = (result: ReadResult): void => {
+      // Only actual I/O completion frees a slot. A deadline answers the tap but cannot launch another read
+      // behind the unanswered one; a superseded source's late cleanup cannot clear its replacement's slot.
+      if (reads.get(target) === mine) reads.delete(target);
+      finish(result);
+    };
+    pending.add(operation);
+    cancelTimer = deps.clock.after(milliseconds(wait), () => finish(err('unreadable')));
+    // The adapter owns and closes its descriptors even when this deadline has already answered the tap.
+    void Promise.resolve()
+      .then(() => deps.files.read(target, from, max))
+      .then(complete, () => complete(err('unreadable')));
+    return answer.promise;
+  };
+
   const pass = async (): Promise<void> => {
-    const mine = generation;
     const target = file;
-    // A stop lets the pass in flight finish (what was read is still committed); being pointed at another file does not.
-    const current = (): boolean => generation === mine;
     let chunk = READ_CHUNK_BYTES;
-    while (!stopped && current()) {
+    while (!stopped) {
+      await bound?.ready;
       const from = fromHere ?? deps.runtime.position(target);
-      const read = await deps.files.read(target, from, chunk);
-      // The tap was pointed elsewhere while this read was out: what it found belongs to a file nobody follows now.
-      if (!current()) return;
-      if (!read.ok) {
-        state = read.error === 'missing' ? 'missing' : 'stuck';
+      const end = bound?.end;
+      if (end !== undefined && from >= end) {
+        state = 'idle';
         return;
       }
-      const { identity } = read.value;
-      if (seen !== undefined && seen !== identity) {
-        // The path names another object than the one this tap was reading: nothing it held applies to it.
+      const resultRead = await read(target, from, end === undefined ? chunk : Math.min(chunk, end - from));
+      await bound?.ready;
+      if (!resultRead.ok) {
+        state = resultRead.error === 'missing' ? 'missing' : 'stuck';
+        return;
+      }
+      const identity = resultRead.value.sourceId ?? `i:${resultRead.value.identity}`;
+      const position = deps.runtime.position(target, identity);
+      if ((seen !== undefined && seen !== identity) || (fromHere === undefined && position !== from)) {
+        fromHere = seen !== undefined && seen !== identity ? 0 : position;
+        skipping = false;
         seen = identity;
-        fromHere = 0;
         continue;
       }
       seen = identity;
-      if (read.value.size < from) {
+      if (resultRead.value.size < from) {
         fromHere = 0;
+        skipping = false;
         continue;
       }
-      const { bytes } = read.value;
+      // A read already in flight when follow began is still the old file's read. Cap it to that switch's EOF.
+      const ceiling = bound?.end;
+      let bytes =
+        ceiling === undefined
+          ? resultRead.value.bytes
+          : resultRead.value.bytes.subarray(0, Math.max(0, ceiling - from));
       if (bytes.length === 0) {
         state = 'idle';
         return;
       }
+      const discard = skipping || (fromHere === undefined && deps.runtime.skipping(target, identity));
+      if (discard) {
+        const newline = bytes.indexOf(10);
+        if (newline >= 0) bytes = bytes.subarray(0, newline + 1);
+      }
       const before = deps.runtime.position(target);
-      const result = await deps.runtime.ingest({ input: { source: 'transcript', bytes, from, file: target } });
+      const result = await deps.runtime.ingest({
+        input: {
+          source: 'transcript',
+          bytes,
+          from,
+          file: target,
+          identity,
+          ...(discard ? { lost: { why: 'line-too-large' as const, bytes: bytes.length } } : {}),
+        },
+      });
       deps.onIngest();
-      // Pointed at another file while this ingest ran: the runtime has its progress, and the new file starts clean.
-      if (!current()) return;
-      // An ingest that timed out may still have saved its progress: once the runtime has moved, its position rules again.
       if (result.ok || deps.runtime.position(target) !== before) fromHere = undefined;
       if (!result.ok) {
         state = failed(result.error);
         return;
       }
+      // Growing reads can assemble a valid line before its first whole-line checkpoint. Only a new extent
+      // renews that idle budget: retrying the same prefix cannot keep a stalled drain alive.
+      const inspectedEnd = from + bytes.length;
+      if (bound !== undefined && (result.value.offset > from || inspectedEnd > inspectedThrough)) {
+        inspectedThrough = Math.max(inspectedThrough, inspectedEnd);
+        progress += 1;
+        expiresAt = deps.clock.nowMs() + 30_000;
+      }
+      if (discard) {
+        if (result.value.offset <= from) {
+          state = 'stuck';
+          return;
+        }
+        skipping = bytes.at(-1) !== 10;
+        chunk = READ_CHUNK_BYTES;
+        continue;
+      }
       if (result.value.offset === from) {
-        // Not one whole line in what was read: a partial last line waits for its newline; a line longer than the chunk grows it.
-        if (bytes.length < chunk) {
+        if (bytes.length < chunk || (ceiling !== undefined && from + bytes.length >= ceiling)) {
           state = 'idle';
           return;
         }
         if (chunk >= MAX_LINE_BYTES) {
-          state = 'stuck';
-          return;
+          skipping = true;
+          chunk = READ_CHUNK_BYTES;
+          continue;
         }
         chunk *= 2;
       }
     }
   };
-
   function poke(): void {
+    if (parked) woken = true;
+    else start();
+  }
+  function start(): void {
     if (stopped) return;
     if (running !== undefined) {
       again = true;
       return;
     }
+    if (dataReads.has(file)) return;
     running = (async () => {
       do {
         again = false;
@@ -149,23 +218,123 @@ export function createTap(deps: TapDeps): Tap {
       running = undefined;
     });
   }
-
-  return {
-    poke,
-    follow: next => {
-      if (next === file) return;
+  const idle = async (): Promise<void> => {
+    while (running !== undefined) await running;
+  };
+  const drain = (): Promise<DrainResult> => {
+    if (draining !== undefined) return draining;
+    inspectedThrough = 0;
+    expiresAt = deps.clock.nowMs() + 30_000;
+    draining = (async (): Promise<DrainResult> => {
+      const target = file;
+      let missing = false;
+      let complete = false;
+      let fixed: TranscriptRead | undefined;
+      for (let attempt = 0; attempt < 3 && !stopped; attempt += 1) {
+        const before = progress;
+        const gate = Promise.withResolvers<void>();
+        bound = { ready: gate.promise };
+        const snapshot = fixed === undefined ? await read(target, 0, 0) : { ok: true as const, value: fixed };
+        if (snapshot.ok && fixed === undefined) {
+          fixed = snapshot.value;
+          const identity = fixed.sourceId ?? `i:${fixed.identity}`;
+          const saved = deps.runtime.position(target, identity);
+          fromHere = fixed.size < saved ? 0 : saved;
+          seen = identity;
+          skipping = fromHere === saved && deps.runtime.skipping(target, identity);
+        }
+        bound.end = snapshot.ok ? snapshot.value.size : deps.runtime.position(target);
+        gate.resolve();
+        if (!snapshot.ok) {
+          if (snapshot.error === 'missing') {
+            for (const operation of pending) if (operation.file === target) operation.cancel('missing');
+            missing = true;
+            break;
+          }
+        } else {
+          start();
+          await idle();
+          if (state === 'idle' || state === 'missing') {
+            missing = state === 'missing';
+            // Read to the end means: the file the snapshot saw, to the snapshot's size, and not inside a line still being set aside.
+            complete =
+              state === 'idle' &&
+              fixed !== undefined &&
+              seen === (fixed.sourceId ?? `i:${fixed.identity}`) &&
+              deps.runtime.position(target, seen) >= fixed.size &&
+              !skipping &&
+              !deps.runtime.skipping(target, seen);
+            break;
+          }
+          if (state === 'waiting') return { state: 'refused' };
+        }
+        if (progress !== before) attempt = -1;
+        // A broken old file gets three attempts, each giving the loop a turn, never an unbounded drain.
+        await deps.clock.sleep(milliseconds(0));
+      }
+      await idle();
+      if (stopped) return { state: 'refused' };
+      return { state: complete ? 'complete' : 'incomplete', ...(missing ? { missing: true as const } : {}) };
+    })().finally(() => {
+      draining = undefined;
+      bound = undefined;
+      expiresAt = undefined;
+    });
+    return draining;
+  };
+  const follow = async (next: string): Promise<boolean> => {
+    // No switch queue: the host serializes attaches. A concurrent retry joins only the same requested switch.
+    if (changing !== undefined) return next === nextFile ? changing : false;
+    if (next === file) return true;
+    nextFile = next;
+    parked = true;
+    changing = (async () => {
+      const drained = await drain();
+      if (drained.state === 'refused' || stopped) return false;
+      // Only a switch abandons an unread suffix. Detach preserves the cursor to resume that same file later.
+      if (drained.state === 'incomplete' && drained.missing !== true) {
+        const result = await deps.runtime.ingest({
+          input: {
+            source: 'transcript',
+            file,
+            from: deps.runtime.position(file),
+            bytes: new Uint8Array(),
+            lost: { why: 'source-unreadable' },
+            ...(seen === undefined ? {} : { identity: seen }),
+          },
+        });
+        deps.onIngest();
+        if (!result.ok) return false;
+      }
+      if (!(await deps.runtime.select(next)).ok) return false;
       unwatch();
       file = next;
-      generation += 1;
       fromHere = undefined;
       seen = undefined;
+      skipping = false;
       state = 'idle';
       unwatch = deps.files.watch(file, () => poke());
-      poke();
-    },
+      woken = true;
+      return true;
+    })().finally(() => {
+      changing = undefined;
+      nextFile = undefined;
+      parked = false;
+      // The new file's first read, or a wake of the old one that waited while a switch was tried and refused.
+      if (woken) start();
+      woken = false;
+    });
+    return changing;
+  };
+  return {
+    poke,
+    follow,
+    drain: async () => (await drain()).state === 'complete',
     state: () => state,
     settled: async () => {
-      while (running !== undefined) await running;
+      await changing;
+      await draining;
+      await idle();
     },
     stop: () => {
       stopped = true;

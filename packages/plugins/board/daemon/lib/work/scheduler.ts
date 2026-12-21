@@ -418,7 +418,7 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
     const as: Held['as'] = card.leaf ? 'helper' : 'lead';
     const at = (): Situation => ({ input, tree, held, paused, reserved, failed: failedIds, keep, rounds });
     if (card.waits !== undefined) {
-      stalled.push({ card: card.id, code: 'lead', why: card.waits });
+      stalled.push({ card: card.id, code: card.waitsCode ?? 'lead', why: card.waits });
       continue;
     }
     let unfit = whyNotFit(card, as, at());

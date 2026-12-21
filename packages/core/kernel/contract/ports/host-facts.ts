@@ -102,6 +102,8 @@ export interface HostFactsPort {
    * when the folder is not there (a first install has no models folder yet) or the host cannot say.
    */
   diskFreeBytes(folder: string): Promise<number | undefined>;
+  /** One statfs snapshot for a ratio: available and total bytes must never come from different samples. */
+  diskSpace(folder: string): Promise<{ readonly freeBytes: number; readonly totalBytes: number } | undefined>;
   /** The launch-guard fact (see {@link HostLaunchGuard}); like every host fact, refused to a plugin without `permissions.hostFacts`. */
   launchGuard(): HostLaunchGuard;
   /** The neutral-launch fact (see {@link HostNeutralLaunch}); like every host fact, refused to a plugin without `permissions.hostFacts`. */

@@ -1,4 +1,4 @@
-import { KEPT_WORDS_MAX_BYTES, TURN_MAX_MS, UNIT_MS, utf8Bytes } from '../../../contract/index.ts';
+import { isStopWordOnly, KEPT_WORDS_MAX_BYTES, TURN_MAX_MS, UNIT_MS, utf8Bytes } from '../../../contract/index.ts';
 import { MIN_SPEECH_MS } from '../engine/spans.ts';
 import { SECOND } from './samples.ts';
 
@@ -99,6 +99,9 @@ export class HeldWords {
     | undefined;
   private proving: { text: string; turn: number } | undefined;
 
+  /** `vouched`: the open turn's stop word is vouched for by a speaker reading (see `holds`). */
+  constructor(private readonly vouched: () => boolean = () => false) {}
+
   /** Whether unfinished words are waiting for the person to carry on. */
   get active(): boolean {
     return this.held !== undefined;
@@ -122,9 +125,9 @@ export class HeldWords {
     return (this.held === undefined || this.held.short) && this.room(words, heard, ending);
   }
 
-  /** Whether these words are to be held again because they read as unfinished. */
+  /** Whether these words are to be held again because they read as unfinished. A vouched stop word with fillers only ("Hold on.", "Stop, uh.") is a stop, never half a sentence: it acts at the turn's end. */
   holds(words: string, heard: number, ending: { readonly muted: boolean; readonly capped: boolean }): boolean {
-    return this.room(words, heard, ending) && looksUnfinished(words);
+    return this.room(words, heard, ending) && looksUnfinished(words) && !(this.vouched() && isStopWordOnly(words));
   }
 
   /** Whether the waiting words are a short turn the lock could not judge (never sent from the hold). */

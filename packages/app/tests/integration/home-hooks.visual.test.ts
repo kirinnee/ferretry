@@ -123,12 +123,15 @@ describe('P3 visible parts', () => {
       const { tab, close } = await open(variant, 'settings');
       try {
         const [column] = await boxes(tab, '[data-case]');
-        const controls = await boxes(tab, '[data-case] [role="radiogroup"] label, [data-case] [role="switch"]');
-        expect(controls.length, 'None + two machines + the switch').toBeGreaterThanOrEqual(4);
+        const controls = await boxes(tab, '[data-case] [data-select-box], [data-case] [role="switch"]');
+        expect(controls.length, 'the machine list and the layout switch').toBe(2);
         for (const control of controls) {
           expect(control.right, 'inside the column').toBeLessThanOrEqual((column?.right ?? 0) + 1);
           if (variant.phone) expect(control.h, 'a 44 px target').toBeGreaterThanOrEqual(43.5);
         }
+        // Four machines with long names are ONE button, never a column of wrapped buttons.
+        const [list] = await boxes(tab, '[data-case] [data-select-box]');
+        expect(list?.h, 'the machine list stays one line high').toBeLessThanOrEqual(60);
         expect(await tab.textContent('[data-case]')).toContain('None chosen');
       } finally {
         await close();
