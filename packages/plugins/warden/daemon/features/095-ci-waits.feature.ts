@@ -33,6 +33,7 @@ function register({
     pulls: async () => (host.pulls?.() === undefined ? undefined : await openPulls(host.board())),
     ciRuns: ciRunsOf(() => host.pulls?.()),
     lead: async request => await late.leadTeller.tell(request),
+    reopen: async (sessionId, causeKey) => await late.leadTeller.reopen(sessionId, 'ci_wait', causeKey),
     // The ferret holding a conflicting pull request is typed to merge the base: never into a screen a person holds, never kept waiting.
     builder: builderSender(conversation, ladderHeld),
     memory: new StateMachineMembers(kernel.state, CI_WAITS_REF),

@@ -82,6 +82,8 @@ interface LeadToldRecord {
   readonly read?: true;
   /** The lead that was told and never read it: this report fell back to the owner's quiet notice because of that. */
   readonly unreadBy?: string;
+  /** The report was dropped at delivery (what it said was no longer true, or could not be read): its cause may be told afresh. */
+  readonly dropped?: true;
   readonly payload?: LeadPayload;
 }
 
@@ -98,6 +100,13 @@ export function parseLeadToldMemory(raw: unknown): LeadToldMemory {
     if (!isRecord(entry) || typeof entry.at !== 'string') continue;
     if (entry.to !== 'lead' && entry.to !== 'owner' && entry.to !== 'unsent') continue;
     const p = entry.payload;
+    // 4044 stored a base report's `still` with no `kind`: that shape is a base report.
+    const still =
+      isRecord(p) && isRecord(p.still) && p.still.kind === undefined && typeof p.still.check === 'string'
+        ? { ...p.still, kind: 'base' }
+        : isRecord(p)
+          ? p.still
+          : undefined;
     const payload =
       isRecord(p) &&
       ['sessionId', 'message', 'subject', 'why', 'sourceRef', 'anomalyKind'].every(
@@ -105,9 +114,9 @@ export function parseLeadToldMemory(raw: unknown): LeadToldMemory {
       ) &&
       typeof p.unresolved === 'boolean' &&
       (p.from === undefined || typeof p.from === 'string') &&
-      (p.still === undefined || isStill(p.still)) &&
+      (still === undefined || isStill(still)) &&
       (p.sendId === undefined || typeof p.sendId === 'string')
-        ? (p as unknown as LeadPayload)
+        ? ({ ...p, ...(still === undefined ? {} : { still }) } as unknown as LeadPayload)
         : undefined;
     memory[key] = {
       at: entry.at,
@@ -115,6 +124,7 @@ export function parseLeadToldMemory(raw: unknown): LeadToldMemory {
       ...(typeof entry.lead === 'string' ? { lead: entry.lead } : {}),
       ...(entry.pending === true ? { pending: true } : {}),
       ...(entry.read === true ? { read: true } : {}),
+      ...(entry.dropped === true ? { dropped: true } : {}),
       ...(typeof entry.tries === 'number' && Number.isFinite(entry.tries) ? { tries: entry.tries } : {}),
       ...(typeof entry.last === 'string' ? { last: entry.last } : {}),
       ...(typeof entry.unreadBy === 'string' ? { unreadBy: entry.unreadBy } : {}),
@@ -414,6 +424,22 @@ export class WardenLeadTeller {
     }
   }
 
+  /**
+   * A report of this cause that was DROPPED at delivery is taken out, so the cause can be told afresh: `true` when there was one.
+   * Pending, delivered and unknown causes are left alone (`false`). Never throws.
+   */
+  async reopen(sessionId: string, kind: LeadCause['kind'], causeKey: string): Promise<boolean> {
+    const key = leadReportKey(sessionId, kind, wordOf(causeKey));
+    const run = this.chain.then(async () => {
+      const { [key]: record, ...rest } = parseLeadToldMemory(await this.ports.memory.read());
+      if (record?.dropped !== true || record.pending === true) return false;
+      await this.ports.memory.write(rest);
+      return true;
+    });
+    this.chain = run.catch(() => undefined);
+    return await run.catch(() => false);
+  }
+
   /** Drain at most eight reports; a slow recipient never holds the recording lock or a remedy. */
   async reconcile(): Promise<void> {
     if (this.draining) return;
@@ -430,7 +456,16 @@ export class WardenLeadTeller {
           let memory = pruneLeadTold(parseLeadToldMemory(await this.ports.memory.read()), this.ports.nowMs());
           const record = memory[key];
           const payload = record?.payload;
-          if (record === undefined || payload === undefined) return;
+          if (record === undefined) return;
+          if (payload === undefined) {
+            // A pending row this code cannot read could never be delivered and would be skipped by every drain: dropped, and said so.
+            if (record.pending === true) {
+              const { [key]: _gone, ...rest } = memory;
+              await this.ports.memory.write(rest);
+              this.ports.journal.record('fleet.warden_lead_dropped', { why: 'undecodable' });
+            }
+            return;
+          }
           const child = fleet.find(session => session.config.id === payload.sessionId);
           const resolved =
             child === undefined
@@ -574,7 +609,7 @@ export class WardenLeadTeller {
           sessionId: payload.sessionId,
           anomalyKind: payload.anomalyKind,
         });
-        await remember({ at, to: 'unsent', payload: { ...payload, unresolved: false } });
+        await remember({ at, to: 'unsent', dropped: true, payload: { ...payload, unresolved: false } });
         return 'unsent';
       }
       if (!(await remember({ at, to: 'lead', lead, pending: true, ...attempts, payload }))) return 'unsent';

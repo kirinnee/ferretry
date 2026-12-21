@@ -46,6 +46,8 @@ interface Options {
   readonly baseGreenAfter?: number;
   /** After this many reads of a pull request it answers clean (the conflict was resolved meanwhile). */
   readonly prCleanAfter?: number;
+  /** The Nth read of the pull request answers `unknown` (a read cut short at delivery). */
+  readonly prUnknownAt?: number;
   /** The lead's screen is one a person holds. */
   readonly held?: boolean;
   /** The ferret holding the pull request has stopped. */
@@ -89,6 +91,7 @@ function world(options: Options) {
       const answer = await ci.port.ciRuns(...args);
       if ('pr' in args[2]) {
         prReads += 1;
+        if (prReads === options.prUnknownAt) return { kind: 'unknown' as const, why: 'paused' };
         return options.prCleanAfter !== undefined && prReads > options.prCleanAfter
           ? { kind: 'read' as const, sha: SHA, checks: [], pull: { mergeState: 'clean' as const, seen: false } }
           : answer;
@@ -307,6 +310,18 @@ describe('a conflict that stops CI', () => {
 
     should(await mine(w, 'worker')).eql([]);
     should(await mine(w, 'boss')).eql([]);
+    should(await w.owner()).eql([]);
+  });
+
+  it('should tell the lead again when its first report was dropped at delivery by a read that did not answer', async () => {
+    const w = world({ answers, ended: true, prUnknownAt: 2 });
+
+    await w.pass(30 * 60);
+    w.restart();
+    await w.pass(30 * 60);
+
+    should(await mine(w, 'worker')).eql([]);
+    should(await mine(w, 'boss')).have.length(1);
     should(await w.owner()).eql([]);
   });
 

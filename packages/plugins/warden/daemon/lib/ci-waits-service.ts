@@ -56,6 +56,11 @@ export interface CiWaitsPorts {
   ciRuns(pull: CiPull, target: CiRunsTarget): Promise<CiRunsRead>;
   readonly lead: TellLead;
   /**
+   * Take out the lead's report of this conflict when it was DROPPED at delivery (stale, unread, the builder live again): `true`
+   * when there was one, so the episode may be told afresh. A report still waiting or already delivered stays: `false`. Never throws.
+   */
+  reopen(sessionId: string, causeKey: string): Promise<boolean>;
+  /**
    * Type `message` to the ferret, under an id of the episode: `sent` once it was typed, `held` while a person holds its screen
    * or when it was taken back untyped (a fresh read next look, under a new id), `refused` when the Mailbox said nothing was
    * typed, `unsure` when it may have been typed or may still be (the Mailbox's unconfirmed send, a notice that cannot be taken
@@ -140,6 +145,8 @@ export class WardenCiWaits {
         const conflict = conflictKey(repoOf(pull), pull.number, answer);
         if (conflict !== undefined) {
           live.add(conflict);
+          // Told means DELIVERED: a report the teller dropped at drain leaves the episode untold, so the current conflict is told afresh.
+          if (told.has(conflict) && (await this.ports.reopen(pull.holder, conflict))) await forget(conflict);
           if (!told.has(conflict) && (!running || config.mayNudge)) {
             // Written down BEFORE a recipient is chosen or anything is sent: a restart that lost the memory after a send would
             // otherwise tell the OTHER recipient (the builder, then its lead once it stopped) of the same episode, and the

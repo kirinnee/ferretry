@@ -73,6 +73,9 @@ function world(options: Options = {}) {
   const told: LeadRequest[] = [];
   const journal: { type: string; data: Readonly<Record<string, unknown>> }[] = [];
   const asked: string[] = [];
+  /** The cause keys of lead reports the teller dropped at delivery. */
+  const dropped = new Set<string>();
+  let replaced: Readonly<Record<string, CiRunsRead | 'throws'>> | undefined;
   const typed: { id: string; message: string; sendId: string }[] = [];
   /** What the memory held at the instant a notice was handed to a recipient, builder or lead. */
   const storedWhenSent: (readonly string[])[] = [];
@@ -83,7 +86,7 @@ function world(options: Options = {}) {
     ciRuns: async (_pull: CiPull, target: CiRunsTarget) => {
       const key = 'pr' in target ? `pr:${target.pr}` : `branch:${'branch' in target ? target.branch : ''}`;
       asked.push(key);
-      const answer = options.reads?.[key] ?? UNKNOWN;
+      const answer = (replaced ?? options.reads)?.[key] ?? UNKNOWN;
       if (answer === 'throws') throw new Error('network');
       return answer;
     },
@@ -92,6 +95,7 @@ function world(options: Options = {}) {
       storedWhenSent.push(stored.told ?? []);
       return options.outcome ?? 'pending';
     },
+    reopen: async (_sessionId, causeKey) => dropped.delete(causeKey),
     builder: async (id, message, sendId) => {
       typed.push({ id, message, sendId });
       storedWhenSent.push(stored.told ?? []);
@@ -113,6 +117,10 @@ function world(options: Options = {}) {
     look: async () => await new WardenCiWaits(ports).look(),
     told,
     typed,
+    drop: (causeKey: string) => dropped.add(causeKey),
+    setReads: (reads: Readonly<Record<string, CiRunsRead | 'throws'>>) => {
+      replaced = reads;
+    },
     storedWhenSent,
     journal,
     asked,
@@ -860,6 +868,56 @@ describe('a conflict that stops CI', () => {
       sendId: ciSendId(KEY),
       cause: { kind: 'ci_wait', why: { code: 'conflict', pr: 'https://github.com/o/r/pull/7', base: 'main' } },
     });
+  });
+
+  it('should tell the lead again, of the CURRENT conflict, when its report was dropped at delivery: told means delivered', async () => {
+    // Retargeted to a second conflicting base on the same head before the drain.
+    const retargeted = world({ fleet: stopped, reads: conflicting() });
+    await retargeted.look();
+    retargeted.drop(KEY);
+    retargeted.setReads(conflicting({ base: 'develop' }));
+    await retargeted.look();
+    await retargeted.look();
+
+    should(retargeted.told.map(request => request.still)).containDeep([{ base: 'main' }, { base: 'develop' }]);
+    should(retargeted.told).have.length(2);
+    should(retargeted.stored().told).eql([KEY]);
+  });
+
+  it('should tell the lead again when the drop was an unknown read at delivery, even after a restart', async () => {
+    const first = world({ fleet: stopped, reads: conflicting() });
+    await first.look();
+    first.drop(KEY);
+    const afterRestart = world({ fleet: stopped, reads: conflicting(), memory: first.stored() });
+    afterRestart.drop(KEY);
+
+    await afterRestart.look();
+
+    should(afterRestart.told).have.length(1);
+  });
+
+  it('should type the builder that resumed before the drain, instead of the lead whose report was dropped', async () => {
+    const w = world({ fleet: stopped, reads: conflicting() });
+    await w.look();
+    w.drop(KEY);
+    const resumed = world({ reads: conflicting(), memory: w.stored() });
+    resumed.drop(KEY);
+
+    await resumed.look();
+    await resumed.look();
+
+    should(resumed.told).eql([]);
+    should(resumed.typed).have.length(1);
+  });
+
+  it('should keep an episode told while its report waits or was delivered: only a dropped report is told again', async () => {
+    const w = world({ fleet: stopped, reads: conflicting() });
+
+    await w.look();
+    await w.look();
+    await w.look();
+
+    should(w.told).have.length(1);
   });
 
   it('should tell one episode under ONE id, whichever route tells it: the builder typed, or the lead after the builder stopped', async () => {

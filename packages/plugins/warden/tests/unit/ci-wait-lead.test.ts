@@ -87,6 +87,11 @@ function teller(fleet: readonly WardenSessionView[], nudgeFails = false, still: 
     tell: async (request: Partial<LeadRequest> = {}) =>
       await instance.tell({ sessionId: 'child', cause: HUNG, causeKey: 'hung|o/r#7|a|integration', ...request }),
     reconcile: async () => await instance.reconcile(),
+    reopen: async (causeKey = 'hung|o/r#7|a|integration') => await instance.reopen('child', 'ci_wait', causeKey),
+    seed: (memory: unknown) => {
+      stored = memory;
+    },
+    stored: () => stored,
     nudges,
     notes,
     journal,
@@ -315,5 +320,82 @@ describe('a CI report that must still be true when it is delivered', () => {
     should(
       parseLeadToldMemory({ k: { ...named.k, payload: { ...named.k.payload, sendId: 1 } } }).k?.payload,
     ).be.undefined();
+  });
+});
+
+describe('a report that was dropped, and a row that cannot be read', () => {
+  const conflict = (cause: Partial<LeadRequest> = {}) => ({
+    cause: HUNG,
+    causeKey: 'conflict|o/r#7|a',
+    still: CONFLICT,
+    ...cause,
+  });
+
+  it('should mark a dropped report, and let its cause be told afresh once it is taken out; a waiting or delivered one stays', async () => {
+    const t = teller([view('child', 'boss'), view('boss')], false, false);
+    await t.tell(conflict());
+    should(await t.reopen('conflict|o/r#7|a')).be.false(); // still waiting for the drain
+    await t.reconcile();
+    should(t.records()[0]?.dropped).be.true();
+
+    should(await t.reopen('conflict|o/r#7|a')).be.true();
+    should(t.records()).eql([]);
+    should(await t.reopen('conflict|o/r#7|a')).be.false();
+    should(await t.tell(conflict())).equal('pending');
+    should(t.records()[0]?.dropped).be.undefined();
+
+    const delivered = teller([view('child', 'boss'), view('boss')], false, true);
+    await delivered.tell(conflict());
+    await delivered.reconcile();
+    should(await delivered.reopen('conflict|o/r#7|a')).be.false();
+    should(delivered.nudges).have.length(1);
+  });
+
+  it('should answer a reopen that cannot read the memory with no', async () => {
+    const t = teller([view('child', 'boss'), view('boss')], false, true);
+    t.seed(undefined);
+    should(await t.reopen()).be.false();
+  });
+
+  it('should read a base report stored with no kind (4044) as a base report, and send it', async () => {
+    const { kind: _kind, ...untagged } = STILL;
+    const t = teller([view('child', 'boss'), view('boss')], false, true);
+    t.seed({
+      k: {
+        at: '2026-12-21T18:00:00.000Z',
+        to: 'unsent',
+        pending: true,
+        payload: {
+          sessionId: 'child',
+          message: 'm',
+          subject: 's',
+          why: 'w',
+          sourceRef: 'r',
+          anomalyKind: 'lead_ci_wait',
+          unresolved: false,
+          still: untagged,
+        },
+      },
+    });
+
+    await t.reconcile();
+
+    should(t.nudges.map(sent => sent.lead)).eql(['boss']);
+    should(t.records()[0]?.payload?.still).eql(STILL);
+  });
+
+  it('should drop, and say so, a pending row it cannot read, so no drain skips it again', async () => {
+    const t = teller([view('child', 'boss'), view('boss')], false, true);
+    t.seed({
+      bad: { at: '2026-12-21T18:00:00.000Z', to: 'unsent', pending: true, payload: { sessionId: 1 } },
+      settled: { at: '2026-12-21T18:00:00.000Z', to: 'unsent', payload: { sessionId: 1 } },
+    });
+
+    await t.reconcile();
+
+    should(Object.keys(t.stored() as object)).eql(['settled']);
+    should(t.journal).eql(['fleet.warden_lead_dropped']);
+    await t.reconcile();
+    should(t.journal).have.length(1);
   });
 });
