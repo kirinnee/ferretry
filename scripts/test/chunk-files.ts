@@ -24,10 +24,37 @@ if (!Number.isInteger(max) || max < 1) {
   process.exit(2);
 }
 
+const ferretsTests = 'packages/core/ferrets/tests/integration/';
+
+/**
+ * `packages/core/ferrets` is the one package split INSIDE (measured on the test servers with `/usr/bin/time -v`, every
+ * file loaded in ONE process peaked at 5.4 GB on CI: the heap is not given back between files, so it grows with the
+ * file count, and a 16 GB runner that also runs other groups killed it, exit 137, in trains 14 and 15). Each unit
+ * below is what the coverage ledger needs together (it judges an `adapters/` file only when ONE chunk covers it to
+ * 100%); a file in no unit of its own covers no adapter by itself, so it may sit in any chunk:
+ *  - `daemon/session/**` and the files straight under `daemon/` are one unit: `storage/session-storage.ts` and
+ *    `storage/keyed-serial-executor.ts` reach 100% only with both (80 files, 2.4 GB measured);
+ *  - the other `daemon/<dir>/` folders (moves, worktrees, git, causes, ...) are one unit with the exception below;
+ *  - `daemon/ferrets/` and `app/` (the Chromium tests) cover no adapter that another unit does not: one file each;
+ *  - cli, tail, contract and the files at the root are one unit (they cover the cli and tail adapters).
+ */
+const ferretsUnitOf = (path: string): string | undefined => {
+  if (!path.startsWith(ferretsTests)) return undefined;
+  const rest = path.slice(ferretsTests.length);
+  if (rest.startsWith('app/') || rest.startsWith('daemon/ferrets/')) return path;
+  if (!rest.startsWith('daemon/')) return 'packages/core/ferrets/tests/integration/rest';
+  const inDaemon = rest.slice('daemon/'.length);
+  if (inDaemon.startsWith('session/') || !inDaemon.includes('/'))
+    return 'packages/core/ferrets/tests/integration/daemon/session';
+  return 'packages/core/ferrets/tests/integration/daemon/adapters';
+};
+
 /** The unit a chunk keeps whole: `packages/<core|plugins>/<name>`, `packages/<name>`, or the file itself for the app. */
 const unitOf = (file: string): string => {
   const path = file.replace(/^\.\//u, '');
   if (path.startsWith('packages/app/')) return path;
+  const ferrets = ferretsUnitOf(path);
+  if (ferrets !== undefined) return ferrets;
   return /^(packages\/(?:core|plugins)\/[^/]+|packages\/[^/]+)\//u.exec(path)?.[1] ?? path;
 };
 

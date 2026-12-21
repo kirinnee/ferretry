@@ -44,6 +44,25 @@ describe('chunk-files: fresh processes of at most N files, packages kept whole',
     expect(chunks.map(files => files.length)).toEqual([3, 3, 1]);
   });
 
+  it('splits packages/core/ferrets into units the ledger can still judge, never cutting the session unit', () => {
+    const t = './packages/core/ferrets/tests/integration';
+    const session = [...many(`${t}/daemon/session`, 30), ...many(`${t}/daemon`, 12)];
+    const adapters = [...many(`${t}/daemon/worktrees`, 5), ...many(`${t}/daemon/moves`, 3)];
+    const rest = [...many(`${t}/tail`, 2), ...many(`${t}/cli`, 2), ...many(t, 2)];
+    const free = [...many(`${t}/app`, 6), ...many(`${t}/daemon/ferrets`, 6)];
+    const { chunks } = chunk('20', [...session, ...adapters, ...rest, ...free]);
+    const chunkOf = (file: string) => chunks.findIndex(files => files.includes(file));
+    // The session unit (and the files straight under daemon/) shares one chunk: 42 files, past N.
+    expect(new Set(session.map(chunkOf)).size).toBe(1);
+    expect(chunks[chunkOf(session[0] as string)]).toHaveLength(42);
+    // The other daemon folders, and cli + tail + root, are one unit each.
+    expect(new Set(adapters.map(chunkOf)).size).toBe(1);
+    expect(new Set(rest.map(chunkOf)).size).toBe(1);
+    // app/ and daemon/ferrets/ cover no adapter alone, so they fill chunks file by file and may be cut anywhere.
+    expect(chunks.flat()).toHaveLength(session.length + adapters.length + rest.length + free.length);
+    expect(Math.max(...chunks.map(files => files.length))).toBe(42);
+  });
+
   it('gives every file exactly one chunk, the same on every run', () => {
     const files = [...many('./packages/app/tests/integration', 5), ...many('./packages/cli/tests/integration', 4)];
     const first = chunk('4', files.toReversed());
