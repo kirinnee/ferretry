@@ -9,7 +9,7 @@ function accounts(html: string): readonly number[] | undefined {
   try {
     window.document.body.innerHTML = html;
     for (const element of window.document.querySelectorAll('*'))
-      element.getBoundingClientRect = () => ({ width: 10, height: 10 }) as DOMRect;
+      element.getBoundingClientRect = () => new window.DOMRect(0, 0, 10, 10);
     const run = new Function('document', 'location', 'getComputedStyle', `return (${loginEvidenceSource(['octo'])})()`);
     return recogniseLogin(run(window.document, window.location, window.getComputedStyle.bind(window)))?.accounts;
   } finally {
