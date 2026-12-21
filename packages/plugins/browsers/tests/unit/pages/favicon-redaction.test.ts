@@ -37,6 +37,22 @@ describe('an icon the redaction would change', () => {
   });
 });
 
+describe('a fallback reason the redaction would change', () => {
+  it('is left out by the string walk like an icon, and a reason it leaves alone stays', () => {
+    const mask = (text: string): string => text.split('unavailable').join('***********');
+    const walked = mapStrings(
+      {
+        pages: [
+          { title: 'a', faviconWhy: 'unavailable' },
+          { title: 'b', faviconWhy: 'none' },
+        ],
+      },
+      mask,
+    );
+    expect(walked).toEqual({ pages: [{ title: 'a' }, { title: 'b', faviconWhy: 'none' }] } as never);
+  });
+});
+
 describe('the status route with an icon that carries a redacted string', () => {
   const OWNS_EVERY_PAGE: FerretBrowserGuard = {
     check: async () => undefined,
@@ -44,7 +60,8 @@ describe('the status route with an icon that carries a redacted string', () => {
   };
 
   let pageIds = { plain: '', hostile: '' };
-  async function routes() {
+  /** `hostileFields` is what the second page's reading carries; `secret` is the one value the redaction knows. */
+  async function routes(secret: string, hostileFields: Record<string, string>) {
     const tabs = new Tabs();
     const clock = { at: Date.parse('2026-12-21T10:00:00.000Z') };
     const protection = protectionWindows({
@@ -71,35 +88,41 @@ describe('the status route with an icon that carries a redacted string', () => {
       page.id === first.id
         ? { ...page, title: 'Plain page', favicon: ICON_PLAIN }
         : page.id === second.id
-          ? { ...page, title: 'Hostile page', favicon: ICON_WITH_SECRET }
+          ? { ...page, title: 'Hostile page', ...hostileFields }
           : page,
     );
     pageIds = { plain: first.id, hostile: second.id };
     const kernel = {
       ...browserKernel().kernel,
-      redaction: withAddressRule(slicedRedaction(SECRET, { sync: [], sliced: [] })),
+      redaction: withAddressRule(slicedRedaction(secret, { sync: [], sliced: [] })),
     } as never;
     return pageRoutes(kernel, {} as never, browser, OWNS_EVERY_PAGE, protection);
   }
 
-  for (const kind of ['agent', 'host'] as const)
-    it(`answers a ${kind} a status the app can read: the page keeps its title and address and loses only its picture`, async () => {
-      const handlers = await routes();
-      const { call } = callOf({ method: 'GET', path: '/v1/ferrets/s1/browser', kind });
-      (call as { params: unknown }).params = new Map([['ferretId', 's1']]);
+  for (const [what, secret, hostileFields] of [
+    ['an icon', SECRET, { favicon: ICON_WITH_SECRET }],
+    // A saved secret that happens to equal a reason word: the mask rewrites it, and the schema allows four exact words.
+    ['a reason', 'unavailable', { faviconWhy: 'unavailable' }],
+  ] as const)
+    for (const kind of ['agent', 'host'] as const)
+      it(`answers a ${kind} a status the app can read when ${what} would be masked: the page keeps its title and address and loses only that`, async () => {
+        const handlers = await routes(secret, hostileFields);
+        const { call } = callOf({ method: 'GET', path: '/v1/ferrets/s1/browser', kind });
+        (call as { params: unknown }).params = new Map([['ferretId', 's1']]);
 
-      const answer = await handlers['GET /v1/ferrets/:ferretId/browser'](call);
+        const answer = await handlers['GET /v1/ferrets/:ferretId/browser'](call);
 
-      const raw = (answer as { body?: unknown }).body ?? answer;
-      const body = typeof raw === 'string' ? raw : JSON.stringify(raw);
-      const parsed = BrowserStatusSchema.safeParse(JSON.parse(body));
-      expect(parsed.success ? 'readable' : JSON.stringify(parsed.error.issues).slice(0, 400)).toBe('readable');
-      const pages = parsed.success && 'pages' in parsed.data ? parsed.data.pages : [];
-      const hostile = pages.find(item => item.id === pageIds.hostile);
-      expect(hostile?.title).toBe('Hostile page');
-      expect(hostile?.favicon).toBeUndefined();
-      expect(body).not.toContain(SECRET);
-      // The person keeps the other page's picture; a ferret never had pictures at all.
-      expect(pages.find(item => item.id === pageIds.plain)?.favicon).toBe(kind === 'host' ? ICON_PLAIN : undefined);
-    });
+        const raw = (answer as { body?: unknown }).body ?? answer;
+        const body = typeof raw === 'string' ? raw : JSON.stringify(raw);
+        const parsed = BrowserStatusSchema.safeParse(JSON.parse(body));
+        expect(parsed.success ? 'readable' : JSON.stringify(parsed.error.issues).slice(0, 400)).toBe('readable');
+        const pages = parsed.success && 'pages' in parsed.data ? parsed.data.pages : [];
+        const hostile = pages.find(item => item.id === pageIds.hostile);
+        expect(hostile?.title).toBe('Hostile page');
+        expect(hostile?.favicon).toBeUndefined();
+        expect(hostile?.faviconWhy).toBeUndefined();
+        expect(body).not.toContain(SECRET);
+        // The person keeps the other page's picture; a ferret never had pictures at all.
+        expect(pages.find(item => item.id === pageIds.plain)?.favicon).toBe(kind === 'host' ? ICON_PLAIN : undefined);
+      });
 });
