@@ -14,6 +14,7 @@ const CODE_READING = { ...NEED, evidence: [{ kind: 'code-reading', detail: 'look
 
 const verbs = (r: Rig) =>
   new RoundsService({
+    nowMs: () => Date.now(),
     store: r.rounds,
     authority: new RoundAuthority({
       roleOf: (task, round, ferret) => r.rounds.roleOf(task, round, ferret),

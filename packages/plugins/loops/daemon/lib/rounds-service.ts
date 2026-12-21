@@ -27,7 +27,7 @@ export interface RoundsServiceDeps {
   readonly store: RoundStore;
   readonly authority: RoundAuthority;
   /** The clock a design answer is held to its deadline by. */
-  readonly nowMs?: () => number;
+  readonly nowMs: () => number;
 }
 
 /** Finding ids in number order (fnd-9 before fnd-10). */
@@ -201,7 +201,7 @@ export class RoundsService {
         { caller: callerKey(caller), requestId },
         { task, generation: round.generation, round: round.n, ferret: callerKey(caller) },
         request,
-        (this.deps.nowMs ?? Date.now)(),
+        this.deps.nowMs(),
       );
       if (!landed)
         throw conflict(
