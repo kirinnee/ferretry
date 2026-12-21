@@ -26,6 +26,7 @@ import {
   type RequestSummary,
   type StoredRequest,
   StoredRequestSchema,
+  currentAction,
   expiryOf,
   ferretExpiry,
   actorOf,
@@ -225,11 +226,11 @@ export class RequestsService {
     if ('problem' in written) throw new AskRefusedError(written.problem, 'invalid');
     // The normalised Request meets the same round and expiry rules a NEW one does (the first round's action), so a raise that would
     // be refused as a new Request is never accepted as a join of an existing one.
-    const action = parsed.agenda.rounds.at(-1)?.action;
-    const unfit =
-      action === undefined
-        ? undefined
-        : requestProblem({ ...request, expiresAt: written.expiresAt }, action, this.deps.clock.now());
+    const unfit = requestProblem(
+      { ...request, expiresAt: written.expiresAt },
+      currentAction(parsed.agenda.rounds),
+      this.deps.clock.now(),
+    );
     if (unfit !== undefined) throw new AskRefusedError(unfit, 'invalid');
     const found = await this.#joinable(request.problemKey, who.raisedBy === 'agent' ? 'any' : 'part', who);
     if (found === undefined) {
