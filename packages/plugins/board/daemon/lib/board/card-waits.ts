@@ -10,7 +10,7 @@ export function cardWaits(snapshot: {
   readonly laneSets: LaneSets;
   readonly quarantined: readonly unknown[];
 }): readonly CardWait[] {
-  if (snapshot.quarantined.length > 0) throw new BoardUnavailableError('wait snapshot has quarantined cards');
+  if (snapshot.quarantined.length > 0) throw new BoardUnavailableError('wait snapshot has quarantined tasks');
   const byId = new Map(snapshot.views.map(card => [JSON.stringify([card.machineId, card.id]), card]));
   const waits: CardWait[] = [];
   for (const card of snapshot.views) {

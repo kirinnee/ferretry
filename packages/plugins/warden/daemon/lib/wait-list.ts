@@ -18,6 +18,7 @@ export interface WaitNotice {
   readonly message: string;
 }
 
+// read-scoped: none — answers a yes or no about a ferret's state; it reads and shows no text
 export const waitLive = (ferret: WardenSessionView): boolean =>
   ferret.hasLiveMonitor && ferret.state.status === 'running' && ferret.state.finishedAt === undefined;
 
@@ -36,6 +37,7 @@ function leads(id: string, fleet: ReadonlyMap<string, WardenSessionView>): reado
 }
 
 /** A strongly connected group is one loop notice, naming every internal wait, even for overlapping cycles. */
+// read-scoped: none — groups wait ids; it reads and shows no text
 export function waitLoops(waits: readonly FerretWait[]): readonly (readonly FerretWait[])[] {
   const nodes = [...new Set(waits.map(wait => wait.from))].sort();
   const adjacency = new Map(nodes.map(id => [id, waits.filter(wait => wait.from === id).map(wait => wait.to)]));
@@ -63,7 +65,11 @@ export function waitLoops(waits: readonly FerretWait[]): readonly (readonly Ferr
   return groups;
 }
 
-/** Pure deadlines and loop routing. An absent live autonomous recipient means nobody is told. */
+/**
+ * Pure deadlines and loop routing. An absent live autonomous recipient means nobody is told.
+ * Its sentences name ferrets and tasks by id only, and the service masks every one before it is sent or logged.
+ */
+// read-scoped: none — builds sentences from ids alone; WardenWaitList masks each through the redactor before delivery
 export function waitNotices(
   waits: readonly FerretWait[],
   sessions: readonly WardenSessionView[],
