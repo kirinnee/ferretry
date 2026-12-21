@@ -5,6 +5,7 @@
  */
 
 import { type TaskView, formatTaskRef } from '../../../contract/index.ts';
+import { prHistory } from '../../../contract/pr-selection.ts';
 import { type ProseTerm, WorkProse } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import { ExternalLink, GitBranch } from 'lucide-react';
@@ -320,7 +321,7 @@ export function LinksSection({
   readonly repoOrder?: readonly string[];
 }) {
   const { branch, docs } = task.links;
-  const prs = prsInMergeOrder(task.links.prs, repoOrder);
+  const prs = prsInMergeOrder(prHistory(task), repoOrder);
   const setLine = prSetLine(prs);
   const empty = prs.length === 0 && branch === null && docs.length === 0 && task.shippedIn === null;
   if (empty) return <p className="fy-board-detail__quiet">No PR, branch or doc linked yet.</p>;

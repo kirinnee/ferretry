@@ -8,14 +8,15 @@ import type { AsksStore } from './asks-store.ts';
  * the tie-break the index already carries, so it is one ordered index walk with no sort. One statement per closed state; the
  * adapter merges the two oldest-first pages.
  */
-export const DUE_ARCHIVE_SQL = `SELECT id, closed_at AS at FROM asks WHERE state = ? AND closed_at <= ? ORDER BY closed_at, id LIMIT ?`;
+export const DUE_ARCHIVE_SQL = `SELECT id, closed_at AS at, version FROM asks WHERE state = ? AND closed_at <= ? ORDER BY closed_at, id LIMIT ?`;
 
 /** One archive: the state guard (only a closed ask moves), then every version but the last goes. */
-const ARCHIVE_STATEMENTS = (id: number) =>
+const ARCHIVE_STATEMENTS = (id: number, version: number) =>
   [
     {
-      sql: "UPDATE asks SET state = 'archived', version = version + 1 WHERE id = ? AND state IN ('answered', 'dismissed')",
-      params: [id],
+      // The version the job listed it at: an ask that moved on since (an agenda whose thread went on and was answered again) changes nothing.
+      sql: "UPDATE asks SET state = 'archived', version = version + 1 WHERE id = ? AND state IN ('answered', 'dismissed') AND version = ?",
+      params: [id, version],
       expectChanges: 1,
     },
     {
@@ -34,20 +35,26 @@ export class AsksRetentionDb implements AsksRetentionStore {
   async dueToArchive(
     closedBy: string,
     limit: number,
-  ): Promise<readonly { readonly id: string; readonly at: string }[]> {
+  ): Promise<readonly { readonly id: string; readonly at: string; readonly version: number }[]> {
     const pages = await Promise.all(
       (['answered', 'dismissed'] as const).map(async state =>
-        unwrap(await this.store.db.page<{ id: number; at: string }>(DUE_ARCHIVE_SQL, [state, closedBy, limit])),
+        unwrap(
+          await this.store.db.page<{ id: number; at: string; version: number }>(DUE_ARCHIVE_SQL, [
+            state,
+            closedBy,
+            limit,
+          ]),
+        ),
       ),
     );
     return pages
       .flat()
       .sort((a, b) => (a.at === b.at ? a.id - b.id : a.at < b.at ? -1 : 1))
       .slice(0, limit)
-      .map(row => ({ id: `A${row.id}`, at: row.at }));
+      .map(row => ({ id: `A${row.id}`, at: row.at, version: row.version }));
   }
 
-  async archive(input: { readonly id: string }): ReturnType<AsksRetentionStore['archive']> {
+  async archive(input: { readonly id: string; readonly version?: number }): ReturnType<AsksRetentionStore['archive']> {
     const id = numberOf(input.id);
     if (id === undefined) return { result: 'gone' };
     const row = await this.store.ask(id);
@@ -61,13 +68,15 @@ export class AsksRetentionDb implements AsksRetentionStore {
         digest: requestDigest('archive'),
         result: '{}',
       },
-      statements: [...ARCHIVE_STATEMENTS(id)],
+      statements: [...ARCHIVE_STATEMENTS(id, input.version ?? row.version)],
       changes: [{ entity: 'ask', id: `A${id}`, tombstone: false }],
     });
-    // The guard missed: somebody archived it first, or it is open after all. Read again to say which.
+    // The guard missed: somebody archived it first, it moved on since the job listed it, or it is open after all. Read again to say which.
     if (!done.ok && done.error.kind === 'stale') {
       const now = await this.store.ask(id);
-      return { result: now?.state === 'archived' ? 'already' : now === undefined ? 'gone' : 'open' };
+      if (now?.state === 'archived') return { result: 'already' };
+      if (now === undefined) return { result: 'gone' };
+      return { result: now.state === 'open' ? 'open' : 'moved' };
     }
     // The same archive twice (one request id): the first did it, this one changed nothing.
     if (unwrap(done).replayed) return { result: 'already' };

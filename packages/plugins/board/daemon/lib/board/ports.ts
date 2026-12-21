@@ -46,6 +46,12 @@ export interface BoardSnapshot {
   readonly quarantined: readonly BoardQuarantinedTask[];
 }
 
+/** A read surface keeps healthy Work rows and reports quarantines; only a dispatcher requires the whole set. */
+export interface WorkAtOptions {
+  readonly requireWhole?: boolean;
+  readonly onQuarantined?: (ids: readonly TaskId[]) => void;
+}
+
 /**
  * A side effect written in the SAME mutation as the change that caused it (PLAN §4). `effectId` is the downstream
  * idempotency key (the receiver dedupes on it); `payload` is small JSON naming what to do, never the card.
@@ -235,9 +241,9 @@ export interface BoardStore {
   workHeldBy(ferrets: readonly string[]): Promise<readonly Task[]>;
   /**
    * The Work tasks (not dropped, not archived) whose stage is one of these, closed lane included: the units read's one set. Never
-   * a partial answer.
+   * a silent partial answer: read surfaces may collect quarantines, while dispatch explicitly requires the whole set.
    */
-  workAt(stages: readonly CardStage[]): Promise<readonly Task[]>;
+  workAt(stages: readonly CardStage[], options?: WorkAtOptions): Promise<readonly Task[]>;
   /** How many public, unarchived, not dropped cards each lane of the project holds, by lane id. */
   laneCounts(project: BoardProjectId): Promise<Readonly<Record<string, number>>>;
   /** How many of those cards are snoozed (and so read as Parked) as of `nowMs`, by the lane each is stored in. */
@@ -513,6 +519,8 @@ export interface AskThread {
   readonly notice: boolean;
   /** The task it is already linked to, when it is. */
   readonly card: TaskRef | null;
+  /** The thread is a TOPIC: it carries many top-level tasks, so it is never "already linked" (Work wiring E7b). */
+  readonly topic?: boolean;
 }
 
 /** The asks a task may be made to carry out (`fy task new --thread`): linked to the task, nothing more. */

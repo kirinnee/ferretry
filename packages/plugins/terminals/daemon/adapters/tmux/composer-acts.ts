@@ -7,6 +7,7 @@ import type {
 } from '@ferretry/core-ferrets/contract';
 import {
   composerInput,
+  composerState,
   composerTransport,
   type DeliveryFrame,
   draftBlockingReadiness,
@@ -22,6 +23,7 @@ import {
   paneShowsQuestionForm,
   paneShowsStartupWait,
   readComposer,
+  readHarnessQueue,
   showsPayload,
   type TmuxController,
 } from '../../lib/tmux/index.ts';
@@ -86,7 +88,17 @@ function observationOf(frame: DeliveryFrame): RunnerPaneObservation {
     paneBlockingPermission(frame.visible) ??
     paneBlockingDialog(frame.visible) ??
     paneShowsQuestionForm(frame.visible);
+  const queue = readHarnessQueue(frame.visible);
+  const whole =
+    frame.screen === undefined &&
+    frame.alive &&
+    !frame.dead &&
+    frame.promptReady &&
+    blocking === undefined &&
+    composerState(frame).kind === 'empty' &&
+    queue.complete;
   return {
+    ...(whole ? { queueEmpty: queue.entries.length === 0 && queue.cutOff === undefined } : {}),
     alive: frame.alive,
     dead: frame.dead,
     promptReady: frame.promptReady,

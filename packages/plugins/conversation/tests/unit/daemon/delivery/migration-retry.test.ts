@@ -1,3 +1,4 @@
+import { fixedClock } from '@ferretry/kernel/testing';
 import { describe, expect, test } from 'bun:test';
 import { SENDS_STATE } from '../../../../contract/index.ts';
 import { StateSendLedger } from '../../../../daemon/delivery/adapters/state-send-ledger.ts';
@@ -107,6 +108,7 @@ async function world(claimKey: string, at: Schedule = SCHEDULES['an hour before 
   const retyped: string[] = [];
   const tracker = new SendTracker(
     {
+      after: fixedClock().after,
       ledger,
       evidence: { read: async () => ({ readable: true, inputs }) },
       terminal: {

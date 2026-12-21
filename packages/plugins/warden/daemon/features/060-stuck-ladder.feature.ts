@@ -58,6 +58,7 @@ function register({
           ownerHold: ladderHeld,
           launch: launchKey,
           launchedSince: (ferret, ms) => late.liveness.launchedSince(ferret, ms),
+          compacting: ferret => late.liveness.isCompacting(ferret),
           fresh: async ferret => {
             const target = livenessTargets(await fleetNow()).find(candidate => candidate.id === ferret);
             if (target === undefined) return 'it is not in the fleet';

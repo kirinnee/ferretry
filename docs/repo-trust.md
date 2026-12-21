@@ -62,6 +62,8 @@ proofs are `packages/plugins/mcp/tests/integration/repo-files-real.test.ts` and
   ignored, and the rules come from each config layer's `rules/` folder (the binary names no other source), so Codex cannot be
   pinned the way Claude is.
 
+Codex Live and Normal both pretrust the work folder (`codexProjectTrustOverride` in `packages/plugins/codex/daemon/lib/fixed-layer.ts`): Ferretry's repository gate approves the rule files before either route starts (`packages/plugins/mcp/daemon/lib/repo-files/surface.ts`); the remote TUI still displays command approvals.
+
 ## The pin (Claude)
 
 The gate reads the settings files **once**; the entries, the digest and the documents the launch is handed all come from that one

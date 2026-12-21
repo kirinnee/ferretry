@@ -1458,3 +1458,77 @@
 .fy-board-card__badges .fy-board-seg::before {
   content: none;
 }
+/* The topic page's tasks and health line (`agenda.topic-tasks`, `agenda.topic-health`). */
+.fy-board-topic {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+  min-width: 0;
+}
+.fy-board-topic__more,
+.fy-board-topic__empty {
+  color: var(--muted);
+  font-size: var(--text-sm);
+  margin: 0;
+}
+.fy-board-topic__health {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-xs) var(--gap-sm);
+}
+/* A lane on the topic page is a full-width section of its own, not a kanban column (22 rem wide, 10.5 rem tall at least). */
+.fy-board-topic .fy-board-lane {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  flex: none;
+}
+/* One task of the topic's tree: its id and title on a line, its facts under it; a child steps in under its parent (`data-depth`). */
+.fy-board-topic__task {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+  min-width: 0;
+  padding: var(--gap-sm);
+  margin-left: calc(var(--gap-md) * var(--depth, 0));
+  border: 1px solid var(--border-soft);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.fy-board-topic__task[data-depth='1'] {
+  --depth: 1;
+}
+.fy-board-topic__task[data-depth='2'] {
+  --depth: 2;
+}
+.fy-board-topic__task[data-depth='3'] {
+  --depth: 3;
+}
+.fy-board-topic__task:not([data-open]) {
+  color: var(--muted);
+}
+.fy-board-topic__line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--gap-sm);
+  min-width: 0;
+}
+.fy-board-topic__id {
+  flex: none;
+  font-weight: var(--weight-medium);
+}
+.fy-board-topic__title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fy-board-topic__facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gap-xs) var(--gap-sm);
+}
+.fy-board-topic__muted {
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
