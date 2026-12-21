@@ -7,7 +7,12 @@ import { proxiesRoutes } from '../../daemon/routes.ts';
 import manifest from '../../manifest.ts';
 
 const status = async (api: ReturnType<typeof fakeProxies>) =>
-  ProxiesStatusSchema.parse(JSON.parse((await proxiesRoutes(api)['GET /v1/proxies']()).body as string));
+  ProxiesStatusSchema.parse(
+    JSON.parse(
+      (await proxiesRoutes(api, { file: async () => ({ kind: 'filed' }) }, async () => undefined)['GET /v1/proxies']())
+        .body as string,
+    ),
+  );
 
 describe('GET /v1/proxies', () => {
   test('says address, whether it signs in and the switch; the planted secret value is nowhere in the answer', async () => {

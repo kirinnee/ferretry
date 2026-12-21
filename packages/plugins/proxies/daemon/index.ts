@@ -29,7 +29,7 @@ export default implementDaemon(manifest, {
     kernel.config.watch(PROXIES_CONFIG, sweep);
     return {
       routes: proxiesRoutes(proxies, signIns, async draft => await needs.gate.audit(draft)),
-      beforeListen: sweep,
+      beforeListen: async () => void sweep(),
       provides: {
         proxies: {
           machine: () => proxies.machine(),
