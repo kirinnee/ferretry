@@ -179,7 +179,7 @@ describe('New ferret: the path a start sends is the one the visible mode shows',
           // Project again: pick one, start: the project's folder is what is sent.
           await modeButton(tab, 'Project').click();
           await tab.locator(TRIGGER).click();
-          await tab.locator('[data-switch-row] button[title]').first().click();
+          await tab.locator('[data-switch-row="site"] button[title]').click();
           expect(await tab.locator(TRIGGER).textContent()).toContain('site');
           await shot('project-picked');
           await createButton(tab).click();
@@ -192,7 +192,7 @@ describe('New ferret: the path a start sends is the one the visible mode shows',
   it('switching back to Project restores that mode’s own project, and Folder keeps what it showed', () =>
     withTab(VIEWPORTS[0], 'light', 'studio', async tab => {
       await tab.locator(TRIGGER).click();
-      await tab.locator('[data-switch-row] button[title]').nth(1).click();
+      await tab.locator('[data-switch-row="api"] button[title]').click();
       expect(await tab.locator(TRIGGER).textContent()).toContain('api');
       await modeButton(tab, 'Folder').click();
       await tab.locator('[data-where-recent-folder="/fake/notes"]').click();
@@ -241,7 +241,8 @@ describe('New ferret on a desktop: the project dropdown is a keyboard-usable dia
         await tab.keyboard.press('Enter');
         await dialog.waitFor({ state: 'detached' });
         expect((await active()).trigger, 'focus is back on the trigger after a pick').toBe(true);
-        expect(await tab.locator(TRIGGER).textContent()).toContain('site');
+        // The shared sheet lists All by name, so the first row after the search is api.
+        expect(await tab.locator(TRIGGER).textContent()).toContain('api');
       }));
 
   it('Browse… opens the folder finder as a dialog too: Escape closes it and focus returns to Browse…', () =>
@@ -287,7 +288,7 @@ describe('New ferret on a phone: every control is a 44 px touch target, and the 
         await tab.locator(TRIGGER).click();
         await tab.locator('[data-switch-row]').first().waitFor();
         await tab.waitForTimeout(300); // the sheet slides in
-        const close = tab.getByRole('button', { name: 'Close Switch project' });
+        const close = tab.getByRole('button', { name: 'Close the project switcher' });
         const closeBox = await close.boundingBox();
         expect(closeBox?.width ?? 0, 'a visible Close, as wide as a finger').toBeGreaterThanOrEqual(43.5);
         expect(closeBox?.height ?? 0).toBeGreaterThanOrEqual(43.5);
@@ -415,7 +416,7 @@ describe('New ferret: Folder | Project stays pending through a slow registry rea
           ).toBeLessThanOrEqual(2);
           await snap(tab, viewport, scheme, 'slow-read');
           await tab.locator(TRIGGER).click();
-          await tab.locator('[data-switch-row] button[title]').first().click();
+          await tab.locator('[data-switch-row="site"] button[title]').click();
           expect(await tab.locator(TRIGGER).textContent()).toContain('site');
           expect(
             Math.abs((await belowOf()) - before),
