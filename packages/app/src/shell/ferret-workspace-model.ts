@@ -44,8 +44,10 @@ const KNOWN: Readonly<Record<string, { readonly label: string; readonly rank: nu
   'ferret-warden': { label: 'Warden', rank: 6 },
   'mcp-servers': { label: 'MCP', rank: 6 },
   helpers: { label: 'Helpers', rank: 6 },
+  pack: { label: 'Pack', rank: 6 },
   skills: { label: 'Skills', rank: 6 },
   usage: { label: 'Usage', rank: 6 },
+  context: { label: 'Context', rank: 6 },
   insights: { label: 'Insights', rank: 6 },
 };
 
@@ -203,19 +205,19 @@ export function revealPanel(panels: readonly PanelRef[], panelId: string): void 
 export const addressNamesFile = (search: string): boolean => (new URLSearchParams(search).get('file') ?? '') !== '';
 
 /**
- * THE SIDE COLUMN'S TAB GROUPS. Thirteen tabs in one row read as a jumble, so each is filed under what it is FOR: Live (what the
+ * THE SIDE COLUMN'S TAB GROUPS. Twenty tabs in one row read as a jumble, so each is filed under what it is FOR: Live (what the
  * agent is running now), Work (what it was asked and who helps), Setup (what it may use and how it is told) and Stats (what it
  * cost and learned). The groups and their tabs are in this order; a panel nobody filed here goes last, under Other, in the
  * layout's order. Console is first, so it is still the tab the column opens on.
  */
 const GROUPS: readonly { readonly label: string; readonly panels: readonly string[] }[] = [
   { label: 'Live', panels: ['console', 'processes', 'terminals', 'browser', 'files', 'phones'] },
-  { label: 'Work', panels: ['ferret-agenda', 'cards-of-ferret', 'queue', 'helpers'] },
+  { label: 'Work', panels: ['ferret-agenda', 'cards-of-ferret', 'queue', 'helpers', 'pack'] },
   {
     label: 'Setup',
     panels: ['ferret-info', 'ferret-runtime', 'ferret-warden', 'mcp-servers', 'skills', 'instructions'],
   },
-  { label: 'Stats', panels: ['usage', 'insights'] },
+  { label: 'Stats', panels: ['usage', 'context', 'insights'] },
 ];
 const OTHER_GROUP = 'Other';
 
