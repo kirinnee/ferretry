@@ -7,7 +7,7 @@
  * A ferret idles at its prompt AND its task shows it finished (a PR merged AFTER the task was last sent back, or the task is
  * closed, or — for a reviewer — the task is in Review with a document linked) → asked once "are you done?"; no reply in
  * 10 minutes → stopped (a normal stop: its session and work folder stay as they are) and its lead is told once. A REVIEWER
- * is stopped within 10 minutes of going idle: asked at 5 minutes idle, stopped 5 minutes after the question.
+ * is stopped within 10 minutes of going idle: asked at 5 minutes idle, stopped at the first look at or after 9 minutes idle (one look short of ten) or 5 minutes after the question, whichever is first.
  *
  * ═══ NO PROOF MEANS NO STOP ═══
  *
@@ -21,7 +21,7 @@
  *
  * A REVIEWER (case 6) is finished when its task is in Review with a document linked AND the PR it reviews is still open (an
  * unknown, closed or merged PR, or none, refuses) AND its own checkout, when it has one, is clean with nothing ahead of its
- * upstream (read live; unknown refuses). It then takes the same ask-once path with a five-minute reply window (idle 5 min + 5 min = 10 min from idle). A reviewer that ran `signal done` is
+ * upstream (read live; unknown refuses). It then takes the same ask-once path with a five-minute reply window that never runs past one look short of ten minutes from idle. A reviewer that ran `signal done` is
  * not this check's: Ferrets' own `signal done` already stops its pane.
  *
  * It is a suspect only once it has said it is finished, and that is a POSITIVE signal, never "it wrote to its lead": a VERDICT LINE
@@ -67,10 +67,16 @@ export const DONE_IDLE_MS = 5 * 60_000;
 export const DONE_REPLY_MS = 10 * 60_000;
 
 /**
- * How long a REVIEWER has to answer: Case 6 stops a finished reviewer within 10 minutes of its going idle, and it is asked at
- * {@link DONE_IDLE_MS} (5 minutes) idle, so it has 5 more.
+ * How long a REVIEWER has to answer, counted from the question's delivery. It is also bounded from the idle instant (see
+ * {@link doneStopDueMs}), which is the bound that holds the ten minutes.
  */
 export const DONE_REVIEW_REPLY_MS = 5 * 60_000;
+
+/** How long after a reviewer went idle it is stopped at the latest (Case 6). */
+export const DONE_REVIEW_WITHIN_MS = 10 * 60_000;
+
+/** How often the done check looks: a step due between two looks is taken at the second, so a deadline is met one look early. */
+export const DONE_TICK_MS = 60_000;
 
 /** The most times one stop is tried for one episode; a further one is left to the owner. */
 export const DONE_STOP_ATTEMPTS = 3;
@@ -431,6 +437,19 @@ export type DoneStep =
 export const doneStopReason = (episode: Pick<DoneEpisode, 'text' | 'replyMs'>): string =>
   `done: ${episode.text}, no reply in ${episode.replyMs / 60_000} min`;
 
+/**
+ * The instant a question's reply window ends and the stop is due (ms). Ten minutes for any ferret is counted from the question's
+ * delivery. A REVIEWER's is the earlier of its own reply window and one look short of ten minutes from the instant it went idle:
+ * the first look at or after that is at most ten minutes after the idle instant, however far into a minute it went idle. A question
+ * delivered too late for that still leaves a full look before the stop: a ferret is never stopped on the look right after it is asked.
+ */
+export const doneStopDueMs = (episode: Pick<DoneEpisode, 'at' | 'idleAt' | 'replyMs'>): number => {
+  const replyEnds = episode.at + episode.replyMs;
+  return episode.replyMs === DONE_REVIEW_REPLY_MS
+    ? Math.max(episode.at + DONE_TICK_MS, Math.min(replyEnds, episode.idleAt + DONE_REVIEW_WITHIN_MS - DONE_TICK_MS))
+    : replyEnds;
+};
+
 /** The instant of an idle turn (ms), or `undefined`. */
 const idleMs = (ferret: DoneFerret): number | undefined =>
   ferret.idleSince === undefined ? undefined : instantMs(ferret.idleSince);
@@ -501,7 +520,7 @@ function decideWithEpisode(
       // Any activity since the question (a turn began, so the idle turn is another) is a reply.
       if (idleMs(ferret) !== episode.idleAt)
         return { do: 'keep', episode: { ...episode, phase: 'answered', at: nowMs } };
-      if (nowMs - episode.at < episode.replyMs || !may.stop) return { do: 'none' };
+      if (nowMs < doneStopDueMs(episode) || !may.stop) return { do: 'none' };
       if (episode.attempts >= DONE_STOP_ATTEMPTS)
         return { do: 'keep', episode: { ...episode, phase: 'answered', at: nowMs } };
       const verdict = doneVerdict(ferret, nowMs);
