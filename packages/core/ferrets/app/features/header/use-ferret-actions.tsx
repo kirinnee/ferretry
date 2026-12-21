@@ -9,7 +9,8 @@
  * surface as {@link FerretActions.alert}.
  */
 
-import { useOptionalRouter } from '@ferretry/app';
+import { useOptionalRouter, usePluginMenuItems } from '@ferretry/app';
+import { Puzzle } from 'lucide-react';
 import type { ActionsRowOffer } from '@ferretry/core-ferrets/contract';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import type { FerretSummary } from '../../../contract/index.ts';
@@ -95,6 +96,25 @@ export function useFerretActions(
   }, ferret.id);
   const clipboard = useMemo(() => browserClipboardWriter(), []);
   const offered = useOfferedRows();
+  // The rows the plugins of THIS ferret's machine added for a ferret (`ferret` menu target): the app draws them under its own
+  // "From plugins" heading with the plugin's id on each, and a click only tells that plugin which ferret.
+  const pluginRows = usePluginMenuItems(daemon, 'ferret', ferret.id);
+  const pluginContributions = useMemo<readonly FerretActionContribution<CoreActionContext>[]>(
+    () =>
+      pluginRows.map((item, index) => ({
+        group: 'plugins',
+        order: index,
+        build: () => ({
+          kind: 'run',
+          id: item.key,
+          label: item.label,
+          icon: Puzzle,
+          ...(typeof item.detail === 'string' ? { detail: item.detail } : {}),
+          run: item.onSelect,
+        }),
+      })),
+    [pluginRows],
+  );
 
   const fail = useCallback((sentence: string, detail?: string): void => {
     setAlert({ sentence, ...(detail === undefined ? {} : { detail }) });
@@ -159,7 +179,13 @@ export function useFerretActions(
     ),
   };
   const sections = ferretActionSections(
-    [...CORE_FERRET_ACTIONS, ...(extra?.(fail) ?? []), ...contributions, ...offered.contributions],
+    [
+      ...CORE_FERRET_ACTIONS,
+      ...(extra?.(fail) ?? []),
+      ...contributions,
+      ...offered.contributions,
+      ...pluginContributions,
+    ],
     context,
   );
   const report = (sentence: string, detail?: string, reason?: unknown): void => {

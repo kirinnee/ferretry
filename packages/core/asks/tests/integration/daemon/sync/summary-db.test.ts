@@ -61,6 +61,7 @@ test("the source reads the real database: counts the owner's device is told", as
   const source = new AgendaSummarySource({
     count: async () => await new AsksSummaryDb(rig.store()).count(clock),
     epoch: 1,
+    after: () => undefined,
     defer: run => run(),
     warn: message => {
       throw new Error(message);

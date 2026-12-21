@@ -14,7 +14,10 @@ function keeper(options: { probe?: () => boolean } = {}) {
     wake,
     random: () => 1,
     onOpen: () => events.push('open'),
-    onFrame: frame => frames.push(frame),
+    onFrame: frame => {
+      frames.push(frame);
+      return !String(frame).startsWith('garbage');
+    },
     onDown: (reason, refused) => events.push(`down:${reason}:${refused}`),
     probe: options.probe ?? (() => true),
   });
@@ -143,4 +146,58 @@ test('stop leaves on purpose: a normal close, no retry, and late callbacks from 
   old.open();
   expect(events).toEqual(['open']);
   expect(timers.pending).toBe(0);
+});
+
+test('fail drops an open link as lost and dials on the backoff; it does nothing to a link that is not open', () => {
+  const { transport, timers, events, link } = keeper();
+  link.fail('early');
+  link.start();
+  link.fail('while connecting');
+  expect(link.state).toBe('connecting');
+  transport.last.open();
+  link.fail('unreadable');
+  expect(link.state).toBe('waiting');
+  expect(events).toEqual(['open', 'down:unreadable:false']);
+  expect(transport.links[0]?.closed).toHaveLength(1);
+  timers.advance(1000);
+  expect(link.state).toBe('connecting');
+});
+
+test('only a readable frame resets the backoff', () => {
+  const { transport, timers, link } = keeper();
+  link.start();
+  transport.last.open();
+  transport.last.frame('garbage');
+  link.fail('unreadable');
+  expect(link.state).toBe('waiting');
+  timers.advance(1000);
+  transport.last.open();
+  transport.last.frame('garbage');
+  link.fail('unreadable');
+  timers.advance(1999);
+  expect(link.state).toBe('waiting');
+  timers.advance(1);
+  expect(link.state).toBe('connecting');
+});
+
+test('a structured client refusal (the daemon has no such stream, or will not have this device) is waited on, not retried by the clock', () => {
+  for (const status of [403, 404, 405]) {
+    const { transport, timers, link } = keeper();
+    link.start();
+    transport.last.drop('refused', undefined, { status, body: {} });
+    expect(link.state).toBe('refused');
+    timers.advance(60_000);
+    expect(transport.links).toHaveLength(1);
+  }
+});
+
+test('any other refusal (a 401 that is no unlock, a "too soon", a "slow down", a server fault) is retried on the backoff like a dropped link', () => {
+  for (const status of [400, 401, 408, 429, 500, 503]) {
+    const { transport, timers, link } = keeper();
+    link.start();
+    transport.last.drop('refused', undefined, { status, body: {} });
+    expect(link.state).toBe('waiting');
+    timers.advance(1000);
+    expect(transport.links).toHaveLength(2);
+  }
 });

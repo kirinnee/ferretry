@@ -176,6 +176,11 @@ describe('the member key store', () => {
     should(await store.list()).eql([]);
     should(await store.load('a')).be.undefined();
     const good = await testSubscription(DAEMON);
+    should(readSubscription({ ...good, grantedRegistryIds: 'changed' })).be.undefined();
+    should(readSubscription({ ...good, removedRegistryIds: Array.from({ length: 257 }, () => 'fake') })).be.undefined();
+    should(
+      readSubscription({ ...good, grantedRegistryIds: ['cat_fake'], removedRegistryIds: [] })?.grantedRegistryIds,
+    ).eql(['cat_fake']);
     should(readSubscription({ ...good, status: 'weird' })).be.undefined();
     should(readSubscription({ ...good, signingKey: 'plain' })).be.undefined();
     should(readSubscription({ ...good, unlockDays: '30' })).be.undefined();

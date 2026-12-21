@@ -133,6 +133,7 @@ test('a: the store forgets its values and echo bodies the moment the held store 
   expect(JSON.stringify(store.get('a:1'))).not.toContain('secret-value');
   expect(store.get('a:1')).toMatchObject({ status: 'loading', value: undefined, version: undefined });
   expect(JSON.stringify(store.echo.entries())).not.toContain('secret-body');
+  transport.last.open();
   expect(sent(transport.last).at(-1)).toEqual({ t: 'sync-subscribe', objects: [{ id: 'a:1', from: 'none' }] });
 });
 
@@ -157,16 +158,18 @@ test('b: a later epoch replaces an older one; an older epoch never does; the sam
   expect((await cache.load('d1'))[0]).toMatchObject({ value: 'again', asOf: 99 });
 });
 
-test('b: a rollback the server made explicit is written; a smaller number alone is not enough', async () => {
+test('b: an older reset drops a contradicted copy; an ordinary smaller write leaves it alone', async () => {
   const cache = new MemorySyncCache();
   await cache.commit('d1', [held('a:1', 7)], []);
   await cache.commit('d1', [held('a:1', 3)], []);
   expect((await cache.load('d1'))[0]?.version.seq).toBe(7);
-  await cache.commit('d1', [{ ...held('a:1', 3), rollback: true }], []);
+  await cache.commit('d1', [{ ...held('a:1', 3), reset: true }], []);
+  expect(await cache.load('d1')).toEqual([]);
+  await cache.commit('d1', [held('a:1', 3)], []);
   expect((await cache.load('d1'))[0]?.version.seq).toBe(3);
 });
 
-test('b: a reset the daemon sends in answer to the version held (it is ahead of the head) is that explicit rollback', async () => {
+test('b: an explicit rollback lowers the view; idle rebuilds its contradicted cached copy', async () => {
   const cache = new MemorySyncCache();
   await cache.commit('d1', [held('a:1', 7)], []);
   const { store, transport, timers } = await rig({ cache });
@@ -177,6 +180,9 @@ test('b: a reset the daemon sends in answer to the version held (it is ahead of 
   transport.last.frame({ t: 'sync-reset', object: 'a:1', version: v(2), snapshot: 'rolled back', more: false });
   expect(store.get('a:1')).toMatchObject({ value: 'rolled back', version: v(2) });
   timers.advance(FLUSH_AFTER_MS);
+  await store.flush();
+  expect(await cache.load('d1')).toEqual([]);
+  transport.last.frame({ t: 'sync-idle', object: 'a:1', version: v(2) });
   await store.flush();
   expect((await cache.load('d1'))[0]).toMatchObject({ value: 'rolled back', version: v(2) });
 });

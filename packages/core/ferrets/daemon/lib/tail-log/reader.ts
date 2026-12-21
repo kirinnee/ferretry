@@ -13,7 +13,7 @@ import type { WorkerDb, DbResult } from '@ferretry/kernel/worker-db';
 import { err, ok } from '@ferretry/std';
 import { z } from 'zod';
 import type { FerretId, TailRecordKind, TailVersion } from '../../../contract/index.ts';
-import { PAGE_RECORDS } from './schema.ts';
+import { PAGE_RECORDS, TAIL_LOG_FORMAT } from './schema.ts';
 
 export interface TailLogRow {
   readonly version: TailVersion;
@@ -64,7 +64,9 @@ const HeadShape = z.object({ epoch: count, v: count, registers: z.string(), curs
 const ResumeShape = z.object({ epoch: count, v: count, src_offset: count });
 
 const PAGE_SQL = `SELECT epoch, v, record_id, kind, CAST(body AS TEXT) AS body, at, src_offset FROM tail_log
-  WHERE ferret = ? AND epoch = ? AND v > ? ORDER BY v LIMIT ?`;
+  WHERE ferret = ? AND epoch = ? AND v > ?
+  AND EXISTS (SELECT 1 FROM tail_view WHERE ferret = tail_log.ferret AND format = ${TAIL_LOG_FORMAT})
+  ORDER BY v LIMIT ?`;
 
 const unreadable = (what: string) =>
   err({ kind: 'failed' as const, message: `the tail log has an unreadable ${what}` });
@@ -106,7 +108,9 @@ export function createTailLogReader(db: Pick<WorkerDb, 'page' | 'read'>): TailLo
     head: async ferret => await readHead(db, ferret),
     resume: async ferret => {
       const result = await db.read<unknown>(
-        'SELECT epoch, v, src_offset FROM tail_log WHERE ferret = ? ORDER BY g DESC LIMIT 1',
+        `SELECT epoch, v, src_offset FROM tail_log WHERE ferret = ?
+          AND EXISTS (SELECT 1 FROM tail_view WHERE ferret = tail_log.ferret AND format = ${TAIL_LOG_FORMAT})
+          ORDER BY g DESC LIMIT 1`,
         [ferret],
       );
       if (!result.ok) return result;
@@ -122,7 +126,7 @@ export function createTailLogReader(db: Pick<WorkerDb, 'page' | 'read'>): TailLo
 
 async function readHead(db: Pick<WorkerDb, 'read'>, ferret: FerretId): Promise<DbResult<TailLogHead | undefined>> {
   const result = await db.read<unknown>(
-    'SELECT epoch, v, registers, cursors, bytes FROM tail_view WHERE ferret = ? LIMIT 1',
+    `SELECT epoch, v, registers, cursors, bytes FROM tail_view WHERE ferret = ? AND format = ${TAIL_LOG_FORMAT} LIMIT 1`,
     [ferret],
   );
   if (!result.ok) return result;

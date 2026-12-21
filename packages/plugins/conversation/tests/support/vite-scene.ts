@@ -75,6 +75,19 @@ export const buildWorkerChunk = async (entry: string): Promise<string> => {
   return only.code;
 };
 
+/**
+ * The app's testing kit (a scene that stands in for the shell imports it) reaches the voice worker's on-device engine, which a
+ * scene never starts: its glue module is an empty one here, as the other scenes' asset URLs are.
+ */
+const noVoiceEngine = {
+  name: 'scene-no-voice-engine',
+  enforce: 'pre' as const,
+  // The engines' own specifiers (the speech and audio-codec packages the voice workers import) are an empty module.
+  resolveId: (source: string) => (/^(sherpa-|@mediapipe\/|opusscript\/)/u.test(source) ? '\0voice-engine-stub' : null),
+  load: (id: string) =>
+    id === '\0voice-engine-stub' || id.includes('/plugins/voice/app/worker/') ? 'export default {};' : null,
+};
+
 export interface ViteScene {
   /** Every output file by its name under `/` (`assets/x.js`), text or bytes. */
   readonly files: ReadonlyMap<string, string | Blob>;
@@ -91,11 +104,16 @@ const zodJitless = resolve(conversation, '../../app/src/security/zod-jitless.ts'
  * The parts scene (`hypermedia-parts-scene.tsx`) with the Conversation stylesheet import (`hypermedia-vite-scene.tsx`), built
  * with the zod setting as its own FIRST script, which is how the app's page orders it.
  */
-export const buildViteScene = async (): Promise<ViteScene> => {
+export const buildViteScene = async (
+  options: { readonly entry?: string; readonly runs?: string } = {},
+): Promise<ViteScene> => {
+  const entry = options.entry ?? resolve(conversation, 'tests/integration/app/fixtures/hypermedia-vite-scene.tsx');
+  const runs = options.runs ?? 'hypermedia-parts-scene.tsx';
   const output = await productionBuild({
     root: conversation,
     plugins: [
       durianBuild.plugin,
+      noVoiceEngine,
       {
         // The package is `sideEffects`-free (the stylesheet import is kept by the Durian plugin); this one scene file RUNS (it mounts the page), so the build is
         // told it has effects, or its bare import is dropped and the scene is an empty file.
@@ -106,14 +124,14 @@ export const buildViteScene = async (): Promise<ViteScene> => {
           source: string,
           importer?: string,
         ) {
-          if (!source.endsWith('hypermedia-parts-scene.tsx')) return null;
+          if (!source.endsWith(runs)) return null;
           const resolved = await this.resolve(source, importer, { skipSelf: true });
           return resolved === null ? null : { ...resolved, moduleSideEffects: true };
         },
       },
     ],
     // The Durian worker the page starts (`durian-worker.ts?worker&url`) is a bundle of its own, with the plugins the shell's `worker` build has.
-    worker: { format: 'es', plugins: () => [durianBuild.plugin, durianBuild.workerPlugin] },
+    worker: { format: 'es', plugins: () => [noVoiceEngine, durianBuild.plugin, durianBuild.workerPlugin] },
     build: {
       write: false,
       minify: true,
@@ -121,7 +139,7 @@ export const buildViteScene = async (): Promise<ViteScene> => {
       rollupOptions: {
         input: {
           first: zodJitless,
-          scene: resolve(conversation, 'tests/integration/app/fixtures/hypermedia-vite-scene.tsx'),
+          scene: entry,
         },
         output: { entryFileNames: '[name].js' },
       },

@@ -211,8 +211,12 @@ export {
   type AppHookProviders,
   useAppHook,
   useCompiledPlugins,
+  useDeviceSync,
   usePluginOffered,
 } from './shell/app-hooks.ts';
+/** @public §14: what a screen reads of Device Sync — the machine's sealed copy and stream, and where the screen reads from (`shell/device-sync.ts`). */
+export type { DeviceSync, SyncMode } from './shell/device-sync.ts';
+export type { Connection, ObjectView } from './sync/store.ts';
 /** @public This device's theme, read on any screen, daemon-less ones included (§5.2: a device setting; shell contract S9). */
 export {
   type DevicePaired,
@@ -567,3 +571,7 @@ export {
 
 // ─── plugin loading (docs/plugin-loading.md): the Settings › Plugins page, drawn by Plugin Host's app half ───────────────
 export { PluginsSettings } from './loading/plugins-settings.tsx';
+
+// ─── plugin hooks (docs/code-plugins): what a half uses to show what a plugin supplied, never what it may do ───────────────
+export { ProcessedText, useHasProcessors, useSeenOnScreen } from './hooks/processed-text.tsx';
+export { usePluginMenuItems } from './hooks/use-plugin-menu.ts';

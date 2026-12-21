@@ -1,4 +1,5 @@
 import { milliseconds } from '@ferretry/std';
+import { isDeepStrictEqual } from 'node:util';
 import type { SpawnPort } from '@ferretry/kernel/contract';
 import {
   DEFAULT_RUN_MS,
@@ -9,6 +10,7 @@ import {
   SECRET_TAIL_BYTES,
   type ToolCommand,
   type ToolCommandResult,
+  type ToolPackage,
   projectFlakes,
 } from '../../contract/index.ts';
 import type { EnvironmentOpened, InstallFiles, PackageFiles, ToolPrograms } from './ports.ts';
@@ -41,7 +43,11 @@ const refused = (sentence: string): ToolCommandResult => ({ ran: false, refused:
  * - Every refusal is a sentence that names a tool, an install or a secret NAME, never a value.
  * - Nothing is started until every check has passed: the install, its sign-in, its slots, the program, the secrets.
  */
-export async function runToolCommand(deps: ToolRunDeps, command: ToolCommand): Promise<ToolCommandResult> {
+export async function runToolCommand(
+  deps: ToolRunDeps,
+  command: ToolCommand,
+  expectedPackage?: ToolPackage,
+): Promise<ToolCommandResult> {
   const [program, ...args] = command.argv;
   const entry = deps.installs.all().get(command.project)?.tools[command.tool];
   const names = Object.keys(entry?.installs ?? {});
@@ -54,11 +60,17 @@ export async function runToolCommand(deps: ToolRunDeps, command: ToolCommand): P
     return refused(
       `${command.tool} has more than one install here (${names.join(', ')}): name one, or choose with \`fy tool use\``,
     );
-  const install = entry.installs[found];
+  const snapshot = structuredClone(entry);
+  const install = snapshot.installs[found];
   const label = installLabel(command.tool, found);
   if (install === undefined) return refused(`${label} is not installed in this project`);
-  const pkg = (await deps.packages.read(command.tool))?.package;
+  const pkg = (await deps.packages.read(command.tool, snapshot.packageRevision))?.package;
   if (pkg === undefined) return refused(`no tool ${command.tool} is stored: remove ${label} and add it again`);
+  if (
+    !isDeepStrictEqual(snapshot, deps.installs.all().get(command.project)?.tools[command.tool]) ||
+    (expectedPackage !== undefined && !isDeepStrictEqual(expectedPackage, pkg))
+  )
+    return refused(`${label} changed while this run was prepared; run it again`);
 
   const why = runRefusal(label, program ?? '', args, install.secrets);
   if (why !== undefined) return refused(why);
@@ -76,7 +88,7 @@ export async function runToolCommand(deps: ToolRunDeps, command: ToolCommand): P
 
   // A build runs in the background (at the install, at boot); a run never waits for one, so its request is never held past the listener's idle limit.
   // After an update the version before keeps running until the new one has built, and for good if it never does.
-  const flakes = projectFlakes(pkg, entry);
+  const flakes = projectFlakes(pkg, snapshot);
   let flake = flakes.current;
   let located = deps.programs.locate(flake, program as string);
   if (!located.ok && flakes.before !== undefined) {
