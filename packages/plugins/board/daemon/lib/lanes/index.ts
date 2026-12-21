@@ -2,6 +2,7 @@ export * from './board-switch.ts';
 export * from './errors.ts';
 export * from './ferret-boards.ts';
 export * from './ferret-projects.ts';
+export * from './kept-repositories.ts';
 export * from './inferred-lane-proposer.ts';
 export * from './lane-proposal-acceptance.ts';
 export * from './lane-proposal-task.ts';

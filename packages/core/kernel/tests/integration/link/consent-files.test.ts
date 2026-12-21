@@ -1,5 +1,17 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GeneratedHosted } from '../../../host/generated-registry.ts';
@@ -209,5 +221,21 @@ describe('`fyd tails allow` on this machine', () => {
     } finally {
       write.mockRestore();
     }
+  });
+});
+
+describe('which folder is at a path', () => {
+  test('the same folder keeps its identity; another one put there has another, and a file has none', async () => {
+    const places = consentPlaces(join(root, 'user'), home, {});
+    const at = join(root, 'told-apart');
+    await mkdir(at);
+    const first = await places.identity(at);
+    await writeFile(join(at, 'inside'), 'x');
+    expect(await places.identity(at)).toBe(first as string);
+    await rename(at, `${at}-old`);
+    await mkdir(at);
+    expect(await places.identity(at)).not.toBe(first as string);
+    expect(await places.identity(join(`${at}-old`, 'inside'))).toBeUndefined();
+    expect(await places.identity(join(root, 'nothing'))).toBeUndefined();
   });
 });

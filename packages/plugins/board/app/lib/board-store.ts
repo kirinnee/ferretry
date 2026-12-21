@@ -45,7 +45,7 @@ import {
   type TaskView,
   boardErr,
   boardOk,
-  WORK_LANES,
+  lanesOfProject,
   type LaneSet,
   type LaneSetActionRequestInput,
   type LaneSetChangeResponse,
@@ -501,9 +501,7 @@ export class DaemonBoardStore {
     for (const [project, laneSet] of laneSets) {
       if (query.project !== null && project !== query.project) continue;
       // The lane set's own lanes, then the nine Work lanes a Work task is stored under (the lane set names none of them).
-      const own = laneSet?.lanes ?? [];
-      const lanes = [...own, ...WORK_LANES.filter(work => own.every(lane => lane.id !== work.id))];
-      for (const lane of lanes) {
+      for (const lane of lanesOfProject(laneSet)) {
         // The state filter always applies: a phone chip names a lane, and a closed board still reads no open lane.
         if (!showsCategory(query.state, lane.category)) continue;
         if (query.laneIds !== null && !query.laneIds.some(named => laneNamed(named, lane.id, laneSet, query.state)))

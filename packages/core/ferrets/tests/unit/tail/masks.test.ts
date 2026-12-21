@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { BusError, BusPayload, BusResult } from '@ferretry/kernel/contract/bus';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { LIVE_TOPIC } from '../../../tail/lib/api.ts';
+import { createTailMirror } from '../../../tail/lib/mirror.ts';
 import { SWEEP_MS } from '../../../tail/lib/host.ts';
 import { type MaskTransport, createMaskSupply } from '../../../tail/lib/remote-masker.ts';
 import { line, nextId, settle, tailRig } from './support.ts';
@@ -51,18 +52,32 @@ describe('a secret never leaves the Tail host unmasked', () => {
     expect(new Set(state.scopes)).toEqual(new Set(['probe', 'oak']));
   });
 
-  test('with no masks the tap holds its place and logs nothing; sync, read and the stream say nothing until they return, then 0 lost, 0 duplicate', async () => {
+  test('an initial mask refusal keeps the real mirror retrying; rows arrive once when masks return without another attach', async () => {
     const { rig, supply, state } = masking();
     state.down = true;
     await supply.probe();
     rig.host.start();
-    const { peer } = await rig.connect();
+    const connection = await rig.connect();
+    const { peer } = connection;
+    const mirror = createTailMirror({ clock: rig.time, newId: nextId });
+    await mirror.link(peer);
     const streamed: unknown[] = [];
     peer.open(LIVE_TOPIC as never, 'none', event => streamed.push(event));
     rig.files.append(FILE, line('a', `key ${SECRET}`) + line('b', 'plain'));
-    expect(errorOf(await peer.call(nextId(), 'tails.attach', { ferretId: 'oak', harness: 'fake', file: FILE }))).toBe(
-      'ok',
-    );
+    const initial = mirror.attach('oak', 'fake', FILE);
+    await catchUp();
+    for (let step = 0; step < 20; step += 1) {
+      await rig.time.advance(100);
+      await catchUp();
+    }
+    expect(await initial).toBeUndefined();
+    const refused = connection.processT.sent.filter(frame => frame.t === 'res').at(-1);
+    expect(
+      refused?.t === 'res' &&
+        !refused.result.ok &&
+        refused.result.error.code === 'refused' &&
+        refused.result.error.reason,
+    ).toBe('masks-unavailable');
     await catchUp();
     expect(rig.db.raw.query('SELECT count(*) AS n FROM tail_log').get()).toEqual({ n: 0 });
     expect(errorOf(await peer.call(nextId(), 'tails.read', { ferretId: 'oak', epoch: 1, after: 0 }))).toBe(
@@ -82,12 +97,20 @@ describe('a secret never leaves the Tail host unmasked', () => {
       body: string;
     }[];
     expect(rows.map(row => row.record_id)).toEqual(['a', 'b']);
+    expect(
+      mirror
+        .view('oak')
+        ?.all()
+        .map(row => row.recordId),
+    ).toEqual(['a', 'b']);
     expect(JSON.stringify(rows)).not.toContain(SECRET);
     expect(errorOf(await peer.call(nextId(), 'tails.read', { ferretId: 'oak', epoch: 1, after: 0 }))).toBe('ok');
     await catchUp();
     const items = streamed.filter(event => (event as { kind: string }).kind === 'item');
     expect(items).toHaveLength(2);
     expect(JSON.stringify(streamed)).not.toContain(SECRET);
+    mirror.unlink();
+    await rig.host.stop();
   });
 
   test('a restart over a log whose saved cursors cannot be checked is refused until the masks are back', async () => {

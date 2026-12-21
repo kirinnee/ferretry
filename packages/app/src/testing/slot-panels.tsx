@@ -29,6 +29,7 @@ export function WithSlotPanels({
     runtime: {
       // A page mounted in these slots may read an app hook; no plugin here provides one.
       appHook: (): unknown => undefined,
+      deviceSync: (): undefined => undefined,
       subscribe: () => () => undefined,
       version: () => 0,
       titleOf: (plugin: string) => plugin,

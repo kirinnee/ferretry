@@ -4,10 +4,10 @@ import { BUS_PROTOCOL, type BuildHash, type BusRequestId } from '@ferretry/kerne
 import { bus, hosted, link, session } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
 import type { Instant } from '@ferretry/std';
-import type { AuditDraft, LinkedHost } from '../../../contract/index.ts';
+import type { AuditDraft } from '../../../contract/index.ts';
 import { linkAdmission } from '../../../daemon/lib/hosts/admit.ts';
 import { linkMode } from '../../../daemon/lib/hosts/link-mode.ts';
-import { HostRegistry, type HostStore } from '../../../daemon/lib/hosts/registry.ts';
+import { type HostList, HostRegistry, type HostStore } from '../../../daemon/lib/hosts/registry.ts';
 import { makeRig, newHostKey, until } from '../../support/link-rig.ts';
 
 const NOW = '2026-12-20T00:00:00.000Z' as Instant;
@@ -16,11 +16,11 @@ const appSession = (): string => session.toBase64Url(crypto.getRandomValues(new 
 
 /** Gate's real host registry and admission, under the kernel's real per-link bus. */
 async function world() {
-  let stored: readonly LinkedHost[] = [];
+  let stored: HostList = { hosts: [], revoked: [] };
   const store: HostStore = {
     read: async () => stored,
-    write: async hosts => {
-      stored = hosts;
+    write: async list => {
+      stored = list;
     },
   };
   const audit: AuditDraft[] = [];

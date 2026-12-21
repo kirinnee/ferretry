@@ -37,6 +37,7 @@ import {
   TASK_KIND_PREFIX,
 } from '../../../contract/index.ts';
 import type { DbFailure, DbResult } from '@ferretry/kernel/worker-db';
+import { readClosedCount } from './closed-count.ts';
 import type { BoardDb } from './lazy-db.ts';
 import {
   type BoardChanges,
@@ -658,27 +659,7 @@ export class SqliteTaskStore implements BoardStore {
   }
 
   /** How many closed cards the scope holds (not dropped, not archived): one indexed count, nothing read. */
-  async closedCount(scope: ClosedCountScope): Promise<number> {
-    const where = [
-      "category = 'closed'",
-      'dropped = 0',
-      'archived_at IS NULL',
-      ...(scope.project === undefined ? [] : ['project = ?']),
-      ...(scope.visibility === undefined ? [] : ['visibility = ?']),
-      ...(scope.ferret === undefined ? [] : ['(owner = ? OR assignee = ?)']),
-      ...(scope.kind === undefined ? [] : ['substr(id, 1, 1) = ?']),
-    ];
-    const params = [
-      ...(scope.project === undefined ? [] : [scope.project]),
-      ...(scope.visibility === undefined ? [] : [scope.visibility]),
-      ...(scope.ferret === undefined ? [] : [scope.ferret, scope.ferret]),
-      ...(scope.kind === undefined ? [] : [TASK_KIND_PREFIX[scope.kind]]),
-    ];
-    const row = this.unwrap(
-      await this.db.read<{ n: number }>(`SELECT count(*) AS n FROM tasks WHERE ${where.join(' AND ')} LIMIT 1`, params),
-    )[0];
-    return row?.n ?? 0;
-  }
+  closedCount = async (scope: ClosedCountScope) => this.unwrap(await readClosedCount(this.db, scope));
 
   // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 

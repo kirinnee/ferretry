@@ -1,61 +1,62 @@
 import { expect, test } from 'bun:test';
-import { PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
+import { err, ok } from '@ferretry/std';
+import type { FerretHarness, FerretId, FormKeyOnly } from '@ferretry/core-ferrets/contract';
+import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
-import { additivesFixture } from '../../../../core/ferrets/tests/unit/daemon/ferrets/additives-fixture.ts';
-import { subject as tmuxWorld } from '../../../terminals/tests/integration/daemon/tmux/runner-world.ts';
 import { createWardenRemedies } from '../../daemon/remedies.ts';
 import { wardenAsks } from '../support/asks.ts';
 
 const DIALOG = 'Do you trust the files in this folder?\n❯ 1. Yes, proceed\n  2. No, exit';
 
-test('R5: real keyOnly and TmuxRunner refuse a dialog drawn after the final observation before key binding', async () => {
-  const f = additivesFixture();
-  await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
-  const tmux = tmuxWorld();
-  tmux.replace({ session: 'fy-fern' });
-  tmux.server.working = true;
-  tmux.server.transcript = 'line one\nline two\nline three\nthe last frame';
-  f.registry.put({ ...f.registry.get(f.id)!, state: 'working', handle: tmux.handle });
-  f.ports.runner = () => tmux.runner;
-  f.ports.after = () => () => {};
-  const observe = tmux.runner.observe.bind(tmux.runner);
-  let observed = 0;
-  let lastSeen: unknown;
-  tmux.runner.observe = async (...args) => {
-    const seen = await observe(...args);
-    lastSeen = seen;
-    observed++;
-    // The pane changes AFTER observe's frame, before formKey obtains its guarded binding.
-    // Keep the cursor row unchanged: a cursor-move refusal must not hide the prompt bug.
-    tmux.server.transcript = 'the last frame';
-    tmux.server.modal = DIALOG;
-    return seen;
+/**
+ * A pane of Warden's own tests: no other package's code. The guard of its one key is the runner's contract, "a key goes in only
+ * while the pane still shows what the last observation judged": a dialog drawn after that observation takes the key away.
+ */
+function pane() {
+  const state = { modal: undefined as string | undefined, keyCalls: 0, observed: 0, sent: [] as string[] };
+  const harness = {
+    observe: async () => {
+      state.observed++;
+      const seen = ok({ alive: true, dead: false, activeWork: true });
+      // The pane changes AFTER this observation, before the key obtains its guarded binding.
+      state.modal = DIALOG;
+      return seen;
+    },
+    form: {
+      keyOnly: async (key: string, only: FormKeyOnly) => {
+        state.keyCalls++;
+        if (!(await only.confirm())) return err({ refused: 'confirmation_declined' as const, reason: 'declined' });
+        if (state.modal !== undefined) return err({ refused: 'confirmation_declined' as const, reason: 'dialog' });
+        state.sent.push(key);
+        return ok(undefined);
+      },
+    },
   };
-  let keyCalls = 0;
-  const key = tmux.runner.formKey.bind(tmux.runner);
-  tmux.runner.formKey = async (...args) => {
-    keyCalls++;
-    await key(...args);
-  };
+  return { state, harness: harness as unknown as FerretHarness };
+}
+
+test('R5: the escape is refused when a dialog is drawn after the final observation, before the key is bound', async () => {
+  const ferrets = new FakeFerrets();
+  const id = 'fern' as FerretId;
+  ferrets.add({ id });
+  const world = pane();
+  const api = Object.assign(ferrets, { harness: async () => world.harness });
   const acts: string[] = [];
   const { asks } = wardenAsks();
   const { remedies } = createWardenRemedies({
-    ferrets: f.api,
+    ferrets: api,
     conversation: fakeConversation(),
     asks,
     nowMs: () => Date.parse('2026-12-20T01:00:00Z'),
-    launchKey: async () => tmux.handle,
+    launchKey: async () => 'launch-1',
     acted: (_id, act, outcome) => {
       acts.push(`${act}:${outcome}`);
     },
   });
-  expect(await remedies.interrupt(f.id, { launch: tmux.handle, confirm: async () => true })).toEqual({
-    pressed: false,
-  });
-  expect(observed).toBe(1);
-  expect(lastSeen).toMatchObject({ alive: true, dead: false, activeWork: true });
-  expect(keyCalls).toBe(1);
-  expect(tmux.server.calls.filter(call => call[0] === 'send-keys')).toEqual([]);
-  expect(tmux.server.modal).toBe(DIALOG);
+  expect(await remedies.interrupt(id, { launch: 'launch-1', confirm: async () => true })).toEqual({ pressed: false });
+  expect(world.state.observed).toBe(1);
+  expect(world.state.keyCalls).toBe(1);
+  expect(world.state.sent).toEqual([]);
+  expect(world.state.modal).toBe(DIALOG);
   expect(acts).toEqual([]);
 });
