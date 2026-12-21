@@ -657,6 +657,21 @@ describe('a close is settled only by the thread that holds the connection (N5)',
     expect(await closing).toBe(true);
   });
 
+  test('a holder that was seen to end while an earlier one was awaited is released without a wait of its own', async () => {
+    const { r, bad } = await replaced();
+    // Left out for a while, then read again: the replacement now holds the connection too, beside the old thread.
+    r.advance(HOLD_FIRST_MS);
+    const again = bad.version();
+    await posted();
+    const closing = bad.close();
+    await tick();
+    // The live thread exits while the close still waits for the old one's exit; then the old one is seen to end.
+    r.started[1]?.exit({ code: 1 });
+    r.started[0]?.exit({ code: 0 });
+    expect(await closing).toBe(true);
+    await again;
+  });
+
   test('a thread that never ends is reported: the close says the connection was not released, after one deadline', async () => {
     const { r, bad } = await replaced();
     const closing = bad.close();

@@ -250,6 +250,13 @@ describe('the ACP record file as log rows', () => {
     expect(out.records[0]?.text).toContain('40 KiB');
   });
 
+  test('a gap that says the tool pairing was reset is a note that says so, not a count of lost records', () => {
+    const out = read(lineOf({ v: 1, at: AT, kind: 'gap', missing: 0, bytes: 0, reason: 'tool-ids-reset' }));
+    expect(out.gaps).toEqual([{ reason: 'source-rotated' }]);
+    expect(out.records).toMatchObject([{ kind: 'note', by: 'harness' }]);
+    expect(out.records[0]?.text).toContain('Tool pairing was reset');
+  });
+
   test('a restart in the middle goes on from the cursor; a jump inside one file is a gap', () => {
     const first = lineOf(EVERY[0]!);
     const before = read(first);

@@ -195,12 +195,8 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
         // The WORKER's deadline starts when the request reaches the thread, never earlier: a slow proof is not a slow thread.
         entry.cancel();
         entry.cancel = deps.clock.after(milliseconds(ROWS_DEADLINE_MS), () => missed(id));
-        // A close goes to the thread that holds the connection and to no other.
+        // A close goes to the thread that holds the connection and to no other: `close` pins it only to the live thread, in the same tick.
         const thread = entry.pinned ?? running();
-        if (entry.pinned !== undefined && (entry.pinned.ended || entry.pinned !== worker)) {
-          finish(id, undefined);
-          return;
-        }
         const posted = { ...entry.build(proof), id, key: entry.key };
         thread.handle.post(posted);
         entry.thread = thread;

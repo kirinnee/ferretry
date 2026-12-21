@@ -110,3 +110,27 @@ test('a half with rows opens its database through the host’s source, found by 
   expect(opened).toEqual(['/h/opencode.db']);
   await process.stop();
 });
+
+test('a format that is only for some harnesses is read as the format its half names instead for any other', async () => {
+  const guarded = {
+    ...half('acp'),
+    format: 'acp-v1',
+    onlyFor: { harness: (harness: string) => harness === 'kiro', otherwise: 'plain' },
+  };
+  const { process } = make([guarded, { ...half('acp'), format: 'plain' }, half('codex')]);
+  const attach = process.handlers['tails.attach'];
+  const own = await attach?.({ ferretId: 'oak', harness: 'kiro', file: '/h/a.jsonl', format: 'acp-v1' });
+  expect(own?.ok).toBe(true);
+  const other = await attach?.({ ferretId: 'elm', harness: 'codex', file: '/h/b.jsonl', format: 'acp-v1' });
+  expect(other?.ok).toBe(true);
+  await process.stop();
+  const lost = make([{ ...guarded, onlyFor: { ...guarded.onlyFor, otherwise: 'missing' } }, half('codex')]);
+  const refused = await lost.process.handlers['tails.attach']?.({
+    ferretId: 'ash',
+    harness: 'codex',
+    file: '/h/c.jsonl',
+    format: 'acp-v1',
+  });
+  expect(refused?.ok === false && refused.error.code === 'refused' && refused.error.reason).toBe('unknown-harness');
+  await lost.process.stop();
+});
