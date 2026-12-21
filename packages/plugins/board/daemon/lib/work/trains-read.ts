@@ -56,8 +56,23 @@ interface Evidence {
   readonly contested: boolean;
 }
 
-/** What one observation says that a train reads. */
-const stateOf = (link: PrLink): string => [link.state, link.draft, link.checks, link.checksRevision].join('|');
+/**
+ * What one observation says of WHICH PR state it is: the state, the draft flag, the checks and the head they belong to, the merge
+ * (when and which commit), the release and the branches. Two observations of one moment that differ in any of it contradict each
+ * other: the evidence is contested, and a contested PR never satisfies a wait.
+ */
+const IDENTITY = [
+  'state',
+  'draft',
+  'checks',
+  'checksRevision',
+  'mergedAt',
+  'mergeSha',
+  'releasedIn',
+  'headRefName',
+  'baseRefName',
+] as const satisfies readonly (keyof PrLink)[];
+const identityOf = (link: PrLink): string => JSON.stringify(IDENTITY.map(field => link[field] ?? null));
 
 /** What one task's row of a PR keeps of its own, whatever GitHub last said of the PR. */
 const OBSERVED = [
@@ -92,9 +107,10 @@ const NULLABLE_FACTS: ReadonlySet<string> = new Set(['mergedAt', 'mergeSha', 're
 /**
  * The ONE state of a PR from every observation of the SAME moment, decided by those observations alone (never by which task
  * lists first, never by what one of them carries): a fact is kept only when every observation says the same of it, else it is
- * unknown. Observations that disagree on the state, the draft flag or the checks leave the PR OPEN, not finished, with no checks
- * and no head to belong to, no merge and no release: so it neither satisfies a wait nor rides. CLOSED stays closed only when
- * every observation says closed.
+ * unknown. Observations that disagree on ANY identity fact (state, draft, checks, head, merge commit, merge time, release,
+ * branches) leave the PR OPEN, not finished, with no checks and no head to belong to, no merge and no release: it is never kept
+ * as "merged" with a cleared field (a merged row needs its merge commit), so it neither satisfies a wait nor rides. CLOSED stays
+ * closed only when every observation says closed.
  */
 const consensus = (same: readonly PrLink[]): PrLink => {
   const [first] = same as readonly [PrLink, ...PrLink[]];
@@ -106,7 +122,7 @@ const consensus = (same: readonly PrLink[]): PrLink => {
     if (NULLABLE_FACTS.has(field)) next[field] = null;
     else delete next[field];
   }
-  if (same.some(other => stateOf(other) !== stateOf(first))) {
+  if (same.some(other => identityOf(other) !== identityOf(first))) {
     const closed = same.every(other => other.state === 'closed');
     for (const fact of NULLABLE_FACTS) next[fact] = null;
     delete next.checksRevision;
@@ -131,7 +147,7 @@ const evidenceOf = (index: BoardIndex): ReadonlyMap<WorkPrKey, Evidence> => {
       const same = index.cards
         .flatMap(card => prHistory(card))
         .filter(other => other.state !== 'unknown' && keyOf(other) === key && other.polledAt === freshest.polledAt);
-      const contested = same.some(other => stateOf(other) !== stateOf(freshest));
+      const contested = same.some(other => identityOf(other) !== identityOf(freshest));
       found.set(key, { link: { ...consensus(same), url: freshest.url, repo: freshest.repo }, contested });
     }
   }

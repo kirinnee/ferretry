@@ -109,13 +109,36 @@ const decisionsOf = (markdown: string): readonly DecisionSource[] => {
   ];
 };
 
-/** One line of a bound with its list marker, its emphasis and a leading label (`time:`, `money -`) taken off. */
-const boundValue = (line: string): string =>
+/** A line that starts its own dimension of a bound: a list item or a labelled line (`Time: 20 minutes`, `money - none`). */
+const OWN_DIMENSION = /^\s*(?:[-*+]|[0-9]{1,9}[.)])\s+|^\s*[*_`]*[A-Za-z][A-Za-z ]{0,24}[*_`]*[:=]/u;
+/** A line that carries on what came before even as an item: "or longer if needed", "then run as long as needed". */
+const CONTINUES =
+  /^\s*(?:(?:[-*+]|[0-9]{1,9}[.)])\s+)?[*_`]*(?:or|then|and|but|otherwise|else|unless|except|however|though|although)\b/iu;
+
+/** One line of a bound with its list marker and its emphasis taken off. */
+const bare = (line: string): string =>
   line
     .replace(/^\s*(?:[-*+]|[0-9]{1,9}[.)])\s+/u, '')
     .replace(/[*_`]/gu, '')
-    .replace(/^[A-Za-z][A-Za-z ]{0,24}[:=]\s*/u, '')
     .trim();
+
+/** One line of a bound with its list marker, its emphasis and a leading label (`time:`, `money -`) taken off. */
+const boundValue = (line: string): string => bare(line).replace(/^[A-Za-z][A-Za-z ]{0,24}[:=]\s*/u, '');
+
+/**
+ * The dimensions of a bound, read from the WHOLE section: a list item or a labelled line starts its own dimension (`Time`,
+ * `Money`), and every other line (a wrapped line, a new paragraph, a "then ..." or "or ..." line) carries on the dimension
+ * before it. So where a line breaks never changes what the words say.
+ */
+const dimensionsOf = (bound: string): readonly string[] => {
+  const found: string[] = [];
+  for (const line of bound.split('\n')) {
+    if (line.trim() === '') continue;
+    if (found.length === 0 || (OWN_DIMENSION.test(line) && !CONTINUES.test(line))) found.push(boundValue(line));
+    else found[found.length - 1] += ` ${bare(line)}`;
+  }
+  return found;
+};
 
 /** A cap said the other way round: "do not exceed", "never go over", "no more than": it IS a cap, so it is read as "at most". */
 const CAP_BY_DENIAL =
@@ -125,7 +148,7 @@ const NEGATION =
   /\b(?:cannot|can\s+not|can(?:'|’)?t|could\s+not|couldn(?:'|’)?t|won(?:'|’)?t|will\s+not|do\s+not|don(?:'|’)?t|does\s+not|doesn(?:'|’)?t|did\s+not|didn(?:'|’)?t|is\s+not|isn(?:'|’)?t|are\s+not|aren(?:'|’)?t|not|never|unable\s+to|without)\b/iu;
 /** A word that makes an amount a guess rather than a cap: "maybe 5 minutes", "may be extended", "unless it runs on". */
 const PROVISIONAL =
-  /\b(?:might|may|maybe|perhaps|possibly|probably|tentatively|provisionally|ideally|unless|extend(?:ed|s|ing)?|if\s+(?:needed|necessary|possible))\b/iu;
+  /\b(?:might|may|maybe|perhaps|possibly|probably|tentatively|provisionally|ideally|unless|extend(?:ed|s|ing)?|if\s+(?:needed|necessary|possible)|or\s+longer|longer\s+if|keep\s+going|(?:then\s+)?(?:continue|carry\s+on|run\s+on|go\s+on)\s+(?:until|as|if|beyond))\b/iu;
 /** The stated amount and the other stop are both firm only when the words say the SOONER one wins. */
 const WHICHEVER_FIRST = /\bwhichever\s+(?:\w+\s+)?(?:first|sooner|earlier)\b/iu;
 
@@ -156,14 +179,14 @@ const clauseOf = (sentence: string): Clause => {
 };
 
 /**
- * One bound line is a real limit: a time, a count, a cost or a named stopping event, and not "none" or "until we know". Every
+ * One dimension of the bound (read over the WHOLE section, line breaks aside) is a real limit: a time, a count, a cost or a named stopping event, and not "none" or "until we know". Every
  * sentence that leaves the stop open must itself carry the cap ("Fifteen minutes or until we know, whichever comes first"): a cap
  * in one sentence does not bound a later "then run as long as needed", and a cap that is denied ("we cannot finish within 5 minutes")
  * or guessed bounds nothing.
  */
 const isRealLimit = (value: string): boolean => {
   const clauses = value
-    .split(/[.;!?\n]+/u)
+    .split(/[;\n]+|[.!?]+(?=\s|$)/u)
     .map(clauseOf)
     .filter(clause => clause.real || clause.loose);
   return clauses.some(clause => clause.real) && clauses.every(clause => !clause.loose || clause.real);
@@ -175,7 +198,7 @@ const isRealLimit = (value: string): boolean => {
  */
 export const boundStatedIn = (markdown: string): boolean => {
   const bound = specSection(markdown, 'Bound');
-  return bound !== undefined && bound.split('\n').map(boundValue).some(isRealLimit);
+  return bound !== undefined && dimensionsOf(bound).some(isRealLimit);
 };
 
 /** What the spec says its bound is, as written (blank edges trimmed), or `undefined` when it has no `Bound` section. */

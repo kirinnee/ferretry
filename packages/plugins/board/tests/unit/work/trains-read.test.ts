@@ -609,6 +609,28 @@ describe('W3f round 1: contradicting observations of one moment resolve by their
     }
   });
 
+  test('round 2: two merged rows of one moment that name different merge commits are contested: the wait stays held, in either order', async () => {
+    const one = { ...link(2, MERGE), releasedIn: RELEASE };
+    const other = {
+      ...link(2, { ...MERGE, mergeSha: 'c'.repeat(40) }),
+      releasedIn: RELEASE,
+      url: 'https://github.com/O/R/pull/2',
+      repo: 'O/R',
+    };
+    for (const pair of [
+      [one, other],
+      [other, one],
+    ] as const) {
+      const report = await read([
+        ready('F1', 1, { dependsOn: [waitOn('F2', 'release-after')] }),
+        task('F2', 'built', { links: links(null, pair[0]) }),
+        task('F3', 'triage', { links: links(null, pair[1]) }),
+      ]);
+      expect(heldWhy(report).filter(([pr]) => pr === 'o/r#1')).toEqual([held('o/r#1', 'release-after')]);
+      expect(prsOn(report).flat()).not.toContain('o/r#1');
+    }
+  });
+
   const buildAfter = (rows: readonly PrLink[]): Task[] => [
     ready('F1', 1, { dependsOn: [waitOn('F2', 'build-after')] }),
     specOf(task('F2', 'work', { links: links(null, rows[0] as PrLink) }), BUILT_CHECK_ASKS),
