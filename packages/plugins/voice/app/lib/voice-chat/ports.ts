@@ -47,13 +47,14 @@ export interface SpeakRequest {
   readonly language?: string;
   /**
    * This reading RESTARTS the one being said, which holds words of the very same reply that are in this one too (a line that failed
-   * is read again with the lines not yet said): it takes its place instead of waiting behind it. Any other reading, a new agent block
+   * is read again with the lines not yet said): it goes on from where the one being said is: words it adds to that reading's are appended and nothing already handed to the
+   * voice is handed over twice (words that are not an extension of it take its place, from the start). Any other reading, a new agent block
    * included, waits for the one before it (the machine's voice) and never hushes it.
    */
   readonly restarts?: boolean;
   /**
    * The reply this reading is of (the message key the reader gave). A restart REPLACES the earlier reading of the same reply
-   * wherever it is: the one being said (hushed, since all of it is in the restart) or the one still waiting in the queue behind a
+   * wherever it is: the one being said (gone on with, or hushed when the words are not an extension of it) or the one still waiting in the queue behind a
    * reading of another reply (replaced in its place, and what is being said is never hushed for it). Without a key a restart
    * can only mean the one being said.
    */

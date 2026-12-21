@@ -190,10 +190,17 @@ test('sequential live failures do not hush the first machine fallback', async ()
   expect(r.machine.spoken.at(-1)?.text).toBe('Do not deploy.');
 
   await interact(() => r.machine.heard(1, 'failed', 'reply_voice_absent'));
+  await interact(() => r.machine.tick());
   await settle();
-  const queued = r.machine.spoken.filter(line => r.machine.pending.includes(line.id));
-  expect(queued.map(line => line.text).join(' ')).toContain('Do not deploy');
-  expect(r.machine.spoken.at(-1)?.text).toBe('The database check failed.');
+  // The reading goes on from the first unheard block: the first fallback is not said again, the second failure's line follows it
+  // (review 4015, round 2: nothing already submitted to the machine is submitted twice).
+  expect(r.machine.spoken.map(line => line.text)).toEqual([
+    'Do not deploy.',
+    'The database check failed.',
+    'Do not deploy.',
+    'The database check failed.',
+  ]);
+  expect(r.machine.pending).toEqual([2, 3]);
 });
 
 test('a reply with no <voice> block is never spoken in voice mode: not by the live lines, not by the reading at the turn end (review 4015, round 1)', async () => {
