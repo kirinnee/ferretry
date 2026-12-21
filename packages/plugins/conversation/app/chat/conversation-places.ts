@@ -4,7 +4,7 @@ type Version = ChatLogRow['version'];
 interface Place {
   readonly key: string;
   readonly row: ChatLogRow;
-  readonly token: object | undefined;
+  readonly token: string | undefined;
   readonly left: Version | undefined;
   readonly right: Version | undefined;
   readonly ordinal: number;

@@ -242,8 +242,9 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     // selection may only materialise just after the finger lifts, and a pin then would land in the
     // very gesture that was about to produce a highlight.
     const up = (): void => {
+      const wasHeld = pointerHeld.current;
       pointerHeld.current = false;
-      mark();
+      if (wasHeld) mark();
       if (repinTimer.current !== null) clearTimeout(repinTimer.current);
       repinTimer.current = setTimeout(() => {
         repinTimer.current = null;

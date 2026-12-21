@@ -37,7 +37,7 @@ type RowVersion = z.infer<typeof ChatLogRowSchema.shape.version>;
 export type ChatLogRow = z.infer<typeof ChatLogRowSchema> & {
   /** App-only proof retained independently of the placeholder's display fields. Never accepted from the wire. */
   readonly damaged?: { readonly id?: string; readonly version?: RowVersion };
-  readonly damagedToken?: object;
+  readonly damagedToken?: string;
 };
 export const rowCoordinates = (row: ChatLogRow): { readonly id?: string; readonly version?: RowVersion } =>
   row.damaged ?? { id: row.id, version: row.version };
@@ -61,6 +61,7 @@ export function conversationCursor(rows: readonly ChatLogRow[], direction: 'befo
 // Sync documents and pages are immutable. Unchanged records need no second schema walk on each append.
 const provedRows = new WeakMap<object, ChatLogRow>();
 let unknownGap = 0;
+let nextDamagedToken = 0;
 
 /** A bad record keeps its position as a gap; only an unreadable document refuses the whole view. */
 export function readConversationRows(value: unknown): readonly ChatLogRow[] | undefined {
@@ -88,7 +89,7 @@ export function readConversationRows(value: unknown): readonly ChatLogRow[] | un
         ...(identity.success ? { id: identity.data.id } : {}),
         ...(place.success ? { version: place.data.version } : {}),
       },
-      damagedToken: {},
+      damagedToken: `unreadable:${nextDamagedToken++}`,
     };
     if (raw !== null && typeof raw === 'object') provedRows.set(raw, gap);
     return gap;
