@@ -141,19 +141,6 @@ describe('FerretSettingsService.change', () => {
     ]);
   });
 
-  it('two asks mid-turn fold: the later model wins and the ferret switches once', async () => {
-    rig.busy = true;
-    await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
-    await service.change(undefined, 'f1', { model: 'sonnet' }, 'r2');
-    await service.change(undefined, 'f1', { fast: true }, 'r3');
-    rig.busy = false;
-    await service.turnEnded(SELF);
-    expect(rig.controlled.map(c => c.request)).toEqual([
-      { action: 'model', model: 'sonnet' },
-      { action: 'fast', fast: true },
-    ]);
-  });
-
   it('a person queueing for a busy ferret is applied as a person at its turn end', async () => {
     rig.busy = true;
     await service.change(undefined, 'f1', { effort: 'high' }, 'r1');
@@ -332,8 +319,8 @@ describe('FerretSettingsService: review round 1', () => {
       rig.onBusy = async () => {
         rig.busy = false;
         rig.onBusy = undefined;
-        // The edge fires while the first apply holds the queue: it finds nothing, so the apply must look once more.
-        // Its own drain waits for the first one (one drain per ferret), so it is not awaited from inside it.
+        // The edge fires while the first apply holds the request's steps: its drain waits for that one (one drain per
+        // ferret) and then reads the request afresh. It is not awaited from inside the first.
         edge = service.observed({ ferret: SELF, state: 'idle' });
         await new Promise<void>(resolve => setTimeout(resolve, 5));
       };
@@ -347,47 +334,16 @@ describe('FerretSettingsService: review round 1', () => {
     });
   });
 
-  describe('each control keeps the caller that asked for it', () => {
-    it('applies, and journals, every control as its own caller', async () => {
+  describe('a request keeps the caller that asked for it', () => {
+    it('a request whose caller lost its reach fails as that caller, and the rest of it is not typed', async () => {
+      rig.combine = false;
       rig.busy = true;
-      await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
-      await service.change(undefined, 'f1', { effort: 'high' }, 'r2');
-      rig.busy = false;
-      await service.turnEnded(SELF);
-      expect(rig.controlled.map(c => [c.caller, c.request.action])).toEqual([
-        [SELF, 'model'],
-        [undefined, 'effort'],
-      ]);
-      expect(rig.rows().map(row => [row.event, row.data.by])).toEqual([
-        ['control.settings_applied', 'f1'],
-        ['control.settings_applied', 'a person'],
-      ]);
-    });
-
-    it('a later ask of the same kind takes the later caller, and only for that control', async () => {
-      rig.busy = true;
-      await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
-      await service.change(SELF, 'f1', { effort: 'low' }, 'r2');
-      await service.change(undefined, 'f1', { model: 'sonnet' }, 'r3');
-      rig.busy = false;
-      await service.turnEnded(SELF);
-      expect(rig.controlled.map(c => [c.caller, c.request.action])).toEqual([
-        [undefined, 'model'],
-        [SELF, 'effort'],
-      ]);
-    });
-
-    it('a control whose caller lost its reach fails as that caller, and ends the run', async () => {
-      rig.busy = true;
-      await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
-      await service.change(undefined, 'f1', { effort: 'high' }, 'r2');
+      await service.change(SELF, 'f1', { model: 'haiku', effort: 'high' }, 'r1');
       rig.busy = false;
       rig.refuse.set('model', new RuntimeControlError('refused', 'forbidden'));
       await service.turnEnded(SELF);
-      // The model failed as the ferret that asked for it; the effort behind it is dropped, as the person that asked for it.
-      expect(rig.rows().map(row => [row.event, row.data.by])).toEqual([
-        ['control.settings_failed', 'f1'],
-        ['control.settings_failed', 'a person'],
+      expect(rig.rows().map(row => [row.event, row.data.by, row.data.change])).toEqual([
+        ['control.settings_failed', 'f1', { model: 'haiku', effort: 'high' }],
       ]);
       expect(rig.controlled).toEqual([]);
     });
@@ -498,11 +454,6 @@ describe('FerretSettingsService: review round 1', () => {
       rig.busy = true;
       await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
       expect(rig.checked).toEqual([{ action: 'model', model: 'haiku' }]);
-      rig.checked.length = 0;
-      await service.change(SELF, 'f1', { effort: 'high' }, 'r2');
-      // A model is already waiting, so this effort is not read against the model in force: the waiting model stands in, which
-      // still asks whether this caller may touch the ferret.
-      expect(rig.checked).toEqual([{ action: 'model', model: 'haiku' }]);
     });
 
     it('an effort alone is asked of the model in force', async () => {
@@ -571,7 +522,7 @@ describe('FerretSettingsService: review round 1', () => {
   });
 });
 
-describe('FerretSettingsService: review round 2', () => {
+describe('FerretSettingsService: a request applies whole and in its own order', () => {
   let rig: Rig;
   let service: FerretSettingsService;
   beforeEach(() => {
@@ -579,92 +530,58 @@ describe('FerretSettingsService: review round 2', () => {
     service = new FerretSettingsService(rig.ports());
   });
 
-  describe('Claude: the model is always attempted before the effort', () => {
+  describe('Claude: the model is attempted before the effort, and a model that fails fails the effort too', () => {
     beforeEach(() => {
       rig.combine = false;
     });
 
-    it('an effort already pending, then a model-and-effort change: model first, then the NEW effort', async () => {
+    it('a split request whose model fails fails its effort too, with the model’s reason, and types neither', async () => {
       rig.busy = true;
-      await service.change(SELF, 'f1', { effort: 'high' }, 'r1');
-      await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r2');
-      rig.busy = false;
-      await service.turnEnded(SELF);
-      expect(rig.controlled.map(c => c.request)).toEqual([
-        { action: 'model', model: 'haiku' },
-        { action: 'effort', effort: 'low' },
-      ]);
-    });
-
-    it('a model that then fails is attempted FIRST: the effort is never applied to the old model', async () => {
-      rig.busy = true;
-      await service.change(SELF, 'f1', { effort: 'high' }, 'r1');
-      await service.change(SELF, 'f1', { model: 'haiku' }, 'r2');
-      rig.busy = false;
-      rig.refuse.set('model', new RuntimeControlError('failed', 'the picker did not take it'));
-      await service.turnEnded(SELF);
-      expect(rig.controlled).toEqual([]);
-      expect(rig.rows().map(row => [row.event, row.data.change])).toEqual([
-        ['control.settings_failed', { model: 'haiku', effort: 'high' }],
-      ]);
-    });
-  });
-
-  describe('Codex: a model that carries its effort is not overridden by an older pending effort', () => {
-    it('applies the one picker drive with the newer effort, and nothing after it', async () => {
-      rig.busy = true;
-      await service.change(SELF, 'f1', { effort: 'high' }, 'r1');
-      await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r2');
-      rig.busy = false;
-      await service.turnEnded(SELF);
-      expect(rig.controlled.map(c => c.request)).toEqual([{ action: 'model', model: 'haiku', effort: 'low' }]);
-    });
-  });
-
-  describe('a receipt is what actually happened to THAT request', () => {
-    it('an older queued control that fails drops a new request behind it: the new request fails, never "applied"', async () => {
-      rig.busy = true;
-      await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+      await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
       rig.busy = false;
       rig.applyRefuse.set('model', new RuntimeControlError('failed', 'the picker did not take it'));
-      await expect(service.change(undefined, 'f1', { fast: false }, 'r2')).rejects.toMatchObject({
-        failure: 'failed',
-        message: expect.stringContaining('the picker did not take it'),
-      });
+      await service.turnEnded(SELF);
       expect(rig.controlled).toEqual([]);
-      // The older ask's failure is its own caller's, in the history: the new request is not journalled as applied.
-      expect(rig.rows().map(row => [row.event, row.data.by])).toEqual([['control.settings_failed', 'f1']]);
-    });
-
-    it('says so in words that name the earlier failure, so the caller knows what to fix', async () => {
-      rig.busy = true;
-      await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
-      rig.busy = false;
-      rig.applyRefuse.set('model', new RuntimeControlError('failed', 'the picker did not take it'));
-      const failure = await service.change(undefined, 'f1', { effort: 'low' }, 'r2').catch((error: unknown) => error);
-      expect(String((failure as Error).message)).toContain('earlier');
-    });
-
-    it('a request that is only partly applied before a busy pane reports exactly what is left', async () => {
-      const ports = rig.ports();
-      let calls = 0;
-      service = new FerretSettingsService({
-        ...ports,
-        control: async (...args) => {
-          calls += 1;
-          // r1's model applies; r2's fast switch then finds the pane busy, and so does the second look.
-          if (calls === 2 || calls === 3) throw new RuntimeControlError('busy', 'busy');
-          await ports.control(...args);
+      expect(rig.rows()).toEqual([
+        {
+          ferret: SELF,
+          event: 'control.settings_failed',
+          data: {
+            queued: true,
+            change: { model: 'haiku', effort: 'low' },
+            by: 'f1',
+            reason: 'the picker did not take it',
+          },
         },
+      ]);
+    });
+
+    it('the call that waits hears the model’s own reason, and the effort is never typed', async () => {
+      rig.applyRefuse.set('model', new RuntimeControlError('failed', 'the picker did not take it'));
+      await expect(service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1')).rejects.toMatchObject({
+        failure: 'failed',
+        message: 'the picker did not take it',
       });
+      expect(rig.controlled).toEqual([]);
+    });
+  });
+
+  describe('a failed or finished request leaves the ferret free for the next one', () => {
+    it('a request that failed at the turn end is over: the next one is taken', async () => {
       rig.busy = true;
       await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
       rig.busy = false;
-      calls = 0;
-      const receipt = await service.change(undefined, 'f1', { fast: false }, 'r2');
-      expect(receipt.outcome).toBe('queued');
-      expect(receipt.change).toEqual({ fast: false });
-      expect(rig.controlled.map(c => c.request.action)).toEqual(['model']);
+      rig.applyRefuse.set('model', new RuntimeControlError('failed', 'the picker did not take it'));
+      await service.turnEnded(SELF);
+      rig.applyRefuse.clear();
+      expect((await service.change(SELF, 'f1', { effort: 'high' }, 'r2')).outcome).toBe('applied');
+    });
+
+    it('a request refused before anything was written is over too', async () => {
+      rig.refuse.set('model', new RuntimeControlError('unsupported', 'no such model'));
+      await expect(service.change(SELF, 'f1', { model: 'nope' }, 'r1')).rejects.toThrow('no such model');
+      rig.refuse.clear();
+      expect((await service.change(SELF, 'f1', { model: 'haiku' }, 'r2')).outcome).toBe('applied');
     });
   });
 
@@ -692,7 +609,7 @@ describe('FerretSettingsService: review round 2', () => {
       expect(rig.warned.some(message => message.includes('journal'))).toBe(true);
     });
 
-    it('a failure row that cannot be written is warned about, and the queue is still emptied', async () => {
+    it('a failure row that cannot be written is warned about, and the request is still over', async () => {
       rig.busy = true;
       await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
       rig.busy = false;
@@ -728,7 +645,12 @@ const settles = <T>(call: Promise<T>): Promise<PromiseSettledResult<T>> =>
 const messageOf = (result: PromiseSettledResult<unknown>): string =>
   result.status === 'rejected' ? String((result.reason as Error).message) : '';
 
-describe('FerretSettingsService: review round 3 (every call settles)', () => {
+/** Lets the service run until `done` is true (its awaits are microtasks and ports, never timers). */
+const until = async (done: () => boolean): Promise<void> => {
+  for (let turn = 0; turn < 200 && !done(); turn += 1) await new Promise<void>(resolve => setTimeout(resolve, 0));
+};
+
+describe('FerretSettingsService: every call settles, and the history says what no call heard', () => {
   let rig: Rig;
   let service: FerretSettingsService;
   beforeEach(() => {
@@ -737,108 +659,35 @@ describe('FerretSettingsService: review round 3 (every call settles)', () => {
     service = new FerretSettingsService(rig.ports());
   });
 
-  /**
-   * The first model control finds the pane busy, and while it does a second caller asks for an effort behind it. The second
-   * call's drain waits for the first (one drain per ferret), so it is started here and settled by `secondCall`.
-   */
-  let second: Promise<unknown> = Promise.resolve();
-  const secondCallerDuringBusy = (): void => {
-    rig.busyFor = 1;
-    rig.onBusy = async () => {
-      rig.onBusy = undefined;
-      rig.busy = true;
-      second = settles(service.change(undefined, 'f1', { effort: 'high' }, 'rB'));
-      await new Promise<void>(resolve => setTimeout(resolve, 5));
-    };
-  };
-
-  it('a control folded away while its call still waits is settled: the rest of the request is reported, with the reason', async () => {
-    secondCallerDuringBusy();
-    const first = await settles(service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'rA'));
-    expect(first.status).toBe('fulfilled');
-    if (first.status !== 'fulfilled') return;
-    expect(first.value.outcome).toBe('queued');
-    expect(first.value.change).toEqual({ model: 'haiku' });
-    expect(first.value.summary).toContain('replaced by a later request');
-    expect(first.value.summary).toContain('effort high');
-    await second;
-  });
-
-  it('a request whose every control was folded away fails, saying what replaced it', async () => {
-    secondCallerDuringBusy();
-    const first = await settles(service.change(SELF, 'f1', { effort: 'low' }, 'rA'));
-    expect(first.status).toBe('rejected');
-    expect(messageOf(first)).toContain('replaced by a later request');
-    expect(messageOf(first)).not.toContain('hung');
-    await second;
-  });
-
-  it('a ferret that stops while a control of a waiting call is queued fails that call: the ferret stopped', async () => {
+  it('a ferret that stops while its request is half applied fails the call that waits: the ferret stopped', async () => {
     const ports = rig.ports();
     let calls = 0;
-    let stopped = false;
     service = new FerretSettingsService({
       ...ports,
       control: async (...args) => {
         calls += 1;
-        // rx applies; the next control finds the pane busy and goes back into the queue.
-        if (calls === 2) throw new RuntimeControlError('busy', 'busy');
-        await ports.control(...args);
-      },
-      journal: async (ferret, event, data) => {
-        // The ferret stops while rx's history row is being written: what is queued goes with it.
-        if (event === 'control.settings_applied' && !stopped) {
-          stopped = true;
-          service.dropped(ferret);
+        // The model applies; the effort finds the pane busy, and the ferret stops while it does.
+        if (calls === 2) {
+          await service.dropped(SELF);
+          throw new RuntimeControlError('busy', 'busy');
         }
-        await ports.journal(ferret, event, data);
-      },
-    });
-    rig.busy = true;
-    await service.change(SELF, 'f1', { effort: 'low' }, 'rx');
-    rig.busy = false;
-    calls = 0;
-    const second = await settles(service.change(SELF, 'f1', { fast: false }, 'ra'));
-    expect(second.status).toBe('rejected');
-    expect(messageOf(second)).toContain('ferret stopped');
-  });
-
-  it('a second call with the id of one still being driven is refused at once, and the original is applied once', async () => {
-    const ports = rig.ports();
-    let release: () => void = () => undefined;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    let calls = 0;
-    service = new FerretSettingsService({
-      ...ports,
-      control: async (...args) => {
-        calls += 1;
-        await gate;
         await ports.control(...args);
       },
     });
-    const first = service.change(SELF, 'f1', { effort: 'low' }, 'r1');
-    await until(() => calls > 0);
-    const retry = await settles(service.change(SELF, 'f1', { effort: 'low' }, 'r1'));
-    expect(retry.status).toBe('rejected');
-    expect(messageOf(retry)).toBe('request id r1 is still in progress; use a new id');
-    release();
-    const original = await settles(first);
-    expect(original.status === 'fulfilled' && original.value.outcome).toBe('applied');
-    expect(calls).toBe(1);
-  });
-
-  it('two calls with one id in the same tick: one runs, the other is refused', async () => {
-    const results = await Promise.all([
-      settles(service.change(SELF, 'f1', { effort: 'low' }, 'r1')),
-      settles(service.change(SELF, 'f1', { effort: 'low' }, 'r1')),
+    const call = await settles(service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1'));
+    expect(call.status).toBe('rejected');
+    expect(messageOf(call)).toContain('ferret stopped');
+    await service.turnEnded(SELF);
+    expect(rig.controlled.map(c => c.request.action)).toEqual(['model']);
+    // What did apply is in the history, and the ferret takes a new request.
+    expect(rig.rows().map(row => [row.event, row.data.change])).toEqual([
+      ['control.settings_applied', { model: 'haiku' }],
     ]);
-    expect(results.map(result => result.status)).toEqual(['fulfilled', 'rejected']);
-    expect(rig.controlled).toHaveLength(1);
+    calls = 0;
+    expect((await service.change(SELF, 'f1', { effort: 'high' }, 'r2')).outcome).toBe('applied');
   });
 
-  it('every path settles: applied, queued, a failed predecessor, a reused finished id', async () => {
+  it('every path settles: applied, queued, failed at the turn end, and a reused finished id', async () => {
     const applied = await settles(service.change(SELF, 'f1', { effort: 'low' }, 'p1'));
     expect(applied.status).toBe('fulfilled');
 
@@ -847,30 +696,12 @@ describe('FerretSettingsService: review round 3 (every call settles)', () => {
     expect(queued.status === 'fulfilled' && queued.value.outcome).toBe('queued');
     rig.busy = false;
     rig.applyRefuse.set('model', new RuntimeControlError('failed', 'the picker did not take it'));
-    const behind = await settles(service.change(undefined, 'f1', { fast: false }, 'p3'));
-    expect(behind.status).toBe('rejected');
-    expect(messageOf(behind)).not.toContain('hung');
+    await service.turnEnded(SELF);
     rig.applyRefuse.clear();
 
-    // A finished id is single-use: the second ask is refused at once.
     const again = await settles(service.change(SELF, 'f1', { effort: 'high' }, 'p4'));
     const reused = await settles(service.change(SELF, 'f1', { effort: 'low' }, 'p4'));
     expect([again.status, reused.status]).toEqual(['fulfilled', 'rejected']);
-  });
-});
-
-/** Lets the service run until `done` is true (its awaits are microtasks and ports, never timers). */
-const until = async (done: () => boolean): Promise<void> => {
-  for (let turn = 0; turn < 200 && !done(); turn += 1) await new Promise<void>(resolve => setTimeout(resolve, 0));
-};
-
-describe('FerretSettingsService: review round 4 (who hears, who records)', () => {
-  let rig: Rig;
-  let service: FerretSettingsService;
-  beforeEach(() => {
-    rig = new Rig();
-    rig.combine = false;
-    service = new FerretSettingsService(rig.ports());
   });
 
   it('two ferrets with one request id never hear each other’s outcome', async () => {
@@ -897,20 +728,7 @@ describe('FerretSettingsService: review round 4 (who hears, who records)', () =>
     expect(own.value.outcome).toBe('queued');
   });
 
-  it('a control a fold discards after its queued receipt went out leaves the reason in the ferret’s history', async () => {
-    rig.busy = true;
-    const first = await service.change(SELF, 'f1', { effort: 'low' }, 'rA');
-    expect(first.outcome).toBe('queued');
-    await service.change(undefined, 'f1', { effort: 'high' }, 'rB');
-    const rows = rig.rows().filter(row => row.event.startsWith('control.settings_') && row.data.queued === true);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]?.ferret).toBe(SELF);
-    expect(rows[0]?.data.by).toBe('f1');
-    expect(rows[0]?.data.change).toEqual({ effort: 'low' });
-    expect(String(rows[0]?.data.reason)).toContain('replaced by a later request');
-  });
-
-  it('a control a stop discards after its queued receipt went out leaves the reason in the ferret’s history', async () => {
+  it('a request a stop discards after its queued receipt went out leaves the reason in the ferret’s history', async () => {
     rig.busy = true;
     const first = await service.change(SELF, 'f1', { effort: 'low' }, 'rA');
     expect(first.outcome).toBe('queued');
@@ -920,262 +738,10 @@ describe('FerretSettingsService: review round 4 (who hears, who records)', () =>
     expect(rows[0]?.data.change).toEqual({ effort: 'low' });
     expect(String(rows[0]?.data.reason)).toContain('ferret stopped');
   });
-});
 
-describe('FerretSettingsService: review round 5 (a live id is refused)', () => {
-  let rig: Rig;
-  let service: FerretSettingsService;
-  beforeEach(() => {
-    rig = new Rig();
-    rig.combine = false;
-    service = new FerretSettingsService(rig.ports());
-  });
-
-  it('a request id reused while its drive runs is refused at once, and the original is untouched', async () => {
+  it('a drain that throws does not wedge the line or the ferret: the next change still runs', async () => {
     const ports = rig.ports();
-    let release: () => void = () => undefined;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    let drives = 0;
-    service = new FerretSettingsService({
-      ...ports,
-      control: async (...args) => {
-        drives += 1;
-        await gate;
-        await ports.control(...args);
-      },
-    });
-    const first = service.change(SELF, 'f1', { effort: 'low' }, 'r1');
-    await until(() => drives > 0);
-    const other = await settles(service.change(SELF, 'f1', { effort: 'high' }, 'r1'));
-    expect(other.status).toBe('rejected');
-    expect(messageOf(other)).toBe('request id r1 is still in progress; use a new id');
-    release();
-    const original = await settles(first);
-    expect(original.status).toBe('fulfilled');
-    if (original.status === 'fulfilled') {
-      expect(original.value.outcome).toBe('applied');
-      expect(original.value.change).toEqual({ effort: 'low' });
-    }
-    expect(drives).toBe(1);
-    expect(rig.controlled.map(c => c.request)).toEqual([{ action: 'effort', effort: 'low' }]);
-  });
-
-  it('a request id reused while its control is queued is refused, and the queue keeps the first', async () => {
-    rig.busy = true;
-    const first = await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
-    expect(first.outcome).toBe('queued');
-    const other = await settles(service.change(SELF, 'f1', { effort: 'high' }, 'r1'));
-    expect(other.status).toBe('rejected');
-    expect(messageOf(other)).toBe('request id r1 is still in progress; use a new id');
-    rig.busy = false;
-    await service.turnEnded(SELF);
-    expect(rig.controlled.map(c => c.request)).toEqual([{ action: 'effort', effort: 'low' }]);
-  });
-
-  it('the same id from another ferret is its own request', async () => {
-    rig.busy = true;
-    await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
-    const other = await settles(service.change(HELPER, 'f3', { effort: 'low' }, 'r1'));
-    expect(other.status).toBe('fulfilled');
-  });
-});
-
-describe('FerretSettingsService: review round 6 (a split request keeps its id live)', () => {
-  let rig: Rig;
-  let service: FerretSettingsService;
-  beforeEach(() => {
-    rig = new Rig();
-    rig.combine = false;
-    service = new FerretSettingsService(rig.ports());
-  });
-
-  /** The pane takes the first control and is busy for every one after it, until `open` is called. */
-  function splitRig(): { open: () => void } {
-    const ports = rig.ports();
-    let open = false;
-    let taken = 0;
-    service = new FerretSettingsService({
-      ...ports,
-      control: async (...args) => {
-        taken += 1;
-        if (taken > 1 && !open) throw new RuntimeControlError('busy', 'busy');
-        await ports.control(...args);
-      },
-    });
-    return {
-      open: () => {
-        open = true;
-      },
-    };
-  }
-
-  it('a split request whose model applied and effort is queued refuses a same-id ask that changes only the model', async () => {
-    const pane = splitRig();
-    const first = await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
-    expect(first.outcome).toBe('queued');
-    expect(rig.controlled.map(c => [c.request, c.requestId])).toEqual([[{ action: 'model', model: 'haiku' }, 'r1:0']]);
-    const other = await settles(service.change(SELF, 'f1', { model: 'opus', effort: 'low' }, 'r1'));
-    expect(other.status).toBe('rejected');
-    expect(messageOf(other)).toBe('request id r1 is still in progress; use a new id');
-    // The refusal touched nothing: the queued effort is still there and the other model was never typed.
-    pane.open();
-    await service.turnEnded(SELF);
-    expect(rig.controlled.map(c => [c.request, c.requestId])).toEqual([
-      [{ action: 'model', model: 'haiku' }, 'r1:0'],
-      [{ action: 'effort', effort: 'low' }, 'r1:1'],
-    ]);
-  });
-
-  it('a finished id is spent for good: it cannot name a new change', async () => {
-    const pane = splitRig();
-    await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
-    pane.open();
-    await service.turnEnded(SELF);
-    const again = await settles(service.change(SELF, 'f1', { model: 'opus' }, 'r1'));
-    expect(again.status).toBe('rejected');
-  });
-});
-
-describe('FerretSettingsService: review round 7 (a live request id is refused, never joined)', () => {
-  const IN_PROGRESS = (id: string): string => `request id ${id} is still in progress; use a new id`;
-  let rig: Rig;
-  let service: FerretSettingsService;
-  beforeEach(() => {
-    rig = new Rig();
-    rig.combine = false;
-    service = new FerretSettingsService(rig.ports());
-  });
-
-  it('an identical split retry is refused, and a newer queued model change is left alone', async () => {
-    const ports = rig.ports();
-    let open = false;
-    let taken = 0;
-    service = new FerretSettingsService({
-      ...ports,
-      control: async (...args) => {
-        taken += 1;
-        if (taken > 1 && !open) throw new RuntimeControlError('busy', 'busy');
-        await ports.control(...args);
-      },
-    });
-    const first = await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
-    expect(first.outcome).toBe('queued');
-    // A newer ask queues a model change of its own behind the part of r1 that is still waiting.
-    const newer = await service.change(undefined, 'f1', { model: 'opus' }, 'r2');
-    expect(newer.outcome).toBe('queued');
-    const retry = await settles(service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1'));
-    expect(retry.status).toBe('rejected');
-    expect(messageOf(retry)).toBe(IN_PROGRESS('r1'));
-    open = true;
-    await service.turnEnded(SELF);
-    const typed = rig.controlled.map(c => [c.request, c.requestId]);
-    expect(typed).toContainEqual([{ action: 'model', model: 'opus' }, 'r2:0']);
-    // The settled model control of r1 was never typed a second time, so it never replaced the newer model.
-    expect(typed.filter(([request]) => (request as { action: string }).action === 'model')).toEqual([
-      [{ action: 'model', model: 'haiku' }, 'r1:0'],
-      [{ action: 'model', model: 'opus' }, 'r2:0'],
-    ]);
-  });
-
-  it('a fast-only ask under a live id is refused before it is held: no owner notice, no receipt', async () => {
-    rig.busy = true;
-    expect((await service.change(SELF, 'f1', { effort: 'low' }, 'r1')).outcome).toBe('queued');
-    const other = await settles(service.change(SELF, 'f1', { fast: true }, 'r1'));
-    expect(other.status).toBe('rejected');
-    expect(messageOf(other)).toBe(IN_PROGRESS('r1'));
-    expect(rig.held).toEqual([]);
-    expect(rig.journal.filter(row => row.event === 'control.settings_requested')).toHaveLength(1);
-    rig.busy = false;
-    await service.turnEnded(SELF);
-    expect(rig.controlled.map(c => c.request)).toEqual([{ action: 'effort', effort: 'low' }]);
-  });
-});
-
-describe('FerretSettingsService: review round 8 (one drain at a time; an id is single-use)', () => {
-  const USED = (id: string): string => `request id ${id} was already used; use a new id`;
-  let rig: Rig;
-  let service: FerretSettingsService;
-  beforeEach(() => {
-    rig = new Rig();
-    rig.combine = false;
-    service = new FerretSettingsService(rig.ports());
-  });
-
-  const modelsTyped = (): unknown[] =>
-    rig.controlled.filter(c => c.request.action === 'model').map(c => (c.request as { model: string }).model);
-
-  it('model A busy while model B is asked: the final model is B, A is never typed after it', async () => {
-    rig.busyFor = 1;
-    let second: Promise<PromiseSettledResult<unknown>> | undefined;
-    rig.onBusy = async () => {
-      rig.onBusy = undefined;
-      // A second caller asks for B while the pane is answering busy to A; its drain must not run beside A's.
-      second = settles(service.change(undefined, 'f1', { model: 'B' }, 'b1'));
-      await new Promise<void>(resolve => setTimeout(resolve, 5));
-    };
-    const first = await settles(service.change(SELF, 'f1', { model: 'A' }, 'a1'));
-    const other = await second;
-    expect(modelsTyped().at(-1)).toBe('B');
-    expect(modelsTyped()).not.toContain('A');
-    expect(other?.status).toBe('fulfilled');
-    expect(first.status).toBe('rejected');
-    expect(messageOf(first)).toContain('replaced by a later request');
-  });
-
-  it('a model that fails fails the effort behind it in a second drain too, and the effort is never typed', async () => {
-    const ports = rig.ports();
-    let release: () => void = () => undefined;
-    const gate = new Promise<void>(resolve => {
-      release = resolve;
-    });
-    let driving = false;
-    service = new FerretSettingsService({
-      ...ports,
-      control: async (caller, target, request, requestId) => {
-        if (request.action === 'model') {
-          driving = true;
-          await gate;
-        }
-        await ports.control(caller, target, request, requestId);
-      },
-    });
-    rig.applyRefuse.set('model', new RuntimeControlError('failed', 'the picker did not take it'));
-    const model = settles(service.change(SELF, 'f1', { model: 'haiku' }, 'm1'));
-    await until(() => driving);
-    // The model is in flight (off the queue); an effort is asked now and gets a drain of its own.
-    const effort = settles(service.change(undefined, 'f1', { effort: 'high' }, 'e1'));
-    await new Promise<void>(resolve => setTimeout(resolve, 5));
-    release();
-    const [failedModel, failedEffort] = await Promise.all([model, effort]);
-    expect(failedModel.status).toBe('rejected');
-    expect(failedEffort.status).toBe('rejected');
-    expect(messageOf(failedEffort)).toContain('an earlier change queued for this ferret failed');
-    expect(rig.controlled).toEqual([]);
-  });
-
-  it('a finished id reused with the same payload is refused, and never answers with the old effect', async () => {
-    expect((await service.change(SELF, 'f1', { effort: 'low' }, 'r1')).outcome).toBe('applied');
-    const again = await settles(service.change(SELF, 'f1', { effort: 'low' }, 'r1'));
-    expect(again.status).toBe('rejected');
-    expect(messageOf(again)).toBe(USED('r1'));
-    expect(rig.controlled).toHaveLength(1);
-  });
-
-  it('a finished id reused with a different payload is refused the same way, before a hold or a receipt row', async () => {
-    await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
-    const other = await settles(service.change(SELF, 'f1', { effort: 'high', fast: true }, 'r1'));
-    expect(other.status).toBe('rejected');
-    expect(messageOf(other)).toBe(USED('r1'));
-    expect(rig.held).toEqual([]);
-    expect(rig.journal.filter(row => row.event === 'control.settings_requested')).toHaveLength(1);
-    expect(rig.controlled).toHaveLength(1);
-  });
-
-  it('a drain that throws does not wedge the line: the next change still runs', async () => {
-    const ports = rig.ports();
-    let broken = true;
+    let broken = false;
     service = new FerretSettingsService({
       ...ports,
       warn: (...args) => {
@@ -1183,39 +749,27 @@ describe('FerretSettingsService: review round 8 (one drain at a time; an id is s
         ports.warn(...args);
       },
     });
+    rig.busy = true;
+    await service.change(SELF, 'f1', { effort: 'low' }, 'w1');
+    rig.busy = false;
+    // Nobody waits for the request any more, so its failure is warned about — and the log is broken: the drain throws.
     rig.applyRefuse.set('effort', new RuntimeControlError('failed', 'the picker did not take it'));
-    const first = await settles(service.change(SELF, 'f1', { effort: 'low' }, 'w1'));
-    expect(first.status).toBe('rejected');
+    broken = true;
+    await expect(service.turnEnded(SELF)).rejects.toThrow('the log is gone');
     rig.applyRefuse.clear();
     broken = false;
     const next = await settles(service.change(SELF, 'f1', { effort: 'high' }, 'w2'));
     expect(next.status).toBe('fulfilled');
   });
-
-  it('the same id on another ferret is its own request', async () => {
-    await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
-    const other = await settles(service.change(HELPER, 'f3', { effort: 'low' }, 'r1'));
-    expect(other.status).toBe('fulfilled');
-  });
 });
 
-describe('FerretSettingsService: review round 9 (one request at a time; the id is the request’s)', () => {
-  const USED = (id: string): string => `request id ${id} was already used; use a new id`;
+describe('FerretSettingsService: one change at a time', () => {
   const WAITING = 'a settings change is already waiting for this ferret; try again when it is applied';
   let rig: Rig;
   let service: FerretSettingsService;
   beforeEach(() => {
     rig = new Rig();
     service = new FerretSettingsService(rig.ports());
-  });
-
-  it('a fast-on-only request with a spent id is refused: no owner notice, no history row', async () => {
-    await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
-    const spent = await settles(service.change(SELF, 'f1', { fast: true }, 'r1'));
-    expect(spent.status).toBe('rejected');
-    expect(messageOf(spent)).toBe(USED('r1'));
-    expect(rig.held).toEqual([]);
-    expect(rig.journal.filter(row => row.event === 'control.settings_requested')).toHaveLength(1);
   });
 
   it('a second request while one waits is refused at once, and the first applies whole at the turn end', async () => {
@@ -1231,6 +785,24 @@ describe('FerretSettingsService: review round 9 (one request at a time; the id i
     expect(rig.controlled.map(c => [c.request, c.requestId])).toEqual([
       [{ action: 'model', model: 'haiku', effort: 'low' }, 'r1:0'],
     ]);
+  });
+
+  it('the refusal comes whoever asks and whatever the new request is: a person, a fast-on ask, the same id', async () => {
+    rig.busy = true;
+    await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    for (const [caller, change, id] of [
+      [undefined, { effort: 'high' }, 'r2'],
+      [SELF, { fast: true }, 'r3'],
+      [SELF, { effort: 'low' }, 'r1'],
+    ] as const) {
+      const refused = await settles(service.change(caller, 'f1', change, id));
+      expect(messageOf(refused)).toBe(WAITING);
+    }
+    expect(rig.held).toEqual([]);
+    expect(rig.journal.filter(row => row.event === 'control.settings_requested')).toHaveLength(1);
+    rig.busy = false;
+    await service.turnEnded(SELF);
+    expect(rig.controlled.map(c => c.request)).toEqual([{ action: 'effort', effort: 'low' }]);
   });
 
   it('a request asked while another is being applied is refused too, and the one applying finishes whole', async () => {
@@ -1251,28 +823,132 @@ describe('FerretSettingsService: review round 9 (one request at a time; the id i
     ]);
   });
 
-  it('a split request whose model fails fails its effort too, with the model’s reason, and types neither', async () => {
+  it('a request asked while another is being driven is refused at once, and the original is applied once', async () => {
+    const ports = rig.ports();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let calls = 0;
+    service = new FerretSettingsService({
+      ...ports,
+      control: async (...args) => {
+        calls += 1;
+        await gate;
+        await ports.control(...args);
+      },
+    });
+    const first = service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    await until(() => calls > 0);
+    const retry = await settles(service.change(SELF, 'f1', { effort: 'low' }, 'r1'));
+    expect(messageOf(retry)).toBe(WAITING);
+    release();
+    const original = await settles(first);
+    expect(original.status === 'fulfilled' && original.value.outcome).toBe('applied');
+    expect(calls).toBe(1);
+  });
+
+  it('two calls in the same tick: one runs, the other is refused', async () => {
+    const results = await Promise.all([
+      settles(service.change(SELF, 'f1', { effort: 'low' }, 'r1')),
+      settles(service.change(SELF, 'f1', { effort: 'high' }, 'r2')),
+    ]);
+    expect(results.map(result => result.status)).toEqual(['fulfilled', 'rejected']);
+    expect(messageOf(results[1]!)).toBe(WAITING);
+    expect(rig.controlled).toHaveLength(1);
+  });
+
+  it('a request half applied and waiting for the pane keeps the ferret until the rest is applied', async () => {
     rig.combine = false;
+    const ports = rig.ports();
+    let open = false;
+    let taken = 0;
+    service = new FerretSettingsService({
+      ...ports,
+      control: async (...args) => {
+        taken += 1;
+        if (taken > 1 && !open) throw new RuntimeControlError('busy', 'busy');
+        await ports.control(...args);
+      },
+    });
+    const first = await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
+    expect(first.outcome).toBe('queued');
+    expect(first.change).toEqual({ effort: 'low' });
+    expect(messageOf(await settles(service.change(SELF, 'f1', { model: 'opus' }, 'r2')))).toBe(WAITING);
+    open = true;
+    await service.turnEnded(SELF);
+    expect(rig.controlled.map(c => [c.request, c.requestId])).toEqual([
+      [{ action: 'model', model: 'haiku' }, 'r1:0'],
+      [{ action: 'effort', effort: 'low' }, 'r1:1'],
+    ]);
+    expect((await service.change(SELF, 'f1', { model: 'opus' }, 'r2')).outcome).toBe('applied');
+  });
+
+  it('another ferret has its own request', async () => {
+    rig.busy = true;
+    await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    const other = await settles(service.change(HELPER, 'f3', { effort: 'low' }, 'r1'));
+    expect(other.status).toBe('fulfilled');
+  });
+});
+
+describe('FerretSettingsService: the request id is the request’s, judged once before any side effect', () => {
+  const USED = (id: string): string => `request id ${id} was already used; use a new id`;
+  let rig: Rig;
+  let service: FerretSettingsService;
+  beforeEach(() => {
+    rig = new Rig();
+    rig.combine = false;
+    service = new FerretSettingsService(rig.ports());
+  });
+
+  it('a fast-on-only request with a spent id is refused: no owner notice, no history row', async () => {
+    await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+    const spent = await settles(service.change(SELF, 'f1', { fast: true }, 'r1'));
+    expect(spent.status).toBe('rejected');
+    expect(messageOf(spent)).toBe(USED('r1'));
+    expect(rig.held).toEqual([]);
+    expect(rig.checked.filter(request => request.action === 'fast')).toEqual([]);
+    expect(rig.journal.filter(row => row.event === 'control.settings_requested')).toHaveLength(1);
+  });
+
+  it('a fast-on ask with a fresh id is still held for the owner', async () => {
+    await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+    const receipt = await service.change(SELF, 'f1', { fast: true }, 'r2');
+    expect(receipt.outcome).toBe('held');
+    expect(rig.held).toHaveLength(1);
+  });
+
+  it('a finished id reused with the same payload is refused, and never answers with the old effect', async () => {
+    expect((await service.change(SELF, 'f1', { effort: 'low' }, 'r1')).outcome).toBe('applied');
+    const again = await settles(service.change(SELF, 'f1', { effort: 'low' }, 'r1'));
+    expect(again.status).toBe('rejected');
+    expect(messageOf(again)).toBe(USED('r1'));
+    expect(rig.controlled).toHaveLength(1);
+  });
+
+  it('a finished id reused with a different payload is refused the same way, before a hold or a receipt row', async () => {
+    await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    const other = await settles(service.change(SELF, 'f1', { effort: 'high', fast: true }, 'r1'));
+    expect(other.status).toBe('rejected');
+    expect(messageOf(other)).toBe(USED('r1'));
+    expect(rig.held).toEqual([]);
+    expect(rig.journal.filter(row => row.event === 'control.settings_requested')).toHaveLength(1);
+    expect(rig.controlled).toHaveLength(1);
+  });
+
+  it('a split request that finished at the turn end spends its id for good', async () => {
     rig.busy = true;
     await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
     rig.busy = false;
-    rig.applyRefuse.set('model', new RuntimeControlError('failed', 'the picker did not take it'));
     await service.turnEnded(SELF);
-    expect(rig.controlled).toEqual([]);
-    expect(rig.rows()).toEqual([
-      {
-        ferret: SELF,
-        event: 'control.settings_failed',
-        data: {
-          queued: true,
-          change: { model: 'haiku', effort: 'low' },
-          by: 'f1',
-          reason: 'the picker did not take it',
-        },
-      },
-    ]);
-    // The request is over: the ferret takes a new one.
-    rig.applyRefuse.clear();
-    expect((await service.change(SELF, 'f1', { effort: 'high' }, 'r2')).outcome).toBe('applied');
+    const again = await settles(service.change(SELF, 'f1', { model: 'opus' }, 'r1'));
+    expect(messageOf(again)).toBe(USED('r1'));
+  });
+
+  it('the same id on another ferret is its own request', async () => {
+    await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    const other = await settles(service.change(HELPER, 'f3', { effort: 'low' }, 'r1'));
+    expect(other.status).toBe('fulfilled');
   });
 });

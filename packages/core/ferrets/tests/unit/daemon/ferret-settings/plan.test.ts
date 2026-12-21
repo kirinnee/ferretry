@@ -3,11 +3,12 @@ import type { FerretId } from '../../../../contract/index.ts';
 import {
   bundleRefusal,
   changeOf,
+  controlId,
   controlsOf,
   dependsOnModel,
-  foldControl,
   heldNotice,
   heldSpend,
+  requestMark,
   wordsOf,
 } from '../../../../daemon/lib/ferret-settings/plan.ts';
 
@@ -45,6 +46,19 @@ describe('controlsOf', () => {
   });
 });
 
+describe('control ids', () => {
+  it('a control is known by its request id and its place in the request', () => {
+    expect(controlId('r', 2)).toBe('r:2');
+    expect(controlsOf({ model: 'haiku', effort: 'low' }, 'r', SPLIT).map(control => control.requestId)).toEqual([
+      'r:0',
+      'r:1',
+    ]);
+  });
+  it('the request is marked by its first control, which every request that did anything typed first', () => {
+    expect(requestMark('r')).toBe('r:0');
+  });
+});
+
 describe('dependsOnModel', () => {
   it('an effort and a fast switch are read against the model then in force; a model is not', () => {
     const [model, effort, fast] = [
@@ -77,45 +91,6 @@ describe('heldSpend', () => {
     expect(heldSpend({ fast: false }, SELF)).toEqual({ change: { fast: false } });
     expect(heldSpend({ fast: true }, undefined)).toEqual({ change: { fast: true } });
     expect(heldSpend({ model: 'haiku' }, SELF)).toEqual({ change: { model: 'haiku' } });
-  });
-});
-
-describe('foldControl', () => {
-  const haiku = controlsOf({ model: 'haiku' }, 'a', BY)[0]!;
-  const sonnet = controlsOf({ model: 'sonnet' }, 'b', { combine: true, caller: undefined })[0]!;
-  const fast = controlsOf({ fast: true }, 'c', BY)[0]!;
-  it('the same kind replaces the older one where it stood, with its own caller', () => {
-    expect(foldControl([haiku, fast], sonnet)).toEqual([sonnet, fast]);
-    expect(foldControl([haiku, fast], sonnet)[0]?.caller).toBeUndefined();
-  });
-  it('another kind is added after, and each keeps the caller that asked for it', () => {
-    expect(foldControl([haiku], fast)).toEqual([haiku, fast]);
-  });
-
-  describe('the model stays BEFORE the effort and fast mode, whatever order they were asked in', () => {
-    const effort = controlsOf({ effort: 'high' }, 'e', SPLIT)[0]!;
-    it('a new model folded onto a pending effort goes in front of it', () => {
-      expect(foldControl([effort], haiku)).toEqual([haiku, effort]);
-    });
-    it('and in front of a pending fast switch as well', () => {
-      expect(foldControl([effort, fast], haiku)).toEqual([haiku, effort, fast]);
-    });
-    it('a Claude model-and-effort request landing on a pending effort applies model then the NEW effort', () => {
-      const asked = controlsOf({ model: 'haiku', effort: 'low' }, 'n', SPLIT);
-      const folded = asked.reduce(foldControl, [effort] as readonly (typeof effort)[]);
-      expect(folded.map(control => control.request)).toEqual([
-        { action: 'model', model: 'haiku' },
-        { action: 'effort', effort: 'low' },
-      ]);
-    });
-    it('a model that carries its effort (Codex) replaces a pending effort: it must not win over the newer one', () => {
-      const together = controlsOf({ model: 'haiku', effort: 'low' }, 'n', BY)[0]!;
-      expect(foldControl([effort, fast], together)).toEqual([together, fast]);
-    });
-    it('a model that carries its effort replaces a queued model in place and drops a pending effort behind it', () => {
-      const together = controlsOf({ model: 'sonnet', effort: 'low' }, 'n', BY)[0]!;
-      expect(foldControl([haiku, effort], together)).toEqual([together]);
-    });
   });
 });
 

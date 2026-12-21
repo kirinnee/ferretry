@@ -51,16 +51,21 @@ effort to target, so name the model with it). The effort is judged against the m
 **A model and fast mode in one request are refused** with a sentence, because fast mode is judged against the model then in
 force: change the model, then ask for fast mode.
 
-**When it applies.** The change is **written to the ferret's queue first**, then applied if its pane will take it: an idle
+**When it applies.** The request is **written down first**, then applied if the ferret's pane will take it: an idle
 ferret applies it now, and a ferret that asks **from inside its own turn** (the usual case: its pane is busy) is **never
-refused as busy** — the rest stays queued and is applied the moment that turn ends (the ferret's `idle` change), and the
-receipt says _"It applies after this turn."_ Queue first, apply second, and an apply that finds the pane busy puts the rest
-back and looks once more, so a turn that ends at any moment in between cannot strand a change. **Every control keeps the
-caller that asked for it** — it is applied, authorised and journalled as that caller, so a later ask by somebody else never lends
-its authority to an earlier one. Asking twice before the turn ends folds into one control per kind (the later one wins, with
-its own caller); a turn the turn watch reports twice applies it once, with one `control.settings_applied` row per caller in
-the ferret's journal. If the pane is not at its prompt yet when the turn ends it is looked at again a few times (1 s apart)
-and then kept for the next turn end. A ferret that stops loses its queue (the queue is in the daemon's memory, not on disk).
+refused as busy** — the rest stays waiting and is applied the moment that turn ends (the ferret's `idle` change), and the
+receipt says _"It applies after this turn."_ Write first, apply second, and an apply that finds the pane busy puts the rest
+back and looks once more, so a turn that ends at any moment in between cannot strand a change. The request is authorised and
+journalled as the caller that asked for it. A turn the turn watch reports twice applies it once, with one
+`control.settings_applied` row in the ferret's journal. If the pane is not at its prompt yet when the turn ends it is looked
+at again a few times (1 s apart) and then kept for the next turn end. A ferret that stops loses its request (it is in the
+daemon's memory, not on disk).
+
+**One change at a time.** A ferret has **one** settings request, from the moment it is accepted until every step of it has
+been applied, has failed, or the ferret stopped. While one is waiting or being applied, a new one for that ferret is
+**refused at once** (`a settings change is already waiting for this ferret; try again when it is applied`). Nothing is folded,
+merged or replaced: the request applies **whole and in its own order** (model, then effort, then fast mode), and a step that
+fails fails the rest of **that** request with the step's reason. Another ferret has its own request.
 
 **Fast mode on is the owner's.** Turning fast mode **off** is the ferret's own. Turning it **on** spends more, and the harness
 keeps the switch in the login's own settings (see [fast-mode.md](fast-mode.md): a live `/fast` rewrites it), so a ferret
@@ -73,31 +78,26 @@ door: a ferret's `fast on` through the settings route, the `ferret_settings` too
 (`POST /v1/ferrets/:id/runtime`) is refused there (`409 runtime_control_refused`, a sentence naming the owner and the
 command) after the owner has been told; only a call with no ferret behind it applies it. The browser's own change is such a call.
 
-**A request id is one request, used once, and never joined.** A call may name its request (`x-fy-request-id`). While any control
-of that id is queued, in flight, or its call is still running, the same id for the same ferret — identical or not — is refused
-at once with `request id <id> is still in progress; use a new id`; once the runtime's effect ledger holds it (any control of it
-began or finished) it is refused with `request id <id> was already used; use a new id` — identical payload or not, so a finished
-id never replays an old effect and never conflicts. Both refusals come before anything is held, queued, noticed to the owner or
-waited for, and the original is untouched. The "used" test is the ledger's own lookup (`FerretRuntimeControl.requestUsed`); the
-settings service keeps no second record of spent ids. There is no retry-joining: a caller that is unsure whether its first call
-landed reads the ferret's state, or asks again under a new id.
+**A request id is one request, used once.** A call may name its request (`x-fy-request-id`). The id is checked **once, before
+anything else is done** — before the owner is told about a fast-on ask, before anything is checked or written, zero-control
+requests included — against the runtime's effect ledger (`FerretRuntimeControl.requestUsed`, asked with the request's first
+control id, which every request that did anything typed first): an id the ledger holds is refused with
+`request id <id> was already used; use a new id`, identical payload or not, so a finished id never replays an old effect and never
+conflicts. The settings service keeps no second record of spent ids. There is no retry-joining: a caller that is unsure whether
+its first call landed reads the ferret's state, or asks again under a new id.
 
-**One drain per ferret at a time.** A drain takes the queue off and applies it, so the service runs the drains of one ferret one
-after the other: a second drain waits for the first and then reads the queue afresh. That closes two races — a newer model
-leaving the queue while an older one comes back busy (the older one would be applied last), and an effort applied by a
-second drain after the model it depends on failed in the first. A model that fails fails every queued control that depends on
-it (an effort, a fast switch), whichever drain would have typed it.
+**One drain per ferret at a time.** A drain takes the request's steps and applies them, so the service runs the drains of one
+ferret one after the other: a second drain (a turn end beside the caller's own apply) waits for the first and then reads the
+request afresh.
 
 **Refusals use the harness's own words.** A model the runtime does not serve, a level the model does not take, a fast mode
 it does not have: refused `422 runtime_control_unsupported` with the catalog's reason, `fy` exits non-zero and the tool
-answers an error — and it is refused **before** it is queued, so a queued change is one that can be applied. A change that
-is refused at the turn end (the picker did not take it) is journalled as `control.settings_failed` and logged, as the caller
-that asked for it; what was behind it is dropped, never typed on, and a request waiting behind it hears the failure
-(`an earlier change queued for this ferret failed (…), so this one was not applied`) instead of a receipt that says applied.
-A receipt is always read from what happened to **that request's own controls** (applied, still queued, or failed), never from
-what is left in the queue. The model is always attempted **before** the effort and fast mode, in whatever order they were
-asked: a model change folded onto a waiting effort goes in front of it, so an effort is never applied to the old model. The
-history rows are a record, not a gate: a row that cannot be written is warned about and the queue is already safe.
+answers an error — and it is refused **before** it is written down, so a waiting request is one that can be applied. A step that
+is refused at the turn end (the picker did not take it) fails the rest of its request: it is journalled as
+`control.settings_failed` (one row, naming everything that was not applied) and logged, as the caller that asked for it, and
+what was behind it is never typed. A caller still waiting hears the failing step's own reason instead of a receipt that says
+applied. The model is always attempted **before** the effort, so an effort is never applied to the old model. The history rows
+are a record, not a gate: a row that cannot be written is warned about and the request is already safe.
 
 **Audit.** Each request — applied, queued or held — is one `fleet.configured:ferret-settings` row, whichever door it came
 through, and one `control.settings_requested` row in the **target ferret's** own history naming the caller, the outcome and

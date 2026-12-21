@@ -19,7 +19,7 @@ export default fragment({
   routes: [
     route('POST /v1/ferrets/:ferretId/settings', {
       naturallyIdempotent:
-        'a request id that is still live for the ferret (a control of it queued or in flight) is refused at once, never joined or typed twice; the runtime control’s effect ledger answers a finished id with its first outcome; a queued change folds into the one already queued',
+        'a ferret has one settings request at a time: while one waits or is being applied a new one is refused at once, never joined or typed twice; a request id the runtime control’s effect ledger already holds is refused as used',
       minimum: 'operator',
       caller: 'any',
       capability: FLEET_CONFIGURE,

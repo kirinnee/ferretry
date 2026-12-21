@@ -46,5 +46,5 @@ export const FerretSettingsReceiptSchema = z.strictObject({
 });
 export type FerretSettingsReceipt = z.infer<typeof FerretSettingsReceiptSchema>;
 
-/** The header that names a request (the route generates none). An id is single-use per ferret: one still queued or in flight is refused ("still in progress; use a new id"), and so is one the runtime ledger already holds ("already used; use a new id"). */
+/** The header that names a request (the route generates none). An id is single-use per ferret: one the runtime ledger already holds is refused ("already used; use a new id"), whatever the request asks for. */
 export const FERRET_SETTINGS_REQUEST_ID_HEADER = 'x-fy-request-id';

@@ -1,5 +1,5 @@
 /**
- * What a settings change means to the runtime control, and how two of them fold into one.
+ * What a settings change means to the runtime control: the controls it is made of, and the ids they are known by.
  *
  * Pure: a change in, the controls the runtime-control service understands out. The union is the service's own
  * (`RuntimeControlRequest`); nothing here names a harness, so a harness that cannot express a control refuses it with
@@ -25,6 +25,15 @@ export interface ControlOptions {
   readonly caller: FerretId | undefined;
 }
 
+/** The id one control of a request is known by in the runtime ledger: the request's id and the control's place in it. */
+export const controlId = (requestId: string, index: number): string => `${requestId}:${index}`;
+
+/**
+ * The control id that stands for the WHOLE request. Every request that did anything types its first control first, so the
+ * ledger holding it is the ledger saying the request id was used, whatever the request in hand would ask for.
+ */
+export const requestMark = (requestId: string): string => controlId(requestId, 0);
+
 /**
  * The controls a change asks for, in the order they are applied: the model first, then the effort — in the same control
  * where the harness takes both at once, as a second control where it does not (Claude refuses the pair) — then fast mode.
@@ -36,7 +45,7 @@ export function controlsOf(
 ): readonly PlannedControl[] {
   const controls: PlannedControl[] = [];
   const add = (request: PlannedControl['request']): void => {
-    controls.push({ request, requestId: `${requestId}:${controls.length}`, caller });
+    controls.push({ request, requestId: controlId(requestId, controls.length), caller });
   };
   if (change.model !== undefined) {
     const together = combine && change.effort !== undefined;
@@ -87,25 +96,6 @@ export function heldNotice(target: FerretId, caller: FerretId | undefined, binar
     about: { kind: 'ferret', ref: target },
     raisedBy: 'daemon',
   };
-}
-
-/**
- * Folds a newer control into a queue: the same kind of control replaces the older one where it stood (and takes the newer
- * caller, for that control only), so a ferret that asks for Haiku and then for Sonnet before its turn ends switches once.
- *
- * THE MODEL STAYS FIRST. An effort or a fast switch is for the model that is then in force, so a model change folded onto
- * a queue that already holds one goes IN FRONT of it, whatever order the two were asked in: the effort is never applied to
- * the old model, and a model that cannot be switched fails before anything behind it is typed. A model that carries its own
- * effort (Codex's one picker drive) is the newer word on it, so an effort waiting from before is dropped, not left to
- * override it afterwards.
- */
-export function foldControl(queue: readonly PlannedControl[], next: PlannedControl): readonly PlannedControl[] {
-  const { request } = next;
-  const carriesEffort = request.action === 'model' && request.effort !== undefined;
-  const rest = carriesEffort ? queue.filter(held => held.request.action !== 'effort') : queue;
-  const at = rest.findIndex(held => held.request.action === request.action);
-  if (at >= 0) return rest.map((held, index) => (index === at ? next : held));
-  return request.action === 'model' ? [next, ...rest] : [...rest, next];
 }
 
 /** What a list of controls changes, as the change it came from (for a receipt and for the journal). */

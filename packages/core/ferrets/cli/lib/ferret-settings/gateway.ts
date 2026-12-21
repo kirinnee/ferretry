@@ -16,7 +16,7 @@ export interface IFerretSettingsGateway {
 
 /**
  * Speaks the settings route through the shell's guarded client. Every call carries a fresh request id, which the daemon
- * refuses while an earlier call under it is still in progress; both directions are parsed, never cast.
+ * refuses once it has been used; both directions are parsed, never cast.
  */
 export class ClientFerretSettingsGateway implements IFerretSettingsGateway {
   constructor(
