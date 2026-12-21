@@ -14,7 +14,13 @@ import { judgePassedOn } from '../../daemon/lib/rounds/judged.ts';
 import { HEAD_A, HEAD_B, HEAD_C, SPEC } from '../support/rounds-facts.ts';
 import { CONFIG, NEED, review, rig, toReviewing } from '../support/rounds-rig.ts';
 
-async function composed(over: object = {}) {
+type Setup = (
+  fakes: Parameters<NonNullable<Parameters<typeof rig>[1]>>[0],
+  world: ReturnType<typeof workWorld>,
+  adapter: ReturnType<typeof boardAdapter>,
+) => void;
+
+async function composed(over: object = {}, setup?: Setup) {
   const task = boardTask({
     id: 'F12',
     owner: 'fy-lead',
@@ -39,6 +45,7 @@ async function composed(over: object = {}) {
   const adapter = boardAdapter(() => port as never);
   const run = await rig(CONFIG, fakes => {
     fakes.board = adapter;
+    setup?.(fakes, world, adapter);
   });
   const stage = async () => (await world.board.card('F12' as never)).card.work.stage;
   return { run, world, stage, adapter };
@@ -100,6 +107,60 @@ describe('a breaker trip stalls the task and keeps it stalled', () => {
     expect(await adapter.stage('F12', words)).toEqual({ moved: true });
     expect(await adapter.stage('F12', words)).toEqual({ moved: true });
     expect(world.store.cards.get('F12' as never)?.history.filter(event => event.type === 'staged')).toHaveLength(1);
+  });
+});
+
+describe('a breaker trip is applied to the Board once, whatever is delivered again', () => {
+  const OWNER = { kind: 'owner' } as const;
+
+  test('a task that is stalled for capacity when the trip is told still gets the owner hold for it', async () => {
+    const { run, stage, world } = await composed({}, (fakes, held, adapter) => {
+      fakes.board = {
+        ...adapter,
+        // the planner stalls the task for capacity after the breaker decided and before its Board write
+        stage: async (task, trip) => {
+          await held.work.move('F12' as never, { stage: 'stalled', reason: 'capacity' }, OWNER);
+          return await adapter.stage(task, trip);
+        },
+      };
+    });
+    await trip(run);
+
+    expect((await run.run())?.state).toBe('tripped');
+    expect(await stage()).toBe('stalled');
+    expect(world.store.cards.get('F12' as never)?.work.ownerHold?.ask).toBe([...run.fakes.asked.keys()][0]);
+  });
+
+  test('an Inbox answer lost after the owner resumed the task does not stall it again', async () => {
+    let lost = true;
+    const { run, stage, world } = await composed({}, (fakes, held) => {
+      fakes.inbox = {
+        raise: async ask => {
+          fakes.asked.set(ask.key, ask);
+          if (!lost) return;
+          lost = false;
+          // the Inbox saved the item, the owner chose "more rounds" and freed the task, and then the response was lost
+          await held.work.move('F12' as never, { stage: 'work', reason: 'owner: more rounds' }, OWNER);
+          throw new Error('the Inbox answer was lost');
+        },
+      };
+    });
+    await trip(run);
+    await run.ticks(3);
+
+    expect(lost).toBe(false);
+    expect(await stage()).toBe('work');
+    expect(world.store.cards.get('F12' as never)?.work.ownerHold).toBeUndefined();
+    expect(run.fakes.asked.size).toBe(1);
+    expect(run.fakes.warnings.filter(message => message.includes('could not be delivered'))).toHaveLength(1);
+  });
+
+  test('the trip tells the owner how to free the task, with the real task id', async () => {
+    const { run } = await composed();
+    await trip(run);
+
+    const ask = [...run.fakes.asked.values()][0];
+    expect(ask?.why).toContain('run `fy task stage F12 work`');
   });
 });
 

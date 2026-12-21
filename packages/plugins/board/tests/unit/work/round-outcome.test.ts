@@ -1,6 +1,13 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { type Task, type TaskId, type WorkBlock, WorkBlockSchema, workSpecOf } from '../../../contract/index.ts';
+import {
+  type Task,
+  type TaskId,
+  TRIPS_KEPT,
+  type WorkBlock,
+  WorkBlockSchema,
+  workSpecOf,
+} from '../../../contract/index.ts';
 import { BoardError } from '../../../daemon/lib/board/index.ts';
 import { stagedWork } from '../../../daemon/lib/work/stage-rules.ts';
 import { boardTask, NOW } from '../../support/board.ts';
@@ -211,6 +218,50 @@ describe('a breaker trip stalls the task under a hold only the owner lifts', () 
     const parked = stagedWork(held, { stage: 'parked' }, NOW);
     should(parked.ok).be.true();
     should(parked.ok && parked.value.work.ownerHold).containEql({ ask: ASK });
+  });
+});
+
+describe('a trip is applied once, by its own key', () => {
+  const trip = { stage: 'stalled', words: 'The same needs stayed open (same-needs-open)', ask: ASK } as const;
+
+  it('should put the owner hold on a task that is already stalled for capacity, and keep it from the planner', async () => {
+    const world = workWorld([make({ stage: 'stalled', resumeTo: 'work' })]);
+
+    const answer = await world.rounds.tripped('F12' as TaskId, trip);
+
+    should(answer).deepEqual({ outcome: 'moved', stage: 'stalled' });
+    should(stored(world).work.stage).equal('stalled');
+    should(stored(world).work.resumeTo).equal('work');
+    should(stored(world).work.ownerHold).containEql({ by: 'rounds', ask: ASK });
+    should(stored(world).work.roundTrips).deepEqual([ASK]);
+  });
+
+  it('should change nothing on a replay after the owner lifted the hold, and hold again for a NEW trip', async () => {
+    const world = workWorld([make()]);
+    await world.rounds.tripped('F12' as TaskId, trip);
+    await world.work.move('F12' as TaskId, { stage: 'work', reason: 'owner chose more rounds' }, OWNER);
+    const before = stored(world);
+
+    const replay = await world.rounds.tripped('F12' as TaskId, trip);
+
+    should(replay).deepEqual({ outcome: 'already', stage: 'work' });
+    should(stored(world)).deepEqual(before);
+    should(stored(world).work.ownerHold).be.undefined();
+    const next = await world.rounds.tripped('F12' as TaskId, { ...trip, ask: 'loops.trip:F12:g2:1' });
+    should(next).deepEqual({ outcome: 'moved', stage: 'stalled' });
+    should(stored(world).work.roundTrips).deepEqual([ASK, 'loops.trip:F12:g2:1']);
+  });
+
+  it('should hold for the current trip when an older trip is still held, and keep only the last keys', async () => {
+    const world = workWorld([make()]);
+    await world.rounds.tripped('F12' as TaskId, trip);
+    await world.rounds.tripped('F12' as TaskId, { ...trip, ask: 'loops.trip:F12:g2:1' });
+
+    should(stored(world).work.ownerHold?.ask).equal('loops.trip:F12:g2:1');
+    for (let n = 0; n < TRIPS_KEPT + 2; n += 1)
+      await world.rounds.tripped('F12' as TaskId, { ...trip, ask: `loops.trip:F12:g3:${String(n)}` });
+    should(stored(world).work.roundTrips).have.length(TRIPS_KEPT);
+    should(stored(world).work.roundTrips?.at(-1)).equal(`loops.trip:F12:g3:${String(TRIPS_KEPT + 1)}`);
   });
 });
 

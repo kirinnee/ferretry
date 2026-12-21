@@ -172,6 +172,28 @@ describe('what a trip does (pure)', () => {
     expect(ask.title).toContain('stopped after round 5');
     expect(ask.context).toContain('fy round show F12');
   });
+
+  test('a stalled trip tells the owner how to lift the hold, with the real task id', () => {
+    const ask = tripAsk({
+      task: 'F12',
+      generation: 2,
+      round: 5,
+      outcome: tripOutcome(trip(['round-cap'])),
+      choices: OWNER_CHOICES,
+    });
+    expect(ask.why).toContain(
+      'Your answer records your choice; to free the task for more rounds run `fy task stage F12 work` first',
+    );
+    expect(ask.why).not.toContain('--stage');
+    const failed = tripAsk({
+      task: 'F12',
+      generation: 2,
+      round: 0,
+      outcome: tripOutcome(trip(['deadline-passed'])),
+      choices: OWNER_CHOICES,
+    });
+    expect(failed.why).not.toContain('fy task stage');
+  });
 });
 
 describe('contract words', () => {

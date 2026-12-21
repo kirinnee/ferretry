@@ -80,8 +80,7 @@ import {
 import type { ArchivedBoards } from './lib/board/archived.ts';
 import { workLaneName } from '../contract/index.ts';
 import { prOf } from './lib/board/task-pr.ts';
-import { ProveService } from './lib/work/prove-service.ts';
-import { RoundOutcomeService } from './lib/work/round-outcome-service.ts';
+import { WorkOutcomes } from './lib/work/work-outcomes.ts';
 import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
 import { specWiring } from './spec-wiring.ts';
@@ -134,10 +133,8 @@ export interface BoardWorld {
   readonly work: WorkService;
   /** A Work task's spec, its yes and a change of mind (E3'). */
   readonly spec: ReturnType<typeof specWiring>['service'];
-  /** What the end of a watch window does to a task (E14). */
-  readonly prove: ProveService;
-  /** What the end of a round run does to a task: built on a judged pass, stalled under an owner hold on a trip. */
-  readonly rounds: RoundOutcomeService;
+  /** What the end of a watch window (E14) and of a round run does to a task. */
+  readonly outcomes: WorkOutcomes;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
   readonly find: FindReader;
   readonly counts: CountsReader;
@@ -355,8 +352,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   // Work starting on a topic asks the topic's word once, whichever way the task got there (the spec path asks it itself).
   const work = new WorkService(workPorts, service, (task, caller) => specs.service.topicWord(task, caller));
   // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
-  const prove = new ProveService(workPorts, service);
-  const rounds = new RoundOutcomeService(workPorts, service);
+  const outcomes = new WorkOutcomes(workPorts, service);
 
   // ── starting a ferret on a task ───────────────────────────────────────────────────────────────────────────────
   const stack = new StackKeeper({
@@ -682,8 +678,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     store,
     work,
     spec: specs.service,
-    prove,
-    rounds,
+    outcomes,
     find,
     counts,
     projectHistory: new ProjectHistoryReader({

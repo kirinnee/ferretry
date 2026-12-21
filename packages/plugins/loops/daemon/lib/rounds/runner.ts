@@ -488,24 +488,27 @@ export class RoundRunner {
       text = this.passText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message);
     }
     if (message.type === 'trip') {
-      // The Board moves first and the owner's item is raised once (its key names the task, run and round); what the Board
-      // answered is kept so a retry tells the same words. A refusal throws and the row is tried again.
+      // The Board moves first, and what it answered is KEPT at once (its own part of the row, apart from the Inbox): a retry then
+      // never asks the Board again, so it can neither lose the hold nor put it back after the owner's disposition. The owner's item
+      // follows, raised once (its key names the task, run and round: the Inbox answers a repeat with the item it holds). A refusal
+      // throws and the row is tried again from where it stopped.
+      const ask = tripAsk({
+        task: entry.task,
+        generation: entry.generation,
+        round: entry.round,
+        outcome: { stage: message.stage, reasons: message.reasons, text: message.text },
+        choices: message.choices,
+      });
       let built = entry.built;
       if (built === null) {
-        const ask = tripAsk({
-          task: entry.task,
-          generation: entry.generation,
-          round: entry.round,
-          outcome: { stage: message.stage, reasons: message.reasons, text: message.text },
-          choices: message.choices,
-        });
-        // The hold the Board writes names this question: the owner's disposition is the answer to it.
-        const moved = await board.stage(entry.task, { stage: message.stage, words: message.text, ask: ask.key });
-        await this.deps.inbox.raise(ask);
-        built = JSON.stringify(moved);
+        // The hold the Board writes names this question (the trip's own key): the owner's disposition is the answer to it.
+        built = JSON.stringify(
+          await board.stage(entry.task, { stage: message.stage, words: message.text, ask: ask.key }),
+        );
         await ledger.progress(entry, { built });
         current = { ...entry, built };
       }
+      await this.deps.inbox.raise(ask);
       text = this.tripText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message);
     }
     if ((message.type !== 'text' || message.note) && !entry.noted) {

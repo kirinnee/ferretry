@@ -48,6 +48,9 @@ export const WorkOwnerHoldSchema = z.strictObject({
 });
 export type WorkOwnerHold = z.infer<typeof WorkOwnerHoldSchema>;
 
+/** How many applied trip keys a task keeps (a task has few trips; the oldest drop first). */
+export const TRIPS_KEPT = 16;
+
 /** What a round outcome did: the task moved, or it was already there (the move is idempotent by the task's own stage). */
 export const RoundMovedSchema = z.strictObject({
   outcome: z.enum(['moved', 'already']),
