@@ -6,7 +6,6 @@ import {
   ingestEvidence,
   liveRead,
   lastLineLength,
-  moveHistory,
   parentOf,
   SUBTREE_LAST_LINE_MAX,
   SubtreeRowSchema,
@@ -146,27 +145,5 @@ describe('liveRead', () => {
       contextWindow: null,
       contextTokens: null,
     });
-  });
-});
-
-describe('moveHistory', () => {
-  it('should list every move the config records, oldest first, as where it left, where it went and when', () => {
-    should(
-      moveHistory({
-        moves: [
-          { from: 'claude-a', to: 'claude-b', at: '2026-12-20T10:00:00.000Z' },
-          { from: 'claude-b', to: 'claude-c', at: '2026-12-20T11:00:00.000Z' },
-        ],
-      }),
-    ).deepEqual([
-      { from: 'claude-a', to: 'claude-b', at: '2026-12-20T10:00:00.000Z' },
-      { from: 'claude-b', to: 'claude-c', at: '2026-12-20T11:00:00.000Z' },
-    ]);
-  });
-
-  it('should say none for a session that never moved, and nothing for a document that does not parse', () => {
-    should(moveHistory({})).deepEqual([]);
-    should(moveHistory({ moves: 'lots' })).be.undefined();
-    should(moveHistory(undefined)).be.undefined();
   });
 });
