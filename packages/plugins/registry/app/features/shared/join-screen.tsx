@@ -22,6 +22,7 @@ import {
   UNLOCK_BUTTON,
   WINDOW_CLOSED_SENTENCE,
 } from './shared-model.ts';
+import { JoinedOffers, OffersAfterJoin } from './joined-offers.tsx';
 import { Fingerprint, SharedPage } from './shared-parts.tsx';
 import {
   ADD_FROM_LINK,
@@ -70,7 +71,10 @@ function whoHeading(sentence: NamedSentence) {
   return <span className="font-normal">{<Named sentence={sentence} />}</span>;
 }
 
-type JoinPort = Pick<SharedController, 'begin' | 'join' | 'addPasskey' | 'unlock' | 'redeem' | 'forget' | 'tryAgain'>;
+type JoinPort = Pick<
+  SharedController,
+  'begin' | 'join' | 'addPasskey' | 'unlock' | 'redeem' | 'forget' | 'tryAgain' | 'browse'
+>;
 
 interface JoinScreenProps {
   readonly members: JoinPort;
@@ -129,7 +133,9 @@ type Phase =
       readonly result?: { readonly added: boolean; readonly sentence: string };
       readonly failure?: string;
     }
-  | { readonly kind: 'refused'; readonly sub: MemberSubscription };
+  | { readonly kind: 'refused'; readonly sub: MemberSubscription }
+  /** Admitted and unlocked: the registry's list, shown before the person goes on. */
+  | { readonly kind: 'offers'; readonly sub: MemberSubscription };
 
 const FAILED_TITLES: Readonly<Record<JoinFailure, string>> = {
   refused: 'This link was refused',
@@ -190,7 +196,7 @@ export function JoinScreen({ members, fragment, now, ticker = secondTicker, onSh
     else if (attempt.kind === 'failed')
       setPhase({ kind: 'passkey', sub, proved, stage, busy: false, failure: attempt.problem });
     else if (stage === 'add') setPhase({ kind: 'passkey', sub, proved, stage: 'unlock', busy: false });
-    else onShared(sub.daemonId);
+    else setPhase({ kind: 'offers', sub });
   };
 
   const redeem = async (seed: ShareLinkSeed, sub: MemberSubscription): Promise<void> => {
@@ -271,6 +277,7 @@ export function JoinScreen({ members, fragment, now, ticker = secondTicker, onSh
               {OLD_KEY_NOTE}
             </p>
           ) : null}
+          <OffersAfterJoin />
           <p className="m-0 text-cell text-muted">{JOIN_NOTHING_SENT}</p>
           <Button
             type="button"
@@ -452,6 +459,7 @@ export function JoinScreen({ members, fragment, now, ticker = secondTicker, onSh
               <p className="m-0 text-cell text-ok" role="status" data-known-result="added">
                 {result.sentence}
               </p>
+              <JoinedOffers sub={sub} members={members} />
               <Button type="button" variant="primary" onClick={() => onShared(sub.daemonId)} data-join-open-shared="">
                 {OPEN_SHARED}
               </Button>
@@ -467,6 +475,15 @@ export function JoinScreen({ members, fragment, now, ticker = secondTicker, onSh
         </SharedPage>
       );
     }
+    case 'offers':
+      return (
+        <SharedPage title={`You are in ${revealHidden(phase.sub.ownLabel)}`}>
+          <JoinedOffers sub={phase.sub} members={members} />
+          <Button type="button" variant="primary" onClick={() => onShared(phase.sub.daemonId)} data-join-open-shared="">
+            {OPEN_SHARED}
+          </Button>
+        </SharedPage>
+      );
     case 'refused':
       return (
         <SharedPage title={revealHidden(phase.sub.ownLabel)}>

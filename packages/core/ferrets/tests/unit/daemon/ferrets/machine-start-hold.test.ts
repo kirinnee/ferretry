@@ -98,6 +98,7 @@ function reservations(): ReservationStore {
   let bound: string | undefined;
   return {
     peek: async () => ok(held),
+    list: async () => ok([]),
     reserve: async (_principal, _requestId, digest, mint) => {
       held ??= { digest, ferret: mint(), spawned: false };
       return ok(held.ferret);

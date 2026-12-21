@@ -81,27 +81,6 @@ describe('the card actor is exactly one of three strict shapes', () => {
     should(CardSchema.safeParse({ ...base, clarifications: [clarification] }).success).be.false();
   });
 
-  it('should refuse a reported move that carries reportedVia beside its reporter', () => {
-    const base = boardTask({ laneId: 'implement' });
-    const moved = {
-      seq: 2,
-      at: NOW,
-      actor: { kind: 'daemon' },
-      type: 'moved',
-      from: 'todo',
-      to: 'implement',
-      backward: false,
-      reason: null,
-      auto: true,
-      trigger: 'deploy.done',
-      reportedBy: { kind: 'owner', via: 'admin-token' },
-    };
-    should(CardSchema.safeParse({ ...base, history: [...base.history, moved] }).success).be.true();
-    should(
-      CardSchema.safeParse({ ...base, history: [...base.history, { ...moved, reportedVia: 'admin-token' }] }).success,
-    ).be.false();
-  });
-
   it('should refuse a history event with any key its type does not name', () => {
     should(CardSchema.safeParse(withActor({ kind: 'daemon' }, { stray: true })).success).be.false();
   });
@@ -119,7 +98,7 @@ describe('an act on the admin token', () => {
     const made = stored(ports);
     should(made.createdBy).eql({ kind: 'owner', via: 'admin-token' });
     should(made.history).eql([
-      { seq: 1, at: NOW, actor: { kind: 'owner', via: 'admin-token' }, type: 'created', laneId: 'todo' },
+      { seq: 1, at: NOW, actor: { kind: 'owner', via: 'admin-token' }, type: 'created', laneId: 'new' },
     ]);
     should(Object.keys(made)).not.containEql('createdByVia');
   });

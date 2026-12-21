@@ -527,9 +527,11 @@ const published = (d: { published: string[] }): string[] => d.published;
 
 describe('a ferret parked on a permission prompt reaches the Agenda on the same watch tick', () => {
   const parkedOn = { current: undefined as unknown };
-  const listing = { current: async (): Promise<unknown[]> => [{ id: 'cody', harness: 'claude', state: 'idle' }] };
+  const listing = {
+    current: async (): Promise<unknown[]> => [{ id: 'cody', name: 'Cody', harness: 'claude', state: 'idle' }],
+  };
   const withPrompt = () => {
-    listing.current = async () => [{ id: 'cody', harness: 'claude', state: 'idle' }];
+    listing.current = async () => [{ id: 'cody', name: 'Cody', harness: 'claude', state: 'idle' }];
     const w = world();
     const ferrets = {
       get: async () => ({ id: 'cody', state: 'working' }),
@@ -551,7 +553,8 @@ describe('a ferret parked on a permission prompt reaches the Agenda on the same 
     expect(w.asks.open()[0]?.full).toMatchObject({
       type: 'task',
       from: 'cody',
-      title: 'cody needs a permission answer',
+      title: 'Cody is waiting on a permission prompt',
+      why: 'Answer it in its console window.',
       context: 'Permission: Bash ls. Proceed?',
       urgency: 2,
     });

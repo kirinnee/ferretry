@@ -36,6 +36,7 @@ import { MAX_BODY_BYTES, bodyBytes } from '../tail-log/schema.ts';
 import { SAVED_STATE_MAX } from '../tail-rows/read.ts';
 import { type Masker, correlationOf, createConversation, gapRecord, maskOps, maskRecord } from './conversation.ts';
 import { type LaneFailure, type LaneLimits, type LaneName, LANE_LIMITS, createLanes } from './lanes.ts';
+import { DIGEST_PATTERN, type LineProof, PROOF_BYTES, lineProof } from './line-proof.ts';
 import { createRegisterTable, savedRegisters } from './registers.ts';
 
 export const BODY_KEEP_OVER = 64 * 1024;
@@ -65,6 +66,10 @@ const checkpointSchema = z.object({
       /** Who read this file ({@link TailRuntimeDeps.reads}): a restart drains its rest with that translator, no other. */
       reads: z.string().max(160).optional(),
       discarding: z.boolean().optional(),
+      /** The last complete line before `offset`, saved in the same record: what a later read (after a switch or a restart) finds again before it trusts that offset. */
+      proof: z
+        .object({ length: z.number().int().positive().max(PROOF_BYTES), digest: z.string().regex(DIGEST_PATTERN) })
+        .optional(),
     }),
   ),
 });
@@ -185,6 +190,11 @@ export interface TailRuntime<E> extends SendPort {
    * `source-rotated`); only a checkpoint that knows no transcript file at all answers its bare offset, the log's resume point.
    */
   position(file: string, identity?: string): number;
+  /**
+   * The proof saved in the same record as {@link position} of `file`: the last complete line before that offset. `undefined` when
+   * none was saved (an offset above 0 with no proof is NOT trusted) or the file is not the one the offset belongs to.
+   */
+  proof(file: string, identity?: string): LineProof | undefined;
   /** The selected transcript in the saved checkpoint, recovered before following a different desired path. */
   currentFile(): string | undefined;
   /** The translator cursor the checkpoint holds for a non-file source (`protocol`): where a rows tap reads from. */
@@ -578,6 +588,16 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const end = start + out.consumed;
     if (!offsetSchema.safeParse(end).success || !offsetSchema.safeParse(out.consumed).success)
       return err({ kind: 'translator', message: 'the translator source progress is invalid' });
+    // The last line the offset now stands behind is saved WITH it. An input that took nothing keeps the proof only while it
+    // leaves the offset where it was, in the same file.
+    const lastLine: LineProof | undefined =
+      source.source !== 'transcript'
+        ? undefined
+        : out.consumed > 0
+          ? lineProof(source.bytes.subarray(0, out.consumed))
+          : end === held?.offset && held.identity === identity
+            ? held.proof
+            : undefined;
     // The envelope this input would save is judged BEFORE a row is written: a refusal after the rows would leave them stored with
     // no progress to match, and every later input of this file refused the same way.
     const next: Checkpoint = withinBudget(
@@ -593,6 +613,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
           ...(reader === undefined ? {} : { reader }),
           ...(incidents === undefined ? {} : { incidents }),
           ...(source.source === 'transcript' ? { file: source.file, ...reading } : {}),
+          ...(lastLine === undefined ? {} : { proof: lastLine }),
           ...(source.source === 'transcript' && lost?.why === 'line-too-large' && source.bytes.at(-1) !== 10
             ? { discarding: true }
             : {}),
@@ -757,6 +778,11 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       if (identity !== undefined && held?.identity !== identity) return 0;
       if (held !== undefined) return held.offset;
       return Object.keys(checkpoint.sources).some(isTranscriptKey) ? 0 : checkpoint.transcriptOffset;
+    },
+    proof: (file, identity) => {
+      const held = checkpoint.sources[transcriptKey(file)];
+      if (held === undefined || (identity !== undefined && held.identity !== identity)) return undefined;
+      return held.proof;
     },
     flush,
     run: (lane, task) => lanes.run(lane, task),

@@ -10,6 +10,8 @@ import type { LinkedStartAuthority } from './linked-authority.ts';
 export interface StartAdmission {
   readonly notInWardenTree?: true;
   readonly conversationInPool?: true;
+  /** Trusted harness fork output; the public start request has no such field. */
+  readonly spendFromOffset?: number;
   readonly ferret?: FerretId;
   /** The authority to run the ferret on a linked machine, minted from an admitted person's call (`mintLinkedAuthority`); the plugin port never sets it. */
   readonly linked?: LinkedStartAuthority;

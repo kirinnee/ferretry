@@ -38,6 +38,8 @@ const accounts = [
 
 const client = {
   call: async (route: string, init?: { readonly quiet?: boolean }) => {
+    // The folder is there: Start waits for it to be confirmed.
+    if (route === 'GET /v1/projects/:id/folder') return { present: true };
     if (route === 'GET /v1/projects') return [project];
     if (route === 'GET /v1/ferrets') return [];
     if (route === 'GET /v1/board/projects/:projectId/switch')

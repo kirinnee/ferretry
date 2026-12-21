@@ -127,55 +127,62 @@ const STACKED = `
 
 type Probe = Readonly<Record<string, string>>;
 
-const measure = (page: Page, style: string): Promise<Probe> =>
-  page.evaluate((styleId: string) => {
-    const root = document.documentElement;
-    root.setAttribute('data-style', styleId);
-    root.setAttribute('data-palette', 'studio');
-    root.setAttribute('data-mode', 'light');
-    const q = (selector: string): Element => document.querySelector(selector) as Element;
-    const css = (selector: string, props: readonly string[], pseudo?: string): Record<string, string> => {
-      const computed = getComputedStyle(q(selector), pseudo);
-      const out: Record<string, string> = {};
-      for (const prop of props) out[`${selector}${pseudo ?? ''}|${prop}`] = computed.getPropertyValue(prop);
-      return out;
-    };
-    const rows: Record<string, string>[] = [
-      css('body', ['background-image']),
-      css('body', ['background-image', 'opacity', 'mix-blend-mode', 'background-size'], '::after'),
-      css('.md h1', ['font-size', 'font-weight', 'text-transform', 'border-bottom-width', 'padding-bottom']),
-      css('.md h2', ['font-size', 'font-weight', 'text-transform', 'border-bottom-style', 'padding-bottom']),
-      css('.md pre', [
-        'border-top-width',
-        'border-left-width',
-        'border-left-color',
-        'border-top-left-radius',
-        'box-shadow',
-      ]),
-      css('.md blockquote', [
-        'border-left-width',
-        'padding-left',
-        'background-color',
-        'border-top-left-radius',
-        'font-style',
-      ]),
-      css('.md td', ['border-left-width', 'border-bottom-width', 'border-bottom-color']),
-      css('.md th', ['background-color', 'text-transform', 'font-weight']),
-      css('.md tbody tr:nth-child(even) td', ['background-color']),
-      css('.md a', [
-        'text-decoration-line',
-        'font-weight',
-        'background-color',
-        'padding-left',
-        'border-top-left-radius',
-      ]),
-      css('.md ul', ['list-style-type']),
-      css('.md ol', ['list-style-type']),
-      css('#li', ['color'], '::marker'),
-      css('#card', ['animation-duration', 'animation-timing-function', 'transition-duration']),
-    ];
-    return Object.assign({}, ...rows) as Record<string, string>;
-  }, style);
+/** `texture` is Settings > Appearance > Background texture (`<html data-texture="on">`): off by default, and the only thing that draws a pattern. */
+const measure = (page: Page, style: string, texture: 'on' | 'off' = 'off'): Promise<Probe> =>
+  page.evaluate(
+    ([styleId, textureChoice]: readonly [string, string]) => {
+      const root = document.documentElement;
+      root.setAttribute('data-style', styleId);
+      root.setAttribute('data-palette', 'studio');
+      root.setAttribute('data-mode', 'light');
+      if (textureChoice === 'on') root.setAttribute('data-texture', 'on');
+      else root.removeAttribute('data-texture');
+      const q = (selector: string): Element => document.querySelector(selector) as Element;
+      const css = (selector: string, props: readonly string[], pseudo?: string): Record<string, string> => {
+        const computed = getComputedStyle(q(selector), pseudo);
+        const out: Record<string, string> = {};
+        for (const prop of props) out[`${selector}${pseudo ?? ''}|${prop}`] = computed.getPropertyValue(prop);
+        return out;
+      };
+      const rows: Record<string, string>[] = [
+        css('body', ['background-image']),
+        css('html', ['background-image', 'display'], '::before'),
+        css('body', ['background-image', 'opacity', 'mix-blend-mode', 'background-size'], '::after'),
+        css('.md h1', ['font-size', 'font-weight', 'text-transform', 'border-bottom-width', 'padding-bottom']),
+        css('.md h2', ['font-size', 'font-weight', 'text-transform', 'border-bottom-style', 'padding-bottom']),
+        css('.md pre', [
+          'border-top-width',
+          'border-left-width',
+          'border-left-color',
+          'border-top-left-radius',
+          'box-shadow',
+        ]),
+        css('.md blockquote', [
+          'border-left-width',
+          'padding-left',
+          'background-color',
+          'border-top-left-radius',
+          'font-style',
+        ]),
+        css('.md td', ['border-left-width', 'border-bottom-width', 'border-bottom-color']),
+        css('.md th', ['background-color', 'text-transform', 'font-weight']),
+        css('.md tbody tr:nth-child(even) td', ['background-color']),
+        css('.md a', [
+          'text-decoration-line',
+          'font-weight',
+          'background-color',
+          'padding-left',
+          'border-top-left-radius',
+        ]),
+        css('.md ul', ['list-style-type']),
+        css('.md ol', ['list-style-type']),
+        css('#li', ['color'], '::marker'),
+        css('#card', ['animation-duration', 'animation-timing-function', 'transition-duration']),
+      ];
+      return Object.assign({}, ...rows) as Record<string, string>;
+    },
+    [style, texture] as const,
+  );
 
 /** What only exists after T2: the spinner's parts and the focus / panel-edge slots. Read apart so the Studio capture
  * (taken before any of it existed) stays comparable. */
@@ -232,7 +239,9 @@ describe('r11 T2 · the component style contract', () => {
     // layer that is `none` in Studio (asserted apart below).
     const all = await measure(page, 'studio');
     const studio = Object.fromEntries(
-      Object.entries(all).filter(([key]) => key !== 'body|background-image' && !key.startsWith('body::after')),
+      Object.entries(all).filter(
+        ([key]) => key !== 'body|background-image' && !key.startsWith('body::after') && !key.startsWith('html::before'),
+      ),
     );
     if (process.env.CAPTURE_STUDIO === '1') {
       writeFileSync(FIXTURE, `${JSON.stringify(studio, null, 2)}\n`);
@@ -246,6 +255,9 @@ describe('r11 T2 · the component style contract', () => {
     const studio = await measure(page, 'studio');
     expect(studio['body|background-image']).toMatch(/^none(, none)*$/u);
     expect(studio['body::after|opacity']).toBe('0');
+    expect((await measure(page, 'studio', 'on'))['html::before|background-image'], 'nor on the texture layer').toBe(
+      'none',
+    );
     const parts = await measureNew(page, 'studio');
     expect(parts.parts).toBe('4');
     expect(parts.partDisplay).toBe('none');
@@ -254,11 +266,12 @@ describe('r11 T2 · the component style contract', () => {
 
   it('a style that fills every slot changes every component', async () => {
     const studio = await measure(page, 'studio');
-    const probe = await measure(page, 'probe');
+    // The texture is ON: a style's pattern idiom is read on the layer that draws it (`html::before`; the body's own first layer is `none`).
+    const probe = await measure(page, 'probe', 'on');
     const changed = (selector: string): string[] =>
       Object.keys(studio).filter(key => key.startsWith(`${selector}|`) && studio[key] !== probe[key]);
     for (const selector of [
-      'body',
+      'html::before',
       'body::after',
       '.md h1',
       '.md h2',
@@ -362,20 +375,30 @@ describe('r11 T2 · the component style contract', () => {
   it('r11 T2 review 3 · reduced transparency switches off BOTH layers: the pattern and the grain', async () => {
     const cdp = await page.context().newCDPSession(page);
     try {
-      const normal = await measure(page, 'probe');
-      expect(normal['body|background-image']).toContain('radial-gradient');
+      const normal = await measure(page, 'probe', 'on');
+      expect(normal['html::before|background-image']).toContain('radial-gradient');
+      expect(normal['html::before|display']).toBe('block');
       expect(normal['body::after|opacity']).toBe('0.08');
       await cdp.send('Emulation.setEmulatedMedia', {
         features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }],
       });
-      const reduced = await measure(page, 'probe');
+      const reduced = await measure(page, 'probe', 'on');
       expect(reduced['body|background-image']).toMatch(/^none(, none)*$/u);
+      expect(reduced['html::before|display'], 'the texture layer goes too').toBe('none');
       expect(await page.evaluate(() => getComputedStyle(document.body, '::after').display)).toBe('none');
     } finally {
       await cdp.send('Emulation.setEmulatedMedia', { features: [] });
     }
     // Back to normal: the pattern is drawn again.
-    expect((await measure(page, 'probe'))['body|background-image']).toContain('radial-gradient');
+    expect((await measure(page, 'probe', 'on'))['html::before|display']).toBe('block');
+  });
+
+  it('the background texture is off by default: a style that sets a pattern draws none until it is turned on', async () => {
+    const probe = await measure(page, 'probe');
+    expect(probe['body|background-image'], 'the body paints no pattern behind what is read').toMatch(
+      /^none(, none)*$/u,
+    );
+    expect(probe['html::before|display'], 'the texture layer is not drawn').toBe('none');
   });
 
   it('the grain is an inline data URI: the page made no request', async () => {

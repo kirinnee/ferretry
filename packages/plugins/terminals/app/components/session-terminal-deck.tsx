@@ -119,12 +119,6 @@ export interface TerminalDeckDependencies {
     id: string,
     handlers: TerminalStreamHandlers,
   ): Promise<TerminalStream>;
-  /**
-   * SEAM, NOT WIRED YET: told after the owner closed a terminal that a ferret or a job was using, so the ferret can be
-   * told "closed by you" (a mailbox notice). The notice is a daemon piece of its own; until it lands this is absent and
-   * the deck simply does not call it.
-   */
-  closedByYou?(daemon: DaemonConnection, scope: DaemonSessionScope, terminal: TerminalView): void | Promise<void>;
   loadXterm(): Promise<XtermModules>;
   /** Subscribes to the document theme attributes and returns its cleanup. */
   watchTheme(repaint: () => void): () => void;
@@ -766,7 +760,7 @@ export function SessionTerminalDeck({
   const linkOf = (id: string): TerminalLinkState => (id in endedTerminals ? 'ended' : (link[id] ?? 'idle'));
   const workspace = useWorkspaceInstanceList(
     'terminals.terminals',
-    listed.map(item => terminalInstance(item, linkOf(item.id) === 'ended')),
+    listed.map(item => terminalInstance(item, linkOf(item.id) === 'ended', linkOf(item.id))),
     {
       select: setActiveId,
       // The tab's × goes through the SAME close as the toolbar: one ask, only when a ferret or a job is using the shell.
@@ -882,7 +876,6 @@ export function SessionTerminalDeck({
       return true;
     }
     if (!(await requestClose(target))) return false;
-    const wasInUse = target.inUse !== undefined;
     const index = listed.findIndex(item => item.id === target.id);
     const fallbackId = listed[index + 1]?.id ?? listed[index - 1]?.id ?? null;
     setBusy(true);
@@ -891,8 +884,6 @@ export function SessionTerminalDeck({
       await dependencies.close(connection, scope, target.id);
       setEndedTerminals(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== target.id)));
       setLink(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== target.id)));
-      // Best effort: the shell is already closed, so a notice that fails changes nothing the person did.
-      if (wasInUse) void Promise.resolve(dependencies.closedByYou?.(connection, scope, target)).catch(() => undefined);
       setList(
         current =>
           current && {

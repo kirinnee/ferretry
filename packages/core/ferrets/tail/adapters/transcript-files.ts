@@ -14,6 +14,7 @@ import { isAbsolute, sep } from 'node:path';
 import { type PinnedTarget, type SessionRootPinner, FsError } from '@ferretry/kernel/contract';
 import { platformRootPinner } from '@ferretry/kernel/host';
 import { type Result, err, ok } from '@ferretry/std';
+import { transcriptSourceIdentity } from '../../contract/transcript-bytes.ts';
 import type { TranscriptFiles, TranscriptRead } from '../lib/taps.ts';
 
 export interface TranscriptFilesDeps {
@@ -73,7 +74,7 @@ export function nodeTranscriptFiles(deps: TranscriptFilesDeps): TranscriptFiles 
         const sourceId =
           birth === undefined || birth === 0n
             ? undefined
-            : createHash('sha256').update(`${file}\0${identity}\0${birth}`).digest('hex').slice(0, 16);
+            : transcriptSourceIdentity(createHash('sha256').update(`${file}\0${identity}\0${birth}`).digest('hex'));
         const origin = sourceId === undefined ? {} : { sourceId };
         if (from >= size) return ok({ bytes: NO_BYTES, size, identity, ...origin });
         const bytes = await target.read(ANY_SIZE, { start: from, length: Math.min(max, size - from) });

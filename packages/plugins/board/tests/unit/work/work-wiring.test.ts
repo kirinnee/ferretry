@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { BoardConfigSchema, type Task, type WorkBlock } from '../../../contract/index.ts';
 import { workPlanner, type WorkPlannerNeeds } from '../../../daemon/work-wiring.ts';
-import { MemoryBoardStore, MACHINE, NOW, PROJECT, lanes } from '../../support/board.ts';
+import { MemoryBoardStore, MACHINE, NOW, PROJECT } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -18,8 +18,6 @@ const world = (tasks: readonly Task[], over: Partial<WorkPlannerNeeds> = {}) => 
       log: { warn: (message: string) => warnings.push(message) },
       events: { publish: (_type: unknown, value: unknown) => published.push(value) },
     } as never,
-    service: { laneSetsFor: async () => new Map([[PROJECT, lanes(PROJECT)]]) },
-    obligations: { openAll: async () => new Map() },
     ferrets: { list: async () => [] },
     machineId: () => MACHINE,
     config: () => BoardConfigSchema.parse({}),
@@ -100,18 +98,11 @@ test.each([
   expect(r.store.writes).toEqual([]);
 });
 
-test('preview writes nothing and wiring reads asks through their port', async () => {
+test('preview writes nothing and wiring reads nothing else', async () => {
   const r = world([named('F1')], {
     config: () => undefined,
     machineId: () => undefined,
     ferrets: { list: async () => [{ id: 'a' }] as never },
-    obligations: {
-      openAll: async () =>
-        new Map([
-          ['F1', [{ entry: 'gate:F1:x:y', ask: 'A1', ferret: 'lead', cardId: 'F1' }]],
-          ['F2', []],
-        ]),
-    },
   });
   expect((await r.job.preview()).failed).toEqual([]);
   expect(r.warnings).toEqual([]);

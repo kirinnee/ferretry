@@ -1,3 +1,4 @@
+import { cdpOf, pageSession } from './adapters/page-cdp.ts';
 import { ThrowawayContexts } from './throwaway-contexts.ts';
 import { inputLocatorOf } from './adapters/input-locator.ts';
 /**
@@ -54,7 +55,8 @@ import {
   SubresourceChallenges,
 } from '../challenges/recognise.ts';
 import { ContextClipboardHelper, readClipboardOf } from './clipboard-read.ts';
-import { type CopyablePage, readCopyElement } from './copy-read.ts';
+import { copyPageOf } from './adapters/copy-page.ts';
+import { readCopyElement } from './copy-read.ts';
 import { DownloadStage } from './download-stage.ts';
 import {
   describeInputDocument,
@@ -150,7 +152,6 @@ let frameSerial = 0;
 const pageIds = new WeakMap<Page, string>();
 const pageStates = new WeakMap<Page, PageState>();
 const openers = new WeakMap<Page, string>();
-const sessions = new WeakMap<Page, Promise<CDPSession>>();
 const targets = new WeakMap<Page, Promise<string>>();
 /** Throwaway contexts (an incognito page's own; a secure ferret's one), each discarded with its last page (throwaway-contexts.ts). */
 const throwaway = new ThrowawayContexts<Page, BrowserContext>(
@@ -612,27 +613,6 @@ async function safeTitle(page: Page): Promise<string> {
   } catch {
     return known;
   }
-}
-
-/** The page's own long-lived CDP session: every input, screencast and history read goes through it. */
-async function pageSession(page: Page): Promise<CDPSession> {
-  let session = sessions.get(page);
-  if (session === undefined) {
-    session = page.context().newCDPSession(page);
-    sessions.set(page, session);
-  }
-  return await session;
-}
-
-/** The page's CDP session, as the acts that need DevTools directly see it. */
-async function cdpOf(
-  page: Page,
-): Promise<{ send(method: string, params: Readonly<Record<string, unknown>>): Promise<unknown> }> {
-  const session = await pageSession(page);
-  return {
-    send: async (method, params) =>
-      await (session as { send(m: string, p: unknown): Promise<unknown> }).send(method, params),
-  };
 }
 
 async function targetId(page: Page): Promise<string> {
@@ -1184,7 +1164,7 @@ async function act(request: Request): Promise<Record<string, unknown>> {
       const attribute = typeof params.attribute === 'string' ? params.attribute : undefined;
       return {
         read: await readCopyElement(
-          page as unknown as CopyablePage,
+          copyPageOf(page, async () => await cdpOf(page)),
           async () => await describeInputDocument(inputSubject(page)),
           target,
           part,
@@ -1203,7 +1183,11 @@ async function act(request: Request): Promise<Record<string, unknown>> {
     case 'clipboardRead': {
       const page = targetPage(params.pageId);
       return {
-        read: await readClipboardOf(page, async () => await describeInputDocument(inputSubject(page)), clipboard),
+        read: await readClipboardOf(
+          copyPageOf(page, async () => await cdpOf(page)),
+          async () => await describeInputDocument(inputSubject(page)),
+          clipboard,
+        ),
       };
     }
     case 'pointer': {

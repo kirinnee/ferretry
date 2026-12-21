@@ -18,7 +18,7 @@ import { browserOpusEnvironment, provideOpusWorker } from '../../../../app/lib/s
 import { OPUS_WORKER_URL } from '../../../support/app/opus-worker.ts';
 import { createPacketEncoder } from '../../../../app/lib/stream/opus-encoder.ts';
 import { createVoiceModePlayer } from '../../../../app/lib/stream/reply-player.ts';
-import { COLD_LINK_CLASS, downUnit, unitOf } from '../../../support/app/stream-wire.ts';
+import { PANEL_CLASS, downUnit, unitOf } from '../../../support/app/stream-wire.ts';
 import { ReadAloudProvider } from '../../../../app/hooks/use-read-aloud.ts';
 import { createReadAloud } from '../../../../app/lib/voice-chat/read-aloud.ts';
 import { publishLinkMode } from '@ferretry/plugin-connections/contract';
@@ -109,7 +109,7 @@ let machineTurn = 0;
 const snapshot = (patch: Partial<StreamSnapshot>, packets: readonly Uint8Array[] = []): Uint8Array => {
   machineTurn = Math.max(machineTurn, patch.turn ?? machineTurn);
   const told = { turn: machineTurn, ...patch };
-  return downUnit(replying ? { ...told, reply: 'ready' } : told, packets, COLD_LINK_CLASS);
+  return downUnit(replying ? { ...told, reply: 'ready' } : told, packets, PANEL_CLASS);
 };
 
 /**

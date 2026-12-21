@@ -96,8 +96,8 @@ export const backlogLimitBytesOf = (linkClass: LinkClass): number => (2_000 / TI
 
 /** A class switch happens only on this timer boundary, never at a turn's end (PLAN §3.3). */
 export const CLASS_SWITCH_MS = 10_000;
-/** After a hand-off to the phone, the machine stream is reopened only after this long on a better link. */
-export const REOPEN_AFTER_MS = 60_000;
+/** A stream steps down to class A only after the link has failed to carry it, without a break, for this long (a flap or a short backlog never does). */
+export const STEP_DOWN_AFTER_MS = 60_000;
 /** One `speak` frame is exactly this many bytes of text (JSON, padded with spaces), whatever it says. */
 export const SPEAK_FRAME_BYTES = 1_024;
 /**
@@ -201,6 +201,14 @@ const CONTROL_NAMES = Object.fromEntries(Object.entries(CONTROLS).map(([name, co
   StreamControl
 >;
 
+/** How much real sound the microphone keeps while it is LOCAL ONLY, sent on top of real time when a barge-in fires (600 ms). */
+export const PRE_ROLL_UNITS = 600 / UNIT_MS;
+/**
+ * The uplink's pre-roll mark (1: a released, kept unit). A schema so the mark is in the voice contract hash: a daemon that does
+ * not know the byte refuses it, so a page that sends it must never open its stream.
+ */
+export const UplinkPreRollSchema = z.union([z.literal(0), z.literal(1)]);
+
 /** Raised for a unit that does not parse: the stream is closed with a protocol error (4400), never repaired. */
 export class StreamProtocolError extends Error {
   constructor(message: string) {
@@ -220,6 +228,8 @@ export interface UplinkUnit {
    * phone's own clock, so the machine never has to place a turn against the reply by when its sound arrived (review 3361).
    */
   readonly heard?: boolean;
+  /** This unit was kept while the microphone was LOCAL ONLY and is sent now, on top of real time (a barge-in's {@link PRE_ROLL_UNITS}). */
+  readonly preRoll?: boolean;
 }
 
 const hexOf = (bytes: Uint8Array): string => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
@@ -231,11 +241,12 @@ function bytesOf(hex: string): Uint8Array {
   return out;
 }
 
-/** The control slot's layout: control, the echoed nonce, the packet's real length (2 bytes, big endian), then `heard` (0 or 1). */
+/** The control slot's layout: control, the echoed nonce, the packet's real length (2 bytes, big endian), `heard` (0 or 1), then `preRoll` (0 or 1). */
 const ECHO_AT = 1;
 const LENGTH_AT = ECHO_AT + NONCE_BYTES;
 const HEARD_AT = LENGTH_AT + 2;
-const SLOT_USED = HEARD_AT + 1;
+const PRE_ROLL_AT = HEARD_AT + 1;
+const SLOT_USED = PRE_ROLL_AT + 1;
 
 /** One uplink unit of a class: the Opus area (the packet, zero padded), then the control slot. */
 export function encodeUplinkUnit(linkClass: LinkClass, unit: UplinkUnit): Uint8Array {
@@ -250,6 +261,7 @@ export function encodeUplinkUnit(linkClass: LinkClass, unit: UplinkUnit): Uint8A
   }
   new DataView(out.buffer).setUint16(sizes.upOpusBytes + LENGTH_AT, unit.packet.length);
   if (unit.heard === true) out[sizes.upOpusBytes + HEARD_AT] = 1;
+  if (unit.preRoll === true) out[sizes.upOpusBytes + PRE_ROLL_AT] = 1;
   return out;
 }
 
@@ -268,11 +280,13 @@ export function decodeUplinkUnit(linkClass: LinkClass, bytes: Uint8Array): Uplin
     if (bytes[index] !== 0) throw new StreamProtocolError('an uplink packet area is not zero padded');
   const heard = bytes[sizes.upOpusBytes + HEARD_AT];
   if (heard !== 0 && heard !== 1) throw new StreamProtocolError('an uplink heard mark is 0 or 1');
+  const preRoll = UplinkPreRollSchema.safeParse(bytes[sizes.upOpusBytes + PRE_ROLL_AT]);
+  if (!preRoll.success) throw new StreamProtocolError('an uplink pre-roll mark is 0 or 1');
   for (let index = sizes.upOpusBytes + SLOT_USED; index < bytes.byteLength; index += 1)
     if (bytes[index] !== 0) throw new StreamProtocolError('an uplink control slot is not zero padded');
   const echo = hexOf(bytes.subarray(sizes.upOpusBytes + ECHO_AT, sizes.upOpusBytes + ECHO_AT + NONCE_BYTES));
   const unit = { packet: bytes.slice(0, length), control, echo: echo === ZERO_ECHO ? undefined : echo };
-  return heard === 1 ? { ...unit, heard: true } : unit;
+  return { ...unit, ...(heard === 1 ? { heard: true } : {}), ...(preRoll.data === 1 ? { preRoll: true } : {}) };
 }
 
 /** What the machine is doing for this stream. */

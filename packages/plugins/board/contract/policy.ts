@@ -12,6 +12,5 @@ export const TASK_CREATED_AUDIT = policyRef('audit', 'task.created');
 export const TASK_ACTED_AUDIT = policyRef('audit', 'task.acted');
 export const TASK_STARTED_AUDIT = policyRef('audit', 'task.started');
 export const BOARD_SKIPPED_AUDIT = policyRef('audit', 'board.skipped');
-export const LANES_CHANGED_AUDIT = policyRef('audit', 'board.lanes-changed');
 export const BOARD_SWITCHED_AUDIT = policyRef('audit', 'board.switched');
 export const TOPIC_SPLIT_AUDIT = policyRef('audit', 'board.topic-split');

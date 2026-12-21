@@ -235,3 +235,16 @@ describe('the tails wiring', () => {
     expect(calls.filter(call => call === 'tails.look')).toHaveLength(0);
   });
 });
+
+describe('the process proof the ferrets port publishes', () => {
+  test('a ferret placed on another machine, or one whose process cannot be read, proves nothing and asks no host', async () => {
+    const w = world();
+    const remote = { id: 'far', state: 'running', harness: 'fake', machine: 'other' };
+    w.ferrets.push(remote as never);
+    expect(await w.tails.port.tailProcess.observe('far' as never)).toBe(false);
+    expect(await w.tails.port.tailProcess.observe('live' as never)).toBe(false); // no process identity offered
+    expect(w.calls).not.toContain('tails.fence');
+    const record = { version: { epoch: 1, seq: 1 }, source: { via: 'transcript' as const, offset: 0, length: 1 } };
+    expect(w.tails.port.tailProcess.processOf('live' as never, record)).toBeUndefined();
+  });
+});

@@ -98,6 +98,7 @@ const open = async (
   mode: 'light' | 'dark',
   style: keyof typeof PALETTE,
   scale = 1,
+  texture: 'on' | 'off' = 'off',
 ): Promise<{ tab: Page; close: () => Promise<void> }> => {
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: 2_400 },
@@ -114,13 +115,14 @@ const open = async (
   await tab.goto(`${origin}/`);
   await tab.waitForSelector('[role="menu"] [role="menuitem"]');
   await tab.evaluate(
-    ([s, p, m]) => {
+    ([s, p, m, t]) => {
       const root = document.documentElement;
       root.setAttribute('data-style', s as string);
       root.setAttribute('data-palette', p as string);
       root.setAttribute('data-mode', m as string);
+      if (t === 'on') root.setAttribute('data-texture', 'on');
     },
-    [style, PALETTE[style], mode] as const,
+    [style, PALETTE[style], mode, texture] as const,
   );
   await tab.evaluate(async () => {
     await document.fonts.ready;
@@ -149,6 +151,8 @@ const READ = `(() => {
   const a = cs(q('.md a'));
   return {
     layers: body.backgroundImage.split(/,(?![^()]*\\))/).map((layer) => layer.trim()),
+    // THE STYLE'S PATTERN is drawn only by Settings > Appearance > Background texture, on the one fixed layer under the page.
+    pattern: { image: cs(document.documentElement, '::before').backgroundImage, size: cs(document.documentElement, '::before').backgroundSize, display: cs(document.documentElement, '::before').display },
     bgSize: body.backgroundSize,
     bgRepeat: body.backgroundRepeat,
     grain: { opacity: cs(document.body, '::after').opacity },
@@ -181,6 +185,7 @@ const milliseconds = (value: string): number =>
 
 type Read = {
   layers: string[];
+  pattern: { image: string; size: string; display: string };
   bgSize: string;
   bgRepeat: string;
   grain: { opacity: string };
@@ -211,17 +216,21 @@ for (const style of ['retro', 'pixel'] as const)
     for (const mode of MODES)
       describe(`the ${style} kit at ${viewport.name} in ${mode}`, () => {
         it('fills every slot of the component style contract with its own idiom', async () => {
-          const { tab, close } = await open(viewport, mode, style);
+          // The texture is ON here: the style's pattern idiom is read on the layer that draws it (empty chrome, under the page).
+          const { tab, close } = await open(viewport, mode, style, 1, 'on');
           try {
             const read = (await tab.evaluate(READ)) as Read;
             report[`${style}:${viewport.name}:${mode}`] = read;
-            // BACKGROUND: the contract's own tile is the first layer; no wash, no grain, no panel texture, no gradient on a control.
-            expect(read.layers[0], 'the first layer is the style contract tile').toMatch(/gradient\(/u);
+            // BACKGROUND: the body paints no pattern (its first layer is `none`); the contract's own tile is the texture layer; no wash,
+            // no grain, no panel texture, no gradient on a control.
+            expect(read.layers[0], 'the body paints no pattern behind what is read').toBe('none');
+            expect(read.pattern.display, 'texture on: the style pattern layer is drawn').toBe('block');
+            expect(read.pattern.image, 'the texture is the style contract tile').toMatch(/gradient\(/u);
             expect(
               read.layers.slice(1).filter(layer => /gradient\(/u.test(layer)),
               'no wash under it',
             ).toEqual([]);
-            expect(read.bgSize.split(',')[0]).toBe('8px 8px');
+            expect(read.pattern.size).toBe('8px 8px');
             expect(read.bgRepeat.split(',')[0]).toBe('repeat');
             expect(Number(read.grain.opacity), 'no grain').toBe(0);
             expect(read.panelTexture).toBe('none');
@@ -293,7 +302,7 @@ describe('the field pattern is painted', () => {
   for (const style of ['retro', 'pixel'] as const)
     for (const mode of MODES)
       it(`${style} in ${mode}`, async () => {
-        const { tab, close } = await open(VIEWPORTS[0], mode, style);
+        const { tab, close } = await open(VIEWPORTS[0], mode, style, 1, 'on');
         try {
           await tab.addStyleTag({
             content:
@@ -957,4 +966,22 @@ describe.skipIf(shotsDir === '')('the kits, photographed', () => {
         }
       });
     }
+});
+
+/**
+ * THE TEXTURE IS OFF BY DEFAULT (owner, 2026-12-20: "grid background kinda annoying"): with Settings > Appearance > Background texture
+ * untouched, no style draws a pattern: the body's first layer is `none` and the texture layer is not displayed.
+ */
+describe('the background texture is off by default', () => {
+  for (const style of ['retro', 'pixel'] as const)
+    it(`${style} paints no pattern until the texture is turned on`, async () => {
+      const { tab, close } = await open(VIEWPORTS[0], 'light', style);
+      try {
+        const read = (await tab.evaluate(READ)) as Read;
+        expect(read.layers[0], 'no pattern layer on the body').toBe('none');
+        expect(read.pattern.display, 'the texture layer is not drawn').toBe('none');
+      } finally {
+        await close();
+      }
+    });
 });

@@ -453,9 +453,11 @@ describe('the pane route is unchanged byte for byte', () => {
 describe('the ACP route', () => {
   test('the Tail follows the ACP record file or the proved pane database, according to that ferret’s route', async () => {
     const acp = await fixture({ acpRuns: true });
+    // It carries `settled`: the Tail asks it when the ferret leaves this file, so the runner's last queued record is in it first.
     expect(await acp.harness.tailFile?.(acp.spec.ferret)).toEqual({
       file: `/state/acp/transcripts/${acp.spec.ferret}.0123456789abcdef.jsonl`,
       format: ACP_RECORDS,
+      settled: expect.any(Function),
     });
     await acp.host.stop();
     const pane = await fixture();

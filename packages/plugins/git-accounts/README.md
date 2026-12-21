@@ -3,6 +3,16 @@
 GitHub accounts connected to this machine, so ferrets can push, sign and use `gh` as them. The contract for tokens, keys and
 the `gh` seam is [docs/secrets.md](../../../docs/secrets.md) (sections "A Git account's token", "A project's SSH key").
 
+## Who runs the ssh-agents
+
+Each project key lives in an `ssh-agent` of its own, and **Accounts supervises it** (W3-3b): one supervisor implementation for the
+machine, lent through `SshAgentsPort` (`packages/plugins/accounts/contract/ssh-agents.ts`). This plugin passes its own
+`downloads` folder (so every socket path is what it always was), its pinned GitHub `known_hosts` text and its own refusal, and
+keeps the keys, the push check and the launch kit (`daemon/lib/key-agents.ts`). The loan is scoped to this plugin (it cannot
+see or stop another plugin's agents), and the agent names and the **boot sweep** of agents an unclean exit left behind are this
+plugin's own (`daemon/features/ssh-keys/`), so they run with Accounts off too. With Accounts off only a NEW agent cannot start,
+and a push says so.
+
 ## Two ways to connect one account
 
 | Way                     | Where                                                  | For                                                        |
@@ -67,8 +77,9 @@ An org may also restrict classic tokens by policy; then only an org owner can al
     token expired or cannot see the repository), so that sentence says to reconnect the account; any other failure says to
     try again. Nothing is guessed (guessing main, master, trunk and develop left a repository with another default open).
     Fetches are not affected. Like the repository fence, this is the one place the check can stand; it is not a defence
-    against a ferret that runs ssh itself with the project's agent socket. The repository's own branch protection is the
-    second lock.
+    against a ferret that runs ssh itself. The ferret's own `SSH_AUTH_SOCK` is a signing-only proxy that refuses authentication, but the real agent is named to the managed helper, which runs as the same user.
+    **GAP:** a same-user ferret that works around the helper (lists the private folder, or asks `ssh/check` itself) can still authenticate with the project key and push past the guards. Closing it needs the daemon to run ssh itself and the agent to answer only that child, or ferrets out of the owner's user account. The
+    repository's own branch protection is the second lock.
 
 ## Never
 

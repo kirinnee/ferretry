@@ -52,6 +52,12 @@ describe('which agendas wait on the owner', () => {
     ];
     expect(endedAgendas(list).map(each => String(each.id))).toEqual(['A3', 'A2', 'A1']);
   });
+
+  it('breaks a tie by the NUMBER in the id, as Asks pages them (A23 before A4, never string order)', () => {
+    const at = '2026-12-18T09:00:00.000Z';
+    const list = [2, 23, 4, 19, 3].map(n => summary(n, { state: 'answered', at, closedAt: at }));
+    expect(endedAgendas(list).map(each => String(each.id))).toEqual(['A23', 'A19', 'A4', 'A3', 'A2']);
+  });
 });
 
 describe('the buttons an action offers', () => {

@@ -3,6 +3,7 @@ import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import {
   TRANSCRIPT_UNBOUND_COPY,
   TRANSCRIPT_UNBOUND_RESTART_COPY,
+  TRANSCRIPT_UNBOUND_SHORT,
   TranscriptUnboundNotice,
 } from '../../../../app/chat/transcript-unbound-notice.tsx';
 import { render, runAsync } from '@ferretry/app/testing';
@@ -91,5 +92,25 @@ describe('TranscriptUnboundNotice', () => {
 
     expect(calls).toBe(1);
     expect(button(notice, 'Restart').props.disabled).toBe(false);
+  });
+});
+
+describe('TranscriptUnboundNotice is one line', () => {
+  test('shows one short sentence and Check again on the row, with the details behind a tap', () => {
+    const notice = render(<TranscriptUnboundNotice onCheckAgain={() => undefined} />);
+    const summary = notice.root.findByProps({ 'data-transcript-unbound-summary': '' });
+    expect(textOf(summary)).toBe(TRANSCRIPT_UNBOUND_SHORT);
+    expect(summary.type).toBe('summary');
+    expect(summary.parent?.type).toBe('details');
+    expect(notice.root.findAllByProps({ 'data-session-issue': '' })).toHaveLength(0);
+  });
+
+  test('carries the read failure inside the details, never as a line of its own', () => {
+    const notice = render(
+      <TranscriptUnboundNotice issue="Conversation issue: offline" onCheckAgain={() => undefined} />,
+    );
+    const issue = notice.root.findByProps({ 'data-session-issue': '' });
+    expect(textOf(issue)).toBe('Conversation issue: offline');
+    expect(issue.parent?.type).toBe('details');
   });
 });

@@ -192,12 +192,76 @@ test('the check takes the project’s key from the one launchKit(account, projec
   });
 });
 
-test('repo account pins refuse the wrong identity, and a missing pin never chooses a default', () => {
+test('repo account pins refuse the wrong identity', () => {
   const pinned = { ...project, repos: [{ ...project.repos?.[0], path: '.', account: other.id }] };
   expect(projectWriteRefusal('acme/app', pinned, account, [account, other])).toBe(
-    'Refused: acme/app pushes as @right; this project is @octo.',
+    'Refused: acme/app writes as @right, not as @octo.',
   );
   expect(projectWriteRefusal('acme/app', pinned, account, [account])).toContain('pinned Git account is unavailable');
+  expect(projectWriteRefusal('acme/app', pinned, other, [account, other])).toBeUndefined();
+});
+
+describe('a write goes out as the TARGET repository’s account (pin, else the project default)', () => {
+  // The default account is @octo. A sibling checkout is pinned to @right, so a ferret there resolves to @right.
+  const sibling = {
+    ...project,
+    repos: [
+      { path: '.', remote: 'https://github.com/acme/app' },
+      { path: 'sib', remote: 'https://github.com/acme/sib', account: other.id },
+    ],
+    extraRepos: [
+      {
+        path: '/srv/zinc',
+        commonDirectory: '/srv/zinc/.git',
+        addedAt: account.createdAt,
+        remote: 'https://github.com/acme/zinc',
+      },
+    ],
+  } as ProjectInfo;
+  const expected = (repository: string) => `Refused: ${repository} writes as @octo, not as @right.`;
+  test('an unpinned scanned repository refuses a ferret that resolved to the sibling’s pinned account', () => {
+    expect(projectWriteRefusal('acme/app', sibling, other, [account, other])).toBe(expected('acme/app'));
+    expect(projectWriteRefusal('acme/app', sibling, account, [account, other])).toBeUndefined();
+  });
+  test('an unpinned attached repository refuses it too', () => {
+    expect(projectWriteRefusal('acme/zinc', sibling, other, [account, other])).toBe(expected('acme/zinc'));
+    expect(projectWriteRefusal('acme/zinc', sibling, account, [account, other])).toBeUndefined();
+  });
+  test('the sibling’s own pinned repository takes its own account, and refuses the default one', () => {
+    expect(projectWriteRefusal('acme/sib', sibling, other, [account, other])).toBeUndefined();
+    expect(projectWriteRefusal('acme/sib', sibling, account, [account, other])).toBe(
+      'Refused: acme/sib writes as @right, not as @octo.',
+    );
+  });
+  test('a gh write follows the same rule', () => {
+    const write = ['api', 'repos/acme/app/issues', '-X', 'POST'];
+    expect(ghWriteRefusal(write, undefined, sibling, other, [account, other])).toBe(expected('acme/app'));
+    expect(ghWriteRefusal(write, undefined, sibling, account, [account, other])).toBeUndefined();
+    expect(
+      ghWriteRefusal(['api', 'repos/acme/zinc/issues', '-X', 'POST'], undefined, sibling, other, [account, other]),
+    ).toBe(expected('acme/zinc'));
+  });
+  test('a managed push as the wrong account is refused before any key is asked for', async () => {
+    const asked: string[] = [];
+    const guarded = new GitSshCheck({
+      commonDirectory: fakeCheckouts([sibling], {}),
+      accounts: { list: async () => [account, other] },
+      projects: async () => [sibling],
+      workFolder: async () => '/work/sib',
+      kit: async (id: GitAccount['id']) => {
+        asked.push(id);
+        return kit;
+      },
+      ssh: async () => '/usr/bin/ssh',
+      decidePush: async () => ({ allowed: false, sentence: 'no' }),
+      audit: async () => {},
+      defaultBranch: async () => 'main',
+    });
+    expect(await guarded.check('mine', { argv: ['git@github.com', "git-receive-pack 'acme/app'"] })).toEqual({
+      refused: expected('acme/app'),
+    });
+    expect(asked).toEqual([]);
+  });
 });
 
 test('the scan’s canonical .git repo name is not stripped twice or confused with another repo', async () => {

@@ -22,6 +22,7 @@ import type {
   RuntimeModelCatalog,
   RuntimeModelChoice,
   RuntimeSwitchAccount,
+  RuntimeSwitchPane,
   RuntimeSwitchPlan,
 } from '@ferretry/core-ferrets/contract';
 import { claudeFastSupport, withoutSelector } from './fast-mode.ts';
@@ -125,6 +126,10 @@ export function claudeFastModeFacts(view: FerretView, catalog: RuntimeModelCatal
   };
 }
 
+/** What the control says when Claude's confirm stands unanswered: where it is, and whose answer it needs. */
+const CONFIRM_AWAITING =
+  'a Switch model? confirm is waiting on the screen: Ferretry did not answer it, so the model is not switched until a person does';
+
 /** Nothing to recover: no picker is ever opened, so no drive fails part-way. */
 const RECOVERED: PickerRecovery = { kind: 'recovered' };
 
@@ -140,3 +145,26 @@ export const CLAUDE_RUNTIME_SWITCH: HarnessRuntimeSwitch = {
   quirks: QUIRKS,
   catalogs: { claudeRuntimeCatalog, fastModeFacts: claudeFastModeFacts },
 };
+
+/**
+ * The same switch for ONE ferret's pane, which adds the one answer this harness owes a typed `/model`: Claude Code asks
+ * "Switch model? … 1. Yes, switch to <model> / 2. No, go back" when the conversation's prompt cache would be lost, and
+ * Ferretry chose that switch, so it answers Yes — through the runner's guarded answer, for the model it asked for ONLY (a
+ * screen naming another model, or one no Ferretry-sent `/model` raised, is never touched). Only a plan that names a model
+ * can raise it: `/effort` and `/fast` never ask.
+ */
+export function claudeRuntimeSwitchFor(pane: Pick<RuntimeSwitchPane, 'answerModelSwitch'>): HarnessRuntimeSwitch {
+  return {
+    ...CLAUDE_RUNTIME_SWITCH,
+    quirks: {
+      ...QUIRKS,
+      afterInject: async plan => {
+        if (plan.requestedModel === undefined) return undefined;
+        const answer = await pane.answerModelSwitch?.(plan.requestedModel);
+        // The confirm is on the screen and was not the one proved for this model: Ferretry pressed nothing, so the switch
+        // is not done, and a person is told where it waits instead of being shown a success.
+        return answer === 'awaiting' ? { awaiting: CONFIRM_AWAITING } : undefined;
+      },
+    },
+  };
+}

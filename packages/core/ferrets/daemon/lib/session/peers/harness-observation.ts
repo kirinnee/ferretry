@@ -40,6 +40,7 @@ export interface ObservedRuntimePolicy {
       SessionState,
       | 'observedModel'
       | 'observedModelAt'
+      | 'observedModelEvidenceAt'
       | 'observedReasoningEffort'
       | 'observedFast'
       | 'contextTokens'

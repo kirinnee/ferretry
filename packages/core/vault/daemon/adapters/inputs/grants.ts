@@ -31,11 +31,11 @@ const isGrantSource = (offered: unknown): offered is SignInGrantSource =>
   (offered as { ledger?: unknown }).ledger !== null;
 
 /**
- * WHAT A STANDING RULE OR TASK-PLAN LINE MAY FILL, as Accounts hands it to the Vault (`input.saved:saved` → `grants()`),
+ * WHAT A STANDING RULE MAY FILL, as Accounts hands it to the Vault (`input.saved:saved` → `grants()`),
  * looked up on every call: an Accounts that is off, provides no source, or provides something that is not one leaves
  * `enabled()` false and every sign-in waiting for the owner (fail closed).
  *
- * The Vault never owns a grant: the plan lines, the rules, the one ledger and the owner's revocations are Accounts'. This
+ * The Vault never owns a grant: the rules, the one ledger and the owner's revocations are Accounts'. This
  * is only the Vault's end of them. It is total where the input service reads it while raising a card (`enabled`, `of`,
  * `scriptedOrigins`): a source that throws grants nothing, and its script view then reads as "a script is running".
  */

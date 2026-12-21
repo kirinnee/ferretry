@@ -6,7 +6,7 @@ export const SPEC_TEXT = '# Spec\n\n## Goal\n\nRefuse a blank name.\n';
 const WHEN = '2026-08-01T09:00:00.000Z';
 const ACTOR = { kind: 'ferret', name: 'mvuc7tsf-0c3d50df', ferret: 'mvuc7tsf-0c3d50df' } as const;
 
-export const CREATED = { seq: 1, at: WHEN, actor: ACTOR, type: 'created', laneId: 'todo' } as const;
+export const CREATED = { seq: 1, at: WHEN, actor: ACTOR, type: 'created', laneId: 'new' } as const;
 
 export const TRIAGE = {
   kind: 'make',

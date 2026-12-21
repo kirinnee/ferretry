@@ -8,6 +8,7 @@ import { requireOwner } from './authority.ts';
 import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
 import {
   type AnswerInput,
+  type CloseReason,
   AnswerInputSchema,
   MAX_CONTEXT,
   MAX_OPTION,
@@ -394,9 +395,37 @@ export interface TopicRead {
   readonly agendas: readonly AgendaSummary[];
   /** When the topic last changed: the newest of its own write and the last change of any agenda listed (a rewrite, a new round, an answer). */
   readonly updatedAt: string;
-  /** Set when more closed agendas exist than `agendas` lists: read them with `GET /v1/agendas?topic=…&state=closed&before=<this>`. */
-  readonly moreClosed?: AskId;
+  /** Set when more closed agendas exist than `agendas` lists: the place the list goes on from, read with `GET /v1/agendas?topic=…&state=closed&before=<this>` (see {@link ClosedCursorSchema}). */
+  readonly moreClosed?: ClosedCursor;
 }
+
+/**
+ * WHERE A PAGE OF CLOSED AGENDAS GOES ON FROM. Closed agendas are listed in the order a reader shows them, the one they ended in (newest
+ * first, ties by id), so the cursor is the place of the last row of a page in THAT order: when it ended and its id, `<instant>~A12`. It is a
+ * place, not a row: the row it names may reopen or be rewritten and the next page still starts in the same spot, and an agenda that closes
+ * later never moves it (a late closure of a low id lands above the cursor, in the first page, where it belongs). `A12` alone is the cursor of
+ * a page of any other state, which pages by id.
+ */
+export const ClosedCursorSchema = z
+  .string()
+  .regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z~A[1-9][0-9]{0,14}$/u, 'a closed cursor is <instant>~A and a number');
+export type ClosedCursor = z.infer<typeof ClosedCursorSchema>;
+
+/** The place of an ended agenda in the closed list: `endedAt` is its closing time (else the time it was raised). */
+export const closedCursorOf = (endedAt: string, id: AskId): ClosedCursor => `${endedAt}~${id}`;
+
+/** A closed cursor taken apart: when and which. */
+export const parseClosedCursor = (cursor: ClosedCursor): { readonly at: string; readonly id: number } => {
+  const split = cursor.lastIndexOf('~A');
+  return { at: cursor.slice(0, split), id: Number(cursor.slice(split + 2)) };
+};
+
+/** Whether the place `left` is further down the closed list (ended earlier, or the same instant and a lower id) than `right`. */
+export const closedCursorBefore = (left: ClosedCursor, right: ClosedCursor): boolean => {
+  const l = parseClosedCursor(left);
+  const r = parseClosedCursor(right);
+  return l.at < r.at || (l.at === r.at && l.id < r.id);
+};
 
 /** How a closed agenda ended: the owner's reply, or no reply (dismissed by the owner, or withdrawn by its writer). */
 export type AgendaClosedAs = 'answered' | 'dismissed';
@@ -408,7 +437,12 @@ export interface AgendaSummary {
   readonly waiting: string;
   readonly action: AgendaAction['type'];
   readonly urgency: number;
+  /** When the agenda was raised. What `at` means is the same on every list; closing has its own field. */
   readonly at: string;
+  /** When it ended (answered, dismissed, withdrawn or archived); absent while it is open. */
+  readonly closedAt?: string;
+  /** Why it closed without an answer (`approved`, `refused`, `withdrawn`…); absent while it is open and when the owner answered it. */
+  readonly closeReason?: CloseReason;
 }
 
 export interface AgendaRead {

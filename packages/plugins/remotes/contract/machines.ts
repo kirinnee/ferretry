@@ -45,7 +45,6 @@ export const CAPABILITY_LABELS: Readonly<Record<RemoteCapability, string>> = {
   ipados: 'iPad',
   watchos: 'Watch',
   browser: 'Browsers',
-  proxy: 'Proxy',
 };
 
 /** Registered workers joined with the live links: online first, then by name. A link whose record is gone is not listed. */

@@ -34,6 +34,7 @@ import type { TailLogWriter } from '../../daemon/lib/tail-log/writer.ts';
 import {
   AttachSchema,
   type DetachWire,
+  type FenceWire,
   FerretOnlySchema,
   AfterSchema,
   AroundSchema,
@@ -170,10 +171,15 @@ export function createTailHost(deps: TailHostDeps): TailHost {
   const delivery = createDelivery({ clock: deps.clock, announce: deps.send.deliver });
   const tails = new Map<string, Tail>();
   // One flag per recent detach. Unknown history never proves a file was fully read, including after eviction or restart.
-  const outcomes = new Map<string, boolean>();
-  const rememberOutcome = (ferret: string, unread: boolean): void => {
+  /** Which attachment of a ferret is current: every attach starts another, so a fence can say whether two of them saw the same one. */
+  const attachments = new Map<string, number>();
+  let attachmentCount = 0;
+  const newAttachment = (ferret: string): void => void attachments.set(ferret, ++attachmentCount);
+  const outcomes = new Map<string, { readonly unread: boolean; readonly source?: string }>();
+  /** `source`: the proved source of the file read to its end; only ever kept with a clean (not unread) detach. */
+  const rememberOutcome = (ferret: string, unread: boolean, source?: string): void => {
     outcomes.delete(ferret);
-    outcomes.set(ferret, unread);
+    outcomes.set(ferret, unread || source === undefined ? { unread } : { unread, source });
     if (outcomes.size > MAX_DETACH_OUTCOMES) {
       for (const oldest of outcomes.keys()) {
         outcomes.delete(oldest);
@@ -184,7 +190,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
   /** An operation owns its attachment until all reads and cleanup have settled. Retries of a pending detach join it. */
   const lanes = new Map<
     string,
-    { readonly kind: 'attach' | 'detach'; readonly done: Promise<BusResult<BusPayload>> }
+    { readonly kind: 'attach' | 'detach' | 'fence'; readonly done: Promise<BusResult<BusPayload>> }
   >();
   let stopped = false;
   let stops: Cancel[] = [];
@@ -205,6 +211,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     session: string | undefined,
     unsettled: boolean,
   ): Promise<BusResult<HeadWire | null>> => {
+    newAttachment(ferret);
     outcomes.delete(ferret);
     // Who reads this file is the EFFECTIVE reader: a live reattach by another harness of a format that is not its own changes it.
     const asked: Route = { harness, format: deps.readerFormat?.(harness, format) ?? format };
@@ -250,6 +257,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     unsettled = false,
     session?: string,
   ): Promise<BusResult<HeadWire | null>> => {
+    newAttachment(ferret);
     const { harness, format } = asked;
     const reads = readsOf(asked);
     const rows = session === undefined ? undefined : deps.rows?.of(harness, format);
@@ -384,28 +392,69 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       await deps.clock.sleep(milliseconds(0));
       // Shutdown resumes from the saved cursor. An explicit detach owns the final snapshot read, including missed wakes.
       const unread = stopped || !(await tail.tap.drain());
+      const source = unread ? undefined : tail.tap.drainedSource?.();
       tail.tap.stop();
       await tail.tap.settled();
       await tail.runtime.flush();
       // A database connection that was not confirmed let go is reported as an incomplete detach, never as a clean one.
-      rememberOutcome(ferret, unread || tail.tap.unreleased?.() === true);
+      const clean = !unread && tail.tap.unreleased?.() !== true;
+      rememberOutcome(ferret, !clean, clean ? source : undefined);
       for (const stop of tail.unhook) stop();
       sync.detach(ferret);
       deps.masker.releaseFerret?.(ferret);
     }
     // Read after the tap settled and the runtime flushed. A lost answer retains only its bounded read-completeness flag.
     const head = await sync.head(ferret);
+    const outcome = outcomes.get(ferret);
     return head.ok
       ? {
           ok: true,
-          value: { head: recordHead(head.value), ...((outcomes.get(ferret) ?? true) ? { unread: true as const } : {}) },
+          value: {
+            head: recordHead(head.value),
+            ...((outcome?.unread ?? true) ? { unread: true as const } : {}),
+            ...(outcome?.unread === false && outcome.source !== undefined ? { source: outcome.source } : {}),
+          },
+        }
+      : refused('log-unreadable');
+  };
+
+  /**
+   * The fence: the transcript read through its current end (the same snapshot a detach or a switch takes, without stopping anything),
+   * then the log head. Refused when that read was not complete (an unfinished line, an unreadable or missing file), because a head
+   * taken without it would not separate what was written before from what came after.
+   */
+  const fence = async (ferret: string): Promise<BusResult<FenceWire>> => {
+    const tail = tails.get(ferret);
+    if (tail === undefined || stopped) return refused('not-tailed');
+    const attachment = attachments.get(ferret);
+    if (attachment === undefined) return refused('not-tailed');
+    if (!(await tail.tap.drain()) || tails.get(ferret) !== tail || stopped) return refused('fence-incomplete');
+    // Taken at once: it is the file THIS drain read through its end, and it is what the rows below the head came from.
+    const source = tail.tap.drainedSource?.();
+    const generation = tail.tap.generation?.() ?? 0;
+    await tail.runtime.flush();
+    const head = await sync.head(ferret);
+    // An attach that came in meanwhile (the lane serializes them, so this is a guard) makes the pair unprovable. So does a change
+    // of the followed file after the drain (a wake read B, or the same path's first file back): rows of another generation are in the
+    // head, and the generation said here would be a claim about rows it did not read.
+    if (attachments.get(ferret) !== attachment || (tail.tap.generation?.() ?? 0) !== generation)
+      return refused('fence-incomplete');
+    return head.ok
+      ? {
+          ok: true,
+          value: {
+            head: recordHead(head.value),
+            ...(source === undefined ? {} : { source }),
+            attachment: `${deps.boot}:${attachment}`,
+            generation,
+          },
         }
       : refused('log-unreadable');
   };
 
   const serial = (
     ferret: string,
-    kind: 'attach' | 'detach',
+    kind: 'attach' | 'detach' | 'fence',
     work: () => Promise<BusResult<BusPayload>>,
   ): Promise<BusResult<BusPayload>> => {
     const prior = lanes.get(ferret);
@@ -438,6 +487,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       ),
     ),
     'tails.detach': handle(FerretOnlySchema, body => serial(body.ferretId, 'detach', () => detach(body.ferretId))),
+    'tails.fence': handle(FerretOnlySchema, body => serial(body.ferretId, 'fence', () => fence(body.ferretId))),
     'tails.resume': async () => {
       const ferrets: ResumeWire['ferrets'][number][] = [];
       const unreadable: string[] = [];

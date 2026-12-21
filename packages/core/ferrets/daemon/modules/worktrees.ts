@@ -1,3 +1,6 @@
+import type { MonotonicClockPort } from '../lib/session/health/types.ts';
+import { quarantinePath } from '../adapters/worktrees/quarantine.ts';
+import { isWithinDirectory } from '../lib/worktrees/policy.ts';
 import type { Clock, RouteHandler, StatePort } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { type GitByteSpawn, KernelGitRunner } from '../adapters/git/runner.ts';
@@ -23,6 +26,9 @@ import path from 'node:path';
 import type { RepoCheckoutPin, RepoPathCheck, RepoWorktreeAccess } from '../adapters/worktrees/repo-access.ts';
 import { InPlaceWorktrees } from '../adapters/worktrees/in-place.ts';
 import { ProjectWorktreeMoves } from '../adapters/worktrees/project-move.ts';
+import { RetainedQuarantine } from '../adapters/worktrees/retained-quarantine.ts';
+import { WorktreeTrash } from '../lib/worktrees/trash.ts';
+import { verifyTrashStatus } from '../adapters/worktrees/trash-status.ts';
 import type { ProjectListPaths, RepoListScope } from '../lib/runtime/mounts/repo-list-gate.ts';
 
 /**
@@ -33,9 +39,7 @@ import type { ProjectListPaths, RepoListScope } from '../lib/runtime/mounts/repo
 
 /**
  * The host IO the Git operations need: byte-level Git, the managed root's file system, and the directory pinner.
- * These are the `kernel.spawn` / `RootHandle` additions being made on `rebuild/port-kernel`; until they land the host
- * passes none, and this daemon hosts no managed checkouts — which every route then says plainly (`no_managed_root`),
- * exactly as today's daemon did without a managed root.
+ * A current host without authority for a managed root supplies no IO; every mutation then refuses `no_managed_root`.
  */
 export interface WorktreeHostIo {
   readonly repoAccess: RepoWorktreeAccess;
@@ -48,6 +52,13 @@ export interface WorktreeHostIo {
 
 /** What the worktrees module is built from. */
 export interface WorktreesNeeds {
+  readonly monotonic?: MonotonicClockPort;
+  readonly trashSessions?: (
+    owners: readonly string[],
+    ownersOnly?: true,
+  ) => Promise<readonly WorktreeSessionFact[] | undefined>;
+  readonly trashKept?: (path: string, reason: string) => void;
+  readonly processInUse?: (folder: string) => Promise<boolean | undefined>;
   readonly stateHomeHolding?: (folder: string) => Promise<string | undefined>;
   readonly state: StatePort;
   /** The SAME clock the Git adapter stamps records with. */
@@ -84,6 +95,7 @@ export interface WorktreesNeeds {
 }
 
 export interface BuiltWorktrees {
+  readonly trash: WorktreeTrash | undefined;
   readonly service: ManagedWorktreeService;
   /** Git's read side over this daemon's host IO (a fork asks whether a folder is a checkout and where its HEAD is); `undefined` while this daemon hosts none. */
   readonly gateway: GitWorktreeGateway | undefined;
@@ -160,6 +172,55 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
       ? undefined
       : async (folder, token, planned) => await inPlace.adoptExisting(folder, token, planned),
   );
+  const readTrashSessions = async (owners: readonly string[] = [], ownersOnly?: true) =>
+    await (needs.trashSessions === undefined ? needs.sessions() : needs.trashSessions(owners, ownersOnly)).catch(
+      () => undefined,
+    );
+  const trash =
+    io === undefined
+      ? undefined
+      : new WorktreeTrash({
+          registry,
+          operations,
+          clock,
+          managedRoot: io.managedRoot,
+          sessions: { sessions: readTrashSessions },
+          kept: needs.trashKept,
+          withFerretMove: needs.withFerretMove,
+          terminals: {
+            roots: async () => await needs.terminalRoots().catch(() => undefined),
+            ...(needs.withTerminalRemoval === undefined ? {} : { withRemoval: needs.withTerminalRemoval }),
+          },
+          processInUse: needs.processInUse ?? (async () => undefined),
+          disk: new RetainedQuarantine(
+            io.fileSystem,
+            needs.processInUse ?? (async () => undefined),
+            entry => verifyTrashStatus(gateway!, io.pinner, entry),
+            async entry => {
+              const folder = quarantinePath(entry);
+              const [sessions, terminals] = await Promise.all([
+                readTrashSessions(entry.ownerSessionId === undefined ? [] : [entry.ownerSessionId], true),
+                needs.terminalRoots().catch(() => undefined),
+              ]);
+              if (sessions === undefined || terminals === undefined)
+                throw new WorktreeError('unsafe_remove', 'held checkout kept: ferret or terminal list is unreadable');
+              if (sessions.some(session => isWithinDirectory(folder, session.cwd)))
+                throw new WorktreeError('unsafe_remove', 'a ferret is inside the held checkout; kept');
+              if (terminals.some(root => isWithinDirectory(folder, root)))
+                throw new WorktreeError('unsafe_remove', 'a live terminal is inside the held checkout; kept');
+            },
+            needs.monotonic,
+            needs.withFerretMove === undefined
+              ? undefined
+              : async (folder, remove) =>
+                  await needs.withFerretMove!(folder, async () =>
+                    needs.withTerminalRemoval === undefined
+                      ? await remove()
+                      : await needs.withTerminalRemoval(folder, remove),
+                  ),
+          ),
+          exclusive: act => service.runExclusive(act),
+        });
   // The repository listing reads the managed list's own inspection, the registry and the fleet, and writes nothing.
   const listFrom = async (
     host: WorktreeHostIo | undefined,
@@ -313,6 +374,14 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
     return scope?.full === true ? await moves.offers(project, list) : list;
   };
   const subsystem: WorktreeSubsystem = {
+    listTrashed: async () => {
+      if (trash === undefined) throw new WorktreeError('no_managed_root', 'this daemon hosts no managed worktrees');
+      return await trash.list();
+    },
+    restoreWorktree: async path => {
+      if (trash === undefined) throw new WorktreeError('no_managed_root', 'this daemon hosts no managed worktrees');
+      await trash.restore(path);
+    },
     list: async () => await service.list(),
     checkRemoval: async (path, cwd) => await service.checkRemoval(path, cwd),
     remove: async request => await service.remove(request),
@@ -325,6 +394,7 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
     moveProject: async request => await service.runExclusive(async () => await moves.move(request)),
   };
   return {
+    trash,
     service,
     gateway,
     managedRoot: io?.managedRoot,

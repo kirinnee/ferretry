@@ -1,6 +1,7 @@
 {
   "entry": [
     "tests/**/*.test.{ts,tsx}",
+    "tests/integration/daemon/worktrees/trash.bench.ts",
     "tests/types/*.types.ts",
     "tests/**/fixtures/**/*.{ts,tsx}",
     "app/views/*.tsx",

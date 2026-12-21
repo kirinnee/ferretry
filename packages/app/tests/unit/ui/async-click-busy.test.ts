@@ -32,7 +32,6 @@ const MOVED: readonly string[] = [
   'packages/plugins/accounts/app/features/sign-in-approval/recipe-proposal-card.tsx',
   'packages/plugins/accounts/app/features/two-factor/automatic-codes.tsx',
   'packages/plugins/agenda/app/features/agenda/ask-page.tsx',
-  'packages/plugins/board/app/views/lane-editor.tsx',
   'packages/plugins/browsers/app/features/browser/browser-login-banner.tsx',
   'packages/plugins/browsers/app/features/browser/unified-browser-surface.tsx',
   'packages/plugins/browsers/app/features/settings/browser-state-line.tsx',

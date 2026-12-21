@@ -16,7 +16,7 @@ import { createRoot } from 'react-dom/client';
 import { DaemonBoardStore } from '../../../../app/lib/board-store.ts';
 import { BoardDetail } from '../../../../app/views/detail/board-detail.tsx';
 import { ferretNamer } from '../../../../app/lib/board-present.ts';
-import { boardTask, fakeEnvironment, fakePort, laneSetFor, laptop } from '../../../unit/app/board-support.ts';
+import { boardTask, fakeEnvironment, fakePort, laptop } from '../../../unit/app/board-support.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -73,7 +73,8 @@ const briefOf = (kind: string | null, long: boolean): string => {
 const tasks = [
   boardTask('F3', {
     title: 'Rich CI cache summary',
-    laneId: 'plan',
+    laneId: 'spec',
+    lane: 'spec',
     brief: briefOf(params.get('brief'), params.get('term') === 'long'),
     terms: [
       { term: 'cache', meaning: 'Saved build output that a later run reuses.' },
@@ -86,7 +87,7 @@ const store = new DaemonBoardStore(
   fakePort({
     card: async (_daemon, id) => {
       const found = tasks.find(entry => entry.id === id);
-      return found === undefined ? null : { card: found, laneSet: laneSetFor() };
+      return found === undefined ? null : { card: found };
     },
     ids: async () => ['F3', 'F4'],
   }),

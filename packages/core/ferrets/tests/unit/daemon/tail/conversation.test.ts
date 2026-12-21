@@ -24,6 +24,18 @@ const record = (recordId: string, over: Partial<UnifiedRecord> = {}): UnifiedRec
 
 describe('masking', () => {
   const correlate = correlationOf('0123456789abcdef0123456789abcdef');
+  test('an app whose csp names only resource domains is masked without a connect list', () => {
+    const app = {
+      server: 'srv',
+      tool: 'show',
+      resourceUri: 'ui://page',
+      sha256: 'a'.repeat(64),
+      bytes: 10,
+      csp: { resourceDomains: ['cdn-sk-secret.test'] },
+    };
+    const masked = maskRecord(masker, record('app', { kind: 'tool-result', app }), correlate);
+    expect(masked.app?.csp).toEqual({ resourceDomains: ['cdn-***.test'] });
+  });
   test('transcript tool display names are masked like record text', () => {
     expect(
       maskRecord(masker, record('tool', { kind: 'tool-call', tool: { name: 'run-sk-secret', id: 'call' } }), correlate),

@@ -68,9 +68,9 @@ export default provideToShell(
       };
       const screen = (id: 'board' | 'task' | 'card') =>
         lazyComponent<ScreenProps>(async () => (await surfacesOf()).screens[id] as AppComponent<ScreenProps>);
-      const panel = (id: 'cards-of-ferret' | 'card-progress' | 'topic-tasks' | 'topic-health') =>
+      const panel = (id: 'cards-of-ferret' | 'card-progress' | 'topic-tasks' | 'topic-health' | 'decision-action') =>
         lazyComponent<PanelProps>(async () => (await surfacesOf()).panels[id] as AppComponent<PanelProps>);
-      const renderer = (key: 'ask:card' | 'reference:&' | 'reference:&board') =>
+      const renderer = (key: 'reference:&' | 'reference:&board') =>
         lazyComponent<RendererProps>(async () => (await surfacesOf()).renderers[key] as AppComponent<RendererProps>);
       return {
         screens: { board: screen('board'), task: screen('task'), card: screen('card') },
@@ -79,6 +79,7 @@ export default provideToShell(
           'card-progress': panel('card-progress'),
           'topic-tasks': panel('topic-tasks'),
           'topic-health': panel('topic-health'),
+          'decision-action': panel('decision-action'),
         },
         settings: {
           board: lazyComponent<SettingsProps>(
@@ -86,7 +87,6 @@ export default provideToShell(
           ),
         },
         renderers: {
-          'ask:card': renderer('ask:card'),
           'reference:&': renderer('reference:&'),
           'reference:&board': renderer('reference:&board'),
         },

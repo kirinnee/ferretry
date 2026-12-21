@@ -21,7 +21,7 @@
  * exactly this code path. The redactor is a port rather than the vault itself (the kernel's read-scoped `Redaction`).
  */
 
-import { type FerretId, RECORD_IDENTITY } from '@ferretry/core-ferrets/contract';
+import { type FerretId, transcriptSourceIdentity } from '@ferretry/core-ferrets/contract';
 import type { Instant, JsonValue } from '@ferretry/std';
 import {
   formatTranscriptImageMarker,
@@ -62,7 +62,7 @@ import {
  * One opened set of values, as `batch` hands it over: pure, and valid only while that batch runs.
  * Structurally `lib/secrets`'s `Scrub`, declared here for the reason the redactor is.
  */
-interface TranscriptReadScrub {
+export interface TranscriptReadScrub {
   /** Async: a transcript record can be up to 64 MiB, so the vault masks it sliced by work with the event loop handed back. */
   text(text: string): Promise<string>;
   data(value: unknown): Promise<unknown>;
@@ -702,7 +702,8 @@ export class TranscriptReadService {
     },
   ): Promise<string> {
     const markers: string[] = [];
-    const { identity, ...render } = options;
+    const { identity: file, ...render } = options;
+    const identity = transcriptSourceIdentity(file);
     // ONE Vault read for the whole render: each event is masked while it is still structured (`maskedEvent`), the text
     // is rendered, and the rendered text is masked again for a value that only exists across the rendering (a header
     // and a body) — all through the SAME `scrub`, so the page opens the Vault once, not once per step.
@@ -717,11 +718,7 @@ export class TranscriptReadService {
           ...render,
           mark: image => {
             markers.push(
-              imageMarker(
-                identity !== undefined && RECORD_IDENTITY.test(identity)
-                  ? { ...image, handle: { ...image.handle, identity } }
-                  : image,
-              ),
+              imageMarker(identity !== undefined ? { ...image, handle: { ...image.handle, identity } } : image),
             );
             return `${NUL}fy-image-${spell(markers.length - 1)}${NUL}`;
           },
@@ -858,11 +855,11 @@ export class TranscriptReadService {
               served.push(servedRow(row, point, await scrub.text(row.text), selectionBinding));
             return served;
           });
-    const identity = read.context.provenance.file;
+    const identity = transcriptSourceIdentity(read.context.provenance.file);
     return {
       v: 1,
       ferret: sessionId as FerretId,
-      ...(identity !== undefined && RECORD_IDENTITY.test(identity) ? { identity } : {}),
+      ...(identity === undefined ? {} : { identity }),
       messages,
       nextCursor,
       ...(backward === undefined ? {} : { previousCursor }),

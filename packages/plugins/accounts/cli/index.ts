@@ -7,8 +7,7 @@ import { ProtocolAccountGateway } from './lib/account-gateway.ts';
 import { accountVerbs } from './lib/commands.ts';
 import { copyVerbs } from './lib/copy/commands.ts';
 import { CopyController } from './lib/copy/controller.ts';
-import { ProtocolCopyGateway, ProtocolPlanGateway } from './lib/copy/gateway.ts';
-import { PlanController } from './lib/copy/plan-controller.ts';
+import { ProtocolCopyGateway } from './lib/copy/gateway.ts';
 import { TwoFactorSeedController } from './lib/factor-controller.ts';
 import { ProtocolTwoFactorSeedGateway } from './lib/factor-gateway.ts';
 import { FactorKeyController } from './lib/factor-keys-controller.ts';
@@ -19,7 +18,7 @@ import { ExitStatus } from './shell.ts';
 /**
  * Accounts' `fy` half (§2.3). Half a: `fy account …` (accounts, sign-ins, defaults, 2FA keys), today's
  * `cli/src/lib/secrets/account-*` composition with the gateways on `ctx.client` and the manifest's route keys. Half b
- * (`copy …`, `plan …`, `rules …`, `account site recipe …`) is `./rules.ts` and `./lib/copy`; every declared verb
+ * (`copy …`, `rules …`, `account site recipe …`) is `./rules.ts` and `./lib/copy`; every declared verb
  * neither half answers says the skeleton sentence and exits 1.
  */
 export default implementCli(manifest, {
@@ -58,13 +57,6 @@ export default implementCli(manifest, {
       copy: new CopyController({
         ...owner,
         gateway: new ProtocolCopyGateway(client),
-        out: copyOut,
-        sleep,
-        nowMs,
-      }),
-      plans: new PlanController({
-        ...owner,
-        gateway: new ProtocolPlanGateway(client),
         out: copyOut,
         sleep,
         nowMs,

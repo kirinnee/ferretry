@@ -19,13 +19,11 @@ import {
   InputSubmitModeSchema,
   SurfaceKeySchema,
   CopyNameSchema,
-  CopyPlanIdSchema,
   GrantMissReasonSchema,
   LoginEntryIdSchema,
   SignInIdSchema,
   SignInRuleIdSchema,
   SignInRuleRevisionSchema,
-  TaskPlanLineNumberSchema,
   TwoFactorIdSchema,
 } from '../../../contract/index.ts';
 
@@ -161,10 +159,10 @@ export type InputReason = z.infer<typeof InputReasonSchema>;
 
 /**
  * WHO FILLED A SIGN-IN, as the login observer records it: the owner's tap from a paired `device`, the machine's admin
- * token (`host`: the owner at the machine, or a ferret that read the token), a task `plan` line, or a `rule` (a paste
+ * token (`host`: the owner at the machine, or a ferret that read the token), or a `rule` (a paste
  * rule or a standing sign-in rule). Only a `device` tap counts toward a standing rule's history ({@link ownerTapped}).
  */
-export const LOGIN_OBSERVER_BYS = ['device', 'host', 'plan', 'rule'] as const;
+export const LOGIN_OBSERVER_BYS = ['device', 'host', 'rule'] as const;
 export type LoginObserverBy = (typeof LOGIN_OBSERVER_BYS)[number];
 
 /**
@@ -175,7 +173,6 @@ export const INPUT_ACTOR_OBSERVER_BY = {
   host: 'host',
   device: 'device',
   rule: 'rule',
-  plan: 'plan',
   'sign-in-rule': 'rule',
 } as const satisfies { readonly [Kind in InputActor['kind']]: LoginObserverBy };
 
@@ -315,9 +312,7 @@ export const InputAuditDetailSchema = z
       .string()
       .regex(/^[0-9a-f]{32}$/u)
       .optional(),
-    /** A sign-in the owner approved in advance on a task plan: the plan, its line and the sign-in it filled. */
-    plan: CopyPlanIdSchema.optional(),
-    line: TaskPlanLineNumberSchema.optional(),
+    /** A sign-in the owner approved in advance with a standing rule: the sign-in it filled. */
     signIn: SignInIdSchema.optional(),
     /**
      * A sign-in filled under the owner's STANDING rule: `by: 'rule'`, the rule and its revision, beside `signIn`. Not
@@ -326,7 +321,7 @@ export const InputAuditDetailSchema = z
     by: z.literal('rule').optional(),
     signInRule: SignInRuleIdSchema.optional(),
     revision: SignInRuleRevisionSchema.optional(),
-    /** A task plan line or standing rule was tried on this card and did not apply, and why: the card was raised as usual. */
+    /** A standing rule was tried on this card and did not apply, and why: the card was raised as usual. */
     preapproval: z.literal('did-not-apply').optional(),
     because: GrantMissReasonSchema.optional(),
     consumer: boundedLine(160).optional(),

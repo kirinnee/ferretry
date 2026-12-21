@@ -1,7 +1,7 @@
 /**
- * SPEAKER LOCK on the page, in a real browser (`fixtures/speaker-lock-scene.tsx`), at 390 and 1280 px, light and dark: the quiet
- * status line, the dismissable "cannot run" note, the question's card (three 44 px buttons, a tap sends the answer and hides the
- * card), a greyed "Not sent" bubble, and Settings › Voice mode › Speaker lock. Nothing sticks out sideways.
+ * SPEAKER LOCK on the page, in a real browser (`fixtures/speaker-lock-scene.tsx`), at 390 and 1280 px, light and dark: the lock's
+ * mark, the dismissable "cannot run" note, the question's card (three 44 px buttons, a tap sends the answer and hides the
+ * card), the not-sent chip, and Settings › Voice mode › Speaker lock. Nothing sticks out sideways.
  * Set `FY_SPEAKER_LOCK_SHOTS_DIR` to keep the pictures.
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
@@ -102,7 +102,7 @@ describe('Speaker lock on the page', () => {
         ).toBeLessThanOrEqual(0);
       };
 
-      it(`the status line, the question card and a greyed dropped turn (${viewport.name}, ${theme})`, async () => {
+      it(`the lock mark, the question card and a dropped turn’s chip (${viewport.name}, ${theme})`, async () => {
         const { context, tab } = await open('panel');
         try {
           await tab.waitForFunction(() => (window as unknown as { __fake: Fake }).__fake.starts.length > 0);
@@ -110,15 +110,15 @@ describe('Speaker lock on the page', () => {
           // Nothing about the lock until the machine says something.
           expect(await tab.locator('.fy-speaker').count()).toBe(0);
           await hear(tab, { speaker: { lock: 'learning' } });
-          await tab.locator('[data-speaker-status="learning"]').waitFor({ state: 'visible' });
+          await tab.locator('[data-speaker-mark="learning"]').waitFor({ state: 'visible' });
           expect(await tab.locator('[data-speaker-status]').textContent()).toBe('Learning your voice…');
           await shot(tab, 'learning');
           await hear(tab, { speaker: { lock: 'locked' } });
-          await tab.locator('[data-speaker-status="locked"]').waitFor({ state: 'visible' });
+          await tab.locator('[data-speaker-mark="locked"]').waitFor({ state: 'visible' });
           expect(await tab.locator('[data-speaker-status]').textContent()).toBe('Locked to your voice');
           await shot(tab, 'locked');
 
-          // Another voice: its words stay, greyed, with the reason. Never a chat message.
+          // Another voice: its words are a chip with the reason. Never a chat message.
           await hear(tab, {
             speaker: { lock: 'locked', verdict: 'other' },
             state: 'hearing',
@@ -129,11 +129,11 @@ describe('Speaker lock on the page', () => {
             turn: 1,
             last: { turn: 0, outcome: 'dropped', code: 'other_speaker' },
           });
-          const bubble = tab.locator('.fy-voice-draft--not-sent');
+          const bubble = tab.locator('.fy-voice-chip');
           await bubble.waitFor({ state: 'visible' });
-          expect(await bubble.locator('.fy-voice-draft__why').textContent()).toBe('Not sent — another voice');
+          expect(await bubble.locator('.fy-voice-chip__why').textContent()).toBe('· not sent, another voice');
           expect(
-            await bubble.locator('.fy-voice-draft__words').evaluate(node => getComputedStyle(node).textDecorationLine),
+            await bubble.locator('.fy-voice-chip__words').evaluate(node => getComputedStyle(node).textDecorationLine),
           ).toBe('line-through');
           await shot(tab, 'dropped');
 

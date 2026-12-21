@@ -1,5 +1,10 @@
 import { describe, it } from 'bun:test';
-import type { InputTarget, InputTargetFacts, SecretName } from '../../../../contract/index.ts';
+import {
+  type InputTarget,
+  type InputTargetFacts,
+  parseScopedKey,
+  type SecretName,
+} from '../../../../contract/index.ts';
 import should from 'should';
 import { InputTargetRouter } from '../../../../daemon/lib/inputs/target-router.ts';
 import { type SecretStoreDirectory, SecretStoreTarget } from '../../../../daemon/lib/inputs/secret-store-target.ts';
@@ -19,9 +24,18 @@ function vault(
   const held = new Set(names);
   const puts: { name: string; value: string }[] = [];
   const directory: SecretStoreDirectory = {
-    list: async () => {
+    listAll: async () => {
       if (options.unreadable === true) throw new Error('the vault is locked');
-      return [...held].map(name => ({ name }));
+      // Each held KEY is a machine name or a scoped key, as the real store keeps them.
+      return [...held].flatMap(key => {
+        const parsed = parseScopedKey(key);
+        if (parsed === undefined) return [];
+        return [
+          parsed.target.scope === 'machine'
+            ? { name: parsed.name }
+            : { name: parsed.name, scope: parsed.target.scope, scopeId: parsed.target.id },
+        ];
+      });
     },
     putIf: async (name, value, exists) => {
       if (options.unreadable === true) return 'unreadable';
@@ -151,5 +165,98 @@ describe('routing a paste into the secret store', () => {
     should(await bare.observe(SESSION, INTO, [])).eql({ ok: false, reason: 'unsupported' });
     should(await bare.type(SESSION, INTO, [{ field: 'value', text: TOKEN }], false, NEW)).equal('target_gone');
     should(store.puts).have.length(1);
+  });
+});
+
+describe('a paste into a project, a ferret or the machine (docs/secure-copy.md › Where a copy can go)', () => {
+  const one = [{ field: 'value', text: TOKEN }];
+  const projectOf = (project: string | undefined) => async () => project;
+  const aim = (scope?: 'machine' | 'project' | 'ferret'): InputTarget => ({
+    kind: 'secret',
+    key: NAME,
+    ...(scope === undefined ? {} : { scope }),
+  });
+
+  it("should default to the ferret's project when it has one, and to the machine when it has none", async () => {
+    const inShop = new SecretStoreTarget(vault().directory, projectOf('shop'));
+    const outside = new SecretStoreTarget(vault().directory, projectOf(undefined));
+    const unfiled = new SecretStoreTarget(vault().directory, projectOf('unfiled'));
+
+    should(await inShop.observe(SESSION, aim())).eql({
+      ok: true,
+      facts: { ...NEW, scope: 'project', scopeId: 'shop' },
+    });
+    should(await outside.observe(SESSION, aim())).eql({ ok: true, facts: NEW });
+    should(await unfiled.observe(SESSION, aim())).eql({ ok: true, facts: NEW });
+  });
+
+  it("should store a project paste under the project key and leave the machine's name untouched", async () => {
+    const store = vault([NAME]);
+    const target = new SecretStoreTarget(store.directory, projectOf('shop'));
+    const facts = { ...NEW, scope: 'project', scopeId: 'shop' } as InputTargetFacts;
+
+    // The machine holds NAME, but the project does not: a NEW paste at the project, not a replace.
+    should(await target.observe(SESSION, aim('project'))).eql({ ok: true, facts });
+    should(await target.type(SESSION, aim('project'), one, false, facts)).equal('typed');
+    should(store.puts).eql([{ name: 'project:shop:' + NAME, value: TOKEN }]);
+    should(await target.observe(SESSION, aim('project'))).eql({ ok: true, facts: { ...facts, exists: true } });
+    should(await target.observe(SESSION, aim('machine'))).eql({ ok: true, facts: { ...NEW, exists: true } });
+  });
+
+  it('should say the scoped key exists (amber "replaces") only for the same project', async () => {
+    const store = vault(['project:shop:' + NAME]);
+    const shop = new SecretStoreTarget(store.directory, projectOf('shop'));
+    const other = new SecretStoreTarget(store.directory, projectOf('blog'));
+
+    should((await shop.observe(SESSION, aim('project'))) as unknown).eql({
+      ok: true,
+      facts: { ...NEW, exists: true, scope: 'project', scopeId: 'shop' },
+    });
+    should((await other.observe(SESSION, aim('project'))) as unknown).eql({
+      ok: true,
+      facts: { ...NEW, scope: 'project', scopeId: 'blog' },
+    });
+  });
+
+  it("should file a ferret scope under the caller's OWN id only", async () => {
+    const store = vault();
+    const target = new SecretStoreTarget(store.directory, projectOf('shop'));
+    const facts = { ...NEW, scope: 'ferret', scopeId: SESSION } as InputTargetFacts;
+
+    should(await target.observe(SESSION, aim('ferret'))).eql({ ok: true, facts });
+    should(await target.type(SESSION, aim('ferret'), one, false, facts)).equal('typed');
+    should(store.puts).eql([{ name: 'ferret:' + SESSION + ':' + NAME, value: TOKEN }]);
+    // Another ferret's session cannot write under this ferret's id: its facts name its own.
+    should(await target.type('other-session', aim('ferret'), one, false, facts)).equal('target_changed');
+  });
+
+  it('should refuse "project" in words for a ferret outside any project, and never reach a neighbour\'s', async () => {
+    const store = vault();
+    const none = new SecretStoreTarget(store.directory, projectOf(undefined));
+    const broken = new SecretStoreTarget(store.directory, async () => {
+      throw new Error('ferrets are down');
+    });
+    const unfiled = new SecretStoreTarget(store.directory, projectOf('unfiled'));
+
+    for (const target of [none, broken, unfiled]) {
+      const seen = await target.observe(SESSION, aim('project'));
+      should(seen.ok).be.false();
+      should(seen)
+        .have.property('sentence')
+        .match(/not in a project/u);
+    }
+    should(await none.type(SESSION, aim('project'), one, false, NEW)).equal('target_changed');
+    should(store.puts).eql([]);
+  });
+
+  it("should write nothing when the ferret's project is not the one the card showed", async () => {
+    const store = vault();
+    let project: string | undefined = 'shop';
+    const target = new SecretStoreTarget(store.directory, async () => project);
+    const facts = { ...NEW, scope: 'project', scopeId: 'shop' } as InputTargetFacts;
+    project = 'blog';
+
+    should(await target.type(SESSION, aim('project'), one, false, facts)).equal('target_changed');
+    should(store.puts).eql([]);
   });
 });

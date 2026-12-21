@@ -63,6 +63,9 @@ describe('ownedVersion', () => {
 });
 
 describe('rowChips, canAdd, removeLabel', () => {
+  it('shows the receipt removed in Settings as removed', () => {
+    expect(rowChips([{ ...installRecord(), removed: true }], []).from?.text).toBe('Removed in Settings › Plugins');
+  });
   it('writes v3 for a version', () => {
     expect(versionChip(3)).toBe('v3');
   });

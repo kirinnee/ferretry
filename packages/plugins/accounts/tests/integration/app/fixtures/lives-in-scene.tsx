@@ -74,6 +74,8 @@ const took = async (): Promise<boolean> => true;
 const ops = {
   putAccount: took,
   removeAccount: took,
+  archive: took,
+  unarchive: took,
   addSignIn: took,
   putSignIn: took,
   removeSignIn: took,

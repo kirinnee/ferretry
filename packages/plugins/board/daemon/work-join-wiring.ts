@@ -1,8 +1,8 @@
 /** W4 composition: the existing indexed board read and roster feed a pure join preview. */
 import { RoundRoleSchema, type RoundRolesSource, type Task, type TaskId } from '../contract/index.ts';
 import type { BoardCaller, BoardStanding } from './lib/board/authority.ts';
-import type { BoardStore, LaneSetSource } from './lib/board/ports.ts';
-import { BoardIndex, type LaneSets } from './lib/board/graph.ts';
+import type { BoardStore, ProjectBoards } from './lib/board/ports.ts';
+import { BoardIndex } from './lib/board/graph.ts';
 import { openWorking } from './lib/board/working-index.ts';
 import { repoOrdersOf } from './lib/board/merge-gate.ts';
 import { WorkJoinRead } from './lib/work/join-read.ts';
@@ -12,7 +12,7 @@ import { UNIT_READ_STAGES } from './lib/work/units.ts';
 
 interface WorkJoinNeeds {
   readonly store: Pick<BoardStore, 'read' | 'get' | 'many' | 'childrenOf' | 'workAt'>;
-  readonly lanes: Pick<LaneSetSource, 'laneSet' | 'repoOrder'>;
+  readonly projects: Pick<ProjectBoards, 'repoOrder'>;
   readonly standing: (caller: BoardCaller, task: Task) => Promise<BoardStanding>;
   readonly machineId: () => string | undefined;
   readonly running: () => Promise<ReadonlySet<string>>;
@@ -32,23 +32,14 @@ export const workJoinRead = (needs: WorkJoinNeeds): WorkJoinRead =>
       const full = new Map(
         (
           await Promise.all(
-            listed.filter(task => task.work?.spec !== undefined).map(async task => await needs.store.get(task.id)),
+            listed.filter(task => task.work.spec !== undefined).map(async task => await needs.store.get(task.id)),
           )
         ).flatMap(task => (task === undefined ? [] : [[task.id, task] as const])),
       );
       const cards = listed.map(task => full.get(task.id) ?? task);
-      const found = await Promise.all(
-        [...new Set(cards.map(task => task.projectId))].map(
-          async project => [project, await needs.lanes.laneSet(project)] as const,
-        ),
-      );
-      const laneSets: LaneSets = new Map(
-        found.flatMap(([project, lanes]) => (lanes === null ? [] : [[project, lanes]])),
-      );
       return {
         index: new BoardIndex(cards, needs.machineId() ?? cards[0]?.machineId ?? ''),
-        laneSets,
-        repoOrders: await repoOrdersOf(cards, project => needs.lanes.repoOrder(project)),
+        repoOrders: await repoOrdersOf(cards, project => needs.projects.repoOrder(project)),
         unitIds: new Set(eligible.map(task => task.id)),
         unreadable: open.quarantined.map(task => task.id),
       };

@@ -329,7 +329,7 @@ describe('ending a Request', () => {
     });
     expect(await r.requests.end('warden', raisedId(open.id), 'reset', { requestId: rid() })).toEqual({
       ended: false,
-      reason: expect.stringContaining('already dismissed'),
+      reason: expect.stringContaining('already ended (reset)'),
     });
   });
 });

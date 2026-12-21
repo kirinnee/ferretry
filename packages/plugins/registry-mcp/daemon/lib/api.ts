@@ -74,10 +74,15 @@ export function readMcpRegistryPage(body: unknown): McpRegistryPage | undefined 
 }
 
 /** The address of one page: the newest version of each server only, 100 at a time, and only what changed since `since`. */
-export function mcpRegistryPageUrl(options: { readonly cursor?: string; readonly since?: string }): string {
+export function mcpRegistryPageUrl(options: {
+  readonly cursor?: string;
+  readonly since?: string;
+  /** A smaller page than the 100 a read asks for: the will-install look takes only a few. */
+  readonly limit?: number;
+}): string {
   const url = new URL(MCP_REGISTRY_URL);
   url.searchParams.set('version', 'latest');
-  url.searchParams.set('limit', String(MCP_REGISTRY_PAGE_SIZE));
+  url.searchParams.set('limit', String(options.limit ?? MCP_REGISTRY_PAGE_SIZE));
   if (options.since !== undefined) url.searchParams.set('updated_since', options.since);
   if (options.cursor !== undefined) url.searchParams.set('cursor', options.cursor);
   return url.toString();

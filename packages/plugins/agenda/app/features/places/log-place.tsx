@@ -44,7 +44,7 @@ export function LogPlace({
         list={{
           ...closed.list,
           complete: closed.list.complete && archived.list.complete,
-          failed: closed.list.failed || archived.list.failed,
+          failed: closed.list.failed || archived.list.failed || tasks.failed,
           reading,
         }}
         none={entries.length === 0}
