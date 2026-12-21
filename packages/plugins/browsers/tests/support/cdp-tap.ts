@@ -10,6 +10,8 @@ export async function cdpTap(port: number) {
     delayNativeMs?: number;
     shots: number;
     onShot?: (stage: 'before' | 'after', index: number) => Promise<void>;
+    /** When set, every shot start, shot end and screencast frame is appended with the wall time it crossed the wire (and the frame's own render time). */
+    trace?: Array<{ kind: 'shot-start' | 'shot-end' | 'frame'; at: number; rendered?: number }>;
   } = { shots: 0 };
   const server = Bun.serve<{ upstream: WebSocket; queued: string[]; shots: Map<number, number> }>({
     hostname: '127.0.0.1',
@@ -31,7 +33,21 @@ export async function cdpTap(port: number) {
         };
         socket.data.upstream.onmessage = event => {
           const text = String(event.data);
-          const response = JSON.parse(text) as { id?: number; method?: string };
+          const response = JSON.parse(text) as {
+            id?: number;
+            method?: string;
+            params?: { metadata?: { timestamp?: number } };
+          };
+          if (response.method === 'Page.screencastFrame')
+            state.trace?.push({
+              kind: 'frame',
+              at: Date.now(),
+              ...(typeof response.params?.metadata?.timestamp === 'number'
+                ? { rendered: response.params.metadata.timestamp * 1000 }
+                : {}),
+            });
+          if (response.id !== undefined && socket.data.shots.has(response.id))
+            state.trace?.push({ kind: 'shot-end', at: Date.now() });
           if (response.method === 'Page.screencastFrame' && state.delayNativeMs) {
             const timer = setTimeout(() => {
               delays.delete(timer);
@@ -65,6 +81,7 @@ export async function cdpTap(port: number) {
           return;
         }
         state.shots += 1;
+        state.trace?.push({ kind: 'shot-start', at: Date.now() });
         const index = state.shots;
         socket.data.shots.set(request.id, index);
         void (async () => {
