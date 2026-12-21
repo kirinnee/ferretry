@@ -72,6 +72,8 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
                       outcome: 'waiting' as const,
                       reason: input.judgement ?? 'waiting for the runner to record its judgement',
                     };
+  const board =
+    decision?.built == null ? { moved: false } : (JSON.parse(decision.built) as { moved: boolean; reason?: string });
   const ask =
     run?.state === 'tripped' && message?.type === 'trip' && decision !== undefined
       ? tripAsk({
@@ -80,6 +82,7 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
           round: decision.round,
           outcome: { stage: message.stage, reasons: message.reasons, text: message.text },
           choices: message.choices,
+          board,
         })
       : null;
   const current = ledger.rounds.at(-1);
@@ -128,7 +131,8 @@ export const projectRoundDetail = (input: DetailFacts): RoundDetail => {
             choices: [...ask.options],
             askKey: ask.key,
             askId: input.askId,
-            hold: message?.type === 'trip' && message.stage === 'stalled' ? liftHoldWords(ask.task) : null,
+            hold:
+              board.moved && message?.type === 'trip' && message.stage === 'stalled' ? liftHoldWords(ask.task) : null,
           },
     stepBack:
       input.stepBack === undefined

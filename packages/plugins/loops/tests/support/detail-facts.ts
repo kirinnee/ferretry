@@ -157,6 +157,7 @@ export const TRIP: PendingEntry = {
 /** The same trip for a task the breaker STALLED: held for the owner until they free it. */
 export const STALLED_TRIP: PendingEntry = {
   ...TRIP,
+  built: JSON.stringify({ moved: true }),
   message: {
     type: 'trip',
     stage: 'stalled',

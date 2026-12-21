@@ -129,6 +129,19 @@ describe('E17 review probes: the authoritative round detail', () => {
     ).toBeUndefined();
   });
 
+  test('a refused or not-yet-applied trip offers no command claiming the task is held', () => {
+    for (const built of [null, JSON.stringify({ moved: false, reason: 'F12 is at built' })]) {
+      const view = projectRoundDetail(
+        detailFacts({
+          run: { ...RUN, state: 'tripped', reason: 'same needs' },
+          decision: { ...STALLED_TRIP, built },
+        }),
+      );
+      expect(view.breaker?.hold).toBeNull();
+      expect(view.breaker?.choices).toHaveLength(4);
+    }
+  });
+
   test('a stalled trip says how the owner frees the held task, a failed one says nothing of the kind', () => {
     const stalled = projectRoundDetail(
       detailFacts({ run: { ...RUN, state: 'tripped', reason: 'same needs' }, decision: STALLED_TRIP, askId: '^A12' }),
