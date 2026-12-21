@@ -155,6 +155,39 @@ describe('finding the keychain', () => {
     expect((await get()).kind).toBe('usable');
     expect(runs.length).toBe(3);
   });
+  test('a new write probe cannot reuse a doctor absence probe that is still in flight', async () => {
+    let release = () => {};
+    let entered = () => {};
+    const held = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const started = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    let runs = 0;
+    const get = keychainFinder({
+      paths: { bindProgram: async path => (path === '/usr/bin/gjs' ? bound(path) : undefined) },
+      spawn: {
+        run: async () => {
+          const first = ++runs === 1;
+          if (first) {
+            entered();
+            await held;
+          }
+          return { ...json({ kind: first ? 'service-absent' : 'empty' }), signal: null };
+        },
+      },
+      daemonId: 'overlapping-doctor',
+    });
+    const report = get();
+    await started;
+    const writeProbe = get();
+    release();
+    expect((await report).kind).toBe('absent');
+    expect((await writeProbe).kind).toBe('usable');
+    expect((await get()).kind).toBe('usable');
+    expect(runs).toBe(2);
+  });
   test('binding faults and changed binaries refuse; each run re-verifies', async () => {
     let same = true;
     const get = finder({ present: { '/usr/bin/security': bound('/usr/bin/security', () => same) } });

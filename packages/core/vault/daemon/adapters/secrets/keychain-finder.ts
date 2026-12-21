@@ -26,7 +26,6 @@ export function keychainFinder(deps: {
   readonly daemonId: string;
 }): () => Promise<KeychainLookup> {
   let kept: KeychainLookup | undefined;
-  let asking: Promise<KeychainLookup> | undefined;
   const commandOver =
     (program: BoundProgram): KeyCommand =>
     async (_name, args, stdin) => {
@@ -66,10 +65,8 @@ export function keychainFinder(deps: {
   };
   return async () => {
     if (kept?.kind === 'usable') return kept;
-    asking ??= look().finally(() => {
-      asking = undefined;
-    });
-    const result = await asking;
+    // A write must not inherit even an in-flight doctor probe that began before it.
+    const result = await look();
     if (result.kind === 'usable') kept = result;
     return result;
   };
