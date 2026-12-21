@@ -304,11 +304,9 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
   `unit-timings.tsv` and the JUnit per-file times, never by guessing. A SCOPED run may leave a group with no file;
   only then is an empty group not a failure (`group-files.sh` says so, `test.sh` leaves an empty ledger and a
   `scoped-out` marker).
-- **One-folder rule.** `one-folder.yaml` runs `scripts/ci/one-folder.ts` on a pull request into `rebuild/5.0-after`: every changed
-  file outside the PR's home package must be named under `## Outside files` in the PR body, with a reason (the rule is
-  [Architecture, "One feature, one folder"](../architecture/index.md)). It is a workflow of its own because it reads the PR body, so
-  an `edited` event re-runs it, which `ci.yaml` (no run on an edit that changed no base; Full CI needs every job it holds) cannot do.
-- **Composition guard.** The same `one-folder.yaml` job runs `scripts/ci/composition-guard.ts` as a second step (the rule is
+- **One-folder rule.** `scripts/ci/one-folder.ts` checks that every changed file outside the PR's home package is named under `## Outside files` in the PR body, with a reason (the rule is
+  [Architecture, "One feature, one folder"](../architecture/index.md)). **It is no GitHub workflow any more** (owner, 2026-12-21, task I39: 831 runs, 43% red, nothing waited on it): the tree-train node proof runs it on the test servers with `scripts/ci/node-proof-folder.sh --base <the node's base> --body-file <PR body>`, beside `quick.sh --static`.
+- **Composition guard.** The same `node-proof-folder.sh` runs `scripts/ci/composition-guard.ts` as its second rule, and `size-churn.ts` as its third (the rule is
   [Architecture, "A feature adds files and lines; it never rewrites shared code"](../architecture/index.md)). Each package
   declares its hand-written seams and registries in `<package>/composition.tsv` (the repository root's holds `scripts/`):
   a tab-separated file, fixed header `kind, path, limit, expires, reason`, sorted by path then kind, marked `merge=union` in
