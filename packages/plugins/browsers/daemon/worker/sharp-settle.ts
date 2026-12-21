@@ -234,7 +234,7 @@ export class SharpSettle<T> {
   private trigger(): void {
     if (this.due) return;
     if (this.equalRun < FREE_EQUAL_SHOTS) {
-      void this.shoot(true);
+      void this.shoot();
       return;
     }
     this.cancel();
@@ -243,13 +243,13 @@ export class SharpSettle<T> {
       () => {
         this.timer = undefined;
         this.due = false;
-        if (this.live() && this.phase === 'idle') void this.shoot(true);
+        if (this.live() && this.phase === 'idle') void this.shoot();
       },
       Math.min(SHARP_BACKOFF_MAX_MS, SHARP_SETTLE_MS * 2 ** (this.equalRun - FREE_EQUAL_SHOTS + this.probes)),
     );
   }
 
-  private async shoot(triggered = false): Promise<void> {
+  private async shoot(): Promise<void> {
     this.phase = 'shot';
     const exposure: Exposure = { start: this.ports.now() };
     this.exposures.push(exposure);
@@ -317,7 +317,7 @@ export class SharpSettle<T> {
       this.looks += 1;
       this.previousNative = hash;
       this.cancel();
-      void this.shoot(true);
+      void this.shoot();
     };
     this.unreturned = { hash, timer: this.ports.timers.set(look, SHARP_RETURN_MS) };
   }
