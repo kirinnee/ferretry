@@ -380,13 +380,20 @@ describe('the drawer’s compact targets', () => {
 // The drawer's top bar is tight (owner, 20 Dec: "the top bar still has a lot of padding"): the drawer's gap and block padding are
 // one small step (--gap-xs, 4px), and the list slot starts right under Find, so Find, the divider and Mine / All / Agents are
 // not a stack of 6px and 10px gaps.
+// Set `FY_COMPACT_LIST_SHOTS_DIR` to keep `topbar-<width>-<mode>-<label>.png` (`FY_COMPACT_LIST_LABEL`, default `after`; with `before`
+// only the shots are taken, for the comparison against the old drawer).
 describe('the drawer’s top bar', () => {
+  const shots = process.env.FY_COMPACT_LIST_SHOTS_DIR ?? '';
+  const label = process.env.FY_COMPACT_LIST_LABEL ?? 'after';
   for (const kase of [
-    { name: '390', width: 390, height: 844, phone: true },
-    { name: '1280', width: 1_280, height: 800, phone: false },
+    { name: '390', width: 390, height: 844, phone: true, mode: 'light' },
+    { name: '390', width: 390, height: 844, phone: true, mode: 'dark' },
+    { name: '1280', width: 1_280, height: 800, phone: false, mode: 'light' },
+    { name: '1280', width: 1_280, height: 800, phone: false, mode: 'dark' },
   ] as const)
-    it(`${kase.name}: Find, the divider and the filter row sit within one small step of each other`, async () => {
+    it(`${kase.name} ${kase.mode}: Find, the divider and the filter row sit within one small step of each other`, async () => {
       const context = await browser.newContext({
+        colorScheme: kase.mode,
         viewport: { width: kase.width, height: kase.height },
         deviceScaleFactor: kase.phone ? 2 : 1,
         hasTouch: kase.phone,
@@ -395,13 +402,19 @@ describe('the drawer’s top bar', () => {
       const tab = await context.newPage();
       tab.setDefaultTimeout(30_000);
       try {
-        await tab.goto(`${origin}/d/ws/projects?style=studio&palette=studio&mode=light`);
+        await tab.goto(`${origin}/d/ws/projects?style=studio&palette=studio&mode=${kase.mode}`);
         if (kase.phone) {
           await tab.click('button[aria-label="Menu"]');
           await tab.waitForSelector('.fy-drawer--overlay');
         }
         await tab.waitForSelector('.fy-drawer [data-sbar-filter][aria-pressed="true"]');
         await tab.waitForTimeout(300);
+        if (shots !== '') {
+          const { mkdir } = await import('node:fs/promises');
+          await mkdir(shots, { recursive: true });
+          await tab.screenshot({ path: `${shots}/topbar-${kase.name}-${kase.mode}-${label}.png` });
+        }
+        if (label !== 'after') return;
         const read = await tab.evaluate(() => {
           const drawer = document.querySelector('.fy-drawer') as HTMLElement;
           const find = drawer.querySelector('.fy-search') as HTMLElement;

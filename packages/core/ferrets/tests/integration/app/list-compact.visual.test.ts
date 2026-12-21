@@ -94,7 +94,13 @@ describe('the compact ferret list', () => {
           const rows = [...document.querySelectorAll('[data-sbar-session]')].map(row => ({
             id: row.getAttribute('data-sbar-session'),
             height: box(row).height,
-            hasAsk: row.querySelector('[data-sbar-ask]') !== null,
+            ask: row.querySelector('[data-sbar-ask]')?.getAttribute('title') ?? null,
+            // The suffix must be whole (its folder name, never cut to a stub) and the title must keep room to read.
+            dirCut: ((node: Element | null) => (node === null ? false : node.scrollWidth > node.clientWidth + 1))(
+              row.querySelector('[data-sbar-dir]'),
+            ),
+            dirWidth: row.querySelector('[data-sbar-dir]')?.getBoundingClientRect().width ?? 0,
+            nameWidth: row.querySelector('.fy-sbar__name')?.getBoundingClientRect().width ?? 0,
             dir: row.querySelector('[data-sbar-dir]')?.textContent ?? null,
             chip: row.querySelector('[data-quota-mark]')?.textContent ?? null,
             // the vertical centre of each thing on the title line: all within a few px of one another
@@ -110,16 +116,23 @@ describe('the compact ferret list', () => {
         expect(read.coarse, 'the variant has the pointer it names').toBe(variant.phone);
         const ids = read.rows.map(row => row.id);
         expect(ids).toEqual(['f-1', 'f-2', 'f-3', 'f-4', 'f-5']);
-        // ONE line: a row with no ask is no taller than a line plus its padding (the phone keeps its 44px touch floor).
+        // ONE line, every row (a question is an icon, not a second line): no taller than a line plus its padding (the phone keeps
+        // its 44px touch floor).
         const limit = variant.phone ? 48 : 36;
-        for (const row of read.rows.filter(candidate => !candidate.hasAsk)) {
+        expect(read.rows[1]?.ask, 'the question is the icon’s tooltip').toBe('Which branch should this go on?');
+        for (const row of read.rows) {
           expect(row.height, `${row.id} is one line`).toBeLessThanOrEqual(limit);
           expect(row.height, `${row.id} keeps the 24px target`).toBeGreaterThanOrEqual(24);
           const spread = Math.max(...row.centres) - Math.min(...row.centres);
           expect(spread, `${row.id}: the title, suffix and chip share one line`).toBeLessThanOrEqual(3);
         }
+        // At 390 as at 1280 the suffix is its whole folder name and the title still has room to read.
+        const worktree = read.rows[2];
+        expect(worktree?.dirCut, 'the folder name is not cut to a stub').toBe(false);
+        expect(worktree?.dirWidth ?? 0, 'the suffix has the room of its name').toBeGreaterThanOrEqual(40);
+        expect(worktree?.nameWidth ?? 0, 'the title keeps room to read').toBeGreaterThanOrEqual(60);
         // The path: only the worktree differs from its group (`nitroso`).
-        expect(read.rows.map(row => row.dir)).toEqual([null, null, '.worktrees/queue-tab', null, null]);
+        expect(read.rows.map(row => row.dir)).toEqual([null, null, 'queue-tab', null, null]);
         // The chip: only the 72% login (f-3, f-4); the 0% ones show none.
         expect(read.rows.map(row => row.chip !== null)).toEqual([false, false, true, true, false]);
         expect(read.rows[2]?.chip).toBe('5h 72%');

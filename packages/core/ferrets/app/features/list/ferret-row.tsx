@@ -12,7 +12,7 @@
  */
 
 import { PanelSlot } from '@ferretry/app';
-import { ChevronDown, ChevronRight, Pin } from 'lucide-react';
+import { ChevronDown, ChevronRight, CircleHelp, Pin } from 'lucide-react';
 import { type ReactNode, useContext, useRef, useState } from 'react';
 import {
   FERRET_LIST_ROW_MARK_SLOT,
@@ -103,7 +103,7 @@ export function FerretRow({
         data-sbar-stopped={isStopped(ferret) ? '' : undefined}
         {...gesture}
         ref={link}
-        title={`${title}${callsign === null ? '' : ` — ${callsign}`}\n${ferret.folder}`}
+        title={`${title}${callsign === null ? '' : ` — ${callsign}`}\n${ferret.folder}${needsYou === undefined || needsYou.ask === '' ? '' : `\nWaiting on you: ${needsYou.ask}`}`}
         to={ferretChatHref(daemon, ferret.id)}
         {...(onNavigate === undefined ? {} : { onNavigate })}
       >
@@ -120,6 +120,19 @@ export function FerretRow({
           {needsYou === undefined ? null : (
             <span aria-label={waitingWords(needsYou.count)} className="fy-sbar__unread" data-sbar-unread="" role="img">
               {needsYou.count}
+            </span>
+          )}
+          {/* The question it waits on is an icon here, never a second line: the words are on hover (and in the row's own
+              tooltip), the open item itself is in the Inbox. */}
+          {needsYou === undefined || needsYou.ask === '' ? null : (
+            <span
+              aria-label={`Waiting on you: ${needsYou.ask}`}
+              className="fy-sbar__ask-mark"
+              data-sbar-ask=""
+              role="img"
+              title={needsYou.ask}
+            >
+              <CircleHelp aria-hidden="true" size={14} />
             </span>
           )}
           <OutdatedMark ferret={ferret} overlayKey={overlayKey} />
@@ -140,13 +153,6 @@ export function FerretRow({
                 slot={FERRET_LIST_ROW_MARK_SLOT}
                 subject={ferret.id}
               />
-            </span>
-          )}
-        </span>
-        <span className="fy-sbar__detail" data-sbar-detail="">
-          {needsYou === undefined || needsYou.ask === '' ? null : (
-            <span className="fy-sbar__sub fy-sbar__ask" data-sbar-ask="">
-              {needsYou.ask}
             </span>
           )}
         </span>

@@ -337,17 +337,16 @@ export const scopeIsStale = (ferrets: readonly FerretSummary[], scoped: FerretLi
 
 /**
  * THE ROW'S FOLDER SUFFIX. The group heading already names the project, so a row says where it runs only when that
- * differs: `null` when the ferret runs in the group's own folder, the path under the group when it runs inside it (a
- * worktree: `.worktrees/list-compact`), else its `~` path. A row outside any group (Pinned, Needs you) has no project
- * to repeat, so it names its folder's own name.
+ * differs: `null` when the ferret runs in the group's own folder, else its folder's own name (a worktree: `list-compact`);
+ * the whole path is the row's tooltip. A name, not a path, because the suffix shares a narrow line with the title and a
+ * path cut to a stub says nothing. A row outside any group (Pinned, Needs you) has no project to repeat, so it too names
+ * its folder.
  */
 export const folderSuffix = (ferret: FerretSummary, groupPath?: string): string | null => {
   const folder = normalizeFolder(ferret.folder);
   if (groupPath === undefined) return folder === '' ? null : folderBaseName(folder);
-  const group = normalizeFolder(groupPath);
-  if (folder === group) return null;
-  if (group !== '' && folder.startsWith(`${group}/`)) return folder.slice(group.length + 1);
-  return ferretDirectory(ferret);
+  if (folder === normalizeFolder(groupPath)) return null;
+  return folderBaseName(folder);
 };
 
 /** The quota a row mentions only when it matters: percent used (5-hour or weekly) at or above this. */

@@ -51,14 +51,14 @@ describe('rule 2: the folder suffix', () => {
     expect(folderSuffix(at('/home/kirin/Workspace/atomi/nitroso'), '/home/kirin/Workspace/atomi/nitroso')).toBeNull();
     expect(folderSuffix(at('/home/kirin/Workspace/atomi/nitroso/'), '/home/kirin/Workspace/atomi/nitroso')).toBeNull();
   });
-  it('is the path under the group for a worktree inside it', () => {
+  it('is the folder’s own name for a worktree inside the group (a name, not a path: the line is narrow)', () => {
     expect(
       folderSuffix(at('/home/kirin/Workspace/atomi/nitroso/.worktrees/fix-a'), '/home/kirin/Workspace/atomi/nitroso'),
-    ).toBe('.worktrees/fix-a');
+    ).toBe('fix-a');
   });
-  it('is the `~` path for a folder outside the group, and never matches a sibling that only shares a prefix', () => {
+  it('is the folder’s own name for a folder outside the group, and never matches a sibling that only shares a prefix', () => {
     expect(folderSuffix(at('/home/kirin/Workspace/atomi/nitroso-2'), '/home/kirin/Workspace/atomi/nitroso')).toBe(
-      '~/Workspace/atomi/nitroso-2',
+      'nitroso-2',
     );
   });
   it('is the folder’s own name for a row outside any group (Pinned, Needs you)', () => {
@@ -70,7 +70,7 @@ describe('rule 2: the folder suffix', () => {
     expect(same.querySelector('[data-sbar-dir]')).toBeNull();
     await mounted?.unmount();
     const tree = await draw(summary('b', { folder: '/work/nitroso/.worktrees/x' }), '/work/nitroso');
-    expect(tree.querySelector('[data-sbar-dir]')?.textContent).toBe('.worktrees/x');
+    expect(tree.querySelector('[data-sbar-dir]')?.textContent).toBe('x');
   });
 });
 
@@ -80,7 +80,23 @@ describe('rule 1: one line', () => {
     const line = must(row.querySelector('.fy-sbar__title'), 'the title line');
     expect(line.querySelector('.fy-sbar__name')?.textContent).toBe('T');
     expect(line.querySelector('[data-sbar-dir]')).not.toBeNull();
-    expect(row.querySelector('[data-sbar-detail]')?.children).toHaveLength(0);
+    expect(row.querySelector('[data-sbar-detail]')).toBeNull();
+  });
+
+  it('a question it waits on is an icon on the title line (words on hover), never a second line', async () => {
+    mounted = await mount(
+      <ul>
+        <FerretRow
+          active={false}
+          daemon="alpha"
+          ferret={summary('a', { title: 'T' })}
+          needsYou={{ count: 1, latestAt: '2026-01-01T00:00:00.000Z', ask: 'Which branch?' }}
+        />
+      </ul>,
+    );
+    const mark = must(mounted.container.querySelector('.fy-sbar__title [data-sbar-ask]'), 'the question icon');
+    expect(mark.getAttribute('title')).toBe('Which branch?');
+    expect(mounted.container.textContent).not.toContain('Which branch?');
   });
 
   it('the stylesheet gives the row no second grid line: block padding is one token step and the mark sits inline', () => {

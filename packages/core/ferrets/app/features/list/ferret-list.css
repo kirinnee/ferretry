@@ -190,9 +190,10 @@
 /* The folder suffix (drawn only when it is not the group's own folder): mono, the quietest ink, after the title, truncated from
    the LEFT so a worktree's own name survives. The title keeps its room first. */
 .fy-sbar__dir {
-  flex: 0 8 auto;
+  /* Never squeezed to a stub: it keeps its whole folder name up to 40% of the line, and the TITLE gives way (ellipsis). */
+  flex: 0 0 auto;
   min-width: 0;
-  max-width: 45%;
+  max-width: 40%;
   overflow: hidden;
   color: var(--faint, var(--muted));
   direction: rtl;
@@ -272,6 +273,13 @@
   font-family: var(--font-mono);
   font-size: var(--text-2xs);
   font-weight: var(--weight-strong);
+}
+/* The question a ferret waits on, as an icon on the title line (its words are the tooltip). */
+.fy-sbar__ask-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  color: var(--accent);
 }
 .fy-sbar__ask {
   min-width: 0;
