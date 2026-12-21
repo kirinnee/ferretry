@@ -129,7 +129,7 @@ function register({
     },
   };
   return {
-    bindings: { builtInRules },
+    bindings: { builtInRules, dialogClear, screenState: screenStateOf },
     port,
     lifecycleOrder: 3,
     arm: (stopped: () => boolean) => {
