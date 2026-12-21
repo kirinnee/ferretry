@@ -16,7 +16,7 @@
  */
 import { SELF_CALLER, type Statement, type WorkerDb } from '@ferretry/kernel/worker-db';
 import { z } from 'zod';
-import { BreakerReasonSchema, type NeedMark, OWNER_CHOICES, type RoundRole } from '../../../contract/index.ts';
+import { BreakerReasonSchema, type NeedMarks, OWNER_CHOICES, type RoundRole } from '../../../contract/index.ts';
 import { type RoundPatch, roundSets } from '../round-store.ts';
 import { type LoopsStore, unwrap } from '../store.ts';
 
@@ -100,7 +100,9 @@ export interface StartIntent {
 export interface StepOptions {
   /** The write lands only when NO row answers this query (an answer that won the race, for a miss). */
   readonly unless?: { readonly sql: string; readonly params: readonly unknown[] };
-  readonly judged?: readonly NeedMark[];
+  readonly judged?: NeedMarks;
+  /** The design review of this round (whatever head and visit it was about) goes in the SAME transaction (a push voided it, and the visit moves). */
+  readonly voidDesign?: { readonly round: number };
 }
 
 /** The run generation is still the task's ACTIVE one. Its two parameters: the task, the generation. */
@@ -135,9 +137,8 @@ interface OutboxRow {
   readonly runGeneration: number;
 }
 
-interface IntentRow extends Omit<StartIntent, 'ferret'> {
-  readonly ferret: string | null;
-}
+/** A saved seat WITHOUT its prompt: what every read of the round's starts needs, however long a prompt is. */
+export type StartSeat = Omit<StartIntent, 'prompt'>;
 
 /** The most outbox rows one delivery pass takes: a pass is a few rows, and a backlog is worked off over ticks. */
 const PENDING_PAGE = 100;
@@ -211,6 +212,14 @@ export class Ledger {
           expectChanges: 1,
         },
         ...(opts.judged === undefined ? [] : [this.judgedRow(epoch, opts.judged)]),
+        ...(opts.voidDesign === undefined
+          ? []
+          : [
+              {
+                sql: 'DELETE FROM round_designs WHERE task = ? AND generation = ? AND round = ?',
+                params: [epoch.task, epoch.generation, opts.voidDesign.round],
+              },
+            ]),
         ...outbox.map(entry => this.insertOutbox(epoch, entry, startedAt)),
       ],
       { entity: 'round', id: epoch.task },
@@ -223,12 +232,7 @@ export class Ledger {
    * holds. The next round opens under the same spec digest. `outbox` is what the decision tells (the step back), stored in the same
    * transaction.
    */
-  async advance(
-    epoch: Epoch,
-    at: number,
-    outbox: readonly OutboxEntry[] = [],
-    judged?: readonly NeedMark[],
-  ): Promise<boolean> {
+  async advance(epoch: Epoch, at: number, outbox: readonly OutboxEntry[] = [], judged?: NeedMarks): Promise<boolean> {
     const written = await this.store.write(
       {
         caller: SELF_CALLER,
@@ -302,7 +306,7 @@ export class Ledger {
   }
 
   /** The snapshot of what the judge saw open at a CHANGES verdict, kept per round (a round judged again replaces it). */
-  private judgedRow(epoch: Epoch, needs: readonly NeedMark[]): Statement {
+  private judgedRow(epoch: Epoch, needs: NeedMarks): Statement {
     return {
       sql: `INSERT INTO round_judged (task, generation, round, needs) VALUES (?, ?, ?, ?)
               ON CONFLICT (task, generation, round) DO UPDATE SET needs = excluded.needs`,
@@ -338,15 +342,28 @@ export class Ledger {
 
   // ── start intents and roles ─────────────────────────────────────────────────────────────────────────────────────────────
 
-  /** Every start intent of a round, oldest first. */
-  async starts(task: string, round: number): Promise<readonly StartIntent[]> {
+  /**
+   * Every start seat of a round, oldest first, WITHOUT the prompts: a prompt can be long, and no read that only needs to know
+   * who started where may be refused (or wedge a round) because of how much a prompt says. `promptOf` reads the one it launches.
+   */
+  async starts(task: string, round: number): Promise<readonly StartSeat[]> {
     return unwrap(
-      await this.db.page<IntentRow>(
-        `SELECT task, round, slot, visit, generation, role, request_id AS requestId, runtime, title, prompt,
+      await this.db.page<StartSeat>(
+        `SELECT task, round, slot, visit, generation, role, request_id AS requestId, runtime, title,
                 base_sha AS baseSha, ferret FROM round_starts WHERE task = ? AND round = ? ORDER BY created_at, visit, slot LIMIT 200`,
         [task, round],
       ),
     );
+  }
+
+  /** The prompt a saved seat was written with (one row), for the launch of that seat. */
+  async promptOf(seat: Pick<StartSeat, 'task' | 'round' | 'slot' | 'visit'>): Promise<string | undefined> {
+    return unwrap(
+      await this.db.read<{ prompt: string }>(
+        'SELECT prompt FROM round_starts WHERE task = ? AND round = ? AND slot = ? AND visit = ?',
+        [seat.task, seat.round, seat.slot, seat.visit],
+      ),
+    )[0]?.prompt;
   }
 
   /**
@@ -399,7 +416,7 @@ export class Ledger {
    * which nothing else knows).
    */
   async launched(
-    intent: StartIntent,
+    intent: StartSeat,
     ferret: string,
     lead: string,
     at: number,

@@ -8,6 +8,7 @@
  *  - the performance spec is parsed before `reviewPlan` and `dampen`, so a blank ranked parameter is refused, not guessed at;
  *  - required checks are branch protection plus the spec's own names, and a read that did not answer means DO NOT JUDGE (`wait`).
  */
+import { createHash } from 'node:crypto';
 import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
 import { err, ok, type Result } from '@ferretry/std';
 import {
@@ -18,7 +19,7 @@ import {
   type JudgeOutcome,
   type Lens,
   type MakeSpecChecks,
-  type NeedMark,
+  type NeedMarks,
   type PerformanceSpec,
   PerformanceSpecSchema,
   type ReviewPlan,
@@ -305,8 +306,8 @@ export interface JudgementInput {
   readonly nowMs: number;
   /** Verifiers that have not finished: an unfinished verify is a pending review (it can never pass, and blocks auto-merge). */
   readonly pendingReviewers?: readonly string[];
-  /** What the judge saw open at each earlier CHANGES judgement of this run, oldest first (the step back compares two snapshots). */
-  readonly judgedBefore?: readonly (readonly NeedMark[])[];
+  /** How many CHANGES verdicts this run gave before this one, and what was open at the latest of them (the step back compares two snapshots). */
+  readonly judgedBefore?: { readonly count: number; readonly marks: NeedMarks | undefined };
   /** The design review of this run was already started: the step back fires at most once. */
   readonly stepBackFired?: boolean;
 }
@@ -322,9 +323,22 @@ export interface Judgement {
   readonly mayArmAutoMerge: boolean;
 }
 
-/** A need as the step-back comparison reads it. */
-export const markOf = (need: Finding): NeedMark =>
-  need.file === undefined ? { issue: need.issue } : { issue: need.issue, file: need.file };
+/** A short stable digest: a stored snapshot stays small whatever long paths and ids the findings carry. */
+export const digestOf = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16);
+
+/** What the step back compares of the open needs: each issue and each file once, as digests. */
+export const marksOf = (needs: readonly Finding[]): NeedMarks => ({
+  issues: [...new Set(needs.map(need => digestOf(need.issue)))].sort(),
+  files: [...new Set(needs.flatMap(need => (need.file === undefined ? [] : [digestOf(need.file)])))].sort(),
+});
+
+/** The files the open needs name that the snapshot before did not (by name, sorted): why the loop stepped back. */
+export const unseenFiles = (before: NeedMarks | undefined, needs: readonly Finding[]): readonly string[] => {
+  const known = new Set(before?.files ?? []);
+  return [...new Set(needs.flatMap(need => (need.file === undefined ? [] : [need.file])))]
+    .filter(file => !known.has(digestOf(file)))
+    .sort();
+};
 
 /** The judge and the breaker over a snapshot of the head. Total on parsed input; an input the judge refuses is a bug, so it throws. */
 export const judgeRound = (input: JudgementInput): Judgement => {
@@ -341,8 +355,9 @@ export const judgeRound = (input: JudgementInput): Judgement => {
   const stepBack =
     trip === null &&
     evaluateStepBack({
-      previous: input.judgedBefore ?? [],
-      current: needs.map(markOf),
+      changes: input.judgedBefore?.count ?? 0,
+      before: input.judgedBefore?.marks,
+      current: marksOf(needs),
       fired: input.stepBackFired === true,
     }) !== null;
   const parsed = JudgeInputSchema.parse({

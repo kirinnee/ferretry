@@ -14,16 +14,17 @@
  *    fire), AND
  *  - at least one current need names a file the previous snapshot's needs did not. A need with no file is no evidence either way.
  * It fires when the judgement is the 3rd (or a later) CHANGES verdict, and at most ONCE per run: `fired` says the design review was
- * already started. Pure and total: the same snapshots always answer the same way.
+ * already started. Pure and total: the same snapshots always answer the same way. The rule only COMPARES strings, so the caller
+ * may hand it digests: a snapshot then stays small whatever long paths and ids the findings carry.
  */
 
 /** The CHANGES verdict that starts the step back: the 3rd, or a later one when the first 3 did not qualify. */
 export const STEP_BACK_ROUND = 3;
 
-/** What each open need is reduced to for the comparison: its issue and, when it has one, its file. */
-export interface NeedMark {
-  readonly issue: string;
-  readonly file?: string;
+/** What the rule reads of the open needs at ONE judgement: the issues and the files they name, each listed once. */
+export interface NeedMarks {
+  readonly issues: readonly string[];
+  readonly files: readonly string[];
 }
 
 /** What a design reviewer answers. */
@@ -39,10 +40,12 @@ export interface StepBackDecision {
 }
 
 export interface StepBackInput {
-  /** The open-needs snapshots of the judgements BEFORE this one that gave a CHANGES verdict, oldest first. */
-  readonly previous: readonly (readonly NeedMark[])[];
+  /** How many CHANGES verdicts this run gave BEFORE the one being judged now. */
+  readonly changes: number;
+  /** What was open when the CHANGES verdict just before this one was given; `undefined` when there was none. */
+  readonly before: NeedMarks | undefined;
   /** What is open now, at the judgement being given. */
-  readonly current: readonly NeedMark[];
+  readonly current: NeedMarks;
   /** The design review was already started in this run: the rule never fires twice. */
   readonly fired: boolean;
 }
@@ -52,22 +55,14 @@ export interface StepBackTrigger {
   readonly newFiles: readonly string[];
 }
 
-const filesOf = (needs: readonly NeedMark[]): ReadonlySet<string> =>
-  new Set(needs.flatMap(need => (need.file === undefined ? [] : [need.file])));
-
-/** The files `current` names that `before` did not, sorted. */
-export const newFilesOf = (before: readonly NeedMark[], current: readonly NeedMark[]): readonly string[] => {
-  const known = filesOf(before);
-  return [...filesOf(current)].filter(file => !known.has(file)).sort();
-};
-
 /** `null` when the loop goes on with another fix round. Total. */
 export const evaluateStepBack = (input: StepBackInput): StepBackTrigger | null => {
-  const before = input.previous.at(-1);
-  if (input.fired || input.previous.length + 1 < STEP_BACK_ROUND || before === undefined) return null;
-  const carried = new Set(before.map(need => need.issue));
-  if (input.current.some(need => carried.has(need.issue))) return null;
-  const newFiles = newFilesOf(before, input.current);
+  const { before } = input;
+  if (input.fired || input.changes + 1 < STEP_BACK_ROUND || before === undefined) return null;
+  const carried = new Set(before.issues);
+  if (input.current.issues.some(issue => carried.has(issue))) return null;
+  const known = new Set(before.files);
+  const newFiles = [...new Set(input.current.files)].filter(file => !known.has(file)).sort();
   return newFiles.length === 0 ? null : { newFiles };
 };
 

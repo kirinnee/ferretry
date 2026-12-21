@@ -2,7 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import { ApiError } from '@ferretry/kernel/contract';
 import { type Finding, type Ruling, readMakeSpec } from '../../contract/index.ts';
 import { designReviewerPrompt } from '../../daemon/lib/rounds/prompts.ts';
-import { type CheckResult, judgeRound, needsLedger, type RoundFindings } from '../../daemon/lib/rounds/assess.ts';
+import {
+  type CheckResult,
+  digestOf,
+  judgeRound,
+  needsLedger,
+  type RoundFindings,
+} from '../../daemon/lib/rounds/assess.ts';
 import { RoundAuthority } from '../../daemon/lib/round-authority.ts';
 import { RoundsService } from '../../daemon/lib/rounds-service.ts';
 import { HEAD_A, HEAD_B, HEAD_C, SPEC } from '../support/rounds-facts.ts';
@@ -221,7 +227,7 @@ describe('the step back beside the breaker, over the needs ledger', () => {
     { n: 3, findings: [need('c', 'src/c.ts')], missed: false },
   ];
   /** What the judge saw OPEN at the two earlier CHANGES judgements. */
-  const before = [[{ issue: 'iss-a', file: 'src/a.ts' }], [{ issue: 'iss-b', file: 'src/b.ts' }]];
+  const before = { count: 2, marks: { issues: [digestOf('iss-b')], files: [digestOf('src/b.ts')] } };
   const judged = (over: { roundCap?: number; stepBackFired?: boolean }) =>
     judgeRound({
       head: HEAD_A,
@@ -450,16 +456,17 @@ describe('the open-needs snapshots decide "different code paths"', () => {
     expect((await r.round(3))?.state).toBe('closed');
     expect(r.fakes.started.some(each => each.requestId.endsWith(':design'))).toBe(false);
     expect(await r.rounds.designs.of('F12', 1)).toBeUndefined();
-    const snapshots = await r.rounds.designs.judged('F12', 1);
-    expect(snapshots.map(each => each.round)).toEqual([1, 2, 3]);
-    expect(snapshots[2]?.needs.map(each => each.file).sort()).toEqual(['src/a.ts', 'src/c.ts']);
+    const seen = await r.rounds.designs.judgedBefore('F12', 1, 4);
+    expect(seen.count).toBe(3);
+    expect(seen.marks?.files).toEqual([digestOf('src/a.ts'), digestOf('src/c.ts')].sort());
   });
 
   test('the snapshot is stored with the step back too, and the older issue closed means it fires', async () => {
     const r = await toStepBack();
-    const snapshots = await r.rounds.designs.judged('F12', 1);
-    expect(snapshots.map(each => each.round)).toEqual([1, 2, 3]);
-    expect(snapshots[1]?.needs.map(each => each.file)).toEqual(['src/b.ts']);
+    const seen = await r.rounds.designs.judgedBefore('F12', 1, 3);
+    expect(seen.count).toBe(2);
+    expect(seen.marks).toEqual({ issues: [digestOf('iss-2')].sort(), files: [digestOf('src/b.ts')] });
+    expect((await r.rounds.designs.judgedBefore('F12', 1, 1)).marks).toBeUndefined();
   });
 });
 
@@ -601,5 +608,149 @@ describe('an exact retry of the answer that won', () => {
         service.submitDesign({ kind: 'ferret', ferret: designer }, 'd-9', 'F12', { ...DESIGN, why: 'else' }),
       ),
     ).toBe(409);
+  });
+});
+
+describe('the head is read again right before the effect', () => {
+  const quiet = (r: Rig): void => {
+    (r.fakes.limits as { gate: unknown }).gate = async () => ({ open: true });
+  };
+
+  test('a push while the launch gate is read launches no reviewer for the old head', async () => {
+    const r = await toStepBack();
+    (r.fakes.limits as { gate: unknown }).gate = async () => {
+      r.fakes.head = { ok: true, value: HEAD_D };
+      return { open: true };
+    };
+    await r.ticks(1);
+    expect(r.fakes.started.some(each => each.requestId.endsWith(':design'))).toBe(false);
+    quiet(r);
+    green(r, HEAD_D);
+    await r.ticks(1);
+    expect((await r.round(3))?.state).toBe('reviewing');
+    expect((await r.round(3))?.visit).toBe(2);
+    expect(r.fakes.started.some(each => each.requestId.endsWith(':design'))).toBe(false);
+  });
+
+  test('a head that cannot be read at the launch launches nothing either', async () => {
+    const r = await toStepBack();
+    (r.fakes.limits as { gate: unknown }).gate = async () => {
+      r.fakes.head = { ok: false, error: 'git is gone' };
+      return { open: true };
+    };
+    await r.ticks(1);
+    expect(r.fakes.started.some(each => each.requestId.endsWith(':design'))).toBe(false);
+    quiet(r);
+    r.fakes.head = { ok: true, value: HEAD_C };
+    await r.ticks(1);
+    expect(r.fakes.started.some(each => each.requestId.endsWith(':design'))).toBe(true);
+  });
+
+  test('a push while the stored answer is read does not close the round on it or tell the card', async () => {
+    const r = await toStepBack();
+    await r.ticks(1);
+    const designer = r.fakes.ferretOf(3, 'design');
+    await verbs(r).submitDesign({ kind: 'ferret', ferret: designer }, 'd-1', 'F12', DESIGN);
+    r.fakes.end(designer);
+    green(r, HEAD_D);
+    const real = r.fakes.board.facts;
+    let calls = 0;
+    r.fakes.board.facts = async task => {
+      calls += 1;
+      if (calls === 2) r.fakes.head = { ok: true, value: HEAD_D };
+      return await real(task);
+    };
+    await r.ticks(1);
+    r.fakes.board.facts = real;
+    expect((await r.round(3))?.state).toBe('reviewing');
+    expect((await r.round(3))?.visit).toBe(2);
+    expect(r.fakes.notes.some(note => note.startsWith('Stepped back'))).toBe(false);
+    expect(await r.rounds.designs.of('F12', 1)).toBeUndefined();
+  });
+
+  test('a saved review about another head or visit is void: it goes in the transition that moves the visit', async () => {
+    const r = await toStepBack();
+    await r.rounds.designs.start({ task: 'F12', generation: 1 }, { round: 3, head: HEAD_C, visit: 9 }, 1);
+    await r.ticks(1);
+    expect((await r.round(3))?.state).toBe('reviewing');
+    expect((await r.round(3))?.visit).toBe(2);
+    expect(await r.rounds.designs.of('F12', 1)).toBeUndefined();
+  });
+});
+
+/** Findings through the real store, `count` of them in batches of the verb's limit, each on one of `files`. */
+const raise = async (
+  r: Rig,
+  n: number,
+  head: string,
+  ferret: string,
+  ids: string,
+  count: number,
+  file: (i: number) => string,
+  text: string,
+) => {
+  for (let from = 0; from < count; from += 25) {
+    const batch = Array.from({ length: Math.min(25, count - from) }, (_, k) => ({
+      ...NEED,
+      file: file(from + k),
+      text,
+    }));
+    const written = await r.rounds.submitFindings(
+      { caller: ferret, requestId: `long-${ids}-${String(from)}` },
+      { task: 'F12', round: n, sha: head, findings: batch as never },
+    );
+    if (!written.ok) throw new Error(`the findings were refused (${written.error})`);
+  }
+};
+
+/** A 498-character path of eight CJK components: about 1.5 KB encoded. */
+const longPath = (dir: string, i: number): string =>
+  `${dir}/${Array.from({ length: 7 }, (_, k) => String.fromCodePoint(0x4e00 + i + k).repeat(60)).join('/')}/f${String(i)}.ts`.slice(
+    0,
+    498,
+  );
+
+describe('valid long findings never wedge the judgement or the design reviewer', () => {
+  test('three rounds of long needs on long paths: every judgement completes and the stored snapshots stay small', async () => {
+    const r = await rig();
+    for (const [n, head, dir] of [
+      [1, HEAD_A, 'a'],
+      [2, HEAD_B, 'a'],
+      [3, HEAD_C, 'a'],
+    ] as const) {
+      green(r, head);
+      const reviewer = await toReviewing(r, head, n);
+      await raise(r, n, head, reviewer, `r${String(n)}`, 60, i => longPath(dir, i % 20), '字'.repeat(1900));
+      await review(r, reviewer, n, head, 'blocked');
+      await r.ticks(2);
+      expect((await r.round(n))?.state).toBe('closed');
+    }
+    expect((await r.round(4))?.state).toBe('building');
+    const seen = await r.rounds.designs.judgedBefore('F12', 1, 4);
+    expect(seen.count).toBe(3);
+    expect(JSON.stringify(seen.marks).length).toBeLessThan(10_000);
+    // The reads of the round's seats carry no prompt, so a long prompt can never make them too big to read.
+    expect((await r.ledger.starts('F12', 3)).every(seat => !('prompt' in seat))).toBe(true);
+  });
+
+  test('a long round 3 in a new directory: the design prompt stays under its cap, the seat reads fine and a miss still comes', async () => {
+    const r = await rig();
+    await changes(r, 1, HEAD_A, 'src/a.ts');
+    await changes(r, 2, HEAD_B, 'src/b.ts', 'fnd-1');
+    green(r, HEAD_C);
+    const reviewer = await toReviewing(r, HEAD_C, 3);
+    await raise(r, 3, HEAD_C, reviewer, 'long', 100, i => longPath('new', i), '字'.repeat(1990));
+    await review(r, reviewer, 3, HEAD_C, 'blocked', [], [{ finding: 'fnd-2', outcome: 'resolved' }]);
+    await r.ticks(3);
+    const started = r.fakes.started.find(each => each.requestId === 'round:F12:3:design');
+    expect(started).toBeDefined();
+    expect(Buffer.byteLength(started?.prompt ?? '', 'utf8')).toBeLessThanOrEqual(100_000);
+    expect(started?.prompt).toContain('fy round show F12');
+    // Ticks after the launch read the round's seats and the saved seat: they must not throw or stall.
+    await r.ticks(2);
+    expect((await r.round(3))?.state).toBe('designing');
+    r.fakes.advance(r.fakes.roleMs + 1);
+    await r.ticks(2);
+    expect((await r.round(3))?.missed).toBe(true);
   });
 });

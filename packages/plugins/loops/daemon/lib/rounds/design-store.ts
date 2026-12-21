@@ -13,7 +13,7 @@
  * be started at all is counted (`launch_failures`), apart from a temporary capacity wait, so it reaches the missed-round path.
  */
 import type { WorkerDb } from '@ferretry/kernel/worker-db';
-import type { DesignRequest, NeedMark, StepBackChoice } from '../../../contract/index.ts';
+import type { DesignRequest, NeedMarks, StepBackChoice } from '../../../contract/index.ts';
 import type { LoopsStore } from '../store.ts';
 import { unwrap } from '../store.ts';
 
@@ -79,18 +79,28 @@ export class DesignStore {
     )[0];
   }
 
-  /** What the judge saw open at each CHANGES judgement of the generation, oldest first, with the round it was given in. */
-  async judged(
+  /**
+   * What the step back needs of the earlier CHANGES judgements of the generation before `round`: how many there were, and what
+   * was open at the latest (one small row: the snapshots are digests). Two bounded reads, never every snapshot.
+   */
+  async judgedBefore(
     task: string,
     generation: number,
-  ): Promise<readonly { readonly round: number; readonly needs: readonly NeedMark[] }[]> {
-    const rows = unwrap(
-      await this.db.page<{ round: number; needs: string }>(
-        'SELECT round, needs FROM round_judged WHERE task = ? AND generation = ? ORDER BY round LIMIT 500',
-        [task, generation],
+    round: number,
+  ): Promise<{ readonly count: number; readonly marks: NeedMarks | undefined }> {
+    const counted = unwrap(
+      await this.db.read<{ n: number }>(
+        'SELECT count(*) AS n FROM round_judged WHERE task = ? AND generation = ? AND round < ?',
+        [task, generation, round],
       ),
-    );
-    return rows.map(row => ({ round: row.round, needs: JSON.parse(row.needs) as NeedMark[] }));
+    )[0];
+    const last = unwrap(
+      await this.db.read<{ needs: string }>(
+        'SELECT needs FROM round_judged WHERE task = ? AND generation = ? AND round < ? ORDER BY round DESC LIMIT 1',
+        [task, generation, round],
+      ),
+    )[0];
+    return { count: counted?.n ?? 0, marks: last === undefined ? undefined : (JSON.parse(last.needs) as NeedMarks) };
   }
 
   /**
@@ -111,21 +121,6 @@ export class DesignStore {
                   SELECT ?, ?, ?, ?, ?, ? WHERE ${RUN_ACTIVE}
                   ON CONFLICT (task, generation) DO NOTHING`,
           params: [run.task, run.generation, on.round, on.head, on.visit, at, run.task, run.generation],
-        },
-      ],
-      { entity: 'round', id: run.task },
-    );
-  }
-
-  /** A push voided the review: its row (answered or not) goes, so the rule reads the new head afresh. */
-  async drop(run: { readonly task: string; readonly generation: number }, round: number, visit: number): Promise<void> {
-    await this.store.writeSelf(
-      `design-drop:${run.task}:${String(run.generation)}:${String(round)}:${String(visit)}`,
-      { task: run.task, generation: run.generation, round, visit },
-      [
-        {
-          sql: 'DELETE FROM round_designs WHERE task = ? AND generation = ? AND round = ? AND visit = ?',
-          params: [run.task, run.generation, round, visit],
         },
       ],
       { entity: 'round', id: run.task },

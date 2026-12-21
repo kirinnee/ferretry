@@ -104,6 +104,38 @@ describe('the read-only detail service', () => {
     });
   });
 
+  test('a decision the runner has not applied is not shown once the head moved or the visit changed; an applied one always is', async () => {
+    const r = fixture();
+    const answered: DesignRecord = {
+      task: 'F12',
+      generation: 1,
+      round: 3,
+      ferret: 'fy-design',
+      decision: 'redesign',
+      invariant: 'one owner per row',
+      why: 'three doors',
+      startedAt: 1,
+      headSha: HEAD_A,
+      visit: 3,
+      deadline: null,
+      answeredAt: 5,
+      launchFailures: 0,
+    };
+    r.state.round = { ...ROUND, n: 3, state: 'designing' };
+    r.state.design = answered;
+    expect((await r.service.show('F12')).stepBack?.afterRound).toBe(3);
+    r.fakes.head = ok(HEAD_B);
+    expect((await r.service.show('F12')).stepBack).toBeNull();
+    r.fakes.head = ok(HEAD_A);
+    r.state.design = { ...answered, visit: 2 };
+    expect((await r.service.show('F12')).stepBack).toBeNull();
+    // Applied (the round closed on it): the decision is history, whatever the head is now.
+    r.state.design = answered;
+    r.state.round = { ...ROUND, n: 3, state: 'closed' };
+    r.fakes.head = ok(HEAD_B);
+    expect((await r.service.show('F12')).stepBack?.decision).toBe('redesign');
+  });
+
   test('validates ids, preserves watch errors and never writes; watch-only and restarted generations work', async () => {
     const r = fixture();
     await expect(r.service.show('nope')).rejects.toMatchObject({ status: 400 });

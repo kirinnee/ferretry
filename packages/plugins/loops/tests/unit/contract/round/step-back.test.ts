@@ -10,7 +10,7 @@ import {
   stepBackBrief,
   stepBackLine,
   type Finding,
-  type NeedMark,
+  type NeedMarks,
 } from '../../../../contract/index.ts';
 import { finding, sha } from './support.ts';
 
@@ -25,11 +25,18 @@ const a = need('a', 'src/a.ts');
 const b = need('b', 'src/b.ts');
 const c = need('c', 'src/c.ts');
 
-/** What the rule reads of a need: its issue and its file. */
-const mark = (each: Finding): NeedMark =>
-  each.file === undefined ? { issue: each.issue } : { issue: each.issue, file: each.file };
+/** What the rule reads of the open needs: each issue and each file once. */
+const marks = (needs: readonly Finding[]): NeedMarks => ({
+  issues: [...new Set(needs.map(each => each.issue))],
+  files: [...new Set(needs.flatMap(each => (each.file === undefined ? [] : [each.file])))],
+});
 const rule = (previous: readonly (readonly Finding[])[], current: readonly Finding[], fired = false) =>
-  evaluateStepBack({ previous: previous.map(each => each.map(mark)), current: current.map(mark), fired });
+  evaluateStepBack({
+    changes: previous.length,
+    before: previous.length === 0 ? undefined : marks(previous[previous.length - 1] ?? []),
+    current: marks(current),
+    fired,
+  });
 
 describe('evaluateStepBack: when the 3rd CHANGES verdict is in different code paths', () => {
   /** `previous` and `current` are the OPEN-NEEDS snapshots of the judgements before this one and of this one. */

@@ -65,7 +65,11 @@ export class RoundDetailService {
               entry.terminal &&
               (entry.message.type === 'trip' || entry.message.type === 'pass' || entry.kind.startsWith('end:')),
           );
-    const design = run === undefined ? undefined : await rounds.designs.of(run.task, run.generation);
+    const held = run === undefined ? undefined : await rounds.designs.of(run.task, run.generation);
+    // A decision the runner has NOT applied yet is about the head and visit it was started for: once the head moved (a push voids
+    // it) it is not shown, even before the runner has seen the push. An APPLIED decision (the round moved on) always is.
+    const unapplied = held !== undefined && round?.n === held.round && round.state === 'designing';
+    const design = unapplied && (head !== held.headSha || round?.visit !== held.visit) ? undefined : held;
     const watch = await this.deps.watch(task.data).catch((error: unknown) => {
       if (error instanceof ApiError && error.status === 404) return null;
       throw error;
