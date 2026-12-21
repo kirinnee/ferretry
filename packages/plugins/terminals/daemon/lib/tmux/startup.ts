@@ -234,12 +234,25 @@ export function modelSwitchAction(pane: string, requested: string): StartupDialo
   return { kind: 'model-switch', keys: ['Enter'], rows: [`❯ 1. ${(yes[3] ?? '').trim()}`] };
 }
 
-/** Whether the "Switch model?" confirm is on screen at all, for whatever model: a watch for ITS model ends on another's. */
-export const modelSwitchShown = (pane: string): boolean =>
-  pane
+/**
+ * Whether the "Switch model?" confirm is the ACTIVE modal, for whatever model: a watch for ITS model ends on another's.
+ * The title alone is not proof: a transcript line quoting it above a ready composer is just text. The confirm is up only when
+ * it is the live bottom of the pane — the title's own lead sentence, numbered rows, then nothing but the hint and box edges —
+ * so a composer, a prompt or any other line drawn after the title means the confirm is not the thing the pane waits on.
+ */
+export const modelSwitchShown = (pane: string): boolean => {
+  const lines = pane
     .trimEnd()
     .split('\n')
-    .some(line => line.replace(BOX_SIDES, '') === MODEL_SWITCH_TITLE);
+    .map(line => line.replace(BOX_SIDES, ''));
+  const title = lines.findLastIndex(line => line === MODEL_SWITCH_TITLE);
+  if (title === -1) return false;
+  const rest = lines.slice(title + 1).filter(line => line !== '' && !BOX_EDGE.test(line));
+  if (!(rest[0] ?? '').startsWith(MODEL_SWITCH_LEAD)) return false;
+  const firstRow = rest.findIndex(line => NUMBERED_ROW.test(line));
+  if (firstRow === -1) return false;
+  return rest.slice(firstRow).every(line => NUMBERED_ROW.test(line) || MODEL_SWITCH_FOOTER.test(line));
+};
 
 /** `❯ No, keep bypass permissions` — the auto-default nudge draws its rows with no numbers. */
 const AUTO_NUDGE_ROW = /^\s*[│|]?\s*([>›❯»])?\s*(yes, set auto mode as my default permission mode|no, keep \S.*)$/iu;
