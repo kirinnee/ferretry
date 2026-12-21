@@ -78,7 +78,7 @@ import type { CallBoard } from '../features/call/call-board.ts';
 import { useCall } from '../features/call/use-call.ts';
 import { CallViewAnchor } from '../features/call/call-view.tsx';
 import { SESSION_DEFAULTS } from '../features/call/session-defaults.ts';
-import { RejectedChips } from '../features/speaker-lock/rejected-chips.tsx';
+import { noteRejected, RejectedChips } from '../features/speaker-lock/rejected-chips.tsx';
 import { ResumeFerretButton } from './resume-ferret-button.tsx';
 import { createPhoneBargeIn } from '../lib/voice-mode/barge-in.ts';
 import { type BargeWiring, createBargeWiring } from '../lib/voice-mode/barge-wiring.ts';
@@ -438,7 +438,10 @@ export function VoiceModeSession({
     const showDrafts = (next: DraftState): void => {
       if (next === draftState) return;
       draftState = next;
-      if (!disposed) setDrafts(next.drafts);
+      if (!disposed) {
+        noteRejected(next.drafts);
+        setDrafts(next.drafts);
+      }
     };
     /** Whether the machine had a turn open and unanswered at its last snapshot: what a restart takes with it. */
     let turnOpen = false;

@@ -1,21 +1,24 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { attachClaimSender } from '../../../app/features/speaker-lock/claim.ts';
-import { CHIP_MS, RejectedChips } from '../../../app/features/speaker-lock/rejected-chips.tsx';
+import { CHIP_MS, noteRejected, RejectedChips } from '../../../app/features/speaker-lock/rejected-chips.tsx';
 import type { LiveDraft } from '../../../app/lib/voice-mode/draft.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 
 /** The not-sent chip: it leaves by itself, never while it is hovered or holds the focus, and is announced politely. */
 
+const AT = Date.UTC(2026, 11, 21, 3, 0, 0);
 const real = window.setTimeout;
-let timers: { run: () => void; off: boolean }[] = [];
+let timers: { run: () => void; delay: number; off: boolean }[] = [];
 let mounted: Mounted | null = null;
 const undo: (() => void)[] = [];
 
 beforeEach(() => {
   timers = [];
+  setSystemTime(new Date(AT));
   globalThis.setTimeout = ((run: () => void, delay?: number) => {
-    if (delay !== CHIP_MS) return real(run, delay);
-    return timers.push({ run, off: false }) as never;
+    // The chip's own timer is what is left of its time: anything from a second up to the whole of it.
+    if (delay === undefined || delay < 1_000 || delay > CHIP_MS) return real(run, delay);
+    return timers.push({ run, delay, off: false }) as never;
   }) as never;
   globalThis.clearTimeout = ((id: number) => {
     const timer = timers[id - 1];
@@ -27,6 +30,7 @@ const realSet = globalThis.setTimeout;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
+  setSystemTime();
   globalThis.setTimeout = realSet;
   globalThis.clearTimeout = realClear;
   for (const off of undo.splice(0)) off();
@@ -56,6 +60,39 @@ describe('the not-sent chip', () => {
     await mounted.unmount();
     mounted = await mount(<RejectedChips drafts={drafts} ferretId="F1" />);
     expect(chip()).toBeNull();
+  });
+
+  test('left before its time and come back to after it: not drawn, so never announced again', async () => {
+    const drafts = [draft(3)];
+    mounted = await mount(<RejectedChips drafts={drafts} ferretId="F1" />);
+    expect(chip()).not.toBeNull();
+    // Another page: the chip and its timer go.
+    await mounted.unmount();
+    setSystemTime(new Date(AT + CHIP_MS + 1_000));
+    mounted = await mount(<RejectedChips drafts={drafts} ferretId="F1" />);
+    expect(chip()).toBeNull();
+  });
+
+  test('a turn rejected while the chat was not on screen counts from the rejection', async () => {
+    const drafts = [draft(4)];
+    noteRejected(drafts);
+    setSystemTime(new Date(AT + CHIP_MS + 1_000));
+    mounted = await mount(<RejectedChips drafts={drafts} ferretId="F1" />);
+    expect(chip()).toBeNull();
+  });
+
+  test('come back to before its time, it has only what is left; left while focused, it counts from the leaving', async () => {
+    const drafts = [draft(5)];
+    noteRejected(drafts);
+    setSystemTime(new Date(AT + 4_000));
+    mounted = await mount(<RejectedChips drafts={drafts} ferretId="F1" />);
+    expect(running().map(timer => timer.delay)).toEqual([CHIP_MS - 4_000]);
+    await fire('focusin');
+    setSystemTime(new Date(AT + 20_000));
+    await mounted.unmount();
+    mounted = await mount(<RejectedChips drafts={drafts} ferretId="F1" />);
+    expect(chip()).not.toBeNull();
+    expect(running().map(timer => timer.delay)).toEqual([CHIP_MS]);
   });
 
   test('stays while it is hovered or holds the focus, and counts again from the moment it is let go', async () => {

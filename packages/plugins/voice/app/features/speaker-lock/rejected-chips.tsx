@@ -12,8 +12,24 @@ import './speaker-lock.css';
 
 export const CHIP_MS = 6_000;
 
-/** The drafts whose chip has had its time: kept by the draft itself, so coming back to the chat does not show it again. */
-const faded = new WeakSet<LiveDraft>();
+/**
+ * When each rejected turn's chip is over, as a wall-clock instant kept by the draft itself: leaving the chat does not stop
+ * the time, so coming back after it neither shows the chip nor announces it again. `Infinity` while it is held.
+ */
+const deadlines = new WeakMap<LiveDraft, number>();
+
+const deadlineOf = (draft: LiveDraft): number => {
+  const known = deadlines.get(draft);
+  if (known !== undefined) return known;
+  const until = Date.now() + CHIP_MS;
+  deadlines.set(draft, until);
+  return until;
+};
+
+/** Starts the time of each turn just rejected, whether or not its chat is on screen to draw it. */
+export function noteRejected(drafts: readonly LiveDraft[]): void {
+  for (const draft of drafts) if (draft.notSent !== undefined) deadlineOf(draft);
+}
 
 function Chip({
   draft,
@@ -29,11 +45,18 @@ function Chip({
   const [tapped, setTapped] = useState(false);
   const held = hovered || focused;
   useEffect(() => {
-    if (held) return undefined;
-    const timer = setTimeout(() => {
-      faded.add(draft);
-      onGone();
-    }, CHIP_MS);
+    if (held) {
+      deadlines.set(draft, Number.POSITIVE_INFINITY);
+      // Let go, or left with the chat while held: it counts again from now.
+      return () => void deadlines.set(draft, Date.now() + CHIP_MS);
+    }
+    const timer = setTimeout(
+      () => {
+        deadlines.set(draft, 0);
+        onGone();
+      },
+      Math.max(0, deadlineOf(draft) - Date.now()),
+    );
     return () => clearTimeout(timer);
   }, [held, draft, onGone]);
   return (
@@ -84,7 +107,8 @@ export function RejectedChips({
   const [, setTick] = useState(0);
   const [gone] = useState(() => () => setTick(tick => tick + 1));
   const shown = drafts.filter(
-    draft => draft.notSent !== undefined && draft.text !== '' && draft.sendId === undefined && !faded.has(draft),
+    draft =>
+      draft.notSent !== undefined && draft.text !== '' && draft.sendId === undefined && deadlineOf(draft) > Date.now(),
   );
   // The region stays while the composer does, so what appears in it is announced; it has no height either way.
   return (
