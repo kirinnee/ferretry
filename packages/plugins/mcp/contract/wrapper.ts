@@ -48,6 +48,8 @@ export const McpWrapperCommandSchema = z.discriminatedUnion('type', [
   /** One ferret launch may call this server: the digest of its credential (never the credential). */
   z.strictObject({ type: z.literal('grant'), digest: McpWrapperDigestSchema }),
   z.strictObject({ type: z.literal('revoke'), digest: McpWrapperDigestSchema }),
+  /** Initial grant replay is complete. Until this line, every call answers 503: the wrapper cannot yet judge credentials. */
+  z.strictObject({ type: z.literal('granted') }),
 ]);
 export type McpWrapperCommand = z.infer<typeof McpWrapperCommandSchema>;
 
