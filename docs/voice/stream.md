@@ -53,7 +53,9 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   `last`: a claim settles an OLDER turn and `last` is the newest one's.
   A claimed turn that is a bare stop word ("Stop.", "Wait.") goes as the stop it is: his tap vouches for it, so it is a send-now through the one-turn
   claim (`Deliverer.claim`) and the stop-and-wait message, ending the ferret's active turn once, never a plain "(voice) Stop." queued behind the
-  work. Short held words (V2) that "It's me" dropped are kept like any dropped turn's (`SpeakerGate.expireHold`) and stay claimable for the same window.
+  work. Declared GAP: when the Mailbox refuses that send-now (a hold, input pending), the claim is spent and a retry goes plain, queued
+  behind the work, as for a turn's own stop: the Mailbox keeps the refused send's id and its codes do not say whether stop was pressed,
+  so giving the claim back could press stop twice. Short held words (V2) that "It's me" dropped are kept like any dropped turn's (`SpeakerGate.expireHold`) and stay claimable for the same window.
 - **A stop only the keyword spotter heard stops the WORK on the engine's proof, not a brush.** The spotter puts a stop the lock removed back into
   the turn's words and, as before, a window of the caller that brushes it by 200 ms is enough to cut the reply's AUDIO. The WORK stops only when
   a window of the caller holds the whole span of the spotted stop (`heldByCaller`, the proof the engine's word times get; `stream/spotter-proof.ts`), so
