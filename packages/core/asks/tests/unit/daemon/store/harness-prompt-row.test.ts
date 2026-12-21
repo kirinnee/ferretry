@@ -17,13 +17,14 @@ const hash = 'b'.repeat(40);
 const task = (title: string): RaiseInput => ({
   kind: 'task',
   title,
-  why: 'Answer it in its console.',
+  why: 'Answer it in its console window.',
   raisedBy: 'daemon',
 });
 const KEYS = {
-  dialog: `conversation.prompt:p:dialog:${hash}`,
-  permission: `conversation.prompt:p:permission:${hash}`,
-  prompt: `conversation.prompt:p:prompt:${hash}`,
+  dialog: `conversation.prompt:p:dialog:${hash}:0123456789abcdef`,
+  permission: `conversation.prompt:p:permission:${hash}:fedcba9876543210`,
+  prompt: `conversation.prompt:p:prompt:${hash}:0123456789abcdef`,
+  bare: `conversation.prompt:p:dialog:${hash}`,
   warden: 'f.mxkpfrbl-1dcb94eb.warden-dialog:abc123',
   other: 'budget.paid-call-blocked:1',
 } as const;
@@ -33,10 +34,14 @@ const flagged = (
     readonly title: string;
     readonly harnessPrompt?: true | undefined;
     readonly harnessPromptKind?: 'permission' | 'dialog' | undefined;
+    readonly harnessPromptId?: string | undefined;
   }[],
 ) =>
   Object.fromEntries(
-    rows.map(row => [row.title, row.harnessPrompt === true ? `true:${row.harnessPromptKind}` : undefined]),
+    rows.map(row => [
+      row.title,
+      row.harnessPrompt === true ? `true:${row.harnessPromptKind}:${row.harnessPromptId}` : undefined,
+    ]),
   );
 
 test('the real store flags a dialog or permission wait, and no other ask', async () => {
@@ -50,10 +55,11 @@ test('the real store flags a dialog or permission wait, and no other ask', async
   const page = await view.find({ state: ['open'] });
 
   expect(flagged(page.rows)).toEqual({
-    dialog: 'true:dialog',
-    permission: 'true:permission',
+    dialog: 'true:dialog:0123456789abcdef',
+    permission: 'true:permission:fedcba9876543210',
     prompt: undefined,
-    warden: 'true:dialog',
+    bare: 'true:dialog:undefined',
+    warden: 'true:dialog:abc123',
     other: undefined,
     plain: undefined,
   });
@@ -68,10 +74,11 @@ test('the stub flags them the same way', async () => {
   const page = await view.find({ state: ['open'] });
 
   expect(flagged(page.rows)).toEqual({
-    dialog: 'true:dialog',
-    permission: 'true:permission',
+    dialog: 'true:dialog:0123456789abcdef',
+    permission: 'true:permission:fedcba9876543210',
     prompt: undefined,
-    warden: 'true:dialog',
+    bare: 'true:dialog:undefined',
+    warden: 'true:dialog:abc123',
     other: undefined,
   });
 });

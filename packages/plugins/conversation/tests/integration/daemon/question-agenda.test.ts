@@ -554,7 +554,7 @@ describe('a ferret parked on a permission prompt reaches the Agenda on the same 
       type: 'task',
       from: 'cody',
       title: 'Cody is waiting on a permission prompt',
-      why: 'Answer it in its console.',
+      why: 'Answer it in its console window.',
       context: 'Permission: Bash ls. Proceed?',
       urgency: 2,
     });

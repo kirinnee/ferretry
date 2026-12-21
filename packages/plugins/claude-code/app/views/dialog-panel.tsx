@@ -14,7 +14,7 @@ export const createPanel = (client: ClaudeCodeClient): AppComponent<PanelProps> 
   function DialogPanel({ subject }: PanelProps) {
     const { stoppedOn, agentName, refresh } = useStoppedOn(client, subject);
     // Says the chat's asks surfaces may leave this wait's ask out, for exactly as long as this card is drawn.
-    useReportHarnessPromptCard(subject, 'dialog', stoppedOn.dialog !== undefined);
+    useReportHarnessPromptCard(subject, 'dialog', stoppedOn.dialog?.id);
     if (subject === undefined || stoppedOn.dialog === undefined) return null;
     return (
       <DialogCard

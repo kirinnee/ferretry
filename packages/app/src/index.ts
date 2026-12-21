@@ -214,7 +214,7 @@ export {
   useDeviceSync,
   usePluginOffered,
 } from './shell/app-hooks.ts';
-/** @public Which harness prompt cards (permission, dialog) are shown in a ferret's chat: the card's plugin reports, the chat's ask surfaces read (`shell/harness-prompt-cards.ts`). */
+/** @public docs/harness-dialogs.md: which harness prompt cards (permission, dialog) are shown in a ferret's chat: the card's plugin reports, the chat's ask surfaces read (`shell/harness-prompt-cards.ts`). */
 export {
   harnessPromptCardsOf,
   reportHarnessPromptCard,
