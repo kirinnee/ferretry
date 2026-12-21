@@ -1652,7 +1652,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
             prepared = staged.value;
           }
         }
-        await options.committed?.();
+        await options.committed?.({ login: retargeted.login });
         // Everything that can refuse has passed: the cause is on disk before the live pane is released or the record written.
         const unwritten = await this.ports.causes?.begin(ferret, 'revive', reviver, reviveReason(options, replacing));
         if (unwritten !== undefined) return failed('refused', unwritten);

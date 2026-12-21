@@ -178,6 +178,11 @@ export interface FerretFold {
   ownerCreatedAt: string | undefined;
   accountingDoubt: string | undefined;
   incompleteUsage: boolean;
+  /**
+   * The ferret's transcript was replaced (a fresh conversation in place) after this fold had counted calls from the old one,
+   * and the fold cannot carry them across: its figures are only the new transcript's, so they are a floor for the session.
+   */
+  earlierNotCounted: boolean;
   sawOwnedUsage: boolean;
   carriedCalls: number;
   hasUnnamedUsage: boolean;
@@ -230,6 +235,7 @@ export type FoldSnapshot = Pick<
   | 'offset'
   | 'size'
   | 'incompleteUsage'
+  | 'earlierNotCounted'
   | 'totals'
   | 'windows'
   | 'windowsTruncated'
@@ -253,6 +259,7 @@ export const snapshotFold = (fold: FerretFold): FoldSnapshot =>
     offset: fold.offset,
     size: fold.size,
     incompleteUsage: hasIncompleteUsage(fold),
+    earlierNotCounted: fold.earlierNotCounted,
     totals: fold.totals,
     windows: fold.windows,
     windowsTruncated: fold.windowsTruncated,
@@ -276,6 +283,7 @@ export const emptyFold = (): FerretFold => ({
   ownerCreatedAt: undefined,
   accountingDoubt: undefined,
   incompleteUsage: false,
+  earlierNotCounted: false,
   sawOwnedUsage: false,
   carriedCalls: 0,
   hasUnnamedUsage: false,

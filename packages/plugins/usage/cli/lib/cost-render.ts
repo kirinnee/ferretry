@@ -36,9 +36,15 @@ const breakdown = (title: string, rows: readonly CostRow[], coverage: LiveCost['
         ),
       ];
 
-/** The one line `fy usage` adds for live sessions. */
+/**
+ * The line `fy usage` adds for live sessions, and, when some session is only partly read, the sentence that says why (a `*`
+ * or "not counted yet" with no reason is a puzzle).
+ */
 export const liveCostSummary = (cost: LiveCost): string =>
-  `Live sessions (API-equivalent estimate): ${WINDOW_TITLES.map(key => `${key} ${costCell(cost.windows[key], cost.coverage)}`).join(' · ')} — \`fy usage spend\` for the breakdown`;
+  [
+    `Live sessions (API-equivalent estimate): ${WINDOW_TITLES.map(key => `${key} ${costCell(cost.windows[key], cost.coverage)}`).join(' · ')} — \`fy usage spend\` for the breakdown`,
+    ...(partlyRead(cost.coverage) && cost.coverage.why !== undefined ? [cost.coverage.why] : []),
+  ].join('\n');
 
 /** `fy usage spend`: what live sessions cost over the last hour, day and week; every number marked, every gap said. */
 export function renderLiveCost(cost: LiveCost): string[] {

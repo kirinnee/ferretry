@@ -131,7 +131,6 @@ export async function moveToLogin(
     to: target,
     // The LOGINS, not the runtime names: the spend meter books a call to the sign-in the ferret ran on when it was made.
     fromLogin: record.login,
-    toLogin: resolved.login,
     ...(plan.model === undefined ? {} : { model: plan.model }),
     handle: record.handle,
     conversation: wanted === undefined ? { kind: 'fresh' } : { kind: 'resume' },

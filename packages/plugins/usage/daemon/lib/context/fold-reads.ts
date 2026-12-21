@@ -94,6 +94,9 @@ const paused = (
   stalled: true,
   note,
 });
+/** Why a session is partial after its transcript was replaced: the one sentence every reader prints. */
+export const EARLIER_NOT_COUNTED =
+  'Figures are a floor: an earlier conversation of this ferret is not counted (its transcript was replaced).';
 const capacityNote =
   'Reading paused: this fold reached its bounded memory share. Figures are a floor for the validated prefix.';
 
@@ -167,6 +170,8 @@ export class FoldReads {
     const exhausted = (): boolean => budget.bytes <= 0 || this.deps.nowMs() >= budget.deadline;
     let restarted = false;
     let progressed = false;
+    // The transcript a discarded fold had counted calls from: if the next page is another file, the ferret has a new one.
+    let discarded: { readonly file: string } | undefined;
     for (;;) {
       // Validate even paused/exhausted warm folds before serving any old figures.
       const probe = exhausted() || (backoff && !restarted) || fold.accountingOverflow;
@@ -181,6 +186,7 @@ export class FoldReads {
         this.forget(ferret);
         if (page.error.code === 'log_cursor_stale' && !restarted) {
           restarted = true;
+          if (fold.totals.calls > 0) discarded = { file: fold.file };
           fold = emptyFold();
           continue;
         }
@@ -194,6 +200,7 @@ export class FoldReads {
       ) {
         restarted = true;
         this.deps.store.remove?.(ferret);
+        if (fold.totals.calls > 0) discarded = { file: fold.file };
         fold = emptyFold();
         continue;
       }
@@ -224,6 +231,7 @@ export class FoldReads {
       budget.bytes -= moved;
       progressed ||= moved > 0;
       fold.offset = read.end;
+      if (discarded !== undefined && discarded.file !== read.file) fold.earlierNotCounted = true;
       fold.file = read.file;
       fold.checkpoint = read.checkpoint;
       fold.size = read.size;
@@ -241,13 +249,15 @@ export class FoldReads {
       if (read.end >= read.size)
         return {
           fold,
-          status: incompleteUsage ? 'partial' : 'read',
+          status: incompleteUsage || fold.earlierNotCounted ? 'partial' : 'read',
           limited: false,
-          note: incompleteUsage
-            ? 'Some requests have incomplete usage records. Figures are a floor for complete requests.'
-            : fold.carriedCalls === 0
-              ? undefined
-              : `${String(fold.carriedCalls)} earlier call${fold.carriedCalls === 1 ? '' : 's'} came with this conversation and ${fold.carriedCalls === 1 ? 'is' : 'are'} not counted as tokens or cost spent by this ferret.`,
+          note: fold.earlierNotCounted
+            ? EARLIER_NOT_COUNTED
+            : incompleteUsage
+              ? 'Some requests have incomplete usage records. Figures are a floor for complete requests.'
+              : fold.carriedCalls === 0
+                ? undefined
+                : `${String(fold.carriedCalls)} earlier call${fold.carriedCalls === 1 ? '' : 's'} came with this conversation and ${fold.carriedCalls === 1 ? 'is' : 'are'} not counted as tokens or cost spent by this ferret.`,
         };
       if (moved === 0) return paused(fold);
       await this.deps.yieldToLoop();

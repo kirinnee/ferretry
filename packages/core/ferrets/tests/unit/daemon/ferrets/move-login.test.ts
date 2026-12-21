@@ -273,6 +273,34 @@ describe('the sign-in timeline a move leaves for the spend meter', () => {
     await h.stop();
   });
 
+  test('a Restart after the runtime was repointed to another login records the login the LAUNCH used, so calls on both sides split', async () => {
+    const { h, harness, id } = await boot();
+    LOGINS[MAIN] = 'login-main-b';
+    try {
+      expect((await move(h, id, { agent: MAIN })).status).toBe(200);
+    } finally {
+      LOGINS[MAIN] = 'login-main';
+    }
+
+    expect(harness.launched.at(-1)?.login).toBe('login-main-b');
+    expect(configOf(h, id).moves).toMatchObject([
+      { from: MAIN, to: MAIN, fromLogin: 'login-main', toLogin: 'login-main-b' },
+    ]);
+    const timeline = loginTimeline(configOf(h, id), 'login-main-b');
+    expect(timeline?.first).toBe('login-main');
+    expect(timeline?.changes.map(change => change.login)).toEqual(['login-main-b']);
+    await h.stop();
+  });
+
+  test('a Restart on an unchanged account is no change of sign-in', async () => {
+    const { h, id } = await boot();
+
+    expect((await move(h, id, { agent: MAIN })).status).toBe(200);
+
+    expect(loginTimeline(configOf(h, id), 'login-main')).toEqual({ first: 'login-main', changes: [] });
+    await h.stop();
+  });
+
   test('a move onto a runtime of another login is one change, at the move, to that login (never to the runtime)', async () => {
     const { h, id } = await boot();
 

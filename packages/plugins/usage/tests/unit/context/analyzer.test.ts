@@ -224,8 +224,10 @@ describe('reading a ferret’s transcript into its numbers', () => {
 
     const answer = await analyze(analyzer, 'lead', 'self');
 
+    // Never counted twice; and the first transcript's two calls are NOT in it, which it says instead of reading as whole.
     expect(answer.kpis.calls).toBe(1);
-    expect(answer.members[0]?.status).toBe('read');
+    expect(answer.members[0]?.status).toBe('partial');
+    expect(answer.partial?.why).toContain('an earlier conversation of this ferret is not counted');
   });
 
   test('says in a sentence why a ferret has no numbers, and does not read it as empty', async () => {

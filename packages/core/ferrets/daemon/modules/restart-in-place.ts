@@ -67,7 +67,7 @@ export interface RestartRelaunch {
    * Called once the relaunch can no longer be refused for a reason that leaves the ferret as it was, and before the live pane
    * is released: where the session document is restamped, so a refusal before it writes nothing at all.
    */
-  readonly committed: () => Promise<void>;
+  readonly committed: (launch: { readonly login: string | undefined }) => Promise<void>;
   /**
    * A MOVE: the runtime (and so the login) the relaunch is on, with the model and effort the move planned and the
    * conversation to resume (absent for a fresh one). Absent for a Restart, which stays on the record's own.
@@ -178,9 +178,9 @@ export async function restartInPlace(
   return await relaunchInPlace(ctx, id, request, config, {
     from: agent,
     to: agent,
-    // A Restart stays on the login it is on: both sides of its entry name it, so it can never read as a change of sign-in.
+    // The login it leaves; the entry's other side is the login the launch resolves, so an unchanged account is no change and a
+    // repointed runtime is one.
     fromLogin: record.login,
-    toLogin: record.login,
     ...(config.model === undefined ? {} : { model: config.model }),
     handle: record.handle,
     conversation,
@@ -206,9 +206,8 @@ export interface RelaunchShape {
    * onto another login, which drops the fast mode with the rest of the previous login's launch record.
    */
   readonly keepFast?: true;
-  /** The logins the ferret leaves and goes to (the same for a Restart): recorded in the move entry for the spend meter. */
+  /** The login the ferret leaves, recorded in the move entry for the spend meter; the one it goes to is the launch's own. */
   readonly fromLogin?: string | undefined;
-  readonly toLogin?: string | undefined;
   /** The target a MOVE relaunches on (see {@link RestartRelaunch.onto}); absent for a Restart. */
   readonly onto?: RestartRelaunch['onto'];
   /** What the move writes onto the session document beside the bookkeeping, over the document as it stands. */
@@ -262,7 +261,7 @@ export async function relaunchInPlace(
   // The record as it stood, to put back if the old harness is still the one serving after a failed relaunch. Absent until the
   // document is restamped, which happens only once everything that can refuse without launching has passed (`committed`).
   let recordBefore: Readonly<Record<string, unknown>> | undefined;
-  const restamp = async (): Promise<void> => {
+  const restamp = async (launch: { readonly login: string | undefined }): Promise<void> => {
     const state = shape.keepFast === true ? await ctx.storage.readState(id).catch(() => undefined) : undefined;
     await ctx.storage.updateConfig(id, current => {
       const retained = jsonObject(current) ?? {};
@@ -284,7 +283,7 @@ export async function relaunchInPlace(
             to: agent,
             at,
             ...(shape.fromLogin === undefined ? {} : { fromLogin: shape.fromLogin }),
-            ...(shape.toLogin === undefined ? {} : { toLogin: shape.toLogin }),
+            ...(launch.login === undefined ? {} : { toLogin: launch.login }),
           },
         ],
         updatedAt: at,

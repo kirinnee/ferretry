@@ -198,7 +198,7 @@ export class SessionSpendReader {
           : {
               note: lostProgress
                 ? 'Reading paused: the bounded cache could not retain forward progress. Figures are a floor; later demand may retry.'
-                : read.stalled || fold.incompleteUsage
+                : read.stalled || fold.incompleteUsage || fold.earlierNotCounted
                   ? (read.note ?? 'Reading paused at an incomplete or oversized record.')
                   : `Read ${String(Math.min(99, Math.floor((fold.offset / Math.max(1, fold.size)) * 100)))}% of its transcript so far; the rest is being read.`,
             }),

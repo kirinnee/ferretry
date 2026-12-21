@@ -76,6 +76,45 @@ describe('fy usage with live sessions', () => {
     expect(text).toContain('Live sessions (API-equivalent estimate): 1h ~$0.0010');
   });
 
+  describe('with a partly read session', () => {
+    const WHY = '1 of 1 sessions is only partly read, so what these totals hold of it is a floor.';
+    const partly = (calls: number, micros: number): LiveCost => ({
+      ...COST,
+      windows: {
+        '1h': { usdMicros: micros, calls, unpricedCalls: 0 },
+        '24h': { usdMicros: micros, calls, unpricedCalls: 0 },
+        '7d': { usdMicros: micros, calls, unpricedCalls: 0 },
+      },
+      coverage: { ...COST.coverage, sessions: 1, read: 1, partial: 1, why: WHY },
+    });
+
+    test('says why a priced prefix is a floor, on the line after the estimate', async () => {
+      const world = run({ 'GET /v1/usage/insights': finished, 'GET /v1/usage/cost': partly(3, 500_000) });
+      expect(await world.verb('usage', [])).toBe(0);
+      const text = world.out.join('');
+      expect(text).toContain('1h ~$0.500*');
+      expect(text).toContain(WHY);
+    });
+
+    test('says why there is no figure when the read has not reached a call, never ~$0', async () => {
+      const world = run({ 'GET /v1/usage/insights': finished, 'GET /v1/usage/cost': partly(0, 0) });
+      expect(await world.verb('usage', [])).toBe(0);
+      const text = world.out.join('');
+      expect(text).toContain('1h not counted yet');
+      expect(text).not.toContain('~$0');
+      expect(text).toContain(WHY);
+    });
+
+    test('adds nothing when no session is partly read (a coverage sentence about other gaps stays in the table)', async () => {
+      const world = run({
+        'GET /v1/usage/insights': finished,
+        'GET /v1/usage/cost': { ...COST, coverage: { ...COST.coverage, why: 'other gap' } },
+      });
+      await world.verb('usage', []);
+      expect(world.out.join('')).not.toContain('other gap');
+    });
+  });
+
   test('prints the finished ones alone when the daemon cannot say what live ones cost', async () => {
     const world = run({ 'GET /v1/usage/insights': finished, 'GET /v1/usage/cost': new Error('down') });
     expect(await world.verb('usage', [])).toBe(0);
