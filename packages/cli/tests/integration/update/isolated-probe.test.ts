@@ -351,7 +351,9 @@ test('a probe that outlasts the stop budget fails the update with a retry senten
   } finally {
     await until('the bounded kernel stop ended the slow probe', () => !alive(seen.pid), 20);
   }
-  expect(await sweepProbeHomes(join(seen.env.HOME, '..'))).toEqual([seen.env.HOME.split('/').at(-1)]);
+  // This test's updater is still alive, so even after the probe ends the marker conservatively keeps the home.
+  expect(await Bun.file(join(seen.env.HOME, 'probe.json')).exists()).toBe(true);
+  expect(await sweepProbeHomes(join(seen.env.HOME, '..'))).toEqual([]);
 }, 60_000);
 
 test('an updater killed during the probe: the probe ends with its parent, and its home is swept by the next update, not before', async () => {
