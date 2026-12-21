@@ -1,6 +1,7 @@
 import { expect } from 'bun:test';
+import { fetch } from 'bun';
 import { mcpWrapperUrl } from '@ferretry/plugin-mcp/contract';
-import { ProofWrapperLauncher } from '../../../support/mcp-wrapper.ts';
+import { ProofWrapperLauncher, proofUpstream } from '../../../support/mcp-wrapper.ts';
 import { wardenAsks } from '../../../support/asks.ts';
 import { expectOwnerHeard, none, OwnerSink } from '../owner-sink.ts';
 import { proofScenario, proofTest } from '../proof-kit.ts';
@@ -14,15 +15,10 @@ proofScenario('limits-11', 'MCP token expires', () => {
       const tokens = [crypto.randomUUID(), crypto.randomUUID()];
       let generation = 0;
       const accepted: number[] = [];
-      const upstream = Bun.serve({
-        hostname: '127.0.0.1',
-        port: 0,
-        fetch: request => {
-          if (request.headers.get('authorization') !== `Bearer ${tokens[generation]}`)
-            return new Response('expired', { status: 401 });
-          accepted.push(generation);
-          return Response.json({ jsonrpc: '2.0', id: 1, result: { tools: [] } });
-        },
+      const upstream = await proofUpstream(authorization => {
+        if (authorization !== `Bearer ${tokens[generation]}`) return { status: 401, body: 'expired' };
+        accepted.push(generation);
+        return { status: 200, body: { jsonrpc: '2.0', id: 1, result: { tools: [] } } };
       });
       const launcher = new ProofWrapperLauncher();
       let ready!: (port: number) => void;
@@ -41,7 +37,7 @@ proofScenario('limits-11', 'MCP token expires', () => {
       try {
         wrapper.send({
           type: 'configure',
-          upstream: `http://127.0.0.1:${upstream.port}/mcp`,
+          upstream: upstream.url,
           host: '127.0.0.1',
           port: 0,
         });
@@ -64,7 +60,7 @@ proofScenario('limits-11', 'MCP token expires', () => {
         expect(renews).toBe(1);
       } finally {
         await launcher.close();
-        upstream.stop(true);
+        await upstream.close();
       }
       await sink.fromAsks(asks);
       expectOwnerHeard(sink, none());

@@ -43,7 +43,7 @@ function register({
     restart:
       ferrets.move === undefined
         ? undefined
-        : async (id, runtime, keep) => {
+        : async (id, runtime, keep, stillAllowed) => {
             // Onto the runtime it is already on: Ferrets' Restart CLI, which refuses work it cannot show will survive.
             const moved = await ferrets.move!(id as FerretId, runtime, {
               origin: AGENT_ORIGIN,
@@ -52,6 +52,7 @@ function register({
               expectedAgent: runtime,
               conversation: 'resume',
               keep,
+              require: { exactSettings: true, stillAllowed },
             });
             return moved.ok ? { ok: true } : { ok: false, code: moved.error.code };
           },
