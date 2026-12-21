@@ -1,5 +1,17 @@
 import { afterEach, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  symlink,
+  utimes,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { sweepProbeHomes, verifyIsolatedDaemon } from '../../../src/adapters/update/isolated-probe.ts';
@@ -24,8 +36,10 @@ async function fixture(behavior: 'healthy' | 'version-only' | 'wrong' | 'no-reco
     `#!${process.execPath}
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { exitWithParent } from ${JSON.stringify(join(import.meta.dir, '../../../../core/kernel/host/stop-signals.ts'))};
 if (process.argv.includes('--version')) { console.log('1.3.0'); process.exit(0); }
-await writeFile(${JSON.stringify(seen)}, JSON.stringify({ env: process.env, argv: process.argv, pid: process.pid }));
+exitWithParent(process.env);
+await writeFile(${JSON.stringify(seen)}, JSON.stringify({ env: process.env, argv: process.argv, pid: process.pid, ppid: process.ppid }));
 if (${JSON.stringify(behavior)} === 'version-only') process.exit(1);
 const home = process.env.FY_HOME;
 await mkdir(join(home, 'run'), { recursive: true });
@@ -70,6 +84,9 @@ for (const behavior of ['healthy', 'ignore-term', 'version-only', 'wrong', 'no-r
     expect(seen.env.FY_UPDATE_CHECK).toBe('off');
     expect(seen.env.FY_RELAY_DIRECTORY_ORIGIN).toBe('off');
     expect(seen.env.FY_MODEL_CATALOG).toBe('off');
+    // The probe is this updater's own child (no supervisor between), and is told whose child it must stay.
+    expect(seen.ppid).toBe(process.pid);
+    expect(seen.env.FY_EXIT_WITH_PARENT).toBe(String(process.pid));
     expect(seen.env.FY_URL).toBeUndefined();
     expect(seen.env.FY_PORT).toBeUndefined();
     expect(seen.env.FY_SESSION_TOKEN).toBeUndefined();
@@ -105,172 +122,95 @@ async function deadPid(): Promise<number> {
   return done.pid;
 }
 
-async function probeHome(parent: string, name: string, owner?: number): Promise<string> {
+/** A probe home with a marker naming who uses it (a missing `marker` writes none; a string is written as it is). */
+async function probeHome(
+  parent: string,
+  name: string,
+  marker?: { updater: number; probe: number | null } | string,
+): Promise<string> {
   const path = join(parent, name);
   await mkdir(path);
   await writeFile(join(path, 'state-file'), 'x');
-  if (owner !== undefined) await writeFile(join(path, 'supervisor.pid'), `${String(owner)}\n`);
+  if (marker !== undefined)
+    await writeFile(join(path, 'probe.json'), typeof marker === 'string' ? marker : JSON.stringify(marker));
   return path;
 }
 
-test('the next update sweeps only probe homes it can prove are not in use, and nothing else', async () => {
+const ago = async (path: string, ms: number): Promise<void> => {
+  const when = new Date(Date.now() - ms);
+  await utimes(path, when, when);
+};
+
+test('the next update sweeps only a probe home whose marker proves the updater AND the probe gone, and nothing else', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'fy-probe-sweep-'));
   roots.push(dir);
-  const longAgo = new Date(Date.now() - 3_600_000);
-  await probeHome(dir, 'fy-update-probe-dead', await deadPid());
-  await probeHome(dir, 'fy-update-probe-live', process.pid);
-  await probeHome(dir, 'fy-update-probe-garbage', Number.NaN);
-  await probeHome(dir, 'fy-update-probe-starting');
-  await probeHome(dir, 'fy-update-probe-crashed');
-  await probeHome(dir, 'kept-other', await deadPid());
-  for (const name of ['fy-update-probe-crashed', 'kept-other']) await utimes(join(dir, name), longAgo, longAgo);
-  await writeFile(join(dir, 'fy-update-probe-a-file'), 'not a folder');
-  // A name that points elsewhere is never followed: the target keeps every byte.
-  const elsewhere = await mkdtemp(join(tmpdir(), 'fy-probe-elsewhere-'));
-  roots.push(elsewhere);
-  await writeFile(join(elsewhere, 'precious'), 'mine');
-  await symlink(elsewhere, join(dir, 'fy-update-probe-link'));
-  expect([...(await sweepProbeHomes(dir))].sort()).toEqual(['fy-update-probe-crashed', 'fy-update-probe-dead']);
-  expect((await readdir(dir)).sort()).toEqual([
-    'fy-update-probe-a-file',
-    'fy-update-probe-garbage',
-    'fy-update-probe-link',
-    'fy-update-probe-live',
-    'fy-update-probe-starting',
-    'kept-other',
-  ]);
-  expect(await readFile(join(elsewhere, 'precious'), 'utf8')).toBe('mine');
-  expect(await sweepProbeHomes(join(dir, 'not-there'))).toEqual([]);
-});
-
-test('the probe homes live in a private folder of the updater, and a folder that is not ours is neither used nor swept', async () => {
-  const h = await fixture('healthy');
-  const base = join(h.root, 'tmp');
-  await mkdir(base);
-  const name = `fy-update-probes-${String(process.getuid?.() ?? 'user')}`;
-  // Another user's folder on that name (open to everyone): the probe uses a fresh private one and leaves it alone.
-  await mkdir(join(base, name), { mode: 0o777 });
-  const decoy = await probeHome(join(base, name), 'fy-update-probe-old', await deadPid());
-  await verifyIsolatedDaemon(h.path, '1.3.0', 5_000, process.env.PATH ?? '', base);
-  expect(await Bun.file(join(decoy, 'state-file')).exists()).toBe(true);
-  expect((await stat(join(base, name))).mode & 0o777).not.toBe(0o700);
-  const fresh = (await readdir(base)).filter(found => found !== name);
-  expect(fresh).toHaveLength(1);
-  expect(fresh[0]).toStartWith('fy-update-probes-');
-  expect((await stat(join(base, fresh[0] ?? ''))).mode & 0o777).toBe(0o700);
-  expect(await readdir(join(base, fresh[0] ?? ''))).toEqual([]);
-  // The folder the updater makes itself is private, reused by the next probe, and its leftovers are swept there.
-  const second = await fixture('healthy');
-  const own = join(second.root, 'tmp');
-  await mkdir(own);
-  await verifyIsolatedDaemon(second.path, '1.3.0', 5_000, process.env.PATH ?? '', own);
-  const [made] = await readdir(own);
-  expect((await stat(join(own, made ?? ''))).mode & 0o777).toBe(0o700);
-  const gone = await probeHome(join(own, made ?? ''), 'fy-update-probe-dead', await deadPid());
-  await verifyIsolatedDaemon(second.path, '1.3.0', 5_000, process.env.PATH ?? '', own);
-  await expect(stat(gone)).rejects.toMatchObject({ code: 'ENOENT' });
-}, 60_000);
-
-test("the probe daemon is its supervisor's own child, not the updater's, and the supervisor leads its own session", async () => {
-  const h = await fixture('healthy');
-  const scratch = join(h.root, 'tmp');
-  await mkdir(scratch);
-  const updater = Bun.spawn(
-    [
-      process.execPath,
-      '-e',
-      `import { verifyIsolatedDaemon } from ${JSON.stringify(join(import.meta.dir, '../../../src/adapters/update/isolated-probe.ts'))};
-       await verifyIsolatedDaemon(${JSON.stringify(h.path)}, '9.9.9', 60_000, ${JSON.stringify(process.env.PATH ?? '')}, ${JSON.stringify(scratch)});`,
-    ],
-    { env: { ...process.env }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' },
-  );
+  const gone = await deadPid();
+  // A probe still running after its updater went (it ends itself a moment later): the home is still in use.
+  const straggler = Bun.spawn(['sleep', '30']);
   try {
-    await until('the probe daemon started', async () => await Bun.file(h.seen).exists(), 20);
-    const probe = JSON.parse(await readFile(h.seen, 'utf8')).pid as number;
-    const parent = Number((await Bun.$`ps -o ppid= -p ${probe}`.text()).trim());
-    expect(parent).not.toBe(updater.pid);
-    expect(await Bun.$`ps -o args= -p ${parent}`.text()).toContain('fy-probe-supervisor');
-    expect(Number((await Bun.$`ps -o sid= -p ${parent}`.text()).trim())).toBe(parent);
-    expect(Number((await Bun.$`ps -o ppid= -p ${parent}`.text()).trim())).toBe(updater.pid);
+    await probeHome(dir, 'fy-update-probe-both-gone', { updater: gone, probe: gone });
+    await probeHome(dir, 'fy-update-probe-live-probe', { updater: gone, probe: straggler.pid });
+    await probeHome(dir, 'fy-update-probe-live-updater', { updater: process.pid, probe: gone });
+    await probeHome(dir, 'fy-update-probe-unrecorded-new', { updater: gone, probe: null });
+    await probeHome(dir, 'fy-update-probe-unrecorded-old', { updater: gone, probe: null });
+    await probeHome(dir, 'fy-update-probe-starting', { updater: process.pid, probe: null });
+    await probeHome(dir, 'fy-update-probe-no-marker-new');
+    await probeHome(dir, 'fy-update-probe-no-marker-old');
+    await probeHome(dir, 'fy-update-probe-garbage', 'not json');
+    await probeHome(dir, 'fy-update-probe-odd-shape', JSON.stringify({ updater: 'x', probe: 1 }));
+    await probeHome(dir, 'fy-update-probe-unreadable', { updater: gone, probe: gone });
+    await probeHome(dir, 'kept-other', { updater: gone, probe: gone });
+    for (const name of [
+      'fy-update-probe-live-probe',
+      'fy-update-probe-unrecorded-old',
+      'fy-update-probe-no-marker-old',
+      'fy-update-probe-garbage',
+      'fy-update-probe-unreadable',
+      'kept-other',
+    ])
+      await ago(join(dir, name), 3_600_000);
+    // A marker that exists but cannot be read is not an absent one: the home stays, however old.
+    await chmod(join(dir, 'fy-update-probe-unreadable', 'probe.json'), 0o000);
+    await writeFile(join(dir, 'fy-update-probe-a-file'), 'not a folder');
+    // A name that points elsewhere is never followed: the target keeps every byte.
+    const elsewhere = await mkdtemp(join(tmpdir(), 'fy-probe-elsewhere-'));
+    roots.push(elsewhere);
+    await writeFile(join(elsewhere, 'precious'), 'mine');
+    await probeHome(elsewhere, 'inner', { updater: gone, probe: gone });
+    await symlink(elsewhere, join(dir, 'fy-update-probe-link'));
+    expect([...(await sweepProbeHomes(dir))].sort()).toEqual([
+      'fy-update-probe-both-gone',
+      'fy-update-probe-no-marker-old',
+      'fy-update-probe-unrecorded-old',
+    ]);
+    expect((await readdir(dir)).sort()).toEqual([
+      'fy-update-probe-a-file',
+      'fy-update-probe-garbage',
+      'fy-update-probe-link',
+      'fy-update-probe-live-probe',
+      'fy-update-probe-live-updater',
+      'fy-update-probe-no-marker-new',
+      'fy-update-probe-odd-shape',
+      'fy-update-probe-starting',
+      'fy-update-probe-unreadable',
+      'fy-update-probe-unrecorded-new',
+      'kept-other',
+    ]);
+    expect(await readFile(join(elsewhere, 'precious'), 'utf8')).toBe('mine');
+    expect(await Bun.file(join(elsewhere, 'inner', 'state-file')).exists()).toBe(true);
+    expect(await sweepProbeHomes(join(dir, 'not-there'))).toEqual([]);
   } finally {
-    updater.kill('SIGKILL');
-    await updater.exited;
+    straggler.kill('SIGKILL');
+    await straggler.exited;
+    await chmod(join(dir, 'fy-update-probe-unreadable', 'probe.json'), 0o600);
   }
-  const probe = JSON.parse(await readFile(h.seen, 'utf8')).pid as number;
-  await until('the supervisor stopped the probe daemon', () => !alive(probe), 20);
-}, 60_000);
-
-test('an updater killed during the probe does not leave its probe daemon running or its temporary home behind', async () => {
-  const h = await fixture('no-record');
-  const scratch = join(h.root, 'tmp');
-  await mkdir(scratch);
-  const updater = Bun.spawn(
-    [
-      process.execPath,
-      '-e',
-      `import { verifyIsolatedDaemon } from ${JSON.stringify(join(import.meta.dir, '../../../src/adapters/update/isolated-probe.ts'))};
-       await verifyIsolatedDaemon(${JSON.stringify(h.path)}, '1.3.0', 60_000, ${JSON.stringify(process.env.PATH ?? '')}, ${JSON.stringify(scratch)});`,
-    ],
-    { env: { ...process.env }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' },
-  );
-  await until('the probe daemon started', async () => await Bun.file(h.seen).exists(), 20);
-  const probe = JSON.parse(await readFile(h.seen, 'utf8')).pid as number;
-  expect(alive(probe)).toBe(true);
-  updater.kill('SIGKILL');
-  await updater.exited;
-  await until('the supervisor stopped the probe daemon', () => !alive(probe), 20);
-  const [owned] = await readdir(scratch);
-  await until(
-    'the supervisor removed the probe home',
-    async () => (await readdir(join(scratch, owned ?? ''))).length === 0,
-    10,
-  );
-}, 60_000);
-
-test('an updater killed during the probe of a daemon that ignores TERM still ends it, after the grace', async () => {
-  const h = await fixture('ignore-term');
-  const scratch = join(h.root, 'tmp');
-  await mkdir(scratch);
-  const updater = Bun.spawn(
-    [
-      process.execPath,
-      '-e',
-      `import { verifyIsolatedDaemon } from ${JSON.stringify(join(import.meta.dir, '../../../src/adapters/update/isolated-probe.ts'))};
-       await verifyIsolatedDaemon(${JSON.stringify(h.path)}, '9.9.9', 60_000, ${JSON.stringify(process.env.PATH ?? '')}, ${JSON.stringify(scratch)});`,
-    ],
-    { env: { ...process.env }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' },
-  );
-  await until('the probe daemon started', async () => await Bun.file(h.seen).exists(), 20);
-  const probe = JSON.parse(await readFile(h.seen, 'utf8')).pid as number;
-  updater.kill('SIGKILL');
-  await updater.exited;
-  await until('the supervisor killed the probe daemon', () => !alive(probe), 30);
-}, 60_000);
-
-test('a supervisor that will not stop is killed with its group, and the probe home goes anyway', async () => {
-  const h = await fixture('no-record');
-  const scratch = join(h.root, 'tmp');
-  await mkdir(scratch);
-  const probing = verifyIsolatedDaemon(h.path, '1.3.0', 4_000, process.env.PATH ?? '', scratch);
-  const outcome = probing.then(
-    () => undefined,
-    (error: unknown) => error as Error,
-  );
-  await until('the probe daemon started', async () => await Bun.file(h.seen).exists(), 20);
-  const probe = JSON.parse(await readFile(h.seen, 'utf8')).pid as number;
-  const supervisor = Number((await Bun.$`ps -o ppid= -p ${probe}`.text()).trim());
-  process.kill(supervisor, 'SIGSTOP');
-  expect((await outcome)?.message).toContain('isolated daemon did not serve 1.3.0');
-  // Killed with the group: gone as soon as its new parent reaps it.
-  await until('the probe daemon and its supervisor are gone', () => !alive(probe) && !alive(supervisor), 10);
-  const [owned] = await readdir(scratch);
-  expect(await readdir(join(scratch, owned ?? ''))).toEqual([]);
-}, 60_000);
+});
 
 test('a probe home that cannot be removed now stays for the next update, and the rest of the sweep goes on', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'fy-probe-sweep-'));
   roots.push(dir);
-  await probeHome(dir, 'fy-update-probe-a-stuck', await deadPid());
+  const gone = await deadPid();
+  await probeHome(dir, 'fy-update-probe-a-stuck', { updater: gone, probe: gone });
   await chmod(dir, 0o500);
   try {
     expect(await sweepProbeHomes(dir)).toEqual([]);
@@ -280,3 +220,109 @@ test('a probe home that cannot be removed now stays for the next update, and the
   expect(await readdir(dir)).toEqual(['fy-update-probe-a-stuck']);
   expect(await sweepProbeHomes(dir)).toEqual(['fy-update-probe-a-stuck']);
 });
+
+test("the probe's folder: made private and reused, and an occupied name (open folder, file, link) never stops an update or is touched", async () => {
+  const name = `fy-update-probes-${String(process.getuid?.() ?? 'user')}`;
+  const probe = async (base: string): Promise<void> => {
+    const h = await fixture('healthy');
+    await verifyIsolatedDaemon(h.path, '1.3.0', 5_000, process.env.PATH ?? '', base);
+  };
+  const freshFolders = async (base: string): Promise<string[]> => (await readdir(base)).filter(found => found !== name);
+  const occupations: [string, (base: string) => Promise<void>][] = [
+    [
+      'an open folder',
+      async base => {
+        await mkdir(join(base, name));
+        await chmod(join(base, name), 0o777);
+      },
+    ],
+    ['a file', async base => await writeFile(join(base, name), 'not a folder')],
+    ['a dangling link', async base => await symlink(join(base, 'nowhere'), join(base, name))],
+    ['a link to a folder', async base => await symlink(base, join(base, name))],
+  ];
+  for (const [what, occupy] of occupations) {
+    const base = await mkdtemp(join(tmpdir(), 'fy-probe-base-'));
+    roots.push(base);
+    await occupy(base);
+    const before = await lstat(join(base, name));
+    await probe(base);
+    // The occupant is exactly as it was, and the probe used a fresh private folder of its own.
+    const after = await lstat(join(base, name));
+    expect([what, after.mode, after.ino]).toEqual([what, before.mode, before.ino]);
+    const fresh = await freshFolders(base);
+    expect([what, fresh.length]).toEqual([what, 1]);
+    expect((await stat(join(base, fresh[0] ?? ''))).mode & 0o777).toBe(0o700);
+  }
+  // A folder the updater made is private, reused, and swept in its own homes only.
+  const own = await mkdtemp(join(tmpdir(), 'fy-probe-base-'));
+  roots.push(own);
+  await probe(own);
+  expect((await stat(join(own, name))).mode & 0o777).toBe(0o700);
+  const gone = await deadPid();
+  const old = await probeHome(join(own, name), 'fy-update-probe-old', { updater: gone, probe: gone });
+  await probe(own);
+  await expect(stat(old)).rejects.toMatchObject({ code: 'ENOENT' });
+  expect(await readdir(own)).toEqual([name]);
+  // A temporary folder that does not exist is a refusal that says so, not a hang.
+  await expect(verifyIsolatedDaemon('/bin/true', '1', 100, '', join(own, 'missing'))).rejects.toThrow();
+}, 60_000);
+
+async function updaterOf(
+  h: Awaited<ReturnType<typeof fixture>>,
+  scratch: string,
+  version: string,
+): Promise<ReturnType<typeof Bun.spawn>> {
+  return Bun.spawn(
+    [
+      process.execPath,
+      '-e',
+      `import { verifyIsolatedDaemon } from ${JSON.stringify(join(import.meta.dir, '../../../src/adapters/update/isolated-probe.ts'))};
+       await verifyIsolatedDaemon(${JSON.stringify(h.path)}, ${JSON.stringify(version)}, 60_000, ${JSON.stringify(process.env.PATH ?? '')}, ${JSON.stringify(scratch)});`,
+    ],
+    { env: { ...process.env }, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' },
+  );
+}
+
+test('an updater killed during the probe: the probe ends with its parent, and its home is swept by the next update, not before', async () => {
+  const h = await fixture('no-record');
+  const scratch = join(h.root, 'tmp');
+  await mkdir(scratch);
+  const updater = await updaterOf(h, scratch, '1.3.0');
+  await until('the probe daemon started', async () => await Bun.file(h.seen).exists(), 20);
+  const probe = JSON.parse(await readFile(h.seen, 'utf8')).pid as number;
+  expect(alive(probe)).toBe(true);
+  updater.kill('SIGKILL');
+  await updater.exited;
+  await until('the probe daemon ended with its parent', () => !alive(probe), 20);
+  const folder = join(scratch, (await readdir(scratch))[0] ?? '');
+  const [home] = await readdir(folder);
+  // Nobody removed the home: the updater could not, and the probe never removes anything. Both are gone now, so the sweep may.
+  expect(home).toBeString();
+  expect(await sweepProbeHomes(folder)).toEqual([home as string]);
+  expect(await readdir(folder)).toEqual([]);
+}, 60_000);
+
+test('an updater whose probe is still running keeps its home out of the sweep, even when it is old', async () => {
+  const h = await fixture('no-record');
+  const scratch = join(h.root, 'tmp');
+  await mkdir(scratch);
+  const updater = await updaterOf(h, scratch, '1.3.0');
+  try {
+    await until('the probe daemon started', async () => await Bun.file(h.seen).exists(), 20);
+    const folder = join(scratch, (await readdir(scratch))[0] ?? '');
+    const [home] = await readdir(folder);
+    await until(
+      'the marker names the probe',
+      async () => (await readFile(join(folder, home ?? '', 'probe.json'), 'utf8')).includes('"probe":'),
+      10,
+    );
+    await ago(join(folder, home ?? ''), 3_600_000);
+    expect(await sweepProbeHomes(folder)).toEqual([]);
+    expect(await readdir(folder)).toEqual([home as string]);
+  } finally {
+    updater.kill('SIGKILL');
+    await updater.exited;
+  }
+  const probe = JSON.parse(await readFile(h.seen, 'utf8')).pid as number;
+  await until('the probe daemon ended with its parent', () => !alive(probe), 20);
+}, 60_000);
