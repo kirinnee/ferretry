@@ -4,7 +4,7 @@ import { FerretIdSchema, type FerretId, type FerretState, LineageFile } from '..
 import type { LineageMode, LineageRow, LineageSink } from './lineage-index.ts';
 import { COLUMNS, type LineageChange, lineageStatements } from './lineage-statements.ts';
 
-/** The most rows one page read or one write carries: a row is ~110 B of JSON, so a page stays far under the 256 KiB cap. */
+/** Initial page size; joined archive metadata can exceed the worker's answer cap, so reads shrink as needed. */
 export const LINEAGE_PAGE = 1_000;
 /** The most changes one flush sends (one transaction of at most twice as many statements); the rest follows in the next. */
 const FLUSH_CHUNK = 100;
@@ -384,10 +384,19 @@ export async function loadLineage(
 ): Promise<DbResult<number>> {
   const maxPages = options.maxPages ?? 100_000;
   let after: string | undefined;
+  let limit = LINEAGE_PAGE;
   let total = 0;
   let said = false;
+  const readPage = async () => {
+    let page = await store.page(after, limit);
+    while (!page.ok && page.error.kind === 'too-large' && limit > 50) {
+      limit = Math.max(50, Math.floor(limit / 2));
+      page = await store.page(after, limit);
+    }
+    return page;
+  };
   for (let pages = 0; pages < maxPages; pages += 1) {
-    let page = await store.page(after, LINEAGE_PAGE);
+    let page = await readPage();
     for (
       let waited = 0;
       !page.ok && page.error.kind === 'upgrading' && options.sleep !== undefined && waited < UPGRADE_WAIT_TRIES;
@@ -398,14 +407,14 @@ export async function loadLineage(
         options.log?.warn('the lineage index is still building a table added by this release; the boot waits for it');
       }
       await options.sleep(UPGRADE_WAIT_MS);
-      page = await store.page(after, LINEAGE_PAGE);
+      page = await readPage();
     }
     if (!page.ok) return page;
     if (page.value.length === 0) return { ok: true, value: total };
     into.load(page.value);
     total += page.value.length;
     const last = page.value[page.value.length - 1]?.id;
-    if (page.value.length < LINEAGE_PAGE || last === undefined || (after !== undefined && last <= after))
+    if (page.value.length < limit || last === undefined || (after !== undefined && last <= after))
       return { ok: true, value: total };
     after = last;
   }
