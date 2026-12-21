@@ -299,3 +299,11 @@ describe('registry standing-rule usage', () => {
     expect(w.used()).toBe(0);
   });
 });
+
+test('an unavailable standing-rule proof refuses the registry use', async () => {
+  const w = rig();
+  w.check(async () => {
+    throw new Error('proof registry unavailable');
+  });
+  expect(await w.acquire()).toMatchObject({ status: 'refused' });
+});

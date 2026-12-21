@@ -263,3 +263,17 @@ describe('authenticated npm argument policy', () => {
     );
   });
 });
+
+test('unsupported authenticated commands refuse before account/token access', async () => {
+  const w = world({
+    accounts: {
+      listing: async () => {
+        throw new Error('must not list');
+      },
+    },
+  });
+  const answer = await w.service.run('f1', run('npm', ['run', 'prepare']));
+  expect(answer).toMatchObject({ status: 'refused', why: expect.stringContaining('not supported') });
+  expect(w.reads()).toBe(0);
+  expect(w.calls).toEqual([]);
+});
