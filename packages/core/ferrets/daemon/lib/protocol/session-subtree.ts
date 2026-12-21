@@ -12,12 +12,7 @@
  */
 import type { Instant } from '@ferretry/std';
 import { z } from 'zod';
-import type {
-  FerretIngestEvidence,
-  FerretLiveRead,
-  FerretLoginChange,
-  FerretLoginTimeline,
-} from '../../../contract/index.ts';
+import type { FerretIngestEvidence, FerretLiveRead, FerretMoveRecord } from '../../../contract/index.ts';
 import { PrChecksSchema, PrStateSchema } from './board.ts';
 import { InstantSchema, PositiveIntegerSchema } from './common.ts';
 import { type SessionConfig, SessionConfigSchema, type SessionState, type SessionView } from './session.ts';
@@ -171,53 +166,13 @@ export function liveRead(evidence: FerretIngestEvidence | undefined): FerretLive
 }
 
 /**
- * The sign-in a session spent over time (`FerretsApi.loginTimeline`), from the launches its config records: every committed
- * launch names the LOGIN it spends and whether it opened a new conversation. The login it started on is the first launch's
- * (when that launch opened a conversation; one that continued an earlier conversation says nothing of the calls before it,
- * which are then `undefined`, never a runtime name read as a login), and each launch on another login is a change at its
- * `at`. A launch on the same login is no change at all. `transcripts` is how many conversations the launches name: more than
- * one means the current transcript does not hold the earlier one's spend. A session with no launch recorded (it launched before
- * they were) is on `current` all along unless it moved, whose history then cannot say who spent what. `undefined` when the
- * document does not parse (PARTIAL, never "never launched").
+ * The moves a session's config document records, oldest first (`FerretsApi.moveHistory`): where it left, where it went and
+ * when. `undefined` when the document does not parse (`FerretsApi` then says PARTIAL, never "never moved"); a session that
+ * never moved has none.
  */
-export function loginTimeline(config: unknown, current: string | undefined): FerretLoginTimeline | undefined {
-  const parsed = SessionConfigSchema.pick({ launches: true, launchesOpenedBefore: true, moves: true }).safeParse(
-    config,
-  );
-  if (!parsed.success) return undefined;
-  const launches = parsed.data.launches ?? [];
-  const head = launches[0];
-  if (head === undefined)
-    return { first: (parsed.data.moves ?? []).length === 0 ? current : undefined, changes: [], transcripts: 1 };
-  const first = head.fresh ? head.login : undefined;
-  const changes: FerretLoginChange[] = [];
-  let login = first;
-  for (const launch of launches) {
-    if (launch.login === login) continue;
-    login = launch.login;
-    changes.push({ at: launch.at as Instant, login });
-  }
-  // Conversations opened by launches no longer kept count too; a first launch that is not the start of a conversation continues
-  // one the records do not name (an earlier one, or the one a dropped launch opened).
-  const before = parsed.data.launchesOpenedBefore ?? 0;
-  const opened = launches.filter(launch => launch.fresh).length + before;
-  return { first, changes, transcripts: head.fresh || before > 0 ? opened : opened + 1 };
-}
-
-/** The session config with one more launch recorded (the newest 1 000 are kept); a document that is not an object is left alone. */
-export function withLaunch(
-  config: unknown,
-  launch: { readonly at: string; readonly login?: string; readonly fresh: boolean },
-): unknown {
-  if (typeof config !== 'object' || config === null || Array.isArray(config)) return config;
-  const prior = SessionConfigSchema.pick({ launches: true, launchesOpenedBefore: true }).safeParse(config);
-  const kept = prior.success ? (prior.data.launches ?? []) : [];
-  const dropped = kept.slice(0, Math.max(0, kept.length - 999));
-  const before =
-    (prior.success ? (prior.data.launchesOpenedBefore ?? 0) : 0) + dropped.filter(entry => entry.fresh).length;
-  return {
-    ...config,
-    launches: [...kept.slice(-999), launch],
-    ...(before === 0 ? {} : { launchesOpenedBefore: before }),
-  };
+export function moveHistory(config: unknown): readonly FerretMoveRecord[] | undefined {
+  const parsed = SessionConfigSchema.pick({ moves: true }).safeParse(config);
+  return parsed.success
+    ? (parsed.data.moves ?? []).map(({ from, to, at }) => ({ from, to, at: at as Instant }))
+    : undefined;
 }

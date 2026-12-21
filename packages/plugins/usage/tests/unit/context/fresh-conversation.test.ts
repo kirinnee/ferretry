@@ -12,7 +12,7 @@ import type { ContextEvent } from '@ferretry/plugin-conversation/contract';
 import { err, ok } from '@ferretry/std';
 import { buildLiveCost } from '../../../daemon/lib/context/live-cost.ts';
 import { FoldReads, type FoldStore } from '../../../daemon/lib/context/fold-reads.ts';
-import type { FerretFold } from '../../../daemon/lib/context/fold-state.ts';
+import type { FerretFold, LoginTimeline } from '../../../daemon/lib/context/fold-state.ts';
 import { SessionSpendReader } from '../../../daemon/lib/context/session-spend.ts';
 import { CATALOG, T0, usage } from '../../support/context-fixtures.ts';
 
@@ -42,7 +42,7 @@ class World {
   /** How many conversations the ferret's launch records name. */
   transcripts = 1;
   /** What the launch history answers: each read of it takes the next entry (the last one repeats); `'unreadable'` is no answer. */
-  history: ('unreadable' | number)[] = [];
+  history: ('unreadable' | number | LoginTimeline)[] = [];
   samples = 0;
   stored = new Map<string, FerretFold>();
   readonly store: FoldStore = {
@@ -54,6 +54,7 @@ class World {
       const step = this.history[Math.min(this.samples, this.history.length - 1)];
       this.samples += 1;
       if (step === 'unreadable') return undefined;
+      if (typeof step === 'object') return step;
       return { first: 'login-a', moves: [], transcripts: step ?? this.transcripts };
     },
     events: async (_ferret, options) => {
@@ -241,7 +242,7 @@ describe('a fresh conversation in place after known spend', () => {
   test('a history that keeps changing under the read is PARTIAL with that reason', async () => {
     const w = new World();
     w.startFresh();
-    w.history = [1, 2, 3, 4, 5];
+    w.history = Array.from({ length: 60 }, (_, n) => n + 1);
 
     const answer = await w.read();
 
@@ -254,5 +255,38 @@ describe('a fresh conversation in place after known spend', () => {
     w.history = [1];
 
     expect(await w.read()).toMatchObject({ status: 'read', calls: 2 });
+  });
+
+  test('a read crossing launch-list eviction books the calls to the logins AFTER it: the same first login and move count is still a different history', async () => {
+    // Arrange: the retained list started as [unknown, then login-b] and, once the oldest launch was evicted, reads
+    // [unknown, then login-c]: the first login and the number of moves are the same, the content is not.
+    const w = new World();
+    const early = T0 - HOUR;
+    const before: LoginTimeline = { first: undefined, moves: [{ at: early, to: 'login-b' }], transcripts: 1 };
+    const after: LoginTimeline = { first: undefined, moves: [{ at: early, to: 'login-c' }], transcripts: 1 };
+    w.history = [before, after];
+
+    // Act
+    const answer = await w.read();
+
+    // Assert: the fold the first pass built is discarded, never carried on past the change.
+    expect(answer).toMatchObject({ status: 'read', calls: 2 });
+    const logins = Object.keys(w.stored.get(NAME)?.windows ?? {}).map(key => key.split('|')[1]);
+    expect(new Set(logins)).toEqual(new Set(['login-c']));
+  });
+
+  test('a fold booked under one history is never carried into a request that sees another, even when nothing was read in between', async () => {
+    const w = new World();
+    const early = T0 - HOUR;
+    w.history = [{ first: undefined, moves: [{ at: early, to: 'login-b' }], transcripts: 1 }];
+    expect(await w.read()).toMatchObject({ status: 'read', calls: 2 });
+    w.reads.forget(NAME);
+    w.samples = 0;
+    w.history = [{ first: undefined, moves: [{ at: early, to: 'login-c' }], transcripts: 1 }];
+
+    await w.read();
+
+    const logins = Object.keys(w.stored.get(NAME)?.windows ?? {}).map(key => key.split('|')[1]);
+    expect(new Set(logins)).toEqual(new Set(['login-c']));
   });
 });

@@ -209,22 +209,6 @@ export const SessionConfigSchema = z.object({
     .array(z.object({ from: z.string().min(1), to: z.string().min(1), at: InstantSchema }))
     .max(1_000)
     .optional(),
-  /**
-   * EVERY committed launch of this ferret (start, resume, restart, move, fresh conversation), oldest first, one values-free
-   * record each: when it launched, the LOGIN that launch spends (none for a harness whose sign-in is the machine's own), and
-   * whether it opened a NEW conversation (a start, or a launch with no conversation to resume). What the spend meter reads to
-   * book a call to the sign-in in force at its own time, and to say that an earlier conversation is not in the figures.
-   * Absent on a session that launched before this was recorded.
-   */
-  launches: z
-    .array(z.object({ at: InstantSchema, login: z.string().min(1).optional(), fresh: z.boolean() }))
-    .max(1_000)
-    .optional(),
-  /**
-   * How many launches that opened a new conversation were dropped off the front of `launches` (it keeps the newest 1 000):
-   * the evidence of earlier conversations does not leave with them. Absent until the list first overflows.
-   */
-  launchesOpenedBefore: z.number().int().positive().optional(),
   /** Target-only lineage back to the transfer decision that created this fresh session. */
   transferredFrom: SessionTransferEdgeSchema.optional(),
   /** Where the conversation came from, when a cross-harness move converted it. */

@@ -194,8 +194,8 @@ export interface FerretFold {
   windows: Record<string, WindowCell>;
   /** The oldest cells were dropped to stay within KEPT_WINDOW_KEYS: the longest window may be a floor. */
   windowsTruncated: boolean;
-  /** The login timeline this fold's calls were booked with: a different one may mean it has to be read again. */
-  attributedWith: { readonly first: string | undefined; readonly moves: number; readonly known: boolean } | undefined;
+  /** The login history this fold's calls were booked with, whole: ANY difference from the history now means it is read again. */
+  attributedWith: string | undefined;
   canonicalBytes: number;
   accountingOverflow: boolean;
   sawStarted: boolean;

@@ -103,8 +103,6 @@ describe('the per-ferret file definitions', () => {
         'maxSnapshots',
         'move',
         'moves',
-        'launches',
-        'launchesOpenedBefore',
         'transferredFrom',
         'conversion',
         'transcript',

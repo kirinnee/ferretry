@@ -18,7 +18,7 @@ export interface FerretLoginChange {
 }
 
 /**
- * WHICH SIGN-IN A FERRET SPENT, over time, read from the launches its session document records: the login it started on
+ * WHICH SIGN-IN A FERRET SPENT, over time, read from the launches its record keeps (written by the write that publishes each launch): the login it started on
  * (`undefined`: not established) and each time it changed to another, oldest first. LOGIN ids only (never a runtime name, which may share a login or differ from it), and
  * an entry that stays on the same login is not a change. Ids and instants: no value, no path.
  */

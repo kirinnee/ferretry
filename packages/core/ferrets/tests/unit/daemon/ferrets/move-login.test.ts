@@ -30,7 +30,8 @@ import type { RuntimeModelCatalog } from '../../../../contract/view/runtime-cont
 import { FakeHarness, FakeRunner } from '../../../../contract/testing/index.ts';
 import { INTERRUPTED_LAUNCH_JOB } from '../../../../daemon/modules/interrupted-launches.ts';
 import { ferretId } from '../../../../contract/testing/index.ts';
-import { loginTimeline } from '../../../../daemon/lib/protocol/session-subtree.ts';
+import { loginTimeline } from '../../../../daemon/lib/ferrets/launch-evidence.ts';
+import type { FerretRecord } from '../../../../contract/ids.ts';
 import { fakeLogins, host, portConsumer } from './route-fixture.ts';
 
 const MAIN = 'claude-main';
@@ -259,14 +260,23 @@ describe('moving a ferret onto another login of its harness', () => {
 });
 
 describe('the launch records every launch leaves for the spend meter', () => {
-  const launchesOf = (h: TestHost, id: string) =>
-    (configOf(h, id).launches ?? []) as { at: string; login?: string; fresh: boolean }[];
+  const record = (h: TestHost, id: string) => recordOf(h, id) as unknown as FerretRecord;
+  const launchesOf = (h: TestHost, id: string) => record(h, id).launches ?? [];
 
   test('a start records one launch: the login it spends, opening a new conversation', async () => {
     const { h, id } = await boot();
 
     expect(launchesOf(h, id)).toMatchObject([{ login: 'login-main', fresh: true }]);
-    expect(loginTimeline(configOf(h, id), 'login-main')).toEqual({ first: 'login-main', changes: [], transcripts: 1 });
+    expect(loginTimeline(record(h, id))).toEqual({ first: 'login-main', changes: [], transcripts: 1 });
+    await h.stop();
+  });
+
+  test('the evidence is part of the ferret record itself, never a second document: config.json carries none', async () => {
+    const { h, id } = await boot();
+    expect((await move(h, id, { agent: MAIN, conversation: 'fresh' })).status).toBe(200);
+
+    expect(configOf(h, id)).not.toHaveProperty('launches');
+    expect(record(h, id).earlierConversation).toBe(true);
     await h.stop();
   });
 
@@ -277,8 +287,9 @@ describe('the launch records every launch leaves for the spend meter', () => {
     atPrompt(h, id);
     expect((await move(h, id, { agent: 'claude-twin' })).status).toBe(200);
 
-    expect(launchesOf(h, id)).toMatchObject([{ fresh: true }, { fresh: false }, { fresh: false }]);
-    expect(loginTimeline(configOf(h, id), 'login-main')).toEqual({ first: 'login-main', changes: [], transcripts: 1 });
+    // Neither launch says anything the first did not (same login, same conversation), so neither is kept.
+    expect(launchesOf(h, id)).toMatchObject([{ fresh: true }]);
+    expect(loginTimeline(record(h, id))).toEqual({ first: 'login-main', changes: [], transcripts: 1 });
     await h.stop();
   });
 
@@ -292,7 +303,7 @@ describe('the launch records every launch leaves for the spend meter', () => {
     }
 
     expect(harness.launched.at(-1)?.login).toBe('login-main-b');
-    const timeline = loginTimeline(configOf(h, id), 'login-main-b');
+    const timeline = loginTimeline(record(h, id));
     expect(timeline?.first).toBe('login-main');
     expect(timeline?.changes.map(change => change.login)).toEqual(['login-main-b']);
     await h.stop();
@@ -303,7 +314,7 @@ describe('the launch records every launch leaves for the spend meter', () => {
 
     expect((await move(h, id, {})).status).toBe(200);
 
-    const timeline = loginTimeline(configOf(h, id), 'login-two');
+    const timeline = loginTimeline(record(h, id));
     expect(timeline?.first).toBe('login-main');
     expect(timeline?.changes.map(change => change.login)).toEqual(['login-two']);
     await h.stop();
@@ -315,7 +326,7 @@ describe('the launch records every launch leaves for the spend meter', () => {
     expect((await move(h, id, { agent: MAIN, conversation: 'fresh' })).status).toBe(200);
 
     expect(launchesOf(h, id)).toMatchObject([{ fresh: true }, { fresh: true }]);
-    expect(loginTimeline(configOf(h, id), 'login-main')?.transcripts).toBe(2);
+    expect(loginTimeline(record(h, id)).transcripts).toBe(2);
     await h.stop();
   });
 });

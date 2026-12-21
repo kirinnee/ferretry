@@ -112,7 +112,8 @@ import { HistoryEventSource } from './modules/fleet-events.ts';
 import { folderLister } from './lib/ferrets/folder-listing.ts';
 import { callerIsAgent } from './lib/ferrets/launch-origin.ts';
 import { SessionConfigSchema, SessionStateSchema } from './lib/protocol/session.ts';
-import { displayModel, ingestEvidence, loginTimeline, withLaunch } from './lib/protocol/session-subtree.ts';
+import { displayModel, ingestEvidence } from './lib/protocol/session-subtree.ts';
+import { loginTimeline } from './lib/ferrets/launch-evidence.ts';
 import { livePaneLimits } from './lib/ferrets/pane-limits.ts';
 import { promptOf } from './lib/ferrets/prompt.ts';
 import { FileLastSnapshotStore } from './adapters/session/snapshot/file-last-snapshot-store.ts';
@@ -836,9 +837,6 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       registry.putWorking(ferret, undefined);
     },
     history: appendHistory,
-    launched: async (ferret, launch) => {
-      await sessionStore.updateConfig(ferret as unknown as SessionId, current => withLaunch(current, launch));
-    },
     limits: () => kernel.config.file(LimitsConfigFile),
     pinnedAt: async () => await agentPins.pinnedAt(),
     // `signal done` writes the summary (Packs' result and Clean up read it); a ferret that has not finished has none.
@@ -955,13 +953,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     return config.success && state.success ? ingestEvidence(config.data, state.data) : undefined;
   };
 
-  /** The sign-in a ferret spent over time, from its session document; `undefined` when it is unknown or the document will not parse. */
+  /** The sign-in a ferret spent over time, from its record's launch evidence; `undefined` when the ferret is not in memory. */
   const loginTimelineOf = async (ferret: FerretId): Promise<FerretLoginTimeline | undefined> => {
-    if (registry.summary(ferret) === undefined) return undefined;
-    return loginTimeline(
-      await sessionStore.readConfig(ferret as unknown as SessionId).catch(() => undefined),
-      registry.get(ferret)?.login,
-    );
+    const record = registry.get(ferret);
+    return record === undefined ? undefined : loginTimeline(record);
   };
 
   /** The ferret an id or a name addresses; a name two ferrets hold on one footing addresses none. */

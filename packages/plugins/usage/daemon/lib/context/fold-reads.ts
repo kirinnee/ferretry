@@ -37,25 +37,9 @@ export interface FoldReadsDeps {
   readonly pageBytes: number;
 }
 
-type Attribution = NonNullable<FerretFold['attributedWith']>;
-const attributionOf = (timeline: LoginTimeline | undefined): Attribution => ({
-  first: timeline?.first,
-  moves: timeline?.moves.length ?? 0,
-  known: timeline !== undefined,
-});
-
-/**
- * Whether what a fold already counted was booked to logins that the history now says are wrong: it was booked without a
- * history and there is one now (or the other way round), its first login changed, a move vanished, or a move it had not seen
- * falls at or before the newest call it holds. A move later than every call it holds changes nothing already counted.
- */
-function bookedWrongly(fold: FerretFold, timeline: LoginTimeline | undefined): boolean {
-  const before = fold.attributedWith;
-  if (before === undefined) return false;
-  const now = attributionOf(timeline);
-  if (before.known !== now.known || before.first !== now.first || now.moves < before.moves) return true;
-  return (timeline?.moves ?? []).slice(before.moves).some(move => move.at <= (fold.lastAt ?? Number.POSITIVE_INFINITY));
-}
+/** The whole login history as one value: two histories are the same only when this is. */
+const attributionOf = (timeline: LoginTimeline | undefined): string =>
+  timeline === undefined ? 'unreadable' : JSON.stringify([timeline.first, timeline.moves, timeline.transcripts ?? 1]);
 
 const refusalSentence = (refusal: ConversationRefusal): string => {
   switch (refusal.code) {
@@ -171,12 +155,14 @@ export class FoldReads {
     const sample = async (): Promise<LoginTimeline | undefined> =>
       await this.deps.logins?.(ferret).catch(() => undefined);
     const same = (a: LoginTimeline | undefined, b: LoginTimeline | undefined): boolean =>
-      JSON.stringify(a) === JSON.stringify(b);
+      attributionOf(a) === attributionOf(b);
     let timeline = await sample();
     let read = await this.#readWith(ferret, catalog, fresh, budget, timeline);
     if (read.status === 'unreadable') return read;
     const after = await sample();
     if (same(timeline, after)) return read;
+    // A history that changed AT ALL means the calls already counted may sit under the wrong logins: the fold is discarded (it
+    // carries the history it was booked with, which no longer matches) and the transcript read again from its start.
     timeline = after;
     read = await this.#readWith(ferret, catalog, false, budget, timeline);
     if (read.status === 'unreadable' || same(timeline, await sample())) return read;
@@ -193,8 +179,8 @@ export class FoldReads {
   ): Promise<MutableRead> {
     if (fresh) this.forget(ferret);
     let fold = (fresh ? undefined : await this.deps.store.read(ferret)) ?? emptyFold();
-    if (fold.offset > 0 && bookedWrongly(fold, timeline)) {
-      // Its calls were booked to the wrong logins: read the transcript again from the start, with the history now known.
+    if (fold.offset > 0 && fold.attributedWith !== undefined && fold.attributedWith !== attributionOf(timeline)) {
+      // Its calls were booked under another history: never reuse a fold across a change, read the transcript from its start.
       this.deps.store.remove?.(ferret);
       fold = emptyFold();
     }

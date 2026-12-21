@@ -6,8 +6,7 @@ import {
   ingestEvidence,
   liveRead,
   lastLineLength,
-  loginTimeline,
-  withLaunch,
+  moveHistory,
   parentOf,
   SUBTREE_LAST_LINE_MAX,
   SubtreeRowSchema,
@@ -150,129 +149,24 @@ describe('liveRead', () => {
   });
 });
 
-describe('loginTimeline', () => {
-  const at = (minute: number) => `2026-12-20T10:${String(minute).padStart(2, '0')}:00.000Z`;
-  const launch = (minute: number, fresh: boolean, login?: string) => ({
-    at: at(minute),
-    fresh,
-    ...(login === undefined ? {} : { login }),
-  });
-
-  it('should be one conversation on the current login for a session that never moved and recorded no launch', () => {
-    should(loginTimeline({}, 'login-a')).deepEqual({ first: 'login-a', changes: [], transcripts: 1 });
-    should(loginTimeline({}, undefined)).deepEqual({ first: undefined, changes: [], transcripts: 1 });
-  });
-
-  it('should not name the login of a session that moved before launches were recorded: it cannot be established', () => {
-    should(loginTimeline({ moves: [{ from: 'rt-a', to: 'rt-b', at: at(1) }] }, 'login-b')).deepEqual({
-      first: undefined,
-      changes: [],
-      transcripts: 1,
-    });
-  });
-
-  it('should start on the login of the launch that opened the conversation and change at each launch on another login', () => {
+describe('moveHistory', () => {
+  it('should list every move the config records, oldest first, as where it left, where it went and when', () => {
     should(
-      loginTimeline(
-        { launches: [launch(0, true, 'login-a'), launch(5, false, 'login-b'), launch(9, false, 'login-c')] },
-        'login-c',
-      ),
-    ).deepEqual({
-      first: 'login-a',
-      changes: [
-        { at: at(5), login: 'login-b' },
-        { at: at(9), login: 'login-c' },
-      ],
-      transcripts: 1,
-    });
+      moveHistory({
+        moves: [
+          { from: 'claude-a', to: 'claude-b', at: '2026-12-20T10:00:00.000Z' },
+          { from: 'claude-b', to: 'claude-c', at: '2026-12-20T11:00:00.000Z' },
+        ],
+      }),
+    ).deepEqual([
+      { from: 'claude-a', to: 'claude-b', at: '2026-12-20T10:00:00.000Z' },
+      { from: 'claude-b', to: 'claude-c', at: '2026-12-20T11:00:00.000Z' },
+    ]);
   });
 
-  it('should not change on a launch on the same login: two runtimes on one login, a restart, an ordinary resume', () => {
-    should(
-      loginTimeline(
-        { launches: [launch(0, true, 'login-a'), launch(3, false, 'login-a'), launch(6, false, 'login-a')] },
-        'login-a',
-      ),
-    ).deepEqual({ first: 'login-a', changes: [], transcripts: 1 });
-  });
-
-  it('should count every launch that opened a conversation, so a fresh one names a second transcript', () => {
-    should(
-      loginTimeline({ launches: [launch(0, true, 'login-a'), launch(8, true, 'login-a')] }, 'login-a')?.transcripts,
-    ).equal(2);
-    should(
-      loginTimeline({ launches: [launch(0, true, 'login-a'), launch(8, false, 'login-a')] }, 'login-a')?.transcripts,
-    ).equal(1);
-  });
-
-  it('should not claim the login before a first launch that only continued an earlier conversation, and count that conversation', () => {
-    should(loginTimeline({ launches: [launch(4, false, 'login-b'), launch(8, true, 'login-b')] }, 'login-b')).deepEqual(
-      {
-        first: undefined,
-        changes: [{ at: at(4), login: 'login-b' }],
-        transcripts: 2,
-      },
-    );
-  });
-
-  it('should treat a harness with no login as no login, never as another one', () => {
-    should(loginTimeline({ launches: [launch(0, true), launch(2, false)] }, undefined)).deepEqual({
-      first: undefined,
-      changes: [],
-      transcripts: 1,
-    });
-  });
-
-  it('should say nothing for a document that does not parse', () => {
-    should(loginTimeline({ launches: 'lots' }, 'login-a')).be.undefined();
-    should(loginTimeline(undefined, 'login-a')).be.undefined();
-  });
-});
-
-describe('withLaunch', () => {
-  it('should append one launch, keep the rest of the document, and keep only the newest thousand', () => {
-    const config = {
-      agent: 'rt',
-      launches: Array.from({ length: 1_000 }, (_, n) => ({
-        at: `2026-12-20T10:00:00.${String(n).padStart(3, '0')}Z`,
-        fresh: false,
-      })),
-    };
-    const next = withLaunch(config, {
-      at: '2026-12-21T00:00:00.000Z',
-      login: 'login-a',
-      fresh: true,
-    }) as typeof config & {
-      launches: { at: string; login?: string }[];
-    };
-    should(next.agent).equal('rt');
-    should(next.launches).have.length(1_000);
-    should(next.launches.at(-1)).deepEqual({ at: '2026-12-21T00:00:00.000Z', login: 'login-a', fresh: true });
-    should(next.launches[0]?.at).equal('2026-12-20T10:00:00.001Z');
-  });
-
-  it('should remember an earlier conversation across the bound: conversation A, B fresh, then 1 000 resumes still names two', () => {
-    let config: unknown = {};
-    const at = (n: number) => new Date(Date.UTC(2026, 11, 20, 10, 0, 0) + n * 1_000).toISOString();
-    config = withLaunch(config, { at: at(0), login: 'login-a', fresh: true });
-    config = withLaunch(config, { at: at(1), login: 'login-a', fresh: true });
-    for (let n = 2; n < 1_002; n += 1) config = withLaunch(config, { at: at(n), login: 'login-a', fresh: false });
-
-    should((config as { launches: unknown[] }).launches).have.length(1_000);
-    should(loginTimeline(config, 'login-a')?.transcripts).equal(2);
-  });
-
-  it('should not invent a second conversation when only resumes of ONE conversation are evicted', () => {
-    let config: unknown = {};
-    const at = (n: number) => new Date(Date.UTC(2026, 11, 20, 10, 0, 0) + n * 1_000).toISOString();
-    config = withLaunch(config, { at: at(0), login: 'login-a', fresh: true });
-    for (let n = 1; n < 1_500; n += 1) config = withLaunch(config, { at: at(n), login: 'login-a', fresh: false });
-
-    should((config as { launches: unknown[] }).launches).have.length(1_000);
-    should(loginTimeline(config, 'login-a')?.transcripts).equal(1);
-  });
-
-  it('should leave a document that is not an object alone', () => {
-    should(withLaunch('lots', { at: '2026-12-21T00:00:00.000Z', fresh: true })).equal('lots');
+  it('should say none for a session that never moved, and nothing for a document that does not parse', () => {
+    should(moveHistory({})).deepEqual([]);
+    should(moveHistory({ moves: 'lots' })).be.undefined();
+    should(moveHistory(undefined)).be.undefined();
   });
 });

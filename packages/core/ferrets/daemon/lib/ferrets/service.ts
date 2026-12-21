@@ -37,6 +37,7 @@ import { typePointer } from './pointer-retry.ts';
 import type { SerialExecutor } from '../ports.ts';
 import { claimConversationLease, conversationLeaseGuard } from './conversation-lease-guard.ts';
 import type { FerretLaunchLeases } from './launch-leases.ts';
+import { withLaunch } from './launch-evidence.ts';
 import { beforePane, type LaunchGuard, type LaunchSteps, paneOpened, paneVariables, released } from './launch-steps.ts';
 import { paneEnvironment } from './pane-env.ts';
 import type { SessionCutOffMark } from '../tokens/cut-off-mark.ts';
@@ -306,16 +307,6 @@ export interface FerretsPorts {
   launchSteps?: LaunchSteps;
   /** Appends one event to the ferret's `history.jsonl` (today's journal event shape). */
   history?(ferret: FerretId, type: string, data: Readonly<Record<string, unknown>>): Promise<void>;
-  /**
-   * Appends one durable, values-free record of a launch that started (when, the login it spends, whether it opened a new
-   * conversation) to the ferret's session document: what the spend meter reads to book a call to the sign-in in force at its
-   * own time and to say that an earlier conversation is not in a transcript. EVERY launch writes it (start, resume, restart,
-   * move, fresh conversation), here, so there is one place that does. A failure never undoes a launch.
-   */
-  launched?(
-    ferret: FerretId,
-    launch: { readonly at: Instant; readonly login?: string; readonly fresh: boolean },
-  ): Promise<void>;
   /**
    * The real path of a ferret's folder through ITS fenced `work` root (`RootHandle.realPath`); `undefined` when it
    * cannot be resolved. Unbound, no work folder is answered.
@@ -2450,23 +2441,17 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     // A new conversation in place of a missing one: the old conversation id and the transcript it pointed at are no
     // longer this ferret's, so neither is kept (a later resume would name the missing one again).
     const { harnessConversation: _missing, transcript: _gone, ...unbound } = record;
-    // THE ONE PLACE EVERY LAUNCH IS RECORDED, and BEFORE the working record is published: a reader that sees the ferret working
-    // sees a history that names this launch (its login, and whether it opened a NEW transcript: a launch with no conversation to
-    // resume, or one the harness could not find). A record that cannot be written refuses the launch (the caller's cleanup stops
-    // the pane) rather than leave a ferret working on a history that misses it.
-    const recorded = await this.ports
-      .launched?.(record.id, {
-        at: launchedAt,
-        ...(record.login === undefined ? {} : { login: record.login }),
-        fresh: conversation === undefined || said.conversationNotFound !== undefined,
-      })
-      .then(
-        () => undefined,
-        () => failed('failed', "the launch could not be recorded in the ferret's session document, so it was stopped"),
-      );
-    if (recorded !== undefined) return recorded;
+    // THE ONE PLACE EVERY LAUNCH IS RECORDED: the evidence (when, the login, whether it opened a NEW conversation: a launch with
+    // no conversation to resume, or one the harness could not find) rides INSIDE the working record below, the one required
+    // write that publishes the launch. There is no second write that could fail alone, so no ferret works on a history that
+    // misses its launch.
+    const launched = withLaunch(said.conversationNotFound === undefined ? record : unbound, {
+      at: launchedAt,
+      ...(record.login === undefined ? {} : { login: record.login }),
+      fresh: conversation === undefined || said.conversationNotFound !== undefined,
+    });
     const working: FerretRecord = {
-      ...(said.conversationNotFound === undefined ? record : unbound),
+      ...launched,
       state: 'working',
       handle: started.value.running.handle,
       ...(started.value.harnessConversation === undefined

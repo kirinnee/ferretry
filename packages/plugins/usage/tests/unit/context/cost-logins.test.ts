@@ -210,7 +210,7 @@ describe('a move the fold has not seen', () => {
     ]);
   });
 
-  test('is not worth a re-read when it is after everything the fold counted', async () => {
+  test('is read again from the start even when it is after everything the fold counted: a fold is never reused across a changed history', async () => {
     // Arrange
     let timeline: LoginTimeline = { first: 'login-a', moves: [] };
     const { reads, fetched } = subject(() => timeline);
@@ -221,7 +221,7 @@ describe('a move the fold has not seen', () => {
     timeline = moved([30 * MINUTE, 'login-b']);
     await readLogins(reads);
 
-    // Assert: read on from where it stopped, never from the start
-    expect(fetched.slice(before).every(from => from > 0)).toBe(true);
+    // Assert: the fold booked under the old history is discarded, and the transcript is read from its start
+    expect(fetched.slice(before)[0]).toBe(0);
   });
 });
