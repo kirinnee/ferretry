@@ -396,6 +396,20 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
         byId(a.card.id, b.card.id),
     )
     .map(entry => entry.card);
+  // ONE AGENT PER UNIT builds its steps IN THE UNIT'S ORDER (W2): a unit stands where its best-ranked step stands, and its steps are then
+  // tried in build order, so the first one that fits runs and priority only ranks units against each other, never steps inside one.
+  const ranked = ((): SchedulerCard[] => {
+    const byUnit = new Map<string, SchedulerCard[]>();
+    for (const card of candidates)
+      if (card.unit !== undefined) byUnit.set(card.unit, [...(byUnit.get(card.unit) ?? []), card]);
+    const placed = new Set<string>();
+    return candidates.flatMap(card => {
+      if (card.unit === undefined) return [card];
+      if (placed.has(card.unit)) return [];
+      placed.add(card.unit);
+      return (byUnit.get(card.unit) ?? []).sort((a, b) => (a.unitOrder ?? 0) - (b.unitOrder ?? 0) || byId(a.id, b.id));
+    });
+  })();
 
   // A running id with no card is skipped, not trusted: `parseScheduleInput` refuses it, but this function is
   // total over its declared type, so a hand-built input degrades to "that ferret is unknown" and never throws.
@@ -423,7 +437,7 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
   const stalled: Stalled[] = [];
   const preempt: Preemption[] = [];
   const paused = new Set<CardId>();
-  for (const card of candidates) {
+  for (const card of ranked) {
     const as: Held['as'] = card.leaf ? 'helper' : 'lead';
     const at = (): Situation => ({ input, tree, held, paused, reserved, failed: failedIds, keep, rounds });
     if (card.waits !== undefined) {

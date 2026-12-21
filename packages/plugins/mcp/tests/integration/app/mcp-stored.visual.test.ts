@@ -84,6 +84,53 @@ const checkScreen = async (tab: Page): Promise<void> => {
 describe('Settings › MCP servers: stored, not on', () => {
   for (const viewport of VIEWPORTS)
     for (const theme of ['studio-light', 'studio-dark'] as const)
+      it(`always loads a server's tools where the harness can, and names the one that cannot (${viewport.name}, ${theme})`, async () => {
+        const context = await browser.newContext({
+          viewport: { width: viewport.width, height: viewport.height },
+          deviceScaleFactor: viewport.phone ? 2 : 1,
+          hasTouch: viewport.phone,
+          isMobile: viewport.phone,
+        });
+        const origin = server?.url.origin ?? '';
+        await context.route('**/*', async route =>
+          new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
+        );
+        const tab = await context.newPage();
+        try {
+          await tab.goto(`${origin}/?theme=${theme}`);
+          const rows = tab.locator('[data-context-mcp="wiki"]');
+          await rows.first().waitFor({ state: 'visible' });
+          const pin = rows.first().locator('[data-mcp-pin] input');
+          expect(await rows.count()).toBe(3);
+          expect(await pin.isChecked()).toBe(false);
+          expect(await rows.nth(2).locator('[data-mcp-pin-unsupported]').innerText()).toContain('cannot always load');
+          expect(await rows.nth(2).locator('[data-mcp-pin] input').count()).toBe(0);
+          expect(
+            (await pin.evaluate(node => node.parentElement?.getBoundingClientRect().height)) ?? 0,
+          ).toBeGreaterThanOrEqual(44);
+          await rows.first().scrollIntoViewIfNeeded();
+          await tab.waitForTimeout(300);
+          if (shotsDir !== '')
+            await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-5-always-off.png`) });
+
+          await pin.check();
+          await tab.waitForFunction(
+            () =>
+              document.querySelector<HTMLInputElement>('[data-context-mcp="wiki"] [data-mcp-pin] input')?.disabled ===
+              false,
+          );
+          expect(await pin.isChecked()).toBe(true);
+          await tab.waitForTimeout(300);
+          expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+          if (shotsDir !== '')
+            await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-6-always-on.png`) });
+        } finally {
+          await context.close();
+        }
+      });
+
+  for (const viewport of VIEWPORTS)
+    for (const theme of ['studio-light', 'studio-dark'] as const)
       it(`shows it, asks who, and says when (${viewport.name}, ${theme})`, async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },

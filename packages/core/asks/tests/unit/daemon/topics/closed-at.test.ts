@@ -1,0 +1,86 @@
+/**
+ * WHEN AN AGENDA ENDED (`closedAt`, Work E16): a summary says when its agenda was raised (`at`, unchanged everywhere) and, once it has
+ * ended, when (`closedAt`), on the topic read and on a page of the closed list alike. The topic page's Log orders an ended agenda by it.
+ * An agenda still open has none. ONE counting clock serves Asks and the topics, so the instants order as real ones would.
+ */
+
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { topicRoutes } from '../../../../daemon/lib/routes/topic-routes.ts';
+import { TopicsService } from '../../../../daemon/lib/topics/service.ts';
+import { type AsksRig, asksRig } from '../../../support/daemon/asks-db-rig.ts';
+import { agentIn, human, jsonBody, routeDispatcher } from '../routes/support.ts';
+
+const LEAD = 'f-lead';
+let rig: AsksRig;
+let call: ReturnType<typeof routeDispatcher>;
+let tick = 0;
+const clock = (): string => {
+  tick += 1;
+  return new Date(Date.parse('2026-12-08T12:00:00.000Z') + tick * 1_000).toISOString();
+};
+
+beforeAll(async () => {
+  rig = await asksRig({ now: clock });
+  const topics = new TopicsService({
+    store: rig.store(),
+    asks: rig.service(),
+    clock: { now: clock },
+    publish: { changed: payload => void rig.published.changed.push(payload) },
+    activity: ((key: string) => (key === 'loops' ? { active: async () => [] } : 'unavailable')) as never,
+  });
+  call = routeDispatcher(topicRoutes(topics));
+});
+afterAll(async () => await rig.dispose());
+
+const send = async (method: string, path: string, who: unknown, body?: unknown) =>
+  await call({
+    method,
+    path: path.split('?')[0] as string,
+    query: [...new URLSearchParams(path.split('?')[1] ?? '')],
+    headers: who as never,
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  });
+
+const TOPIC = { title: 'Release 5', premise: 'We ship 5.0.', context: '', tabs: [] };
+const agendaBody = (topic: string, whereWeAre = 'Waiting on you.') => ({
+  title: 'Spec ready',
+  topic,
+  premise: 'The spec is done.',
+  whereWeAre,
+  rounds: [{ action: { type: 'got-it' }, after: 'Closed.' }],
+  links: { tasks: [], artifacts: [] },
+});
+const make = async (path: string, body: unknown): Promise<{ id: string; etag: string }> => {
+  const made = await send('POST', path, agentIn(LEAD), body);
+  expect(made.status).toBe(200);
+  return jsonBody(made) as { id: string; etag: string };
+};
+// biome-ignore lint/suspicious/noExplicitAny: a test reads whatever JSON the route sent
+const readTopic = async (id: string) => jsonBody(await send('GET', `/v1/topics/${id}`, human)) as any;
+
+describe('when an agenda ended', () => {
+  test('an answered agenda carries its closing time beside its raised time, on the topic read and on the closed list; an open one has none', async () => {
+    const topic = await make('/v1/topics', { topic: TOPIC });
+    const ended = await make('/v1/agendas', { agenda: agendaBody(topic.id) });
+    const open = await make('/v1/agendas', { agenda: agendaBody(topic.id, 'Still waiting.') });
+    const done = await send('POST', `/v1/agendas/${ended.id}/answer`, human, {
+      etag: ended.etag,
+      reply: { type: 'got-it' },
+    });
+    expect(done.status).toBe(200);
+
+    const read = await readTopic(topic.id);
+    const first = read.agendas.find((each: { id: string }) => each.id === ended.id);
+    const second = read.agendas.find((each: { id: string }) => each.id === open.id);
+    expect(Date.parse(first.closedAt)).toBeGreaterThan(Date.parse(first.at));
+    expect(second.closedAt).toBeUndefined();
+    expect(second.at).toBeDefined();
+
+    const listed = jsonBody(await send('GET', `/v1/agendas?topic=${topic.id}&state=closed`, human)) as {
+      agendas: { id: string; at: string; closedAt?: string }[];
+    };
+    expect(listed.agendas.map(each => each.id)).toEqual([ended.id]);
+    expect(listed.agendas[0]?.closedAt).toBe(first.closedAt);
+    expect(listed.agendas[0]?.at).toBe(first.at);
+  });
+});

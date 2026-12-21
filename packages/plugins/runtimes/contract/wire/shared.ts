@@ -165,15 +165,8 @@ const linkOrigin = registryOrigin.omit({ registryId: true, registryName: true })
   kind: z.enum(['skill', 'mcp']),
 });
 
-/** Missing tags in stored setups identify the original registry case. No Registry import crosses this boundary. */
-export const RegistryProvenanceSchema = z.preprocess(
-  value => {
-    if (typeof value === 'object' && value !== null && !Array.isArray(value) && !('source' in value))
-      return { ...value, source: 'registry' };
-    return value;
-  },
-  z.discriminatedUnion('source', [registryOrigin, publicOrigin, linkOrigin]),
-);
+/** Where an installed item came from. No Registry import crosses this boundary. */
+export const RegistryProvenanceSchema = z.discriminatedUnion('source', [registryOrigin, publicOrigin, linkOrigin]);
 export type RegistryProvenance = z.infer<typeof RegistryProvenanceSchema>;
 
 // ─── Vault ───────────────────────────────────────────────────────────────────────────────────────────────────────

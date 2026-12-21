@@ -2,13 +2,27 @@
  * Where Claude keeps a conversation's transcript, and what a conversation id may be. Pure.
  */
 import { describe, expect, it } from 'bun:test';
-import { claudeTranscriptPath, isConversationId } from '../../../daemon/lib/harness/claude-path.ts';
+import { claudeTranscriptPath, isConversationId, isProjectFolder } from '../../../daemon/lib/harness/claude-path.ts';
 
 describe('claudeTranscriptPath', () => {
   it('encodes every character of the folder that is not a letter or a digit as a dash', () => {
     expect(claudeTranscriptPath('/placeholder/work.dir/my_app', 'abc-123')).toBe(
       'projects/-placeholder-work-dir-my-app/abc-123.jsonl',
     );
+  });
+});
+
+describe('the project folder Claude really keyed a conversation by', () => {
+  it('is used in place of the spelling of the launch folder, and a value that is not one plain name is ignored', () => {
+    expect(claudeTranscriptPath('/work/app', 'abc', '-real-app')).toBe('projects/-real-app/abc.jsonl');
+    for (const bad of [undefined, 7, '', '../up', 'a/b', 'a b', 'x'.repeat(257)])
+      expect(claudeTranscriptPath('/work/app', 'abc', bad)).toBe('projects/-work-app/abc.jsonl');
+  });
+
+  it('is one plain name: dashes, letters and digits', () => {
+    expect(isProjectFolder('-real-app-2')).toBe(true);
+    expect(isProjectFolder('x'.repeat(256))).toBe(true);
+    expect(isProjectFolder('real.app')).toBe(false);
   });
 });
 

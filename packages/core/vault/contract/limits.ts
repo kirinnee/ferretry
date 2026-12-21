@@ -1,5 +1,6 @@
 import { defineConfig } from '@ferretry/kernel/contract';
 import { z } from 'zod';
+import { parseScopedKey, ScopeIdSchema, type SecretScope, SecretScopeSchema } from './secret-scopes.ts';
 import { type SecretName, SecretNameSchema } from './secrets.ts';
 
 /**
@@ -8,6 +9,12 @@ import { type SecretName, SecretNameSchema } from './secrets.ts';
  *
  *     hosts: [api.groq.com]
  *     programs: [curl]
+ *
+ * LIMITS BELONG TO THE RESOLVED SECRET (docs/secrets.md › Scopes). A name resolves to ONE scoped secret for a caller
+ * (`resolveSecret`: ferret, then project, then machine), and that secret's own limits are the ones that hold, never a
+ * wider same-named secret's that it hides. A machine secret's file is `<NAME>.yaml` as it always was; a project's or a
+ * ferret's is `project.<id>.<NAME>.yaml` / `ferret.<id>.<NAME>.yaml` (the stored key with its colons as dots: an id has
+ * none, so the spelling is one-to-one). A limits file never changes which secret a name resolves to.
  *
  * EMPTY MEANS ANY. A secret with no file, or a file with an empty list, is limited on that axis by nothing, exactly as
  * every secret was before this existed.
@@ -75,10 +82,42 @@ export function limitsLoosen(
   return widened;
 }
 
+/** The file a stored key's limits live in, without `.yaml`: the machine's plain name, or the scoped key with dots for colons. */
+export const limitsFileName = (key: string): string => key.replaceAll(':', '.');
+
+/** The stored key of a listing row (or a limits view): the plain name for the machine, the scoped key for the others. */
+export const keyOfRow = (row: {
+  readonly name: string;
+  readonly scope?: string | undefined;
+  readonly scopeId?: string | undefined;
+}): string =>
+  row.scope === undefined || row.scope === 'machine' || row.scopeId === undefined
+    ? row.name
+    : `${row.scope}:${row.scopeId}:${row.name}`;
+
+/** The `{name, scope?, scopeId?}` a stored key shows as (the machine's has no scope fields). */
+export function rowOfKey(key: string): {
+  readonly name: SecretName;
+  readonly scope?: SecretScope;
+  readonly scopeId?: string;
+} {
+  const parsed = parseScopedKey(key);
+  if (parsed === undefined || parsed.target.scope === 'machine') return { name: key };
+  return { name: parsed.name, scope: parsed.target.scope, scopeId: parsed.target.id };
+}
+
+/** How a stored key reads in a sentence and a log: the name, and which project or ferret it is when it is not the machine's. */
+export function secretLabel(key: string): string {
+  const parsed = parseScopedKey(key);
+  return parsed === undefined || parsed.target.scope === 'machine'
+    ? key
+    : `${parsed.name} (${parsed.target.scope} ${parsed.target.id})`;
+}
+
 /** `config/vault-limits/<NAME>.yaml`. Axis `configure`: a remote editor needs the secrets-configure grant. */
 export const VaultLimitsFile = defineConfig({
   collection: 'vault-limits',
-  name: /^[A-Z][A-Z0-9_]{0,63}$/u,
+  name: /^(?:(?:project|ferret)\.[A-Za-z0-9][A-Za-z0-9_-]{0,63}\.)?[A-Z][A-Z0-9_]{0,63}$/u,
   schema: SecretLimitsSchema,
   axis: 'configure',
   // The def's judge sees one file, and a file is named for its secret; the collection's name is not passed, so the
@@ -100,18 +139,18 @@ export function programPermitted(limits: SecretLimits, provenPath: string): bool
 }
 
 /** The sentence for a host refusal: the secret, the host and the rule, never a value. */
-export const hostRefusal = (name: SecretName, host: string, limits: SecretLimits): string =>
-  `${name} may only be sent to ${limits.hosts.join(', ')}; ${host} is not one of them (the secret's host limit)`;
+export const hostRefusal = (key: string, host: string, limits: SecretLimits): string =>
+  `${secretLabel(key)} may only be sent to ${limits.hosts.join(', ')}; ${host} is not one of them (the secret's host limit)`;
 
 /** The sentence for a program refusal: the secret, the program and the rule, never a value. */
-export const programRefusal = (name: SecretName, program: string, limits: SecretLimits): string =>
-  `${name} may only be given to ${limits.programs.join(', ')}; ${program.slice(0, 120)} is not one of them (the secret's program limit)`;
+export const programRefusal = (key: string, program: string, limits: SecretLimits): string =>
+  `${secretLabel(key)} may only be given to ${limits.programs.join(', ')}; ${program.slice(0, 120)} is not one of them (the secret's program limit)`;
 
 /** The sentence when the limits cannot be read, or a program cannot be proven: the secret is refused, and why. */
-export const limitsUnreadable = (name: SecretName): string =>
-  `${name}'s limits file cannot be read, so ${name} is refused until it is fixed (config/vault-limits/${name}.yaml)`;
-export const programUnproven = (name: SecretName, program: string): string =>
-  `${name} has a program limit and ${program.slice(0, 120)} could not be proven to be an installed, root-owned program, so it is refused (the secret's program limit)`;
+export const limitsUnreadable = (key: string): string =>
+  `${secretLabel(key)}'s limits file cannot be read, so ${secretLabel(key)} is refused until it is fixed (config/vault-limits/${limitsFileName(key)}.yaml)`;
+export const programUnproven = (key: string, program: string): string =>
+  `${secretLabel(key)} has a program limit and ${program.slice(0, 120)} could not be proven to be an installed, root-owned program, so it is refused (the secret's program limit)`;
 
 // ─── suggesting ───────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -143,6 +182,9 @@ export type PutSecretLimitsBody = z.infer<typeof PutSecretLimitsBodySchema>;
 /** One secret's limits as the listing and the editor show them. */
 export const SecretLimitsViewSchema = z.strictObject({
   name: SecretNameSchema,
+  /** Where the secret applies; absent means the machine (the same fields a listing row carries). */
+  scope: SecretScopeSchema.optional(),
+  scopeId: ScopeIdSchema.optional(),
   hosts: z.array(z.string()).readonly(),
   programs: z.array(z.string()).readonly(),
   /** Hosts the name suggests, when none are set. Only ever offered to the owner. */
@@ -157,6 +199,8 @@ export type SecretLimitsView = z.infer<typeof SecretLimitsViewSchema>;
 /** What `PUT …/limits` answers: the limits now in effect, and whether a widening is waiting for the owner. */
 export const SecretLimitsResultSchema = z.strictObject({
   name: SecretNameSchema,
+  scope: SecretScopeSchema.optional(),
+  scopeId: ScopeIdSchema.optional(),
   hosts: z.array(z.string()).readonly(),
   programs: z.array(z.string()).readonly(),
   /** Sentences naming what the owner must still confirm; empty when everything asked is in effect. */

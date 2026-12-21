@@ -1,5 +1,6 @@
 import {
-  combinedDelivery,
+  deliveryText,
+  ledgerBatchOf,
   type PeerMessageLabel,
   type QueueAuthor,
   type SendCancelEffect,
@@ -100,7 +101,7 @@ export interface SessionSendPorts {
 interface SendPart {
   /** The queued message's own id. */
   readonly queueId: string;
-  /** The sending ferret's session. */
+  /** The sending ferret's session; empty for the owner's own message, which has no sender and no banner. */
   readonly senderReference: string;
   /** The message as its sender wrote it, without a banner. */
   readonly text: string;
@@ -1575,9 +1576,7 @@ export class SessionSendService {
         : { attachmentIds: [...request.attachmentIds] }),
       ...(request.replyExpected === true ? { replyExpected: true } : {}),
       ...this.attribution(sender),
-      ...(request.parts === undefined || request.parts.length < 2
-        ? {}
-        : { batch: request.parts.map(part => ({ queueId: part.queueId, from: part.senderReference })) }),
+      ...ledgerBatchOf(request.parts),
     });
     if (!accepted.created) return accepted;
     try {
@@ -1667,8 +1666,10 @@ export class SessionSendService {
   ): Promise<string> {
     if (parties !== undefined) {
       const recipient = await this.ports.repository.read(request.id).catch(() => undefined);
-      return combinedDelivery(
+      return deliveryText(
         parties.map(({ part, sender: from }) => {
+          // The owner's own part (no sender reference) carries no banner.
+          if (part.senderReference === '') return { body: sendPayload(part.text) };
           // A sender that can no longer be resolved is still named by the reference it sent under.
           const who = from ?? { id: part.senderReference as SessionId };
           const kind = peerMessageKind(recipient, who.id, part.replyExpected);
@@ -1691,7 +1692,10 @@ export class SessionSendService {
     return await Promise.all(
       parts.map(async part => ({
         part,
-        sender: await this.ports.repository.resolveSender(part.senderReference).catch(() => undefined),
+        sender:
+          part.senderReference === ''
+            ? undefined
+            : await this.ports.repository.resolveSender(part.senderReference).catch(() => undefined),
       })),
     );
   }

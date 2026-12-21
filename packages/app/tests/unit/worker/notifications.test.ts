@@ -289,7 +289,7 @@ describe('openInWindow', () => {
 
 describe('notificationWindow', () => {
   it('reuses an open app window the worker does not control, never a sign-in popup or another site', () => {
-    const popup = { url: `${ORIGIN}/oauth/mcp-callback.html?code=x` };
+    const popup = { url: `${ORIGIN}/oauth/mcp-callback/0123456789abcdef?code=x` };
     const scope = { url: `${ORIGIN}/push/sha256%3Awork/` };
     const foreign = { url: 'https://evil.test/d/x' };
     const app = { url: `${ORIGIN}/d/sha256%3Awork/session/s1` };

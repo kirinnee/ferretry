@@ -900,3 +900,49 @@ describe('a plugin that declares createSecrets may create a secret and never rep
     expect([outcome, bad]).toHaveLength(2);
   });
 });
+
+/** A stored key (`project:<id>:NAME`) is never a name: the machine-name plugin ports refuse it before they open or create anything. */
+describe('a plugin port never takes a stored scoped key as a name', () => {
+  const SCOPED = 'project:shop-1:GROQ_API_KEY' as SecretName;
+
+  async function withScoped(permissions: Permissions) {
+    const made = await world({ runtimes: { ...permissions, network: ['api.groq.test'] } });
+    const stored = await made.host.request('POST', '/v1/secrets', {
+      body: { name: 'GROQ_API_KEY', value: 'project-value-0123456789', target: { scope: 'project', id: 'shop-1' } },
+    });
+    expect(stored.status).toBe(200);
+    return made;
+  }
+
+  test('createSecrets: putNew with a stored key throws and creates and records nothing', async () => {
+    const { of, host } = await withScoped(IMPORTING);
+    const before = JSON.parse((await host.request('GET', '/v1/secrets')).body as string).secrets.length;
+
+    await expect(
+      of('runtimes').putNew?.('project:shop-1:NEW_KEY' as SecretName, 'sk-ant-imported-0123'),
+    ).rejects.toThrow(/may not write/u);
+    await expect(of('runtimes').putNew?.('ferret:f1:NEW_KEY' as SecretName, 'sk-ant-imported-0123')).rejects.toThrow(
+      /may not write/u,
+    );
+
+    const after = JSON.parse((await host.request('GET', '/v1/secrets')).body as string).secrets.length;
+    expect(after).toBe(before);
+  });
+
+  test('filedSame and fetchMinted refuse a stored key before the store is opened', async () => {
+    const { of, reached } = await withScoped(IMPORTING);
+    const exchange = { method: 'GET' as const, url: 'https://api.groq.test/v1', headers: {} };
+
+    expect(await of('runtimes').filedSame?.(SCOPED, 'project-value-0123456789')).toBe(false);
+    expect(await of('runtimes').fetchMinted?.(SCOPED, exchange)).toEqual({ kind: 'refused' });
+    expect(reached).toEqual([]);
+  });
+
+  test('a core caller’s putNew refuses a stored key too', async () => {
+    const { core } = await world({});
+
+    await expect(core.putNew?.('project:shop-1:NEW_KEY' as SecretName, 'sk-ant-imported-0123')).rejects.toThrow(
+      /not a secret name/u,
+    );
+  });
+});

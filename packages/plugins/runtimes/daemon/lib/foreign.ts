@@ -5,6 +5,7 @@
  */
 import { createHash } from 'node:crypto';
 import { type SecretName, SecretNameSchema } from '@ferretry/core-vault/contract';
+import { mcpServerAddress } from '@ferretry/std';
 import { CloneableSecretNameSchema } from '../../contract/index.ts';
 
 // ─── hashing (GAP(mcp): `sha256Hex` was in today's `mcp-oauth.ts`; Node's hash gives the same digest) ──────────────
@@ -30,14 +31,6 @@ export const CarriableSecretNameSchema = CloneableSecretNameSchema.refine(
   'a sign-in is not copied',
 );
 
-/** The server address, canonical: no fragment, no trailing slash on a bare path. */
-function mcpOAuthServerKey(serverUrl: string): string {
-  const url = new URL(serverUrl);
-  url.hash = '';
-  const text = url.toString();
-  return url.search === '' && url.pathname !== '/' ? text.replace(/\/+$/u, '') : text;
-}
-
 /** The longest stem a component name contributes to a secret name. */
 const NAME_STEM_LENGTH = 16;
 
@@ -61,7 +54,7 @@ export function mcpOAuthSecretNames(component: string, serverUrl: string): McpOA
     .replace(/^_+|_+$/gu, '')
     .slice(0, NAME_STEM_LENGTH)
     .replace(/_+$/u, '');
-  const binding = sha256Hex(`${component}\n${mcpOAuthServerKey(serverUrl)}`)
+  const binding = sha256Hex(`${component}\n${mcpServerAddress(serverUrl)}`)
     .slice(0, 16)
     .toUpperCase();
   const base = `MCP_${stem === '' ? '' : `${stem}_`}${binding}`;

@@ -14,12 +14,13 @@ import manifest from '../manifest.ts';
 import { FetchGithubHttp } from './adapters/github-http.ts';
 import { gitAccountRoutes } from './routes.ts';
 import { gitAccountsProvides } from './provides.ts';
-import { psAgentProcesses } from './adapters/agent-processes.ts';
 import { rootGhShimFolder, rootRunFolder } from './adapters/run-folder.ts';
 import { accountLaunchParts } from './features/launch/parts.ts';
 import { GpgSigners } from './features/gpg-keys/signer.ts';
 import { GpgKeyService } from './features/gpg-keys/service.ts';
-import { AgentSupervisor, type RunFolder } from './features/ssh-keys/agents.ts';
+import { BorrowedAgents, gitAgentPolicy } from './lib/key-agents.ts';
+import type { RunFolder } from '@ferretry/plugin-accounts/contract';
+import { psAgentProcesses } from './adapters/agent-processes.ts';
 import type { AgentProcessTable } from './features/ssh-keys/sweep.ts';
 import { GhRunner } from './features/gh-run/gh-runner.ts';
 import { ghLocator } from './lib/gh-locator.ts';
@@ -62,7 +63,7 @@ export interface GitAccountsOverrides {
 export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
   return implementDaemon(manifest, {
     build: ({ needs, uses, kernel, hooks }) => {
-      const { projects, ferrets, pulls, asks, board, loops } = uses;
+      const { projects, ferrets, pulls, asks, board, loops, sshAgents } = uses;
       const locks = new AccountLocks();
       const book = new AccountBook(
         kernel.state,
@@ -111,18 +112,18 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         curl: programLocator({ name: 'curl', trustedWith: 'a signing payload' }, locatorPorts),
       });
       // A daemon that died uncleanly left its agents running: the first start (and the warm below) ends this daemon's own.
-      const agents = new AgentSupervisor(
-        kernel.spawn,
-        runFolder,
-        kernel.clock,
-        kernel.log,
-        async name => (await sshPrograms[name]()).program,
-        {
-          table: overrides.agentProcesses ?? psAgentProcesses(kernel.spawn),
-          uid: process.getuid?.() ?? -1,
-          self: process.pid,
-        },
-      );
+      const agents = new BorrowedAgents({
+        lend: () => sshAgents.current(),
+        spawn: kernel.spawn,
+        clock: kernel.clock,
+        log: kernel.log,
+        folder: runFolder,
+        programs: async name => (await sshPrograms[name]()).program,
+        policy: gitAgentPolicy,
+        processes: overrides.agentProcesses ?? psAgentProcesses(kernel.spawn),
+        uid: process.getuid?.() ?? -1,
+        self: process.pid,
+      });
       kernel.lifecycle.onStop(() => agents.stopAll());
       kernel.lifecycle.onStop(() => gnupg.stopAll());
       // Bind the canonical system-managed client, never a pane-writable executable found on PATH.

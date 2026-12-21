@@ -31,7 +31,8 @@ const ferret = (text: string, id = 'a1'): PickerRow => ({ id, kind: 'assistant',
 
 interface Page {
   readonly rows: readonly PickerRow[];
-  readonly turn: 'working' | 'your-turn';
+  readonly turn: 'working' | 'your-turn' | 'needs-input';
+  readonly question?: { readonly questions: readonly { readonly question: string }[] };
   readonly at: number;
   readonly active?: boolean;
 }
@@ -42,21 +43,26 @@ function realSink() {
   const dropped: number[] = [];
   let next = 0;
   const pending: number[] = [];
+  const ticks: (() => void)[] = [];
+  const stream = {
+    speak: (text: string) => {
+      const id = next++;
+      spoken.push({ id, text });
+      pending.push(id);
+      return [{ id, text }];
+    },
+    drop: (ids: readonly number[]) => void dropped.push(...ids),
+    hush: () => void pending.splice(0),
+    interrupt: () => void pending.splice(0),
+  };
   const deps = {
-    stream: () => ({
-      speak: (text: string) => {
-        const id = next++;
-        spoken.push({ id, text });
-        pending.push(id);
-        return [{ id, text }];
-      },
-      drop: (ids: readonly number[]) => void dropped.push(...ids),
-      hush: () => void pending.splice(0),
-      interrupt: () => void pending.splice(0),
-    }),
+    stream: () => stream,
     replyState: () => 'ready' as const,
     player: { remainingMs: () => 0 },
-    every: () => () => undefined,
+    every: (tick: () => void) => {
+      ticks.push(tick);
+      return () => void ticks.splice(ticks.indexOf(tick), 1);
+    },
   };
   const live = createLiveLines(deps);
   const speaker = createMachineSpeaker(deps);
@@ -66,6 +72,8 @@ function realSink() {
     pending,
     spoken,
     dropped,
+    /** One beat of the machine speaker's clock (it feeds the next lines and ends a finished reading). */
+    tick: () => void [...ticks].forEach(tick => void tick()),
     /** A line's sound as the stream reports it. */
     heard: (id: number, event: SpeechLineEvent['event'], code?: string) => {
       if (event !== 'started' && pending.includes(id)) pending.splice(pending.indexOf(id), 1);
@@ -114,7 +122,7 @@ function rig(options: { attachMachine?: boolean; sink?: 'takes' | 'refuses' | 'n
       unsaid: lines.unsaid,
       turn: page.turn,
       turnStateAt: iso(page.at),
-      question: null,
+      question: page.question ?? null,
       sends: [],
     } satisfies AutoReadInput);
     return null;
@@ -182,8 +190,63 @@ test('sequential live failures do not hush the first machine fallback', async ()
   expect(r.machine.spoken.at(-1)?.text).toBe('Do not deploy.');
 
   await interact(() => r.machine.heard(1, 'failed', 'reply_voice_absent'));
+  await interact(() => r.machine.tick());
   await settle();
-  const queued = r.machine.spoken.filter(line => r.machine.pending.includes(line.id));
-  expect(queued.map(line => line.text).join(' ')).toContain('Do not deploy');
-  expect(r.machine.spoken.at(-1)?.text).toBe('The database check failed.');
+  // The reading goes on from the first unheard block: the first fallback is not said again, the second failure's line follows it
+  // (review 4015, round 2: nothing already submitted to the machine is submitted twice).
+  expect(r.machine.spoken.map(line => line.text)).toEqual([
+    'Do not deploy.',
+    'The database check failed.',
+    'Do not deploy.',
+    'The database check failed.',
+  ]);
+  expect(r.machine.pending).toEqual([2, 3]);
+});
+
+test('a reply with no <voice> block is never spoken in voice mode: not by the live lines, not by the reading at the turn end (review 4015, round 1)', async () => {
+  const r = rig({ sink: 'real', attachMachine: true });
+  mounted = await mount(r.tree(START));
+  const ask = person('u1');
+  const result = ferret('Everything is fine. The build passed and nothing else needs your attention.');
+  await mounted.render(r.tree({ rows: [person('u0'), ask, result], turn: 'working', at: 1_000 }));
+  await mounted.render(r.tree({ rows: [person('u0'), ask, result], turn: 'your-turn', at: 10_000 }));
+  await settle();
+  expect(r.synth.spoken).toHaveLength(0);
+  expect(r.machine.spoken).toHaveLength(0);
+});
+
+test('a question the ferret waits on is spoken in voice mode only when it is inside a <voice> block (review 4015, round 1)', async () => {
+  const r = rig({ sink: 'real', attachMachine: true });
+  mounted = await mount(r.tree(START));
+  const ask = person('u1');
+  const asking = ferret('Which branch should I deploy?');
+  const question = { questions: [{ question: 'Which branch should I deploy?' }] };
+  await mounted.render(r.tree({ rows: [person('u0'), ask, asking], turn: 'working', at: 1_000 }));
+  await mounted.render(r.tree({ rows: [person('u0'), ask, asking], turn: 'needs-input', at: 10_000, question }));
+  await settle();
+  expect(r.synth.spoken).toHaveLength(0);
+  expect(r.machine.spoken).toHaveLength(0);
+});
+
+test('recovering a block of reply B while B waits behind reply A never hushes A and says B once (review 4015, round 1)', async () => {
+  const r = rig({ sink: 'real', attachMachine: true });
+  mounted = await mount(r.tree(START));
+  // Reply A is being said by the machine voice; reply B's reading waits behind it.
+  await interact(() => r.controller.read('a', '<voice>First reply.</voice>'));
+  await interact(() => r.machine.heard(0, 'started'));
+  await interact(() => r.controller.read('b', '<voice>Second reply, one.</voice>'));
+  // A line of B failed elsewhere: B is asked for again with everything of B still owed (the hook's `restarts` for an unfinished reading).
+  await interact(() =>
+    r.controller.read('b', '<voice>Second reply, one.</voice>\n\n<voice>Second reply, two.</voice>', {
+      restarts: true,
+    }),
+  );
+  expect(r.machine.dropped).toEqual([]);
+  expect(r.machine.pending).toEqual([0]);
+  for (const id of [0, 1, 2]) {
+    await interact(() => r.machine.heard(id, 'started'));
+    await interact(() => r.machine.heard(id, 'finished'));
+    await interact(() => r.machine.tick());
+  }
+  expect(r.machine.spoken.map(line => line.text)).toEqual(['First reply.', 'Second reply, one.', 'Second reply, two.']);
 });

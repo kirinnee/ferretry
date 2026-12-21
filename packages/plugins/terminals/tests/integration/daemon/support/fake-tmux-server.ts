@@ -167,6 +167,14 @@ export class FakeTmuxServer implements TmuxCommandPort {
       return result('');
     }
     const key = String(argv.at(-1));
+    // Claude's send-now chord: one send-keys of `C-x C-s` submits what the composer holds and cuts the running turn.
+    if (argv.length === 5 && argv[3] === 'C-x' && key === 'C-s' && this.modal === undefined) {
+      if (this.composer.length > 0) {
+        this.submitted.push(this.pastedPayloads.get(this.composer) ?? this.composer.trim());
+        this.composer = '';
+      }
+      return result('');
+    }
     if (this.modal !== undefined) {
       // Arrow keys move within the modal; Enter is what answers it.
       if (key === 'Enter' && this.modalsToClear > 0) {
