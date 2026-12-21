@@ -204,6 +204,53 @@ describe('what the runner reads of a task', () => {
   });
 });
 
+describe('the pull requests the runner reads of a task', () => {
+  const link = (url: string, over: object = {}) => ({
+    url,
+    repo: /github\.com\/([^/]+\/[^/]+)\//u.exec(url)?.[1],
+    state: 'open',
+    headRefName: 'work/x',
+    mergedAt: null,
+    ...over,
+  });
+  const view = (prs: object[]) => ({
+    id: 'F12',
+    projectId: 'unfiled',
+    owner: 'fy-lead',
+    links: { prs },
+    work: { kind: 'make', stage: 'work', spec: { version: 2, bytes: 3, markdown: 'abc' } },
+  });
+
+  test('every live PR is handed over with its repository and branch, none is chosen here', () => {
+    const read = factsOf(
+      view([
+        link('https://github.com/o/other/pull/8', { specVersion: 2 }),
+        link('https://github.com/o/r/pull/9', { specVersion: 2, changesRevision: 'a'.repeat(40) }),
+      ]) as never,
+    );
+    expect(read.prs).toEqual([
+      {
+        url: 'https://github.com/o/other/pull/8',
+        repo: 'o/other',
+        state: 'open',
+        headRef: 'work/x',
+        revision: undefined,
+      },
+      { url: 'https://github.com/o/r/pull/9', repo: 'o/r', state: 'open', headRef: 'work/x', revision: 'a'.repeat(40) },
+    ]);
+  });
+
+  test('a PR of a replaced spec version is history, not one of them', () => {
+    const read = factsOf(
+      view([
+        link('https://github.com/o/r/pull/3', { specVersion: 1 }),
+        link('https://github.com/o/r/pull/9', { specVersion: 2 }),
+      ]) as never,
+    );
+    expect(read.prs.map(each => each.url)).toEqual(['https://github.com/o/r/pull/9']);
+  });
+});
+
 describe('two reviewers are of different makers (GPT 12: the model’s maker rule)', () => {
   const high = { size: 'medium' as const, risk: 'high' as const };
   const start = async (reviewers: string[], setup?: (fakes: Awaited<ReturnType<typeof rig>>['fakes']) => void) => {

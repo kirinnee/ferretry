@@ -39,6 +39,8 @@ const OutboxMessageSchema = z.discriminatedUnion('type', [
     spec: z.string().min(1),
     unverified: z.number().int().min(0),
     pr: z.string().nullable(),
+    /** How many live PRs the task held when there was none to name (absent or 0: it held none): the notice says which it is. */
+    prLinks: z.number().int().min(0).optional(),
   }),
   // A breaker trip (E11): the Board's stage move, the owner's Inbox item with the four choices, then the lead's note and wake.
   z.strictObject({

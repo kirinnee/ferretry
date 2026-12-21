@@ -1,7 +1,8 @@
 /**
  * WHEN AN AGENDA ENDED (`closedAt`, Work E16): a summary says when its agenda was raised (`at`, unchanged everywhere) and, once it has
  * ended, when (`closedAt`), on the topic read and on a page of the closed list alike. The topic page's Log orders an ended agenda by it.
- * An agenda still open has none. ONE counting clock serves Asks and the topics, so the instants order as real ones would.
+ * An agenda still open has none. HOW it ended without an answer (`closeReason`: approved, refused, withdrawn…) rides beside it, so the Log can word an
+ * approved spec's agenda "approved" and not "dismissed" (Asks keeps a closed-by-its-writer agenda in the `dismissed` state). ONE counting clock serves Asks and the topics, so the instants order as real ones would.
  */
 
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
@@ -82,5 +83,62 @@ describe('when an agenda ended', () => {
     expect(listed.agendas.map(each => each.id)).toEqual([ended.id]);
     expect(listed.agendas[0]?.closedAt).toBe(first.closedAt);
     expect(listed.agendas[0]?.at).toBe(first.at);
+  });
+
+  test('an agenda its writer closed carries the reason it was closed with (approved, refused, withdrawn), on the topic read and the closed list; an answered one carries none', async () => {
+    const topic = await make('/v1/topics', { topic: TOPIC });
+    const approved = await make('/v1/agendas', { agenda: agendaBody(topic.id, 'Approved.') });
+    const refused = await make('/v1/agendas', { agenda: agendaBody(topic.id, 'Refused.') });
+    const answered = await make('/v1/agendas', { agenda: agendaBody(topic.id, 'Answered.') });
+    const service = rig.service().view('asks');
+    await service.close(approved.id as never, { reason: 'approved' }, { requestId: 'close-approved', by: 'host' });
+    await service.close(refused.id as never, { reason: 'refused' }, { requestId: 'close-refused', by: 'host' });
+    await send('POST', `/v1/agendas/${answered.id}/answer`, human, { etag: answered.etag, reply: { type: 'got-it' } });
+
+    const read = await readTopic(topic.id);
+    const reasonOf = (id: string): string | undefined =>
+      read.agendas.find((each: { id: string }) => each.id === id).closeReason;
+    expect(reasonOf(approved.id)).toBe('approved');
+    expect(reasonOf(refused.id)).toBe('refused');
+    expect(reasonOf(answered.id)).toBeUndefined();
+
+    const listed = jsonBody(await send('GET', `/v1/agendas?topic=${topic.id}&state=closed`, human)) as {
+      agendas: { id: string; state: string; closeReason?: string }[];
+    };
+    expect(listed.agendas.find(each => each.id === approved.id)).toMatchObject({
+      state: 'dismissed',
+      closeReason: 'approved',
+    });
+    expect(listed.agendas.find(each => each.id === refused.id)?.closeReason).toBe('refused');
+  });
+
+  test('an agenda the owner ANSWERED gains how it came out, once, from its raiser; the answer and the time it ended stay', async () => {
+    const topic = await make('/v1/topics', { topic: TOPIC });
+    const asked = await make('/v1/agendas', { agenda: agendaBody(topic.id, 'Asked.') });
+    const other = await make('/v1/agendas', { agenda: agendaBody(topic.id, 'Other.') });
+    for (const each of [asked, other])
+      await send('POST', `/v1/agendas/${each.id}/answer`, human, { etag: each.etag, reply: { type: 'got-it' } });
+    const before = (await readTopic(topic.id)).agendas.find((each: { id: string }) => each.id === asked.id);
+    expect(before).toMatchObject({ state: 'answered' });
+    expect(before.closeReason).toBeUndefined();
+
+    const service = rig.service().view('asks');
+    const closeIt = async (id: string, reason: 'changes-asked' | 'not-now' | 'withdrawn', by: string) =>
+      await service.close(id as never, { reason }, { requestId: `settle-${id}-${reason}-${by}`, by });
+    // Not the raiser, not the owner: refused, and nothing is written.
+    await expect(closeIt(asked.id, 'changes-asked', 'f-stranger')).rejects.toThrow();
+    await closeIt(asked.id, 'changes-asked', LEAD);
+    // The first outcome stands: a second one, and one that is no outcome (a withdrawal of an answered ask), change nothing.
+    await closeIt(asked.id, 'not-now', LEAD);
+    await closeIt(other.id, 'withdrawn', LEAD);
+
+    const read = await readTopic(topic.id);
+    const asking = read.agendas.find((each: { id: string }) => each.id === asked.id);
+    expect(asking).toMatchObject({ state: 'answered', closeReason: 'changes-asked', closedAt: before.closedAt });
+    expect(read.agendas.find((each: { id: string }) => each.id === other.id)).toMatchObject({ state: 'answered' });
+    expect(read.agendas.find((each: { id: string }) => each.id === other.id).closeReason).toBeUndefined();
+    // Still the owner's answer, as ever.
+    const agenda = jsonBody(await send('GET', `/v1/agendas/${asked.id}`, human)) as { closedAs?: string };
+    expect(agenda.closedAs).toBe('answered');
   });
 });

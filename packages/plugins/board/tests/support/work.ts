@@ -77,10 +77,17 @@ export const workWorld = (
   };
   const prove = new ProveService(workPorts, board);
   // The asks a spec raises are only recorded: what the owner answers is the wiring's, tested there.
-  const raised: { approvals: SpecApprovalDraft[]; autonomy: AutonomyDraft[]; withdrawn: string[] } = {
+  const raised: {
+    approvals: SpecApprovalDraft[];
+    autonomy: AutonomyDraft[];
+    withdrawn: string[];
+    /** Every close with the words it was closed with (`approved`, `changes-asked`, `superseded`…), in order. */
+    closed: { entry: string; reason: string }[];
+  } = {
     approvals: [],
     autonomy: [],
     withdrawn: [],
+    closed: [],
   };
   let lost = false;
   const asks: SpecAsks = {
@@ -101,12 +108,13 @@ export const workWorld = (
         ? undefined
         : `A${String(raised.approvals.indexOf(draft) + 1)}`;
     },
-    withdraw: async entry => {
+    withdraw: async (entry, reason) => {
       if (options.firstWithdrawalLost === true && !lost) {
         lost = true;
         throw new Error('the process ended before the follow-up');
       }
       raised.withdrawn.push(entry);
+      raised.closed.push({ entry, reason });
     },
   };
   const standingMade: string[] = [];

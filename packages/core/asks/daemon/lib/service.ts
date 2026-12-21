@@ -44,6 +44,7 @@ import {
   type AsksApiV2,
   type CloseInput,
   CloseInputSchema,
+  OUTCOME_REASONS,
   type NoticeInput,
   type OwnerAction,
   OwnerActionSchema,
@@ -91,6 +92,7 @@ import {
   insertTabs,
   insertVersion,
   moveAsk,
+  settleAnswered,
   repointKey,
   replaceWording,
   deleteTabs,
@@ -565,6 +567,15 @@ export class AsksService {
       decide: async row => {
         // Reset on every attempt: a commit that lost to another writer is decided again from the row it now sees.
         if (only !== undefined) only.state.consumed = false;
+        // An agenda the owner answered gains how it came out (once): the answer and the time it ended are the owner's and stay.
+        if (
+          only === undefined &&
+          row.kind === 'agenda' &&
+          row.state === 'answered' &&
+          row.close_reason === null &&
+          OUTCOME_REASONS.includes(closing.reason)
+        )
+          return { statements: [settleAnswered(row.id, row.version, closing.reason)], changes: [mark(row.id)] };
         if (row.state !== 'open') return { statements: [] };
         if (only !== undefined && row.version !== only.revision) return { statements: [] };
         if (only !== undefined) only.state.consumed = true;

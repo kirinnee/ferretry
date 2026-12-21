@@ -3,7 +3,12 @@
  * agenda's action offers. Plain values in, plain values out: no read, no clock, no DOM.
  */
 
-import type { AgendaAction, AgendaReplyInput } from '@ferretry/core-asks/contract/v2';
+import {
+  type AgendaAction,
+  type AgendaReplyInput,
+  type ClosedCursor,
+  closedCursorOf,
+} from '@ferretry/core-asks/contract/v2';
 import type { AgendaSummaryRead, DecisionRanking } from './topic-read.ts';
 
 export const TOPIC_TABS = ['now', 'tasks', 'decisions', 'watches', 'log'] as const;
@@ -35,6 +40,23 @@ export const waitingAgendas = (agendas: readonly AgendaSummaryRead[]): readonly 
 
 /** When an ended agenda ended: its closing time (an event of the topic's Log), else the time it was raised. */
 export const endedAt = (agenda: AgendaSummaryRead): string => agenda.closedAt ?? agenda.at;
+
+/** How an agenda that closed without an answer reads in the Log: the word its writer closed it with, so an approved spec says "approved", never "dismissed". */
+const CLOSED_WORDS: Readonly<Record<string, string>> = {
+  approved: 'approved',
+  refused: 'refused',
+  'changes-asked': 'changes asked',
+  'not-now': 'not now',
+  withdrawn: 'withdrawn',
+  superseded: 'replaced',
+  'source-gone': 'no longer needed',
+  expired: 'expired',
+  dismissed: 'dismissed',
+};
+
+/** How an ended agenda ended, in words: an answered one says so; one closed without an answer names the reason it was closed with. */
+export const endedWords = (agenda: AgendaSummaryRead): string =>
+  agenda.closeReason === undefined ? agenda.state : (CLOSED_WORDS[agenda.closeReason] ?? agenda.state);
 
 /** The agendas that ended (answered, dismissed, archived), newest first. A parked one has not ended: it comes back to Decisions when its time does. */
 export const endedAgendas = (agendas: readonly AgendaSummaryRead[]): readonly AgendaSummaryRead[] =>
@@ -136,3 +158,6 @@ export const openCursor = (agendas: readonly AgendaSummaryRead[], topic: string)
  * `POST /v1/agendas/:id/answer` is for agendas of the new kind and answers 404 for it.
  */
 export const isOldAsk = (agenda: AgendaSummaryRead, topic: string): boolean => agenda.id === topic;
+
+/** The place of an ended agenda in the closed list the Log shows (when it ended, then its id): what Asks pages the list by. */
+export const closedPlace = (agenda: AgendaSummaryRead): ClosedCursor => closedCursorOf(endedAt(agenda), agenda.id);
