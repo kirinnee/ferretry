@@ -62,7 +62,9 @@ test('a pane that is not alive answers gone and never asks confirm', async () =>
 });
 
 test('a pane id another ferret now holds is gone for this ferret and is left running', async () => {
-  const { f, host } = survivorFixture();
+  const { f, handle, host } = survivorFixture();
+  // This ferret's own pane is gone (its session is proven absent); the id now names another ferret's live pane.
+  await f.runner.stop(handle, 'now');
   const other = f.runner.adoptable(ferretId('oak') as FerretId);
   const outcome = await endSurvivor(host(), f.id, other, 'why', async () => {
     throw new Error('must not be asked');
@@ -160,5 +162,96 @@ test('through the port, only the Warden ends a survivor, and a bad launch or con
     ).rejects.toBeInstanceOf(ApiError);
   expect(await f.runner.alive(handle)).toBe(true);
   expect(await port.endSurvivor(f.id, handle, 'why', async () => true)).toBe('stopped');
+  expect(await f.runner.alive(handle)).toBe(false);
+});
+
+test('a pane that is not alive and not PROVEN gone is unknown: nothing is asked and nothing touched', async () => {
+  const { f, handle, host, journal } = survivorFixture();
+  const other = f.runner.adoptable(ferretId('oak') as FerretId);
+  f.runner.goneAnswer = false;
+  const confirm = async (): Promise<boolean> => {
+    throw new Error('must not be asked');
+  };
+  expect(await endSurvivor(host(), f.id, other, 'why', confirm)).toBe('unknown');
+  f.runner.goneAnswer = 'throw';
+  expect(await endSurvivor(host(), f.id, other, 'why', confirm)).toBe('unknown');
+  const unprovable = { alive: async () => false } as unknown as Runner;
+  expect(await endSurvivor(host({ runner: () => unprovable }), f.id, handle, 'why', confirm)).toBe('unknown');
+  expect(await f.runner.alive(other)).toBe(true);
+  expect(journal).toEqual([]);
+});
+
+test('the last look travels into the runner, after confirm, and a yes lets the pane be stopped', async () => {
+  const { f, handle, host } = survivorFixture();
+  const order: string[] = [];
+  const outcome = await endSurvivor(
+    host(),
+    f.id,
+    handle,
+    'why',
+    async () => {
+      order.push('confirm');
+      return true;
+    },
+    async () => {
+      order.push('last look');
+      // The pane is still there when the runner asks: it is the last thing before the kill.
+      order.push((await f.runner.alive(handle, f.id)) ? 'alive' : 'gone');
+      return true;
+    },
+  );
+  expect(outcome).toBe('stopped');
+  expect(order).toEqual(['confirm', 'last look', 'alive']);
+  expect(await f.runner.alive(handle)).toBe(false);
+});
+
+test.each([
+  ['no', async () => false],
+  ['a throw', async () => Promise.reject(new Error('boom'))],
+  ['too slow', async () => await new Promise<boolean>(() => undefined)],
+  ['a non-boolean', async () => 'yes' as unknown as boolean],
+])('a last look answering %s kills nothing, journals nothing and answers declined', async (_name, lastLook) => {
+  const { f, handle, host, journal } = survivorFixture();
+  expect(await endSurvivor(host(), f.id, handle, 'why', async () => true, lastLook)).toBe('declined');
+  expect(await f.runner.alive(handle)).toBe(true);
+  expect(journal).toEqual([]);
+});
+
+test('a stop that fails for any other reason than its last look still rejects', async () => {
+  const { f, handle, host } = survivorFixture();
+  const refusing = {
+    alive: async () => true,
+    stop: async () => Promise.reject(new Error('could not stop the session')),
+  } as unknown as Runner;
+  await expect(
+    endSurvivor(host({ runner: () => refusing }), f.id, handle, 'why', undefined, async () => true),
+  ).rejects.toThrow('could not stop the session');
+});
+
+test('through the port, the last look reaches the runner, and one that is not a function is refused', async () => {
+  const { f, handle } = survivorFixture();
+  const port = ferretsPort(f.service, 'warden');
+  await expect(
+    (port.endSurvivor as unknown as (...args: unknown[]) => Promise<unknown>)(f.id, handle, 'why', undefined, 'yes'),
+  ).rejects.toBeInstanceOf(ApiError);
+  expect(
+    await port.endSurvivor(
+      f.id,
+      handle,
+      'why',
+      async () => true,
+      async () => false,
+    ),
+  ).toBe('declined');
+  expect(await f.runner.alive(handle)).toBe(true);
+  expect(
+    await port.endSurvivor(
+      f.id,
+      handle,
+      'why',
+      async () => true,
+      async () => true,
+    ),
+  ).toBe('stopped');
   expect(await f.runner.alive(handle)).toBe(false);
 });

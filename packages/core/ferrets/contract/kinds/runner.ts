@@ -260,6 +260,34 @@ export interface RunnerPaneIdentity {
 }
 
 /**
+ * What a caller may ask of ONE stop beyond which pane and how. `beforeKill` is the caller's LAST LOOK: the runner asks it once its
+ * own proof and preparation are done, immediately before the FIRST destructive command (a key pressed, a session killed, a
+ * process signalled), and aborts the stop with nothing done when it answers anything but `true` or throws (it rejects with
+ * {@link StopGuardDeclined}). A runner that cannot ask it must refuse the stop, never ignore it.
+ */
+export interface RunnerStopOptions {
+  readonly beforeKill?: () => Promise<boolean>;
+}
+
+/** A stop aborted by its {@link RunnerStopOptions.beforeKill}: nothing was pressed, killed or signalled. */
+export class StopGuardDeclined extends Error {
+  constructor() {
+    super('the stop was not carried out: its last look did not clear it');
+    this.name = 'StopGuardDeclined';
+  }
+}
+
+/** Asks {@link RunnerStopOptions.beforeKill} once: only a literal `true` clears the stop, a throw is a no. Nothing asked clears. */
+export async function stopCleared(options: RunnerStopOptions | undefined): Promise<boolean> {
+  if (options?.beforeKill === undefined) return true;
+  try {
+    return (await options.beforeKill()) === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * A pane id is not an identity (see {@link Runner.stop}). Every member below that reads, types, presses a key at, or
  * answers about the pane behind a handle takes the `ferret` it is for as its LAST argument: given, the runner acts ONLY
  * when the pane's session is that ferret's own and otherwise does what it does for a pane that is gone (a rejection with
@@ -274,8 +302,9 @@ export interface Runner {
    * restarts, so a handle a record kept (a converted v4 ferret's, one from before a restart) can name ANOTHER ferret's
    * pane. With `ferret` the runner stops the pane ONLY when it is that ferret's own and otherwise stops nothing; without
    * it the handle alone is trusted (a launch cleanup that has just made the pane). Every caller that holds a ferret passes it.
+   * `options.beforeKill` is the caller's last look ({@link RunnerStopOptions}); only the Warden's survivor stop passes it.
    */
-  stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: FerretId): Promise<void>;
+  stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: FerretId, options?: RunnerStopOptions): Promise<void>;
   resume(spec: RunSpec, harnessConversationId: string): Promise<Result<RunningFerret, StartRefusal>>;
   /** The harness owner supplies the reader. A persisted binding must also prove the pane belongs to `ferret`. */
   attach(

@@ -254,12 +254,17 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
     },
     // The Warden's alone: it ends a pane a FINISHED stop left alive. Like a stop, it is recorded as the caller's own act and
     // can never weaken an earlier stop (it writes no cause); the pane is judged for THIS ferret inside its own queue.
-    endSurvivor: async (ferret, launch, reason, confirm) => {
+    endSurvivor: async (ferret, launch, reason, confirm, beforeKill) => {
       if (!warden) throw new ApiError(403, NOT_THE_WARDEN_SURVIVOR, 'forbidden');
-      if (typeof launch !== 'string' || launch === '' || (confirm !== undefined && typeof confirm !== 'function'))
+      if (
+        typeof launch !== 'string' ||
+        launch === '' ||
+        (confirm !== undefined && typeof confirm !== 'function') ||
+        (beforeKill !== undefined && typeof beforeKill !== 'function')
+      )
         throw new ApiError(
           400,
-          'a survivor stop names a launch and, optionally, a confirm function',
+          'a survivor stop names a launch and, optionally, a confirm and a last-look function',
           'invalid_request',
         );
       return await endSurvivor(
@@ -274,6 +279,7 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
         launch,
         reason,
         confirm,
+        beforeKill,
       );
     },
     resume: async (ferret, message, options) => {

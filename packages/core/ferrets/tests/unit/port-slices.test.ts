@@ -90,6 +90,7 @@ interface FerretsApiAtBase {
     launch: string,
     reason: string,
     confirm?: () => Promise<boolean>,
+    beforeKill?: () => Promise<boolean>,
   ): Promise<SurvivorOutcome>;
   resume(
     ferret: FerretId,

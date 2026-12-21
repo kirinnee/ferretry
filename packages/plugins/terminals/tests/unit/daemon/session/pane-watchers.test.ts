@@ -29,6 +29,35 @@ describe('who has the own pane open', () => {
     expect(await look({ console: true, clients: () => 1 }).watchers('f1')).toEqual({ kind: 'read', watchers: 2 });
   });
 
+  it('should count a Console opened while the tmux clients were being read', async () => {
+    // The lease is sampled AFTER the tmux read, so a Console opened during it is not missed (the pane is then never ended).
+    let console = false;
+    const watching = new PaneLook({
+      consoleOpen: () => console,
+      attachedClients: async () => {
+        await Promise.resolve();
+        console = true;
+        return 0;
+      },
+    } as unknown as PaneLookPorts);
+
+    expect(await watching.watchers('f1')).toEqual({ kind: 'read', watchers: 1 });
+  });
+
+  it('should count a Console opened while the tmux clients could not be read', async () => {
+    let console = false;
+    const watching = new PaneLook({
+      consoleOpen: () => console,
+      attachedClients: async () => {
+        await Promise.resolve();
+        console = true;
+        return undefined;
+      },
+    } as unknown as PaneLookPorts);
+
+    expect(await watching.watchers('f1')).toEqual({ kind: 'read', watchers: 1 });
+  });
+
   it('should say unreadable, never nobody, when the clients cannot be read', async () => {
     const unreadable = await look({ clients: () => undefined }).watchers('f1');
     const thrown = await look({

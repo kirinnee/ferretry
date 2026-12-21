@@ -72,6 +72,9 @@ import {
   shouldPressStopKey,
   type StartRefusal,
   type Started,
+  type RunnerStopOptions,
+  StopGuardDeclined,
+  stopCleared,
 } from '../kinds.ts';
 import type {
   AutoResumeReport,
@@ -148,10 +151,17 @@ export class FakeRunner implements Runner {
     this.#live.set(handle, { ...running, ferret: spec.ferret });
     return ok(running);
   }
-  async stop(handle: RunnerHandle, _how?: 'polite' | 'now', ferret?: FerretId): Promise<void> {
+  async stop(
+    handle: RunnerHandle,
+    _how?: 'polite' | 'now',
+    ferret?: FerretId,
+    options?: RunnerStopOptions,
+  ): Promise<void> {
     // As the tmux runner does: a handle that names ANOTHER ferret's pane stops nothing.
     const live = this.#live.get(handle);
     if (ferret !== undefined && live !== undefined && live.ferret !== ferret) return;
+    // As the tmux runner does: the caller's last look, once the pane is proved this ferret's and before anything is ended.
+    if (live !== undefined && !(await stopCleared(options))) throw new StopGuardDeclined();
     this.#live.delete(handle);
   }
   async resume(spec: RunSpec): Promise<Result<RunningFerret, StartRefusal>> {
@@ -1157,6 +1167,7 @@ export class FakeFerrets implements FerretsApi {
     launch: string,
     reason: string,
     confirm?: () => Promise<boolean>,
+    beforeKill?: () => Promise<boolean>,
   ): Promise<SurvivorOutcome> {
     return await this.exclusive(ferret, async () => {
       const current = this.#ferrets.get(ferret);
@@ -1165,6 +1176,7 @@ export class FakeFerrets implements FerretsApi {
       const pane = this.#panes.get(ferret);
       if (pane === undefined || pane.launch !== launch) return 'gone';
       if (confirm !== undefined && (await confirm().catch(() => false)) !== true) return 'declined';
+      if (!(await stopCleared(beforeKill === undefined ? undefined : { beforeKill }))) return 'declined';
       this.survivorStops.push({ ferret, reason });
       if (pane.stubborn) return 'survived';
       this.#panes.delete(ferret);

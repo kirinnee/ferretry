@@ -8,6 +8,7 @@ import {
   type PickerKey,
   HARNESS_STOP_KEYS,
   type RunnerFormCapture,
+  type RunnerStopOptions,
   type QueueOutcome,
   type RunnerComposerCleared,
   type RunnerComposerSubmitted,
@@ -1216,12 +1217,17 @@ export class TmuxRunner implements Runner {
     return ferret === undefined || facts.session === ferretTmuxSession(ferret);
   }
 
-  async stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: FerretId): Promise<void> {
+  async stop(
+    handle: RunnerHandle,
+    how: 'polite' | 'now',
+    ferret?: FerretId,
+    options?: RunnerStopOptions,
+  ): Promise<void> {
     if (!PANE_ID.test(handle)) return;
     this.#frames.delete(handle);
     this.#launches.delete(handle);
     try {
-      await this.#stopper.stop(handle, how, ferret);
+      await this.#stopper.stop(handle, how, ferret, options);
       if (ferret !== undefined) await this.#forgetEnded(ferret);
     } finally {
       this.#stopEpoch += 1;

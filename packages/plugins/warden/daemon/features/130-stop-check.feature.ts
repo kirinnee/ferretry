@@ -46,16 +46,19 @@ function register({
     held: async (ferret, stopped, launch) => await boundedHold(ladderHeld(ferret, stopped, launch, false)),
     paneHeld: async (ferret, stopped, launch) => await boundedHold(paneHeld(ferret, stopped, launch)),
     // Read-only: Ferrets proves the pane alive for THIS ferret and asks the confirm below, which always says no, so nothing is
-    // ever stopped. A confirm that was asked is the proof; a runner that cannot answer rejects.
+    // ever stopped. A confirm that was asked is the proof of life; `gone` is the runner's PROOF of absence; anything else
+    // (the ferret is live again, the read was unreadable) proves nothing, and a runner that cannot answer rejects.
     paneAlive: async (ferret, launch) => {
       let proved = false;
-      await endSurvivor(ferret, launch, 'read-only look: nothing is stopped', async () => {
+      const outcome = await endSurvivor(ferret, launch, 'read-only look: nothing is stopped', async () => {
         proved = true;
         return false;
       });
-      return proved;
+      if (proved) return true;
+      return outcome === 'gone' ? false : undefined;
     },
-    endSurvivor: async (ferret, launch, reason, confirm) => await endSurvivor(ferret, launch, reason, confirm),
+    endSurvivor: async (ferret, launch, reason, confirm, beforeKill) =>
+      await endSurvivor(ferret, launch, reason, confirm, beforeKill),
     stopIf: async (ferret, launch, reason, confirm) => await stopIf(ferret, launch, reason, confirm),
     lead: async request => await late.leadTeller.tell(request),
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },

@@ -814,11 +814,13 @@ describe('the stop check after a second stop settled the record', () => {
       w.paneAlive = undefined;
     });
     should(unproved.journal).containEql('fleet.warden_stop_check_failed');
+    should(unproved.journal).not.containEql('fleet.warden_stop_checked');
     should(unproved.told).deepEqual([]);
     const failing = await retried(w => {
       w.paneAliveFails = true;
     });
     should(failing.journal).containEql('fleet.warden_stop_check_failed');
+    should(failing.journal).not.containEql('fleet.warden_stop_checked');
     should(failing.told).deepEqual([]);
   });
 });

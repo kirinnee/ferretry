@@ -1,4 +1,9 @@
-import type { RunnerHandle } from '@ferretry/core-ferrets/contract';
+import {
+  type RunnerHandle,
+  type RunnerStopOptions,
+  StopGuardDeclined,
+  stopCleared,
+} from '@ferretry/core-ferrets/contract';
 import { isTmuxServerAbsent } from '../../lib/tmux/server-absent.ts';
 import { killSessionArguments } from '../../lib/tmux/commands.ts';
 import { DEFAULT_TREE_END_TIMES, type DoomedProcess, endDoomed, nameDoomed } from './session-tree-end.ts';
@@ -10,6 +15,18 @@ import {
   type PaneFacts,
   type TmuxRunnerOptions,
 } from './tmux-runner.ts';
+
+/** The caller's last look ({@link RunnerStopOptions.beforeKill}), asked at most once, right before the first destructive command. */
+type LastLook = () => Promise<void>;
+
+function lastLookOf(options: RunnerStopOptions | undefined): LastLook {
+  let asked = false;
+  return async () => {
+    if (asked) return;
+    asked = true;
+    if (!(await stopCleared(options))) throw new StopGuardDeclined();
+  };
+}
 
 /** The stop owns launch identities independently of the life of tmux's panes and sessions. */
 export class SessionStop {
@@ -31,13 +48,14 @@ export class SessionStop {
     this.#byHandle.set(handle, ferret);
   }
 
-  async stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: string): Promise<void> {
+  async stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: string, options?: RunnerStopOptions): Promise<void> {
+    const lastLook = lastLookOf(options);
     const facts = await this.readFacts(handle);
     ferret ??= this.#byHandle.get(handle);
     // Nothing, or ANOTHER ferret's pane (or a person's shell), behind this handle: the pane id says nothing about this
     // ferret, so nothing is pressed or killed through it. Its own session is stopped by its exact name, as v4 did.
     if (facts === undefined || !(ferret === undefined || facts.session === ferretTmuxSession(ferret))) {
-      if (ferret !== undefined) await this.stopByName(ferret, how);
+      if (ferret !== undefined) await this.stopByName(ferret, how, lastLook);
       return;
     }
     // Only a ferret's session is ever ended through a handle: a pane id of a person's shell is not ours to end.
@@ -48,6 +66,7 @@ export class SessionStop {
       // The harness's own interrupt first, then a bounded wait for the session to end by itself. A refusal is thrown:
       // a polite stop that reached nothing is never taken for one that did. A session still there after the grace is
       // ended as a `now` stop ends it: a stop is only reported once the ferret is really gone.
+      await lastLook();
       const pressed = await this.options.tmux.execute(['send-keys', '-t', handle, 'C-c']);
       if (pressed.code !== 0)
         throw new Error(
@@ -57,13 +76,15 @@ export class SessionStop {
       doomed = await this.untilSessionEnds(facts.session, doomed, ferret);
     }
     if (ours) {
+      // Everything above only read: this is the first thing that ends anything.
+      await lastLook();
       const killed = await this.options.tmux.execute(killSessionArguments(facts.session));
       // A session that went away between the read and the kill is the stop already made; any other refusal is not.
       if (killed.code !== 0 && !/can't find session/iu.test(killed.stderr) && !isTmuxServerAbsent(killed.stderr))
         throw new Error(
           `could not stop ${facts.session}: ${killed.stderr.trim() || `tmux exited ${String(killed.code)}`}`,
         );
-      await this.endProcesses(facts.session, doomed);
+      await this.endProcesses(facts.session, doomed, lastLook);
     }
   }
 
@@ -72,7 +93,7 @@ export class SessionStop {
    * ferret's), for a handle that does not lead to it. Polite sends the harness's interrupt to a session that still has a live
    * pane and otherwise (every pane dead, or `now`) kills the session. Its recorded scope is ended even without a session.
    */
-  private async stopByName(ferret: string, how: 'polite' | 'now'): Promise<void> {
+  private async stopByName(ferret: string, how: 'polite' | 'now', lastLook: LastLook): Promise<void> {
     let session: string;
     try {
       session = ferretTmuxSession(ferret);
@@ -93,7 +114,7 @@ export class SessionStop {
         isServerEmpty(present.stderr) ||
         isTmuxServerAbsent(present.stderr)
       ) {
-        await this.endProcesses(session, await this.nameSession(session, ferret));
+        await this.endProcesses(session, await this.nameSession(session, ferret), lastLook);
         return;
       }
       const why = present.stderr.trim() || `tmux exited ${String(present.code)}`;
@@ -117,7 +138,7 @@ export class SessionStop {
       // `can't find session` IS an answer (the session ended between the check and the read: already stopped).
       if (panes.code !== 0) {
         if (/can't find session/iu.test(panes.stderr) || isTmuxServerAbsent(panes.stderr)) {
-          await this.endProcesses(session, doomed);
+          await this.endProcesses(session, doomed, lastLook);
           return;
         }
         const why = panes.stderr.trim() || `tmux exited ${String(panes.code)}`;
@@ -131,17 +152,19 @@ export class SessionStop {
         // `send-keys` wants a PANE target: `=fy-<id>` alone is parsed as a pane name and tmux answers "can't find pane",
         // while `=fy-<id>:` is the exact session's active pane. A refusal is thrown, so a polite stop that reached
         // nothing is never taken for one that did (the caller would settle the ferret `stopped` over a running session).
+        await lastLook();
         const pressed = await this.options.tmux.execute(['send-keys', '-t', `${exact}:`, 'C-c']);
         if (pressed.code !== 0)
           throw new Error(`could not interrupt ${session}: ${pressed.stderr.trim() || `tmux exited ${pressed.code}`}`);
         doomed = await this.untilSessionEnds(session, doomed, ferret);
       }
     }
+    await lastLook();
     const killed = await this.options.tmux.execute(['kill-session', '-t', exact]);
     // A session that went away between the check and the kill is the stop already made; any other refusal is not.
     if (killed.code !== 0 && !/can't find session/iu.test(killed.stderr) && !isTmuxServerAbsent(killed.stderr))
       throw new Error(`could not stop ${session}: ${killed.stderr.trim() || `tmux exited ${killed.code}`}`);
-    await this.endProcesses(session, doomed);
+    await this.endProcesses(session, doomed, lastLook);
   }
 
   private async sleepFor(ms: number): Promise<void> {
@@ -200,9 +223,11 @@ export class SessionStop {
   }
 
   /** Once the session is killed: ends every process that was named under it, or throws that one could not be ended. */
-  private async endProcesses(session: string, doomed: readonly DoomedProcess[]): Promise<void> {
+  private async endProcesses(session: string, doomed: readonly DoomedProcess[], lastLook: LastLook): Promise<void> {
     const host = this.options.processes;
     if (host === undefined || doomed.length === 0) return;
+    // A session already gone is a stop already made, but signalling its processes still ends something.
+    await lastLook();
     await endDoomed(host, doomed, session, ms => this.sleepFor(ms), this.options.treeEnd ?? DEFAULT_TREE_END_TIMES);
   }
 }
