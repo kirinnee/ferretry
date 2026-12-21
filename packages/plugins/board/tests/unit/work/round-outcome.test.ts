@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { type Task, type TaskId, type WorkBlock, workSpecOf } from '../../../contract/index.ts';
+import { type Task, type TaskId, type WorkBlock, WorkBlockSchema, workSpecOf } from '../../../contract/index.ts';
 import { BoardError } from '../../../daemon/lib/board/index.ts';
 import { stagedWork } from '../../../daemon/lib/work/stage-rules.ts';
 import { boardTask, NOW } from '../../support/board.ts';
@@ -227,5 +227,21 @@ describe('the planner never resumes a task the rounds stopped', () => {
     should(report.resumed).deepEqual(['F2']);
     should(stageOf(r, 'F1')).equal('stalled');
     should(stageOf(r, 'F2')).equal('work');
+  });
+});
+
+describe('where an owner hold may stand', () => {
+  const hold = { by: 'rounds', ask: ASK, since: NOW, words: 'stopped' } as const;
+
+  it('should be refused on a task at a phase, and allowed on a stalled, parked or ended one', () => {
+    const at = (stage: WorkBlock['stage']) =>
+      WorkBlockSchema.safeParse({ kind: 'make', stage, ownerHold: hold }).success;
+
+    should(at('work')).be.false();
+    should(at('built')).be.false();
+    should(at('stalled')).be.true();
+    should(at('parked')).be.true();
+    should(at('dropped')).be.true();
+    should(at('failed')).be.true();
   });
 });
