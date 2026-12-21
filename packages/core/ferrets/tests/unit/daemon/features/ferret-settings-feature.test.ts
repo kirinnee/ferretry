@@ -72,8 +72,8 @@ test('the route and the tool are declared, audited and idempotent, and the tool 
   const tool = manifest.actions.agentTools.find(declared => declared.name === 'ferret_settings');
   // The kernel's dispatcher tells Gate about every audited call after its handler settled (applied, queued or refused), so a
   // descriptor that records is a row per change, through either door, of one kind: names and ids only (docs/audit.md).
-  expect(route?.audit).toEqual({ record: 'fleet.configured:ferret-settings' });
-  expect(tool?.audit).toEqual({ record: 'fleet.configured:ferret-settings' });
+  expect(route?.audit).toEqual({ record: 'fleet.configured:ferret-settings' } as never);
+  expect(tool?.audit).toEqual({ record: 'fleet.configured:ferret-settings' } as never);
   expect(manifest.actions.cli.map(verb => verb.verb)).toEqual(
     expect.arrayContaining(['ferret model <model>', 'ferret effort <level>', 'ferret fast <state>']),
   );
