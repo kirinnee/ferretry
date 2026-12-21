@@ -81,11 +81,18 @@ phone's own send, the "Keep audio on this phone" setting and the one-line phone 
 | A refused permission (`4401` voice, `4403` fleet) or the machine's own sentence              | Voice mode ends with that sentence. Not reopened: the machine would refuse again.                                                                                                                                                                                                                                                                                                                                                                                  |
 | A slow link (high performance mode, or a link that reads as B)                               | The machine is still asked and its stream is still opened, in the **smallest class (A)**. Never a hand-off.                                                                                                                                                                                                                                                                                                                                                        |
 
-**The stream's class follows the link (V-2).** The runner opens the machine stream in the class the device's link reads as
-(`app/lib/voice-mode/link-switch.ts`; the thresholds are Connections', read through `currentLinkClass`, never copied here; a link that reads as B, or the
-slow-link mode, is class A) and re-asks on a **fixed 10 s timer**: a worse link takes the stream down a class at the next boundary (the stream is reopened under the
-same session, so the ferret is not told again), a better one is believed after 60 s, and a turn in flight waits for the next boundary. The class change itself drains first: the old stream is closed only once the machine has looked at every unit already sent and no line of its voice is playing (bounded by `SWITCH_WAIT_MS`, 30 s; past the bound it is deferred to the next boundary, never forced).
-A backlog (more than 2 s of audio sent and not yet looked at for 5 s, while the machine is idle) steps clean to A; A stays A. Talk to test and the reply voice's "Hear it" open in the class the link reads as (B opens as A).
+**A call opens in one class and stays in it (V-2; owner call 2026-12-20: "the voice keeps changing").** A class change reopens the
+stream, and the reply's sound in class A (16 kbps) is a different-sounding voice from clean (32 kbps), so the runner opens the machine
+stream **clean** (the detector's reading at that instant is a flap, not a verdict, and its "saver" is the detector's own call, never a choice of the
+person's: Connections has no switch that forces it, so no call opens in A today) and keeps it there (`app/lib/voice-mode/link-switch.ts`; the thresholds are Connections', read through `currentLinkClass`, never copied here).
+It re-asks on a **fixed 10 s timer** and steps down to A **once**, only when the link has **failed to carry the stream for 60 s without a
+break** (EVERY boundary in that time the detector read worse than clean, or the backlog trigger said the stream was not being carried; one
+good boundary starts the wait over, and so does one where the stream is not ready yet, a turn, the reading or a live line is active, the ferret's own turn is working, or the timer missed a boundary (a gap past 1.5 intervals: a hidden or frozen page),
+so two bad samples a minute apart across a busy stretch never add up; the count starts at the first boundary of a ready stream; the 2 s backlog alone is never enough). It **never steps back up** during the call, and when it
+has stepped down the Talk button's status line says "Slow connection: lower sound quality." for the rest of the call. The step itself drains first: the old stream is closed only once the machine has looked at every unit
+already sent and **no line of its voice is playing, waiting or reading** (never mid-reply; bounded by `SWITCH_WAIT_MS`, 30 s; past the bound it is given up, never forced, and the
+60 s wait starts over). The stream is reopened under the same session, so the ferret is not told again. The backlog trigger is more than
+2 s of audio sent and not yet looked at for 5 s, while the machine is idle. Talk to test and the reply voice's "Hear it" open in the class the link reads as (B opens as A).
 
 **Declared gaps.** A stream that dropped takes its open turn with it (the machine's memory held it): the notice says the turn may not have
 been sent, and the words the machine kept are offered back as "Not sent". Reconnecting is judged by the first snapshot, so a machine that
@@ -266,8 +273,12 @@ Backchannel and stop lists are English; another language has no entry, so every 
   tool after it (a turn's result is never followed by one; the turn's state is no evidence, because the last line of a result is
   read before the turn says it ended), nobody has heard any of it, and a newer line is waiting behind it. **When unsure, a line is
   kept**: the first line of the turn, any line the ferret has not worked past (so every part of a result, even a result of several
-  lines, and a result that finishes just before the next turn begins) and a line already being heard are never dropped. History, a
-  cached copy of the rows and a hidden tab are never said. **The reading at the end of the turn says exactly what was not played**:
+  lines, and a result that finishes just before the next turn begins) and a line already being heard are never dropped. History (what the
+  FIRST look found, taken once at the switch-on and never again on a reconnect) and a hidden tab are never said; a look at a copy the daemon has not
+  confirmed hands on nothing and consumes nothing, so a block that closed meanwhile is said when the daemon answers. A block the row left unclosed is
+  said when its row is final: every transcript message is the harness's FINISHED message (only a `draft:` row is still growing), so it is said as the row lands, whatever the turn's state says. A block that closes in the same look as the person's next
+  message is the turn before's last words and is said at once. **Voice mode speaks nothing that is not inside a `<voice>` block**: a reply with none says
+  nothing at the end of the turn, and no reading it starts says plain text (`speakableSegments` `voiceOnly`). **The reading at the end of the turn says exactly what was not played**:
   each line is followed through playback (its sound has finished AND the player has none left), a line that failed to be made,
   that the person talked over or whose stream went away is read, a line dropped on purpose is never read, and a line still being
   said is not said twice. A machine without its reply voice takes no live line, so that reading says the reply on the device's voice
@@ -479,9 +490,9 @@ The owner's words: "dont make it immediately reply \"ok\", that's kinda annoying
   anything visual.
 - **Speak progress** (Settings › Voice › Voice mode, this device, **off by default**; `speakProgress` in the live-voice settings). Off:
   while the ferret is `working` the FIRST line of the turn (its opener, or the clarifying question it stops on) is said as it closes, the lines
-  after it are held, one the ferret used a tool after is progress and is never said, and what is still held when the turn ends (the answer) is
-  said then. On: every line is said as it closes, as before (`app/hooks/use-live-voice-lines.ts`). The cost of off is that the answer starts
-  when the turn ends, not when its line closes.
+  after it are held, a tool the ferret uses after one **drops nothing**, and never takes a block out of the machine's queue (owner rule: every `<voice>` block is spoken, once), and what is held when the turn
+  ends (the narration and the answer, in order) is said then. On: every line is said as it closes, as before (`app/hooks/use-live-voice-lines.ts`). The cost of off is that
+  the lines after the opener start when the turn ends, not when they close.
 
 The gate table below is the **earlier** wording ("first output must be …"), kept as the record of that measurement. **The new wording is
 not measured** on a real ferret yet: a gap, to run with the next gate.
