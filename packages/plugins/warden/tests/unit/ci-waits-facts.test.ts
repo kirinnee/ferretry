@@ -52,7 +52,7 @@ describe('the open pull requests the board links', () => {
               assignee: 'builder',
             },
           ),
-          card('F2', [prLink(9, { baseRefName: undefined })]),
+          card('F2', [prLink(9, { baseRefName: undefined })], { assignee: null }),
         ],
         nextCursor: null,
       },
