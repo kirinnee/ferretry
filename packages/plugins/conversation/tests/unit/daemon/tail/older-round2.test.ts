@@ -200,3 +200,49 @@ describe('S2 fail closed: a scope that cannot say what ends a secret hides the w
     expect(leaks(answer)).toEqual([]);
   });
 });
+
+describe('S2 with the real floor: a scope always holds back at least 11 characters at a cut', () => {
+  /** As the vault's scope answers: never less than the last 11 characters at the end, and the same floor at the start of a part. */
+  const floored: StoredMasks = {
+    text: masks.text,
+    heldBack: text => Math.min(text.length, Math.max(11, masks.heldBack?.(text) ?? 0)),
+    leadingHeld: text => Math.min(text.length, Math.max(11, masks.leadingHeld?.(text) ?? 0)),
+  };
+
+  test('a COMPLETE secret that the held end would cut open is hidden whole, at every distance from the end', async () => {
+    for (let after = 0; after < 30; after += 1) {
+      const stored = record(1, {
+        text: `${'a'.repeat(300)}${SECRET}${'b'.repeat(after)}`,
+        clipped: 90_000,
+        source: sourceOf(0),
+      });
+      const answer = must(await wholeOf(deps([stored]), 'oak', 'r1', floored));
+      expect([after, leaks(answer)]).toEqual([after, []]);
+      expect(String(answer.row.text).startsWith('a'.repeat(200))).toBe(true);
+    }
+  });
+
+  test('a COMPLETE secret that the held start of a part after a cut would cut open is hidden whole', async () => {
+    for (let before = 0; before < 30; before += 1) {
+      const stored = record(1, {
+        text: `head text\n…\n${'c'.repeat(before)}${SECRET}${'d'.repeat(300)}`,
+        clipped: 90_000,
+        source: sourceOf(0),
+      });
+      const answer = must(await wholeOf(deps([stored]), 'oak', 'r1', floored));
+      expect([before, leaks(answer)]).toEqual([before, []]);
+      expect(String(answer.row.text).endsWith('d'.repeat(200))).toBe(true);
+    }
+  });
+});
+
+describe('S1: a row with no tool also gets its compact row', () => {
+  test('metadata alone over the cap, no tool: the same id, shortened', async () => {
+    const { tool: _none, ...bare } = expanding(1);
+    const page = must(await olderOf(deps([bare as TailRecord]), 'oak', { max: 5 }, maskWith(BIG_MARK)));
+    expect(page.rows).toHaveLength(1);
+    expect(page.rows[0]).toMatchObject({ id: 'r1', shortened: true });
+    expect(page.rows[0]).not.toHaveProperty('tool');
+    expect(page.next).toBe('1.1');
+  });
+});
