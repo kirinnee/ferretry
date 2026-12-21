@@ -133,6 +133,8 @@ describe('the Inbox card of a dialog wait', () => {
   it('says the title once and whole, one sentence of what to do, and one small Cancel', async () => {
     const w = await world();
     const title = 'aurelia-the-second is waiting on a permission prompt';
+    // The screen reads every live ferret's board: f1 is live once it has raised something.
+    await w.raise('f1', CHOICE);
     await raisePrompt(w, 'permission', title);
     noteClientDaemon(w.client, 'alpha');
 
