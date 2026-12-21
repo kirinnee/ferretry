@@ -13,7 +13,7 @@ import {
   type ContextEventPage,
   type ContextEventsOptions,
 } from '../../../contract/index.ts';
-import { isReadOnlyCommand } from './read-only-command.ts';
+import { isReadOnlyCommand, namesPlaceOutright } from './read-only-command.ts';
 import { isLargeStringReferenceNote } from './transcript/large-strings.ts';
 import type { TranscriptEvent, TranscriptJsonValue } from './transcript/types.ts';
 import type { TranscriptReadRedactor, TranscriptReadScrub } from './reads.ts';
@@ -136,10 +136,26 @@ const RANGE_KEYS = [
 ] as const;
 /** The tools that fetch a URL, and the tools that run a shell command. */
 const URL_TOOLS = new Set(['webfetch', 'web_fetch', 'fetch', 'fetch_url']);
+/** The fields a shell call names the folder it runs in, in the order they are tried (Codex: `workdir`). */
+const FOLDER_KEYS = ['workdir', 'cwd'] as const;
 const SHELL_TOOLS = new Set(['bash', 'shell', 'exec_command', 'local_shell', 'run_shell_command', 'execute_bash']);
 /** The tool that loads a skill by name, and the characters a skill's name may hold. */
 const SKILL_TOOL = 'skill';
 const SKILL_NAME = /^[A-Za-z0-9_.:-]{1,80}$/u;
+
+/** The absolute folder a shell call names it runs in, masked; none when it names none or a relative one. */
+async function folderOf(
+  source: { readonly [key: string]: TranscriptJsonValue },
+  scrub: TranscriptReadScrub,
+): Promise<string | undefined> {
+  for (const key of FOLDER_KEYS) {
+    const value = source[key];
+    if (typeof value !== 'string') continue;
+    const masked = await scrub.text(value.trim());
+    if (masked.startsWith('/') || masked.startsWith('~')) return masked;
+  }
+  return undefined;
+}
 
 async function labelOf(
   call: Extract<TranscriptEvent, { kind: 'tool-call' }>['call'],
@@ -170,16 +186,24 @@ async function labelOf(
   }
   const lower = name.toLowerCase();
   const command = typeof safe.command === 'string' ? safe.command : typeof safe.cmd === 'string' ? safe.cmd : undefined;
+  // A command reads what is in the folder it runs in: the same text run in two folders is two reads, so the folder is
+  // part of its identity. Only an absolute folder says which one it is (a relative one is relative to a folder we do not know).
+  const shell = SHELL_TOOLS.has(lower) && command !== undefined;
+  const folder = shell ? await folderOf(source, scrub) : undefined;
+  const readsOnly = shell && isReadOnlyCommand(command);
+  // With no folder named the command is only the same read when every place it reads is named outright.
+  const placed = readsOnly && (folder !== undefined || namesPlaceOutright(command));
   const access =
     URL_TOOLS.has(lower) && (typeof safe.url === 'string' || typeof safe.uri === 'string')
       ? ('url' as const)
-      : SHELL_TOOLS.has(lower) && command !== undefined && isReadOnlyCommand(command)
+      : placed
         ? ('command' as const)
         : undefined;
+  const where = shell && folder !== undefined && place !== '' ? `${place}\u0000folder=${folder}` : place;
   return {
     name,
     ...(target === undefined ? {} : { target }),
-    ...(place === '' ? {} : { identity: range.length === 0 ? place : `${place}\u0001${range.join('\u0000')}` }),
+    ...(where === '' ? {} : { identity: range.length === 0 ? where : `${where}\u0001${range.join('\u0000')}` }),
     ...(place === '' || range.length === 0 ? {} : { place }),
     ...(access === undefined || place === '' ? {} : { access }),
   };

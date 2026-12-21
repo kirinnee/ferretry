@@ -9,6 +9,38 @@ const citationText = (item: ContextEvidence): string =>
     ? item.detail
     : `${item.detail} ${item.tokens.estimated ? estimate(item.tokens.tokens) : tokensText(item.tokens.tokens)} tokens.`;
 
+interface Citation {
+  /** One control's identity: the insight, the turn, and which of that turn's reads this is. */
+  readonly id: string;
+  /** `mara #3`, and `mara #3 (2 of 3)` when the turn cites several reads of one insight. */
+  readonly label: (name: string) => string;
+  readonly item: ContextEvidence;
+}
+
+/**
+ * The citations of one insight. A turn may contribute several reads to it (two files read again in one turn), so the turn
+ * alone is not a control's identity: each read takes its place among its turn's reads, and the id follows from that.
+ */
+function citationsOf(insight: ContextInsight): readonly Citation[] {
+  const per = new Map<string, number>();
+  for (const item of insight.evidence) {
+    const turn = `${item.ferret}#${String(item.turn)}`;
+    per.set(turn, (per.get(turn) ?? 0) + 1);
+  }
+  const seen = new Map<string, number>();
+  return insight.evidence.map(item => {
+    const turn = `${item.ferret}#${String(item.turn)}`;
+    const place = (seen.get(turn) ?? 0) + 1;
+    seen.set(turn, place);
+    const total = per.get(turn) ?? 1;
+    return {
+      id: `${insight.id}|${turn}~${String(place)}`,
+      label: name => `${name} #${String(item.turn)}${total > 1 ? ` (${String(place)} of ${String(total)})` : ''}`,
+      item,
+    };
+  });
+}
+
 const savingsText = (insight: ContextInsight): string =>
   insight.savings === null
     ? 'size not known'
@@ -27,7 +59,7 @@ export function InsightList({
   readonly client: UsageClient;
 }) {
   const [asked, setAsked] = useState<ContextInsight | undefined>(undefined);
-  // The citation that is open: `insight id` then the cited ferret and turn.
+  // The citation that is open: `insight id`, the cited ferret and turn, and which of that turn's reads.
   const [cited, setCited] = useState<string | undefined>(undefined);
   const { insights, members } = analysis;
   if (insights.length === 0)
@@ -41,16 +73,16 @@ export function InsightList({
   return (
     <div data-context-insights="">
       <ol className="ctx-ins">
-        {insights.map(insight => (
-          <li key={insight.id}>
-            <div className="ctx-ins-main">
-              <b>{insight.title}</b>
-              <span className="ctx-mut">{insight.detail}</span>
-              {insight.evidence.length === 0 ? null : (
-                <span className="ctx-ev">
-                  {insight.evidence.map(item => {
-                    const id = `${insight.id}|${item.ferret}#${String(item.turn)}`;
-                    return (
+        {insights.map(insight => {
+          const citations = citationsOf(insight);
+          return (
+            <li key={insight.id}>
+              <div className="ctx-ins-main">
+                <b>{insight.title}</b>
+                <span className="ctx-mut">{insight.detail}</span>
+                {insight.evidence.length === 0 ? null : (
+                  <span className="ctx-ev">
+                    {citations.map(({ id, label, item }) => (
                       <button
                         key={id}
                         type="button"
@@ -59,34 +91,34 @@ export function InsightList({
                         aria-expanded={cited === id}
                         onClick={() => setCited(cited === id ? undefined : id)}
                       >
-                        {name(item.ferret)} #{item.turn}
+                        {label(name(item.ferret))}
                       </button>
-                    );
-                  })}
-                  {insight.evidenceTotal > insight.evidence.length ? (
-                    <span className="ctx-mut">+{insight.evidenceTotal - insight.evidence.length} more</span>
-                  ) : null}
-                  {insight.evidence.map(item =>
-                    cited === `${insight.id}|${item.ferret}#${String(item.turn)}` ? (
-                      <p key={`ev-${item.ferret}#${String(item.turn)}`} className="ctx-evbody" data-context-evidence="">
-                        <strong>
-                          {name(item.ferret)} turn {item.turn}:
-                        </strong>{' '}
-                        {citationText(item)}
-                      </p>
-                    ) : null,
-                  )}
-                </span>
-              )}
-            </div>
-            <div className="ctx-ins-side">
-              <span className={insight.savings === null ? 'ctx-mut' : undefined}>{savingsText(insight)}</span>
-              <button type="button" className="ctx-btn" data-suggest-lesson="" onClick={() => setAsked(insight)}>
-                Suggest lesson
-              </button>
-            </div>
-          </li>
-        ))}
+                    ))}
+                    {insight.evidenceTotal > insight.evidence.length ? (
+                      <span className="ctx-mut">+{insight.evidenceTotal - insight.evidence.length} more</span>
+                    ) : null}
+                    {citations.map(({ id, item }) =>
+                      cited === id ? (
+                        <p key={`ev-${id}`} className="ctx-evbody" data-context-evidence="">
+                          <strong>
+                            {name(item.ferret)} turn {item.turn}:
+                          </strong>{' '}
+                          {citationText(item)}
+                        </p>
+                      ) : null,
+                    )}
+                  </span>
+                )}
+              </div>
+              <div className="ctx-ins-side">
+                <span className={insight.savings === null ? 'ctx-mut' : undefined}>{savingsText(insight)}</span>
+                <button type="button" className="ctx-btn" data-suggest-lesson="" onClick={() => setAsked(insight)}>
+                  Suggest lesson
+                </button>
+              </div>
+            </li>
+          );
+        })}
       </ol>
       <p className="ctx-cap">
         Ranked by the tokens each would save. Suggestions only: nothing is changed or applied for you.

@@ -2418,6 +2418,10 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     const guards = this.guards();
     const claimed = await beforePane(guards, { record, conversation: resumable });
     if (!claimed.ok) return err(claimed.error);
+    // The launch boundary is taken BEFORE the harness starts: a resumed ferret may call a tool the moment it is up, and
+    // the Context view counts only calls at or after this instant as this launch's. Stamped after the start, it would
+    // place such a call in the previous launch and report a tool this launch used as "never used".
+    const launchedAt = this.ports.now();
     let started: Awaited<ReturnType<Harness['start']>>;
     try {
       started =
@@ -2456,7 +2460,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
         await loaded.write(
           record.id,
           launchRecordOf({
-            at: this.ports.now(),
+            at: launchedAt,
             instructions: spec.instructions,
             parts: spec.parts,
             files,

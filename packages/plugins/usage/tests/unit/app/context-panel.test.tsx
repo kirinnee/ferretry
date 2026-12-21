@@ -565,6 +565,41 @@ describe('usage#0 Context panel · insights and comparison', () => {
     }
   });
 
+  it('gives each read its own citation when one turn repeats two reads: each opens alone', async () => {
+    const read = (file: string, tokens: number) => ({
+      ferret: IDS.mara,
+      turn: 4,
+      detail: `${file} read again; first read at turn 1 and still in the context.`,
+      tokens: { tokens, estimated: true },
+    });
+    const analysis = contextAnalysis();
+    const first = analysis.insights[0];
+    if (first === undefined) throw new Error('no insight');
+    const { view } = await open(() =>
+      contextAnalysis('pack', {
+        insights: [
+          { ...first, evidence: [read('a.ts', 1_000), read('b.ts', 2_000), ...first.evidence], evidenceTotal: 4 },
+        ],
+      }),
+    );
+    try {
+      const insights = view.container.querySelector('[data-context-insights]') as HTMLElement;
+      const cites = [...insights.querySelectorAll<HTMLButtonElement>('[data-context-citation]')];
+      expect(cites.map(cite => text(cite))).toEqual(['mara #4 (1 of 2)', 'mara #4 (2 of 2)', 'mara #3', 'tobi #1']);
+      await interact(() => cites[1]?.click());
+      expect(cites.map(cite => cite.getAttribute('aria-expanded'))).toEqual(['false', 'true', 'false', 'false']);
+      const bodies = [...insights.querySelectorAll<HTMLElement>('[data-context-evidence]')];
+      expect(bodies).toHaveLength(1);
+      expect(text(bodies[0] as HTMLElement)).toContain('b.ts read again');
+      await interact(() => cites[0]?.click());
+      expect(cites.map(cite => cite.getAttribute('aria-expanded'))).toEqual(['true', 'false', 'false', 'false']);
+      expect(text(insights.querySelector('[data-context-evidence]') as HTMLElement)).toContain('a.ts read again');
+      expect(insights.querySelectorAll('[data-context-evidence]')).toHaveLength(1);
+    } finally {
+      view.unmount();
+    }
+  });
+
   it('says nothing stands out when there are no insights', async () => {
     const { view } = await open(() => contextAnalysis('pack', { insights: [] }));
     try {

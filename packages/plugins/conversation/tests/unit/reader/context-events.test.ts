@@ -560,14 +560,52 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
   test('a URL fetch and a provably read-only command are repeatable reads; a state-changing or doubtful command is not', async () => {
     const { page } = await projecting([
       at({ kind: 'tool-call', call: { id: 'a', name: 'WebFetch', input: { url: 'https://example.test/x' } } }),
-      at({ kind: 'tool-call', call: { id: 'b', name: 'Bash', input: { command: 'rg needle src' } } }),
+      at({ kind: 'tool-call', call: { id: 'b', name: 'Bash', input: { command: 'rg needle /p/src' } } }),
       at({ kind: 'tool-call', call: { id: 'c', name: 'Bash', input: { command: 'rm -rf build' } } }),
       at({ kind: 'tool-call', call: { id: 'd', name: 'Bash', input: { command: 'cat a.txt > b.txt' } } }),
-      at({ kind: 'tool-call', call: { id: 'e', name: 'exec_command', input: { cmd: ['bash', '-lc', 'git status'] } } }),
+      at({
+        kind: 'tool-call',
+        call: { id: 'e', name: 'exec_command', input: { cmd: ['bash', '-lc', 'git status'], workdir: '/p' } },
+      }),
       at({ kind: 'tool-call', call: { id: 'f', name: 'Read', input: { file_path: '/p/a.ts' } } }),
       at({ kind: 'tool-call', call: { id: 'g', name: 'mcp__srv__run', input: { command: 'cat a.txt' } } }),
     ]);
     const access = page.events.map(event => (event as { access?: string }).access);
     expect(access).toEqual(['url', 'command', undefined, undefined, 'command', undefined, undefined]);
+  });
+
+  test('a command is the same read only in the same folder: a relative one with no known folder is not counted at all', async () => {
+    const run = (id: string, input: object, name = 'exec_command') =>
+      at({ kind: 'tool-call', call: { id, name, input } });
+    const { page } = await projecting([
+      run('a', { cmd: 'cat README.md', workdir: '/p/one' }),
+      run('b', { cmd: 'cat README.md', workdir: '/p/two' }),
+      run('c', { cmd: 'cat README.md', workdir: '/p/one' }),
+      run('d', { cmd: 'cat README.md' }),
+      run('e', { cmd: 'cat README.md', workdir: 'relative/dir' }),
+      run('f', { command: 'git status' }, 'Bash'),
+      run('g', { command: 'git -C /p/one status' }, 'Bash'),
+      run('h', { command: 'git -C /p/one status' }, 'Bash'),
+      run('i', { command: 'cat /p/one/README.md' }, 'Bash'),
+      run('j', { cmd: 'tree -o listing.txt', workdir: '/p/one' }),
+      run('k', { cmd: 'uniq in.txt out.txt', workdir: '/p/one' }),
+    ]);
+    const calls = page.events as readonly { key?: string; access?: string }[];
+    // The same text in two folders is two reads; the same folder again is the same read.
+    expect(calls[0]?.key).not.toBe(calls[1]?.key);
+    expect(calls[2]?.key).toBe(calls[0]?.key);
+    expect(calls.slice(0, 3).map(call => call.access)).toEqual(['command', 'command', 'command']);
+    // No folder named, or a relative one: the folder is unknown, so it is no repeatable read.
+    expect(calls[3]?.access).toBeUndefined();
+    expect(calls[4]?.access).toBeUndefined();
+    expect(calls[5]?.access).toBeUndefined();
+    // A command that names its place outright reads the same wherever it runs.
+    expect(calls[6]?.access).toBe('command');
+    expect(calls[7]?.key).toBe(calls[6]?.key);
+    expect(calls[8]?.access).toBe('command');
+    // A reader's write mode is never a repeatable read, whatever the folder.
+    expect(calls[9]?.access).toBeUndefined();
+    expect(calls[10]?.access).toBeUndefined();
+    expect(JSON.stringify(page)).not.toContain('/p/one');
   });
 });

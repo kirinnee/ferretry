@@ -1,7 +1,7 @@
 import { PERSON_ORIGIN } from '../../../../contract/index.ts';
 import { describe, expect, test } from 'bun:test';
 import type { InstructionEntry } from '@ferretry/kernel/contract';
-import { ok } from '@ferretry/std';
+import { type Instant, instantFromEpochMs, ok } from '@ferretry/std';
 import type { FerretId, FerretRecord, LaunchRecord } from '../../../../contract/index.ts';
 import {
   emptyChildEnvironment,
@@ -86,16 +86,33 @@ describe('launchRecordOf', () => {
   });
 });
 
-function fixture(records: readonly FerretRecord[], failWrite: () => boolean) {
+/** A clock that moves a second on every read, and a harness that reads it once while it comes up (the resume takes time). */
+function slowStart() {
+  const clock = { ms: 1_794_052_800_000, upAt: 0 };
+  class SlowHarness extends FakeHarness {
+    override async resume(...args: Parameters<FakeHarness['resume']>): ReturnType<FakeHarness['resume']> {
+      clock.ms += 60_000;
+      clock.upAt = clock.ms;
+      return await super.resume(...args);
+    }
+  }
+  const now = (): Instant => {
+    clock.ms += 1_000;
+    return instantFromEpochMs(clock.ms);
+  };
+  return { clock, harness: new SlowHarness('claude-code'), now };
+}
+
+function fixture(records: readonly FerretRecord[], failWrite: () => boolean, slow?: ReturnType<typeof slowStart>) {
   const kept = new Map<FerretId, LaunchRecord>();
   const forgotten: FerretId[] = [];
   const ports: FerretsPorts = {
-    now: () => T0,
+    now: slow?.now ?? (() => T0),
     newId: () => ferretId('f1'),
     newName: () => 'fern1',
     save: async () => {},
     saveTokens: async () => {},
-    harness: key => (key === 'claude-code' ? new FakeHarness('claude-code') : undefined),
+    harness: key => (key === 'claude-code' ? (slow?.harness ?? new FakeHarness('claude-code')) : undefined),
     harnessKeys: () => ['claude-code'],
     runner: () => new FakeRunner(),
     decide: async () => ({ allow: true }),
@@ -144,6 +161,17 @@ const stopped: FerretRecord = {
 };
 
 describe('a launch writes what it loaded', () => {
+  test("the launch boundary is taken before the harness starts, so a resumed call made while it comes up is this launch's", async () => {
+    const slow = slowStart();
+    const f = fixture([stopped], () => false, slow);
+    const resumed = await f.service.resume(ferretId('old'), undefined, { origin: PERSON_ORIGIN });
+    if (!resumed.ok) throw new Error(resumed.error.reason);
+    const at = f.kept.get(ferretId('old'))?.at;
+    if (at === undefined) throw new Error('no record');
+    // A call made the moment the harness is up (before the record is written) must not fall below the boundary.
+    expect(Date.parse(at)).toBeLessThan(slow.clock.upAt);
+  });
+
   test('a launch whose write lands records its sections and files', async () => {
     const f = fixture([stopped], () => false);
     const resumed = await f.service.resume(ferretId('old'), undefined, { origin: PERSON_ORIGIN });

@@ -6,6 +6,10 @@
  * Pure; the text is already masked by the caller.
  */
 
+/**
+ * Readers that read EVERYWHERE they are used. A reader with a mode that writes (`tree -o FILE`, `uniq IN OUT`, `file -C`)
+ * is not here: each has its own check below that allows only its read-only forms.
+ */
 const SIMPLE_READERS = new Set([
   'cat',
   'tac',
@@ -19,11 +23,8 @@ const SIMPLE_READERS = new Set([
   'rg',
   'wc',
   'stat',
-  'file',
-  'tree',
   'pwd',
   'du',
-  'uniq',
   'cut',
   'basename',
   'dirname',
@@ -94,9 +95,40 @@ function segmentReads(segment: string): boolean {
       words.slice(1).some(word => SED_PRINT.test(word))
     );
   if (command === 'find') return !words.some(word => FIND_ACTIONS.has(word));
-  if (command === 'sort') return !words.some(word => /^-[a-zA-Z]*o/u.test(word) || word.startsWith('--output'));
-  if (command === 'rg') return !words.some(word => word.startsWith('--pre'));
+  if (command === 'sort')
+    return !words.some(
+      word => /^-[a-zA-Z]*o/u.test(word) || word.startsWith('--output') || word.startsWith('--compress-program'),
+    );
+  if (command === 'rg') return !words.some(word => word.startsWith('--pre') || word.startsWith('--hostname-bin'));
+  if (command === 'tree') return treeReads(words);
+  if (command === 'uniq') return uniqReads(words);
+  if (command === 'file') return !words.some(word => word === '--compile' || /^-[a-zA-Z]*C/u.test(word));
   return SIMPLE_READERS.has(command);
+}
+
+/** `tree` writes its listing with `-o FILE` (also bundled, `-ao FILE`) and writes one in every folder with `-R`. */
+const treeReads = (words: readonly string[]): boolean =>
+  !words.some(word => word.startsWith('--o') || /^-[a-zA-Z]*[oR]/u.test(word));
+
+/** The long `uniq` options that take their value as the NEXT word (`--skip-fields 1`), spelled whole or cut short. */
+const UNIQ_LONG_WITH_VALUE = ['--skip-fields', '--skip-chars', '--check-chars'] as const;
+
+/**
+ * `uniq [OPTION]... [INPUT [OUTPUT]]` writes to a second operand. Reads only with at most one operand, counting an option's
+ * own value (`-f 1`, `-cf 1`, `--skip-fields 1`) as no operand and everything after `--` as one.
+ */
+function uniqReads(words: readonly string[]): boolean {
+  let operands = 0;
+  let valueNext = false;
+  let ended = false;
+  for (const word of words.slice(1)) {
+    if (valueNext) valueNext = false;
+    else if (ended || word === '-' || !word.startsWith('-')) operands += 1;
+    else if (word === '--') ended = true;
+    else if (word.startsWith('--')) valueNext = UNIQ_LONG_WITH_VALUE.some(name => name.startsWith(word));
+    else valueNext = /^-[a-zA-Z]*[fsw]$/u.test(word);
+  }
+  return operands <= 1;
 }
 
 /** True only when the command line provably reads and changes nothing. */
@@ -104,4 +136,37 @@ export function isReadOnlyCommand(commandLine: string): boolean {
   const text = unquoted(commandLine.trim().replace(SHELL_WRAPPER, '').trim());
   if (text === '' || UNPROVEN_SYNTAX.test(text)) return false;
   return text.split('|').every(segmentReads);
+}
+
+const ABSOLUTE = /^['"]?[/~]/u;
+const NUMBER = /^\d+$/u;
+/** The commands whose first operand is a pattern or a filter, not a place. */
+const PATTERN_FIRST = new Set(['grep', 'egrep', 'fgrep', 'rg', 'jq']);
+
+/**
+ * Whether a read-only command names every place it reads by an ABSOLUTE path, so it reads the same thing wherever it runs
+ * (`cat /p/a.txt`, `rg needle /p/src`, `git -C /p log`). Anything that leaves a place to the folder the command runs in
+ * (`cat a.txt`, `ls`, `git status`) is NOT: two runs of it in different folders read different things. Fails closed: an
+ * operand it cannot tell is a pattern, a number or an absolute path says "no". Call only with a command that reads only.
+ */
+export function namesPlaceOutright(commandLine: string): boolean {
+  const text = unquoted(commandLine.trim().replace(SHELL_WRAPPER, '').trim());
+  let absolute = false;
+  for (const segment of text.split('|')) {
+    const words = segment.trim().split(/\s+/u);
+    const command = nameOf(words[0] ?? '');
+    if (command === 'git') {
+      const folder = words[words.indexOf('-C') + 1];
+      if (!words.includes('-C') || folder === undefined || !ABSOLUTE.test(folder)) return false;
+      absolute = true;
+      continue;
+    }
+    const operands = words.slice(1).filter(word => !word.startsWith('-'));
+    if (PATTERN_FIRST.has(command)) operands.shift();
+    for (const operand of operands) {
+      if (ABSOLUTE.test(operand)) absolute = true;
+      else if (!NUMBER.test(operand) && !SED_PRINT.test(operand)) return false;
+    }
+  }
+  return absolute;
 }
