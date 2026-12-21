@@ -6,6 +6,7 @@
  */
 import type { FerretDonePayload, FerretsApi, FerretStartedPayload } from '@ferretry/core-ferrets/contract';
 import type { FerretTasks } from './lib/board/ferret-tasks.ts';
+import { KeyedSerial } from './lib/projects/serial.ts';
 import { ferretStartedTask } from './lib/board/start-hooks.ts';
 
 export interface FerretLife {
@@ -17,17 +18,25 @@ export const ferretLife = (
   ferretTasks: Pick<FerretTasks, 'startOn' | 'takeOver' | 'open' | 'signalled'>,
   ferrets: Pick<FerretsApi, 'stop'>,
   log: { readonly info: (message: string) => void; readonly warn: (message: string) => void },
-): FerretLife => ({
-  ferretStarted: async started =>
-    await ferretStartedTask(
-      {
-        tasks: ferretTasks,
-        ferrets,
-        diagnostics: { warn: message => log.warn(message) },
-        info: message => log.info(message),
-      },
-      started,
-    ),
-  // A ferret with no task here is not work on a board: `signalled` answers `null` and moves nothing.
-  ferretDone: async done => void (await ferretTasks.signalled(done.ferret, done.message)),
-});
+): FerretLife => {
+  const serial = new KeyedSerial();
+  return {
+    ferretStarted: async started =>
+      await serial.run(
+        started.ferret,
+        async () =>
+          await ferretStartedTask(
+            {
+              tasks: ferretTasks,
+              ferrets,
+              diagnostics: { warn: message => log.warn(message) },
+              info: message => log.info(message),
+            },
+            started,
+          ),
+      ),
+    // A ferret with no task here is not work on a board: `signalled` answers `null` and moves nothing.
+    ferretDone: async done =>
+      await serial.run(done.ferret, async () => void (await ferretTasks.signalled(done.ferret, done.message))),
+  };
+};

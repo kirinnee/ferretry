@@ -171,12 +171,11 @@ export class SessionSignalService {
   /**
    * Retires a finished session: evidence first, then the pane, then the verdict.
    *
-   * A `done` ON A RECORD THAT IS ALREADY STOPPED OR COMPLETED IS A REPLAY (a retry, a second delivery): it writes nothing
-   * and tells nobody, so one launch completes once. A new launch of the same session starts running again, so its own
-   * `done` is a new completion.
+   * Only a DURABLE COMPLETION for this launch is a replay: a pane may already have stopped before the completion write
+   * failed. A retry must finish that write and tell its observers once. A new launch clears the completion it reads.
    */
   private async complete(target: SignalTarget, message: string | undefined): Promise<SignalTarget> {
-    if (target.status === 'completed' || target.status === 'stopped') return target;
+    if (target.finishedAt !== undefined) return target;
     await this.ports.artifacts.writeSummary(target.id, message);
     await this.ports.artifacts.markDone(target.id, target.turn);
     await this.ports.terminal.snapshot(target.id);

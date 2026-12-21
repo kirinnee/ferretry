@@ -111,7 +111,10 @@ const stepsOf = (markdown: string): ApprovalInput['steps'] => {
     const label = STEP_LABEL.exec(line.text);
     const current = steps[steps.length - 1];
     if (step !== null) {
-      const content = (step[1] ?? '').length + (step[2] ?? '').length + Math.min((step[3] ?? '').length, CODE_INDENT);
+      const marker = (step[1] ?? '').length + (step[2] ?? '').length;
+      // Padding tabs advance from the marker's column, not from column zero (CommonMark's four-column stops).
+      const padding = indentOf(' '.repeat(marker) + (step[3] ?? '')) - marker;
+      const content = marker + Math.min(padding, CODE_INDENT);
       steps.push({ content, lines: [line.text], undos: [], checks: 0 });
     } else if (current === undefined || label === null) unreadable = true;
     else if (

@@ -54,6 +54,8 @@ class FakeRepository implements SignalRepository {
     this.current = {
       ...base,
       ...(change.status === undefined ? {} : { status: change.status }),
+      ...(change.finishedAt === undefined ? {} : { finishedAt: change.finishedAt }),
+      ...(change.status === 'running' ? { finishedAt: undefined } : {}),
       ...(change.waiting === undefined
         ? {}
         : change.waiting === 'clear'
@@ -188,9 +190,16 @@ describe('a session signalling that it is done', () => {
     should(repository.events).deepEqual(['session.completed']);
   });
 
+  it('should finish a stopped pane with no durable completion', async () => {
+    const { service, completed, repository } = parts(target({ status: 'stopped' }));
+    await service.signal({ id: ID, kind: 'done', message: 'retried' });
+    should(repository.events).deepEqual(['session.completed']);
+    should(completed).deepEqual([{ id: ID, message: 'retried' }]);
+  });
+
   for (const status of ['stopped', 'completed'] as const)
     it(`should treat a done on a ${status} record as a replay: nothing written, nobody told`, async () => {
-      const { service, completed, repository, artifacts, terminal } = parts(target({ status }));
+      const { service, completed, repository, artifacts, terminal } = parts(target({ status, finishedAt: NOW }));
       const result = await service.signal({ id: ID, kind: 'done', message: 'again' });
       should(result.status).equal(status);
       should(completed).be.empty();

@@ -29,6 +29,8 @@ import type { SessionStatus } from '../../../lib/protocol/session-base.ts';
 export interface FerretSignalHost {
   ready(): Promise<void>;
   record(ferret: FerretId): FerretRecord | undefined;
+  /** The durable completion of the current launch, never an older launch's timestamp. */
+  finishedAt(ferret: FerretId): string | undefined;
   workingOf(ferret: FerretId): FerretWorking | undefined;
   /** The ferret an id or a name addresses (a live holder of a name wins; two on one footing name none). */
   resolve(reference: string): FerretId | undefined;
@@ -85,6 +87,7 @@ export class FerretSignalRepository implements SignalRepository {
     const waiting = this.host.waitingOf(ferret);
     const working = this.host.workingOf(ferret);
     const credit = await this.host.creditOf(ferret);
+    const finishedAt = this.host.finishedAt(ferret);
     return {
       id,
       status: statusOf(record, waiting),
@@ -92,6 +95,7 @@ export class FerretSignalRepository implements SignalRepository {
       mode: record.mode === 'auto' ? 'auto' : 'interactive',
       turn: 0,
       teammate: record.name,
+      ...(finishedAt === undefined ? {} : { finishedAt }),
       ...(waiting === undefined ? {} : { waiting: declared(waiting) }),
       ...(working === undefined ? {} : { working: declaredWork(working) }),
       ...(credit === undefined ? {} : { waitingCreditSeconds: credit }),

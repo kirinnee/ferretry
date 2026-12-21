@@ -23,6 +23,7 @@ interface Script {
   working?: FerretWorking | undefined;
   waiting?: FerretWaiting | undefined;
   credit?: number | undefined;
+  finishedAt?: string | undefined;
   resolved?: string | undefined;
 }
 
@@ -47,6 +48,7 @@ const hostOf = (script: Script) => {
       calls.push('saveWorking');
       savedWork.push(working);
     },
+    finishedAt: () => script.finishedAt,
     saveFinished: async (_ferret, at) => void calls.push(`saveFinished ${at}`),
     writeSummary: async (_ferret, text) => void calls.push(`summary ${JSON.stringify(text)}`),
     history: async (_ferret, type, data) => {
@@ -63,6 +65,11 @@ describe('reading a ferret as a signal target', () => {
     const { host, calls } = hostOf({ record: undefined });
     expect(await new FerretSignalRepository(host).read(ID)).toBeUndefined();
     expect(calls).toEqual(['ready']);
+  });
+
+  test('carries only the durable completion the host names for this launch', async () => {
+    const { host } = hostOf({ record: { state: 'stopped' }, finishedAt: AT });
+    expect((await new FerretSignalRepository(host).read(ID))?.finishedAt).toBe(AT);
   });
 
   test('reads each ferret state in the status words the domain reasons in', async () => {

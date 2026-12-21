@@ -1,4 +1,4 @@
-import { type ApiResponse, type CallContext } from '@ferretry/kernel/contract';
+import type { ApiResponse, CallContext } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import {
   FERRET_WAKE_KEY,
@@ -36,6 +36,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   const signalHost: FerretSignalHost = {
     ready,
     record: ferret => registry.get(ferret),
+    finishedAt: ferret => registry.summary(ferret)?.finishedAt,
     resolve: resolveFerret,
     waitingOf: ferret => registry.waitingOf(ferret),
     workingOf: ferret => registry.workingOf(ferret),

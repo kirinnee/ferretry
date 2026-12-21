@@ -65,6 +65,8 @@ export interface SignalTarget {
   readonly mode: 'auto' | 'interactive';
   /** The turn a `done` marker certifies. Read from the state document, which is the one that moves. */
   readonly turn: number;
+  /** Durable completion for this launch; a stopped pane alone is not a recorded completion. */
+  readonly finishedAt?: string | undefined;
   readonly teammate?: string | undefined;
   readonly waiting?: DeclaredWait | undefined;
   readonly working?: DeclaredWork | undefined;

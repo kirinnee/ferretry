@@ -73,17 +73,21 @@ export interface TripAsk {
 export const stoppedWhen = (round: number): string =>
   round === 0 ? 'before its first round' : `after round ${String(round)}`;
 
+export const tripKey = (task: string, generation: number, round: number): string =>
+  `loops.trip:${task}:g${String(generation)}:${String(round)}`;
+
 export const tripAsk = (input: {
   readonly task: string;
   readonly generation: number;
   readonly round: number;
   readonly outcome: TripOutcome;
   readonly choices: readonly OwnerChoice[];
+  readonly board: { readonly moved: boolean; readonly reason?: string };
 }): TripAsk => ({
   task: input.task,
-  key: `loops.trip:${input.task}:g${String(input.generation)}:${String(input.round)}`,
+  key: tripKey(input.task, input.generation, input.round),
   title: `${input.task} stopped ${stoppedWhen(input.round)}`,
-  why: `${input.outcome.text} The loop does not go on by itself: it needs your choice.${input.outcome.stage === 'stalled' ? ` ${liftHoldWords(input.task)}` : ''}`,
-  context: `Reasons: ${input.outcome.reasons.join(', ')}. The task is ${input.outcome.stage}. Read the rounds with \`fy round show ${input.task}\`.`,
+  why: `${input.outcome.text} The loop does not go on by itself: it needs your choice.${input.board.moved && input.outcome.stage === 'stalled' ? ` ${liftHoldWords(input.task)}` : ''}`,
+  context: `Reasons: ${input.outcome.reasons.join(', ')}. ${input.board.moved ? `The task is ${input.outcome.stage}.` : `The Board did not move the task to ${input.outcome.stage}: ${input.board.reason ?? 'the Board said no'}.`} Read the rounds with \`fy round show ${input.task}\`.`,
   options: input.choices.map(choice => ({ choice, ...CHOICE_WORDS[choice] })),
 });

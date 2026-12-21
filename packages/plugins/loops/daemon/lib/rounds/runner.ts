@@ -69,7 +69,7 @@ import {
   unsettledChecks,
 } from './assess.ts';
 import { type Checkpoint, CheckpointSchema, runCheckpoint } from './checkpoint.ts';
-import { stoppedWhen, tripAsk, tripOutcome } from './breaker.ts';
+import { stoppedWhen, tripAsk, tripKey, tripOutcome } from './breaker.ts';
 import { passPull, runPullUrl } from './pull.ts';
 import { QUICK_FIX_SLOT, quickFixDue, quickFixPrompt, quickFixTools } from './quick-fix.ts';
 import { pendingName, verifierPrompt, verifyQueue, verifySlot } from './verify.ts';
@@ -492,22 +492,22 @@ export class RoundRunner {
       // never asks the Board again, so it can neither lose the hold nor put it back after the owner's disposition. The owner's item
       // follows, raised once (its key names the task, run and round: the Inbox answers a repeat with the item it holds). A refusal
       // throws and the row is tried again from where it stopped.
+      const key = tripKey(entry.task, entry.generation, entry.round);
+      let built = entry.built;
+      if (built === null) {
+        // The hold the Board writes names this question (the trip's own key): the owner's disposition is the answer to it.
+        built = JSON.stringify(await board.stage(entry.task, { stage: message.stage, words: message.text, ask: key }));
+        await ledger.progress(entry, { built });
+        current = { ...entry, built };
+      }
       const ask = tripAsk({
         task: entry.task,
         generation: entry.generation,
         round: entry.round,
         outcome: { stage: message.stage, reasons: message.reasons, text: message.text },
         choices: message.choices,
+        board: JSON.parse(built) as { moved: boolean; reason?: string },
       });
-      let built = entry.built;
-      if (built === null) {
-        // The hold the Board writes names this question (the trip's own key): the owner's disposition is the answer to it.
-        built = JSON.stringify(
-          await board.stage(entry.task, { stage: message.stage, words: message.text, ask: ask.key }),
-        );
-        await ledger.progress(entry, { built });
-        current = { ...entry, built };
-      }
       await this.deps.inbox.raise(ask);
       text = this.tripText(entry, JSON.parse(built) as { moved: boolean; reason?: string }, message);
     }

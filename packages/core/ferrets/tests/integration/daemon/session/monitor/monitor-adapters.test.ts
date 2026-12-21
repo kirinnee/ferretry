@@ -73,6 +73,7 @@ function ferretsOver(held: Map<string, Held>): FerretSignalHost {
       const one = held.get(ferret);
       if (one !== undefined) held.set(ferret, { ...one, waiting, credit });
     },
+    finishedAt: () => undefined,
     saveFinished: async () => refuse('a wait tick must never record a completion'),
     writeSummary: async () => refuse('a wait tick must never write a completion summary'),
     history: async () => undefined,

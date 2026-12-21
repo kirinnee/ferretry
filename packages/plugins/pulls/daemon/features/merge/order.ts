@@ -62,7 +62,7 @@ export async function readMergeOrder(
 /**
  * The same read as a typed answer a merge path cannot misread: `free` (the board was read and nothing holds this pull request, or
  * there is no board and so no tasks), `held` (what holds it) or `unknown` (the place cannot be told). A board that cannot be read
- * REJECTS, and the caller treats that as `unknown` too: no path reads "could not look" as "free".
+ * answers `unknown`: no path reads "could not look" as "free". The owner's read above keeps its rejection.
  */
 export async function readMergeHold(
   board: MergeGateReader | undefined,
@@ -72,6 +72,10 @@ export async function readMergeHold(
   // No board is no tasks, so no order. A board that is THERE but cannot be asked (no gate method) is not "clear": it is unknown.
   if (board === undefined) return { kind: 'free' };
   if (board.mergeGate === undefined) return { kind: 'unknown' };
-  const read = await readMergeOrder(board, repo, number, { refuseUnreadable: true });
-  return read === undefined ? { kind: 'free' } : { kind: read.kind, words: read.words };
+  try {
+    const read = await readMergeOrder(board, repo, number, { refuseUnreadable: true });
+    return read === undefined ? { kind: 'free' } : { kind: read.kind, words: read.words };
+  } catch {
+    return { kind: 'unknown' };
+  }
 }
