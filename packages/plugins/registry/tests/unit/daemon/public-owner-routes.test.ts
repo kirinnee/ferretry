@@ -25,7 +25,8 @@ function rig() {
   });
   return { routes, changes };
 }
-const status = (a: Awaited<ReturnType<typeof callRoute>>) => a.error?.status ?? a.response?.status;
+const status = (a: Awaited<ReturnType<typeof callRoute>>) =>
+  a.error === undefined ? a.response.status : a.error.status;
 it('asks for a fresh publish-registry proof, spends it once, and asks nothing to turn off', async () => {
   const r = rig();
   const path = '/v1/registries/:id/visibility';

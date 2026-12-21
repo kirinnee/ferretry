@@ -1,3 +1,4 @@
+import { InstantSchema } from '@ferretry/std';
 import { expect, it } from 'bun:test';
 import { guestMode } from '../../../daemon/adapters/guest-mode.ts';
 import { LiveGuestSessions } from '../../../daemon/lib/registry-public/sessions.ts';
@@ -31,11 +32,17 @@ it('admits only a public registry, records bounded opening events, and watches r
   isPublic = true;
   expect(await guest.mode.admit?.(proof)).toEqual({ holder: 'guest:one' });
   const holder = 'guest:one' as HolderId;
-  expect(guest.credentials.standing(holder)).toEqual({ kind: 'member', holder, registries: ['one'] });
+  expect(guest.credentials.standing(holder, InstantSchema.parse('2026-12-21T00:00:00.000Z'))).toEqual({
+    kind: 'member',
+    holder,
+    registries: ['one'],
+  });
   let closed = 0;
   const watch = {
     session: 's' as SessionId,
     appSession: 'page',
+    lapsed: () => undefined,
+    regranted: () => undefined,
     revoked: () => {
       closed++;
     },
@@ -53,7 +60,7 @@ it('admits only a public registry, records bounded opening events, and watches r
   expect(closed).toBe(1);
   expect(live.size).toBe(0);
   release?.();
-  expect(guest.credentials.standing(holder)).toBe('unknown');
+  expect(guest.credentials.standing(holder, InstantSchema.parse('2026-12-21T00:00:00.000Z'))).toBe('unknown');
 });
 
 it('counts each session separately and releases its rate-limit state', () => {
