@@ -470,6 +470,8 @@ type RelaySessionMode =
     }
   /** A member request session: the member route table (`/v1/shared/*`) and nothing else. */
   | { readonly kind: 'member'; readonly member: SessionMemberClaim }
+  /** A keyless request session bound to one public registry; never renewed. */
+  | { readonly kind: 'guest'; readonly guest: { readonly registryId: string; readonly appSession: string } }
   /** A stream session: exactly one protocol-switching stream, opened by the credential record itself. */
   | {
       readonly kind: 'stream';
