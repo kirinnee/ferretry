@@ -11,6 +11,7 @@ import { KernelSecretChildRunner } from '../../../../../core/vault/daemon/adapte
 import { FakeSecretCipher, MemorySecretDocuments } from '../../../../../core/vault/tests/unit/daemon/support.ts';
 import { AccountListSchema } from '../../../contract/routes/index.ts';
 import { RegistryRunService } from '../../../daemon/features/registry-run/lib/service.ts';
+import { npmTransportGuard } from '../../../daemon/features/registry-run/adapters/transport.ts';
 
 /** Real npm, dummy credentials, loopback TLS only. Test CA trust is the only test overlay on the production request. */
 const TOKEN = 'DUMMY-REGISTRY-TOKEN-never-a-real-credential';
@@ -197,6 +198,7 @@ beforeAll(async () => {
     },
     program: async () => ({ path: Bun.which('node')!, args: [npm], searchPath: path, verify: async () => true }),
     archive: async absolute => new Uint8Array(await readFile(absolute)),
+    transport: npmTransportGuard,
     folder: async () => {
       const folder = await mkdtemp(join(root, 'run-'));
       return {

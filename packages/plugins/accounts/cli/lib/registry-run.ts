@@ -19,6 +19,11 @@ export function registryVerbs(
   return {
     'account run': async invocation => {
       const { mine, theirs } = split(invocation);
+      const unknown = Object.keys(invocation.options).find(name => name !== 'registry');
+      if (unknown !== undefined) {
+        io.err(`unknown option --${unknown} for account run\n`);
+        return USAGE;
+      }
       const tool = RegistryToolSchema.safeParse(mine[0]);
       const flag = mine.indexOf('--registry');
       const registry = flag < 0 ? undefined : mine[flag + 1];

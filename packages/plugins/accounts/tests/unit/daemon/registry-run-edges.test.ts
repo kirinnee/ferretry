@@ -61,6 +61,18 @@ function verbs(answers: unknown, env: Record<string, string> = {}, stdin = 'http
 const say = (words: string[]) => ({ args: [], options: {}, words });
 
 describe('fy account run', () => {
+  it('should refuse an unknown fy option before contacting the daemon', async () => {
+    const v = verbs({});
+    should(
+      await v.handlers['account run']?.({
+        ...say(['npm', '--zz-unknown', '--', 'whoami']),
+        options: { 'zz-unknown': true },
+      }),
+    ).equal(2);
+    should(v.err.join('')).containEql('--zz-unknown');
+    should(v.calls).eql([]);
+  });
+
   it('should send the tool, registry and the words after --, and print the masked output with the exit code', async () => {
     const { handlers, out, err, calls } = verbs({
       status: 'ran',

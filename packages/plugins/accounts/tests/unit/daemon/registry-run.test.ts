@@ -83,6 +83,7 @@ function world(overrides: Partial<RegistryRunDeps> = {}) {
       verify: async () => true,
     }),
     archive: async () => ARCHIVE,
+    transport: registry => `// transport for ${registry}`,
     folder: async () => folder,
     use: async (_ferret, command, boundary: SecretUseBoundary) => {
       if (!(await boundary.verify()) || !boundary.holds()) return undefined;

@@ -1451,7 +1451,7 @@ on this machine, the owner picks which logins to keep, and a passkey saves them.
 | Apple Passwords | `Title`, `URL`, `Username`, `Password`, `OTPAuth`               | `OTPAuth`        |
 | KeePassXC       | `Group`, `Title`, `Username`, `Password`                        | `TOTP`           |
 
-1Password's CSV holds **logins only**, and the screen says so; Bitwarden's non-login items (notes, cards, identities) are left
+1Password's CSV holds **logins only**, and the screen says so; Bitwarden's non-login items (notes, payment card entries, identities) are left
 out. **Not yet:** 1PUX and Bitwarden JSON, a passkey, a custom field, an attachment, a folder or a tag (each is dropped, not
 guessed at). KeePass 1.x CSV is not supported; export through KeePassXC instead. Broken quoting, duplicate or empty
 headers and rows with the wrong column count are refused before any mapping. Unusable code seeds, sites, passwords,
@@ -3710,7 +3710,7 @@ Supported publish options are `--tag <tag>`, `--access public|restricted`, `--js
 Queries accept only `--json`. Every other command, option, alias or abbreviated spelling is refused.
 
 **Who decides, at use.** Never refuses without opening a token. Ask first raises a just-in-time request for the calling
-ferret and registry sign-in. Its card names only the exact registry host receiving the token, and both its grant and
+ferret and registry sign-in. Its approval prompt names only the exact registry host receiving the token, and both its grant and
 the final spawn lease carry that host. A yes for one host cannot authorize another host on the same saved sign-in.
 Use automatically also requires the approved rule to cover that exact registry and the
 ferret's **stamped project**, with its current revision, proof, account pins and lifetime still valid. A folder or a

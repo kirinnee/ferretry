@@ -1,4 +1,5 @@
 import { readArchive } from './adapters/archive.ts';
+import { npmTransportGuard } from './adapters/transport.ts';
 import type { FerretId, PathsPort } from '@ferretry/kernel/contract';
 import type { AccountList } from '../../../contract/routes/index.ts';
 import type { AccountsContext, AccountsCore } from '../../accounts.ts';
@@ -46,6 +47,7 @@ export function buildRegistryRun(
     },
     program: async tool => await locateProgram(tool, ports),
     archive: async absolute => await readArchive(kernel.roots, absolute),
+    transport: npmTransportGuard,
     folder: async () => await kernel.scratch.open(),
     use: async (ferret, command, boundary) => {
       const result = await ctx.needs.vault.run(command, ferret as FerretId, boundary);
