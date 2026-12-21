@@ -296,6 +296,35 @@ describe('a voice call goes on when the person opens another page', () => {
   });
 });
 
+describe('Retry and Resume while another call is on', () => {
+  test('ask first, exactly as Talk does', async () => {
+    for (const [key, kept] of [
+      ['[data-voice-mode-retry]', 'retry'],
+      ['[data-voice-mode-ferret-resume]', 'stopped'],
+    ] as const) {
+      const r = await onCall();
+      // B was left with a notice from an earlier failed Talk.
+      await interact(() =>
+        r.store.end(B, 'Your machine cannot be reached.', undefined, kept === 'retry', kept === 'stopped'),
+      );
+      await mounted?.render(r.app(B));
+      await settle();
+      await click(key);
+      expect(document.querySelector('[data-call-ask]')).not.toBeNull();
+      expect(r.store.get(A).active).toBe(true);
+      expect(r.store.get(B).active).toBe(false);
+      await click('[data-call-ask-cancel]');
+      expect(r.store.get(A).active).toBe(true);
+      await click(key);
+      await click('[data-call-ask-confirm]');
+      expect(r.store.get(A).active).toBe(false);
+      expect(r.store.get(B).active).toBe(true);
+      await mounted?.unmount();
+      mounted = null;
+    }
+  });
+});
+
 describe('a call whose ferret goes away', () => {
   test('ends, releases the microphone and says why in the bar, until it is dismissed', async () => {
     const r = await onCall();

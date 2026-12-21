@@ -72,7 +72,6 @@ import {
   type ReplyPlayer,
   type VoiceStreamHandle,
 } from '../lib/stream/voice-stream.ts';
-import { beginVoiceMode } from './begin-talk.ts';
 import { createRefusalWatch } from '../lib/voice-mode/ferret-stopped.ts';
 import type { CallBoard } from '../features/call/call-board.ts';
 import { useCall } from '../features/call/use-call.ts';
@@ -80,6 +79,7 @@ import { CallViewAnchor } from '../features/call/call-view.tsx';
 import { SESSION_DEFAULTS } from '../features/call/session-defaults.ts';
 import { noteRejected, RejectedChips } from '../features/speaker-lock/rejected-chips.tsx';
 import { ResumeFerretButton } from './resume-ferret-button.tsx';
+import { RetryTalkButton } from './retry-talk-button.tsx';
 import { createPhoneBargeIn } from '../lib/voice-mode/barge-in.ts';
 import { type BargeWiring, createBargeWiring } from '../lib/voice-mode/barge-wiring.ts';
 import { lateMs } from '../lib/voice-mode/playback-late.ts';
@@ -182,6 +182,7 @@ export function VoiceModeSlot({
           <span>{state.notice}</span>
           {state.stopped === true && client.call !== undefined ? (
             <ResumeFerretButton
+              board={call?.board}
               client={{ call: client.call, socket: client.socket }}
               createPlayer={createPlayer}
               ferretId={ferretId}
@@ -189,22 +190,13 @@ export function VoiceModeSlot({
             />
           ) : null}
           {state.retry === true && client.call !== undefined ? (
-            <button
-              className="kt-btn kt-btn--sm"
-              data-variant="primary"
-              data-voice-mode-retry=""
-              onClick={() =>
-                void beginVoiceMode({
-                  store,
-                  ferretId,
-                  client: { call: client.call as never, socket: client.socket },
-                  createPlayer,
-                })
-              }
-              type="button"
-            >
-              Retry
-            </button>
+            <RetryTalkButton
+              board={call?.board}
+              client={{ call: client.call, socket: client.socket }}
+              createPlayer={createPlayer}
+              ferretId={ferretId}
+              store={store}
+            />
           ) : null}
           <button className="kt-btn kt-btn--sm" onClick={() => store.dismiss(ferretId)} type="button">
             Dismiss

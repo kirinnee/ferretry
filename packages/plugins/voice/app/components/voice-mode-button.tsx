@@ -32,7 +32,7 @@ import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { TalkWaveform } from './talk-waveform.tsx';
 import { hintSeen, rememberHint } from '../lib/voice-mode/talk-hint.ts';
 import type { CallBoard } from '../features/call/call-board.ts';
-import { EndCallAsk } from '../features/call/end-call-ask.tsx';
+import { useOneCall } from '../features/call/use-one-call.tsx';
 import { LockMark } from '../features/speaker-lock/lock-mark.tsx';
 import { createVoiceModePlayer } from '../lib/stream/reply-player.ts';
 import type { ReplyPlayer } from '../lib/stream/voice-stream.ts';
@@ -81,8 +81,6 @@ export function VoiceModeButton({
   const [cue, setCue] = useState(false);
   const reader = useReadAloudController();
   const phase = talkPhaseOf(state.active, state.status, state.muted);
-  /** The ferret of the call that is on, while the person is asked whether to end it for this one. */
-  const [other, setOther] = useState<string | null>(null);
   useLayoutEffect(() => call?.board.seat(ferretId, { daemon: call.daemon, client }), [call, ferretId, client]);
   const begin = async (): Promise<void> => {
     setChecking(true);
@@ -92,7 +90,9 @@ export function VoiceModeButton({
       setChecking(false);
     }
   };
-  const press = async (): Promise<void> => {
+  // One call at a time: another ferret's call is asked about first.
+  const { start, ask } = useOneCall({ board: call?.board, ferretId, store, begin: () => void begin() });
+  const press = (): void => {
     // STOP: ends the listening AND the speaking, whichever voice is being heard.
     if (state.active) {
       reader.stop('person');
@@ -105,9 +105,7 @@ export function VoiceModeButton({
       setHint(false);
       rememberHint();
     }
-    const live = call?.board.live();
-    if (live !== undefined && live.ferretId !== ferretId) setOther(live.ferretId);
-    else await begin();
+    start();
   };
   if (state.active) {
     return (
@@ -148,7 +146,7 @@ export function VoiceModeButton({
           className="fy-voice-talk min-h-[44px] min-w-[44px] shrink-0 select-none px-2"
           data-voice-mode-start=""
           data-voice-phase={phase}
-          onClick={() => void press()}
+          onClick={press}
           size="sm"
           title={`${state.status.sentence} Tap to stop.`}
           type="button"
@@ -162,15 +160,9 @@ export function VoiceModeButton({
       </div>
     );
   }
-  const endOther = (running: string): void => {
-    setOther(null);
-    reader.stop('person');
-    store.end(running);
-    void begin();
-  };
   return (
     <>
-      <EndCallAsk onCancel={() => setOther(null)} onConfirm={endOther} other={other} />
+      {ask}
       <Button
         aria-label="Start voice mode"
         className="fy-voice-talk min-h-[44px] min-w-[44px] relative shrink-0 select-none px-2"
@@ -178,7 +170,7 @@ export function VoiceModeButton({
         data-voice-phase="idle"
         disabled={checking}
         onBlur={() => setCue(false)}
-        onClick={() => void press()}
+        onClick={press}
         // A touch is a press, not a hover; a Tab keyup lands on the element the focus just moved to, a script's focus() has none.
         onKeyUp={event => event.key === 'Tab' && setCue(true)}
         onPointerEnter={event => setCue(event.pointerType !== 'touch')}
