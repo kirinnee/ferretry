@@ -1,9 +1,15 @@
 import { describe, expect, test } from 'bun:test';
+import { ownerStanding } from '@ferretry/core-gate/contract/testing';
 import { ApiError } from '@ferretry/kernel/contract';
+import { mintLinkedAuthority } from '../../../../daemon/lib/ferrets/linked-authority.ts';
 import { PERSON_ORIGIN, type FerretRecord } from '../../../../contract/index.ts';
 import { type BoundRemote, REMOTE_RESUME_REFUSAL } from '../../../../daemon/lib/remote/machine-acts.ts';
 import type { RemoteOutcome } from '../../../../daemon/lib/remote/index.ts';
 import { fixture } from '../../../support/daemon/last-snapshot-stop-fixture.ts';
+
+const AUTHORITY = mintLinkedAuthority(ownerStanding('ui'));
+/** What the route admits a person's start with. */
+const admitted = () => (AUTHORITY === undefined ? {} : { linked: AUTHORITY });
 
 /** A ferret recorded as living on machine `h1`, idle, with a remote that answers `outcome` and says what it was asked. */
 function onMachine(outcome: RemoteOutcome | undefined) {
@@ -134,7 +140,7 @@ describe('start on another machine', () => {
         }) as unknown as BoundRemote,
     );
     const request = { folder: 'work', by: 'owner', machine: 'h1' } as const;
-    expect(await f.service.start(request, PERSON_ORIGIN)).toEqual({ ok: true, value: f.id });
+    expect(await f.service.start(request, PERSON_ORIGIN, admitted())).toEqual({ ok: true, value: f.id });
     expect(seen).toEqual([[request, PERSON_ORIGIN]]);
     expect(f.events).toEqual([]);
   });
@@ -142,7 +148,7 @@ describe('start on another machine', () => {
   test('a daemon with no remote ferrets says so, and starts nothing on this machine instead', async () => {
     const f = fixture();
     const error = await f.service
-      .start({ folder: 'work', by: 'owner', machine: 'h1' }, PERSON_ORIGIN)
+      .start({ folder: 'work', by: 'owner', machine: 'h1' }, PERSON_ORIGIN, admitted())
       .catch((caught: unknown) => caught);
     expect((error as ApiError).code).toBe('plugin_unavailable');
     expect(f.events).toEqual([]);

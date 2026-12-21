@@ -910,7 +910,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     // `by` is closed by the port's type only, and a plugin's cast is not checked by it. A start that reached
     // `start.decide` as `by: 'resume'` would be answered without Packs' limits, so any other `by` is refused here.
     if (!Object.hasOwn(START_ASKERS, request.by)) return failed('refused', START_ASKER_REFUSAL);
-    if (request.machine !== undefined) return await startOnMachine(this.remote, request, origin);
+    if (request.machine !== undefined) return await startOnMachine(this.remote, request, origin, admission);
     if (!FerretRecordSchema.shape.harnessConversation.safeParse(request.harnessConversation).success)
       return failed('refused', 'the harness conversation id must contain between 1 and 256 characters');
     if (request.parent !== undefined && this.registry.get(request.parent) === undefined)

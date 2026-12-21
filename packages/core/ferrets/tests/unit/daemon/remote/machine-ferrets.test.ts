@@ -9,7 +9,13 @@ import {
   type MachineFerrets,
 } from '../../../../daemon/lib/remote/machine-ferrets.ts';
 import type { RemoteOutcome } from '../../../../daemon/lib/remote/index.ts';
+import { mintLinkedAuthority } from '../../../../daemon/lib/ferrets/linked-authority.ts';
+import { ownerStanding } from '@ferretry/core-gate/contract/testing';
 import { fixture } from '../../../support/daemon/last-snapshot-stop-fixture.ts';
+
+/** What the route admits an owner's start with: the authority to run it on a linked machine. */
+const LINKED = mintLinkedAuthority(ownerStanding('ui'));
+const ADMITTED = LINKED === undefined ? {} : { linked: LINKED };
 
 const CONVERSATION = '0f0e3b4a-1111-4222-8333-944445555666';
 
@@ -112,7 +118,7 @@ function rig() {
     cancelled: () => cancelled,
     armed: () => armed,
     notice: () => f.registry.detailsOf(fresh)?.notice,
-    start: (more: Partial<StartRequest> = {}) => f.service.start({ ...wanted, ...more }, PERSON_ORIGIN),
+    start: (more: Partial<StartRequest> = {}) => f.service.start({ ...wanted, ...more }, PERSON_ORIGIN, ADMITTED),
   };
 }
 
@@ -179,7 +185,7 @@ describe('a start on a linked machine', () => {
 
   test('with nothing but a folder it is an auto ferret of the default harness, with no first message', async () => {
     const world = rig();
-    await world.f.service.start({ machine: 'h1', folder: 'work', by: 'owner', prompt: '' }, PERSON_ORIGIN);
+    await world.f.service.start({ machine: 'h1', folder: 'work', by: 'owner', prompt: '' }, PERSON_ORIGIN, ADMITTED);
     expect(world.sent[0]).toMatchObject({ harness: 'claude-code', mode: 'auto' });
     expect(world.sent[0]).not.toHaveProperty('prompt');
     expect(world.sent[0]).not.toHaveProperty('model');
@@ -195,7 +201,7 @@ describe('a start on a linked machine', () => {
       ['owner', { kind: 'agent' }],
       ['owner', { kind: 'daemon' }],
     ] as const)
-      expect(await world.f.service.start({ ...world.wanted, by }, origin)).toEqual({
+      expect(await world.f.service.start({ ...world.wanted, by }, origin, ADMITTED)).toEqual({
         ok: false,
         error: { code: 'refused', reason: 'only a person can start a ferret on another machine' },
       });

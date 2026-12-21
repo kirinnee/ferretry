@@ -6,11 +6,17 @@
 import { ApiError } from '@ferretry/kernel/contract';
 import { err, type Instant, type Result } from '@ferretry/std';
 import type { FerretId, FerretRecord, LaunchOrigin, StartFailure, StartRequest } from '../../../contract/index.ts';
+import { holdsLinkedAuthority } from '../ferrets/linked-authority.ts';
+import type { StartAdmission } from '../ferrets/start-admission.ts';
 import type { MachineFerrets } from './machine-ferrets.ts';
 import type { RemoteFerrets } from './remote.ts';
 
 /** What the service is bound to: the link's view of a ferret, and the acts that write one. */
 export type BoundRemote = RemoteFerrets & Pick<MachineFerrets, 'start' | 'end'>;
+
+/** The sentence for a start on another machine that no admitted person made. */
+export const NOT_A_PERSONS_START =
+  'only a person can start a ferret on another machine, and not through a plugin; nothing was started';
 
 /** Resuming a ferret on another machine is not built (FT-24 parks it). */
 export const REMOTE_RESUME_REFUSAL = 'a ferret on another machine cannot be resumed yet: start a new one there';
@@ -29,7 +35,10 @@ export async function startOnMachine(
   remote: BoundRemote | undefined,
   request: StartRequest,
   origin: LaunchOrigin,
+  admission: StartAdmission,
 ): Promise<Result<FerretId, StartFailure>> {
+  // A person's start, proved by an authority only an admitted person's call can mint: `by` and the origin are the caller's own words.
+  if (!holdsLinkedAuthority(admission.linked)) return err({ code: 'refused', reason: NOT_A_PERSONS_START });
   return await bound(remote).start(request, origin);
 }
 
