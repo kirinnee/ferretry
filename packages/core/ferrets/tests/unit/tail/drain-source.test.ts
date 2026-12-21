@@ -32,7 +32,7 @@ test('the detach reply names the source its rows carry, and the path is nowhere 
   const answer = await call(host.host, 'tails.detach', { ferretId: 'oak' });
   const read = await call(host.host, 'tails.read', { ferretId: 'oak', epoch: 1, after: 0 });
   await host.host.stop();
-  const rows = read.ok ? (read.value as { records: UnifiedRecord[] }).records : [];
+  const rows = read.ok ? (read.value as unknown as { records: UnifiedRecord[] }).records : [];
   const identities = rows.map(row => row.source?.identity);
   expect(identities).toEqual(['aaaaaaaaaaaaaaa1', 'aaaaaaaaaaaaaaa1']);
   expect(answer).toEqual({ ok: true, value: { head: { epoch: 1, seq: 2 }, source: 'aaaaaaaaaaaaaaa1' } });

@@ -17,7 +17,7 @@ test('a detach names the source of the real file, equal to the identity its rows
   parents.push(dir);
   const file = join(dir, 'real.jsonl');
   await writeFile(file, '');
-  const files = nodeTranscriptFiles({ roots: [dir], watch: () => () => undefined });
+  const files = nodeTranscriptFiles({ roots: [dir] });
   const proved = await files.read(file, 0, 0);
   const sourceId = proved.ok ? proved.value.sourceId : undefined;
   const rig = tailRig({ files, translators: () => placingTranslator });
@@ -28,7 +28,7 @@ test('a detach names the source of the real file, equal to the identity its rows
   const answer = await handler('tails.detach')({ ferretId: 'oak' });
   const read = await handler('tails.read')({ ferretId: 'oak', epoch: 1, after: 0 });
   await rig.host.stop();
-  const rows = read.ok ? (read.value as { records: UnifiedRecord[] }).records : [];
+  const rows = read.ok ? (read.value as unknown as { records: UnifiedRecord[] }).records : [];
   expect(rows.map(row => row.recordId)).toEqual(['one', 'two']);
   // A filesystem that reports no birth time proves no source: then rows and reply both say nothing, and the path is in neither.
   expect(rows.map(row => row.source?.identity)).toEqual([sourceId, sourceId]);
