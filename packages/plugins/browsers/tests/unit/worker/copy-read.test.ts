@@ -45,7 +45,7 @@ function page(
       options.frame === null ? null : { url: () => options.frame ?? 'https://github.com/settings' },
     evaluate: async (read, argument) => {
       const found = read(node, argument) as { origin?: unknown } | null;
-      if (found === null) return found;
+      if (found === null) return found as never;
       const frameUrl = options.frame ?? 'https://github.com/settings';
       return {
         ...found,
