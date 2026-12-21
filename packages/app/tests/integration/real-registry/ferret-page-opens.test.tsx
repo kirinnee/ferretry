@@ -138,11 +138,14 @@ describe('a ferret page, in the built app, against the daemon that serves it', (
       // This seeded ferret has no conversation yet. With Device Sync as production builds it, the chat reads the machine's log, finds
       // it empty and settles with nothing to say (no issue line): a read failure would stay drawn, so the page is given time to settle.
       const issue = (): string => page.querySelector('[data-session-error]')?.textContent ?? '';
+      // Settled is the history marker reading "start" (the real empty log answered), never merely an empty issue line seen early.
+      const history = (): string | null => page.querySelector('[data-history]')?.getAttribute('data-history') ?? null;
       await until(
-        () => issue() === '',
-        'the chat to settle with no issue to say',
+        () => history() === 'start',
+        'the chat to reach the beginning of the conversation',
         () => `${said()} :: ${issue()}`,
       );
+      expect(issue()).toBe('');
       expect(page.querySelector('[data-chat-messages]')).not.toBeNull();
       expect(page.querySelector('[data-session-input]')).not.toBeNull();
     } finally {
