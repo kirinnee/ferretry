@@ -8,7 +8,7 @@ import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { SpeakerPort, SpeakRequest } from '../../../app/lib/voice-chat/ports.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
-import { replyUnit } from '../../support/app/stream-wire.ts';
+import { PANEL_CLASS, replyUnit } from '../../support/app/stream-wire.ts';
 
 /**
  * ONE REPLY VOICE PER VOICE-MODE SESSION. The machine's voice is the session's from the stream's first `ready`; late sound waits
@@ -84,7 +84,7 @@ function rig() {
     close: (code: number) => interact(() => listeners?.onClose('gone', code)),
     frame: (patch: Partial<StreamSnapshot> = {}) =>
       interact(() =>
-        listeners?.onFrame?.(replyUnit({ nonce: NONCE, reply: 'ready', state: 'listening', ...patch }, 'a')),
+        listeners?.onFrame?.(replyUnit({ nonce: NONCE, reply: 'ready', state: 'listening', ...patch }, PANEL_CLASS)),
       ),
   };
 }

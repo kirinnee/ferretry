@@ -79,7 +79,7 @@ function rig(reply: 'ready' | 'absent') {
   // The same wiring the chat surface has: the bubbles ask for the claim by ferret and turn.
   function Above() {
     const [rows] = useState<{ send?: { sendId: string } }[]>([]);
-    return <LiveDraftBubbles drafts={useVoiceMode(store, 'ferret-1').drafts ?? []} ferretId="ferret-1" rows={rows} />;
+    return <LiveDraftBubbles drafts={useVoiceMode(store, 'ferret-1').drafts ?? []} rows={rows} />;
   }
   const controller = createReadAloud({ speaker: device, language: () => 'en-US' });
   const tree = (): ReactElement => (
@@ -140,7 +140,7 @@ describe.each(['ready', 'absent'] as const)('"That was me" with the reply voice 
     expect(claimsSent(r)).toHaveLength(1);
     expect(q('[data-live-draft-claim]')).toBeNull();
     // The greyed words stay until the machine says what became of them.
-    expect(q('.fy-voice-draft--not-sent .fy-voice-draft__words')?.textContent).toBe('buy it now today');
+    expect(q('.fy-voice-chip__words')?.textContent).toBe('buy it now today');
   });
 });
 
@@ -179,9 +179,9 @@ describe('where the button is', () => {
   });
 
   test('is at least a 44 px target, in theme tokens', async () => {
-    const css = await Bun.file(new URL('../../../app/components/voice-mode.css', import.meta.url)).text();
-    expect(css).toMatch(/\.fy-voice-draft__claim\s*\{[^}]*min-height:\s*max\(var\(--target-floor, 0px\), 44px\)/u);
-    expect(css).not.toMatch(/\.fy-voice-draft__claim[^{]*\{[^}]*(#[0-9a-f]{3,8}|rgb\(|999px)/iu);
+    const css = await Bun.file(new URL('../../../app/features/speaker-lock/speaker-lock.css', import.meta.url)).text();
+    expect(css).toMatch(/\.fy-voice-chip__claim::after\s*\{[^}]*height:\s*max\(var\(--target-floor, 0px\), 44px\)/u);
+    expect(css).not.toMatch(/\.fy-voice-chip[^{]*\{[^}]*(#[0-9a-f]{3,8}|rgb\(|999px)/iu);
   });
 });
 
@@ -195,7 +195,7 @@ describe("the machine's answer", () => {
       ...DROPPED,
       speaker: { lock: 'locked', claims: [{ turn: 0, outcome: 'sent', sendId: 'stream-1:0' }] },
     });
-    expect(q('.fy-voice-draft--not-sent')).toBeNull();
+    expect(q('.fy-voice-chip')).toBeNull();
     expect(q('[data-live-draft="0"]')?.textContent).toBe('buy it now today');
   });
 

@@ -96,8 +96,8 @@ export const backlogLimitBytesOf = (linkClass: LinkClass): number => (2_000 / TI
 
 /** A class switch happens only on this timer boundary, never at a turn's end (PLAN §3.3). */
 export const CLASS_SWITCH_MS = 10_000;
-/** After a hand-off to the phone, the machine stream is reopened only after this long on a better link. */
-export const REOPEN_AFTER_MS = 60_000;
+/** A stream steps down to class A only after the link has failed to carry it, without a break, for this long (a flap or a short backlog never does). */
+export const STEP_DOWN_AFTER_MS = 60_000;
 /** One `speak` frame is exactly this many bytes of text (JSON, padded with spaces), whatever it says. */
 export const SPEAK_FRAME_BYTES = 1_024;
 /**
