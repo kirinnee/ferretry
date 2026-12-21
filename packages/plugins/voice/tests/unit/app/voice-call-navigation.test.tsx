@@ -237,6 +237,8 @@ describe('a voice call goes on when the person opens another page', () => {
     await r.ask();
     await interact(() => new Promise(resolve => setTimeout(resolve, 700)));
     expect(r.reader.getState().status).toBe('reading');
+    expect(q('[data-auto-read]')?.textContent).toContain('Speak, or press Stop.');
+    expect(q('[data-auto-read]')?.textContent).not.toContain('Tap anywhere');
     // The capture handlers run while this chat is still the page on screen: the press that leaves it.
     await interact(() => document.dispatchEvent(new Event('pointerdown', { bubbles: true })));
     await interact(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
@@ -433,6 +435,7 @@ describe('a start that finishes late', () => {
     // Back on A: its notice reads the machine again, finds speech ready, and must not take the call from B.
     await mounted.render(r.app(A));
     await interact(() => new Promise(resolve => setTimeout(resolve, 1_300)));
+    expect(q('[data-voice-mode-notice]')?.textContent).toContain('Speech is ready on desk. Press Talk to start.');
     expect(r.store.get(B).active).toBe(true);
     expect(r.store.get(A).active).toBe(false);
   });

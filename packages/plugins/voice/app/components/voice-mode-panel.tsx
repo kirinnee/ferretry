@@ -163,6 +163,8 @@ export function VoiceModeSlot({
   useLayoutEffect(() => call?.board.seat(ferretId, { daemon: call.daemon, client }), [call, ferretId, client]);
   // No Send is drawn while voice mode is on, so a file attached to the composer is sent at once (`send-files-at-once.ts`).
   useEffect(() => (state.active ? sendFilesAtOnce() : undefined), [state.active]);
+  /** Ready speech starts voice mode only for the press still wanted, and never over another call. */
+  const startsItself = (): boolean => state.offer?.stale?.() !== true && call?.board.live() === undefined;
   return (
     <>
       {state.notice !== null && state.offer !== undefined && client.call !== undefined ? (
@@ -172,9 +174,9 @@ export function VoiceModeSlot({
           onDismiss={() => store.dismiss(ferretId)}
           // Speech is ready: voice mode starts by itself (the person pressed Talk to get here), unless they have moved on.
           onReady={() => {
-            if (state.offer?.stale?.() === true || call?.board.live() !== undefined) return;
-            store.start(ferretId, state.offer?.machine ?? state.machine);
+            if (startsItself()) store.start(ferretId, state.offer?.machine ?? state.machine);
           }}
+          startsItself={startsItself}
           sentence={state.notice}
         />
       ) : state.notice === null ? null : (

@@ -16,7 +16,8 @@ type ReadingProps = ConversationAboveComposerProps & { readonly subject: string;
 
 function PageReading({ board, subject, ...chat }: ReadingProps) {
   const handle = useVoiceReading(board.voiceMode, subject, chat);
-  return <AutoReadChip onStop={handle.stop} reading={handle.reading} />;
+  const { active } = useVoiceMode(board.voiceMode, subject);
+  return <AutoReadChip inCall={active} onStop={handle.stop} reading={handle.reading} />;
 }
 
 export function ReadingPanel(props: ReadingProps) {
@@ -27,7 +28,7 @@ export function ReadingPanel(props: ReadingProps) {
   return (
     <>
       {hosted !== undefined ? (
-        <AutoReadChip onStop={() => hosted.stop?.()} reading={hosted.stop !== null} />
+        <AutoReadChip inCall onStop={() => hosted.stop?.()} reading={hosted.stop !== null} />
       ) : live !== undefined && live !== subject ? null : (
         // Another ferret is on the call: its voice is the one heard, so nothing of this chat is read on its own.
         <PageReading {...props} />
