@@ -59,6 +59,25 @@ const ferret = (overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   ...overrides,
 });
 
+const MOVED = 'b'.repeat(40);
+const READY_HEAD = 'a'.repeat(40);
+const LIVE_PULL = { number: 12, state: 'open', headSha: READY_HEAD, draft: false, ci: 'passing' } as const;
+
+/**
+ * A builder whose one PR is open, GitHub says now that it is open, NOT a draft and green at READY_HEAD, its checkout on READY_HEAD,
+ * pushed, its task in the Built lane, and which delivered a READY verdict for PR 12 at that head two minutes before its turn ended.
+ */
+const waiting = (overrides: Partial<DoneFerret> = {}, pr: Partial<DoneTask['prs'][number]> = {}): DoneFerret =>
+  ferret({
+    work: 'pushed',
+    workHead: READY_HEAD,
+    pull: LIVE_PULL,
+    reports: [sent('12 r1: READY @aaaaaaaaaa')],
+    launchStartMs: IDLE - 60 * 60_000,
+    task: task({ category: 'shipped', prs: [{ number: 12, state: 'open', ...pr }] }),
+    ...overrides,
+  });
+
 /** GitHub's head of the reviewed PR, and the verdict line for it that the fleet's convention writes. */
 const HEAD = 'd43ab8943405d590fd7b2f618f77a28ddb559392';
 const IDLE = Date.parse(IDLE_SINCE);
@@ -265,6 +284,106 @@ describe('doneVerdict: the task evidence', () => {
     // Assert
     should(key(HEAD)).equal(`F2:review:13:${HEAD}`);
     should(key('dff3977b80e766cae03b4ee0c44127c737505b20')).be.undefined();
+  });
+
+  it('should find a builder whose one open PR is ready, green at its head and pushed, with its task in the Built lane and a READY verdict of its launch', () => {
+    // Assert: the head it passed at is in the key
+    should(doneVerdict(waiting(), NOW)).eql({
+      suspect: {
+        key: `F1:ready:12:${READY_HEAD}`,
+        text: 'its PR #12 is ready and waits for its merge',
+        replyMs: DONE_REPLY_MS,
+      },
+    });
+  });
+
+  const readyPr = { number: 12, state: 'open' } as const;
+  const refusedWaiting: readonly (readonly [string, DoneFerret])[] = [
+    ['a ready PR with a checkout that has nothing of its own', waiting({ work: 'none', workHead: undefined })],
+    [
+      'a ready PR with work that is not pushed or could not be read',
+      waiting({ work: 'unproven', workHead: undefined }),
+    ],
+    ['a ready PR whose checkout is on another commit than GitHub names', waiting({ workHead: MOVED })],
+    ['a ready PR whose checkout names no commit', waiting({ workHead: undefined })],
+    ['a ready PR GitHub was not asked about, or did not answer for', waiting({ pull: undefined })],
+    ['a ready PR whose head moved on GitHub since the verdict', waiting({ pull: { ...LIVE_PULL, headSha: MOVED } })],
+    ['a PR GitHub says is another PR', waiting({ pull: { ...LIVE_PULL, number: 13 } })],
+    ['a PR GitHub says is closed', waiting({ pull: { ...LIVE_PULL, state: 'closed' } })],
+    ['a PR GitHub says is merged', waiting({ pull: { ...LIVE_PULL, state: 'merged' } })],
+    ['a PR GitHub says is a draft, just now', waiting({ pull: { ...LIVE_PULL, draft: true } })],
+    ['a PR whose draft state GitHub did not say', waiting({ pull: { ...LIVE_PULL, draft: undefined } })],
+    ['a PR whose checks GitHub does not say pass', waiting({ pull: { ...LIVE_PULL, ci: 'running' } })],
+    [
+      'a PR whose checks GitHub did not name (a page could not be read)',
+      waiting({ pull: { ...LIVE_PULL, ci: undefined } }),
+    ],
+    ['a builder that sent its lead nothing', waiting({ reports: [] })],
+    ['a builder whose lead’s ledger could not be read', waiting({ reports: undefined })],
+    [
+      'a builder that only sent a progress update',
+      waiting({ reports: [sent('Still running external tests. No verdict yet.')] }),
+    ],
+    [
+      'a builder that says NOT READY: it is not waiting for a merge',
+      waiting({ reports: [sent('12 r2: NOT READY @aaaaaaaaaa')] }),
+    ],
+    ['a builder whose verdict names an older head', waiting({ reports: [sent('12: READY @bbbbbbbbbb')] })],
+    ['a builder whose verdict names another PR', waiting({ reports: [sent('13: READY @aaaaaaaaaa')] })],
+    ['a builder whose verdict is of an earlier launch', waiting({ launchStartMs: IDLE - 60_000 })],
+    ['a builder whose launch could not be dated', waiting({ launchStartMs: undefined })],
+    [
+      'a ready PR on a task that is not in the Built lane',
+      waiting({ task: task({ category: 'active', prs: [readyPr] }) }),
+    ],
+    ['a ready PR on a task that is not started', waiting({ task: task({ category: 'backlog', prs: [readyPr] }) })],
+    ['two open PRs', waiting({ task: task({ category: 'shipped', prs: [readyPr, { number: 13, state: 'open' }] }) })],
+    [
+      'a ready PR beside a closed one',
+      waiting({ task: task({ category: 'shipped', prs: [readyPr, { number: 9, state: 'closed' }] }) }),
+    ],
+    [
+      'a ready PR beside one of unknown state',
+      waiting({ task: task({ category: 'shipped', prs: [readyPr, { number: 9, state: 'unknown' }] }) }),
+    ],
+  ];
+  for (const [name, facts] of refusedWaiting)
+    it(`should refuse ${name}`, () => {
+      // Assert
+      should(doneVerdict(facts, NOW)).have.property('refuse');
+    });
+
+  it('should count a builder’s READY verdict that originated in its launch, however late it was delivered', () => {
+    // Assert
+    for (const originatedAtMs of [IDLE - 60_000, IDLE + 30_000, IDLE + 6 * 60_000])
+      should(doneVerdict(waiting({ reports: [{ text: '12: READY @aaaaaaaaaa', originatedAtMs }] }), NOW)).have.property(
+        'suspect',
+      );
+  });
+
+  it('should say a push after the question is another fact: the head is in the key', () => {
+    // Arrange
+    const asked = episode({ key: `F1:ready:12:${READY_HEAD}` });
+
+    // Assert
+    should(decideDone(waiting(), asked, NOW, MAY)).containDeep({ do: 'stop' });
+    should(
+      decideDone(
+        waiting({ workHead: MOVED, pull: { ...LIVE_PULL, headSha: MOVED }, reports: [sent('12: READY @bbbbbbbbbb')] }),
+        asked,
+        NOW,
+        MAY,
+      ),
+    ).eql({ do: 'none' });
+  });
+
+  it('should ask a builder that waits for its merge, once, the same way, and nothing when its work is not pushed', () => {
+    // Assert
+    should(decideDone(waiting(), undefined, NOW, MAY)).containDeep({
+      do: 'ask',
+      episode: { phase: 'asking', key: `F1:ready:12:${READY_HEAD}` },
+    });
+    should(decideDone(waiting({ work: 'unproven', workHead: undefined }), undefined, NOW, MAY)).eql({ do: 'none' });
   });
 
   it('should refuse a reviewer whose PR is unknown, closed or merged, absent, or one of several that is not open', () => {

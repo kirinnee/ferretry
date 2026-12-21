@@ -142,6 +142,7 @@ describe('doneTaskOf', () => {
 });
 
 const LIVE = {
+  head: 'a'.repeat(40),
   detached: false,
   upstream: 'origin/work',
   ahead: 0,
@@ -209,29 +210,29 @@ describe('workOf', () => {
 
   it('should say pushed when its own managed checkout lists it, clean and level with its upstream', async () => {
     // Assert
-    should(await ask(base())).equal('pushed');
+    should(await ask(base())).eql({ work: 'pushed', workHead: 'a'.repeat(40) });
   });
 
   it('should find the checkout of a ferret standing below its root, and read Git for it', async () => {
     // Assert
     const nested = { workFolder: async () => ({ folder: '/w/f1/packages/app' }) };
     const below = { managedWorktrees: async () => [{ ...managed, relativeCwd: 'packages/app' }] };
-    should(await ask(base({ ...nested, ...below }))).equal('pushed');
+    should(await ask(base({ ...nested, ...below }))).containDeep({ work: 'pushed' });
     should(
       await ask(
         base({ ...nested, ...below, repoWorktrees: async () => listing([row({ live: { ...LIVE, ahead: 1 } })]) }),
       ),
-    ).equal('unproven');
-    should(await ask(base({ ...nested }))).equal('none');
+    ).eql({ work: 'unproven' });
+    should(await ask(base({ ...nested }))).eql({ work: 'none' });
   });
 
   it('should say it has no checkout of its own when the registry holds none for its folder, or only a removed one', async () => {
     // Assert
-    should(await ask(base({ managedWorktrees: async () => [] }))).equal('none');
-    should(await ask(base({ workFolder: async () => ({ folder: '/elsewhere' }) }))).equal('none');
+    should(await ask(base({ managedWorktrees: async () => [] }))).eql({ work: 'none' });
+    should(await ask(base({ workFolder: async () => ({ folder: '/elsewhere' }) }))).eql({ work: 'none' });
     should(
       await ask(base({ managedWorktrees: async () => [{ ...managed, removedAt: '2026-12-20T00:00:00.000Z' }] })),
-    ).equal('none');
+    ).eql({ work: 'none' });
   });
 
   const unproven: readonly (readonly [string, Record<string, unknown>])[] = [
@@ -268,7 +269,7 @@ describe('workOf', () => {
   for (const [name, change] of unproven)
     it(`should say unproven for ${name}`, async () => {
       // Assert
-      should(await ask(base(change))).equal('unproven');
+      should(await ask(base(change))).eql({ work: 'unproven' });
     });
 });
 
@@ -505,7 +506,7 @@ describe('doneFacts', () => {
     should(unbound?.launchStartMs).be.undefined();
   });
 
-  it('should ask GitHub for a reviewer’s PR only once its review is linked and it sent its lead something', async () => {
+  it('should ask GitHub for a PR only for a builder in the Built lane, or a reviewer in a working lane, that sent its lead something', async () => {
     // Arrange
     const asked: unknown[][] = [];
     const sentOne = [
@@ -519,14 +520,15 @@ describe('doneFacts', () => {
         evidence: { originatedAt: '2026-12-20T19:30:05.000Z' },
       },
     ];
-    const withPr = () =>
+    const withPr = (lane = 'built') =>
       ({
         ...focus(),
         task: {
           ...focus().task,
+          lane,
           projectId: 'proj-1',
           links: {
-            docs: ['https://example.test/review.md'],
+            docs: [],
             prs: [{ number: 12, state: 'open', repo: 'org/repo', headRefName: 'work/x' }],
           },
         },
@@ -538,7 +540,11 @@ describe('doneFacts', () => {
           branchPulls: async (...args: unknown[]) => {
             asked.push(args);
             return [
-              { branch: 'work/x', outcome: 'pull', pull: { number: 12, state: 'open', headSha: 'c'.repeat(40) } },
+              {
+                branch: 'work/x',
+                outcome: 'pull',
+                pull: { number: 12, state: 'open', headSha: 'c'.repeat(40), draft: false, ci: 'passing' },
+              },
             ];
           },
         }) as never,
@@ -548,16 +554,29 @@ describe('doneFacts', () => {
     // Act
     const silent = await doneFacts(d())(s, [s, view('lead')]);
     const reported = await doneFacts(d({ lead: sentOne }))(s, [s, view('lead')]);
-    const builder = await doneFacts(d({ lead: sentOne, found: { ...found, purpose: undefined } }))(s, [
+    const builder = await doneFacts(
+      d({ lead: sentOne, found: { ...found, purpose: undefined }, focus: async () => withPr() }),
+    )(s, [s, view('lead')]);
+    const reviewerUnstarted = await doneFacts(d({ lead: sentOne, focus: async () => withPr('new') }))(s, [
       s,
       view('lead'),
     ]);
+    const notBuilt = await doneFacts(
+      d({
+        lead: sentOne,
+        found: { ...found, purpose: undefined },
+        focus: async () => withPr('doing'),
+      }),
+    )(s, [s, view('lead')]);
 
     // Assert
+    const live = { number: 12, state: 'open', headSha: 'c'.repeat(40), draft: false, ci: 'passing' };
     should(silent?.pull).be.undefined();
-    should(reported?.pull).eql({ number: 12, state: 'open', headSha: 'c'.repeat(40) });
-    should(builder?.pull).be.undefined();
-    should(asked).have.length(1);
+    should(reported?.pull).eql(live);
+    should(builder?.pull).eql(live);
+    should(reviewerUnstarted?.pull).be.undefined();
+    should(notBuilt?.pull).be.undefined();
+    should(asked).have.length(2);
   });
 
   it('should not ask GitHub for, nor read a verdict on, a PR that only a replaced spec linked', async () => {
@@ -627,7 +646,7 @@ describe('doneFacts', () => {
     const facts = await doneFacts(d)(s, [s, view('lead')]);
 
     // Assert
-    should(facts?.work).equal('pushed');
+    should(facts).containDeep({ work: 'pushed', workHead: 'a'.repeat(40) });
   });
 
   it('should carry a declared wait, declared long work and a done signal, and read a missing mode as interactive', async () => {
@@ -979,16 +998,42 @@ describe('pullOf', () => {
   const found = (over: Record<string, unknown> = {}) => ({
     branch: 'work/x',
     outcome: 'pull',
-    pull: { number: 12, state: 'open', headSha: 'c'.repeat(40), createdAt: 'x', url: 'x', ...over },
+    pull: {
+      number: 12,
+      state: 'open',
+      headSha: 'c'.repeat(40),
+      draft: false,
+      ci: 'passing',
+      createdAt: 'x',
+      url: 'x',
+      ...over,
+    },
   });
 
-  it('should ask Pulls for the PR’s own branch and carry the answer: number, state and head', async () => {
+  it('should ask Pulls for the PR’s own branch and carry the answer: number, state, head, draft flag and CI word', async () => {
     // Arrange
     const asked: unknown[][] = [];
 
     // Assert
-    should(await pullOf(pulls([found()], asked), task())).eql({ number: 12, state: 'open', headSha: 'c'.repeat(40) });
+    should(await pullOf(pulls([found()], asked), task())).eql({
+      number: 12,
+      state: 'open',
+      headSha: 'c'.repeat(40),
+      draft: false,
+      ci: 'passing',
+    });
     should(asked).eql([['proj-1', { owner: 'org', name: 'repo' }, ['work/x']]]);
+  });
+
+  it('should carry what GitHub did not say as unknown: no draft flag, no CI word', async () => {
+    // Assert
+    should(await pullOf(pulls([found({ draft: undefined, ci: undefined })]), task())).eql({
+      number: 12,
+      state: 'open',
+      headSha: 'c'.repeat(40),
+      draft: undefined,
+      ci: undefined,
+    });
   });
 
   it('should name nothing unless the task has exactly one open PR with a project, repository and branch', async () => {

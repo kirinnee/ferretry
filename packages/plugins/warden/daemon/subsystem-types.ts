@@ -47,7 +47,7 @@ export interface WardenHost {
   readonly board: () => BoardApi | undefined;
   /** Optional exact repository registry for the folder-trust prompt; Projects does not use Warden. */
   readonly projects?: () => Pick<ProjectsApi, 'list'> | undefined;
-  /** Pulls, when it is on: GitHub asked afresh for a builder's PR before the done check stops it. Off: a reviewer (or a waiting builder) is never stopped. */
+  /** Pulls, when it is on: GitHub asked afresh for a reviewer's PR, or a waiting builder's, before the done check stops it. Off: neither is ever stopped. */
   readonly pulls?: () => Pick<PullsApi, 'branchPulls'> | undefined;
   /** The Warden's own decision API, asked only for a command prompt the fixed rules have no opinion on; it may only refuse. Absent: rules only. */
   readonly decisions?: Pick<WardenDecisions, 'decide'>;

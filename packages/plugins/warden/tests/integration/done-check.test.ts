@@ -30,6 +30,8 @@ interface Options {
   /** The card's spec is at version 2 and its PR was linked under version 1: the PR is history, not evidence. */
   readonly replaced?: boolean;
   readonly reviewer?: boolean;
+  /** A builder's checkout is on another commit than GitHub's head. */
+  readonly checkoutMoved?: boolean;
   /** What its composer holds: nothing (the default), or words somebody typed and did not send. */
   readonly composer?: 'empty' | 'typed';
   /** Its own managed checkout: clean and level with its upstream, or a commit ahead. */
@@ -147,6 +149,7 @@ function world(options: Options = {}) {
             tracked: 'managed',
             live: {
               detached: false,
+              head: options.checkoutMoved === true ? 'c'.repeat(40) : HEAD,
               upstream: 'origin/work',
               ahead: options.work === 'ahead' ? 1 : 0,
               status: quiet,
@@ -226,14 +229,19 @@ function world(options: Options = {}) {
       card: {
         id: 'F11',
         projectId: 'proj-1',
-        lane: 'doing',
+        lane: options.reviewer === true ? 'doing' : 'built',
         history,
         work: options.replaced === true ? { spec: { version: 2 } } : { spec: { version: 1 } },
         links: { prs, docs: [] },
       },
     }),
   };
-  const github = { head: HEAD as string, answers: true };
+  const github = {
+    head: HEAD as string,
+    answers: true,
+    draft: false as boolean | undefined,
+    ci: 'passing' as 'passing' | 'failing' | undefined,
+  };
   const { asks } = wardenAsks();
   const hold = { held: options.held ?? false };
   let disarm: (() => void) | undefined;
@@ -259,6 +267,8 @@ function world(options: Options = {}) {
                     state: 'open' as const,
                     createdAt: '2026-12-20T09:00:00.000Z',
                     headSha: github.head,
+                    ...(github.draft === undefined ? {} : { draft: github.draft }),
+                    ...(github.ci === undefined ? {} : { ci: github.ci }),
                     url: 'https://github.com/o/r/pull/77',
                   },
                 },
@@ -412,6 +422,154 @@ describe('a ferret that finished and never said so', () => {
       should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).eql([]);
     });
   }
+});
+
+describe('a builder that waits for its merge', () => {
+  it('should be asked once and stopped, and its lead told once, when its one PR is open, not a draft and green at its head, its work pushed and its READY verdict delivered', async () => {
+    // Arrange
+    const w = world({ pr: 'open', work: 'clean' });
+    await w.attach();
+
+    // Act
+    await w.pass(60 * 60);
+
+    // Assert
+    should(await questions(w)).have.length(1);
+    should(w.ferrets.stops).eql([
+      { ferret: 'f1', how: 'polite', reason: 'done: its PR #77 is ready and waits for its merge, no reply in 10 min' },
+    ]);
+    should(
+      (await w.typedTo('boss')).filter(text => text.includes('its PR #77 is ready and waits for its merge')),
+    ).have.length(1);
+  });
+
+  it('should be stopped for a READY verdict the lead’s transcript took only after it went idle: delivery time is not read', async () => {
+    for (const report of ['after-idle', 'queued'] as const) {
+      // Arrange
+      const w = world({ pr: 'open', work: 'clean', report });
+      await w.attach();
+
+      // Act
+      await w.pass(60 * 60);
+
+      // Assert
+      should(await questions(w)).have.length(1);
+      should(w.ferrets.stops).have.length(1);
+    }
+  });
+
+  it('should never be stopped once it answered, "still working" on a server run, whatever it does after', async () => {
+    // Arrange
+    const w = world({ pr: 'open', work: 'clean' });
+    await w.attach();
+    await w.pass(8 * 60);
+
+    // Act: it replied (a turn ended later), then sat idle for hours
+    w.replied();
+    await w.pass(3 * 60 * 60);
+
+    // Assert
+    should(await questions(w)).have.length(1);
+    should(w.ferrets.stops).eql([]);
+  });
+
+  const left: readonly (readonly [string, Options])[] = [
+    ['a commit of its work not pushed', { work: 'ahead' }],
+    ['no checkout of its own to prove pushed', {}],
+    ['its checkout on another commit than GitHub’s head', { work: 'clean', checkoutMoved: true }],
+    ['no report to its lead: it may be finishing a test', { work: 'clean', report: 'none' }],
+    ['a progress update only: "no verdict yet" is not done', { work: 'clean', report: 'progress' }],
+    ['a verdict for an older head', { work: 'clean', report: 'old-head' }],
+    [
+      'a relaunch after its verdict with no new verdict of the new launch',
+      { work: 'clean', launchAt: '2026-12-20T19:49:00.000Z' },
+    ],
+    ['words typed in its composer and not sent', { work: 'clean', composer: 'typed' }],
+    ['a held screen', { work: 'clean', held: true }],
+  ];
+  for (const [name, extra] of left) {
+    it(`should be left alone with ${name}`, async () => {
+      // Arrange
+      const w = world({ pr: 'open', ...extra });
+      await w.attach();
+
+      // Act
+      await w.pass(60 * 60);
+
+      // Assert
+      should(w.ferrets.stops).eql([]);
+      should(await w.typedTo('boss')).eql([]);
+    });
+  }
+
+  const github: readonly (readonly [string, (w: ReturnType<typeof world>) => void])[] = [
+    [
+      'GitHub saying its PR is a draft',
+      w => {
+        w.github.draft = true;
+      },
+    ],
+    [
+      'GitHub not saying whether its PR is a draft',
+      w => {
+        w.github.draft = undefined;
+      },
+    ],
+    [
+      'GitHub saying its checks fail',
+      w => {
+        w.github.ci = 'failing';
+      },
+    ],
+    [
+      'GitHub’s checks not read in full (a page could not be read)',
+      w => {
+        w.github.ci = undefined;
+      },
+    ],
+    [
+      'GitHub that cannot be asked',
+      w => {
+        w.github.answers = false;
+      },
+    ],
+  ];
+  for (const [name, change] of github) {
+    it(`should be left alone with ${name}, whether from the first look or after the question`, async () => {
+      // Arrange: asked while everything held
+      const early = world({ pr: 'open', work: 'clean' });
+      await early.attach();
+      change(early);
+      await early.pass(60 * 60);
+      const late = world({ pr: 'open', work: 'clean' });
+      await late.attach();
+      await late.pass(8 * 60);
+      should(await questions(late)).have.length(1);
+
+      // Act: GitHub changes after the question
+      change(late);
+      await late.pass(40 * 60);
+
+      // Assert
+      should(await questions(early)).eql([]);
+      should(early.ferrets.stops).eql([]);
+      should(late.ferrets.stops).eql([]);
+    });
+  }
+
+  it('should not stop it when somebody else advanced the PR on GitHub after the question', async () => {
+    // Arrange
+    const w = world({ pr: 'open', work: 'clean' });
+    await w.attach();
+    await w.pass(8 * 60);
+
+    // Act
+    w.github.head = 'e'.repeat(40);
+    await w.pass(40 * 60);
+
+    // Assert
+    should(w.ferrets.stops).eql([]);
+  });
 });
 
 describe('a reviewer that never stops', () => {

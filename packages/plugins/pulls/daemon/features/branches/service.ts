@@ -1,4 +1,4 @@
-import { err, ok, type Result } from '@ferretry/std';
+import type { Result } from '@ferretry/std';
 import type { GitAccountId } from '@ferretry/plugin-git-accounts/contract';
 import {
   isUsableBranch,
@@ -11,9 +11,9 @@ import {
   type RepoRef,
 } from '../../../contract/index.ts';
 import { z } from 'zod';
-import type { GithubClient, ReadFailure } from '../../adapters/github/client.ts';
-import { nextPagePath } from '../../adapters/github/link.ts';
-import { foldCi } from '../watch/ci-fold.ts';
+import type { GithubClient, ReadAnswer, ReadFailure } from '../../adapters/github/client.ts';
+import { nextPage } from '../../adapters/github/link.ts';
+import { foldCi, type CiSignal } from '../watch/ci-fold.ts';
 import { CheckRunsSchema, WorkflowRunsSchema } from '../watch/github-shapes.ts';
 
 /** Most PRs asked for per branch: the newest come first, so this is a bound on a page, not on which PR wins. */
@@ -41,6 +41,8 @@ const ListedPullSchema = z.object({
   html_url: z.string(),
   created_at: z.string(),
   merged_at: z.string().nullable().optional(),
+  /** Absent when GitHub's entry did not say: the answer then leaves the word out (an unknown is never "not a draft"). */
+  draft: z.boolean().optional(),
   head: z.object({ sha: z.string(), ref: z.string() }),
 });
 type ListedPull = z.infer<typeof ListedPullSchema>;
@@ -48,25 +50,63 @@ type ListedPull = z.infer<typeof ListedPullSchema>;
 /** Newest first by creation, a later number on a tie. */
 const newer = (a: ListedPull, b: ListedPull): number => b.created_at.localeCompare(a.created_at) || b.number - a.number;
 
-/** One read of a sub-resource: a missing one (Actions off, no checks) is empty; any other failure is not an answer. */
-async function objectOf(github: Reader, scope: BranchScope, path: string): Promise<Result<unknown, ReadFailure>> {
-  const read = await github.get({ project: scope.project, account: scope.account, path });
-  if (read.ok) return ok(read.value.body);
-  return read.error.code === PULLS_CODES.notFound ? ok({}) : err(read.error);
+/** Pages of one CI source that are followed; a source still linking more after this is not a complete answer. */
+const MAX_CI_PAGES = 10;
+
+/**
+ * EVERY page of one CI source (check runs or workflow runs): the `next` link of each page is followed to its end. A page that
+ * cannot be read (any failure, a missing one included: a commit's check list is not "absent"), whose body does not parse, whose
+ * `next` link cannot be followed, or a source still linking more pages after {@link MAX_CI_PAGES} is not an answer: the whole
+ * source is `undefined`, never the pages read so far.
+ */
+async function signalsOf(
+  github: Reader,
+  scope: BranchScope,
+  first: string,
+  schema: z.ZodType<readonly CiSignal[]>,
+): Promise<readonly CiSignal[] | undefined> {
+  const signals: CiSignal[] = [];
+  let path: string | undefined = first;
+  for (let page = 0; path !== undefined; page += 1) {
+    if (page === MAX_CI_PAGES) return undefined;
+    const read: Result<ReadAnswer, ReadFailure> = await github.get({
+      project: scope.project,
+      account: scope.account,
+      path,
+    });
+    if (!read.ok) return undefined;
+    const parsed = schema.safeParse(read.value.body);
+    if (!parsed.success) return undefined;
+    signals.push(...parsed.data);
+    const next = nextPage(read.value.link);
+    if (next.kind === 'bad') return undefined;
+    path = next.kind === 'next' ? next.path : undefined;
+  }
+  return signals;
 }
 
-/** The CI word of a PR's head commit, or `undefined` when a read did not answer (the word is then left out, not guessed). */
+/**
+ * The CI word of a PR's head commit: folded from EVERY check run and workflow run of the commit, over every page of each.
+ * `undefined` when any page of any source did not answer (the word is then left out, not guessed): a failing check on a
+ * later page must never read as `passing`.
+ */
 async function ciOf(github: Reader, scope: BranchScope, sha: string): Promise<BranchPull['ci']> {
   const prefix = `/repos/${scope.repo.owner}/${scope.repo.name}`;
   const [checks, runs] = await Promise.all([
-    objectOf(github, scope, `${prefix}/commits/${sha}/check-runs?per_page=100`),
-    objectOf(github, scope, `${prefix}/actions/runs?head_sha=${sha}&per_page=50`),
+    signalsOf(
+      github,
+      scope,
+      `${prefix}/commits/${sha}/check-runs?per_page=100`,
+      CheckRunsSchema.transform(body => body.check_runs),
+    ),
+    signalsOf(
+      github,
+      scope,
+      `${prefix}/actions/runs?head_sha=${sha}&per_page=50`,
+      WorkflowRunsSchema.transform(body => body.workflow_runs),
+    ),
   ]);
-  if (!checks.ok || !runs.ok) return undefined;
-  return foldCi([
-    ...(CheckRunsSchema.safeParse(checks.value).data?.check_runs ?? []),
-    ...(WorkflowRunsSchema.safeParse(runs.value).data?.workflow_runs ?? []),
-  ]);
+  return checks === undefined || runs === undefined ? undefined : foldCi([...checks, ...runs]);
 }
 
 /** One branch: the newest PR whose head is that branch, in any state. A read that did not answer is `unknown`. */
@@ -83,7 +123,10 @@ async function readBranch(github: Reader, scope: BranchScope, branch: string): P
     if (!list.ok) return unknown(branch, list.error.code);
     if (!Array.isArray(list.value.body)) return unknown(branch, PULLS_CODES.github);
     entries.push(...(list.value.body as unknown[]));
-    path = nextPagePath(list.value.link);
+    // A link it cannot parse or follow is not "no more pages": the list is not provably whole.
+    const next = nextPage(list.value.link);
+    if (next.kind === 'bad') return unknown(branch, PULLS_CODES.github);
+    path = next.kind === 'next' ? next.path : undefined;
   }
   if (entries.length === 0) return { branch, outcome: 'none' };
   // An entry that cannot be read could be the newest: nothing is certified over it.
@@ -105,6 +148,7 @@ async function readBranch(github: Reader, scope: BranchScope, branch: string): P
       createdAt: newest.created_at,
       ...(merged === undefined ? {} : { mergedAt: merged }),
       headSha: sha,
+      ...(newest.draft === undefined ? {} : { draft: newest.draft }),
       ...(ci === undefined ? {} : { ci }),
       url: newest.html_url,
     },

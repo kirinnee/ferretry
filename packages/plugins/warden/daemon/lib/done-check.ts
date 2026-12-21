@@ -17,6 +17,14 @@
  * The task evidence is Board's current-work reading: a PR that is open, of unknown state or closed unmerged (a cached
  * closed state cannot be proved still current) refuses.
  *
+ * A BUILDER that waits for its merge (case 2, "Done, waiting for merge") takes the same ask-once, ten-minute path, once it has said
+ * it is finished with the same POSITIVE signal as a reviewer (see below), here a `READY` verdict line for its PR at the head GitHub
+ * names now (never `NOT READY`), and: its one open PR is, as GitHub says it NOW (a fresh read through Pulls, made again at the
+ * stop), open, NOT a draft, with passing checks (every page of every source read; any page that cannot be read refuses) at that
+ * head, its checkout is on that very commit with nothing unpushed (read live), and its task is in the Built lane (Board no longer has a Review lane). The head GitHub names
+ * is part of the episode's key, so a push by anybody after the question is another fact. GAP (declared): "ready" is a non-draft PR
+ * with passing checks (no review state).
+ *
  * A REVIEWER (case 6) is finished when its task sits in a lane where work is being done or proved (Board's lanes no longer
  * have a Review lane or a document test: the verdict below is the evidence) AND the PR it reviews is still open (an
  * unknown, closed or merged PR, or none, refuses) AND its own checkout, when it has one, is clean with nothing ahead of its
@@ -103,6 +111,10 @@ interface DonePull {
   readonly number: number;
   readonly state: 'open' | 'closed' | 'merged';
   readonly headSha: string;
+  /** Whether GitHub says it is a draft; `undefined` when it did not say (an unknown is not "ready"). */
+  readonly draft?: boolean | undefined;
+  /** The CI word at its head, every page of every source read; `undefined` when any page could not be read. */
+  readonly ci?: string | undefined;
 }
 
 /** What the rule reads of a task: its lane's category, its PRs and the project it is on. */
@@ -145,6 +157,8 @@ export interface DoneFerret {
    * (dirty, ahead, no upstream, or anything that could not be read).
    */
   readonly work: 'pushed' | 'none' | 'unproven';
+  /** The commit its checkout is on, read live with `work`; only a `pushed` checkout names one. */
+  readonly workHead?: string | undefined;
   /**
    * What it sent its lead that Mailbox DELIVERED, read whole from the lead's own ledger (its words, when each was accepted and
    * when it was delivered); `undefined` when it has no lead or the ledger could not be read in full. A verdict in them is the
@@ -248,7 +262,7 @@ function reviewVerdict(
     return refuse('GitHub did not say, just now, that the PR it reviews is open');
   if (verdictOf(ferret, pr.number, pull.headSha) === undefined)
     return refuse(
-      'nothing shows its review is in: it sent its lead no verdict for this PR at its current head in its turn',
+      'nothing shows its review is in: it sent its lead no verdict for this PR at its current head in its launch',
     );
   if (work === 'unproven') return refuse('its own work is not pushed, or could not be read');
   return {
@@ -267,18 +281,61 @@ function reviewVerdict(
 export const reviewLane = (task: Pick<DoneTask, 'category'>): boolean =>
   task.category === 'active' || task.category === 'shipped' || task.category === 'verify';
 
+/**
+ * Whether the task sits in the lane where a built task waits for its merge: Board's Review lane is retired and a built task is in
+ * Built (category `shipped`). Any other lane is not one: a builder still working, or a task proving a merge, is left alone.
+ */
+export const waitingLane = (task: Pick<DoneTask, 'category'>): boolean => task.category === 'shipped';
+
+/**
+ * A builder that waits for its PR to be merged (Case 2): it delivered a `READY` verdict for its PR at the head GitHub names now
+ * (a progress update or a `NOT READY` is not "done"); GitHub says NOW that its one PR is open, NOT a draft, with passing
+ * checks at that head; its checkout is on that very commit with nothing unpushed; and its task is in the Built lane (Board no longer has a Review lane). The head is in the key
+ * and the facts are read again at the stop, so a push, or a conversion to draft, after the question is another fact and no stop
+ * follows the old one. A reviewer's open PR is the one it reviews: never its own work.
+ */
+function waitingVerdict(
+  task: DoneTask,
+  open: DoneTask['prs'],
+  ferret: Pick<DoneFerret, 'reviewer' | 'work' | 'workHead' | 'pull' | 'reports' | 'launchStartMs'>,
+): DoneVerdict {
+  const [pr] = open;
+  if (ferret.reviewer || pr === undefined || open.length !== 1) return refuse('its task has an open PR');
+  if (!waitingLane(task)) return refuse('its task is not in the Built lane');
+  const { pull } = ferret;
+  if (pull === undefined || pull.number !== pr.number || pull.state !== 'open')
+    return refuse('GitHub did not say, just now, that its PR is open');
+  if (verdictOf(ferret, pr.number, pull.headSha) !== 'READY')
+    return refuse(
+      'nothing shows its work is finished: it sent its lead no READY verdict for this PR at its current head in its launch',
+    );
+  if (pull.draft !== false) return refuse('GitHub does not say, just now, that its PR is not a draft');
+  if (pull.ci !== 'passing') return refuse('GitHub does not say its PR’s checks pass at its head, over every page');
+  if (ferret.work !== 'pushed' || !sameCommit(ferret.workHead, pull.headSha))
+    return refuse('its work is not pushed, or its checkout is not on the commit GitHub names as its PR’s head');
+  return {
+    suspect: {
+      key: `${task.id}:ready:${pr.number}:${pull.headSha}`,
+      text: `its PR #${pr.number} is ready and waits for its merge`,
+      replyMs: DONE_REPLY_MS,
+    },
+  };
+}
+
 /** What the task shows, as a suspect, or why it shows nothing. */
 function taskVerdict(
   task: DoneTask,
-  ferret: Pick<DoneFerret, 'reviewer' | 'work' | 'reports' | 'launchStartMs' | 'pull'>,
+  ferret: Pick<DoneFerret, 'reviewer' | 'work' | 'workHead' | 'reports' | 'launchStartMs' | 'pull'>,
 ): DoneVerdict {
   const { reviewer } = ferret;
   // A reviewer's review is given while the PR it reviews is still open: that PR is not its own work.
   if (reviewer && reviewLane(task)) return reviewVerdict(task, ferret);
-  // A PR that can still change what the task is for, or a closed one whose state cannot be proved current.
-  if (task.prs.some(pr => pr.state === 'open' || pr.state === 'unknown')) return refuse('its task has an open PR');
+  // A PR of unknown state, or a closed one whose state cannot be proved current.
+  if (task.prs.some(pr => pr.state === 'unknown')) return refuse('a PR of its task is of unknown state');
   if (task.prs.some(pr => pr.state === 'closed'))
     return refuse('a PR of its task is closed and cannot be proved still closed');
+  const open = task.prs.filter(pr => pr.state === 'open');
+  if (open.length > 0) return waitingVerdict(task, open, ferret);
   const current = task.prs
     .filter(pr => pr.state === 'merged' && pr.mergedAtMs !== undefined)
     .sort((a, b) => (b.mergedAtMs ?? 0) - (a.mergedAtMs ?? 0))[0];
