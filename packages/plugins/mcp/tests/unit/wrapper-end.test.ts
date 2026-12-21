@@ -189,7 +189,7 @@ describe('a ferret that starts while the old wrapper is being ended', () => {
     expect(t.lane.status()).toEqual({ state: 'running' });
     // Both ferrets are granted on the one new wrapper, which holds no token.
     expect(new Set((launcher.processes[1] as FakeWrapperProcess).ofType('grant').map(grant => grant.digest))).toEqual(
-      new Set([credentialDigest(credentialOf(1)), credentialDigest(credentialOf(2))]),
+      new Set([credentialDigest(credentialOf(2))]),
     );
     expect(tokensSentTo(launcher.processes[1] as FakeWrapperProcess)).toEqual([]);
     await clock.advance(10_000);
@@ -300,6 +300,47 @@ describe('the same over the Tail host, and when the host is gone', () => {
 });
 
 describe('"I do not know" is not a confirmed end, whichever timer runs out first', () => {
+  test('an unconfirmed ordinary exit parks the lane until a separate real exit arrives', async () => {
+    const clock = new FakeClock();
+    const fallback = new FakeLauncher();
+    let uncertain!: () => void;
+    let gone!: () => void;
+    let starts = 0;
+    const launcher: WrapperLauncher = {
+      start: onEvent => {
+        starts += 1;
+        if (starts > 1) return fallback.start(onEvent);
+        return {
+          send: command => {
+            if (command.type === 'configure') queueMicrotask(() => onEvent({ type: 'ready', port: 4321 }));
+          },
+          kill: () => undefined,
+          exited: new Promise(resolve => {
+            uncertain = () => resolve('unconfirmed');
+          }),
+          confirmed: new Promise(resolve => {
+            gone = () => resolve(null);
+          }),
+        };
+      },
+    };
+    const t = laneOver(launcher, clock);
+    await t.lane.endpoint('f1');
+    uncertain();
+    await settle();
+    expect(t.lane.status().state).toBe('parked');
+    expect(await t.lane.signedOut()).toBe(false);
+    await t.lane.changed();
+    await clock.advance(11 * 60_000);
+    expect(t.lane.heal()).toBe(false);
+    expect(starts).toBe(1);
+    gone();
+    await settle();
+    expect(starts).toBe(2);
+    t.lane.stop();
+    await t.lane.changed();
+    expect(starts).toBe(2);
+  });
   const wrapperOf = (t: ReturnType<typeof linkRig>) =>
     (t.calls.find(call => call.method === 'mcp.wrapper.start') as { body: { wrapper: string } }).body.wrapper;
   const starts = (t: ReturnType<typeof linkRig>) => t.calls.filter(call => call.method === 'mcp.wrapper.start').length;
@@ -313,15 +354,29 @@ describe('"I do not know" is not a confirmed end, whichever timer runs out first
     return lane;
   }
 
-  test('the sign-out’s wait runs out first: false, and a new wrapper starts once the launcher has said it does not know', async () => {
+  test('the sign-out’s wait runs out first: false, and replacement waits for confirmed exit', async () => {
     const t = linkRig();
     const lane = await running(t);
     lane.signOutInStore();
     let done: boolean | undefined;
     void lane.lane.signedOut().then(result => (done = result));
     await t.settle();
+    const waiting = lane.lane.endpoint('f2');
     await t.clock.advance(WRAPPER_END_WAIT_MS);
     expect(done).toBe(false);
+    expect(starts(t)).toBe(1);
+    expect(lane.lane.status().state).toBe('parked');
+    await lane.lane.changed();
+    await t.clock.advance(11 * 60_000);
+    expect(lane.lane.heal()).toBe(false);
+    expect(starts(t)).toBe(1);
+    t.emit('mcp.wrapper.exit', { wrapper: wrapperOf(t), code: null });
+    await t.settle();
+    const newStart = t.calls.filter(call => call.method === 'mcp.wrapper.start')[1];
+    if (newStart === undefined) throw new Error('the replacement never started after confirmed exit');
+    const newWrapper = (newStart.body as { wrapper: string }).wrapper;
+    t.emit('mcp.wrapper.event', { wrapper: newWrapper, event: { type: 'ready', port: 4321 } });
+    expect(await waiting).toBeDefined();
     expect(starts(t)).toBe(2);
   });
 
@@ -338,7 +393,9 @@ describe('"I do not know" is not a confirmed end, whichever timer runs out first
     expect(done).toBeUndefined();
     await t.clock.advance(3_000);
     expect(done).toBe(false);
-    expect(starts(t)).toBe(2);
+    expect(starts(t)).toBe(1);
+    t.state('stopped');
+    await t.settle();
   });
 
   test('a real exit within the wait is the only thing that answers true', async () => {

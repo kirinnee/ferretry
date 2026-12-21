@@ -550,9 +550,9 @@ sign-in when the sign-out happened is dropped. The sign-out answer is not given 
 cannot be confirmed gone within 5 s the answer says so and the ending is retried until it is. A kill is never taken for an exit: a
 launcher's `exited` settles with a real exit code when the process is gone (in the Tail host, the host's own word or the host going
 away), so a replacement does not start beside the old wrapper. A ferret that asks for an address while the old wrapper is being ended
-waits for the end. **The one exception, as it is:** a Tail host that does not answer within 5 s settles `exited` with `'unconfirmed'`
-("I do not know"), which a sign-out answers as not confirmed, and the new wrapper then starts at once, possibly **beside a hung old
-one** (the host is told again and again to end it; a host that hangs is ended by its missing beats, and its wrappers with it).
+waits for the end. A Tail host that does not answer within 5 s settles `exited` with `'unconfirmed'` ("I do not know"). The server
+stays parked with that reason until the host confirms the old wrapper's exit or the host itself has exited; neither a sign-in nor a
+scheduled retry starts a replacement beside it. Boot cleanup runs even when no grants were restored, and a refused reset is retried.
 
 **What this does not cover — declared.**
 
@@ -577,29 +577,36 @@ one** (the host is told again and again to end it; a host that hangs is ended by
 A **grant** is one launch's right to call one server's wrapper: the digest of the credential that launch was given. (Piece 20 of the
 Warden plan; the design is limits.mdx cases 10 to 12.)
 
-- **One launch, one credential.** Every launch mints a fresh credential per wrapped server and ends that ferret's earlier grant on it.
-  A launch also ends the ferret's grants on every server it was **not** given (the profile changed, the login moved, the server was
-  signed out or its wrapper is parked).
+- **One committed launch, one credential.** Preparing a launch adds a fresh credential per wrapped server while the running launch's
+  credential keeps working. Only the replacement's durable commit ends the earlier grants, including servers it was **not** given.
+  A refused or failed replacement leaves the running ferret's access intact. The committed identity binds the runner handle and
+  durable launch-record instant. Commit also checks the prepared harness, runtime and folder; the sweep compares the committed identity
+  and current server bindings and revokes only the digest it inspected.
 - **The sweep.** Every 30 seconds (a kernel job, never on a call path) the daemon ends every grant whose ferret is not running and every
   grant on a server its launch no longer holds, even when the `ferrets.changed` event that said so was dropped. A grant ends **within 60
   seconds** (two sweeps) of its ferret stopping, moving or the server being signed out; a sign-out still ends the wrapper at once. A grant
   younger than one sweep is kept (its launch may not be recorded as running yet), and a launch the sweep could not read ends nothing (a failed read
   never takes a working ferret's access away).
 - **Saved, as digests only.** `state/mcp/wrapper-grants.json` (`0600`, written atomically, never reachable by a ferret) holds, per grant, the
-  server's name, the SHA-256 of its address, the ferret, the digest of the credential and when it was given, and, per server, the port its
+  server's name, the SHA-256 of its address, the ferret, the committed launch identity, the digest of the credential and when it was given, and, per server, the port its
   wrapper listens on. **No credential, no token and no server address is in it**, so a leaked file opens nothing (a credential is 32 random
   bytes; its digest cannot be walked back). A file that will not read is treated as **no grants at all** (fail closed: nothing is restored
-  that nobody can vouch for), said once in the log, and the ferrets that held one need a restart.
+  that nobody can vouch for), said once in the log, and the ferrets that held one need a restart. This narrow refusal leaves MCP's
+  launch hooks, routes and sweep available and restores no remembered ports. Uncommitted grants are never saved.
 - **A daemon restart no longer strands a running ferret.** At boot the daemon reads the file, drops every grant whose ferret is not running
-  (or whose server is gone or answers at another address), ends any wrapper a Tail host still runs from the daemon it replaced
+  (or whose committed launch changed, no longer binds that server, or whose server is gone or answers at another address), ends any wrapper a Tail host still runs from the daemon it replaced
   (`mcp.wrapper.reset`, before the first start, so nothing holds a port or a token the daemon does not know about), and starts a wrapper for
   each server that still has a running ferret behind it, **on the port it had, holding that ferret's grant**, and hands it the token. The ferret's
-  address works again within seconds, with no restart of the ferret.
+  address works again within seconds, with no restart of the ferret. If the daemon ended between preparation and commit, the pending
+  credential is not restored: that running ferret is listed in `McpFerretsBehind` (`moved`) for catch-up instead of silently losing the server.
 - **A port someone else took.** A wrapper that cannot listen on its remembered port (another process holds it) says so and exits **without
   having been handed anything**; the daemon starts it on a new port (a port the owner fixed in `mcp-wrappers.yaml` cannot move, so that one is
-  a crash like any other), marks the grants that held the old address as moved, and publishes `McpFerretsBehind` listing the running ferrets
+  a crash like any other), ends the credentials that used the old address, and publishes `McpFerretsBehind` listing the running ferrets
   whose launch would carry the server but who cannot reach it. It is never two wrappers for one server, and the token is never sent to a
-  process the daemon did not start.
+  process the daemon did not start. The old digest is never installed on the replacement; the affected ferret ids remain until catch-up is published.
+- **Sign-out and refusal differ.** Explicit sign-out ends and persists the end of every grant for that server. A later sign-in lists
+  its running ferrets in `McpFerretsBehind` (`signed-in`). A provider refusal keeps the grants and their addresses; after re-sign-in
+  the fresh token flows to the running wrapper. Refusal evidence stays until publication so a harness that dropped the server is caught up too.
 - **`McpFerretsBehind { server, reason, ferrets }`** (reason `signed-in`, `unparked` or `moved`) is MCP's whole part of the catch-up: a finished
   sign-in (not a renewal), a parked wrapper that came back, or a wrapper that moved. The ferrets are ids (no token, credential or address). What
   to do about them (a restart at a quiet moment, never for an interactive ferret) is Warden's, in its own plan; with no Warden the ferret keeps running
@@ -642,8 +649,8 @@ Does **not** protect against (declared):
   credential, never the server's token.
 - **A bind beyond loopback** (an owner-held loosening): the credential in the address is then the only gate, over plain HTTP.
 - **The gateway switched off or a server it does not wrap** — a `/sse` address and a stdio server's `env` secrets keep their own paths.
-- **Account substitution by whoever holds `fleet.configure`** — a new sign-in serves the existing grants under the new account, on purpose (a running
-  ferret needs no restart for it).
+- **Account substitution by whoever holds `fleet.configure`** — re-sign-in after a provider refusal can serve the surviving grants under
+  the new account. Explicit sign-out ends those grants; a sign-in after it needs a fresh launch credential.
 
 ## Governance
 
@@ -711,8 +718,6 @@ Paths are under `packages/daemon/tests/` unless they name another package.
 
 - **Keeping the access token out of the agent's environment — GAP.** See the threat model.
 - **A Codex ferret's token past its lifetime — GAP.** No `headersHelper` equivalent ([above](#a-ferret-that-outlives-its-token)).
-- **A launch that is computed but not started — GAP.** A launch asks for its wrapper addresses while the harness's launch is being built; if another launch source then
-  refuses it, the ferret's earlier credential has already ended (it is running without that server's wrapper until its next start).
 - **Project servers across a daemon restart — GAP.** A server declared in a project file is restored only when it can still be resolved at boot
   (it is found through the sign-in service's own server list); one that cannot is not restarted and its ferrets are behind until they restart.
 - **A local process taking over a wrapper's remembered port — GAP.** During the one-second restart window a process on the same host that grabs the loopback port the wrapper remembered could read the ferret tool-call bodies and the per-ferret credential sent to it, and answer as the server (the upstream token is never exposed to it). It matters on a multi-user host; a single-user machine has no such process.

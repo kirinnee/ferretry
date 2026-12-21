@@ -126,10 +126,14 @@ export const McpWrapperGrantRecordSchema = z.strictObject({
   /** SHA-256 of the server's address the wrapper stood in for: a grant is only restored for the same address. */
   upstreamDigest: McpWrapperDigestSchema,
   ferret: z.string().min(1).max(256),
+  /** Digest of the committed runner handle and launch-record instant. Absent on an uncommitted/older grant: never restored. */
+  launchId: McpWrapperDigestSchema.optional(),
   grantDigest: McpWrapperDigestSchema,
   grantedAt: z.number().int().nonnegative(),
   /** The wrapper moved to another port after this launch took its address: this ferret cannot reach it until it restarts. */
   moved: z.boolean().optional(),
+  /** The harness may have dropped this server after a provider refusal; retained until catch-up is published. */
+  refused: z.boolean().optional(),
 });
 export type McpWrapperGrantRecord = z.infer<typeof McpWrapperGrantRecordSchema>;
 
@@ -150,4 +154,7 @@ export const MCP_WRAPPER_GRANTS_STATE = defineState({
   format: 1,
   maxBytes: 4 * 1024 * 1024,
   schema: McpWrapperGrantsFileSchema,
+  onDamaged: {
+    narrower: 'damaged wrapper grants or ports restore nothing; MCP launches, sign-in and sweep remain available',
+  },
 });
