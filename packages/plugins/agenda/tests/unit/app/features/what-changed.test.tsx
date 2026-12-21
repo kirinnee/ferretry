@@ -245,11 +245,8 @@ describe('one object at a time', () => {
       'GET /v1/topics/:id/previous': () => ({ ...STAMP, of: etag, topic: topic(before) }),
     };
     const table = tableOf(w);
-    const view = (version: string) => (
-      <Shell>
-        <WhatChanged id="A1" kind="topic" runtime={table.runtime} version={version} />
-      </Shell>
-    );
+    // Re-rendered under the same Shell that `mountShell` put it in: the SAME element tree, so nothing remounts.
+    const view = (version: string) => <WhatChanged id="A1" kind="topic" runtime={table.runtime} version={version} />;
     mounted = await mountShell(view('1'));
     const root = mounted.container;
     await click(root, '[data-what-changed] button');
@@ -259,7 +256,7 @@ describe('one object at a time', () => {
     etag = 'A1.v3';
     premise = 'Premise v3';
     before = 'Premise v2';
-    await mounted.render(view('2'));
+    await mounted.render(<Shell>{view('2')}</Shell>);
     await spin();
     // The diff that was open was of the version before: it is closed, and the stamp was read again.
     expect(control(root)?.getAttribute('aria-expanded')).toBe('false');
