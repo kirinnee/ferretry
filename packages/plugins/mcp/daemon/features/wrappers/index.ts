@@ -16,9 +16,11 @@ import { ferretsBehind } from '../../lib/wrapper/behind.ts';
 import { McpWrappers } from '../../lib/wrapper/directory.ts';
 import type { WrapperLauncher } from '../../lib/wrapper/lane.ts';
 import { GrantLedger } from '../../lib/wrapper/ledger.ts';
+import { WrapperLaunches, type WrapperLaunch } from '../../lib/wrapper/launch.ts';
+import { upstreamDigest } from '../../lib/wrapper/digest.ts';
 import { reconcile } from '../../lib/wrapper/reconcile.ts';
 import { grantsToEnd } from '../../lib/wrapper/sweep.ts';
-import type { McpLaunchSubject } from '../../lib/launch-parts.ts';
+import type { McpLaunchSubject, McpLaunchWrappers } from '../../lib/launch-parts.ts';
 import type { McpOAuthService } from '../../lib/oauth/service.ts';
 
 /** What a sign-out says when the server's old wrapper could not be confirmed ended in time: it was signed out here, and the wrapper keeps being ended. */
@@ -26,6 +28,8 @@ const WRAPPER_NOT_ENDED =
   'The sign-in is removed, but the server’s old wrapper could not be confirmed ended yet. Ferretry keeps ending it.';
 
 export interface WrappersFeatureDeps {
+  /** Publish direct-token bindings only after this exact preparation's durable launch commit. */
+  readonly onCommitted?: (ferret: string, attempt: string, launchId: string) => Promise<void>;
   readonly kernel: Pick<
     KernelPorts,
     'clock' | 'hosted' | 'log' | 'spawn' | 'config' | 'lifecycle' | 'events' | 'state' | 'jobs'
@@ -45,7 +49,7 @@ export interface WrappersFeatureDeps {
 /** What the grants are checked against: which ferrets run, what their launch would carry, and what each server is configured as. */
 export interface WrappersKeep {
   /** The ferrets that are not stopped. A ferret with no `subject` (another machine's) is kept while it runs and never checked against a launch. */
-  running(): Promise<readonly { readonly id: string; readonly subject?: McpLaunchSubject }[]>;
+  running(): Promise<readonly WrapperLaunch[]>;
   /** The servers (by wrapper name) a launch for this ferret would be given a wrapper address for now; `undefined` when the gateway is off. */
   wrappedBy(subject: McpLaunchSubject): Promise<ReadonlySet<string> | undefined>;
   /** The server as it is configured now: its address and the name of its access secret. */
@@ -54,6 +58,8 @@ export interface WrappersKeep {
 
 export interface WrappersFeature {
   readonly wrappers: McpWrappers;
+  readonly launch: McpLaunchWrappers;
+  committed(ferret: string): Promise<void>;
   /** Says what the grants are checked against. Until it is called the sweep and the boot reconcile do nothing. */
   keep(keep: WrappersKeep): void;
   /** Restores the wrappers that still have a running ferret behind them (once, before the daemon listens). */
@@ -88,13 +94,15 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
           say: line => kernel.log.warn(line),
           fallback: new SpawnWrapperLauncher(kernel.spawn, wrapperCommand(deps.execPath)),
         })
-      : { launcher: deps.launcher, close: () => undefined };
+      : { launcher: deps.launcher, boot: async () => undefined, close: () => undefined };
   const ledger = new GrantLedger({
     store: new StateGrantStore(kernel.state),
     snapshot: () => wrappers.snapshot(),
     say: line => kernel.log.warn(line),
   });
   let keeping: WrappersKeep | undefined;
+  const launches = new WrapperLaunches();
+  const pendingBehind = new Map<string, { readonly reason: 'signed-in' | 'unparked' | 'moved' }>();
   const boundOf = async (
     running: readonly { readonly id: string; readonly subject?: McpLaunchSubject }[],
   ): Promise<Map<string, ReadonlySet<string>>> => {
@@ -110,34 +118,65 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
     return bound;
   };
   const announce = async (server: string, reason: 'signed-in' | 'unparked' | 'moved'): Promise<void> => {
+    const notice = { reason };
+    pendingBehind.set(server, notice);
     if (keeping === undefined) return;
+    const evidence = wrappers.behindGrants(server);
     const running = await keeping.running();
+    const bound = await boundOf(running);
     const ferrets = ferretsBehind({
       running: running.map(ferret => ferret.id),
-      bound: await boundOf(running),
+      bound,
       server,
-      holders: wrappers.holders(server),
-      refused: wrappers.refused(server),
+      holders: wrappers.holders(
+        server,
+        new Map(
+          running.flatMap(ferret => (ferret.launchId === undefined ? [] : [[ferret.id, ferret.launchId] as const])),
+        ),
+      ),
     });
-    if (ferrets.length > 0)
-      kernel.events.publish(McpFerretsBehind, { server, reason, ferrets: ferrets.slice(0, 1024) });
+    if (ferrets.length > 0) {
+      for (let offset = 0; offset < ferrets.length; offset += 1024)
+        kernel.events.publish(McpFerretsBehind, { server, reason, ferrets: ferrets.slice(offset, offset + 1024) });
+      wrappers.acknowledged(server, evidence, new Set(ferrets));
+    }
+    if (
+      pendingBehind.get(server) === notice &&
+      wrappers.behindGrants(server).size === 0 &&
+      running.every(ferret => ferret.subject === undefined || bound.has(ferret.id))
+    )
+      pendingBehind.delete(server);
   };
   const sweep = async (): Promise<void> => {
     if (keeping === undefined) return;
     wrappers.heal();
+    for (const [server, notice] of [...pendingBehind]) await announce(server, notice.reason).catch(() => undefined);
     const grants = wrappers.grants();
     if (grants.length > 0) {
       const running = await keeping.running();
       const held = new Set(grants.map(grant => grant.ferret));
+      const upstreams = new Map<string, string | undefined>();
+      for (const server of new Set(grants.map(grant => grant.server))) {
+        const found = await keeping.resolve(server).then(
+          value => ({ value }),
+          () => undefined,
+        );
+        if (found !== undefined)
+          upstreams.set(server, found.value === undefined ? undefined : upstreamDigest(found.value.url));
+      }
       for (const ended of grantsToEnd({
         grants,
         now: kernel.clock.nowMs(),
         running: new Set(running.map(ferret => ferret.id)),
         bound: await boundOf(running.filter(ferret => held.has(ferret.id))),
+        upstreams,
+        launches: new Map(
+          running.flatMap(ferret => (ferret.launchId === undefined ? [] : [[ferret.id, ferret.launchId] as const])),
+        ),
       }))
-        wrappers.revokeGrant(ended.server, ended.ferret);
+        wrappers.revokeGrant(ended.server, ended.ferret, ended.digest);
     }
-    // Off: grants already handed out keep working until their ferrets end; a wrapper nobody holds any more then stops.
+    // Off: the sweep retains live launches; stop a wrapper once nobody holds it.
     if (!deps.enabled()) wrappers.stopIdle();
   };
   const wrappers = new McpWrappers({
@@ -174,10 +213,38 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
   });
   return {
     wrappers,
+    launch: {
+      preparing: async subject => {
+        const previous = (await keeping?.running())?.find(ferret => ferret.id === subject.ferret)?.launchId;
+        return launches.prepare(subject, previous, kernel.clock.nowMs());
+      },
+      endpoint: request => wrappers.endpoint(request),
+      launched: (ferret, servers, attempt) => {
+        if (attempt !== undefined) launches.prepared(ferret, attempt, servers);
+      },
+    },
+    committed: async ferret => {
+      const current = (await keeping?.running())?.find(launch => launch.id === ferret);
+      if (current === undefined) return;
+      const committed = launches.commit(current);
+      if (committed !== undefined) {
+        const affected = new Set(
+          wrappers
+            .grants()
+            .filter(grant => grant.ferret === ferret)
+            .map(grant => grant.server),
+        );
+        wrappers.commit(ferret, committed.attempt, committed.launchId, committed.servers);
+        await ledger.settled();
+        await deps.onCommitted?.(ferret, committed.attempt, committed.launchId);
+        for (const server of affected) await announce(server, 'moved');
+      }
+    },
     keep: next => {
       keeping = next;
     },
     boot: async () => {
+      await tailHost.boot?.();
       if (keeping === undefined) return;
       const file = await ledger.load();
       const running = await keeping.running().catch(() => undefined);
@@ -190,13 +257,22 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
         const found = await keeping.resolve(server).catch(() => undefined);
         if (found !== undefined) resolved.set(server, found);
       }
+      const bound = await boundOf(running);
       for (const entry of reconcile({
         file,
         running: new Set(running.map(ferret => ferret.id)),
+        launches: new Map(
+          running.flatMap(ferret => (ferret.launchId === undefined ? [] : [[ferret.id, ferret.launchId] as const])),
+        ),
+        bound,
         resolve: server => resolved.get(server),
       }))
         wrappers.restore(entry);
       ledger.changed();
+      // A daemon may have ended between preparation and the launch's durable commit. Pending credentials are not restored;
+      // every running launch that now lacks its server is named so catch-up can give it a fresh address.
+      for (const server of new Set([...bound.values()].flatMap(servers => [...servers])))
+        await announce(server, 'moved');
     },
     signInFinished: component => {
       kernel.events.publish(McpSignInChanged, { component });
@@ -213,6 +289,7 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
     signedOut: async (component, out) => {
       kernel.events.publish(McpSignInChanged, { component });
       const ended = await wrappers.signedOut(component).catch(() => false);
+      await ledger.settled();
       return ended ? out : { ...out, note: WRAPPER_NOT_ENDED };
     },
   };

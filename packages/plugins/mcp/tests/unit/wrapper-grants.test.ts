@@ -67,6 +67,22 @@ const call = (proxy: WrapperProxy, url: string): Promise<Response> =>
   proxy.handle(new Request(url, { method: 'POST', body: '{}' }));
 
 describe('one launch, one credential', () => {
+  test('a refused replacement keeps the running launch credential working', async () => {
+    const clock = new FakeClock();
+    const launcher = new ProxyLauncher(clock);
+    let issued = 0;
+    const lane = new WrapperLane({
+      upstream: UPSTREAM,
+      address: () => ({ host: '127.0.0.1', port: 0 }),
+      launcher,
+      clock,
+      credential: () => credentialOf(++issued),
+      tokens: { renew: async () => undefined, current: async () => ({ token: 'fake-token-a' }) },
+    });
+    const before = (await lane.endpoint('f1'))!;
+    await lane.endpoint('f1');
+    expect((await call(launcher.proxies[0]!, before)).status).toBe(200);
+  });
   test('the credential of the ferret’s previous launch is refused and the server is never contacted', async () => {
     const clock = new FakeClock();
     const launcher = new ProxyLauncher(clock);
@@ -81,10 +97,15 @@ describe('one launch, one credential', () => {
       tokens: () => ({ renew: async () => undefined, current: async () => ({ token: 'fake-token-a' }) }),
     });
     const request = { server: 'linear', url: UPSTREAM, access: 'MCP_LINEAR_ACCESS', ferret: 'f1' };
-    const before = (await wrappers.endpoint(request)) as string;
-    const after = (await wrappers.endpoint(request)) as string;
+    const before = (await wrappers.endpoint({ ...request, attempt: 'first' })) as string;
+    wrappers.commit('f1', 'first', credentialDigest('first-launch'));
+    const after = (await wrappers.endpoint({ ...request, attempt: 'next' })) as string;
     const proxy = launcher.proxies[0] as WrapperProxy;
     expect(before).not.toBe(after);
+    // A refused replacement leaves the old pane working until another launch really commits.
+    expect((await call(proxy, before)).status).toBe(200);
+    launcher.calls.length = 0;
+    wrappers.commit('f1', 'next', credentialDigest('next-launch'));
     const refused = await call(proxy, before.replace(':41000', ':1'));
     expect(refused.status).toBe(401);
     expect(launcher.calls).toEqual([]);
@@ -127,11 +148,17 @@ describe('the servers a launch was given', () => {
       tokens: () => ({ renew: async () => undefined, current: async () => ({ token: 't' }) }),
     });
     const ask = (server: string, ferret: string) =>
-      wrappers.endpoint({ server, url: `https://${server}.example.test/mcp`, access: `A_${server}`, ferret });
+      wrappers.endpoint({
+        server,
+        url: `https://${server}.example.test/mcp`,
+        access: `A_${server}`,
+        ferret,
+        attempt: server,
+      });
     await ask('linear', 'f1');
     await ask('slack', 'f1');
     await ask('slack', 'f2');
-    wrappers.launched('f1', new Set(['linear']));
+    wrappers.commit('f1', 'linear', credentialDigest('launch'));
     expect(wrappers.grants().map(grant => `${grant.server}:${grant.ferret}`)).toEqual(['linear:f1', 'slack:f2']);
     expect(launcher.processes[1]!.ofType('revoke')).toHaveLength(1);
     wrappers.revokeGrant('slack', 'f2');
@@ -199,7 +226,14 @@ describe('the saved grants', () => {
       },
     });
     expect(wrappers.snapshot()).toEqual({ format: 1, ports: {}, grants: [] });
-    const url = (await wrappers.endpoint({ server: 'linear', url: UPSTREAM, access: 'A', ferret: 'f1' })) as string;
+    const url = (await wrappers.endpoint({
+      server: 'linear',
+      url: UPSTREAM,
+      access: 'A',
+      ferret: 'f1',
+      attempt: 'launch',
+    })) as string;
+    wrappers.commit('f1', 'launch', credentialDigest('launch'));
     expect(changes).toBeGreaterThan(0);
     const saved = JSON.stringify(wrappers.snapshot());
     expect(saved).toContain(credentialDigest(url.split('/w/')[1] as string));
@@ -237,7 +271,15 @@ describe('the saved grants', () => {
     expect(process.ofType('configure')[0]?.port).toBe(43_210);
     expect(process.ofType('grant').map(grant => grant.digest)).toEqual([credentialDigest(credentialOf(1))]);
     expect(process.ofType('token')).toHaveLength(1);
-    expect(wrappers.grants()).toEqual([{ server: 'linear', ferret: 'f1', grantedAt: 5 }]);
+    expect(wrappers.grants()).toEqual([
+      {
+        server: 'linear',
+        ferret: 'f1',
+        grantedAt: 5,
+        digest: credentialDigest(credentialOf(1)),
+        upstreamDigest: upstreamDigest(UPSTREAM),
+      },
+    ]);
     // A restored wrapper with no remembered port still starts, on whatever the address says.
     wrappers.restore({ server: 'slack', url: 'https://slack.example.test/mcp', access: 'B', grants: [] });
     await settle();
@@ -257,7 +299,10 @@ describe('the saved grants', () => {
         changes += 1;
       },
     });
-    const ask = (url: string) => wrappers.endpoint({ server: 'linear', url, access: 'A', ferret: 'f1' });
+    const ask = async (url: string) => {
+      await wrappers.endpoint({ server: 'linear', url, access: 'A', ferret: 'f1', attempt: 'launch' });
+      wrappers.commit('f1', 'launch', credentialDigest('launch'));
+    };
     await ask(UPSTREAM);
     const before = changes;
     await ask('https://other.example.test/mcp');
@@ -302,6 +347,7 @@ describe('a port another process holds', () => {
     ]);
     // No token went to the process that never listened.
     expect(launcher.processes[0]!.ofType('token')).toEqual([]);
+    expect(launcher.processes[1]!.ofType('grant')).toEqual([]);
   });
 
   test('a port the owner fixed in the config cannot move: it is a crash like any other', async () => {
@@ -337,6 +383,25 @@ describe('a parked wrapper', () => {
     await clock.advance(WINDOW - 5_000);
     expect(lane.heal()).toBe(false);
     expect(launcher.processes).toHaveLength(started);
+  });
+
+  test('a completed sign-in starts a parked lane immediately, and a failed start stays eligible for healing', async () => {
+    const { lane, launcher, clock } = await parked();
+    const before = launcher.processes.length;
+    await lane.changed();
+    await settle();
+    expect(launcher.processes).toHaveLength(before + 1);
+    launcher.failWith = new Error('start refused');
+    for (let n = 0; n < 3; n++) {
+      launcher.processes.at(-1)!.crash(1);
+      await settle();
+      await clock.advance(WRAPPER_RESTART_DELAY_MS);
+    }
+    await lane.changed();
+    expect(lane.status().state).toBe('parked');
+    launcher.failWith = undefined;
+    await clock.advance(WINDOW);
+    expect(lane.heal()).toBe(true);
   });
 
   test('gets exactly one more start once the window has passed, and a second failure leaves it parked with the same words', async () => {
@@ -393,7 +458,7 @@ describe('a parked wrapper', () => {
 });
 
 describe('a refused sign-in', () => {
-  test('is remembered until a token is handed over again', async () => {
+  test('is remembered through token handover until catch-up is published', async () => {
     const clock = new FakeClock();
     const launcher = new FakeLauncher();
     let held: { token: string } | { unavailable: string } = { unavailable: 'Sign in again.' };
@@ -409,6 +474,8 @@ describe('a refused sign-in', () => {
     expect(lane.refused).toBe(true);
     held = { token: 'fake-token-b' };
     await lane.changed();
+    expect(lane.refused).toBe(true);
+    lane.acknowledged(new Set(lane.grantList().map(grant => grant.digest)));
     expect(lane.refused).toBe(false);
   });
 });

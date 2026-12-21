@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FerretRecordSchema, FerretTokensSchema } from '@ferretry/core-ferrets/contract';
 import { testDaemon } from '../../../../../core/kernel/testing/test-daemon.ts';
+import { McpTokenBindingsFileSchema } from '../../../contract/index.ts';
 
 /**
  * (A copy of the CLI's `real-daemon.ts` support, kept in this package because a package's tests reach another only through
@@ -48,6 +49,8 @@ export interface RealDaemon {
   readonly home: string;
   /** Stops the daemon and removes its home. */
   dispose(): Promise<void>;
+  /** Model a committed launch without a harness, then restart so the real daemon must reload its receipt and names. */
+  commitLaunch(ferret: string, bindings: Readonly<Record<string, string>>): Promise<void>;
   /** One owner request to the daemon's HTTP API (the admin bearer from the home's own token file), for what the CLI does not say. */
   call(
     method: string,
@@ -204,6 +207,38 @@ export async function bootRealDaemon(
   return {
     home,
     dispose,
+    async commitLaunch(ferret, bindings) {
+      await stop(child);
+      const folder = join(home, 'state/ferrets', ferret);
+      const at = new Date().toISOString();
+      const handle = `test-runner-${ferret}-${randomBytes(8).toString('hex')}`;
+      const record = FerretRecordSchema.parse(JSON.parse(await readFile(join(folder, 'ferret.json'), 'utf8')));
+      await writeFile(
+        join(folder, 'ferret.json'),
+        JSON.stringify({ ...record, state: 'starting', stateAt: at, handle }),
+      );
+      await writeFile(join(folder, 'launch-record.json'), JSON.stringify({ at, entries: [] }), { mode: 0o600 });
+      const path = join(home, 'state/mcp/token-bindings.json');
+      const before = await readFile(path, 'utf8').catch(error => {
+        if (error.code === 'ENOENT') return '{"launches":{}}';
+        throw error;
+      });
+      const file = McpTokenBindingsFileSchema.parse(JSON.parse(before));
+      const next = McpTokenBindingsFileSchema.parse({
+        launches: {
+          ...file.launches,
+          [ferret]: {
+            launchId: createHash('sha256')
+              .update(JSON.stringify([handle, at]))
+              .digest('hex'),
+            bindings,
+          },
+        },
+      });
+      await mkdir(join(home, 'state/mcp'), { recursive: true });
+      await writeFile(path, JSON.stringify(next), { mode: 0o600 });
+      ({ child, url, admin } = await start());
+    },
     async call(method, path, body, headers = {}) {
       const response = await fetch(`${url}${path}`, {
         method,

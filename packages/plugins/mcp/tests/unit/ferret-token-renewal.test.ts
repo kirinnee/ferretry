@@ -28,6 +28,7 @@ async function due(): Promise<{ w: World; tokens: FerretMcpTokens }> {
   await w.service.complete(flow.flowId, { callback: await w.provider.approve(flow.authorizeUrl) });
   w.clock.at += 60_000;
   const launch = new McpLaunchParts({
+    tokenBindings: { prepared: () => undefined, committed: async () => new Map([[NAMES.variable, NAMES.access]]) },
     client: 'fy',
     items: () => ITEMS,
     held: async () => new Set(w.secrets.entries.keys()),
@@ -39,7 +40,9 @@ async function due(): Promise<{ w: World; tokens: FerretMcpTokens }> {
     now: () => w.clock.at,
     ferret: async id => (id === FERRET.id ? FERRET : undefined),
     bindings: async subject => await launch.bindings(subject),
-    renew: async name => await w.service.refreshForLaunch([name]),
+    renew: async name => {
+      await w.service.refreshForLaunch([name]);
+    },
     signInRequired: async name => await w.service.signInRequired(name),
     value: async name => w.secrets.entries.get(name),
   });
