@@ -61,7 +61,6 @@ const VIEWPORTS = [
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 const THEMES = ['light', 'dark'] as const;
-type Viewport = (typeof VIEWPORTS)[number];
 
 const open = async (
   scene: string,
