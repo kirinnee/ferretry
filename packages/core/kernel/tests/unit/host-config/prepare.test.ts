@@ -100,3 +100,39 @@ test('a failed reload releases the start barrier under the unchanged effective v
   expect(blocked).toBe(false);
   expect(h.files.port('updates').file(updatesDef)?.limit).toBe(5);
 });
+
+test('preparation owns only declared files; cancellation and subscriber mutations do not affect staged values', async () => {
+  const h = configHarness();
+  await h.files.write('updates', updatesDef, undefined, 'limit: 5\n');
+  const port = h.files.port('updates');
+  const hooks = {
+    begin: () => undefined,
+    end: () => undefined,
+    unconfirmed: () => undefined,
+    change: (next: { limit: number } | undefined) => {
+      if (next !== undefined) next.limit = 999;
+    },
+  };
+  expect(() => h.files.port('logins').prepare(updatesDef, hooks)).toThrow('did not declare');
+  const cancel = port.prepare(updatesDef, hooks);
+  h.fs.seed(h.path('updates.yaml'), 'limit: 4\n');
+  await h.files.reload();
+  expect(port.file(updatesDef)?.limit).toBe(4);
+  cancel();
+  h.fs.seed(h.path('updates.yaml'), 'limit: 3\n');
+  await h.files.reload();
+  expect(port.file(updatesDef)?.limit).toBe(3);
+});
+
+test('throwing preparation and reporting callbacks never prevent publication or expose their errors', async () => {
+  const h = configHarness();
+  await h.files.write('updates', updatesDef, undefined, 'limit: 5\n');
+  const fail = () => {
+    throw new Error('private callback output');
+  };
+  h.files.port('updates').prepare(updatesDef, { begin: fail, change: fail, unconfirmed: fail, end: fail });
+  h.fs.seed(h.path('updates.yaml'), 'limit: 2\n');
+  await h.files.reload();
+  expect(h.files.port('updates').file(updatesDef)?.limit).toBe(2);
+  expect(h.log.lines.join('\n')).not.toContain('private callback output');
+});
