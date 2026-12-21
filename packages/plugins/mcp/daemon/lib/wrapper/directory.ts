@@ -69,6 +69,14 @@ export class McpWrappers {
     await this.lanes.get(server)?.changed();
   }
 
+  /**
+   * A sign-in ENDED: the server's wrapper is ended (not told) and a new one started without a token. `false`: the old wrapper could
+   * not be confirmed gone in time; it keeps being ended.
+   */
+  async signedOut(server: string): Promise<boolean> {
+    return (await this.lanes.get(server)?.signedOut()) ?? true;
+  }
+
   stopAll(): void {
     for (const lane of this.lanes.values()) lane.stop();
     this.lanes.clear();

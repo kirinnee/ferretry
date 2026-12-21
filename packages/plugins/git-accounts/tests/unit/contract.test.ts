@@ -210,7 +210,7 @@ describe('git-accounts manifest', () => {
   const byKey = new Map<string, (typeof manifest.actions.routes)[number]>(
     manifest.actions.routes.map(route => [route.key, route]),
   );
-  test('declares the nineteen routes, each governed by an existing capability (no new one)', () => {
+  test('declares the twenty routes, each governed by an existing capability (no new one)', () => {
     expect([...byKey.keys()].sort()).toEqual([
       'DELETE /v1/git-accounts/:id',
       'DELETE /v1/git-accounts/:id/keys/:purpose',
@@ -227,6 +227,7 @@ describe('git-accounts manifest', () => {
       'POST /v1/git-accounts/:provider/device',
       'POST /v1/git-accounts/:provider/token',
       'POST /v1/git-accounts/gh/run',
+      'POST /v1/git-accounts/ssh/ask',
       'POST /v1/git-accounts/ssh/check',
       'POST /v1/git-accounts/ssh/pushed',
       'PUT /v1/git-accounts/:id/backup/:owner',

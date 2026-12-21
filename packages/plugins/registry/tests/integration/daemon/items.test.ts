@@ -54,6 +54,7 @@ interface Loose {
   readonly assets: Record<'inspect' | 'read' | 'remove', Ask>;
   readonly mcpFiles: Record<'read' | 'replace', Ask>;
   readonly runtime: {
+    mcpUse: Ask;
     runtimes: Ask;
     profiles: Ask;
     storedComponent: Ask;
@@ -64,10 +65,17 @@ interface Loose {
   projectRoots: Ask;
 }
 
-function world(options: { skill?: boolean; mcp?: boolean; projects?: ProjectsApi | undefined } = {}) {
+function world(options: { skill?: boolean; mcp?: boolean; mcpUse?: boolean; projects?: ProjectsApi | undefined } = {}) {
   const calls: Call[] = [];
   const skill = recorder('skill', calls, ['/work/skills']);
   const mcp = recorder('mcp', calls, ['/work/mcp']);
+  if (options.mcpUse !== false)
+    Object.assign(mcp.runtime, {
+      mcpUse: async (name: string) => {
+        calls.push(['mcp.mcpUse', name]);
+        return { everywhere: true, profiles: ['work'] };
+      },
+    });
   const hooks = {
     provider: (hook: unknown, kind: 'skill' | 'mcp') =>
       hook === RegistryItems && (kind === 'skill' ? options.skill !== false : options.mcp !== false)
@@ -87,6 +95,16 @@ const unavailable = (what: string) => ({
 });
 
 describe('the items Skills and MCP offer, when both are on', () => {
+  it('reads current MCP use from its owner and refuses an old provider that cannot know', async () => {
+    const w = world();
+    expect(await w.items.runtime.mcpUse('weather')).toEqual({ everywhere: true, profiles: ['work'] });
+    expect(w.calls).toEqual([['mcp.mcpUse', 'weather']]);
+    await expect(world({ mcpUse: false }).items.runtime.mcpUse('weather')).rejects.toMatchObject({
+      status: 409,
+      code: 'registry_not_installable',
+    });
+    await expect(world({ mcp: false }).items.runtime.mcpUse('weather')).rejects.toMatchObject({ status: 503 });
+  });
   it('lists each kind’s sources from its own provider', async () => {
     const { items } = world();
 

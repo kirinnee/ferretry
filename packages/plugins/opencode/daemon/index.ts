@@ -1,6 +1,7 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { OPENCODE_CONFIG, HarnessConfigSchema } from '../contract/index.ts';
+import { liveRepliesOn } from '@ferretry/core-ferrets/contract';
 import { RuntimeIdSchema } from '@ferretry/plugin-runtimes/contract';
 import { opencodeHarness, type OpencodeChannelSource } from './harness.ts';
 import { opencodeModels, opencodeProviderEnvironment } from './lib/models.ts';
@@ -10,14 +11,14 @@ export default implementDaemon(manifest, {
   build(ctx) {
     const config = () => HarnessConfigSchema.parse(ctx.kernel.config.file(OPENCODE_CONFIG) ?? {});
     // How a NEW ferret's route is chosen: its runtime's `channel` (Runtimes' cached configuration), resolved by `resolveChannel` in `runnerFor`.
-    // GAP: Live replies has no hook to read yet, so it reads as on, as Runtimes' own Replies control does (replies-catalog source).
+    // Live replies is the applied plugin switch (`liveRepliesOn`), the same read Runtimes makes for its Replies view.
     const channel: OpencodeChannelSource = {
       asked: async runtime => {
         const runtimes = ctx.uses.runtimes.current();
         if (runtimes === undefined) throw new Error('The runtime channel is not available');
         return await runtimes.channel(RuntimeIdSchema.parse(runtime));
       },
-      liveOn: () => true,
+      liveOn: () => liveRepliesOn(ctx.kernel),
     };
     // ONE read of the catalog's provider variables, shared by the launch strip and the reservation (and warmed before a start builds its environment).
     const providers = providerCatalog(() => opencodeProviderEnvironment(ctx.uses.logins.current()));

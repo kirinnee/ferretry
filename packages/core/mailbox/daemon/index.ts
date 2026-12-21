@@ -24,6 +24,9 @@ import { maskedBody } from './lib/masked-body.ts';
 import { type MailboxParts, sendApi, sendRoutes } from './mailbox-api.ts';
 import { buildSendHalf } from './send-half.ts';
 import { createTailDelivery } from './tail-delivery.ts';
+import { AttemptStores } from './adapters/attempt-stores.ts';
+import { ledgerDelivery } from './lib/attempts/executor.ts';
+import { senderContext } from './lib/attempts/sender-context.ts';
 
 /**
  * The Mailbox's daemon half. It serves the queue (the one writer of a ferret's queue log, and the one place a change
@@ -85,6 +88,18 @@ export default implementDaemon(manifest, {
     let made:
       | (MailboxParts & { readonly api: MailboxApi; readonly routes: Readonly<Record<string, RouteHandler>> })
       | undefined;
+    const attempts = new AttemptStores({
+      state: kernel.state,
+      purgeDone: async ferret => await needs.ferrets.purgeDone?.(ferret as never),
+      yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)),
+      closed: ferret => made?.send.turnForgotten(ferret),
+      warn: message => kernel.log.warn(message),
+    });
+    kernel.jobs.add({
+      id: 'attempt-purge-reconcile',
+      schedule: { onceAfterStart: true },
+      run: async signal => await attempts.reconcile(signal),
+    });
     const parts = () => {
       if (made !== undefined) return made;
       const { host, queue, store, api: queueApi } = queueParts();
@@ -171,6 +186,12 @@ export default implementDaemon(manifest, {
       ) as never,
       provides: { mailbox: api },
       hooks: {
+        'session.archive-keeps': () => [
+          {
+            id: 'mailbox-attempts',
+            item: { kind: 'unfinished' as const, inUse: async ferret => await attempts.inUse(ferret) },
+          },
+        ],
         'ferret.changed': follow,
         // A ferret whose declared wait ended is woken by a queued Ferretry · Monitor message (Ferrets cannot import this package).
         'ferrets.wake:mailbox': wakeDelivery(parts),
@@ -197,10 +218,31 @@ export default implementDaemon(manifest, {
         }
         // The Tail host's sends go through the channels this daemon already has (FT-A2c); the send path above is not touched.
         const registered = needs.ferrets.registerTailDelivery?.(
-          createTailDelivery({
-            ferrets: needs.ferrets,
-            ...(slot.claudeChannel === undefined ? {} : { claude: slot.claudeChannel }),
-            sleep: async ms => await booted.clock.sleep(milliseconds(ms)),
+          ledgerDelivery({
+            open: async ferret => await attempts.open(ferret),
+            owns: async request => {
+              const row = (await slot.ledger.list(request.ferretId as never)).find(
+                row => row.sendId === request.sendId,
+              );
+              return row?.owner === 'tail' && row.fate !== 'cancelled' && row.fate !== 'withdrawn';
+            },
+            delivery: beforePhysical =>
+              createTailDelivery({
+                ferrets: needs.ferrets,
+                beforePhysical,
+                expectedProcess: async request => {
+                  const entry = await (await attempts.open(request.ferretId)).get(request.sendId);
+                  return entry?.attempts.find(attempt => attempt.n === request.n && attempt.channel === request.channel)
+                    ?.processIdentity;
+                },
+                context: async (ferret, sendId) => {
+                  const row = (await slot.ledger.list(ferret as never)).find(row => row.sendId === sendId);
+                  if (row === undefined) throw new Error('the accepted send context is unavailable');
+                  return senderContext(row, slot.claudeChannel);
+                },
+                ...(slot.claudeChannel === undefined ? {} : { claude: slot.claudeChannel }),
+                sleep: async ms => await booted.clock.sleep(milliseconds(ms)),
+              }),
           }),
         );
         if (registered !== undefined) booted.lifecycle.onStop(registered);

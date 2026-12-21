@@ -126,12 +126,19 @@ test('a task whose tree carries no topic has no lead, so a helper is never start
   const r = world([named('F2')]);
   const out = await r.job.tick();
   expect(r.said.starts).toEqual([]);
-  expect(out.dispatch?.refused[0]?.why).toContain('always has a parent');
+  // the plan reads it as unstartable (E6h): it waits with its reason and takes NO place, so startable work behind it is considered
+  expect(out.plan?.assign).toEqual([]);
+  expect(out.plan?.stalled).toEqual([
+    { card: 'F2', code: 'start', why: expect.stringContaining('always has a parent') },
+  ]);
 });
 
 test('a parent that is gone, or loops back on itself, ends the topic walk with no lead', async () => {
   const gone = world([named('F2', {}, { parent: { id: 'F9' } as never })]);
-  expect((await gone.job.tick()).dispatch?.refused[0]?.why).toContain('always has a parent');
+  expect((await gone.job.tick()).plan?.stalled[0]).toMatchObject({
+    code: 'start',
+    why: expect.stringContaining('always has a parent'),
+  });
   const loop = world([
     named('F1', {}, { parent: { id: 'F2' } as never }),
     named('F2', {}, { parent: { id: 'F1' } as never }),
@@ -143,7 +150,10 @@ test('a parent that is gone, or loops back on itself, ends the topic walk with n
 test('a project with no folder here, a project that is no id, or no Projects at all gives nowhere to start', async () => {
   for (const projects of [() => ({ find: async () => undefined }) as never, () => undefined]) {
     const r = world(tree(), { projects });
-    expect((await r.job.tick()).dispatch?.refused[0]?.why).toContain('project folder');
+    expect((await r.job.tick()).plan?.stalled[0]).toMatchObject({
+      code: 'start',
+      why: expect.stringContaining('project folder'),
+    });
   }
   const odd = world([
     { ...tree()[0], projectId: 'not-a-project' as never } as Task,

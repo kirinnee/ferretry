@@ -100,6 +100,8 @@ export default manifestFragment({
     screens: [
       screen('agenda', { path: 'agenda', nav: { label: 'Agenda', icon: 'inbox', order: 10 } }),
       screen('agenda-ask', { path: 'agenda/:ferret/:ask' }),
+      // One topic's page (Work E16): its document, tasks, decisions, watches and log.
+      screen('agenda-topic', { path: 'topic/:topic' }),
     ],
     panels: [panel('ferret.side', { id: 'ferret-agenda', order: 10 })],
     settings: [

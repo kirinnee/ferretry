@@ -7,6 +7,7 @@ import type {
   SendProof,
 } from '@ferretry/core-ferrets/contract';
 import { fixedClock } from '@ferretry/kernel/testing';
+import type { Instant } from '@ferretry/std';
 import { KeyedSerialExecutor } from '../../../contract/index.ts';
 import {
   AttemptLedger,
@@ -15,15 +16,21 @@ import {
   type AttemptStore,
   type BufferedProof,
   type Evidence,
+  type RecordTexts,
+  type WordBarrier,
   type SendEntry,
   isFinished,
 } from '../../../daemon/lib/attempts/index.ts';
+
+type RecordSource = NonNullable<ReturnType<NonNullable<RecordTexts['sourceOf']>>>;
 
 /** A store that keeps entries in memory and says every write it saw, so a test can read the order of writes. */
 export class MemoryStore implements AttemptStore {
   readonly entries = new Map<string, SendEntry>();
   readonly writes: SendEntry[] = [];
   wordsUntrusted: number | null = null;
+  wordBarrier: WordBarrier | null = null;
+  proofGapUntil: Instant | null = null;
   proofs: readonly BufferedProof[] = [];
   proofWrites = 0;
   put(entry: SendEntry): Promise<void> {
@@ -41,11 +48,15 @@ export class MemoryStore implements AttemptStore {
   snapshot(): Promise<{
     readonly entries: readonly SendEntry[];
     readonly wordsUntrusted: number | null;
+    readonly wordBarrier: WordBarrier | null;
+    readonly proofGapUntil: Instant | null;
     readonly proofs: readonly BufferedProof[];
   }> {
     return Promise.resolve({
       entries: [...this.entries.values()],
       wordsUntrusted: this.wordsUntrusted,
+      wordBarrier: this.wordBarrier,
+      proofGapUntil: this.proofGapUntil,
       proofs: this.proofs,
     });
   }
@@ -57,9 +68,16 @@ export class MemoryStore implements AttemptStore {
     this.proofs = [...next.values()];
     return Promise.resolve();
   }
-  async putGroup(entries: readonly SendEntry[], wordsUntrusted?: number | null): Promise<void> {
+  async putGroup(
+    entries: readonly SendEntry[],
+    wordsUntrusted?: number | null,
+    wordBarrier?: WordBarrier | null,
+    proofGapUntil?: Instant | null,
+  ): Promise<void> {
     for (const entry of entries) await this.put(entry);
     if (wordsUntrusted !== undefined) this.wordsUntrusted = wordsUntrusted;
+    if (wordBarrier !== undefined) this.wordBarrier = wordBarrier;
+    if (proofGapUntil !== undefined) this.proofGapUntil = proofGapUntil;
   }
 }
 
@@ -107,7 +125,7 @@ export interface Rig {
   readonly clock: ReturnType<typeof fixedClock>;
   readonly ledger: AttemptLedger;
   readonly texts: Map<string, string>;
-  readonly sources: Map<string, { readonly processId: string; readonly position: number }>;
+  readonly sources: Map<string, RecordSource>;
   readonly anomalies: string[];
   evidence: Evidence | ((query: Parameters<AttemptEvidence['look']>[0]) => Promise<Evidence>);
   open: boolean;
@@ -120,7 +138,7 @@ export function rig(over: Partial<AttemptLedgerDeps> = {}, store: MemoryStore = 
   const port = new FakePort();
   const clock = fixedClock();
   const texts = new Map<string, string>();
-  const sources = new Map<string, { readonly processId: string; readonly position: number }>();
+  const sources = new Map<string, RecordSource>();
   const anomalies: string[] = [];
   const state = { evidence: { kind: 'unknown' } as Rig['evidence'], open: true };
   const ledger = new AttemptLedger({

@@ -11,5 +11,5 @@ test('daemon/index.ts stays within the line cap its composition.tsv declares: th
   const cap = Number(declared?.[2]);
   expect(Number.isInteger(cap)).toBe(true);
   expect(readFileSync(here('daemon/index.ts'), 'utf8').split('\n').length - 1).toBeLessThanOrEqual(cap);
-  expect(readFileSync(here('daemon/index.ts'), 'utf8')).not.toContain('new MergeGrants(');
+  expect(readFileSync(here('daemon/index.ts'), 'utf8')).not.toContain('new MergeConsent(');
 });

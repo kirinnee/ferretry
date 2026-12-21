@@ -24,9 +24,9 @@ export const GitSshAnswerSchema = z.union([
     /** Set for a push (`git-receive-pack`): when ssh then exits 0 the helper says so (`ssh/pushed`) so the PR strip looks now. */
     pushed: z.literal(true).optional(),
     /**
-     * Set for a push by a ferret that holds no merge grant: the full ref names (`refs/heads/main`) the push may not change.
-     * The helper reads the pushed refs before ssh sends them and refuses the push if one is named (owner Q4: a helper
-     * never merges, and a lead only with the owner's grant, so the default branch is not pushed to directly).
+     * Set for a push: the full ref names (`refs/heads/main`) it may not change by itself. The helper reads the pushed refs
+     * before ssh sends them and, for one named here, asks `ssh/ask` (owner Q4, D18: a direct push to the default branch is
+     * a merge with no pull request, so the owner is asked about it).
      */
     protect: z
       .array(
@@ -39,7 +39,7 @@ export const GitSshAnswerSchema = z.union([
       .max(8)
       .optional(),
     /**
-     * Set for a push by a ferret that holds no merge grant while the daemon could not read which branch is the default: the
+     * Set for a push while the daemon could not read which branch is the default: the
      * push may only CREATE branches (a new branch cannot be the current default). The helper reads the pushed refs, as for
      * `protect`, and prints this sentence and ends the push if any command changes or deletes an existing ref.
      */
@@ -52,3 +52,24 @@ export type GitSshAnswer = z.infer<typeof GitSshAnswerSchema>;
 /** `POST /v1/git-accounts/ssh/pushed`: nothing to say back; the poke is best effort. */
 export const GitSshPushedAnswerSchema = z.strictObject({ poked: z.boolean() });
 export type GitSshPushedAnswer = z.infer<typeof GitSshPushedAnswerSchema>;
+
+const PushRefSchema = z
+  .string()
+  .max(300)
+  .regex(/^refs\/heads\/[^\0\s]+$/u);
+const PushOidSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u);
+
+/** `POST /v1/git-accounts/ssh/ask`: the push the helper is holding would move `ref` from `from` to `to` (all zeros: none). */
+export const GitSshAskRequestSchema = z.strictObject({
+  ...GitSshRequestSchema.shape,
+  ref: PushRefSchema,
+  from: PushOidSchema,
+  to: PushOidSchema,
+});
+export type GitSshAskRequest = z.infer<typeof GitSshAskRequestSchema>;
+
+export const GitSshAskAnswerSchema = z.union([
+  z.strictObject({ allowed: z.literal(true) }),
+  z.strictObject({ refused: z.string().min(1).max(2000) }),
+]);
+export type GitSshAskAnswer = z.infer<typeof GitSshAskAnswerSchema>;

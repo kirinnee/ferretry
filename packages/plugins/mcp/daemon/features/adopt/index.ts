@@ -49,6 +49,8 @@ import { SessionMcpRefusal } from '../../lib/session/service.ts';
 
 /** One private key per daemon process; never persisted, logged or included in a response. */
 const rowKey = randomBytes(32);
+/** The same key for the stored list: one digest means one thing on both. */
+export const adoptKey: Uint8Array = rowKey;
 
 export interface AdoptFeatureDeps {
   /** The catalog's own judgement, so a server is trusted here exactly when a launch would trust it. */

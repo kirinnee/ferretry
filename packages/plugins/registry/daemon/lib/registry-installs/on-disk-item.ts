@@ -14,11 +14,11 @@ import {
   type RegistryMcpSetup,
   RegistryMcpSetupSchema,
   type RegistrySecretBindings,
-  type SharedRegistryItem,
+  type RegistryReviewItem,
 } from '../boundary.ts';
 
-type SkillItem = Extract<SharedRegistryItem, { kind: 'skill' }>;
-type McpItem = Extract<SharedRegistryItem, { kind: 'mcp' }>;
+type SkillItem = Extract<RegistryReviewItem, { kind: 'skill' }>;
+type McpItem = Extract<RegistryReviewItem, { kind: 'mcp' }>;
 
 const PLACEHOLDER = /^\$\{secret:([A-Za-z0-9_.-]+)\}$/u;
 const PROJECT_VARIABLE = /^\$\{([A-Z_][A-Z0-9_]*)\}$/u;
@@ -32,7 +32,11 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** `item` with the files it has on disk now, at the version the install recorded. */
-export function skillAsInstalled(item: SkillItem, version: number, files: ReadonlyMap<string, string>): SkillItem {
+export function skillAsInstalled(
+  item: SkillItem,
+  version: number | undefined,
+  files: ReadonlyMap<string, string>,
+): SkillItem {
   return {
     ...item,
     itemVersion: version,
@@ -41,7 +45,7 @@ export function skillAsInstalled(item: SkillItem, version: number, files: Readon
 }
 
 /** `item` with the server it has on disk now, at the version the install recorded. */
-export const mcpAsInstalled = (item: McpItem, version: number, mcp: RegistryMcpSetup): McpItem => ({
+export const mcpAsInstalled = (item: McpItem, version: number | undefined, mcp: RegistryMcpSetup): McpItem => ({
   ...item,
   itemVersion: version,
   mcp,
