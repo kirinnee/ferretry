@@ -116,7 +116,7 @@ describe('New ferret: where it works (Folder | Project)', () => {
     for (const scheme of ['light', 'dark'] as const) {
       const surface = viewport.phone ? 'sheet' : 'panel';
 
-      it(`Project (the default with projects): a searchable dropdown that picks a project's folder (${viewport.name}, ${scheme})`, () =>
+      it(`Project (the default with projects): the shared switch sheet picks a project's folder (${viewport.name}, ${scheme})`, () =>
         withTab(viewport, scheme, async (tab, open, shot) => {
           await open('view=new&projects=2', '[data-where-project-trigger]');
           const state = await tab.evaluate(() => ({
@@ -141,13 +141,13 @@ describe('New ferret: where it works (Folder | Project)', () => {
           await shot('project');
 
           await tab.locator('[data-where-project-trigger]').click();
-          await tab.waitForSelector('[data-where-project-row]');
+          await tab.waitForSelector('[data-switch-row]');
           expect(
-            await tab.locator(`[data-where-surface="${surface}"]`).count(),
-            'a sheet on a phone, a panel on a desktop',
+            await tab.locator(`[data-project-switch="${viewport.phone ? 'sheet' : 'dialog'}"]`).count(),
+            'a sheet on a phone, a dialog on a desktop',
           ).toBe(1);
           const rows = await tab
-            .locator('[data-where-project-row] button[title]')
+            .locator('[data-switch-row] button[title]')
             .evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().height));
           expect(rows).toHaveLength(2);
           console.info(
@@ -158,39 +158,14 @@ describe('New ferret: where it works (Folder | Project)', () => {
           await tab.waitForTimeout(450); // the sheet's slide-in
           await shot('project-open');
 
-          await tab.locator('[data-where-project-search]').fill('fake-org');
-          expect(await tab.locator('[data-where-project-row]').count(), 'search narrows by repository').toBe(1);
-          await tab.locator('[data-where-project-search]').fill('');
-          await tab.locator('[data-where-project-row] button[title]').nth(1).click();
+          await tab.locator('[data-switch-search]').fill('fake-org');
+          expect(await tab.locator('[data-switch-row]').count(), 'search narrows by repository').toBe(1);
+          await tab.locator('[data-switch-search]').fill('');
+          await tab.locator('[data-switch-row] button[title]').nth(1).click();
           expect(await chosen(tab)).toBe('/fake/p2');
-          await tab.waitForSelector('[data-where-project-row]', { state: 'detached' });
+          await tab.waitForSelector('[data-switch-row]', { state: 'detached' });
           expect(await tab.locator('[data-where-project-trigger]').textContent()).toContain('project-2');
           await shot('project-picked');
-        }));
-
-      it(`Project: Link GitHub opens the account editor in place and picks nothing (${viewport.name}, ${scheme})`, () =>
-        withTab(viewport, scheme, async (tab, open, shot) => {
-          await open('view=new&projects=2', '[data-where-project-trigger]');
-          await tab.locator('[data-where-project-trigger]').click();
-          await tab.locator('[data-where-link-github]').nth(1).click();
-          await tab.waitForSelector('[data-where-link-panel] [data-project-accounts-editor]');
-          expect(await chosen(tab), 'linking a project does not pick it').toBe('');
-          await noSideways(tab);
-          await tab.waitForTimeout(450);
-          await shot('project-link-github');
-        }));
-
-      it(`Project: with no GitHub account connected, Link GitHub offers the existing connect card (${viewport.name}, ${scheme})`, () =>
-        withTab(viewport, scheme, async (tab, open, shot) => {
-          await open('view=new&projects=2&accounts=0', '[data-where-project-trigger]');
-          await tab.locator('[data-where-project-trigger]').click();
-          await tab.locator('[data-where-link-github]').nth(1).click();
-          await tab.waitForSelector('[data-where-link-panel] [data-fake-connect-card]');
-          expect(await tab.locator('[data-fake-connect-card]').textContent()).toBe('Connect a GitHub account');
-          expect(await chosen(tab), 'connecting does not pick the project').toBe('');
-          await noSideways(tab);
-          await tab.waitForTimeout(450);
-          await shot('project-connect-github');
         }));
 
       it(`Folder: recent folders are one-tap, and Browse opens the project-setup finder (${viewport.name}, ${scheme})`, () =>

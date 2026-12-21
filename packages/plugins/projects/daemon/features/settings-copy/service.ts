@@ -82,12 +82,17 @@ export class SettingsProposals {
       : { ok: true, proposal };
   }
 
-  /** Drops the proposal held for `project`; whether there was one. */
-  async clear(project: ProjectId): Promise<boolean> {
+  /**
+   * Drops the proposal held for `project`; whether it did. With `reviewed` (the `receivedAt` of the proposal the owner
+   * looked at) it drops that revision only: a newer proposal that replaced it while the owner was reading stays held.
+   */
+  async clear(project: ProjectId, reviewed?: SettingsProposal['receivedAt']): Promise<boolean> {
     let had = false;
     const done = await this.deps.state.update(SETTINGS_PROPOSALS_STATE, current => {
       const held = current ?? EMPTY;
-      had = held.proposals.some(entry => entry.project === project);
+      had = held.proposals.some(
+        entry => entry.project === project && (reviewed === undefined || entry.proposal.receivedAt === reviewed),
+      );
       return had ? { ...held, proposals: held.proposals.filter(entry => entry.project !== project) } : held;
     });
     if (!done.ok) throw new Error(DAMAGED);

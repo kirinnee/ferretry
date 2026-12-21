@@ -80,9 +80,16 @@ describe('the held proposal', () => {
     expect(await readProposal(scripted({ [GET]: { proposal: PROPOSAL } }), ID)).toEqual(PROPOSAL);
     expect(await readProposal(scripted({ [GET]: { proposal: null } }), ID)).toBeNull();
     const calls: Call[] = [];
-    await clearProposal(scripted({ 'DELETE /v1/projects/:id/settings-proposal': { proposal: null } }, calls), ID);
-    expect(calls.map(call => [call.route, call.params])).toEqual([
-      ['DELETE /v1/projects/:id/settings-proposal', { id: ID }],
+    expect(
+      await clearProposal(
+        scripted({ 'DELETE /v1/projects/:id/settings-proposal': { proposal: null } }, calls),
+        ID,
+        PROPOSAL.receivedAt,
+      ),
+    ).toBeNull();
+    // It names the revision that was reviewed, which is what the daemon matches before it drops anything.
+    expect(calls.map(call => [call.route, call.params, call.query])).toEqual([
+      ['DELETE /v1/projects/:id/settings-proposal', { id: ID }, { receivedAt: PROPOSAL.receivedAt }],
     ]);
   });
 

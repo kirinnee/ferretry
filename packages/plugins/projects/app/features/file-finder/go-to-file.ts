@@ -128,9 +128,10 @@ export const goToFileSource =
     const destinationOf = async (projectId: string, path: string): Promise<string> => {
       const seeded = filesHref(projectPath(context.daemon, projectId), path);
       try {
-        const project = (await fetchProjects(context.client)).find(row => row.id === projectId);
+        const projects = await fetchProjects(context.client);
+        const project = projects.find(row => row.id === projectId);
         if (project === undefined) return seeded;
-        const ferret = projectFerrets(project.path, await readFerrets(context.client))[0];
+        const ferret = projectFerrets(project, projects, await readFerrets(context.client))[0];
         return ferret === undefined ? seeded : ferretFilePath(context.daemon, ferret.id, path);
       } catch {
         return seeded;

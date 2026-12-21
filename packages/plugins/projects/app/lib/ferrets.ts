@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { ProjectsClient } from './client.ts';
-import { normalizeProjectPath } from './folders.ts';
+import { type HoldingProject, projectHoldingFolder } from '../../contract/index.ts';
 
 /**
  * WHAT THIS HALF READS OF FERRETS. Projects needs nothing from Ferrets (§2.3), so this is not a dependency: the project
@@ -26,13 +26,20 @@ export type FerretRow = z.infer<typeof FerretRowSchema>;
 export const readFerrets = async (client: ProjectsClient): Promise<readonly FerretRow[]> =>
   z.array(FerretRowSchema).parse(await client.call(FERRETS_LIST_ROUTE));
 
-/** The ferrets working in a project's folder, most recently changed first. */
-export const projectFerrets = (projectPath: string, ferrets: readonly FerretRow[]): readonly FerretRow[] => {
-  const root = normalizeProjectPath(projectPath);
-  return ferrets
-    .filter(ferret => normalizeProjectPath(ferret.folder) === root)
+/**
+ * The ferrets working in a project, most recently changed first. "In a project" is the daemon's own membership
+ * (`projectHoldingFolder`, the one a start and an archive use): its home folder, its attached repositories (nested ones
+ * included) and its managed worktree folders, so a ferret in a nested repo is the project's even though its folder is
+ * not the project root.
+ */
+export const projectFerrets = (
+  project: HoldingProject,
+  projects: readonly HoldingProject[],
+  ferrets: readonly FerretRow[],
+): readonly FerretRow[] =>
+  ferrets
+    .filter(ferret => projectHoldingFolder(projects, ferret.folder)?.id === project.id)
     .toSorted((left, right) => (Date.parse(right.stateAt) || 0) - (Date.parse(left.stateAt) || 0));
-};
 
 /** Active means a ferret that is not stopped. */
 export const activeProjectFerrets = (ferrets: readonly FerretRow[]): readonly FerretRow[] =>

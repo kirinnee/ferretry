@@ -37,7 +37,15 @@ describe('/v1/projects/:id/settings-proposal', () => {
       from: 'laptop',
     });
 
-    expect((await host.request('DELETE', url, { as: owner() })).status).toBe(200);
+    const reviewed = (read.json() as { proposal: { receivedAt: string } }).proposal.receivedAt;
+    // The owner reviewed an older revision: it answers the held one and drops nothing.
+    const stale = await host.request('DELETE', `${url}?receivedAt=2020-01-01T00:00:00.000Z`, { as: owner() });
+    expect(stale.status).toBe(200);
+    expect((stale.json() as { proposal: { from: string } | null }).proposal?.from).toBe('laptop');
+    expect((await host.request('DELETE', url, { as: owner() })).status).toBe(400);
+    expect((await host.request('GET', url, { as: owner() })).json()).toMatchObject({ proposal: { from: 'laptop' } });
+
+    expect((await host.request('DELETE', `${url}?receivedAt=${reviewed}`, { as: owner() })).status).toBe(200);
     expect((await host.request('GET', url, { as: owner() })).json()).toEqual({ proposal: null });
   });
 

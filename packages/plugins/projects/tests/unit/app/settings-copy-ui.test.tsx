@@ -373,6 +373,8 @@ describe('ProposalCard', () => {
     expect(text('[data-settings-proposal="finished"]')).toContain('Project settings: applied.');
     expect(calls.map(call => call.route).filter(route => route === WRITE || route === CLEAR)).toEqual([WRITE, CLEAR]);
     expect(applied).toBe(1);
+    // It names the revision the owner reviewed, so a newer proposal is never cleared by this Apply.
+    expect(calls.find(call => call.route === CLEAR)?.query).toEqual({ receivedAt: PROPOSAL.receivedAt });
     await mounted.unmount();
   });
 
@@ -456,6 +458,34 @@ describe('ProposalCard', () => {
     await settleUntil(() => has('[data-settings-proposal-error]'), 'the refusal', interact);
     expect(text('[data-settings-proposal-error]')).toContain('unlock first');
     await failing.unmount();
+  });
+
+  test('Apply or Discard of an older proposal keeps the newer one that arrived meanwhile, and shows it', async () => {
+    const NEWER: SettingsProposal = {
+      ...PROPOSAL,
+      from: 'tablet',
+      receivedAt: '2026-12-18T10:05:00.000Z' as SettingsProposal['receivedAt'],
+    };
+    for (const act of ['apply', 'discard'] as const) {
+      let reads = 0;
+      const calls: Call[] = [];
+      const mounted = await mount(
+        <ProposalCard
+          client={held(calls, {
+            // The first read is what the owner reviewed; once it is answered a newer one is held.
+            [HELD]: () => ({ proposal: reads++ === 0 ? PROPOSAL : NEWER }),
+            [CLEAR]: { proposal: NEWER },
+          })}
+          projectId={MINE}
+        />,
+      );
+      await settleUntil(() => has(`[data-settings-proposal-${act}]`), act, interact);
+      await press(`[data-settings-proposal-${act}]`);
+      await settleUntil(() => has('[data-settings-proposal="tablet"]'), 'the newer proposal', interact);
+      expect(text('[data-settings-proposal] h2')).toBe('Settings from tablet, waiting for you');
+      expect(has('[data-settings-proposal="finished"]')).toBe(false);
+      await mounted.unmount();
+    }
   });
 
   test('a failed clean-up after applying quotes the refusal and leaves the proposal there', async () => {

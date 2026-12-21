@@ -1,7 +1,7 @@
 /**
  * "WHERE IT WORKS" ON THE NEW FERRET PAGE: the panel Projects puts in Ferrets' `ferrets.new-ferret-project` slot. A clear
- * Folder | Project choice (the app's shared SegmentedChoice): Folder is the finder project setup uses (plus one-tap recent folders), Project is a searchable
- * dropdown of the registered projects where GitHub can be linked. It opens on Project when there are projects (or the
+ * Folder | Project choice (the app's shared SegmentedChoice): Folder is the finder project setup uses (plus one-tap recent folders), Project is the shared project switch sheet
+ * (search, Pinned, Recent, All) over the registered projects. It opens on Project when there are projects (or the
  * folder in the field is one), else on Folder, and reserves its height while the registry is unread so nothing jumps.
  *
  * The path the page SENDS is always the one the visible mode shows: each mode remembers its own last pick and gets it
@@ -10,12 +10,11 @@
  *
  * It only proposes a folder through the slot's `onPick`; the page's own start (and the daemon's fence) decides.
  */
-import { useAppHook } from '@ferretry/app';
 import { SegmentedChoice, type SegmentedChoiceOption } from '@ferretry/app/ui';
 import { isNewFerretProjectSlotProps } from '@ferretry/core-ferrets/contract';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
 import { useEffect, useRef, useState } from 'react';
-import { isProjectsConnectAccount, type ProjectInfo, PROJECTS_CONNECT_ACCOUNT_HOOK } from '../../contract/index.ts';
+import type { ProjectInfo } from '../../contract/index.ts';
 import { isArchived } from '../features/archive/archive-model.ts';
 import { useProjectsSlice } from '../hooks/use-projects.ts';
 import type { ProjectsClient } from '../lib/client.ts';
@@ -57,9 +56,6 @@ function NewFerretWhere({
   readonly onSettled: (() => void) | undefined;
 }) {
   const { projects, status } = useProjectsSlice(store);
-  // Git accounts' own "Connect a GitHub account" card, the one the create flow mounts; absent when that plugin is off.
-  const provided = useAppHook(daemon, PROJECTS_CONNECT_ACCOUNT_HOOK);
-  const connectAccount = isProjectsConnectAccount(provided) ? provided : undefined;
   const [chosen, setChosen] = useState<Kind | null>(null);
   const unread = projects === null && (status === 'idle' || status === 'loading');
   // An archived project takes no new ferret, so it is not offered here (its folder is then just a folder).
@@ -116,15 +112,7 @@ function NewFerretWhere({
       {unread ? null : kind === 'folder' ? (
         <WhereFolder client={client} id={id} onPick={onPick} recent={recent} value={value} />
       ) : (
-        <WhereProject
-          client={client}
-          connectAccount={connectAccount}
-          id={id}
-          onPick={onPick}
-          projects={known}
-          store={store}
-          value={value}
-        />
+        <WhereProject daemon={daemon} id={id} onPick={onPick} projects={known} value={value} />
       )}
     </div>
   );

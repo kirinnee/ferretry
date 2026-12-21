@@ -43,9 +43,12 @@ const request = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-const callWith = (body: unknown, params: Record<string, string>): CallContext =>
+const callWith = (body: unknown, params: Record<string, string>, query: Record<string, string> = {}): CallContext =>
   ({
-    request: { text: async () => JSON.stringify(body) },
+    request: {
+      text: async () => JSON.stringify(body),
+      query: new Map(Object.entries(query).map(([key, value]) => [key, [value]])),
+    },
     params: new Map(Object.entries(params)),
   }) as unknown as CallContext;
 const failure = async (run: () => Promise<unknown>) => {
@@ -195,6 +198,20 @@ describe('SettingsProposals', () => {
     expect(replaced.ok).toBe(true);
   });
 
+  test('clears only the revision the owner reviewed: a newer proposal that replaced it stays held', async () => {
+    const { proposals, id, memory } = await setup();
+    await proposals.hold(id, request() as never);
+    const reviewed = (await proposals.get(id))?.receivedAt as Instant;
+    // A newer proposal arrives while the owner is reading the first.
+    const later = new SettingsProposals({ state: memory.state, now: () => '2026-12-18T10:05:00.000Z' as Instant });
+    await later.hold(id, request({ from: 'tablet' }) as never);
+
+    expect(await proposals.clear(id, reviewed)).toBe(false);
+    expect((await proposals.get(id))?.from).toBe('tablet');
+    expect(await proposals.clear(id, '2026-12-18T10:05:00.000Z' as Instant)).toBe(true);
+    expect(await proposals.get(id)).toBeUndefined();
+  });
+
   test('clears what is held, and says whether there was anything', async () => {
     const { proposals, id } = await setup();
     expect(await proposals.clear(id)).toBe(false);
@@ -247,8 +264,8 @@ describe('the settings-proposal routes', () => {
     expect(JSON.parse(String(read.body)).proposal.files).toHaveLength(1);
 
     const clear = proposalClearRoute(registry, proposals, deps);
-    await clear(callWith(null, { id }));
-    await clear(callWith(null, { id }));
+    await clear(callWith(null, { id }, { receivedAt: NOW }));
+    await clear(callWith(null, { id }, { receivedAt: NOW }));
     expect(JSON.parse(String((await proposalReadRoute(registry, proposals)(callWith(null, { id }))).body))).toEqual({
       proposal: null,
     });
@@ -257,6 +274,19 @@ describe('the settings-proposal routes', () => {
       'project.settings-proposed',
       'project.settings-proposal-cleared',
     ]);
+  });
+
+  test('Discard names the revision it reviewed: none is a 400, an older one drops nothing and answers the held one', async () => {
+    const { registry, proposals, deps, lines, id } = await setup();
+    await proposalPutRoute(registry, proposals, deps)(callWith(request(), { id }));
+    const clear = proposalClearRoute(registry, proposals, deps);
+    expect((await failure(() => clear(callWith(null, { id })))).status).toBe(400);
+    expect(await proposals.get(id)).toBeDefined();
+
+    const stale = await clear(callWith(null, { id }, { receivedAt: '2020-01-01T00:00:00.000Z' }));
+    expect(JSON.parse(String(stale.body)).proposal.from).toBe('laptop');
+    expect(lines.map(line => String(line.event))).toEqual(['project.settings-proposed']);
+    expect(await proposals.get(id)).toBeDefined();
   });
 
   test('a raw secret is a 422 and no audit line; a missing project is a 404; a bad id is a 400; a bad body is a 400', async () => {
@@ -274,6 +304,7 @@ describe('the settings-proposal routes', () => {
     expect(
       (await failure(() => proposalClearRoute(registry, proposals, deps)(callWith(null, { id: missing })))).status,
     ).toBe(404);
+
     expect((await failure(() => put(callWith(request(), { id: 'nope' })))).status).toBe(400);
     expect((await failure(() => put(callWith({ from: 'x', files: [] }, { id })))).status).toBe(400);
     expect(
