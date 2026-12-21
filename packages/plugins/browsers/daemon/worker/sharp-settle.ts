@@ -81,6 +81,8 @@ export class SharpSettle<T> {
   private equalShots = 0;
   /** The newest native hash seen, and the native hashes known to render as the picture last delivered (shot-start hashes of captures that found it, and validated redraws of it). A newest hash outside that set has not been looked at. */
   private latest: string | undefined;
+  /** Native frames seen so far: a capture can only vouch for a native hash if none arrived while it was taken. */
+  private frames = 0;
   private readonly verified = new Set<string>();
   /** A guarded reconciliation is waiting on its fixed deadline; later changes join it. */
   private due = false;
@@ -92,6 +94,7 @@ export class SharpSettle<T> {
   arrived(event: T, hash: string, renderedAt?: unknown): void {
     if (!this.live()) return;
     this.latest = hash;
+    this.frames += 1;
     const now = this.ports.now();
     const at = typeof renderedAt === 'number' ? renderedAt * 1000 : Number.NaN;
     const valid = Number.isFinite(at) && at >= this.since && at <= now + 1;
@@ -250,12 +253,20 @@ export class SharpSettle<T> {
   }
 
   private verify(hash: string | undefined): void {
-    if (hash !== undefined && this.verified.size < VERIFIED_MAX) this.verified.add(hash);
+    if (hash === undefined) return;
+    // Least recently verified out: the newest checked stable state is always held.
+    this.verified.delete(hash);
+    this.verified.add(hash);
+    for (const old of this.verified) {
+      if (this.verified.size <= VERIFIED_MAX) break;
+      this.verified.delete(old);
+    }
   }
 
   private async shoot(): Promise<void> {
     this.phase = 'shot';
     const sampled = this.latest;
+    const mark = this.frames;
     const exposure: Exposure = { start: this.ports.now() };
     this.exposures.push(exposure);
     if (this.exposures.length > 4) this.exposures.shift();
@@ -272,14 +283,16 @@ export class SharpSettle<T> {
       }
       this.suspect = undefined;
       this.equalShots = equal ? this.equalShots + 1 : 0;
+      // Only a capture during which no native frame arrived is certain to have sampled the hash it began with.
+      const steady = this.frames === mark;
       if (!equal) this.verified.clear();
-      this.verify(sampled);
+      if (steady) this.verify(sampled);
       if (equal) {
         // Equality is against the preceding screenshot, even when a late redraw put a native image on screen in between. That image
         // still needs its sharp replacement, but its validated redraw hashes must not keep postponing the confirmation forever.
         for (const hash of this.contentRedraws) this.echo(hash);
         if (this.previousNative !== undefined) this.echo(this.previousNative);
-        for (const hash of this.echoes) this.verify(hash);
+        if (steady) for (const hash of this.echoes) this.verify(hash);
       }
       this.lastShotPixels = pixels;
       if (this.shown?.sharp !== true || pixels !== this.shown.pixels) {

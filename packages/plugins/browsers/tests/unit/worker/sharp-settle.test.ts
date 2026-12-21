@@ -1015,4 +1015,46 @@ describe('shots that keep finding the same picture draw on ONE budget', () => {
     await answer('masked M');
     expect(r.sends.at(-1)?.pixels).toBe('masked M');
   });
+
+  it('keeps room for the most recently verified state: a full set followed only by screenshot redraws costs no more shots', async () => {
+    // Arrange: nine different native states, one masked picture; the set holds eight
+    const { r, answer } = await spent();
+    for (let k = 4; k <= 8; k += 1) {
+      r.subject.arrived(`H${String(k)}`, `H${String(k)}`, null);
+      r.advance(SHARP_RECONCILE_MS);
+      await answer('masked');
+    }
+    const before = r.shots.length;
+    // Act: from now on the page is stable at H8 and only its screenshots disturb it (a redraw, then the stable state again)
+    for (let n = 0; n < WINDOW_MS / SHARP_RECONCILE_MS; n += 1) {
+      r.subject.arrived('X', 'X', null);
+      r.subject.arrived('H8', 'H8', null);
+      r.advance(SHARP_RECONCILE_MS + 100);
+      await answer('masked');
+    }
+    // Assert: no further capture once the frames stopped being new
+    expect(r.shots.length - before).toBeLessThanOrEqual(1);
+  });
+
+  it('verifies a native state only when no frame arrived while the screenshot was taken: B, back to A mid-capture, then B is final', async () => {
+    // Arrange: the budget is spent and H0 is a verified state
+    const { r, answer } = await spent();
+    r.subject.arrived('B', 'B', null);
+    r.advance(SHARP_RECONCILE_MS);
+    // The reconciliation of B is in flight; the page goes back to A (H0) before it samples anything
+    expect(r.shots).toHaveLength(5);
+    r.subject.arrived('H0', 'H0', null);
+    await r.shot('masked');
+    r.advance(SHARP_ECHO_MS);
+    r.advance(SHARP_RECONCILE_MS * 2);
+    await r.flush();
+    const before = r.shots.length;
+    // Act: B becomes the final state, outside any capture
+    r.subject.arrived('B', 'B', r.clock.now / 1000);
+    r.advance(SHARP_RECONCILE_MS);
+    await answer('masked B');
+    // Assert: it was not taken for verified, so one more shot ran and the viewer got B
+    expect(r.shots).toHaveLength(before + 1);
+    expect(r.sends.at(-1)?.pixels).toBe('masked B');
+  });
 });
