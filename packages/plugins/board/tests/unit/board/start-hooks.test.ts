@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { FerretStartedPayload } from '@ferretry/core-ferrets/contract';
+import type { FerretId, FerretStartedPayload } from '@ferretry/core-ferrets/contract';
 import { ferretStartedTask, type FerretStartedPorts } from '../../../daemon/lib/board/start-hooks.ts';
 
 /** `ferret.started`: the post-launch bookkeeping, with every collaborator a recording stub. */
@@ -20,7 +20,7 @@ const rig = (over: Partial<FerretStartedPorts['tasks']> = {}) => {
       },
       ...over,
     },
-    ferrets: { stop: async (_id, _how, reason) => void stops.push(String(reason)) } as never,
+    ferrets: { stop: async (_id: string, _how: string, reason: string) => void stops.push(reason) } as never,
     diagnostics: { warn: m => void said.push(m) },
     info: m => void said.push(m),
   };
@@ -56,7 +56,7 @@ test('the take-over is handed a stop that goes through Ferrets', async () => {
     },
   });
   await ferretStartedTask(
-    { ...ports, ferrets: { stop: async (_i, _h, r) => void stops.push(String(r)) } as never },
+    { ...ports, ferrets: { stop: async (_i: string, _h: string, r: string) => void stops.push(r) } as never },
     started({ card: 'F2' }),
   );
   expect(stops).toEqual(['lost the race']);
@@ -70,7 +70,7 @@ test('a start with a brief and no task makes one and tells the notes; a pack sta
       return { notes: ['made a task'] } as never;
     },
   });
-  await ferretStartedTask(ports, started({ brief: 'do it', by: 'pack', parent: 'lead' }));
+  await ferretStartedTask(ports, started({ brief: 'do it', by: 'pack', parent: 'lead' as FerretId }));
   await ferretStartedTask(ports, started({ brief: 'do it' }));
   expect(said).toEqual(['child: made a task', 'child: made a task']);
   expect(opened).toEqual([

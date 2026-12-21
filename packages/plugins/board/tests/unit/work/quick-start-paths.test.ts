@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { PrLinkSchema, requiredSections, triageDepth, workSpecOf } from '../../../contract/index.ts';
 import { FerretTasks } from '../../../daemon/lib/board/ferret-tasks.ts';
 import { admitNamedTask } from '../../../daemon/lib/board/start-hooks.ts';
@@ -150,7 +151,7 @@ test.each([
     const decision = await admitNamedTask(tasks, {
       card: 'F2',
       by: 'owner',
-      ...(parent === undefined ? {} : { parent }),
+      ...(parent === undefined ? {} : { parent: parent as FerretId }),
     });
     expect(decision).toEqual({ allow: false, reason: expect.stringContaining(exactReason) });
     expect(await store.get('F2')).toEqual(before);
