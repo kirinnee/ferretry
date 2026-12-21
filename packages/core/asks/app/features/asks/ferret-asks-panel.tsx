@@ -12,7 +12,12 @@ import { useAppHook, useHarnessPromptCards } from '@ferretry/app';
 import { AGENDA_PLUGIN, AGENDA_PROVIDES } from './agenda-on.ts';
 import { readBoard, type AsksClient } from './asks-api.ts';
 import { AsksList } from './asks-list.tsx';
-import { harnessCardShowsAsk, harnessPromptIdOfAsk, harnessPromptKindOfAsk } from '../../../contract/v2/index.ts';
+import {
+  harnessCardShowsAsk,
+  harnessPromptIdOfAsk,
+  harnessPromptKindOfAsk,
+  type ShownHarnessCards,
+} from '../../../contract/v2/index.ts';
 import type { WaitingAsk } from './asks-model.ts';
 import { useAsks } from './use-asks.ts';
 
@@ -35,7 +40,7 @@ function Waiting({
   client,
   ferret,
 }: {
-  readonly cards: ReadonlySet<string>;
+  readonly cards: ShownHarnessCards;
   readonly client: AsksClient;
   readonly ferret: string;
 }) {

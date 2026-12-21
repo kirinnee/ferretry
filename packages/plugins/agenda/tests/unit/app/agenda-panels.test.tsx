@@ -141,6 +141,7 @@ describe('the agenda line above the composer', () => {
 
   // A ferret waiting on a harness dialog has the harness's own card in its chat WHILE that card is shown; only then does the line
   // leave the wait out.
+  const DIALOG_ID = '0123456789abcdef';
   const DIALOG = row(4, {
     title: 'Derron is waiting on a dialog',
     from: 'ferret-1',
@@ -148,7 +149,7 @@ describe('the agenda line above the composer', () => {
     raisedBy: 'daemon',
     harnessPrompt: true as const,
     harnessPromptKind: 'dialog' as const,
-    harnessPromptId: '0123456789abcdef',
+    harnessPromptId: DIALOG_ID,
     at: '2026-12-09T10:00:00.000Z',
   });
   const NEWER_DIALOG = row(5, {
@@ -160,14 +161,14 @@ describe('the agenda line above the composer', () => {
     ...DIALOG,
     title: 'Derron is waiting on a permission prompt',
     harnessPromptKind: 'permission' as const,
-    harnessPromptId: '0123456789abcdef',
+    harnessPromptId: DIALOG_ID,
   });
 
   it('does not count a ferret’s wait on a harness dialog while its card is shown in the chat', async () => {
     const table = tableOf(askWorld({ '': page([DIALOG, MIXED[0] as never]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
-    const clear = reportHarnessPromptCard('ferret-1', 'dialog', DIALOG.harnessPromptId);
+    const clear = reportHarnessPromptCard('ferret-1', 'dialog', DIALOG_ID);
     try {
       const root = await draw(<Panel {...props('ferret-1')} />);
       expect(line(root)?.textContent).toBe('Agenda · 1 needs you');
@@ -183,7 +184,7 @@ describe('the agenda line above the composer', () => {
     const table = tableOf(askWorld({ '': page([DIALOG]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
-    const clear = reportHarnessPromptCard('ferret-1', 'dialog', DIALOG.harnessPromptId);
+    const clear = reportHarnessPromptCard('ferret-1', 'dialog', DIALOG_ID);
     try {
       expect(line(await draw(<Panel {...props('ferret-1')} />))).toBeNull();
     } finally {
@@ -203,8 +204,8 @@ describe('the agenda line above the composer', () => {
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
     const clears = [
-      reportHarnessPromptCard('ferret-1', 'permission', DIALOG.harnessPromptId),
-      reportHarnessPromptCard('ferret-2', 'dialog', DIALOG.harnessPromptId),
+      reportHarnessPromptCard('ferret-1', 'permission', DIALOG_ID),
+      reportHarnessPromptCard('ferret-2', 'dialog', DIALOG_ID),
     ];
     try {
       expect(line(await draw(<Panel {...props('ferret-1')} />))?.textContent).toBe('Agenda · 1 needs you');
@@ -219,7 +220,7 @@ describe('the agenda line above the composer', () => {
     const table = tableOf(askWorld({ '': page([NEWER_DIALOG]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
-    const clear = reportHarnessPromptCard('ferret-1', 'dialog', DIALOG.harnessPromptId);
+    const clear = reportHarnessPromptCard('ferret-1', 'dialog', DIALOG_ID);
     try {
       expect(line(await draw(<Panel {...props('ferret-1')} />))?.textContent).toBe('Agenda · 1 needs you');
     } finally {
@@ -231,7 +232,7 @@ describe('the agenda line above the composer', () => {
     const table = tableOf(askWorld({ '': page([DIALOG, PERMISSION]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
-    const clear = reportHarnessPromptCard('ferret-1', 'dialog', DIALOG.harnessPromptId);
+    const clear = reportHarnessPromptCard('ferret-1', 'dialog', DIALOG_ID);
     try {
       // The dialog's card is shown; the permission wait (same prompt id, another kind) still counts.
       expect(line(await draw(<Panel {...props('ferret-1')} />))?.textContent).toBe('Agenda · 1 needs you');
@@ -245,7 +246,7 @@ describe('the agenda line above the composer', () => {
     const table = tableOf(askWorld({ '': page([bare as never]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
-    const clear = reportHarnessPromptCard('ferret-1', 'dialog', DIALOG.harnessPromptId);
+    const clear = reportHarnessPromptCard('ferret-1', 'dialog', DIALOG_ID);
     try {
       expect(line(await draw(<Panel {...props('ferret-1')} />))?.textContent).toBe('Agenda · 1 needs you');
     } finally {
@@ -257,7 +258,7 @@ describe('the agenda line above the composer', () => {
     const table = tableOf(askWorld({ '': page([DIALOG]) }), DAEMON);
     table.modes['ferret-1'] = true;
     const Panel = createAgendaLinePanel(table.runtime);
-    const clear = reportHarnessPromptCard('ferret-1', 'dialog', DIALOG.harnessPromptId);
+    const clear = reportHarnessPromptCard('ferret-1', 'dialog', DIALOG_ID);
     try {
       const root = await draw(<Panel {...props('ferret-1')} />);
       expect(line(root)).toBeNull();
