@@ -11,6 +11,8 @@ import { openRegistryFile } from '../registries/registry-install-model.ts';
 import type { SharedController } from '../shared/shared-controller.ts';
 import type { OpenedSharedItem } from '../shared/shared-item-sheet.tsx';
 import { CANNOT_REVIEW } from './find-model.ts';
+import { publicRegistries } from '../../lib/public-registries.ts';
+import type { PublicRegistryController } from '../public/public-registry.ts';
 
 export type SharedPort = Pick<SharedController, 'list' | 'browse' | 'savedBrowse' | 'openItem'>;
 
@@ -26,7 +28,21 @@ export const REGISTRY_NO_LONGER_LISTS = 'That registry no longer lists this item
 export async function openSharedItem(
   members: SharedPort,
   target: Extract<RegistryFindOpen, { sheet: 'shared-item' }>,
+  guests: Pick<PublicRegistryController, 'list' | 'browse' | 'openItem'> = publicRegistries(),
 ): Promise<Opening> {
+  const guest = (await guests.list().catch(() => [])).find(
+    sub => sub.daemonId === target.publisher && sub.registryId === target.registryId,
+  );
+  if (guest !== undefined) {
+    const browsed = await guests.browse(guest);
+    if (browsed.kind !== 'ok') return { kind: 'sentence', sentence: 'This registry is not available.' };
+    const entry = browsed.value.manifest?.items.find(item => item.itemId === target.itemId);
+    if (entry === undefined) return { kind: 'sentence', sentence: REGISTRY_NO_LONGER_LISTS };
+    const opened = await guests.openItem(guest, browsed.value, entry);
+    return opened.kind === 'ok'
+      ? { kind: 'sheet', shown: opened.value, publisherLabel: guest.ownLabel }
+      : { kind: 'sentence', sentence: 'This registry is not available.' };
+  }
   const subscription = (await members.list()).find(sub => sub.daemonId === target.publisher);
   if (subscription === undefined) return { kind: 'sentence', sentence: REGISTRY_NOT_JOINED };
   const browsed = await members.browse(subscription);
