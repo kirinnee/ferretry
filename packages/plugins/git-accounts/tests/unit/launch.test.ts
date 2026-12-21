@@ -219,6 +219,8 @@ describe('the launch source', () => {
           asked.push(`${id}@${projectId}`);
           return kits[id] ?? (id === 'github-1' ? KIT : { ...KIT, socket: '/run/fy/github-2.sock' });
         },
+        // The ferret's only agent socket: signing-only, in front of the project agent's own.
+        signingAgent: async (_id, _projectId, real) => real.replace('.sock', '.sig'),
       }),
     };
   }
@@ -230,7 +232,8 @@ describe('the launch source', () => {
     const inside = await world.source.parts(spec('/work/app/src'));
     expect(inside).toHaveLength(1);
     expect(inside[0]).toMatchObject({ kind: 'pane-env', plugin: 'git-accounts' });
-    expect(envOf(inside)[0]?.SSH_AUTH_SOCK).toBe('/run/fy/github-1.sock');
+    expect(envOf(inside)[0]?.SSH_AUTH_SOCK).toBe('/run/fy/github-1.sig');
+    expect(JSON.stringify(inside)).not.toContain('github-1.sock');
     expect(await world.source.parts(spec('/elsewhere'))).toEqual([]);
     expect(world.asked).toEqual([`github-1@${app.id}`]);
   });
@@ -242,7 +245,7 @@ describe('the launch source', () => {
     ]);
     const one = envOf(await world.source.parts(spec('/work/a')))[0];
     const two = envOf(await world.source.parts(spec('/work/b')))[0];
-    expect([one?.SSH_AUTH_SOCK, two?.SSH_AUTH_SOCK]).toEqual(['/run/fy/github-1.sock', '/run/fy/github-2.sock']);
+    expect([one?.SSH_AUTH_SOCK, two?.SSH_AUTH_SOCK]).toEqual(['/run/fy/github-1.sig', '/run/fy/github-2.sig']);
     expect(one?.GIT_CONFIG_VALUE_1).toBe('1+alice@users.noreply.github.com');
     expect(two?.GIT_CONFIG_VALUE_1).toBe('2+bob@users.noreply.github.com');
   });
@@ -255,7 +258,7 @@ describe('the launch source', () => {
     });
     const world = source([app]);
     const tree = await world.source.parts(spec('/work-worktrees/app-3f2b8c1e/feature-x'));
-    expect(envOf(tree)[0]?.SSH_AUTH_SOCK).toBe('/run/fy/github-1.sock');
+    expect(envOf(tree)[0]?.SSH_AUTH_SOCK).toBe('/run/fy/github-1.sig');
     expect(world.asked).toEqual([`github-1@${app.id}`]);
     // Another project's group, a folder that only looks like one, and a group not under a `-worktrees` folder: nothing.
     expect(await world.source.parts(spec('/work-worktrees/other-99999999/x'))).toEqual([]);
@@ -586,5 +589,66 @@ describe('a clone past the cap is unlisted: it is told, never handed the host’
   test('a folder there that is no repository, or one outside every project, launches as it always did', async () => {
     expect(await launch('/work/big/docs', undefined)).toEqual([]);
     expect(await launch('/elsewhere', '/elsewhere/.git')).toEqual([]);
+  });
+});
+
+describe('the ferret never holds the project’s SSH authentication', () => {
+  const a = account(1, 'alice');
+  const app = project('/work/app', { accounts: ['github-1'] });
+  const spec = { folder: '/work/app' } as unknown as Omit<LaunchSpec, 'parts' | 'credential'>;
+  const launch = (kit: AccountKit, rest: { signing?: (real: string) => Promise<string>; helper?: boolean } = {}) =>
+    accountLaunchParts({
+      commonDirectory: fakeCheckouts([app]),
+      projects: async () => [app],
+      accounts: async () => [a],
+      kit: async () => kit,
+      ...(rest.helper === false ? {} : { sshHelper: async () => '/managed/git-ssh' }),
+      ...(rest.signing === undefined ? {} : { signingAgent: async (_id, _project, real) => await rest.signing!(real) }),
+    }).parts(spec);
+  const env = (parts: readonly LaunchPart[]) =>
+    (parts.find(part => part.kind === 'pane-env') as { env: Record<string, string> }).env;
+
+  test('a project with a signing key gets the signing-only socket, and nothing it is handed names the real one', async () => {
+    const parts = await launch(KIT, { signing: async real => real.replace('.sock', '.sig') });
+    expect(env(parts)['SSH_AUTH_SOCK']).toBe('/run/fy/github-1.sig');
+    expect(JSON.stringify(parts)).not.toContain(KIT.socket);
+  });
+
+  test('without the managed helper the ssh command still never names the real socket', async () => {
+    const parts = await launch(KIT, { helper: false, signing: async real => real.replace('.sock', '.sig') });
+    expect(JSON.stringify(parts)).not.toContain(KIT.socket);
+    expect(JSON.stringify(parts)).toContain('IdentityAgent=/run/fy/github-1.sig');
+  });
+
+  test('a project with no signing key gets no agent socket at all', async () => {
+    let asked = false;
+    const parts = await launch(
+      { ...KIT, signing: false },
+      {
+        signing: async real => {
+          asked = true;
+          return real;
+        },
+      },
+    );
+    expect(env(parts)['SSH_AUTH_SOCK']).toBeUndefined();
+    expect(asked).toBe(false);
+    expect(JSON.stringify(parts)).not.toContain(KIT.socket);
+  });
+
+  test('with no signing proxy wired a ferret gets no agent socket either', async () => {
+    const parts = await launch(KIT);
+    expect(env(parts)['SSH_AUTH_SOCK']).toBeUndefined();
+    expect(JSON.stringify(parts)).not.toContain(KIT.socket);
+  });
+
+  test('a signing socket that cannot be served leaves the ferret with no identity, never the real socket', async () => {
+    const parts = await launch(KIT, {
+      signing: async () => {
+        throw new Error('no listener');
+      },
+    });
+    expect(parts.some(part => part.kind === 'instruction' && part.id === 'git-accounts-key-unavailable')).toBe(true);
+    expect(JSON.stringify(parts)).not.toContain(KIT.socket);
   });
 });

@@ -625,7 +625,7 @@ describe("a project's accounts and repositories", () => {
   });
   test('a repository found again keeps its account; one that is gone is dropped; nothing found removes the field', async () => {
     const { registry, id, store } = await over();
-    await registry.recordRepos(id, [{ path: 'a' }, { path: 'b' }], true);
+    await registry.recordRepos(id, [{ path: 'a', commonDirectories: ['/p/a/.git'] }, { path: 'b' }], true);
     // the owner gave `a` an account of its own (the field a later unit sets)
     await store.update(file => ({
       ...file,
@@ -636,14 +636,82 @@ describe("a project's accounts and repositories", () => {
     }));
     const again = await registry.recordRepos(
       id,
-      [{ path: 'a', remote: 'https://github.com/o/a', provider: 'github' }],
+      [{ path: 'a', remote: 'https://github.com/o/a', provider: 'github', commonDirectories: ['/p/a/.git'] }],
       true,
     );
     expect(again.ok && again.value.repos).toEqual([
-      { path: 'a', remote: 'https://github.com/o/a', provider: 'github', account: 'work' },
+      {
+        path: 'a',
+        remote: 'https://github.com/o/a',
+        provider: 'github',
+        commonDirectories: ['/p/a/.git'],
+        account: 'work',
+      },
     ]);
     const none = await registry.recordRepos(id, [], true);
     expect(none.ok && 'repos' in none.value).toBe(false);
+  });
+  test('an account pin belongs to ONE repository: a different origin at the same path starts unpinned, the same one keeps it', async () => {
+    const { registry, id, store } = await over();
+    const pin = async (rows: readonly object[]) =>
+      await store.update(file => ({
+        ...file,
+        projects: file.projects.map(project => ({ ...project, repos: rows as never })),
+      }));
+    await pin([{ path: 'app', remote: 'https://github.com/acme/app', provider: 'github', account: 'work' }]);
+    // The same repository written another way (letter case, a trailing .git) is still the same one.
+    const same = await registry.recordRepos(id, [{ path: 'app', remote: 'https://GitHub.com/Acme/App.git' }], true);
+    expect(same.ok && same.value.repos?.[0]?.account).toBe('work');
+    // A repository from another origin now sits at the same relative path: it does not inherit the pin.
+    const moved = await registry.recordRepos(id, [{ path: 'app', remote: 'https://github.com/other/app' }], true);
+    expect(moved.ok && moved.value.repos).toEqual([{ path: 'app', remote: 'https://github.com/other/app' }]);
+    // Different origins are different repositories, even when both name the same Git common directory.
+    await pin([
+      { path: 'app', remote: 'https://github.com/acme/app', account: 'work', commonDirectories: ['/work/app/.git'] },
+    ]);
+    const renamed = await registry.recordRepos(
+      id,
+      [{ path: 'app', remote: 'https://github.com/acme/renamed', commonDirectories: ['/work/app/.git'] }],
+      true,
+    );
+    expect(renamed.ok && renamed.value.repos?.[0]?.account).toBeUndefined();
+    // A row with no origin and no common directory proves nothing: the pin is dropped, not kept.
+    await pin([{ path: 'app', account: 'work' }]);
+    const bare = await registry.recordRepos(id, [{ path: 'app', remote: 'https://github.com/acme/app' }], true);
+    expect(bare.ok && bare.value.repos?.[0]?.account).toBeUndefined();
+    // A remote added later to the same checkout (the same common directory both recorded) keeps the pin.
+    await pin([{ path: 'app', account: 'work', commonDirectories: ['/work/app/.git'] }]);
+    const added = await registry.recordRepos(
+      id,
+      [{ path: 'app', remote: 'https://github.com/acme/app', commonDirectories: ['/work/app/.git'] }],
+      true,
+    );
+    expect(added.ok && added.value.repos?.[0]?.account).toBe('work');
+  });
+  test('a local-only repository keeps its pin only while it is the same checkout (same Git common directory)', async () => {
+    const { registry, id, store } = await over();
+    const pin = async (rows: readonly object[]) =>
+      await store.update(file => ({
+        ...file,
+        projects: file.projects.map(project => ({ ...project, repos: rows as never })),
+      }));
+    await pin([{ path: 'app', account: 'work', commonDirectories: ['/work/app/.git'] }]);
+    const same = await registry.recordRepos(id, [{ path: 'app', commonDirectories: ['/work/app/.git'] }], true);
+    expect(same.ok && same.value.repos?.[0]?.account).toBe('work');
+    // A different checkout now sits at the same relative path (another common directory), with or without an origin.
+    const other = await registry.recordRepos(id, [{ path: 'app', commonDirectories: ['/elsewhere/app/.git'] }], true);
+    expect(other.ok && other.value.repos?.[0]?.account).toBeUndefined();
+    await pin([{ path: 'app', account: 'work', commonDirectories: ['/work/app/.git'] }]);
+    const known = await registry.recordRepos(
+      id,
+      [{ path: 'app', remote: 'https://github.com/o/app', commonDirectories: ['/elsewhere/app/.git'] }],
+      true,
+    );
+    expect(known.ok && known.value.repos?.[0]?.account).toBeUndefined();
+    // No evidence on either side: dropped.
+    await pin([{ path: 'app', account: 'work' }]);
+    const none = await registry.recordRepos(id, [{ path: 'app' }], true);
+    expect(none.ok && none.value.repos?.[0]?.account).toBeUndefined();
   });
   test('an unchanged scan writes nothing', async () => {
     const { registry, id, store } = await over();
