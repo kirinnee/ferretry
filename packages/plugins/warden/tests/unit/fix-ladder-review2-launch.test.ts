@@ -34,6 +34,7 @@ function world() {
   ferrets.setPrompt(ferretId('f'), { turnState: 'working' });
   Object.assign(ferrets, {
     harness: async () => ({
+      observe: async () => ({ ok: true, value: { alive: true, dead: false, activeWork: true, promptReady: false } }),
       form: {
         keyOnly: async (_key: string, only: { launch: string; confirm: () => Promise<boolean> }) => {
           w.keyOnlyCalls++;

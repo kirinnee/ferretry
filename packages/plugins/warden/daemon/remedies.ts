@@ -203,9 +203,29 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
     // The automatic Escape is bound to the judged runner and confirmed inside its lifecycle queue.
     interrupt: async (ferret, only) => {
       try {
-        const form = (await ferrets.harness?.(ferret as FerretId))?.form;
+        const harness = await ferrets.harness?.(ferret as FerretId);
+        const form = harness?.form;
         if (form?.keyOnly === undefined) return { pressed: false };
-        const pressed = await form.keyOnly('Escape', only);
+        const pressed = await form.keyOnly('Escape', {
+          launch: only.launch,
+          confirm: async () => {
+            if (!(await only.confirm()) || (await hasOpenQuestion(asks, ferret as FerretId))) return false;
+            // The runner's immediate refuseOverPrompt/question reading, AFTER the slower evidence checks.
+            // observe includes permission dialogs, structured questions and startup waits from the live pane.
+            const seen = await harness?.observe?.().catch(() => undefined);
+            return (
+              seen?.ok === true &&
+              seen.value.alive &&
+              !seen.value.dead &&
+              seen.value.activeWork &&
+              seen.value.blockingPrompt === undefined &&
+              seen.value.startupParked !== true &&
+              seen.value.compacting !== true &&
+              seen.value.typing !== true &&
+              seen.value.draft === undefined
+            );
+          },
+        });
         if (!pressed.ok) return { pressed: false };
         acted(ferret, 'interrupt', 'done');
         return { pressed: true };
