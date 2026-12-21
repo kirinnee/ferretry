@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { SpawnPort } from '@ferretry/kernel/contract';
 import {
   DEFAULT_RUN_MS,
+  binOf,
   installLabel,
   MAX_RUN_MS,
   MAX_RUN_OUTPUT_BYTES,
@@ -11,6 +12,7 @@ import {
   type ToolCommand,
   type ToolCommandResult,
   type ToolPackage,
+  type ToolInstall,
   projectFlakes,
 } from '../../contract/index.ts';
 import type { EnvironmentOpened, InstallFiles, PackageFiles, ToolPrograms } from './ports.ts';
@@ -31,6 +33,15 @@ export interface ToolRunDeps {
 }
 
 const refused = (sentence: string): ToolCommandResult => ({ ran: false, refused: sentence });
+/** A refusal that asking again shortly can clear (a build under way, an install that changed under the run). */
+const later = (sentence: string): ToolCommandResult => ({ ran: false, refused: sentence, transient: true });
+
+/** The discovery snapshot that chose a background command; pointers and metadata only. */
+export interface ExpectedToolInstall {
+  readonly install: string;
+  readonly record: ToolInstall;
+  readonly revision: string | undefined;
+}
 
 /**
  * THE SHARED PIECE (REG-W4b): runs a command of ONE install of a tool with that install's `${secret:}` slots in that child's
@@ -47,6 +58,7 @@ export async function runToolCommand(
   deps: ToolRunDeps,
   command: ToolCommand,
   expectedPackage?: ToolPackage,
+  expectedInstall?: ExpectedToolInstall,
 ): Promise<ToolCommandResult> {
   const [program, ...args] = command.argv;
   const entry = deps.installs.all().get(command.project)?.tools[command.tool];
@@ -68,9 +80,13 @@ export async function runToolCommand(
   if (pkg === undefined) return refused(`no tool ${command.tool} is stored: remove ${label} and add it again`);
   if (
     !isDeepStrictEqual(snapshot, deps.installs.all().get(command.project)?.tools[command.tool]) ||
-    (expectedPackage !== undefined && !isDeepStrictEqual(expectedPackage, pkg))
+    (expectedPackage !== undefined && !isDeepStrictEqual(expectedPackage, pkg)) ||
+    (expectedInstall !== undefined &&
+      (expectedInstall.install !== found ||
+        expectedInstall.revision !== snapshot.packageRevision ||
+        !isDeepStrictEqual(expectedInstall.record, install)))
   )
-    return refused(`${label} changed while this run was prepared; run it again`);
+    return later(`${label} changed while this run was prepared; run it again`);
 
   const why = runRefusal(label, program ?? '', args, install.secrets);
   if (why !== undefined) return refused(why);
@@ -78,6 +94,9 @@ export async function runToolCommand(
     return refused(`${label} waits for sign-in: sign in on the sign-in list, or install it again with --skip-sign-in`);
 
   const opened = await deps.environment(install.secrets);
+  const unchanged = (): boolean =>
+    isDeepStrictEqual(snapshot, deps.installs.all().get(command.project)?.tools[command.tool]);
+  if (!unchanged()) return later(`${label} changed while this run was prepared; run it again`);
   if (!opened.ok) {
     const missing = [...new Set(opened.unknown)];
     const unknown = missing.length === 0 ? 'a secret' : missing.join(', ');
@@ -89,27 +108,30 @@ export async function runToolCommand(
   // A build runs in the background (at the install, at boot); a run never waits for one, so its request is never held past the listener's idle limit.
   // After an update the version before keeps running until the new one has built, and for good if it never does.
   const flakes = projectFlakes(pkg, snapshot);
+  const primary = binOf(pkg);
   let flake = flakes.current;
-  let located = deps.programs.locate(flake, program as string);
+  let located = deps.programs.locate(flake, program as string, primary);
   if (!located.ok && flakes.before !== undefined) {
-    const before = deps.programs.locate(flakes.before, program as string);
+    const before = deps.programs.locate(flakes.before, program as string, primary);
     if (before.ok) {
-      deps.log(`Tools: ${label} still runs the version before its update, which has not built`);
+      // A background run (the time-left check, every minute) says nothing here: the ferret's own run does.
+      if (command.quiet !== true)
+        deps.log(`Tools: ${label} still runs the version before its update, which has not built`);
       flake = flakes.before;
       located = before;
     }
   }
   if (!located.ok)
-    return refused(
-      located.state === 'building'
-        ? `${label} is still building (${command.tool} is built once, in the background): try again shortly`
-        : `${label} could not be built: ${located.sentence}; it is being built again, so try again shortly`,
-    );
+    return located.state === 'building'
+      ? later(`${label} is still building (${command.tool} is built once, in the background): try again shortly`)
+      : refused(`${label} could not be built: ${located.sentence}; it is being built again, so try again shortly`);
 
   const timeout = Math.min(Math.max(command.timeoutMs ?? DEFAULT_RUN_MS, 1_000), MAX_RUN_MS);
   const release = deps.permit(located.path);
   let result: Awaited<ReturnType<ToolRunDeps['spawn']['run']>>;
   try {
+    // No await between this live check and spawn, including after the permit was acquired.
+    if (!unchanged()) return later(`${label} changed while this run was prepared; run it again`);
     result = await deps.spawn.run(located.path, args, {
       env: opened.env,
       sealed: true,
@@ -117,12 +139,14 @@ export async function runToolCommand(
       maxBytes: MAX_RUN_OUTPUT_BYTES,
       allowTruncated: true,
       ...(command.cwd === undefined ? {} : { cwd: command.cwd }),
+      ...(command.signal === undefined ? {} : { signal: command.signal }),
     });
   } catch {
-    // Its built path may be gone (a nix garbage collection): forget it, so the next run builds the flake again.
-    deps.programs.forget(flake);
+    // A missing helper must not evict a valid output every minute. Only a missing output root is invalidated in quiet mode.
+    const forgotten = command.quiet === true ? (await deps.programs.forgetMissing?.(flake)) === true : true;
+    if (command.quiet !== true) deps.programs.forget(flake);
     return refused(
-      `${label} could not be started: ${program ?? 'its program'} did not run from the tool's flake; it will be built again on the next run`,
+      `${label} could not be started: ${program ?? 'its program'} did not run from the tool's flake${forgotten ? '; it will be built again on the next run' : ''}`,
     );
   } finally {
     release();
@@ -137,10 +161,12 @@ export async function runToolCommand(
   } catch {
     return refused(`${label} ran, but its output could not be checked for secrets, so none of it is shown`);
   }
-  deps.log(
-    command.quiet === true || command.ferret === undefined
-      ? `Tools: ran ${label} (exit ${String(result.exitCode)})`
-      : `Tools: ferret ${command.ferret} ran ${label} (exit ${String(result.exitCode)})`,
-  );
+  // A background run (once a minute per install) logs nothing: its own caller says when what it reads changes.
+  if (command.quiet !== true)
+    deps.log(
+      command.ferret === undefined
+        ? `Tools: ran ${label} (exit ${String(result.exitCode)})`
+        : `Tools: ferret ${command.ferret} ran ${label} (exit ${String(result.exitCode)})`,
+    );
   return { ran: true, exitCode: result.exitCode, signal: result.signal, stdout, stderr, truncated: cut };
 }

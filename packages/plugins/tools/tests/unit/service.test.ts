@@ -62,7 +62,8 @@ describe('adding an install', () => {
         },
       }),
     );
-    expect(plain.install).toMatchObject({ signIn: 'ok', signedInAt: NOW });
+    expect(plain.install).toMatchObject({ signIn: 'ok' });
+    expect(plain.install).not.toHaveProperty('signedInAt');
     const skipped = await service.add(addRequest({ as: 'other', skipSignIn: true }));
     expect(skipped.install.signIn).toBe('skipped');
   });
@@ -414,6 +415,7 @@ describe('reading', () => {
         state: 'needed',
         expiry: { every: '12h' },
         renewable: false,
+        timeLeft: { kind: 'unknown' },
       },
     ]);
   });

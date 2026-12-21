@@ -173,6 +173,7 @@ describe('MCP sign-in secrets: the use path', () => {
       needs: { asks: new StubAsksV2(), ferrets: new FakeFerrets(), vault: new FakeVault(), sealed },
       uses: {
         usage: { enabled: () => false, current: () => undefined },
+        tools: { enabled: () => false, current: () => undefined },
         claudeCode: { enabled: () => false, current: () => undefined },
         conversation: { enabled: () => false, current: () => undefined },
         kiro: { enabled: () => false, current: () => undefined },

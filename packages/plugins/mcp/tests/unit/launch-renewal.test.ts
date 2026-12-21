@@ -273,6 +273,7 @@ describe('MCP launch renewal through the daemon half', () => {
       needs: { asks: new StubAsksV2(), ferrets, vault, sealed },
       uses: {
         usage: { enabled: () => false, current: () => undefined },
+        tools: { enabled: () => false, current: () => undefined },
         claudeCode: { enabled: () => false, current: () => undefined },
         conversation: { enabled: () => false, current: () => undefined },
         logins: { enabled: () => false, current: () => undefined },

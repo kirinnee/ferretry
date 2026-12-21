@@ -14,10 +14,12 @@ import { StatePackageFiles } from '../../daemon/adapters/state-package-files.ts'
 import { StubAsksV2Store, sampleRaise } from '@ferretry/core-asks/contract/v2/testing';
 import { AsksNeeds, AsksOpenNeeds } from '../../daemon/adapters/asks-needs.ts';
 import type { ToolsRefused } from '../../daemon/lib/ports.ts';
+import { runToolCommand, type ToolRunDeps } from '../../daemon/lib/run-command.ts';
+import { projectFlakes } from '../../contract/index.ts';
 import { MAX_WHY } from '@ferretry/core-asks/contract/v2';
 import { installApproval } from '../../daemon/lib/need-install.ts';
 import { needKey } from '../../daemon/lib/need-key.ts';
-import { manifest, skill } from '../unit/support.ts';
+import { manifest, NOW, skill } from '../unit/support.ts';
 
 /** Only Nix is doubled: output checks and GC-root replacement use the real filesystem and shell. */
 const programsOf = (...[spawn, kept]: ConstructorParameters<typeof NixPrograms>): NixPrograms =>
@@ -54,6 +56,159 @@ beforeEach(async () => {
   await mkdir(join(store, 'builds/k'), { recursive: true });
 });
 afterEach(async () => await rm(store, { recursive: true, force: true }));
+
+describe('quiet recovery of a lost output root', () => {
+  test.each([
+    [false, false],
+    [false, true],
+    [true, false],
+    [true, true],
+  ])(
+    'a quiet rebuild keeps the primary executable for the next foreground run (previous=%s, retry=%s)',
+    async (previous, retry) => {
+      const pkg = manifest({ bin: 'aws2', flake: { ...manifest().flake, ref: 'nixpkgs#awscli2' } });
+      const entry = {
+        installs: { work: { secrets: {}, signIn: 'ok' as const, addedAt: NOW } },
+        ...(previous ? { pin: { rev: 'a'.repeat(40), lock: pkg.flake.lock, version: 'new' }, previous: {} } : {}),
+      };
+      const flakes = projectFlakes(pkg, entry);
+      const flake = flakes.before ?? flakes.current;
+      const helperOnly = join(store, 'helper-only');
+      const both = join(store, 'both');
+      const recorded: string[] = [];
+      let builds = 0;
+      const programs = programsOf(
+        {
+          run: async (_program, args) => {
+            if (previous && args.at(-1) === lockedReference(flakes.current.ref, flakes.current.lock))
+              return { exitCode: 1, signal: null, stdout: '', stderr: 'new version unavailable' };
+            builds += 1;
+            if (retry && builds === 2)
+              return { exitCode: 1, signal: null, stdout: '', stderr: 'temporary build failure' };
+            // The first output has the check helper only; the second has the package's primary program too.
+            for (const [out, names] of [
+              [helperOnly, ['aws-time-left']],
+              [both, ['aws2', 'aws-time-left']],
+            ] as const) {
+              await mkdir(join(out, 'bin'), { recursive: true });
+              for (const name of names) {
+                await writeFile(join(out, 'bin', name), '#!/bin/sh\necho 3600\n');
+                await chmod(join(out, 'bin', name), 0o755);
+              }
+            }
+            return { exitCode: 0, signal: null, stdout: `${helperOnly}\n${both}\n`, stderr: '' };
+          },
+        },
+        {
+          link: async () => join(store, 'builds/k/out'),
+          built: async (_flake, out) => {
+            recorded.push(out);
+          },
+          forgotten: () => {},
+        },
+      );
+      const settled = async (state: 'ready' | 'failed' = 'ready') => {
+        for (let tries = 0; tries < 1_000 && programs.building().some(build => build.ref === flake.ref); tries += 1)
+          await new Promise(resolve => setTimeout(resolve, 5));
+        expect(programs.state(flake).state).toBe(state);
+      };
+      programs.prepare(flake, 'aws2');
+      await settled();
+      const deps: ToolRunDeps = {
+        packages: { read: async () => ({ package: pkg, skillFiles: 1 }) },
+        installs: { all: () => new Map([['project', { tools: { aws: entry } }]]) },
+        programs,
+        environment: async () => ({ ok: true as const, env: { names: [] } as never }),
+        spawn: {
+          run: async (program: string, args: readonly string[]) => {
+            const child = Bun.spawn([program, ...args], { stdout: 'pipe', stderr: 'pipe' });
+            const [stdout, stderr, exitCode] = await Promise.all([
+              new Response(child.stdout).text(),
+              new Response(child.stderr).text(),
+              child.exited,
+            ]);
+            return { stdout, stderr, exitCode, signal: null };
+          },
+        },
+        permit: () => () => {},
+        mask: async (text: string) => text,
+        log: () => {},
+      };
+      const check = () =>
+        runToolCommand(deps, {
+          project: 'project',
+          tool: 'aws',
+          install: 'work',
+          argv: ['aws-time-left'],
+          quiet: true,
+        });
+      expect(await check()).toMatchObject({ ran: true, exitCode: 0 });
+      await rm(both, { recursive: true });
+      expect(await check()).toMatchObject({ ran: false });
+      expect(programs.state(flake).state).toBe('unknown');
+      expect(await check()).toMatchObject({ ran: false });
+      if (retry) {
+        await settled('failed');
+        expect(await check()).toMatchObject({ ran: false });
+      }
+      await settled();
+      expect(recorded).toEqual([both, both]);
+      expect(builds).toBe(retry ? 3 : 2);
+      expect(await readlink(join(store, 'builds/k/out'))).toBe(both);
+      expect(await check()).toMatchObject({ ran: true, exitCode: 0 });
+      expect(
+        await runToolCommand(deps, {
+          project: 'project',
+          tool: 'aws',
+          install: 'work',
+          argv: ['aws2'],
+        }),
+      ).toMatchObject({ ran: true, exitCode: 0 });
+    },
+  );
+
+  test.each([false, true])('only an absent output root is forgotten (%s)', async missing => {
+    const subject = programsOf({
+      run: async () => {
+        throw new Error('no build expected');
+      },
+    });
+    const flake = manifest().flake;
+    const out = join(store, 'abc-aws');
+    subject.restore(flake, out);
+    // A helper missing from an otherwise present root leaves the ready build alone.
+    await rm(join(out, 'bin/aws-time-left'));
+    if (missing) await rm(out, { recursive: true });
+    expect(await subject.forgetMissing(flake)).toBe(missing);
+    expect(subject.state(flake).state).toBe(missing ? 'unknown' : 'ready');
+  });
+
+  test('an unknown or failed slot and an unreadable root are not invalidated', async () => {
+    const subject = new NixPrograms({
+      run: async () => {
+        throw new Error('unavailable');
+      },
+    });
+    const flake = manifest().flake;
+    expect(await subject.forgetMissing(flake)).toBe(false);
+    subject.restore(flake, join(store, 'abc-aws'));
+    expect(await subject.forgetMissing(flake)).toBe(false);
+    expect(subject.state(flake).state).toBe('ready');
+  });
+
+  test('a newer slot installed while the root is checked is never invalidated', async () => {
+    const flake = manifest().flake;
+    const subject = new NixPrograms({
+      run: async () => {
+        subject.restore(flake, join(store, 'new'));
+        return { exitCode: 0, signal: null, stdout: '', stderr: '' };
+      },
+    });
+    subject.restore(flake, join(store, 'old'));
+    expect(await subject.forgetMissing(flake)).toBe(false);
+    expect(subject.locate(flake, 'aws')).toEqual({ ok: true, path: join(store, 'new/bin/aws') });
+  });
+});
 
 const watchers: (() => void)[] = [];
 const configWith = (outcome: ConfigWriteOutcome) =>

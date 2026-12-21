@@ -1,5 +1,6 @@
 import { RegistryItemRefusal } from '@ferretry/plugin-registry/contract';
 import { z } from 'zod';
+import { isDeepStrictEqual } from 'node:util';
 import type { RegistryPartProvider, RegistryPreparedPart } from '@ferretry/plugin-registry/contract';
 import { SECRET_REFERENCE, ToolInstallSchema, type ToolInstall, binOf } from '../../../contract/index.ts';
 import type { InstallFiles, PackageFiles, ProjectDirectory } from '../ports.ts';
@@ -306,6 +307,22 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
                 );
                 if (!replaced && memberPresent(current, member, secrets.get(member.manifest.name))) continue;
                 const kept = current.project?.tools[member.manifest.name]?.installs[member.as];
+                const old = oldBundle?.tools.find(
+                  item => item.manifest.name === member.manifest.name && item.as === member.as,
+                );
+                const compatible =
+                  old !== undefined &&
+                  old.manifest.setup.kind !== 'none' &&
+                  isDeepStrictEqual(old.manifest.setup, member.manifest.setup) &&
+                  isDeepStrictEqual(
+                    kept?.secrets,
+                    Object.fromEntries(
+                      Object.entries(secrets.get(member.manifest.name) ?? {}).map(([slot, name]) => [
+                        slot,
+                        `\${secret:${name}}`,
+                      ]),
+                    ),
+                  );
                 await tx.add(
                   {
                     as: member.as,
@@ -316,7 +333,17 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
                     exactSecrets: true,
                     registry,
                     replace: provenance.name,
-                    ...(replaced && kept !== undefined ? { keep: kept } : {}),
+                    ...(replaced && kept !== undefined
+                      ? {
+                          keep: compatible
+                            ? kept
+                            : {
+                                addedAt: kept.addedAt,
+                                signIn: member.manifest.setup.kind === 'none' ? 'ok' : 'needed',
+                                ...(kept.registry === undefined ? {} : { registry: kept.registry }),
+                              },
+                        }
+                      : {}),
                   },
                 );
                 nextAdded.push(member);

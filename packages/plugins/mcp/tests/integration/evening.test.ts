@@ -81,3 +81,47 @@ test('no known zone (Usage answers undefined while its zone file is damaged) kee
     await h.stop();
   }
 });
+
+test('a tool install whose sign-in ends before morning joins the evening ask through Tools, names and instants only; a self-maintaining one on time and one with no time do not', async () => {
+  const at = '2026-12-18T04:59:00Z';
+  const asks = new StubAsksV2Store().view('mcp');
+  const after = (hours: number) => new Date(Date.parse(at) + hours * 3_600_000).toISOString();
+  const seen: string[] = [];
+  const h = await testHost({
+    plugins: [mcp],
+    clock: fixedClock(at),
+    fakes: { ferrets: new FakeFerrets(), vault: new FakeVault(), sealed: new FakeSealedDocuments(), asks },
+    uses: {
+      usage: { ...fakeUsage(), reminderTimeZone: async () => 'America/Los_Angeles' },
+      tools: {
+        credentialTimes: async () => {
+          seen.push('read');
+          return [
+            { id: 'p/aws/work', name: 'aws · work', expiresAt: after(3), renewable: false },
+            { id: 'p/argo/ci', name: 'argo · ci', expiresAt: after(3), renewable: true },
+            { id: 'p/aws/home', name: 'aws · home', expiresAt: after(30), renewable: false },
+            { id: 'p/argo/bad', name: 'argo · bad', renewable: false, unreadable: true },
+          ];
+        },
+      } as never,
+    },
+  });
+  try {
+    await h.clock.advance(60_000);
+    await h.runJob('evening-sign-ins');
+    const rows = (await asks.find({ in: 'machine' })).rows;
+    expect(rows).toHaveLength(1);
+    const ask = await asks.show(rows[0]!.id);
+    // 04:59 UTC is 8:59 PM Pacific: three hours on is 11:59 PM, before 9 AM; thirty hours on is not tonight.
+    expect(ask?.title).toBe('Sign in before bed: aws · work ends 11:59 PM (+1)');
+    expect(seen.length).toBeGreaterThan(0);
+    expect(JSON.parse(ask?.context ?? '{}').rows.map((row: { id: string }) => row.id)).toEqual([
+      'p/aws/work',
+      'p/argo/bad',
+    ]);
+    // Every tool row says it is a tool, so the list opens Project tools for it.
+    expect(JSON.parse(ask?.context ?? '{}').rows.map((row: { kind?: string }) => row.kind)).toEqual(['tool', 'tool']);
+  } finally {
+    await h.stop();
+  }
+});

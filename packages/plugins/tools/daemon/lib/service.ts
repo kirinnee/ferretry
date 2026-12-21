@@ -36,6 +36,7 @@ import { KeyedLock } from './keyed-lock.ts';
 import type { AddOptions, Moved, ToolMoves, ToolsChange } from './project-change.ts';
 import { knownProjects, projectOfFolder, resolveProject } from './projects.ts';
 import { type ToolWrapper, wrappersFor } from './shims.ts';
+import type { TimeLeftWatch } from './time-left.ts';
 
 const held = (sentence: string): ToolHeldAnswer => ({ held: true, sentence });
 
@@ -46,6 +47,8 @@ export interface ToolsServiceDeps {
   readonly now: () => Instant;
   /** Update and undo inside a {@link ToolsService.change}. */
   readonly moves?: ToolMoves;
+  /** The time-left runner's readings, late-bound: it runs tools, and so is built after this service. */
+  readonly watch: () => Pick<TimeLeftWatch, 'installs' | 'timeLeft'>;
   /** Protect kept programs throughout a pending project transaction. */
   readonly lease?: () => Promise<() => void>;
 }
@@ -65,7 +68,7 @@ interface Draft {
 
 /**
  * Tools as a store (REG-W4a): packages once, installs per project. Nothing here runs a tool or reads a secret: an install
- * holds pointers into the secret store; running one is `run-command.ts` (4b) and watching expiry is 4c.
+ * holds pointers into the secret store; running one is `run-command.ts` (4b) and watching expiry is `time-left.ts` (4c).
  */
 export class ToolsService {
   /** One act at a time per tool: an add or a removal checks, awaits and then writes, and two on one tool would both pass the check. */
@@ -120,17 +123,23 @@ export class ToolsService {
     return { package: summary(found.package, found.skillFiles, installs, unconfirmed), installs: rows };
   }
 
+  /** One row per install for the sign-in list, with what is left of each (the time-left runner's readings, REG-W4c). */
   async signInRows(): Promise<readonly ToolSignInRow[]> {
-    const rows = await this.#rows(await this.#packages(), undefined);
-    return rows.map(row => ({
-      kind: 'tool' as const,
-      id: `${row.project.id}/${row.tool}/${row.install}`,
-      name: row.label,
-      project: row.project,
-      state: row.signIn,
-      expiry: row.expiry,
-      renewable: row.selfMaintaining,
-    }));
+    const watch = this.deps.watch();
+    const projects = new Map((await knownProjects(this.deps.projects)).map(project => [project.id, project]));
+    return (await watch.installs()).map(entry => {
+      const project = projects.get(entry.project) ?? { id: entry.project, name: entry.project };
+      return {
+        kind: 'tool' as const,
+        id: entry.id,
+        name: entry.label,
+        project: { id: project.id, name: project.name },
+        state: entry.record.signIn,
+        expiry: entry.pkg.expiry,
+        renewable: entry.pkg.selfMaintaining,
+        timeLeft: watch.timeLeft(entry),
+      };
+    });
   }
 
   /** The tools a ferret working in `folder` starts with: those its project has at least one install of. */
@@ -638,7 +647,7 @@ export class ToolsService {
         secrets,
         signIn,
         addedAt,
-        ...(signedInAt === undefined ? {} : { signedInAt }),
+        ...(signedInAt === undefined || pkg.setup.kind === 'none' ? {} : { signedInAt }),
         ...((options.registry ?? keep.registry) === undefined ? {} : { registry: options.registry ?? keep.registry }),
       };
     }
@@ -648,7 +657,6 @@ export class ToolsService {
       signIn,
       ...(options.registry === undefined ? {} : { registry: options.registry }),
       addedAt: this.deps.now(),
-      ...(signIn === 'ok' ? { signedInAt: this.deps.now() } : {}),
     };
   }
 

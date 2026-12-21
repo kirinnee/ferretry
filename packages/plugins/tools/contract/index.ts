@@ -1,7 +1,7 @@
 /**
  * @ferretry/plugin-tools/contract (REG-W4a): the tool package, a project's installs of it, the wire, the port, the state and
  * config declarations. A tool is a package (a locked Nix flake, a skill, its sign-in, its secrets, an expiry rule),
- * installed per project and as often as wanted. Running a tool and watching its expiry are 4b and 4c.
+ * installed per project and as often as wanted. Running a tool (4b) and watching its expiry (4c, `time-left.ts`) ride on this.
  */
 import type { Word } from '@ferretry/kernel/contract';
 import { defineConfig, definePort, defineState } from '@ferretry/kernel/contract';
@@ -10,12 +10,14 @@ import { PROJECT_FILE_NAME, type ProjectToolsFile, ProjectToolsFileSchema } from
 import { AskedUpdatesSchema, KeptBuildsSchema, pinLoosens } from './update.ts';
 import type { ToolCommand, ToolCommandResult } from './run.ts';
 import type { ToolSearchAnswer, ToolSearchQuery } from './search.ts';
+import type { ToolCredentialTime } from './time-left.ts';
 import type { ToolListAnswer, ToolSignInRow } from './wire.ts';
 
 export * from './install.ts';
 export * from './package.ts';
 export * from './run.ts';
 export * from './search.ts';
+export * from './time-left.ts';
 export * from './update.ts';
 export * from './wire.ts';
 
@@ -36,6 +38,13 @@ export interface ToolsApi {
    * is opened by the kernel for that child alone and never reaches the caller; output comes back masked.
    */
   runCommand(command: ToolCommand): Promise<ToolCommandResult>;
+  /**
+   * What the evening list reads (REG-W4c): per install with a time left, the instant its sign-in ends and whether it is only watched
+   * (a self-maintaining tool that is on time). Names and instants only; never a credential, never what a script printed.
+   */
+  credentialTimes(): Promise<readonly ToolCredentialTime[]>;
+  /** Reads every install's time left now (the time-left runner does it every minute); resolves when done. */
+  refreshTimeLeft(): Promise<void>;
   /** Searches the Nix channel's package list (read once per pin): what a tool could be built from. */
   search(query: ToolSearchQuery): Promise<ToolSearchAnswer>;
 }

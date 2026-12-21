@@ -3,6 +3,7 @@ import { screenRouteDescriptors } from './manifest/screens.ts';
 import { storedRouteDescriptors } from './manifest/stored.ts';
 import { definePlugin, panel, renderer, route, settingsTab, refusedItemOptions, verb } from '@ferretry/kernel/manifest';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
+import { ToolsPort } from '@ferretry/plugin-tools/contract';
 import { UsagePort } from '@ferretry/plugin-usage/contract';
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { ACTIONS_ROW_SLOT, FerretsChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
@@ -83,6 +84,8 @@ export default definePlugin({
     // The server tables of the host's own two setup files, for the MCP first run: the port names MCP as its only taker.
     hostMcp: RuntimesHostMcpPort,
     usage: UsagePort,
+    // Tools supplies each tool install's sign-in end (instants and names only) to the evening list. Tools does not use MCP, so the graph stays acyclic.
+    tools: ToolsPort,
   },
   provides: { mcp: McpPort },
 

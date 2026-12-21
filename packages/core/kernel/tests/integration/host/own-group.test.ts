@@ -1,5 +1,5 @@
 /** OO spawn: `ownGroup` makes a child's kill reach every process it started, with its stdio still piped. */
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { bunSpawn } from '../../../host/adapters/process.ts';
 
 const alive = (pid: number): boolean => {
@@ -52,5 +52,19 @@ describe('OO spawn: ownGroup', () => {
     const child = spawn.start('true', [], { ownGroup: true });
     await child.exited;
     expect(() => child.kill('SIGKILL')).not.toThrow();
+  });
+});
+
+describe('OO spawn: normal sealed exit', () => {
+  test('a reaped leader with no descendants never signals a reusable numeric group', async () => {
+    const kill = spyOn(process, 'kill');
+    try {
+      const spawn = bunSpawn({ PATH: process.env.PATH ?? '/usr/bin:/bin' });
+      const done = await spawn.run('true', [], { sealed: true, env: {} as never });
+      expect(done.exitCode).toBe(0);
+      expect(kill.mock.calls.filter(([pid]) => pid < 0)).toEqual([]);
+    } finally {
+      kill.mockRestore();
+    }
   });
 });

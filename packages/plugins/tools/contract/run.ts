@@ -70,6 +70,8 @@ export interface ToolCommand {
   readonly quiet?: boolean;
   /** The ferret that asked, for the daemon's log line. Ignored when {@link quiet}. */
   readonly ferret?: string;
+  /** Ends the child (its whole process group) when it aborts: a background run stops with the daemon. */
+  readonly signal?: AbortSignal;
 }
 
 /** What a command came to. Output is masked and cut. A refusal is a sentence that names no value. */
@@ -83,7 +85,12 @@ export type ToolCommandResult =
       readonly stderr: string;
       readonly truncated: boolean;
     }
-  | { readonly ran: false; readonly refused: string };
+  | {
+      readonly ran: false;
+      readonly refused: string;
+      /** The run was held off for a moment (still building, or changed while prepared): asking again shortly can work, so a background reader leaves what it knew. */
+      readonly transient?: true;
+    };
 
 /** Programs that run whatever they are handed: a token given to one is a token handed over (design: "No secrets on a shell or language runner"). */
 const RUNNERS: ReadonlySet<string> = new Set([

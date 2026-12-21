@@ -55,6 +55,36 @@ function world(at = '2026-12-18T05:00:00Z', zone: string | undefined = 'America/
 }
 
 describe('the evening overnight sign-in job', () => {
+  it.each([false, true])(
+    'waits for first tool results before freezing an empty or MCP-only night (%s)',
+    async withMcp => {
+      const w = world();
+      if (!withMcp) w.credentials = [];
+      w.tools = [{ id: 'tool', name: 'tool', renewable: false, pending: true }];
+      const job = w.build();
+      await job.tick();
+      expect(w.state().nights).toEqual([]);
+      expect(w.asks).toEqual([]);
+      w.now += 60_000;
+      w.tools = [{ id: 'tool', name: 'tool', renewable: false, unreadable: true }];
+      await job.tick();
+      expect(w.asks).toHaveLength(1);
+      expect(w.state().nights[0]?.rows.map(row => row.id)).toContain('tool');
+    },
+  );
+
+  it('freezes at the two-minute cutoff even if a tool never settles', async () => {
+    const w = world();
+    w.tools = [{ id: 'tool', name: 'tool', renewable: false, pending: true }];
+    const job = w.build();
+    await job.tick();
+    w.now += 120_000;
+    await job.tick();
+    expect(w.asks).toHaveLength(1);
+    expect(w.state().nights[0]?.rows.map(row => row.id)).toEqual(['aws · work']);
+    await job.tick();
+    expect(w.asks).toHaveLength(1);
+  });
   it('asks once at 21:00, with one metadata row per unrenewable credential and next-morning cutoff', async () => {
     const w = world();
     w.credentials.push(
@@ -81,6 +111,45 @@ describe('the evening overnight sign-in job', () => {
     await job.tick();
     expect(w.scans).toBe(1);
     expect(w.asks).toHaveLength(1);
+  });
+
+  it('lists a tool whose time left could not be read, self-maintaining or not, with the last good time when there is one', async () => {
+    const w = world();
+    w.credentials = [];
+    w.tools.push(
+      { id: 'p/argo/ci', name: 'argo · ci', renewable: false, unreadable: true, kind: 'tool' },
+      {
+        id: 'p/aws/work',
+        name: 'aws · work',
+        expiresAt: '2026-12-19T10:00:00Z',
+        renewable: false,
+        unreadable: true,
+        kind: 'tool',
+      },
+      { id: 'p/gh/me', name: 'gh · me', expiresAt: '2026-12-18T10:10:00Z', renewable: false, kind: 'tool' },
+    );
+    await w.build().tick();
+    expect(w.asks[0]?.input.title).toBe('Sign in before bed: gh · me ends 2:10 AM (+2)');
+    expect(JSON.parse(w.asks[0]!.input.context!).rows).toEqual([
+      { id: 'p/gh/me', name: 'gh · me', kind: 'tool', expiresAt: '2026-12-18T10:10:00.000Z', ends: '2:10 AM' },
+      {
+        id: 'p/aws/work',
+        name: 'aws · work',
+        kind: 'tool',
+        unreadable: true,
+        expiresAt: '2026-12-19T10:00:00.000Z',
+        ends: '2:00 AM',
+      },
+      { id: 'p/argo/ci', name: 'argo · ci', kind: 'tool', unreadable: true },
+    ]);
+  });
+
+  it('names a night of only unreadable checks in words, with no invented time', async () => {
+    const w = world();
+    w.credentials = [];
+    w.tools.push({ id: 'p/argo/ci', name: 'argo · ci', renewable: true, unreadable: true, kind: 'tool' });
+    await w.build().tick();
+    expect(w.asks[0]?.input.title).toBe('Sign in before bed: argo · ci: could not read time left');
   });
 
   it.each(['2026-12-18T04:59:59Z', '2026-12-18T06:00:00Z', '2026-12-18T17:00:00Z'])(

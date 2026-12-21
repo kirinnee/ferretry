@@ -3,6 +3,34 @@ import { approval, bindings, bundle, bundleWorld, part, target } from './bundle-
 import { ID_A, ID_B, NOW, manifest, skill } from './support.ts';
 
 describe('tool bundles through the common installer', () => {
+  test.each(['none', 'same', 'different', 'bindings'] as const)(
+    'bundle updates preserve only compatible authenticated sign-in dates: %s',
+    async mode => {
+      const subject = bundleWorld();
+      const first = bundle();
+      if (mode === 'none') first.tools[0]!.manifest.setup = { kind: 'none' };
+      const firstPart = part(first);
+      const prepared = await subject.provider.prepare({ part: firstPart, target, previous: undefined });
+      const state = await prepared.apply(approval);
+      const install = subject.installs.files.get(ID_A)!.tools.aws!.installs.work!;
+      install.signIn = 'ok';
+      install.signedInAt = NOW;
+      const next = bundle();
+      next.tools[0]!.manifest.describe = 'Updated tool';
+      if (mode === 'different') next.tools[0]!.manifest.setup = { kind: 'token' };
+      const update = await subject.provider.prepare({
+        part: part(next),
+        target,
+        previous: { part: firstPart, target, state },
+      });
+      await update.apply(
+        mode === 'bindings' ? { ...approval, bindings: { ...bindings, AWS_PROFILE: 'SECOND_PROFILE' } } : approval,
+      );
+      const result = subject.installs.files.get(ID_A)!.tools.aws!.installs.work!;
+      expect(result.signedInAt).toBe(mode === 'same' ? NOW : undefined);
+      expect(result.signIn).toBe(mode === 'same' ? 'ok' : 'needed');
+    },
+  );
   test('public provenance is refused before any build or write', async () => {
     const subject = bundleWorld();
     const prepared = await subject.provider.prepare({ part: part(), target, previous: undefined });

@@ -73,16 +73,16 @@ export class NixPrograms implements ToolPrograms {
     if (slot === undefined || (slot.result !== undefined && 'sentence' in slot.result)) this.#start(flake, name);
   }
 
-  locate(flake: ToolFlake, name: string): ProgramLocated {
+  locate(flake: ToolFlake, name: string, primary: string = name): ProgramLocated {
     const slot = this.#slots.get(keyOf(flake));
     if (slot === undefined) {
-      this.#start(flake, name);
+      this.#start(flake, primary);
       return { ok: false, state: 'building' };
     }
     if (slot.result === undefined) return { ok: false, state: 'building' };
     if ('sentence' in slot.result) {
       // Told once, then tried again: the next run finds it building, then built.
-      this.#start(flake, name);
+      this.#start(flake, primary);
       return { ok: false, state: 'failed', sentence: slot.result.sentence };
     }
     return { ok: true, path: `${slot.result.out}/bin/${name}` };
@@ -91,6 +91,24 @@ export class NixPrograms implements ToolPrograms {
   forget(flake: ToolFlake): void {
     this.#slots.delete(keyOf(flake));
     this.kept?.forgotten(flake);
+  }
+
+  async forgetMissing(flake: ToolFlake): Promise<boolean> {
+    const slot = this.#slots.get(keyOf(flake));
+    if (slot?.result === undefined || !('out' in slot.result)) return false;
+    let missing: boolean;
+    try {
+      const checked = await this.spawn.run('test', ['!', '-e', slot.result.out], {
+        sealed: true,
+        timeout: milliseconds(10_000),
+      });
+      missing = checked.exitCode === 0;
+    } catch {
+      return false;
+    }
+    if (!missing || this.#slots.get(keyOf(flake)) !== slot) return false;
+    this.forget(flake);
+    return true;
   }
 
   state(flake: ToolFlake): FlakeState {

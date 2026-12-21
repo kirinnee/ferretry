@@ -116,6 +116,19 @@ const refusedWith = (result: Awaited<ReturnType<typeof runToolCommand>>): string
   return result.ran ? '' : result.refused;
 };
 
+test.each([undefined, 'aws2'])('a helper selects builds by the package primary executable (bin=%s)', async bin => {
+  const p = probe({ pkg: manifest(bin === undefined ? {} : { bin }) });
+  const located: unknown[] = [];
+  const locate = p.deps.programs.locate.bind(p.deps.programs);
+  p.deps.programs.locate = (...args) => {
+    located.push(args);
+    return locate(...args);
+  };
+  expect(await runToolCommand(p.deps, command({ argv: ['aws-time-left'], quiet: true }))).toMatchObject({ ran: true });
+  expect(located).toEqual([[manifest().flake, 'aws-time-left', bin ?? 'aws']]);
+  expect(p.spawned[0]?.program).toBe('/nix/store/abc-aws/bin/aws-time-left');
+});
+
 describe('the shared run: one install, argv only, the kernel opens the values', () => {
   test('a run asks the Vault for the install’s pointers only, starts the built program with the arguments and the handle, and masks what comes back', async () => {
     const world = probe({
@@ -147,7 +160,8 @@ describe('the shared run: one install, argv only, the kernel opens the values', 
       quiet.deps,
       command({ ferret: 'f1', quiet: true, cwd: '/fenced' as never, timeoutMs: 99_999_999 }),
     );
-    expect(quiet.logs).toEqual(['Tools: ran aws · work (exit 0)']);
+    // A background run says nothing in the daemon's log: it runs every minute, and its caller names a change.
+    expect(quiet.logs).toEqual([]);
     expect(quiet.spawned[0]?.options).toMatchObject({ cwd: '/fenced' });
     expect(quiet.spawned[0]?.options['timeout']).toBe(milliseconds(MAX_RUN_MS));
     const bare = probe();
@@ -260,6 +274,16 @@ describe('the shared run: one install, argv only, the kernel opens the values', 
     expect(broken.released).toEqual(broken.permitted);
     // The built path may be gone (a nix garbage collection): it is forgotten so the next run builds again.
     expect(broken.forgotten).toEqual(['github:example/aws-login']);
+    // A background (quiet) run that cannot start leaves the build alone: it runs every minute and must not cost a ferret a rebuild.
+    const background = probe({
+      spawn: async () => {
+        throw new Error('ENOENT');
+      },
+    });
+    expect(refusedWith(await runToolCommand(background.deps, { ...command(), quiet: true }))).toContain(
+      'could not be started',
+    );
+    expect(background.forgotten).toEqual([]);
     const blind = probe({
       mask: async () => {
         throw new Error('vault closed');
@@ -280,6 +304,24 @@ describe('a run during a build', () => {
     );
     expect(world.spawned).toEqual([]);
     expect(world.permitted).toEqual([]);
+  });
+
+  test('a build under way is a pause a background reader can wait out; a build that failed is not', async () => {
+    const building = await runToolCommand(probe({ locate: { ok: false, state: 'building' } }).deps, command());
+    expect(building).toMatchObject({ ran: false, transient: true });
+    const failed = await runToolCommand(
+      probe({ locate: { ok: false, state: 'failed', sentence: 'no such program' } }).deps,
+      command(),
+    );
+    expect(failed.ran).toBe(false);
+    expect(failed).not.toHaveProperty('transient');
+  });
+
+  test('a signal named by the caller reaches the child, and a quiet run does not log the older version it falls back to', async () => {
+    const stop = new AbortController();
+    const world = probe();
+    await runToolCommand(world.deps, { ...command(), quiet: true, signal: stop.signal });
+    expect(world.spawned[0]?.options['signal']).toBe(stop.signal);
   });
 });
 
@@ -616,7 +658,11 @@ test('a concurrent package replacement never pairs old bindings with the newly s
     return result;
   };
   const result = await runToolCommand(p.deps, command());
-  expect(result).toEqual({ ran: false, refused: 'aws · work changed while this run was prepared; run it again' });
+  expect(result).toEqual({
+    ran: false,
+    refused: 'aws · work changed while this run was prepared; run it again',
+    transient: true,
+  });
   expect(p.asked).toEqual([]);
   expect(p.spawned).toEqual([]);
 });
@@ -628,4 +674,68 @@ test('a command prepared from a replaced package is refused before its secrets a
   expect(result.ran).toBe(false);
   expect(p.asked).toEqual([]);
   expect(p.spawned).toEqual([]);
+});
+
+test('a discovered install and revision must still match before opening Vault', async () => {
+  for (const change of ['bindings', 'revision', 'alias'] as const) {
+    const p = probe();
+    const entry = p.deps.installs.all().get(ID_A)!.tools.aws!;
+    const expected = { install: 'work', record: structuredClone(entry.installs.work!), revision: undefined };
+    if (change === 'bindings') entry.installs.work!.secrets = { AWS_PROFILE: '${secret:REPLACEMENT}' };
+    if (change === 'revision') Object.assign(entry, { packageRevision: 'replacement' });
+    if (change === 'alias') expected.install = 'another';
+    const result = await runToolCommand(p.deps, command(), manifest(), expected);
+    expect(result).toMatchObject({ ran: false, transient: true });
+    expect(p.asked).toEqual([]);
+    expect(p.spawned).toEqual([]);
+  }
+});
+
+test.each(['Vault', 'locate', 'permit'] as const)('a change during %s prevents spawn', async where => {
+  const p = probe();
+  const change = () => {
+    delete p.deps.installs.all().get(ID_A)!.tools.aws;
+  };
+  const deps: ToolRunDeps = {
+    ...p.deps,
+    environment: async env => {
+      const result = await p.deps.environment(env);
+      if (where === 'Vault') change();
+      return result;
+    },
+    programs: {
+      ...p.deps.programs,
+      locate: (flake, name) => {
+        const result = p.deps.programs.locate(flake, name);
+        if (where === 'locate') change();
+        return result;
+      },
+    },
+    permit: program => {
+      const release = p.deps.permit(program);
+      if (where === 'permit') change();
+      return release;
+    },
+  };
+  expect(await runToolCommand(deps, command())).toMatchObject({ ran: false, transient: true });
+  expect(p.spawned).toEqual([]);
+  expect(p.released).toEqual(p.permitted);
+});
+
+test.each([false, true])('a quiet failed spawn invalidates only a missing output root (%s)', async missing => {
+  const p = probe({
+    spawn: async () => {
+      throw new Error('ENOENT');
+    },
+  });
+  let checked = 0;
+  p.deps.programs.forgetMissing = async flake => {
+    checked += 1;
+    if (missing) p.deps.programs.forget(flake);
+    return missing;
+  };
+  const result = await runToolCommand(p.deps, command({ quiet: true }));
+  expect(checked).toBe(1);
+  expect(p.forgotten).toHaveLength(missing ? 1 : 0);
+  expect(refusedWith(result).includes('built again on the next run')).toBe(missing);
 });
