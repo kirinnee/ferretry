@@ -30,7 +30,15 @@ const BOARD: InstructionEntry = {
   when: { role: 'any' },
 };
 
-function fixture(records: readonly FerretRecord[], failWrite: () => boolean) {
+const settle = async (): Promise<void> => {
+  for (let at = 0; at < 8; at += 1) await Promise.resolve();
+};
+
+function fixture(
+  records: readonly FerretRecord[],
+  failWrite: () => boolean,
+  probe: () => Promise<string | undefined> = async () => '3.1.4',
+) {
   const kept = new Map<FerretId, LaunchBasis>();
   const forgotten: FerretId[] = [];
   const asked: boolean[] = [];
@@ -53,7 +61,7 @@ function fixture(records: readonly FerretRecord[], failWrite: () => boolean) {
     asks: NO_ASKS,
     harnessVersion: async (_key, options) => {
       asked.push(options?.fresh === true);
-      return '3.1.4';
+      return await probe();
     },
     launchBasis: {
       write: async (ferret, basis) => {
@@ -94,6 +102,7 @@ describe('R-0128 the launch record of what a ferret ran on', () => {
     const f = fixture([stopped], () => false);
     const resumed = await f.service.resume(ferretId('old'), undefined, { origin: PERSON_ORIGIN });
     if (!resumed.ok) throw new Error(resumed.error.reason);
+    await settle();
     expect([...f.kept.keys()]).toEqual([ferretId('old')]);
     expect(f.kept.get(ferretId('old'))).toEqual({ harnessVersion: '3.1.4' });
     // The launch reads the version FRESH (an auto-update inside the daemon's held minute must not record the old one).
@@ -112,5 +121,39 @@ describe('R-0128 the launch record of what a ferret ran on', () => {
     if (!resumed.ok) throw new Error(resumed.error.reason);
     expect(f.forgotten).toEqual([ferretId('old')]);
     expect(f.kept.has(ferretId('old'))).toBe(false);
+  });
+
+  test('R-0128 a launch does NOT wait for a slow harness probe: the record is there at once and gets the version when the read resolves', async () => {
+    let release: (version: string) => void = () => undefined;
+    const slow = new Promise<string>(go => {
+      release = go;
+    });
+    const f = fixture(
+      [stopped],
+      () => false,
+      async () => await slow,
+    );
+    const resumed = await f.service.resume(ferretId('old'), undefined, { origin: PERSON_ORIGIN });
+    if (!resumed.ok) throw new Error(resumed.error.reason);
+    // The launch is over while the probe is still out; the record exists without a version.
+    expect(f.kept.get(ferretId('old'))).toEqual({});
+    release('4.0.0');
+    await settle();
+    expect(f.kept.get(ferretId('old'))).toEqual({ harnessVersion: '4.0.0' });
+  });
+
+  test('R-0128 a probe that fails adds no version: the record stays version-less, so nothing is compared on it', async () => {
+    const f = fixture(
+      [stopped],
+      () => false,
+      async () => {
+        throw new Error('timeout');
+      },
+    );
+    const resumed = await f.service.resume(ferretId('old'), undefined, { origin: PERSON_ORIGIN });
+    if (!resumed.ok) throw new Error(resumed.error.reason);
+    await settle();
+    expect(f.kept.get(ferretId('old'))).toEqual({});
+    expect(f.forgotten).toEqual([]);
   });
 });

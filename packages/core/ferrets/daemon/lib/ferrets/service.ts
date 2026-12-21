@@ -667,6 +667,8 @@ class ResumeRefusal extends Error {
 
 export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 'stop'> {
   private readonly worktreeFolders = new FerretFolderGuard();
+  /** The latest launch of each ferret, so a slow harness-version read of an EARLIER launch never overwrites a later launch's record. */
+  private readonly launchEpoch = new Map<FerretId, number>();
   /** Who hears a pane being let go, and why (a feature subscribes; see `stop-listeners.ts`). */
   readonly stopListeners = new StopListeners();
   async withWorktreeMove<T>(folder: string, move: () => Promise<T>): Promise<T> {
@@ -2446,19 +2448,37 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     if (!held.ok) return err(held.error);
     // What this launch RAN ON, kept for the out-of-date check; only once the harness really started.
     // A write that fails leaves no record at all (never the previous launch's), so nothing is compared against it.
+    // The launch never WAITS for the harness version (asking the tool can take seconds, and a reboot revives ferrets one at a
+    // time): the record is written at once with what the launch knows, and the version is added when the fresh read resolves. A
+    // read that fails adds nothing, so a later comparison has no version for this ferret and marks nothing.
     const basis = this.ports.launchBasis;
     if (basis !== undefined) {
-      const version = await this.ports.harnessVersion?.(record.harness, { fresh: true }).catch(() => undefined);
       const { model } = spec;
-      await basis
-        .write(record.id, {
-          ...(version === undefined ? {} : { harnessVersion: version }),
-          ...(record.runtime === undefined ? {} : { runtime: record.runtime }),
-          ...(record.login === undefined ? {} : { login: record.login }),
-          ...(model === undefined ? {} : { model }),
-        })
-        .catch(async () => await basis.forget(record.id))
-        .catch(() => undefined);
+      const known = {
+        ...(record.runtime === undefined ? {} : { runtime: record.runtime }),
+        ...(record.login === undefined ? {} : { login: record.login }),
+        ...(model === undefined ? {} : { model }),
+      };
+      const epoch = (this.launchEpoch.get(record.id) ?? 0) + 1;
+      this.launchEpoch.set(record.id, epoch);
+      const written = await basis
+        .write(record.id, known)
+        .then(() => true)
+        .catch(async () => {
+          await basis.forget(record.id).catch(() => undefined);
+          return false;
+        });
+      if (written)
+        void (this.ports.harnessVersion?.(record.harness, { fresh: true }) ?? Promise.resolve(undefined))
+          // A read that fails adds nothing: the record stays as written, without a version.
+          .catch(() => undefined)
+          .then(async version => {
+            if (version === undefined || this.launchEpoch.get(record.id) !== epoch) return;
+            // A write that fails leaves no record at all (never the version-less one), so nothing is compared.
+            await basis.write(record.id, { harnessVersion: version, ...known }).catch(async () => {
+              if (this.launchEpoch.get(record.id) === epoch) await basis.forget(record.id).catch(() => undefined);
+            });
+          });
     }
     // A new conversation in place of a missing one: the old conversation id and the transcript it pointed at are no
     // longer this ferret's, so neither is kept (a later resume would name the missing one again).
