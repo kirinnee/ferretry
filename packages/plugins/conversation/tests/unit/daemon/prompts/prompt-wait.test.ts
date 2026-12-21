@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { harnessPromptKindOfKey, harnessPromptStamp, harnessPromptStampOfKey } from '@ferretry/core-asks/contract/v2';
 import {
   nameOfFerret,
   PROMPT_HOW_TO_RESOLVE,
@@ -128,7 +127,7 @@ describe('the card’s subject and the entry it is kept under on the Agenda', ()
   });
 
   test('the why is one short sentence of what to do; how to resolve adds, never repeats, it (fy agenda prints both)', () => {
-    expect(PROMPT_WHY).toBe('Answer it in its console.');
+    expect(PROMPT_WHY).toBe('Answer it in its console window.');
     expect(PROMPT_WHY).not.toContain('waiting');
     expect(PROMPT_HOW_TO_RESOLVE).not.toContain(PROMPT_WHY.replace('.', ''));
     expect(PROMPT_HOW_TO_RESOLVE).not.toBe(PROMPT_WHY);
@@ -137,7 +136,7 @@ describe('the card’s subject and the entry it is kept under on the Agenda', ()
 
   test('the entry is the same for the same prompt, occurrence and ferret, and another for any other', () => {
     const ref = { kind: 'permission', prompt: permission.id } as const;
-    expect(promptEntry('lead', ref, 1)).toMatch(/^p:permission:[0-9a-f]{16}:[0-9a-f]{40}$/u);
+    expect(promptEntry('lead', ref, 1)).toMatch(/^p:permission:[0-9a-f]{40}$/u);
     expect(promptEntry('lead', ref, 1)).toBe(promptEntry('lead', ref, 1));
     expect(promptEntry('lead', ref, 2)).not.toBe(promptEntry('lead', ref, 1));
     expect(promptEntry('other', ref, 1)).not.toBe(promptEntry('lead', ref, 1));
@@ -157,14 +156,5 @@ describe('promptRefOfKey', () => {
 
   test('is nothing for a key that names no wait', () => {
     for (const key of ['nonsense', 'unknown:x', 'permission:', ':x', '']) expect(promptRefOfKey(key)).toBeUndefined();
-  });
-});
-
-describe('the entry names which prompt the wait is for', () => {
-  test('the raise key carries the stamp of the prompt’s own id, the one the Warden compares', () => {
-    const ref = { kind: 'dialog', prompt: 'aaaaaaaaaaaaaaaa' } as const;
-    const key = `conversation.prompt:${promptEntry('lead', ref, 3)}`;
-    expect(harnessPromptStampOfKey(key)).toBe(harnessPromptStamp(ref.prompt));
-    expect(harnessPromptKindOfKey(key)).toBe('dialog');
   });
 });

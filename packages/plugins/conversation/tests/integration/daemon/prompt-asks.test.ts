@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { AskId, AskRow } from '@ferretry/core-asks/contract/v2';
+import { type AskId, type AskRow, harnessPromptIdOfKey, harnessPromptKindOfKey } from '@ferretry/core-asks/contract/v2';
 import type { PromptWaitRecord } from '../../../contract/index.ts';
 import {
   PromptAsks,
@@ -26,11 +26,14 @@ function board(options: { failRaise?: () => boolean; failClose?: () => boolean }
   const opens: string[] = [];
   const closes: { ref: { ferret: string; id: AskId }; reason: string; entry: string | undefined }[] = [];
   let next = 0;
-  const entryOf = (key: string | undefined): string => (key ?? '').replace(/^conversation\.prompt:/u, '');
+  // The entry is the key without its prefix and without the prompt id it ends in (`:<prompt id>`, read by the chat).
+  const entryOf = (key: string | undefined): string =>
+    /^conversation\.prompt:(?<entry>p:[a-z]+:[0-9a-f]{40})/u.exec(key ?? '')?.groups?.['entry'] ?? '';
   const port: PromptAsksPort = {
     raise: async (input, meta) => {
       if (options.failRaise?.() === true) throw new Error('asks is down');
       const draft: Draft = {
+        key: String(meta.raiseKey),
         entry: entryOf(meta.raiseKey),
         kind: input.kind,
         subject: input.title,
@@ -73,6 +76,7 @@ function board(options: { failRaise?: () => boolean; failClose?: () => boolean }
 
 /** What a raise carried, as these tests read it. */
 interface Draft {
+  readonly key: string;
   readonly entry: string;
   readonly kind: string;
   readonly subject: string;
@@ -135,7 +139,7 @@ describe('a ferret parked on a prompt', () => {
     expect(asks.raises[0]).toMatchObject({
       kind: 'task',
       subject: 'A ferret is waiting on a permission prompt',
-      why: 'Answer it in its console.',
+      why: 'Answer it in its console window.',
       context: 'Permission: Bash ls. Do you want to proceed?',
       ferret: 'f1',
       urgency: 2,
@@ -163,7 +167,7 @@ describe('a ferret parked on a prompt', () => {
     expect(asks.raises).toHaveLength(1);
     expect(asks.raises[0]).toMatchObject({
       subject: 'Zelda is waiting on a dialog',
-      why: 'Answer it in its console.',
+      why: 'Answer it in its console window.',
       howToResolve: 'Nothing to answer on this card; it closes by itself when the wait ends.',
       context: 'Dialog: Hooks need review',
       ferret: id,
@@ -171,7 +175,24 @@ describe('a ferret parked on a prompt', () => {
     expect(asks.raises[0]?.subject).not.toContain(id);
     expect(asks.raises[0]?.why).not.toContain(id);
     // The kind rides in the entry, so Asks' chat panel can tell a dialog or permission card from a pane's own words.
-    expect(asks.raises[0]?.entry).toMatch(/^p:dialog:[0-9a-f]{16}:[0-9a-f]{40}$/u);
+    expect(asks.raises[0]?.entry).toMatch(/^p:dialog:[0-9a-f]{40}$/u);
+  });
+
+  test("the raise key ends in the prompt's own id, the identity the card reports, and Asks reads it back", async () => {
+    const { prompts, asks, state } = harness();
+    const dialog = { id: '0123456789abcdef', title: 'Hooks need review' };
+    state.read = () => ({ turnState: 'needs-input', dialog });
+    await prompts.sweep(idle('f1'));
+    state.read = () => parked();
+    await prompts.sweep(idle('f1'));
+
+    const [first, second] = asks.raises;
+    expect(first!.key).toBe(`conversation.prompt:${first!.entry}:${dialog.id}`);
+    expect(harnessPromptKindOfKey(first!.key)).toBe('dialog');
+    expect(harnessPromptIdOfKey(first!.key)).toBe(dialog.id);
+    // A dialog and then a permission prompt of one ferret are two waits, each named by its own prompt id.
+    expect(harnessPromptKindOfKey(second!.key)).toBe('permission');
+    expect(harnessPromptIdOfKey(second!.key)).toBe(permission.id);
   });
 
   test('says the display form of a callsign: "Derron", never "derron"', async () => {

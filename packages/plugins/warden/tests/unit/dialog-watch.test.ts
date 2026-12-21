@@ -1,6 +1,5 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { harnessPromptStamp } from '@ferretry/core-asks/contract/v2';
 import { fakeAsks, wardenAsks } from '../support/asks.ts';
 import { findAll } from '../../daemon/ask-reads.ts';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
@@ -1183,7 +1182,7 @@ describe('one wait is one Inbox item (the real Asks, Conversation’s ask beside
   const A = 'aaaaaaaaaaaaaaaa';
   const B = 'bbbbbbbbbbbbbbbb';
   type Rig = ReturnType<typeof wardenAsks>;
-  /** Conversation’s ask for the wait on prompt `promptId`, under the key it writes (the stamp of the prompt, then the occurrence’s hash). */
+  /** Conversation’s ask for the wait on prompt `promptId`, under the key it writes (the occurrence’s hash, then the prompt’s own id). */
   const conversationAsk = async (rig: Rig, ferret: string, kind: 'dialog' | 'permission', promptId: string) =>
     await rig.store.view('conversation').raise(
       {
@@ -1197,7 +1196,7 @@ describe('one wait is one Inbox item (the real Asks, Conversation’s ask beside
       },
       {
         requestId: `c-${ferret}-${promptId}`,
-        raiseKey: `conversation.prompt:p:${kind}:${harnessPromptStamp(promptId)}:${'a'.repeat(40)}`,
+        raiseKey: `conversation.prompt:p:${kind}:${'a'.repeat(40)}:${promptId}`,
       },
     );
   const openOn = async (rig: Rig, ferret: string) =>
@@ -1486,8 +1485,7 @@ describe('one wait is one Inbox item (the real Asks, Conversation’s ask beside
 
 describe('reading a dialog’s wait over the real Asks', () => {
   const A = 'aaaaaaaaaaaaaaaa';
-  const key = (kind: string, promptId: string) =>
-    `conversation.prompt:p:${kind}:${harnessPromptStamp(promptId)}:${'c'.repeat(40)}`;
+  const key = (kind: string, promptId: string) => `conversation.prompt:p:${kind}:${'c'.repeat(40)}:${promptId}`;
   const raiseAs = async (
     rig: ReturnType<typeof wardenAsks>,
     ferret: string,
@@ -1547,7 +1545,7 @@ describe('reading a dialog’s wait over the real Asks', () => {
     should(nameOf(await wait(watched('f3')))).equal('open');
   });
 
-  it('should read an ask with this prompt’s stamp that is no longer open as no ask', async () => {
+  it('should read an ask for this prompt that is no longer open as no ask', async () => {
     // Arrange
     const rig = wardenAsks();
     const wait = dialogWait(new AsksWardenAgenda(rig.asks, new NoticeEntries()));
@@ -1645,7 +1643,7 @@ describe('reading a dialog’s wait over the real Asks', () => {
     ]);
   });
 
-  it('should THROW, never answer, when an open ask, a closed notice or an open notice cannot be read back', async () => {
+  it('should THROW, never answer, when a closed notice or an open notice cannot be read back', async () => {
     // Arrange
     const rig = wardenAsks();
     await raiseAs(rig, 'f1', key('dialog', A));
@@ -1659,8 +1657,6 @@ describe('reading a dialog’s wait over the real Asks', () => {
     await agendaDialogNotices(agenda).clear('f2', notice.ref);
 
     // Assert
-    await should(blind.conversationAskOpen('f1', 'dialog', A)).be.rejectedWith('an open ask could not be read back');
-    should((await dialogWait(blind)(watched('f1'))).asked).equal(undefined);
     await should(blind.noticeStanding('f2', notice.ref)).be.rejectedWith('a notice could not be read back');
     await agendaDialogNotices(agenda).raise(dialogNotice(watched('f4')));
     await should(blind.openDialogNotices()).be.rejectedWith('an open notice could not be read back');

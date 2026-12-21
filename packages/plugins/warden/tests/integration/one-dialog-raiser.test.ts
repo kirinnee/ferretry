@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { harnessPromptStamp, type AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
@@ -75,7 +75,7 @@ function world(options: { readonly screen?: boolean } = {}) {
         },
         {
           requestId: 'c-raise',
-          raiseKey: `conversation.prompt:p:dialog:${harnessPromptStamp(promptId)}:${'a'.repeat(40)}`,
+          raiseKey: `conversation.prompt:p:dialog:${'a'.repeat(40)}:${promptId}`,
         },
       ),
     /** A Warden notice an earlier run left for an older dialog of the ferret (this run remembers nothing of it). */

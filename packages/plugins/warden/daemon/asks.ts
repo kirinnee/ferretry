@@ -4,8 +4,6 @@ import {
   type AsksApiV2,
   ASK_STATES,
   type HarnessPromptKind,
-  harnessPromptStamp,
-  harnessPromptStampOfKey,
   type AskId,
   type RaiseInput,
   NOTICE_BUZZ_URGENCY,
@@ -412,20 +410,15 @@ export class AsksWardenAgenda implements WardenAgendaPort {
 
   /**
    * Whether CONVERSATION's own ask for THIS prompt (`promptId`: the dialog's or the permission request's own id, a card of `kind`)
-   * is OPEN (its stamp is this prompt's and its state is open: a closed or dismissed one is no match): then the owner already has the one Inbox item for the wait. Which asks are a harness wait's is Asks' rule (`harnessPrompt`, with its card `harnessPromptKind`
-   * on the row), and which prompt one is for is its raise key's stamp (`harnessPromptStampOfKey`): an ask that cannot be tied to
-   * this prompt (another prompt of the ferret, no stamp) is not it. `false` is a definite "no ask"; anything unreadable THROWS, so a
-   * caller never takes a failed read for an answer.
+   * is OPEN: then the owner already has the one Inbox item for the wait. Which asks are a harness wait's, which card and which prompt
+   * is Asks' one rule, on the row (`harnessPrompt`, `harnessPromptKind`, `harnessPromptId`); the search lists only OPEN asks, and the
+   * Warden's own notice for the same dialog carries the same flags, so the raiser is read as well. An ask that names another prompt
+   * (or none) is not it. `false` is a definite "no ask"; anything unreadable THROWS, so a caller never takes a failed read for an answer.
    */
   async conversationAskOpen(sessionId: string, kind: HarnessPromptKind, promptId: string): Promise<boolean> {
-    const stamp = harnessPromptStamp(promptId);
-    for (const ask of await this.openOn(sessionId)) {
-      if (ask.raiser !== CONVERSATION_RAISER || ask.harnessPromptKind !== kind) continue;
-      const full = await this.asks.show(ask.id);
-      if (full === undefined) throw new Error('an open ask could not be read back');
-      if (full.state === 'open' && harnessPromptStampOfKey(full.raiseKey) === stamp) return true;
-    }
-    return false;
+    return (await this.openOn(sessionId)).some(
+      ask => ask.raiser === CONVERSATION_RAISER && ask.harnessPromptKind === kind && ask.harnessPromptId === promptId,
+    );
   }
 
   /**
