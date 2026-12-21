@@ -307,8 +307,11 @@ keeps a signature made for this file from meaning anything anywhere else. The up
 `FY_HOME`, with a temporary user home and an OS-assigned loopback port. It installs no service, disables discovery and update checks,
 and waits for the same `/healthz` answer as the normal restart path. It stops that probe and removes its home before committing.
 The owner's home, configuration, listener and stopped state are untouched. A failed probe restores the previous binaries and says why.
-An updater killed during the probe cannot clean up after itself, so a guard process of its own (a separate session, polling the updater's pid) stops that probe
-(only while the pid still runs the probe's executable) and removes its home; and the next update sweeps any `fy-update-probe-*` folder in the temporary directory older than ten minutes.
+An updater killed during the probe cannot clean up after itself, so the probe runs under a supervisor of its own (a separate session): the probe is the supervisor's
+child, kept unreaped, so the supervisor only ever signals that child and never a process found by pid or command line (the owner's daemon runs the same executable).
+When the updater is gone it ends the probe (TERM, then KILL) and removes its home. Probe homes live in a private `fy-update-probes-<uid>` folder the updater
+makes and checks (its own, not a link, closed to others; anything else on that name is neither used nor swept). The next update sweeps only that folder, and only
+homes whose recorded supervisor is proved gone (or that have no owner file and are ten minutes old).
 
 Every required binary, including each installed worker component, must be present in the archive before staging begins. Activation records a
 durable `.update-transaction.json` undo journal before touching live paths. A rename failure restores the complete old set within that attempt. Rollback itself records its intent before restoring anything. A prior committed generation's journal is removed before its backups
@@ -323,7 +326,7 @@ uses the original daemon's running state and state-home path, durably recorded b
 recovery starts or restarts that home's daemon through the normal lifecycle and checks it reports the restored version before clearing
 the journal or looking up a release. If it was stopped, recovery leaves it stopped, **unless** a daemon is running that reports another version than the restored one: the owner started it
 from the build that never proved itself, so recovery restarts it on the restored set and says so. A failure leaves `restored` for the next invocation and
-says how to get out: read `fy daemon logs`, start the daemon yourself until it reports the restored version, then run `fy update` again.
+says how to get out for the journal's recorded home (`FY_HOME=<that home> fy daemon logs`, then `FY_HOME=<that home> fy daemon restart` until it reports the restored version), then run `fy update` again; that retry finishes once the recorded home already reports the restored version and restarts nothing.
 Recovery restores a previously running daemon even if the owner deliberately stopped it after the crash: the journal preserves the
 state before the interrupted update, and cannot distinguish a later owner stop from that interruption; the command says so before starting it.
 Journals from earlier builds of this change without that field retain the health-probe behavior: restart only if a daemon answers now.
