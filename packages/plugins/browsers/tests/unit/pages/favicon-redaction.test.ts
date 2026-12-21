@@ -33,7 +33,7 @@ describe('an icon the redaction would change', () => {
     expect(walked).toEqual({
       title: `key ${'*'.repeat(SECRET.length)}`,
       pages: [{ favicon: ICON_PLAIN, title: 'ok' }, {}],
-    });
+    } as never);
   });
 });
 

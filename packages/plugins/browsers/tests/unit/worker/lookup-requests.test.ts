@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'bun:test';
 import { LookupRequests } from '../../../daemon/worker/adapters/lookup-requests.ts';
 
-const request = (url: string, resourceType = 'fetch', redirectedFrom: ReturnType<typeof request> | null = null) => ({
+interface Stub {
+  url(): string;
+  resourceType(): string;
+  redirectedFrom(): Stub | null;
+}
+const request = (url: string, resourceType = 'fetch', redirectedFrom: Stub | null = null): Stub => ({
   url: () => url,
   resourceType: () => resourceType,
   redirectedFrom: () => redirectedFrom,
