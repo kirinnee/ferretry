@@ -1057,4 +1057,75 @@ describe('shots that keep finding the same picture draw on ONE budget', () => {
     expect(r.shots).toHaveLength(before + 1);
     expect(r.sends.at(-1)?.pixels).toBe('masked B');
   });
+
+  it('goes quiet when every capture is straddled by its own redraw: A before, X during, A back right after', async () => {
+    // Arrange: the budget is spent; A is a state no steady capture ever verified
+    const { r } = await spent();
+    let answered = r.shots.length;
+    r.subject.arrived('A', 'A', r.clock.now / 1000);
+    const before = r.shots.length;
+    // Act: 30 s of the same still page; each capture is disturbed by its own redraw
+    for (let n = 0; n < WINDOW_MS / SHARP_RECONCILE_MS; n += 1) {
+      r.advance(SHARP_RECONCILE_MS);
+      if (r.shots.length > answered) {
+        r.subject.arrived('X', 'X', r.clock.now / 1000);
+        await r.shot('masked');
+        answered = r.shots.length;
+        r.advance(SHARP_ECHO_MS);
+        r.subject.arrived('A', 'A', r.clock.now / 1000);
+      }
+    }
+    // Assert: the first look, then the return to the start state is credited
+    expect(r.shots.length - before).toBeLessThanOrEqual(1);
+  });
+
+  it('takes at most 5 consecutive equal reconciliations of ANY fixed set of hashes, then only a hash never seen re-arms', async () => {
+    // Arrange
+    const { r } = await spent();
+    let answered = r.shots.length;
+    const before = r.shots.length;
+    const set = Array.from({ length: 12 }, (_, k) => `S${String(k)}`);
+    // Act: the page cycles through twelve states, every capture is disturbed by two of them mid-flight, and it ends elsewhere
+    for (let n = 0; n < 40; n += 1) {
+      for (const hash of set) {
+        r.subject.arrived(hash, hash, null);
+        r.advance(100);
+      }
+      r.advance(SHARP_RECONCILE_MS);
+      if (r.shots.length > answered) {
+        r.subject.arrived(set[(n * 5) % 12] ?? 'S0', set[(n * 5) % 12] ?? 'S0', null);
+        r.subject.arrived(set[(n * 7 + 3) % 12] ?? 'S1', set[(n * 7 + 3) % 12] ?? 'S1', null);
+        await r.shot('masked');
+        answered = r.shots.length;
+        r.advance(SHARP_ECHO_MS);
+      }
+    }
+    // Assert: bounded however long it goes on
+    expect(r.shots.length - before).toBeLessThanOrEqual(5);
+    // A genuinely new final state still lands
+    r.subject.arrived('FINAL', 'FINAL', r.clock.now / 1000);
+    r.advance(SHARP_RECONCILE_MS);
+    await r.shot('masked FINAL');
+    expect(r.shots.length - before).toBeLessThanOrEqual(6);
+    expect(r.sends.at(-1)?.pixels).toBe('masked FINAL');
+  });
+
+  it('starts the count again on an input or a new document', async () => {
+    const { r } = await spent();
+    let answered = r.shots.length;
+    for (let n = 0; n < 8; n += 1) {
+      r.subject.arrived(`Q${String(n)}`, `Q${String(n)}`, null);
+      r.advance(SHARP_RECONCILE_MS);
+      if (r.shots.length > answered) {
+        await r.shot('masked');
+        answered = r.shots.length;
+        r.advance(SHARP_ECHO_MS);
+      }
+    }
+    const spentOut = r.shots.length;
+    r.subject.documentChanged();
+    r.subject.arrived('N0', 'N0', null);
+    r.advance(SHARP_RECONCILE_MS);
+    expect(r.shots.length).toBeGreaterThan(spentOut);
+  });
 });

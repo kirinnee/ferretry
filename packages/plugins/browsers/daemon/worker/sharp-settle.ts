@@ -19,6 +19,10 @@ const SHARP_ECHO_MAX_MS = 1_000;
 const EQUAL_SHOT_BUDGET = 3;
 /** The native hashes remembered as rendering the delivered picture. */
 const VERIFIED_MAX = 8;
+/** Consecutive reconciliations that found the picture already sent, with no input or new document between. After these only a native hash never seen re-arms one. */
+const RECONCILE_BACKSTOP = 5;
+/** The hashes remembered once the backstop counts; when it is full nothing more is new, so the total stays finite. */
+const KNOWN_MAX = 32;
 /** Looks in a row that found nothing new. After these a redraw that never goes back is believed, so a still page stays quiet. */
 const RETURN_LOOKS = 2;
 
@@ -84,6 +88,14 @@ export class SharpSettle<T> {
   /** Native frames seen so far: a capture can only vouch for a native hash if none arrived while it was taken. */
   private frames = 0;
   private readonly verified = new Set<string>();
+  /** A capture that sampled something else than its start hash and found the picture already sent: its start state, credited if it comes straight back. */
+  private startCredit: { hash: string; until: number } | undefined;
+  /** Reconciliations in a row that found the picture already sent, and every native hash seen meanwhile. */
+  private reconciled = 0;
+  private reconciling = false;
+  private readonly known = new Set<string>();
+  /** The newest native hash was never seen while reconciliations were being counted. */
+  private fresh = true;
   /** A guarded reconciliation is waiting on its fixed deadline; later changes join it. */
   private due = false;
 
@@ -96,6 +108,12 @@ export class SharpSettle<T> {
     this.latest = hash;
     this.frames += 1;
     const now = this.ports.now();
+    const credit = this.startCredit;
+    this.startCredit = undefined;
+    // The state a capture began with came straight back after it: that capture was disturbed by its own redraw, nothing else changed.
+    if (credit !== undefined && credit.hash === hash && now <= credit.until) this.verify(hash);
+    this.fresh = !this.known.has(hash) && this.known.size < KNOWN_MAX;
+    if (this.fresh && this.reconciled > 0) this.known.add(hash);
     const at = typeof renderedAt === 'number' ? renderedAt * 1000 : Number.NaN;
     const valid = Number.isFinite(at) && at >= this.since && at <= now + 1;
     const own = valid && this.exposures.some(shot => at >= shot.start && at <= (shot.end ?? now) + this.echoWindow);
@@ -129,6 +147,9 @@ export class SharpSettle<T> {
     if (this.phase !== 'shot' || !this.ports.guarded()) this.generation += 1;
     this.forgetEchoes();
     this.equalShots = 0;
+    this.reconciled = 0;
+    this.known.clear();
+    this.startCredit = undefined;
     this.force = true;
     this.pending = undefined;
     this.forgetReturn();
@@ -237,14 +258,18 @@ export class SharpSettle<T> {
 
   /** The budget is spent on a guarded page: ONE reconciliation is pending at a time with a fixed deadline; later changes join it and never move it. */
   private reconcile(): void {
-    if (this.due) return;
+    // Nothing to look at, or the backstop is reached and this hash is one already seen: arm nothing.
+    if (this.due || !this.unverified() || (this.reconciled >= RECONCILE_BACKSTOP && !this.fresh)) return;
     this.cancel();
     this.due = true;
     this.timer = this.ports.timers.set(() => {
       this.timer = undefined;
       this.due = false;
       // A state already looked at needs nothing; one that still differs gets this one shot, and the next waits a window again.
-      if (this.live() && this.phase === 'idle' && this.unverified()) void this.shoot();
+      if (this.live() && this.phase === 'idle' && this.unverified()) {
+        this.reconciling = true;
+        void this.shoot();
+      }
     }, SHARP_RECONCILE_MS);
   }
 
@@ -267,6 +292,8 @@ export class SharpSettle<T> {
     this.phase = 'shot';
     const sampled = this.latest;
     const mark = this.frames;
+    const reconciliation = this.reconciling;
+    this.reconciling = false;
     const exposure: Exposure = { start: this.ports.now() };
     this.exposures.push(exposure);
     if (this.exposures.length > 4) this.exposures.shift();
@@ -285,7 +312,15 @@ export class SharpSettle<T> {
       this.equalShots = equal ? this.equalShots + 1 : 0;
       // Only a capture during which no native frame arrived is certain to have sampled the hash it began with.
       const steady = this.frames === mark;
-      if (!equal) this.verified.clear();
+      if (reconciliation) this.reconciled = equal ? this.reconciled + 1 : 0;
+      if (!equal) {
+        this.verified.clear();
+        this.known.clear();
+      }
+      this.startCredit =
+        equal && !steady && sampled !== undefined
+          ? { hash: sampled, until: this.ports.now() + SHARP_RETURN_MS }
+          : undefined;
       if (steady) this.verify(sampled);
       if (equal) {
         // Equality is against the preceding screenshot, even when a late redraw put a native image on screen in between. That image
