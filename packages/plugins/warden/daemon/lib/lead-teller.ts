@@ -154,19 +154,24 @@ export interface LeadRequest {
   readonly supersedesOwnerItem?: string;
 }
 
-/** A finding told at most once, ever, to whoever leads `sessionId` now (see {@link WardenLeadTeller.tellEpisode}). */
-export interface EpisodeRequest {
+/** One episode's report: whose lead hears it, what it says, and under which Mailbox episode. */
+interface EpisodeMessage {
   /** The ferret the finding is about: its live autonomous lead is told. */
   readonly sessionId: string;
   readonly cause: LeadCause;
   /** The Mailbox episode: a stable name of the finding, never anything that moves between looks. */
   readonly episode: string;
+}
+
+/** A finding told at most once, ever, to whoever leads `sessionId` now (see {@link WardenLeadTeller.tellEpisode}). */
+export interface EpisodeRequest extends EpisodeMessage {
   /**
-   * Whether what the report says is STILL true, read afresh (GitHub, the board, the fleet just read), asked as the very last step
-   * before the send. `false`, or a throw, sends nothing and spends nothing (`later`): a stale report is never sent, and the
-   * episode stays the Mailbox's to tell once if it is still true at a later look.
+   * The same report built AGAIN from fresh reads (GitHub, the board, and `fleet`, the fleet the teller just read), asked as the
+   * very last step before the send; `undefined` when there is no such report now. It is sent only when the rebuilt one is the
+   * same message: the same recipient, the same episode and byte for byte the same text, rendered by the same code. Anything
+   * else, or a throw, sends nothing and spends nothing (`later`): no fact the message shows can be stale.
    */
-  readonly still?: (fleet: readonly WardenSessionView[]) => Promise<boolean>;
+  readonly rebuild?: (fleet: readonly WardenSessionView[]) => Promise<EpisodeMessage | undefined>;
 }
 
 /**
@@ -404,14 +409,26 @@ export class WardenLeadTeller {
       const byId = new Map(fleet.map(session => [session.config.id, session]));
       const lead = leadOf(request.sessionId, byId);
       if (lead === undefined) return 'later';
-      const report = buildLeadReport(
-        { id: request.sessionId, name: byId.get(request.sessionId)?.config.teammate ?? request.sessionId },
-        (await this.maskFields(request.cause)) as unknown as LeadCause,
-      );
-      const message = await this.ports.mask(leadMessage(report));
-      // Read again as the LAST step before the send: what changed during this look (a fixed conflict, a green base, a pull
-      // request off the board) is never reported.
-      if (request.still !== undefined && !(await request.still(fleet).catch(() => false))) {
+      /** The exact text the Mailbox would be handed for a report, rendered against the one fleet just read. */
+      const render = async (told: EpisodeMessage): Promise<string> =>
+        await this.ports.mask(
+          leadMessage(
+            buildLeadReport(
+              { id: told.sessionId, name: byId.get(told.sessionId)?.config.teammate ?? told.sessionId },
+              (await this.maskFields(told.cause)) as unknown as LeadCause,
+            ),
+          ),
+        );
+      const message = await render(request);
+      // Built AGAIN, from fresh reads, as the LAST step before the send, and rendered by the same code: anything the message says
+      // that changed during this look (a fixed conflict, a green base, a pull request off the board) sends nothing.
+      const again = request.rebuild === undefined ? request : await request.rebuild(fleet).catch(() => undefined);
+      const same =
+        again !== undefined &&
+        again.episode === request.episode &&
+        leadOf(again.sessionId, byId) === lead &&
+        (await render(again)) === message;
+      if (!same) {
         this.ports.journal.record('fleet.warden_lead_dropped', { sessionId: request.sessionId, anomalyKind });
         return 'later';
       }

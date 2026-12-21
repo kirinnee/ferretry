@@ -321,11 +321,15 @@ export class WardenCiWaits {
       sessionId: plan.sessionId,
       episode: plan.episode,
       cause: plan.cause,
-      still: async fleet => {
+      // Built again from fresh reads; the teller sends only the same rendered message. What the report rests on but never says
+      // (which pull requests fail, the runs a usual time comes from) is compared here, as the plan's basis.
+      rebuild: async fleet => {
         const board = await this.ports.pulls();
-        if (board === undefined) return false;
+        if (board === undefined) return undefined;
         const again = await build(this.view(new Map(fleet.map(session => [session.config.id, session])), board.pulls));
-        return again !== undefined && sameReport(again, plan);
+        return again !== undefined && sameReport(again, plan)
+          ? { sessionId: again.sessionId, cause: again.cause, episode: again.episode }
+          : undefined;
       },
     });
     if (sent === 'sent') this.ports.journal.record('fleet.warden_ci_told', facts);

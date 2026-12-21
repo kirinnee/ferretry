@@ -785,3 +785,24 @@ describe('the rebuilt report also holds which pull requests fail and the runs th
     should(m.mailbox.count(ciEpisode(HUNG_KEY))).equal(0);
   });
 });
+
+describe('the message itself is compared, byte for byte, before it is sent', () => {
+  it('should not send a report whose words changed while every fact behind it stayed (the pull request link)', async () => {
+    const m = machine();
+    m.state.ciMemory = encodeCiMemory({ history: { 'h|o/r|integration': samples(10 * MIN) }, told: [] });
+    m.state.reads = {
+      'pr:7': {
+        kind: 'read',
+        sha: SHA,
+        checks: [check('integration', 'running', { start: clock(0).start, live: true }), clock(25 * MIN)],
+      },
+    };
+    m.state.duringLook = () => {
+      m.state.pulls = [{ ...pull(7), url: 'https://github.com/O/R/pull/7' }];
+    };
+
+    await m.look();
+
+    should(m.mailbox.count(ciEpisode(HUNG_KEY))).equal(0);
+  });
+});

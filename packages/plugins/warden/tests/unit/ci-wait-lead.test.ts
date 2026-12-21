@@ -184,20 +184,34 @@ describe('a CI notice is an episode, told once, now, to the lead only', () => {
     should(t.sent[0]?.message).not.containEql('secret');
   });
 
-  it('should send nothing, and spend nothing, when what it says is no longer true as the last step before the send (r14)', async () => {
-    for (const still of [async () => false, async () => Promise.reject(new Error('unread'))]) {
+  it('should send nothing, and spend nothing, when the report built again from fresh reads is gone or unreadable (r14)', async () => {
+    for (const rebuild of [async () => undefined, async () => Promise.reject(new Error('unread'))]) {
       const t = teller(line);
-      should(await t.episode({ still })).equal('later');
+      should(await t.episode({ rebuild })).equal('later');
       should(t.sent).eql([]);
       should(t.journal).eql(['fleet.warden_lead_dropped']);
+    }
+  });
+
+  it('should send only a rebuilt message that is the same, byte for byte, to the same lead, under the same episode', async () => {
+    const report = { sessionId: 'child', cause: HUNG, episode: 'warden-ci:hung|o/r#7|a|integration' };
+    const other: LeadCause = { kind: 'ci_wait', why: { ...HUNG.why, runMin: 21 } as typeof HUNG.why };
+    for (const changed of [
+      { ...report, cause: other },
+      { ...report, episode: 'warden-ci:hung|o/r#7|b|integration' },
+      { ...report, sessionId: 'lead' },
+    ]) {
+      const t = teller(line);
+      should(await t.episode({ rebuild: async () => changed })).equal('later');
+      should(t.sent).eql([]);
     }
     const seen: string[][] = [];
     const t = teller(line);
     should(
       await t.episode({
-        still: async fleet => {
+        rebuild: async fleet => {
           seen.push(fleet.map(each => each.config.id));
-          return true;
+          return { ...report, cause: { ...HUNG, why: { ...HUNG.why } } };
         },
       }),
     ).equal('sent');

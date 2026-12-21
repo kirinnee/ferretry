@@ -122,10 +122,18 @@ function world(options: Options = {}) {
       return answer;
     },
     lead: async full => {
-      const { still: _still, ...request } = full;
-      // As the teller does: the report is read again as the last step before it is sent.
+      const { rebuild: _rebuild, ...request } = full;
+      // As the teller does: the report is built again as the last step before it is sent, and sent only when the same.
       const fleetNow = 'fleet' in options ? (options.fleet ?? []) : [view('boss'), view('worker', { parent: 'boss' })];
-      if (full.still !== undefined && !(await full.still(fleetNow).catch(() => false))) return 'later';
+      if (full.rebuild !== undefined) {
+        const again = await full.rebuild(fleetNow).catch(() => undefined);
+        const same =
+          again !== undefined &&
+          again.sessionId === request.sessionId &&
+          again.episode === request.episode &&
+          JSON.stringify(again.cause) === JSON.stringify(request.cause);
+        if (!same) return 'later';
+      }
       if (options.outcome !== undefined) {
         if (options.outcome === 'sent') told.push(request);
         return options.outcome;
