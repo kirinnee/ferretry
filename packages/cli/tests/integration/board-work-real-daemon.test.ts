@@ -106,7 +106,7 @@ describe('fy task triage and fy task stage', () => {
 
     const early = await daemon.fy('owner', ['task', 'stage', id, 'spec']);
     should(early.code).equal(1);
-    should(early.err).match(/has not been triaged/u);
+    should(early.err).match(/has no triage record: write it first \(fy task triage\)/u);
 
     await daemon.fy('owner', ['task', 'triage', id, ...FLAGS]);
     const failed = await daemon.fy('owner', ['task', 'stage', id, 'failed']);
