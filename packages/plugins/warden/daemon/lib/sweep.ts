@@ -69,7 +69,6 @@ import type {
   WardenInvestigateView,
   WardenInvestigation,
   WardenInvestigationOrigin,
-  WardenJevBefore,
   WardenJevCheck,
   WardenJevPathStep,
   WardenLayerStatus,
@@ -170,10 +169,10 @@ import {
   jevCheckOf,
   pruneCapSkips,
   pruneJevBefore,
-  rememberJevBefore,
   type WardenJevCheckLog,
 } from './jev-checks.ts';
 import { JEV_JUDGEMENT_QUESTIONS, jevFactScalars, jevFactsOf, reachableJudgements, treeResponse } from './jev-tree.ts';
+import { forgetJevBefore, optionalLast, withJevBefore, withJevHandoff } from './jev-memory.ts';
 import { leftoverBrowserCandidates } from './leftovers.ts';
 import { leadGoneFrom, leadNoticeMessage, leadOf } from './lead.ts';
 import { sendToLead } from './lead-teller.ts';
@@ -260,12 +259,10 @@ import { resolveReviveWatch } from './revive-watch.ts';
 import {
   jevHandoffKey,
   parseWardenRuntimeState,
-  recordJevHandoff,
   recordSweepFingerprint,
   spawnSuppressionKey,
   WARDEN_HISTORY_LIMIT,
   type WardenAssignmentRecord,
-  type WardenJevHandoff,
   type WardenQueueEntryMeta,
   type WardenRuntimeState,
   wardenMayStop,
@@ -4059,54 +4056,6 @@ export class WardenSweepService {
 /** Whether the owner switched Jev on and its cap — the day's, or this hour's share — has switched it off. */
 function jevCapped(layer: WardenLayerStatus): boolean {
   return layer.configured && layer.reason === 'jev_cap';
-}
-
-/** Remember Jev's last word on one flag (`jev-checks.ts` {@link rememberJevBefore}). */
-function withJevBefore(
-  state: WardenRuntimeState,
-  anomaly: { readonly sessionId: string; readonly kind: string },
-  before: WardenJevBefore,
-): WardenRuntimeState {
-  return {
-    ...state,
-    jevBefore: rememberJevBefore(state.jevBefore ?? {}, jevHandoffKey(anomaly.sessionId, anomaly.kind), before),
-  };
-}
-
-/** Forget Jev's last word on one flag: an investigation has taken it. */
-function forgetJevBefore(
-  store: Readonly<Record<string, WardenJevBefore>>,
-  sessionId: string,
-  kind: WardenAnomaly['kind'],
-): Readonly<Record<string, WardenJevBefore>> {
-  const key = jevHandoffKey(sessionId, kind);
-  return Object.fromEntries(Object.entries(store).filter(([existing]) => existing !== key));
-}
-
-const optionalLast = (last: WardenJevBefore | undefined): { readonly last?: WardenJevBefore } =>
-  last === undefined ? {} : { last };
-
-/** Remember why Jev handed one flag on (`state.ts` {@link recordJevHandoff}): an escalation, or one it never judges. */
-function withJevHandoff(
-  state: WardenRuntimeState,
-  anomaly: WardenAnomaly,
-  outcome: Omit<WardenJevHandoff, 'at' | 'status'>,
-  nowMs: number,
-): WardenRuntimeState {
-  return {
-    ...state,
-    jevHandoffs: recordJevHandoff(state.jevHandoffs ?? {}, anomaly, {
-      at: new Date(nowMs).toISOString(),
-      status: anomaly.status,
-      why: outcome.why,
-      confidence: outcome.confidence,
-      ...(outcome.recommends === undefined ? {} : { recommends: outcome.recommends }),
-      ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
-      ...(outcome.failure === undefined ? {} : { failure: outcome.failure }),
-      ...(outcome.path === undefined || outcome.path.length === 0 ? {} : { path: outcome.path }),
-      ...(outcome.node === undefined ? {} : { node: outcome.node }),
-    }),
-  };
 }
 
 /** What a leftover close left alone, for the owner: each pid and the closed reason, never a command line. */
