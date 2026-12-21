@@ -111,6 +111,22 @@ async function world(options: { historyHome?: () => Promise<string | undefined> 
 }
 
 describe('Codex rollouts through the shared pool', () => {
+  test('committedLength is the length of the one file a resume appends to, and nothing on any doubt', async () => {
+    const w = await world();
+    await w.pooled();
+    const text = `${header(A, w.agent('f1'))}${said('from f1')}`;
+    await w.write('f1', nameOf(A), text);
+
+    // Another ferret resumes it through the pool: the file's own byte length, before the resumed process writes to it.
+    expect(await w.rollouts.committedLength('f2' as FerretId, A)).toBe(Buffer.byteLength(text));
+    // None named: no position. A name that cannot be placed: no position (nothing throws).
+    expect(await w.rollouts.committedLength('f2' as FerretId, C)).toBeUndefined();
+    expect(await w.rollouts.committedLength('../escape' as FerretId, A)).toBeUndefined();
+    // Two files for one conversation have no one length to start from.
+    await w.write('f1', nameOf(A, '2026/11/15'), text);
+    expect(await w.rollouts.committedLength('f2' as FerretId, A)).toBeUndefined();
+  });
+
   test('has finds a conversation another ferret wrote, and proves an unknown one absent', async () => {
     const w = await world();
     await w.pooled();
