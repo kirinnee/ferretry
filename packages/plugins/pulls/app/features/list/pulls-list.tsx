@@ -4,10 +4,12 @@
  * One read of the daemon's snapshot feeds the whole screen; a failed refresh keeps the last good list and says so. The
  * filter chips carry the counts of what they would show. Projects past the first PROJECT_PAGE fold behind a button.
  */
+import { useOptionalRouter } from '@ferretry/app';
 import { Loading, useNow } from '@ferretry/app/ui';
 import { useState } from 'react';
 import type { ListClient } from './api.ts';
 import { countsOf, FILTER_WORDS, FILTERS, type Filter, folded, orderProjects, PROJECT_PAGE } from './model.ts';
+import { currentAddress, readScope, withScope } from './list-url.ts';
 import { ProjectBlock } from './project-block.tsx';
 import { type Reading, useOverview } from './use-overview.ts';
 
@@ -25,7 +27,12 @@ const shortId = (id: string): string => id.slice(0, 8);
 export function PullsList({ client, daemon, onNavigate, nowMs }: PullsListProps) {
   const { reading, reload, refresh } = useOverview(client);
   const now = useNow(nowMs);
-  const [filter, setFilter] = useState<Filter>('mine');
+  // The project and the filter are the ADDRESS's, read afresh on every draw (a navigation re-draws this through the router),
+  // and written back to it: `?project=<id>` narrows the list until "Show every project", `?filter=` is the chip pressed.
+  useOptionalRouter();
+  const { pathname, search } = currentAddress();
+  const { project: scope, filter = 'mine' } = readScope(search);
+  const go = (changes: Parameters<typeof withScope>[2]): void => onNavigate(withScope(pathname, search, changes));
   const [limit, setLimit] = useState(PROJECT_PAGE);
   return (
     <main
@@ -45,11 +52,13 @@ export function PullsList({ client, daemon, onNavigate, nowMs }: PullsListProps)
         limit={limit}
         more={() => setLimit(value => value + PROJECT_PAGE)}
         nowMs={now}
-        onFilter={setFilter}
+        onFilter={key => go({ filter: key })}
         onOpen={onNavigate}
         reading={reading}
         reload={reload}
         refresh={refresh}
+        scope={scope}
+        onShowAll={() => go({ project: undefined })}
       />
     </main>
   );
@@ -67,9 +76,25 @@ interface BodyProps {
   readonly more: () => void;
   readonly reload: () => void;
   readonly refresh: () => void;
+  readonly scope: string | undefined;
+  readonly onShowAll: () => void;
 }
 
-function Body({ client, daemon, reading, filter, limit, nowMs, onFilter, onOpen, more, reload, refresh }: BodyProps) {
+function Body({
+  client,
+  daemon,
+  reading,
+  filter,
+  limit,
+  nowMs,
+  onFilter,
+  onOpen,
+  more,
+  reload,
+  refresh,
+  scope,
+  onShowAll,
+}: BodyProps) {
   if (reading.status === 'loading') return <Loading kind="page" compact label="Reading your pull requests…" />;
   if (reading.status === 'failed')
     return (
@@ -88,10 +113,21 @@ function Body({ client, daemon, reading, filter, limit, nowMs, onFilter, onOpen,
         No projects yet. Add a project, connect its GitHub account, and its pull requests show up here.
       </p>
     );
-  const counts = countsOf(overview.projects);
-  const { shown, more: hidden } = folded(orderProjects(overview.projects, nameOf), limit);
+  // A project the address named narrows the list to it; a name that matches none shows every project (never an empty page).
+  const named = scope === undefined ? [] : overview.projects.filter(each => each.project === scope);
+  const kept = named.length === 0 ? overview.projects : named;
+  const counts = countsOf(kept);
+  const { shown, more: hidden } = folded(orderProjects(kept, nameOf), limit);
   return (
     <>
+      {named.length > 0 && (
+        <p className="m-0 flex flex-wrap items-center gap-xs text-meta text-muted" data-pulls-scope={scope}>
+          Only {nameOf(scope as string)}.
+          <button className="kt-btn kt-btn--sm" onClick={onShowAll} type="button">
+            Show every project
+          </button>
+        </p>
+      )}
       <div aria-label="Show" className="flex min-w-0 flex-wrap gap-xs" data-pulls-filters="" role="toolbar">
         {FILTERS.map(key => (
           <button

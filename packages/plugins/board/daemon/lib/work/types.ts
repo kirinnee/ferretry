@@ -10,6 +10,7 @@
  */
 import { err, InstantSchema, ok, type Result } from '@ferretry/std';
 import { z } from 'zod';
+import { StalledCodeSchema } from '../../../contract/work-plan.ts';
 
 const CardIdSchema = z.string().min(1);
 export type CardId = z.infer<typeof CardIdSchema>;
@@ -79,6 +80,8 @@ const SchedulerCardSchema = z.object({
    * can start behind it starts. Its deadline and any run reservation are unchanged.
    */
   waits: z.string().min(1).optional(),
+  /** The code the wait is reported by: `lead` (the default) or `unit` (an earlier step of its unit runs first). */
+  waitsCode: StalledCodeSchema.optional(),
   /** What starting it is expected to spend today, in whole USD MICROS (1 USD = 1_000_000). Optional: absent means free for the budget check. */
   costMicros: z.number().int().nonnegative().optional(),
 });

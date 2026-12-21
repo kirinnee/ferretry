@@ -16,7 +16,7 @@ export interface FerretRow extends FerretLineage {
 }
 
 export interface BoardRuntime {
-  readonly client: Pick<PluginClient, 'call'>;
+  readonly client: Pick<PluginClient, 'call'> & Partial<Pick<PluginClient, 'subscribe'>>;
   readonly store: DaemonBoardStore;
   /** The ferrets of this machine (names and parents), best effort: a ferret not listed is named by its id. */
   readonly ferrets: () => Promise<readonly FerretRow[]>;

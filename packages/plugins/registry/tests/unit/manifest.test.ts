@@ -5,9 +5,13 @@ const routes = manifest.actions.routes;
 const members = manifest.actions.memberRoutes;
 
 describe('registries manifest', () => {
-  test('declares the registry, share, member, link and install routes and the eleven member routes (the new GET /v1/shared/contract is one; GET /v1/registry-installs/targets is the 48th route)', () => {
-    // 4735673c16 (B16) added GET /v1/registry-installs/targets.
-    expect(routes).toHaveLength(52);
+  test('declares the signed registry routes, three pinned GitHub reads, the two Find reads, and eleven member routes', () => {
+    expect(routes).toHaveLength(57);
+    expect(routes.filter(entry => entry.key.startsWith('POST /v1/registry/github/')).map(entry => entry.key)).toEqual([
+      'POST /v1/registry/github/resolve',
+      'POST /v1/registry/github/list',
+      'POST /v1/registry/github/read',
+    ]);
     expect(members).toHaveLength(11);
   });
   test("Projects' and Skills' routes, mounted from registries.ts today, are not declared here", () => {

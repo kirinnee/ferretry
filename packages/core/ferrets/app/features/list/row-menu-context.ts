@@ -1,10 +1,10 @@
 import { createContext } from 'react';
-import type { FerretSummary } from '../../../contract/index.ts';
+import type { ListedFerret } from '../../../contract/index.ts';
 
 export type RowMenuTrigger = 'mouse' | 'touch' | 'keyboard';
 
 export interface RowMenuRequest {
-  readonly ferret: FerretSummary;
+  readonly ferret: ListedFerret;
   readonly x: number;
   readonly y: number;
   readonly trigger: RowMenuTrigger;

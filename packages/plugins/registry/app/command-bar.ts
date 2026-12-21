@@ -6,6 +6,13 @@ import { type DestinationDecl, destinationCommands } from '@ferretry/app';
  */
 export const registriesCommands = destinationCommands('registry', [
   {
+    screen: 'find',
+    label: 'Find',
+    description: 'Search every registry and public list for skills, MCP servers, tools and plugins',
+    keywords: ['search', 'find', 'registry', 'download', 'skills', 'mcp', 'tools', 'plugins', 'browse'],
+    order: 39,
+  },
+  {
     screen: 'sharing',
     label: 'Sharing',
     description: 'Share skills and MCP servers, see what is shared with you, and who can read your registries',

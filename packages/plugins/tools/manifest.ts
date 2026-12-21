@@ -5,6 +5,8 @@ import { MailboxPort } from '@ferretry/core-mailbox/contract';
 import { VaultPort } from '@ferretry/core-vault/contract';
 import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
+import { RegistryParts } from '@ferretry/plugin-registry/contract';
+import { defineState } from '@ferretry/kernel/contract';
 import {
   TOOL_INSTALLS_CONFIG,
   TOOLS_APPROVALS_STATE,
@@ -26,6 +28,14 @@ const TEXT = {
   none: 'tool names, project names and secret pointers; never a secret value, pane text or page text',
 } as const;
 const STORED = 'the same install named twice is refused (409) and a repeat of a use or a removal leaves the same file';
+
+/** The compiled plain tool-making skill, kept separate from installed tool packages. */
+export const TOOL_AUTHORING_SKILLS = defineState({
+  name: 'tool-guides',
+  path: 'tool-guides/*',
+  store: 'opaque',
+  format: 1,
+});
 
 /**
  * Tools (Registry wave 4a): a tool is a package — a locked Nix flake, a skill, its sign-in, its secrets and an expiry rule —
@@ -121,6 +131,14 @@ export default definePlugin({
         },
       }),
       route('GET /v1/tools/sign-ins', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: TEXT,
+      }),
+      route('GET /v1/tools/:tool/package', {
         minimum: 'operator',
         caller: 'any',
         capability: use,
@@ -275,6 +293,10 @@ export default definePlugin({
         summary: 'one tool: its flake, sign-in, secrets, expiry and installs',
         args: [{ name: 'tool', help: 'the tool’s name' }],
         options: [
+          {
+            flag: '--files',
+            help: 'print the complete portable manifest and skill files as JSON, without install mappings',
+          },
           { flag: '--project <project>', help: 'only this project’s installs' },
           { flag: '--json', help: 'print the answer as JSON' },
         ],
@@ -309,13 +331,20 @@ export default definePlugin({
   },
 
   data: {
-    state: [TOOLS_PACKAGES_STATE, TOOLS_SKILLS_STATE, TOOLS_SEARCH_STATE, TOOLS_BUILDS_STATE, TOOLS_APPROVALS_STATE],
+    state: [
+      TOOLS_PACKAGES_STATE,
+      TOOLS_SKILLS_STATE,
+      TOOLS_SEARCH_STATE,
+      TOOLS_BUILDS_STATE,
+      TOOLS_APPROVALS_STATE,
+      TOOL_AUTHORING_SKILLS,
+    ],
     config: [TOOL_INSTALLS_CONFIG],
   },
 
   hooks: {
     /** A tool's skill goes into every ferret of a project that installed it, the way Skills' own items reach one. */
-    takes: [{ hook: LaunchParts }],
+    takes: [{ hook: LaunchParts }, { hook: RegistryParts, key: 'tool' }],
   },
 
   permissions: {

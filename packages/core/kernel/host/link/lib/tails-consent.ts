@@ -29,22 +29,23 @@ export interface TailsConsentPorts {
 
 const USAGE =
   'Usage: fyd tails allow <folder> --harness claude-code [--auto] [--name <name>]\n' +
-  '       fyd tails deny <folder or name>\n' +
+  '       fyd tails deny <folder or name> [--stop]\n' +
   '       fyd tails allowed';
 
 interface Words {
   readonly plain: readonly string[];
   readonly flags: ReadonlyMap<string, string>;
-  readonly auto: boolean;
+  /** Whether the command's one bare flag was typed. */
+  readonly given: boolean;
 }
 
-function readWords(args: readonly string[], valued: readonly string[], auto: boolean): Words | undefined {
+function readWords(args: readonly string[], valued: readonly string[], bare?: string): Words | undefined {
   const plain: string[] = [];
   const flags = new Map<string, string>();
-  let unattended = false;
+  let given = false;
   for (let at = 0; at < args.length; at += 1) {
     const word = args[at] as string;
-    if (auto && word === '--auto') unattended = true;
+    if (word === bare) given = true;
     else if (valued.includes(word)) {
       const value = args[at + 1];
       if (value === undefined || value.startsWith('--')) return undefined;
@@ -53,11 +54,11 @@ function readWords(args: readonly string[], valued: readonly string[], auto: boo
     } else if (word.startsWith('-')) return undefined;
     else plain.push(word);
   }
-  return { plain, flags, auto: unattended };
+  return { plain, flags, given };
 }
 
 async function allow(ports: TailsConsentPorts, args: readonly string[]): Promise<number> {
-  const words = readWords(args, ['--harness', '--name'], true);
+  const words = readWords(args, ['--harness', '--name'], '--auto');
   const folder = words?.plain[0];
   const harness = words?.flags.get('--harness');
   if (words === undefined || words.plain.length !== 1 || folder === undefined || harness === undefined) {
@@ -68,7 +69,7 @@ async function allow(ports: TailsConsentPorts, args: readonly string[]): Promise
   const done = await allowFolder(ports.store, ports.places, daemonId, {
     folder,
     harness,
-    auto: words.auto,
+    auto: words.given,
     name: words.flags.get('--name'),
   });
   if ('refused' in done) {
@@ -85,6 +86,7 @@ async function allow(ports: TailsConsentPorts, args: readonly string[]): Promise
   ports.say(
     "A ferret here gets none of the daemon's skills, MCP servers, secrets or lessons, and has no `fy` command yet.",
   );
+  ports.say('At most 8 ferrets run here; this version does not limit their memory or CPU.');
   ports.say(
     'Starting ferrets on a linked machine is not built yet: this records your consent. Take it back with fyd tails deny.',
   );
@@ -92,18 +94,24 @@ async function allow(ports: TailsConsentPorts, args: readonly string[]): Promise
 }
 
 async function deny(ports: TailsConsentPorts, args: readonly string[]): Promise<number> {
-  const words = readWords(args, [], false);
+  const words = readWords(args, [], '--stop');
   const which = words?.plain[0];
   if (words === undefined || words.plain.length !== 1 || which === undefined) {
     ports.say(USAGE);
     return CHILD_EXIT.notStarted;
   }
-  const done = await denyFolder(ports.store, ports.places, await ports.daemon(), which);
+  const done = await denyFolder(ports.store, ports.places, await ports.daemon(), which, words.given);
   if ('refused' in done) {
     ports.say(done.refused);
     return CHILD_EXIT.notStarted;
   }
-  ports.say(`Removed "${done.denied.name}" (${done.denied.path}). The daemon may no longer start a ferret there.`);
+  if (done.denied !== undefined)
+    ports.say(`Removed "${done.denied.name}" (${done.denied.path}). The daemon may no longer start a ferret there.`);
+  ports.say(
+    words.given
+      ? `Ferrets running in "${done.name}" are stopped by the linked host within a second, or when it next starts.`
+      : 'Ferrets already running there keep running: add --stop to end them.',
+  );
   return 0;
 }
 
@@ -122,7 +130,7 @@ async function allowed(ports: TailsConsentPorts, args: readonly string[]): Promi
   if (read.other !== undefined) ports.say(otherDaemon(read.other));
   if (read.folders.length === 0) ports.say('Nothing is allowed on this machine, so the daemon can start nothing here.');
   for (const folder of read.folders) {
-    const gone = (await stillThere(ports.places, folder)) ? '' : '  (moved or gone: a start there is refused)';
+    const gone = (await stillThere(ports.places, folder)) ? '' : '  (moved, replaced or gone: allow it again)';
     ports.say(
       `${folder.name}  ${folder.path}  ${folder.harness.join(', ')}  auto: ${folder.auto ? 'yes' : 'no'}${gone}`,
     );
