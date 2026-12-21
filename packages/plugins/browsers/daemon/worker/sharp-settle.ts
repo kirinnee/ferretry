@@ -5,6 +5,12 @@ export const SHARP_ECHO_MS = 15;
 export const SHARP_CONFIRM_MS = 1_000;
 /** A screenshot's redraw goes back to the native picture before it. One that has not by now may be a real change: look once more. */
 export const SHARP_RETURN_MS = 250;
+/** The most a screenshot's redraw may be rendered after the shot ended and still be taken for ITS redraw. The window starts at SHARP_ECHO_MS and grows to what this machine shows. */
+export const SHARP_ECHO_MAX_MS = 1_000;
+/** The longest wait put between shots that keep finding the page unchanged: a page that cannot be made quiet costs little CPU. */
+export const SHARP_BACKOFF_MAX_MS = 4_000;
+/** Redraw-triggered shots in a row that found the page unchanged before each next one waits (doubling from SHARP_SETTLE_MS). */
+const FREE_EQUAL_SHOTS = 2;
 /** Looks in a row that found nothing new. After these a redraw that never goes back is believed, so a still page stays quiet. */
 const RETURN_LOOKS = 2;
 
@@ -59,6 +65,12 @@ export class SharpSettle<T> {
   private readonly echoes = new Set<string>();
   private readonly exposures: Exposure[] = [];
   private since: number;
+  /** How late after a shot ended a redraw of it may still be rendered; learned from redraws that proved to be redraws. */
+  private echoWindow = SHARP_ECHO_MS;
+  /** The last frame rendered just after a shot, outside the window: if the next shot finds the page unchanged it WAS a redraw, and this machine is that slow. */
+  private suspect: { hash: string; lag: number } | undefined;
+  /** Redraw-triggered shots in a row that found the page unchanged. */
+  private equalRun = 0;
 
   constructor(private readonly ports: SharpSettlePorts<T>) {
     this.since = ports.now();
@@ -69,7 +81,10 @@ export class SharpSettle<T> {
     const now = this.ports.now();
     const at = typeof renderedAt === 'number' ? renderedAt * 1000 : Number.NaN;
     const valid = Number.isFinite(at) && at >= this.since && at <= now + 1;
-    const own = valid && this.exposures.some(shot => at >= shot.start && at <= (shot.end ?? now) + SHARP_ECHO_MS);
+    const own = valid && this.exposures.some(shot => at >= shot.start && at <= (shot.end ?? now) + this.echoWindow);
+    const last = this.exposures.at(-1);
+    if (valid && !own && last?.end !== undefined && at >= last.start && at - last.end <= SHARP_ECHO_MAX_MS)
+      this.suspect = { hash, lag: at - last.end };
     const echo = own && this.echoes.has(hash);
     if (own) {
       if (this.phase === 'shot' || this.phase === 'echo') this.remember(this.redraws, hash);
@@ -91,6 +106,7 @@ export class SharpSettle<T> {
     // the input is held for the next shot. Nothing newer can have been sent while this shot owns the cast.
     if (this.phase !== 'shot' || !this.ports.guarded()) this.generation += 1;
     this.forgetEchoes();
+    this.equalRun = 0;
     this.force = true;
     this.pending = undefined;
     this.forgetReturn();
@@ -159,7 +175,7 @@ export class SharpSettle<T> {
     this.generation += 1;
     this.looks = 0;
     this.forgetReturn();
-    if (this.ports.guarded()) void this.shoot();
+    if (this.ports.guarded()) this.trigger();
     else if (next.event !== undefined) void this.native(next.event);
     else if (this.ports.scale() > 1) this.arm(SHARP_SETTLE_MS);
   }
@@ -183,7 +199,23 @@ export class SharpSettle<T> {
     }
   }
 
-  private async shoot(): Promise<void> {
+  /** A redraw-triggered shot: at once at first, then later and later while each finds the page unchanged. */
+  private trigger(): void {
+    if (this.equalRun < FREE_EQUAL_SHOTS) {
+      void this.shoot(true);
+      return;
+    }
+    this.cancel();
+    this.timer = this.ports.timers.set(
+      () => {
+        this.timer = undefined;
+        if (this.live() && this.phase === 'idle') void this.shoot(true);
+      },
+      Math.min(SHARP_BACKOFF_MAX_MS, SHARP_SETTLE_MS * 2 ** (this.equalRun - FREE_EQUAL_SHOTS)),
+    );
+  }
+
+  private async shoot(triggered = false): Promise<void> {
     this.phase = 'shot';
     const exposure: Exposure = { start: this.ports.now() };
     this.exposures.push(exposure);
@@ -194,6 +226,13 @@ export class SharpSettle<T> {
       const pixels = await this.ports.take();
       if (!this.live() || generation !== this.generation) return;
       const equal = this.lastShotPixels === pixels || (this.shown?.sharp === true && this.shown.pixels === pixels);
+      if (equal && this.suspect !== undefined) {
+        // A frame rendered after its window was the page's own redraw of the shot before: the window is as slow as the machine.
+        this.echoWindow = Math.min(SHARP_ECHO_MAX_MS, Math.max(this.echoWindow, this.suspect.lag + SHARP_ECHO_MS));
+        this.remember(this.contentRedraws, this.suspect.hash);
+      }
+      this.suspect = undefined;
+      this.equalRun = equal && triggered ? this.equalRun + 1 : equal ? this.equalRun : 0;
       if (equal) {
         // Equality is against the preceding screenshot, even when a late redraw put a native image on screen in between. That image
         // still needs its sharp replacement, but its validated redraw hashes must not keep postponing the confirmation forever.
@@ -243,7 +282,7 @@ export class SharpSettle<T> {
       this.looks += 1;
       this.previousNative = hash;
       this.cancel();
-      void this.shoot();
+      void this.shoot(true);
     };
     this.unreturned = { hash, timer: this.ports.timers.set(look, SHARP_RETURN_MS) };
   }
@@ -267,5 +306,6 @@ export class SharpSettle<T> {
     this.redraws = [];
     this.contentRedraws = [];
     this.lastShotPixels = undefined;
+    this.suspect = undefined;
   }
 }

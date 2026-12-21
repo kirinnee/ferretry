@@ -781,3 +781,112 @@ describe('one cast frame state machine', () => {
     expect(r.shots).toHaveLength(2);
   });
 });
+
+describe("a slow machine composites a screenshot's redraw after the shot and its window ended", () => {
+  /**
+   * An idle page. Every shot of it is followed by the same two redraws, `late` ms after it ended: a temporary picture, then the native one.
+   * Everything the machine waits for then happens, except its one-second confirmation. Returns how many shots it took to go quiet.
+   */
+  async function idle(guarded: boolean, late: number) {
+    const r = rig(guarded, guarded ? 1 : 2);
+    let resolved = 0;
+    let heard = 0;
+    r.subject.arrived('A', 'A');
+    let quiet = false;
+    for (let step = 0; step < 80 && !quiet; step += 1) {
+      quiet = true;
+      for (; heard < r.natives.length; heard += 1) {
+        r.natives[heard]?.resolve(heard === 0 ? 'A' : r.natives.length % 2 === 0 ? 'A' : 'X');
+        quiet = false;
+      }
+      await r.flush();
+      for (; resolved < r.shots.length; resolved += 1) {
+        // A page that never goes quiet takes a shot for every redraw of the last: stop the proof at forty.
+        if (r.shots.length > 40) return { r, quiet: false };
+        await r.shot('sharp A');
+        r.fire(SHARP_ECHO_MS);
+        r.clock.now += late;
+        r.subject.arrived('X', 'X');
+        r.clock.now += 10;
+        r.subject.arrived('A', 'A');
+        quiet = false;
+      }
+      const waits = [...r.timers.values()].map(each => each.wait).filter(each => each !== SHARP_CONFIRM_MS);
+      if (waits.length > 0) {
+        r.fire(Math.min(...waits));
+        quiet = false;
+      }
+    }
+    return { r, quiet };
+  }
+
+  for (const guarded of [true, false]) {
+    for (const late of [40, 120, 400]) {
+      it(`learns that a redraw rendered ${String(late)} ms after its shot is a redraw, so an idle ${guarded ? 'guarded' : 'ordinary'} page goes quiet`, async () => {
+        // Arrange + Act
+        const { r, quiet } = await idle(guarded, late);
+        // Assert: it stops by itself, after a few shots, and only the first picture was ever sent sharp
+        expect(quiet).toBe(true);
+        expect(r.shots.length).toBeLessThanOrEqual(8);
+        expect(r.sends.filter(each => each.sharp).length).toBeLessThanOrEqual(3);
+      });
+    }
+  }
+
+  it('waits longer and longer between shots that keep finding the page unchanged, up to a cap, when its redraws carry no usable time', async () => {
+    // Arrange: a redraw with no render time is always a change to look at
+    const r = rig(true, 1);
+    r.subject.arrived('A', 'A', undefined);
+    let answered = 0;
+    const answer = async () => {
+      while (answered < r.shots.length) {
+        answered += 1;
+        await r.shot('masked A');
+        r.fire(SHARP_ECHO_MS);
+      }
+    };
+    await answer();
+    // Act + Assert: two shots at once, then each one waits twice as long as the one before
+    const waits: Array<number | 'now'> = [];
+    for (let n = 0; n < 8; n += 1) {
+      const before = r.shots.length;
+      r.subject.arrived(`B${String(n)}`, `B${String(n)}`, undefined);
+      if (r.shots.length > before) waits.push('now');
+      else {
+        const wait = Math.max(
+          ...[...r.timers.values()].map(each => each.wait).filter(each => each !== SHARP_CONFIRM_MS),
+        );
+        waits.push(wait);
+        r.fire(wait);
+      }
+      await answer();
+    }
+    expect(waits).toEqual(['now', 'now', 150, 300, 600, 1_200, 2_400, 4_000]);
+  });
+
+  it('starts again at once when an input arrives', async () => {
+    // Arrange: a page already in backoff
+    const r = rig(true, 1);
+    r.subject.arrived('A', 'A', undefined);
+    let answered = 0;
+    const answer = async () => {
+      while (answered < r.shots.length) {
+        answered += 1;
+        await r.shot('masked A');
+        r.fire(SHARP_ECHO_MS);
+      }
+    };
+    await answer();
+    for (let n = 0; n < 3; n += 1) {
+      r.subject.arrived(`B${String(n)}`, `B${String(n)}`, undefined);
+      for (const wait of [...r.timers.values()].map(each => each.wait).filter(each => each !== SHARP_CONFIRM_MS))
+        r.fire(wait);
+      await answer();
+    }
+    // Act
+    r.subject.touched();
+    r.subject.changed();
+    // Assert
+    expect(r.shots).toHaveLength(answered + 1);
+  });
+});
