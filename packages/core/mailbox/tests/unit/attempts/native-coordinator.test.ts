@@ -22,7 +22,7 @@ class Store extends MemoryStore {
   }
 }
 
-function world() {
+function world(harnessName = 'codex') {
   const id = parseSessionId('invented-ferret');
   const upstream = rig();
   upstream.ledger.dispose();
@@ -78,7 +78,7 @@ function world() {
   };
   let harnessRead = async () => harness;
   const ferrets = {
-    get: async () => ({ id, harness: 'codex', ...(remote ? { machine: 'invented-other-host' } : {}) }),
+    get: async () => ({ id, harness: harnessName, ...(remote ? { machine: 'invented-other-host' } : {}) }),
     harness: async () => await harnessRead(),
     tailView: () => view,
     tailSend: () => port,
@@ -171,6 +171,26 @@ test('a native admission accepts one durable Tail owner and repeated offers neve
     expect(w.rows[0]?.owner).toBe('tail');
     expect(w.requests).toHaveLength(1);
     expect(w.requests[0]?.text).toBe('Invented words.');
+  } finally {
+    c.dispose();
+  }
+});
+
+test('the actual Claude plugin key supplies canonical mixed proof under the recorded family', async () => {
+  const w = world('claude-code');
+  w.rows.push(w.row('invented-tail', { owner: 'tail', fate: 'unaccounted' }));
+  w.rows.push(w.row('invented-mailbox', { path: 'channel' }));
+  w.records.push({
+    recordId: 'invented-canonical',
+    version: { epoch: 1, seq: 1 },
+    kind: 'user',
+    at: w.clock.now(),
+    sent: { key: 'invented-mailbox', via: 'transcript' },
+  });
+  const c = w.create();
+  try {
+    const verdict = await c.proofs({ ferret: w.id, rows: w.rows, inputs: [] });
+    expect(verdict?.delivered.get('invented-mailbox')?.evidence.harness).toBe('claude');
   } finally {
     c.dispose();
   }
