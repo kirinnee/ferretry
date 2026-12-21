@@ -131,10 +131,9 @@ describe('a ferret page, in the built app, against the daemon that serves it', (
       // The page is drawn: the messages, the composer.
       expect(page.querySelector('[data-chat-messages]')).not.toBeNull();
       expect(page.querySelector('[data-session-input]')).not.toBeNull();
-      // This harness builds the shell runtime with no Device Sync (production's `browserDeviceStores()` always supplies one), so the
-      // conversation says exactly that: sync is unavailable, an honest state and not a read failure of the ferret.
+      // This seeded ferret has no transcript, and the page says exactly that (an honest state, not a read failure).
       expect(page.querySelector('[data-session-error]')?.textContent ?? '').toContain(
-        'Conversation issue: Transcript: conversation sync is unavailable.',
+        `session ${FERRET} has no transcript this daemon can prove is its own`,
       );
     } finally {
       await view.unmount();
