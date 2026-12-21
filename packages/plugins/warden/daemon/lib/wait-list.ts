@@ -19,7 +19,7 @@ export interface FerretWait {
 
 export interface WaitNotice {
   readonly key: string;
-  readonly step: 'nudge' | 'lead' | 'cycle';
+  readonly step: 'nudge' | 'lead' | 'top' | 'cycle';
   readonly to: string | undefined;
   readonly message: string;
 }
