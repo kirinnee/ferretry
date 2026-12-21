@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { appendFile, mkdtemp, open, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import type { FerretId, AccountingTranscriptBytes as HarnessTranscriptBytes } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
@@ -12,6 +15,9 @@ import { fakeLogins, sampleLogin } from '@ferretry/plugin-logins/contract/testin
 import type { ModelPriceCatalog } from '@ferretry/plugin-logins/contract';
 import { type ContextAnalysis, UsagePort } from '../../contract/index.ts';
 import usage from '../../daemon/index.ts';
+import { MemoryFoldCache } from '../../daemon/lib/context/fold-cache.ts';
+import { FoldReads } from '../../daemon/lib/context/fold-reads.ts';
+import { CATALOG } from '../support/context-fixtures.ts';
 
 // Invented records with the keys observed in local rollouts. No real text, paths or identifiers are fixtures.
 // Prices are deliberately invented too: they make every token category independently checkable.
@@ -147,13 +153,14 @@ async function boot(
   });
   const logins = fakeLogins([sampleLogin('work')]);
   logins.setModelPrices(CATALOGS);
+  const clock = fixedClock(stamp(100));
   const h = await testHost({
     plugins: [conversation, usage],
-    clock: fixedClock(stamp(100)),
+    clock,
     secrets,
     fakes: { ferrets, logins, vault: new FakeVault(), asks: new StubAsksV2(), mailbox: new FakeMailbox() },
   });
-  return { h, id, add, handles };
+  return { h, id, add, handles, clock };
 }
 
 const human = (n: number) => ({
@@ -639,5 +646,175 @@ test('the real Codex port masks settings, model, timestamps and all correlation 
     }
   } finally {
     await h.stop();
+  }
+});
+
+test('an incomplete named replacement across pages removes only its request until a complete record restores it', async () => {
+  // Arrange: prime the real reader and both consumers with two complete requests.
+  const records: object[] = [human(0), reply(1, 'replaced', 100, 900, 0, 20), reply(2, 'neighbor', 10, 0, 0, 5)];
+  const { h, id, add, clock } = await boot(records, 'claude', 0);
+  const context = async () =>
+    (await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } })).json<ContextAnalysis>();
+  try {
+    await assertSpend(h, id, await context());
+    const incomplete = reply(3, 'replaced', 100, 900, 0, 20);
+    records.push({
+      ...incomplete,
+      message: { ...incomplete.message, usage: { input_tokens: 1 } },
+    });
+    add(id, records, stamp(0), undefined, 0, 2);
+    // Act / Assert: the next page invalidates the named contribution, preserving its complete neighbor.
+    const floor = await context();
+    expect(floor.kpis).toMatchObject({ calls: 1, tokensIn: 10, tokensOut: 5, cost: { usdMicros: 105 } });
+    expect(floor.partial).not.toBeNull();
+    await clock.advance(10_001);
+    const api = h.provided(UsagePort);
+    let spend = (await api.sessionSpend([id])).get(id);
+    for (let n = 0; n < 200 && spend?.status !== 'partial'; n++) {
+      await new Promise<void>(resolve => setImmediate(resolve));
+      spend = (await api.sessionSpend([id])).get(id);
+    }
+    expect(spend).toMatchObject({
+      status: 'partial',
+      calls: 1,
+      inputTokens: 10,
+      outputTokens: 5,
+      cost: floor.kpis.cost,
+    });
+    // A complete later page restores the original request exactly once and clears its uncertainty.
+    records.push(reply(4, 'replaced', 1, 0, 0, 2));
+    add(id, records, stamp(0), undefined, 0, 3);
+    const restored = await context();
+    expect(restored.partial).toBeNull();
+    expect(restored.kpis).toMatchObject({ calls: 2, tokensIn: 11, tokensOut: 7, cost: { usdMicros: 138 } });
+    await clock.advance(10_001);
+    await assertSpend(h, id, restored);
+  } finally {
+    await h.stop();
+  }
+});
+
+test('a real transcript growing during every page reaches its end through FoldReads without restarting', async () => {
+  // Arrange: each real descriptor read is followed by an append after parsing, for three successive pages.
+  const rows = (n: number) => [
+    { ...human(n * 2), message: { role: 'user', content: 'invented padding '.repeat(600) } },
+    reply(n * 2 + 1, `page-${n}`, 1, 0, 0, 1),
+  ];
+  const encode = (records: readonly object[]) => records.map(record => JSON.stringify(record)).join('\n') + '\n';
+  const folder = await mkdtemp(join(tmpdir(), 'context-live-append-'));
+  const path = join(folder, 'session.jsonl');
+  const fd = await open(path, 'w+');
+  await fd.write(encode(rows(0)));
+  const { h, id, handles } = await boot(rows(0), 'claude', 0);
+  const starts: number[] = [];
+  let parsed = false;
+  let validations = 0;
+  let appends = 0;
+  let closed = false;
+  const close = async () => {
+    if (!closed) {
+      closed = true;
+      await fd.close();
+    }
+  };
+  handles.set(id, {
+    ...handles.get(id)!,
+    read: async (offset, length) => {
+      const bytes = new Uint8Array(length);
+      const read = await fd.read(bytes, 0, length, offset);
+      if (length > 4096) {
+        starts.push(offset);
+        parsed = true;
+        validations = 0;
+      }
+      return bytes.subarray(0, read.bytesRead);
+    },
+    stat: async () => {
+      const stat = await fd.stat();
+      if (parsed && ++validations === 2 && appends < 3) {
+        await appendFile(path, encode(rows(++appends)));
+        parsed = false;
+      }
+      return { size: stat.size, mtimeMs: stat.mtimeMs };
+    },
+    close,
+  });
+  try {
+    // Act
+    const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
+    // Assert: one forward pass accounts for every request once, including the last append.
+    expect(response.status).toBe(200);
+    expect(response.json<ContextAnalysis>()).toMatchObject({
+      partial: null,
+      kpis: { calls: 4, tokensIn: 4, tokensOut: 4 },
+    });
+    expect(appends).toBe(3);
+    expect(starts).toHaveLength(4);
+    expect(starts[0]).toBe(0);
+    expect(starts.slice(1).every((offset, index) => offset > starts[index]!)).toBe(true);
+  } finally {
+    await h.stop();
+    await close();
+    await rm(folder, { recursive: true, force: true });
+  }
+});
+
+test('a validation-only read that saw an append keeps it, so a later same-size edit discards the old accounting', async () => {
+  // Arrange: a real file whose early counter sits outside the 4 KiB tail checkpoint; one full read folds it (S0).
+  const encode = (records: readonly object[]) => records.map(record => JSON.stringify(record)).join('\n') + '\n';
+  const padding = { ...human(3), message: { role: 'user', content: 'invented padding '.repeat(600) } };
+  const source = [human(0), reply(1, 'edited', 100, 900, 0, 20), human(2), padding];
+  const folder = await mkdtemp(join(tmpdir(), 'context-validate-only-'));
+  const path = join(folder, 'session.jsonl');
+  const fd = await open(path, 'w+');
+  await fd.write(encode(source));
+  await utimes(path, 1, 1);
+  const { h, id, handles } = await boot(source, 'claude', 0);
+  handles.set(id, {
+    ...handles.get(id)!,
+    read: async (offset, length) => {
+      const bytes = new Uint8Array(length);
+      const read = await fd.read(bytes, 0, length, offset);
+      return bytes.subarray(0, read.bytesRead);
+    },
+    stat: async () => {
+      const stat = await fd.stat();
+      return { size: stat.size, mtimeMs: stat.mtimeMs };
+    },
+    close: async () => undefined,
+  });
+  const conversationPort = h.provided(ConversationPort);
+  let now = 0;
+  const reads = new FoldReads({
+    events: async (ferret, options) => await conversationPort.events!(ferret, options),
+    store: new MemoryFoldCache(),
+    nowMs: () => now,
+    yieldToLoop: async () => undefined,
+    pageBytes: 1 << 20,
+  });
+  const read = async (bytes: number) =>
+    await reads.read(id, CATALOG, false, { bytes, deadline: Number.MAX_SAFE_INTEGER });
+  try {
+    expect((await read(1 << 30)).fold.totals).toMatchObject({ calls: 1, out: 20 });
+    // Act 1: the file grows to S1, then an exhausted budget makes the next read validation-only: it sees S1.
+    await appendFile(path, encode([reply(4, 'later', 10, 0, 0, 5)]));
+    const probe = await read(0);
+    expect(probe).toMatchObject({ status: 'partial', limited: true });
+    expect(probe.fold.totals.out).toBe(20);
+    // Act 2: later, ONLY the early counter changes (same width, so the size stays S1) and the mtime moves.
+    const grown = await readFile(path, 'utf8');
+    const edited = grown.replace('"output_tokens":20', '"output_tokens":10');
+    expect(Buffer.byteLength(edited)).toBe(Buffer.byteLength(grown));
+    await writeFile(path, edited);
+    await utimes(path, 9, 9);
+    now += 61_000;
+    // Assert: the stale prefix is discarded and rebuilt: 10 + 5, never the old 20 plus the suffix.
+    const next = await read(1 << 30);
+    expect(next.status).toBe('read');
+    expect(next.fold.totals).toMatchObject({ calls: 2, out: 15 });
+  } finally {
+    await h.stop();
+    await fd.close();
+    await rm(folder, { recursive: true, force: true });
   }
 });

@@ -2,7 +2,7 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { ContextEventPage, ContextEventsOptions } from '@ferretry/plugin-conversation/contract';
 import type { Result } from '@ferretry/std';
 import type { AnalyticsPricingRate, ContextMember } from '../../../contract/index.ts';
-import { emptyFold, type FerretFold } from './fold-state.ts';
+import { emptyFold, type FerretFold, type FoldSnapshot, hasIncompleteUsage, snapshotFold } from './fold-state.ts';
 import { foldEvents } from './turn-fold.ts';
 
 /** The one bounded, disposable in-memory cache shared by both consumers. */
@@ -41,7 +41,7 @@ export interface Budget {
   readonly deadline: number;
 }
 export interface Read {
-  readonly fold: FerretFold;
+  readonly fold: FoldSnapshot;
   readonly status: ContextMember['status'];
   readonly note: string | undefined;
   readonly limited: boolean;
@@ -49,11 +49,13 @@ export interface Read {
   readonly stalled?: boolean;
 }
 
+type MutableRead = Omit<Read, 'fold'> & { readonly fold: FerretFold };
+
 export const STALLED_RETRY_MS = 60_000;
 const paused = (
   fold: FerretFold,
   note = 'Reading paused: the next transcript record is incomplete or too large. A later request retries after a minute.',
-): Read => ({
+): MutableRead => ({
   fold,
   status: 'partial',
   limited: false,
@@ -99,7 +101,7 @@ export class FoldReads {
           this.#stalled.set(ferret, { at: this.deps.nowMs(), note: read.note });
           if (this.#stalled.size > 2_000) this.#stalled.delete(this.#stalled.keys().next().value as string);
         } else this.#stalled.delete(ferret);
-        return read;
+        return { ...read, fold: snapshotFold(read.fold) };
       })
       .finally(() => {
         release?.();
@@ -114,7 +116,7 @@ export class FoldReads {
     catalog: readonly AnalyticsPricingRate[],
     fresh: boolean,
     budget: Budget,
-  ): Promise<Read> {
+  ): Promise<MutableRead> {
     if (fresh) this.forget(ferret);
     let fold = (fresh ? undefined : await this.deps.store.read(ferret)) ?? emptyFold();
     const stalledAt = this.#stalled.get(ferret);
@@ -152,6 +154,14 @@ export class FoldReads {
         fold = emptyFold();
         continue;
       }
+      // A validation-only answer moves no parsed offset, but it saw the file's newest size and mtime. Keep them: a
+      // later same-size rewrite must be compared with what was OBSERVED, never with the older saved pair.
+      if (probe && fold.offset > 0) {
+        fold.file = read.file;
+        fold.checkpoint = read.checkpoint;
+        fold.size = read.size;
+        await this.deps.store.write(ferret, fold);
+      }
       if (fold.accountingOverflow) return paused(fold, capacityNote);
       if (backoff && !restarted) return paused(fold, stalledAt?.note);
       if (probe && exhausted())
@@ -183,12 +193,13 @@ export class FoldReads {
       // Re-account the memory cap after each page, before yielding with a growing fold.
       if ((await this.deps.store.write(ferret, fold)) === false) return paused(fold, capacityNote);
       if (fold.accountingOverflow) return paused(fold, capacityNote);
+      const incompleteUsage = hasIncompleteUsage(fold);
       if (read.end >= read.size)
         return {
           fold,
-          status: fold.incompleteUsage ? 'partial' : 'read',
+          status: incompleteUsage ? 'partial' : 'read',
           limited: false,
-          note: fold.incompleteUsage
+          note: incompleteUsage
             ? 'Some requests have incomplete usage records. Figures are a floor for complete requests.'
             : fold.carriedCalls === 0
               ? undefined
