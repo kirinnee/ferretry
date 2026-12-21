@@ -11,6 +11,7 @@ import { boardTask, MemoryBoardStore, NOW, world } from '../../../../board/tests
 import { readMergeHold } from '../../../../pulls/daemon/features/merge/order.ts';
 import { GhRunner } from '../../../daemon/features/gh-run/gh-runner.ts';
 import type { MergeConsentSource } from '../../../contract/index.ts';
+import type { MergeRefusal } from '../../../daemon/features/merge-consent/resolver.ts';
 import { fakeCheckouts } from '../../unit/fake-checkouts.ts';
 
 const ACCOUNT = 'github-4242';
@@ -53,7 +54,7 @@ function rig(
     readonly duringAudit?: (event: string) => void;
     /** What the owner's live setting says at the final verification (default: still granted). */
     readonly verify?: () =>
-      | { readonly allowed: false; readonly sentence: string; readonly reason?: string }
+      | { readonly allowed: false; readonly sentence: string; readonly reason?: MergeRefusal }
       | undefined;
   } = {},
 ) {
@@ -210,7 +211,7 @@ describe('a ferret merge reads the board gate’s task waits through the one rea
     let never = false;
     const w = rig(store, {
       verify: () =>
-        never ? { allowed: false, sentence: 'The owner turned merging off.', reason: 'never' } : undefined,
+        never ? { allowed: false, sentence: 'The owner turned merging off.', reason: 'never' as const } : undefined,
     });
     // The third read of the board's gate is the final one: the owner's setting changes while it is pending.
     const original = store.read.bind(store);
