@@ -454,6 +454,16 @@ export default definePlugin({
         audit: { record: AUDIT.registryShareEnded },
         guard: GUARD_NONE,
       }),
+      route('DELETE /v1/registry-shares/:shareId/members', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.sharing,
+        noStore: true,
+        naturallyIdempotent:
+          'removes the identities the code made; a repeat finds none left (or finishes the ones that failed) and changes nothing else',
+        audit: { record: AUDIT.registryMemberRevoked },
+        guard: GUARD_NONE,
+      }),
       route('DELETE /v1/registry-shares/:shareId/new-passkey', {
         minimum: 'operator',
         caller: 'person',

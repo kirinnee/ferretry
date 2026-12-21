@@ -45,7 +45,7 @@ const roomy = (): RegistryShareMintRequest => ({
   registryIds: [registryId(2)],
   member: { kind: 'existing', memberId: memberId(7) },
   expiresIn: '1h',
-  uses: { kind: 'multi', cap: 10 },
+  uses: { kind: 'single' },
 });
 const provenFor = (minted: { readonly share: { readonly shareId: string } }) => ({
   shareId: minted.share.shareId,
@@ -149,8 +149,9 @@ describe('a join in flight when the owner takes something away', () => {
     // Arrange
     const r = await rig({ members: crowded() });
     const minted = await r.service.mint(roomy());
+    const second = await r.service.mint(roomy());
     const reservation = joinOf(r.service.admitJoin(minted.code, T0, provenFor(minted)));
-    should(refusedOf(r.service.admitJoin(minted.code, T0, provenFor(minted))).reason).equal('member-keys');
+    should(refusedOf(r.service.admitJoin(second.code, T0, provenFor(second))).reason).equal('member-keys');
 
     // Act
     await r.service.forgetRegistry(registryId(2));
@@ -229,11 +230,12 @@ describe('a reservation that nobody commits', () => {
     // Arrange
     const r = await rig({ members: crowded() });
     const minted = await r.service.mint(roomy());
+    const second = await r.service.mint(roomy());
     const reservation = joinOf(r.service.admitJoin(minted.code, T0, provenFor(minted)));
-    should(refusedOf(r.service.admitJoin(minted.code, T0 + 29_000, provenFor(minted))).reason).equal('member-keys');
+    should(refusedOf(r.service.admitJoin(second.code, T0 + 29_000, provenFor(second))).reason).equal('member-keys');
 
     // Act
-    const later = r.service.admitJoin(minted.code, T0 + 31_000, provenFor(minted));
+    const later = r.service.admitJoin(second.code, T0 + 31_000, provenFor(second));
     r.clock.now = T0 + 31_000;
     const error = await refusal(() => r.service.commit(reservation, newKey(70)));
 
@@ -332,7 +334,7 @@ describe('an admission is on disk before it is answered', () => {
     should(stored(r)?.used).equal(1);
   });
 
-  it('should write a counted use of a multi-use code', async () => {
+  it('should write the hourly count of a multi-use code at admission, and spend nothing until the join commits', async () => {
     // Arrange
     const r = await rig();
     const { code } = await r.service.mint({ ...singleFor('Crowd'), uses: { kind: 'multi', cap: 5 } });
@@ -341,7 +343,7 @@ describe('an admission is on disk before it is answered', () => {
     await r.service.admitJoin(code, T0).persisted;
 
     // Assert
-    should(stored(r)?.used).equal(1);
+    should(stored(r)?.used).equal(0);
     should(stored(r)?.successes).eql([T0]);
   });
 

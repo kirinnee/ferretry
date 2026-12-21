@@ -49,6 +49,7 @@ export interface RegistryMemberSubsystem {
     | 'markNewPasskey'
     | 'listShares'
     | 'endShare'
+    | 'removeIdentitiesOf'
     | 'listMembers'
     | 'renameMember'
     | 'revokeMember'
@@ -205,6 +206,20 @@ export function registryMemberRoutes(subsystem: RegistryMemberSubsystem): readon
         ownerOnly(context, 'end a share');
         const id = shareId(context);
         return await answer(() => members.endShare(id));
+      },
+    },
+    {
+      // Remove all: the DAEMON finds every identity this code made, in the same queue as the joins that make them.
+      method: 'DELETE',
+      path: '/v1/registry-shares/:shareId/members',
+      minimum: 'operator',
+      caller: 'person',
+      capability: SHARING_USE,
+      noStore: true,
+      handle: async context => {
+        ownerOnly(context, 'remove the people a code made');
+        const id = shareId(context);
+        return await answer(() => members.removeIdentitiesOf(id));
       },
     },
     {

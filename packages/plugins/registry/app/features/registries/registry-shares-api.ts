@@ -21,6 +21,8 @@ import {
   RegistryMemberRenameRequestSchema,
   type RegistryMemberRevoked,
   RegistryMemberRevokedSchema,
+  type RegistryShareIdentitiesRemoved,
+  RegistryShareIdentitiesRemovedSchema,
   type RegistryMemberView,
   RegistryMemberViewSchema,
   type RegistryShareList,
@@ -58,6 +60,19 @@ export async function listShares(client: RegistryClient): Promise<RegistryShareL
 /** Ends a code now. A person who already joined with it stays. */
 export async function endShare(client: RegistryClient, shareId: string): Promise<RegistryShareView> {
   return await client.request(sharePath(shareId), RegistryShareViewSchema, { method: 'DELETE' });
+}
+
+/**
+ * Removes every identity ONE sharing code made. The machine finds them itself, in the order it admits joins, so a person who
+ * joined a moment ago goes too and a join still in flight is refused. Each failure is named; asking again finishes them.
+ */
+export async function removeCodeIdentities(
+  client: RegistryClient,
+  shareId: string,
+): Promise<RegistryShareIdentitiesRemoved> {
+  return await client.request(`${sharePath(shareId)}/members`, RegistryShareIdentitiesRemovedSchema, {
+    method: 'DELETE',
+  });
 }
 
 /** Every person, the registries they may read, and each of their browsers. */

@@ -219,3 +219,45 @@ describe('keyExpired', () => {
     should(removed).eql([keyId(1), keyId(2)]);
   });
 });
+
+describe('sweepMembers: an identity a sharing code made that never made a passkey', () => {
+  const abandoned = (viaShareId?: string) =>
+    storedMember(1, {
+      ...(viaShareId === undefined ? {} : { viaShareId }),
+      keys: [storedKey(1, { passkeyCount: 0, passkeyWindowEndsAt: iso(T0) })],
+    });
+
+  it('should be removed with its last browser, so a stranger cannot fill the machine with empty identities', () => {
+    // Arrange
+    const document = membersDoc(abandoned('shr_AAAAAAAAAAAAAAAAAAAAAA'), storedMember(2, { keys: [storedKey(2)] }));
+
+    // Act
+    const swept = sweepMembers(document, T0);
+
+    // Assert
+    should(swept.removed.map(entry => entry.memberId)).eql([memberId(1)]);
+    should(swept.members.members.map(member => member.memberId)).eql([memberId(2)]);
+  });
+
+  it('should leave a person the owner invited by name where they are, with no browser, as before', () => {
+    // Act
+    const swept = sweepMembers(membersDoc(abandoned()), T0);
+
+    // Assert
+    should(swept.members.members.map(member => member.memberId)).eql([memberId(1)]);
+  });
+
+  it('should keep a sharing identity that still has a browser', () => {
+    // Arrange
+    const kept = storedMember(1, {
+      viaShareId: 'shr_AAAAAAAAAAAAAAAAAAAAAA',
+      keys: [storedKey(1), storedKey(2, { passkeyCount: 0, passkeyWindowEndsAt: iso(T0) })],
+    });
+
+    // Act
+    const swept = sweepMembers(membersDoc(kept), T0);
+
+    // Assert
+    should(swept.members.members[0]?.keys.map(key => key.keyId)).eql([keyId(1)]);
+  });
+});

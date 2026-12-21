@@ -65,6 +65,7 @@ describe('RegistryMemberService.mint', () => {
       expiresAt: iso(T0 + HOUR),
       uses: { kind: 'single' },
       state: 'live',
+      used: 0,
       usedBy: [],
     });
   });

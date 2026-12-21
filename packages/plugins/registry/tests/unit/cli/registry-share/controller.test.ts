@@ -74,19 +74,23 @@ describe('ShareController.share validation', () => {
     should(sharing.calls).have.length(0);
   });
 
-  it('should need --member for --multi, since a many-person link makes its own member', async () => {
+  it('should need --member for --multi: a sharing link makes a new member for each person, named after it', async () => {
     const { controller, sharing } = build();
     await should(controller.share(['Team tools'], { to: 'Sam', expires: '1h', multi: true })).rejectedWith(
-      'a link for many people makes its own member: name it with --member',
+      'a sharing link makes a new member for each person who opens it: name the link with --member',
     );
     should(sharing.calls).have.length(0);
   });
 
   it('should refuse a missing or unknown --expires, listing the choices', async () => {
     const { controller, sharing } = build();
-    const message = 'say how long the link lives: --expires 15m|1h|3h|8h|1d';
+    const message = 'say how long the link lives: --expires 15m|1h|3h|8h|1d|7d|30d';
     await should(controller.share(['Team tools'], { member: 'Sam' })).rejectedWith(message);
     await should(controller.share(['Team tools'], { member: 'Sam', expires: '2d' })).rejectedWith(message);
+    // A sharing link may be limited by time or by people, so it says both.
+    await should(controller.share(['Team tools'], { member: 'Sam', multi: true })).rejectedWith(
+      `${message}, or how many people may use it: --cap <count>`,
+    );
     should(sharing.calls).have.length(0);
   });
 
@@ -214,10 +218,14 @@ describe('ShareController.share minting', () => {
     should(screen.text).not.containEql('can read everything');
   });
 
-  it('should mint a multi-use link with the default cap, and with a chosen one', async () => {
+  it('should mint a sharing link by time alone (with the usual cap of 50, never unlimited), by people alone, or by both', async () => {
     const first = build();
-    await first.controller.share(['Team tools'], { ...forSam, multi: true });
-    should(first.sharing.calls[0]).match({ request: { uses: { kind: 'multi', cap: 50 } } });
+    await first.controller.share(['Team tools'], { ...forSam, expires: '30d', multi: true });
+    should(first.sharing.calls[0]).match({ request: { uses: { kind: 'multi', cap: 50 }, expiresIn: '30d' } });
+    const alone = build();
+    await alone.controller.share(['Team tools'], { member: 'Sam', multi: true, cap: '25' });
+    should(alone.sharing.calls[0]).match({ request: { uses: { kind: 'multi', cap: 25 } } });
+    should((alone.sharing.calls[0] as { request: object }).request).not.have.property('expiresIn');
     const second = build();
     await second.controller.share(['Team tools'], { ...forSam, expires: '1d', multi: true, cap: '7' });
     should(second.sharing.calls[0]).match({ request: { uses: { kind: 'multi', cap: 7 }, expiresIn: '1d' } });

@@ -1204,10 +1204,10 @@ so a person can tell their passkeys apart. That name is the publisher's own text
 passkey is filed under its browser's key id, so a synced password manager never replaces one browser's
 passkey with another's.
 
-**Sharing.** The owner mints a **share**: the registries it grants, who it is for (a new person, or a
-member who already exists), how long the code works (15 minutes, 1, 3 or 8 hours, or 1 day), and single
-use (the code burns when used) or many (one member named by the share, until it expires or reaches its
-cap, at most 200). Minting needs the `sharing` capability and, from a device, a passkey proved for this
+**Sharing.** The owner mints a **share**: the registries it grants and either one person (a new person, or a
+member who already exists) with a **single-use** code that burns when used, or a **sharing code** (below) that any
+browser exchanges for an identity of its own. A code works for 15 minutes, 1, 3 or 8 hours, 1, 7 or 30 days, or, when
+it has a cap on exchanges, with no time limit. Minting needs the `sharing` capability and, from a device, a passkey proved for this
 act alone (`share-registry`), as minting a pairing code does.
 
 - **The code is shown once.** `fy_share_` and 16 random bytes (128 bits). The answer to the mint is the
@@ -1257,8 +1257,9 @@ step, the code is found, room is checked (a refusal for room leaves the code liv
 
 **Already a member?** The browser signs in first, then spends the new code inside its session. A
 single-use code is burned whatever happens next; one made for a different member, or for a new member, is
-refused and the owner is told (owner decision Q5). A multi-use code counts a use only when it adds a
-registry, so reopening a workshop link costs nothing. Q5 is enforced for a browser that signs in first; a
+refused and the owner is told (owner decision Q5). A multi-use (sharing) code spends nothing on a redeem, so
+reopening a workshop link costs nothing, and a member it was not made for is refused without telling the owner
+(below). Q5 is enforced for a browser that signs in first; a
 browser that joins instead becomes whichever member the code names, once it has proved one of that person's passkeys (or the owner marked the invite for a new passkey), which is what the code and the person allowed.
 
 **What a member can reach** is a **separate route table**, `/v1/shared/*`: their own summary, the signed
@@ -1266,11 +1267,80 @@ manifests and items of the registries they hold now, redeeming a code, registeri
 and leaving. Every request re-checks their grants, so a revoke works on the very next request. Members
 never see each other (Q14) and never share onward (Q16).
 
-**Bounds.** 128 members and 512 member keys per publisher, 200 keys per member (so one leaked multi-use
-code fills its own member, never the publisher), 64 live shares, 64 registries per share, 60 successful joins
+**Bounds.** 128 members and 512 member keys per publisher, 200 keys per member (a sharing code makes a member per exchange, so a leaked one is bounded by its cap, its
+time limit and the 60 an hour, and fills members only until the owner ends it), 64 live shares, 64 registries per share, 60 successful joins
 and redeems an hour per share, 10 failed joins a minute per peer on the direct carrier. A full publisher refuses a
 join and leaves the code live. A member key unused for 90 days is removed; the member stays. Until the sweep reaches it, such a key is already
 refused (`4403`) and opening a session never refreshes it: one predicate decides both.
+
+### Sharing mode (owner decision 2026-12-21)
+
+The owner's words: _"private we can allow sharing mode, where a one time code will allow any client to exchange for an perma
+identity with it, much like v4's design. the code can be controlled to allow X number of exchanges or time limited or
+both, and ppl who are all registered won't count against the limit."_ A **sharing code** is a share with
+`uses: { "kind": "multi", "cap"?: n }` and no person named.
+
+- **Each exchange is its own identity.** A browser that opens the link joins as a NEW member, named after the code and
+  numbered ("workshop 1", "workshop 2", the next free number if the owner already holds that name; `exchangeName`),
+  with its own browsers and passkeys, listed under the code that made it (`viaShareId` on the member). No proof is
+  asked, because nobody is being claimed. The owner can rename or remove each one alone, like any person.
+- **The limits.** A number of exchanges (`cap`, 2 to 200) and/or a time limit (15 minutes to 30 days). The mint refuses a
+  code with neither, and "no time limit" exists only on a sharing code that has a cap: the API refuses a single-use invite
+  with no time limit too, because that would be a forever invite for one named person (the app never makes one). The CLI's
+  `--multi` takes a cap of 50 when none is given, and needs `--expires` or `--cap`; it is never silently unlimited.
+- **An exchange counts when its join COMMITS.** A join that is refused or fails (a browser key already registered here, a
+  registry taken away meanwhile, a failed write of the member) spends nothing. Admission only checks that the cap has a
+  place left, counting the joins already in flight, so the cap is never passed; a place is held for up to 30 seconds or
+  until its join commits or fails, and a code whose last places are all held answers like a spent one while it stays live.
+  So a cap of 30 means at most 30 identities, and a stranger who cannot finish a join cannot use the cap up. The one thing
+  admission does count is the hourly limit (60 an hour per code), which is what limits a stranger. A join whose
+  identity could not be written after the use was saved stays counted (burn first), as a single-use code does.
+- **The counters are bounded.** A code's count stops at 1,000,000 and its history keeps the latest 50 exchanges (the whole
+  count is `used` on the share's view), so a busy code with a time limit and no cap can never write a share file the
+  schema refuses, and the lists the owner reads (the app's Members screen, `fy registry shares`) load however many people
+  exchanged it. The history is trimmed to the latest 50 on every write, and a share file holding up to 1,000 is still read
+  (and trimmed as it loads), so a share this build wrote always loads and never takes the owner's controls down. The app
+  and the CLI say how many earlier uses are not listed. A time-only code has no cap: its limits are
+  the 60 an hour, the 128 members and 512 browsers of the publisher, and its time limit or End code.
+- **A name another invitation holds is never taken.** An identity's name is the code's name and the next free number; a
+  user ID a live named invitation holds for someone who has not joined, or a join in flight holds, counts as taken. A
+  lookup of a user ID (`GET /v1/registry-members?name=`) answers the person an invitation reserved it for before a member
+  that happens to hold it.
+- **When a code stops.** A code that is spent or ended records when (`endedAt`), and the sweep forgets it 30 days after
+  THAT (or after its expiry), never from its last use: a code with no time limit can sit idle for months and still take its
+  last exchange, and ending an old code keeps it listed as ended until the normal sweep. While any code is live the agent
+  browser refuses to act on the app's pages (Never show it to an agent, docs/pairing.md), so a 30 day code or a capped code
+  with no time limit keeps agents off the app until it is spent, ended or over; spending or ending it closes that
+  interval at once, whichever act did. A new code's interval opens only once its write has succeeded, before the link is
+  returned, so a mint that fails leaves none; a failed End keeps the protection for links already issued, and a join that
+  fails writes through the same queue as a mint, so it can never switch off the guard for the code made meanwhile.
+- **Registered people do not count.** A browser that already belongs here and opens the code inside its own session
+  (`POST /v1/shared/redeem`) is recognised and spends nothing when its member either was made by this very code or
+  already holds every registry it gives. It is given nothing (a registry the owner took from it stays taken). Any
+  other member is refused (`share_other_member`), the code stays live, nothing is counted and the owner is not told:
+  a code for strangers never widens an existing person. A browser whose storage was cleared has no key to prove, so
+  it exchanges again as a new identity and counts once more.
+- **End code** (`DELETE /v1/registry-shares/:shareId`) stops new exchanges and leaves every identity it made. The owner
+  removes one identity (`DELETE /v1/registry-members/:memberId`, it does not end the code) or all of one code's
+  (`DELETE /v1/registry-shares/:shareId/members`, after one confirmation). **Remove all runs on the daemon**, in the
+  queue the joins run in: it removes every identity the code made at that moment, including one made after the list the
+  app loaded, and refuses any join of that code that was admitted but has not committed. It reports how many went and
+  each person who could not be removed, keeps going past a failure, and asking again finishes the ones that failed. A
+  person whose removal could not be saved stays listed (memory matches the disk), and the app keeps a "Try removing N
+  again" on the code from the reported failures, whatever the lists then show. It never says everything was removed
+  when something was not.
+- **An identity left with no browser** because its passkey window closed without one is removed by the sweep and frees
+  its place and its name; a person the owner invited by name stays, as before.
+- **Removed people lose access, not their copies.** When a removed person's browser is refused, its installed copies on a
+  paired machine show "The publisher ended your access. No more updates." with **Remove** (the ordinary uninstall),
+  under the Access refused panel; they keep working until removed.
+- **Kept:** the code shown once, only its SHA-256 stored, the hourly limit of 60 exchanges per code, and the passkey step-up
+  for minting.
+- **What existed before this change:** the hash-only code, expiries up to a day, single use or many, the hourly limit, the
+  passkey step-up, End code, removing one person, the Access refused panel (kept, never forgotten) and the install records
+  that stay installed. What changed: many-use no longer means one shared member, expiries 7 and 30 days and "no time
+  limit" were added, redeem by a recognised identity is free, the sweep drops empty sharing identities, and the ended-access
+  sentence with **Remove** was built. Not changed: the join wire, `join-options` and the passkey window.
 
 ### A member's name is their user ID
 
@@ -1294,12 +1364,9 @@ still the `label` of a member and the `name` of a person in a mint, so nothing a
   (`existing`), and an ID nobody holds makes a new person. The older arms stay accepted. `{ "kind": "new",
 "label" }` for an ID that is taken is refused `409 member_exists` with the `memberId` that holds it ("Someone
   here already has the user ID ‹id›. Pick another."), so a mint never makes a second person of the same ID. A
-  code for many people (a **group link**) takes only a name **nobody holds or reserves**: every browser then joins
-  that one new person. For a name that is **reserved** (an invite for it is waiting, nobody has joined) it is refused
-  `409 member_exists` with the `memberId` that holds it, because a reserved name IS the person: the second code
-  would let every stranger who held it join as them, with no passkey to prove, once the first browser had one. Use a
-  single-use code for them, or a name nobody holds. For someone **already in**, a code for many people is allowed and
-  each browser proves a passkey of the person to join (join by proof, below).
+  **sharing code** takes a name too, but it is the CODE's name, not a person's: nobody holds or reserves it, a member
+  may have the same name, and every exchange makes a new person named after it ("workshop 1", "workshop 2"; see
+  [Sharing mode](#sharing-mode-owner-decision-2026-12-21)). A sharing code can never name an existing member.
 - **A new ID is reserved.** An invite for an ID nobody holds yet holds it, as the shares themselves do (nothing
   is stored apart): the ID is held while any live share that names the person has not been used, and while a join
   with it is in flight, and lets go by itself when every invite naming them is used up, ended or expired and they
@@ -1402,12 +1469,8 @@ even though the person exists; the browser then registers its own passkey as usu
 
 #### The decisions behind it
 
-- **A group link is exempt.** A multi-use code made for a name nobody held or reserved (a workshop) has nobody to
-  prove, so every browser joins that new person as before. The mint decides this, not the join: a code for many
-  people is refused for a reserved name (above), so a multi-use code that names a new person can only be a group link.
-  It stays open even when everyone has removed that person's browsers or skipped the passkey prompt: no passkey and no
-  open window never blocks a group link. (Codes minted before this rule keep their old meaning for their lifetime, at
-  most a day.)
+- **A sharing code needs no proof.** Every exchange makes a person of its own, so there is nobody to prove, and
+  nothing a person can skip (their passkey, or an open window) closes it. It never takes the D8 mark.
 - **An existing person with no passkey and no D8 mark is blocked.** The join is refused (the code stays live) rather
   than opened by default. The owner marks the invite, or mints one that does. A second invite for a person who
   has not joined (`memberKind: 'new'`) joins freely **only while a browser of theirs is inside its passkey window**
@@ -1448,11 +1511,13 @@ SHA-256 of a code is stored.
   sweep, the stored list holds at most 500, and a mint past that is refused with a sentence.
 - **Redeem rules (owner decision Q5).** A single-use code burns before it is compared with the redeeming
   browser's member; another member, or a code made for a new member, is refused and the owner is told
-  (`registry.share.cross-member`). A multi-use code counts a use only when the redeem adds a registry, and a
-  different member's browser is refused without counting.
+  (`registry.share.cross-member`). A sharing code spends nothing on a redeem
+  (below): an identity that holds what it gives is recognised, and any other member is refused without counting or
+  telling the owner.
 - **Sweep.** Passkey-less keys are removed when their 600 s window closes and idle keys after 90 days; a timer
   adapter calls the pure sweep every minute.
 - **Owner routes**, all `sharing.use`: `POST/GET /v1/registry-shares`, `DELETE /v1/registry-shares/:shareId`,
+  `DELETE /v1/registry-shares/:shareId/members` (remove every identity a sharing code made, run on the daemon),
   `PUT|DELETE /v1/registry-shares/:shareId/new-passkey` (the D8 mark, above),
   `GET /v1/registry-members`, `PATCH|DELETE /v1/registry-members/:memberId`, and `DELETE` of one browser or one
   registry of a member. A ferret may list and nothing else. Minting needs a fresh `share-registry` passkey from a
@@ -1525,11 +1590,11 @@ means: for someone already here "**alice** already has access here (2 browsers �
 the same person: they sign in with their alice passkey."; for an ID nobody holds "New user ID. The person who opens
 this invite creates a passkey for **alice**."; for an ID with a hidden character the daemon's refusal ("A user ID
 can't contain hidden or invisible characters. Type it again.") and no invite. The app sends the typed ID as the
-member name and the daemon decides whether it is a new, an existing or a reserved person. A multi-use invite for an ID
-somebody holds or has reserved shows the daemon's 409 `member_exists` sentence ("Someone here already has the user
+member name and the daemon decides whether it is a new, an existing or a reserved person. A single-use invite for an ID
+somebody has reserved shows the daemon's 409 `member_exists` sentence ("Someone here already has the user
 ID **sam**.") plainly. **GAP:** an ID reserved by an invite nobody has used is not in the people list, so the
-sheet calls it "New user ID" and the daemon's 409 is the only thing that stops a multi-use invite for it.
-The warning "whoever opens this can read everything they can read" is shown before anything is made, for 15 minutes, 1 hour, 3 hours, 8 hours or 1 day, for one person or many (at most 200). It asks for a passkey
+sheet calls it "New user ID" and the daemon's 409 is what stops a second invite for it.
+The warning "whoever opens this can read everything they can read" is shown before anything is made, for 15 minutes, 1, 3 or 8 hours, 1, 7 or 30 days, for one person or a sharing code (the sheet's second choice, see Sharing mode). It asks for a passkey
 (act `share-registry`) and shows the link **once**: a QR drawn in the page, Copy link, a countdown and **End this code
 now**. The app keeps and logs nothing about the code. **People and codes** lists each person, titled by their
 **user ID** (the row's title is the ID itself, with no repeated "User ID" label), with their registries and browsers (remove one browser, take away a registry,

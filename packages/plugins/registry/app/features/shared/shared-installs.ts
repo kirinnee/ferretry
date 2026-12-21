@@ -90,6 +90,26 @@ export function allFromPublisher(
   );
 }
 
+/**
+ * What a paired machine installed from a publisher's REGISTRIES, one entry per install (an item on two machines is two),
+ * for the screen that says the publisher ended access. A signed-link install is not in it: it came by link, not by this access.
+ */
+export function registryCopies(all: readonly PulledInstall<InstallMachine>[]): readonly InstalledItem[] {
+  return all.flatMap(({ machine, install }) =>
+    install.provenance.source === 'registry'
+      ? [
+          {
+            registryId: install.provenance.registryId,
+            name: install.provenance.name,
+            version: install.provenance.version,
+            install,
+            machine,
+          },
+        ]
+      : [],
+  );
+}
+
 /** Item id → name, for the sentences that name an item only by its record. */
 export function itemNames(items: ReadonlyMap<string, InstalledItem>): ReadonlyMap<string, string> {
   return new Map([...items].map(([itemId, item]) => [itemId, item.name]));
