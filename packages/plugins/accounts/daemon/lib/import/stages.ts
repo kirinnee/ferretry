@@ -88,7 +88,11 @@ export function importSubject(id: ImportId, selection: Selection): `imp_${string
   return `imp_${createHash('sha256').update(text).digest('hex').slice(0, 24)}`;
 }
 
-const oneLineOf = (text: string, max: number): string => text.replaceAll(/\s+/gu, ' ').trim().slice(0, max);
+const oneLineOf = (text: string, max: number): string =>
+  text
+    .replaceAll(/[\p{Cc}\s]+/gu, ' ')
+    .trim()
+    .slice(0, max);
 
 /** One account as duplicate checks read it: its handle, its username and every host it signs in at. */
 interface Known {

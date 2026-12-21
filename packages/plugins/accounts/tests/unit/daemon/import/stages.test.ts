@@ -81,6 +81,13 @@ describe('the preview', () => {
       should(wire).not.containEql(secret);
   });
 
+  it('should show a name or username with control characters as one clean line, never fail the preview', async () => {
+    const { imports } = world();
+    const odd = [HEADER, '"Bell\u0007 and\nbreak",odd.example,"us\u0000er",pw-odd-12345,,0,0,,'].join('\n');
+    const preview = await imports.stage(odd);
+    should(preview.rows[0]).match({ name: 'Bell and break', username: 'us er' });
+  });
+
   it('should flag a login that already exists at the same host with the same username', async () => {
     const { imports, directory } = world();
     await directory.putAccount('GITHUB', { label: 'GitHub', username: 'OCTO', password: 'pw-old-password' });

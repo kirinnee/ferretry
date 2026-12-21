@@ -106,6 +106,9 @@ const present = (value: string | undefined): string | undefined => {
   return trimmed === undefined || trimmed === '' ? undefined : trimmed;
 };
 
+/** A name or username as one clean line: breaks and control characters become a space (the store keeps one-line text). */
+const oneLine = (value: string | undefined): string | undefined => present(value?.replaceAll(/[\p{Cc}\s]+/gu, ' '));
+
 /** Reads an export file's text: the format by its header, then one {@link ImportRow} per login row. */
 export function readImportFile(text: string, maxRows: number): ImportFile {
   const table = parseCsv(text);
@@ -137,8 +140,8 @@ export function readImportFile(text: string, maxRows: number): ImportFile {
     if (type !== undefined && type !== 'login') continue;
     const url = cell(index.url);
     const host = url === undefined ? undefined : loginHintSite(url);
-    const username = cell(index.username);
-    const name = cell(index.name) ?? host ?? username;
+    const username = oneLine(cell(index.username));
+    const name = oneLine(cell(index.name)) ?? host ?? username;
     if (name === undefined) continue;
     const password = cells[index.password] === '' ? undefined : cells[index.password];
     const note = cell(index.note);
