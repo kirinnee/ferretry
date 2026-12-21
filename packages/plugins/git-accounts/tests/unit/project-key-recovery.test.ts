@@ -326,6 +326,8 @@ describe('durable project key recovery', () => {
     expect(await w.service.agentSocket(A, P)).toBeUndefined();
     w.projects.value = undefined;
     await w.restart().warm();
+    // The agent itself could not start: that is the other sentence.
+    expect(w.warnings).toEqual(['git-accounts: a project key agent was not brought back at boot']);
     expect(w.live.size).toBe(0);
     expect(await w.service.agentSocket(A, P)).toBeUndefined();
   });
@@ -365,7 +367,8 @@ describe('durable project key recovery', () => {
     await w.service.reconcile();
     w.flags.signingFails = 1;
     await w.restart().warm();
-    expect(w.warnings).toEqual(['git-accounts: a project key agent was not brought back at boot']);
+    // The agent itself came back (both are live below): the warning names only the signing socket.
+    expect(w.warnings).toEqual(['git-accounts: a project key signing socket was not brought back at boot']);
     expect(w.signingStarted).toHaveLength(1);
     expect(w.live.size).toBe(2);
   });
