@@ -13,10 +13,11 @@ import { pickSignIn } from '../../../lib/sign-in-tool/pick.ts';
 import type { RegistryAuthority } from './authority.ts';
 import { npmrcText, npmTokenVariable } from './files.ts';
 import { refusedArgument } from './guard.ts';
+import { npmTransportGuard } from './transport.ts';
 
 export interface RegistryProgram {
   readonly path: string;
-  readonly args?: readonly string[];
+  readonly args: readonly string[];
   readonly searchPath: string;
   verify(): Promise<boolean>;
 }
@@ -89,6 +90,7 @@ export class RegistryRunService {
       }
       await folder.writeFile('npmrc', npmrcText(registry, npmTokenVariable(0)), 0o600);
       await folder.writeFile('global-npmrc', '', 0o600);
+      await folder.writeFile('transport.cjs', npmTransportGuard(registry), 0o600);
       if (authorization.lease.registry !== registry || !(await authorization.lease.check()))
         return refused('The registry approval changed or ended, so nothing ran.');
       const token = await this.deps.token(signIn.account).catch(() => undefined);
@@ -118,7 +120,9 @@ export class RegistryRunService {
         {
           command: [
             program.path,
-            ...(program.args ?? []),
+            '--require',
+            `${folder.path}/transport.cjs`,
+            ...program.args,
             ...args,
             '--ignore-scripts=true',
             `--registry=https://${registry}/`,

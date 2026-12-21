@@ -7,7 +7,14 @@ describe('proven npm program lookup', () => {
     daemonPath: () => '/usr/bin:/state/shims:relative',
     which: async () => found,
     stateHomeHolding: async (p: string) => (state && p.startsWith('/state') ? '/state' : undefined),
-    bindProgram: async (p: string) => ({ program: p, verify: async () => true }),
+    bindProgram: async (p: string, options: unknown) => {
+      expect(options).toEqual({ npmScript: true });
+      return {
+        program: `${p.slice(0, p.lastIndexOf('/'))}/node`,
+        args: ['/usr/lib/node_modules/npm/bin/npm-cli.js'],
+        verify: async () => true,
+      };
+    },
   });
   test('removes state-home directories and binds the canonical executable identity', async () => {
     const p = await locateProgram('npm', ports('/usr/bin/npm', true) as never);
@@ -23,6 +30,11 @@ describe('proven npm program lookup', () => {
       ports('relative'),
       ports('/state/shims/npm', true),
       { ...ports('/usr/bin/npm'), bindProgram: async () => undefined },
+      { ...ports('/usr/bin/npm'), bindProgram: async () => ({ program: '/usr/bin/npm', verify: async () => true }) },
+      {
+        ...ports('/usr/bin/npm'),
+        bindProgram: async () => ({ program: '/usr/bin/node', args: [], verify: async () => true }),
+      },
       {
         ...ports('/usr/bin/npm'),
         stateHomeHolding: async () => {

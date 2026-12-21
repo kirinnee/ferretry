@@ -76,7 +76,12 @@ function world(overrides: Partial<RegistryRunDeps> = {}) {
       reads += 1;
       return TOKEN;
     },
-    program: async () => ({ path: '/usr/bin/npm', searchPath: '/usr/bin:/bin', verify: async () => true }),
+    program: async () => ({
+      path: '/usr/bin/node',
+      args: ['/usr/lib/node_modules/npm/bin/npm-cli.js'],
+      searchPath: '/usr/bin:/bin',
+      verify: async () => true,
+    }),
     archive: async () => ARCHIVE,
     folder: async () => folder,
     use: async (_ferret, command, boundary: SecretUseBoundary) => {
@@ -141,7 +146,13 @@ describe('constrained npm account use', () => {
       }),
     });
     expect(await w.service.run('f1', run('npm', ['whoami']))).toMatchObject({ status: 'ran' });
-    expect(w.calls[0]?.command.slice(0, 3)).toEqual(['/installed/node', '/installed/npm-cli.js', 'whoami']);
+    expect(w.calls[0]?.command.slice(0, 5)).toEqual([
+      '/installed/node',
+      '--require',
+      '/scratch/run1/transport.cjs',
+      '/installed/npm-cli.js',
+      'whoami',
+    ]);
   });
 
   test('the final Vault admission refuses a lease whose destination no longer matches the request', async () => {
@@ -167,7 +178,10 @@ describe('constrained npm account use', () => {
     const answer = await w.service.run('f1', run());
     expect(answer).toMatchObject({ status: 'ran', exitCode: 0, account: 'npm publish', stdout: 'Vault-masked output' });
     expect(w.calls[0]?.command).toEqual([
-      '/usr/bin/npm',
+      '/usr/bin/node',
+      '--require',
+      '/scratch/run1/transport.cjs',
+      '/usr/lib/node_modules/npm/bin/npm-cli.js',
       'publish',
       '/scratch/run1/package.tgz',
       '--ignore-scripts=true',
@@ -183,7 +197,13 @@ describe('constrained npm account use', () => {
       NPM_TOKEN_0: TOKEN,
     });
     expect(w.files.npmrc).toContain('${NPM_TOKEN_0}');
-    expect(w.modes).toEqual({ home: 0o700, 'package.tgz': 0o600, npmrc: 0o600, 'global-npmrc': 0o600 });
+    expect(w.modes).toEqual({
+      home: 0o700,
+      'package.tgz': 0o600,
+      npmrc: 0o600,
+      'global-npmrc': 0o600,
+      'transport.cjs': 0o600,
+    });
     expect(JSON.stringify([w.files, answer, w.audits, w.calls[0]?.command])).not.toContain(TOKEN);
     expect(w.closed()).toBe(1);
   });
@@ -237,7 +257,12 @@ describe('constrained npm account use', () => {
     expect((await w.service.run('f1', run())).status).toBe('refused');
     expect(w.calls).toEqual([]);
     const v = world({
-      program: async () => ({ path: '/usr/bin/npm', searchPath: '/usr/bin', verify: async () => false }),
+      program: async () => ({
+        path: '/usr/bin/node',
+        args: ['/usr/lib/node_modules/npm/bin/npm-cli.js'],
+        searchPath: '/usr/bin',
+        verify: async () => false,
+      }),
     });
     expect((await v.service.run('f1', run())).status).toBe('refused');
     expect(v.calls).toEqual([]);

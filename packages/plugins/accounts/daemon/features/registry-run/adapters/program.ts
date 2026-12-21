@@ -22,14 +22,20 @@ export async function locateProgram(name: string, ports: ProgramPorts): Promise<
     if (found === undefined || !found.startsWith('/') || (await ports.stateHomeHolding(found)) !== undefined)
       return undefined;
     const bound = await ports.bindProgram(found, { npmScript: true });
-    if (bound === undefined || (await ports.stateHomeHolding(bound.program)) !== undefined) return undefined;
-    for (const arg of bound.args ?? []) {
+    if (
+      bound === undefined ||
+      !bound.program.endsWith('/node') ||
+      bound.args?.length !== 1 ||
+      (await ports.stateHomeHolding(bound.program)) !== undefined
+    )
+      return undefined;
+    for (const arg of bound.args) {
       if (!arg.startsWith('/') || (await ports.stateHomeHolding(arg)) !== undefined) return undefined;
     }
     const home = bound.program.slice(0, bound.program.lastIndexOf('/')) || '/';
     return {
       path: bound.program,
-      ...(bound.args === undefined ? {} : { args: bound.args }),
+      args: bound.args,
       searchPath: (folders.includes(home) ? folders : [home, ...folders]).join(':'),
       verify: async () => await bound.verify(),
     };

@@ -195,7 +195,7 @@ beforeAll(async () => {
       tokenReads++;
       return TOKEN;
     },
-    program: async () => ({ path: npm, searchPath: path, verify: async () => true }),
+    program: async () => ({ path: Bun.which('node')!, args: [npm], searchPath: path, verify: async () => true }),
     archive: async absolute => new Uint8Array(await readFile(absolute)),
     folder: async () => {
       const folder = await mkdtemp(join(root, 'run-'));

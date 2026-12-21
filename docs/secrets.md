@@ -3248,6 +3248,13 @@ environment, and captures bounded output. This constrained child gets no daemon 
 For a standard Node/npm installation (`bin/npm` links to `lib/node_modules/npm/bin/npm-cli.js`), the kernel binds both
 the canonical script and the same installation's Node runtime. Vault preserves that executable identity through spawn;
 the script's `/usr/bin/env` shebang never selects another Node from PATH. Other script layouts fail closed.
+This bundled-script binding is opt-in for the registry runner. A general program-limited Vault use never accepts its
+Node runtime as a plain Node match while dropping the fixed npm entry point.
+
+**Transport.** Before reading the token, the daemon writes a `0600` transport preload in the isolated run folder and
+passes it as Node's own `--require` argument before the pinned npm entry point. Failure to load it stops Node before npm
+runs. It refuses every 300–399 response before npm can follow it, and every credential-phase request outside the exact
+approved HTTPS origin (scheme, host and port), with a clear refusal sentence. Use the final registry address directly.
 
 **Revocation.** The approval is checked again after preparation, after Vault opens its mask source and after program
 lookup, immediately before spawn. A synchronous final check makes a revoke or ferret stop win over an asynchronous
@@ -3265,6 +3272,8 @@ No token, child environment or internal exception is included.
 
 **Declared gaps.**
 
+- The preload guards the Node `http`/`https` request layer used by the installed npm transport. If npm moves to another
+  transport, that new layer needs its own enforced boundary and installed-CLI proof before credential use is supported.
 - **docker credential helper: needs a peer-attested helper channel**. A readable environment nonce and a live Docker PID
   do not authenticate its helper. Before enabling Docker, bind delivery to the exact helper process on a daemon-owned
   private channel; pin an owner-approved local Engine with a command/option allowlist; check scope and revocation again
