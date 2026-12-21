@@ -12,23 +12,36 @@ const base = { q: 'relay', state: 'all' as const };
 const AT = Date.parse('2026-10-30T10:00:00.000Z');
 
 describe('the search query', () => {
-  test('reads the old spellings: open is state open, task and agenda are the kinds card and ask', () => {
+  test('reads the old spellings: open is state open, task is the kind card; ask is every ask', () => {
     expect(parse({ q: 'x', open: true })).toMatchObject({
       success: true,
       data: { state: 'open', offset: 0, limit: 20 },
     });
     expect(parse({ q: 'x' })).toMatchObject({ success: true, data: { state: 'all' } });
-    expect(parse({ q: 'x', kind: 'agenda', state: 'closed' })).toMatchObject({
+    expect(parse({ q: 'x', kind: 'ask', state: 'closed' })).toMatchObject({
       success: true,
       data: { kind: 'ask', state: 'closed' },
     });
+    expect(parse({ q: 'x', kind: 'ask' }).data).not.toHaveProperty('askKind');
     expect(parse({ q: 'x', kind: 'task' })).toMatchObject({ success: true, data: { kind: 'card' } });
     expect(parse({ q: 'x', open: true, state: 'open' })).toMatchObject({ success: true, data: { state: 'open' } });
     expect(parse({ q: 'x', open: false, state: 'closed' })).toMatchObject({ success: true, data: { state: 'closed' } });
   });
 
-  test('refuses a kind that does not exist today, and a state that contradicts open', () => {
-    expect(parse({ q: 'x', kind: 'topic' }).success).toBe(false);
+  test('reads topic and agenda as the asks of that kind of their own row (E22b), and a cursor belongs to its kind', () => {
+    expect(parse({ q: 'x', kind: 'topic' })).toMatchObject({ success: true, data: { kind: 'ask', askKind: 'topic' } });
+    expect(parse({ q: 'x', kind: 'agenda' })).toMatchObject({
+      success: true,
+      data: { kind: 'ask', askKind: 'agenda' },
+    });
+    const cursor = workSearchCursor({ q: 'x', kind: 'ask', askKind: 'topic', state: 'all' }, 20, AT);
+    expect(parse({ q: 'x', kind: 'topic', cursor })).toMatchObject({ success: true, data: { offset: 20 } });
+    expect(parse({ q: 'x', kind: 'agenda', cursor }).success).toBe(false);
+    expect(parse({ q: 'x', kind: 'ask', cursor }).success).toBe(false);
+  });
+
+  test('refuses a kind that does not exist, and a state that contradicts open', () => {
+    expect(parse({ q: 'x', kind: 'notice' }).success).toBe(false);
     expect(parse({ q: 'x', open: true, state: 'closed' }).success).toBe(false);
     expect(parse({ q: 'x', state: 'half' }).success).toBe(false);
   });

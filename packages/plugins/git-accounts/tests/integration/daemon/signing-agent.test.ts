@@ -332,6 +332,9 @@ describe.skipIf(MISSING.length > 0)(
       const key = `${dir}/key`;
       expect((await run([SSH_KEYGEN as string, '-q', '-t', 'ed25519', '-N', '', '-f', key], {})).code).toBe(0);
       expect((await run([SSH_ADD as string, key], { SSH_AUTH_SOCK: real })).code).toBe(0);
+      // The agent holds the key now. Without the private file, ssh-keygen has nothing to fall back to, so a signature can only
+      // have come through the proxy (only `key.pub`, which names the key to ask for, stays).
+      rmSync(key);
       const sig = `${dir}/pk.sig`;
       const listener = await listenSigningAgent(sig, upstreamAt(real));
       cleanup.push(() => void listener.stop());

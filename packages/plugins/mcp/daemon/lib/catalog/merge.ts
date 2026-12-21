@@ -19,6 +19,7 @@
  * repository's `[mcp_servers.<name>]` table into any server of the same name key by key and nobody approves the keys it adds
  * (measured, codex-cli 0.170.0), so every other entry under that name is hidden and the name stays blocked.
  */
+import { mcpServerAddress } from '@ferretry/std';
 import { sha256Hex, type McpItem, type McpOrigin } from '../../../contract/index.ts';
 import type { McpDeclaration } from '../inventory/declarations.ts';
 import type { RepoServer } from './repo-servers.ts';
@@ -69,17 +70,6 @@ export const CODEX_MERGE_REASON =
 export const switchKey = (layer: CatalogLayer, repo: string | undefined, name: string): string =>
   layer === 'repo' ? `repo/${repo ?? ''}/${name}` : `${layer}/${name}`;
 
-/** The address with no fragment and no trailing slash: two spellings of one address are one. */
-function addressOf(url: string): string {
-  try {
-    const parsed = new URL(url);
-    parsed.hash = '';
-    return parsed.href.replace(/\/+$/u, '');
-  } catch {
-    return url;
-  }
-}
-
 /** What makes two servers the same server: the address, or the command with its arguments. */
 export const sameServerKey = (server: {
   readonly url?: string | undefined;
@@ -87,7 +77,7 @@ export const sameServerKey = (server: {
   readonly args?: readonly string[] | undefined;
 }): string =>
   server.url !== undefined
-    ? `url:${addressOf(server.url)}`
+    ? `url:${URL.canParse(server.url) ? mcpServerAddress(server.url) : server.url}`
     : `cmd:${[server.command ?? '', ...(server.args ?? [])].join('\u0000')}`;
 
 const declarationKey = (declaration: McpDeclaration): string =>

@@ -708,3 +708,20 @@ int rename(const char *from, const char *to) { return paused_rename(from, to); }
     expect((await w.listing()).worktrees.find(row => row.path === w.target)?.tracked).toBe('adopted');
   });
 });
+
+test('a retained-trash row cannot be offered or confirmed as a linked-checkout move', async () => {
+  const w = await fixture('project-move-retained-trash');
+  const offer = await w.offer();
+  changeRecord(w, row => ({
+    ...row,
+    trash: {
+      phase: 'held',
+      trashedAt: T0,
+      head: row.initialHead,
+      identity: { checkout: '1:2', gitDirectory: '1:3', commonDirectory: '1:4' },
+    },
+  }));
+  expect((await w.offer()).reason).toMatch(/trash/i);
+  expect((await w.apply(offer)).status).toBe(409);
+  expect(await w.io!.fileSystem.type(w.target)).toBe('directory');
+});

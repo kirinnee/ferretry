@@ -39,6 +39,8 @@ export const mayUseSecret = (needer: Needer, name: string): boolean => allowedSe
  * whole (MCP's OAuth access tokens, in today's exact shape). A plugin that declares none mints none.
  */
 export const isMintedSecret = (needer: Needer, name: string): boolean =>
+  // A colon only ever spells a project's or a ferret's key: a loose pattern can never mint or overwrite one.
+  !name.includes(':') &&
   (needer.permissions.mintedSecrets ?? []).some(source => new RegExp(`^(?:${source})$`, 'u').test(name));
 
 /**

@@ -7,8 +7,9 @@ import {
   type WorkBlock,
   type WorkDispatchTaker,
 } from '../../contract/index.ts';
+import type { HandOver } from '../../daemon/lib/work/intent.ts';
 import { workPlanner, type WorkDispatchNeeds, type WorkPlannerNeeds } from '../../daemon/work-wiring.ts';
-import { lanes, MACHINE, PROJECT } from './board.ts';
+import { MACHINE } from './board.ts';
 import { type BoardDbRig, boardDbRig } from './board-db-rig.ts';
 import { TOPIC, workTask } from './work.ts';
 import { triage } from '../unit/work/fixtures.ts';
@@ -65,6 +66,20 @@ export const roster = (initial: string[] = ['lead'], onStop: (ferret: string) =>
       live.add(id);
       return { ok: true, value: id };
     },
+    reservationOf: async (key: string) => {
+      const ferret = minted.get(key);
+      return ferret === undefined
+        ? undefined
+        : { requestId: key, ferret, state: live.has(ferret) ? 'launched' : 'gone' };
+    },
+    reservationsWith: async (prefix: string) =>
+      [...minted]
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([key, ferret]) => ({
+          requestId: key,
+          ferret,
+          state: live.has(ferret) ? ('launched' as const) : ('gone' as const),
+        })),
     stop: async (ferret: string) => {
       calls.stops.push(ferret);
       live.delete(ferret);
@@ -84,6 +99,16 @@ export const roster = (initial: string[] = ['lead'], onStop: (ferret: string) =>
 export const world = async (tasks: readonly Task[], config: unknown = {}, ferrets = roster()) => {
   clock.now = LATER;
   const told: { ferret: string; message: string }[] = [];
+  /** The Mailbox, as a ledger that delivers at once: the hand-overs it was given, by their key (one key is one message). */
+  const handed: { ferret: string; message: string; key: string }[] = [];
+  const handOver: HandOver = {
+    record: async (_ferret, key) => ({ fate: handed.some(each => each.key === key) ? 'delivered' : 'none' }),
+    send: async (ferret, message, key) => {
+      if (!handed.some(each => each.key === key)) handed.push({ ferret, message, key });
+      return { fate: 'delivered' };
+    },
+    retrySend: async () => ({ fate: 'delivered' }),
+  };
   /** Who runs rounds (the round-roles sources) and who takes a make task's orders: a test fills them. */
   const sources: RoundRolesSource[] = [];
   const takers: WorkDispatchTaker[] = [];
@@ -97,8 +122,6 @@ export const world = async (tasks: readonly Task[], config: unknown = {}, ferret
       events: { publish: () => undefined },
     } as never,
     store,
-    service: { laneSetsFor: async () => new Map([[PROJECT, lanes(PROJECT)]]) } as never,
-    obligations: { openAll: async () => new Map() },
     ferrets: ferrets.ferrets as never,
     machineId: () => MACHINE,
     config: (): BoardConfig => BoardConfigSchema.parse({ work: { dispatch: 'on', ...(config as object) } }),
@@ -111,10 +134,11 @@ export const world = async (tasks: readonly Task[], config: unknown = {}, ferret
     ferrets: ferrets.ferrets as never,
     focus: async () => undefined,
     tell: async (ferret, message) => void told.push({ ferret, message }),
+    handOver,
     takers: () => takers,
     bin: 'fy',
   };
-  return { rig, ferrets, needs, dispatch, sources, takers, told, planner: workPlanner(needs(), dispatch) };
+  return { rig, ferrets, needs, dispatch, sources, takers, told, handed, planner: workPlanner(needs(), dispatch) };
 };
 
 export const stored = async (rig: BoardDbRig, id: string): Promise<Task | undefined> =>

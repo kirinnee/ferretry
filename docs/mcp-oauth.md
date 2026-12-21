@@ -87,6 +87,9 @@ then deletes every token, client secret and record the sign-in left.
   AND the server's canonical address. Change a component's `url` — by hand, in the PWA, or by importing
   a same-named component — and the runtime names a secret the store does not hold: the launch is
   **refused**, nothing is sent, and the component reads **Needs sign-in**.
+  The canonical address has a lower-case scheme and host, no default port and no `#…`; the path and query are exact,
+  so `…/mcp` and `…/mcp/` are two servers, each with its own sign-in (`mcpServerAddress` in `packages/std`, the one
+  comparison every part uses). Adding one when the other is already added says so in one line first.
 - **A code from one provider finishing a flow with another (the mix-up attack).** Every authorization
   server gets its own callback address — a path on the PWA, a port on loopback — and `iss` is required whenever the provider advertises
   `authorization_response_iss_parameter_supported` (RFC 9207). See [the callback rules](#the-rules-a-pasted-or-delivered-address-must-pass).
@@ -149,7 +152,7 @@ The PWA sends its callback base, `<PWA origin>/oauth/mcp-callback`, when it star
 daemon appends one segment naming the authorization server — the first 16 hex digits of SHA-256 of its
 issuer (`mcpOAuthRedirectPath`) — so the redirect for the hosted PWA looks like
 `https://ferretry.pages.dev/oauth/mcp-callback/3f1a…`. Every path under the base is the same tiny
-static page (`packages/pwa/public/oauth/`, rewritten by `/oauth/mcp-callback/*` in `_redirects`), not
+static page (`packages/app/public/oauth/mcp-callback/index.html`, rewritten by `/oauth/mcp-callback/*` in `_redirects`), not
 the app: it does not need the daemon, the pairing store or a service worker to do its job, and it
 holds the code for no longer than it takes to hand it on.
 
@@ -179,6 +182,33 @@ defence needs (the PWA address carries a per-provider path instead). The sheet s
 page will fail to load. Copy its address and paste it here."_ A person can also ask for this mode from
 the sheet when the provider's own page rejects the redirect. Nothing listens on that address; the
 browser's failed page is the point.
+
+**The rewrite target is the directory, never the `.html` file.** Cloudflare Pages answers a `200` rewrite to
+`/oauth/mcp-callback.html` with its pretty-URL `308 → /oauth/mcp-callback?…`, which keeps the query but drops the
+per-provider segment, so every address the page handed over failed the path check. Measured on the hosted PWA on
+2026-12-20 and under `wrangler pages dev`; the directory (`/oauth/mcp-callback/`, the `/app/` spelling) answers `200`
+with the path intact, and `packages/app/tests/unit/release/mcp-callback-route.test.ts` pins it.
+
+**A byte-identical copy stays at `public/oauth/mcp-callback.html` through the upgrade.** The release keeper installs a
+new manifest independently of worker activation, so a worker still controlling an open tab can run the OLD rewrite
+(`→ /oauth/mcp-callback.html`) against the NEW file list. Without that file the lookup falls through to the landing
+page and a valid callback never reaches the tab. Both files are listed in the signed manifest; the same test runs the old
+and the new rules against the real file list. Delete the copy (and that test block) once no worker with the old rules can
+remain. The copy is never the rewrite target, so Pages still answers the issuer path `200` from the directory.
+
+**Supabase-backed servers (measured with Mobbin, 2026-12-20).** Supabase's OAuth 2.1 server registers a public
+client with our per-provider PWA address unchanged (`201`) and answers the authorize request with a `302` to the
+APP's own consent page on the server's site (`https://<site>/oauth/consent?authorization_id=…`), not to a login of
+its own; that page is what returns to our address once the person approves (not measured: no login was made). It advertises no
+`authorization_response_iss_parameter_supported`, so `iss` is checked only when sent. A person who copies the
+consent or login page instead is told whose page it is and to finish there — but ONLY when that page is on an origin the flow
+itself knows (the authorization server's authorize and issuer origins, and the MCP server's own origin), matched exactly
+on scheme, host and port and named from the flow's own value; no suffix guessing, so two sites under `co.uk` are never one
+site. Any other address gets the generic refusal, which echoes nothing of what was pasted. A provider that answers
+`unauthorized_client` is named: in the app-address way the sentence points at **Use the paste method instead**; in the
+paste way, which has no such button, it says the provider refuses an address on this computer too. The hosted callback
+page hands the tab this error code (and the other two the daemon has a sentence for, never any other value) so the sheet
+shows that sentence on an ordinary return.
 
 ## When a provider will not register Ferretry
 
@@ -467,8 +497,11 @@ it as the plain address it is. The credential is 32 random bytes, **minted per f
 token and opens nothing but that wrapper, and is revoked when the ferret ends (a stopped ferret that starts again is
 given a new one).
 
-**What the wrapper does.** It is its own process (`fyd --plugin-child mcp-wrapper`, a declared worker of this plugin,
-started through the kernel's spawn port), **outside the daemon's loop**. A call to `/w/<credential>` is accepted only for
+**What the wrapper does.** It is its own process (`fyd --plugin-child mcp-wrapper`, a declared worker of this plugin), **outside the daemon's loop**,
+started **in this machine's Tail host** when it is up (a child of the host, which ends it when the host ends) and otherwise by
+the daemon's own launcher through the kernel's spawn port. The daemon chooses at every start; a wrapper lives out its life where it
+started, and a host that goes away has exited every wrapper it started, so the lane's own restart rule starts the next one on the
+fallback. A call to `/w/<credential>` is accepted only for
 a credential the daemon granted (kept as SHA-256 digests and looked up by digest); it is sent to the server's own address
 with `Authorization: Bearer <token>`. Only MCP's transport headers (`accept`, `content-type`, `mcp-session-id`,
 `mcp-protocol-version`, `last-event-id`, `user-agent`) cross, so a ferret cannot choose its own `Authorization`. A
@@ -498,13 +531,23 @@ and the daemon remembers it, so a restarted wrapper keeps the address a ferret a
 ferret dials when it is not the one the wrapper binds). The link from ferret to wrapper is a network address from the first
 day, so a ferret on another machine can reach a wrapper on this one; choosing a host beyond loopback is a loosening and is
 held for the owner like any other (the credential in the address is then the only gate, so it should travel over a network
-you trust). Moving wrappers into the Ferret-tail later changes where they run, not how a ferret calls them.
+you trust). The wrappers now run in the Tail host; that changed where they run, not how a ferret calls them.
 
 **Supervision.** The daemon restarts a wrapper that stops, a second after it stops and on the same port. **Three stops in
 ten minutes park it**: nothing more is started, the server's row reads **Wrapper stopped** with the reason (`wrapper` on the
 sign-in connection, `GET /v1/mcp/auth`), and the server is left out of new launches rather than ever being written with a
 token instead. Signing in to the server again tries once more. A wrapper that does not say it is listening within 10 s is
-stopped and counts as one of the three. A wrapper leaves by itself when its stdin closes, so it cannot outlive the daemon.
+stopped and counts as one of the three. A wrapper leaves by itself when its stdin closes, so it cannot outlive the daemon or its host.
+
+**Ending a wrapper.** A sign-out does not tell the wrapper to forget its token: it **ends** the wrapper (kills it and waits until it is
+gone), then starts a new one on the same port with no token, which answers "sign in again". A token the daemon was fetching for the old
+sign-in when the sign-out happened is dropped. The sign-out answer is not given while the old wrapper may still hold a usable token: if it
+cannot be confirmed gone within 5 s the answer says so and the ending is retried until it is. A kill is never taken for an exit: a
+launcher's `exited` settles with a real exit code when the process is gone (in the Tail host, the host's own word or the host going
+away), so a replacement does not start beside the old wrapper. A ferret that asks for an address while the old wrapper is being ended
+waits for the end. **The one exception, as it is:** a Tail host that does not answer within 5 s settles `exited` with `'unconfirmed'`
+("I do not know"), which a sign-out answers as not confirmed, and the new wrapper then starts at once, possibly **beside a hung old
+one** (the host is told again and again to end it; a host that hangs is ended by its missing beats, and its wrappers with it).
 
 **What this does not cover — declared.**
 
@@ -515,8 +558,9 @@ stopped and counts as one of the three. A wrapper leaves by itself when its stdi
 - **A daemon restart** starts new wrappers, with new credentials and, unless `port` is set, new ports. A ferret that was
   already running keeps the old address and has to be restarted to reach its wrapped servers. (Setting `port` keeps the
   address; the credentials are not persisted.)
-- **A daemon run from source** cannot start a wrapper (the spawn guard allows `$daemon` only as `--plugin-child`, which a
-  compiled `fyd` runs): the wrapper parks and says so. The same limit as the voice host.
+- **A daemon run from source** cannot start a wrapper through its own launcher (the spawn guard allows `$daemon` only as
+  `--plugin-child`, which a compiled `fyd` runs): that wrapper parks and says so. In the Tail host a wrapper started from source runs the
+  module by path, with the host's own executable: trust is whoever can replace that executable, as for the daemon. The same limit as the voice host.
 - **The wrapper's network reach** is the one server it was told. It is a child of the daemon, so the kernel's network
   permission does not see its calls; what bounds it is that the daemon only ever gives it a signed-in server's own address.
 - **Anything that can read the wrapper's memory or its stdin pipe** (the same user, `ptrace`) can read the token, as it could

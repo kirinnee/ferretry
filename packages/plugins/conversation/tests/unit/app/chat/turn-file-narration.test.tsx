@@ -5,11 +5,11 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { queuedMessageInstruction, turnFileInstruction } from '@ferretry/core-mailbox/contract';
 import { type Mounted, mount } from '@ferretry/app/testing';
-import { transcriptEntriesFromLog } from '../../../../app/chat/chat-refresh.ts';
+import { conversationEntries, type ChatLogRow } from '../../../../app/chat/conversation-rows.ts';
+import { logRow } from '../../../support/chat-log-rows.ts';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import { isTurnFileNarration } from '../../../../app/chat/turn-file-narration.ts';
 
-const NOW = Date.UTC(2026, 9, 18, 12, 0, 0);
 const TURN = '/home/user/.ferretry/state/sessions/s1/turns/turn-001.md';
 const QUEUED = '/home/user/.ferretry/state/sessions/s1/channel/queued-send-1.md';
 
@@ -40,130 +40,97 @@ describe('isTurnFileNarration', () => {
   });
 });
 
-const rows = (log: string) => transcriptEntriesFromLog(log, NOW).map(entry => [entry.kind, entry.text]);
-
 let mounted: Mounted | null = null;
 afterEach(async () => {
   await mounted?.unmount();
   mounted = null;
 });
+const pointer = logRow(1, 'user', turnFileInstruction(TURN));
+const assistant = (seq: number, text: string) => logRow(seq, 'assistant-text', text);
+const call = (name: string, input: unknown) =>
+  logRow(2, 'tool-call', JSON.stringify(input), { tool: { name, id: 'read' } });
+const result = logRow(3, 'tool-result', '# Task', { tool: { name: '', id: 'read' } });
+const rows = (...after: ChatLogRow[]) => conversationEntries([pointer, ...after]);
 
 describe('the first words after a turn-file pointer', () => {
-  const pointer = `[10:00:00] user/message: ${turnFileInstruction(TURN)}`;
-
-  test('are left out when they only say the file is being read', () => {
-    const entries = transcriptEntriesFromLog(
-      `${pointer}\n[10:00:01] assistant/message: I'll read the turn file first.\n[10:00:02] assistant/message: Fixed.`,
-      NOW,
+  test('only the opening narration is left out', () => {
+    const entries = rows(assistant(2, "I'll read the turn file first."), assistant(3, 'Fixed.'));
+    expect(entries.map(entry => entry.kind)).toEqual(['user', 'assistant']);
+    expect(entries[1]?.text).toBe('Fixed.');
+  });
+  test('the pointer read and its narration are left out, retaining the answer', () => {
+    const entries = rows(
+      call('Read', { file_path: TURN }),
+      result,
+      assistant(4, 'Let me read the task file.'),
+      assistant(5, 'Fixed.'),
     );
     expect(entries.map(entry => entry.kind)).toEqual(['user', 'assistant']);
     expect(entries[1]?.text).toBe('Fixed.');
   });
-
-  test('are left out when the file read comes first (that read is never a row)', () => {
-    const entries = transcriptEntriesFromLog(
-      `${pointer}\n[10:00:01] assistant/tool-call: Read({"file_path":"${TURN}"})\n[10:00:01] tool/tool-result: # Task\n[10:00:02] assistant/message: Let me read the task file.\n[10:00:03] assistant/message: Fixed.`,
-      NOW,
-    );
-    expect(entries.map(entry => entry.kind)).toEqual(['user', 'assistant']);
-  });
-
-  test('are left out after a queued-message pointer too', () => {
-    const entries = transcriptEntriesFromLog(
-      `[10:00:00] user/message: ${queuedMessageInstruction(QUEUED)}\n[10:00:01] assistant/message: I will read the task file first.`,
-      NOW,
-    );
+  test('a queued-message pointer follows the same rule', () => {
+    const entries = conversationEntries([
+      logRow(1, 'user', queuedMessageInstruction(QUEUED)),
+      assistant(2, 'I will read the task file first.'),
+    ]);
     expect(entries.map(entry => entry.kind)).toEqual(['user']);
   });
-
-  test('stay when they say anything more', () => {
-    expect(rows(`${pointer}\n[10:00:01] assistant/message: I'll read the file and then fix the login bug.`)).toEqual([
-      ['user', turnFileInstruction(TURN)],
-      ['assistant', "I'll read the file and then fix the login bug."],
+  test('words that say more, or narration after the opening answer, stay', () => {
+    expect(rows(assistant(2, "I'll read the file and then fix the login bug.")).map(entry => entry.text)).toEqual([
+      turnFileInstruction(TURN),
+      "I'll read the file and then fix the login bug.",
+    ]);
+    expect(
+      rows(assistant(2, 'Starting.'), assistant(3, "I'll read the turn file first.")).map(entry => entry.kind),
+    ).toEqual(['user', 'assistant', 'assistant']);
+    expect(
+      conversationEntries([logRow(1, 'user', 'fix it'), assistant(2, "I'll read the turn file first.")]).map(
+        entry => entry.kind,
+      ),
+    ).toEqual(['user', 'assistant']);
+  });
+  test.each([
+    ['Bash', { command: 'ls' }],
+    ['Bash', { command: `cat ${TURN} && git status` }],
+    ['Bash', { command: `cat /work/README.md ${TURN}` }],
+    ['Read', { file_path: '/home/user/.ferretry/state/sessions/s1/turns/turn-002.md' }],
+  ])('a different operation stays visible (%s)', (name, input) => {
+    expect(rows(call(name, input), assistant(3, "I'll read the instructions file.")).map(entry => entry.kind)).toEqual([
+      'user',
+      'tool',
+      'assistant',
     ]);
   });
-
-  test('stay when the same line is not right after a pointer', () => {
-    const entries = transcriptEntriesFromLog(
-      `${pointer}\n[10:00:01] assistant/message: Starting.\n[10:00:02] assistant/message: I'll read the turn file first.`,
-      NOW,
-    );
-    expect(entries.map(entry => entry.kind)).toEqual(['user', 'assistant', 'assistant']);
-    const later = transcriptEntriesFromLog(
-      `[10:00:00] user/message: fix it\n[10:00:01] assistant/message: I'll read the turn file first.`,
-      NOW,
-    );
-    expect(later.map(entry => entry.kind)).toEqual(['user', 'assistant']);
+  test('a plain pointer-file read through direnv and its narration stay hidden', () => {
+    expect(
+      rows(
+        call('Bash', { command: `direnv exec . cat ${TURN}` }),
+        assistant(3, "I'll read the instructions file."),
+      ).map(entry => entry.kind),
+    ).toEqual(['user']);
   });
-
-  test('stay after some other tool call', () => {
-    const entries = transcriptEntriesFromLog(
-      `${pointer}\n[10:00:01] assistant/tool-call: Bash({"command":"ls"})\n[10:00:02] assistant/message: I'll read the turn file first.`,
-      NOW,
+  test('the next turn does not inherit the pointer narration rule', () => {
+    const entries = rows(
+      call('Read', { file_path: TURN }),
+      result,
+      logRow(4, 'turn', 'completed'),
+      logRow(5, 'turn', 'started'),
+      assistant(6, "I'll read the instructions file."),
     );
-    expect(entries.map(entry => entry.kind)).toEqual(['user', 'tool', 'assistant']);
-  });
-
-  test('stay after a command that only starts with a read of the pointer file', () => {
-    const entries = transcriptEntriesFromLog(
-      `${pointer}\n[10:00:01] assistant/tool-call: Bash({"command":"cat ${TURN} && git status"})\n[10:00:02] assistant/message: Let me check the task file now.`,
-      NOW,
-    );
-    expect(entries.map(entry => entry.kind)).toEqual(['user', 'tool', 'assistant']);
-  });
-
-  test('stay after a read that also reads another file', () => {
-    const entries = transcriptEntriesFromLog(
-      `${pointer}\n[10:00:01] assistant/tool-call: Bash({"command":"cat /work/README.md ${TURN}"})\n[10:00:02] assistant/message: I'll read the instructions file.`,
-      NOW,
-    );
-    expect(entries.map(entry => entry.kind)).toEqual(['user', 'tool', 'assistant']);
-  });
-
-  test('stay hidden after a plain read of the pointer file run through direnv', () => {
-    const entries = transcriptEntriesFromLog(
-      `${pointer}\n[10:00:01] assistant/tool-call: Bash({"command":"direnv exec . cat ${TURN}"})\n[10:00:02] assistant/message: I'll read the instructions file.`,
-      NOW,
-    );
-    expect(entries.map(entry => entry.kind)).toEqual(['user']);
-  });
-
-  test('stay after a read of some other handoff-shaped file', () => {
-    const other = '/home/user/.ferretry/state/sessions/s1/turns/turn-002.md';
-    const entries = transcriptEntriesFromLog(
-      `${pointer}\n[10:00:01] assistant/tool-call: Read({"file_path":"${other}"})\n[10:00:02] assistant/message: Let me check the task file now.`,
-      NOW,
-    );
-    expect(entries.map(entry => entry.kind)).toEqual(['user', 'tool', 'assistant']);
-  });
-
-  test('stay in the next turn, even right after a turn marker', () => {
-    const entries = transcriptEntriesFromLog(
-      [
-        pointer,
-        `[10:00:01] assistant/tool-call: Read({"file_path":"${TURN}"})`,
-        '[10:00:01] tool/tool-result: # Task',
-        '[10:00:02] system/turn: completed',
-        '[10:00:03] system/turn: started',
-        "[10:00:04] assistant/message: I'll read the instructions file.",
-      ].join('\n'),
-      NOW,
-    );
-    // The pointer's own read is never a row, so what is left is the user's pointer and the shown line.
     expect(entries.map(entry => [entry.kind, entry.text])).toEqual([
       ['user', turnFileInstruction(TURN)],
       ['assistant', "I'll read the instructions file."],
     ]);
   });
-
-  test('are not drawn by the chat', async () => {
-    const entries = transcriptEntriesFromLog(
-      `${pointer}\n[10:00:01] assistant/message: I'll read the turn file first.\n[10:00:02] assistant/message: Fixed the login bug.`,
-      NOW,
+  test('the chat draws the answer and not the opening narration', async () => {
+    mounted = await mount(
+      <Transcript
+        daemonId="daemon-a"
+        sessionId="s1"
+        entries={rows(assistant(2, "I'll read the turn file first."), assistant(3, 'Fixed the login bug.'))}
+      />,
     );
-    mounted = await mount(<Transcript daemonId="daemon-a" entries={entries} sessionId="s1" turnStartedAt={null} />);
-    const text = mounted.container.textContent ?? '';
-    expect(text).toContain('Fixed the login bug.');
-    expect(text).not.toContain('read the turn file');
+    expect(mounted.container.textContent).toContain('Fixed the login bug.');
+    expect(mounted.container.textContent).not.toContain('read the turn file');
   });
 });

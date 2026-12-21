@@ -202,10 +202,18 @@ const siteClear = (facts: BrowserLoginFacts, ask: LoginRecoveryAsk): boolean =>
 function noteStep(order: BrowserSeenStep[], reading: BrowserLoginFacts['step'], origin: string): void {
   if (reading === undefined || reading.kind === 'unknown') return;
   const asks = reading.kind === 'consent' ? reading.asks : undefined;
+  const limits = reading.kind === 'password' || reading.kind === 'login' ? reading.limits : undefined;
+  const step = {
+    origin,
+    kind: reading.kind,
+    ...(asks === undefined ? {} : { asks }),
+    ...(limits === undefined ? {} : { limits }),
+  };
   const at = order.findIndex(each => each.origin === origin && each.kind === reading.kind);
-  if (at === -1) order.push({ origin, kind: reading.kind, ...(asks === undefined ? {} : { asks }) });
+  if (at === -1) order.push(step);
   else if (asks !== undefined)
     order[at] = { origin, kind: reading.kind, asks: [...new Set([...(order[at]?.asks ?? []), ...asks])] };
+  else if (limits !== undefined) order[at] = step;
 }
 
 /** What the page shows now, so a step that changed nothing can be told from one the page has not answered yet. */

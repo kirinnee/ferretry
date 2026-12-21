@@ -23,8 +23,22 @@ pane, approvals and the queue.
 A pane draft is a masked capture of the ferret's pane (`Runner.replyPane`: the screen and at most 400 lines of scrollback,
 held 150 ms so any number of readers cost one capture), read by the harness's own pure parser: the last assistant block after
 the last user prompt, never a tool call, with the TUI's hard wraps re-joined where it had to wrap. Anything that is not the
-assistant's words is skipped: Claude's tool headings (also wrapped ones and a collapsed or live group's
-`(ctrl+o to expand)` row) and status rows; Codex's work cells (a `└` or `│` row, a diff row, an `(+N -M)` edit heading),
+assistant's words is skipped: Claude's tool headings and status rows, in the forms measured on 2.1.353 and no
+others. A tool block is read by how it OPENS, never by counting its parentheses or quotes: a row that begins `Name(` with a name
+of capitalised words (`Bash(…)`, `Fetch(…)`, `Web Search("…")`, `Read Notebook(…)`) or `server - tool (MCP)(` is a tool heading, and
+from that row on nothing of the block is words, however the heading wraps, closes or is cut, and whatever quotes it holds.
+A heading whose `●` has blinked off is an indented row under the words above it, which keep showing. When unsure there is
+no draft: the final reply still lands from the transcript, so a missed draft is the old behaviour, never a wrong reply.
+A status row is dropped alone and the words around it stay: a live group (`Searching for 2 patterns… · 2s…`,
+`Reading 2 files…`), a collapsed group (`Searched for 2 patterns, read 1 file · 3 failed`: the measured verbs and counted
+nouns only), `Waiting · 7s`, `Calling deploy…` and the `(ctrl+o to expand)` row. A plain sentence is words even when it
+starts like one (`Found 3 viable options`, `Reading the config carefully…`, `See (1) below`). A heading, or a `⎿` result
+row, ends the block's words: what follows it is the tool's own output. **Known gaps**: a reply paragraph that begins like
+a call (`String(value) handles a literal " correctly`) shows no live draft, and the words after it in that block are not
+shown either; the final reply is unaffected. Not drawn as a tool block (shown as words, not measured): a heading whose
+opening parenthesis is on the next row, and a tool name that starts lowercase or holds a dot or hyphen (an MCP server or
+plugin tool shown without the `(MCP)` suffix). (`4 tools · WebSearch ×4` is the chat's own group label,
+never a pane row.) Also skipped: Codex's work cells (a `└` or `│` row, a diff row, an `(+N -M)` edit heading),
 an approval overlay (`Would you like to …`, or a choice open in the composer) and the `Worked for` row that ends a turn,
 indented or ruled. It is offered only while the turn runs. It is `covered`, and so not offered, once the transcript's newest
 assistant text opens with the draft's first 60 letters and digits (a draft shorter than 60 is covered only when it equals
@@ -58,7 +72,8 @@ an empty unified-session marker, ACP initialization, a new session and one authe
 Logins mints fresh opaque capabilities for each creation and revive. The kernel links the host token and, when present,
 the owner's existing onboarding record in place, never copying either or generating consent. A missing host token refuses
 launch with one sign-in sentence; unshareable files fail closed. `channel: typed` keeps the normal pane route.
-The current daemon wiring assumes Live replies is on because it has no switch-read hook yet; explicit `typed` remains effective.
+
+**The Live replies switch is read one way.** Runtimes' catalogue, Codex's draft provider and the OpenCode, Copilot and Antigravity launchers all call `liveRepliesOn(kernel)` (`@ferretry/core-ferrets/contract`, next to `REPLY_DRAFTS_KEY`): the applied `streaming` entry in the kernel's plugin inventory, absent or off meaning off. With it off, a `default` runtime of OpenCode or Antigravity launches Normal (the pane) for a new ferret, as Settings says; an explicit `protocol` stays chosen. Copilot defaults to Normal either way, so the switch does not move it.
 
 **Kiro** has an ACP mode (`kiro-cli acp`, documented at kiro.dev/docs/cli/acp, streaming `agent_message_chunk`, `session/load`,
 `session/set_config_option` for `model` and `effortLevel`) and it **streams: measured live** on kiro-cli 3.11.1 (2026-12-17, the host's
@@ -91,18 +106,18 @@ one would change the pane); OpenCode's ACP `session/resume` was not run live her
 
 Only a protocol that was **measured to stream** is ever offered. A harness declares that as data (`HarnessFacts.protocol`: kind, `streams`, `typedRoute`, one evidence line); `resolveChannel` (`packages/plugins/runtimes/contract/channel.ts`) is the one place that decides:
 
-| Asked      | The harness's protocol             | Live replies | Runs on                                                                                  |
-| ---------- | ---------------------------------- | ------------ | ---------------------------------------------------------------------------------------- |
-| `typed`    | has a normal route                 | any          | typed                                                                                    |
-| `default`  | streams, has a normal route        | on           | protocol (typed when the harness says `defaultsTyped` or `defaultChannel: typed`: Codex) |
-| `default`  | streams, has a normal route        | off          | typed (nothing would stream)                                                             |
-| `protocol` | streams, has a normal route        | any          | protocol (an explicit ask beats the global switch)                                       |
-| any        | none, or does not stream           | any          | typed; the reason is said when `protocol` was asked                                      |
-| any        | the protocol is its **only** route | any          | protocol, never typed                                                                    |
+| Asked      | The harness's protocol             | Live replies | Runs on                                                                                            |
+| ---------- | ---------------------------------- | ------------ | -------------------------------------------------------------------------------------------------- |
+| `typed`    | has a normal route                 | any          | typed                                                                                              |
+| `default`  | streams, has a normal route        | on           | protocol (typed when the harness says `defaultsTyped` or `defaultChannel: typed`, such as Copilot) |
+| `default`  | streams, has a normal route        | off          | typed (nothing would stream)                                                                       |
+| `protocol` | streams, has a normal route        | any          | protocol (an explicit ask beats the global switch)                                                 |
+| any        | none, or does not stream           | any          | typed; the reason is said when `protocol` was asked                                                |
+| any        | the protocol is its **only** route | any          | protocol, never typed                                                                              |
 
 | Harness          | Protocol              | Streams (measured 2026-12-17)                                                                                       | Control shown                                                                        |
 | ---------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Codex            | app-server            | yes: 628 deltas over 16.6 s, first at 126 ms                                                                        | Normal (default) / Live (explicit opt-in)                                            |
+| Codex            | app-server            | yes: 628 deltas over 16.6 s, first at 126 ms                                                                        | Live (default while Live replies is on) / Normal; resumes always Normal              |
 | Claude Code      | none                  | n/a                                                                                                                 | one line: shows live text from its screen, nothing to switch                         |
 | Ferretry harness | ACP, the only route   | yes: 139 chunks over 14.7 s                                                                                         | one line: replies always stream live                                                 |
 | dsh              | ACP, the only route   | **no**: one chunk, the whole reply at the end                                                                       | one line: sends its reply when it is finished                                        |
@@ -111,19 +126,19 @@ Only a protocol that was **measured to stream** is ever offered. A harness decla
 | Copilot          | ACP (`copilot --acp`) | yes: 575 chunks over 14.8 s, first at 0.06 s, GitHub Copilot CLI 1.0.121 on a fake BYOK endpoint                    | Live (no folder approval prompt) / Normal (default): keeps Copilot's folder approval |
 | Kiro             | ACP                   | yes: 9 chunks over about 1.9 s                                                                                      | Live (default only when the workspace is trusted) / Normal                           |
 
-A harness with nothing to switch shows **one plain line and no choice, never a disabled Live**. Codex currently defaults to Normal even with Live replies on: its protocol is offered but stays opt-in until P6 connects production drafts. An explicit `protocol` stays chosen. Switching to `protocol` is not a loosening: same login, same spend, same approvals.
+A harness with nothing to switch shows **one plain line and no choice, never a disabled Live**. Codex defaults to Live while Live replies is on; turning it off makes a default runtime Normal. Choosing Normal writes `typed`; an explicit `protocol` stays chosen even with Live replies off. The login and spend settings stay the same.
 
-**Copilot** is the first harness whose launch reads it, and **its default stays Normal (the pane)**: the ACP route's GitHub sign-in has never run live (only a fake bring-your-own-provider endpoint did), so Copilot declares `defaultsTyped` and only an explicit `channel: protocol` runs `copilot --acp`. On a `default` Copilot runtime, with Live replies on, a NEW ferret still runs the pane with argv byte-identical to before. A NEW ferret on a runtime whose channel is `protocol` is stamped with the ACP runner (`Harness.runnerFor`, asked once at creation; it reads only that runtime file's `channel` and Live replies, never the whole catalog) and runs `copilot --acp` over stdio with no pane — the same wrapper, private home, login environment and safety flags as the pane. A ferret keeps the runner its record names, so changing the channel later never moves one. Its transcript, usage and reply drafts come from the ACP runner; a pane ferret keeps reading `events.jsonl`. **The Replies control writes the key** for Copilot and for every harness that declares a protocol with a normal route (OpenCode included once it does): the write edits only the `channel` key and keeps the file's comments. A harness with no protocol, or whose protocol is its only route, still has no control and a write is refused. Not yet measured: a real GitHub sign-in over ACP.
+**Copilot** is the first harness whose launch reads it, and **its default stays Normal (the pane)**: ACP skips Copilot's native folder approval (owner rule A703), so Copilot declares `defaultsTyped` and only an explicit `channel: protocol` runs `copilot --acp`. On a `default` Copilot runtime, with Live replies on, a NEW ferret still runs the pane with argv byte-identical to before. A NEW ferret on a runtime whose channel is `protocol` is stamped with the ACP runner (`Harness.runnerFor`, asked once at creation; it reads only that runtime file's `channel` and Live replies, never the whole catalog) and runs `copilot --acp` over stdio with no pane — the same wrapper, private home, login environment and safety flags as the pane. A ferret keeps the runner its record names, so changing the channel later never moves one. Its transcript, usage and reply drafts come from the ACP runner; a pane ferret keeps reading `events.jsonl`. **The Replies control writes the key** for Copilot and for every harness that declares a protocol with a normal route (OpenCode included once it does): the write edits only the `channel` key and keeps the file's comments. A harness with no protocol, or whose protocol is its only route, still has no control and a write is refused. Not yet measured: a real GitHub sign-in over ACP.
 
 **Declared GAP (folder trust, owner rule A703, W1d gate):** `copilot --acp` showed **no folder-trust dialog**, so the ACP route effectively trusts the work folder and loads that folder's own instructions, hooks and agents (`.github/…`) with no prompt. The pane route stops at Copilot's own "Confirm folder trust" dialog for a person to answer; nothing pre-trusts the folder. Copilot is **not yet in the W1d gate table** (docs/harness-dialogs.md), so nothing proves a person agreed to the ACP route's implicit trust. This is why the ACP route is opt-in and not the default: **Copilot's default stays Normal (lead decision, 2026-12-20)** until its surfaces join the repository gate, because flipping it would silently remove the only approval before repository hooks run. **The Replies view says so:** Normal reads "Normal (default): keeps Copilot's folder approval" and Live reads "Live: no folder approval prompt" (`choiceNotes` on the choice). An explicit Live stays available. Like Kiro and OpenCode, Copilot fixes its runner when an agent is created, so the note under the choices says a change applies to new agents only (`newAgentsOnly`).
 
-**The production daemon does not construct the Codex app-server link yet.** P6 connects it and supplies reply drafts; P7 adds protocol send/stop. Only an explicit `channel: protocol` uses the app-server launch; `default` stays typed until P6.
-
-**Built, and what is not.** The resolver, the control and the Codex **launch** are built: a Codex ferret reads its runtime's resolved channel at every start, resume and revive and runs the route below (**The Codex route**). Not built yet: reply drafts from the app-server's deltas (a Live Codex ferret still shows the pane draft), and sending and stopping a turn over the protocol (they still use `codex queue` and Escape). Copilot's ACP runner is built (above); Antigravity picks its runner from its runtime's channel (above); Kiro picks its runner from its runtime channel behind the workspace-trust guard (above); Live replies reads as on until the streaming plugin provides it to Runtimes. A Codex ferret follows its runtime's channel at every launch; an ACP harness at creation only.
+**Built.** The production Codex link supplies reply drafts from app-server deltas and sends messages through `thread/queue/add` and `thread/queue/start`. Its Codex-specific stop port interrupts the exact active turn; the shared harness Stop action still uses Escape. A new Codex conversation follows its runtime's resolved channel. Resumes and revives use Normal to enforce the current permission policy (see below). ACP harnesses choose their runner at creation (with the harness-specific guards above).
 
 ## The Codex route
 
-**A Live Codex ferret runs one `codex app-server` in its own pane, and its TUI joins it with `--remote`.** The link adapter can join as a second client (as the SIT does); production wiring waits for P6/P7.
+**A Live Codex ferret runs one `codex app-server` in its own pane, and its TUI joins it with `--remote`.** The production daemon joins as a second client for drafts, send and Codex-specific stop, sharing one connection per proved launch thread.
+
+**Folder and command approvals (A703).** Both production routes pretrust the work folder through `codexProjectTrustOverride` (`packages/plugins/codex/daemon/lib/fixed-layer.ts`); Ferretry's [repository gate](repo-trust.md) approves its executable files before either launch. The Codex surface is defined in `packages/plugins/mcp/daemon/lib/repo-files/surface.ts`: `.codex/rules/*.rules` are gated, while repository hooks still require Codex's own hook trust, which a ferret never grants. On 0.170.0 with isolated homes and a fake model, production Normal and Live both reached the composer without a folder prompt, and both displayed the same escalated-command approval. Raw Codex without Ferretry's flags showed folder trust only on Normal; that is not either production launch.
 
 ```text
 pane (supervisor, tmux)                     daemon (P6/P7)
@@ -132,13 +147,13 @@ pane (supervisor, tmux)                     daemon (P6/P7)
 ```
 
 - **One app-server per ferret**, started by the pane's own shell with `--listen unix://<ferret CODEX_HOME>/fy/app.sock` (folder `fy/`, mode 0700; its log is `fy/app-server.log`, never the pane). The shell supervises both children. On exit or HUP it sends TERM, waits at most one second, then sends KILL and reaps them. The pane-death SIT starts a slow turn before killing the pane.
-- **One launch builder.** The TUI argv is the same `buildCodexLaunchArgv` every Codex launch uses, with `--remote unix://…` after the `resume <id>` pair. The server gets that argv's `-c` overrides and nothing else of it, so the model settings, permission, project trust, MCP servers and the `ferretry` tools server (`-c mcp_servers.ferretry…`) are the TUI's, from one place. Each value in the pane's script is quoted for `sh` one by one; nothing is spliced.
+- **One launch builder.** The TUI argv is the same `buildCodexLaunchArgv` every Codex launch uses, with `--remote unix://…` on a new Live conversation. The server gets that argv's `-c` overrides and nothing else of it, so the model settings, permission, project trust, MCP servers and the `ferretry` tools server (`-c mcp_servers.ferretry…`) are the TUI's, from one place. Each value in the pane's script is quoted for `sh` one by one; nothing is spliced.
 - **Bounded wait.** The shell looks for the socket every 0.1 s for at most 10 s. A server that dies, or never opens it, ends the pane with one sentence and the last lines of its log, and the launch is refused. An existing socket is probed with the Codex proxy first. A successful or timed-out connection refuses the launch; only a failed connection permits removing the stale socket.
 - **A typed runtime is untouched**: its argv is byte-identical to a launch that was never told a channel (a golden test), and the launch record names the channel it ran on (`channel` in `CODEX_LAUNCH_SETTINGS`, not a fingerprinted section).
 - **The thread's identity moves to the server.** A TUI joined to a server refuses `--add-dir` ("is not supported with --remote") and any `sandbox_workspace_write.writable_roots` of its own, so the correlation root (`<home>/codex-correlation/unreachable`) is given to the SERVER as `-c sandbox_workspace_write.writable_roots=[…]`. The thread it starts writes it into `session_meta.runtime_workspace_roots`, exactly as `--add-dir` did, in a sandbox that grants nothing too (measured). The effective configured roots (settings document, then command-line overrides) and settings `--add-dir` paths are merged with the correlation root on the server. Workspace flags are removed from the remote TUI. Both attached `-cKEY=value` and separate `-c KEY=value` overrides reach the server.
 - **The link tells a gone server from a quiet one.** The `proxy` child does **not** close its output when the server behind it is killed (measured), so the link pings every 5 s and drops a connection that heard nothing for two intervals; it then reconnects with a gap marker and a fresh snapshot.
 - **Approvals stay on the TUI**: the link never answers a server request.
-- **Remote resume takes permissions from the server.** Codex 0.174 refuses permission overrides on `resume --remote`, so the resumed TUI omits the approval/sandbox switches and their `-c` overrides; the server keeps them. A normal typed resume keeps its original argv.
+- **Declared GAP: resume and revive always use Normal, including an explicit Live runtime.** Codex 0.174 refuses permission overrides on `resume --remote`. Its app-server restores a saved thread's permission settings ahead of server startup config, so startup flags alone cannot enforce a machine's move from `skip` to `auto`. Until remote resume can enforce the current policy before accepting input, the production lifecycle falls back to the Normal TUI with current explicit approval/sandbox flags and records `channel: typed`. The same conversation and home are kept; Live replies can still show the Normal pane draft. Settings Replies and `fy runtime show` say "Live for new conversations; a resumed conversation runs Normal." Lifting this gap requires a protocol resume that explicitly supplies the current approval/sandbox policy, verifies it before either client accepts input, and passes the pinned skip-to-auto approval regression.
 
 Measured on the pinned codex-cli 0.174.0, a fake model, a private tmux server, `tests/realworld/protocol-launch.test.ts`:
 
@@ -234,7 +249,7 @@ ferret. Ferrets owns the rest: the `?draft=1` flag, the sampler, the per-socket 
 - **Off is today's behaviour exactly.** Ferrets offers the hook `ferrets.reply-drafts` and the plugin fills it; with no
   provider a `?draft=1` stream starts no sampler and sends no `draft` frame, and no harness's `replyDraft` is ever
   called, so no pane is captured for a draft. A reply appears when the transcript has it.
-- **A runtime's own switch** (Settings › Runtimes › the runtime › Replies, or `channel:` in its file) decides Live or Normal for that runtime's Codex ferrets at their next launch. The global switch only moves what `default` means.
+- **A runtime's own switch** (Settings › Runtimes › the runtime › Replies, or `channel:` in its file) decides Live or Normal for new Codex conversations. Resumes and revives always use Normal until the permission gap above is closed. The global switch only moves what `default` means.
 - **Voice follows the switch.** Voice speaks a draft's closed lines early only because the draft row exists; with no
   draft row the voice reader sees only the transcript's message, as before.
 
@@ -263,4 +278,4 @@ drafts for Claude Code and Codex (the runner's `replyPane` capture, one pure par
 harnesses), the Copilot source (it tail-reads the last 256 KiB of the proved `events.jsonl`, skipped when the file has
 not moved, and drafts nothing when a block began before that window), the chat's draft row, the `covered` rule and
 `speechId` on the covering message (Conversation `app/chat/reply-draft.ts`), and Voice keying every row by
-`speechId ?? id` (reader and reply picker), and the Codex protocol launch (the app-server in the pane, the TUI joined with `--remote`, the daemon's link beside it, read at every launch from the runtime's channel). Not built: drafts from the app-server's deltas, and send and stop over the protocol. Each piece corrects this line when it lands.
+`speechId ?? id` (reader and reply picker), and the Codex protocol route (the app-server in the pane, the TUI joined with `--remote`, the production link supplying drafts, send and Codex-specific stop, selected at every launch from the runtime's channel). Codex defaults to Live while Live replies is on and offers Normal per runtime.

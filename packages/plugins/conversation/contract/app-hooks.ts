@@ -14,6 +14,8 @@
  * is not the plugin that provides it (`scripts/validate/app-hooks.ts`).
  */
 
+import type { ConversationAboveComposerProps } from './slots.ts';
+
 /** Add a proved reference to a ferret's message box. */
 export const CONVERSATION_ADD_TO_CHAT_HOOK = 'conversation.add-to-chat' as const;
 
@@ -117,6 +119,26 @@ export interface ConversationInterruptTurn {
   readonly interruptTurn: (ferretId: string, cause?: 'speech-wins') => Promise<InterruptTurnResult>;
 }
 
+/**
+ * `conversation.follow-ferret`: one ferret's chat followed with NO page open, as the facts `conversation.above-composer`
+ * is handed (the same redacted rows, turn and needs-input; no sends). Voice mode is the caller: a call goes on while the
+ * owner is on another page, and the ferret's replies are still read aloud from these. Runs over Conversation's client on
+ * the caller's daemon, so the daemon's own grant decides what may be read, exactly as for the chat screen.
+ */
+export const CONVERSATION_FOLLOW_FERRET_HOOK = 'conversation.follow-ferret' as const;
+
+export interface ConversationFollowFerret {
+  /**
+   * Calls `listener` with each new reading, never before the transcript has been read once. `gone` is called once if the
+   * ferret goes away (removed, or no longer found). Returns how to stop.
+   */
+  readonly follow: (
+    ferretId: string,
+    listener: (chat: ConversationAboveComposerProps) => void,
+    gone?: () => void,
+  ) => () => void;
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
 /**
@@ -215,4 +237,6 @@ export const CONVERSATION_PROVIDED_APP_HOOKS = {
     isRecord(value) && typeof value.enqueueSend === 'function',
   [CONVERSATION_INTERRUPT_TURN_HOOK]: (value: unknown): value is ConversationInterruptTurn =>
     isRecord(value) && typeof value.interruptTurn === 'function',
+  [CONVERSATION_FOLLOW_FERRET_HOOK]: (value: unknown): value is ConversationFollowFerret =>
+    isRecord(value) && typeof value.follow === 'function',
 } as const;

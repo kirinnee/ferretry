@@ -8,6 +8,18 @@ import type { Result } from '@ferretry/std';
 import type { TripAsk } from './breaker.ts';
 import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
 
+/** One live pull request of a task, as far as picking the run's own takes it (see `pull.ts`). */
+export interface TaskPr {
+  readonly url: string;
+  /** `owner/name`, as the link names it. */
+  readonly repo: string;
+  readonly state: 'open' | 'closed' | 'merged' | 'unknown';
+  /** The branch it was opened from; absent on a link the watcher has not read yet. */
+  readonly headRef: string | undefined;
+  /** The commit the watcher last read it at (the head while open); absent when none was read. */
+  readonly revision: string | undefined;
+}
+
 /** What the runner reads of a make task: only what it decides on. */
 export interface TaskFacts {
   readonly task: string;
@@ -26,7 +38,8 @@ export interface TaskFacts {
   /** Whether the current spec carries an approval (owner, lead, or "needed none"). Commands run only when it does. */
   readonly specApproved: boolean;
   readonly deadlineMs: number | undefined;
-  readonly prUrl: string | undefined;
+  /** The PRs that speak for the spec that stands (`livePrs`), never every link ever made. */
+  readonly prs: readonly TaskPr[];
   /** The ferret holding the task (its assignee, else its owner): a lead may start rounds only on a task it holds. */
   readonly holder: string | undefined;
 }

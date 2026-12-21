@@ -1,3 +1,4 @@
+import { NO_HOSTED_PORT } from '@ferretry/kernel/contract';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { LaunchPart, LaunchPartSource, LaunchSpec } from '@ferretry/core-ferrets/contract';
@@ -271,17 +272,18 @@ describe('MCP launch renewal through the daemon half', () => {
       manifest,
       needs: { asks: new StubAsksV2(), ferrets, vault, sealed },
       uses: {
-        usage: { current: () => undefined },
-        claudeCode: { current: () => undefined },
-        conversation: { current: () => undefined },
-        logins: { current: () => undefined },
-        projects: { current: () => undefined },
+        usage: { enabled: () => false, current: () => undefined },
+        claudeCode: { enabled: () => false, current: () => undefined },
+        conversation: { enabled: () => false, current: () => undefined },
+        logins: { enabled: () => false, current: () => undefined },
+        projects: { enabled: () => false, current: () => undefined },
         // The launch's runtime carries both items, so the sign-in is renewed.
-        runtimes: { current: () => runtimes },
-        hostMcp: { current: () => undefined },
+        runtimes: { enabled: () => true, current: () => runtimes },
+        hostMcp: { enabled: () => false, current: () => undefined },
       },
       hooks: {} as never,
       kernel: {
+        hosted: NO_HOSTED_PORT,
         jobs: { add: () => undefined },
         identity: { binaries: { client: 'fy' } },
         config: { collection: () => ITEMS },

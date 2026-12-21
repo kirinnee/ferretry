@@ -10,9 +10,9 @@ import {
   projectKeyName,
 } from '../../contract/index.ts';
 import { ProjectKeyService } from '../../daemon/features/project-keys/service.ts';
-import type { AgentSupervisor } from '../../daemon/features/ssh-keys/agents.ts';
+import type { KeyAgents } from '../../daemon/lib/key-agents.ts';
+import { lentAgents } from './run-folder.ts';
 import { AccountLocks } from '../../daemon/lib/account-locks.ts';
-import { agentKey } from '../../daemon/features/ssh-keys/agent-key.ts';
 
 const P = '3f2b8c1e-aaaa-4bbb-8ccc-123456789abc';
 const Q = '9d4e7a20-bbbb-4ccc-8ddd-0123456789ab';
@@ -52,6 +52,7 @@ function world(initial = [project()]) {
   const accounts = new Map([A, B].map(id => [id, account(id)]));
   const registrations: { id: number; key: string; title: string; path: string; account: string }[] = [];
   const calls: { account: string; call: GitApiCall }[] = [];
+  const nameOf = (project: string, account: string) => `${project}:${account}`;
   const live = new Set<string>();
   const publicFiles = new Set<string>();
   const locks = new AccountLocks();
@@ -62,26 +63,27 @@ function world(initial = [project()]) {
   const flags = { offline: false, refuseDelete: false, losePost: false, signingFails: 0 };
   const warnings: string[] = [];
   const agents = {
-    release: async (name: string) => {
-      live.delete(name);
-      publicFiles.delete(name);
+    release: async (project: string, account: string) => {
+      live.delete(nameOf(project, account));
+      publicFiles.delete(nameOf(project, account));
     },
-    socketFor: async (name: string, privateKey: () => Promise<string | undefined>) => {
+    socketFor: async (project: string, account: string, privateKey: () => Promise<string | undefined>) => {
       if ((await privateKey()) === undefined) return undefined;
-      live.add(name);
-      return `/agent/${name}.sock`;
+      live.add(nameOf(project, account));
+      return `/agent/${nameOf(project, account)}.sock`;
     },
-    publicKeyFile: async (name: string) => {
-      publicFiles.add(name);
-      return `/agent/${name}.pub`;
+    publicKeyFile: async (project: string, account: string) => {
+      publicFiles.add(nameOf(project, account));
+      return `/agent/${nameOf(project, account)}.pub`;
     },
+    generateKey: lentAgents.generateKey,
     knownHostsFile: async () => '/agent/known_hosts',
   };
   const deps = {
     state,
     sealed,
     locks,
-    agents: agents as unknown as AgentSupervisor,
+    agents: agents as unknown as KeyAgents,
     projects: async () => projects.value,
     accounts: {
       find: async (id: string) => accounts.get(id),
@@ -227,11 +229,11 @@ describe('durable project key recovery', () => {
     await w.service.launchKit(A, P);
     await w.service.launchKit(A, Q);
     const release = w.agents.release;
-    w.agents.release = async name => {
+    w.agents.release = async (project, account) => {
       const file = await w.service.read();
       expect(file.keys).toEqual([]);
       expect(file.pending).toHaveLength(4);
-      await release(name);
+      await release(project, account);
     };
     w.flags.refuseDelete = true;
     w.intercept(async (_id, call) => {
@@ -306,8 +308,8 @@ describe('durable project key recovery', () => {
       const w = world();
       await w.service.reconcile();
       const socketFor = w.agents.socketFor;
-      w.agents.socketFor = async (name, read) => {
-        const result = await socketFor(name, read);
+      w.agents.socketFor = async (project, account, read) => {
+        const result = await socketFor(project, account, read);
         w.projects.value = [];
         return result;
       };
@@ -324,6 +326,8 @@ describe('durable project key recovery', () => {
     expect(await w.service.agentSocket(A, P)).toBeUndefined();
     w.projects.value = undefined;
     await w.restart().warm();
+    // The agent itself could not start: that is the other sentence.
+    expect(w.warnings).toEqual(['git-accounts: a project key agent was not brought back at boot']);
     expect(w.live.size).toBe(0);
     expect(await w.service.agentSocket(A, P)).toBeUndefined();
   });
@@ -339,8 +343,7 @@ describe('durable project key recovery', () => {
     expect([...w.signingStarted].sort()).toEqual(
       keys
         .map(key => {
-          const name = agentKey(key.projectId, key.accountId);
-          return `${key.accountId} ${key.projectId} /agent/${name}.sock`;
+          return `${key.accountId} ${key.projectId} /agent/${key.projectId}:${key.accountId}.sock`;
         })
         .sort(),
     );
@@ -364,7 +367,8 @@ describe('durable project key recovery', () => {
     await w.service.reconcile();
     w.flags.signingFails = 1;
     await w.restart().warm();
-    expect(w.warnings).toEqual(['git-accounts: a project key agent was not brought back at boot']);
+    // The agent itself came back (both are live below): the warning names only the signing socket.
+    expect(w.warnings).toEqual(['git-accounts: a project key signing socket was not brought back at boot']);
     expect(w.signingStarted).toHaveLength(1);
     expect(w.live.size).toBe(2);
   });

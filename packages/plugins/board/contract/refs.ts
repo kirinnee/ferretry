@@ -86,32 +86,18 @@ export type BoardSkip = z.infer<typeof BoardSkipSchema>;
 export const CardActorViaSchema = z.literal('admin-token');
 export type TaskActorVia = z.infer<typeof CardActorViaSchema>;
 
+/**
+ * How an `owner` actor of a TASK acted: the admin token (above), or a paired device that holds no `fleet.configure` (`limited-device`), so a
+ * start the scheduler would make for a task that device moved into work can be refused (Work E6h item 6). A lane set's `confirmedVia` stays the first.
+ */
+export const CardActorHowSchema = z.enum(['admin-token', 'limited-device']);
+export type TaskActorHow = z.infer<typeof CardActorHowSchema>;
+
 /** What an `admin-token` actor may be: the truth, which is that it could be either. */
 export const ADMIN_TOKEN_ACTOR_NOTE = 'the owner at this machine, or a ferret without its own credential';
 
 /** What every surface says for an `admin-token` actor in a sentence: the token, and what it may be. */
 export const ADMIN_TOKEN_ACTOR_WORDS = `the admin token (${ADMIN_TOKEN_ACTOR_NOTE})`;
-
-/** Files one move back may carry to the task's ferret (the owner's "Not good" composer). */
-export const MAX_BOARD_REOPEN_ATTACHMENTS = 10;
-
-/** A stored attachment's id: the content address the attachment store gives every file it keeps. */
-export const BoardAttachmentIdSchema = z.string().regex(/^att_[0-9a-f]{64}$/u);
-
-/**
- * The files the "Not good" composer carries to the task's ferret, in a board move back (`move`, `reopen`) and in an
- * answer to a task's ask. They are uploaded first, through the ordinary attachment route, to `from`; the daemon carries
- * them on to the ferret that is told.
- */
-export const BoardReopenAttachmentsSchema = z.strictObject({
-  from: z.string().min(1),
-  ids: z
-    .array(BoardAttachmentIdSchema)
-    .min(1)
-    .max(MAX_BOARD_REOPEN_ATTACHMENTS)
-    .refine(ids => new Set(ids).size === ids.length, 'an attachment is named once'),
-});
-export type BoardReopenAttachments = z.infer<typeof BoardReopenAttachmentsSchema>;
 
 /** An instant as the board stores it: an ISO-8601 datetime with an offset, plain text (today's `InstantSchema`). */
 export const BoardInstantSchema = z.iso.datetime({ offset: true });

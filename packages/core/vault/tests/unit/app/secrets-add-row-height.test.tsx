@@ -18,6 +18,8 @@ describe('the Secrets add row height', () => {
         list={{ v: 1, health: 'ready', secrets: [], references: [] }}
         onPut={async () => {}}
         onRemove={async () => {}}
+        onEveryTerminal={async () => {}}
+        onKeep={async () => {}}
       />,
     );
     try {

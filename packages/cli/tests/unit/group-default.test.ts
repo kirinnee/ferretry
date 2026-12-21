@@ -125,6 +125,35 @@ describe('a bare group without a declared default', () => {
   });
 });
 
+/** Under a verb of its own (`cellar`), a run of words that only leads to sub-verbs (`cellar rack`), none of them a default: the refusal names the run. */
+const cellar = definePlugin({
+  id: 'cellar',
+  title: 'Cellar',
+  version: '5.0.0',
+  api: 5,
+  core: false,
+  kinds: ['command'],
+  actions: {
+    cli: [
+      verb('cellar', { summary: 'the cellar at a glance', args: [] }),
+      verb('cellar rack put <bottle>', { summary: 'rack a bottle', args: [{ name: 'bottle', help: 'the bottle' }] }),
+      verb('cellar rack take <bottle>', { summary: 'take a bottle', args: [{ name: 'bottle', help: 'the bottle' }] }),
+      verb('cellar count', { summary: 'count the bottles', args: [] }),
+    ],
+  },
+});
+
+describe('a run of words that only leads to sub-verbs', () => {
+  it('should say the run needs a sub-verb and list them, exit 2', async () => {
+    const { world, io } = fakeWorld({ registry: registryOf(skeletonEntry(cellar)) });
+    should(await runFy(['cellar', 'rack'], world)).equal(2);
+    should(io.stderr()).containEql('cellar rack needs a sub-verb:');
+    should(io.stderr()).containEql('fy cellar rack put');
+    should(io.stderr()).containEql('fy cellar rack take');
+    should(io.stdout()).equal('');
+  });
+});
+
 describe('through the shell', () => {
   it('should exit 2 for a bare group without a default and 0 for one with, `--help` still printing the group', async () => {
     const run = async (...argv: string[]) => {

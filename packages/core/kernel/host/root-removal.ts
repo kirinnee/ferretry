@@ -4,12 +4,49 @@ import type { FolderRemoval, FolderSteps } from './adapters/pinned/descriptor-fo
 import { same } from './fence-guard.ts';
 import type { RootRefusal } from './roots.ts';
 import type { RootIdentity } from '../contract/ports/roots.ts';
+import type { FencedPath, RootHandle, RootName } from '../contract/index.ts';
+
+/** The two directions share the root's existing fence, writable check and held-parent proof. */
+export function quarantineMethods<S>(
+  name: RootName,
+  writable: () => void,
+  gate: (path: FencedPath, operation: 'remove') => void,
+  parent: (path: FencedPath) => Promise<{ readonly full: string; readonly scope: S }>,
+  refuse: (reason: RootRefusal) => never,
+  forward: (
+    scope: S,
+    from: string,
+    to: string,
+    identity: RootIdentity,
+    veto?: () => Promise<void>,
+    requireExclusive?: true,
+  ) => Promise<void>,
+  reverse: typeof forward,
+) {
+  const move =
+    (act: typeof forward): NonNullable<RootHandle['quarantineRename']> =>
+    async (from, to, identity, veto, requireExclusive) => {
+      writable();
+      if (name !== 'work' && name !== 'worktrees') return refuse('read_only');
+      gate(from, 'remove');
+      gate(to, 'remove');
+      const source = await parent(from);
+      const target = await parent(to);
+      if (source.full !== from || target.full !== to) return refuse('link_escape');
+      await act(source.scope, source.full, target.full, identity, veto, requireExclusive);
+    };
+  return { quarantineRename: move(forward), quarantineRestore: move(reverse) };
+}
 
 interface RemovalScope {
   readonly fs: HostFs;
   readonly base: { readonly real: string };
   readonly ownerRoot: boolean;
 }
+
+/** Ignore rules must outlive every sibling they classify, including after an interrupted walk reopens. */
+const ignoreLast = (left: string, right: string): number =>
+  Number(left.toLowerCase() === '.gitignore') - Number(right.toLowerCase() === '.gitignore');
 
 /** Existing removal walk, with the root's fence checks supplied by its owner. */
 export function rootRemoval<S extends RemovalScope>(checks: {
@@ -25,7 +62,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
   full: string,
   onlyIfEmpty: boolean,
   expectedIdentity?: RootIdentity,
-  beforeDelete?: () => Promise<void>,
+  beforeDelete?: (relativePath?: string) => Promise<void>,
 ) => Promise<void | 'deleted' | 'already_missing'> {
   const { parentScope, openCheckedFolder, folderProblem, heldMember, refuseHeldName, refuse, removed } = checks;
   const errnoOf = (error: unknown): string | undefined => (error as { code?: string }).code;
@@ -37,12 +74,13 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     expected: FileIdentity,
     device: bigint,
     inspect = false,
-    beforeDelete?: () => Promise<void>,
+    beforeDelete?: (relativePath?: string) => Promise<void>,
+    relative = '',
   ): Promise<void> {
     if (await heldMember(scope, expected)) refuse('fenced');
     if (expected.kind !== 'directory') {
       if (!inspect) {
-        await beforeDelete?.();
+        await beforeDelete?.(relative);
         await scope.fs.unlink(through);
         await removed(scope, expected);
       }
@@ -54,15 +92,16 @@ export function rootRemoval<S extends RemovalScope>(checks: {
       if (!same(expected, folder.identity)) refuse('changed');
       const self = folder.entryPath('');
       if (self === undefined) return refuse('no_descriptor_reach');
-      for (const name of await scope.fs.list(self)) {
+      for (const name of [...(await scope.fs.list(self))].sort(ignoreLast)) {
         const child = folder.entryPath(name) as string;
         const identity = await scope.fs.identity(child);
-        if (identity !== undefined) await removeWithin(scope, child, identity, device, inspect, beforeDelete);
+        if (identity !== undefined)
+          await removeWithin(scope, child, identity, device, inspect, beforeDelete, join(relative, name));
       }
     } finally {
       await folder.close();
     }
-    if (!inspect) await beforeDelete?.();
+    if (!inspect) await beforeDelete?.(relative);
     if (!same(expected, await scope.fs.identity(through))) refuse('changed');
     if (!inspect) {
       await scope.fs.rmdir(through);
@@ -85,12 +124,13 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     expected: FileIdentity,
     device: bigint,
     inspect = false,
-    beforeDelete?: () => Promise<void>,
+    beforeDelete?: (relativePath?: string) => Promise<void>,
+    relative = '',
   ): Promise<void> {
     if (await heldMember(scope, expected)) refuse('fenced');
     if (expected.kind !== 'directory') {
       if (!inspect) {
-        await beforeDelete?.();
+        await beforeDelete?.(relative);
         await steps.unlink(name).catch(error => heldFailure(error));
         await removed(scope, expected);
       }
@@ -101,15 +141,25 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     try {
       if (!same(expected, child.identity)) refuse('changed');
       const inside = child.steps.removal as FolderRemoval;
-      for (const member of await inside.list().catch(error => heldFailure(error))) {
+      for (const member of [...(await inside.list().catch(error => heldFailure(error)))].sort(ignoreLast)) {
         const identity = await inside.lstat(member).catch(error => heldFailure(error));
         if (identity !== undefined)
-          await removeWithinHeld(scope, child.steps, inside, member, identity, device, inspect, beforeDelete);
+          await removeWithinHeld(
+            scope,
+            child.steps,
+            inside,
+            member,
+            identity,
+            device,
+            inspect,
+            beforeDelete,
+            join(relative, member),
+          );
       }
     } finally {
       await child.close();
     }
-    if (!inspect) await beforeDelete?.();
+    if (!inspect) await beforeDelete?.(relative);
     if (!same(expected, await removal.lstat(name).catch(error => heldFailure(error)))) refuse('changed');
     if (!inspect) {
       await removal.rmdir(name).catch(error => heldFailure(error));
@@ -133,14 +183,14 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     leaf: string,
     onlyIfEmpty: boolean,
     expectedIdentity?: RootIdentity,
-    beforeDelete?: () => Promise<void>,
+    beforeDelete?: (relativePath?: string) => Promise<void>,
   ): Promise<'deleted' | 'already_missing'> {
     const identity = await removal.lstat(leaf).catch(error => heldFailure(error));
     if (identity === undefined) return 'already_missing';
     if (expectedIdentity !== undefined && (identity.kind !== 'directory' || !same(expectedIdentity, identity)))
       refuse('changed');
     if (onlyIfEmpty && identity.kind === 'directory') {
-      await beforeDelete?.();
+      await beforeDelete?.('');
       const result = await removeEmptyFolder(() => removal.rmdir(leaf).catch(error => heldFailure(error)));
       if (result === 'deleted') await removed(scope, identity);
       return result;
@@ -177,7 +227,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     full: string,
     onlyIfEmpty: boolean,
     expectedIdentity?: RootIdentity,
-    beforeDelete?: () => Promise<void>,
+    beforeDelete?: (relativePath?: string) => Promise<void>,
   ): Promise<void | 'deleted' | 'already_missing'> {
     const leaf = basename(full);
     const parent = dirname(full);
@@ -217,7 +267,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
         const found = await scope.fs.identity(join(parent, leaf));
         if (found === undefined) return;
         if (found.kind === 'directory') return refuse('no_descriptor_reach');
-        await beforeDelete?.();
+        await beforeDelete?.('');
         await scope.fs.unlink(join(parent, leaf));
         await removed(scope, found);
         return;
@@ -227,7 +277,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
       if (expectedIdentity !== undefined && (identity.kind !== 'directory' || !same(expectedIdentity, identity)))
         refuse('changed');
       if (onlyIfEmpty && identity.kind === 'directory') {
-        await beforeDelete?.();
+        await beforeDelete?.('');
         const result = await removeEmptyFolder(() => scope.fs.rmdir(through));
         if (result === 'deleted') await removed(scope, identity);
         return result;
@@ -252,10 +302,22 @@ export function rootQuarantine<S extends RemovalScope>(checks: {
   readonly openCheckedFolder: (scope: S, real: string) => Promise<OpenedDirectory>;
   readonly heldMember: (scope: S, identity: FileIdentity) => Promise<boolean>;
   readonly refuse: (reason: RootRefusal) => never;
-}): (scope: S, from: string, to: string, expected: RootIdentity, beforeRename?: () => Promise<void>) => Promise<void> {
+  readonly restore?: boolean;
+}): (
+  scope: S,
+  from: string,
+  to: string,
+  expected: RootIdentity,
+  beforeRename?: () => Promise<void>,
+  requireExclusive?: true,
+) => Promise<void> {
   const { openCheckedFolder, heldMember, refuse } = checks;
-  return async (scope, from, to, expected, beforeRename) => {
-    if (dirname(from) !== dirname(to) || !/^\.fy-remove-[a-zA-Z0-9_-]+$/.test(basename(to)) || from === to)
+  return async (scope, from, to, expected, beforeRename, requireExclusive) => {
+    if (
+      dirname(from) !== dirname(to) ||
+      !/^\.fy-remove-[a-zA-Z0-9_-]+$/.test(basename(checks.restore ? from : to)) ||
+      from === to
+    )
       refuse('outside');
     const parent = await openCheckedFolder(scope, dirname(from));
     try {
@@ -282,6 +344,7 @@ export function rootQuarantine<S extends RemovalScope>(checks: {
         }
       }
       if (exclusive === undefined) {
+        if (checks.restore || requireExclusive) return refuse('no_descriptor_reach');
         process.emitWarning(
           'Worktree quarantine: exclusive rename unavailable; using descriptor-relative rename with destination precheck. A concurrent empty destination can be replaced.',
         );

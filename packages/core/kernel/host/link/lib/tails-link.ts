@@ -15,10 +15,12 @@
  * GAP: it takes the addresses and fingerprint as flags, not a pairing link: reading a link's fragment is the pairing
  * grammar's, which lives in Access (a plugin the kernel does not import). `fy pair --host` prints the command with both.
  */
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { milliseconds } from '@ferretry/std';
 import type {
   BuildHash,
+  HostedProgramContext,
   HostedProgramFactory,
   ProcessEpoch,
   ProcessIdentity,
@@ -34,6 +36,7 @@ import { TAILS } from '../../hosted/lib/kinds.ts';
 import { SessionClient, type CarrierEnd, type ClientCarrier } from '../../session/client/lib/client.ts';
 import { SESSION_CLOSE_CODES, type SessionCrypto } from '../../session/wire/index.ts';
 import { HostLink, LINK_ATTEMPT_DEADLINE_MS, type LinkCarrierName, type LinkDial } from './host-link.ts';
+import type { LinkedRunning } from './linked-ferrets.ts';
 import type { HostKeySigner } from './open-link.ts';
 import { createRevocation } from './revocation.ts';
 import { redeemHostCode, type HostKeyPair, type Redeemed } from './redeem.ts';
@@ -78,6 +81,8 @@ export interface TailsLinkPorts {
   readonly say: (line: string) => void;
   readonly programs: readonly HostedProgramFactory[];
   readonly halves: readonly TailImplementation[];
+  /** The worker threads this host may start (its program keeps a blocking read off its own loop). */
+  readonly workers?: NonNullable<HostedProgramContext['workers']>;
   /** The build this host runs: the daemon refuses any other (`host-build-mismatch`). */
   readonly build: BuildHash;
   /** This machine's consent, for the daemon a link is with; absent: nothing can start here. */
@@ -85,6 +90,11 @@ export interface TailsLinkPorts {
     readonly folder: (daemonId: string, name: string) => ReturnType<LinkConsent['folder']>;
     readonly stops: (daemonId: string) => Promise<readonly string[]>;
   };
+  /** Running ferrets here, for the consent above; a sentence when this machine cannot. Absent: none is ever started. */
+  readonly ferrets?: (link: {
+    readonly stateFolder: string;
+    readonly folder: LinkConsent['folder'];
+  }) => LinkedRunning | { readonly refused: string };
   /** What this machine offers a daemon (`fyd tails allow`, and its logins), read fresh at each ask. */
   readonly offer?: (daemonId: string) => Promise<LinkHostOffer>;
   /** Resolves when the operator asks the host to stop; asked for once, when the host is about to run. */
@@ -99,8 +109,18 @@ const Saved = z.strictObject({
 
 /** The folder under the home that holds the host's key and `link.json`. */
 export const tailsLinkFolder = (home: string): string => `${home}/state/tails-link`;
-/** Where the linked host keeps its tail log: a folder of the LINK, never `state/tails`, which this machine's own daemon's Tail host holds. */
-export const tailsStateFolder = (home: string): string => `${tailsLinkFolder(home)}/tails`;
+/**
+ * Where the linked host keeps its tail log, its launch ledger, its runner socket and the homes of its ferrets: a folder of the
+ * PAIRING (this daemon, this host id), under the LINK's, never `state/tails`, which this machine's own daemon's Tail host holds.
+ * A machine paired with another daemon since (or again) starts from an empty folder, so work of the former pairing is never
+ * listed, stopped or answered for to the new daemon: it keeps running there, for this machine's own owner alone. Named by a
+ * hash of both ids, never by them: no id is ever a path, and a socket path stays short.
+ */
+export const tailsStateFolder = (home: string, daemonId: string, hostId: string): string =>
+  `${tailsLinkFolder(home)}/tails/${createHash('sha256')
+    .update(`${daemonId.length}:${daemonId}\0${hostId}`)
+    .digest('hex')
+    .slice(0, 24)}`;
 
 const USAGE =
   'Usage: fyd tails link <code> --fingerprint <daemon id> [--url <daemon address>] [--relay <relay address>] [--name <this machine>]\n' +
@@ -188,7 +208,7 @@ export async function runTailsLink(ports: TailsLinkPorts): Promise<number> {
     return CHILD_EXIT.notStarted;
   }
   const hostId = key.hostId as string;
-  const stateFolder = tailsStateFolder(ports.home);
+  const stateFolder = tailsStateFolder(ports.home, daemonId, hostId);
   try {
     await ports.files.makeStateFolder(stateFolder);
   } catch (error) {
@@ -226,6 +246,12 @@ export async function runTailsLink(ports: TailsLinkPorts): Promise<number> {
             folders: await places.stops(daemonId),
           }),
         };
+  const ferrets = consent === undefined ? undefined : ports.ferrets?.({ stateFolder, folder: consent.folder });
+  if (ferrets !== undefined && 'refused' in ferrets) {
+    ports.say(ferrets.refused);
+    return CHILD_EXIT.notStarted;
+  }
+  await ferrets?.sweep().catch(() => ports.say('tails link: the homes of ended ferrets could not be cleared'));
   const offer = ports.offer;
   const offered =
     offer === undefined
@@ -243,9 +269,11 @@ export async function runTailsLink(ports: TailsLinkPorts): Promise<number> {
     identity,
     build: ports.build,
     halves: ports.halves,
+    ...(ports.workers === undefined ? {} : { workers: ports.workers }),
     environment: { STATE: stateFolder, ROOTS: JSON.stringify(ports.transcriptRoots) },
     ...(offered === undefined ? {} : { offer: offered }),
     ...(consent === undefined ? {} : { consent }),
+    ...(ferrets === undefined ? {} : { ferrets }),
     clock: ports.clock,
     say: line => ports.say(`tails link: ${line}`),
     stopped: Promise.race([ports.stopped(), overtaken.promise]),

@@ -61,6 +61,11 @@ export class KernelSealedDocuments implements SealedDocumentsApi {
     if (document.kind !== 'sealed-document' || document.state.store !== 'secret')
       throw new TypeError(`sealed document ${document.state.name} is not declared with store: 'secret'`);
     const label = document.state.path;
+    this.keys.guardDocument(async () => {
+      const result = await own.read(document.state);
+      if (!result.ok) throw new SecretStoreError('unreadable', label + ' could not be read before key birth');
+      return result.value !== undefined;
+    });
     const aad = (name: SealedName): CryptoBytes => utf8(`${document.additionalData}${name}`);
     const named = (name: SealedName): SealedName => {
       if (!SealedNameSchema.safeParse(name).success)
@@ -127,17 +132,11 @@ export class KernelSealedDocuments implements SealedDocumentsApi {
     const importKey = async (material: CryptoBytes): Promise<CryptoKey> =>
       await crypto.subtle.importKey('raw', material, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
 
-    const opened = async (name: SealedName): Promise<Uint8Array | undefined> => {
-      const sealed = (await read()).entries[named(name)];
-      if (sealed === undefined) return undefined;
-      const material = await this.keys.read();
-      // Ciphertext with no key must never read as "nothing sealed" (today's `key_missing`).
-      if (material === undefined)
-        throw new SecretStoreError('key_missing', `the vault key is gone, so ${label} entry ${name} cannot be opened`);
+    const decrypted = async (name: SealedName, sealed: SealedEntry, key: CryptoKey): Promise<Uint8Array> => {
       try {
         const plain = await crypto.subtle.decrypt(
           { name: 'AES-GCM', iv: decode(sealed.iv), additionalData: aad(name) },
-          await importKey(material),
+          key,
           decode(sealed.ciphertext),
         );
         return new Uint8Array(plain);
@@ -147,7 +146,37 @@ export class KernelSealedDocuments implements SealedDocumentsApi {
       }
     };
 
+    const opened = async (name: SealedName): Promise<Uint8Array | undefined> => {
+      const sealed = (await read()).entries[named(name)];
+      if (sealed === undefined) return undefined;
+      const material = await this.keys.read();
+      // Ciphertext with no key must never read as "nothing sealed" (today's `key_missing`).
+      if (material === undefined)
+        throw new SecretStoreError('key_missing', `the vault key is gone, so ${label} entry ${name} cannot be opened`);
+      return await decrypted(name, sealed, await importKey(material));
+    };
+
     return {
+      snapshot: async (names, changed) => {
+        for (const name of names) named(name);
+        // ONE read of the state file: the identity and the values both come from this document, never from two reads.
+        const entries = (await read()).entries;
+        const identity = sealedIdentity(entries);
+        if (!identities().has(document.state.name)) identities().set(document.state.name, identity);
+        if (!changed(identity)) return { identity };
+        const found = names.filter(name => entries[name] !== undefined);
+        const values = new Map<SealedName, string>();
+        if (found.length === 0) return { identity, values };
+        const material = await this.keys.read();
+        if (material === undefined)
+          throw new SecretStoreError('key_missing', `the vault key is gone, so ${label} cannot be opened`);
+        const key = await importKey(material);
+        for (const name of found) {
+          const sealed = entries[name];
+          if (sealed !== undefined) values.set(name, new TextDecoder().decode(await decrypted(name, sealed, key)));
+        }
+        return { identity, values };
+      },
       names: async () => Object.keys((await read()).entries),
       identity: async () => {
         const kept = identities().get(document.state.name);

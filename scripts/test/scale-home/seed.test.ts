@@ -31,7 +31,7 @@ describe('the seeded scale home', () => {
       const card = CardSchema.parse(JSON.parse(await readFile(join(seeded.cardsDir, file), 'utf8')));
       lanes.add(card.laneId);
     }
-    expect([...lanes].sort()).toEqual(['closed', 'implement', 'todo']);
+    expect([...lanes].sort()).toEqual(['done', 'new', 'spec']);
     const files = (await readdir(join(home, 'harness'), { recursive: true })).filter(name => name.endsWith('.jsonl'));
     expect(files).toHaveLength(55);
   });

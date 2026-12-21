@@ -116,7 +116,8 @@ export type AutoResumeSummary = z.infer<typeof AutoResumeSummarySchema>;
  * PLACEHOLDER (field names kept, grammar loosened to non-empty strings). Where an install came from, as the daemon
  * VERIFIED it. Registry owns the real grammar (ids, labels, digest).
  */
-export const RegistryProvenanceSchema = z.strictObject({
+const registryOrigin = z.strictObject({
+  source: z.literal('registry'),
   publisher: NonEmptyStringSchema,
   publisherName: NonEmptyStringSchema,
   registryId: NonEmptyStringSchema,
@@ -127,6 +128,45 @@ export const RegistryProvenanceSchema = z.strictObject({
   version: z.number().int().min(1),
   digest: NonEmptyStringSchema,
 });
+
+const publicOrigin = z.strictObject({
+  source: z.literal('public'),
+  url: z
+    .url({ protocol: /^https$/u })
+    .max(8192)
+    .refine(value => {
+      const url = new URL(value);
+      return url.username === '' && url.password === '' && url.hash === '' && url.port === '';
+    }, 'a public source is HTTPS on 443 without credentials or a fragment')
+    .transform(value => {
+      const url = new URL(value);
+      url.search = '';
+      return url.href;
+    }),
+  namespace: z.string().min(1).max(256),
+  revision: z.string().min(1).max(256),
+  signedByPerson: z.literal(false),
+  sourceKey: z.string().min(1).max(1024),
+  kind: z.enum(['skill', 'mcp', 'tool']),
+  name: NonEmptyStringSchema,
+  digest: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
+  find: z
+    .strictObject({
+      list: z.string().min(1).max(128),
+      name: z.string().min(1).max(80),
+      key: z.string().min(1).max(512),
+    })
+    .optional(),
+});
+
+const linkOrigin = registryOrigin.omit({ registryId: true, registryName: true }).extend({
+  source: z.literal('link'),
+  linkId: NonEmptyStringSchema,
+  kind: z.enum(['skill', 'mcp']),
+});
+
+/** Where an installed item came from. No Registry import crosses this boundary. */
+export const RegistryProvenanceSchema = z.discriminatedUnion('source', [registryOrigin, publicOrigin, linkOrigin]);
 export type RegistryProvenance = z.infer<typeof RegistryProvenanceSchema>;
 
 // ─── Vault ───────────────────────────────────────────────────────────────────────────────────────────────────────

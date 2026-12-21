@@ -15,12 +15,13 @@ import { FetchGithubHttp } from './adapters/github-http.ts';
 import { gitAccountRoutes } from './routes.ts';
 import { gitAccountsProvides } from './provides.ts';
 import { SigningAgents } from './adapters/signing-agent.ts';
-import { psAgentProcesses } from './adapters/agent-processes.ts';
 import { rootGhShimFolder, rootRunFolder } from './adapters/run-folder.ts';
 import { accountLaunchParts } from './features/launch/parts.ts';
 import { GpgSigners } from './features/gpg-keys/signer.ts';
 import { GpgKeyService } from './features/gpg-keys/service.ts';
-import { AgentSupervisor, type RunFolder } from './features/ssh-keys/agents.ts';
+import { BorrowedAgents, gitAgentPolicy } from './lib/key-agents.ts';
+import type { RunFolder } from '@ferretry/plugin-accounts/contract';
+import { psAgentProcesses } from './adapters/agent-processes.ts';
 import type { AgentProcessTable } from './features/ssh-keys/sweep.ts';
 import { GhRunner } from './features/gh-run/gh-runner.ts';
 import { ghLocator } from './lib/gh-locator.ts';
@@ -32,10 +33,9 @@ import { backupRoutes } from './features/backup/routes.ts';
 import { BackupService } from './features/backup/service.ts';
 import { keyRoutes } from './features/project-keys/routes.ts';
 import { ProjectKeyService } from './features/project-keys/service.ts';
-import { MergeConsent } from './features/merge-consent/resolver.ts';
-import { MergeClaims } from './features/merge-consent/claims.ts';
 import { mergeConsentRoutes } from './features/merge-consent/routes.ts';
-import { mergeGrantWiring } from './features/merge-consent/wiring.ts';
+import { bootGitAccounts } from './lib/boot.ts';
+import { mergeWiring } from './features/merge-consent/wiring.ts';
 import { AccountBook } from './lib/accounts.ts';
 import { accountForFolder, type CommonDirectory } from './lib/account-for-folder.ts';
 import { checkoutCommonDirectory } from './adapters/checkout.ts';
@@ -47,10 +47,7 @@ import { TokenConnect } from './lib/token-connect.ts';
 import { GitSshCheck } from './features/push-check/check.ts';
 import { defaultBranchReader } from './features/push-check/default-branch.ts';
 import { gitSshRoutes } from './features/push-check/routes.ts';
-import type { ProjectId } from '@ferretry/plugin-projects/contract';
-
-/** How long one `gh pr merge` waits for the owner's yes before it answers "still waiting" (the ferret runs it again). */
-const MERGE_WAIT_MS = 20_000;
+import { type ProjectId, resolvedHome } from '@ferretry/plugin-projects/contract';
 
 /**
  * Git accounts (daemon half): connects GitHub accounts by device flow and holds each token in its own sealed document.
@@ -63,12 +60,14 @@ export interface GitAccountsOverrides {
   readonly runFolder?: RunFolder;
   /** A test's own process table for the boot sweep: it must never see (or signal) a real process of the machine it runs on. */
   readonly agentProcesses?: AgentProcessTable;
+  /** A test's hook on the boot that brings the project keys back (it is not awaited by the host): called once per build with that run's boot. */
+  readonly booted?: (done: Promise<void>) => void;
 }
 
 export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
   return implementDaemon(manifest, {
     build: ({ needs, uses, kernel, hooks }) => {
-      const { projects, ferrets, pulls, asks } = uses;
+      const { projects, ferrets, pulls, asks, board, loops, sshAgents } = uses;
       const locks = new AccountLocks();
       const book = new AccountBook(
         kernel.state,
@@ -117,18 +116,18 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         curl: programLocator({ name: 'curl', trustedWith: 'a signing payload' }, locatorPorts),
       });
       // A daemon that died uncleanly left its agents running: the first start (and the warm below) ends this daemon's own.
-      const agents = new AgentSupervisor(
-        kernel.spawn,
-        runFolder,
-        kernel.clock,
-        kernel.log,
-        async name => (await sshPrograms[name]()).program,
-        {
-          table: overrides.agentProcesses ?? psAgentProcesses(kernel.spawn),
-          uid: process.getuid?.() ?? -1,
-          self: process.pid,
-        },
-      );
+      const agents = new BorrowedAgents({
+        lend: () => sshAgents.current(),
+        spawn: kernel.spawn,
+        clock: kernel.clock,
+        log: kernel.log,
+        folder: runFolder,
+        programs: async name => (await sshPrograms[name]()).program,
+        policy: gitAgentPolicy,
+        processes: overrides.agentProcesses ?? psAgentProcesses(kernel.spawn),
+        uid: process.getuid?.() ?? -1,
+        self: process.pid,
+      });
       kernel.lifecycle.onStop(() => agents.stopAll());
       const signing = new SigningAgents(runFolder, stop => kernel.lifecycle.onStop(stop)); // the ferret's signing-only agent socket
       kernel.lifecycle.onStop(() => gnupg.stopAll());
@@ -220,61 +219,41 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         (id, work) => locks.run(id, work),
       );
       keys.gpg = gpgService;
-      const merge = mergeGrantWiring({
+      const folderDeps = {
+        commonDirectory,
+        home: () => resolvedHome(kernel.paths),
+        accounts: service,
+        projects: async () => (await projects.current()?.list()) ?? [],
+        workFolder: async (ferret: string) => (await ferrets.current()?.workFolder(ferret as never))?.folder,
+      };
+      // Whether a ferret may merge (owner, Q4; point 21; D18): never a helper; a lead on its topic grant once the judge passed the
+      // head, else the owner's yes to this one merge. `always` and CLAUDE.md lines are shown, never allowed by themselves.
+      const merge = mergeWiring({
         state: kernel.state,
-        now: () => kernel.clock.now(),
+        clock: kernel.clock,
+        stopping: () => kernel.lifecycle.stopping(),
         ferrets: () => ferrets.current(),
         projects: () => projects.current(),
-        commonDirectory,
-      });
-      // Whether a ferret may merge (owner, Q4; point 21): a lead the owner granted for its session, or the owner's yes to this one merge.
-      // The project's `always` and CLAUDE.md lines are shown as standing consent, never allowed by themselves.
-      const consent = new MergeConsent({
-        state: kernel.state,
-        lineage: merge.lineage,
-        grants: merge.grants,
-        claim: (target, ask) => new MergeClaims(kernel.state).claim(target, ask),
-        setting: async project => (await projects.current()?.mergeConsent(project as ProjectId)) ?? 'ask',
-        api: (account, call) => service.api(account, call),
         asks: () => asks.current(),
-        nowMs: () => kernel.clock.nowMs(),
-        waitMs: MERGE_WAIT_MS,
-        sleep: ms => new Promise<void>(done => kernel.clock.after(milliseconds(ms), done)),
-        after: (ms, fn) => void kernel.clock.after(milliseconds(ms), fn),
+        board: () => board.current(),
+        loops: () => loops.current(),
+        api: (account, call) => service.api(account, call),
       });
-      // The agenda is bound after this build: join it as soon as it is there, so a merge question closes at its deadline
-      // and a late yes is refused even when nobody has run a merge since this daemon started.
-      const attachConsent = (left: number): void => {
-        const later = (): void => {
-          if (left > 0 && !kernel.lifecycle.stopping())
-            kernel.clock.after(milliseconds(1_000), () => attachConsent(left - 1));
-        };
-        // Not there yet (or still building): look again in a second.
-        void Promise.resolve()
-          .then(() => consent.attach())
-          .then(joined => (joined ? undefined : later()))
-          .catch(later);
-      };
-      attachConsent(120);
+      const { consent } = merge;
       const gh = new GhRunner({
-        commonDirectory,
-        accounts: service,
+        ...folderDeps,
         consent,
         poke: async request => await pulls.current()?.poke(request),
         mergeOrder: async (repo, number) => await pulls.current()?.mergeOrder(repo, number),
         help: args => service.help(args),
-        projects: async () => (await projects.current()?.list()) ?? [],
-        workFolder: async ferret => (await ferrets.current()?.workFolder(ferret as never))?.folder,
         audit: async draft => await needs.gate.audit(draft),
       });
       const ssh = new GitSshCheck({
-        commonDirectory,
-        accounts: service,
-        projects: async () => (await projects.current()?.list()) ?? [],
-        workFolder: async ferret => (await ferrets.current()?.workFolder(ferret as never))?.folder,
+        ...folderDeps,
         kit: (account, project) => keyService.launchKit(account, project),
         ssh: async () => (await sshPrograms.ssh()).program,
-        mayPushDefault: async (ferret, project) => await consent.mayPushDefault(ferret, project),
+        decidePush: async push => await consent.decidePush(push),
+        audit: async draft => await needs.gate.audit(draft),
         defaultBranch: defaultBranchReader(service, kernel.clock),
         poke: async request => await pulls.current()?.poke(request),
       });
@@ -291,17 +270,6 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       });
       // A ferret that was started before this daemon was keeps its socket path: bring each agent back at it. Run once the
       // ports are bound (`beforeListen`, not awaited: it talks to the host), because the keys follow the project list.
-      const boot = async (): Promise<void> => {
-        const accounts = await service.list();
-        const gpgOwn = accounts.filter(account => isGpgKey(account.keys.signing) && keptHere(account.keys.signing));
-        // Leftover agents first, so a warmed agent never meets (or is mistaken for) one an earlier run left behind.
-        await agents.sweepLeftovers();
-        await keyService.warm();
-        await gpgService.warm(
-          gpgOwn.map(account => account.id),
-          account => kernel.log.warn('git-accounts: an account GPG key was not brought back at boot', { account }),
-        );
-      };
       // Any change to what the keys follow runs the one rule again (`ProjectKeyService.reconcile`).
       const reconcile = () => {
         void keyService.reconcile();
@@ -339,8 +307,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
             {
               id: 'git-accounts',
               item: accountLaunchParts({
-                commonDirectory,
-                projects: async () => (await projects.current()?.list()) ?? [],
+                ...folderDeps,
                 accounts: () => service.list(),
                 kit: (account, project) => keyService.launchKit(account, project),
                 gpg: account => gpgService.launchKit(account),
@@ -358,9 +325,10 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
                 async folder => {
                   const linked = await accountForFolder(
                     folder,
-                    (await projects.current()?.list()) ?? [],
+                    await folderDeps.projects(),
                     () => true,
                     commonDirectory,
+                    await folderDeps.home(),
                   );
                   return linked !== undefined;
                 },
@@ -378,14 +346,23 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
           },
           'projects.accounts-changed': projectsMoved,
           'projects.changed': projectsMoved,
-          'ferrets.changed': merge.onFerretsChanged,
           'git-accounts.removed': payload => void backup.accountGone((payload as { id: string }).id),
         },
         beforeListen: async () => {
           // A change made while the daemon was off is caught up a minute after it starts.
           backup.changed();
-          merge.sweep();
-          void boot().catch(() => kernel.log.warn('git-accounts: the project keys were not brought back at boot'));
+          // Always started; the test hook only watches it.
+          const booting = bootGitAccounts({
+            gpgAccounts: async () =>
+              (await service.list())
+                .filter(account => isGpgKey(account.keys.signing) && keptHere(account.keys.signing))
+                .map(account => account.id),
+            sweepLeftovers: () => agents.sweepLeftovers(),
+            warmKeys: () => keyService.warm(),
+            warmGpg: (ids, failed) => gpgService.warm(ids, failed),
+            warn: (message, context) => kernel.log.warn(message, context),
+          });
+          overrides.booted?.(booting);
         },
         provides: { gitAccounts: gitAccountsProvides(service, keyService, agents) },
       };

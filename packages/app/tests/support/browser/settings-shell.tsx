@@ -246,6 +246,9 @@ export { deviceViewHarness } from '../../../src/testing/device-view.tsx';
 export { WithAppHooks } from '../../../src/testing/app-hooks.tsx';
 export { type PlacedPanel, WithSlotPanels } from '../../../src/testing/slot-panels.tsx';
 
+/** No layout plan: a slot draws nothing here (a task's page asks for its card.detail panels). */
+const NO_PLAN = { panels: () => [], named: () => undefined };
+
 /**
  * FOR A SCENE THAT DRAWS A FERRET'S TEXT THE WAY THE SHELL DOES (`ProseView`, which asks the shell what Conversation
  * provides as `shell.prose`): the shell's context over the registry's REAL halves, or over `none` (the shell's own Markdown,
@@ -273,7 +276,7 @@ export function WithRegisteredSurfaces({
     subscribe: () => () => undefined,
   };
   return (
-    <ShellContext.Provider value={{ runtime } as never}>
+    <ShellContext.Provider value={{ runtime, plan: NO_PLAN } as never}>
       <WithViewPlace place={{ daemon, machine: 'Scene machine' } as never}>{children}</WithViewPlace>
     </ShellContext.Provider>
   );
@@ -302,6 +305,21 @@ export function registeredScreen(
     | undefined;
   const view = built?.screens?.[id];
   if (view === undefined) throw new Error(`${plugin} registers no screen ${id}`);
+  return view;
+}
+
+/** One Settings tab a plugin REGISTERS, built through the same registry as its panels and screens. */
+export function registeredSettings(
+  plugin: string,
+  id: string,
+  client: unknown,
+): (props: Record<string, unknown>) => ReactNode {
+  const half = generated.surfaces.find(entry => entry.id === plugin)?.app;
+  const built = half?.build?.({ client } as never) as unknown as
+    | { readonly settings?: Readonly<Record<string, (props: Record<string, unknown>) => ReactNode>> }
+    | undefined;
+  const view = built?.settings?.[id];
+  if (view === undefined) throw new Error(`${plugin} registers no Settings tab ${id}`);
   return view;
 }
 

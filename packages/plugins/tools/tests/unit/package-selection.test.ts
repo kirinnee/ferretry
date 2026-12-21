@@ -3,7 +3,7 @@ import { buildAhead } from '../../daemon/lib/build-ahead.ts';
 import { bundleContents } from '../../daemon/lib/bundle/contents.ts';
 import { installApproval } from '../../daemon/lib/need-install.ts';
 import { ToolRunService } from '../../daemon/lib/run-service.ts';
-import { ID_A, ID_B, LOCK, NOW, PROJECTS, manifest, skill, world } from './support.ts';
+import { ID_A, ID_B, LOCK, NOW, PROJECTS, manifest, ownerByPath, skill, world } from './support.ts';
 
 /** A person kept an explicit revision while the stored default is another complete package. */
 async function selectedWorld() {
@@ -36,10 +36,11 @@ test('project summaries, wrappers, skills, bundle snapshots and adds use its com
   expect((await w.service.list('ferretry')).installs[0]!.setup).toBe('none');
   expect((await w.service.list('ferretry')).packages[0]!.flake).toEqual(w.older.flake);
   expect(await w.service.packageFiles('aws', 'ferretry')).toEqual({ manifest: w.older, skill: skill() });
-  expect((await w.service.wrappersForFolder('/work/ferretry'))!.wrappers[0]!.name).toBe('aws-old');
-  expect(await w.service.skillTree('aws', '/unknown')).toBeUndefined();
-  expect(await w.service.skillTree('absent', '/work/ferretry')).toBeUndefined();
-  expect(await w.service.skillTree('aws', '/work/ferretry')).toMatchObject({ shared: 'aws' });
+  const launch = (await w.service.launchFor('/work/ferretry'))!;
+  expect(launch.wrappers[0]!.name).toBe('aws-old');
+  expect(await w.service.launchFor('/unknown')).toBeUndefined();
+  expect(await launch.tree('absent')).toBeUndefined();
+  expect(await launch.tree('aws')).toMatchObject({ shared: 'aws' });
   const contents = await bundleContents(w.packages, w.installs, ID_A, ['aws']);
   expect(contents.packages.aws).toEqual({ manifest: w.older, skill: skill() });
   const hash = installApproval(w.older, skill()).packageHash;
@@ -74,6 +75,7 @@ test('the run service chooses the program from the selected revision before the 
   const w = await selectedWorld();
   const service = new ToolRunService({
     projects: async () => PROJECTS,
+    projectOf: ownerByPath(PROJECTS),
     installs: w.installs,
     packages: w.packages,
     workFolder: async () => '/work/ferretry',

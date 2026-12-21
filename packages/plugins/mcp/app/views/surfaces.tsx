@@ -45,7 +45,8 @@ const mcpSettings = (client: PluginClient): AppComponent<SettingsProps> =>
     const server = query.get('server');
     if (ferretId && server)
       return <McpServersPanel client={client} ferretId={ferretId} focusServer={server} canControl={canControl} />;
-    return <McpSettings client={client} />;
+    const stored = query.get('stored');
+    return <McpSettings client={client} {...(stored ? { linkedStored: stored } : {})} />;
   };
 
 const mcpSignInsSettings = (client: PluginClient): AppComponent<SettingsProps> =>

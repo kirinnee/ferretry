@@ -1,5 +1,5 @@
 import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
-import type { WorkHit, WorkKind, WorkSearchResponse } from '../../../contract/index.ts';
+import type { WorkAskKind, WorkHit, WorkKind, WorkSearchResponse } from '../../../contract/index.ts';
 
 /**
  * The hits as a model reads them (today's `search_work` MCP rendering): one line each, with its reference, kind,
@@ -29,8 +29,17 @@ function renderOlderHidden(olderHidden: number | undefined, retry: string): stri
 }
 
 /** What an empty answer says, naming the kind the person asked about. */
-function renderNoMatch(query: string, kind: WorkKind | undefined, partial: boolean): string {
-  const subject = kind === 'card' ? 'tasks' : kind === 'ask' ? 'asks' : 'tasks or asks';
+function renderNoMatch(query: string, kind: WorkKind | WorkAskKind | undefined, partial: boolean): string {
+  const subject =
+    kind === 'card'
+      ? 'tasks'
+      : kind === 'ask'
+        ? 'asks'
+        : kind === 'topic'
+          ? 'topics'
+          : kind === 'agenda'
+            ? 'agendas'
+            : 'tasks or asks';
   return partial ? `No ${subject} found for “${query}” yet.` : `No ${subject} match “${query}”.`;
 }
 
@@ -48,7 +57,11 @@ const renderPartial = (partial: boolean | undefined, building: boolean | undefin
     : []),
 ];
 
-export function renderSearch(query: string, kind: WorkKind | undefined, answer: WorkSearchResponse): string {
+export function renderSearch(
+  query: string,
+  kind: WorkKind | WorkAskKind | undefined,
+  answer: WorkSearchResponse,
+): string {
   const older = renderOlderHidden(answer.olderHidden, 'search_work again with all: true');
   const partial = renderPartial(answer.partial, answer.building);
   if (answer.hits.length === 0)

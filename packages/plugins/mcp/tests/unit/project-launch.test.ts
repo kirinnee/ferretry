@@ -1,6 +1,6 @@
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import type { FerretId, FencedPath, RootHandle } from '@ferretry/kernel/contract';
+import { NO_HOSTED_PORT, type FencedPath, type FerretId, type RootHandle } from '@ferretry/kernel/contract';
 import {
   LaunchPartsRefusal,
   LaunchRefusal,
@@ -280,6 +280,7 @@ async function setup(
     uses: { claudeCode: handle(undefined), projects: handle(uses.projects), runtimes: handle(undefined) },
     hooks: {} as never,
     kernel: {
+      hosted: NO_HOSTED_PORT,
       jobs: { add: () => undefined },
       identity: { binaries: { client: 'fy' } },
       config: { collection: () => new Map(), file: () => undefined, fileState: () => ({ state: 'absent' }) },
@@ -344,6 +345,7 @@ const project = (path: string, commonDirectory: string): ProjectInfo => ({
 const projectsWith = (list: readonly ProjectInfo[]): ProjectsApi => ({
   list: async () => list,
   find: async id => list.find(entry => entry.id === id),
+  ownershipOfFolder: async () => ({ project: undefined, commonDirectory: undefined }),
   register: async () => {
     throw new Error('a launch registers no project');
   },

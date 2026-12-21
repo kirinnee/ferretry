@@ -1,3 +1,4 @@
+import { hasLocalFolder } from '@ferretry/core-ferrets/contract';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { AuditDraft } from '@ferretry/core-gate/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
@@ -87,6 +88,7 @@ export const implementProjects = (
       // The folders ferrets ran in come from the ferret list HERE, so the one suggestion predicate judges them like every other source.
       const suggested = suggestionsFeature(kernel, registry, machine, suggestionWalk, repoScan?.browser, async () =>
         ((await ferretsPort()?.list()) ?? [])
+          .filter(hasLocalFolder)
           .map(ferret => ({ folder: ferret.folder, lastActivity: ferret.stateAt }))
           .toSorted((a, b) => Date.parse(b.lastActivity) - Date.parse(a.lastActivity)),
       );
@@ -150,14 +152,25 @@ export const implementProjects = (
               () => registry.list(),
               input,
               folder => machine.gitCommonDirectory(folder),
+              () => machine.home(),
             ),
-          'launch.roots:projects': launchRoots(registry, id =>
-            kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id),
+          'launch.roots:projects': launchRoots(
+            registry,
+            id => kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id),
+            folder => machine.gitCommonDirectory(folder),
+            () => machine.home(),
           ),
           // A ferret started in a repository nobody registered: the folder is suggested, never registered.
           'ferret.started': async started => await noteStartedFolder(started, machine, registry, suggested.suggestions),
         },
-        provides: { projects: projectsPort(registry, kernel.config) },
+        provides: {
+          projects: projectsPort(
+            registry,
+            kernel.config,
+            folder => machine.gitCommonDirectory(folder),
+            () => machine.home(),
+          ),
+        },
       };
     },
   });

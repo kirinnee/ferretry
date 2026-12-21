@@ -3,7 +3,7 @@
  * port that cannot be answered (a plugin that is off) THROWS, so a tick leaves the run where it was and says so, never reading a
  * missing answer as "no" (a run is stopped only on a fact, never on an absence).
  */
-import type { BoardApi, TaskView } from '@ferretry/plugin-board/contract';
+import { type BoardApi, type TaskView, livePrs } from '@ferretry/plugin-board/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
@@ -63,11 +63,21 @@ export const factsOf = (view: TaskView): TaskFacts => {
         ? undefined
         : { params: triage.performance.params, mode: triage.performance.mode },
     specMarkdown: work?.spec?.markdown,
+    // The identity of the spec a round was judged under is its Board VERSION and its text: a replacement spec with the same words is a
+    // new spec (the old version's build and proof are history), and a rewrite of the same version is one too.
     specDigest:
-      work?.spec?.markdown === undefined ? undefined : createHash('sha256').update(work.spec.markdown).digest('hex'),
+      work?.spec?.markdown === undefined
+        ? undefined
+        : `${String(work.spec.version)}:${createHash('sha256').update(work.spec.markdown).digest('hex')}`,
     specApproved: work?.spec?.approved !== undefined,
     deadlineMs: deadline === undefined || Number.isNaN(deadline) ? undefined : deadline,
-    prUrl: view.links.prs[0]?.url,
+    prs: livePrs(view).map(pr => ({
+      url: pr.url,
+      repo: pr.repo,
+      state: pr.state,
+      headRef: pr.headRefName,
+      revision: pr.changesRevision ?? pr.checksRevision,
+    })),
     holder: view.assignee ?? view.owner,
   };
 };

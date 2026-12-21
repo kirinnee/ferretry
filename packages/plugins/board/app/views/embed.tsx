@@ -13,6 +13,7 @@
  */
 
 import { FY_RENDER_LIMITS } from '@ferretry/plugin-conversation/contract';
+import { WORK_LANES } from '../../contract/index.ts';
 import { RouteLink, useNow } from '@ferretry/app/ui';
 import { type ReactElement, type ReactNode, useMemo } from 'react';
 import { useBoard, useBoardTask, useBoardTasks } from '../hooks/use-board.ts';
@@ -61,7 +62,7 @@ function Task({
   names,
 }: {
   readonly card: BoardTaskOf;
-  readonly category: EmbedLane['category'];
+  readonly category: EmbedLane['category'] | null;
   readonly lane?: string | undefined;
   readonly names: FerretNames;
 }): ReactElement {
@@ -136,7 +137,7 @@ function OneTask({
     return loading(id);
   }
   const { task } = state;
-  const lane = state.laneSet?.lanes.find(candidate => candidate.id === task.laneId);
+  const lane = WORK_LANES.find(candidate => candidate.id === task.lane);
   return (
     <ul className="fy-card-embed-list" data-embed-card={task.id}>
       <Task card={embedTaskOf(task)} category={lane?.category ?? null} lane={lane?.name} names={names} />
@@ -160,7 +161,7 @@ function ListedTasks({
     let pending = 0;
     states.forEach((state, index) => {
       const id = ids[index] ?? '';
-      if (state.task !== null) entries.push({ task: state.task, laneSet: state.laneSet });
+      if (state.task !== null) entries.push({ task: state.task });
       else if (state.missing) missing.push(note(id, 'No task with this id.'));
       else if (state.status === 'error') missing.push(note(id, 'This task could not be read.'));
       else pending += 1;

@@ -1,32 +1,22 @@
 import { basename } from 'node:path';
 import {
+  decideFolder,
   type ProjectId,
   type ProjectInfo,
   type ProjectRefusal,
-  projectOwningCommon,
   REPO_CLASH_CODE,
 } from '../../../contract/index.ts';
 import type { ProjectFolders } from '../../lib/ports.ts';
-import { isHomeOrAbove } from '../folders/fence.ts';
 
-const plain = (path: string): string => path.replace(/\/+$/u, '') || '/';
-
-/**
- * What a project owns for a clash: a project that is the home folder or above lists whatever repository its scan reaches, which
- * is no ownership, so only its own repository and the ones given to it count. The registry reads the same rule.
- */
-const owning = (project: ProjectInfo, home: string): ProjectInfo => {
-  if (!isHomeOrAbove(plain(project.path), home)) return project;
-  const { repos: _scan, ...rest } = project;
-  return rest;
-};
+/** The table lines on which a project OWNS a repository for a clash: a home project's scan only lists what it reaches (lines 5-6). */
+const OWNING = new Set(['attached', 'root', 'main-checkout', 'listed']);
 
 /**
- * The project, other than `self`, that already owns a Git common directory: its own repository, a clone or work tree its scan
- * recorded (wherever the repository really lives), or a repository from elsewhere. A repository has ONE owner however many
- * checkouts it has, so a second project cannot take another checkout of it. Read from the shared resolver's facts, never
- * re-derived here: the owner is the one `projectOwningCommon` names (its own repository, else the deepest folder), and a project
- * that is the home folder or above (`home`) owns what its scan lists only as far as its own repository and the ones given to it.
+ * The project, other than `self`, that already owns a Git common directory: the one rule (`decideFolder`) asked about the folder
+ * among the other projects, never re-derived here. Its own repository, a repository attached from elsewhere, or a clone or work tree
+ * a scan recorded (wherever the repository really lives) is owned; a project that is the home folder or above (`home`) lists what
+ * its scan reaches, which owns nothing. A repository has ONE owner however many checkouts it has, so a second project cannot take
+ * another checkout of it. Two projects tied for it both own it: the first of them is named.
  */
 export const commonClash = (
   projects: readonly ProjectInfo[],
@@ -35,11 +25,13 @@ export const commonClash = (
   folder: string,
   home: string,
 ): ProjectRefusal | undefined => {
-  const target = plain(commonDirectory);
-  const owner = projectOwningCommon(
-    projects.filter(other => other.id !== self).map(other => owning(other, home)),
-    target,
-  );
+  const decided = decideFolder({
+    projects: projects.filter(other => other.id !== self),
+    folder,
+    commonDirectory,
+    home,
+  });
+  const owner = OWNING.has(decided.via) ? decided.claimants[0] : undefined;
   return owner === undefined
     ? undefined
     : {

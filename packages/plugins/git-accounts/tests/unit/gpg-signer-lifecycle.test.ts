@@ -3,7 +3,7 @@ import type { Clock, SpawnPort } from '@ferretry/kernel/contract';
 import { GpgSigners } from '../../daemon/features/gpg-keys/signer.ts';
 import { makeGpg } from '../../daemon/features/gpg-keys/material.ts';
 import type { GpgListen } from '../../daemon/adapters/gpg-socket.ts';
-import type { RunFolder } from '../../daemon/features/ssh-keys/agents.ts';
+import type { RunFolder } from '@ferretry/plugin-accounts/contract';
 
 const gate = () => {
   let release = () => {};

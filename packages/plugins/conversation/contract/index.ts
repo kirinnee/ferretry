@@ -14,6 +14,7 @@ export * from './pending-tool-use.ts';
 export * from './port.ts';
 export * from './state.ts';
 export * from './wire-channel.ts';
+export * from './wire-context-events.ts';
 export * from './wire-compact.ts';
 export * from './wire-draft.ts';
 export * from './wire-fork.ts';

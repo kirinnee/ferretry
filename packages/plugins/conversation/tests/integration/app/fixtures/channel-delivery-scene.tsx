@@ -11,7 +11,8 @@
 import type { FerretView } from '@ferretry/core-ferrets/contract';
 import { type DaemonId, ReferenceSurfaceProvider, ScreenHrefProvider } from '@ferretry/app';
 import { createRoot } from 'react-dom/client';
-import { transcriptEntriesFromLog } from '../../../../app/chat/chat-refresh.ts';
+import { conversationEntries } from '../../../../app/chat/conversation-rows.ts';
+import { timedRow } from '../../../support/chat-log-rows.ts';
 import type { TranscriptEntry } from '../../../../app/chat/transcript-entries.ts';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 import { daemonConnection } from '../../../../app/composer/seam.ts';
@@ -82,8 +83,6 @@ const RECORDS: readonly unknown[] = [
   },
 ];
 
-const clock = (iso: string): string => iso.slice(11, 19);
-
 const entries = (): readonly TranscriptEntry[] => {
   const parser = new ClaudeTranscriptParser();
   const messages = RECORDS.flatMap(record => parser.parseRecord(record).events).flatMap(event =>
@@ -91,9 +90,9 @@ const entries = (): readonly TranscriptEntry[] => {
       ? [{ at: event.timestamp, text: event.text, harness: event.inputSource === 'harness' }]
       : [],
   );
-  const log = messages.map(message => `[${clock(message.at)}] user/message: ${message.text}`).join('\n');
+  const rows = messages.map((message, index) => timedRow(index + 1, 'user', message.text, message.at));
   // The daemon's own notice has no banner: the chat attributes it from the send's row (`by`), as it does a typed one.
-  const [person, idle, busy, notice] = transcriptEntriesFromLog(log, NOW);
+  const [person, idle, busy, notice] = conversationEntries(rows);
   return [person, idle, busy, notice].flatMap((entry, index) =>
     entry === undefined
       ? []

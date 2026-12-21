@@ -30,6 +30,7 @@
  * left alone and reported ({@link StackChange.shadowed}) until it is freed.
  */
 import {
+  livePrs,
   endedUnbuilt,
   factsOf,
   formatTaskRef,
@@ -40,7 +41,7 @@ import {
   type Task,
   type TaskRef,
 } from '../../../contract/index.ts';
-import { type BoardIndex, dependencyStatus, type LaneSets } from '../board/graph.ts';
+import { type BoardIndex, dependencyStatus } from '../board/graph.ts';
 import { SHARED_BRANCHES } from '../github/plan.ts';
 
 /** The block kind of a stacked task's wait on the task below it. */
@@ -80,13 +81,16 @@ const sameRepo = (left: string, right: string): boolean => left.toLowerCase() ==
 
 const onBranch = (task: Task, repo: string, branch: string, openOnly: boolean): boolean =>
   task.links.branch === branch ||
-  task.links.prs.some(pr => (!openOnly || pr.state === 'open') && pr.headRefName === branch && sameRepo(pr.repo, repo));
+  livePrs(task).some(pr => (!openOnly || pr.state === 'open') && pr.headRefName === branch && sameRepo(pr.repo, repo));
 
 /** Whether the task's work is on this branch of this repo: its recorded work branch, or the head of one of its OPEN PRs there. */
 export const worksOn = (task: Task, repo: string, branch: string): boolean => onBranch(task, repo, branch, true);
 
-/** Whether the task's change merged: the stack wait on it is spent, and the sweep's retarget note frees it. */
-const hasMerged = (task: Task): boolean => task.links.prs.some(pr => pr.state === 'merged');
+/**
+ * Whether the task's change merged: the stack wait on it is spent, and the sweep's retarget note frees it. Only a PR of the spec that
+ * stands counts: a revised task is unfinished until its own PR merges, whatever the version it replaced shipped.
+ */
+const hasMerged = (task: Task): boolean => livePrs(task).some(pr => pr.state === 'merged');
 
 const parentOf = (task: Task, index: BoardIndex): Task | undefined =>
   task.parent === null || task.parent === undefined ? undefined : index.get(task.parent);
@@ -143,8 +147,12 @@ export const isStackRow = (dependency: Pick<BoardDependency, 'until' | 'note'>):
  * word, after every retarget), a merged PR before an open one and the repo's before any other; else the base its CURRENT spec
  * names for that repo; else the integration branch. Read when the lead is told, never kept in a row.
  */
-export const retargetBase = (lower: Pick<Task, 'links'>, repo: string | null, specBase: string | null): string => {
-  const prs = lower.links.prs.filter(pr => repo === null || sameRepo(pr.repo, repo));
+export const retargetBase = (
+  lower: Pick<Task, 'links' | 'work'>,
+  repo: string | null,
+  specBase: string | null,
+): string => {
+  const prs = livePrs(lower).filter(pr => repo === null || sameRepo(pr.repo, repo));
   const real = (state: string): string | undefined =>
     prs.find(pr => pr.state === state && pr.baseRefName !== undefined)?.baseRefName;
   return real('merged') ?? real('open') ?? specBase ?? INTEGRATION_BRANCH;
@@ -174,8 +182,6 @@ export interface StackChange {
 }
 
 /** Lane sets the board's dependency reads need only for a task with no Work facts; every task a stack names is Work. */
-const NO_LANES: LaneSets = new Map();
-
 /**
  * The rows to add and take out, from {@link stackedOn}'s answer. A target is added unless its lead waived it on purpose
  * (`undepend` leaves `released` in the task's facts, and a waiver is never undone by an edit) or the task already holds a stack
@@ -203,7 +209,7 @@ export const stackChange = (
     const standing = open.get(target.on.id);
     if (standing === undefined || claimTime.has(target.on.id)) add.push(target);
     else if (kindOfUntil(standing.until) === STACK_KIND) continue;
-    else if (dependencyStatus(standing, index, NO_LANES) === 'freed') {
+    else if (dependencyStatus(standing, index) === 'freed') {
       spent.push({ on: target.on, kind: kindOfUntil(standing.until) });
       add.push(target);
     } else shadowed.push({ target, kind: kindOfUntil(standing.until) });

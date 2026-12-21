@@ -1,11 +1,11 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { boardTask, laneSet, taskResponse } from '../../unit/cli/fixtures.ts';
+import { boardTask, taskResponse } from '../../unit/cli/fixtures.ts';
 import { run } from './harness.ts';
 
 /** What the daemon answers a Work write with: the task under `task`, the route and what triage made. */
 const answer = (work: unknown, extra: Record<string, unknown> = {}) => ({
-  ...taskResponse(boardTask({ id: 'F7', ...(work === undefined ? {} : { work: work as never }) }), laneSet()),
+  ...taskResponse(boardTask({ id: 'F7', ...(work === undefined ? {} : { work: work as never }) })),
   made: [],
   ...extra,
 });

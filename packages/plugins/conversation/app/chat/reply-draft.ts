@@ -24,6 +24,8 @@ export interface HeldDraft {
   readonly id: string;
   /** The turn this block belongs to (every block of one turn shares it); absent when the harness cannot tell. */
   readonly turn?: string;
+  /** The daemon's log head before sampling this block; independent of when either stream reached this device. */
+  readonly after?: { readonly epoch: number; readonly seq: number };
   /** The whole draft so far. */
   readonly text: string;
   /** The daemon said the draft is over (landed, interrupted or gone). */
@@ -50,6 +52,11 @@ const turnOf = (...sources: readonly { readonly turn?: string | undefined }[]): 
   return turn === undefined ? {} : { turn };
 };
 
+const afterOf = (held: HeldDraft | null, frame: SessionReplyDraft): Pick<HeldDraft, 'after'> => {
+  const after = held?.after ?? frame.after;
+  return after === undefined ? {} : { after };
+};
+
 /**
  * Applies one `draft` frame to what the chat holds. A piece with the held id applies at its `from`; a piece it cannot
  * apply (past what is held: a frame was missed) leaves the draft as it was; a piece of ANOTHER id replaces the draft only
@@ -57,15 +64,17 @@ const turnOf = (...sources: readonly { readonly turn?: string | undefined }[]): 
  */
 export const reduceDraft = (held: HeldDraft | null, frame: SessionReplyDraft, now: number): HeldDraft | null => {
   if (frame.end === true)
-    return held?.id === frame.id ? { id: held.id, ...turnOf(held), text: held.text, ended: true, endedAt: now } : held;
+    return held?.id === frame.id
+      ? { id: held.id, ...turnOf(held), ...afterOf(held, frame), text: held.text, ended: true, endedAt: now }
+      : held;
   // The schema pairs `from` with `text`; a frame with neither is not a piece.
   if (frame.from === undefined || frame.text === undefined) return held;
   const piece = { from: frame.from, text: frame.text };
   if (held?.id === frame.id) {
     const next = applyDraftPiece(held.text, piece);
-    return next === undefined ? held : { id: frame.id, ...turnOf(held, frame), text: next };
+    return next === undefined ? held : { id: frame.id, ...turnOf(held, frame), ...afterOf(held, frame), text: next };
   }
-  return frame.from === 0 ? { id: frame.id, ...turnOf(frame), text: frame.text } : held;
+  return frame.from === 0 ? { id: frame.id, ...turnOf(frame), ...afterOf(null, frame), text: frame.text } : held;
 };
 
 /** Lowercase letters and digits only: what two renderings of one message have in common (markdown marks, wraps, spacing go). */
@@ -84,6 +93,7 @@ const opensTurn = (entry: TranscriptEntry, before: ReadonlySet<string>): boolean
 
 /** What the chat knows of ONE draft besides its text: which rows it may never be covered by, and what covered it. */
 interface DraftNote {
+  readonly after?: { readonly epoch: number; readonly seq: number };
   /** The row ids the chat held when it FIRST held this draft. A row that was already there can never be the draft's message. */
   readonly before: ReadonlySet<string>;
   /** The row that covered this draft. Once set it is never replaced, and no other draft may take that row. */
@@ -104,6 +114,24 @@ export type DraftMemory = ReadonlyMap<string, DraftNote>;
 
 const idsOf = (entries: readonly TranscriptEntry[]): ReadonlySet<string> => new Set(entries.map(entry => entry.id));
 
+/** A delayed first frame still excludes exactly the rows that existed before the daemon began that draft. */
+function beforeDraft(entries: readonly TranscriptEntry[], draft: HeldDraft): ReadonlySet<string> {
+  const after = draft.after;
+  if (after === undefined) return idsOf(entries);
+  return new Set(
+    entries
+      .filter(entry => {
+        const version = entry.version;
+        return (
+          version === undefined ||
+          version.epoch < after.epoch ||
+          (version.epoch === after.epoch && version.seq <= after.seq)
+        );
+      })
+      .map(entry => entry.id),
+  );
+}
+
 /**
  * Does the transcript hold the message this draft was growing into? An assistant row AFTER the turn's last opening row
  * (the person's message, or a send of theirs still landing that the chat held before the draft) whose normalised text starts with the draft's first
@@ -119,12 +147,28 @@ export const draftCovers = (
 ): TranscriptEntry | undefined => {
   const prefix = normalizeForCover(draft.text).slice(0, COVER_PREFIX_CHARS);
   if (prefix === '') return undefined;
-  const lastOpening = entries.findLastIndex(entry => opensTurn(entry, before));
+  const openedBeforeDraft = (entry: TranscriptEntry): boolean => {
+    const after = draft.after,
+      version = entry.version;
+    if (after === undefined) return true;
+    return version === undefined
+      ? before.has(entry.id)
+      : version.epoch < after.epoch || (version.epoch === after.epoch && version.seq <= after.seq);
+  };
+  const lastOpening = entries.findLastIndex(entry => opensTurn(entry, before) && openedBeforeDraft(entry));
+  const nextOpening =
+    draft.after === undefined
+      ? -1
+      : entries.findIndex((entry, index) => index > lastOpening && opensTurn(entry, before));
   return entries
-    .slice(lastOpening + 1)
+    .slice(lastOpening + 1, nextOpening < 0 ? undefined : nextOpening)
     .find(
       entry =>
         entry.kind === 'assistant' &&
+        (draft.after === undefined ||
+          (entry.version !== undefined &&
+            (entry.version.epoch > draft.after.epoch ||
+              (entry.version.epoch === draft.after.epoch && entry.version.seq > draft.after.seq)))) &&
         !before.has(entry.id) &&
         !taken.has(entry.id) &&
         normalizeForCover(entry.text).startsWith(prefix),
@@ -134,6 +178,18 @@ export const draftCovers = (
 /** Is the draft still worth drawing at `now` (an ended one lingers {@link DRAFT_LINGER_MS}) and has no newer turn opened since it ended? */
 const drawable = (entries: readonly TranscriptEntry[], draft: HeldDraft, note: DraftNote, now: number): boolean => {
   if (draft.endedAt !== undefined && now - draft.endedAt >= DRAFT_LINGER_MS) return false;
+  const after = draft.after;
+  if (
+    draft.ended === true &&
+    after !== undefined &&
+    entries.some(
+      entry =>
+        entry.kind === 'assistant' &&
+        entry.version !== undefined &&
+        (entry.version.epoch > after.epoch || (entry.version.epoch === after.epoch && entry.version.seq > after.seq)),
+    )
+  )
+    return false;
   // An ended draft that no message covered is dropped when a newer turn-opening row appears: the turn moved on. The rows
   // are compared by id against what the chat held when the draft ended — never the daemon's clock against this device's.
   const atEnd = note.rowsAtEnd;
@@ -189,7 +245,12 @@ export const withDraft = (
     const taken = new Set(
       [...remembered.values()].flatMap(note => (note.covering === undefined ? [] : [note.covering])),
     );
-    const covered = draftCovers(entries, { id, text: old.text }, old.before, taken);
+    const covered = draftCovers(
+      entries,
+      { id, text: old.text, ...(old.after === undefined ? {} : { after: old.after }) },
+      old.before,
+      taken,
+    );
     if (covered !== undefined) remembered.set(id, { ...old, covering: covered.id });
   }
   for (const old of remembered.values())
@@ -244,7 +305,8 @@ export const withDraft = (
                 newTurn(entry.ledger.sendId),
             ));
       known = {
-        before: idsOf(entries),
+        before: beforeDraft(entries, draft),
+        ...(draft.after === undefined ? {} : { after: draft.after }),
         ...(held?.ledger === undefined
           ? {}
           : {
@@ -272,6 +334,7 @@ export const withDraft = (
     const coveringId = covering?.id ?? known.covering;
     note = {
       before: known.before,
+      ...(known.after === undefined ? {} : { after: known.after }),
       ...(draft.turn === undefined ? {} : { turn: draft.turn }),
       ...(coveringId === undefined ? { text: draft.text } : {}),
       ...(known.sendId === undefined ? {} : { sendId: known.sendId }),

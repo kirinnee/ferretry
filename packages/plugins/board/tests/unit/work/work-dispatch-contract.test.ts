@@ -3,12 +3,42 @@ import { WorkBlockSchema, WorkDispatch, WorkOrderAnswerSchema, WorkOrderSchema }
 
 const BLOCK = { kind: 'make', stage: 'work' } as const;
 
-describe('the scheduler’s mark on a work block', () => {
-  test('reads a block with and without a start count, and refuses a bad count', () => {
+const INTENT = { id: 1, kind: 'start', key: 'work:F1:1', config: 'abc', attempt: 0 } as const;
+
+describe('the scheduler’s marks on a work block', () => {
+  test('reads a block with and without a launch count, and refuses a bad count', () => {
     expect(WorkBlockSchema.safeParse(BLOCK).success).toBe(true);
-    expect(WorkBlockSchema.parse({ ...BLOCK, starts: 2 }).starts).toBe(2);
-    expect(WorkBlockSchema.safeParse({ ...BLOCK, starts: -1 }).success).toBe(false);
-    expect(WorkBlockSchema.safeParse({ ...BLOCK, starts: 1.5 }).success).toBe(false);
+    expect(WorkBlockSchema.parse({ ...BLOCK, launches: 2 }).launches).toBe(2);
+    expect(WorkBlockSchema.safeParse({ ...BLOCK, launches: -1 }).success).toBe(false);
+    expect(WorkBlockSchema.safeParse({ ...BLOCK, launches: 1.5 }).success).toBe(false);
+  });
+
+  test('the retired fields are refused, never read: no start count, no start generation, no delivery record', () => {
+    for (const old of [{ starts: 1 }, { startGeneration: 1 }, { delivery: { key: 'k' } }])
+      expect(WorkBlockSchema.safeParse({ ...BLOCK, ...old }).success).toBe(false);
+  });
+
+  test('an intent is one durable decision: a kind, a key, the config it read and its pacing, open until it has an outcome', () => {
+    expect(WorkBlockSchema.parse({ ...BLOCK, intent: INTENT }).intent).toEqual(INTENT);
+    const closed = [
+      { kind: 'done' },
+      { kind: 'cancelled', why: 'it moved' },
+      { kind: 'gave-up', why: 'unreachable' },
+      { kind: 'refused', code: 'no-lead', why: 'no lead', after: 3 },
+    ] as const;
+    for (const outcome of closed)
+      expect(WorkBlockSchema.safeParse({ ...BLOCK, intent: { ...INTENT, outcome } }).success).toBe(true);
+    for (const bad of [
+      { kind: 'start', id: -1 },
+      { kind: 'dance' },
+      { key: '' },
+      { attempt: 1.5 },
+      { outcome: { kind: 'refused', code: 'whim', why: 'x', after: 0 } },
+      { outcome: { kind: 'refused', code: 'no-lead', why: 'x' } },
+      { outcome: { kind: 'done', why: 'x' } },
+      { extra: 1 },
+    ])
+      expect(WorkBlockSchema.safeParse({ ...BLOCK, intent: { ...INTENT, ...bad } }).success).toBe(false);
   });
 });
 

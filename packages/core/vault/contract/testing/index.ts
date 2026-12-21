@@ -694,6 +694,10 @@ export class FakeVault implements VaultApi {
     childValues.set(handle, Object.freeze(resolved.value));
     return ok(handle);
   }
+  /** The fake admitted nothing, so nothing is asked again. */
+  async stillAdmitted(): Promise<string | undefined> {
+    return undefined;
+  }
   /** The fake narrows nothing (the real Vault's reach is tested against the real Vault): a runtime's check is a plain environment. */
   async childEnvironmentForRuntime(
     _runtime: string,
@@ -1113,6 +1117,17 @@ export class FakeSealedDocuments implements SealedDocumentsApi {
         return bytes === undefined ? undefined : new TextDecoder().decode(bytes);
       },
       getBytes: async name => entries().get(named(name))?.slice(),
+      snapshot: async (names, changed) => {
+        const held = entries();
+        const identity = `names:${[...held.keys()].sort().join(', ')}`;
+        if (!changed(identity)) return { identity };
+        const values = new Map<SealedName, string>();
+        for (const name of names) {
+          const bytes = held.get(named(name));
+          if (bytes !== undefined) values.set(name, new TextDecoder().decode(bytes));
+        }
+        return { identity, values };
+      },
       delete: async name => entries().delete(named(name)),
     };
   }

@@ -1,3 +1,4 @@
+import { clipText } from '../../contract/v2/text.ts';
 import {
   type AgendaDirection,
   type AgendaId,
@@ -29,7 +30,7 @@ const INDENT = '      ';
 
 const compact = (value: string, width = BODY_WIDTH): string => {
   const line = value.replaceAll(/\s+/gu, ' ').trim();
-  return line.length > width ? `${line.slice(0, width - 1)}…` : line;
+  return line.length > width ? `${clipText(line, width - 1)}…` : line;
 };
 
 const pluralItems = (count: number): string => (count === 1 ? '1 open item' : `${count} open items`);

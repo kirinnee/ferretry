@@ -1,27 +1,36 @@
-import type { GitAccount, GitAccountsApi } from '../../../contract/index.ts';
-import type { GitSshAnswer, GitSshPushedAnswer, GitSshRequest } from '../../../contract/ssh.ts';
+import { type AuditActor, type AuditDraft, auditKind } from '@ferretry/core-gate/contract';
+import { GIT_ACCOUNT_AUDIT, type GitAccount, type GitAccountsApi } from '../../../contract/index.ts';
+import type {
+  GitSshAnswer,
+  GitSshAskAnswer,
+  GitSshAskRequest,
+  GitSshPushedAnswer,
+  GitSshRequest,
+} from '../../../contract/ssh.ts';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { PokeRequest } from '@ferretry/plugin-pulls/contract';
 import { accountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
+import type { MergeVerdict, PushTarget } from '../merge-consent/resolver.ts';
 import type { AccountKit } from '../launch/environment.ts';
-import { type DefaultBranchRead, defaultBranchRefs } from './default-branch.ts';
+import { type DefaultBranchDeps, defaultBranchRefs } from './default-branch.ts';
 import { type GitSshInvocation, gitSshInvocation, projectWriteRefusal } from './policy.ts';
 
 export interface GitSshCheckDeps {
   readonly commonDirectory: CommonDirectory;
+  /** The owner's home folder (a project there or above is the home project: the ownership table ranks its scan last). */
+  readonly home?: () => Promise<string>;
   readonly accounts: Pick<GitAccountsApi, 'list'>;
   readonly projects: () => Promise<readonly ProjectInfo[]>;
   readonly workFolder: (ferret: string) => Promise<string | undefined>;
   /** `ProjectKeyService.launchKit`: the one function a launch and this check both ask for the project's key; throws when it cannot be served. */
   readonly kit: (account: GitAccount['id'], project: ProjectInfo['id']) => Promise<AccountKit>;
   readonly ssh: () => Promise<string>;
-  /**
-   * Whether this ferret may change the repository's default branch (owner Q4): it is a lead the owner granted merging for
-   * this session, in this project. A helper, a lead without a grant, or any doubt is `false`.
-   */
-  readonly mayPushDefault: (ferret: string, project: ProjectInfo['id']) => Promise<boolean>;
+  /** Whether this push of a default branch may go now: the owner is asked (`MergeConsent.decidePush`). */
+  readonly decidePush: (push: PushTarget) => Promise<MergeVerdict>;
+  /** The audit record of a push the owner's yes let through: it is a merge. A record that fails refuses the push. */
+  readonly audit: (draft: AuditDraft) => Promise<void>;
   /** The repository's default branch as GitHub says it (`owner/name`, as this account), or that it could not be read. */
-  readonly defaultBranch: (account: GitAccount['id'], repository: string) => Promise<DefaultBranchRead>;
+  readonly defaultBranch: DefaultBranchDeps['defaultBranch'];
   /** `PullsPort.poke`: look at a repository now. Absent when the PR tool is off. Best effort: a failure here never reaches the push. */
   readonly poke?: (request: PokeRequest) => Promise<unknown>;
 }
@@ -57,6 +66,7 @@ export class GitSshCheck {
       projects,
       id => accounts.some(account => account.id === id),
       this.deps.commonDirectory,
+      await this.deps.home?.(),
     );
     const account = accounts.find(each => each.id === found?.account);
     const project = projects.find(each => each.id === found?.project);
@@ -82,16 +92,16 @@ export class GitSshCheck {
     if (kit === undefined || !kit.auth)
       return { refused: 'Refused: this project’s SSH key is unavailable. Open the Git accounts page and try again.' };
     // The answer below names the REAL agent socket to the managed helper, which runs as the ferret's own user. GAP: a same-user ferret that works around the helper (lists the private folder, or asks `ssh/check` itself) can still authenticate with the project key and push past the guards. Closing it needs the daemon to run ssh itself and the agent to answer only that child, or ferrets out of the owner's user account.
-    // A push by a ferret without the owner's grant may not change the default branch: the helper reads the pushed refs and
-    // refuses before anything is sent. A doubt about the grant protects more; a doubt about which branch is the default refuses the push.
+    // A ferret's push never changes the default branch by itself: the helper reads the pushed refs and asks about that one
+    // before anything is sent. A doubt about which branch is the default lets the push only create branches.
     const guarded = isPush(invocation)
-      ? await defaultBranchRefs(this.deps, ferret as string, project.id, account.id, invocation.command.repository)
-      : ({ kind: 'free' } as const);
+      ? await defaultBranchRefs(this.deps, account.id, invocation.command.repository)
+      : undefined;
     // GitHub could not say which branch is the default: nothing is guessed at, so the push may only create new branches.
     return {
       ...(isPush(invocation) ? { pushed: true as const } : {}),
-      ...(guarded.kind === 'protect' ? { protect: [...guarded.refs] } : {}),
-      ...(guarded.kind === 'unknown'
+      ...(guarded?.kind === 'protect' ? { protect: [...guarded.refs] } : {}),
+      ...(guarded?.kind === 'unknown'
         ? { createOnly: unreadDefaultSentence(invocation.command.repository, guarded.forGood) }
         : {}),
       program: await this.deps.ssh(),
@@ -113,6 +123,48 @@ export class GitSshCheck {
         ...invocation.argv,
       ],
     };
+  }
+
+  /**
+   * The helper read a protected ref in the push it is holding: may that ref be changed now? The same project rule as
+   * `check`, then the owner's word on this one push.
+   */
+  async ask(ferret: string | undefined, request: GitSshAskRequest, actor: AuditActor): Promise<GitSshAskAnswer> {
+    const resolved = await this.resolve(ferret);
+    if ('refused' in resolved) return resolved;
+    const { account, project, accounts } = resolved;
+    const invocation = gitSshInvocation(request.argv, account.host);
+    if (invocation === undefined || !isPush(invocation))
+      return { refused: 'Refused: only a push can ask to change a branch.' };
+    const { repository } = invocation.command;
+    const refused = projectWriteRefusal(repository, project, account, accounts);
+    if (refused !== undefined) return { refused };
+    const push: PushTarget = {
+      project: project.id,
+      account: account.id,
+      repo: repository,
+      ferret: ferret as string,
+      ref: request.ref,
+      oldSha: request.from,
+      newSha: request.to,
+    };
+    const verdict = await this.deps.decidePush(push);
+    if (!verdict.allowed) return { refused: `Refused: ${verdict.sentence}` };
+    await this.deps.audit({
+      event: auditKind(GIT_ACCOUNT_AUDIT.mergeIntent),
+      actor,
+      subject: account.id,
+      outcome: 'succeeded',
+      detail: {
+        command: 'git push',
+        repo: repository,
+        sha: request.to.slice(0, 12),
+        ferret: push.ferret,
+        consent: verdict.source.kind,
+        ...(verdict.source.kind === 'owner-yes' ? { consentRef: verdict.source.ask } : {}),
+      },
+    });
+    return { allowed: true };
   }
 
   /**

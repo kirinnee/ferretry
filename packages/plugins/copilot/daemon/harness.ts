@@ -5,6 +5,7 @@ import {
   LaunchRefusal,
   whichHarness,
   type Harness,
+  type TailFileHarness,
   type HarnessInstallSource,
   type HarnessRuntimeDescriptor,
   type LaunchSpec,
@@ -61,7 +62,7 @@ export function copilotHarness(
   acp: () => AcpApi | undefined,
   /** The runtime's `channel` and Live replies; `runnerFor` resolves them against this harness's protocol fact. */
   channel: CopilotChannelSource,
-): Harness {
+): Harness & TailFileHarness {
   const homes = copilotHomes(kernel);
   /** The version `binary --version` prints, or `undefined` when it is not a working Copilot CLI. */
   const versionOf = async (binary: string) => {

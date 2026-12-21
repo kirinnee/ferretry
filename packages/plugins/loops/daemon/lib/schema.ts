@@ -5,7 +5,14 @@
  *
  * The vocabularies are the contract's (`LOOP_STATES`, `RUN_STATES`) so a CHECK and a chip read the same words.
  */
-import { LOOP_STATES, ROUND_ROLES, ROUND_RUN_STATES, ROUND_STATES, RUN_STATES } from '../../contract/index.ts';
+import {
+  LOOP_STATES,
+  ROUND_ROLES,
+  ROUND_RUN_STATES,
+  ROUND_STATES,
+  RUN_STATES,
+  STEP_BACK_DECISIONS,
+} from '../../contract/index.ts';
 
 const words = (list: readonly string[]): string => list.map(word => `'${word}'`).join(',');
 
@@ -269,4 +276,40 @@ export const LOOPS_SCHEMA: readonly string[] = [
      ended_at INTEGER NOT NULL,
      board_reason TEXT,
      PRIMARY KEY (task, generation)) WITHOUT ROWID`,
+  // STEP BACK AFTER ROUND 3. `round_judged`: what the judge saw OPEN when it gave a round its CHANGES verdict (issue and file of each
+  // need), written in the transaction that moves the round on; the step-back rule compares two of them. `round_designs`: the one design
+  // review of a run generation, written when the review STARTS (so the rule never fires twice, even when the review is missed) with
+  // the head and visit it was started for; `deadline` is stored when the seat is launched, `launch_failures` counts refusals to start
+  // it. Keyed (task, generation).
+  `CREATE TABLE round_judged (
+     task TEXT NOT NULL,
+     generation INTEGER NOT NULL,
+     round INTEGER NOT NULL,
+     needs TEXT NOT NULL,
+     PRIMARY KEY (task, generation, round)) WITHOUT ROWID`,
+  `CREATE TABLE round_designs (
+     task TEXT NOT NULL,
+     generation INTEGER NOT NULL,
+     round INTEGER NOT NULL,
+     head_sha TEXT NOT NULL,
+     visit INTEGER NOT NULL,
+     ferret TEXT,
+     decision TEXT CHECK (decision IN (${words(STEP_BACK_DECISIONS)})),
+     invariant TEXT,
+     why TEXT,
+     started_at INTEGER NOT NULL,
+     deadline INTEGER,
+     answered_at INTEGER,
+     launch_failures INTEGER NOT NULL DEFAULT 0,
+     PRIMARY KEY (task, generation)) WITHOUT ROWID`,
+  // E17f (appended): what the judge decided when it sent a task to ANOTHER round (the head it judged and its reasons), written in the
+  // transaction that advances the round, so the detail can show the last result while the new round waits. Keyed (task, generation, round).
+  `CREATE TABLE round_judgements (
+     task TEXT NOT NULL,
+     generation INTEGER NOT NULL,
+     round INTEGER NOT NULL,
+     head_sha TEXT NOT NULL,
+     reasons TEXT NOT NULL,
+     judged_at INTEGER NOT NULL,
+     PRIMARY KEY (task, generation, round)) WITHOUT ROWID`,
 ];

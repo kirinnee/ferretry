@@ -483,6 +483,14 @@ describe('a repository has one owner across its linked checkouts', () => {
     const clash = await registry.addExtraRepo(other, '/srv/wt-inner');
     expect(!clash.ok && clash.error).toMatchObject(clashNaming('App', app));
   });
+  test('the write itself refuses a repository a scan claimed through a directory it recorded, not only its first checkout’s own .git', async () => {
+    // A scan that landed between the route's check and the write: App's row lists a clone whose Git directory lives at /srv/lib.
+    const { registry, app, other, store } = await setup();
+    await registry.recordRepos(app, [{ path: 'inner', commonDirectories: ['/srv/lib/.git'] }], true);
+    const clash = await registry.addExtraRepo(other, '/srv/lib');
+    expect(!clash.ok && clash.error).toMatchObject(clashNaming('App', app));
+    expect(store.file.projects.find(project => project.id === other)?.extraRepos).toBeUndefined();
+  });
   test('a linked work tree of another project’s repository from elsewhere is refused, in both orders', async () => {
     const forward = await setup();
     await forward.registry.addExtraRepo(forward.app, '/srv/lib');

@@ -10,13 +10,12 @@ import { BoardIndex } from '../../../daemon/lib/board/index.ts';
 import { occupancyOf } from '../../../daemon/lib/work/occupancy.ts';
 import {
   closedProjects,
-  isWorkTask,
   type PlanFacts,
   stateOfTask,
   toScheduleInput,
   type WorkTask,
 } from '../../../daemon/lib/work/to-scheduler.ts';
-import { lanes, MACHINE, NOW, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
+import { MACHINE, NOW, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 
 const id = (task: Task, name: string): Task => ({ ...task, id: name });
@@ -38,9 +37,7 @@ const facts = (tasks: readonly Task[], over: Partial<PlanFacts> & Alive = {}): P
   const everyone = new Set([...live, ...rounds(roles).map(row => row.ferret)]);
   return {
     index: new BoardIndex(tasks, MACHINE),
-    laneSets: new Map([[PROJECT, lanes(PROJECT)]]),
     holdings: occupancyOf(tasks, rounds(roles), everyone),
-    asks: new Map(),
     work: WorkConfigSchema.parse({}),
     spent: { machineMicros: undefined, byProjectMicros: new Map() },
     ...rest,
@@ -98,19 +95,9 @@ describe('the state of a Work task, derived from its stage and never stored', ()
   test('a dropped task is dropped whatever its stage says', () => {
     expect(state({ stage: 'work' }, false, { dropped: { reason: 'no', at: NOW } as never })).toBe('dropped');
   });
-
-  test('only a task with a work block is a Work task', () => {
-    expect(isWorkTask(workTask())).toBe(true);
-    expect(isWorkTask({ ...workTask(), work: undefined })).toBe(false);
-  });
 });
 
 describe('the scheduler’s cards', () => {
-  test('a legacy task (no work block) is no card', () => {
-    const legacy = id({ ...workTask(), work: undefined }, 'F9');
-    expect(input([legacy, make('F1')]).cards.map(card => card.id)).toEqual(['F1']);
-  });
-
   test('a card never reads as blocked, whatever its blocks say: the blocks decide', () => {
     const waiting = make('F2', {}, { dependsOn: [{ task: { id: 'F1' }, until: 'shipped' }] });
     const cards = input([make('F1'), waiting]).cards;
@@ -418,26 +405,6 @@ describe('blocks', () => {
     );
     expect(cardOf([world], 'F1').blocks).toEqual([{ kind: 'legal-review', on: null, freedBy: 'by-hand', open: true }]);
   });
-
-  test('a decision waits on its ask, so one question that gates several tasks is one decision', () => {
-    const decision = { kind: 'decision', on: null, freedBy: 'owner-decision', since: NOW, note: 'which?' } as const;
-    const a = make('F1', {}, { worldBlocks: [decision] });
-    const b = make('F2', {}, { worldBlocks: [decision] });
-    const asks = new Map([['F1', 'lead/A4']]);
-    expect(cardOf([a, b], 'F1', { asks }).blocks[0]).toMatchObject({ on: 'ask:lead/A4' });
-    expect(cardOf([a, b], 'F2', { asks }).blocks[0]).toMatchObject({ on: null });
-  });
-
-  test('only a decision or an approval takes an ask; other blocks on the world stay on nothing', () => {
-    const other = make(
-      'F1',
-      {},
-      {
-        worldBlocks: [{ kind: 'someone-else', on: null, freedBy: 'outside-reply', since: NOW, note: 'vendor' }],
-      },
-    );
-    expect(cardOf([other], 'F1', { asks: new Map([['F1', 'lead/A4']]) }).blocks[0]).toMatchObject({ on: null });
-  });
 });
 
 describe('capacity and spend, from the settings', () => {
@@ -527,10 +494,6 @@ describe('capacity and spend, from the settings', () => {
       const result = input([make('F1', {}, { assignee: 'a' }), make('F2', {}, { assignee: 'a' }), other], {
         live: new Set(['a', 'c']),
         dispatching: true,
-        laneSets: new Map([
-          [PROJECT, lanes(PROJECT)],
-          [OTHER_PROJECT, lanes(OTHER_PROJECT)],
-        ]),
         work: work({
           capacity: { machine: { usdPerDay: 40 }, projects: { [PROJECT]: { usdPerDay: 5 } } },
           minCostUsd: 1,
@@ -619,52 +582,6 @@ describe('a project the scheduler is told to leave alone, and the others plan on
       'the machine spend limit is not a figure the scheduler can hold',
     ]);
     expect(closedOf({ work: loose({}, tooBig) }).size).toBe(2);
-  });
-
-  test('a project whose lanes could not be read is left alone, and a dependency on one of its tasks waits', () => {
-    const target = make('F3', { stage: 'done' }, { projectId: OTHER_PROJECT });
-    const waiting = make('F4', {}, { dependsOn: [{ task: { id: 'F3' }, until: 'done-after' }] as never });
-    const tasks = [pair[0]!, target, waiting];
-    const read = (unreadable: ReadonlyMap<string, string> | undefined) =>
-      input(tasks, {
-        laneSets: new Map([[PROJECT, lanes(PROJECT)]]),
-        ...(unreadable === undefined ? {} : { unreadable }),
-      });
-    // readable: the dependency is done, so it is freed
-    expect(
-      read(undefined)
-        .cards.find(card => card.id === 'F4')!
-        .blocks.map(block => block.open),
-    ).toEqual([false]);
-    const damaged = new Map([[OTHER_PROJECT, 'the board lanes are damaged']]);
-    expect(closedProjects(tasks, facts(tasks, { unreadable: damaged })).get(OTHER_PROJECT)).toBe(
-      'its lanes could not be read (the board lanes are damaged)',
-    );
-    const result = read(damaged);
-    expect(result.cards.find(card => card.id === 'F4')!.blocks.map(block => block.open)).toEqual([true]);
-    expect(result.cards.find(card => card.id === 'F3')!.deadline).toBeNull();
-    expect(result.projects[PROJECT]).toEqual({ maxRunning: 6 });
-  });
-
-  test('a dependency on a task of a project closed for MONEY waits too, a Work target or a legacy one (GPT #4)', () => {
-    const waiting = make('F4', {}, { dependsOn: [{ task: { id: 'F3' }, until: 'done-after' }] as never });
-    const work = WorkConfigSchema.parse({ capacity: { projects: { [OTHER_PROJECT]: { usdPerDay: 5 } } } });
-    const spent = { machineMicros: undefined, byProjectMicros: new Map([[OTHER_PROJECT, 1_000_000_000_000_001]]) };
-    const target = make('F3', { stage: 'done' }, { projectId: OTHER_PROJECT });
-    const laneSets = new Map([
-      [PROJECT, lanes(PROJECT)],
-      [OTHER_PROJECT, lanes(OTHER_PROJECT)],
-    ]);
-    const opens = (tasks: readonly Task[], over: Partial<PlanFacts>) =>
-      cardOf(tasks, 'F4', { laneSets, ...over }).blocks.map(block => block.open);
-    // the money is fine: the done target frees the dependency
-    expect(opens([waiting, target], { work })).toEqual([false]);
-    expect(closedProjects([waiting, target], facts([waiting, target], { work, spent })).has(OTHER_PROJECT)).toBe(true);
-    expect(opens([waiting, target], { work, spent })).toEqual([true]);
-    // a legacy target (no Work block) in a project with no Work task is lane-only: it waits when its lanes cannot be read
-    const legacy = { ...target, work: undefined, laneId: 'closed' } as unknown as Task;
-    expect(opens([waiting, legacy], {})).toEqual([false]);
-    expect(opens([waiting, legacy], { unreadable: new Map([[OTHER_PROJECT, 'damaged']]) })).toEqual([true]);
   });
 
   test('the running tasks of a project left alone keep their place in the occupancy and are named not preemptible (GPT #2)', () => {

@@ -19,6 +19,9 @@ import {
   type InputSavedOffer,
   inputValueProblem,
   padInputValue,
+  pageHostOf,
+  type SecretScope,
+  SecretNameSchema,
 } from '../../contract/index.ts';
 
 type Sensitivity = InputRequest['sensitivity'];
@@ -60,10 +63,18 @@ export const titleWords = (request: InputRequest, agentName: string): string =>
     ? `${ASK_REFERENCE_SIGIL}${request.agendaItemId} · ${agentName} needs ${needsWords(request)}`
     : `${ASK_REFERENCE_SIGIL}${request.agendaItemId} · ${agentName} wants to paste a sealed value`;
 
+/** Where a secret applies, as the card says it: a machine save says "on this machine" too. */
+export const secretScopeWords = (facts: { readonly scope?: string; readonly scopeId?: string } | undefined): string =>
+  facts?.scope === 'project'
+    ? ` in project ${facts.scopeId ?? ''}`
+    : facts?.scope === 'ferret'
+      ? ' for this ferret only'
+      : ' on this machine';
+
 /** Where a value goes, as the owner writes it: `%terminal:dev`, `%browser:app`, or "the secret NAME". */
 export const targetRef = (request: InputRequest): string =>
   request.target.kind === 'secret'
-    ? `the secret ${request.target.key}`
+    ? `the secret ${request.target.key}${secretScopeWords(request.observed?.kind === 'secret' ? request.observed : undefined)}`
     : `%${request.target.kind === 'page' ? 'browser' : 'terminal'}:${request.target.key}`;
 
 const REOBSERVING = 'Ferretry is looking at the target again';
@@ -381,13 +392,90 @@ export const settledSlotProps = (request: InputRequest, offer: InputSavedOffer):
 // ─── a paste of a secure copy (docs/secure-copy.md) ───────────────────────────────────────────────────────────────────
 
 /** What allowing a paste sends: no value, only that the owner allows the copy the REQUEST names. */
-export const sealedBody = (request: InputRequest, submit: boolean, deliveryId: string): BuiltBody =>
+export const sealedBody = (
+  request: InputRequest,
+  submit: boolean,
+  deliveryId: string,
+  /** Where the owner chose to save a copy into the store, when that is not where the card shows (`placeEdit`). */
+  place?: NonNullable<InputDeliverBody['place']>,
+): BuiltBody =>
   request.observedDigest === undefined
     ? { ok: false, problem: REOBSERVING }
     : {
         ok: true,
-        body: { deliveryId, observedDigest: request.observedDigest, sealed: true, submit: enterFor(request, submit) },
+        body: {
+          deliveryId,
+          observedDigest: request.observedDigest,
+          sealed: true,
+          submit: enterFor(request, submit),
+          ...(place === undefined ? {} : { place }),
+        },
       };
+
+/** Where a copy saved into the store lands, as the owner may edit it: the secret's name and the scope it applies at. */
+export interface PastePlace {
+  readonly name: string;
+  readonly scope: SecretScope;
+}
+
+/** The place the card shows for a paste into the secret store (what the daemon resolved), or nothing for any other paste. */
+export function pastePlaceOf(request: InputRequest): PastePlace | undefined {
+  const facts = request.observed;
+  if (request.source === undefined || facts?.kind !== 'secret') return undefined;
+  return { name: facts.name, scope: facts.scope ?? 'machine' };
+}
+
+/** What the owner changed against the place shown: only the parts that differ (the daemon resolves the project and the ferret). */
+export function placeEdit(shown: PastePlace | undefined, chosen: PastePlace | undefined): InputDeliverBody['place'] {
+  if (shown === undefined || chosen === undefined) return undefined;
+  const name = chosen.name.trim();
+  const edit = {
+    ...(name === shown.name ? {} : { name }),
+    ...(chosen.scope === shown.scope ? {} : { scope: chosen.scope }),
+  };
+  return Object.keys(edit).length === 0 ? undefined : edit;
+}
+
+/** What is wrong with a secret's name, in words, or nothing: the same shape the daemon checks (the daemon still checks). */
+export const placeNameProblem = (name: string): string | undefined =>
+  SecretNameSchema.safeParse(name.trim()).success
+    ? undefined
+    : 'A name is capital letters, digits and underscores, starting with a letter (like OPENAI_API_KEY).';
+
+/** The scope choices of a save card, in the owner's words. The project and the ferret are the daemon's to resolve. */
+export const PASTE_SCOPE_CHOICES: readonly { readonly value: SecretScope; readonly label: string }[] = [
+  { value: 'machine', label: 'Machine' },
+  { value: 'project', label: 'Project' },
+  { value: 'ferret', label: 'This ferret' },
+];
+
+/** The edited place as the "Into" row says it, before the daemon has looked at it. */
+export const editedPlaceWords = (chosen: PastePlace): string =>
+  `the secret ${chosen.name.trim()}${
+    chosen.scope === 'project'
+      ? " in this ferret's project"
+      : chosen.scope === 'ferret'
+        ? ' for this ferret only'
+        : ' on this machine'
+  } (new; checked when you save)`;
+
+/**
+ * What the saved secret may be sent to, as the card says it (docs/secure-copy.md › The source host): a NEW secret from a page
+ * starts with that page's host as its only host; one from a command has no host limit; a replaced secret keeps its limits.
+ */
+export function pasteLimitWords(request: InputRequest, edited: boolean): string | undefined {
+  const source = request.source;
+  const facts = request.observed;
+  if (source === undefined || facts?.kind !== 'secret') return undefined;
+  if (source.from.kind === 'command')
+    return facts.exists && !edited
+      ? 'Its host limits stay as they are.'
+      : 'No host limit: this copy came from a command, so it can go to any host.';
+  const host = pageHostOf(source.from.origin);
+  return host === undefined
+    ? 'Ferretry cannot tell which page this came from, so it will not be saved.'
+    : `Only sent to ${host} until you change it.`;
+}
 
 /** "sealed:vercel_token": the handle a paste card pastes (where it came from is a row of its own). */
 export const pastedWords = (request: InputRequest): string | undefined =>
@@ -434,9 +522,9 @@ export const pasteField = (request: InputRequest): string | undefined => {
 export const replacesSecret = (request: InputRequest): boolean =>
   request.source !== undefined && request.observed?.kind === 'secret' && request.observed.exists;
 
-/** The approval's own words: replacing a secret says so. */
+/** The approval's own words: a secret is saved, or replaced (which says so); any other paste is allowed. */
 export const allowWords = (request: InputRequest): string =>
-  replacesSecret(request) ? 'Replace secret' : 'Allow paste';
+  replacesSecret(request) ? 'Replace secret' : request.target.kind === 'secret' ? 'Save secret' : 'Allow paste';
 
 /** The two ends of a paste card: where its copy came from, and what the daemon saw reading the destination. */
 export function pasteRoute(request: InputRequest): { readonly from: string; readonly to: string } | undefined {
@@ -453,7 +541,7 @@ export function pasteRoute(request: InputRequest): { readonly from: string; read
       : facts.kind === 'terminal'
         ? `${facts.foreground.comm} in %terminal:${request.target.key}`
         : facts.kind === 'secret'
-          ? `the secret ${facts.name}${facts.exists ? ' (replacing its value)' : ' (new)'}`
+          ? `the secret ${facts.name}${secretScopeWords(facts)}${facts.exists ? ' (replacing its value)' : ' (new)'}`
           : `a field on ${facts.origin}`;
   return { from, to };
 }
@@ -599,3 +687,13 @@ export const pastedCode = (clipboard: string): string | undefined => {
 
 /** Said when the browser will not hand the clipboard over (no permission, or no support). */
 export const PASTE_UNAVAILABLE_WORDS = 'Paste is not available here. Press and hold the box to paste.';
+
+/** What a save the owner edited says when it settles: the name and place that were SENT (a retry repeats them exactly). */
+export const savedPlaceWords = (sent: PastePlace): string =>
+  `Saved as the secret ${sent.name.trim()}${
+    sent.scope === 'project'
+      ? " in this ferret's project"
+      : sent.scope === 'ferret'
+        ? ' for this ferret only'
+        : ' on this machine'
+  }.`;

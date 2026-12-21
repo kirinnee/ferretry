@@ -29,6 +29,7 @@ describe('S-0388 Registries declares the Add skills screen and contributes the w
       'add-skills-row',
       'skills-row',
       'mcp-row',
+      'plugin-row',
       'mcp-install',
     ]);
   });

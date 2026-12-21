@@ -20,6 +20,8 @@ const request: DeliverRequest = {
   attempt: { n: 1, channel: 'typed', phase: 'prepared', at: '2026-11-06T09:00:00.000Z' as never },
   text: 'hello',
 };
+/** What a record says it was started on. */
+const BOUND = { ledger: 'L1', launch: 1 } as const;
 const flush = async () => await new Promise<void>(resolve => setTimeout(resolve, 0));
 
 function rig() {
@@ -49,6 +51,8 @@ function rig() {
       await behaviour.wait;
       return behaviour.returned;
     },
+    start: async () => ({ answer: 'unknown' }),
+    held: async () => undefined,
     control: async (host, method, body) => {
       calls.push(`${method} ${host} ${JSON.stringify(body)}`);
       return behaviour.control;
@@ -303,21 +307,20 @@ describe('a send to a remote ferret', () => {
   });
 });
 
-describe('stop and restart of a remote ferret', () => {
+describe('stop of a remote ferret', () => {
   test("a stop asks the ferret's own machine, with how", async () => {
     const { remote, calls, arrive } = rig();
     await arrive('h1');
     calls.length = 0;
-    expect(await remote.stop(mine, 'now')).toEqual({ outcome: 'done' });
-    expect(calls).toEqual(['tails.stop h1 {"ferretId":"f-mine","how":"now"}']);
+    expect(await remote.stop(mine, 'now', BOUND)).toEqual({ outcome: 'done' });
+    expect(calls).toEqual(['tails.stop h1 {"ferretId":"f-mine","how":"now","ledger":"L1","launch":1}']);
   });
 
-  test('a restart asks it too, without how', async () => {
-    const { remote, calls, arrive } = rig();
+  test('a stop that was sent and not answered in time is late', async () => {
+    const { remote, behaviour, arrive } = rig();
     await arrive('h1');
-    calls.length = 0;
-    expect(await remote.restart(mine)).toEqual({ outcome: 'done' });
-    expect(calls).toEqual(['tails.restart h1 {"ferretId":"f-mine"}']);
+    behaviour.control = { outcome: 'late' };
+    expect(await remote.stop(mine, 'now', BOUND)).toEqual({ outcome: 'late' });
   });
 
   test('a machine that is down is not asked and not waited for: unreachable since when', async () => {
@@ -326,7 +329,7 @@ describe('stop and restart of a remote ferret', () => {
     await clock.advance(1_000);
     await go('h1', 'stopped');
     calls.length = 0;
-    expect(await remote.stop(mine, 'polite')).toEqual({
+    expect(await remote.stop(mine, 'polite', BOUND)).toEqual({
       outcome: 'unreachable',
       since: '2026-11-06T09:00:01.000Z' as Instant,
     });
@@ -335,7 +338,7 @@ describe('stop and restart of a remote ferret', () => {
 
   test('a machine that never linked is unreachable since the daemon started', async () => {
     const { remote } = rig();
-    expect(await remote.restart(mine)).toEqual({
+    expect(await remote.stop(mine, 'now', BOUND)).toEqual({
       outcome: 'unreachable',
       since: '2026-11-06T09:00:00.000Z' as Instant,
     });
@@ -345,14 +348,14 @@ describe('stop and restart of a remote ferret', () => {
     const { remote, behaviour, arrive } = rig();
     await arrive('h1');
     behaviour.control = { outcome: 'unreachable' };
-    expect((await remote.stop(mine, 'now')).outcome).toBe('unreachable');
+    expect((await remote.stop(mine, 'now', BOUND)).outcome).toBe('unreachable');
   });
 
   test('a host that does not run ferrets yet says so in a sentence', async () => {
     const { remote, behaviour, arrive } = rig();
     await arrive('h1');
     behaviour.control = { outcome: 'unsupported' };
-    expect(await remote.stop(mine, 'now')).toEqual({
+    expect(await remote.stop(mine, 'now', BOUND)).toEqual({
       outcome: 'refused',
       reason: 'that machine cannot run or stop ferrets yet',
     });
@@ -362,12 +365,15 @@ describe('stop and restart of a remote ferret', () => {
     const { remote, behaviour, arrive } = rig();
     await arrive('h1');
     behaviour.control = { outcome: 'refused', reason: 'the harness is busy' };
-    expect(await remote.restart(mine)).toEqual({ outcome: 'refused', reason: 'the harness is busy' });
+    expect(await remote.stop(mine, 'now', BOUND)).toEqual({ outcome: 'refused', reason: 'the harness is busy' });
   });
 
   test("a ferret on this machine is not this library's to stop", async () => {
     const { remote } = rig();
-    expect(await remote.stop(local, 'now')).toEqual({ outcome: 'refused', reason: 'this ferret is on this machine' });
+    expect(await remote.stop(local, 'now', BOUND)).toEqual({
+      outcome: 'refused',
+      reason: 'this ferret is on this machine',
+    });
   });
 });
 
@@ -380,8 +386,7 @@ describe('a revoked host', () => {
     expect(link.held('h1')).toEqual([]);
     expect(said.some(line => line.includes('refused: that machine was removed'))).toBe(true);
     expect(remote.chip(mine)).toEqual({ show: 'none' });
-    expect(await remote.stop(mine, 'now')).toEqual({ outcome: 'removed' });
-    expect(await remote.restart(mine)).toEqual({ outcome: 'removed' });
+    expect(await remote.stop(mine, 'now', BOUND)).toEqual({ outcome: 'removed' });
     expect(await remote.send(mine, request)).toEqual({ outcome: 'refused', reason: 'that machine was removed' });
     calls.length = 0;
     await go('h1', 'stopped');
@@ -442,5 +447,39 @@ describe('closing', () => {
     remote.close();
     expect(cancelled).toEqual([kindOfHost('h1')]);
     expect(clock.pending()).toBe(0);
+  });
+});
+
+describe('a host that no ferret names yet (the first start on a fresh machine)', () => {
+  test('is subscribed to on demand, and known up once ensured, with no record naming it', async () => {
+    const { remote, link, registered, up, subscribed, calls } = rig();
+    registered.add('h3');
+    up.add('h3');
+    expect(link.reach('h3' as never).state).not.toBe('up');
+    await remote.ensure('h3' as never);
+    expect(subscribed).toEqual([kindOfHost('h3' as never)]);
+    expect(calls).toContain('returned h3');
+    expect(link.reach('h3' as never).state).toBe('up');
+    // Once: asking again subscribes to nothing more.
+    await remote.ensure('h3' as never);
+    expect(subscribed).toEqual([kindOfHost('h3' as never)]);
+  });
+
+  test('a host the kernel never registered stays unreachable and is not subscribed to', async () => {
+    const { remote, link, subscribed } = rig();
+    await remote.ensure('h9' as never);
+    expect(subscribed).toEqual([]);
+    expect(link.reach('h9' as never).state).not.toBe('up');
+  });
+
+  test('a host that is down is known down, and a revoked one is never subscribed to again', async () => {
+    const { remote, link, registered, subscribed } = rig();
+    registered.add('h3');
+    await remote.ensure('h3' as never);
+    expect(link.reach('h3' as never).state).not.toBe('up');
+    await remote.revoked('h4' as never);
+    registered.add('h4');
+    await remote.ensure('h4' as never);
+    expect(subscribed).toEqual([kindOfHost('h3' as never)]);
   });
 });

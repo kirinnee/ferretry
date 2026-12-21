@@ -1,17 +1,15 @@
 /**
  * From the stored tasks to what the scheduler reads (Work wiring E5). Pure: the caller hands over the tasks, the index
- * they sit in and the facts the board cannot see (the occupancy list of who works what, open asks, the day's spend, the settings).
+ * they sit in and the facts the board cannot see (the occupancy list of who works what, the day's spend, the settings).
  *
  * Each rule has a reason:
  * - The STATE is derived from the stage, and never `blocked` (B1). A stored "blocked" would drift from the blocks; the
  *   scheduler reads the blocks themselves, so a task with an open block is simply never assigned.
  * - A FINISHED task (done, or any end in `UNBUILT_ENDS`: failed, dropped, superseded) passes `emergency: false` (B5): an emergency flag left on an ended ancestor must not lift the tasks
  *   below it for ever.
- * - A DECISION block waits on `ask:<id>` when the owner's question is open (B7): two decisions with the same `on` and
- *   kind would otherwise collide, and one question that gates several tasks is ONE decision to rank.
  * - The TOPIC is the one stored on the top task (`effectiveTopicOf`); a child never carries its own.
  * - EVERY project gets a capacity (B13): its own entry, else the default. Nothing is "no entry".
- * - A project LEFT ALONE (lanes unreadable, a money figure the scheduler cannot hold) starts nothing, but its running tasks
+ * - A project LEFT ALONE (a money figure the scheduler cannot hold) starts nothing, but its running tasks
  *   still hold their slots: they stay in the occupancy every ceiling counts, and are named `notPreemptible` so no emergency
  *   takes a slot from them (a slot is never freed by a pass that could not read that project).
  * - OCCUPANCY is ONE list of `{ferret, task, project}` holdings (`occupancyOf`), and a task with any holder is running whatever its
@@ -34,13 +32,12 @@ import {
   projectUsdPerDay,
   topicKey,
 } from '../../../contract/index.ts';
-import { dependencyStatus, type BoardIndex, type LaneSets } from '../board/graph.ts';
+import { dependencyStatus, type BoardIndex } from '../board/graph.ts';
 import { isFinished } from './finished.ts';
 import { isOrderedKind } from './holder-action.ts';
 import type { Holding } from './occupancy.ts';
 import { freedEventOf } from './open.ts';
 import { effectiveTopicOf } from './view-facts.ts';
-import { isOwnerDecisionKind } from './blocks.ts';
 import { parseScheduleInput, type ScheduleInput, type SchedulerState } from './types.ts';
 
 /** Whole USD micros (1 USD = 1_000_000): every money figure past the config is an integer, so sums are exact. */
@@ -63,7 +60,6 @@ export interface SpentToday {
 /** Every fact besides the tasks that the mapping reads. */
 export interface PlanFacts {
   readonly index: BoardIndex;
-  readonly laneSets: LaneSets;
   /** Who works what right now: the ONE occupancy list of the tick (`occupancyOf`), one row per live ferret and task. */
   readonly holdings: readonly Holding[];
   /**
@@ -82,17 +78,17 @@ export interface PlanFacts {
    * nobody holds waits, taking no place. Absent: a plain reading.
    */
   readonly dispatching?: boolean;
-  /** One agent per unit (W1): the ready steps that wait for another step of their unit. Absent: none. */
-  readonly unitWaits?: ReadonlyMap<string, string>;
-  /** The open ask of a task, by task id: what a decision block waits on. */
-  readonly asks: ReadonlyMap<string, string>;
+  /** One agent per unit (W1): the unit of each step, the units a live ferret works, and the idle agent that takes a ready step. Absent: none. */
+  readonly units?: {
+    readonly of: ReadonlyMap<string, string>;
+    readonly order: ReadonlyMap<string, number>;
+    readonly active: ReadonlySet<string>;
+    readonly carriers: ReadonlyMap<string, string>;
+  };
+  /** Tasks whose start was refused and whose refusal still stands (no topic lead, no folder, no start authority, a refused start), each with why: they wait and take no place (E6h). */
+  readonly cannotStart?: ReadonlyMap<string, string>;
   readonly work: WorkConfig;
   readonly spent: SpentToday;
-  /**
-   * Projects whose lane set could not be read, each with the sentence why. A task of such a project is left alone and a
-   * dependency on a task there stays open: one damaged file never stops the planner for the other projects.
-   */
-  readonly unreadable?: ReadonlyMap<string, string>;
 }
 
 /** The tasks the scheduler plans over: the ones that carry a `work` block. A task with none is an unmarked legacy task. */
@@ -146,7 +142,7 @@ const machineFault = (facts: PlanFacts): string | undefined => {
 };
 
 /**
- * The projects the scheduler is told to leave alone this tick, each with why: a project whose lanes could not be read, or whose
+ * The projects the scheduler is told to leave alone this tick, each with why: a project whose
  * money figures the scheduler cannot hold (a spend figure the ledger gave that is no whole number of micros, a limit past the
  * contract's bound). Only projects that have a Work task are named. A machine figure that cannot be held leaves EVERY
  * project alone, since the machine ceiling is part of each project's decision.
@@ -163,9 +159,7 @@ export const closedProjects = (tasks: readonly Task[], facts: PlanFacts): Readon
       ['what was spent today in it', facts.spent.byProjectMicros.get(project) ?? 0],
     ];
     const bad = machineBad ?? own.find(([, micros]) => !holdable(micros))?.[0];
-    const lanes = facts.unreadable?.get(project);
-    if (lanes !== undefined) closed.set(project, `its lanes could not be read (${lanes})`);
-    else if (bad !== undefined) closed.set(project, `${bad} is not a figure the scheduler can hold`);
+    if (bad !== undefined) closed.set(project, `${bad} is not a figure the scheduler can hold`);
   }
   return closed;
 };
@@ -182,8 +176,8 @@ const blocksOf = (
   facts: PlanFacts,
   closed: ReadonlyMap<string, string>,
 ): ScheduleInput['cards'][number]['blocks'] => {
-  const { index, laneSets } = facts;
-  const leftAlone = (project: string): boolean => closed.has(project) || facts.unreadable?.has(project) === true;
+  const { index } = facts;
+  const leftAlone = (project: string): boolean => closed.has(project);
   const dependencies = task.dependsOn.map(dependency => ({
     kind: kindOfUntil(dependency.until),
     // A task of another machine is no local task: its key can never be a local id, so the graph ignores it and it still holds.
@@ -191,16 +185,14 @@ const blocksOf = (
       ? dependency.task.id
       : `${dependency.task.machineId ?? ''}:${dependency.task.id}`,
     freedBy: freedEventOf(dependency.until, dependency.freedBy),
-    // A dependency on a task of a project left alone waits, whatever kind of task it is (a legacy task in a project whose lanes
-    // could not be read included): what its lanes or its money say is unknown.
+    // A dependency on a task of a project left alone waits, whatever kind of task it is: what its money says is unknown.
     open:
-      dependencyStatus(dependency, index, laneSets) !== 'freed' ||
+      dependencyStatus(dependency, index) !== 'freed' ||
       (index.isLocal(dependency.task) && leftAlone(index.get({ id: dependency.task.id })?.projectId ?? '')),
   }));
-  const ask = facts.asks.get(task.id);
   const world = openNonCardBlocks(task).map(block => ({
     kind: block.kind,
-    on: ask !== undefined && isOwnerDecisionKind(block.kind) ? `ask:${ask}` : null,
+    on: null,
     freedBy: block.freedBy,
     open: true,
   }));
@@ -266,7 +258,11 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
       running.push({ card: task.id, as: leaf || holder.round ? 'helper' : 'lead', ferret: holder.ferret });
     // A run's reservation is keyed by the RUN: what it has not launched yet, whoever holds its task and whatever its shape.
     const weight = facts.startFerrets?.get(task.id);
-    if (weight !== undefined) rounds.push({ card: task.id, pending: Math.max(0, weight - holders.length) });
+    if (weight !== undefined)
+      rounds.push({
+        card: task.id,
+        pending: Math.max(0, weight - holders.filter(holder => holder.closed !== true).length),
+      });
     const topic = effectiveTopicOf(task, index);
     return {
       id: task.id,
@@ -283,14 +279,18 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
       blocks: blocksOf(task, facts, closed),
       createdAt: task.createdAt,
       // A make or watch task nobody holds that is to be started by a helper: nothing here can act on that until the wave starter.
-      ...(facts.dispatching === true && leaf && holders.length === 0 && isOrderedKind(task.work.kind)
+      ...(facts.dispatching === true &&
+      leaf &&
+      holders.length === 0 &&
+      task.assignee === null &&
+      isOrderedKind(task.work.kind)
         ? { waits: WAITS_ON_LEAD }
-        : facts.unitWaits?.has(task.id) === true
-          ? {
-              waits: `its unit's step &${String(facts.unitWaits.get(task.id))} is built first, by the unit's one agent`,
-              waitsCode: 'unit' as const,
-            }
+        : facts.cannotStart?.has(task.id) === true
+          ? { waits: `it cannot be started: ${String(facts.cannotStart.get(task.id))}`, waitsCode: 'start' as const }
           : {}),
+      ...(facts.units?.of.has(task.id) === true ? { unit: facts.units.of.get(task.id) as string } : {}),
+      ...(facts.units?.order.has(task.id) === true ? { unitOrder: facts.units.order.get(task.id) as number } : {}),
+      ...(facts.units?.carriers.has(task.id) === true ? { carrier: facts.units.carriers.get(task.id) as string } : {}),
       ...(hasLimit(work, task.projectId) && !closed.has(task.projectId)
         ? { costMicros: toMicros(work.minCostUsd) }
         : {}),
@@ -351,6 +351,7 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
     rounds,
     // Emergency preemption is the follow-up E6p: the plan the board applies pauses nothing, so no start counts on a place a pause would free.
     ...(facts.dispatching === true ? { preemption: false } : {}),
+    ...(facts.units === undefined ? {} : { activeUnits: [...facts.units.active] }),
     notPreemptible: [...cards, ...standIns].filter(card => closed.has(card.project)).map(card => card.id),
   });
 };

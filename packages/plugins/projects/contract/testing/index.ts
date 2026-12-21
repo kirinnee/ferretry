@@ -6,6 +6,7 @@ import {
   type ProjectId,
   type ProjectInfo,
   ProjectInfoSchema,
+  projectOwningFolder,
   type ProjectsApi,
   RegisterProjectRequestSchema,
 } from '../index.ts';
@@ -32,6 +33,11 @@ export function fakeProjects(options: FakeProjectsOptions = {}): ProjectsApi {
   return {
     list: async () => [...projects],
     find: async id => projects.find(project => project.id === id),
+    // A fake reads no Git: the path-only half of the one resolver.
+    ownershipOfFolder: async folder => ({
+      project: projectOwningFolder(projects, folder, undefined),
+      commonDirectory: undefined,
+    }),
     register: async request => {
       const parsed = RegisterProjectRequestSchema.safeParse(request);
       if (!parsed.success)
@@ -104,3 +110,4 @@ export function projectsConformance(name: string, make: () => ProjectsApi): void
     });
   });
 }
+export * from './ownership-table.ts';

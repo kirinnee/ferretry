@@ -7,7 +7,7 @@ import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { historyFilesOver, type TranscriptEntry, type TranscriptReader } from '@ferretry/core-ferrets/contract';
 import type { Redaction } from '@ferretry/kernel/contract';
 import { diskRoot } from '@ferretry/kernel/testing';
-import type { Instant } from '@ferretry/std';
+import { deadlineIn, type Instant } from '@ferretry/std';
 import { EntriesTranscriptSource } from '../../../daemon/reader/adapters/entries-source.ts';
 import { conversationFiles } from '../../../daemon/links/adapters/conversation-files.ts';
 import { asksSource } from '../../../daemon/search/adapters/asks-source.ts';
@@ -117,7 +117,6 @@ describe('a ferret’s conversation read through its harness’s transcript read
     for (const source of [unknown, failing]) {
       const kind = source === unknown ? 'unresolved' : 'unreadable';
       expect(await source.tail('f1', 5)).toEqual({ kind });
-      expect(await source.page('f1', { limit: 5 })).toEqual({ kind });
       expect(await source.search('f1', { needle: undefined, accept: async () => true, limit: 5 })).toEqual({ kind });
       expect(await source.read('f1')).toEqual({ kind });
     }
@@ -130,23 +129,6 @@ describe('a ferret’s conversation read through its harness’s transcript read
     if (read.kind !== 'read') return;
     expect(read.events.map(event => event.kind)).toEqual(['tool-result', 'message', 'message']);
     expect(read.events.map(event => event.role)).toEqual(['tool', 'system', 'assistant']);
-  });
-
-  test('a page is the events before or from a byte coordinate, newest last, with where it starts', async () => {
-    const source = sourceOf(five);
-    const all = await source.page('f1', { limit: 10 });
-    if (all.kind !== 'read') throw new Error('unreadable');
-    const second = all.events[1]?.byteOffset ?? 0;
-
-    const before = await source.page('f1', { before: second, limit: 10 });
-    const from = await source.page('f1', { from: second, limit: 2 });
-    const none = await source.page('f1', { before: 0, limit: 10 });
-
-    expect(before.kind === 'read' && before.events.map(event => event.recordId)).toEqual(['e0']);
-    expect(from.kind === 'read' && from.events.map(event => event.recordId)).toEqual(['e3', 'e4']);
-    expect(none.kind === 'read' && [none.events.length, none.start]).toEqual([0, 0]);
-    expect(all.start).toBe(0);
-    expect(all.file).toHaveLength(22);
   });
 
   test('a search walks from the newest, filters by the needle and by what is accepted, and says when it stopped short', async () => {
@@ -276,6 +258,23 @@ describe('the asks as work for the search', () => {
     expect(await source.lookup?.('A8')).toEqual([]);
     expect(await source.lookup?.('deploy words')).toEqual([]);
     expect(shown).toEqual(['A7', 'A8']);
+  });
+
+  test('hands the asks store the kind of ask a topic or agenda search names, and no kind otherwise', async () => {
+    const asked: Record<string, unknown>[] = [];
+    const source = asksSource({
+      find: async () => ({ v: 1, entity: 'ask', rows: [], next: null, version: 0, indexedAt: AT }),
+      show: async () => undefined,
+      search: async query => {
+        asked.push(query as never);
+        return { hits: [], more: false, partial: false };
+      },
+    });
+    const deadline = deadlineIn(1_000);
+    await source.search?.({ q: 'tab', state: 'all', limit: 5, deadline, askKind: 'topic' });
+    await source.search?.({ q: 'tab', state: 'all', limit: 5, deadline });
+    expect(asked[0]).toMatchObject({ kind: 'topic' });
+    expect(asked[1]).not.toHaveProperty('kind');
   });
 
   test('an ask that did not change is the same object, one that did a new one, a gone one is dropped and an unowned one is the owner’s', async () => {

@@ -25,7 +25,7 @@ import {
   type WardenExchangeReader,
   type WardenLeftoverClose,
   type WardenStuckInboxPort,
-  type WardenStuckLadder,
+  WardenStuckLadder,
   type WardenStuckInputPort,
   type WardenFleetSession,
   WardenReviveService,
@@ -38,6 +38,7 @@ import {
   type WardenSweepSettings,
   wardenEscalationSourceRef,
 } from '../../daemon/lib/index.ts';
+import type { WardenInboxFix } from '../../daemon/lib/inbox-fix.ts';
 import { type AutoMoveBasePorts, OwnerSink, type ReviveBasePorts, type SweepTally } from './proof/owner-sink.ts';
 
 /**
@@ -194,6 +195,37 @@ export interface Harness {
   storedConfig(): unknown;
 }
 
+/** A fake of the additive core door; the production adapter has its own integration proof. */
+export function withGuardedRestart(subject: Harness): void {
+  const ports = subject.ports;
+  const launches = new Map<string, number>();
+  ports.remedies.handle = async id => `L${launches.get(id) ?? 1}`;
+  Object.assign(ports, {
+    ladder: new WardenStuckLadder({
+      stopBaseline: async () => ({ count: 0, last: 'null' }),
+      monotonicMs: ports.nowMs,
+      remedies: ports.remedies,
+      present: async () => true,
+      stop: async (id, _reason, episode, act) =>
+        act === 'restart' && episode.launch === (await ports.remedies.handle!(id)),
+      startCheck: async () => undefined,
+      stopped: async () => ({ state: 'stopped', cause: 'own-stop' }),
+      start: async (id, message) => {
+        await ports.remedies.restart(id, message, { kind: 'agent' } as never);
+        launches.set(id, (launches.get(id) ?? 1) + 1);
+        return { kind: 'started' };
+      },
+      gate: async (id, _act, episode) =>
+        episode?.launch === (await ports.remedies.handle?.(id)) ? undefined : 'the launch changed',
+      launch: async id => await ports.remedies.handle?.(id),
+
+      lead: async () => 'pending',
+      journal: ports.journal,
+      nowMs: ports.nowMs,
+    }),
+  });
+}
+
 /** A live warden escalation already on a node's board. */
 export const escalated = (kind: WardenAnomalyKind): WardenEscalationBoardItem => ({
   source: 'agent-raised',
@@ -271,6 +303,8 @@ export function harness(
     readonly stuckInput?: WardenStuckInputPort;
     /** A ferret whose messages wait in Ferretry's queue far past due, when a test is about one. The harness wraps its `add` like `stuckInput`'s. */
     readonly stuckInbox?: WardenStuckInboxPort;
+    /** The fix for the screen behind a stuck queue (`inbox-fix.ts`), built over fake ports by the test. */
+    readonly inboxFix?: WardenInboxFix;
     /** Why the machine board refuses the orphan item, as the Agenda says it, read at each sync; `undefined`: it takes it. */
     readonly itemRefusal?: () => string | undefined;
     /** Make the Agenda refuse to close a per-card ask an earlier Warden left on a ferret's board. */
@@ -535,6 +569,7 @@ export function harness(
     ...(options.stuckInput === undefined
       ? {}
       : { stuckInput: noticed(options.stuckInput, 'warden:input-stuck', sink) }),
+    ...(options.inboxFix === undefined ? {} : { inboxFix: options.inboxFix }),
     ...(options.stuckInbox === undefined
       ? {}
       : { stuckInbox: noticed(options.stuckInbox, 'warden:inbox-stuck', sink) }),
@@ -559,8 +594,12 @@ export function harness(
     },
   };
 
+  let service: WardenSweepService | undefined;
   return {
-    service: new ObservedSweep(ports, settings(options.settings), sink, tally),
+    get service() {
+      service ??= new ObservedSweep(ports, settings(options.settings), sink, tally);
+      return service;
+    },
     ports,
     sink,
     tally,

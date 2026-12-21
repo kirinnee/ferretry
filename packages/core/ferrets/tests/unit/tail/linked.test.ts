@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { withStarts } from '../../../tail/lib/linked.ts';
+import type { LinkedStart } from '@ferretry/kernel/contract/bus';
+import { runnerOf, withStarts } from '../../../tail/lib/linked.ts';
 import type { Starts } from '../../../tail/lib/starts.ts';
 
 const settle = async () => {
@@ -32,11 +33,13 @@ function linked() {
       return await ledger({ answer: 'done' } as never);
     },
     stopAll: async (folders, why) => void did.push(['stopAll', folders, why]),
+    settle: async () => void did.push('settle'),
     reconcile: async () => {
       did.push('reconcile');
       await ledger(undefined);
     },
-    launches: async () => await ledger([{ ferretId: 'f1', launch: 1, state: 'running' }] as never),
+    held: async () =>
+      await ledger({ ledger: 'L1', launches: [{ ferretId: 'f1', launch: 1, state: 'running' }] } as never),
   };
   const served = withStarts(
     {
@@ -92,17 +95,29 @@ describe('what a linked machine’s Tail host serves beside its own', () => {
     expect(await call('tails.stop', {})).toEqual(refused);
     expect(said).toHaveLength(2);
     // Not an empty list: that would say nothing runs here.
-    expect(await call('tails.resume', null)).toEqual({ ok: true, value: { taps: [], launches: null } });
+    expect(await call('tails.resume', null)).toEqual({ ok: true, value: { taps: [], ledger: null, launches: null } });
   });
 
   test('`tails.resume` also lists what this machine was asked to start', async () => {
     const { call, state } = linked();
     expect(await call('tails.resume', null)).toEqual({
       ok: true,
-      value: { taps: [], launches: [{ ferretId: 'f1', launch: 1, state: 'running' }] },
+      value: { taps: [], ledger: 'L1', launches: [{ ferretId: 'f1', launch: 1, state: 'running' }] },
     });
     state.resumeFails = true;
     expect(await call('tails.resume', null)).toMatchObject({ ok: false });
+  });
+
+  test('every tenth look, records the ferrets that ended by themselves', async () => {
+    const { served, did, state } = linked();
+    served.start();
+    await settle();
+    for (let turn = 0; turn < 19; turn += 1) {
+      state.tick?.();
+      await settle();
+    }
+    expect(did.filter(line => line === 'settle')).toHaveLength(2);
+    served.stop();
   });
 
   test('settles what the last run left, then looks each second at what is to be stopped, until it is stopped', async () => {
@@ -141,10 +156,52 @@ describe('what a linked machine’s Tail host serves beside its own', () => {
     await settle();
     expect(said).toEqual([
       'the launch ledger could not be used',
-      'what is to be stopped could not be read; looking again',
+      'what runs here could not be looked after; looking again',
     ]);
     state.tick?.();
     await settle();
     expect(did.filter(entry => entry === 'look')).toHaveLength(2);
+  });
+});
+
+describe("the runner made of the kernel's ferrets", () => {
+  const request = {
+    ferretId: 'f1',
+    ledger: 'L1',
+    launch: 2,
+    harness: 'claude-code',
+    login: 'host' as const,
+    folder: 'work',
+    mode: 'auto' as const,
+    instructions: 'Be brief.',
+    conversation: { kind: 'resume' as const, id: '0f0e3b4a-1111-4222-8333-944445555666' },
+  };
+  const folder = { name: 'work', identity: '1:2:3' };
+
+  test('passes every choice it was given and no other word', async () => {
+    const asked: LinkedStart[] = [];
+    const runner = runnerOf({
+      start: async start => {
+        asked.push(start);
+        return {};
+      },
+      stop: async () => true,
+      alive: async () => false,
+    });
+
+    await runner.start(request, folder);
+    await runner.start({ ...request, model: 'opus', effort: 'high', prompt: 'hello' }, folder);
+
+    const plain = {
+      ferret: 'f1',
+      harness: 'claude-code',
+      mode: 'auto',
+      conversation: request.conversation,
+      instructions: 'Be brief.',
+      folder,
+    } as const;
+    expect(asked).toEqual([plain, { ...plain, model: 'opus', effort: 'high', prompt: 'hello' }]);
+    expect(await runner.stop('f1', 'now')).toBeTrue();
+    expect(await runner.alive('f1')).toBeFalse();
   });
 });

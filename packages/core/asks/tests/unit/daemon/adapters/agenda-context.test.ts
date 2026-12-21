@@ -14,8 +14,6 @@ const ferrets = (over: Partial<AgendaFerretsContext> = {}): AgendaFerretsContext
 });
 const board = (over: Partial<AgendaBoardContext> = {}): AgendaBoardContext => ({
   focusOf: async () => TASK,
-  inToTest: async () => true,
-  asking: async () => undefined,
   ...over,
 });
 const of = (f?: AgendaFerretsContext, b?: AgendaBoardContext) =>

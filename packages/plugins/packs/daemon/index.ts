@@ -1,8 +1,9 @@
 import { tmpdir } from 'node:os';
-import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
+import type { FerretId, FerretsApi, FerretSummary } from '@ferretry/core-ferrets/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { isSupportedHarnessKey, RuntimeIdSchema, type RuntimesApi } from '@ferretry/plugin-runtimes/contract';
+import { ferretReach } from '@ferretry/plugin-usage/contract';
 import {
   DEFAULT_ROUTING_FILE,
   type FerretPackPatchResult,
@@ -12,6 +13,7 @@ import {
   type PackConfig,
   type PacksFile,
   packConfigFromFile,
+  type PackEvents,
   type PackTable,
   type PackView,
 } from '../contract/index.ts';
@@ -37,7 +39,10 @@ import { packRoutes } from './lib/routes.ts';
 import { PackService } from './lib/service.ts';
 import { packSwitchOutcome } from './lib/switch.ts';
 import { COMMON_SCRATCH_ROOTS, resolveScratchRoots } from './lib/scratch.ts';
-import { readPackTable } from './lib/table.ts';
+import { shareInFlight } from './lib/in-flight.ts';
+import { buildPackEvents, type PackEventFact } from './lib/pack-events.ts';
+import { memoFigures, readFigures } from './lib/figures.ts';
+import { packRowState, prOf, readPackFacts, readPackTable } from './lib/table.ts';
 
 /** The shipped command name every printed command uses. */
 const BIN = 'fy';
@@ -131,6 +136,7 @@ export default implementDaemon(manifest, {
     };
 
     const cleanUp = new CleanUpService({
+      startHeld: () => kernel.loop.machineHold?.().holdStarts === true,
       inventory: async () => await service.inventory(),
       runtime: async name => {
         const id = RuntimeIdSchema.safeParse(name);
@@ -189,7 +195,31 @@ export default implementDaemon(manifest, {
      * today — its lead's (the asked ferret may touch the caller). The excerpts are masked whole inside ONE
      * `Redaction.read` before they are cut, and a redactor that fails withholds them (`readPackTable`).
      */
-    const table = async (ferret: string, caller?: string): Promise<PackTable | undefined> => {
+    // Context fullness per member, from the ferret's own state document; remembered for half a minute and shared while a read
+    // is under way, so refreshing panels do not re-read every document.
+    const figures = memoFigures(
+      async (id, ended) => {
+        const api = ferrets();
+        return await readFigures(
+          {
+            ...(api.ingestEvidence === undefined
+              ? {}
+              : { evidence: async ferret => await api.ingestEvidence?.(ferret as FerretId) }),
+          },
+          id,
+          ended,
+        );
+      },
+      () => kernel.clock.nowMs(),
+      30_000,
+    );
+    // What every member spent is Usage's reading, in one call for the pack: it answers at once from cached folds.
+    const spend = async (ids: readonly string[]) => {
+      const usage = uses.usage.current();
+      return usage === undefined ? undefined : await usage.sessionSpend(ids);
+    };
+    /** The asked ferret, once the caller is known to be in its lineage; `undefined` for a ferret that is not there. */
+    const rootOf = async (ferret: string, caller?: string): Promise<FerretSummary | undefined> => {
       const api = ferrets();
       const root = await api.get(ferret as FerretId);
       if (root === undefined) return undefined;
@@ -199,17 +229,71 @@ export default implementDaemon(manifest, {
         !api.mayTouch(ferret as FerretId, caller as FerretId)
       )
         throw new ApiError(403, 'a ferret reads only a pack in its own lineage', 'forbidden');
-      return await readPackTable({
-        root,
-        ferrets: await api.list(),
-        sitrep: async id => {
-          const found = await api.sitrep(id as FerretId);
-          return found === undefined ? undefined : { lines: found.lines, blockers: found.blockers.length };
-        },
-        redact: async texts => await maskedTexts(kernel.redaction, texts),
-        model: async id => await api.displayModel?.(id as FerretId),
-        nowMs: kernel.clock.nowMs(),
+      return root;
+    };
+    const sitrepOf = async (id: string) => {
+      const found = await ferrets().sitrep(id as FerretId);
+      return found === undefined ? undefined : { lines: found.lines, blockers: found.blockers.length };
+    };
+    // Two viewers of one pack, or a refresh that overlaps the last, share the read already under way.
+    const tableRead = shareInFlight<PackTable>();
+    const factsRead = shareInFlight<{ readonly members: readonly PackEventFact[] }>();
+    const table = async (ferret: string, caller?: string): Promise<PackTable | undefined> => {
+      const root = await rootOf(ferret, caller);
+      if (root === undefined) return undefined;
+      // Two readers share a read under way only when they may read the same things: the asked ferret's pack is shared by
+      // callers of one identity (a person, or one ferret), because what each may see of a member's spend is theirs alone.
+      const reach = ferretReach(caller, (from, member) => ferrets().mayTouch(from as FerretId, member as FerretId));
+      return await tableRead(`${root.id}\u0000${caller === undefined ? '*' : `ferret:${caller}`}`, async () => {
+        const api = ferrets();
+        return await readPackTable({
+          root,
+          ferrets: await api.list(),
+          sitrep: sitrepOf,
+          redact: async texts => await maskedTexts(kernel.redaction, texts),
+          model: async id => await api.displayModel?.(id as FerretId),
+          figures,
+          spend,
+          mayReadSpend: reach,
+          nowMs: kernel.clock.nowMs(),
+        });
       });
+    };
+
+    /**
+     * The pack's state-changes log. It reads only what the log is made of — who is in the pack, each one's state and its PR — and
+     * never the table's figures, models or excerpts, so a pack of dozens of ferrets costs the sitrep reads and nothing more.
+     */
+    const events = async (
+      ferret: string,
+      caller: string | undefined,
+      limit: number,
+    ): Promise<PackEvents | undefined> => {
+      const root = await rootOf(ferret, caller);
+      if (root === undefined) return undefined;
+      const facts = await factsRead(root.id, async () => {
+        const read = await readPackFacts({
+          root,
+          ferrets: await ferrets().list(),
+          sitrep: sitrepOf,
+          nowMs: kernel.clock.nowMs(),
+        });
+        return {
+          members: read.members.slice(1).map(({ ferret: member }, index): PackEventFact => {
+            const parent = member.parent?.trim();
+            return {
+              id: member.id,
+              name: member.name,
+              ...(parent === undefined || parent === '' ? {} : { parent }),
+              state: packRowState(member.state, read.sitreps[index + 1]?.blockers ?? 0),
+              createdAt: member.createdAt,
+              stateAt: member.stateAt,
+              pr: prOf(read.sitreps[index + 1]?.lines ?? []),
+            };
+          }),
+        };
+      });
+      return buildPackEvents(root, facts.members, limit, kernel.clock.nowMs());
     };
 
     const setSwitch = async (ferret: string, enabled: boolean): Promise<FerretPackPatchResult | undefined> => {
@@ -246,6 +330,7 @@ export default implementDaemon(manifest, {
           },
           result,
           table,
+          events,
           setSwitch,
         },
         kernel.redaction,

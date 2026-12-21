@@ -23,6 +23,7 @@ import {
   moveTo,
   phaseContextOf,
   routeAfterTriage,
+  specPhaseFacts,
   trackAssumptions,
   type TrackedAssumption,
   type Task,
@@ -53,9 +54,8 @@ export interface TriagedWork {
   readonly route: TriageRoute;
 }
 
-/** What the service knows of the task beyond the stored fields: whether its old lane is a closed one. */
+/** What the service knows of the task beyond the stored fields. */
 export interface TriageFacts {
-  readonly closedLane: boolean;
   /** The task has live children: triage already made one, or somebody put work under it. */
   readonly hasChildren: boolean;
 }
@@ -68,8 +68,8 @@ const withoutTriageFacts = ({ resumeTo: _r, emergency: _e, discovery: _d, proof:
   rest;
 
 /**
- * The block a triage record gives a task. A task with no `work` block is a legacy task: triage is what gives it one (kind,
- * stage `triage`, the record, discovery's tracked list started from triage's assumptions). A task already triaged is
+ * The block a triage record gives a task (its kind, stage `triage`, the record, discovery's tracked list started from
+ * triage's assumptions). A task is born at stage `triage` with a bare block. A task already triaged is
  * triaged again only while it still stands at `triage` and triage made nothing under it: past that, a change of mind is
  * a new spec, not a new record.
  */
@@ -78,19 +78,13 @@ export const triagedWork = (
   record: TriageRecord,
   facts: TriageFacts,
 ): BoardResult<TriagedWork, WorkRefusal> => {
-  if (task.kind !== 'feature')
-    return refuse(
-      `&${task.id} is not a feature: only an F task takes a Work triage (a bug, infra or chore keeps its lanes)`,
-    );
   if (task.dropped !== null)
     return refuse(`&${task.id} is dropped: a finished task is not triaged (a new task is a new task)`);
-  if (task.work === undefined && facts.closedLane)
-    return refuse(`&${task.id} is closed: a finished task is not triaged (a new task is a new task)`);
-  if (task.work !== undefined && task.work.stage !== 'triage')
+  if (task.work.stage !== 'triage')
     return refuse(
       `&${task.id} is at ${task.work.stage}: triage is written while a task stands at triage; a change of mind is a new spec version`,
     );
-  if (task.work?.triage !== undefined && facts.hasChildren)
+  if (task.work.triage !== undefined && facts.hasChildren)
     return refuse(
       `&${task.id} was triaged and work was made under it, so it is not triaged again: change the plan with the lead of that work`,
     );
@@ -105,16 +99,18 @@ export const triagedWork = (
   if (!tracked.ok) return refuse(tracked.error.reason);
   // A task made to mitigate an emergency IS the emergency's first step: its own triage keeps the emergency whatever the
   // record says, and routes by clarity alone, so it never makes a mitigation of its own (one child, not a chain).
-  const mitigation = task.work?.origin?.kind === 'mitigation';
+  const mitigation = task.work.origin?.kind === 'mitigation';
   // A task a route made keeps the kind the route gave it, whatever its own record says: a mitigation is an `act`, a scoping
   // is a `find-out` (the holds on its parent read it as done only by that kind's own finish).
-  const origin = task.work?.origin;
+  const origin = task.work.origin;
   const kind = origin === undefined ? record.kind : ORIGIN_KIND[origin.kind];
   const work: WorkBlock = {
-    ...(task.work === undefined ? {} : withoutTriageFacts(task.work)),
+    ...withoutTriageFacts(task.work),
+    // A task made for an agenda of a topic is put on that topic when it is triaged (a child reads its top task's).
+    ...(task.work.topic === undefined && task.topic !== undefined && task.parent === null ? { topic: task.topic } : {}),
     kind,
     stage: 'triage',
-    triage: { ...record, kind },
+    triage: { ...withoutQuick(record), kind },
     discovery: { outcome: null, assumptions: [...tracked.value] },
     ...(record.emergency || mitigation ? { emergency: true } : {}),
   };
@@ -122,11 +118,11 @@ export const triagedWork = (
 };
 
 /**
- * Which of the facts a spec holds a move reads. `hasProvenCheck` is read from the spec text (E14: the proof of a quiet watch
- * window needs it); E3 fills `splits` from the parsed spec, and until it does a spec never splits.
+ * Which of the facts a spec holds a move reads: `splits` from the stored spec text (a task with none splits nowhere), and
+ * `hasProvenCheck` from the one proof-check reader (E14: the proof of a quiet watch window needs it).
  */
 export const specFactsOf = (work: WorkBlock): { readonly splits: boolean; readonly hasProvenCheck: boolean } => ({
-  splits: false,
+  splits: work.spec?.markdown === undefined ? false : specPhaseFacts(work.kind, work.spec.markdown).splits,
   hasProvenCheck: hasProvenCheck(work.spec?.markdown),
 });
 
@@ -283,6 +279,12 @@ export const stagedWork = (
   const moved = moveTo(from, request.stage, context);
   if (!moved.ok) return refuse(`${moved.error.reason} (${moved.error.code})`);
   const to = moved.value;
+  // The yes is the gate out of spec: a task reaches plans or work only with an approved spec (`fy task approve`, or the rule that says it needs none).
+  if (from === 'spec' && (to === 'plans' || to === 'work') && work.spec?.approved === undefined)
+    return refuse(
+      `&${task.id} has no approved spec: write it (fy task spec) and get its yes (fy task approve) before it moves to ${to}`,
+      'blocked-by',
+    );
   const mitigating = holds.mitigation[0];
   if (from === 'triage' && (to === 'discovery' || to === 'spec') && mitigating !== undefined)
     return refuse(
@@ -371,7 +373,7 @@ export const triageChildOf = (task: Pick<Task, 'id' | 'title'>, route: TriageRou
         title: childTitle('Mitigate:', task.title),
         emergency: true,
         origin: { kind: 'mitigation', of: task.id },
-        brief: `Parent task: ${task.title}\n\nStop the harm first: mitigate, then investigate, then make the real fix. Write the steps (each with its check and its undo) in the spec.`,
+        brief: `Parent task: ${task.title}\n\nStop the harm first: mitigate, then investigate, then make the real fix. Write the steps in the spec, each with its check and its own 'Undo: <how>' line (a step without one asks the owner).`,
       };
     case 'scoping-with-owner':
       return {
@@ -386,4 +388,10 @@ export const triageChildOf = (task: Pick<Task, 'id' | 'title'>, route: TriageRou
     case 'discovery':
       return null;
   }
+};
+
+/** A person's or ferret's triage never sets the Board's own `quick` mark: only a quick start does. */
+const withoutQuick = (record: TriageRecord): TriageRecord => {
+  const { quick: _quick, ...rest } = record;
+  return rest;
 };

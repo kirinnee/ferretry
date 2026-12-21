@@ -23,7 +23,10 @@ export function joinLines(report: WorkJoinReport): readonly string[] {
       item =>
         `  invalidates ${ref(item.task)} in ${item.unit} by ${ref(item.by)} (${item.source}): ${item.reason}${item.running ? '; running: owner yes required' : ''}`,
     ),
-    ...report.waits.map(wait => `  ${ref(wait.task)} waits on ${ref(wait.on)} (${wait.reason})`),
+    ...report.waits.map(
+      wait =>
+        `  ${ref(wait.task)} waits on ${ref(wait.on)}${wait.machineId === undefined ? '' : ` on ${wait.machineId}`} (${wait.reason}${wait.dangling === true ? ', dangling: it can never be freed' : ''})`,
+    ),
     ...report.clashes.map(clash => `  clash: ${ref(clash.task)} ${clash.ours} / ${ref(clash.on)} ${clash.theirs}`),
     ...report.trains.map(
       move => `  train ${move.pr}: ${move.before ?? 'none'} -> ${move.after ?? 'none'} (${move.url})`,

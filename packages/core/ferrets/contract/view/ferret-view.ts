@@ -339,7 +339,6 @@ export const LaunchInstructionSectionIdSchema = z.enum([
   'turn-file',
   'reaching-owner',
 ]);
-export type LaunchInstructionSectionId = z.infer<typeof LaunchInstructionSectionIdSchema>;
 
 /**
  * One appended section, by name and size. The text itself is never carried — only a short fingerprint of it
@@ -429,6 +428,11 @@ export const SessionStateSchema = z.object({
   launchInstructions: SessionLaunchInstructionsSchema.optional(),
   observedModel: z.string().optional(),
   observedModelAt: InstantSchema.optional(),
+  /**
+   * When the harness last NAMED a model (also the one it already ran). `observedModelAt` moves with an effort or fast-mode
+   * record too, so only this proves fresh MODEL evidence after a choice.
+   */
+  observedModelEvidenceAt: InstantSchema.optional(),
   observedReasoningEffort: z.string().optional(),
   /** Whether the harness last reported fast mode on; moves `observedModelAt` like a model switch. */
   observedFast: z.boolean().optional(),
@@ -464,12 +468,25 @@ export const SessionStateSchema = z.object({
 export type SessionState = z.infer<typeof SessionStateSchema>;
 
 /**
- * A running ferret whose appended system prompt is not what a launch now would give it: the sections that
- * differ (changed words, or a section switched on or off), minus any the daemon already told it in a
- * live `[instructions updated]` turn. Derived when the view is read, never stored.
+ * WHY a restart is truly needed: the only kinds of change a running ferret cannot take live. A harness upgrade (the CLI
+ * is the old binary until it is relaunched), or a launch setting the person changed that only a relaunch applies. NEVER
+ * the words of Ferretry's own instructions: a Ferretry build rewording its prompt is not a reason to restart anyone.
+ */
+const OutdatedReasonKindSchema = z.enum(['harness', 'model', 'runtime', 'login', 'settings']);
+
+/** One reason, with the sentence a person reads ("Claude Code was upgraded (2.1.4 → 2.1.9)"). */
+export const OutdatedReasonSchema = z.strictObject({
+  kind: OutdatedReasonKindSchema,
+  words: z.string().min(1).max(300),
+});
+export type OutdatedReason = z.infer<typeof OutdatedReasonSchema>;
+
+/**
+ * A running ferret that needs a restart for something a restart alone can apply: its reasons, in words. Derived when the
+ * view is read, never stored; absent on every ferret that is fine as it is.
  */
 export const SessionOutdatedSchema = z.strictObject({
-  sections: z.array(LaunchInstructionSectionIdSchema).min(1),
+  reasons: z.array(OutdatedReasonSchema).min(1),
 });
 
 /**

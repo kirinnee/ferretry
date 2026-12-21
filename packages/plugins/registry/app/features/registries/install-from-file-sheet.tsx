@@ -1,3 +1,4 @@
+import { provenanceVersion, publicOriginWords } from '../../../contract/wire/provenance-words.ts';
 /**
  * "Install from a file…": open a signed registry file, pick one item and a place, read the review the
  * machine wrote, choose what every secret becomes, and confirm with a passkey.
@@ -43,8 +44,12 @@ import {
   INSTALL_BUTTON,
   type InstallRefusal,
   installRefusal,
+  ageLine,
+  DOWNLOAD_NOW_BUTTON,
   installRequest,
   installState,
+  waitLine,
+  WAIT_NOTE,
   LEAVE_UNBOUND,
   NO_AUTO_UPDATE,
   type OpenedRegistryFile,
@@ -108,7 +113,11 @@ const NO_PROJECTS: readonly Project[] = [];
  * The projects registered on the machine being installed onto: read through that machine's own client when the host
  * can (`readProjects`), else the list the host names. A machine whose list cannot be read offers none.
  */
-function useTargetProjects(host: InstallHost | undefined, connection: DaemonConnection): readonly Project[] {
+export function useTargetProjects(
+  host: InstallHost | undefined,
+  connection: DaemonConnection,
+  wanted = true,
+): readonly Project[] {
   const read = host?.readProjects;
   const [fetched, setFetched] = useState<{ readonly daemonId: string; readonly projects: readonly Project[] } | null>(
     null,
@@ -116,7 +125,7 @@ function useTargetProjects(host: InstallHost | undefined, connection: DaemonConn
   const daemonId = connection.daemonId;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the machine's id is the key; the connection object is rebuilt per render
   useEffect(() => {
-    if (read === undefined) return;
+    if (!wanted || read === undefined) return;
     let live = true;
     read(connection).then(
       projects => {
@@ -129,7 +138,8 @@ function useTargetProjects(host: InstallHost | undefined, connection: DaemonConn
     return () => {
       live = false;
     };
-  }, [read, daemonId]);
+  }, [read, daemonId, wanted]);
+  if (!wanted) return NO_PROJECTS;
   if (read === undefined) return host?.projects ?? NO_PROJECTS;
   // A list read for another machine is never offered for this one while its own is still coming.
   return fetched !== null && fetched.daemonId === daemonId ? fetched.projects : NO_PROJECTS;
@@ -141,7 +151,7 @@ function useTargetProjects(host: InstallHost | undefined, connection: DaemonConn
  * wins when it names one. A machine that cannot answer offers none, so a project install stays possible. An answer read for
  * another machine is never offered for this one.
  */
-function useTargetRuntimes(
+export function useTargetRuntimes(
   host: InstallHost | undefined,
   connection: DaemonConnection,
   createClient: RegistryClientFactory,
@@ -301,7 +311,7 @@ function InstallSheetBody({
       } catch (error) {
         if (mine !== asked.current) return;
         setPreview(null);
-        setFailure(installRefusal(error));
+        setFailure(installRefusal(error, true));
       } finally {
         if (mine === asked.current) setBusy(false);
       }
@@ -309,9 +319,9 @@ function InstallSheetBody({
     [opened, itemId, draft, createClient, connection],
   );
 
-  const install = async (): Promise<void> => {
+  const install = async (beforeWait = false): Promise<void> => {
     if (preview === null) return;
-    const request = installRequest(preview, picks);
+    const request = installRequest(preview, picks, beforeWait);
     if (request === null) return;
     setBusy(true);
     setFailure(null);
@@ -333,7 +343,7 @@ function InstallSheetBody({
         <section className="flex min-w-0 flex-col gap-xs" role="status" data-registry-installed="">
           <p className="m-0 flex items-start gap-2 break-words text-cell font-semibold text-ok">
             <CircleCheck size={16} aria-hidden="true" className="mt-0.5 shrink-0" />
-            {landed.install.provenance.name} · version {landed.install.provenance.version}
+            {landed.install.provenance.name} · version {provenanceVersion(landed.install.provenance)}
           </p>
           <p className="m-0 break-all text-cell text-fg" data-registry-destination="">
             Put into {landed.install.destination}
@@ -448,7 +458,7 @@ function InstallSheetBody({
           }
           state={state}
           busy={busy}
-          onInstall={() => void install()}
+          onInstall={beforeWait => void install(beforeWait)}
         />
       )}
     </RegistrySheet>
@@ -572,7 +582,7 @@ function Field({
   );
 }
 
-function TargetPicker({
+export function TargetPicker({
   draft,
   onDraft,
   options,
@@ -604,8 +614,8 @@ function TargetPicker({
               ...(options.machineOnly === true
                 ? []
                 : [
-                    { value: 'project', label: 'A project' },
-                    { value: 'runtime', label: 'A runtime' },
+                    ...(options.projectAllowed === false ? [] : [{ value: 'project', label: 'A project' }]),
+                    ...(options.runtimeAllowed === false ? [] : [{ value: 'runtime', label: 'A runtime' }]),
                   ]),
               ...(options.machine === true ? [{ value: 'machine', label: 'This machine' }] : []),
             ]}
@@ -731,9 +741,9 @@ function TapToExpand({
 
 function Fact({ label, children }: { readonly label: string; readonly children: ReactNode }) {
   return (
-    <div className="flex min-w-0 flex-col gap-0.5 border-b border-border-soft py-xs">
+    <div className="flex min-w-0 flex-col gap-0.5 border-b border-border-soft py-xs last:border-b-0">
       <span className="text-meta font-semibold text-muted">{label}</span>
-      <span className="min-w-0 break-words text-cell text-fg">{children}</span>
+      <span className="min-w-0 break-words text-cell text-fg [&>button]:align-middle">{children}</span>
     </div>
   );
 }
@@ -749,6 +759,8 @@ export function Confirm({
   onInstall,
   label = INSTALL_BUTTON,
   busyLabel = 'Installing…',
+  beforeInstall,
+  showExpiry = true,
 }: {
   readonly preview: RegistryInstallPreview;
   readonly picks: BindingPicks;
@@ -756,32 +768,71 @@ export function Confirm({
   readonly onPick: (placeholder: string, choice: string | null | undefined) => void;
   readonly state: ReturnType<typeof installState>;
   readonly busy: boolean;
-  readonly onInstall: () => void;
+  /** `beforeWait` is true for Download now: the same confirm, on an item that still waits. */
+  readonly onInstall: (beforeWait?: boolean) => void;
   readonly label?: string;
   readonly busyLabel?: string;
+  readonly beforeInstall?: ReactNode;
+  readonly showExpiry?: boolean;
 }) {
   const names = bindableSecretNames(secrets ?? null);
+  const now = Date.now();
+  const age = ageLine(preview, now);
+  const wait = waitLine(preview, now);
   return (
     <section className="flex min-w-0 flex-col gap-sm" aria-label="Confirm" data-registry-confirm="">
       <WarningList warnings={preview.warnings.filter(warning => warning.code !== 'first-publisher')} />
       <div className="flex min-w-0 flex-col">
-        <Fact label="From">
-          {revealHidden(preview.provenance.registryName)} · {revealHidden(preview.publisher.name)} ·{' '}
-          <TapToExpand
-            label="Publisher fingerprint"
-            short={fingerprintStart(preview.publisher.daemonId)}
-            full={preview.publisher.daemonId}
-          />
+        <Fact label={preview.provenance.source === 'public' ? 'Source' : 'From'}>
+          {preview.provenance.source === 'public' ? (
+            publicOriginWords(preview.provenance)
+          ) : preview.provenance.source === 'link' ? (
+            <>
+              From a link, signed by {revealHidden(preview.provenance.publisherName)} (
+              <TapToExpand
+                label="Signer fingerprint"
+                short={preview.provenance.publisher.replace(/^fy_daemon_/u, '').slice(0, 10)}
+                full={preview.provenance.publisher.replace(/^fy_daemon_/u, '')}
+              />
+              )
+            </>
+          ) : (
+            <>
+              {revealHidden(preview.provenance.registryName)} · {revealHidden(preview.provenance.publisherName)} ·{' '}
+              <TapToExpand
+                label="Publisher fingerprint"
+                short={fingerprintStart(preview.provenance.publisher)}
+                full={preview.provenance.publisher}
+              />
+            </>
+          )}
         </Fact>
-        {preview.publisher.firstSeen ? (
+        {preview.publisher?.firstSeen ? (
           <p className="m-0 py-xs text-cell font-semibold text-warn" data-registry-first-seen="">
-            {FIRST_INSTALL_NOTE}
+            {preview.provenance.source === 'link' ? 'First time you install from this signer.' : FIRST_INSTALL_NOTE}
           </p>
         ) : null}
+        <Fact label="Age">
+          <span
+            className={age.fresh ? 'font-semibold text-warn' : undefined}
+            data-registry-age={age.fresh ? 'new' : 'old'}
+          >
+            {age.text}
+          </span>
+        </Fact>
         <Fact label="Into">{preview.destination}</Fact>
         <Fact label="Version">
-          {preview.provenance.name} · version {preview.provenance.version}
-          {preview.replaces === undefined ? null : ` · replaces version ${preview.replaces.version}`}
+          {preview.provenance.name} ·{' '}
+          {preview.provenance.source === 'public' &&
+          preview.provenance.kind === 'skill' &&
+          /^[0-9a-f]{40}$/u.test(preview.provenance.revision)
+            ? `commit ${preview.provenance.revision.slice(0, 7)}`
+            : `version ${provenanceVersion(preview.provenance)}`}
+          {preview.replaces === undefined
+            ? null
+            : typeof preview.replaces.version === 'string' && /^[0-9a-f]{40}$/u.test(preview.replaces.version)
+              ? ` · replaces commit ${preview.replaces.version.slice(0, 7)}`
+              : ` · replaces version ${preview.replaces.version}`}
         </Fact>
         <Fact label="Digest">
           <TapToExpand label="Digest" short={shortDigest(preview.provenance.digest)} full={preview.provenance.digest} />
@@ -809,23 +860,45 @@ export function Confirm({
         </section>
       )}
       <p className="m-0 text-cell text-muted">{NO_AUTO_UPDATE}</p>
-      <p className="m-0 text-meta text-faint">{EXPIRY_NOTE}</p>
+      {showExpiry ? <p className="m-0 text-meta text-faint">{EXPIRY_NOTE}</p> : null}
       {state.reason === null ? null : (
         <p className="m-0 text-cell text-muted" data-registry-install-reason="">
           {state.reason}
         </p>
       )}
-      <Button
-        type="button"
-        variant="primary"
-        busy={busy}
-        busyLabel={busyLabel}
-        disabled={!state.enabled}
-        onClick={onInstall}
-        data-registry-install=""
-      >
-        {label}
-      </Button>
+      {beforeInstall}
+      {wait === null ? (
+        <Button
+          type="button"
+          variant="primary"
+          busy={busy}
+          busyLabel={busyLabel}
+          disabled={!state.enabled}
+          onClick={() => onInstall()}
+          data-registry-install=""
+        >
+          {label}
+        </Button>
+      ) : (
+        <>
+          <p className="m-0 text-cell text-muted" data-registry-wait-note="">
+            {WAIT_NOTE}
+          </p>
+          <Button type="button" variant="primary" disabled data-registry-install="" data-registry-waiting="">
+            {wait}
+          </Button>
+          <Button
+            type="button"
+            busy={busy}
+            busyLabel={busyLabel}
+            disabled={!state.enabled}
+            onClick={() => onInstall(true)}
+            data-registry-download-now=""
+          >
+            {DOWNLOAD_NOW_BUTTON}
+          </Button>
+        </>
+      )}
     </section>
   );
 }

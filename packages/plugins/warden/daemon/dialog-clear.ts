@@ -47,16 +47,38 @@ async function readFrame(seam: HarnessForm | undefined): Promise<ClearFrame | un
  * with `kernel.act(<pane>, 'keys')`, so a Vault hold presses NOTHING and answers a refusal. Nothing here names a tmux pane.
  */
 export function ferretClearPane(
-  ferrets: Pick<FerretsApi, 'harness' | 'prompt'>,
+  ferrets: Pick<FerretsApi, 'harness' | 'prompt'> & Partial<Pick<FerretsApi, 'handle'>>,
 ): Pick<DialogClearPorts, 'frame' | 'key' | 'nudge' | 'words'> {
   const form = async (sessionId: string) => (await ferrets.harness?.(sessionId as FerretId))?.form;
+  const launch = async (id: string) => await ferrets.handle?.(id as FerretId).catch(() => undefined);
   return {
     words: async sessionId => dialogWordsOf(await ferrets.prompt?.(sessionId as FerretId).catch(() => undefined)),
-    frame: async (sessionId): Promise<ClearFrame | undefined> => await readFrame(await form(sessionId)),
+    frame: async (sessionId): Promise<ClearFrame | undefined> => {
+      const before = await launch(sessionId);
+      if (ferrets.handle !== undefined && before === undefined) return undefined;
+      const frame = await readFrame(await form(sessionId));
+      if (frame === undefined || (await launch(sessionId)) !== before) return undefined;
+      return before === undefined ? frame : { ...frame, launch: before };
+    },
     // The write path: ONE fresh read of the pane, the caller's test on it, then the key. A frame that is unreadable or no
     // longer the screen the key was planned for presses nothing (a composer swapped in after the look must not get an Esc).
-    key: async (sessionId, key, stillOn) => {
+    key: async (sessionId, key, stillOn, only) => {
       const seam = await form(sessionId);
+      if (only !== undefined && seam?.keyOnly !== undefined) {
+        const typed = await seam
+          .keyOnly(key, {
+            launch: only.launch,
+            // The final capture first, then the caller's hold and record checks (and any spend), then the key.
+            confirm: async () => {
+              const live = await readFrame(seam);
+              return live !== undefined && stillOn(live) && (await only.confirm());
+            },
+          })
+          .catch(() => undefined);
+        return typed?.ok === true;
+      }
+      if (only?.required === true) return false;
+      if (only !== undefined && !(await only.confirm())) return false;
       const live = await readFrame(seam);
       if (live === undefined || !stillOn(live)) return false;
       const typed = await seam?.key(key).catch(() => undefined);

@@ -29,7 +29,20 @@ export const SpendDecisionSchema = z
     /** `cursor`: the answers feed is read up to here (an answer cursor); it names no ask and no ferret's request. */
     cursor: z.string().min(1).optional(),
     why: z
-      .enum(['withdrawn', 'superseded', 'source-gone', 'expired', 'dismissed', 'answered', 'gone', 'unknown'])
+      .enum([
+        'withdrawn',
+        'superseded',
+        'source-gone',
+        'expired',
+        'dismissed',
+        'approved',
+        'refused',
+        'changes-asked',
+        'not-now',
+        'answered',
+        'gone',
+        'unknown',
+      ])
       .optional(),
   })
   .refine(

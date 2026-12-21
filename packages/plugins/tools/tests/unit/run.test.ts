@@ -18,7 +18,7 @@ import { runToolCommand, type ToolRunDeps } from '../../daemon/lib/run-command.t
 import { ToolRunService, type ToolRunServiceDeps } from '../../daemon/lib/run-service.ts';
 import { wrapperInstruction, wrappersFor, wrapperText } from '../../daemon/lib/shims.ts';
 import { toolLaunchSource, toolWrapperParts } from '../../daemon/lib/launch-parts.ts';
-import { addRequest, ID_A, manifest, NOW, world } from './support.ts';
+import { addRequest, ID_A, manifest, NOW, ownerByPath, world } from './support.ts';
 
 /** A fake value built at run time, never written in a file as a literal. */
 const FAKE = `tok-${'x'.repeat(12)}`;
@@ -398,6 +398,7 @@ describe('the run service: which project, which folder', () => {
       ran,
       deps: {
         projects: async () => [{ id: ID_A, name: 'ferretry', path: '/work/ferretry' }],
+        projectOf: ownerByPath([{ id: ID_A, name: 'ferretry', path: '/work/ferretry' }]),
         packages: {
           read: async tool => (tool === 'aws' ? { package: manifest({ bin: 'aws2' }), skillFiles: 1 } : undefined),
         },
@@ -542,12 +543,12 @@ describe('the wrappers on a ferret’s path', () => {
     const published: unknown[] = [];
     const spec = { ferret: 'f1', harness: 'codex', folder: '/work/ferretry' } as never;
     const source = toolLaunchSource({
-      toolsFor: async () => ['aws'],
-      tree: async tool => ({ tree: tool }) as never,
-      wrappersFor: async folder =>
-        folder === '/work/ferretry'
-          ? { project: ID_A, wrappers: [{ name: 'aws', tool: 'aws' }] }
-          : { project: ID_A, wrappers: [] },
+      launchFor: async folder => ({
+        project: ID_A,
+        tools: ['aws'],
+        tree: async tool => ({ tree: tool }) as never,
+        wrappers: folder === '/work/ferretry' ? [{ name: 'aws', tool: 'aws' }] : [],
+      }),
       publish: async (project, wrappers) => {
         published.push([project, wrappers]);
         return '/home/shims/p';
@@ -565,9 +566,7 @@ describe('the wrappers on a ferret’s path', () => {
     ]);
     expect(published).toHaveLength(1);
     const outside = toolLaunchSource({
-      toolsFor: async () => [],
-      tree: async () => undefined,
-      wrappersFor: async () => undefined,
+      launchFor: async () => undefined,
       publish: async () => '',
       warn: () => {},
     });
@@ -577,9 +576,12 @@ describe('the wrappers on a ferret’s path', () => {
   test('a folder that cannot take the wrappers starts the ferret without them and says so', async () => {
     const warned: string[] = [];
     const source = toolLaunchSource({
-      toolsFor: async () => [],
-      tree: async () => undefined,
-      wrappersFor: async () => ({ project: ID_A, wrappers: [{ name: 'aws', tool: 'aws' }] }),
+      launchFor: async () => ({
+        project: ID_A,
+        tools: [],
+        tree: async () => undefined,
+        wrappers: [{ name: 'aws', tool: 'aws' }],
+      }),
       publish: async () => {
         throw new Error('the wrapper folder cannot be used');
       },
@@ -598,12 +600,12 @@ describe('the service answers which wrappers a folder gets', () => {
     await service.add(
       addRequest({ package: { manifest: manifest({ bin: 'aws2' }), skill: [{ path: 'SKILL.md', content: '# x' }] } }),
     );
-    expect(await service.wrappersForFolder('/work/ferretry/src')).toEqual({
+    expect(await service.launchFor('/work/ferretry/src')).toMatchObject({
       project: ID_A,
       wrappers: [{ name: 'aws2', tool: 'aws' }],
     });
-    expect(await service.wrappersForFolder('/nowhere')).toBeUndefined();
-    expect(await service.wrappersForFolder('/work/liftoff')).toEqual({ project: expect.any(String), wrappers: [] });
+    expect(await service.launchFor('/nowhere')).toBeUndefined();
+    expect(await service.launchFor('/work/liftoff')).toMatchObject({ project: expect.any(String), wrappers: [] });
   });
 });
 

@@ -331,12 +331,11 @@ describe('G162 a ferret’s transcript through the real Ferrets and the real Con
 
     // Act
     const logs = await get(w, 'logs');
-    const page = await get(w, 'log-page');
     const search = await get(w, 'log-search', { q: 'deploy' });
     const messages = await get(w, 'messages', { limit: '10' });
 
     // Assert: everything is served, the rows of every kind are there, and the secret is nowhere.
-    for (const answer of [logs, page, search, messages]) {
+    for (const answer of [logs, search, messages]) {
       expect(answer.status).toBe(200);
       expect(answer.body).not.toContain(SECRET);
     }
@@ -345,10 +344,7 @@ describe('G162 a ferret’s transcript through the real Ferrets and the real Con
     expect(logs.body).toContain('tool-result');
     expect(logs.body).toContain('fy-image');
     expect(logs.body).toContain('*'.repeat(SECRET.length));
-    const log = page.json<{ log: string; file: string }>();
-    expect(log.log).toContain('tool-call');
-    expect(log.log).toContain('assistant/reasoning');
-    expect(log.log).toContain('fy-image');
+    expect(logs.body).toContain('tool-call');
     expect(search.body).toContain('deploy');
     expect(messages.json<{ messages: { text: string }[] }>().messages.map(m => m.text)).toContain(
       `please deploy, the token is ${'*'.repeat(SECRET.length)}`,
@@ -361,7 +357,7 @@ describe('G162 a ferret’s transcript through the real Ferrets and the real Con
     const w = await boot();
     w.harness.bytes.set(ferretId(w.id), conversation());
     const logs = await get(w, 'logs');
-    const handle = /\[fy-image ([0-9.]+) /u.exec(logs.body)?.[1];
+    const handle = /\[fy-image ([0-9a-f]{16}@[0-9.]+) /u.exec(logs.body)?.[1];
     expect(handle).toBeDefined();
 
     // Act
@@ -373,24 +369,6 @@ describe('G162 a ferret’s transcript through the real Ferrets and the real Con
     await w.h.stop();
   });
 
-  test('G162 an older page is served for its file and refused 409 log_cursor_stale once the harness proves another file', async () => {
-    // Arrange
-    const w = await boot();
-    w.harness.bytes.set(ferretId(w.id), conversation());
-    const first = (await get(w, 'log-page', { limit: '2' })).json<{ file: string; start: number }>();
-
-    // Act
-    const older = await get(w, 'log-page', { before: String(first.start), file: first.file, limit: '2' });
-    w.harness.bytes.set(ferretId(w.id), conversation().slice(0, 100));
-    const stale = await get(w, 'log-page', { before: String(first.start), file: first.file, limit: '2' });
-
-    // Assert
-    expect(older.status).toBe(200);
-    expect(stale.status).toBe(409);
-    expect(stale.json<{ code: string }>().code).toBe('log_cursor_stale');
-    await w.h.stop();
-  });
-
   test('G162 with no bytes proved, every reader route is 409 no_transcript and none serves an empty page', async () => {
     // Arrange: the harness proves a transcript, then no longer does.
     const w = await boot();
@@ -399,7 +377,7 @@ describe('G162 a ferret’s transcript through the real Ferrets and the real Con
     w.harness.bytes.delete(ferretId(w.id));
 
     // Act
-    const answers = [await get(w, 'logs'), await get(w, 'log-page'), await get(w, 'messages')];
+    const answers = [await get(w, 'logs'), await get(w, 'messages')];
 
     // Assert
     for (const answer of answers) {
@@ -419,7 +397,6 @@ describe('G162 a ferret’s transcript through the real Ferrets and the real Con
     // per read; what must hold is that none is left open but the one held, and that stop closes it.
     for (let round = 0; round < 3; round += 1) {
       await get(w, 'logs');
-      await get(w, 'log-page');
       await get(w, 'messages', { limit: '10' });
     }
     const opened = w.harness.bytesAsked.length;
@@ -459,10 +436,9 @@ describe('G162 a ferret’s transcript through the real Ferrets and the real Con
     // Act
     const events = await api.transcriptEvents(ferret, { limit: 20 });
     const log = await api.transcriptLog?.(ferret, { limit: 20 });
-    const page = await api.logPage(ferret);
 
     // Assert
-    for (const answer of [events, log, page]) {
+    for (const answer of [events, log]) {
       expect(answer?.ok).toBe(true);
       expect(JSON.stringify(answer)).not.toContain(SECRET);
     }

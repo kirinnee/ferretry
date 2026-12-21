@@ -11,7 +11,11 @@ type Kernel = Pick<KernelPorts, 'state' | 'clock'>;
  * held file, and what to do when a project goes away (settings waiting for a project that is gone have nobody to confirm them).
  */
 export function settingsCopyFeature(kernel: Kernel, registry: ProjectRegistry, audited: SettingsCopyDeps) {
-  const proposals = new SettingsProposals({ state: kernel.state, now: () => kernel.clock.now() });
+  const proposals = new SettingsProposals({
+    state: kernel.state,
+    now: () => kernel.clock.now(),
+    newRevision: () => crypto.randomUUID(),
+  });
   const routes = {
     'GET /v1/projects/:id/settings-proposal': proposalReadRoute(registry, proposals),
     'PUT /v1/projects/:id/settings-proposal': proposalPutRoute(registry, proposals, audited),

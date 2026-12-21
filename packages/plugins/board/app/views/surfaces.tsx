@@ -15,7 +15,7 @@ import type {
   SettingsProps,
 } from '@ferretry/kernel/manifest';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
-import { TASK_ID_PATTERN, type TaskAskRef, formatTaskRef, writtenProgressParts } from '../../contract/index.ts';
+import { TASK_ID_PATTERN, formatTaskRef, writtenProgressParts } from '../../contract/index.ts';
 import { useBoardTask, useTaskReferenceProof } from '../hooks/use-board.ts';
 import { useChatTask } from '../hooks/use-chat-task.ts';
 import { embedSpecOf } from '../lib/embed-lanes.ts';
@@ -23,13 +23,14 @@ import { readChatTasksUrl } from '../lib/board-chat-url.ts';
 import { ferretNamer } from '../lib/board-present.ts';
 import { THIS_MACHINE } from '../lib/machine.ts';
 import { navigateTo, replaceTo } from '../lib/navigate.ts';
-import { boardTaskPath, boardPath, taskPagePath } from '../lib/paths.ts';
+import { boardPath, taskPagePath } from '../lib/paths.ts';
 import { BoardPage } from './board-page.tsx';
 import { createBoardSettings } from './board-settings.tsx';
-import { LaneEditorPage } from './lane-editor.tsx';
 import { ChatTasks } from './chat-tasks.tsx';
 import { TaskEmbed } from './embed.tsx';
 import { BoardDetail } from './detail/board-detail.tsx';
+import { specGate } from './spec-gate.tsx';
+import { topicTasks, topicHealthLine } from './topic-tasks.tsx';
 import { useLocationSearch } from './location.ts';
 import { taskProse } from './prose.tsx';
 import { TaskReferences } from './task-references.tsx';
@@ -83,23 +84,12 @@ const boardScreen = (runtime: BoardRuntime): AppComponent<ScreenProps> =>
     const callsigns = useCallsigns(useFerrets(runtime));
     const named = params.project;
     const openTask = named !== undefined && TASK_ID_PATTERN.test(named.toUpperCase()) ? named.toUpperCase() : null;
-    const editingLanes = openTask === null && named !== undefined && new URLSearchParams(search).get('lanes') === '1';
     const withProject = useMemo(() => {
       if (named === undefined || openTask !== null) return search;
       const next = new URLSearchParams(search);
       if (next.get('project') === null) next.set('project', named);
       return next.toString();
     }, [named, openTask, search]);
-    if (editingLanes)
-      return (
-        <LaneEditorPage
-          callsigns={callsigns}
-          connection={THIS_MACHINE}
-          onBack={() => navigateTo(`${boardPath()}/${encodeURIComponent(named)}`)}
-          projectId={named}
-          store={runtime.store}
-        />
-      );
     const page = (
       <BoardPage
         callsigns={callsigns}
@@ -112,7 +102,6 @@ const boardScreen = (runtime: BoardRuntime): AppComponent<ScreenProps> =>
         store={runtime.store}
       />
     );
-    // The nine Work lanes are fixed, so a project's board offers no "Edit lanes" link; the editor stays at `?lanes=1` until it is retired.
     return page;
   };
 
@@ -229,31 +218,6 @@ const taskProgress = (runtime: BoardRuntime): AppComponent<PanelProps> =>
     );
   };
 
-/** The shape of what an ask renderer is handed: the `task` source's reference, possibly inside its envelope. */
-const taskOfAsk = (value: unknown): string | null => {
-  const direct = value as Partial<TaskAskRef> | null;
-  const nested = (value as { readonly ref?: Partial<TaskAskRef> } | null)?.ref;
-  const id = nested?.card ?? direct?.card;
-  return typeof id === 'string' ? id.toUpperCase() : null;
-};
-
-/**
- * `ask:card` — the Agenda's one answer row for an ask a task raised. The task is named once, as a plain reference
- * and its title; there is no heading, no button and no lane talk here (owner words, #1552).
- */
-const taskAskRenderer = (runtime: BoardRuntime): AppComponent<RendererProps> =>
-  function TaskAsk({ value }: RendererProps): ReactNode {
-    const id = taskOfAsk(value);
-    const state = useBoardTask(runtime.store, THIS_MACHINE, id ?? 'F1', { beat: false });
-    if (id === null) return null;
-    return (
-      <span data-ask-card={id}>
-        <RouteLink to={boardTaskPath(undefined, id)}>{formatTaskRef({ id })}</RouteLink>
-        {state.task === null ? null : <> {state.task.title}</>}
-      </span>
-    );
-  };
-
 /** `reference:&` — a `&F12` written anywhere: a link when the task exists on this machine, plain text when not. */
 const taskReferenceRenderer = (runtime: BoardRuntime): AppComponent<RendererProps> =>
   function TaskReference({ value }: RendererProps): ReactNode {
@@ -268,7 +232,7 @@ const taskReferenceRenderer = (runtime: BoardRuntime): AppComponent<RendererProp
     // Syntax is not proof: it links only when the task is one of this machine's, and reads as plain text otherwise.
     if (!proves(written)) return <>{formatTaskRef({ id: written })}</>;
     return (
-      <RouteLink title={state.task?.title} to={taskPagePath(written)}>
+      <RouteLink onNavigate={navigateTo} title={state.task?.title} to={taskPagePath(written)}>
         {formatTaskRef({ id: written })}
       </RouteLink>
     );
@@ -292,10 +256,12 @@ export interface BoardSurfaces {
   readonly panels: {
     readonly 'cards-of-ferret': AppComponent<PanelProps>;
     readonly 'card-progress': AppComponent<PanelProps>;
+    readonly 'topic-tasks': AppComponent<PanelProps>;
+    readonly 'topic-health': AppComponent<PanelProps>;
+    readonly 'decision-action': AppComponent<PanelProps>;
   };
   readonly settings: { readonly board: AppComponent<SettingsProps> };
   readonly renderers: {
-    readonly 'ask:card': AppComponent<RendererProps>;
     readonly 'reference:&': AppComponent<RendererProps>;
     readonly 'reference:&board': AppComponent<RendererProps>;
   };
@@ -305,10 +271,15 @@ export const createSurfaces = (client: PluginClient): BoardSurfaces => {
   const runtime = boardRuntimeOf(client);
   return {
     screens: { board: boardScreen(runtime), task: taskScreen(runtime), card: formerCardScreen(runtime) },
-    panels: { 'cards-of-ferret': tasksOfFerret(runtime), 'card-progress': taskProgress(runtime) },
+    panels: {
+      'cards-of-ferret': tasksOfFerret(runtime),
+      'card-progress': taskProgress(runtime),
+      'topic-tasks': topicTasks(runtime),
+      'topic-health': topicHealthLine(runtime),
+      'decision-action': specGate(runtime),
+    },
     settings: { board: createBoardSettings(client) },
     renderers: {
-      'ask:card': taskAskRenderer(runtime),
       'reference:&': taskReferenceRenderer(runtime),
       'reference:&board': taskEmbedRenderer(runtime),
     },

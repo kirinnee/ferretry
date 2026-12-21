@@ -5,10 +5,10 @@ import { BoardError, BoardUnavailableError, BOARD_UNAVAILABLE_MESSAGE } from '..
 describe('board errors', () => {
   it('should carry the refusal code and who may instead', () => {
     // Act
-    const error = new BoardError('owner-gate', 'only the owner', ['owner-human']);
+    const error = new BoardError('forbidden', 'only the owner', ['owner-human']);
 
     // Assert
-    should(error).match({ name: 'BoardError', code: 'owner-gate', allowed: ['owner-human'] });
+    should(error).match({ name: 'BoardError', code: 'forbidden', allowed: ['owner-human'] });
     should(new BoardError('invalid', 'no').allowed).eql([]);
   });
 

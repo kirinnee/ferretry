@@ -1,4 +1,4 @@
-import type { PanelInstanceState } from '@ferretry/kernel/manifest';
+import type { PanelInstanceGlyph, PanelInstanceState, PanelInstanceStatus } from '@ferretry/kernel/manifest';
 
 /** One store belongs to one mounted ferret workspace, never to the module. */
 export interface WorkspaceInstance {
@@ -11,6 +11,11 @@ export interface WorkspaceInstance {
   readonly state?: PanelInstanceState;
   /** A ferret or a job is using it. */
   readonly inUse?: boolean;
+  /** What the panel says it is doing; absent reads `idle`. */
+  readonly status?: PanelInstanceStatus;
+  readonly glyph?: PanelInstanceGlyph;
+  /** A `data:image/…` URL for the page's own icon. */
+  readonly favicon?: string;
 }
 export interface InstanceActions {
   select(): void;
@@ -22,7 +27,10 @@ const sameTab = (a: WorkspaceInstance, b: WorkspaceInstance): boolean =>
   a.panel === b.panel &&
   a.opener === b.opener &&
   (a.state ?? 'running') === (b.state ?? 'running') &&
-  (a.inUse ?? false) === (b.inUse ?? false);
+  (a.inUse ?? false) === (b.inUse ?? false) &&
+  a.status === b.status &&
+  a.glyph === b.glyph &&
+  a.favicon === b.favicon;
 export class WorkspaceInstances {
   /** Panel snapshots live with this ferret and are released with its workspace. */
   readonly remembered = new Map<string, unknown>();
