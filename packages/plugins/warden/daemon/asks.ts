@@ -397,10 +397,9 @@ export class AsksWardenAgenda implements WardenAgendaPort {
         } = await this.asks.find({ key: RaiseKeySchema.parse(ref), state: [...ASK_STATES], limit: 1 });
         if (latest === undefined) return { open: false };
         if (latest.state === 'open') return { open: true };
-        const full = await this.asks.show(latest.id);
-        if (full === undefined) throw new Error('a notice could not be read back');
-        const closedAtMs = full.closedAt === undefined ? Number.NaN : Date.parse(full.closedAt);
-        return Number.isFinite(closedAtMs) ? { open: false, closedAtMs } : { open: false };
+        // A close time that cannot be read is no time: the caller keeps to the day of the last raise.
+        const closedAt = (await this.asks.show(latest.id))?.closedAt;
+        return closedAt === undefined ? { open: false } : { open: false, closedAtMs: Date.parse(closedAt) };
       },
     };
   }
