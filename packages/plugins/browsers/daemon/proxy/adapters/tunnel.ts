@@ -74,7 +74,7 @@ export class Reader {
   }
 }
 
-export function dial(upstream: ProxyEndpoint, timeoutMs: number): Promise<Socket> {
+export function dial(upstream: ProxyEndpoint, timeoutMs: number, track?: (socket: Socket) => void): Promise<Socket> {
   return new Promise((resolve, reject) => {
     const socket =
       upstream.scheme === 'https'
@@ -85,6 +85,9 @@ export function dial(upstream: ProxyEndpoint, timeoutMs: number): Promise<Socket
             ...(isIP(upstream.host) === 0 ? { servername: upstream.host } : {}),
           })
         : tcpConnect({ host: upstream.host, port: upstream.port });
+    const closed = (): void => reject(new Error('the connection closed'));
+    socket.once('close', closed);
+    track?.(socket);
     // The connect deadline is the socket's own inactivity timeout (nothing arrives before it connects), so no global
     // timer is armed; it is switched off once connected, where the caller's own deadlines take over.
     socket.setTimeout(timeoutMs, () => {
@@ -92,6 +95,7 @@ export function dial(upstream: ProxyEndpoint, timeoutMs: number): Promise<Socket
       reject(new Error('timed out'));
     });
     socket.once(upstream.scheme === 'https' ? 'secureConnect' : 'connect', () => {
+      socket.off('close', closed);
       socket.setTimeout(0);
       socket.setNoDelay(true);
       resolve(socket);
@@ -106,9 +110,19 @@ export function dial(upstream: ProxyEndpoint, timeoutMs: number): Promise<Socket
 /** A tunnel to the destination, or why there is none: the class for a test, the sentence for the browser's page. */
 export type TunnelOutcome =
   | { readonly ok: true; readonly socket: Socket; readonly leftover: Uint8Array }
-  | { readonly ok: false; readonly errorClass: ProbeFailure; readonly sentence: string };
+  | {
+      readonly ok: false;
+      readonly errorClass: ProbeFailure;
+      readonly sentence: string;
+      readonly refusedTarget: boolean;
+    };
 
-const failed = (errorClass: ProbeFailure, sentence: string): TunnelOutcome => ({ ok: false, errorClass, sentence });
+const failed = (errorClass: ProbeFailure, sentence: string, refusedTarget = false): TunnelOutcome => ({
+  ok: false,
+  errorClass,
+  sentence,
+  refusedTarget,
+});
 
 /**
  * A tunnel to `destination` through `upstream`, signing in with `credentials` when there are any. HTTP and HTTPS
@@ -125,11 +139,10 @@ export async function openTunnel(options: {
   const { upstream, credentials, destination } = options;
   let socket: Socket;
   try {
-    socket = await dial(upstream, options.connectTimeoutMs);
+    socket = await dial(upstream, options.connectTimeoutMs, options.track);
   } catch (error) {
     return failed(classifyNetworkError(error), proxyUnreachable(upstream));
   }
-  options.track?.(socket);
   try {
     const result =
       upstream.scheme === 'socks5'
@@ -168,6 +181,7 @@ async function httpConnect(
     return failed(
       'proxy',
       `the browser proxy answered ${result.code === 0 ? 'with something that is not HTTP' : result.code} to the connection`,
+      result.code !== 0,
     );
   reader.consume(result.length);
   return { leftover: reader.release() };
@@ -196,12 +210,16 @@ async function socksHandshake(
   const connect = socks5.connectRequest(destination);
   if (connect === undefined) return failed('other', 'that address cannot be sent through a SOCKS5 proxy');
   socket.write(connect);
-  const { result } = await reader.until(buffer => {
+  const { result, buffer } = await reader.until(buffer => {
     const reply = socks5.connectReply(buffer);
     return reply.state === 'incomplete' ? undefined : reply;
   });
   if (result.state === 'failed')
-    return failed('proxy', `the browser proxy could not open the connection: ${result.why}`);
+    return failed(
+      'proxy',
+      `the browser proxy could not open the connection: ${result.why}`,
+      buffer[0] === 5 && buffer[1] !== 0,
+    );
   reader.consume(result.length);
   return { leftover: reader.release() };
 }

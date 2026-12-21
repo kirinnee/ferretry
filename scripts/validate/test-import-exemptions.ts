@@ -41,6 +41,14 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  // The worker-consent boot proof must open real Vault-sealed records; a fake cannot prove authentication of stored bytes.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-proxies' &&
+    inside(edge) === 'tests/integration/worker-approval.test.ts' &&
+    to === 'daemon' &&
+    toPkg.name === '@ferretry/core-vault' &&
+    edge.specifier === '@ferretry/core-vault/daemon',
   // One source-path regression needs the daemon's real redaction and Vault values to prove checkpoints stay safe.
   ({ edge, from, toPkg }) =>
     from === 'tests' &&
@@ -69,6 +77,15 @@ const ROWS: readonly Row[] = [
     ['host/state/memory-fs.ts', 'host/state/state-port.ts'].some(
       file => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file),
     ),
+  // These two exact composition proofs read real Conversation records for accounting and bounded cold reads.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-usage' &&
+    (edge.from === `${edge.fromPkg.dir}/tests/integration/context-transcript-accounting.test.ts` ||
+      edge.from === `${edge.fromPkg.dir}/tests/perf/context/cold-read.test.ts`) &&
+    toPkg.name === '@ferretry/plugin-conversation' &&
+    to === 'daemon' &&
+    edge.specifier === '@ferretry/plugin-conversation/daemon',
 
   // Codex's pinned send SIT composes the real Mailbox executor, mutation lane and harness facade. Only these
   // three exact imports can show whether a protocol send waits on the exclusive lane it already holds.
@@ -93,6 +110,16 @@ const ROWS: readonly Row[] = [
     edge.fromPkg.name === '@ferretry/plugin-conversation' &&
     toPkg.name === '@ferretry/core-mailbox' &&
     to === 'daemon',
+
+  // Usage's one accounting composition proof reads real Conversation records through both Usage views (carried from PR 3902,
+  // which moves this row into the table too).
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-usage' &&
+    edge.from === `${edge.fromPkg.dir}/tests/integration/context-transcript-accounting.test.ts` &&
+    toPkg.name === '@ferretry/plugin-conversation' &&
+    to === 'daemon' &&
+    edge.specifier === '@ferretry/plugin-conversation/daemon',
 
   // SECOND EXEMPTION: a step page's behaviour (a skip is recorded on the machine and drops the page for the run; Back, Later and
   // busy live in the frame) exists only in Onboarding's setup flow, so the Claude Code and Codex import pages' tests

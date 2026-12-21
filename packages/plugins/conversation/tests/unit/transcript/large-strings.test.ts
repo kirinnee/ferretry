@@ -258,3 +258,17 @@ describe('referenceLargeStrings with ignored keys', () => {
     should(heavy.length).be.above(0);
   });
 });
+
+it('recognises lossy notes so an accounting reader can refuse them as request identities', async () => {
+  const { isLargeStringReferenceNote } = await import('../../../daemon/reader/lib/transcript/large-strings.ts');
+  const resolved = resolveLargeStrings(
+    JSON.parse(decoder.decode(referenceLargeStrings(bytesOf({ id: PAYLOAD }), 100))),
+  ) as { id: string };
+  should(isLargeStringReferenceNote(resolved.id)).equal(true);
+  for (const id of [
+    'ordinary-request',
+    '[base64 data: not a reference]',
+    'prefix [base64 data: 1 bytes at byte 2 of the transcript]',
+  ])
+    should(isLargeStringReferenceNote(id)).equal(false);
+});

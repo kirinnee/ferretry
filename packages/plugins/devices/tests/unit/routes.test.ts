@@ -191,4 +191,32 @@ describe('the viewer socket', () => {
     const odd = await refusal(viewerSocket(service)(call({ worker: 'w1', phone: 'a/b' })));
     expect(odd.status).toBe(404);
   });
+
+  test('a stream is its device: the screen of the device that took the phone over drives it, another device’s screen is closed with the sentence', async () => {
+    const { routes, service, w, open } = await routed();
+    await open(w, 'p0');
+    const other: Credential = { tokenClass: 'device', principal: { holder: 'fy_device_id_y' } };
+    await routes['POST /v1/devices/:worker/:phone/control'](call(phone0, { act: 'take-over' }, device));
+    const attachAs = async (as: Credential) => {
+      const closes: [number, string | undefined][] = [];
+      const handler = await (await viewerSocket(service)(call(phone0, undefined, as)))({
+        send: () => 1,
+        close: (code, why) => closes.push([code, why]),
+        bufferedBytes: () => 0,
+      });
+      await handler.open();
+      return { handler, closes };
+    };
+    const touch = JSON.stringify({ t: 'touch', action: 'down', pointer: 0, x: 1, y: 2 });
+    const holder = await attachAs(device);
+    const stranger = await attachAs(other);
+    w.heard.splice(0);
+    holder.handler.fromClient(touch);
+    expect(holder.closes).toEqual([]);
+    expect(w.heard).toMatchObject([{ t: 'touch', phone: 'p0', x: 1, y: 2 }]);
+    w.heard.splice(0);
+    stranger.handler.fromClient(touch);
+    expect(stranger.closes).toEqual([[1008, PHONE_REFUSALS.heldByOther.sentence.slice(0, 120)]]);
+    expect(w.heard).toEqual([]);
+  });
 });

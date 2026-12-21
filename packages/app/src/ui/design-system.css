@@ -2359,7 +2359,7 @@ body {
    text column centres in the scroller's client box, so the composer reserves the same strip on the
    right and both centre on one axis. Themes may tune either measure. */
 .kt-chat-surface {
-  --chat-column: var(--chat-measure-readable, 720px);
+  --chat-column: none;
   --chat-gutter-x: 12px;
   /* THE COMPOSER RUNS NEARLY EDGE TO EDGE ON A PHONE, the way kteam's does: the owner asked for a box
      that "ALMOST spans the whole width". The text column keeps its reading gutter; the composer's
@@ -2374,6 +2374,9 @@ body {
     --chat-gutter-x: 16px;
     --chat-input-gutter-x: var(--chat-gutter-x);
   }
+}
+.kt-chat-surface[data-chat-width='readable'] {
+  --chat-column: var(--chat-measure-readable, 720px);
 }
 .kt-chat-surface[data-chat-width='balanced'] {
   --chat-column: var(--chat-measure-balanced, 1200px);
@@ -2408,23 +2411,10 @@ body {
   margin-inline: auto;
   padding-inline: var(--chat-gutter-x);
 }
-/* A soft fade, never a hard edge, where the conversation runs under the composer: text scrolled to the
-   bottom of the log dissolves into the ground instead of being cut off by the box. It sits in the gap
-   above the composer (pointer-events none), so at rest — the transcript's own bottom padding filling
-   it — there is nothing to fade and it is invisible. */
-.fy-chat-input {
-  position: relative;
-}
-.fy-chat-input::before {
-  background: linear-gradient(to top, var(--chat-ground, transparent), transparent);
-  bottom: 100%;
-  content: '';
-  height: var(--flow-3, 12px);
-  left: 0;
-  pointer-events: none;
-  position: absolute;
-  right: var(--fy-chat-gutter, 0px);
-}
+/* The conversation runs right down to the composer: nothing sits between them. The soft fade where text dissolves under the box is a
+   MASK on the transcript's own bottom edge (chat.css `.fy-transcript`), which paints no colour of its own. It used to be a gradient to
+   `--chat-ground` laid over the gap above this box, and wherever that ground was not the page's real background (a mesh, a dark style) its
+   solid end showed as a hard edge on the composer's top line (owner, 2026-12-20). */
 .fy-chat-input {
   flex-shrink: 0;
   min-width: 0;

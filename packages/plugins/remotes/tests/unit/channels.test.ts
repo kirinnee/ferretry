@@ -36,7 +36,7 @@ describe('channels to a worker machine', () => {
     const answer = await opening;
     if (!answer.ok) throw new Error(answer.sentence);
 
-    answer.process.write('x'.repeat(70_000) + '\n');
+    answer.process.write(`${'x'.repeat(70_000)}\n`);
     const sent = worker.heard.slice(1);
     expect(sent.map(frame => frame.t)).toEqual(['data', 'data', 'data']);
     expect(sent.map(frame => (frame.t === 'data' ? frame.text.length : 0)).reduce((a, b) => a + b)).toBe(70_001);
@@ -272,4 +272,241 @@ describe('channels to a worker machine', () => {
     expect(hub.state('box-0')).toBe('unknown');
     void manualClock;
   });
+});
+
+test('a proxy decision changed while its audit was pending sends no launch bytes', async () => {
+  // Arrange
+  const { hub, worker } = rig();
+  const audit = Promise.withResolvers<void>();
+  let valid = true;
+  // Act
+  const actual = hub.open('mac-mini', 'browser', LAUNCH, { before: () => audit.promise, valid: () => valid });
+  valid = false;
+  audit.resolve();
+  // Assert
+  expect(await actual).toMatchObject({ ok: false, sentence: expect.stringContaining('proxy choice changed') });
+  expect(worker.heard).toEqual([]);
+});
+
+test('an unanswered launch is tracked and can be retired; a timeout never pretends the program exited', async () => {
+  // Arrange
+  const { hub, worker, clock } = rig();
+  let tracked!: import('../../contract/index.ts').RemoteProcess;
+  let ended = false;
+  // Act
+  const opening = hub.open('mac-mini', 'browser', LAUNCH, {
+    started: process => {
+      tracked = process;
+      void process.ended.then(() => {
+        ended = true;
+      });
+    },
+  });
+  tracked?.close();
+  // Assert
+  expect(worker.heard.map(frame => frame.t)).toEqual(['open', 'close']);
+  clock.fire();
+  expect(await opening).toMatchObject({ ok: false, sentence: expect.stringContaining('in time') });
+  expect(ended).toBe(false);
+  worker.say({ t: 'data', ch: 1, text: 'discard output after an unanswered open was retired' });
+  worker.say({ t: 'ended', ch: 1, code: 0 });
+  expect(await read(tracked.output)).toBe('');
+  await tracked.ended;
+  expect(ended).toBe(true);
+});
+
+test('a late refusal ends the tracked process, and a failed tracking callback sends nothing', async () => {
+  // Arrange
+  const { hub, worker, clock } = rig();
+  let tracked!: import('../../contract/index.ts').RemoteProcess;
+  // Act
+  const opening = hub.open('mac-mini', 'browser', LAUNCH, {
+    started: process => {
+      tracked = process;
+    },
+  });
+  clock.fire();
+  await opening;
+  worker.say({ t: 'refused', ch: 1, sentence: 'not started' });
+  // Assert
+  expect(await tracked?.ended).toMatchObject({ sentence: 'not started' });
+  const count = worker.heard.length;
+  expect(
+    await hub.open('mac-mini', 'browser', LAUNCH, {
+      started: () => {
+        throw new Error('cannot track');
+      },
+    }),
+  ).toMatchObject({ ok: false });
+  expect(worker.heard).toHaveLength(count);
+});
+
+test('late output from a retired browser cannot end another browser on the same worker', async () => {
+  // Arrange: the retired reader has gone, but its process still owes a real exit.
+  const { hub, worker } = rig();
+  const first = hub.open('mac-mini', 'browser', LAUNCH);
+  worker.say({ t: 'opened', ch: 1 });
+  const retired = await first;
+  const second = hub.open('mac-mini', 'browser', LAUNCH);
+  worker.say({ t: 'opened', ch: 2 });
+  const active = await second;
+  if (!retired.ok || !active.ok) throw new Error('fixture channels did not open');
+  await retired.process.output.cancel();
+  // Act
+  retired.process.close();
+  worker.say({ t: 'data', ch: 1, text: 'late output while stopping' });
+  worker.say({ t: 'ended', ch: 1, code: 0 });
+  worker.say({ t: 'data', ch: 2, text: 'still running' });
+  worker.say({ t: 'ended', ch: 2, code: 0 });
+  // Assert
+  expect(worker.ended).toEqual([]);
+  expect(await read(active.process.output)).toBe('still running');
+  expect((await retired.process.ended).code).toBe(0);
+});
+
+test('a sensitive open checks consent at transport admission and ends a link with remaining bytes on withdrawal', async () => {
+  // Arrange: production StreamByteLink and lane mux; a downstream that begins buffering the admitted frame.
+  const { StreamByteLink } = await import('../../daemon/lib/stream-link.ts');
+  const { LaneMux } = await import('../../contract/lanes.ts');
+  let buffered = 0;
+  let sends = 0;
+  const clock = manualClock();
+  const raw = new StreamByteLink(
+    {
+      bufferedBytes: () => buffered,
+      send: (bytes: string | Uint8Array) => {
+        sends++;
+        buffered += bytes.length;
+        return bytes.length;
+      },
+    } as never,
+    clock,
+  );
+  const mux = new LaneMux(raw, () => {});
+  const registry = new WorkerRegistry();
+  const hub = hubOver(registry, clock);
+  const ended: number[] = [];
+  registry.admit(
+    {
+      id: 'w1',
+      name: 'worker',
+      capabilities: ['browser'],
+      linkedAt: '2026-12-20T00:00:00Z',
+      bytes: raw,
+      lane: name => mux.lane(name),
+      end: close => {
+        ended.push(close.code);
+        raw.finish();
+      },
+    },
+    () => {},
+  );
+  let process!: import('../../contract/port.ts').RemoteProcess;
+  // Act
+  const opening = hub.open('w1', 'browser', '{"identity":"work","password":"fixture"}', {
+    byId: true,
+    valid: () => true,
+    started: value => {
+      process = value;
+    },
+  });
+  expect(sends).toBe(1);
+  process.close();
+  // Assert: close is not queued behind the remaining credential bytes.
+  expect(ended).toHaveLength(1);
+  expect(sends).toBe(1);
+  expect((await process.ended).linkLost).toBe(true);
+  expect((await opening).ok).toBe(false);
+});
+
+test('a backed-up credential open is bounded, and final withdrawal sends no open after the link becomes free', async () => {
+  // Arrange
+  for (const release of [false, true]) {
+    const { StreamByteLink } = await import('../../daemon/lib/stream-link.ts');
+    const { LaneMux } = await import('../../contract/lanes.ts');
+    let buffered = 1;
+    let sends = 0;
+    let valid = true;
+    const clock = manualClock();
+    const raw = new StreamByteLink(
+      {
+        bufferedBytes: () => buffered,
+        send: () => {
+          sends++;
+          return 1;
+        },
+      } as never,
+      clock,
+    );
+    const mux = new LaneMux(raw, () => {});
+    const registry = new WorkerRegistry();
+    const hub = hubOver(registry, clock);
+    registry.admit(
+      {
+        id: 'w1',
+        name: 'worker',
+        capabilities: ['browser'],
+        linkedAt: '2026-12-20T00:00:00Z',
+        bytes: raw,
+        lane: name => mux.lane(name),
+        end: () => raw.finish(),
+      },
+      () => {},
+    );
+    // Act
+    const opening = hub.open('w1', 'browser', LAUNCH, { byId: true, valid: () => valid });
+    if (release) {
+      valid = false;
+      buffered = 0;
+    }
+    for (let step = 0; step < 121; step++) {
+      clock.fire();
+      await Promise.resolve();
+    }
+    // Assert
+    expect((await opening).ok).toBe(false);
+    expect(sends).toBe(0);
+    raw.finish();
+  }
+});
+
+test('an acknowledged credential launch does not end other channels merely because ordinary later traffic is buffered', async () => {
+  // Arrange
+  const { FrameLink, HostFrameSchema, WorkerFrameSchema } = await import('../../contract/index.ts');
+  const { pipePair } = await import('../support/pipe-pair.ts');
+  const [daemon, far] = pipePair();
+  let buffered = 0;
+  daemon.bufferedBytes = () => buffered;
+  const registry = new WorkerRegistry();
+  const hub = hubOver(registry);
+  let linkEnds = 0;
+  const heard: import('../../contract/process-channel.ts').HostFrame[] = [];
+  const worker = new FrameLink(far, HostFrameSchema);
+  worker.onFrame(frame => heard.push(frame));
+  registry.admit(
+    {
+      id: 'w1',
+      name: 'worker',
+      capabilities: ['browser'],
+      linkedAt: '2026-12-20T00:00:00Z',
+      bytes: daemon,
+      lane: () => daemon,
+      end: () => {
+        linkEnds++;
+        daemon.close();
+      },
+    },
+    () => {},
+  );
+  // Act: the existing opened answer proves the complete credential frame was delivered.
+  const opening = hub.open('w1', 'browser', LAUNCH, { byId: true });
+  worker.send(WorkerFrameSchema.parse({ t: 'opened', ch: 1 }));
+  const opened = await opening;
+  if (!opened.ok) throw new Error(opened.sentence);
+  buffered = 1; // Subsequent, unrelated ordinary traffic.
+  opened.process.close();
+  // Assert: this close stays a channel close; only a still-buffered credential open requires ending the link.
+  expect(linkEnds).toBe(0);
+  expect(heard.at(-1)).toEqual({ t: 'close', ch: 1 });
+  daemon.close();
 });

@@ -12,6 +12,7 @@ import {
 } from '../../contract/index.ts';
 import type { AuditDraft } from '@ferretry/core-gate/contract';
 import type { RemoteOpen, RemoteOpenOptions } from '@ferretry/plugin-remotes/contract';
+import { RemoteLaunches } from './remote-launches.ts';
 import { remoteChild } from './remote.ts';
 import type { ResolvedBrowserPorts } from '../proxy/wire/ports.ts';
 import {
@@ -106,6 +107,17 @@ export interface SessionBrowserModeOptions {
    * elsewhere straight out of this machine. `undefined` means no proxy.
    */
   readonly proxy?: (identity: string) => Promise<ResolvedBrowserProxy | undefined>;
+  readonly remoteLaunches?: RemoteLaunches;
+  readonly remoteInherits?: (identity: string) => boolean;
+  readonly remoteProxy?: (
+    identity: string,
+    machine: string,
+  ) => Promise<{
+    readonly proxy?: ResolvedBrowserProxy;
+    readonly inherited: boolean;
+    readonly onDown?: 'stop' | 'direct';
+    readonly valid: () => boolean;
+  }>;
   /**
    * How the worker reaches Chrome's DevTools protocol, read at every launch like the mode. Absent, or
    * unreadable, means the default (`defaultCdpTransport`): the port. A pipe is refused ({@link PIPE_TRANSPORT_REFUSAL}).
@@ -178,6 +190,7 @@ export interface LauncherPorts {
 }
 
 export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
+  private readonly remoteLaunches: RemoteLaunches;
   constructor(
     private readonly profile: BrowserProfilePort,
     /** Starts the browser worker PROCESS (`kernel.spawn.start` of the worker program; `../index.ts`). */
@@ -187,7 +200,9 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
     private readonly connectWorker: (options: WorkerClientOptions) => Promise<BrowserWorkerClient> = options =>
       BrowserWorkerClient.connect(options),
     private readonly modes: SessionBrowserModeOptions,
-  ) {}
+  ) {
+    this.remoteLaunches = new RemoteLaunches(ports.clock);
+  }
 
   async launch(
     viewport: { readonly width: number; readonly height: number },
@@ -359,72 +374,90 @@ export class NodeSessionBrowserLauncher implements BrowserSessionLauncher {
     const remote = this.modes.remote;
     if (remote === undefined)
       throw new BrowserControlError('launch_failed', machineRefusal(identity, machine, 'unknown') ?? '');
-    const proxy = await this.modes.proxy?.(identity);
-    const stealth = await this.modes.stealth?.(proxy, identity).catch(() => undefined);
-    const launch: RemoteBrowserLaunch = {
-      v: REMOTE_BROWSER_LAUNCH_VERSION,
-      identity,
-      viewport: { width: viewport.width, height: viewport.height },
-      // A stealth identity is always a real window, as it is here.
-      mode: stealth === undefined ? await this.mode() : 'window',
-      engine: (this.modes.engine?.(identity) ?? chromiumEngine).id,
-      ...(stealth === undefined ? {} : { stealth }),
-      ...(identity === DEFAULT_BROWSER_IDENTITY ? {} : { pagePrefix: `${identity}-` }),
-      ...(proxy === undefined
-        ? {}
-        : {
-            proxy: {
-              url: proxy.setting.url,
-              bypass: [...proxy.setting.bypass],
-              ...(proxy.credentials === undefined ? {} : { credentials: proxy.credentials }),
-            },
-          }),
-    };
-    // A proxy's sign-in is a COPY of a secret to another machine: only to the worker named by its device id, and only after the
-    // record of it (identity and worker id, never a value) is written. Without a way to record it, nothing is sent.
-    const audit = this.modes.audit;
-    if (proxy?.credentials !== undefined && audit === undefined)
-      throw new BrowserControlError(
-        'launch_failed',
-        'The proxy sign-in cannot be recorded here, so it is not sent to another machine.',
-      );
-    const opened = await remote(
-      machine,
-      JSON.stringify(launch),
-      proxy?.credentials === undefined || audit === undefined
-        ? {}
-        : {
-            byId: true,
-            before: async worker =>
-              await audit({
-                event: AUDIT.proxyCredentialSent,
-                actor: { kind: 'host' },
-                outcome: 'succeeded',
-                detail: ProxyCredentialSentDetailSchema.parse({ identity, worker }),
-              }),
-          },
-    );
-    if (!opened.ok) throw new BrowserControlError('launch_failed', opened.sentence);
-    let worker: BrowserWorkerClient;
-    try {
-      worker = await this.connectWorker({
-        start: () => remoteChild(opened.process),
-        clock: this.ports.clock,
-        endpoint: 'remote',
-        readyTimeoutMs: WORKER_ATTACH_TIMEOUT_MS,
-        lostSentence: `The machine "${machine}" went offline, so its browser ended.`,
+    return await (this.modes.remoteLaunches ?? this.remoteLaunches).run(identity, async ticket => {
+      // The worker was named before this launch waited for the previous browser to retire. The identity may have moved since: the
+      // recipient is the identity's CURRENT placement, read after the wait, and every later permit re-reads it, so a worker the
+      // identity has left receives no launch and no credential.
+      const placed = (): boolean => this.modes.machine?.(identity) === machine;
+      if (!placed())
+        throw new BrowserControlError(
+          'launch_failed',
+          `The browser for "${identity}" moved to another machine while its previous browser was stopping; start it again.`,
+        );
+      // Mark inheritance before the first asynchronous read: a change during resolution invalidates this launch too.
+      if (this.modes.remoteInherits?.(identity) !== false) ticket.inherit();
+      const choice = await this.modes.remoteProxy?.(identity, machine);
+      const proxy = choice === undefined ? await this.modes.proxy?.(identity) : choice.proxy;
+      const valid = (): boolean => placed() && ticket.valid() && (choice?.valid() ?? true);
+      const stealth = await this.modes.stealth?.(proxy, identity).catch(() => undefined);
+      const launch: RemoteBrowserLaunch = {
+        v: REMOTE_BROWSER_LAUNCH_VERSION,
+        identity,
+        viewport: { width: viewport.width, height: viewport.height },
+        // A stealth identity is always a real window, as it is here.
+        mode: stealth === undefined ? await this.mode() : 'window',
+        engine: (this.modes.engine?.(identity) ?? chromiumEngine).id,
+        ...(stealth === undefined ? {} : { stealth }),
+        ...(identity === DEFAULT_BROWSER_IDENTITY ? {} : { pagePrefix: `${identity}-` }),
+        proxy:
+          proxy === undefined
+            ? null
+            : {
+                url: proxy.setting.url,
+                bypass: [...proxy.setting.bypass],
+                ...(proxy.credentials === undefined ? {} : { credentials: proxy.credentials }),
+                ...(choice?.onDown === undefined ? {} : { onDown: choice.onDown }),
+              },
+      };
+      // A proxy's sign-in is a COPY of a secret to another machine: only to the worker named by its device id, and only after the
+      // record of it (identity and worker id, never a value) is written. Without a way to record it, nothing is sent.
+      const audit = this.modes.audit;
+      if (proxy?.credentials !== undefined && audit === undefined)
+        throw new BrowserControlError(
+          'launch_failed',
+          'The proxy sign-in cannot be recorded here, so it is not sent to another machine.',
+        );
+      const opened = await remote(machine, JSON.stringify(launch), {
+        valid,
+        started: process => ticket.track(process),
+        ...(proxy?.credentials === undefined || audit === undefined
+          ? {}
+          : {
+              byId: true as const,
+              before: async (worker: string) => {
+                if (!valid()) throw new Error('proxy changed');
+                await audit({
+                  event: AUDIT.proxyCredentialSent,
+                  actor: { kind: 'host' },
+                  outcome: 'succeeded',
+                  detail: ProxyCredentialSentDetailSchema.parse({ identity, worker }),
+                });
+              },
+            }),
       });
-    } catch (error) {
-      opened.process.close();
-      throw error;
-    }
-    return new RemoteBrowser(
-      machine,
-      worker,
-      this.ports.clock,
-      this.modes.shutdownTimeoutMs,
-      proxy === undefined ? undefined : browserProxyStatus(proxy.setting),
-    );
+      if (!opened.ok) throw new BrowserControlError('launch_failed', opened.sentence);
+      await ticket.record(opened.process);
+      let worker: BrowserWorkerClient;
+      try {
+        worker = await this.connectWorker({
+          start: () => remoteChild(opened.process),
+          clock: this.ports.clock,
+          endpoint: 'remote',
+          readyTimeoutMs: WORKER_ATTACH_TIMEOUT_MS,
+          lostSentence: `The machine "${machine}" went offline, so its browser ended.`,
+        });
+      } catch (error) {
+        opened.process.close();
+        throw error;
+      }
+      return new RemoteBrowser(
+        machine,
+        worker,
+        this.ports.clock,
+        this.modes.shutdownTimeoutMs,
+        proxy === undefined ? undefined : browserProxyStatus(proxy.setting),
+      );
+    });
   }
 
   /** The Browser mode to launch in. A setting that cannot be read is the default, never a refusal: the

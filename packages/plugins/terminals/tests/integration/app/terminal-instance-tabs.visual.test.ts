@@ -103,8 +103,8 @@ describe('terminal and job instance tabs on the real tab row', () => {
             [...document.querySelectorAll<HTMLElement>('[data-phone-chip]')].map(chip => ({
               key: chip.dataset.phoneChip ?? '',
               title: chip.title,
-              inUse: chip.querySelector('[data-instance-in-use]') !== null,
-              ended: chip.querySelector('[data-instance-ended]') !== null,
+              inUse: chip.querySelector('[data-tab-status="working"]') !== null,
+              ended: chip.querySelector('[data-tab-status="ended"]') !== null,
               visible: chip.getBoundingClientRect().width > 0,
             })),
           );

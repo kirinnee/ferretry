@@ -436,3 +436,20 @@ describe('the per-device grant', () => {
     expect(configureOnly).toContain('--configure');
   });
 });
+
+it('names the complete worker and proxy in the exact-pair passkey prompt, with a safe fallback for unreadable data', async () => {
+  // Arrange
+  const { stepUpAct } = await import('../../../app/lib/grants.ts');
+  const { STEP_UP_ACTS } = await import('@ferretry/core-gate/contract');
+  const worker = 'W'.repeat(64);
+  const demand = {
+    capability: 'fleet' as const,
+    axis: 'configure' as const,
+    act: STEP_UP_ACTS.approveWorkerProxy,
+    subject: `wp_${'a'.repeat(64)}:${JSON.stringify([worker, 'home-proxy'])}`,
+  };
+  // Act + assert
+  expect(stepUpAct(demand)).toContain(worker);
+  expect(stepUpAct(demand)).toContain('home-proxy');
+  expect(stepUpAct({ ...demand, subject: 'unreadable' })).toBe('let a worker hold a proxy sign-in in memory');
+});

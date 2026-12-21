@@ -244,9 +244,23 @@ const measureFocusRing = (): FocusRing | null => {
 /** Give the control real keyboard focus (so `:focus-visible` draws) and read its ring. */
 const focusRing = async (tab: Page, control: ReturnType<Page['locator']>): Promise<FocusRing> => {
   await tab.evaluate(COLOUR_TOOLS);
+  // DETERMINISTIC: the ring is judged against the SETTLED fills behind it. A style card, chip or switch eases its fill when focus or a pick
+  // lands on it, and a read taken mid-ease saw a half-way colour (2.48:1 on the dark 390 style card, flaky). So nothing transitions or
+  // animates while it is measured, and the styles are recalculated for two frames after the last key before they are read.
+  await tab.evaluate(() => {
+    if (document.getElementById('fy-measure-settled') !== null) return;
+    const settled = document.createElement('style');
+    settled.id = 'fy-measure-settled';
+    settled.textContent =
+      '*, *::before, *::after { transition: none !important; animation-delay: 0s !important; animation-duration: 0s !important; }';
+    document.head.append(settled);
+  });
   await control.evaluate(element => (element as HTMLElement).focus());
   await tab.keyboard.press('Shift+Tab');
   await tab.keyboard.press('Tab');
+  await tab.evaluate(
+    async () => await new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))),
+  );
   const ring = await tab.evaluate(measureFocusRing);
   if (ring === null) throw new Error('nothing holds focus');
   return ring;
@@ -447,16 +461,20 @@ describe('r11 T13 · the Appearance page', () => {
   it('the specimen swatch wears the page’s own pattern and grain tokens (a style with grain shows grain)', async () => {
     const { tab, close } = await open(VIEWPORTS[0]);
     try {
+      const swatchImage = () =>
+        tab.evaluate(() => {
+          const swatch = document.querySelector('[data-spec-backdrop]') as HTMLElement;
+          return getComputedStyle(swatch).backgroundImage;
+        });
+      const firstLayer = (image: string): string => image.split(/,(?![^()]*\))/u)[0]?.trim() ?? '';
       await pick(tab, 'mission');
-      const mission = await tab.evaluate(() => {
-        const swatch = document.querySelector('[data-spec-backdrop]') as HTMLElement;
-        return getComputedStyle(swatch).backgroundImage;
-      });
+      // Background texture is OFF by default: the swatch draws no pattern layer, whatever the style.
+      expect(firstLayer(await swatchImage()), 'texture off: the swatch draws no pattern').toBe('none');
+      // ON (Settings > Appearance > Background texture, `<html data-texture="on">`): the swatch wears the page's own pattern token.
+      await tab.evaluate(() => document.documentElement.setAttribute('data-texture', 'on'));
+      const mission = firstLayer(await swatchImage());
       await pick(tab, 'studio');
-      const studio = await tab.evaluate(() => {
-        const swatch = document.querySelector('[data-spec-backdrop]') as HTMLElement;
-        return getComputedStyle(swatch).backgroundImage;
-      });
+      const studio = firstLayer(await swatchImage());
       expect(mission, 'mission draws a ruled pattern in its swatch').not.toBe('none');
       expect(studio, 'studio draws no pattern').not.toBe(mission);
     } finally {

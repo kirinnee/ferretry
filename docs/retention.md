@@ -69,3 +69,7 @@ own transcript lives outside every folder named here and is never touched.
 - Per-ferret entries in global documents (`tokens.json`, `names.json`, `worktrees.json`, `restarts.json`,
   `auto-resume.json`) are not yet removed: CORE-72 turns them into per-ferret collections.
 - A deletion **by the setting** (not `fy purge`) writes a log line, not an audit line: a job has no caller for Gate to record.
+
+Usage keeps no context fold files. Context and sessionSpend share a memory-only LRU: at most 2,000 folds and 64 MiB estimated heap (four times JSON character count), with a 4 MiB per-fold share. Active readers are pinned. Eviction or restart rebuilds from the transcript; giant reads show progress. A fold that cannot advance within its share stays partial and its worker goes idle. A purged or unreadable transcript drops its fold when next read.
+
+Context validates file identity (the harness token includes inode), size, mtime and a bounded tail checkpoint before serving a warm fold. Replacement, truncation, same-size edits or checkpoint mismatches restart the read. Declared limit: an edit far back combined with an append during the same read can escape the tail check; supported harnesses only append.

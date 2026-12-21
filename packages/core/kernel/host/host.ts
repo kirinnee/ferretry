@@ -1299,9 +1299,13 @@ async function bootLocked(
         refusal: refused.refusal,
         ...(refused.code === undefined ? {} : { code: refused.code }),
       });
-    const uses: Record<string, { current(): unknown }> = {};
+    const uses: Record<string, { current(): unknown; enabled(): boolean }> = {};
     for (const [key, token] of Object.entries(manifest.uses ?? {}))
       uses[key] = {
+        enabled: () =>
+          manifests.some(
+            one => enabled(one.id) && Object.values(one.provides ?? {}).some(port => port.name === token.name),
+          ),
         current: () => {
           if (phase === 'building') throw new TypeError(`${manifest.id}: an optional port is unbound during build`);
           const provider = providerHalf(token);

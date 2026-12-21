@@ -9,5 +9,7 @@ import type { FerretId } from '../../../contract/index.ts';
 export interface StartAdmission {
   readonly notInWardenTree?: true;
   readonly conversationInPool?: true;
+  /** Trusted harness fork output; the public start request has no such field. */
+  readonly spendFromOffset?: number;
   readonly ferret?: FerretId;
 }

@@ -3321,3 +3321,22 @@ command is not on the list the value reaches the tool's own output with only the
 in the way; programs that run code from their arguments (`git -c alias.x='!…'`, `sed` `e`, `find -exec`, `make`) are not blocked, only
 the shell and language runners are; a run request that is resent while it is still running is refused from an in-memory guard
 (nothing about a run, its output included, is written to disk by the kernel's receipts).
+
+## Worker proxy sign-ins
+
+A proxy sign-in used by a remote browser is a **copy to another machine**. The daemon resolves it at launch and sends it
+only inside the end-to-end session to the approved worker's device key, after recording the identity name and worker id
+(no value). A machine-switch entry with a sign-in needs its own owner passkey act in Settings › Proxies for that exact
+worker and current entry. An identity's own proxy retains its existing owner-approved placement requirement. A host admin
+token, agent or YAML edit cannot approve a machine proxy pair. Edits or removal destroy consent permanently.
+
+On the worker, the value lives only in the browser proxy relay's memory. It is never written to argv, environment,
+profiles, logs, audit or a file. It is dropped with the relay on browser retirement, identity departure or link loss.
+The standalone worker and browser host confirm hard and soft core limits are zero; Linux also confirms dumpability is
+off before reading secret-bearing input. The daemon's existing core-limit guard stays separate: its descriptor-pinning
+needs leave its Linux piped-core-dump limitation open.
+
+**GAP:** the relay is a process of the same user as that worker's ferrets. A same-user process there could read its memory,
+as with “In every terminal”. End-to-end transport and crash-dump guards do not protect a compromised worker user.
+
+Worker proxy approvals are authenticated with Vault’s existing per-plugin sealed documents; a same-user process that can use the vault key, or restore an older sealed file, can restore consent here too (it can already read the store).
