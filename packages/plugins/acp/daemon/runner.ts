@@ -129,7 +129,6 @@ interface Live {
   /** Masks the values this agent was handed (R5) in everything the runner writes from what the agent says. */
   readonly scrub: Scrubber;
   readonly correlateTool: (id: string) => string;
-  toolIdsReset: boolean;
   readonly queue: string[];
   /** While the pending-turn marker is being kept, ahead of the prompt: a cancel must not overtake the prompt it cancels. */
   sending: Promise<void> | undefined;
@@ -415,7 +414,6 @@ export class AcpRunner implements Runner, AcpApi {
       extensionAsk: undefined,
       scrub: scrubber(secretValues(opened.value)),
       correlateTool: toolIds.correlate,
-      toolIdsReset: toolIds.reset,
       queue: [],
       sending: undefined,
       replaying: false,
@@ -668,17 +666,6 @@ export class AcpRunner implements Runner, AcpApi {
         const masked = live.scrub.record(record);
         return 'id' in record ? ({ ...masked, id: record.id } as typeof record) : masked;
       });
-      if (live.toolIdsReset) {
-        records.unshift({
-          v: 1,
-          at: this.deps.clock.now(),
-          kind: 'gap',
-          missing: 0,
-          bytes: 0,
-          reason: 'tool-ids-reset',
-        });
-        live.toolIdsReset = false;
-      }
       void this.deps.transcripts.append(live.transcript, records);
     }
   }

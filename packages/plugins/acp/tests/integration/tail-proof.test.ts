@@ -169,6 +169,19 @@ describe('the ACP record file through the real Tail host', () => {
       const saved = await runner.state.read(ACP_TOOL_IDS, FERRET);
       expect(saved.ok && saved.value?.salt).toMatch(/^[0-9a-f]{32}$/u);
       for (const damaged of [false, true]) {
+        const gapsBefore = (await runner.records()).filter(
+          row => row.kind === 'gap' && row.reason === 'tool-ids-reset',
+        ).length;
+        runner.state.write = async (...args) => {
+          if (args[0] === ACP_TOOL_IDS) {
+            // A crash after saving the replacement salt must already have a durable explanation for broken earlier pairs.
+            const gaps = (await runner.records()).filter(
+              row => row.kind === 'gap' && row.reason === 'tool-ids-reset',
+            ).length;
+            expect(gaps).toBe(gapsBefore + 1);
+          }
+          await write(...args);
+        };
         await runner.state.remove(ACP_TOOL_IDS, FERRET);
         const read = runner.state.read.bind(runner.state);
         runner.state.read = async (...args) => {

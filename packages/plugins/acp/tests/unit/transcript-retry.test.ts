@@ -138,6 +138,22 @@ const idle = async (): Promise<void> => {
 };
 
 describe('one retry timer per file, and a gap that cannot be written is not forgotten', () => {
+  test('a pairing-reset gap does not absorb later write-loss counts or their separate explanation', async () => {
+    const { written, control, state } = disk();
+    const clock = timers();
+    const files = new TranscriptFiles(realClock, state, plain, { after: clock.after, maxHeldBytes: 1 });
+    control.refusing = true;
+    await files.append('f', [{ v: 1, at: AT, kind: 'gap', missing: 0, bytes: 0, reason: 'tool-ids-reset' }]);
+    await files.append('f', [said('lost')]);
+    control.refusing = false;
+    clock.fire();
+    await files.settled('f');
+    expect(written.filter(row => row.kind === 'gap').map(row => [row.reason, row.missing])).toEqual([
+      ['tool-ids-reset', 0],
+      [undefined, 1],
+    ]);
+  });
+
   for (const fail of [false, true]) {
     test(`loss arriving during a held gap write survives its ${fail ? 'failure' : 'success'}`, async () => {
       const { state, written } = disk();

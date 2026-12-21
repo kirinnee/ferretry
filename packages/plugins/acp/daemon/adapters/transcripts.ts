@@ -91,6 +91,8 @@ function split(record: Said): readonly AcpRecord[] {
 export class TranscriptFiles {
   readonly #chains = new Map<string, Promise<void>>();
   readonly #draining = new Map<string, Promise<void>>();
+  /** Writer-created loss gaps share the accumulating counters; producer gaps keep their own reason and counts. */
+  readonly #lossGaps = new WeakSet<AcpRecord>();
   readonly #held = new Map<string, Held>();
   #stopped = false;
   /** Retain the whole masked message behind each piece, so later masks are checked with their complete context too. */
@@ -124,13 +126,20 @@ export class TranscriptFiles {
   }
 
   /** Persist before spawn, so a crash never leaves a stored call whose salt was only in memory. A new ferret has no pairs to lose. */
-  async toolIds(ferret: FerretId): Promise<{ correlate: (id: string) => string; reset: boolean }> {
+  async toolIds(ferret: FerretId): Promise<{ correlate: (id: string) => string }> {
     const saved = await this.state.read(ACP_TOOL_IDS, ferret).catch(() => undefined);
     const previous = saved?.ok ? saved.value?.salt : undefined;
     const salt = previous ?? randomBytes(16).toString('hex');
-    const reset = previous === undefined && (await this.latest(ferret)) !== undefined;
+    const earlier = previous === undefined ? await this.latest(ferret) : undefined;
+    if (earlier !== undefined) {
+      // The explanation must precede the replacement salt: a crash after the save cannot erase why old calls no longer pair.
+      await this.append(earlier, [
+        { v: 1, at: this.clock.now(), kind: 'gap', missing: 0, bytes: 0, reason: 'tool-ids-reset' },
+      ]);
+      if (this.failing(earlier) !== undefined) throw new Error('tool pairing gap could not be written');
+    }
     if (previous === undefined) await this.state.write(ACP_TOOL_IDS, { salt }, ferret);
-    return { correlate: id => createHmac('sha256', salt).update(id, 'utf8').digest('hex').slice(0, 32), reset };
+    return { correlate: id => createHmac('sha256', salt).update(id, 'utf8').digest('hex').slice(0, 32) };
   }
 
   /**
@@ -183,7 +192,9 @@ export class TranscriptFiles {
       const gap = { missing: 0, bytes: 0 };
       held.gap = gap;
       // Counted in `held.gap` until it is written (its numbers are filled in then); a later loss starts another.
-      held.records.push({ v: 1, at: at ?? this.clock.now(), kind: 'gap', missing: 0, bytes: 0 });
+      const record: AcpRecord = { v: 1, at: at ?? this.clock.now(), kind: 'gap', missing: 0, bytes: 0 };
+      this.#lossGaps.add(record);
+      held.records.push(record);
       held.drained ??= Promise.withResolvers<void>();
     }
     held.gap.missing += missing;
@@ -208,10 +219,12 @@ export class TranscriptFiles {
     const held = this.#holdOf(name);
     while (held.records.length > 0 && !this.#stopped) {
       const first = held.records[0] as AcpRecord;
+      const lossGap = this.#lossGaps.has(first);
       // The gap says how much was missing when it is written, not when it was queued.
-      const record: AcpRecord = first.kind === 'gap' && held.gap !== undefined ? { ...first, ...held.gap } : first;
+      const record: AcpRecord =
+        first.kind === 'gap' && lossGap && held.gap !== undefined ? { ...first, ...held.gap } : first;
       // Loss arriving while this snapshot is being written belongs to the next gap, never to bytes already handed to the disk.
-      if (record.kind === 'gap') held.gap = { missing: 0, bytes: 0 };
+      if (lossGap) held.gap = { missing: 0, bytes: 0 };
       let failure: string | undefined;
       if (isSaid(first) && !this.#prepared.has(first)) {
         // The WHOLE message is masked first, and only then cut: a value that straddles the cut is masked, not left in two halves.
@@ -224,7 +237,7 @@ export class TranscriptFiles {
         failure = 'masks unavailable';
       } else failure = await this.#write(name, record);
       if (failure !== undefined) {
-        if (record.kind === 'gap' && held.gap !== undefined) {
+        if (record.kind === 'gap' && lossGap && held.gap !== undefined) {
           held.gap.missing += record.missing;
           held.gap.bytes += record.bytes;
           if (record.seq !== undefined) held.gap.seq = Math.max(held.gap.seq ?? 0, record.seq);
@@ -254,7 +267,7 @@ export class TranscriptFiles {
           const bytes = dropped.reduce((sum, entry) => sum + sizeOf(entry), 0);
           held.bytes -= bytes;
           this.#giveUp(held, dropped.length, bytes, record.at, record.seq);
-          const gapAt = held.records.findIndex(entry => entry.kind === 'gap');
+          const gapAt = held.records.findIndex(entry => this.#lossGaps.has(entry));
           const [gap] = held.records.splice(gapAt, 1);
           if (gap !== undefined) held.records.unshift(gap);
           held.tries = 0;
@@ -270,9 +283,9 @@ export class TranscriptFiles {
         else held.retry = this.clock.after(milliseconds(pause), run);
         return;
       }
-      if (record.kind === 'gap' && (held.gap?.missing ?? 0) > 0) continue;
+      if (lossGap && (held.gap?.missing ?? 0) > 0) continue;
       held.records.shift();
-      if (record.kind === 'gap') held.gap = undefined;
+      if (lossGap) held.gap = undefined;
       else held.bytes -= sizeOf(record);
       held.tries = 0;
       held.reason = undefined;
