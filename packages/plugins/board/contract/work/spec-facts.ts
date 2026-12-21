@@ -28,7 +28,7 @@ const UNDO_LINE = /\bundo\s*[:=—–-]\s*([^;\n]*?)(?:[.!](?=\s|$)|;|$)/giu;
 const NO_BOUND = /^(?:none|n\/a|no bound|unbounded|unlimited|tbd)\b/iu;
 /** What an undo clause may hold and still say nothing: "TBD", "n/a", "unknown", "?", nothing at all. */
 const PLACEHOLDER =
-  /^(?:tbd|tba|todo|to\s+do|n\/?a|na|none|no|nothing|unknown|unsure|unclear|not\s+(?:known|sure|decided|yet\s+\w+)|to\s+be\s+(?:decided|determined|defined|confirmed|written)|\?+|-+|…|\.{2,}|)$/iu;
+  /^(?:tbd|tba|todo|to\s+do|n\/?a|na|none|no|nothing|unknown|unsure|unclear|not\s+(?:known|sure|decided|applicable|needed|required|relevant|possible|available|yet\s+\w+)|n\.\s?a\.?|to\s+be\s+(?:decided|determined|defined|confirmed|written)|\?+|-+|…|\.{2,}|)$/iu;
 /** An undo, rollback, revert or restore LABEL and what follows it, up to the end of its sentence. */
 const UNDO_CLAUSE = /\b(?:undo|rollback|roll back|revert|restore)\b\s*[:=—–-]\s*([^;\n]*?)(?:[.!](?=\s|$)|;|$)/giu;
 const SOURCES: readonly string[] = DECISION_SOURCES;
@@ -41,6 +41,9 @@ const NEW_MARK = /[([]\s*new\s*[)\]]/iu;
 /** Whether a row says there is nothing decided: an explicit `(new)` mark wins first, and only a whole-sentence sentinel counts. */
 const saysNoDecision = (words: string): boolean =>
   !NEW_MARK.test(words) && NO_DECISION.test(words.replace(/[*_`]/gu, '').trim());
+
+/** An undo clause that holds no instruction: a placeholder ("TBD", "not applicable") or no letter or digit at all (a lone dash). */
+const saysNothing = (text: string): boolean => PLACEHOLDER.test(text) || !/[\p{L}\p{N}]/u.test(text);
 
 /** What a clause says once its emphasis and closing stop are gone: a placeholder ("TBD") or an instruction. */
 const clauseWords = (clause: string | undefined): string =>
@@ -57,7 +60,7 @@ const undoable = (words: string): boolean => {
   if (NO_UNDO.test(words)) return false;
   const lines = [...words.matchAll(UNDO_LINE)];
   if (lines.length === 0) return false;
-  return [...words.matchAll(UNDO_CLAUSE)].every(clause => !PLACEHOLDER.test(clauseWords(clause[1])));
+  return [...words.matchAll(UNDO_CLAUSE)].every(clause => !saysNothing(clauseWords(clause[1])));
 };
 
 /**
