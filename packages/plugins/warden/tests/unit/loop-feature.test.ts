@@ -4,6 +4,7 @@ import feature from '../../daemon/features/026-loop-detector.feature.ts';
 import { DEFAULT_WARDEN_CONFIG } from '../../contract/wire.ts';
 import type { WardenRuntimeState } from '../../daemon/lib/state.ts';
 import { failures, LOOP_NOW, loopIso } from '../support/loop-events.ts';
+import { LadderLaunches } from '../../daemon/lib/fix-ladder-launch.ts';
 
 test.each([
   'clear',
@@ -16,6 +17,8 @@ test.each([
   'failure',
   'launch-unreadable',
   'moved',
+  'launch-during-snapshot',
+  'turn-during-read',
 ] as const)('the armed loop feature only tells once and protects %s', async kind => {
   let tick: (() => void) | undefined,
     cancelled = false,
@@ -25,9 +28,12 @@ test.each([
     exclusive = 0,
     warnings = 0,
     launchReads = 0;
+  let announced = false,
+    turnReads = 0;
+  const launches = new LadderLaunches();
   const conversation = fakeConversation();
   conversation.setEvents('f' as never, failures());
-  conversation.currentTurn = async () => 'stable-turn';
+  conversation.currentTurn = async () => (kind === 'turn-during-read' && ++turnReads > 1 ? 'next-turn' : 'stable-turn');
   const late = {
     stuckPorts: {
       state: {
@@ -75,18 +81,25 @@ test.each([
       },
     },
     conversation,
+    launches,
     ferrets: { get: async () => ({ harness: kind === 'codex' ? 'codex' : 'claude' }) },
     launchKey: async () => {
       launchReads++;
       return kind === 'launch-unreadable' ? undefined : kind === 'moved' && launchReads > 1 ? '%2' : '%1';
     },
-    fleetNow: async () => [
-      {
-        config: { id: 'f', mode: 'auto' },
-        turn: 1,
-        state: { status: 'running', turnState: 'working', turnStateAt: loopIso(LOOP_NOW - 2000) },
-      },
-    ],
+    fleetNow: async () => {
+      if (kind === 'launch-during-snapshot' && !announced) {
+        announced = true;
+        launches.launched('f');
+      }
+      return [
+        {
+          config: { id: 'f', mode: 'auto' },
+          turn: 1,
+          state: { status: 'running', turnState: 'working', turnStateAt: loopIso(LOOP_NOW - 2000) },
+        },
+      ];
+    },
     ladderHeld: async () => (kind === 'held' ? 'owner' : undefined),
     boundedHold: async (p: Promise<string | undefined>) => await p,
     late,
@@ -103,10 +116,17 @@ test.each([
     expect(state.loopNotes?.f?.told).toBe(true);
     expect(state.recoveryNotes).toBeUndefined();
   }
+  if (kind === 'launch-during-snapshot') {
+    // The durable announcement is queued behind this exclusive scan and settles before the next look.
+    state = { ...state, launches: { f: 2 } };
+    tick?.();
+    for (let i = 0; i < 150; i++) await Promise.resolve();
+    expect(sent).toBe(1);
+  }
   stopped = true;
   tick?.();
   for (let i = 0; i < 10; i++) await Promise.resolve();
-  expect(exclusive).toBe(kind === 'stopped' ? 0 : 1);
+  expect(exclusive).toBe(kind === 'stopped' ? 0 : kind === 'launch-during-snapshot' ? 2 : 1);
   armed.stopTick!();
   expect(cancelled).toBe(true);
 });
