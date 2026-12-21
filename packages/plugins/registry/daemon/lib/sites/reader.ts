@@ -36,16 +36,7 @@ const ServerLine = z.object({
     description: z.string().optional(),
     version: z.string().optional(),
   }),
-  _meta: z
-    .object({
-      [OFFICIAL]: z
-        .object({
-          status: z.string().optional(),
-          publishedAt: z.iso.datetime({ offset: true }).optional().catch(undefined),
-        })
-        .optional(),
-    })
-    .optional(),
+  _meta: z.object({ [OFFICIAL]: z.object({ status: z.string().optional() }).optional() }).optional(),
 });
 const PageShape = z.object({
   servers: z.array(z.unknown()),
@@ -187,9 +178,6 @@ export async function readSiteEntry(
         itemName: `${base}-${suffix}`,
         setup: read.setup,
         source: { url: site.listUrl, namespace: key, revision: version },
-        ...(line.data._meta?.[OFFICIAL]?.publishedAt === undefined
-          ? {}
-          : { publishedAt: line.data._meta[OFFICIAL].publishedAt }),
         review: read.review,
       };
     }

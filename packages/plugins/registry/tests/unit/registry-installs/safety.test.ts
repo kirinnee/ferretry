@@ -1,6 +1,6 @@
 import { beforeAll, expect, test } from 'bun:test';
 import type { RegistryProvenance } from '../../../daemon/lib/boundary.ts';
-import { safetySignals, knownFromRecord } from '../../../daemon/lib/registry-installs/safety.ts';
+import { safetySignals, knownFromRecord, machineInventory } from '../../../daemon/lib/registry-installs/safety.ts';
 import { RegistryPublicIntake } from '../../../daemon/lib/registry-installs/public-intake.ts';
 import type { RegistryInstallRecord } from '../../../daemon/lib/registry-installs/store.ts';
 import type { RegistryPublicReader } from '../../../daemon/lib/registry-installs/public-read.ts';
@@ -44,7 +44,12 @@ const publicOrigin = (key: string): RegistryProvenance => ({
 const record = (provenance: RegistryProvenance): RegistryInstallRecord =>
   ({ installId: 'cin_x', provenance }) as unknown as RegistryInstallRecord;
 
-test('an item with no known date has no age line, no wait and no brand-new flag', () => {
+const directOrigin = (): RegistryProvenance => {
+  const { find: _find, ...rest } = publicOrigin('acme/notes') as Extract<RegistryProvenance, { source: 'public' }>;
+  return { ...rest, kind: 'skill', name: 'notes' };
+};
+
+test('a public list or site item with no trusted date is new: it waits and says its age is unknown', () => {
   const signals = safetySignals({
     provenance: publicOrigin('io.x/weather'),
     itemKind: 'mcp',
@@ -52,7 +57,39 @@ test('an item with no known date has no age line, no wait and no brand-new flag'
     publishedAt: undefined,
     now: NOW,
   });
+  expect(signals.publishedAt).toBeUndefined();
+  expect(signals.waitsUntil).toBe(new Date(NOW + 3 * DAY).toISOString());
+  expect(signals.warnings).toEqual([
+    {
+      code: 'brand-new',
+      text: 'Age unknown. This source does not say when it was published, so it is treated as new. Public items wait 3 days unless you choose Download now.',
+    },
+  ]);
+});
+
+test('a direct one-item address with no date stays outside the wait', () => {
+  const signals = safetySignals({
+    provenance: directOrigin(),
+    itemKind: 'skill',
+    installed: [],
+    publishedAt: undefined,
+    now: NOW,
+  });
   expect(signals).toEqual({ warnings: [] });
+});
+
+test('a signed export through the public door waits whatever its signer says; its dates are not trusted', () => {
+  const signals = safetySignals({
+    provenance: signed('weather'),
+    itemKind: 'mcp',
+    installed: [],
+    publishedAt: ago(30 * DAY),
+    publicDoor: true,
+    now: NOW,
+  });
+  expect(signals.publishedAt).toBeUndefined();
+  expect(signals.waitsUntil).toBe(new Date(NOW + 3 * DAY).toISOString());
+  expect(signals.warnings.map(warning => warning.code)).toEqual(['brand-new']);
 });
 
 test('a public item under 3 days old waits and is flagged brand new; an old one neither', () => {
@@ -115,13 +152,13 @@ test('a public list entry is known by the end of its key, not by its hashed inst
   expect(knownFromRecord(record(publicOrigin('io.github.acme/weather-mcp')))).toEqual({
     kind: 'mcp',
     name: 'weather-mcp',
-    origin: 'public:io.github.acme',
+    origin: 'public:list:mcp-registry:io.github.acme',
   });
   const found = safetySignals({
     provenance: publicOrigin('io.github.evil/weather-mpc'),
     itemKind: 'mcp',
     installed: [record(publicOrigin('io.github.acme/weather-mcp'))],
-    publishedAt: undefined,
+    publishedAt: ago(10 * DAY),
     now: NOW,
   });
   expect(found.warnings.map(warning => warning.text)).toEqual(['Looks like weather-mcp, which you already have.']);
@@ -147,6 +184,65 @@ test('a near miss of a well-known name is flagged, and at most three flags are s
   expect(many.warnings).toHaveLength(3);
 });
 
+test('a name close to anything on this machine is flagged, whichever way it got there', () => {
+  const found = safetySignals({
+    provenance: signed('linear-trackr'),
+    itemKind: 'mcp',
+    installed: [],
+    inventory: [
+      { kind: 'mcp', name: 'linear-tracker' },
+      { kind: 'skill', name: 'linear-trackr2' },
+    ],
+    publishedAt: undefined,
+    now: NOW,
+  });
+  expect(found.warnings.map(warning => warning.text)).toEqual(['Looks like linear-tracker, which you already have.']);
+});
+
+test('an installed item is not flagged against its own copy in the machine inventory', () => {
+  const own = record(publicOrigin('io.github.acme/weather-mcp'));
+  const found = safetySignals({
+    provenance: publicOrigin('io.github.acme/weather-mcp'),
+    itemKind: 'mcp',
+    installed: [own],
+    inventory: [{ kind: 'mcp', name: own.provenance.name }],
+    publishedAt: ago(10 * DAY),
+    now: NOW,
+  });
+  expect(found.warnings).toEqual([]);
+});
+
+test('the official registry and a custom site are two publishers even for the same namespace and name', () => {
+  const official = publicOrigin('io.github.acme/weather');
+  const custom = { ...official, find: { list: 'site-abc', name: 'A site', key: 'io.github.acme/weather' } };
+  expect(knownFromRecord(record(official)).origin).not.toBe(knownFromRecord(record(custom)).origin);
+  const found = safetySignals({
+    provenance: custom,
+    itemKind: 'mcp',
+    installed: [record(official)],
+    publishedAt: ago(10 * DAY),
+    now: NOW,
+  });
+  expect(found.warnings).toEqual([
+    {
+      code: 'looks-like-another',
+      text: 'Another publisher’s weather is already installed here. This one has the same name.',
+    },
+  ]);
+});
+
+test('an item of the same list and owner is an update, not another publisher', () => {
+  const official = publicOrigin('io.github.acme/weather');
+  const found = safetySignals({
+    provenance: official,
+    itemKind: 'mcp',
+    installed: [record(official)],
+    publishedAt: ago(10 * DAY),
+    now: NOW,
+  });
+  expect(found.warnings).toEqual([]);
+});
+
 // ── through the service ────────────────────────────────────────────────────────────────────────────
 
 let alice: DaemonIdentity;
@@ -155,7 +251,7 @@ beforeAll(async () => {
 });
 
 /** A public reader that reads one skill by https like the real one, then says it was published at `publishedAt`. */
-const dated = (publishedAt: string | undefined): RegistryPublicReader => {
+const dated = (publishedAt: string | undefined, direct = false): RegistryPublicReader => {
   const intake = new RegistryPublicIntake({
     crypto,
     web: {
@@ -179,7 +275,15 @@ const dated = (publishedAt: string | undefined): RegistryPublicReader => {
   return {
     read: async locator => {
       const read = await intake.read(locator);
-      return read.kind === 'public' && publishedAt !== undefined ? { ...read, publishedAt } : read;
+      if (read.kind !== 'public') return read;
+      // Found through a list or site, as the official registry's own entry would be, unless it is a direct address.
+      const listed = direct
+        ? read
+        : {
+            ...read,
+            provenance: { ...read.provenance, find: { list: 'mcp-registry', name: 'List', key: 'acme/notes' } },
+          };
+      return publishedAt === undefined ? listed : { ...listed, publishedAt };
     },
   };
 };
@@ -225,9 +329,46 @@ test('a wait that has ended needs no extra yes', async () => {
   expect(installed.install.installId).toBeDefined();
 });
 
-test('a public item over 3 days old, or with no date, does not wait', async () => {
-  for (const publishedAt of ['2026-10-20T10:00:00.000Z', undefined]) {
-    const r = rig({ publicReader: dated(publishedAt) });
+test('a public list item with no trusted date waits like a new one, and Download now gets past it', async () => {
+  const r = rig({ publicReader: dated(undefined) });
+  const preview = await r.service.previewPublic('project', { public: locator, target: projectTarget() });
+  expect(preview.publishedAt).toBeUndefined();
+  expect(preview.waitsUntil).toBe('2026-11-03T10:00:00.000Z');
+  const error = await refused(
+    r.service.apply('project', { previewId: preview.previewId, secretBindings: {} }, GOVERNANCE),
+  );
+  expect(error.code).toBe('registry_waiting');
+  await r.service.apply(
+    'project',
+    { previewId: preview.previewId, secretBindings: {}, installBeforeWait: true },
+    GOVERNANCE,
+  );
+});
+
+test('a signed export reached through the public door keeps the public wait', async () => {
+  const signedRead = async () => await request(alice, skillItem(alice.daemonId), projectTarget());
+  const reader: RegistryPublicReader = {
+    read: async () => {
+      const { target: _target, ...signedRequest } = await signedRead();
+      return { kind: 'registry', signed: signedRequest, fetchedFrom: 'https://example.org/export.json' };
+    },
+  };
+  const r = rig({ publicReader: reader });
+  const preview = await r.service.previewPublic('project', { public: locator, target: projectTarget() });
+  expect(preview.publishedAt).toBeUndefined();
+  expect(preview.waitsUntil).toBe('2026-11-03T10:00:00.000Z');
+  const error = await refused(
+    r.service.apply('project', { previewId: preview.previewId, secretBindings: {} }, GOVERNANCE),
+  );
+  expect(error.code).toBe('registry_waiting');
+});
+
+test('a public item over 3 days old, or a direct address with no date, does not wait', async () => {
+  for (const [publishedAt, direct] of [
+    ['2026-10-20T10:00:00.000Z', false],
+    [undefined, true],
+  ] as const) {
+    const r = rig({ publicReader: dated(publishedAt, direct) });
     const preview = await r.service.previewPublic('project', { public: locator, target: projectTarget() });
     expect(preview.waitsUntil).toBeUndefined();
     await r.service.apply('project', { previewId: preview.previewId, secretBindings: {} }, GOVERNANCE);
@@ -261,4 +402,19 @@ test('an install that is a near miss of one already here is flagged at review', 
   expect(second.warnings.filter(warning => warning.code === 'looks-like-another')).toEqual([
     { code: 'looks-like-another', text: 'Looks like release-notes, which you already have.' },
   ]);
+});
+
+test('the machine inventory is every skill and MCP server it declares, by kind and name, and survives a kind that is off', async () => {
+  const skills = { list: async () => [{ path: '/a/SKILL.md', name: 'notes' }] };
+  const mcp = { servers: async () => [{ name: 'weather' }, { name: 'weather' }] as never };
+  expect(await machineInventory(skills, mcp)).toEqual([
+    { kind: 'skill', name: 'notes' },
+    { kind: 'mcp', name: 'weather' },
+  ]);
+  const off = {
+    list: async () => {
+      throw new Error('Skills is not available');
+    },
+  };
+  expect(await machineInventory(off, mcp)).toEqual([{ kind: 'mcp', name: 'weather' }]);
 });

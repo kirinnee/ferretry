@@ -41,13 +41,23 @@ export function ageWords(publishedAt: string, now: number): string {
 export const isBrandNew = (publishedAt: string, now: number): boolean =>
   now - instant(publishedAt) < NEW_PUBLIC_ITEM_WAIT_MS;
 
-/** Where an item came from, for the one rule that depends on it. Only a public item waits. */
-export type AgeSource = 'registry' | 'link' | 'public';
+/**
+ * Where an item came from, for the one rule that depends on it. Only a `public` item waits: one reached through the
+ * public door as a list, a marketplace site or a signed export. A `direct` one-item address (a GitHub folder, a bare
+ * SKILL.md), a joined `registry` and a private `link` stay outside the wait.
+ */
+export type AgeSource = 'registry' | 'link' | 'public' | 'direct';
 
-/** When a waiting item opens, or `undefined` when it does not wait (any source but public, or old enough). */
+/** What a screen says when no trusted source dated the item. */
+export const AGE_UNKNOWN = 'Age unknown';
+
+/**
+ * When a waiting item opens, or `undefined` when it does not wait (any source but public, or old enough). A public item
+ * with NO trusted date is treated as just published: a missing date is never an old one.
+ */
 export function waitFor(source: AgeSource, publishedAt: string | undefined, now: number): string | undefined {
-  if (source !== 'public' || publishedAt === undefined) return undefined;
-  const opens = instant(publishedAt) + NEW_PUBLIC_ITEM_WAIT_MS;
+  if (source !== 'public') return undefined;
+  const opens = (publishedAt === undefined ? now : instant(publishedAt)) + NEW_PUBLIC_ITEM_WAIT_MS;
   return opens > now ? new Date(opens).toISOString() : undefined;
 }
 
@@ -61,6 +71,12 @@ export const stillWaiting = (opensAt: string | undefined, now: number): boolean 
 /** The warning sentence for an item under the wait. */
 export const brandNewWords = (publishedAt: string, now: number, waits: boolean): string =>
   `${ageWords(publishedAt, now)}. New items have had little time for anyone to notice a problem.${waits ? ` Public items wait ${NEW_PUBLIC_ITEM_WAIT_DAYS} days unless you choose Download now.` : ''}`;
+
+/** The warning sentence for an item whose age no trusted source gives. */
+export const unknownAgeWords = (waits: boolean): string =>
+  waits
+    ? `${AGE_UNKNOWN}. This source does not say when it was published, so it is treated as new. Public items wait ${NEW_PUBLIC_ITEM_WAIT_DAYS} days unless you choose Download now.`
+    : `${AGE_UNKNOWN}. This source does not say when it was published.`;
 
 // ── Look-alike names ─────────────────────────────────────────────────────────────────────────────
 
@@ -182,12 +198,22 @@ export function editDistance(left: string, right: string): number {
  */
 const allowedEdits = (shorter: number): number => (shorter >= 7 ? 2 : shorter >= 4 ? 1 : 0);
 
+/** Endings that name a flavour of the same thing: `postgres` and `postgresql` are two names for one product, not a trick. */
+const COMMON_SUFFIXES: readonly string[] = ['sql', 'ql', 'db', 'mcp', 'server', 'js', 'ts', 'py', 'api', 'cli'];
+
+/** Whether one shape is the other plus a common ending. */
+const onlyAddsSuffix = (a: string, b: string): boolean => {
+  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
+  return short.length >= 2 && long.startsWith(short) && COMMON_SUFFIXES.includes(long.slice(short.length));
+};
+
 /** Whether two DIFFERENT names are a near-miss of one another. */
 export function nearMiss(left: string, right: string): boolean {
   if (left === right) return false;
   const a = shape(left);
   const b = shape(right);
   if (a === b) return true; // only a separator or the case differs
+  if (onlyAddsSuffix(a, b)) return false;
   const x = spelled(left);
   const y = spelled(right);
   if (x === y) return true; // a digit or symbol for a letter
@@ -262,7 +288,7 @@ const SHELL_FENCE =
 const PROMPT_LINE = /^[ \t]*(?:\$|#!)[ \t]+\S/mu;
 const RUN_VERB = /\b(?:run|runs|running|execute|executes|executing|invoke|launch)\b/iu;
 const COMMAND_WORDS =
-  /\b(?:sudo|curl|wget|npm|npx|pnpm|bunx?|yarn|pip3?|pipx|uvx?|brew|apt(?:-get)?|git|docker|podman|kubectl|chmod|rm|bash|zsh|sh|python3?|node|deno|make|cargo|go)\b/iu;
+  /\b(?:sudo|fy|fyd|curl|wget|npm|npx|pnpm|bunx?|yarn|pip3?|pipx|uvx?|brew|apt(?:-get)?|git|docker|podman|kubectl|chmod|rm|bash|zsh|sh|python3?|node|deno|make|cargo|go)\b/iu;
 const TELLS_COMMAND =
   /\b(?:run|runs|execute|executes|invoke)\b[^.\n`]{0,40}\b(?:commands?|scripts?|shell|terminal|bash|the following)\b/iu;
 const INLINE_CODE_AFTER_VERB = /\b(?:run|execute|invoke)\b[^\n`]{0,24}`[^`\n]+`/iu;
@@ -284,11 +310,19 @@ const asksToRun = (text: string): boolean => {
     );
 };
 
-const asksForWeb = (text: string): boolean =>
-  WEB_TOOL.test(text) ||
-  FETCH_CMD.test(text) ||
-  WEB_VERB_URL.test(text) ||
-  /^allowed-tools:[^\n]*\bWeb(?:Fetch|Search)\b/imu.test(text);
+/** "Never use curl", "do not fetch https://…": the rest of that sentence is a ban, not a request. */
+const NEGATED_SPAN =
+  /\b(?:never|do not|don['’]t|must not|should not|shouldn['’]t|cannot|can['’]t|avoid|without)\b[^.\n;]*/giu;
+
+const asksForWeb = (text: string): boolean => {
+  const asked = text.replace(NEGATED_SPAN, '');
+  return (
+    WEB_TOOL.test(asked) ||
+    FETCH_CMD.test(asked) ||
+    WEB_VERB_URL.test(asked) ||
+    /^allowed-tools:[^\n]*\bWeb(?:Fetch|Search)\b/imu.test(asked)
+  );
+};
 
 /**
  * Whether a skill's own text asks a ferret to run commands or reach the web. Scripts are not read here (a carried

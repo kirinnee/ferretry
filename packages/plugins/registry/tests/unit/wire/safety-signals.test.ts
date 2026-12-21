@@ -13,6 +13,8 @@ import {
   stillWaiting,
   tellsToRun,
   tellsToRunWords,
+  AGE_UNKNOWN,
+  unknownAgeWords,
   waitFor,
   type KnownItem,
 } from '../../../contract/wire/safety-signals.ts';
@@ -61,7 +63,10 @@ describe('age and the wait', () => {
     expect(waitFor('registry', published, NOW)).toBeUndefined();
     expect(waitFor('link', published, NOW)).toBeUndefined();
     expect(waitFor('public', ago(3 * DAY), NOW)).toBeUndefined();
-    expect(waitFor('public', undefined, NOW)).toBeUndefined();
+    // A missing date is never an old one: an unknown age waits like a new item. A direct address stays outside.
+    expect(waitFor('public', undefined, NOW)).toBe(new Date(NOW + 3 * DAY).toISOString());
+    expect(waitFor('direct', undefined, NOW)).toBeUndefined();
+    expect(waitFor('direct', ago(DAY), NOW)).toBeUndefined();
   });
 
   it('says when the install button opens', () => {
@@ -268,5 +273,54 @@ describe('a skill’s text tells a ferret to run things', () => {
     expect(tellsToRunWords({ runs: ['SKILL.md', 'b.md'], web: ['SKILL.md'] })).toBe(
       'This skill’s text asks a ferret to run commands and reach the web: SKILL.md, b.md. A ferret follows what a skill says, so read it before installing.',
     );
+  });
+});
+
+describe('an age nobody vouches for', () => {
+  it('says "Age unknown", and treats the item as new when it waits', () => {
+    expect(AGE_UNKNOWN).toBe('Age unknown');
+    expect(unknownAgeWords(true)).toBe(
+      'Age unknown. This source does not say when it was published, so it is treated as new. Public items wait 3 days unless you choose Download now.',
+    );
+    expect(unknownAgeWords(false)).toBe('Age unknown. This source does not say when it was published.');
+  });
+});
+
+describe('quieter look-alikes', () => {
+  it.each([
+    ['postgres', 'postgresql'],
+    ['postgres', 'postgres-sql'],
+    ['mysql', 'my'],
+    ['weather', 'weather-mcp'],
+    ['notion', 'notion-server'],
+  ])('%s and %s differ only by a common suffix, so are not flagged', (left, right) => {
+    expect(nearMiss(left, right)).toBe(false);
+    expect(nearMiss(right, left)).toBe(false);
+  });
+
+  it('still flags a real near miss that happens to carry a suffix', () => {
+    expect(nearMiss('postgress-sql', 'postgres-sql')).toBe(true);
+  });
+});
+
+describe('what the run-things scan reads', () => {
+  const read = (content: string) => tellsToRun([{ path: 'SKILL.md', content }], isScriptFile);
+
+  it('flags an ordinary instruction to run a Ferretry command', () => {
+    expect(read('Then run `fy task show F12` to see the card.').runs).toEqual(['SKILL.md']);
+  });
+
+  it.each([
+    'Never use curl for this.',
+    'Do not use WebFetch here.',
+    "Don't fetch https://example.com directly.",
+    'Avoid wget; ask the person instead.',
+    'Without curl or wget, read the file.',
+  ])('ignores a negated mention: %s', text => {
+    expect(read(text).web).toEqual([]);
+  });
+
+  it('still flags a mention that is not negated, even after a negated sentence', () => {
+    expect(read('Never use curl for this. Use WebFetch to read the page.').web).toEqual(['SKILL.md']);
   });
 });

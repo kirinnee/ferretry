@@ -88,7 +88,7 @@ import {
 } from '../project-mcp-document.ts';
 import { type EditedHashes, editedView, editedWords, hasEdits, NO_EDITS, sameEdits } from './edited.ts';
 import { conservativeChanges } from './conservative-changes.ts';
-import { safetySignals } from './safety.ts';
+import { safetySignals, type InventoryItem } from './safety.ts';
 import {
   mcpAsInstalled,
   setupOfProjectEntry,
@@ -145,6 +145,11 @@ export interface RegistryInstallServiceDeps {
     ItemRuntime,
     'runtimes' | 'profiles' | 'storedComponent' | 'propose' | 'apply' | 'installRegistryItem' | 'mcpUse'
   >;
+  /**
+   * Every skill and MCP setup this machine has from any path (registry installs, hand-made, project files): kind and
+   * name only. Used for the look-alike check; absent means only the install records are compared.
+   */
+  inventory?(): Promise<readonly InventoryItem[]>;
   /** The NAMES of the secrets this machine holds. Never a value. */
   secretNames(): Promise<ReadonlySet<string>>;
   now(): number;
@@ -342,6 +347,15 @@ export class RegistryInstallService {
     }
   }
 
+  /** What the machine has by kind and name, or nothing when it cannot be read: a signal must never block a review. */
+  async #inventory(): Promise<readonly InventoryItem[]> {
+    try {
+      return (await this.deps.inventory?.()) ?? [];
+    } catch {
+      return [];
+    }
+  }
+
   /** Verify in the contract's order and answer the review. Writes nothing, changes no state. */
   async preview(
     scope: RegistryInstallScope,
@@ -510,6 +524,9 @@ export class RegistryInstallService {
       provenance,
       itemKind: item.kind,
       installed: state.installs,
+      inventory: await this.#inventory(),
+      // A signed export reached through the public door keeps the public wait: the door decides, not the signature.
+      publicDoor: provenance.source === 'registry' && publicDoor !== undefined,
       publishedAt,
       now: this.deps.now(),
     });

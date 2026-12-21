@@ -63,6 +63,7 @@ import {
 } from './lib/registry-members/document.ts';
 import { ChallengeLedger } from './lib/member-passkeys/challenges.ts';
 import { RegistryInstallService } from './lib/registry-installs/service.ts';
+import { machineInventory } from './lib/registry-installs/safety.ts';
 import { RegistryPartInstalls } from './lib/registry-installs/parts.ts';
 import { RegistryApprovedReaders } from './lib/registry-installs/approved-readers.ts';
 import { RegistryInstallStateSchema, EMPTY_REGISTRY_INSTALL_STATE } from './lib/registry-installs/store.ts';
@@ -309,6 +310,7 @@ export default implementDaemon(manifest, {
       skillFiles: providers.skillFiles,
       runtimeSkills: providers.assets,
       fleet: providers.runtime,
+      inventory: async () => await machineInventory(providers.skills, providers.mcp),
       packageTargets: async () => ({
         projectRoots: ((await ctx.uses.projects.current()?.list()) ?? []).map(project => project.path),
         runtimes: ((await ctx.uses.runtimes.current()?.list()) ?? []).map(({ id, profile, harness }) => ({
