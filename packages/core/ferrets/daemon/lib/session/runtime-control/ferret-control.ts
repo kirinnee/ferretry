@@ -19,7 +19,7 @@
  * settings for every ferret that starts on that login after it. A ferret's ask for it (a call with a `caller`) is therefore
  * HELD here, whichever door it came through — the settings route, the `ferret_settings` tool or the Runtimes write route —
  * so no path has to remember to: nothing is typed, the owner is told, and the owner's own call (no ferret behind it) is the
- * confirmation. Turning it OFF is not held, and neither is anything a person asks.
+ * confirmation. Codex fast changes in either direction are refused for ferret callers before a hold. Claude OFF and all owner calls remain direct.
  */
 import {
   PICKER_KEYS,
@@ -228,6 +228,7 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
     requestId: string,
   ): Promise<FerretView> {
     const { ferret, service } = await this.#open(caller, target);
+    await this.#checkFastOwner(caller, ferret, request);
     if (caller !== undefined && request.action === 'fast' && request.fast) {
       await this.deps.holdFastOn(ferret, caller);
       throw new RuntimeControlError('refused', fastOnHeld(ferret, this.deps.clientName));
@@ -242,7 +243,14 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
    */
   async check(caller: FerretId | undefined, target: string, request: RuntimeControlRequest): Promise<void> {
     const { ferret, service } = await this.#open(caller, target);
+    await this.#checkFastOwner(caller, ferret, request);
     await this.#refused(async () => await service.check(ferret, request));
+  }
+
+  /** Codex's fast command toggles an unconfirmed tier: every ferret-facing door refuses it before effects. */
+  async #checkFastOwner(caller: FerretId | undefined, ferret: FerretId, request: RuntimeControlRequest): Promise<void> {
+    if (caller !== undefined && request.action === 'fast' && (await this.takesEffortWithModel(ferret)))
+      throw new RuntimeControlError('refused', 'fast mode is changed by the owner only');
   }
 
   /**

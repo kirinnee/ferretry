@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'bun:test';
 import { type FerretId, RuntimeControlError, type RuntimeControlRequest } from '../../../../contract/index.ts';
+import { changeFromTool } from '../../../../daemon/lib/ferret-settings/surface.ts';
 import {
   BACKOFF_CAP_MS,
   BACKSTOP_MS,
@@ -97,6 +98,7 @@ class Rig {
   combine = true;
   confirmOpen = false;
   holdFails = false;
+  sleepFails = false;
   /** Runs while a `check` / the id lookup / a control (after the pane took it) / a history row is awaited. */
   onCheck: (() => Promise<void>) | undefined;
   onUsed: (() => Promise<void>) | undefined;
@@ -156,7 +158,10 @@ class Rig {
       },
       clientName: 'fy',
       newRequestId: () => `generated-${++this.ids}`,
-      sleep: this.clock.sleep,
+      sleep: async ms => {
+        if (this.sleepFails) throw new Error('the clock broke');
+        await this.clock.sleep(ms);
+      },
       warn: message => {
         this.warned.push(message);
       },
@@ -172,6 +177,14 @@ const world = () => {
 };
 
 describe('redesign R1 regressions', () => {
+  test('the ferret settings tool returns the Codex owner-only refusal and applies none of a mixed request', async () => {
+    const { rig, service } = world();
+    const reply = await changeFromTool(service, SELF, { effort: 'low', fast: false });
+    expect(reply).toEqual({ text: 'fast mode is changed by the owner only', isError: true });
+    expect(rig.controlled).toEqual([]);
+    expect(rig.held).toEqual([]);
+    expect(rig.journal).toEqual([]);
+  });
   test('Codex fast is owner-only at admission in either direction, with no side effects', async () => {
     const { rig, service } = world();
     for (const fast of [false, true]) {
@@ -244,7 +257,7 @@ describe('redesign R1 regressions', () => {
 
   test('an unchanged Codex owner fast request says unchanged, never sent', async () => {
     const rig = new Rig();
-    const service = new FerretSettingsService({ ...rig.ports(), control: async () => ({ changed: false }) });
+    const service = new FerretSettingsService({ ...rig.ports(), control: async () => undefined });
     const receipt = await service.change(undefined, 'f1', { fast: false });
     expect(receipt.summary).toContain('unchanged');
     expect(receipt.summary).not.toContain('was sent');
@@ -273,6 +286,7 @@ describe('FerretSettingsService.change: the request is applied by one worker', (
   });
 
   test('a request with no id is given one', async () => {
+    rig.combine = false;
     await service.change(SELF, 'f1', { fast: false });
     expect(rig.controlled[0]?.requestId).toBe('generated-1:0');
   });
@@ -329,6 +343,7 @@ describe('FerretSettingsService.change: the request is applied by one worker', (
   });
 
   test('a change the harness cannot express is refused even when the ferret is busy, and nothing waits', async () => {
+    rig.combine = false;
     rig.state = 'working';
     rig.refuse.set('fast', new RuntimeControlError('unsupported', 'Sonnet has no fast mode'));
     const error = await heard(service.change(SELF, 'f1', { fast: false }, 'r1'));
@@ -362,6 +377,7 @@ describe('FerretSettingsService: spend is the owner’s', () => {
   let service: FerretSettingsService;
   beforeEach(() => {
     ({ rig, service } = world());
+    rig.combine = false;
   });
 
   test('a ferret turning fast mode ON is held for the owner, and nothing is typed', async () => {
@@ -396,7 +412,8 @@ describe('FerretSettingsService: spend is the owner’s', () => {
   });
 
   test('a Codex fast step is SENT, and the receipt says Codex confirms it at its next turn', async () => {
-    const receipt = await service.change(SELF, 'f1', { fast: false }, 'r1');
+    rig.combine = true;
+    const receipt = await service.change(undefined, 'f1', { fast: false }, 'r1');
     expect(receipt.summary).toBe(
       'Applied to f1: fast off. Fast mode off was sent; Codex confirms it at its next turn.',
     );
@@ -627,7 +644,7 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
       run: async () => {
         const { rig, service } = world();
         await service.change(SELF, 'f1', { effort: 'low' }, 'spent');
-        expect(await heard(service.change(SELF, 'f1', { model: 'm', fast: true }, 'a'))).toMatchObject({
+        expect(await heard(service.change(undefined, 'f1', { model: 'm', fast: true }, 'a'))).toMatchObject({
           failure: 'invalid',
         });
         expect(await heard(service.change(SELF, 'f1', { effort: 'low' }, 'spent'))).toMatchObject({
@@ -657,6 +674,7 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
       name: 'ADMITTING: a stop seen before the hold → DONE(stopped): rejects STOPPED; no hold, no notice (a flag or the level)',
       run: async () => {
         const { rig, service } = world();
+        rig.combine = false;
         const gate = latch();
         rig.onCheck = async () => {
           rig.onCheck = undefined;
@@ -689,6 +707,7 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
       name: 'ADMITTING: held only (fast-on from a ferret, no steps) → hold → DONE(held): a held receipt and the owner notice',
       run: async () => {
         const { rig, service } = world();
+        rig.combine = false;
         const receipt = await service.change(SELF, 'f1', { fast: true }, 'r1');
         expect(receipt.outcome).toBe('held');
         expect(rig.held).toEqual([{ ferret: SELF, caller: SELF }]);
@@ -700,6 +719,7 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
       name: 'ADMITTING: a stop that lands during the hold’s own await → DONE(held): truthful, nothing typed, the notice stays',
       run: async () => {
         const { rig, service } = world();
+        rig.combine = false;
         rig.onHold = async () => {
           service.dropped(SELF);
           rig.state = 'stopped';
@@ -748,6 +768,7 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
         expect(rig.controlled).toEqual([]);
         // Untold: the stop lands in the hold of a request that also has a step; the call hears STOPPED, nothing typed.
         const other = world();
+        other.rig.combine = false;
         other.rig.onHold = async () => {
           other.service.dropped(SELF);
         };
@@ -964,13 +985,14 @@ describe('FerretSettingsService: the request lifecycle table, one test per row',
         // The slot was released all the same.
         rig.state = 'working';
         await service.change(SELF, 'f1', { effort: 'low' }, 'r2');
-        // Told: the next step throws something that is not a refusal.
-        rig.state = 'idle';
-        rig.applyRefuse.set('effort', new TypeError('boom'));
+        // Told: #run throws while parking, outside #type's ordinary step-failure path.
+        rig.sleepFails = true;
         service.wake(SELF);
         await flush();
         expect(rig.events().at(-1)).toBe('control.settings_failed');
-        rig.applyRefuse.clear();
+        expect(rig.rows().at(-1)?.data.reason).toBe('the clock broke');
+        rig.sleepFails = false;
+        rig.state = 'idle';
         await expect(service.change(SELF, 'f1', { effort: 'high' }, 'r3')).resolves.toMatchObject({
           outcome: 'applied',
         });
@@ -1004,6 +1026,7 @@ describe('FerretSettingsService: round 10, the holes an edge-triggered queue lef
 
   test('r10 #2a: a stop that lands during admission ends the request: STOPPED, nothing held, nobody told', async () => {
     const { rig, service } = world();
+    rig.combine = false;
     const gate = latch();
     rig.onCheck = async () => {
       gate.entered();

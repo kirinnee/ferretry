@@ -38,12 +38,13 @@ export default fragment({
       guard: { none: 'the ferret id, a model name, an effort level and a fast switch; no pane text' },
       input: FerretSettingsToolInputSchema,
       summary:
-        'Change your own model, thinking effort or fast mode (or a helper’s, with ferret). Mid-turn it is queued and applies when your turn ends. Turning fast mode on is the owner’s: it is held and they are told.',
+        'Change your own model, thinking effort or fast mode (or a helper’s, with ferret). Mid-turn it is queued and applies when your terminal is ready for your next message (normally right after this turn). Codex fast mode is changed by the owner only. On Claude, turning fast mode on is held and the owner is told.',
     }),
   ],
   cli: [
     verb('ferret model <model>', {
-      summary: 'change the model a ferret runs on (queued until its turn ends when it is mid-turn)',
+      summary:
+        'change the model a ferret runs on (applies when its terminal is ready for your next message (normally right after this turn))',
       args: [{ name: 'model', help: 'a model id its harness lists' }],
       options: [
         { flag: '--effort <level>', help: 'the reasoning effort to run it at, in the same change' },
@@ -52,12 +53,14 @@ export default fragment({
       ],
     }),
     verb('ferret effort <level>', {
-      summary: 'change how hard a ferret thinks (its reasoning effort); queued until its turn ends when it is mid-turn',
+      summary:
+        'change how hard a ferret thinks (its reasoning effort); applies when its terminal is ready for your next message (normally right after this turn)',
       args: [{ name: 'level', help: 'a level the model takes, e.g. low, medium, high' }],
       options: [FERRET_OPTION, JSON_OPTION],
     }),
     verb('ferret fast <state>', {
-      summary: 'turn a ferret’s fast mode on or off; queued until its turn ends when it is mid-turn',
+      summary:
+        'turn a ferret’s fast mode on or off; applies when its terminal is ready for your next message (normally right after this turn)',
       args: [{ name: 'state', help: 'on or off' }],
       options: [FERRET_OPTION, JSON_OPTION],
     }),

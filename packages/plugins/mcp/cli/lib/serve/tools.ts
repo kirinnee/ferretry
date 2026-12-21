@@ -907,13 +907,13 @@ const SEARCH_TOOLS: readonly McpToolDefinition[] = [
 /**
  * The `ferret_settings` tool: a ferret changes its own model, thinking effort or fast mode (or a helper's). Ferrets serves it
  * and applies it through the same runtime control as `fy ferret model|effort|fast`; a change asked mid-turn is queued and
- * applies when the turn ends, which the tool's answer says. Limits are the zod input's (`FerretSettingsToolInputSchema`).
+ * applies when the pane is back at its prompt (normally right after this turn), which the tool's answer says. Limits are the zod input's (`FerretSettingsToolInputSchema`).
  */
 const FERRET_SETTINGS_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'ferret_settings',
     description:
-      'Change your own model, thinking effort or fast mode. Name at least one; a model and fast mode go in two requests. Asked mid-turn (the usual case) it is queued and applies when your turn ends; the answer says which. Turning fast mode on is the owner’s: it is held and they are told. Refused, in the harness’s own words, if your model cannot do it. ferret: a helper’s id instead of yourself.',
+      'Change your own model, thinking effort or fast mode. Name at least one; a model and fast mode go in two requests. Asked mid-turn (the usual case) it is queued and applies when your terminal is ready for your next message (normally right after this turn); the answer says which. Codex fast mode is changed by the owner only. On Claude, turning fast mode on is held and the owner is told. Refused, in the harness’s own words, if your model cannot do it. ferret: a helper’s id instead of yourself.',
     inputSchema: object({
       model: {
         type: 'string',

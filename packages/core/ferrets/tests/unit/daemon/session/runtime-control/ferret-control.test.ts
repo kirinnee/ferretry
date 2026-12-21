@@ -571,14 +571,14 @@ describe('checking a change before it is queued', () => {
   it('passes a change the harness can express even while the pane is busy, and types and presses nothing', async () => {
     const w = world({ switchOptions: { plan: { kind: 'inject', command: '/fast on', claimsOutcome: true } } });
     w.screen = { promptReady: true, activeWork: true };
-    await w.control.check(FERRET, 's1', FAST);
+    await w.control.check(undefined, 's1', FAST);
     should(w.typed).eql([]);
     should(w.pressed).eql([]);
   });
 
   it("refuses what the harness cannot express, as the contract's unsupported with the harness's words", async () => {
     const w = world({ switchOptions: { plan: { kind: 'refused', reason: 'Haiku has no fast mode' } } });
-    const refused = await refusal(w.control.check(FERRET, 's1', FAST));
+    const refused = await refusal(w.control.check(undefined, 's1', FAST));
     should(refused).be.instanceOf(RuntimeControlError);
     should(refused).match({ failure: 'unsupported', message: 'Haiku has no fast mode' });
   });
@@ -604,6 +604,11 @@ describe('spend: fast mode ON is the owner’s, at the one boundary every path g
   const FAST_ON: RuntimeControlRequest = { action: 'fast', fast: true };
   const FAST_OFF: RuntimeControlRequest = { action: 'fast', fast: false };
   const PLAN = { kind: 'inject', command: '/fast', claimsOutcome: true } as const;
+  const CLAUDE_SERVED: RuntimeModelCatalog = {
+    harness: 'claude-code',
+    source: 'wrapper-inventory',
+    choices: [{ value: 'opus', label: 'Opus', reasoningEfforts: [] }],
+  };
 
   it('refuses every ferret Codex fast request before a hold, plan, ledger entry or key, including admission checks', async () => {
     for (const fast of [false, true]) {
@@ -623,7 +628,7 @@ describe('spend: fast mode ON is the owner’s, at the one boundary every path g
   });
 
   it('holds a ferret’s ask for fast ON (the settings door, the tool and the Runtimes write route alike): nothing is typed, the owner is told', async () => {
-    const w = world({ switchOptions: { plan: PLAN } });
+    const w = world({ claude: true, served: CLAUDE_SERVED, switchOptions: { plan: PLAN } });
     const refused = await refusal(w.control.control(FERRET, 's1', FAST_ON, 'request-1'));
     should(refused).be.instanceOf(RuntimeControlError);
     should((refused as RuntimeControlError).failure).equal('refused');
@@ -634,7 +639,7 @@ describe('spend: fast mode ON is the owner’s, at the one boundary every path g
   });
 
   it('holds it before the harness is asked anything: no plan, no ledger entry, no journal row', async () => {
-    const w = world({ switchOptions: { plan: PLAN } });
+    const w = world({ claude: true, served: CLAUDE_SERVED, switchOptions: { plan: PLAN } });
     await refusal(w.control.control(FERRET, 's1', FAST_ON, 'request-1'));
     should(w.switched.planned).eql([]);
     should(w.journal).eql([]);
@@ -648,7 +653,7 @@ describe('spend: fast mode ON is the owner’s, at the one boundary every path g
   });
 
   it('lets a ferret turn fast mode OFF directly', async () => {
-    const w = world({ switchOptions: { plan: PLAN } });
+    const w = world({ claude: true, served: CLAUDE_SERVED, switchOptions: { plan: PLAN } });
     await w.control.control(FERRET, 's1', FAST_OFF, 'request-1');
     should(w.typed).eql(['/fast']);
     should(w.held).eql([]);
@@ -662,7 +667,7 @@ describe('spend: fast mode ON is the owner’s, at the one boundary every path g
   });
 
   it('does not hold a dry run: checking a ferret’s fast ON asks the harness only', async () => {
-    const w = world({ switchOptions: { plan: PLAN } });
+    const w = world({ claude: true, served: CLAUDE_SERVED, switchOptions: { plan: PLAN } });
     await w.control.check(FERRET, 's1', FAST_ON);
     should(w.held).eql([]);
   });

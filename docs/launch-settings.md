@@ -62,7 +62,7 @@ types is applied as that caller.
 **How a waiting request is driven (level-triggered).** One worker (`#run`) owns the request from admission to its end and is
 the only thing that frees the ferret's slot. It never relies on an event arriving at the right moment: it waits for a wake
 (a flag, so a wake that falls while it is busy is kept) or a timer, **re-reads the level** — the registry's state and its own
-stop flag — and acts on what it reads, at every await. `ferret.changed` only wakes it.
+stop flag — and acts on what it reads, at every await. `ferret.changed` latches a stop (or removal) before waking it. The request pins the registry’s runner handle (pane id) at admission; a different handle at an await boundary also ends the old request. Stop followed by resume cannot revive an old request.
 
 - While the ferret is `working` or `starting`: wait for a wake, with a 60 s backstop (an in-memory read).
 - While it is `idle` but the runtime control answers `busy` (a parked prompt, a dialog): back off 1 s → 2 → 4 … capped at
@@ -85,48 +85,31 @@ wait" (`queued`); anything after `queued` goes to the ferret's history only (`co
 
 The lifecycle (every row has a test):
 
-| #   | State + event                                                    | →                                                           | Receipt / record                                                    |
-| --- | ---------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------- |
-| 1   | no slot + new request                                            | create the slot (same tick as the lookup), start the worker | —                                                                   |
-| 2   | any non-done state + another request                             | refused `ALREADY_WAITING`                                   | the original untouched                                              |
-| 3   | ADMITTING: bundle refused / id spent / `check` refuses / a throw | done (refused)                                              | the receipt rejects with the reason                                 |
-| 4   | ADMITTING: stop seen before the hold                             | done (stopped)                                              | rejects `STOPPED`. No hold, no notice                               |
-| 5   | ADMITTING: held-only (fast-on from a ferret, no steps), no stop  | hold → done (held)                                          | `held` receipt + owner notice                                       |
-| 6   | ADMITTING: a stop lands during the hold's own await              | done (held)                                                 | `held` (nothing was typed). The notice stays. Documented, not a bug |
-| 7   | ADMITTING ok, has steps                                          | WAITING                                                     | —                                                                   |
-| 8   | WAITING + stop                                                   | done (stopped)                                              | rejects `STOPPED`, or a `settings_discarded` row                    |
-| 9   | WAITING + registry not idle                                      | wait (wake or 60 s)                                         | first time: tell `queued`                                           |
-| 10  | WAITING + registry idle                                          | APPLYING the next step                                      | —                                                                   |
-| 11  | APPLYING ok, more steps, no stop                                 | APPLYING the next                                           | —                                                                   |
-| 12  | APPLYING ok, then a stop seen before the next step               | done (stopped)                                              | the applied part is recorded. Later steps never typed               |
-| 13  | APPLYING ok, last step                                           | done (applied)                                              | `applied`, or a `settings_applied` row                              |
-| 14  | APPLYING + `busy`                                                | WAITING, backoff 1 s → 30 s                                 | first time: tell `queued`                                           |
-| 15  | APPLYING + any other refusal or throw                            | done (failed), the rest not typed                           | the reason; if stopped, `STOPPED` instead                           |
-| 16  | APPLYING a model + "Switch model?" still open                    | done (failed, `CONFIRM_WAITING`)                            | as 15                                                               |
-| 17  | any state + a wake while the worker is not waiting               | sticky flag; the next wait returns at once                  | no lost edge                                                        |
-| 18  | the worker throws unexpectedly                                   | `finally` releases                                          | untold → reject; told → a `settings_failed` row                     |
-| 19  | the daemon restarts with a request WAITING                       | lost (in memory)                                            | **declared gap**: the history shows `queued` with no outcome row    |
+| #   | State + event                                                              | →                                                           | Receipt / record                                                                      |
+| --- | -------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| 1   | no slot + new request                                                      | create the slot (same tick as the lookup), start the worker | —                                                                                     |
+| 2   | any non-done state + another request                                       | refused `ALREADY_WAITING`                                   | the original untouched                                                                |
+| 3   | ADMITTING: bundle refused / id spent / `check` refuses / a throw           | done (refused)                                              | the receipt rejects with the reason                                                   |
+| 4   | ADMITTING: stop latched or incarnation changed before the hold             | done (stopped)                                              | rejects `STOPPED`. No hold, no notice                                                 |
+| 5   | ADMITTING: held-only (Claude fast-on from a ferret, no steps), no stop     | hold → done (held)                                          | `held` receipt + owner notice                                                         |
+| 6   | ADMITTING: a stop lands during the hold's own await                        | done (held)                                                 | `held` (nothing was typed). The notice stays. Documented, not a bug                   |
+| 7   | ADMITTING ok, has steps                                                    | WAITING                                                     | —                                                                                     |
+| 8   | WAITING + latched stop or changed incarnation                              | done (stopped)                                              | rejects `STOPPED`; any queued history append gets a matching `settings_discarded` row |
+| 9   | WAITING + registry not idle                                                | wait (wake or 60 s)                                         | first time: tell `queued`                                                             |
+| 10  | WAITING + registry idle                                                    | APPLYING the next step                                      | —                                                                                     |
+| 11  | APPLYING ok, more steps, no stop                                           | APPLYING the next                                           | —                                                                                     |
+| 12  | APPLYING ok, then latched stop or changed incarnation before the next step | done (stopped)                                              | the applied part is recorded. Later steps never typed                                 |
+| 13  | APPLYING ok, last step                                                     | done (applied)                                              | `applied`, or a `settings_applied` row                                                |
+| 14  | APPLYING + `busy`                                                          | WAITING, backoff 1 s → 30 s                                 | first time: tell `queued`                                                             |
+| 15  | APPLYING + any other refusal or throw                                      | done (failed), the rest not typed                           | the reason; if stopped, `STOPPED` instead                                             |
+| 16  | APPLYING a model + "Switch model?" still open                              | done (failed, `CONFIRM_WAITING`)                            | as 15                                                                                 |
+| 17  | any state + a wake while the worker is not waiting                         | sticky flag; the next wait returns at once                  | no lost edge                                                                          |
+| 18  | the worker throws unexpectedly (including while parking after queued)      | `finally` releases                                          | untold → reject; told → a `settings_failed` row                                       |
+| 19  | the daemon restarts with a request WAITING                                 | lost (in memory)                                            | **declared gap**: the history shows `queued` with no outcome row                      |
 
-**Codex fast mode.** Codex's `/fast` only **flips** between two tiers and never says which one it ended on, so "off" could
-turn the paid tier **on** if it were decided from a stale tier. The daemon therefore **toggles only from a tier Codex reported
-after the last toggle** (`state.fastSwitchedAt`, written before the key is typed; see [fast-mode.md](fast-mode.md)); a tier it
-cannot trust is _unknown_, and an unknown tier is **refused** ("whether fast mode is on is not known yet; send a message
-first…"), never guessed. The toggle is **delivered, never confirmed**: the receipt says _"Fast mode off was sent; Codex
-confirms it at its next turn"_ and the journal row carries `unconfirmed: true`. Until Codex records a fresh tier, a second
-toggle is refused, so two toggles can never stack on stale facts. Claude names the state (`/fast on|off`) and is unchanged. A
-person who types `/fast` straight into the pane is invisible to the daemon until Codex records a tier (declared gap).
+**Codex fast mode is owner-only.** A ferret caller asking to change Codex fast mode in either direction is refused at admission, before a notice, journal, ledger spend or pane effect, with _"fast mode is changed by the owner only"_. This applies to the settings tool, CLI/settings route and the runtime route. Model and effort remain available. An owner call (no ferret caller) keeps the existing fast switch. A delivered Codex toggle says _"was sent; Codex confirms it at its next turn"_; a runtime no-op says _"is unchanged"_. **Declared gap: Codex owner fast switch can act on a stale tier: train 18.** The owner gate still compares general model/effort evidence with the last toggle rather than tier-bearing evidence.
 
-**Fast mode on is the owner's.** Turning fast mode **off** is the ferret's own. Turning it **on** spends more, and the harness
-keeps the switch in the login's own settings (see [fast-mode.md](fast-mode.md): a live `/fast` rewrites it), so a ferret
-started later on that login inherits it; the harness has no session-local fast switch. A ferret's ask is therefore **held**:
-nothing is typed, the receipt is `held` and says so in one sentence, the owner gets an agenda notice about the ferret, and
-**the owner's own `fy ferret fast on --ferret <id>` is the confirmation** (a person is never held). The rest of the same
-change goes ahead. Held asks are checked first, so a model with no fast mode is still refused in the harness's words.
-The hold sits at **the one runtime control every path goes through** (`FerretRuntimeControl.control`), not in the settings
-door: a ferret's `fast on` through the settings route, the `ferret_settings` tool **or the Runtimes write route**
-(`POST /v1/ferrets/:id/runtime`) is refused **at the runtime route** (`409 runtime_control_refused`, a sentence naming the owner and
-the command) after the owner has been told. The settings route and the `ferret_settings` tool do not answer 409 for it: they
-return a successful **held** receipt. Only a call with no ferret behind it applies it. The browser's own change is such a call.
+**Claude fast mode on is the owner’s.** Turning fast mode **off** is direct for a ferret. Turning it **on** spends more and later ferrets on the same login inherit it, so the ask is held: nothing is typed, the receipt says held, and the owner is told. The owner can run `fy ferret fast on --ferret <id>` to confirm. The rest of the change proceeds. Unsupported fast mode is refused before a hold. The shared runtime control also holds Claude fast-on asks through `POST /v1/ferrets/:id/runtime`; that route answers a refusal after telling the owner, while the settings route/tool return a held receipt.
 
 **A request id is one request, used once.** A call may name its request (`x-fy-request-id`). The id is checked **once, before
 anything else is done** — before the owner is told about a fast-on ask, before anything is checked or written, zero-control

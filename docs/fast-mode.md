@@ -17,6 +17,8 @@ These were measured on the pinned releases against fake backends, not read from 
 captures behind the unit fixtures are `tests/fixtures/transcript/claude-fast-mode.jsonl`,
 `codex-fast-mode.jsonl` and `tests/fixtures/codex/model-list-service-tiers.json`.
 
+Ferret callers cannot change Codex fast mode through any control door: they are refused with "fast mode is changed by the owner only", before any effect. Claude keeps direct off and owner-held on. **Declared gap: Codex owner fast switch can act on a stale tier: train 18.** A tierless model/effort record can refresh the general timestamp while preserving an older tier; the freshness rule below describes the current owner path and does not close that gap.
+
 ## What a surface can do
 
 - **Start**: `fast: true` launches fast, `fast: false` launches standard, omitted leaves the CLI's own
@@ -57,9 +59,9 @@ paid tier **on** when the ask was "off". So:
    `current === wanted` types nothing and spends no id, which is what makes "off" idempotent.
 4. The control settles when the command is **delivered** (it must: the key was typed and a replay would toggle again) and does
    not claim the tier: the journal row carries `unconfirmed: true` and a settings receipt says _fast mode off was sent; Codex
-   confirms it at its next turn_. Until a fresh tier is recorded a second toggle is refused, so toggles never stack on stale facts.
+   confirms it at its next turn_. Until general runtime evidence refreshes the timestamp, a second toggle is refused. Tierless evidence can incorrectly refresh it (the train 18 owner-path gap above).
 
-A ferret asking about itself is mid-turn, so its own `turn_context` normally carries a fresh tier and the request passes.
+Ferret callers are refused for Codex fast changes in either direction; this owner-path freshness rule grants them no toggle.
 
 ## Why the launch carries the whole overlay (Claude)
 
