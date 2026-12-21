@@ -307,6 +307,8 @@ jobs:
   # whole tier runs. A scoped answer installs Nix and the workspace here (the graph imports the plugin manifests), which is
   # free GitHub time. NON-BLOCKING and FAIL-OPEN like `proof`: a job that died before writing its output leaves `run`
   # empty, and an empty `run` is a full perf run.
+  # While FY_TRAIN_PERF_BLOCKING (above) is not 'true', a pull request answers `run=false` (scripts/ci/perf-scope-gate.sh): the
+  # perf tier is report-only there and gates nothing, so the paid 4x8 is not requested; Full CI accepts the skipped job.
   perf-scope:
     name: Perf Scope
     if: ${{ !(github.event.pull_request.base.ref == 'rebuild/5.0-after' && !startsWith(github.event.pull_request.head.ref, 'train/')) && (!cancelled() && ((github.event.action != 'labeled' || github.event.label.name == 'full-ci') && (github.event.action != 'edited' || github.event.changes.base != null) && (github.event.pull_request.base.ref != 'rebuild/5.0-after' || contains(github.event.pull_request.labels.*.name, 'full-ci') || (github.event.pull_request.base.ref == 'rebuild/5.0-after' && startsWith(github.event.pull_request.head.ref, 'train/'))))) }}
