@@ -1072,3 +1072,58 @@ describe('FerretSettingsService: review round 6 (the whole change is remembered)
     expect(again.status).toBe('fulfilled');
   });
 });
+
+describe('FerretSettingsService: review round 7 (a live request id is refused, never joined)', () => {
+  const IN_PROGRESS = (id: string): string => `request id ${id} is still in progress; use a new id`;
+  let rig: Rig;
+  let service: FerretSettingsService;
+  beforeEach(() => {
+    rig = new Rig();
+    rig.combine = false;
+    service = new FerretSettingsService(rig.ports());
+  });
+
+  it('an identical split retry is refused, and a newer queued model change is left alone', async () => {
+    const ports = rig.ports();
+    let open = false;
+    let taken = 0;
+    service = new FerretSettingsService({
+      ...ports,
+      control: async (...args) => {
+        taken += 1;
+        if (taken > 1 && !open) throw new RuntimeControlError('busy', 'busy');
+        await ports.control(...args);
+      },
+    });
+    const first = await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
+    expect(first.outcome).toBe('queued');
+    // A newer ask queues a model change of its own behind the part of r1 that is still waiting.
+    const newer = await service.change(undefined, 'f1', { model: 'opus' }, 'r2');
+    expect(newer.outcome).toBe('queued');
+    const retry = await settles(service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1'));
+    expect(retry.status).toBe('rejected');
+    expect(messageOf(retry)).toBe(IN_PROGRESS('r1'));
+    open = true;
+    await service.turnEnded(SELF);
+    const typed = rig.controlled.map(c => [c.request, c.requestId]);
+    expect(typed).toContainEqual([{ action: 'model', model: 'opus' }, 'r2:0']);
+    // The settled model control of r1 was never typed a second time, so it never replaced the newer model.
+    expect(typed.filter(([request]) => (request as { action: string }).action === 'model')).toEqual([
+      [{ action: 'model', model: 'haiku' }, 'r1:0'],
+      [{ action: 'model', model: 'opus' }, 'r2:0'],
+    ]);
+  });
+
+  it('a fast-only ask under a live id is refused before it is held: no owner notice, no receipt', async () => {
+    rig.busy = true;
+    expect((await service.change(SELF, 'f1', { effort: 'low' }, 'r1')).outcome).toBe('queued');
+    const other = await settles(service.change(SELF, 'f1', { fast: true }, 'r1'));
+    expect(other.status).toBe('rejected');
+    expect(messageOf(other)).toBe(IN_PROGRESS('r1'));
+    expect(rig.held).toEqual([]);
+    expect(rig.journal.filter(row => row.event === 'control.settings_requested')).toHaveLength(1);
+    rig.busy = false;
+    await service.turnEnded(SELF);
+    expect(rig.controlled.map(c => c.request)).toEqual([{ action: 'effort', effort: 'low' }]);
+  });
+});
