@@ -3076,6 +3076,58 @@ same OS user can connect to it (the folder is `0700` and the socket `0600`, so n
 **GAP — SAML single sign-on.** An organisation that enforces SSO needs the key authorised once on GitHub before a push
 to its repositories works; Ferretry cannot do that for the person. Each project has its own key, so it is one click per project on such an organisation (the key list at `github.com/settings/keys` has an "Authorize" button beside each). The account and project screens say so: "Ferretry made a key for this project on @login. On SAML-SSO orgs, authorise it once."
 
+## An SSH key for any server (W3-3b: `accounts`)
+
+**The owner adds (or Ferretry makes) an SSH key for a server; a ferret can `ssh deploy@box` and it works, and the private key never
+leaves the machine's agent.** The kind is `ssh-key` (an account of its own: no password, 2FA keys or sign-ins ride on it, and a merge
+that would join one with a note, recovery codes or another key is refused in words).
+
+- **The key.** Pasted into a write-only box (an unencrypted OpenSSH or PEM private key) or **made here** (ed25519, made in the
+  daemon). It is **sealed** with the account's other secrets (`ssh.seal`, role `SSH`, a masked-output role like any other). The
+  public key and its fingerprint are shown and copyable; there is no route, command or log that returns the private half. It reaches
+  exactly two places: `ssh-keygen -y -f /dev/stdin` (to derive the public half of a pasted key) and `ssh-add -` (the agent), both on
+  **stdin**, never a file, an argument, an environment variable or a log line.
+- **Servers.** `user@host[:port]` (a DNS name or an IPv4 address; port 22 is written as none) and the server's **pinned host key**.
+  The owner presses "Look at its host key" (the daemon runs `ssh-keyscan` and shows each type with its fingerprint), compares a
+  fingerprint with one they trust, and presses the one that matches: the daemon scans again and pins **only the key with that
+  fingerprint**. **A ferret never pins a host key, never adds a server and never trusts on first use**: every one of these routes
+  is a person's (`owned`), and a server with no pinned key is not usable.
+- **Delivery, "through the machine".** A ferret's launch gets an `ssh` shim first on its `PATH` (the `gh` shim's pattern: a static
+  `sh` script that runs `fy ssh-plan -- "$@"` and then the real `ssh` with the plan's words). The daemon decides from the ferret's
+  own credential. For a destination that is a **pinned server of an account the ferret may use**, the real `ssh` runs as
+  `ssh -F none -o IdentitiesOnly=yes -o IdentityAgent=<that account's socket> -o IdentityFile=<public key file> -o
+StrictHostKeyChecking=yes -o UserKnownHostsFile=<the server's pinned file> -o GlobalKnownHostsFile=none -o PasswordAuthentication=no
+-o ForwardAgent=no -l <user> [-p <port>] …`. Any **other** host runs plain `ssh` with the ferret's own arguments and **no Ferretry
+  identity**, so a password prompt keeps today's proved-prompt request. A pinned-server connection accepts only a small set of options
+  (`-p -l -4 -6 -q -v -T -t -n -x -C -N -s` and `-o` for `ConnectTimeout`, `ServerAliveInterval`, `ServerAliveCountMax`,
+  `BatchMode`, `LogLevel`); anything else (`-J`, `-F`, `-i`, `ProxyCommand`, `-L`…) is refused in words, because it could send the identity
+  somewhere the owner did not pin.
+- **The account switch governs use.** **Ask first** raises one just-in-time request (`accounts.ssh-grant:<ferret>:<server>`; ids and
+  `user@host` only, never the account or the key); the owner's **Yes** lasts until the ferret stops, 8 hours at most, for **that one
+  server**; the ask approves nothing by itself, and the answer carries the revision the card showed so a card that moved grants
+  nothing. **Never** and **archived** refuse in words **without asking**. No passkey is needed to use (the key is already sealed in
+  the machine's agent). Owner routes: `GET /v1/ssh-grants`, `POST /v1/ssh-grants/:ask/answer`; the plan is `POST /v1/ssh-plan`
+  (a ferret's, outside `/v1/accounts` because every write there is a person's).
+- **Agents.** One `ssh-agent` per SSH-key account, started and fed by the Accounts supervisor over its own folder (`downloads`),
+  its name `ak-<16 hex of the account key>`, ended when the key is replaced, the account removed or archived, and at the next boot's
+  sweep. Git accounts' agents and this one share the supervisor's code and never a folder.
+- **Audit.** `accounts.ssh-used` by account, server and ferret, never key material ([audit.md](audit.md)).
+
+**GAP — `Use automatically` is not built for SSH keys.** The existing `auto` switch reads only a page sign-in rule
+(`AccountDefaults.switchOf`; setting `auto` without a rule refuses), and an SSH key has none, so an SSH-key account reads only
+**Ask first**, **Never** or archived (= Never). The use code already treats `auto` as "no ask" for the day the switch can be read;
+the brief's "Adding a server to a Use-automatically account widens and pauses the switch" therefore has nothing to pause yet.
+
+**GAP — a same-user ferret can reach the agent.** The agent's socket is a file of the owner's user, and a ferret runs as that user: a
+ferret that finds the folder can ask the agent to sign for ANY host while the agent runs, exactly as the Git account agent's GAP above.
+What this section guarantees is that the **shim and the daemon never offer the identity anywhere but the pinned server**, and that the
+key is in no file, argument, environment or log; it does not make the socket unreachable to a process of the same user. The fixes
+are the same (the daemon running ssh itself, or ferrets outside the owner's account).
+
+**GAP — the host-key look can be intercepted.** `ssh-keyscan` runs from this machine; an attacker on the path between the machine and
+the server shows the attacker's key to the daemon too. The owner's defence is to compare the fingerprint with one from a trusted
+source (the server's console, a provider's page) before pressing it, and the screen says so.
+
 ## A Git account's GPG signing key (G8: `git-accounts`)
 
 An account can sign its commits with **a GPG key instead of an SSH one** (an account signs with exactly one key; GitHub's

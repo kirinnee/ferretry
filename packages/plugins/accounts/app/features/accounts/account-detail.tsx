@@ -49,6 +49,7 @@ import { AccountHistory, AccountPassword } from './account-password.tsx';
 import { AccountSwitchPanel, OneFactorLine } from './account-switch.tsx';
 import { AccountKeepPanel } from './account-keep-panel.tsx';
 import { AccountKindPanel } from './account-kind-panel.tsx';
+import { AccountSshPanel } from './account-ssh-panel.tsx';
 import { AccountRulesRevoke } from './account-rules.tsx';
 import { MethodFields } from './method-fields.tsx';
 import type { RulesBinding } from './use-sign-in-rules.ts';
@@ -239,6 +240,9 @@ function DetailsTab({
       <AccountPassword account={account} busy={busy} client={client} onSaved={onSaved} signIns={signIns} />
       <AccountHistory account={account} client={client} key={account.updatedAt} />
       <AccountKindPanel account={account} busy={busy} ops={ops} />
+      {account.kind === 'ssh-key' && account.archived !== true ? (
+        <AccountSshPanel account={account} busy={busy} client={client} onChanged={onSaved} />
+      ) : null}
       <AccountKeepPanel account={account} busy={busy} ops={ops} />
       {account.archived === true ? (
         <p className="m-0 text-ui text-muted" data-accounts-archived-note="">

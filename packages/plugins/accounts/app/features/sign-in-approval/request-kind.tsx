@@ -52,6 +52,7 @@ import { PhoneApprovalHost } from './phone-approval-host.tsx';
 import { RequestHeader } from './request-header.tsx';
 import { signInGrantKind } from './sign-in-grant-kind.tsx';
 import { signInStopKind } from './sign-in-stop-kind.tsx';
+import { sshGrantKind } from './ssh-grant-kind.tsx';
 import { RecipeProposalHost } from './recipe-proposal-host.tsx';
 
 type KindClient = AccountsClient & Partial<Pick<PluginClient, 'subscribe'>>;
@@ -191,5 +192,8 @@ export function SignInRequestSource({ daemon, client }: BackgroundViewProps) {
   // A sign-in the machine stopped (W1-17): its own kind, listed by the daemon with the machine's masked picture of the window.
   const stops = useMemo(() => signInStopKind(client), [client]);
   useRegisterRequestKind(daemon, 'accounts.sign-in-stop', stops);
+  // A ferret's request to use an SSH key (W3-3b, Ask first): one yes for one server.
+  const sshGrants = useMemo(() => sshGrantKind(client), [client]);
+  useRegisterRequestKind(daemon, 'accounts.ssh-grant', sshGrants);
   return null;
 }
