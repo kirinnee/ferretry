@@ -58,11 +58,24 @@ function world(options: { readonly config?: unknown; readonly extra?: boolean } 
     modelWrote(id, '2026-12-20T17:00:00.000Z');
     samples[id] = { paneHash: `frozen-${id}`, subprocessAlive: false };
   }
+  // The real ladder binds every act to a live launch; merely adding a working summary gives the fake no pane handle.
+  ferrets.handle = async id =>
+    (await ferrets.get(id))?.state === 'stopped' ? undefined : (ferrets.launchOf(id) as never);
   const pressed: string[] = [];
-  conversation.interrupt = async ferret => {
-    pressed.push(ferret);
-    return { ok: true, value: { pressed: true } };
-  };
+  // Escape now goes through the launch-bound harness, including its last-moment confirmation, rather than Conversation.
+  Object.assign(ferrets, {
+    harness: async (ferret: string) => ({
+      observe: async () => ({ ok: true, value: { alive: true, dead: false, activeWork: true, promptReady: false } }),
+      form: {
+        keyOnly: async (_key: string, only: { launch: string; confirm: () => Promise<boolean> }) => {
+          if (only.launch !== ferrets.launchOf(ferretId(ferret)) || !(await only.confirm()))
+            return { ok: false, error: { refused: 'confirmation_declined', reason: 'withheld' } };
+          pressed.push(ferret);
+          return { ok: true, value: undefined };
+        },
+      },
+    }),
+  });
   const hold = { held: false };
   const { asks } = wardenAsks();
   const terminals = fakeTerminals([], { samples });
