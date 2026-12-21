@@ -774,6 +774,8 @@ class SealedSession implements CarrierLink {
       protocol: SESSION_PROTOCOL_ID,
       accessExpiresAt: instant(this.#leaseExpiresAtMs),
     });
+    // Last, so a carrier that ends this very session to keep its per-peer bound finds it fully seated and releasable.
+    this.peer?.guest?.();
   }
 
   /**

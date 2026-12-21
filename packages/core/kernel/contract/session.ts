@@ -117,6 +117,12 @@ export interface CarrierPeer {
    * called for a pairing or join session, nor for a refused proof.
    */
   readonly proved?: () => void;
+  /**
+   * Called once by the kernel when a keyless public-registry guest has been admitted and seated. A guest is never
+   * reported as proved (it stays evictable), so this is how a carrier learns the socket is an ADMITTED guest: it counts
+   * it against its own per-peer guest limit rather than the unproven one, and may end it to make room for a device.
+   */
+  readonly guest?: () => void;
 }
 
 /** A rendezvous challenge to answer (relay protocol §5, R46): the host the carrier dialled and its nonce. */

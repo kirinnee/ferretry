@@ -221,7 +221,11 @@ test('a guest sends no request body or multipart body', async () => {
   }
 });
 
-async function guestOn(fx: Awaited<ReturnType<typeof fixture>>, carrier: string, peer?: { proved: () => void }) {
+async function guestOn(
+  fx: Awaited<ReturnType<typeof fixture>>,
+  carrier: string,
+  peer?: { proved?: () => void; guest?: () => void },
+) {
   const client = TestClient.open(fx, carrier, peer);
   await client.handshake(fx.daemonId);
   await client.send(claim());
@@ -299,4 +303,19 @@ test('a guest lives at most the guest lease however busy it is, and never the fi
   await client.pump();
   expect(client.end?.code).toBe(4441);
   expect(GUEST_LEASE_MS).toBeLessThan(15 * 60_000);
+});
+
+test('a guest is reported to its carrier as a guest, once, only after it is seated; a refused one is not', async () => {
+  const fx = await fixture({ guest: mode().guest });
+  let guests = 0;
+  const client = await guestOn(fx, 'direct', { guest: () => (guests += 1) });
+  expect(client.last('authenticated')).toBeDefined();
+  expect(guests).toBe(1);
+  const refused = await fixture({ guest: mode().guest });
+  let none = 0;
+  const other = TestClient.open(refused, 'direct', { guest: () => (none += 1) });
+  await other.handshake(refused.daemonId);
+  await other.send(claim('private'));
+  await other.pump();
+  expect(none).toBe(0);
 });

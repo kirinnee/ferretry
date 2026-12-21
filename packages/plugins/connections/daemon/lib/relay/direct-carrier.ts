@@ -32,6 +32,8 @@ export const MAX_DIRECT_SESSIONS = 64;
 export const MAX_DIRECT_UNPROVEN_SESSIONS = 16;
 export const DIRECT_UPGRADES_PER_PEER = 30;
 export const MAX_DIRECT_UNPROVEN_PER_PEER = 2;
+/** Admitted public-registry guests one remote address may hold at once; a newer guest ends its oldest. */
+export const MAX_DIRECT_GUESTS_PER_PEER = 2;
 export const EVICTED_REASON = 'too many sessions are awaiting a credential';
 export const DIRECT_UPGRADE_WINDOW_MS = 60_000;
 export interface DirectCarrierDependencies {
@@ -56,6 +58,7 @@ function frameBytes(frame: SocketFrame): Uint8Array | null {
 export class DirectSession implements SocketHandler {
   readonly #sessionId: SessionId;
   readonly #onProved: () => void;
+  readonly #onGuest: () => void;
   #link: CarrierLink | undefined;
   #stop: (() => void) | undefined;
   #ended = false;
@@ -77,6 +80,7 @@ export class DirectSession implements SocketHandler {
     private readonly downstream: SocketDownstream,
     private readonly release: () => void,
     onProved: () => void = () => undefined,
+    onGuest: () => void = () => undefined,
   ) {
     const id = sessionIdFromBytes(deps.randomBytes(SESSION_ID_BYTES));
     if (id === null) throw new Error('the session identifier generator produced an unusable identifier');
@@ -88,6 +92,7 @@ export class DirectSession implements SocketHandler {
       this.#proved = true;
       onProved();
     };
+    this.#onGuest = onGuest;
   }
   get sessionId(): SessionId {
     return this.#sessionId;
@@ -108,6 +113,7 @@ export class DirectSession implements SocketHandler {
       this.carrier,
       this.peer === undefined ? {} : { address: this.peer },
       this.#onProved,
+      this.#onGuest,
     );
     this.#stop = this.#link.outbound.onReady(() => this.#drain());
     this.#drain();
