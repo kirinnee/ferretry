@@ -8,6 +8,7 @@ import { proxiesRoutes } from './routes.ts';
 import { ForwarderHost } from './lib/forwarder-host.ts';
 import { machineProxyEnvironment, machineProxyLaunchPart } from './lib/launch-part.ts';
 import { ProxyResolver } from './lib/resolver.ts';
+import { ProxySignIns } from './lib/sign-ins.ts';
 
 /**
  * Proxies (daemon half): the pool and the machine switch from `proxies.yaml`, handed to other plugins through the port,
@@ -37,10 +38,19 @@ export default implementDaemon(manifest, {
     });
     const forwarder = new ForwarderHost(proxies, kernel.state);
     kernel.lifecycle.onStop(() => forwarder.close());
+    const signIns = new ProxySignIns(() => file().pool, needs.vault, kernel.state, kernel.log);
+    // A file that never checked is damage, not an empty pool: nothing is taken back until some version is in effect (or the file is gone).
+    const sweep = (): void => {
+      const standing = kernel.config.fileState(PROXIES_CONFIG);
+      if (standing.inEffect || standing.state === 'absent') void signIns.sweep();
+    };
+    kernel.config.watch(PROXIES_CONFIG, sweep);
     return {
       routes: {
         ...proxiesRoutes(
           proxies,
+          signIns,
+          async draft => await needs.gate.audit(draft),
           () => approvals.view(),
           () => approvals.sentence(),
         ),
@@ -51,6 +61,7 @@ export default implementDaemon(manifest, {
           if (change === 'revoked' || change === 'expired') void approvals.removedWorker(String(device));
         },
       },
+      beforeListen: async () => void sweep(),
       provides: {
         proxies: {
           machine: () => proxies.machine(),
