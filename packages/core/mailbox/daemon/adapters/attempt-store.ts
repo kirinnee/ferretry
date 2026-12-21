@@ -26,9 +26,9 @@ const SLACK_LINES = 200;
  * COMPACT_AT the file is rewritten from the live sends; no append may take it past FILE_MAX; and a NEW send is accepted
  * only while the unresolved sends (which keep their prose while a claim is open) leave ACCEPT_LIVE bytes for their own moves.
  */
-export const COMPACT_AT = 40 * 1024 * 1024;
-export const FILE_MAX = 56 * 1024 * 1024;
-export const ACCEPT_LIVE = 24 * 1024 * 1024;
+const COMPACT_AT = 40 * 1024 * 1024;
+const FILE_MAX = 56 * 1024 * 1024;
+const ACCEPT_LIVE = 24 * 1024 * 1024;
 if (!(ACCEPT_LIVE < COMPACT_AT && COMPACT_AT < FILE_MAX && FILE_MAX < MAX_STATE_TAIL_BYTES))
   throw new Error('byte bounds');
 
