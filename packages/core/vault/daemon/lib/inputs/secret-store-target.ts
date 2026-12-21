@@ -121,9 +121,11 @@ export class SecretStoreTarget implements InputTargetPort {
       const hosts = known.limits.hosts;
       if (hosts.length === 1 && hosts[0]?.toLowerCase() === want) return undefined;
       if (hosts.length > 0 && !hosts.some(listed => listed.toLowerCase() === want)) return LIMIT_CANNOT_NARROW;
-      narrowed.key = key;
-      narrowed.before = [...hosts];
       const set = await this.limits.set(key, { hosts: [want] });
+      if (set.kind === 'set' && set.result.held.length === 0) {
+        narrowed.key = key;
+        narrowed.before = [...hosts];
+      }
       return set.kind === 'set' &&
         set.result.held.length === 0 &&
         set.result.hosts.length === 1 &&

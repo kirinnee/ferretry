@@ -184,7 +184,8 @@ describe('a secret saved from a page', () => {
     );
 
     should(result).equal('guard_refused');
-    should(order).eql([`limit ${NAME}`]);
+    // The narrowing is handed back: nothing is left behind by a save that did not land.
+    should(order).eql([`limit ${NAME}`, `limit ${NAME}`]);
   });
 
   it('should leave an EXISTING secret with the hosts it had when its replacement is refused after the limit write', async () => {
