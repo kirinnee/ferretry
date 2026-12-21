@@ -128,8 +128,15 @@ export interface ConversationInterruptTurn {
 export const CONVERSATION_FOLLOW_FERRET_HOOK = 'conversation.follow-ferret' as const;
 
 export interface ConversationFollowFerret {
-  /** Calls `listener` with each new reading, never before the transcript has been read once. Returns how to stop. */
-  readonly follow: (ferretId: string, listener: (chat: ConversationAboveComposerProps) => void) => () => void;
+  /**
+   * Calls `listener` with each new reading, never before the transcript has been read once. `gone` is called once if the
+   * ferret goes away (removed, or no longer found). Returns how to stop.
+   */
+  readonly follow: (
+    ferretId: string,
+    listener: (chat: ConversationAboveComposerProps) => void,
+    gone?: () => void,
+  ) => () => void;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;

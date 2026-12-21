@@ -66,6 +66,7 @@ const rig = () => {
   const followed: string[] = [];
   let unfollowed = 0;
   let push: ((chat: ConversationAboveComposerProps) => void) | undefined;
+  let leave: (() => void) | undefined;
   const socket: PluginSocket = { send: frame => void sent.push(frame), close: code => void closes.push(code) };
   /** The machine's next answers about its speech, in order; after them it is ready. A promise holds its asker. */
   const engine: Promise<string>[] = [];
@@ -107,9 +108,10 @@ const rig = () => {
     deviceSpeaker: () => speaker,
   };
   const follow = {
-    follow: (ferretId: string, listener: (chat: ConversationAboveComposerProps) => void) => {
+    follow: (ferretId: string, listener: (chat: ConversationAboveComposerProps) => void, gone?: () => void) => {
       followed.push(ferretId);
       push = listener;
+      leave = gone;
       return () => {
         unfollowed += 1;
       };
@@ -145,6 +147,7 @@ const rig = () => {
     synth,
     reader,
     engine,
+    gone: () => interact(() => leave?.()),
     sent,
     closes,
     followed,
@@ -288,6 +291,34 @@ describe('a voice call goes on when the person opens another page', () => {
     await interact(() => r.store.start(B, 'desk'));
     expect(r.store.get(A).active).toBe(false);
     expect(r.board.live()?.ferretId).toBe(B);
+  });
+});
+
+describe('a call whose ferret goes away', () => {
+  test('ends, releases the microphone and says why in the bar, until it is dismissed', async () => {
+    const r = await onCall();
+    await mounted?.render(r.app(B));
+    await settle();
+    await r.gone();
+    await settle();
+    expect(r.store.get(A).active).toBe(false);
+    expect(r.micStops()).toBe(1);
+    expect(r.closes).toEqual([1000]);
+    expect(r.unfollowed()).toBe(1);
+    expect(q(`[data-call-ended="${A}"]`)?.textContent).toContain('This ferret is gone, so the call ended.');
+    await click('[data-call-ended-dismiss]');
+    expect(q('[data-call-ended]')).toBeNull();
+  });
+
+  test('on its own chat the composer says it, and the bar does not say it twice', async () => {
+    const r = await onCall();
+    await r.gone();
+    await settle();
+    expect(q('[data-voice-mode-notice]')?.textContent).toContain('This ferret is gone');
+    expect(q('[data-call-ended]')).toBeNull();
+    await mounted?.render(r.app(B));
+    await settle();
+    expect(q('[data-call-ended]')).not.toBeNull();
   });
 });
 

@@ -212,7 +212,8 @@ export function VoiceModeSlot({
         </p>
       )}
       {hosted && call !== undefined ? (
-        state.active ? (
+        // Also while a notice shows: the call host then knows this chat is saying it, and draws no bar beside it.
+        state.active || state.notice !== null ? (
           <CallViewAnchor board={call.board} ferretId={ferretId} turn={turn} />
         ) : null
       ) : (

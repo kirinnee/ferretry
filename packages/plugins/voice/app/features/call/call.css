@@ -39,6 +39,12 @@
   color: var(--muted);
   flex: none;
 }
+.fy-call-bar__why {
+  flex: 1 1 auto;
+  font-size: var(--text-sm, 0.875rem);
+  margin: 0;
+  min-width: 0;
+}
 :root .fy-call-bar__key {
   flex: none;
   min-height: max(var(--target-floor, 0px), 44px);

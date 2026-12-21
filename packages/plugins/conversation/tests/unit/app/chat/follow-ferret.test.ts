@@ -9,7 +9,7 @@ import {
   QuestionAsked,
 } from '../../../../contract/index.ts';
 import { CONVERSATION_PROVIDED_APP_HOOKS } from '../../../../contract/app-hooks.ts';
-import { fakeClient } from '../../../support/app/fake-client.ts';
+import { fakeClient, refusal } from '../../../support/app/fake-client.ts';
 import { ferretSummary } from '../../../support/app/ferret-view.ts';
 
 /** `conversation.follow-ferret`: one ferret's chat read with no page, as the above-composer facts voice mode reads from. */
@@ -29,13 +29,14 @@ afterEach(() => {
 });
 
 const rig = () => {
-  const said = { log: '[10:11:12] assistant/message: first', failing: false, noQuestion: false };
+  const said = { log: '[10:11:12] assistant/message: first', failing: false, noQuestion: false, gone: false };
   let stream: Handlers | undefined;
   let closed = 0;
   const client = fakeClient(
     {
       [VIEW]: call => {
         if (said.failing) throw new Error('down');
+        if (said.gone) throw refusal(404, 'unknown_ferret', 'No such ferret.');
         return ferretSummary(call.params['ferretId'] ?? '');
       },
       [LOG_PAGE]: call => ({
@@ -145,7 +146,7 @@ describe('following a ferret with no page', () => {
   test('a failed read is said as not live, and stopping closes the stream and says nothing more', async () => {
     const r = rig();
     const heard: ConversationAboveComposerProps[] = [];
-    const stop = followFerret(r.client, 'F1', chat => heard.push(chat), {
+    const stop = followFerret(r.client, 'F1', chat => heard.push(chat), undefined, {
       ...browserChatRefreshEnvironment,
       visible: () => true,
     });
@@ -160,6 +161,31 @@ describe('following a ferret with no page', () => {
     r.client.emit(FerretsChanged.name, { ferret: 'F1' });
     await new Promise(resolve => setTimeout(resolve, 250));
     expect(heard).toHaveLength(count);
+  });
+
+  test('a ferret that goes away is said once, by the wake-up that says gone or by a read that finds nothing', async () => {
+    for (const leave of ['event', 'read'] as const) {
+      const r = rig();
+      let gone = 0;
+      let heard = 0;
+      stops.push(
+        followFerret(
+          r.client,
+          'F1',
+          () => (heard += 1),
+          () => (gone += 1),
+        ),
+      );
+      await until(() => heard > 0);
+      r.client.emit(FerretsChanged.name, { ferret: 'other', gone: true });
+      expect(gone).toBe(0);
+      if (leave === 'read') r.said.gone = true;
+      r.client.emit(FerretsChanged.name, leave === 'event' ? { ferret: 'F1', gone: true } : { ferret: 'F1' });
+      await until(() => gone > 0);
+      r.client.emit(FerretsChanged.name, { ferret: 'F1', gone: true });
+      await new Promise(resolve => setTimeout(resolve, 250));
+      expect(gone).toBe(1);
+    }
   });
 
   test('the shared action loads the reader on the first follow, and a stop before it arrives follows nothing', async () => {

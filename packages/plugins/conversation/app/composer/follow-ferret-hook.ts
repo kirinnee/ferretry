@@ -3,12 +3,12 @@ import type { ConversationFollowFerret } from '../../contract/index.ts';
 
 /** `conversation.follow-ferret`, its reader fetched on the first follow: the chat's own code is not in the first load. */
 export const followFerretFor = (client: PluginClient): ConversationFollowFerret => ({
-  follow: (ferretId, listener) => {
+  follow: (ferretId, listener, gone) => {
     let stop: (() => void) | undefined;
     let stopped = false;
     void import('../chat/follow-ferret.ts').then(
       module => {
-        if (!stopped) stop = module.followFerret(client, ferretId, listener);
+        if (!stopped) stop = module.followFerret(client, ferretId, listener, gone);
       },
       (failure: unknown) => console.warn(`conversation: a ferret could not be followed: ${String(failure)}`),
     );

@@ -44,6 +44,8 @@ export interface CallBoard {
   readonly seat: (ferretId: string, seat: CallSeat) => void;
   /** The call that is on, or `undefined`. The same object until it changes. */
   readonly live: () => LiveCall | undefined;
+  /** The call that ended by itself with something to say (its notice is in the voice-mode store), until dismissed. */
+  readonly ended: () => LiveCall | undefined;
   /** A call host is mounted for this machine. Returns how it leaves; a call it was running ends with it. */
   readonly hold: (daemon: string) => () => void;
   readonly held: (daemon: string) => boolean;
@@ -62,17 +64,27 @@ export function createCallBoard(voiceMode: VoiceModeStore): CallBoard {
   const holders = new Map<string, number>();
   const listeners = new Set<() => void>();
   let live: LiveCall | undefined;
+  let ended: LiveCall | undefined;
   const tell = (): void => {
     for (const listener of [...listeners]) listener();
   };
   /** Looks again at which call is on. A call that began while another was on ends the older one. */
   const look = (): void => {
+    // A dismissed or replaced notice is no longer the ended call's.
+    const forgotten = ended !== undefined && voiceMode.get(ended.ferretId).notice === null;
+    if (forgotten) ended = undefined;
     const on = [...seats.keys()].filter(ferretId => voiceMode.get(ferretId).active);
     const ferretId = on.find(id => id !== live?.ferretId) ?? on[0];
     const older = on.filter(id => id !== ferretId);
     const seat = ferretId === undefined ? undefined : seats.get(ferretId);
-    if (ferretId === live?.ferretId && seat?.daemon === live?.daemon && seat?.client === live?.client) return;
+    if (ferretId === live?.ferretId && seat?.daemon === live?.daemon && seat?.client === live?.client) {
+      if (forgotten) tell();
+      return;
+    }
+    const before = live;
     live = ferretId === undefined || seat === undefined ? undefined : { ferretId, ...seat };
+    if (live !== undefined) ended = undefined;
+    else if (before !== undefined && voiceMode.get(before.ferretId).notice !== null) ended = before;
     for (const id of older) voiceMode.end(id);
     tell();
   };
@@ -92,6 +104,7 @@ export function createCallBoard(voiceMode: VoiceModeStore): CallBoard {
       look();
     },
     live: () => live,
+    ended: () => ended,
     hold: daemon => {
       holders.set(daemon, (holders.get(daemon) ?? 0) + 1);
       tell();

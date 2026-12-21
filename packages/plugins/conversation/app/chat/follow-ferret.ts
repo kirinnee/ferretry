@@ -7,7 +7,7 @@
  * look would make the whole conversation new. Sends and the queue are not read (the send ledger's words are not offered
  * to a follower), and nothing is sent or marked for the ferret.
  */
-import { createLiveActivityHub, isCarrierOutage, TERMINAL_STATUSES } from '@ferretry/app';
+import { createLiveActivityHub, DaemonCallError, isCarrierOutage, TERMINAL_STATUSES } from '@ferretry/app';
 import { type FerretLiveActivity, FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
@@ -34,9 +34,17 @@ export function followFerret(
   client: PluginClient,
   ferretId: string,
   listener: (chat: ConversationAboveComposerProps) => void,
+  gone: () => void = () => undefined,
   environment: ChatRefreshEnvironment = browserChatRefreshEnvironment,
 ): () => void {
   let stopped = false;
+  let left = false;
+  /** The ferret was removed or is no longer found: said once, so whoever follows it can stop. */
+  const leave = (): void => {
+    if (stopped || left) return;
+    left = true;
+    gone();
+  };
   let session: ChatSession | null = null;
   let entries: readonly TranscriptEntry[] | null = null;
   let draft: HeldDraft | null = null;
@@ -78,7 +86,14 @@ export function followFerret(
 
   const api = chatReadApi(client);
   const control = startChatRefresh({
-    api: { get: api.get, logPage: api.logPage },
+    api: {
+      get: id =>
+        api.get(id).catch((error: unknown) => {
+          if (error instanceof DaemonCallError && error.status === 404) leave();
+          throw error;
+        }),
+      logPage: api.logPage,
+    },
     ferretId,
     environment,
     intervalMs: FOLLOW_POLL_MS,
@@ -112,6 +127,10 @@ export function followFerret(
   const mine = (payload: { readonly ferret: string }): void => {
     if (payload.ferret === ferretId) control.nudge();
   };
+  const changed = (payload: { readonly ferret: string; readonly gone?: true | undefined }): void => {
+    if (payload.ferret === ferretId && payload.gone === true) leave();
+    else mine(payload);
+  };
   const asked = (payload: { readonly ferret: string }): void => {
     if (payload.ferret !== ferretId) return;
     readAsked();
@@ -119,7 +138,7 @@ export function followFerret(
   };
   const cancels = [
     client.subscribe(MessageSent, mine),
-    client.subscribe(FerretsChanged, mine),
+    client.subscribe(FerretsChanged, changed),
     client.subscribe(QuestionAsked, asked),
     client.subscribe(QuestionAnswered, asked),
   ];

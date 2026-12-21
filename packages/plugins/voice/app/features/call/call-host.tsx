@@ -5,6 +5,7 @@
  */
 import type { BackgroundViewProps } from '@ferretry/app';
 import { useEffect } from 'react';
+import { CallEndedBar } from './call-bar.tsx';
 import type { CallBoard } from './call-board.ts';
 import type { SessionInjections } from './session-defaults.ts';
 import { useCall } from './use-call.ts';
@@ -19,7 +20,10 @@ export interface CallHostProps {
 export function CallHost({ board, daemon, session }: CallHostProps) {
   useEffect(() => board.hold(daemon), [board, daemon]);
   const live = useCall(board, b => b?.live());
-  if (live === undefined || live.daemon !== daemon) return null;
+  const ended = useCall(board, b => b?.ended());
+  if (live === undefined)
+    return ended?.daemon === daemon ? <CallEndedBar board={board} call={ended} key={ended.ferretId} /> : null;
+  if (live.daemon !== daemon) return null;
   return <VoiceCall board={board} call={live} key={live.ferretId} {...(session === undefined ? {} : { session })} />;
 }
 

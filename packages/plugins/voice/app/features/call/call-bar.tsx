@@ -5,12 +5,13 @@
  */
 import { useOptionalRouter, useScreenHref } from '@ferretry/app';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
-import { AudioLines, Mic, MicOff, PhoneOff } from 'lucide-react';
+import { AudioLines, Mic, MicOff, PhoneOff, X } from 'lucide-react';
 import { useReadAloudController } from '../../hooks/use-read-aloud.ts';
 import { useVoiceMode, type VoiceModeState } from '../../lib/voice-mode/voice-mode-store.ts';
 import { Button } from '../../shell-voice.ts';
 import { useLockMark } from '../speaker-lock/lock-mark.tsx';
 import type { CallBoard, LiveCall } from './call-board.ts';
+import { useCall } from './use-call.ts';
 import './call.css';
 
 /** One short word for what the call is doing. A question or a paused microphone says to come back. */
@@ -73,6 +74,33 @@ export function CallBar({ board, call }: { readonly board: CallBoard; readonly c
         variant="ghost"
       >
         <PhoneOff aria-hidden="true" size={18} />
+      </Button>
+    </section>
+  );
+}
+
+/** A call that ended by itself: why, until dismissed. Not drawn while that chat's composer is on screen saying the same. */
+export function CallEndedBar({ board, call }: { readonly board: CallBoard; readonly call: LiveCall }) {
+  const { ferretId } = call;
+  const { notice } = useVoiceMode(board.voiceMode, ferretId);
+  const view = useCall(board, b => b?.view(ferretId));
+  if (notice === null || view !== undefined) return null;
+  const name = displayCallsign(ferretId);
+  return (
+    <section aria-label={`Voice call with ${name} ended`} className="fy-call-bar" data-call-ended={ferretId}>
+      <p className="fy-call-bar__why" role="alert">
+        <span className="fy-call-bar__name">{name}</span> {notice}
+      </p>
+      <Button
+        aria-label="Dismiss"
+        className="fy-call-bar__key"
+        data-call-ended-dismiss=""
+        onClick={() => board.voiceMode.dismiss(ferretId)}
+        size="sm"
+        type="button"
+        variant="ghost"
+      >
+        <X aria-hidden="true" size={18} />
       </Button>
     </section>
   );

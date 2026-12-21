@@ -17,6 +17,7 @@ import {
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { VoiceModeSession } from '../../components/voice-mode-panel.tsx';
+import { useReadAloudController } from '../../hooks/use-read-aloud.ts';
 import { useBackgroundVoice } from '../../lib/voice-mode/background.ts';
 import { useVoiceMode } from '../../lib/voice-mode/voice-mode-store.ts';
 import { CallBar } from './call-bar.tsx';
@@ -38,6 +39,8 @@ function CallReader({ board, ferretId, chat }: CallReaderProps) {
   return null;
 }
 
+export const FERRET_GONE_SENTENCE = 'This ferret is gone, so the call ended.';
+
 export interface VoiceCallProps {
   readonly board: CallBoard;
   readonly call: LiveCall;
@@ -57,7 +60,16 @@ export function VoiceCall({ board, call, session }: VoiceCallProps) {
     ? provided.follow
     : undefined;
   const [chat, setChat] = useState<ConversationAboveComposerProps | undefined>(undefined);
-  useEffect(() => follow?.(ferretId, setChat), [follow, ferretId]);
+  const reader = useReadAloudController();
+  useEffect(
+    () =>
+      follow?.(ferretId, setChat, () => {
+        // Removed or no longer found: the call ends fully (stream and microphone), and says why.
+        reader.stop('automatic');
+        store.end(ferretId, FERRET_GONE_SENTENCE);
+      }),
+    [follow, ferretId, reader, store],
+  );
   // Said at once, before the first reading lands, so the chat's own panel never reads the same replies beside the host.
   const reads = follow !== undefined;
   useLayoutEffect(() => {
