@@ -117,3 +117,18 @@ describe('the agents an SSH key account’s daemon left behind', () => {
     expect(warned).toEqual(['accounts: agents left by an earlier run could not be swept']);
   });
 });
+
+test('a restart ends per-grant agents too, so a forgotten grant cannot survive a later stop or archive', async () => {
+  const args = `/usr/bin/ssh-agent -d -a ${FOLDER}/sg-Ab12Cd/agent.sock -t 28800`;
+  expect(ownAgentKey(args, FOLDER)).toBe('sg-Ab12Cd/agent');
+  const t = table([agent(100, { args }), agent(101, { args, uid: 999 })]);
+  expect((await run(t)).ended).toBe(1);
+  expect(t.terminated).toEqual([100]);
+  for (const other of [
+    args.replace('28800', '28801'),
+    args.replace('/sg-Ab12Cd/', '/../sg-Ab12Cd/'),
+    args.replace(' -t 28800', ''),
+    `${args} extra`,
+  ])
+    expect(ownAgentKey(other, FOLDER)).toBeUndefined();
+});
