@@ -214,6 +214,40 @@ describe('a quick done is recorded while a dependency or a PR holds it, and fini
     expect(store.cards.get('F2')?.work.stage).toBe('done');
   });
 
+  it('should warn and never fail the write that asked when the neighbours cannot be read', async () => {
+    const { store, board, ports } = workWorld([blocker(), recorded(working())]);
+    store.neighbourhood = async () => {
+      throw new Error('the store is away');
+    };
+    const settled = built();
+
+    await board.afterWrite({ kind: 'daemon' }, settled, [PROJECT]);
+
+    expect(ports.warnings.join(' ')).toContain('could not finish the recorded done');
+  });
+
+  it('should leave a recorded done on an archived board where it is', async () => {
+    const { store, board } = workWorld([built(), recorded(working())], { archived: async () => 'archived' });
+
+    await board.afterWrite({ kind: 'daemon' }, built(), [PROJECT]);
+
+    expect(store.cards.get('F2')?.work.stage).toBe('work');
+  });
+
+  it('should leave a card that vanished between the read and the write', async () => {
+    const { store, board } = workWorld([built(), recorded(working())]);
+    const read = store.neighbourhood.bind(store);
+    store.neighbourhood = async id => {
+      const around = await read(id);
+      store.cards.delete('F2');
+      return around;
+    };
+
+    await board.afterWrite({ kind: 'daemon' }, built(), [PROJECT]);
+
+    expect(store.cards.has('F2')).toBe(false);
+  });
+
   it('should never fail the write that asked when the finish cannot be made', async () => {
     const { store, board, ports } = workWorld([recorded(working())]);
     store.cards.set('F2', { ...recorded(working()), dependsOn: [{ task: { id: 'F9' }, until: 'build-after' }] });

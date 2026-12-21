@@ -1253,7 +1253,7 @@ export class BoardService {
                 return { task: null, result: null };
               const now = this.ports.clock.now();
               const steps = quickFinish(current, now, watching, await waitingOn(current, this.ports));
-              if (steps === null || steps.length === 0) return { task: null, result: null };
+              if (steps === null) return { task: null, result: null };
               const context = { now, actor: await actorOf({ kind: 'daemon' }, this.ports.names) };
               let next = current;
               for (const step of steps)
