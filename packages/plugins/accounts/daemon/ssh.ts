@@ -6,30 +6,25 @@
  */
 import type { LaunchPartSource } from '@ferretry/core-ferrets/contract';
 import { ApiError } from '@ferretry/kernel/contract';
-import { milliseconds } from '@ferretry/std';
 import { AUDIT } from '../contract/policy.ts';
-import { type HostKey, hostKeyOfScanLine } from '../contract/routes/index.ts';
 import type { SshAgentPolicy, SshAgentPrograms } from '../contract/ssh-agents.ts';
 import type { AccountsContext } from './accounts.ts';
 import { psAgentProcesses } from './adapters/agent-processes.ts';
 import { rootRunFolder, rootSshShimFolder } from './adapters/run-folder.ts';
+import { sshKeyTools } from './adapters/ssh-tools.ts';
 import type { AccountDefaults } from './lib/account-defaults.ts';
 import type { AccountVault } from './lib/account-vault.ts';
 import type { LoginDirectory } from './lib/logins.ts';
 import { programLocator } from './lib/program-locator.ts';
 import { SignInApprovalAsks } from './lib/sign-in-approval/asks.ts';
 import { AgentSupervisor } from './lib/ssh-agents/agents.ts';
-import { generateEd25519 } from './lib/ssh-agents/openssh.ts';
 import { sweepLeftoverAgents } from './lib/ssh-agents/sweep.ts';
 import { SshGrantAsksAdapter } from './lib/ssh-keys/asks.ts';
 import { SshGrants } from './lib/ssh-keys/grants.ts';
-import { SshKeyService, type SshKeyTools, sshAgentKey } from './lib/ssh-keys/service.ts';
+import { SshKeyService, sshAgentKey } from './lib/ssh-keys/service.ts';
 import { installSshShim, sshShimLaunchParts } from './lib/ssh-keys/shim.ts';
 import { SshUse } from './lib/ssh-keys/use.ts';
 import { sshKeyRoutes } from './routes/ssh-keys.ts';
-
-/** How long one `ssh-keygen` or `ssh-keyscan` may take. */
-const TOOL_TIMEOUT_MS = 10_000;
 
 const POLICY: SshAgentPolicy = {
   label: 'accounts',
@@ -76,37 +71,7 @@ export function buildSsh(
     run: async () => void (await sweepLeftovers()),
   });
 
-  const tools: SshKeyTools = {
-    generate: comment => generateEd25519(comment),
-    publicKeyOf: async privateKey => {
-      // The key goes in on stdin; `/dev/stdin` is the pipe, never a file. A key with a passphrase fails here (empty passphrase tried).
-      const run = await kernel.spawn
-        .run((await keygen()).program, ['-y', '-P', '', '-f', '/dev/stdin'], {
-          sealed: true,
-          stdin: privateKey,
-          timeout: milliseconds(TOOL_TIMEOUT_MS),
-        })
-        .catch(() => undefined);
-      const line = run?.exitCode === 0 ? run.stdout.trim().split('\n')[0] : undefined;
-      return line !== undefined && /^[a-z0-9@.-]+ [A-Za-z0-9+/]+={0,2}(?: .*)?$/u.test(line) ? line : undefined;
-    },
-    scan: async (host, port) => {
-      const run = await kernel.spawn
-        .run(
-          (await keyscan()).program,
-          ['-T', '5', '-t', 'ed25519,ecdsa,rsa', ...(port === undefined ? [] : ['-p', String(port)]), '--', host],
-          { sealed: true, timeout: milliseconds(TOOL_TIMEOUT_MS) },
-        )
-        .catch(() => undefined);
-      const keys: HostKey[] = [];
-      for (const line of (run?.stdout ?? '').split('\n')) {
-        const key = hostKeyOfScanLine(line);
-        if (key !== undefined && !keys.some(each => each.type === key.type)) keys.push(key);
-      }
-      if (keys.length === 0) throw new Error(`${host} showed no host key (is it reachable on that port?)`);
-      return keys;
-    },
-  };
+  const tools = sshKeyTools(kernel.spawn, { keygen, keyscan });
 
   const keys = new SshKeyService({
     accounts: parts.logins.accounts,

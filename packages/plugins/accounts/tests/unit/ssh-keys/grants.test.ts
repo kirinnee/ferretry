@@ -1,0 +1,120 @@
+import { describe, expect, test } from 'bun:test';
+import { SSH_GRANT_CAP_MS, type SshGrantAsksPort, SshGrants } from '../../../daemon/lib/ssh-keys/grants.ts';
+
+/** Asks as the grants see it: cards with a revision, closed by the owner's answer or by a stop. */
+function fakeAsks(options: { refuse?: boolean } = {}) {
+  const open = new Map<string, number>();
+  const closed: string[] = [];
+  const raised: string[] = [];
+  let next = 0;
+  const asks: SshGrantAsksPort = {
+    raise: async (_ferret, card) => {
+      if (options.refuse === true) return { ok: false, message: 'asks is off' };
+      raised.push(`${card.subject}|${card.context}`);
+      const id = `ask-${String(next++)}`;
+      open.set(id, 1);
+      return { ok: true, id };
+    },
+    close: async (id, reason) => {
+      closed.push(`${id}:${reason}`);
+      open.delete(id);
+    },
+    closeIfRevision: async (id, revision) => {
+      if (open.get(id) !== revision) return false;
+      open.delete(id);
+      return true;
+    },
+    read: async id => (open.has(id) ? { revision: open.get(id) as number, raisedAt: `t${id}` } : undefined),
+  };
+  return { asks, open, closed, raised };
+}
+
+const need = { ferret: 'ferret-a', account: 'DEPLOY', server: 'ss_00000001', target: 'deploy@box' };
+
+describe('the Ask-first yes for an SSH key', () => {
+  test('the first ask raises one card that names the target and never the account; a repeat finds the same card', async () => {
+    const f = fakeAsks();
+    const grants = new SshGrants({ asks: f.asks, nowMs: () => 0 });
+    const first = await grants.need(need);
+    const again = await grants.need(need);
+    expect(first).toEqual({ kind: 'asked', ask: 'ask-0' });
+    expect(again).toEqual({ kind: 'asked', ask: 'ask-0' });
+    expect(f.raised).toHaveLength(1);
+    expect(f.raised[0]).toContain('deploy@box');
+    expect(f.raised[0]).not.toContain('DEPLOY');
+    expect((await Promise.all([grants.need(need), grants.need(need)])).every(v => v.kind === 'asked')).toBe(true);
+  });
+
+  test('a yes to the card the owner saw lets that ferret use that server until the cap, and no other', async () => {
+    const f = fakeAsks();
+    let now = 0;
+    const grants = new SshGrants({ asks: f.asks, nowMs: () => now });
+    await grants.need(need);
+    const [card] = await grants.cards();
+    expect(card).toMatchObject({ ask: 'ask-0', ferret: 'ferret-a', target: 'deploy@box', revision: 1 });
+    expect(await grants.answer('ask-0', 1, true)).toBe('granted');
+    expect(await grants.need(need)).toEqual({ kind: 'clear' });
+    expect(await grants.need({ ...need, ferret: 'ferret-b' })).toMatchObject({ kind: 'asked' });
+    expect(await grants.need({ ...need, server: 'ss_00000002' })).toMatchObject({ kind: 'asked' });
+    now = SSH_GRANT_CAP_MS + 1;
+    expect(await grants.need(need)).toMatchObject({ kind: 'asked' });
+  });
+
+  test('a no grants nothing; a card the owner did not see, one edited since, or none at all, grants nothing', async () => {
+    const f = fakeAsks();
+    const grants = new SshGrants({ asks: f.asks, nowMs: () => 0 });
+    await grants.need(need);
+    expect(await grants.answer('ask-0', 1, false)).toBe('declined');
+    expect(await grants.need(need)).toMatchObject({ kind: 'asked', ask: 'ask-1' });
+    expect(await grants.answer('ask-1', 7, true)).toBe('changed');
+    expect(await grants.answer('ask-9', 1, true)).toBe('no-card');
+    f.open.delete('ask-1');
+    expect(await grants.answer('ask-1', 1, true)).toBe('no-card');
+    expect(await grants.cards()).toEqual([]);
+  });
+
+  test('a ferret that stops takes its yes and its card with it', async () => {
+    const f = fakeAsks();
+    const grants = new SshGrants({ asks: f.asks, nowMs: () => 0 });
+    await grants.need(need);
+    await grants.need({ ...need, ferret: 'ferret-b' });
+    await grants.answer('ask-1', 1, true);
+    await grants.ferretEnded('ferret-a');
+    await grants.ferretEnded('ferret-b');
+    expect(f.closed).toEqual(['ask-0:source-gone']);
+    expect(await grants.need(need)).toMatchObject({ kind: 'asked' });
+    expect(await grants.need({ ...need, ferret: 'ferret-b' })).toMatchObject({ kind: 'asked' });
+  });
+
+  test('an answer that was in flight when the ferret stopped grants nothing, and a raise that was in flight is taken down', async () => {
+    const f = fakeAsks();
+    const grants = new SshGrants({ asks: f.asks, nowMs: () => 0 });
+    await grants.need(need);
+    const slow = f.asks.closeIfRevision;
+    f.asks.closeIfRevision = async (...args) => {
+      const consumed = await slow(...args);
+      await grants.ferretEnded('ferret-a');
+      return consumed;
+    };
+    expect(await grants.answer('ask-0', 1, true)).toBe('no-card');
+    expect(await grants.need(need)).toMatchObject({ kind: 'asked' });
+    const raising = fakeAsks();
+    const late = new SshGrants({ asks: raising.asks, nowMs: () => 0 });
+    const slowRaise = raising.asks.raise;
+    raising.asks.raise = async (...args) => {
+      const made = await slowRaise(...args);
+      await late.ferretEnded('ferret-a');
+      return made;
+    };
+    expect(await late.need(need)).toEqual({
+      kind: 'unavailable',
+      message: 'The ferret stopped, so nothing was asked.',
+    });
+    expect(raising.closed).toEqual(['ask-0:source-gone']);
+  });
+
+  test('an Asks that cannot raise says so and nothing is granted', async () => {
+    const grants = new SshGrants({ asks: fakeAsks({ refuse: true }).asks, nowMs: () => 0 });
+    expect(await grants.need(need)).toEqual({ kind: 'unavailable', message: 'asks is off' });
+  });
+});
