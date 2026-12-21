@@ -42,11 +42,7 @@ const trainStatus = (over: Record<string, unknown> = {}) =>
   status({ id: 21, context: 'Train CI', description: 'train green', ...over });
 const base = (): Fixture => ({
   pulls: [pull],
-  statuses: [
-    status({ id: 10, state: 'pending', description: 'full set not run on this commit' }),
-    status(),
-    trainStatus(),
-  ],
+  statuses: [status({ id: 10, state: 'pending', description: 'full set not run on this commit' }), status()],
   run: { path: '.github/workflows/ci.yaml', event: 'pull_request', head_sha: head, conclusion: 'success' },
   failing: [],
   tree,
@@ -194,7 +190,7 @@ try {
   const shallowYes = decide(
     mutate(f => {
       f.pulls = [{ ...pull, merge_commit_sha: realSha, head: { ...pull.head, sha: realHead } }];
-      f.statuses = [status({ description: `passed; tree ${realTree}` }), trainStatus()];
+      f.statuses = [status({ description: `passed; tree ${realTree}` })];
       f.run = { ...(f.run as object), head_sha: realHead };
       f.env = {
         GITHUB_SHA: realSha,
@@ -207,15 +203,19 @@ try {
   );
   assert.equal(shallowYes.proved, 'true', shallowYes.stdout);
   assert.equal(shallowYes.proof, runUrl);
-  // Each context's newest status wins by id, whichever order the API lists them in.
+  // Full CI's newest status wins by id, whichever order the API lists them in.
   assert.equal(decide(mutate(f => (f.statuses = [...(f.statuses as unknown[])].reverse()))).proved, 'true');
   assert.equal(
     decide(mutate(f => (f.statuses = [trainStatus({ id: 30 }), status(), trainStatus({ id: 21, state: 'failure' })])))
       .proved,
     'true',
   );
-  // An open pull request that also holds the commit does not count against the merged train.
+  // An open pull request or an earlier merged member associated with the commit is not its landing.
   assert.equal(decide(mutate(f => (f.pulls = [pull, { ...pull, number: 9, merged_at: null }]))).proved, 'true');
+  assert.equal(
+    decide(mutate(f => (f.pulls = [pull, { ...pull, number: 9, merge_commit_sha: 'd'.repeat(40) }]))).proved,
+    'true',
+  );
 
   const no = (name: string, fixture: Fixture, reason: RegExp) => {
     const got = decide(fixture);
@@ -332,7 +332,7 @@ try {
   no(
     'c an associated commit that is not the landing commit',
     mutate(f => (f.pulls = [{ ...pull, merge_commit_sha: 'c'.repeat(40) }])),
-    /is not the merge commit of pull request #7/,
+    /belongs to 0 pull requests/,
   );
   // GitHub reports merge_commit_sha == push SHA for squash/rebase too; raw parents must reject those landings.
   for (const method of ['squash', 'rebase']) {
@@ -375,14 +375,14 @@ try {
   no(
     'c no merge commit sha',
     mutate(f => (f.pulls = [{ ...pull, merge_commit_sha: null }])),
-    /is not the merge commit/,
+    /belongs to 0 pull requests/,
   );
   no(
     'c not json',
     mutate(f => (f.pulls = 'oops')),
     /belongs to|could not be read/,
   );
-  // d. both newest statuses must be green, bot-authored, and cite the same run.
+  // d. the newest Full CI must be green, bot-authored, and name the push's tree.
   no(
     'd api error',
     mutate(f => f.failing.push('statuses')),
@@ -458,40 +458,25 @@ try {
     mutate(f => (f.statuses = [status({ description: `passed; tree ${'2'.repeat(40)}` })])),
     /tested tree 2{40} but this push is tree 1{40}/,
   );
-  no(
-    'd a red Train CI beside a green Full CI',
-    mutate(f => (f.statuses = [status(), status({ id: 21, context: 'Train CI', state: 'failure' })])),
-    /Train CI status on b{40} is 'failure'/,
-  );
-  no(
-    'd a pending Train CI',
-    mutate(f => (f.statuses = [status(), status({ id: 21, context: 'Train CI', state: 'pending' })])),
-    /Train CI status on b{40} is 'pending'/,
-  );
-  no(
-    'd missing Train CI',
-    mutate(f => (f.statuses = [status()])),
-    /has no Train CI status/,
-  );
-  for (const creator of [{ login: 'someone' }, null]) {
-    no(
-      'd untrusted Train CI creator',
-      mutate(f => (f.statuses = [status(), trainStatus({ creator })])),
-      /Train CI status .* was posted by .* not github-actions/,
-    );
-  }
-  for (const target of [`https://github.com/${repo}/actions/runs/4243`, null]) {
-    no(
-      'd Train CI cites another run or no run',
-      mutate(f => (f.statuses = [status(), trainStatus({ target_url: target })])),
-      /Train CI status target .* differs from Full CI target/,
-    );
+  // Train CI is not part of the proof, whether absent (the base fixture), stale or unrelated.
+  for (const extra of [
+    trainStatus(),
+    ...['failure', 'pending', 'error'].map(state => trainStatus({ state })),
+    trainStatus({ creator: { login: 'someone' } }),
+    trainStatus({ creator: null }),
+    trainStatus({ target_url: `https://github.com/${repo}/actions/runs/4243` }),
+    trainStatus({ target_url: null }),
+  ]) {
+    const got = decide(mutate(f => (f.statuses = [status(), extra])));
+    assert.equal(got.code, 0);
+    assert.equal(got.proved, 'true', 'only Full CI and its successful run prove the tree');
+    assert.equal(got.proof, runUrl);
   }
   for (const state of ['failure', 'pending', 'error']) {
     no(
-      `d older Train CI green, newer ${state}`,
-      mutate(f => (f.statuses = [trainStatus({ id: 30, state }), status(), trainStatus()])),
-      new RegExp(`Train CI status .* is '${state}', not success`),
+      `d green Train CI cannot rescue Full CI ${state}`,
+      mutate(f => (f.statuses = [status({ state }), trainStatus()])),
+      new RegExp(`Full CI status .* is '${state}', not success`),
     );
   }
   // e. the status must point at a successful pull_request run of ci.yaml on that head.

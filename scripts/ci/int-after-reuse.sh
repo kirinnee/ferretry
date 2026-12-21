@@ -18,8 +18,7 @@ set -euo pipefail
 #   b. T = the tree of this push's commit;
 #   c. the commit is the merge commit of exactly one pull request merged into the base, from a branch of THIS repository
 #      named `train/...`, with exactly two parents and that PR's head as its second parent; H = its head SHA;
-#   d. the newest `Full CI` and `Train CI` statuses on H are success, from github-actions[bot], and cite the same run;
-#      the Full CI description names tree T;
+#   d. the newest `Full CI` status on H is success, from github-actions[bot], and its description names tree T;
 #   e. the `Full CI` status points at a run of THIS repository of .github/workflows/ci.yaml, event pull_request, on head H,
 #      whose conclusion is success.
 #
@@ -60,10 +59,10 @@ tree="$(git rev-parse "${sha}^{tree}" 2>/dev/null)" || no "cannot read the tree 
 [[ ${tree} =~ ${hex40} ]] || no "the tree of ${sha} ('${tree}') is not a 40-hex object"
 say "- b. tree of ${sha}: ${tree}"
 
-# c. The merged train. Exactly one pull request merged into the base claims this commit, it is a train branch of this
-# repository, and this commit is ITS merge commit (not merely a commit its head contains).
+# c. The merged train. Exactly one pull request merged into the base names this commit as ITS merge commit, and it is a
+# train branch of this repository. Associated member PRs whose heads merely contain this commit are not its landing.
 pulls="$(gh api "repos/${repo}/commits/${sha}/pulls")" || no "API error listing the pull requests of ${sha}"
-merged="$(jq -c --arg base "${base}" '[.[] | select(.merged_at != null and .base.ref == $base)]' <<<"${pulls}" 2>/dev/null)" ||
+merged="$(jq -c --arg base "${base}" --arg sha "${sha}" '[.[] | select(.merged_at != null and .base.ref == $base and .merge_commit_sha == $sha)]' <<<"${pulls}" 2>/dev/null)" ||
   no "the pull requests of ${sha} could not be read"
 count="$(jq 'length' <<<"${merged}")"
 [[ ${count} == 1 ]] || no "${sha} belongs to ${count} pull requests merged into ${base}, not exactly one"
@@ -86,8 +85,8 @@ mapfile -t parents < <(sed -n '1,/^$/s/^parent //p' <<<"${commit}")
 [[ ${parents[1]} == "${head}" ]] || no "${sha} second parent '${parents[1]}' is not train head ${head}"
 say "- c. train pull request #${number} (${head_ref}) merged into ${base} at ${sha}, head ${head}: ok"
 
-# d. The newest Full CI status on that head. `id` only grows, so the newest is the greatest id whatever order the API lists in;
-# both contexts must exist and agree, distinguishing a cutter train from a manually labelled train-named PR.
+# d. The newest Full CI status on that head. `id` only grows, so the newest is the greatest id whatever order the API lists in.
+# Tree-train roots do not post Train CI: the same-tree Full CI and its successful run are the proof.
 statuses="$(gh api "repos/${repo}/commits/${head}/statuses?per_page=100")" || no "API error listing the statuses of ${head}"
 status="$(jq -c '[.[] | select(.context == "Full CI")] | if length == 0 then empty else max_by(.id) end' <<<"${statuses}" 2>/dev/null)" ||
   no "the statuses of ${head} could not be read"
@@ -104,16 +103,7 @@ if [[ ${description} =~ \;\ tree\ ([0-9a-f]{40})$ ]]; then
 fi
 [[ -n ${proved_tree} ]] || no "the Full CI status on ${head} names no tested tree ('${description}')"
 [[ ${proved_tree} == "${tree}" ]] || no "the train tested tree ${proved_tree} but this push is tree ${tree}"
-train_status="$(jq -c '[.[] | select(.context == "Train CI")] | if length == 0 then empty else max_by(.id) end' <<<"${statuses}" 2>/dev/null)" ||
-  no "the Train CI status of ${head} could not be read"
-[[ -n ${train_status} ]] || no "${head} has no Train CI status"
-train_state="$(jq -r '.state // empty' <<<"${train_status}")"
-train_creator="$(jq -r '.creator.login // empty' <<<"${train_status}")"
-train_target="$(jq -r '.target_url // empty' <<<"${train_status}")"
-[[ ${train_state} == success ]] || no "the newest Train CI status on ${head} is '${train_state}', not success"
-[[ ${train_creator} == 'github-actions[bot]' ]] || no "the newest Train CI status on ${head} was posted by '${train_creator}', not github-actions[bot]"
-[[ ${train_target} == "${target}" ]] || no "the newest Train CI status target '${train_target}' differs from Full CI target '${target}'"
-say "- d. newest Full CI and Train CI on ${head} are success from github-actions[bot] for the same run; Full CI names tree ${tree}: ok"
+say "- d. newest Full CI on ${head} is success from github-actions[bot] and names tree ${tree}: ok"
 
 # e. That status must be this repository's own pull_request run of ci.yaml on that head, and it must have passed: a status is
 # only a claim, the run is the evidence.
