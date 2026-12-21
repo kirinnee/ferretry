@@ -150,6 +150,9 @@ function world(harnessName = 'codex') {
     broken: () => {
       broken = true;
     },
+    identity: (value: string | undefined) => {
+      identity = value;
+    },
     noIdentity: () => {
       identity = undefined;
     },
@@ -432,6 +435,66 @@ test('a hung process observation leaves the admitted row prepared after one seco
     expect((await w.store.get('invented-send'))?.attempts.at(-1)?.phase).toBe('prepared');
     expect(w.requests).toEqual([]);
     expect(w.resumed).toEqual([]);
+  } finally {
+    c.dispose();
+  }
+});
+
+for (const remote of [false, true])
+  test(`a prepared send after fifteen seconds of host loss returns locally only, remote=${remote}`, async () => {
+    const w = world();
+    if (remote) w.remote();
+    w.noIdentity();
+    const c = w.create();
+    try {
+      await c.offer(w.id, w.row('invented-held-first'));
+      await c.offer(w.id, w.row('invented-held-second'));
+      w.linked(false);
+      c.changed(w.id);
+      await w.clock.advance(0);
+      await flush();
+      await w.clock.advance(14999);
+      await flush();
+      expect(w.rows.map(row => row.owner)).toEqual(['tail', 'tail']);
+      expect(w.resumed).toEqual([]);
+      await w.clock.advance(1001);
+      await flush();
+      if (remote) {
+        expect(w.rows.map(row => row.owner)).toEqual(['tail', 'tail']);
+        expect(w.resumed).toEqual([]);
+      } else {
+        expect(w.rows.map(row => row.owner)).toEqual(['mailbox', 'mailbox']);
+        expect(w.resumed).toEqual(['invented-held-first', 'invented-held-second']);
+      }
+      expect(w.requests).toEqual([]);
+    } finally {
+      c.dispose();
+    }
+  });
+
+test('host-down transfer waits for an older unanswered hand; uncertainty releases it without repeating that hand', async () => {
+  const w = world();
+  const c = w.create();
+  try {
+    await c.offer(w.id, w.row('invented-handed'));
+    w.noIdentity();
+    await c.offer(w.id, w.row('invented-prepared'));
+    w.linked(false);
+    c.changed(w.id);
+    await w.clock.advance(0);
+    await flush();
+    await w.clock.advance(16000);
+    await flush();
+    expect(w.rows.map(row => row.owner)).toEqual(['tail', 'tail']);
+    expect(w.resumed).toEqual([]);
+    w.port.settle(w.requests[0]!, { result: 'unknown', reason: 'Invented lost answer.' });
+    await flush();
+    await w.clock.advance(1000);
+    await flush();
+    expect(w.rows[0]?.owner).toBe('tail');
+    expect(w.rows[1]?.owner).toBe('mailbox');
+    expect(w.resumed).toEqual(['invented-prepared']);
+    expect(w.requests).toHaveLength(1);
   } finally {
     c.dispose();
   }
