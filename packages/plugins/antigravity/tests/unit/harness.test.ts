@@ -115,6 +115,8 @@ async function fixture(
     /** An ACP ferret whose private home holds no agy token. */
     signedOut?: boolean;
     signInVersion?: boolean;
+    /** The applied Live replies plugin switch (`streaming` in the kernel inventory). Default: on. */
+    liveReplies?: boolean;
   } = {},
 ) {
   const acp = fakeAcp(options.acp);
@@ -123,6 +125,7 @@ async function fixture(
   const host = await testHost({
     plugins: [harnessOwner, daemon],
     clock: fixedClock('2026-11-28T08:00:00Z'),
+    pluginInventory: () => [{ id: 'streaming', version: '5.0.0', core: false, on: options.liveReplies ?? true }],
     uses: { acp: options.noAcp === true ? undefined : acp.api, runtimes: options.runtimes as never },
     ...(options.binary === null && options.local !== true && options.nowhere !== true
       ? { executables: [FAKE_AGY], searchPath: dirname(FAKE_AGY) }
@@ -752,6 +755,24 @@ describe('Antigravity on one machine sign-in', () => {
       expect(f.harness.turnStop).toEqual({ key: 'Escape', safeWhenIdle: false });
     }
     for (const f of [off, on, kept]) await f.host.stop();
+  });
+  test('Live replies off: a default runtime launches the pane (typed); an explicit protocol still runs ACP; on is unchanged', async () => {
+    const channels: Record<string, 'default' | 'typed' | 'protocol'> = {
+      plain: 'default',
+      normal: 'typed',
+      live: 'protocol',
+    };
+    const runtimes = { channel: async (id: string) => channels[id] };
+    const off = await fixture({ runtimes, liveReplies: false });
+    expect(await off.harness.runnerFor?.('plain')).toBeUndefined();
+    expect(await off.harness.runnerFor?.('other')).toBeUndefined();
+    expect(await off.harness.runnerFor?.('normal')).toBeUndefined();
+    expect(await off.harness.runnerFor?.('live')).toBe('acp');
+    const on = await fixture({ runtimes, liveReplies: true });
+    expect(await on.harness.runnerFor?.('plain')).toBe('acp');
+    expect(await on.harness.runnerFor?.('normal')).toBeUndefined();
+    expect(await on.harness.runnerFor?.('live')).toBe('acp');
+    for (const f of [off, on]) await f.host.stop();
   });
   test('runnerFor reads only the cached channel, without discovery or a Logins roster read', async () => {
     const asked: string[] = [];

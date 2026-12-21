@@ -1623,7 +1623,7 @@ Four things the document follow still leaves, declared:
 > **PARTLY BUILT.** The libraries below (3f-1), the store Worker (3f-2) and the daemon's owner side (3f-4 and 3f-5,
 > [The daemon](#the-daemon-3f-4)) exist, and the daemon reports `registries.links.1`. The Worker is bound behind the
 > hosted relay (3f-3, merged at `f59c89df`; its relay deploy succeeded and `LINK_STORE` is bound). The app makes and manages
-> download links; opening and installing a download link, and a CLI flow, are still separate work. Whether the store answers is a separate operator runtime control (the
+> download links; `/get` opens and installs them through the ordinary review and transaction. A CLI flow remains separate work. Whether the store answers is a separate operator runtime control (the
 > `available` and `serving` switches, [relay-protocol.md](relay-protocol.md#operator-routes-and-the-kill-switches)),
 > not a release. Where a
 > sentence says "the store", it means the link store of [relay-protocol.md](relay-protocol.md), a Worker of its own
@@ -1832,13 +1832,13 @@ Copy plus the system share sheet where supported. A one-time address cannot be r
 
 Sharing › My registries also lists **Your links**: state, kind, version, opens (fetches, not installs), end time and cap.
 Public live addresses are copied only on an explicit press; End now confirms that new opens stop while existing
-copies stay. The list holds no address. Opening and installing download links and their CLI flow remain unbuilt.
+copies stay. The list holds no address. Recipients open download links at `/get`; their CLI flow remains unbuilt.
 The Worker is bound behind the hosted relay (`LINK_STORE` in `packages/plugins/connections/worker/wrangler.hosted.json`);
 the operator `available` and `serving` switches are separate runtime controls that can still turn the store off.
 
 **Built in 3f-4 and left to later slices:**
 
-- Download-link opening and installation; app controls for moving or changing existing public links; CLI flows.
+- App controls for moving or changing existing public links; CLI flows.
 - Preview returns no `matches`, and it needs no summary, so a skill that needs one is `source_refused` at preview.
   `link_kind_unsupported` is unreachable today. A stored link carries the item's name and kind.
 - **A new item whose upload answer never came is never kept**, so its `pending` public link reconciles to `ended`
@@ -1861,6 +1861,45 @@ the operator `available` and `serving` switches are separate runtime controls th
 - **A lapsed "never" link's id can be squatted once its tombstone is purged.** After the tombstone window another
   daemon could upload under the same bundle id and the old URL would then reach that daemon's link. It cannot read or
   forge anything (the key and the signature are the publisher's), so this is an availability gap only.
+
+### Opening a download link (R-share-B)
+
+`/get` is a daemon-less page, paired or not. The early arrival script takes its fragment off the address and history
+before the module graph loads, including a Back arrival. The page keeps a seed only in this tab's memory/sessionStorage,
+for at most ten minutes; pairing receives no seed or credential in its address and returns to this tab's pending link.
+The store host and fingerprint in the link appear first. Peek spends nothing and supplies only store-reported kind/end;
+the publisher label appears before opening only when this browser already joined that fingerprint. No unverified item
+name or file is shown. One automatic peek belongs to the arrival, including route remounts.
+
+Opening is a press. The person first chooses a paired machine, and an authenticated readiness read must answer after
+unlocking it. Ready names this caller's configure scopes; no scope leaves the link unused, and the target picker offers only those scopes. A project-only device is warned that the unknown copy may be an MCP setup requiring machine permission. The press checks readiness again **before** the browser fetches, decrypts and verifies the envelope.
+The exact HTTPS store host must be the one disclosed; credentials and referrers are omitted, redirects refused, with a
+20-second deadline and 3 MiB byte cap. The browser verifies the pinned fingerprint, signature, bundle id, envelope
+sequence, signed lease and exact item. Bad bytes produce no held review or install write.
+
+The seed goes when a successful fetch answers. A store refusal (429 or 503) preserves it and names Retry-After; only a 429 says the link is unused, because a 503 can follow a failure just after it was used; an unknown/lost response may be spent. A verified bundle stays only in the tab's operation owner until the chosen daemon accepts it;
+a delivery failure offers **Send it to the machine again**, without another fetch. A lost fetch response may already
+have spent a once-only link. The daemon receives only the signed bundle and pinned fingerprint, verifies independently,
+and returns an opaque opened id. Session storage then holds only that id, its target machine and deadline, never content
+or fetch credentials. In-app navigation cannot cancel delivery or lose its id; reload/tab-close uses the existing leave warning until delivery settles. Reload continues on that same machine using the id, without contacting the store again.
+
+Held copies belong to their caller, are capped at eight per caller, and end at the earlier of ten minutes and the signed
+lease. A daemon restart forgets them: “The review ended. Ask for a new link.” The ordinary TargetPicker, full review,
+secret mapping, Confirm, passkey and install transaction apply. The review names its deadline from the start, permits an
+explicit older-version choice without re-fetching, and says when the signer is new. The signer chose their own name;
+their short fingerprint accompanies it. Provenance is `source: 'link'`, with publisher, signed owner-side `linkId`, item,
+version and digest. It contains no bundle id, key or token, creates no registry membership/pin/revision, and is excluded
+from registry Find facts. A new linked MCP setup uses the existing stored-and-off machine transaction. A same-item update preserves enabled destinations, names who receives the new version before Confirm, and refuses unknown or changed enablement instead of guessing; public downloads use the same rule.
+
+Expired, used and ended all remain the same `410 link_gone` sentence:
+“This link no longer works. It ended or was already used. Ask for a new one.” Offline and newer-format failures stay
+separate. An already fetched copy survives ending the link; its review deadline still applies.
+
+Declared recipient gaps:
+
+- A same-site window opened from this tab copies its saved seed until expiry; a one-time link still opens only once.
+- Sending the same signed copy after the ten-minute hold starts another review within its signed end; no new timer is added for held bytes, which are dropped on the existing open/read cleanup paths.
+- A browser on the previous hosted release can lose the first arrival, leaving the link unused; roll out the release that knows `/get` before handing out links, then press the original link again after updating.
 
 ## Declared gaps
 
@@ -1939,3 +1978,29 @@ A public list may provide `active()` to follow its configuration. An absent
 method means on; false or a throw means off. Each query hides inactive rows and
 list chips immediately, before disk cleanup. Source membership is checked every
 minute so a list that turns on is read without waiting for the hourly refresh.
+
+## Public download reviews
+
+Registry alone holds the guarded public HTTPS reader. A public list's optional exact-version reader supplies an
+address and a pure parser; Registry downloads at most 2 MiB in 20 seconds, restricted to the compiled-in list
+owner's exact declared hosts on the first address and every redirect, before DNS. A missing or switched-off
+source refuses. **Declared gap: lists from added plugins cannot supply download reviews yet.** Their owner is
+absent from the kernel's compiled-in inventory; this does not grant a plugin-host network capability.
+
+Public downloads enter the ordinary caller-bound, expiring review and install transaction. Applying a live
+review uses its held bytes without downloading again. Removing an install needs no network; a failed update
+read changes nothing. Public origins keep their exact source, immutable revision and digest, with no invented
+publisher. A pasted GitHub branch or tag is resolved once when opened; the review and installation retain that
+full commit even if the name moves later. GitHub skills contain the complete bounded folder, and the review
+names executable files. A branch with a slash needs an address at a commit when its folder cannot be resolved.
+A general HTTPS address must contain one SKILL.md or a supported signed export, never a guessed page.
+A signed export is checked in full and retains its registry provenance; its address is shown as “Fetched from”
+only in the review. A damaged signature never falls back to unsigned content.
+
+Code plugins and trusted-source-only parts cannot enter through a public address, even in a valid signed export;
+use a registry you joined. A public MCP item is one exact ordinary server setup. It is stored switched off, with
+no runtime or profile chosen; a later update preserves where the person already turned it on. Suggestions are
+review text, never silently filled values, and secret placeholders still require the person's explicit mapping.
+
+Declared gap: a container's exact image tag can still be replaced by its owner after review. The review says,
+“The owner of this container can change what this version holds later.” The tag is not an immutable image digest.

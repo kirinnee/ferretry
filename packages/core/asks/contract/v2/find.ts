@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { sha256Hex } from '../snapshot/sha256.ts';
 import { type AskId, AskIdSchema, RaiseKeySchema } from './ids.ts';
 import {
+  ASK_KINDS,
   AskAboutSchema,
   AskKindSchema,
   AskStateSchema,
@@ -38,7 +39,7 @@ export const ASK_SORTS = ['-at', 'at', '-urgency'] as const;
 /** The Find query, for the `ask` entity. */
 export const AskFindQuerySchema = z.strictObject({
   entity: z.literal('ask').default('ask'),
-  type: z.array(AskKindSchema).max(9).optional(),
+  type: z.array(AskKindSchema).max(ASK_KINDS.length).optional(),
   /** Default: `open`. */
   state: z.array(AskStateSchema).max(4).optional(),
   in: AskScopeSchema.optional(),
@@ -47,6 +48,11 @@ export const AskFindQuerySchema = z.strictObject({
    * raiser's (the store reads them per raiser), and the filter is the store's, like a WHERE.
    */
   key: RaiseKeySchema.optional(),
+  /**
+   * Every ask the CALLER raised under a key that starts with this (the same per-raiser reading as `key`): how a producer finds the
+   * requests it made again without knowing their ids, such as the ones that outlived a restart.
+   */
+  keyPrefix: RaiseKeySchema.optional(),
   search: z.string().trim().min(1).max(200).optional(),
   sort: z.enum(ASK_SORTS).default('-at'),
   limit: z.number().int().min(1).max(FIND_MAX_LIMIT).default(FIND_DEFAULT_LIMIT),
@@ -173,7 +179,16 @@ export interface AskVersion {
  */
 export const queryHash = (query: AskFindParsed): string =>
   sha256Hex(
-    JSON.stringify([query.type, query.state, query.in, query.key, query.search, query.sort, query.limit]),
+    JSON.stringify([
+      query.type,
+      query.state,
+      query.in,
+      query.key,
+      query.keyPrefix,
+      query.search,
+      query.sort,
+      query.limit,
+    ]),
   ).slice(0, 16);
 
 /** The keyset a cursor holds: the last row's sort value and id, bound to the query hash (F3). */

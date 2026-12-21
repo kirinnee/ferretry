@@ -17,6 +17,7 @@ const AGENT = { kind: 'agent' } as never;
 function world(state: 'working' | 'stopped', withQueue = true) {
   const log: QueueEvent[] = [];
   const typed: string[] = [];
+  let tailReads = 0;
   const queueTaken: string[] = [];
   let tail: Promise<unknown> = Promise.resolve();
   let seconds = 0;
@@ -38,11 +39,16 @@ function world(state: 'working' | 'stopped', withQueue = true) {
     return await result;
   };
   const ferrets = {
+    tailView: () => {
+      tailReads += 1;
+      throw new Error('the ordinary send must not open a Tail');
+    },
     get: async () => summary(),
     list: async () => [summary()],
     ...(withQueue ? { exclusive } : {}),
     resume: async () => ({ ok: false, error: { reason: 'relaunch refused' } }),
     harness: async () => ({
+      processIdentity: async () => 'invented-running-process',
       observe: async () => ({ ok: true, value: { alive: true, dead: false, promptReady: true, activeWork: false } }),
       deliver: async ({ text }: { text: string }) => {
         typed.push(text);
@@ -85,12 +91,19 @@ function world(state: 'working' | 'stopped', withQueue = true) {
     tail = tail.catch(() => undefined).then(() => held);
     return { release };
   };
-  return { send, typed, queueTaken, hold };
+  return { send, typed, queueTaken, hold, tailReads: () => tailReads };
 }
 
 const later = async (): Promise<void> => await new Promise(resolve => setTimeout(resolve, 20));
 
 describe('a typed send runs on the ferret mutation queue', () => {
+  it('should keep the default composition on the existing send path even when a Tail and process identity are offered', async () => {
+    const { send, typed, tailReads } = world('working');
+    await send.submit(ID, { sendId: 'ordinary-1', message: 'Invented ordinary message.', origin: AGENT });
+    should(typed).eql(['Invented ordinary message.']);
+    should(tailReads()).equal(0);
+  });
+
   it('should type nothing while a stop or resume holds the ferret queue, and type once it lets go', async () => {
     const { send, typed, hold } = world('working');
     const holding = hold();

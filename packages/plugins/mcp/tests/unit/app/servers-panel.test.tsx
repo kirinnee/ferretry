@@ -425,6 +425,15 @@ describe('DOM tests — the mcp-servers panel', () => {
     expect(root.querySelector('[data-mcp-details]')).toBeNull();
   });
 
+  it('draws no screens panel in the details of Ferretry’s own built-in server', async () => {
+    const { root } = await panel({});
+    await click(root, '[data-mcp-details-toggle="ferretry"]');
+    expect(root.querySelector('[data-mcp-details="ferretry"]')).not.toBeNull();
+    expect(root.querySelector('[data-context-mcp="ferretry"] [data-mcp-screens]')).toBeNull();
+    await click(root, '[data-mcp-details-toggle="notion"]');
+    expect(root.querySelector('[data-context-mcp="notion"] [data-mcp-screens]')).not.toBeNull();
+  });
+
   it('checks a server as this ferret reaches it, and lists the tools it answered with', async () => {
     const calls: Call[] = [];
     const { root } = await panel({ [CHECK]: checked() }, calls);

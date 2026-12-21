@@ -555,6 +555,8 @@ export interface RunnerLook {
  * secret the person pasted there is in it. It must never be logged, stored or journalled by a caller.
  */
 export interface RunnerPaneObservation {
+  /** Positive whole-queue fact from this same readable frame or the runner's own queue; absent is unknown. */
+  readonly queueEmpty?: boolean;
   readonly alive: boolean;
   /** The pane exists but its process is gone: a shell that outlived its agent. */
   readonly dead: boolean;

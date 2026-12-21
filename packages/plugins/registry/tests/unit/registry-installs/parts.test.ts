@@ -6,6 +6,7 @@ import type { RegistryProvenance } from '../../../contract/wire/registry-install
 
 const target = { scope: 'project', projectRoot: '/project', harness: 'claude' } as const;
 const provenance: RegistryProvenance = {
+  source: 'registry',
   publisher: `fy_daemon_${'A'.repeat(43)}`,
   publisherName: 'Publisher',
   registryId: `cat_${'B'.repeat(22)}`,
@@ -37,6 +38,7 @@ function fixture() {
             review: [],
             warnings: [],
             placeholders: [],
+            ...(failures.has('trusted') ? { trustedSourceOnly: true } : {}),
           },
           apply: async () => {
             log.push(`apply:${id}`);
@@ -80,6 +82,25 @@ function fixture() {
 }
 
 describe('atomic package parts', () => {
+  test('a part that becomes trusted-only at apply is refused before the first write through the public door', async () => {
+    const { subject, failures, state, log } = fixture();
+    const plan = await subject.preview([part('program'), part('skill')], target);
+    failures.add('trusted');
+    await expect(
+      subject.install(
+        plan,
+        {},
+        provenance,
+        undefined,
+        async () => {
+          throw new Error('must not persist');
+        },
+        true,
+      ),
+    ).rejects.toThrow('a registry you joined');
+    expect(state.size).toBe(0);
+    expect(log.some(line => line.startsWith('apply:'))).toBe(false);
+  });
   test('prepares every part before writing and records both receipts as one install', async () => {
     // Arrange
     const { subject, state, log } = fixture();

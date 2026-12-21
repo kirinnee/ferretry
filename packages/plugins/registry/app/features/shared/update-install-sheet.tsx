@@ -1,3 +1,4 @@
+import { provenanceVersion } from '../../../contract/wire/provenance-words.ts';
 /**
  * Update an install, or move it to another version the publisher offers (&B131 B4).
  *
@@ -83,7 +84,7 @@ function UpdateLanded({ landed, onDone }: { readonly landed: RegistryInstalled; 
       <section className="flex min-w-0 flex-col gap-xs" role="status" data-registry-installed="">
         <p className="m-0 flex items-start gap-2 break-words text-cell font-semibold text-ok">
           <CircleCheck size={16} aria-hidden="true" className="mt-0.5 shrink-0" />
-          {revealHidden(landed.install.provenance.name)} · version {landed.install.provenance.version}
+          {revealHidden(landed.install.provenance.name)} · version {provenanceVersion(landed.install.provenance)}
         </p>
         <p className="m-0 break-all text-cell text-fg" data-registry-destination="">
           Put into {landed.install.destination}

@@ -40,6 +40,8 @@ export interface AsksStorePort {
   keyed(raiser: string, raiseKey: string): Promise<AskDb | undefined>;
   rows<Row>(plan: Plan): Promise<readonly Row[]>;
   one<Row>(plan: Plan): Promise<Row | undefined>;
+  /** Several point reads in ONE transaction on the worker: the rows of one moment, in the order asked (see {@link AsksStorePort.ask}). */
+  together(plans: readonly Plan[]): Promise<readonly (readonly unknown[])[]>;
   commit(mutation: Mutation): Promise<DbResult<MutationAnswer>>;
   /** One short transaction of the search index's job (statements only, no request ledger entry worth keeping); a failure throws `unavailable`. */
   writeIndex(statements: readonly { readonly sql: string; readonly params: readonly unknown[] }[]): Promise<void>;

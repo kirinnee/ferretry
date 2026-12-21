@@ -23,6 +23,11 @@ export const RoundRoleSchema = z.strictObject({
   task: CardIdSchema,
   ferret: z.string().min(1),
   project: z.string().min(1),
+  /**
+   * `false` when the ferret belongs to a round that has CLOSED (a reviewer still winding down): it still holds its place, but it no longer fills the
+   * run's reservation for the places its NEXT round will launch. Absent: its round is the open one.
+   */
+  open: z.boolean().optional(),
 });
 export type RoundRole = z.infer<typeof RoundRoleSchema>;
 

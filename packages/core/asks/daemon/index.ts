@@ -14,9 +14,22 @@ import { milliseconds } from '@ferretry/std';
 import { AgendaContext, AskDeliveries } from '../contract/index.ts';
 import { agendaContext } from './adapters/agenda-context.ts';
 import manifest from '../manifest.ts';
-import { AskAnsweredV2, AskArchivedV2, AsksChangedV2, AsksDbFile } from '../contract/v2/index.ts';
+import {
+  type AskId,
+  AskAnsweredV2,
+  AskArchivedV2,
+  AsksChangedV2,
+  AsksDbFile,
+  TopicActivity,
+} from '../contract/v2/index.ts';
 import { OutboxDrainer } from './lib/drainer.ts';
 import { asksArchivable } from './lib/retention/index.ts';
+import { withTopics } from './lib/retention/topics-archivable.ts';
+import { RequestsService } from './lib/requests/service.ts';
+import { TopicFieldsService } from './lib/topics/fields.ts';
+import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
+import { requestRoutes } from './lib/routes/request-routes.ts';
+import { topicRoutes } from './lib/routes/topic-routes.ts';
 import { AsksService } from './lib/service.ts';
 import { AsksStore } from './adapters/store/asks-store.ts';
 import { lazyDb } from './adapters/store/lazy-db.ts';
@@ -34,6 +47,8 @@ const SNOOZE_WAKE_MS = 30_000;
 const DB_SWEEP_MS = 24 * 60 * 60 * 1_000;
 /** A burst of changes is one reload of the agenda summary, this long after the first. */
 const SYNC_COALESCE_MS = 100;
+/** How often archives a crash left unverified are looked at again (an unreadable Board or Loops answer is retried then). */
+const TOPICS_RECONCILE_MS = 15 * 60 * 1_000;
 
 /** The two plugins whose Asks view can tell a ferret something: the Vault (a request ended) and Accounts ("Not me"). */
 const TELLING_PLUGINS: ReadonlySet<string> = new Set(['vault', 'accounts']);
@@ -84,6 +99,34 @@ export default implementDaemon(manifest, {
       tellers: TELLING_PLUGINS,
       warn,
     });
+    // The two objects (topics, agendas): asks written whole; what still runs on a topic is asked of Board and Loops at each pruning.
+    const topics = new TopicsService({
+      store,
+      asks: v2,
+      clock: { now },
+      // A topic or agenda write marks its ask for the search index: `v2.changed` announces it AND starts the index job.
+      publish: { changed: payload => v2.changed(payload) },
+      activity: ((key: 'board' | 'loops') => hooks.provider(TopicActivity, key)) as TopicsServiceDeps['activity'],
+    });
+    // Requests: agendas that block work. They expire in the SAME job that wakes snoozes (no second timer).
+    const requests = new RequestsService({
+      store,
+      topics,
+      asks: v2,
+      lineage: { isLeadOf: async (lead, ferret) => await isAncestorOf(context.subFerrets, lead, ferret) },
+      clock: { now },
+      publish: {
+        changed: payload => kernel.events.publish(AsksChangedV2, payload),
+        answered: payload => kernel.events.publish(AskAnsweredV2, payload as never),
+      },
+    });
+    const fields = new TopicFieldsService({
+      store,
+      topics,
+      asks: v2,
+      clock: { now },
+      publish: { changed: payload => kernel.events.publish(AsksChangedV2, payload) },
+    });
     const drainer = new OutboxDrainer({
       store,
       delivery: () => {
@@ -115,8 +158,18 @@ export default implementDaemon(manifest, {
     kernel.jobs.add({
       id: 'asks-wake',
       schedule: { every: milliseconds(SNOOZE_WAKE_MS) },
-      run: async () => void (await v2.wake()),
+      run: async () => {
+        await v2.wake();
+        await requests.expireDue();
+      },
     });
+    // Archives a crash stopped before their second activity read (only rows still marked `verify_pending`): once at start, then on
+    // the housekeeping lane under the Pacer like the retention work. One indexed read when nothing is marked.
+    for (const [id, schedule] of [
+      ['topics-reconcile', { onceAfterStart: true }],
+      ['topics-reconcile-tick', { every: milliseconds(TOPICS_RECONCILE_MS) }],
+    ] as const)
+      kernel.jobs.add({ id, schedule, lane: 'worker', run: async () => await topics.reconcileArchivedTopics() });
     kernel.jobs.add({
       id: 'asks-sweep',
       schedule: { every: milliseconds(DB_SWEEP_MS) },
@@ -125,15 +178,18 @@ export default implementDaemon(manifest, {
 
     // Retention (CORE-20, R1) takes the ask kind from here: answered and dismissed asks leave every default list after the
     // kernel's age (7 d), keep their last version and still open by reference. The host withdraws the offer on stop.
+    const retentionPublish = {
+      changed: announceChanged,
+      archived: (payload: { readonly ask: AskId; readonly ferret?: string }) =>
+        kernel.events.publish(AskArchivedV2, payload),
+    };
     kernel.lifecycle.onStop(
       kernel.retention.offer(
-        asksArchivable({
-          store: new AsksRetentionDb(store),
-          publish: {
-            changed: announceChanged,
-            archived: payload => kernel.events.publish(AskArchivedV2, payload),
-          },
-        }),
+        withTopics(
+          asksArchivable({ store: new AsksRetentionDb(store), publish: retentionPublish }),
+          topics,
+          retentionPublish,
+        ),
       ),
     );
 
@@ -145,11 +201,28 @@ export default implementDaemon(manifest, {
           { sessions: context.sessions, subFerrets: context.subFerrets, focus: context.focus, reach: context.reach },
           { now },
         ),
+        ...topicRoutes(topics, (caller, body, meta) => requests.create(caller, body, meta)),
+        ...requestRoutes(requests),
       },
       provides: {
         // Typing into a ferret is not for every plugin that holds Asks: `tell` is on the view of the plugins that owe a
         // ferret something (Vault, when its request ends; Accounts, when the owner says "Not me" to a phone approval).
-        asksV2: perNeeder(needer => v2.view(needer.id)),
+        // A one-off request's own small topic and agenda (D19): the view of every plugin that raises asks.
+        asksV2: perNeeder(needer => ({
+          ...v2.view(needer.id),
+          oneOff: input => topics.oneOff(needer.id, input),
+          standingTopic: input => topics.standingTopic(needer.id, input),
+          raiseAgenda: (agenda, meta) => topics.raiseAgenda(needer.id, agenda, meta),
+          touchTopic: topic => topics.touch(topic),
+          readTopic: topic => topics.readTopic(topic, { existing: false }),
+          readAgenda: agenda => topics.readAgenda(agenda, { existing: false }),
+          raiseRequest: (input, meta) => requests.raise(needer.id, input, meta),
+          endRequest: (ref, reason, meta) => requests.end(needer.id, ref, reason, meta),
+          requestPush: ref => requests.push(ref),
+          topicFields: topic => fields.topicFields(topic),
+          setTopicAutonomy: (topic, autonomy, proof, meta) =>
+            fields.setTopicAutonomy(needer.id, topic, autonomy, proof, meta),
+        })),
       },
     };
   },

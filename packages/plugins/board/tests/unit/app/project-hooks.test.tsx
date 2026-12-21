@@ -64,6 +64,7 @@ const runtimeWith = (answers: readonly unknown[]): { runtime: BoardRuntime; daem
     },
     store: new DaemonBoardStore(port, fakeEnvironment()),
     ferrets: async () => [{ id: 'ferret-1', name: 'hayden' }],
+    onChanged: () => () => {},
   };
   const emit = (event: unknown): void => {
     for (const handler of listeners.get(event) ?? []) handler({});
