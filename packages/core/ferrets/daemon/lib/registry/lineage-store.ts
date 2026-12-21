@@ -75,7 +75,7 @@ const rowOf = (row: LineageDbRow): LineageRow | undefined => {
  * One page read. `fetched` and `last` describe what SQL returned, not what decoded: a malformed row is left out of `rows`
  * but still counts, so the end of the table is `fetched < limit` and the cursor moves past the bad row.
  */
-export interface LineagePage {
+interface LineagePage {
   readonly rows: readonly LineageRow[];
   readonly fetched: number;
   /** The id of the last row SQL returned (the next cursor); absent on an empty page. */
