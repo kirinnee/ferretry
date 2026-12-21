@@ -14,8 +14,9 @@
  *     so the first-load pointer policy stays free to choose compact on a phone
  *     and full on a desktop.
  *   - `chatWidth` absent means `'full'` (the whole pane: no side margin, owner 21 Dec "the margin/padding without the
- *     side panel isn't needed"); a stored choice is kept, and only a CHOSEN narrower width is written (a stored
- *     `'full'` is dropped on write, so the default can move again without pinning anyone). Every later field follows the same rule:
+ *     side panel isn't needed"); only a CHOSEN narrower width is written, under its own key `conversationWidth` (a Full is
+ *     dropped on write, so the default can move again without pinning anyone), and a stored `chatWidth` — the old
+ *     default every saved record carries — is ignored (5.0 keeps no back-compat). Every later field follows the same rule:
  *     absent reads as the shipped default, so none of them needs a version bump.
  *   - An empty `projectScope` is NO scope, not a folder named nothing.
  *   - A patch that changes nothing writes nothing and notifies nobody.
@@ -267,11 +268,23 @@ const readMachineOrder = (value: unknown): readonly string[] =>
     ? [...new Set(value.filter((id): id is string => typeof id === 'string' && id.trim() !== ''))]
     : DEFAULT_DEVICE_CONTROLS.machineOrder;
 
-/** What is written: the conversation width only when it is narrower than the default (a chosen width, never the default itself). */
-const withoutDefaultWidth = (record: ControlsRecord): unknown => {
-  if (record.device.chatWidth !== DEFAULT_DEVICE_CONTROLS.chatWidth) return record;
-  const { chatWidth: _default, ...device } = record.device;
-  return { ...record, device };
+/**
+ * The stored key for a CHOSEN conversation width. It is not `chatWidth`: before the unified-tabs change EVERY saved
+ * device record carried `chatWidth: 'readable'` (the old default, written whole by every save), so that key cannot tell
+ * a choice from a default. A new key reads only what a person picked after the change; the old key is ignored.
+ */
+const STORED_WIDTH_KEY = 'conversationWidth';
+
+/**
+ * What is written: the conversation width only when it is narrower than the default (a chosen width, never the default
+ * itself), under {@link STORED_WIDTH_KEY}; the in-memory `chatWidth` name never reaches storage.
+ */
+const toStored = (record: ControlsRecord): unknown => {
+  const { chatWidth, ...device } = record.device;
+  return {
+    ...record,
+    device: chatWidth === DEFAULT_DEVICE_CONTROLS.chatWidth ? device : { ...device, [STORED_WIDTH_KEY]: chatWidth },
+  };
 };
 
 const readDeviceControls = (value: unknown): DeviceControls => {
@@ -287,8 +300,10 @@ const readDeviceControls = (value: unknown): DeviceControls => {
     groupNeedsYou: readFlag(fields.groupNeedsYou, DEFAULT_DEVICE_CONTROLS.groupNeedsYou),
     showStopped: readFlag(fields.showStopped, DEFAULT_DEVICE_CONTROLS.showStopped),
     chatWidth:
-      fields.chatWidth === 'full' || fields.chatWidth === 'balanced' || fields.chatWidth === 'readable'
-        ? fields.chatWidth
+      fields[STORED_WIDTH_KEY] === 'full' ||
+      fields[STORED_WIDTH_KEY] === 'balanced' ||
+      fields[STORED_WIDTH_KEY] === 'readable'
+        ? fields[STORED_WIDTH_KEY]
         : DEFAULT_DEVICE_CONTROLS.chatWidth,
     composerEnterKey:
       fields.composerEnterKey === 'send' || fields.composerEnterKey === 'newline' ? fields.composerEnterKey : null,
@@ -568,14 +583,11 @@ export class DaemonControlsStore {
   #save(record: ControlsRecord): boolean {
     if (!this.#storage) return false;
     try {
-      this.#storage.setItem(CONTROLS_KEY, JSON.stringify(withoutDefaultWidth(record)));
+      this.#storage.setItem(CONTROLS_KEY, JSON.stringify(toStored(record)));
       return true;
     } catch {
       try {
-        this.#storage.setItem(
-          CONTROLS_KEY,
-          JSON.stringify(withoutDefaultWidth(evictDaemonScopes(record, RETRY_DAEMON_SCOPES))),
-        );
+        this.#storage.setItem(CONTROLS_KEY, JSON.stringify(toStored(evictDaemonScopes(record, RETRY_DAEMON_SCOPES))));
         return true;
       } catch {
         return false;
