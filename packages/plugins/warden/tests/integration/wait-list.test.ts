@@ -364,6 +364,30 @@ describe('wait list in the armed Warden', () => {
     expect(await w.sent('b')).toHaveLength(1);
     w.stop();
   });
+  it('keeps an ambiguous send written down when its replay is held at the last check, and repeats the same id', async () => {
+    const w = subsystemWorld();
+    const send = w.conversation.send.bind(w.conversation);
+    // Mailbox appends the message and the acknowledgement is lost.
+    w.conversation.send = async (id, caller, request) => {
+      await send(id, caller, request);
+      return { ok: false, error: { code: 'send_unconfirmed', message: 'acknowledgement lost' } } as never;
+    };
+    await w.tick();
+    expect(await w.sent('b')).toHaveLength(1);
+    w.conversation.send = send;
+    w.restart();
+    let looks = 0;
+    // The replay is free at the two checks before it and held at the last one, right before Mailbox.
+    Object.assign(w.host, { accounts: () => ({ ownerHold: (id: string) => id === 'b' && ++looks === 3 }) });
+    await w.tick();
+    expect(looks).toBeGreaterThanOrEqual(3);
+    const memory = await new StateMachineMembers(w.k.kernel.state, 'wait-list').read();
+    expect(Object.values(memory).some(words => words.some(word => word.startsWith('nudge@')))).toBe(true);
+    await w.tick();
+    const ids = (await w.sent('b')).map(each => each.sendId);
+    expect(new Set(ids).size).toBe(1);
+    w.stop();
+  });
   it('refuses a failed passive receipt without any owner fallback, then retries its same id', async () => {
     const w = subsystemWorld();
     const send = w.conversation.send.bind(w.conversation);

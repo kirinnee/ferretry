@@ -825,3 +825,57 @@ describe('a send that is not provably refused stays written down (blocker r4-1)'
     expect(w.memory()[key]!.some(word => word.startsWith('nudge@'))).toBe(true);
   });
 });
+
+describe('a replay is never forgotten, and a loop is written down like any wait (blockers r5-1, r5-2)', () => {
+  const key = JSON.stringify(['peer', 'b']);
+  it('keeps the written-down send when its replay is refused, since the first attempt may have arrived', async () => {
+    const w = world();
+    w.ports.nowMs = () => 15 * MINUTE;
+    w.set({ waits: peerWaits.slice(0, 2), fleet: peerFleet });
+    w.ports.send = async (to, message, id) => {
+      w.sent.push({ to, message, id });
+      return 'unknown';
+    };
+    await w.look();
+    w.ports.send = async () => 'refused';
+    await w.look();
+    expect(w.memory()[key]!.some(word => word.startsWith('nudge@'))).toBe(true);
+    w.ports.send = async (to, message, id) => {
+      w.sent.push({ to, message, id });
+      return 'sent';
+    };
+    await w.look();
+    expect(w.sent.map(send => send.id)).toEqual([w.sent[0]!.id, w.sent[0]!.id]);
+    expect(w.memory()[key]!.some(word => word.startsWith('nudge@'))).toBe(false);
+  });
+  it('never tells the next lead about a loop whose send to the nearest lead may have arrived', async () => {
+    const mid = ferret('mid', 'top');
+    const crew = [ferret('a', 'mid'), ferret('b', 'mid'), mid, top];
+    const waits = [edge(), edge('b', 'a')];
+    const w = world();
+    w.ports.nowMs = () => 0;
+    w.ports.send = async (to, message, id) => {
+      w.sent.push({ to, message, id });
+      return 'unknown';
+    };
+    w.set({ waits, fleet: crew });
+    await w.look();
+    expect(w.sent.map(send => send.to)).toEqual(['mid']);
+    expect(
+      Object.values(w.memory())
+        .flat()
+        .some(word => word.startsWith('cycle@')),
+    ).toBe(true);
+    // The nearest lead goes away and Warden restarts: the next lead must not be told under a different id.
+    w.set({ waits, fleet: [...crew.slice(0, 2), { ...mid, state: { status: 'stopped' as const } }, top] });
+    await w.look();
+    expect(w.sent.map(send => send.to)).toEqual(['mid']);
+    // When the nearest lead is back, the very same send is repeated exactly.
+    w.set({ waits, fleet: crew });
+    await w.look();
+    expect(w.sent.map(send => [send.to, send.id])).toEqual([
+      ['mid', w.sent[0]!.id],
+      ['mid', w.sent[0]!.id],
+    ]);
+  });
+});

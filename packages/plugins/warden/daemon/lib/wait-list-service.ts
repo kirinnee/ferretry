@@ -23,7 +23,7 @@ const kindOf = (step: string): string => (step === 'top' ? 'lead' : step);
 const doneWord = (step: string, member: string): string => `done:${kindOf(step)}:${member}`;
 /** Where one wait's (or loop's) receipts live: its own entry, the same for every route that names it. */
 const toldKey = (member: string): string => JSON.stringify(['told', member]);
-const PENDING = /^(nudge|lead|top)@/;
+const PENDING = /^(nudge|lead|top|cycle)@/;
 interface Written {
   /** The episode entry that holds the word (its first word is the token the send id is made from). */
   readonly holder: string;
@@ -71,7 +71,7 @@ interface Plan {
  * A written-down send with no answer may have arrived, so it is only ever replayed EXACTLY (same recipient, same waits,
  * same id), once all its waits are due for that recipient again. Until then, and for good if one of them closed, none of
  * its waits is named anywhere else, by ANY route: receipts and written-down sends are looked up per wait, never per
- * route. Only a send Mailbox provably refused before keeping anything is forgotten; every other failure is unknown.
+ * route. Only a FRESH send (never attempted) that Warden or Mailbox provably refused is forgotten; a replay and every other failure stay written down.
  */
 export class WardenWaitList {
   private looking = false;
@@ -197,8 +197,8 @@ export class WardenWaitList {
           ]),
         ),
       });
-    // Nothing was sent, or Mailbox provably kept nothing: a fresh look plans again. Anything else stays written down.
-    else if (outcome === 'refused' || (outcome === undefined && !plan.replay))
-      await this.save({ [plan.holder]: others });
+    // Only a fresh send nothing has ever attempted is forgotten (a stale look, a hold, or a refusal Mailbox proved), so a
+    // fresh look plans again. A replay stays written down whatever this attempt did: an earlier one may have arrived.
+    else if (!plan.replay && outcome !== 'unknown') await this.save({ [plan.holder]: others });
   }
 }
