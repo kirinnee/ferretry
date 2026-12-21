@@ -1038,7 +1038,7 @@ export default definePlugin({
         ],
       }),
       verb('account registry-secret', {
-        summary: "the docker credential helper's call (docker-credential-ferretry get); needs a live run nonce",
+        summary: "the call docker's registry helper makes; it needs a live run nonce",
         args: [],
         options: [],
       }),
