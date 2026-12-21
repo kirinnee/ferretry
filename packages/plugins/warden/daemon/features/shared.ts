@@ -37,6 +37,7 @@ import type { StuckAskerPorts, WardenStuckAsker } from '../lib/stuck-asker.ts';
 import type { WardenStuckLadder } from '../lib/stuck-ladder.ts';
 import type { WardenStopCheck } from '../lib/stop-check.ts';
 import { ownPaneViewers, sideTerminalViewers } from '../lib/terminal-holds.ts';
+import { SweepPulse } from '../lib/sweep-watch.ts';
 import { MachineReadingNotice } from '../lib/machine-load-notice.ts';
 import type { WardenHost } from '../subsystem-types.ts';
 
@@ -94,6 +95,8 @@ export interface WardenBindings {
   stuckLadder: WardenStuckLadder;
   wardenBoard: () => ReturnType<typeof boardReader> | undefined;
   service: WardenSweepService;
+  /** The same sweep over ports that report each step to the watch; only the loop's `run()` uses it (`070-sweep.feature.ts`). */
+  runService: WardenSweepService;
   builtInRules: ReturnType<typeof builtInDialogRules>;
   dialogProposals: StateMachineMembers;
   dialogLearn: ReturnType<typeof dialogLearnService>;
@@ -111,6 +114,8 @@ export interface WardenBindings {
 
 export function createWardenShared(host: WardenHost) {
   const late = {} as WardenBindings;
+  // What the sweep reports as it goes (`lib/sweep-watch.ts`): the watch reads it, nothing in the sweep depends on it.
+  const pulse = new SweepPulse(host.monotonicMs ?? stopwatch.monotonicMs);
 
   const { kernel, ferrets, conversation, asks } = host;
   const nowMs = (): number => kernel.clock.nowMs();
@@ -262,6 +267,7 @@ export function createWardenShared(host: WardenHost) {
     ownerHeld,
     ladderHeld,
     boundedHold,
+    pulse,
     currentConfig,
     bootId: () => bootId,
     late,

@@ -12,9 +12,10 @@ function register({
   kernel,
   asks,
   nowMs,
+  pulse,
   late,
-}: Pick<WardenContext, 'kernel' | 'asks' | 'nowMs'> & {
-  readonly late: Pick<WardenBindings, 'autoMove' | 'leadTeller' | 'service' | 'syncMachineReading'>;
+}: Pick<WardenContext, 'kernel' | 'asks' | 'nowMs' | 'pulse'> & {
+  readonly late: Pick<WardenBindings, 'autoMove' | 'leadTeller' | 'service' | 'runService' | 'syncMachineReading'>;
 }) {
   // A flag is announced when it first appears (not on every sweep that still sees it).
   let flagged = new Set<string>();
@@ -48,11 +49,18 @@ function register({
   const loop = new WardenSweepLoop(
     {
       run: async options => {
-        await late.syncMachineReading();
-        const view = await late.service.run(options);
-        void drainLeadReports();
-        announce(view);
-        return view;
+        pulse.begin();
+        try {
+          await late.syncMachineReading();
+          const view = await late.runService.run(options);
+          void drainLeadReports();
+          announce(view);
+          pulse.end(true);
+          return view;
+        } catch (error) {
+          pulse.end(false);
+          throw error;
+        }
       },
       intervalMs: async () => await late.service.intervalMs(),
     },

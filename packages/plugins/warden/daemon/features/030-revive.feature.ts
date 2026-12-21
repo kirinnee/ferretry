@@ -20,6 +20,7 @@ function register({
   machineNotices,
   bootRecovery,
   automaticResume,
+  pulse,
   late,
 }: Pick<
   WardenContext,
@@ -32,6 +33,7 @@ function register({
   | 'machineNotices'
   | 'bootRecovery'
   | 'automaticResume'
+  | 'pulse'
 > & { readonly late: Pick<WardenBindings, 'facts' | 'leadTeller' | 'autoMove'> }) {
   // ── auto-revive: today's default-on revive, resuming through Ferrets under today's automatic refusals ─────────────
   // It revives only a ferret that DIED (status `failed`, its last terminal event an abnormal exit: `classifyEnd`). What
@@ -42,7 +44,8 @@ function register({
       read: async ferret => reviveEventsOf(await ferrets.get(ferret as FerretId)),
       emit: async (ferret, type, data) => kernel.log.info(type, { ferret, ...scalars(data) }),
     },
-    resume: automaticResume,
+    // A resume that finished is a step of the sweep, and the wave gap is a wait announced before it begins (`lib/sweep-watch.ts`).
+    resume: pulse.completing(automaticResume),
     // Ferrets owns the runner and refuses a resume it cannot start; there is no separate tmux server to wait for.
     tmuxReady: async () => true,
     // The machine's restart, told from a crash by the boot id each of the ferret's own cause lines carries (Ferrets' read).
@@ -88,10 +91,13 @@ function register({
     // The machine's "Auto-resume after restart" switch, Runtimes' to answer (no per-ferret switch exists). Runtimes off, or
     // unable to say, is no: the revive then does nothing, as a hold that cannot be checked is a hold.
     autoResume: async () => await host.runtimes?.()?.autoResume(),
-    sleep: async ms =>
+    sleep: async ms => {
+      pulse.wait(ms);
       await new Promise<void>(resolve => {
         kernel.clock.after(milliseconds(ms), resolve);
-      }),
+      });
+      pulse.step();
+    },
     notifyOwner: async notice => {
       // The breaker's one notice lands on the ferret that tripped it, as a plain notification (today's); a ferret left
       // dead at the hourly cap gets the same kind of notice, one per ferret per hour.
