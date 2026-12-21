@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { fixedClock } from '@ferretry/kernel/testing';
 import {
   STRAY_RETRY_MESSAGE,
   type StrayLoginPorts,
@@ -49,6 +50,7 @@ function world(over: Partial<World> = {}) {
   const noted: string[] = [];
   let reads = 0;
   let memory: Readonly<Record<string, readonly string[]>> = {};
+  const clock = fixedClock();
   const ports: StrayLoginPorts = {
     allowed: async () => ({ enabled: state.enabled, mayNudge: state.mayNudge }),
     paused: () => state.paused,
@@ -65,7 +67,10 @@ function world(over: Partial<World> = {}) {
       return state.signals;
     },
     known: async () => state.known,
-    live: async () => state.live,
+    knownLogins: async () => new Set(['work']),
+    current: async ferret =>
+      state.live ? (state.signals.find(signal => signal.ferret === ferret) ?? signal()) : undefined,
+    after: (ms, fn) => clock.after(ms as never, fn),
     held: async () => state.held,
     tell: async (ferret, message, sendId) => {
       if (state.tellFails) throw new Error('refused');
@@ -113,7 +118,7 @@ describe('what the catcher does for one failed login', () => {
     should(strayWhy('ended')).equal('login_ended');
     should(strayWhy('lapsed')).equal('login_lapsed');
     should(strayWhy('renewing')).equal('login_lapsed');
-    should(strayWhy('owed')).equal(undefined);
+    should(strayWhy('owed')).equal('login_renewed');
     should(strayWhy('done')).equal(undefined);
   });
 });
@@ -166,7 +171,7 @@ describe('the stray-login catcher', () => {
     should(Object.keys(w.memory())).eql(['f1|work|4']);
   });
 
-  it('should ask once for a login two ferrets fail on together, and tell both', async () => {
+  it('should ask once for each ferret on the same login, and tell both', async () => {
     // Arrange
     const w = world({ signals: [signal(), signal({ ferret: 'f2' })] });
 
@@ -174,7 +179,7 @@ describe('the stray-login catcher', () => {
     await w.catcher.look();
 
     // Assert
-    should(w.renewals).eql(['work:f1']);
+    should(w.renewals).eql(['work:f1', 'work:f2']);
     should(w.told.map(word => word.ferret)).eql(['f1', 'f2']);
   });
 

@@ -26,6 +26,12 @@ export function strayWorld(options: StrayWorld = {}) {
   const fake = fakeKernel({ config: wardenConfig({ enabled: true }), start: '2026-12-19T18:00:00.000Z' });
   const ferrets = new FakeFerrets();
   const conversation = fakeConversation();
+  const sendCalls: string[] = [];
+  const send = conversation.send.bind(conversation);
+  conversation.send = async (ferret, caller, request) => {
+    sendCalls.push(ferret);
+    return await send(ferret, caller, request);
+  };
   const { asks, store } = wardenAsks();
   ferrets.add({
     id: ferretId('f1'),
@@ -96,6 +102,7 @@ export function strayWorld(options: StrayWorld = {}) {
     store,
     ferrets,
     renewals,
+    sendCalls,
     subsystem,
     /** Lets `looks` ticks of the catcher pass, each one settled before the next. */
     look: async (looks = 1): Promise<void> => {

@@ -97,6 +97,7 @@ describe('ladderStepOf and stepChip: the live step, per step', () => {
     const login = [{ ferret: 'a', step: 'login_waiting' }];
     expect(stepChip(ladderStepOf(login, 'a')!).label).toBe('Login lapsed: waiting on sign-in request');
     expect(stepChip('login_lapsed').label).toBe('Login lapsed: not renewed');
+    expect(stepChip('login_renewed').label).toBe('Login renewed: retry not sent');
     expect(stepChip('login_ended').label).toBe('Login ended');
   });
 

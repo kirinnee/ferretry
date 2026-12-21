@@ -621,6 +621,7 @@ export const WARDEN_LADDER_STEPS = [
   'checking',
   'nudged',
   'interrupted',
+  'login_renewed',
   'login_waiting',
   'login_lapsed',
   'login_ended',

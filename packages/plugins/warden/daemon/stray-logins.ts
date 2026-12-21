@@ -11,7 +11,37 @@ import type { LoginFactsApi } from '../contract/others.ts';
 import { ferretInventory } from './dialogs.ts';
 import type { WardenFleetSession } from './lib/index.ts';
 import type { FleetCredentialView } from './lib/foreign-pack.ts';
-import type { StraySignal } from './lib/stray-logins.ts';
+import type { StraySignal, StrayTarget } from './lib/stray-logins.ts';
+
+interface TargetReads {
+  readonly ferrets: Pick<FerretsApi, 'get'>;
+  readonly logins: () => Pick<LoginFactsApi, 'list'> | undefined;
+  readonly runtimes: () => Pick<RuntimesApi, 'catalog'> | undefined;
+}
+
+/** The current live target, read afresh before every effect; a stopped or removed login is never a recipient. */
+export async function currentStrayTarget(deps: TargetReads, id: string): Promise<StrayTarget | undefined> {
+  const logins = deps.logins();
+  if (logins === undefined) return undefined;
+  const rows = (await logins.list()).logins as readonly FleetCredentialView[];
+  const catalog = (await deps.runtimes()?.catalog()) ?? [];
+  const ferret = await deps.ferrets.get(id as FerretId);
+  if (ferret === undefined || ferret.state === 'stopped') return undefined;
+  const login = ferret.login ?? catalog.find(runtime => runtime.name === ferret.runtime)?.credential.id;
+  const row = rows.find(candidate => candidate.id === login);
+  return row === undefined
+    ? undefined
+    : { login: row.id, ...(row.signInCounter === undefined ? {} : { signIn: row.signInCounter }) };
+}
+
+/** Only a successful complete Logins list proves removal. An unavailable inventory retains deduplication. */
+export async function knownStrayLogins(logins: LoginFactsApi | undefined): Promise<ReadonlySet<string> | undefined> {
+  if (logins === undefined) return undefined;
+  return await logins
+    .list()
+    .then(result => new Set((result.logins as readonly FleetCredentialView[]).map(row => row.id)))
+    .catch(() => undefined);
+}
 
 /** Logins' renew-now as its outcome word, or `undefined` while Logins is off or offers none. */
 export const loginRenewer = (logins: () => LoginFactsApi | undefined) => () => {
@@ -40,7 +70,15 @@ export async function failingLogins(deps: {
       if (ferret === undefined || ferret.state === 'stopped') return [];
       const login = ferret.login ?? catalog.find(runtime => runtime.name === ferret.runtime)?.credential.id;
       const row = rows.find(candidate => candidate.id === login);
-      return row === undefined ? [] : [{ ferret: sessionId, login: row.id, signIn: row.signInCounter ?? 0 }];
+      return row === undefined
+        ? []
+        : [
+            {
+              ferret: sessionId,
+              login: row.id,
+              ...(row.signInCounter === undefined ? {} : { signIn: row.signInCounter }),
+            },
+          ];
     }),
   );
   return signals.flat();

@@ -76,6 +76,7 @@ const STEP_CHIPS: Readonly<Record<WardenLadderStep['step'], WardenChip>> = {
   checking: chip('Checking', 'pend', true),
   nudged: chip('Nudged', 'warn'),
   interrupted: chip('Interrupted', 'err'),
+  login_renewed: chip('Login renewed: retry not sent', 'warn'),
   login_waiting: chip('Login lapsed: waiting on sign-in request', 'warn'),
   login_lapsed: chip('Login lapsed: not renewed', 'warn'),
   login_ended: chip('Login ended', 'err'),

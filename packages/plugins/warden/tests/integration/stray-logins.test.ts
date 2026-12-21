@@ -1,9 +1,8 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { STRAY_RETRY_MESSAGE } from '../../daemon/lib/stray-logins.ts';
 import { strayWorld, type StrayWorld } from '../support/stray.ts';
 
-/** The stray-login catcher through the REAL Warden subsystem: its own tick, the real hold check, the real Mailbox send. */
+/** The real Warden's tick and state: no Conversation send may be attempted by the no-send fallback. */
 async function looked(options: StrayWorld, looks = 3) {
   const w = strayWorld(options);
   await w.look(looks);
@@ -13,7 +12,18 @@ async function looked(options: StrayWorld, looks = 3) {
 }
 
 describe('the stray-login catcher, through the real Warden', () => {
-  it('should renew once and tell the ferret once to retry, and say so in Activity', async () => {
+  it('should use the no-send fallback and record renewal only on Why when no suitable inbox-only path exists', async () => {
+    const w = strayWorld({ outcome: 'renewed', mode: 'interactive' });
+    await w.look(3);
+    const status = await w.subsystem.status();
+    w.stop();
+    should(w.renewals).eql(['work:f1']);
+    should(w.sendCalls).eql([]);
+    should(await w.told()).eql([]);
+    should(await w.why()).equal('login_renewed');
+    should(status.actions?.filter(action => action.action === 'nudge') ?? []).eql([]);
+  });
+  it('should renew once and keep the unsent retry on Why without an Activity claim', async () => {
     // Arrange
     const w = strayWorld({ outcome: 'renewed' });
 
@@ -24,9 +34,9 @@ describe('the stray-login catcher, through the real Warden', () => {
 
     // Assert
     should(w.renewals).eql(['work:f1']);
-    should(await w.told()).eql([STRAY_RETRY_MESSAGE('work')]);
-    should(status.actions?.map(action => [action.action, action.outcome])).containDeep([['nudge', 'done']]);
-    should(status.ladder).equal(undefined);
+    should(await w.told()).eql([]);
+    should(status.actions?.filter(action => action.action === 'nudge') ?? []).eql([]);
+    should(status.ladder?.map(row => row.step)).eql(['login_renewed']);
   });
 
   it('should put what the login waits on on the Why line, and send nothing', async () => {
@@ -49,7 +59,7 @@ describe('the stray-login catcher, through the real Warden', () => {
     });
   });
 
-  it('should hold the word while someone is at the ferret, and send it when they leave', async () => {
+  it('should never send a retry even after an owner releases the screen', async () => {
     // Arrange
     let viewers = 1;
     const w = strayWorld({ outcome: 'renewed', mode: 'interactive', viewers: () => viewers });
@@ -63,7 +73,7 @@ describe('the stray-login catcher, through the real Warden', () => {
 
     // Assert
     should(during).eql([]);
-    should(await w.told()).eql([STRAY_RETRY_MESSAGE('work')]);
+    should(await w.told()).eql([]);
     should(w.renewals).have.length(1);
   });
 });

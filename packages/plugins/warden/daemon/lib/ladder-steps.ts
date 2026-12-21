@@ -37,9 +37,9 @@ export function ladderRows(
         ...(episode.pressedAt === undefined ? {} : { since: episode.pressedAt }),
       });
   for (const ferret of ids) {
-    if (rows.has(ferret) || !mayRead(ferret)) continue;
+    if (!mayRead(ferret)) continue;
     const seen = look(ferret);
-    if (seen !== undefined)
+    if (seen !== undefined && (!rows.has(ferret) || seen.step.startsWith('login_')))
       rows.set(ferret, { ferret, step: seen.step, ...(seen.since === undefined ? {} : { since: seen.since }) });
   }
   return [...rows.values()];

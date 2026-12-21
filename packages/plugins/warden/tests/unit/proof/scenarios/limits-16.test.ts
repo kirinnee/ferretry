@@ -1,5 +1,4 @@
 import should from 'should';
-import { STRAY_RETRY_MESSAGE } from '../../../../daemon/lib/stray-logins.ts';
 import { strayWorld } from '../../../support/stray.ts';
 import { expectOwnerHeard, none, OwnerSink } from '../owner-sink.ts';
 import { proofScenario, proofTest } from '../proof-kit.ts';
@@ -11,7 +10,7 @@ import { proofScenario, proofTest } from '../proof-kit.ts';
  */
 
 proofScenario('limits-16', 'a login fails that the refresher did not renew ahead', () => {
-  proofTest('should renew it, tell the ferret once to retry, and ask the owner nothing', async () => {
+  proofTest('should renew it, record the unsent retry on Why and ask the owner nothing', async () => {
     // Arrange
     const sink = new OwnerSink();
     const w = strayWorld({ outcome: 'renewed' });
@@ -21,7 +20,9 @@ proofScenario('limits-16', 'a login fails that the refresher did not renew ahead
     w.stop();
 
     // Assert
-    should(await w.told()).eql([STRAY_RETRY_MESSAGE('work')]);
+    should(w.renewals).eql(['work:f1']);
+    should(await w.told()).eql([]);
+    should(await w.why()).equal('login_renewed');
     await sink.fromAsks(w.asks, ['ferret:f1']);
     expectOwnerHeard(sink, none());
   });
