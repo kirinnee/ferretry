@@ -46,6 +46,8 @@ interface Options {
   readonly off?: readonly BoardProjectId[];
   /** The board a child started in each folder works on; absent means PROJECT. */
   readonly folders?: Readonly<Record<string, BoardProjectId>>;
+  /** Replaces the Work service that starts a task on the quick path. */
+  readonly work?: FerretTasksPorts['work'];
   /** Replaces the lookup of a board's name. */
   readonly nameOf?: FerretTasksPorts['projects']['nameOf'];
 }
@@ -76,7 +78,7 @@ const build = (options: Options = {}) => {
   );
   const tasksPorts: FerretTasksPorts = {
     board,
-    work,
+    work: options.work ?? work,
     projectBoards: projectsSource,
     starts: { projectForStart: async ({ cwd }) => options.folders?.[cwd] ?? PROJECT },
     switches: { isOn: async projectId => !(options.off ?? []).includes(projectId) },
@@ -154,6 +156,25 @@ describe('a session started with a brief', () => {
 
     // Assert
     should(stored(ports, 'F1').ask).deepEqual({ text: 'Survey the agenda', source: 'session:lead' });
+  });
+
+  it('should keep the card it made and say so when the quick start fails', async () => {
+    // Arrange
+    const { subject, ports, warnings } = build({
+      work: {
+        quickStart: async () => {
+          throw new Error('work store busy');
+        },
+      },
+    });
+
+    // Act
+    const opened = await subject.open({ ferret: 'worker', name: 'Theme switch', brief: 'Move the theme switch' });
+
+    // Assert
+    should(opened.card).match({ id: 'F1' });
+    should(stored(ports, 'F1').assignee).be.null();
+    should(warnings).containEql('could not start &F1 on its quick path: work store busy');
   });
 
   describe("a ferret's job is never the owner's ask", () => {

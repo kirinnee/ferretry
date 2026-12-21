@@ -640,6 +640,36 @@ describe('DaemonBoardStore writes', () => {
   });
 });
 
+describe('DaemonBoardStore writes landing in a view', () => {
+  it('puts the task as the daemon now holds it into every view and page showing it', async () => {
+    const port = fakePort({
+      ...fakeDaemon([boardTask('F1')]).port,
+      act: async () => boardOk({ card: boardTask('F1', { title: 'Renamed' }) }),
+    });
+    const { store } = open(port);
+    const { key } = store.watch(query, [laptop]);
+    store.watchTask(laptop, 'F1');
+    await flush();
+    const answer = await store.act(laptop, 'F1', { action: 'note', text: 'x' });
+    expect(answer.ok && answer.value.title).toBe('Renamed');
+    expect([...(store.view(key)?.slices.get(laptop.daemonId)?.cards.values() ?? [])].map(entry => entry.title)).toEqual(
+      ['Renamed'],
+    );
+  });
+
+  it('takes a task out of a view it no longer belongs to', async () => {
+    const port = fakePort({
+      ...fakeDaemon([boardTask('F1')]).port,
+      act: async () => boardOk({ card: boardTask('F1', { projectId: '22222222-2222-4222-8222-222222222222' }) }),
+    });
+    const { store } = open(port);
+    const { key } = store.watch({ ...query, project: PROJECT }, [laptop]);
+    await flush();
+    await store.act(laptop, 'F1', { action: 'note', text: 'x' });
+    expect(tasksOf(store, key, laptop.daemonId)).toEqual([]);
+  });
+});
+
 describe('DaemonBoardStore create', () => {
   const request = { kind: 'feature', title: 'Try it', ask: { text: 'do it', source: 'owner (board)' } } as const;
 

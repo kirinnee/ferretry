@@ -642,3 +642,12 @@ describe('W3f round 1: contradicting observations of one moment resolve by their
     expect(prsOn(report)).toEqual([['o/r#2', 'o/r#1']]);
   });
 });
+
+describe('a task that is not a make task', () => {
+  test('is read as it is stored, while the make tasks around it are read in full', async () => {
+    const findOut = workTask({ kind: 'find-out', stage: 'work' }, { id: 'F3', laneId: 'doing' });
+    const report = await read([ready('F1', 1, { files: ['a.ts'] }), findOut]);
+    expect(prsOn(report)).toEqual([['o/r#1']]);
+    expect(report.held).toEqual([]);
+  });
+});

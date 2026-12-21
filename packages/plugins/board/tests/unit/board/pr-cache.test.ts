@@ -252,6 +252,15 @@ describe('applyPrUpdate', () => {
   });
 });
 
+describe('a link a rule found that is not a pull request URL', () => {
+  it('should link nothing and note nothing', () => {
+    const found = { link: [{ url: 'https://example.com/not-a-pull', because: 'a rule said so' }] };
+    const outcome = apply(boardTask({ laneId: 'implement' }), found);
+    should(outcome.task?.links.prs ?? []).be.empty();
+    should(notes(outcome.task).filter(text => text.includes('linked automatically'))).be.empty();
+  });
+});
+
 describe('BoardService.recordPullRequests', () => {
   it('should write the card once as the daemon and publish board.changed, handing the nudges back', async () => {
     const ports = world({

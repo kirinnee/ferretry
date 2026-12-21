@@ -333,6 +333,21 @@ describe('GitHubWatcher: polling', () => {
   });
 });
 
+describe('GitHubWatcher: a project list that cannot be read', () => {
+  it('should say so once, keep polling the PRs the cards already link, and ask again at the next tick', async () => {
+    const subject = rig({
+      cards: [withLinks([link(940)])],
+      gh: new FakeGh(repoAnswer({ prs: { 940: prNode(940) } })),
+      listProjects: async () => Promise.reject(new Error('registry damaged')),
+    });
+    const report = await subject.watcher.tick();
+    should(report.polled).deepEqual([REPO]);
+    should(
+      subject.warnings.filter(line => line === 'GitHub watcher: could not list the projects: registry damaged'),
+    ).have.length(1);
+  });
+});
+
 describe('GitHubWatcher: an archived board is not watched (round 11)', () => {
   it('should leave an archived project out of the poll, so its repository stops being asked about', async () => {
     // Arrange: one open PR on the archived project's board, another on a board that is not archived

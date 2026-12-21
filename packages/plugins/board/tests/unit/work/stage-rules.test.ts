@@ -76,6 +76,19 @@ describe("a task made for an agenda of a topic (E3' declared gap)", () => {
 });
 
 describe('triagedWork', () => {
+  it('should refuse a dropped task: a finished task is not triaged', () => {
+    // Arrange
+    const dropped = boardTask({ dropped: { reason: 'superseded', at: NOW } });
+
+    // Act
+    const result = triagedWork(dropped, partly(), FREE);
+
+    // Assert
+    should(result.ok).equal(false);
+    if (result.ok) return;
+    should(result.error.message).match(/is dropped: a finished task is not triaged/u);
+  });
+
   it('should give a task with no work block its first one: kind, stage triage, the record and the tracked list', () => {
     // Arrange
     const record = partly();

@@ -14,7 +14,8 @@ import { categoryOfWorkLane } from '../../../app/lib/board-work-lanes.ts';
 import { COUNTS, PROJECT, boardTask, laptop, mergeBoardAt } from './board-support.ts';
 
 const names = ferretNamer(new Map());
-const NOW = Date.parse('2026-08-01T12:00:00.000Z');
+const NOW_ISO = '2026-08-01T12:00:00.000Z';
+const NOW = Date.parse(NOW_ISO);
 
 /** A task as the daemon serves it once it carries its Work lane. */
 const laned = (id: string, lane: string, extra: Record<string, unknown> = {}): TaskView =>
@@ -44,6 +45,22 @@ describe('taskMatchesQuery on a Work lane id', () => {
     const task = laned('F1', 'doing', { laneId: 'doing' });
     expect(taskMatchesQuery(task, query(['doing']))).toBe(true);
     expect(taskMatchesQuery(task, query(['new']))).toBe(false);
+  });
+
+  it('judges a task its daemon names no lane for by whether it is dropped, against the state asked', () => {
+    // Arrange — an older daemon's answer carries no lane
+    const unlaned = { ...laned('F1', 'doing'), lane: undefined } as unknown as TaskView;
+    const dropped = {
+      ...unlaned,
+      id: 'F2',
+      dropped: { reason: 'no', at: NOW_ISO, by: { kind: 'owner' } },
+    } as unknown as TaskView;
+    const asking = (state: 'dropped' | 'all') => ({ ...toServerQuery(NO_BOARD_FILTERS), state });
+
+    // Act / Assert
+    expect(taskMatchesQuery(unlaned, asking('dropped'))).toBe(false);
+    expect(taskMatchesQuery(dropped, asking('dropped'))).toBe(true);
+    expect(taskMatchesQuery(unlaned, asking('all'))).toBe(true);
   });
 });
 

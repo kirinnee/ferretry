@@ -17,7 +17,7 @@ import {
   kindOfUntil,
   openNonCardBlocks,
 } from '../../../contract/index.ts';
-import { type BoardIndex, dependencyStatus, taskCategory } from '../board/graph.ts';
+import { type BoardIndex, dependencyStatus } from '../board/graph.ts';
 import { isOwnerDecision } from './blocks.ts';
 import { rankOwnerDecisions } from './decisions.ts';
 import { freedEventOf } from './open.ts';
@@ -51,13 +51,12 @@ const STATE_OF_STAGE: Readonly<Record<string, SchedulerState>> = {
 };
 
 /**
- * What the ranking reads of a task's standing: whether it is FINISHED (done, superseded, dropped, or a legacy task in a closed lane).
+ * What the ranking reads of a task's standing: whether it is FINISHED (done, superseded or dropped).
  * The scheduler's full mapping (E5) owns the other states; ranking looks at nothing else.
  */
 const stateOf = (task: Task): SchedulerState => {
   if (task.dropped !== null) return 'dropped';
-  if (task.work !== undefined) return STATE_OF_STAGE[task.work.stage] ?? 'ready';
-  return taskCategory(task) === 'closed' ? 'done' : 'ready';
+  return STATE_OF_STAGE[task.work.stage] ?? 'ready';
 };
 
 const instantOr = (text: string | undefined) => {
