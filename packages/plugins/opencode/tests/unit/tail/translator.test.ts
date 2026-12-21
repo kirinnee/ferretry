@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import { decodeCursor, MAX_DONE, MAX_SEEN } from '../../../tail/lib/cursor.ts';
+import {
+  decodeCursor,
+  encodeCursor,
+  MAX_DONE,
+  MAX_LOST,
+  MAX_OPEN,
+  MAX_SEEN,
+  digestOf,
+  WORST_CURSOR_CHARS,
+} from '../../../tail/lib/cursor.ts';
 import type { OpenCodeRow } from '../../../tail/lib/rows.ts';
 import { capture, message, part, replay, translate, translator } from './support.ts';
 
@@ -326,26 +335,164 @@ describe('a cursor stays within what the runtime keeps (round 7: the OpenCode sh
     expect(decodeCursor(out.cursor)?.mark).toBe(T + 9);
   });
 
-  test('what was forgotten does not come back as news: the same rows read again write no second proof', () => {
+  test('the same rows read again write no second record: their digests are kept, whatever the ids weigh', () => {
     const rows: OpenCodeRow[] = Array.from({ length: 8 }, (_, n) => user(heavy(n), n + 1, `hello ${n}`));
     const first = translate(rows);
     expect(first.proofs).toHaveLength(8);
     const again = translate(rows, first.cursor);
-    expect(again.proofs).toEqual([]);
+    expect(again.records).toEqual([]);
     expect(again.cursor.length).toBeLessThanOrEqual(LIMIT);
   });
 
-  test('open messages that cannot all be kept are ONE gap, and the cursor still fits', () => {
+  test('open messages whose ids are not plain are given up: ONE gap, the digests are kept, and the cursor is small', () => {
     const rows: OpenCodeRow[] = Array.from({ length: 16 }, (_, n) => assistant(heavy(n), n + 1, n + 1));
     const out = translate(rows);
     expect(out.cursor.length).toBeLessThanOrEqual(LIMIT);
     expect(out.gaps).toEqual([{ reason: 'too-large' }]);
-    expect(decodeCursor(out.cursor)?.open.length).toBeGreaterThan(0);
+    const held = decodeCursor(out.cursor);
+    expect(held?.open).toEqual([]);
+    expect(held?.lost).toHaveLength(16);
   });
 
   test('a cursor that fits is left whole (nothing is dropped, no gap)', () => {
     const out = translate([user('u1', 1, 'a'), user('u2', 2, 'b')]);
     expect(decodeCursor(out.cursor)?.done).toHaveLength(2);
     expect(out.gaps).toEqual([]);
+  });
+});
+
+describe('round 5 of PR 4052 (train 17): a fixed-size cursor, no floor, no repeated gap', () => {
+  const LIMIT = 16 * 1024;
+  // 400 characters of printable ASCII that need no escaping: a PLAIN id.
+  const plain = (n: number): string => `${n}`.padEnd(400, 'x');
+  // 400 characters that JSON escapes to six each: an id the cursor cannot keep by name.
+  const heavy = (n: number): string => `${n}`.padEnd(400, '\u0001');
+
+  /** Polls the SAME snapshot (every row, as the host's overlap does) `times` times, feeding each cursor into the next poll. */
+  function pollAgain(rows: readonly OpenCodeRow[], times: number) {
+    let cursor: string | undefined;
+    const gaps: number[] = [];
+    const cursors: string[] = [];
+    for (let poll = 0; poll < times; poll += 1) {
+      const out = translate(rows, cursor);
+      gaps.push(out.gaps.length);
+      cursor = out.cursor;
+      cursors.push(out.cursor);
+    }
+    return { gaps, cursors };
+  }
+
+  test('a distinct user row first read after eviction at the SAME millisecond keeps its send proof', () => {
+    const rows = Array.from({ length: 8 }, (_, n) => user(heavy(n), 1, `hello ${n}`));
+    const first = translate(rows);
+    expect(first.proofs).toHaveLength(8);
+    const late = user('late', 1, 'a later user row at the same millisecond');
+    const out = translate([...rows, late], first.cursor);
+    expect(out.records.map(record => record.recordId)).toContain('late');
+    expect(out.proofs).toContainEqual({ key: 'late', recordId: 'late', via: 'transcript' });
+  });
+
+  test('16 open messages with 400-character ids, an unchanged snapshot polled again: no new gap after the first look', () => {
+    const rows = Array.from({ length: 16 }, (_, n) => assistant(heavy(n), n + 1, n + 1));
+    const { gaps, cursors } = pollAgain(rows, 5);
+    expect(gaps.slice(1)).toEqual([0, 0, 0, 0]);
+    for (const cursor of cursors) expect(cursor.length).toBeLessThanOrEqual(LIMIT);
+  });
+
+  test('16 open messages with PLAIN 400-character ids are all kept: no gap at all, over five polls', () => {
+    const rows = Array.from({ length: 16 }, (_, n) => assistant(plain(n), n + 1, n + 1));
+    const { gaps, cursors } = pollAgain(rows, 5);
+    expect(gaps).toEqual([0, 0, 0, 0, 0]);
+    for (const cursor of cursors) expect(cursor.length).toBeLessThanOrEqual(LIMIT);
+    expect(decodeCursor(cursors[4])?.open).toEqual(rows.map(row => (row as { id: string }).id));
+  });
+
+  test('a 17th open message gives up the oldest: exactly one gap over five polls', () => {
+    const rows = Array.from({ length: 17 }, (_, n) => assistant(plain(n), n + 1, n + 1));
+    const { gaps } = pollAgain(rows, 5);
+    expect(gaps).toEqual([1, 0, 0, 0, 0]);
+  });
+});
+
+describe('the size of the cursor is fixed by its shape (train 17)', () => {
+  const digest = (n: number): string => digestOf(`entry ${n}`);
+  const plain400 = (n: number): string => `${n}`.padEnd(400, '~');
+  const MAX_NUMBER = Number.MAX_SAFE_INTEGER;
+
+  test('a digest is 96 bits as 16 base64url characters, and equal texts have equal digests', () => {
+    expect(digest(1)).toMatch(/^[A-Za-z0-9_-]{16}$/);
+    expect(digest(1)).toBe(digest(1));
+    expect(digest(1)).not.toBe(digest(2));
+  });
+
+  test('the worst case (every list full, 400-character plain ids, every number at its maximum) encodes to at most 12,668 and 16,384', () => {
+    const worst = encodeCursor({
+      mark: MAX_NUMBER,
+      seen: Array.from({ length: MAX_SEEN }, (_, n) => digest(n)),
+      open: Array.from({ length: MAX_OPEN }, (_, n) => plain400(n)),
+      done: Array.from({ length: MAX_DONE }, (_, n) => digest(1_000 + n)),
+      lost: Array.from({ length: MAX_LOST }, (_, n) => digest(2_000 + n)),
+      usageAt: MAX_NUMBER,
+      sessionAt: MAX_NUMBER,
+      turn: MAX_NUMBER,
+      skipped: MAX_NUMBER,
+    });
+    expect(WORST_CURSOR_CHARS).toBe(12_668);
+    expect(worst.length).toBeLessThanOrEqual(WORST_CURSOR_CHARS);
+    expect(worst.length).toBeLessThanOrEqual(16 * 1024);
+    // All ASCII: characters are bytes.
+    expect(new TextEncoder().encode(worst).length).toBe(worst.length);
+    expect(decodeCursor(worst)?.open).toHaveLength(MAX_OPEN);
+  });
+
+  test('a cursor that carries an id the decoder would have to escape, or a list over its count, is not one this reader wrote', () => {
+    const base = { v: 2, m: 1, s: [], o: [], d: [], x: [], k: 0 };
+    expect(decodeCursor(JSON.stringify({ ...base, o: ['a"b'] }))).toBeUndefined();
+    expect(decodeCursor(JSON.stringify({ ...base, o: ['a\\b'] }))).toBeUndefined();
+    expect(decodeCursor(JSON.stringify({ ...base, o: ['x'.repeat(401)] }))).toBeUndefined();
+    expect(decodeCursor(JSON.stringify({ ...base, o: Array.from({ length: 17 }, (_, n) => `m${n}`) }))).toBeUndefined();
+    expect(
+      decodeCursor(JSON.stringify({ ...base, x: Array.from({ length: 129 }, (_, n) => digest(n)) })),
+    ).toBeUndefined();
+    expect(decodeCursor(JSON.stringify({ ...base, o: ['plain id'] }))?.open).toEqual(['plain id']);
+  });
+
+  test('many rows, every list at its bound over many looks: the cursor never grows past the worst case', () => {
+    let cursor: string | undefined;
+    for (let look = 0; look < 40; look += 1) {
+      const rows = [
+        ...Array.from({ length: 20 }, (_, n) => user(`${look}-${n}`.padEnd(400, 'u'), look + 1, `w${n}`)),
+        ...Array.from({ length: 5 }, (_, n) => assistant(`open-${look}-${n}`.padEnd(400, 'a'), look + 1, look + 1)),
+      ];
+      const out = translate(rows, cursor);
+      cursor = out.cursor;
+      expect(cursor.length).toBeLessThanOrEqual(WORST_CURSOR_CHARS);
+    }
+    const held = decodeCursor(cursor);
+    expect(held?.open).toHaveLength(MAX_OPEN);
+    expect(held?.done).toHaveLength(MAX_DONE);
+  });
+
+  test('a message given up is not reopened by its row read again, and its row that has ended is still read', () => {
+    const rows = [assistant('gone ', 1, 1)];
+    const odd = (row: OpenCodeRow): OpenCodeRow => ({ ...row, id: 'bad"id' }) as OpenCodeRow;
+    const first = translate([odd(rows[0] as OpenCodeRow)]);
+    expect(first.gaps).toEqual([{ reason: 'too-large' }]);
+    const again = translate([odd(rows[0] as OpenCodeRow)], first.cursor);
+    expect(again.gaps).toEqual([]);
+    expect(decodeCursor(again.cursor)?.open).toEqual([]);
+    // Its end still comes through: the parts of an ended message are final.
+    const ending = [
+      { ...message('bad"id', 'assistant', T + 5, { time: { created: T + 1 }, content: [], ...ended }) },
+      text('bad"id', 0, 4, 'the answer'),
+    ] as OpenCodeRow[];
+    const done = translate(ending, again.cursor);
+    expect(done.records.map(record => record.text)).toEqual(['the answer']);
+    expect(done.gaps).toEqual([]);
+  });
+
+  test('a proof is given for every user record the translator writes, with no floor to check', () => {
+    const out = translate([user('p1', 1, 'a'), user('p2', 1, 'b')]);
+    expect(out.proofs.map(proof => proof.recordId)).toEqual(['p1', 'p2']);
   });
 });

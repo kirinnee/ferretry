@@ -293,9 +293,14 @@ export function createTailHost(deps: TailHostDeps): TailHost {
         channel: routeChannels(delivery.channels(ferret, deps.channelsOf?.(harness, format) ?? [])),
         clock: deps.clock,
         ...(resume.value === undefined ? {} : { resumeAt: resume.value.sourceOffset }),
+        // The log's own head anchors the gap row of every incident of a rows source: it only goes up and outlives a lost checkpoint entry.
         ...(head.value === undefined
           ? {}
-          : { cursor: head.value.cursors, restored: parseSavedRegisters(head.value.registers) }),
+          : {
+              head: head.value.version,
+              cursor: head.value.cursors,
+              restored: parseSavedRegisters(head.value.registers),
+            }),
       });
       restoredFile = rows === undefined ? runtime.currentFile() : undefined;
       const saved = rows === undefined ? runtime.currentReads() : undefined;

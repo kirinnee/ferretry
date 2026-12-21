@@ -53,15 +53,12 @@ export type SourceInput<E> =
        */
       readonly reader?: string;
       /**
-       * Which incident of this source a `lost` marker reports: the tap raises it for every new incident and the gap row's id carries
-       * it, so a second incident is a second row and not the first one's id again (a log keeps the first content of an id).
+       * This input is a NEW incident of this source (the tap raises it for every source that could not be read or was replaced). The
+       * gap row's id is anchored on the log's own head (its epoch and version when the runtime builds the row), which only goes up and
+       * is committed with the rows, so a second incident is a second row and never the first one's id again (a log keeps the first
+       * content of an id). A repeat of an incident whose row was never stored uses the same head and is stored once.
        */
-      readonly incident?: number;
-      /**
-       * The run the incident number belongs to (0 when absent): a tap whose numbers ran out starts the next run at 1, and the gap
-       * row's id carries both. The runtime refuses a (run, incident) that is not strictly above the highest it took for this source.
-       */
-      readonly epoch?: number;
+      readonly incident?: true;
       /**
        * This input's progress must be in the log's checkpoint before the ingest answers, even when it has no row to carry it (an
        * incident that ends with an empty read: a restart before the coalesced save would bring the old marker back). The ingest

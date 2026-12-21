@@ -222,7 +222,7 @@ describe('ingest: translate → mask → log', () => {
     // Arrange
     const proof: SendProof = { key: 'turn-1', recordId: 'r1', via: 'protocol-echo' };
     const ops: RegisterOp[] = [{ register: 'partial', value: { recordId: 'r1', text: 'say sk-secret now ok' } }];
-    const { runtime } = rig(scripted(out({ registers: ops, proofs: [proof] })));
+    const { runtime } = rig(scripted(out({ records: [rec('r1')], registers: ops, proofs: [proof] })));
     const heard: SendProof[] = [];
     runtime.onProof(() => {
       throw new Error('bad listener');
@@ -237,6 +237,55 @@ describe('ingest: translate → mask → log', () => {
     expect(result).toMatchObject({ ok: true, value: { proofs: 1, changed: ['partial'] } });
     expect(runtime.registers().partial?.value?.text).toBe('say ');
     stop();
+  });
+
+  test('a re-read user record (a duplicate in the log) tells no second proof; a proof is told once, for the record the log appended (train 17)', async () => {
+    const proof: SendProof = { key: 'u1', recordId: 'u1', via: 'transcript' };
+    const again = out({ records: [rec('u1', { kind: 'user' })], proofs: [proof] });
+    const { runtime, log } = rig(scripted(again, again, again));
+    const heard: SendProof[] = [];
+    runtime.onProof(p => heard.push(p));
+
+    const first = await runtime.ingest(protocol('e'));
+    const second = await runtime.ingest(protocol('e'));
+
+    expect(first).toMatchObject({ ok: true, value: { stored: 1, proofs: 1 } });
+    expect(second).toMatchObject({ ok: true, value: { proofs: 0 } });
+    expect(heard).toEqual([proof]);
+    // A runtime that forgot the record (a new one over the same log) writes it again: the log answers `duplicate`, and still no proof.
+    const rebuilt = createTailRuntime<string>({
+      ferret,
+      boot: 'second',
+      translator: scripted(again),
+      masker,
+      log,
+      channel: { deliver: async () => ({ result: 'refused', reason: 'x' }) },
+      clock: fixedClock(),
+    });
+    const late: SendProof[] = [];
+    rebuilt.onProof(p => late.push(p));
+    expect(await rebuilt.ingest(protocol('e'))).toMatchObject({
+      ok: true,
+      value: { stored: 0, duplicates: 1, proofs: 0 },
+    });
+    expect(late).toEqual([]);
+  });
+
+  test('a proof owed by an ingest that appended but did not finish is told once, by the retry that finds the record a duplicate', async () => {
+    const proof: SendProof = { key: 'u1', recordId: 'u1', via: 'transcript' };
+    const same = out({ records: [rec('u1', { kind: 'user' })], proofs: [proof] });
+    const { runtime, log } = rig(scripted(same, same, same));
+    const heard: SendProof[] = [];
+    runtime.onProof(p => heard.push(p));
+    log.hold.failCheckpoint = true;
+
+    expect((await runtime.ingest(protocol('e'))).ok).toBe(false);
+    expect(heard).toEqual([]);
+    log.hold.failCheckpoint = false;
+    expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true, value: { proofs: 1 } });
+    expect(heard).toEqual([proof]);
+    expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true, value: { proofs: 0 } });
+    expect(heard).toEqual([proof]);
   });
 
   test('a translator that throws answers with a safe diagnostic and writes nothing', async () => {

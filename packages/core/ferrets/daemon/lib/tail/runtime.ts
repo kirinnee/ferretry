@@ -17,6 +17,7 @@ import type {
   RegisterSnapshot,
   SendPort,
   SendProof,
+  TailVersion,
   Translator,
   TranslatorCursor,
   TranslatorInput,
@@ -40,6 +41,8 @@ import { DIGEST_PATTERN, type LineProof, PROOF_BYTES, lineProof } from './line-p
 import { createRegisterTable, savedRegisters } from './registers.ts';
 
 export const BODY_KEEP_OVER = 64 * 1024;
+/** At most this many send proofs are owed to an ingest that has not finished yet (see `owed`). */
+const MAX_OWED_PROOFS = 256;
 const KEEP_EDGE = 4 * 1024;
 const SOURCE_UNREADABLE_TEXT = 'the end of the earlier transcript could not be read';
 const offsetSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -60,8 +63,6 @@ const checkpointSchema = z.object({
       cursor: cursorSchema,
       identity: z.string().max(128).optional(),
       reader: z.string().max(SAVED_STATE_MAX).optional(),
-      /** The highest incident (run, number) any gap row of this source carried: the reader's own copy can be lost, this cannot be. */
-      incidents: z.object({ epoch: offsetSchema, incident: offsetSchema }).optional(),
       file: z.string().max(4096).optional(),
       /** Who read this file ({@link TailRuntimeDeps.reads}): a restart drains its rest with that translator, no other. */
       reads: z.string().max(160).optional(),
@@ -152,6 +153,11 @@ export interface TailRuntimeDeps<E> {
   readonly clock: Pick<Clock, 'after' | 'nowMs'>;
   /** Transcript-byte resume point from the newest row; the checkpoint envelope includes every source's position. */
   readonly resumeAt?: number;
+  /**
+   * The newest version of this ferret's log when the runtime starts (the log's head, which only goes up): the anchor of an incident's gap
+   * row. Absent for a ferret with no row yet.
+   */
+  readonly head?: TailVersion;
   /** Saved versioned source checkpoint envelope. Translator cursors belong to their individual source entries. */
   readonly cursor?: TranslatorCursor;
   readonly restored?: RegisterSnapshot;
@@ -201,10 +207,6 @@ export interface TailRuntime<E> extends SendPort {
   cursor(source: 'protocol'): string | undefined;
   /** What the tap that reads `protocol` input last saved beside the cursor (see `SourceInput.reader`): never part of the translator's cursor. */
   reader(source: 'protocol'): string | undefined;
-  /**
-   * The highest incident (run, number) a gap row of `protocol` has carried, saved beside the reader's string and never inside it.
-   * `undefined` when the checkpoint holds none: a reader string with no mark was written by a build that did not keep one, so it is not one to build on (a run of incident numbers it used cannot be known). */
-  incidents(source: 'protocol'): { readonly epoch: number; readonly incident: number } | undefined;
   /** Who read that file ({@link TailRuntimeDeps.reads}), when the checkpoint says. */
   currentReads(): string | undefined;
   /** Durably selects a source even before its first bytes exist. Selecting the current source is a no-op. */
@@ -345,6 +347,16 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
   let table = createRegisterTable(deps.boot, deps.restored);
   const settledListeners = new Set<(settled: AttemptSettled) => void>();
   const proofListeners = new Set<(proof: SendProof) => void>();
+  /**
+   * The log's head as this runtime last knew it: the start head, then the newest every append answered. An incident's gap row is
+   * anchored on it, and storing that row moves the head up, so the next incident can never take the same id, whether the checkpoint
+   * entry, the reader string or the clock was lost.
+   */
+  let head: TailVersion = deps.head ?? { epoch: 0, seq: 0 };
+  /** Record ids whose send proof is owed: appended by an ingest that did not finish, so the retry (a `duplicate`) still tells it once. */
+  const owed = new Set<string>();
+  const newer = (a: TailVersion, b: TailVersion): boolean =>
+    a.epoch > b.epoch || (a.epoch === b.epoch && a.seq > b.seq);
   let checkpoint: Checkpoint = { version: 1, sources: {}, transcriptOffset: deps.resumeAt ?? 0 };
   if (deps.cursor !== undefined && safeCursor(deps.masker, deps.cursor, 64 * 1024)) {
     try {
@@ -528,26 +540,6 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
         : undefined;
     // What the tap that reads a protocol source keeps beside the cursor: the new one, or the one already saved.
     const reader = source.source === 'protocol' ? (source.reader ?? held?.reader) : undefined;
-    // The highest incident taken: a new one must be strictly above it, or its gap row would have the id of an earlier one and be
-    // stored as a duplicate (silently lost).
-    const taken = source.source === 'protocol' ? held?.incidents : undefined;
-    // A reader string written with this ingest always carries a mark (0, 0 before any incident), so a string saved without one can only
-    // be an earlier build's and is never taken for a state to build on.
-    const incidents =
-      source.source === 'protocol' && source.incident !== undefined
-        ? { epoch: source.epoch ?? 0, incident: source.incident }
-        : (taken ??
-          (source.source === 'protocol' && source.reader !== undefined ? { epoch: 0, incident: 0 } : undefined));
-    if (
-      source.source === 'protocol' &&
-      source.incident !== undefined &&
-      incidents !== undefined &&
-      (!offsetSchema.safeParse(incidents.epoch).success ||
-        !offsetSchema.safeParse(incidents.incident).success ||
-        (taken !== undefined &&
-          (incidents.epoch < taken.epoch || (incidents.epoch === taken.epoch && incidents.incident <= taken.incident))))
-    )
-      return err({ kind: 'translator', message: 'the incident number does not go up' });
     // A NEW transcript file has no cursor of its own: it is handed the previous file's, so its translator can see that
     // the file changed and say `source-rotated` (the entries keep insertion order, the newest file last).
     const previous = mine(selectedSource())?.cursor;
@@ -611,7 +603,6 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
           cursor: out.cursor,
           ...(identity === undefined ? {} : { identity }),
           ...(reader === undefined ? {} : { reader }),
-          ...(incidents === undefined ? {} : { incidents }),
           ...(source.source === 'transcript' ? { file: source.file, ...reading } : {}),
           ...(lastLine === undefined ? {} : { proof: lastLine }),
           ...(source.source === 'transcript' && lost?.why === 'line-too-large' && source.bytes.at(-1) !== 10
@@ -641,13 +632,17 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     )
       return err({ kind: 'translator', message: 'the translator checkpoint is unsafe' });
     const finished = (): Result<Ingested, IngestFailure> => {
-      for (const proof of out.proofs) notify(proofListeners, proof);
+      // A send proof is told only for a record the log APPENDED (or one an earlier, unfinished ingest appended and owes): a row read
+      // again is a `duplicate`, and a proof is not news twice.
+      const told = out.proofs.filter(proof => appended.has(proof.recordId) || owed.has(proof.recordId));
+      for (const proof of told) owed.delete(proof.recordId);
+      for (const proof of told) notify(proofListeners, proof);
       return ok({
         stored,
         duplicates,
         merged: merged.length,
         gaps: out.gaps.length,
-        proofs: out.proofs.length,
+        proofs: told.length,
         changed,
         cursor: out.cursor,
         offset: end,
@@ -661,7 +656,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       source.source === 'transcript'
         ? [key, identity ?? null, start]
         : source.source === 'protocol' && source.incident !== undefined
-          ? [key, input.cursor ?? start, source.incident, ...(incidents?.epoch ? [incidents.epoch] : [])]
+          ? [key, 'incident', head.epoch, head.seq]
           : [key, input.cursor ?? start],
     );
     // The send proof of this batch, by the record it shows: one record has at most one proof.
@@ -695,6 +690,17 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     // later batches too. What is committed is always a prefix, and a replay fills its suffix in file order.
     const group = {};
     const written = await Promise.allSettled(entries.map(async entry => deps.log.append(entry, group)));
+    // The head the log answered is taken before anything else, even when this ingest is over: a row that was stored moved it.
+    const appended = new Set<string>();
+    written.forEach((write, index) => {
+      if (write.status !== 'fulfilled' || !write.value.ok || write.value.value.outcome === 'replayed') return;
+      if (newer(write.value.value.head, head)) head = write.value.value.head;
+      if (write.value.value.outcome === 'appended') appended.add((entries[index] as TailEntry).recordId);
+    });
+    // A record this ingest appended but could not finish (a refused checkpoint, a deadline) comes again as a `duplicate`: its proof is
+    // owed, so it is kept until an ingest that finishes tells it (bounded, in memory: a restart in between is a declared gap).
+    for (const proof of out.proofs) if (appended.has(proof.recordId)) owed.add(proof.recordId);
+    while (owed.size > MAX_OWED_PROOFS) owed.delete(owed.values().next().value as string);
     // The signal is this ingest's token. Late completions cannot checkpoint or publish state/proofs.
     if (signal.aborted) return timedOut();
     for (const write of written) {
@@ -766,7 +772,6 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     },
     cursor: source => checkpoint.sources[source]?.cursor,
     reader: source => checkpoint.sources[source]?.reader,
-    incidents: source => checkpoint.sources[source]?.incidents,
     currentFile: () => selectedSource()?.file,
     currentReads: () => selectedSource()?.reads,
     skipping: (file, identity) => {

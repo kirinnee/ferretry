@@ -427,6 +427,7 @@ describe('checkpoint and cancellation boundaries', () => {
     const next = output({
       cursor: 'next',
       registers: [{ register: 'partial', value: null }],
+      records: [record('a')],
       proofs: [{ key: 'key', recordId: 'a', via: 'protocol-echo' }],
     });
     const subject = rig(next, next);
@@ -452,6 +453,7 @@ describe('checkpoint and cancellation boundaries', () => {
     const subject = rig(
       output({
         registers: [{ register: 'partial', value: null }],
+        records: [record('a')],
         proofs: [{ key: 'key', recordId: 'a', via: 'protocol-echo' }],
       }),
     );
