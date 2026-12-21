@@ -347,6 +347,7 @@ export function rig(
     fleet?: RegistryInstallServiceDeps['fleet'];
     parts?: RegistryInstallServiceDeps['parts'];
     publicReader?: RegistryInstallServiceDeps['publicReader'];
+    inventory?: RegistryInstallServiceDeps['inventory'];
   } = {},
 ): Rig {
   const store = new MemoryStore();
@@ -385,6 +386,7 @@ export function rig(
       fleet: options.fleet ?? fleet.api,
       ...(options.parts === undefined ? {} : { parts: options.parts }),
       ...(options.publicReader === undefined ? {} : { publicReader: options.publicReader }),
+      ...(options.inventory === undefined ? {} : { inventory: options.inventory }),
       ...(options.parts === undefined
         ? {}
         : {

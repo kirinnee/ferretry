@@ -199,6 +199,29 @@ test('a name close to anything on this machine is flagged, whichever way it got 
   expect(found.warnings.map(warning => warning.text)).toEqual(['Looks like linear-tracker, which you already have.']);
 });
 
+test('a direct address that is not a URL still has an origin, and the machine inventory feeds the service review', async () => {
+  const odd = { ...directOrigin(), url: 'not a url' } as RegistryProvenance;
+  expect(knownFromRecord(record(odd)).origin).toBe('public:host:unknown:acme');
+  const r = rig({ inventory: async () => [{ kind: 'skill', name: 'noets' }] });
+  const preview = await r.service.preview(
+    'project',
+    await request(alice, skillItem(alice.daemonId, { name: 'notes' }), projectTarget()),
+  );
+  expect(preview.warnings.filter(warning => warning.code === 'looks-like-another')).toEqual([
+    { code: 'looks-like-another', text: 'Looks like noets, which you already have.' },
+  ]);
+  const broken = rig({
+    inventory: async () => {
+      throw new Error('Skills is off');
+    },
+  });
+  const quiet = await broken.service.preview(
+    'project',
+    await request(alice, skillItem(alice.daemonId, { name: 'notes' }), projectTarget()),
+  );
+  expect(quiet.warnings.filter(warning => warning.code === 'looks-like-another')).toEqual([]);
+});
+
 test('an installed item is not flagged against its own copy in the machine inventory', () => {
   const own = record(publicOrigin('io.github.acme/weather-mcp'));
   const found = safetySignals({

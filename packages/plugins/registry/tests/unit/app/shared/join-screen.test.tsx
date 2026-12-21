@@ -279,6 +279,24 @@ describe('adding the passkey', () => {
     await view.unmount();
   });
 
+  it('says so when a registry list could not be verified, instead of listing it', async () => {
+    const { view } = await open({
+      ...fresh,
+      ...joined(),
+      addPasskey: async () => okAttempt(undefined),
+      unlock: async () => okAttempt('unlocked'),
+      browse: async () =>
+        okAttempt({ registries: [{ registryId: 'cat_x', name: 'Studio', revision: 1 }] } as unknown as SharedBrowse),
+    });
+    await click(q('[data-join-button]'));
+    await click(q('[data-passkey-step="add"]'));
+    await click(q('[data-passkey-step="unlock"]'));
+    await settle();
+    expect(q('[data-will-install]')?.textContent).toContain('its list could not be verified.');
+    expect(q('[data-will-install-item]')).toBeNull();
+    await view.unmount();
+  });
+
   it('still opens Shared with me when the list cannot be read right after admission', async () => {
     const { view, shared } = await open({
       ...fresh,
