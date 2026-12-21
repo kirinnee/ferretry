@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
+import { chromium, type Browser, type BrowserContext, type CDPSession, type Page } from 'playwright-core';
 import { BrowserWorkerClient } from '../../../daemon/worker/client.ts';
 import type { BrowserScreencastFrame } from '../../../contract/wire/browser.ts';
 import { REAL_WORKER } from '../../support/process-workers.ts';
@@ -22,6 +22,8 @@ import { cdpTap } from '../../support/cdp-tap.ts';
  * Synthetic page; every listener is on an OS-chosen loopback port and no request leaves the machine.
  */
 
+/** A slow CI runner, reproduced: the page's own CPU is slowed by this factor (CDP Emulation.setCPUThrottlingRate) for every page this file opens. 1 = off. */
+const THROTTLE = Math.max(1, Number(process.env.DSC_CPU_THROTTLE ?? 1) || 1);
 const WAIT_MS = 10_000;
 const PHONE = { width: 390, height: 700 } as const;
 /** Where the 1 CSS px hairline sits, and the two buttons a click must reach (CSS pixels). */
@@ -69,6 +71,7 @@ let client: BrowserWorkerClient;
 let site: ReturnType<typeof Bun.serve>;
 let pageId = '';
 let raw: Page;
+let throttles: CDPSession[] = [];
 let wire: Awaited<ReturnType<typeof cdpTap>>;
 
 function viewer() {
@@ -141,6 +144,11 @@ async function open(path = '/scale'): Promise<void> {
   const page = context.pages().find(each => !earlier.has(each) && each.url().endsWith(path));
   if (page === undefined) throw new Error('the page did not open');
   raw = page;
+  if (THROTTLE > 1) {
+    const session = await context.newCDPSession(page);
+    await session.send('Emulation.setCPUThrottlingRate', { rate: THROTTLE });
+    throttles.push(session);
+  }
   await raw.bringToFront();
 }
 
@@ -202,6 +210,7 @@ describe('a screen that watches the page sharply', () => {
     if (pageId) await client?.closePage(pageId).catch(() => undefined);
     await client?.close();
     wire?.close();
+    for (const session of throttles) await session.detach().catch(() => undefined);
     await context?.close();
     await decodingBrowser?.close();
     site?.stop(true);
