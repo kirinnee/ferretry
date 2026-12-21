@@ -332,6 +332,9 @@ export class QueueDeliverer {
       this.windowEnds.delete(id);
       return false;
     }
+    // A window end is only ever the one the plan below sets: one kept across a look that returns early (an unreadable
+    // pane) would wake the session at 0 ms forever once it passed.
+    this.windowEnds.delete(id);
     let view: DeliveryView;
     try {
       view = await this.ports.view(id);
