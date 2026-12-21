@@ -133,6 +133,7 @@ interface World {
   readonly seamCallers: (FerretId | undefined)[];
   readonly journal: { readonly event: string; readonly data: Readonly<Record<string, unknown>> }[];
   readonly quarantines: RuntimeQuarantinePatch[];
+  readonly fastSwitched: string[];
   readonly stopped: FerretId[];
   /** The owner notices raised for a ferret's ask to turn fast mode on. */
   readonly held: { readonly ferret: FerretId; readonly caller: FerretId | undefined }[];
@@ -159,6 +160,7 @@ const world = (
     seamCallers: [],
     journal: [],
     quarantines: [],
+    fastSwitched: [],
     stopped: [],
     held: [],
     switched: { planned: [], built: 0 },
@@ -188,6 +190,9 @@ const world = (
     },
     quarantine: async (_id, patch) => {
       state.quarantines.push(patch);
+    },
+    markFastSwitched: async (_id, at) => {
+      state.fastSwitched.push(at);
     },
     effects: () => effects,
     stopHeld: async ferret => {

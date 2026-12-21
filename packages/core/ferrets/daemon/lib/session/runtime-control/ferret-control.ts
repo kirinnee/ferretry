@@ -61,6 +61,8 @@ export interface FerretRuntimeControlDeps {
   readonly view: (id: SessionId) => Promise<FerretView | undefined>;
   readonly journal: (id: SessionId, event: string, data: Readonly<Record<string, unknown>>) => Promise<void>;
   readonly quarantine: (id: SessionId, patch: RuntimeQuarantinePatch) => Promise<void>;
+  /** Writes the durable instant a Codex `/fast` toggle is about to be typed (`state.fastSwitchedAt`). */
+  readonly markFastSwitched: (id: SessionId, at: string) => Promise<void>;
   readonly effects: (id: SessionId) => SessionEffectLedger;
   /** Stops a ferret whose per-ferret key the caller ALREADY HOLDS (the control holds it while it drives). */
   readonly stopHeld: (ferret: FerretId) => Promise<void>;
@@ -328,6 +330,7 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
         },
         journal: deps.journal,
         quarantine: deps.quarantine,
+        markFastSwitched: deps.markFastSwitched,
       },
       effects: deps.effects(id),
       pane: runtimePane,

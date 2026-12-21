@@ -14,7 +14,14 @@ import type { RuntimeModelCatalog } from '../../daemon/lib/models.ts';
 
 /** A session's records as the planner reads them: what the harness reported and what the launch asked for. */
 const VIEW = (
-  state: { observedModel?: string; observedFast?: boolean; launchModel?: string; launchFast?: boolean } = {},
+  state: {
+    observedModel?: string;
+    observedFast?: boolean;
+    observedModelAt?: string;
+    fastSwitchedAt?: string;
+    launchModel?: string;
+    launchFast?: boolean;
+  } = {},
 ) => state;
 
 const catalog: RuntimeModelCatalog = {
@@ -71,7 +78,7 @@ describe('whether fast mode is on right now', () => {
 describe('the facts a fast switch is planned from', () => {
   it('should carry support, the label, and the current state', () => {
     // Act
-    const facts = fastModeFacts(VIEW({ observedModel: 'gpt-6-sol' }), catalog);
+    const facts = fastModeFacts(VIEW({ observedModel: 'gpt-6-sol', observedFast: true }), catalog);
 
     // Assert
     should(facts).deepEqual({ supported: true, model: 'GPT-6-Sol', current: true });
@@ -79,10 +86,10 @@ describe('the facts a fast switch is planned from', () => {
 
   it('should say nothing about support the catalog did not state, but still name the model', () => {
     // Act
-    const facts = fastModeFacts(VIEW({ observedModel: 'unsaid' }), catalog);
+    const facts = fastModeFacts(VIEW({ observedModel: 'unsaid', launchFast: undefined }), catalog);
 
     // Assert
-    should(facts).deepEqual({ model: 'Unsaid', current: false });
+    should(facts).deepEqual({ model: 'Unsaid' });
   });
 
   it('should name an unknown model by its id and leave support and state unknown', () => {

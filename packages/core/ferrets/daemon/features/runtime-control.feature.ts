@@ -3,7 +3,11 @@ import { milliseconds } from '@ferretry/std';
 import { RUNTIME_START_KEY, RuntimeStart, type FerretId } from '../../contract/index.ts';
 import { raiseFastHeld } from './fast-hold.ts';
 import { createSessionDirectory } from '../lib/session/directory/index.ts';
-import { FerretRuntimeControl, runtimeQuarantineState } from '../lib/session/runtime-control/index.ts';
+import {
+  FerretRuntimeControl,
+  fastSwitchedState,
+  runtimeQuarantineState,
+} from '../lib/session/runtime-control/index.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 /** The CLI a quarantined session tells a human to type. */
@@ -45,6 +49,9 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     },
     quarantine: async (id, patch) => {
       await sessionStore.updateState(id, current => runtimeQuarantineState(current, patch));
+    },
+    markFastSwitched: async (id, at) => {
+      await sessionStore.updateState(id, current => fastSwitchedState(current, at));
     },
     effects: id => sessionFiles.effectLedger(id),
     // The control holds this ferret's key on the shared queue while it drives, so its stop must not wait for that key.

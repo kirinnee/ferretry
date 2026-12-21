@@ -876,10 +876,13 @@ describe('switching fast mode', () => {
     should(await effects.inspect({ sessionId: 's1' as never, effectId: 'runtime:req-1' }, 'x')).equal('unclaimed');
   });
 
-  it('should flip a Codex session with a bare /fast only when the state differs, from what the catalog says', async () => {
-    // Arrange — gpt-6-sol runs fast by default, so turning it OFF is a flip.
+  it('should flip a Codex session with a bare /fast only when the state differs, from what the harness reported', async () => {
+    // Arrange — the harness itself reported fast ON, so turning it OFF is a flip.
     const repository = new FakeRuntimeRepository({
-      views: [CODEX_VIEW({ observedModel: 'gpt-6-sol' }), CODEX_VIEW({ observedModel: 'gpt-6-sol' })],
+      views: [
+        CODEX_VIEW({ observedModel: 'gpt-6-sol', observedFast: true }),
+        CODEX_VIEW({ observedModel: 'gpt-6-sol', observedFast: true }),
+      ],
     });
     const catalog = catalogCache(async () => [
       { value: 'gpt-6-sol', label: 'GPT-6-Sol', reasoningEfforts: [], fast: true, fastDefault: true },
