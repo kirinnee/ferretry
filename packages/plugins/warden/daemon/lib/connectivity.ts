@@ -63,6 +63,18 @@ export class Connectivity {
     return (await this.check()) === 'offline';
   }
 
+  /**
+   * Whether both hosts were SEEN refused, by the last test, and that test is still fresh: a synchronous read of the shared in-memory
+   * verdict. No probe, no write, no waiting. An age under zero (the clock went back) is no age: unknown, so `false`. It never says
+   * "online"; `false` only means "not known to be down", and an act that must not run when down asks this right before it acts.
+   */
+  offlineKnown(): boolean {
+    const fresh = this.fresh;
+    if (fresh === undefined || fresh.state !== 'offline') return false;
+    const age = this.ports.nowMs() - fresh.at;
+    return age >= 0 && age < TEST_FRESH_MS;
+  }
+
   /** The verdict from a test at most 30 s old, else one test. */
   async check(): Promise<Online> {
     const fresh = this.fresh;
@@ -207,6 +219,8 @@ export class Connectivity {
  * definitely down it skips the act and changes nothing. A ferret's silence is counted from no earlier than the end of the last outage.
  */
 export interface OutageGate {
+  /** The same verdict read WITHOUT a test: both hosts were seen refused by a test under 30 s old. Synchronous; never probes or writes. */
+  offlineKnown(): boolean;
   /** Both hosts definitely failing, by a test at most 30 s old. Anything else (one reply, a timeout, unclear, an unreadable store) is no. */
   offlineNow(): Promise<boolean>;
   /** When the last outage ended (epoch ms), or nothing. */

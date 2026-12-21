@@ -23,6 +23,7 @@ function register({ kernel, nowMs }: Pick<WardenContext, 'kernel' | 'nowMs'>) {
   // THE ONE QUESTION of every act (the ladder, the stop check, the done check, the moves, the revives, the sweep's investigators and
   // remedies, the report-overdue nudge): asked inside the act's own serialized section, right before it acts. The ledger is history.
   const outage: OutageGate = {
+    offlineKnown: () => connectivity.offlineKnown(),
     offlineNow: async () => await connectivity.offlineNow(),
     silenceFloor: async () => await connectivity.silenceFloor(),
   };

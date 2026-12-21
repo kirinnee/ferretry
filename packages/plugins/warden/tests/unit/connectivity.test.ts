@@ -417,3 +417,44 @@ describe('a ledger write that outlives its generation', () => {
     should(w.journal).eql(['warden.outage_began']);
   });
 });
+
+describe('the verdict read without a test (offlineKnown)', () => {
+  it('should be false before any test, and never start one', () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    should(w.connectivity.offlineKnown()).be.false();
+    should(w.probed).eql([]);
+    should(w.saved()).eql([]);
+  });
+
+  it('should be true while the last test, both hosts refused, is under 30 s old, and false from 30 s on', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    await w.connectivity.offlineNow();
+    const probes = w.probed.length;
+    should(w.connectivity.offlineKnown()).be.true();
+    w.advance(TEST_FRESH_MS - 1);
+    should(w.connectivity.offlineKnown()).be.true();
+    w.advance(1);
+    should(w.connectivity.offlineKnown()).be.false();
+    should(w.probed).have.length(probes);
+  });
+
+  it('should be false for an online, an unknown or a retired verdict', async () => {
+    const online = world({ anthropic: 'answered', openai: 'answered' });
+    await online.connectivity.check();
+    should(online.connectivity.offlineKnown()).be.false();
+    const unknown = world({ anthropic: 'failed', openai: 'unclear' });
+    await unknown.connectivity.check();
+    should(unknown.connectivity.offlineKnown()).be.false();
+    const retired = world({ anthropic: 'failed', openai: 'failed' });
+    await retired.connectivity.check();
+    retired.connectivity.retire();
+    should(retired.connectivity.offlineKnown()).be.false();
+  });
+
+  it('should treat a clock that went back as unknown, not as down', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    await w.connectivity.check();
+    w.advance(-1);
+    should(w.connectivity.offlineKnown()).be.false();
+  });
+});
