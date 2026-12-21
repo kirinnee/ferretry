@@ -189,17 +189,20 @@ export class DaemonUpdater {
           this.deps.out.warn(
             `The daemon at ${original.home} was started after the crash from a build that never proved itself, so recovery restarts it on ${version}.`,
           );
-        if (wasRunning || unverified) {
+        // The recorded home is the one recovery works on and the one the way out names, whatever home this command runs in.
+        const recorded = original?.home ?? this.deps.home;
+        // A retry finishes once the recorded home's daemon already reports the restored version: it is not restarted again.
+        if ((wasRunning || unverified) && (await lifecycle.probe())?.version !== version) {
           try {
             await lifecycle.restart();
           } catch (error: unknown) {
             throw new Error(
-              `Previous binaries restored, but the daemon did not restart: ${errorText(error)}; recovery is pending. ${this.#recoveryWayOut(version)}`,
+              `Previous binaries restored, but the daemon did not restart: ${errorText(error)}; recovery is pending. ${this.#recoveryWayOut(version, recorded)}`,
             );
           }
           if (!(await this.#serves(version, lifecycle)))
             throw new Error(
-              `Previous binaries restored, but the daemon did not report ${version}; recovery is pending. ${this.#recoveryWayOut(version)}`,
+              `Previous binaries restored, but the daemon did not report ${version}; recovery is pending. ${this.#recoveryWayOut(version, recorded)}`,
             );
         }
         await this.deps.standalone.completeRecovery?.(method.directory);
@@ -502,8 +505,11 @@ export class DaemonUpdater {
   }
 
   /** What a person does when recovery cannot restart the daemon: the next run finishes it once a daemon serves the restored version. */
-  #recoveryWayOut(version: string): string {
-    return `To get out: look at \`${this.deps.clientName} daemon logs\`, start ${this.deps.daemonName} yourself (\`${this.deps.clientName} daemon restart\`) until it reports ${version}, then run ${this.deps.clientName} update again; it finishes the recovery.`;
+  #recoveryWayOut(version: string, home: string): string {
+    const client = this.deps.clientName;
+    // The daemon being recovered is the journal's, which may not be this command's home: name it, quoted for a shell.
+    const at = `FY_HOME=${/^[\w@%+=:,./-]+$/u.test(home) ? home : `'${home.replaceAll("'", "'\\''")}'`}`;
+    return `To get out: look at \`${at} ${client} daemon logs\`, start ${this.deps.daemonName} yourself (\`${at} ${client} daemon restart\`) until it reports ${version}, then run ${client} update again; it finishes the recovery.`;
   }
 
   /** The exact commands that recover a Homebrew install by hand, for every message that says it failed. */
