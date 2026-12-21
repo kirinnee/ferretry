@@ -201,10 +201,17 @@ export function FerretListBody({
   const empty = view.pinned.length === 0 && view.needsYou.length === 0 && view.groups.length === 0;
   return (
     <div className="fy-sbar__ferrets" data-ferret-list="" data-sbar-density={device.density ?? 'full'}>
-      <div className="fy-sbar__filters">
+      <div
+        className="fy-sbar__filters"
+        data-sbar-digits={Math.min(
+          3,
+          Math.max(...MODE_SEGMENTS.map(segment => String(view.counts[segment.mode]).length)),
+        )}
+      >
         <fieldset aria-label="Show ferrets" className="fy-sbar__segment">
           {MODE_SEGMENTS.map(segment => (
             <button
+              aria-label={`${segment.label}, ${view.counts[segment.mode]}`}
               aria-pressed={filter.mode === segment.mode}
               className="fy-sbar__seg"
               data-sbar-filter={segment.mode}

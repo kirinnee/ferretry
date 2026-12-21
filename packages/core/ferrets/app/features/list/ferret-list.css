@@ -20,11 +20,25 @@
   gap: var(--gap-xs);
   padding: 0 0 var(--gap-xs);
   container-type: inline-size;
+  /* The strip's own type size: the thresholds below are in this `em`, so a bigger theme asks for more room. */
+  font-size: var(--text-xs);
 }
-/* A narrow drawer in a big-type theme (Accessible at 220px): the three labels need the room the counts take, so the counts give way and
-   the selected pill never crowds a neighbour. */
-@container (max-width: 250px) {
-  .fy-sbar__seg .fy-sbar__count {
+/* THE COUNTS GIVE WAY BY THE ROOM THE STRIP HAS, never by a fixed width: the three labels (about 8em of type) plus the counts (one to three
+   glyphs each, `data-sbar-digits`) plus the segments' own padding and the ⋯ beside them. When that does not fit, the counts hide (their
+   numbers stay in each button's accessible name, "All, 103", and its tooltip), so no label runs past its button and the selected pill
+   never crowds a neighbour. */
+@container (max-width: calc(9.8em + 116px)) {
+  .fy-sbar__filters[data-sbar-digits='1'] .fy-sbar__seg .fy-sbar__count {
+    display: none;
+  }
+}
+@container (max-width: calc(11.4em + 116px)) {
+  .fy-sbar__filters[data-sbar-digits='2'] .fy-sbar__seg .fy-sbar__count {
+    display: none;
+  }
+}
+@container (max-width: calc(13em + 116px)) {
+  .fy-sbar__filters[data-sbar-digits='3'] .fy-sbar__seg .fy-sbar__count {
     display: none;
   }
 }

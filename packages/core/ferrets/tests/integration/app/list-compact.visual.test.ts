@@ -787,3 +787,71 @@ describe('the controls are as wide as they render', () => {
     });
   }
 });
+
+// LAST ROUND (jacquez): hiding the filter counts keeps each count in the button's accessible name, and the counts give way by the room
+// the strip has: with 3-digit counts at 270px no label runs past its button.
+describe('the filter strip', () => {
+  const STRIPS = [
+    { name: 'accessible-220', style: 'accessible', drawer: '220px', kids: 3 },
+    { name: 'accessible-270-3-digits', style: 'accessible', drawer: '270px', kids: 100 },
+    { name: 'studio-270-3-digits', style: 'studio', drawer: '270px', kids: 100 },
+    { name: 'studio-280-3-digits', style: 'studio', drawer: '280px', kids: 100 },
+    { name: 'studio-220-3-digits', style: 'studio', drawer: '220px', kids: 100 },
+  ] as const;
+  for (const strip of STRIPS) {
+    it(`${strip.name}: every count is in its button's name; no label runs past its button; the tabs never overlap`, async () => {
+      const context = await browser.newContext({ viewport: { width: 1_280, height: 800 } });
+      try {
+        const tab = await context.newPage();
+        tab.setDefaultTimeout(8_000);
+        await tab.goto(
+          `${server?.url.origin ?? ''}/?theme=studio-light&style=${strip.style}&worst=1&kids=${strip.kids}&width=${strip.drawer}`,
+        );
+        await tab.waitForSelector('[data-sbar-filter]');
+        await tab.waitForTimeout(200);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `strip-${strip.name}-${label}.png`) });
+        const read = await tab.evaluate(() => {
+          const buttons = [...document.querySelectorAll<HTMLElement>('[data-sbar-filter]')];
+          return buttons.map(button => {
+            const box = button.getBoundingClientRect();
+            const label = button.querySelector('span') as HTMLElement;
+            const text = document.createRange();
+            text.selectNodeContents(label);
+            const words = text.getBoundingClientRect();
+            return {
+              mode: button.getAttribute('data-sbar-filter'),
+              name: button.getAttribute('aria-label'),
+              left: box.left,
+              right: box.right,
+              wordsRight: words.right,
+              wordsLeft: words.left,
+              count: button.querySelector('.fy-sbar__count')?.getBoundingClientRect().width ?? 0,
+              countRight: button.querySelector('.fy-sbar__count')?.getBoundingClientRect().right ?? 0,
+              clipped: button.scrollWidth > button.clientWidth + 0.5,
+            };
+          });
+        });
+        if (!asserting) return;
+        const expected = strip.kids + 1;
+        expect(read.map(entry => entry.name)).toEqual([`Mine, ${expected}`, `All, ${expected}`, 'Agents, 0']);
+        for (const entry of read) {
+          expect(entry.clipped, `${entry.mode}: the button's content fits`).toBe(false);
+          expect(entry.wordsLeft, `${entry.mode}: the label starts inside its button`).toBeGreaterThanOrEqual(
+            entry.left - 0.5,
+          );
+          expect(entry.wordsRight, `${entry.mode}: the label ends inside its button`).toBeLessThanOrEqual(
+            entry.right + 0.5,
+          );
+          if (entry.count > 0)
+            expect(entry.countRight, `${entry.mode}: a shown count ends inside its button`).toBeLessThanOrEqual(
+              entry.right + 0.5,
+            );
+        }
+        for (let at = 1; at < read.length; at += 1)
+          expect(read[at]?.left ?? 0, 'tabs do not overlap').toBeGreaterThanOrEqual((read[at - 1]?.right ?? 0) - 0.5);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
