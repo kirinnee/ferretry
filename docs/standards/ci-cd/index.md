@@ -25,10 +25,11 @@ sections below still describe the 4.x pipeline in places; on the 5.0 tree the di
   the E2E tier (`relevance`, `journeys`, `summary`, `e2e-slow.yaml`, `tests/e2e`), Harness Contract
   (`harness-contract-latest.yaml` and its realworld leg), and Realworld's macOS containment, Safari and
   tmux 3.8 proofs. Realworld is nightly and dispatch only (#1573).
-- **Quick Checks** on every pull request: install (whose `postinstall` regenerates the plugin
-  registries, `scripts/local/gen.sh`), the unit tier through `config/test-groups.json` (five groups split by
-  package, run side by side, longest first) with the repository tooling's own tests beside them, and the coverage
-  ledger over every `lib/` directory at any depth.
+- **Quick Checks** on every pull request: **two shard jobs, `Quick Shards (a)` and `(b)`, then one judge named `Quick Checks`**.
+  Each shard job installs (whose `postinstall` regenerates the plugin registries, `scripts/local/gen.sh`) and runs, three at once on its own 8x16,
+  the unit groups and the repository tooling's `scripts-N` parts that `config/test-groups.json` gives its job (`quick.sh --job <a|b>`: 13 unit groups
+  split by package, 3 scripts parts dealt by measured seconds, none over 780 s); the judge downloads both jobs' reports and runs the coverage
+  ledger over every `lib/` directory at any depth, the guarantee proof and the parity ticks (`quick.sh --judge`) and is red when a shard was.
 - **Static Checks** on exactly the same events, BESIDE Quick (`quick.sh --static`): treefmt, every
   pre-commit hook (typecheck of every workspace package, `scripts/` and the v4 to v5 converter `migration/v4-to-v5` (so a contract export a pull request deletes fails THAT pull request, not the later Migration run), the 5.0 checks through
   `scripts/validate/rebuild-checks.sh`), and the build part (Nix `fy` + `fyd`, the Worker rehearsals once
@@ -131,20 +132,23 @@ The merge-train doctrine (why, the cutter, the ruleset) is `docs/standards/ci-cd
 every subsequent push with that label runs it again, proving the exact head SHA.
 Adding any other label uses its own concurrency group, so it cannot cancel a running set. On a train head the `train` label recovers the existing verdict without starting another suite.
 
-| Set / job                                                | PR runner           | Other events                           | Work                                                        |
-| -------------------------------------------------------- | ------------------- | -------------------------------------- | ----------------------------------------------------------- |
-| Quick Checks                                             | Namespace 8x16      | Namespace 8x16 on main; dispatch picks | six unit groups + scripts tests side by side; unit ledger   |
-| Static Checks                                            | Namespace 8x16      | Namespace 8x16                         | format, every pre-commit gate, build checks                 |
-| Integration Tests                                        | Namespace 8x16      | Namespace 8x16                         | six isolated groups, then the integration ledger            |
-| Full Gates                                               | Namespace 4x8       | GitHub                                 | both Knip checks and route agreement (Knip needs >4GB)      |
-| Compile Binaries + SIT                                   | Namespace 2x4       | GitHub                                 | cross-compile, upload the binaries, then SIT on those bytes |
-| E2E shards                                               | Namespace 2x4       | GitHub                                 | journeys and advisory policy as before                      |
-| PWA Settings / Gallery                                   | Namespace 2x4 / 4x8 | GitHub                                 | existing geometry assertions and evidence                   |
-| Realworld Tests (advisory, nightly only)                 | not run             | Namespace 8x16 (nightly, dispatch)     | machine budgets on a quiet dedicated VM                     |
-| Linux smoke and macOS jobs                               | GitHub              | GitHub                                 | stock platform proofs; existing macOS policy                |
-| Full CI Pending, Full CI, PWA/E2E relevance, E2E summary | GitHub              | GitHub                                 | seconds of API/shell work, no Nix                           |
-| Proof Reuse                                              | GitHub              | GitHub                                 | a few API calls, no Nix                                     |
-| Perf Scope                                               | GitHub              | GitHub                                 | seconds, no Nix, except a scopable PR: Nix + `bun install`  |
+| Set / job                                                | PR runner           | Other events                       | Work                                                         |
+| -------------------------------------------------------- | ------------------- | ---------------------------------- | ------------------------------------------------------------ |
+| Quick Shards (a), (b)                                    | Namespace 8x16 x2   | Namespace 8x16 x2; dispatch picks  | 13 unit groups + 3 scripts parts, three side by side per job |
+| Quick Checks (the judge)                                 | Namespace 4x8       | GitHub                             | merges both shards' reports: unit ledger, guarantees, ticks  |
+| Static Checks                                            | Namespace 8x16      | Namespace 8x16                     | format, every pre-commit gate, build checks                  |
+| Integration Shards (a), (b), (c), (d)                    | Namespace 8x16 x4   | Namespace 8x16 x4                  | 24 groups, six side by side per part                         |
+| Integration Tests (the judge)                            | Namespace 4x8       | GitHub                             | merges the four parts: integration ledger, guarantees        |
+| Counter Gates                                            | GitHub              | GitHub                             | the count gates (0.6 min): no Namespace core                 |
+| Full Gates                                               | GitHub              | GitHub                             | both Knip checks and route agreement (4 vCPU / 16 GB)        |
+| Compile Binaries + SIT                                   | Namespace 2x4       | GitHub                             | cross-compile, upload the binaries, then SIT on those bytes  |
+| E2E shards                                               | Namespace 2x4       | GitHub                             | journeys and advisory policy as before                       |
+| PWA Settings / Gallery                                   | Namespace 2x4 / 4x8 | GitHub                             | existing geometry assertions and evidence                    |
+| Realworld Tests (advisory, nightly only)                 | not run             | Namespace 8x16 (nightly, dispatch) | machine budgets on a quiet dedicated VM                      |
+| Linux smoke and macOS jobs                               | GitHub              | GitHub                             | stock platform proofs; existing macOS policy                 |
+| Full CI Pending, Full CI, PWA/E2E relevance, E2E summary | GitHub              | GitHub                             | seconds of API/shell work, no Nix                            |
+| Proof Reuse                                              | GitHub              | GitHub                             | a few API calls, no Nix                                      |
+| Perf Scope                                               | GitHub              | GitHub                             | seconds, no Nix, except a scopable PR: Nix + `bun install`   |
 
 The owner's **2026-11-06 direction (Go given)** supersedes the Oct 30 prohibition
 on processes inside a job for **Quick Checks and Integration Tests only**: consolidate
@@ -447,6 +451,26 @@ run ...` with one `run` / `skip` line per plugin and why, or `CI scope: FULL - <
 - **The pinned toolchain remains required.** The image's Node never runs builds:
   `scripts/validate/pinned-toolchain.sh` holds Node and Bun to `/nix/store`.
 
+## Where the 64 Namespace cores go
+
+The root run (a `train/*` head into `rebuild/5.0-after`, the full set) must finish in **20 minutes or less**, and Namespace gives this
+account **64 cores at once**. A job that asks for more than is free queues (8x16 jobs waited 27-34 min on train 16), so the layout is a
+budget, written here and held by `scripts/test/ci-sets.ts`:
+
+| At t=0 (every job below starts at once)  | Cores  | Runs for        |
+| ---------------------------------------- | ------ | --------------- |
+| `Quick Shards (a)`, `(b)`: 2 x 8x16      | 16     | ~8 min          |
+| `Integration Shards (a)`–`(d)`: 4 x 8x16 | 32     | ~13 min         |
+| `Static Checks`: 1 x 8x16                | 8      | ~5 min          |
+| `Compile Binaries + SIT`: 1 x 2x4        | 2      | a few minutes   |
+| **Total at t=0**                         | **58** | of 64 (6 spare) |
+
+Everything else holds **no Namespace core at t=0**: `Counter Gates` (0.6 min) and `Full Gates` (0.8 min) are GitHub-hosted `ubuntu-latest` on
+every event; `Performance Tests` (a 4x8) does not start on a pull request while `FY_TRAIN_PERF_BLOCKING` is not `'true'` (`perf-scope` answers
+`run=false`), and if the owner flips it the root asks for 62 of 64. The judges (`Quick Checks`, `Integration Tests`, `Strict Guarantees`: 4x8 each) start
+only after the shards they read have freed their cores. **One rule for the cutter: no `full-ci` label on a feature pull request while a root runs**, because
+that is the only other consumer of 8x16 cores. Adding a job to the root, or growing a part to a seventh stream, is a change to this table first.
+
 ## macOS jobs on a pull request
 
 macOS runs on GitHub only, is free for a public repository, and **only 5 macOS jobs run at once across
@@ -613,7 +637,8 @@ main](#proof-reuse-on-main)).
 | Job                                    | Check name                             | Work                                                                                                                                                                                                                                                                                              |
 | -------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `proof`                                | Proof Reuse                            | every event that runs anything: `proof-reuse.sh` answers `proved=true\|false` (always `false` off `main`); GitHub, no Nix; [Proof reuse on main](#proof-reuse-on-main)                                                                                                                            |
-| `quick`                                | Quick Checks                           | `quick.sh`: six unit groups and the scripts tests side by side, then the unit ledger and the guarantee/tick proofs                                                                                                                                                                                |
+| `quick-shards`                         | Quick Shards (a), (b)                  | `quick.sh --job <a\|b>`: that job's unit groups and scripts parts, three side by side on an 8x16; uploads `coverage-quick-<part>`                                                                                                                                                                 |
+| `quick`                                | Quick Checks                           | `quick.sh --judge`: downloads both shards' reports, then the unit ledger and the guarantee/tick proofs; red when a shard was                                                                                                                                                                      |
 | `static`                               | Static Checks                          | `quick.sh --static`: format, gates, Nix install bundle, four Worker dry-runs, PWA build, whole-tree guards                                                                                                                                                                                        |
 | `perf-scope`                           | Perf Scope                             | does this push reach any perf test? GitHub, before the perf runner is requested; a push to `main` answers "all" in seconds with no Nix ([below](#performance-tests-report-only-on-prs-blocking-on-main))                                                                                          |
 | `perf`                                 | Performance Tests                      | `test.sh perf`: the speed/size budgets on their own runner; report-only on a PR, blocking on `main`; `needs` `perf-scope` and skips a pull request that reaches no perf test ([below](#performance-tests-report-only-on-prs-blocking-on-main))                                                    |
@@ -621,7 +646,8 @@ main](#proof-reuse-on-main)).
 | `ready-pending`, `ready-drop`, `ready` | Ready CI Pending, Drop Ready, Ready CI | the `Ready CI` status: pending on `ready`, pending again after a push removes `ready`, and the verdict; GitHub, no Nix                                                                                                                                                                            |
 | `train-verdict`                        | Recover Train CI                       | a late train label copies the original full run’s verdict, after validating the exact head and cutter identity; GitHub, no second suite                                                                                                                                                           |
 | `full-pending`                         | Full CI Pending                        | immediately posts pending `Full CI` on `github.event.pull_request.head.sha`                                                                                                                                                                                                                       |
-| `int`                                  | Integration Tests                      | `integration.sh`: six groups in parallel and their 100% ledger                                                                                                                                                                                                                                    |
+| `int-shards`                           | Integration Shards (a)–(d)             | `integration.sh shards <part>`: the six groups of that part side by side on an 8x16                                                                                                                                                                                                               |
+| `int`                                  | Integration Tests                      | `integration.sh ledger`: merges the four parts and judges their 100% ledger, the guarantees and the parity ticks                                                                                                                                                                                  |
 | `full-gates`                           | Full Gates                             | both Knip checks and route agreement, serially (format runs in Quick only)                                                                                                                                                                                                                        |
 | `compile`                              | Compile Binaries + SIT                 | compile, list and upload the binaries, then check `dist/bin` against its manifest and run SIT against those very files                                                                                                                                                                            |
 | `smoke`                                | Smoke linux-\*                         | both Linux targets                                                                                                                                                                                                                                                                                |

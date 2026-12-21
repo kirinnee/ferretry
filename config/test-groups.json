@@ -12,23 +12,18 @@
       "prefixes": ["packages/core/kernel/tests/unit/host-config/"]
     },
     {
-      "name": "conversation-voice-stream",
+      "name": "voice-daemon",
       "job": "a",
-      "prefixes": ["packages/plugins/voice/tests/unit/daemon/stream-s"]
-    },
-    {
-      "name": "conversation-voice-daemon",
-      "job": "b",
       "prefixes": ["packages/plugins/voice/tests/unit/daemon/"]
     },
     {
-      "name": "conversation-voice-app",
+      "name": "voice-app",
       "job": "b",
       "prefixes": ["packages/plugins/voice/"]
     },
     {
       "name": "conversation",
-      "job": "a",
+      "job": "b",
       "prefixes": ["packages/plugins/conversation/"]
     },
     {

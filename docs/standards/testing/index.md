@@ -142,12 +142,21 @@ it. Locally, `task test` still runs each tier serially and judges it the same wa
 **A new plugin's integration tests need no edit to `config/test-groups.json`.** A file's group is decided by
 `scripts/ci/test-group-owners.ts`, the one answer both `scripts/ci/group-files.sh` (the runner) and
 `scripts/validate/test-tiers.sh` (the gate) read: (1) a **pin**, a group `prefixes` entry the file starts with
-(kept where measured test time balanced the shards); else (2) for an **int** file under `packages/core/<id>/` or
+(kept where measured test time balanced the shards; in the **int** tier the LONGEST matching prefix owns the file, so one slow
+file can be placed by name inside a folder pin, and two groups pinning the same longest prefix is the gate's failure; the unit
+tier still nests, first owner wins); else (2) for an **int** file under `packages/core/<id>/` or
 `packages/plugins/<id>/`, the **folder's stable hash**: the first four bytes of `sha256("packages/plugins/<id>")`
 mod the number of groups that set `"folderDefault": true` (their names sorted, so file order never moves a folder).
 The whole plugin lands in one group, as the ledger needs. To put a folder somewhere on purpose, add a pin. A file
 no pin claims outside those folders (`packages/app`, `packages/std`, …) is in no group and the gate fails it, so
 does a file two pins claim.
+
+**A group has a wall-time budget: 780 s of measured test time.** A group is one bun process (or one pool slot), so its wall time is the
+sum of its files' seconds. `config/test-seconds.tsv` holds those seconds per file (unit, int and scripts rows, from real runs;
+`bun scripts/ci/test-seconds.ts refresh <table> <tier> <junit.xml…>` rewrites a tier), `group-files.sh` FAILS a group whose files add
+up past 780 s and names the group, and `bun scripts/ci/test-seconds.ts budget <unit|int|scripts>` prints every group with its seconds
+and each CI job's total. A file with no row weighs the tier's mean, so a new file is counted, never free. Drift is therefore a red with a
+name the day a group crosses the line, and the fix is a move in `config/test-groups.json` (or a refreshed table), not a slow train.
 
 **A pull request into `rebuild/5.0-after` that only touches plugins runs a SCOPED unit tier** (the changed plugins, their dependents and
 every platform package; `scripts/ci/scope.ts`, [CI/CD](../ci-cd/index.md)). The ledger is then judged for the packages that ran and says
