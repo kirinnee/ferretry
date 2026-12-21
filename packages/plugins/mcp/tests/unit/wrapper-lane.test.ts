@@ -50,6 +50,7 @@ describe('a ferret’s address', () => {
     ]);
     expect(process.ofType('grant').map(grant => grant.digest)).toContain(credentialDigest(credentialOf(1)));
     expect(process.ofType('token')).toEqual([{ type: 'token', token: 'fake-token-a', expiresAt: 2_000_000 }]);
+    expect(process.sent.map(command => command.type)).toEqual(['configure', 'grant', 'granted', 'token']);
   });
 
   test('every launch gets its own address, the ferret’s earlier one stops opening, and one process serves them all', async () => {
@@ -153,6 +154,7 @@ describe('supervision: crash, restart, park', () => {
     const again = launcher.processes[1]!;
     expect(again.ofType('configure')[0]?.port).toBe(41_000);
     expect(again.ofType('grant').map(grant => grant.digest)).toEqual([credentialDigest(credentialOf(1))]);
+    expect(again.sent.map(command => command.type)).toEqual(['configure', 'grant', 'granted', 'token']);
     expect(again.ofType('token')).toHaveLength(1);
     expect(url).toBe(`http://127.0.0.1:41000/w/${credentialOf(1)}`);
     expect(lane.status()).toEqual({ state: 'running' });

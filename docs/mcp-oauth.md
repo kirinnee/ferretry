@@ -597,7 +597,9 @@ Warden plan; the design is limits.mdx cases 10 to 12.)
   (or whose committed launch changed, no longer binds that server, or whose server is gone or answers at another address), ends any wrapper a Tail host still runs from the daemon it replaced
   (`mcp.wrapper.reset`, before the first start, so nothing holds a port or a token the daemon does not know about), and starts a wrapper for
   each server that still has a running ferret behind it, **on the port it had, holding that ferret's grant**, and hands it the token. The ferret's
-  address works again within seconds, with no restart of the ferret. If the daemon ended between preparation and commit, the pending
+  address works again within seconds, with no restart of the ferret. While initial grant replay is incomplete, every call answers
+  503 with a JSON-RPC error, never 401: a listening wrapper cannot yet judge credentials. The daemon sends `granted` after replay;
+  only then can an unknown or revoked credential get 401. If the daemon ended between preparation and commit, the pending
   credential is not restored: that running ferret is listed in `McpFerretsBehind` (`moved`) for catch-up instead of silently losing the server.
 - **A port someone else took.** A wrapper that cannot listen on its remembered port (another process holds it) says so and exits **without
   having been handed anything**; the daemon starts it on a new port (a port the owner fixed in `mcp-wrappers.yaml` cannot move, so that one is
