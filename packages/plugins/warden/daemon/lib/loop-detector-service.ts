@@ -8,6 +8,7 @@
  * - A narrow stale-generation race gives at most one extra word.
  */
 import { createHash } from 'node:crypto';
+import { byRecordedHarness, isRecordedHarness } from '@ferretry/core-ferrets/contract';
 import type { LoopNote } from '../../contract/loop-state.ts';
 import { parseStoredWardenConfig } from './config.ts';
 import type { LivenessTarget } from './liveness-monitor.ts';
@@ -46,7 +47,7 @@ export class WardenLoopDetector {
       const generation = state.launches?.[id];
       const until = target.workingUntil === undefined ? undefined : Date.parse(target.workingUntil);
       if (
-        target.harness !== 'claude' ||
+        !claudeFamily(target.harness) ||
         generation === undefined ||
         target.launch === undefined ||
         target.turnId === undefined ||
@@ -98,4 +99,13 @@ export class WardenLoopDetector {
     if (JSON.stringify(notes) !== JSON.stringify(state.loopNotes ?? {}))
       await this.ports.state.write({ ...state, loopNotes: notes });
   }
+}
+
+/** The loop detector reads Claude transcripts only (declared gap): any other or unknown harness is left alone. */
+function claudeFamily(harness: string | undefined): boolean {
+  return (
+    harness !== undefined &&
+    isRecordedHarness(harness) &&
+    byRecordedHarness(harness, { claude: () => true, codex: () => false })
+  );
 }
