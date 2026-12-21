@@ -18,8 +18,9 @@ import {
   type StepUpRequiredBody,
 } from '../boundary.ts';
 import { DaemonIdSchema } from '../boundary.ts';
-import { CONFIGURE, USE } from '../../../contract/policy.ts';
+import { AUDIT, CONFIGURE, GUARD_NONE, SKIP_READ, USE } from '../../../contract/policy.ts';
 import { parseBody } from '../body.ts';
+import { isAgentCaller } from '../http.ts';
 import type { RouteContext } from '../http.ts';
 import { refuse } from './registry-installs.ts';
 import type { PulledItems } from '../pulls/service.ts';
@@ -28,6 +29,10 @@ export type PullsSubsystem = Pick<PulledItems, 'list' | 'report' | 'block' | 'un
 
 /** A report is a cheap check of one list; a manifest is at most a few hundred lines. */
 const REPORT_MAX_BODY_BYTES = 4 * 1024 * 1024;
+
+function ownerOnly(context: RouteContext, act: string): void {
+  if (isAgentCaller(context)) throw new ApiError(403, `a ferret cannot ${act}; the owner does`, 'forbidden');
+}
 
 /** The passkey for this act, claimed once. `undefined` means go on; the machine's own shell needs none. */
 function passkeyRefusal(context: RouteContext): ApiResponse | undefined {
@@ -53,6 +58,8 @@ export function registryPullsRoutes(pulls: PullsSubsystem): readonly ApiRoute[] 
       caller: 'any',
       capability: USE.fleet,
       noStore: true,
+      audit: SKIP_READ,
+      guard: GUARD_NONE,
       handle: async () => await answer(() => pulls.list()),
     },
     {
@@ -62,7 +69,10 @@ export function registryPullsRoutes(pulls: PullsSubsystem): readonly ApiRoute[] 
       caller: 'person',
       capability: USE.fleet,
       noStore: true,
+      audit: { record: AUDIT.fleetConfigured },
+      guard: GUARD_NONE,
       handle: async context => {
+        ownerOnly(context, 'report what a publisher withdrew');
         const body = await parseBody(context.request, RegistryWithdrawalReportSchema, {
           maxBytes: REPORT_MAX_BODY_BYTES,
         });
@@ -76,7 +86,10 @@ export function registryPullsRoutes(pulls: PullsSubsystem): readonly ApiRoute[] 
       caller: 'person',
       capability: CONFIGURE.fleet,
       noStore: true,
+      audit: { record: AUDIT.fleetConfigured },
+      guard: GUARD_NONE,
       handle: async context => {
+        ownerOnly(context, 'block a publisher');
         const body = await parseBody(context.request, RegistryBlockRequestSchema);
         return passkeyRefusal(context) ?? (await answer(() => pulls.block(body)));
       },
@@ -88,7 +101,10 @@ export function registryPullsRoutes(pulls: PullsSubsystem): readonly ApiRoute[] 
       caller: 'person',
       capability: CONFIGURE.fleet,
       noStore: true,
+      audit: { record: AUDIT.fleetConfigured },
+      guard: GUARD_NONE,
       handle: async context => {
+        ownerOnly(context, 'unblock a publisher');
         const parsed = DaemonIdSchema.safeParse(decodeParameter(context.params.get('publisher') ?? '') ?? '');
         if (!parsed.success) throw new ApiError(400, 'the publisher in the path is not usable', 'invalid_publisher');
         return passkeyRefusal(context) ?? (await answer(() => pulls.unblock(parsed.data)));

@@ -7,8 +7,9 @@
  * stands in for it. Signed lists and the items opened here are kept in this browser for offline use.
  */
 
-import { type FormEvent, useCallback, useContext, useEffect, useId, useState } from 'react';
-import type { SharedRegistryManifestEntry } from '../../../contract/wire/index.ts';
+import { type FormEvent, useCallback, useContext, useEffect, useId, useMemo, useState } from 'react';
+import type { SharedRegistryManifestEntry, SignedRegistryManifest } from '../../../contract/wire/index.ts';
+import { useDaemonClient } from '../../lib/client-context.tsx';
 import type { MemberSubscription } from '../../lib/member-keys.ts';
 import { Button, Spinner, useBusyAction } from '@ferretry/app/ui';
 import { FailureLine } from '../registries/registry-parts.tsx';
@@ -47,7 +48,7 @@ import {
   RENAME,
   SAVE_NAME,
   TRY_AGAIN,
-  withdrawnInstalledLine,
+  stoppedAnsweringLine,
   withdrawnSummary,
   WORKING,
   withoutSavedCopy,
@@ -59,6 +60,9 @@ import {
   useInstalledFromPublisher,
 } from './shared-installs.ts';
 import { InstalledControls } from './store-row-actions.tsx';
+import { PublisherPulls } from './publisher-pulls.tsx';
+import { useReportedWithdrawals } from './use-reported-withdrawals.ts';
+import { WithdrawnInstalled } from './withdrawn-installed.tsx';
 import { offeredText } from './store-row-model.ts';
 import { Fingerprint, SharedPage } from './shared-parts.tsx';
 import {
@@ -180,6 +184,21 @@ function PublisherCard({
     setState(cardState(await members.browse(sub)));
   }, [members, sub]);
   const installed = useInstalledFromPublisher(sub.daemonId, machines, installHost);
+  const routed = useDaemonClient();
+  const reportClient = installHost?.createClient ?? routed;
+  /** The lists the publisher answered live (never a saved copy), as it signed them. */
+  const answeredLists = useMemo(
+    () =>
+      state.kind === 'ok'
+        ? state.blocks.flatMap(block =>
+            block.kind === 'ok' && block.view.offline !== true && block.view.signed !== undefined
+              ? [block.view.signed as SignedRegistryManifest]
+              : [],
+          )
+        : [],
+    [state],
+  );
+  useReportedWithdrawals(answeredLists, machines, reportClient, installed.refresh);
   const refused = isRefused(sub);
   useEffect(() => {
     if (!refused) void load();
@@ -261,6 +280,20 @@ function PublisherCard({
         }}
         label={line.label}
       />
+      {state.kind === 'refused' ? null : (
+        <PublisherPulls
+          publisherId={sub.daemonId}
+          publisherName={sub.daemonName}
+          label={line.label}
+          machines={machines}
+          {...(installHost === undefined ? {} : { installHost })}
+          installs={installed.all}
+          onChanged={() => {
+            installed.refresh();
+            onChanged();
+          }}
+        />
+      )}
       {state.kind === 'refused' ? null : (
         <div className="flex min-w-0 flex-col items-start gap-xs">
           {leaveFailure === null ? null : <FailureLine sentence={leaveFailure} />}
@@ -436,6 +469,11 @@ function CardBody({
       return (
         <div className="flex min-w-0 flex-col items-start gap-xs" data-shared-offline="">
           <p className="m-0 text-cell text-fg">{ONLINE_ONLY}</p>
+          {installed.all.length === 0 ? null : (
+            <p className="m-0 text-cell text-fg" data-shared-stopped="">
+              {stoppedAnsweringLine(label, undefined)}
+            </p>
+          )}
           <Button type="button" size="sm" onClick={onAgain} data-publisher-again="">
             {TRY_AGAIN}
           </Button>
@@ -469,6 +507,7 @@ function CardBody({
                   <SavedCopyInfo
                     view={block.view}
                     publisherLabel={label}
+                    copiesKeepWorking={installed.all.length > 0}
                     {...(members.removeSavedCopy === undefined
                       ? {}
                       : { remove: () => members.removeSavedCopy!(sub.daemonId, block.registryId) })}
@@ -490,6 +529,7 @@ function CardBody({
                 <SavedCopyInfo
                   view={block.view}
                   publisherLabel={label}
+                  copiesKeepWorking={installed.all.length > 0}
                   privacy={state.blocks.find(one => one.view?.saved !== undefined)?.registryId === block.registryId}
                   {...(members.removeSavedCopy === undefined
                     ? {}
@@ -522,7 +562,15 @@ function CardBody({
                     </li>
                   ))}
                 </ul>
-                <WithdrawnNote withdrawn={block.withdrawn} installed={itemNames(installed.items)} />
+                <WithdrawnNote
+                  withdrawn={block.withdrawn}
+                  installed={installed}
+                  {...(installHost === undefined ? {} : { installHost })}
+                  onRemoved={() => {
+                    installed.refresh();
+                    onAgain();
+                  }}
+                />
               </section>
             ),
           )}
@@ -534,23 +582,30 @@ function CardBody({
 function WithdrawnNote({
   withdrawn,
   installed,
+  installHost,
+  onRemoved,
 }: {
   readonly withdrawn: readonly { readonly itemId: string }[];
-  readonly installed: ReadonlyMap<string, string>;
+  readonly installed: InstalledFromPublisher;
+  readonly installHost?: InstallHost;
+  readonly onRemoved: () => void;
 }) {
-  const summary = withdrawnSummary(withdrawn, installed);
+  const summary = withdrawnSummary(withdrawn, itemNames(installed.items));
   if (summary.installed.length === 0 && summary.rest === null) return null;
   return (
     <div className="flex min-w-0 flex-col gap-0.5" data-shared-withdrawn="">
-      {summary.installed.map(item => (
-        <p
-          key={item.itemId}
-          className="m-0 break-words text-meta text-muted"
-          data-shared-withdrawn-installed={item.itemId}
-        >
-          {withdrawnInstalledLine(item.name)}
-        </p>
-      ))}
+      {summary.installed.map(item => {
+        const held = installed.items.get(item.itemId);
+        return held === undefined ? null : (
+          <WithdrawnInstalled
+            key={item.itemId}
+            itemId={item.itemId}
+            installed={held}
+            {...(installHost === undefined ? {} : { installHost })}
+            onRemoved={onRemoved}
+          />
+        );
+      })}
       {summary.rest === null ? null : <p className="m-0 text-meta text-muted">{summary.rest}</p>}
     </div>
   );

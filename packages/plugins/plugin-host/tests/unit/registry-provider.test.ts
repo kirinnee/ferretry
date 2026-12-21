@@ -393,7 +393,7 @@ test('a hold refuses a receipt that does not own the plugin', async () => {
   const rig = registryRig();
   const receipt = await rig.install();
   await expect(
-    rig.provider.hold!({ ...receipt, state: { ...receipt.state, owner: 'someone else' } }, 'Blocked'),
+    rig.provider.hold!({ ...receipt, state: { ...(receipt.state as object), owner: 'someone else' } }, 'Blocked'),
   ).rejects.toThrow('does not own');
   await rig.host.stop();
 });

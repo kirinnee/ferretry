@@ -91,14 +91,14 @@ async function installPlugin(subject: Fixture, revision = 1): Promise<void> {
   await subject.service.apply('machine', { previewId: preview.previewId, secretBindings: {} }, GOVERNANCE);
 }
 
-const listOf = async (subject: Fixture, publisher = identity) =>
+const listOf = async (publisher = identity) =>
   (await publish(publisher, [], { withdrawn: [PLUGIN_ID], revision: 2 })).signedManifest;
 
 describe('a publisher withdraws an installed item', () => {
   test('the install is marked withdrawn, and its code plugin is parked at once', async () => {
     const subject = fixture();
     await installPlugin(subject);
-    const answer = await subject.items.report(await listOf(subject));
+    const answer = await subject.items.report(await listOf());
     expect(answer.parked).toBe(1);
     expect(answer.withdrawn.map(entry => entry.itemId)).toEqual([PLUGIN_ID]);
     expect(subject.holds.get('standup')).toBe('Withdrawn by its publisher');
@@ -108,8 +108,8 @@ describe('a publisher withdraws an installed item', () => {
   test('saying it again changes nothing; an older list cannot undo it', async () => {
     const subject = fixture();
     await installPlugin(subject);
-    await subject.items.report(await listOf(subject));
-    await subject.items.report(await listOf(subject));
+    await subject.items.report(await listOf());
+    await subject.items.report(await listOf());
     const older = (await publish(identity, [], { revision: 1 })).signedManifest;
     const answer = await subject.items.report(older);
     expect(answer.withdrawn).toHaveLength(1);
@@ -119,7 +119,7 @@ describe('a publisher withdraws an installed item', () => {
   test('a newer list that has the item again lets the plugin run and drops the flag', async () => {
     const subject = fixture();
     await installPlugin(subject);
-    await subject.items.report(await listOf(subject));
+    await subject.items.report(await listOf());
     const relisted = (await publish(identity, [pluginItem()], { revision: 3 })).signedManifest;
     const answer = await subject.items.report(relisted);
     expect(answer).toEqual({ withdrawn: [], parked: 0 });
@@ -138,7 +138,7 @@ describe('a publisher withdraws an installed item', () => {
   test('a list from another machine for a registry it is pinned to is refused', async () => {
     const subject = fixture();
     await installPlugin(subject);
-    await expect(subject.items.report(await listOf(subject, other))).rejects.toMatchObject({
+    await expect(subject.items.report(await listOf(other))).rejects.toMatchObject({
       code: 'registry_publisher_changed',
     });
   });
@@ -146,7 +146,7 @@ describe('a publisher withdraws an installed item', () => {
   test('a list whose signature does not hold is refused', async () => {
     const subject = fixture();
     await installPlugin(subject);
-    const signed = await listOf(subject);
+    const signed = await listOf();
     const forged = { ...signed, manifest: { ...signed.manifest, withdrawn: [] } };
     await expect(subject.items.report(forged)).rejects.toMatchObject({ code: 'registry_signature_invalid' });
   });
@@ -155,7 +155,7 @@ describe('a publisher withdraws an installed item', () => {
     const subject = fixture();
     await installPlugin(subject);
     subject.gone.add('standup');
-    expect((await subject.items.report(await listOf(subject))).parked).toBe(0);
+    expect((await subject.items.report(await listOf())).parked).toBe(0);
     expect(subject.holds.size).toBe(0);
   });
 
@@ -165,7 +165,7 @@ describe('a publisher withdraws an installed item', () => {
     subject.provider.hold = async () => {
       throw new Error('does not own');
     };
-    expect((await subject.items.report(await listOf(subject))).parked).toBe(0);
+    expect((await subject.items.report(await listOf())).parked).toBe(0);
   });
 
   test('it cannot be installed again', async () => {
@@ -244,7 +244,7 @@ describe('blocking a publisher', () => {
     const answer = await subject.items.unblock(identity.daemonId);
     expect(answer.blocked).toEqual([]);
     expect(subject.holds.size).toBe(0);
-    await subject.items.report(await listOf(subject));
+    await subject.items.report(await listOf());
     await block(subject);
     await subject.items.unblock(identity.daemonId);
     expect(subject.holds.get('standup')).toBe('Withdrawn by its publisher');
