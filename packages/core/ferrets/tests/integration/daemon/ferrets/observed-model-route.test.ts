@@ -113,3 +113,26 @@ describe('the model the harness reports running, on the ferret read', () => {
     expect(FerretSummarySchema.parse(read.json()).observedModel).toBeUndefined();
   });
 });
+
+describe('the instant the harness last named a model, on the ferret read', () => {
+  test('rides the read beside the model, so a surface can tell a fresh report from an old one', async () => {
+    const h = await boot();
+    const id = await started(h);
+    const files = h.state('ferrets').files;
+    const path = `${id}/state.json`;
+    const document = JSON.parse(files.get(path) as string) as Record<string, unknown>;
+    files.set(
+      path,
+      JSON.stringify({
+        ...document,
+        observedModel: 'claude-sonnet-5',
+        observedModelAt: '2026-12-21T10:09:00.000Z',
+        observedModelEvidenceAt: '2026-12-21T10:05:00.000Z',
+      }),
+    );
+    const read = (await h.request('GET', `/v1/ferrets/${id}`)).json<{ observedModelEvidenceAt?: string }>();
+    expect(read.observedModelEvidenceAt, 'the model marker, never the any-evidence one').toBe(
+      '2026-12-21T10:05:00.000Z',
+    );
+  });
+});

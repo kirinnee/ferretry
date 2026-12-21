@@ -1,6 +1,6 @@
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
-import type { ApiRequest, CallContext } from '@ferretry/kernel/contract';
+import { NO_HOSTED_PORT, type ApiRequest, type CallContext } from '@ferretry/kernel/contract';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
 import {
   byRecordedHarnessKey,
@@ -33,16 +33,17 @@ describe('the sessions MCP lists, over the mounted route', () => {
       manifest,
       needs: { asks: new StubAsksV2(), ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
       uses: {
-        usage: { current: () => undefined },
-        claudeCode: { current: () => undefined },
-        conversation: { current: () => undefined },
-        logins: { current: () => undefined },
-        projects: { current: () => undefined },
-        runtimes: { current: () => undefined },
-        hostMcp: { current: () => undefined },
+        usage: { enabled: () => false, current: () => undefined },
+        claudeCode: { enabled: () => false, current: () => undefined },
+        conversation: { enabled: () => false, current: () => undefined },
+        logins: { enabled: () => false, current: () => undefined },
+        projects: { enabled: () => false, current: () => undefined },
+        runtimes: { enabled: () => false, current: () => undefined },
+        hostMcp: { enabled: () => false, current: () => undefined },
       },
       hooks: {} as never,
       kernel: {
+        hosted: NO_HOSTED_PORT,
         jobs: { add: () => undefined },
         identity: { binaries: { client: 'fy' } },
         config: { collection: () => new Map() },

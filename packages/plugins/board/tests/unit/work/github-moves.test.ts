@@ -14,7 +14,9 @@ import { asksMergedGreen, githubMoved, mayBeBuiltByMerge } from '../../../daemon
 import { NOW } from '../../support/board.ts';
 import { workTask, workWorld } from '../../support/work.ts';
 import { BoardError } from '../../../daemon/lib/board/index.ts';
+import { shippedIn, targetEvents } from '../../../daemon/lib/board/graph.ts';
 import { triage } from './fixtures.ts';
+import { livePrs } from '../../../contract/pr-selection.ts';
 
 const refusal = async (work: Promise<unknown>): Promise<BoardError> => {
   try {
@@ -368,14 +370,6 @@ describe('githubMoved', () => {
     // Act / Assert
     should((await moved(task)).task?.work?.stage).equal('built');
   });
-
-  it('should not move a task that has no work block', async () => {
-    // Arrange
-    const legacy = { ...makeTask(), work: undefined } as Task;
-
-    // Act / Assert
-    should((await moved(legacy)).task).equal(null);
-  });
 });
 
 describe('githubMoved: what the task still waits on', () => {
@@ -493,7 +487,6 @@ describe('mayBeBuiltByMerge', () => {
     should(mayBeBuiltByMerge(makeTask({}, [pr({ checksRevision: undefined })]))).equal(false);
     should(mayBeBuiltByMerge(makeTask({ stage: 'spec' }))).equal(false);
     should(mayBeBuiltByMerge(makeTask({ kind: 'act' }))).equal(false);
-    should(mayBeBuiltByMerge({ ...makeTask(), work: undefined } as Task)).equal(false);
   });
 });
 
@@ -507,12 +500,12 @@ describe('the watcher write', () => {
         draft: false,
         checks,
         checksSha: HEAD,
+        headRef: 'feat/x',
         mergedAt: NOW,
         mergeSha: 'a'.repeat(40),
       },
     ],
     releases: [],
-    runningVersion: null,
   });
   const open = (): Task => makeTask({}, [pr({ state: 'open', checks: 'pending', mergedAt: null, mergeSha: null })]);
 
@@ -618,5 +611,241 @@ describe('the watcher write', () => {
     const task = world.store.cards.get('F1' as TaskId);
     should(task?.work?.stage).equal('work');
     should(task?.links.prs[0]?.state).equal('merged');
+  });
+});
+
+describe('a PR covers the spec version it was linked under', () => {
+  const v2 = (prs: readonly PrLink[]): Task => makeTask({ spec: workSpecOf({ version: 2, markdown: SPEC }) }, prs);
+
+  it('should not build a superseding spec from the sole PR of the version it replaced', async () => {
+    const old = pr({ specVersion: 1 });
+    const task = v2([old]);
+
+    should(mayBeBuiltByMerge(task)).equal(false);
+    should((await moved(task)).task).equal(null);
+  });
+
+  it('should read a PR linked before versions were kept as version 1, and build from one linked under the version that stands', async () => {
+    const task = v2([pr({ specVersion: 2 })]);
+
+    should(mayBeBuiltByMerge(makeTask({}, [pr()]))).equal(true);
+    should(mayBeBuiltByMerge(v2([pr()]))).equal(false);
+    should(mayBeBuiltByMerge(task)).equal(true);
+    should((await moved(task)).task?.work?.stage).equal('built');
+  });
+
+  it('should keep the older version’s merged PR as history beside the one that builds the version that stands', () => {
+    const history = pr({ specVersion: 1 });
+    const current = pr({ specVersion: 2, url: 'https://github.com/o/r/pull/2', number: 2 });
+
+    should(mayBeBuiltByMerge(v2([history, current]))).equal(true);
+    should(mayBeBuiltByMerge(v2([history, { ...current, checks: 'pending' }]))).equal(false);
+  });
+
+  describe('the facts others wait on read the SAME selection', () => {
+    const RELEASE = { version: '1.2.3', tag: 'v1.2.3', at: NOW };
+    const built2 = (prs: readonly PrLink[]): Task =>
+      makeTask({ stage: 'built', milestones: { builtAt: NOW }, spec: workSpecOf({ version: 2, markdown: SPEC }) }, prs);
+
+    it('should not call a built spec v2 released or merged on the strength of v1’s release alone', () => {
+      const task = built2([pr({ specVersion: 1, releasedIn: RELEASE })]);
+
+      const facts = targetEvents(task);
+
+      should(facts.built).equal(true);
+      should(facts.released).equal(false);
+      should(facts.merged).equal(false);
+      should(shippedIn(task)).equal(null);
+    });
+
+    it('should count the PRs of the version that stands, and keep the old one out of the evidence', () => {
+      const current = pr({ specVersion: 2, url: 'https://github.com/o/r/pull/2', number: 2, releasedIn: RELEASE });
+      const task = built2([pr({ specVersion: 1 }), current]);
+
+      const facts = targetEvents(task);
+
+      should(facts.released).equal(true);
+      should(facts.merged).equal(true);
+      should(shippedIn(task)).equal(RELEASE);
+      should(task.links.prs).have.length(2);
+    });
+  });
+});
+
+describe('a revised spec is built by the kept branch’s PR, linked again for it', () => {
+  const URL1 = 'https://github.com/o/r/pull/1';
+  const revised = (): Task => {
+    const base = makeTask({ spec: workSpecOf({ version: 2, markdown: SPEC }) }, [
+      pr({ specVersion: 1, state: 'open', checks: 'pending', mergedAt: null, mergeSha: null }),
+    ]);
+    return { ...base, links: { ...base.links, branch: 'feat/x' } };
+  };
+  const mergedGreen = (link: readonly { url: string; because: string }[]) => ({
+    link,
+    observed: [
+      {
+        url: URL1,
+        state: 'merged' as const,
+        draft: false,
+        checks: 'passing' as const,
+        checksSha: HEAD,
+        headRef: 'feat/x',
+        mergedAt: NOW,
+        mergeSha: 'a'.repeat(40),
+      },
+    ],
+    releases: [],
+  });
+
+  it('should not build v2 from the merge of a PR that was never linked again for it', async () => {
+    const world = workWorld([revised()]);
+
+    await world.board.recordPullRequests('F1' as TaskId, mergedGreen([]));
+
+    const task = world.store.cards.get('F1' as TaskId);
+    should(task?.work?.stage).equal('work');
+    should(task?.links.prs[0]?.state).equal('merged');
+  });
+
+  it('should build v2 once the PR is linked again for it and then merges green (only what happens after counts)', async () => {
+    const world = workWorld([revised()]);
+    const linking = { ...mergedGreen([{ url: URL1, because: "its head branch feat/x is the task's branch" }]) };
+
+    // Linked again while still open: nothing is built yet and the older row's merge is not carried.
+    await world.board.recordPullRequests('F1' as TaskId, {
+      ...linking,
+      observed: [
+        { ...linking.observed[0], state: 'open' as const, checks: 'pending' as const, mergedAt: null, mergeSha: null },
+      ] as never,
+    });
+    const linked = world.store.cards.get('F1' as TaskId);
+    should(linked?.work?.stage).equal('work');
+    should(linked?.links.prs.map(each => each.specVersion)).deepEqual([1, 2]);
+
+    const later = new Date(Date.parse(NOW) + 60_000).toISOString();
+    const green = mergedGreen([]);
+    await world.board.recordPullRequests('F1' as TaskId, {
+      ...green,
+      observed: [{ ...green.observed[0], mergedAt: later }] as never,
+    });
+
+    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('built');
+  });
+});
+
+describe('a re-linked PR counts only what happens after the link (r6)', () => {
+  const URL1 = 'https://github.com/o/r/pull/1';
+  const later = (ms: number) => new Date(Date.parse(NOW) + ms).toISOString();
+  const revised = (reassociatedAt: string): Task => {
+    const base = makeTask({ spec: workSpecOf({ version: 2, markdown: SPEC }) }, [
+      pr({ specVersion: 1, state: 'merged' }),
+      pr({
+        specVersion: 2,
+        state: 'unknown',
+        checks: 'none',
+        checksRevision: undefined,
+        mergedAt: null,
+        mergeSha: null,
+        polledAt: null,
+        reassociatedAt,
+      }),
+    ]);
+    return { ...base, links: { ...base.links, branch: 'feat/x' } };
+  };
+  const observedMerge = (mergedAt: string) => ({
+    link: [],
+    observed: [
+      {
+        url: URL1,
+        state: 'merged' as const,
+        draft: false,
+        checks: 'passing' as const,
+        checksSha: HEAD,
+        headRef: 'feat/x',
+        mergedAt,
+        mergeSha: 'a'.repeat(40),
+      },
+    ],
+    releases: [],
+  });
+
+  it('should never build v2 from a merge timestamped before the re-link (stale: open at 09:59 then merged), and say why', async () => {
+    const world = workWorld([revised(later(60_000))]);
+
+    await world.board.recordPullRequests('F1' as TaskId, observedMerge(later(0)));
+
+    const task = world.store.cards.get('F1' as TaskId);
+    should(task?.work?.stage).equal('work');
+    should(task?.links.prs.map(each => each.specVersion)).deepEqual([1]);
+    should(
+      task?.history.some(event => event.type === 'note' && /merged before it was linked again/u.test(event.text)),
+    ).be.true();
+  });
+
+  it('should build v2 from a merge after the re-link, with checks observed for the head', async () => {
+    const world = workWorld([revised(later(-60_000))]);
+
+    await world.board.recordPullRequests('F1' as TaskId, observedMerge(later(0)));
+
+    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('built');
+  });
+
+  const headOf = (head: string | undefined) => {
+    const merge = observedMerge(later(0));
+    return { ...merge, observed: [{ ...merge.observed[0], headRef: head }] as never };
+  };
+
+  it("E3'f: a re-link with no cached head stays provisional: a merge that names no branch builds nothing, and one from ANOTHER branch is removed with the refusal said", async () => {
+    const unnamed = workWorld([revised(later(-60_000))]);
+    await unnamed.board.recordPullRequests('F1' as TaskId, headOf(undefined));
+    should(unnamed.store.cards.get('F1' as TaskId)?.work?.stage).equal('work');
+    should(livePrs(unnamed.store.cards.get('F1' as TaskId) as Task)).have.length(0);
+    should(unnamed.store.cards.get('F1' as TaskId)?.links.prs.map(each => each.specVersion)).deepEqual([1, 2]);
+
+    const other = workWorld([revised(later(-60_000))]);
+    await other.board.recordPullRequests('F1' as TaskId, headOf('feature/other'));
+    const task = other.store.cards.get('F1' as TaskId) as Task;
+    should(task.work?.stage).equal('work');
+    // the older version's row is the record; the re-linked row is gone
+    should(task.links.prs.map(each => each.specVersion)).deepEqual([1]);
+    should(
+      task.history.some(
+        event =>
+          event.type === 'note' && /opened from feature\/other, not the task's kept branch feat\/x/u.test(event.text),
+      ),
+    ).be.true();
+  });
+
+  it("E3'f: a poll that names the kept branch confirms the re-link and the merge then builds", async () => {
+    const world = workWorld([revised(later(-60_000))]);
+    await world.board.recordPullRequests('F1' as TaskId, headOf(undefined));
+    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('work');
+    await world.board.recordPullRequests('F1' as TaskId, headOf('feat/x'));
+    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('built');
+  });
+
+  it('should let a closed row reopened on the kept branch be linked again, from GitHub’s fresh word', async () => {
+    const base = makeTask({ spec: workSpecOf({ version: 2, markdown: SPEC }) }, [
+      pr({ specVersion: 1, state: 'closed', mergedAt: null, mergeSha: null }),
+    ]);
+    const world = workWorld([{ ...base, links: { ...base.links, branch: 'feat/x' } }]);
+
+    await world.board.recordPullRequests('F1' as TaskId, {
+      link: [{ url: URL1, because: 'its head branch feat/x is the task’s branch' }],
+      observed: [
+        {
+          url: URL1,
+          state: 'open' as const,
+          draft: false,
+          checks: 'pending' as const,
+          mergedAt: null,
+          mergeSha: null,
+          headRef: 'feat/x',
+        },
+      ],
+      releases: [],
+    });
+
+    should(world.store.cards.get('F1' as TaskId)?.links.prs.map(each => each.specVersion)).deepEqual([1, 2]);
   });
 });

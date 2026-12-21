@@ -17,7 +17,8 @@ import {
 import { milliseconds } from '@ferretry/std';
 import {
   PEER_MESSAGE_LABELS,
-  combinedDelivery,
+  deliveryText,
+  ledgerBatchOf,
   peerSender,
   type PeerMessageLabel,
   type QueuedMessage,
@@ -31,7 +32,7 @@ import type { ClaudeChannel, SendChannel, SendEvidenceSource, SendLedger } from 
 import { ClockSendScheduler } from './adapters/index.ts';
 import { type QueuedSend, SendPathDeliveryView, SendPathQueueTransport } from './adapters/send-path-delivery.ts';
 import { defaultQueueDeliverySettings, QueueDeliverer, Senders } from './lib/queue/index.ts';
-import { maskedRecords, recordMaskedAs } from './lib/masked-ledger.ts';
+import { maskedRecords } from './lib/masked-ledger.ts';
 import type { LedgerPath as SendPath } from '../contract/index.ts';
 import {
   defaultSendTrackerSettings,
@@ -46,7 +47,6 @@ import {
   queuedPayloadInstruction,
   routeSend,
   type SendTarget,
-  type SendTerminal,
   type SendTurnStore,
   TERMINAL_SEND_STATUSES,
   turnInstruction,
@@ -322,7 +322,10 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * record. Without this a delivered message would be proven "absent" and typed a second time. Writes pass through untouched.
    */
   const trackedLedger: Pick<typeof ledger, 'list' | 'settle'> = {
-    settle: async (id, sendId, patch) => await ledger.settle(id, sendId, patch),
+    settle: async (id, sendId, patch, expected) => {
+      const record = await ledger.settle(id, sendId, patch, expected);
+      return record === undefined ? undefined : (await maskedRecords(kernel.redaction, [record]))[0];
+    },
     list: async id => {
       const records = await ledger.list(id);
       return await maskedRecords(kernel.redaction, records);
@@ -331,14 +334,14 @@ export function buildSendHalf(deps: SendHalfDeps) {
   /**
    * The pane as the tracker looks at it. The tracker holds the MASKED words of a send (the transcript is masked), but the
    * pane is not: a send that carried a secret would be seen nowhere. So the pane is asked for the row's own words, found
-   * by the masked ones the tracker names.
+   * by the send id the tracker names.
    */
-  const trackedPane: Pick<SendTerminal, 'observe' | 'heldAt'> = {
-    observe: async id => await lookAtPane.observe(id),
-    heldAt: async (id, text) => {
+  const trackedPane = {
+    observe: async (id: SessionId) => await lookAtPane.observe(id),
+    heldAt: async (id: SessionId, text: string, sendId: string) => {
       const records = await ledger.list(id);
-      const own = await recordMaskedAs(kernel.redaction, records, text);
-      return await lookAtPane.heldAt(id, own?.matchText ?? text);
+      const own = records.find(row => row.sendId === sendId);
+      return await lookAtPane.heldAt(id, own?.matchText ?? own?.message ?? text);
     },
   };
   /**
@@ -404,7 +407,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
         kernel.log.warn(message, fields);
       },
       attempts: {
-        reattempt: async (id, sendId) => await sendActs.reattempt(id, sendId, { by: 'daemon' }),
+        reattempt: async (id, sendId, expected) => await sendActs.reattempt(id, sendId, { by: 'daemon', expected }),
         resubmit: async (id, sendId) => await sendActs.resubmit(id, sendId),
       },
       // A failed peer send is told ONCE to its sender (today's AgentSendFailureNotifier): the daemon types a notice into the
@@ -450,6 +453,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
       roster: { sessions: () => [...roster] },
       serial: new KeyedSerialExecutor(),
       clock,
+      after: (delay, fn) => kernel.clock.after(delay, fn),
     },
     defaultSendTrackerSettings,
   );
@@ -590,8 +594,10 @@ export function buildSendHalf(deps: SendHalfDeps) {
         return id === undefined ? undefined : await ferrets.get(id).catch(() => undefined);
       }),
     );
-    const text = combinedDelivery(
+    // An owner's part (no sender reference) carries no banner; a burst with one is joined plain, as ONE turn (`deliveryText`).
+    const text = deliveryText(
       parts.map((part, at) => {
+        if (part.senderReference === '') return { body: payloadOf(part.text) };
         // A sender that can no longer be found is still named by the reference it sent under.
         const from = { id: (senders[at]?.id ?? part.senderReference) as SessionId, teammate: senders[at]?.name };
         const kind = peerMessageKind(recipient, from.id, part.replyExpected);
@@ -599,7 +605,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
       }),
       defaultSessionSendSettings.clientName,
     );
-    const first = senders[0]?.name;
+    const first = senders.find(sender => sender !== undefined)?.name;
     return { text, ...(first === undefined ? {} : { fromName: first }) };
   };
   const typedText = async (
@@ -841,9 +847,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
         // The Warden's words are Ferretry's own, shown as such (the sender chip reads `by`), as today's remedies were.
         // What the queue knew of its sender wins over the flag: a Board notice is the Board's, not "Delivery".
         ...(by === undefined ? {} : { by }),
-        ...(request.parts === undefined || request.parts.length < 2
-          ? {}
-          : { batch: request.parts.map(part => ({ queueId: part.queueId, from: part.senderReference })) }),
+        ...ledgerBatchOf(request.parts),
         ...(request.senderSessionId === undefined ? {} : { from: request.senderSessionId }),
         ...(fromName === undefined ? {} : { fromName }),
       })
@@ -899,6 +903,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
    */
   const channelled = (ferret: SessionId, target: SendTarget, request: TypedSend): boolean =>
     request.warden !== true &&
+    // Never a turn that holds the owner's own words (a mixed burst): they are not another ferret's to carry.
+    request.parts?.some(part => part.senderReference === '') !== true &&
     request.now !== true &&
     hasClaudeChannel(target.harness) &&
     (request.senderSessionId !== undefined ||

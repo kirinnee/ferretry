@@ -541,7 +541,7 @@ export class ShellRuntime {
     if (only === undefined || (from !== undefined && only.plugin !== from)) return undefined;
     const client = this.#halves.client(daemon, only.plugin);
     if (client === undefined) return undefined;
-    return this.#hooks.get(daemon, only.plugin, name, client, only.provide);
+    return this.#hooks.get(daemon, only.plugin, name, client, only.provide, () => this.deviceSync(daemon));
   }
 
   /**

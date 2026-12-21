@@ -1,3 +1,5 @@
+import { createHmac, randomBytes } from 'node:crypto';
+import { ContextEventReads } from './lib/context-events.ts';
 import { EntriesTranscriptSource, type HarnessTranscripts } from './adapters/entries-source.ts';
 import { FileTranscriptReads, type TranscriptOpener } from './adapters/file-reads.ts';
 import { TranscriptReadService, type TranscriptReadRedactor } from './lib/reads.ts';
@@ -55,7 +57,11 @@ export function registerReader(needs: ReaderNeeds) {
     entries,
     needs.parsers,
   );
-  const reads = new TranscriptReadService(files, files, needs.codec, needs.redactor, files, files);
+  const reads = new TranscriptReadService(files, files, needs.codec, needs.redactor, files);
+  const correlationKey = randomBytes(32);
+  const correlate = (value: string): string =>
+    BigInt(`0x${createHmac('sha256', correlationKey).update(value).digest('hex')}`).toString();
+  const contextEvents = new ContextEventReads(files, needs.redactor, correlate, pacing.yieldToLoop);
   // The image reader looks a parser up by id when it parses a record, so the declared parsers are asked for then (once).
   let paced: ReturnType<typeof FileTranscriptReads.pacedParsers> | undefined;
   const pacedParsers = new Proxy({} as ReturnType<typeof FileTranscriptReads.pacedParsers>, {
@@ -68,6 +74,7 @@ export function registerReader(needs: ReaderNeeds) {
   const handlers = readerRoutes({ reads, images, exists: needs.exists });
   return {
     reads,
+    contextEvents,
     images,
     /** The raw parsed tail of a ferret's transcript (unmasked, for the question watch's projection only). */
     tail: async (ferret: string, limit: number) => await files.tail(ferret, limit),
@@ -79,7 +86,6 @@ export function registerReader(needs: ReaderNeeds) {
     close: async () => await files.close(),
     routes: {
       'GET /v1/ferrets/:ferretId/logs': handlers.logs,
-      'GET /v1/ferrets/:ferretId/log-page': handlers.logPage,
       'GET /v1/ferrets/:ferretId/log-search': handlers.logSearch,
       'GET /v1/ferrets/:ferretId/messages': handlers.messages,
       'GET /v1/ferrets/:ferretId/transcript-images/:handle': handlers.transcriptImage,

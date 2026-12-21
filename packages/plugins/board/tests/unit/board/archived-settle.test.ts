@@ -41,10 +41,10 @@ describe('the clash settler on an archived project', () => {
         ...linking(41),
         files: ['x.ts'],
         createdAt: EARLY,
-        laneId: 'implement',
+        laneId: 'doing',
         dependsOn: [{ task: { id: 'F5' }, until: 'shipped' }],
       }),
-      boardTask({ id: 'F3', ...linking(42), files: ['x.ts'], createdAt: LATE, laneId: 'implement' }),
+      boardTask({ id: 'F3', ...linking(42), files: ['x.ts'], createdAt: LATE, laneId: 'doing' }),
       boardTask({ id: 'F7', projectId: OTHER_PROJECT, createdAt: EARLY }),
       boardTask({
         id: 'F5',
@@ -79,8 +79,8 @@ describe('the clash settler on an archived project', () => {
     // Arrange: F3 queued behind F1 for x.ts (both in P, settled while P was open); P is archived, F1 having let go of x.ts before the queue caught up
     let archived = false;
     const store = new MemoryBoardStore([
-      boardTask({ id: 'F1', ...linking(41), files: ['x.ts'], createdAt: EARLY, laneId: 'implement' }),
-      boardTask({ id: 'F3', ...linking(42), files: ['x.ts'], createdAt: LATE, laneId: 'implement' }),
+      boardTask({ id: 'F1', ...linking(41), files: ['x.ts'], createdAt: EARLY, laneId: 'doing' }),
+      boardTask({ id: 'F3', ...linking(42), files: ['x.ts'], createdAt: LATE, laneId: 'doing' }),
       boardTask({ id: 'F5', projectId: OTHER_PROJECT, createdAt: EARLY }),
       boardTask({ id: 'F7', projectId: OTHER_PROJECT, createdAt: EARLY }),
     ]);
@@ -107,7 +107,7 @@ describe('the clash settler on an archived project', () => {
   });
 
   it('should still refuse a person’s move on the archived project, with no write', async () => {
-    const store = new MemoryBoardStore([boardTask({ id: 'F3', laneId: 'implement' })]);
+    const store = new MemoryBoardStore([boardTask({ id: 'F3', laneId: 'doing' })]);
     const service = new BoardService(world({ store, archived: async () => 'old-site' }));
 
     const error = await service.act('F3', { action: 'move', to: 'review', reason: 'ready' } as never, owner).then(
@@ -116,6 +116,6 @@ describe('the clash settler on an archived project', () => {
     );
 
     should(error?.message).match(/old-site is archived/u);
-    should(store.cards.get('F3' as TaskId)?.laneId).equal('implement');
+    should(store.cards.get('F3' as TaskId)?.laneId).equal('doing');
   });
 });

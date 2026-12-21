@@ -6,6 +6,7 @@ import { type Instant, instantFromEpochMs } from '@ferretry/std';
 
 const iso = (value: string): Instant => instantFromEpochMs(Date.parse(value));
 import type { LineageIndex, LineageRow } from '../../../../daemon/lib/registry/lineage-index.ts';
+import { lineagePage } from '../../../support/daemon/lineage-fakes.ts';
 import { LINEAGE_PAGE } from '../../../../daemon/lib/registry/lineage-store.ts';
 import { loadRoster } from '../../../../daemon/lib/registry/roster-load.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
@@ -44,13 +45,13 @@ function disk(records: readonly FerretRecord[]) {
 
 /** The index rows the store hands back, as `loadLineage` pages them. */
 const storeOf = (rows: readonly LineageRow[]) => ({
-  page: async (after: string | undefined, limit: number) => ({
-    ok: true as const,
-    value: rows
-      .filter(row => after === undefined || row.id > after)
-      .sort((a, b) => a.id.localeCompare(b.id))
-      .slice(0, limit),
-  }),
+  page: async (after: string | undefined, limit: number) =>
+    lineagePage(
+      rows
+        .filter(row => after === undefined || row.id > after)
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .slice(0, limit),
+    ),
 });
 const archivedRow = (name: string, over: Partial<LineageRow> = {}): LineageRow => ({
   id: id(name),
@@ -85,6 +86,36 @@ describe('the boot reads only the ferrets that are live', () => {
     expect(roster.incomplete).toBe(false);
   });
 
+  test('the conversation-leases folder beside the ferret folders is not a ferret: the roster stays complete', async () => {
+    const { port, reads } = disk([record('live', { state: 'working' })]);
+    const listed = { ...port, list: async () => ['conversation-leases', 'live'] } as typeof port;
+    const roster = await loadRoster({
+      state: listed,
+      registry: new FerretRegistry(),
+      store: storeOf([]),
+      attach: () => undefined,
+      hold: () => undefined,
+      log,
+    });
+    expect(reads).toEqual(['live']);
+    expect(roster.incomplete).toBe(false);
+    expect(roster.seen.has('conversation-leases')).toBe(false);
+  });
+
+  test('a real ferret folder with no record still marks the roster incomplete', async () => {
+    const { port } = disk([record('live', { state: 'working' })]);
+    const listed = { ...port, list: async () => ['gone', 'live'] } as typeof port;
+    const roster = await loadRoster({
+      state: listed,
+      registry: new FerretRegistry(),
+      store: storeOf([]),
+      attach: () => undefined,
+      hold: () => undefined,
+      log,
+    });
+    expect(roster.incomplete).toBe(true);
+  });
+
   test('a store still building a table for this release is waited for: the archived ferrets stay archived and are not read', async () => {
     const { port, reads } = disk([record('live', { state: 'working' }), record('old-1')]);
     const registry = new FerretRegistry();
@@ -96,7 +127,7 @@ describe('the boot reads only the ferrets that are live', () => {
       store: {
         page: async () => {
           asked += 1;
-          return (asked <= 2 ? { ok: false, error: { kind: 'upgrading' } } : { ok: true, value: rows }) as never;
+          return (asked <= 2 ? { ok: false, error: { kind: 'upgrading' } } : lineagePage(rows)) as never;
         },
       },
       attach: () => undefined,
@@ -145,8 +176,7 @@ describe('the boot reads only the ferrets that are live', () => {
       state: port,
       registry,
       store: {
-        page: async () =>
-          (pages++ === 0 ? { ok: true, value: first } : { ok: false, error: { kind: 'damaged' } }) as never,
+        page: async () => (pages++ === 0 ? lineagePage(first) : { ok: false, error: { kind: 'damaged' } }) as never,
       },
       attach: () => {
         throw new Error('the mirror must not be attached after a failed read');
@@ -257,7 +287,7 @@ describe('the boot reads only the ferrets that are live', () => {
       store: {
         page: async () => {
           pages += 1;
-          return { ok: true as const, value: pages === 1 ? [archivedRow('gone-for-good', { purge: 'done' })] : [] };
+          return lineagePage(pages === 1 ? [archivedRow('gone-for-good', { purge: 'done' })] : []);
         },
       },
       attach: () => undefined,

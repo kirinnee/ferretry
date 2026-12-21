@@ -165,7 +165,7 @@ export class WorkController {
       flags.file === undefined
         ? triageRequestFromFlags(flags)
         : triageRequestFromText(await this.deps.files.readText(flags.file), flags.file);
-    const response = await explainingRefusals({ binary: this.deps.binary }, async () => {
+    const response = await explainingRefusals(async () => {
       return await this.deps.gateway.triage(ref.id, request);
     });
     if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
@@ -180,13 +180,12 @@ export class WorkController {
     if (stageText.trim() === '') refuse(`name the stage to move to: ${this.deps.binary} task stage ${idText} <stage>`);
     const file = flags.discoveryFile === undefined ? undefined : await this.deps.files.readText(flags.discoveryFile);
     const request = stageRequestFrom(stageText.trim(), flags, file);
-    const response = await explainingRefusals({ binary: this.deps.binary }, async () => {
+    const response = await explainingRefusals(async () => {
       return await this.deps.gateway.stage(ref.id, request);
     });
     if (flags.json === true) return this.deps.output.success(asJson(workWire(response)));
-    const lane = response.card.lane === undefined ? '' : ` (lane ${response.card.lane})`;
     this.deps.output.success(
-      `${formatTaskRef(response.card)} is at ${response.card.work?.stage ?? request.stage}${lane}`,
+      `${formatTaskRef(response.card)} is at ${response.card.work.stage} (lane ${response.card.lane})`,
     );
   }
 }

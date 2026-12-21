@@ -1,6 +1,6 @@
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
-import type { StatePort } from '@ferretry/kernel/contract';
+import { NO_HOSTED_PORT, type StatePort } from '@ferretry/kernel/contract';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
 import { state } from '@ferretry/kernel/host';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
@@ -172,18 +172,19 @@ describe('MCP sign-in secrets: the use path', () => {
       manifest,
       needs: { asks: new StubAsksV2(), ferrets: new FakeFerrets(), vault: new FakeVault(), sealed },
       uses: {
-        usage: { current: () => undefined },
-        claudeCode: { current: () => undefined },
-        conversation: { current: () => undefined },
-        kiro: { current: () => undefined },
-        logins: { current: () => undefined },
-        codex: { current: () => undefined },
-        projects: { current: () => undefined },
-        runtimes: { current: () => undefined },
-        hostMcp: { current: () => undefined },
+        usage: { enabled: () => false, current: () => undefined },
+        claudeCode: { enabled: () => false, current: () => undefined },
+        conversation: { enabled: () => false, current: () => undefined },
+        kiro: { enabled: () => false, current: () => undefined },
+        logins: { enabled: () => false, current: () => undefined },
+        codex: { enabled: () => false, current: () => undefined },
+        projects: { enabled: () => false, current: () => undefined },
+        runtimes: { enabled: () => false, current: () => undefined },
+        hostMcp: { enabled: () => false, current: () => undefined },
       },
       hooks: {} as never,
       kernel: {
+        hosted: NO_HOSTED_PORT,
         jobs: { add: () => undefined },
         state: own,
         // U7: the launch's headersHelper names the product's client binary, read when the half is built.

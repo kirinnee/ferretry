@@ -4,7 +4,15 @@ import { RegistryParts } from '@ferretry/plugin-registry/contract';
 import { AcpHarnessQuirks } from './contract/harness-quirks.ts';
 import { ACP_HARNESS_ENTRIES } from './contract/harness-directory.ts';
 import { PlacementPort } from '@ferretry/plugin-terminals/contract';
-import { ACP, ACP_CHILDREN, ACP_HIGH_SEQ, ACP_PENDING, ACP_TRANSCRIPTS, AcpPort } from './contract/index.ts';
+import {
+  ACP,
+  ACP_CHILDREN,
+  ACP_HIGH_SEQ,
+  ACP_PENDING,
+  ACP_TOOL_IDS,
+  ACP_TRANSCRIPTS,
+  AcpPort,
+} from './contract/index.ts';
 
 /**
  * The ACP runner (`runners:acp`): one stdio JSON-RPC agent child per ferret and no pane. It is a runner like Terminals', so a
@@ -22,7 +30,7 @@ export default definePlugin({
   /** Terminals (optional): the Placement port that puts each agent child in its ferret's own slice (docs/ferret-limits.md). */
   uses: { placement: PlacementPort },
   provides: { acp: AcpPort },
-  data: { state: [ACP_TRANSCRIPTS, ACP_PENDING, ACP_CHILDREN, ACP_HIGH_SEQ, ACP_HARNESS_ENTRIES] },
+  data: { state: [ACP_TRANSCRIPTS, ACP_PENDING, ACP_CHILDREN, ACP_HIGH_SEQ, ACP_TOOL_IDS, ACP_HARNESS_ENTRIES] },
   hooks: {
     offers: [{ hook: AcpHarnessQuirks }],
     takes: [

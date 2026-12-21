@@ -109,6 +109,8 @@ export function skillsRegistryRuntime(deps: SkillsRegistryRuntimeDeps): Registry
       return { removed: name };
     },
     installRegistryItem: async (change: RegistryInstallChange, governance) => {
+      if (change.storeOnly !== undefined)
+        throw new RegistryItemRefusal('registry_not_installable', 'Only an MCP setup may be stored without a profile.');
       const { name, component, files, profile, installedFrom, replace } = change;
       if (component.kind !== 'skills')
         throw new RegistryItemRefusal(

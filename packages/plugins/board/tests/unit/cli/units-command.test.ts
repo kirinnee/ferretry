@@ -73,3 +73,11 @@ describe('fy board units', () => {
     ).rejects.toThrow();
   });
 });
+
+test('units print a quarantine notice with the readable units, including when none remain', () => {
+  expect(unitLines({ ...report([unit()]), unreadable: ['F404'] })).toEqual([
+    'warning: quarantined tasks &F404 were left out of these units',
+    'unit-F1: &F1',
+  ]);
+  expect(unitLines({ ...report([]), unreadable: ['F404'] })[0]).toContain('quarantined tasks &F404');
+});

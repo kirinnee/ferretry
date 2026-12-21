@@ -13,6 +13,7 @@ const report = (over: Partial<WorkPlanReport> = {}): WorkPlanReport => ({
   closed: [],
   dispatchMode: 'off',
   continues: [],
+  intents: [],
   ...over,
 });
 
@@ -42,6 +43,10 @@ describe('fy board plan', () => {
     );
     expect(lines).toContain("would continue &F3 with h-9 (its unit's agent)");
     expect(lines).toContain('&F4 waits: its unit’s step &F3 is built first');
+  });
+
+  test('names each intent the pass would commit, as a reference', () => {
+    expect(body(report({ intents: [{ task: 'F7', kind: 'start' }] }))).toContain('would commit the start of &F7');
   });
 
   test('says there is nothing to do when the plan is empty', () => {

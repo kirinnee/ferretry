@@ -19,7 +19,18 @@
  * overwrites a local edit ("keep my edits" is a later phase).
  */
 import { posix } from 'node:path';
-import { RegistryPartInstalls } from './parts.ts';
+import type { RegistryPartInstalls } from './parts.ts';
+import { judgeProvenance, rememberOrigin, previewPublisher } from './provenance.ts';
+import { reviewMcpUse, checkMcpUse, runtimeInstallNotes } from './mcp-use.ts';
+import { removalNotes } from './removal-notes.ts';
+import { runtimeInstallChange } from './runtime-change.ts';
+import { sourceAddress, sourceQueryNotice, type RegistryPublicReader } from './public-read.ts';
+import type {
+  RegistryPublicInstallPreviewRequest,
+  RegistryReviewEntry,
+  RegistryPublicLocator,
+  RegistryPublicOpened,
+} from '../boundary.ts';
 import {
   RegistryApprovedPartSchema,
   type RegistryApprovedPart,
@@ -29,6 +40,7 @@ import { RegistryPartKindSchema } from '../../../contract/items/package.ts';
 import type { RegistryRuntimeTarget } from '../../../contract/items/index.ts';
 import {
   REGISTRY_INSTALL_PREVIEW_TTL_SECONDS,
+  RegistryProvenanceSchema,
   type RegistryInstall,
   type RegistryInstalled,
   type RegistryInstallList,
@@ -42,12 +54,12 @@ import {
   type RegistryInstallRequest,
   type RegistryInstallScope,
   type RegistryInstallTarget,
-  type RegistryInstallWarning,
   type RegistryProvenance,
   type RegistrySecretBindings,
   registryItemReview,
   registryItemWarnings,
   registrySecretPlaceholders,
+  stillWaiting,
   installHarnessFacts,
   installHarnessOfKey,
   newDiffBudget,
@@ -55,7 +67,7 @@ import {
   type FleetComponentInput,
   mcpServerRefusal,
   type SessionMcpServer,
-  type SharedRegistryItem,
+  type RegistryReviewItem,
   type SharedRegistryManifest,
 } from '../boundary.ts';
 import {
@@ -76,6 +88,8 @@ import {
 } from '../project-mcp-document.ts';
 import { type EditedHashes, editedView, editedWords, hasEdits, NO_EDITS, sameEdits } from './edited.ts';
 import { conservativeChanges } from './conservative-changes.ts';
+import { observationKeyOf, safetySignals, type InventoryItem } from './safety.ts';
+import { FirstSeenLedger, type FirstSeenStore } from './first-seen.ts';
 import {
   mcpAsInstalled,
   setupOfProjectEntry,
@@ -92,6 +106,12 @@ import {
   withPref,
 } from './prefs.ts';
 import { RegistryPreviews, type HeldPreview } from './previews.ts';
+import { carriesCode, withWithdrawn } from '../pulls/service.ts';
+import { knownWithdrawal, withFloor } from '../pulls/decision.ts';
+import { EMPTY_REGISTRY_PULLS, type RegistryPullsState, type RegistryPullsStore } from '../pulls/state.ts';
+import { RegistryOpenedLinks } from './opened-links.ts';
+import type { RegistryLinkOpenRequest, RegistryLinkOpened, RegistryLinkInstallPreviewRequest } from '../boundary.ts';
+import { provenanceVersion } from '../../../contract/wire/provenance-words.ts';
 import {
   RegistryInstallRefusalError,
   type ProjectSkillFiles,
@@ -113,7 +133,20 @@ export interface RegistryInstallServiceDeps {
   readonly store: RegistryInstallStore;
   /** Stay and skip: what the person chose about future versions. Apart from the store, which stays at version 1. */
   readonly prefs: RegistryInstallPrefsStore;
+  /**
+   * When this daemon first saw an item nobody dated (its own state file): the 3-day wait counts from there, so it ends.
+   * Absent means every look is a first look.
+   */
+  readonly firstSeen?: FirstSeenStore;
   readonly parts?: RegistryPartInstalls;
+  /** Withdrawn items and blocked publishers. Without it nothing is withdrawn or blocked. */
+  readonly pulls?: RegistryPullsStore;
+  /**
+   * Called inside the install's own turn once an install from a registry list is committed, so a withdrawal the list has
+   * explicitly lifted is recorded and its hold released. A failure here never undoes the install.
+   */
+  readonly relisted?: () => Promise<void>;
+  readonly publicReader?: RegistryPublicReader;
   /** Registered targets, independent of Skills and MCP being enabled. */
   packageTargets?(): Promise<{
     readonly projectRoots: readonly string[];
@@ -126,8 +159,13 @@ export interface RegistryInstallServiceDeps {
   readonly runtimeSkills: RuntimeSkillAssets;
   readonly fleet: Pick<
     ItemRuntime,
-    'runtimes' | 'profiles' | 'storedComponent' | 'propose' | 'apply' | 'installRegistryItem'
+    'runtimes' | 'profiles' | 'storedComponent' | 'propose' | 'apply' | 'installRegistryItem' | 'mcpUse'
   >;
+  /**
+   * Every skill and MCP setup this machine has from any path (registry installs, hand-made, project files): kind and
+   * name only. Used for the look-alike check; absent means only the install records are compared.
+   */
+  inventory?(): Promise<readonly InventoryItem[]>;
   /** The NAMES of the secrets this machine holds. Never a value. */
   secretNames(): Promise<ReadonlySet<string>>;
   now(): number;
@@ -165,13 +203,6 @@ const refuse = (code: RegistryInstallRefusalError['code'], message: string): nev
   throw new RegistryInstallRefusalError(code, message);
 };
 
-const sameTarget = (left: RegistryInstallTarget, right: RegistryInstallTarget): boolean =>
-  left.scope === 'machine'
-    ? right.scope === 'machine'
-    : left.scope === 'project'
-      ? right.scope === 'project' && left.projectRoot === right.projectRoot && left.harness === right.harness
-      : right.scope === 'runtime' && left.runtime === right.runtime && left.profile === right.profile;
-
 const withoutTrailingSlash = (path: string): string => posix.normalize(path).replace(/(?<=.)\/+$/u, '');
 
 /** Where an item lands: a stable key (two installs sharing it would overwrite each other) and the words for it. */
@@ -202,7 +233,7 @@ interface DestinationState {
 
 /** The item as it is on disk now, for the diff, and the files that could not be read into it. */
 interface InstalledItem {
-  readonly item: SharedRegistryItem;
+  readonly item: RegistryReviewItem;
   readonly unreadable: readonly string[];
 }
 
@@ -216,14 +247,10 @@ interface Written {
 const UNBOUND_NOTE = (placeholder: string): string =>
   `${placeholder} is not set by this install. The program runs without it unless its own environment already has a variable of that name.`;
 
-interface Judged {
-  readonly replaces: RegistryInstallRecord | undefined;
-  readonly warnings: readonly RegistryInstallWarning[];
-  readonly firstSeen: boolean;
-}
-
 export class RegistryInstallService {
   readonly #previews: RegistryPreviews;
+  readonly #openedLinks: RegistryOpenedLinks;
+  readonly #firstSeen: FirstSeenLedger | undefined;
   /** Applies and removes take turns: each reads the state, writes files, and writes the state back. */
   #turn: Promise<unknown> = Promise.resolve();
 
@@ -232,6 +259,8 @@ export class RegistryInstallService {
     previews: RegistryPreviews = new RegistryPreviews(REGISTRY_INSTALL_PREVIEW_TTL_SECONDS * 1000),
   ) {
     this.#previews = previews;
+    this.#openedLinks = new RegistryOpenedLinks(deps);
+    this.#firstSeen = deps.firstSeen === undefined ? undefined : new FirstSeenLedger(deps.firstSeen);
   }
 
   /** The live committed source; reading it never exposes a provider's staged writes. */
@@ -256,8 +285,16 @@ export class RegistryInstallService {
   async list(): Promise<RegistryInstallList> {
     const state = await this.deps.store.read();
     const { prefs, damaged } = await this.#readPrefsForList();
+    // A damaged pulls file hides nothing: the list is complete, and shows no withdrawals until it is restored.
+    const pulls = await this.deps.pulls?.read().catch(() => EMPTY_REGISTRY_PULLS);
     return {
-      installs: state.installs.map(record => this.#view(record, prefs.installs[record.installId])),
+      installs: await Promise.all(
+        state.installs.map(async record =>
+          pulls === undefined
+            ? await this.#view(record, prefs.installs[record.installId])
+            : withWithdrawn(await this.#view(record, prefs.installs[record.installId]), pulls),
+        ),
+      ),
       ...(damaged === undefined ? {} : { note: damaged }),
     };
   }
@@ -308,13 +345,18 @@ export class RegistryInstallService {
     });
   }
 
-  #view(record: RegistryInstallRecord, pref: { hold?: true; skippedVersion?: number } | undefined): RegistryInstall {
+  async #view(
+    record: RegistryInstallRecord,
+    pref: { hold?: true; skippedVersion?: number } | undefined,
+  ): Promise<RegistryInstall> {
     return {
       installId: record.installId,
       installedAt: record.installedAt,
-      provenance: record.provenance,
+      provenance: RegistryProvenanceSchema.parse(record.provenance),
       target: record.target,
       destination: record.destination,
+      ...(record.parts !== undefined && (await this.#parts().removed(record.parts)) ? { removed: true as const } : {}),
+      ...(record.parts?.some(receipt => receipt.part.kind === 'plugin') === true ? { codePlugin: true as const } : {}),
       secretBindings: record.secretBindings,
       ...(pref?.hold === undefined ? {} : { hold: pref.hold }),
       ...(pref?.skippedVersion === undefined ? {} : { skippedVersion: pref.skippedVersion }),
@@ -332,11 +374,21 @@ export class RegistryInstallService {
     }
   }
 
+  /** What the machine has by kind and name, or nothing when it cannot be read: a signal must never block a review. */
+  async #inventory(): Promise<readonly InventoryItem[]> {
+    try {
+      return (await this.deps.inventory?.()) ?? [];
+    } catch {
+      return [];
+    }
+  }
+
   /** Verify in the contract's order and answer the review. Writes nothing, changes no state. */
   async preview(
     scope: RegistryInstallScope,
     request: RegistryInstallPreviewRequest,
     caller: RegistryCaller,
+    publicDoor?: { readonly fetchedFrom?: string; readonly queryOmitted?: true },
   ): Promise<RegistryInstallPreview> {
     const { item } = request;
     if (request.target.scope !== scope)
@@ -344,9 +396,16 @@ export class RegistryInstallService {
     // 1. The signature: the manifest was signed by the machine it names.
     const manifest = await verifySignedRegistryManifest(this.deps.crypto, request.signedManifest);
     if (!manifest.ok) return refuse('registry_signature_invalid', manifest.reason);
+    // 1b. A withdrawn item cannot be installed again, whatever version is asked for.
+    if (manifest.value.withdrawn.some(entry => entry.itemId === item.itemId))
+      return refuse(
+        'registry_item_withdrawn',
+        `${item.name} was withdrawn by the publisher, so it cannot be installed again.`,
+      );
     // 2. The item is exactly the version, kind, name and bytes the manifest lists, or one the signed list offers.
-    const digest = await this.#verifiedDigest(request, manifest.value);
+    const { digest, publishedAt } = await this.#verifiedDigest(request, manifest.value);
     const provenance: RegistryProvenance = {
+      source: 'registry',
       publisher: manifest.value.publisher,
       publisherName: manifest.value.publisherName,
       registryId: manifest.value.registryId,
@@ -357,13 +416,120 @@ export class RegistryInstallService {
       version: item.itemVersion,
       digest,
     };
+    return await this.#preparePreview(
+      scope,
+      request,
+      caller,
+      item,
+      provenance,
+      manifest.value.revision,
+      publicDoor,
+      publishedAt,
+    );
+  }
+
+  /** Fetches a public locator through the daemon's guarded reader, then uses the ordinary review and transaction. */
+  async previewPublic(
+    scope: RegistryInstallScope,
+    request: RegistryPublicInstallPreviewRequest,
+    caller: RegistryCaller,
+  ): Promise<RegistryInstallPreview> {
+    if (this.deps.publicReader === undefined)
+      return refuse('registry_not_installable', 'Public downloads are unavailable on this machine.');
+    const read = await this.deps.publicReader.read(request.public);
+    if (read.kind === 'selection')
+      return refuse('registry_not_installable', 'Choose one item from this signed export before reviewing an install.');
+    if (read.kind === 'registry')
+      return await this.preview(
+        scope,
+        {
+          ...read.signed,
+          target: request.target,
+          ...(request.replaceEdited === undefined ? {} : { replaceEdited: true }),
+        },
+        caller,
+        { fetchedFrom: read.fetchedFrom, ...(read.queryOmitted === true ? { queryOmitted: true } : {}) },
+      );
+    return await this.#preparePreview(
+      scope,
+      request,
+      caller,
+      read.item,
+      read.provenance,
+      0,
+      { review: read.review },
+      read.publishedAt,
+    );
+  }
+
+  async openPublic(locator: RegistryPublicLocator): Promise<RegistryPublicOpened> {
+    if (this.deps.publicReader?.open === undefined)
+      return refuse('registry_not_installable', 'Public downloads are unavailable on this machine.');
+    return await this.deps.publicReader.open(locator);
+  }
+
+  openLink(request: RegistryLinkOpenRequest, caller: RegistryCaller): Promise<RegistryLinkOpened> {
+    return this.#openedLinks.open(request, caller.id);
+  }
+
+  async resumeLink(openedId: string, caller: RegistryCaller): Promise<RegistryLinkOpened> {
+    return this.#openedLinks.get(openedId, caller.id).view;
+  }
+
+  async previewLink(
+    scope: RegistryInstallScope,
+    request: RegistryLinkInstallPreviewRequest,
+    caller: RegistryCaller,
+  ): Promise<RegistryInstallPreview> {
+    const held = this.#openedLinks.get(request.openedId, caller.id);
+    return await this.#preparePreview(
+      scope,
+      request,
+      caller,
+      held.bundle.item,
+      held.provenance,
+      0,
+      { expiresAt: held.expiresAt },
+      // The publisher's own machine signed when it issued this copy: the nearest thing a link has to a publish date.
+      held.bundle.signedLink.link.issuedAt,
+    );
+  }
+
+  async #preparePreview(
+    scope: RegistryInstallScope,
+    request: Pick<RegistryInstallPreviewRequest, 'target' | 'replaceEdited' | 'allowOlder'>,
+    caller: RegistryCaller,
+    item: RegistryReviewItem,
+    provenance: RegistryProvenance,
+    revision: number,
+    publicDoor?: {
+      readonly fetchedFrom?: string;
+      readonly review?: readonly RegistryReviewEntry[];
+      readonly queryOmitted?: true;
+      readonly expiresAt?: number;
+    },
+    publishedAt?: string,
+  ): Promise<RegistryInstallPreview> {
+    const fetched = publicDoor?.fetchedFrom === undefined ? undefined : sourceAddress(publicDoor.fetchedFrom);
+    const queryOmitted =
+      publicDoor?.queryOmitted === true ||
+      fetched?.queryOmitted === true ||
+      (provenance.source === 'public' && sourceAddress(provenance.url).queryOmitted);
+    provenance = RegistryProvenanceSchema.parse(provenance);
+    if (request.target.scope !== scope)
+      return refuse('registry_target_unknown', 'The review and its target must have the same scope.');
+    if (publicDoor !== undefined && item.kind === 'mcp' && request.target.scope !== 'machine')
+      return refuse(
+        'registry_not_installable',
+        'A public MCP setup is stored switched off on this machine; turn it on for a runtime in Settings › MCP.',
+      );
     const target = await this.#canonicalTarget(request.target, item);
     const state = await this.deps.store.read();
     const allowOlder = request.allowOlder === true;
     // 3–5. The publisher pin, the revision, the version.
-    const judged = this.#judge(state, provenance, manifest.value.revision, target, allowOlder);
+    const judged = await this.#judge(state, item, provenance, revision, target, allowOlder);
     // 6. The bundle's own rules for this kind and this target.
-    await this.#bundleRules(item, target);
+    await this.#bundleRules(item, target, publicDoor !== undefined);
     // 7. The target is one this machine knows.
     const resolved = await this.#resolveTarget(item, target);
     // 8. Nothing sits at the destination that we did not put there, and what we did put there is untouched.
@@ -375,19 +541,34 @@ export class RegistryInstallService {
         `Edited on this machine since it was installed: ${editedWords(editedNow)}. Nothing was replaced. Look at what changes, then replace your edits or keep them.`,
       );
     const changes = replaces === undefined ? undefined : await this.#changes(replaces, item, resolved, reading);
+    const mcpUse = await reviewMcpUse(this.deps.fleet, item, target, replaces !== undefined, publicDoor !== undefined);
+    const publisher = previewPublisher(provenance, judged.firstSeen);
     const parts =
       item.kind === 'tool' || item.kind === 'plugin'
-        ? await this.#parts().preview(item.package.parts, target, replaces?.parts)
+        ? await this.#parts().preview(item.package.parts, target, replaces?.parts, request.replaceEdited)
         : undefined;
     if (
       (item.kind === 'tool' || item.kind === 'plugin') &&
-      item.package.source.type === 'public' &&
+      (publicDoor !== undefined || item.package.source.type === 'public') &&
       parts?.parts.some(part => part.view.trustedSourceOnly === true)
     )
-      refuse(
-        'registry_not_installable',
-        'A part of this package requires a trusted source and cannot be installed from a public list.',
-      );
+      refuse('registry_not_installable', 'This part requires a trusted source; install it from a registry you joined.');
+    // A signed export reached through the public door keeps the public wait: the door decides, not the signature.
+    const throughPublicDoor = provenance.source === 'registry' && publicDoor !== undefined;
+    const observation = observationKeyOf(provenance, throughPublicDoor, publishedAt);
+    const signals = safetySignals({
+      provenance,
+      itemKind: item.kind,
+      installed: state.installs,
+      inventory: await this.#inventory(),
+      publicDoor: throughPublicDoor,
+      publishedAt,
+      // An undated public item waits 3 days from when THIS daemon first saw that exact source, item, version and digest.
+      ...(observation === undefined || this.#firstSeen === undefined
+        ? {}
+        : { firstSeenAt: await this.#firstSeen.observe(await this.#hash(observation), this.deps.now()) }),
+      now: this.deps.now(),
+    });
     const placeholders = [
       ...new Set([
         ...registrySecretPlaceholders(item),
@@ -398,7 +579,8 @@ export class RegistryInstallService {
     const held = caller.mayListSecrets ? await this.deps.secretNames() : undefined;
     const now = this.deps.now();
     const previewId = this.deps.mint('cip') as HeldPreview['previewId'];
-    const expiresAt = now + REGISTRY_INSTALL_PREVIEW_TTL_SECONDS * 1000;
+    const expiresAt = Math.min(now + REGISTRY_INSTALL_PREVIEW_TTL_SECONDS * 1000, publicDoor?.expiresAt ?? Infinity);
+    if (expiresAt <= now) return refuse('registry_preview_expired', 'The review ended. Ask for a new link.');
     this.#previews.put(
       {
         previewId,
@@ -407,11 +589,15 @@ export class RegistryInstallService {
         expiresAt,
         item,
         provenance,
-        revision: manifest.value.revision,
+        revision,
+        ...(publicDoor === undefined ? {} : { publicDoor: true }),
+        ...(signals.waitsUntil === undefined ? {} : { waitsUntil: signals.waitsUntil }),
+        ...(mcpUse === undefined ? {} : { mcpUse }),
         target,
         allowOlder,
         placeholders,
-        ...(parts === undefined ? {} : { parts: { ...parts, predecessorInstallId: replaces?.installId ?? null } }),
+        predecessorInstallId: replaces?.installId ?? null,
+        ...(parts === undefined ? {} : { parts }),
         ...(editedNow === undefined ? {} : { edited }),
       },
       now,
@@ -420,11 +606,16 @@ export class RegistryInstallService {
       previewId,
       expiresAt: new Date(expiresAt).toISOString(),
       provenance,
-      publisher: { daemonId: provenance.publisher, name: provenance.publisherName, firstSeen: judged.firstSeen },
+      ...(publisher === undefined ? {} : { publisher }),
+      ...(mcpUse === undefined ? {} : { mcpUse }),
       target,
       destination: resolved.destination.words,
+      ...(signals.publishedAt === undefined ? {} : { publishedAt: signals.publishedAt }),
+      ...(signals.waitsUntil === undefined ? {} : { waitsUntil: signals.waitsUntil }),
       review: [
-        ...registryItemReview(item),
+        ...(publicDoor?.review ?? registryItemReview(item)),
+        ...(fetched === undefined ? [] : [{ label: 'Fetched from', text: fetched.url, document: false }]),
+        ...(queryOmitted ? [sourceQueryNotice()] : []),
         ...(parts?.parts.flatMap(part => [
           { label: `Part ${part.part.id} destination`, text: part.view.destination, document: false },
           ...part.view.review.map(entry => ({ ...entry, label: `Part ${part.part.id}: ${entry.label}` })),
@@ -444,11 +635,17 @@ export class RegistryInstallService {
               },
             ]),
         ...registryItemWarnings(item),
+        ...signals.warnings,
         ...(parts?.parts.flatMap(part => part.view.warnings) ?? []),
       ],
       ...(replaces === undefined
         ? {}
-        : { replaces: { installId: replaces.installId, version: replaces.provenance.version } }),
+        : {
+            replaces: {
+              installId: replaces.installId,
+              version: provenanceVersion(replaces.provenance),
+            },
+          }),
       ...(changes === undefined ? {} : { changes }),
       ...(editedNow === undefined ? {} : { edited: editedNow }),
     };
@@ -493,6 +690,11 @@ export class RegistryInstallService {
           'That preview ran out of time. Preview the item again and look it over.',
         );
       const held = lookup.preview;
+      if (stillWaiting(held.waitsUntil, this.deps.now()) && request.installBeforeWait !== true)
+        return refuse(
+          'registry_waiting',
+          'This public item is under 3 days old, so it waits. Nothing was installed. Choose "Download now" to get it before then.',
+        );
       if (held.target.scope !== scope)
         return refuse(
           'registry_preview_unknown',
@@ -504,12 +706,12 @@ export class RegistryInstallService {
       this.#bindingsAreValid(held, request.secretBindings, names);
       // The machine may have moved on since the review: judge again against what is true now.
       const state = await this.deps.store.read();
-      const judged = this.#judge(state, held.provenance, held.revision, held.target, held.allowOlder);
-      if (held.parts !== undefined && held.parts.predecessorInstallId !== (judged.replaces?.installId ?? null))
-        refuse(
-          'registry_install_conflict',
-          'The installed package changed after this review. Preview the item again. Nothing was written.',
-        );
+      // The write boundary: what was true at the review (not withdrawn, publisher not blocked) is judged again against what
+      // is true NOW, in the same queue a block and a withdrawal report take their turn in.
+      const judged = await this.#judge(state, held.item, held.provenance, held.revision, held.target, held.allowOlder);
+      if (held.predecessorInstallId !== (judged.replaces?.installId ?? null))
+        refuse('registry_install_conflict', 'This changed since you read it. Open it again.');
+      await this.#bundleRules(held.item, held.target, held.publicDoor === true);
       const resolved = await this.#resolveTarget(held.item, held.target);
       const { replaces, reading, edited, entrySeen } = await this.#destinationState(
         held.item,
@@ -534,6 +736,7 @@ export class RegistryInstallService {
           key: resolved.destination.key,
           files: written.files,
           secretBindings: request.secretBindings,
+          ...(held.provenance.source === 'registry' ? { listedAtRevision: held.revision } : {}),
           ...(parts === undefined ? {} : { parts: [...parts] }),
           ...(held.item.kind === 'tool' || held.item.kind === 'plugin' ? { package: held.item.package } : {}),
           ...(resolved.root === undefined ? {} : { root: resolved.root }),
@@ -543,36 +746,46 @@ export class RegistryInstallService {
         await this.deps.store.write({
           schemaVersion: state.schemaVersion,
           installs: [...state.installs.filter(install => install.installId !== replaces?.installId), record],
-          publishers: {
-            ...state.publishers,
-            [held.provenance.publisher]: state.publishers[held.provenance.publisher] ?? installedAt,
-          },
-          pins: {
-            ...state.pins,
-            [held.provenance.registryId]: state.pins[held.provenance.registryId] ?? held.provenance.publisher,
-          },
-          revisions: {
-            ...state.revisions,
-            [held.provenance.registryId]: Math.max(state.revisions[held.provenance.registryId] ?? 0, held.revision),
-          },
+          ...rememberOrigin(state, held.provenance, held.revision, installedAt),
         });
-        return { install: this.#view(record, undefined), notes: written.notes };
+        return { install: await this.#view(record, undefined), notes: written.notes };
       };
       const result =
         held.parts === undefined
           ? await persist(
               held.target.scope === 'project'
                 ? await this.#writeProject(held, resolved, request.secretBindings, replaces, reading, entrySeen)
-                : held.target.scope === 'runtime'
+                : held.target.scope === 'runtime' || (held.target.scope === 'machine' && held.item.kind === 'mcp')
                   ? await this.#writeRuntime(held, held.target, request.secretBindings, replaces, reading, governance)
                   : refuse('registry_not_installable', 'A machine install needs package parts.'),
             )
-          : await this.#parts().install(held.parts, request.secretBindings, held.provenance, governance, receipts =>
-              persist({ files: [], notes: [] }, receipts),
+          : await this.#parts().install(
+              held.parts,
+              request.secretBindings,
+              held.provenance,
+              governance,
+              receipts => persist({ files: [], notes: [] }, receipts),
+              held.publicDoor === true ||
+                ((held.item.kind === 'tool' || held.item.kind === 'plugin') &&
+                  held.item.package.source.type === 'public'),
             );
       this.#previews.consume(held.previewId);
       await this.#dropPrefs(replaces?.installId);
-      return result;
+      // The install already says which list it came from; this only finishes the withdrawal record. If that fails the install
+      // stands, the person is told, and the next start finishes it from the install's own record.
+      const unfinished = await this.deps.relisted?.().then(
+        () => false,
+        () => true,
+      );
+      return unfinished === true
+        ? {
+            ...result,
+            notes: [
+              ...result.notes,
+              'The publisher’s withdrawal could not be lifted yet. It is finished when this machine starts again, and the plugin stays stopped until then.',
+            ],
+          }
+        : result;
     });
   }
 
@@ -590,14 +803,20 @@ export class RegistryInstallService {
         return refuse('registry_install_unknown', `There is no ${scope} install ${installId} on this machine.`);
       const persist = async () =>
         await this.deps.store.write({ ...state, installs: state.installs.filter(install => install !== record) });
+      let notes: readonly string[] = [];
       if (record.parts !== undefined) await this.#parts().remove(record.parts, persist);
       else {
         if (record.target.scope === 'project') await this.#removeProject(record);
-        else await this.#removeRuntime(record, governance, freshStepUp);
+        else notes = await this.#removeRuntime(record, governance, freshStepUp);
         await persist();
       }
       await this.#dropPrefs(record.installId);
-      return { installId: record.installId, provenance: record.provenance, destination: record.destination };
+      return {
+        installId: record.installId,
+        provenance: RegistryProvenanceSchema.parse(record.provenance),
+        destination: record.destination,
+        ...(notes.length === 0 ? {} : { notes: [...notes] }),
+      };
     });
   }
 
@@ -609,12 +828,15 @@ export class RegistryInstallService {
    * the list is for this registry at this revision, and the item is exactly a version it offers — a retired
    * version is not on the list, so it is refused here.
    */
-  async #verifiedDigest(request: RegistryInstallPreviewRequest, manifest: SharedRegistryManifest): Promise<string> {
+  async #verifiedDigest(
+    request: RegistryInstallPreviewRequest,
+    manifest: SharedRegistryManifest,
+  ): Promise<{ readonly digest: string; readonly publishedAt: string }> {
     const { item } = request;
     const current = manifest.items.find(candidate => candidate.itemId === item.itemId);
     if (current === undefined || current.version === item.itemVersion) {
       const line = await verifyRegistryItem(this.deps.crypto, manifest, item);
-      return line.ok ? line.value.digest : refuse('registry_item_mismatch', line.reason);
+      return line.ok ? line.value : refuse('registry_item_mismatch', line.reason);
     }
     if (request.signedVersions === undefined)
       return refuse(
@@ -628,15 +850,52 @@ export class RegistryInstallService {
       request.signedVersions,
       item,
     );
-    if (offered.ok) return offered.value.digest;
+    if (offered.ok) return offered.value;
     return refuse(
       offered.refusal === 'signature_invalid' ? 'registry_signature_invalid' : 'registry_item_mismatch',
       offered.reason,
     );
   }
 
+  /**
+   * Steps 3–5 against the whole truth this machine holds: the install ledger AND what it knows of pulled items. The revision
+   * floor is the newer of the two records, a withdrawal it already knows refuses the item unless a newer signed list brought
+   * it back, and a publisher the person blocked brings no new code plugin. Used by the review and again by the write.
+   */
+  async #judge(
+    state: RegistryInstallState,
+    item: RegistryReviewItem,
+    provenance: RegistryProvenance,
+    revision: number,
+    target: RegistryInstallTarget,
+    allowOlder: boolean,
+  ): Promise<ReturnType<typeof judgeProvenance>> {
+    const pulls = await this.#pullsOf(item, provenance);
+    if (knownWithdrawal(pulls, provenance, revision))
+      refuse(
+        'registry_item_withdrawn',
+        `${item.name} was withdrawn by the publisher, so it cannot be installed again.`,
+      );
+    const blocked =
+      provenance.source === 'public' || !carriesCode(item) ? undefined : pulls.blocked[provenance.publisher];
+    if (blocked !== undefined)
+      refuse(
+        'registry_publisher_blocked',
+        `You blocked plugins from ${blocked.name}, so ${item.name} was not installed. Unblock them in Settings › Registries to install it.`,
+      );
+    return judgeProvenance(withFloor(state, pulls), provenance, revision, target, allowOlder);
+  }
+
+  /** The pulls record. A damaged one refuses a code plugin rather than guesses; anything else is judged without it. */
+  async #pullsOf(item: RegistryReviewItem, provenance: RegistryProvenance): Promise<RegistryPullsState> {
+    if (this.deps.pulls === undefined || provenance.source === 'public') return EMPTY_REGISTRY_PULLS;
+    return carriesCode(item)
+      ? await this.deps.pulls.read()
+      : await this.deps.pulls.read().catch(() => EMPTY_REGISTRY_PULLS);
+  }
+
   /** The recorded path every file of a skill at this destination starts with. */
-  #editedPrefix(item: SharedRegistryItem, resolved: ResolvedTarget): string {
+  #editedPrefix(item: RegistryReviewItem, resolved: ResolvedTarget): string {
     return resolved.destination.folder === undefined ? `skills/${item.name}/` : `${resolved.destination.folder}/`;
   }
 
@@ -647,7 +906,7 @@ export class RegistryInstallService {
    */
   async #changes(
     replaces: RegistryInstallRecord,
-    item: SharedRegistryItem,
+    item: RegistryReviewItem,
     resolved: ResolvedTarget,
     reading: SkillFolderReading | undefined,
   ): Promise<RegistryChanges | undefined> {
@@ -665,11 +924,11 @@ export class RegistryInstallService {
 
   async #installedItem(
     replaces: RegistryInstallRecord,
-    item: SharedRegistryItem,
+    item: RegistryReviewItem,
     resolved: ResolvedTarget,
     reading: SkillFolderReading | undefined,
   ): Promise<InstalledItem | undefined> {
-    const version = replaces.provenance.version;
+    const version = replaces.provenance.source === 'registry' ? replaces.provenance.version : undefined;
     const scope = replaces.target.scope;
     if (item.kind === 'tool' || item.kind === 'plugin')
       return replaces.package === undefined
@@ -715,68 +974,14 @@ export class RegistryInstallService {
     };
   }
 
-  /** Steps 3, 4 and 5: the publisher pin, the revision, the version. */
-  #judge(
-    state: RegistryInstallState,
-    provenance: RegistryProvenance,
-    revision: number,
-    target: RegistryInstallTarget,
-    allowOlder: boolean,
-  ): Judged {
-    const pinned =
-      state.pins[provenance.registryId] ??
-      state.installs.find(install => install.provenance.registryId === provenance.registryId)?.provenance.publisher;
-    if (pinned !== undefined && pinned !== provenance.publisher)
-      refuse(
-        'registry_publisher_changed',
-        `${provenance.registryName} was installed from a different machine than the one that signed this file. A registry stays with the machine it first came from, so nothing was installed.`,
-      );
-    const seen = state.revisions[provenance.registryId];
-    if (seen !== undefined && revision < seen)
-      refuse(
-        'registry_revision_older',
-        `This is revision ${revision} of ${provenance.registryName}, and this machine has already installed from revision ${seen}. An older copy of a registry is not accepted.`,
-      );
-    // Matched on publisher + registry + item at the same target, never on the name.
-    const replaces = state.installs.find(
-      install =>
-        install.provenance.publisher === provenance.publisher &&
-        install.provenance.registryId === provenance.registryId &&
-        install.provenance.itemId === provenance.itemId &&
-        sameTarget(install.target, target),
-    );
-    if (replaces !== undefined && replaces.provenance.kind !== provenance.kind)
-      refuse(
-        'registry_install_conflict',
-        'An installed item cannot change its kind. Remove the earlier install first.',
-      );
-    const warnings: RegistryInstallWarning[] = [];
-    if (replaces !== undefined && provenance.version < replaces.provenance.version) {
-      if (!allowOlder)
-        refuse(
-          'registry_downgrade',
-          `${provenance.name} version ${replaces.provenance.version} is installed here, and this file has version ${provenance.version}. Installing an older version has to be chosen.`,
-        );
-      warnings.push({
-        code: 'older-version',
-        text: `This is version ${provenance.version}; version ${replaces.provenance.version} is installed here now.`,
-      });
-    }
-    const firstSeen = state.publishers[provenance.publisher] === undefined;
-    if (firstSeen)
-      warnings.push({
-        code: 'first-publisher',
-        text: `This is the first thing installed from ${provenance.publisherName}. From now on ${provenance.registryName} can only come from this same machine.`,
-      });
-    return { replaces, warnings, firstSeen };
-  }
-
   /** Step 6: an artifact is opened, not installed; a server needs somewhere it can run; a harness-specific item needs its harness. */
-  async #bundleRules(item: SharedRegistryItem, target: RegistryInstallTarget): Promise<void> {
+  async #bundleRules(item: RegistryReviewItem, target: RegistryInstallTarget, publicDoor = false): Promise<void> {
+    if (publicDoor && item.kind === 'plugin')
+      return refuse('registry_not_installable', 'Code plugins must be installed from a registry you joined.');
     if (item.kind === 'plugin' && target.scope !== 'machine')
       refuse('registry_not_installable', 'A code plugin must be installed for the whole machine.');
     if (item.kind === 'tool' || item.kind === 'plugin') this.#parts();
-    else if (target.scope === 'machine')
+    else if (target.scope === 'machine' && item.kind !== 'mcp')
       refuse('registry_not_installable', 'Only a package can be installed for the whole machine.');
     if (item.kind === 'plugin' && item.package.source.type === 'public')
       refuse(
@@ -804,7 +1009,7 @@ export class RegistryInstallService {
     }
     if (
       item.kind === 'mcp' &&
-      target.scope === 'runtime' &&
+      (target.scope === 'runtime' || target.scope === 'machine') &&
       item.mcp.transport === 'url' &&
       item.mcp.oauth !== undefined
     )
@@ -825,12 +1030,15 @@ export class RegistryInstallService {
   }
 
   /** Step 7: a project is one this machine registered or made; a runtime and profile already exist. */
-  async #resolveTarget(item: SharedRegistryItem, target: RegistryInstallTarget): Promise<ResolvedTarget> {
+  async #resolveTarget(item: RegistryReviewItem, target: RegistryInstallTarget): Promise<ResolvedTarget> {
     if (target.scope === 'machine')
       return {
         destination: {
           key: `machine:${item.kind}/${item.name}`,
-          words: `${item.name} and all its parts on this machine`,
+          words:
+            item.kind === 'mcp'
+              ? `the MCP setup ${item.name} on this machine`
+              : `${item.name} and all its parts on this machine`,
         },
       };
     if (target.scope === 'project') {
@@ -935,7 +1143,7 @@ export class RegistryInstallService {
    * replace, or refuses when something we did not write is there or what we wrote was changed.
    */
   async #destinationState(
-    item: SharedRegistryItem,
+    item: RegistryReviewItem,
     target: RegistryInstallTarget,
     resolved: ResolvedTarget,
     state: RegistryInstallState,
@@ -945,7 +1153,7 @@ export class RegistryInstallService {
     if (holder !== undefined && holder !== replaces)
       refuse(
         'registry_install_conflict',
-        `${resolved.destination.words} already holds ${holder.provenance.name} from ${holder.provenance.publisherName}'s ${holder.provenance.registryName}. Remove that first (install ${holder.installId}).`,
+        `${resolved.destination.words} already holds ${holder.provenance.name} from ${holder.provenance.source === 'registry' ? `${holder.provenance.publisherName}'s ${holder.provenance.registryName}` : holder.provenance.source === 'link' ? 'a signed download link' : new URL(holder.provenance.url).hostname}. Remove that first (install ${holder.installId}).`,
       );
     if (item.kind === 'tool' || item.kind === 'plugin') return { replaces, reading: undefined, edited: NO_EDITS };
     const root = resolved.root as string;
@@ -988,7 +1196,7 @@ export class RegistryInstallService {
 
   /** The runtime side of step 8. Answers the skill folder as it was READ, so the write is guarded by that very reading. */
   async #checkRuntime(
-    item: SharedRegistryItem,
+    item: RegistryReviewItem,
     replaces: RegistryInstallRecord | undefined,
   ): Promise<DestinationState> {
     const kind = item.kind === 'mcp' ? 'mcp' : 'skills';
@@ -1136,7 +1344,7 @@ export class RegistryInstallService {
   }
 
   async #writeProjectMcp(
-    item: Extract<SharedRegistryItem, { kind: 'mcp' }>,
+    item: Extract<RegistryReviewItem, { kind: 'mcp' }>,
     root: string,
     bindings: RegistrySecretBindings,
     verifiedEntry: string | null,
@@ -1264,7 +1472,7 @@ export class RegistryInstallService {
 
   async #writeRuntime(
     held: HeldPreview,
-    target: Extract<RegistryInstallTarget, { scope: 'runtime' }>,
+    target: Extract<RegistryInstallTarget, { scope: 'runtime' | 'machine' }>,
     bindings: RegistrySecretBindings,
     replaces: RegistryInstallRecord | undefined,
     verified: SkillFolderReading | undefined,
@@ -1313,16 +1521,17 @@ export class RegistryInstallService {
             })),
           )
         : [];
+    const base = {
+      kind: 'registry.install' as const,
+      name: item.name,
+      files,
+      installedFrom: held.provenance,
+      replace: replaces !== undefined,
+    };
+    const change = runtimeInstallChange(base, component, target);
+    await checkMcpUse(this.deps.fleet, item.name, held.mcpUse, replaces !== undefined);
     const { component: stored } = await this.deps.fleet.installRegistryItem(
-      {
-        kind: 'registry.install',
-        name: item.name,
-        component,
-        files,
-        profile: target.profile,
-        installedFrom: held.provenance,
-        replace: replaces !== undefined,
-      },
+      { ...change, ...(held.mcpUse === undefined ? {} : { reviewedMcpUse: held.mcpUse }) },
       governance,
     );
     if (item.kind === 'skill') {
@@ -1345,10 +1554,7 @@ export class RegistryInstallService {
     return {
       componentSha256: await this.#componentHash(stored),
       files: recorded,
-      notes: [
-        ...notes,
-        `It is a layer of profile ${target.profile}, so ${target.runtime} gets it the next time it starts.`,
-      ],
+      notes: [...notes, ...runtimeInstallNotes(target, held.mcpUse, replaces !== undefined)],
     };
   }
 
@@ -1356,7 +1562,8 @@ export class RegistryInstallService {
     record: RegistryInstallRecord,
     governance: CallerGovernance | undefined,
     freshStepUp: FreshStepUpContext,
-  ): Promise<void> {
+  ): Promise<readonly string[]> {
+    let notes: readonly string[] = [];
     const kind = record.provenance.kind === 'mcp' ? 'mcp' : 'skills';
     const name = record.provenance.name;
     const component = await this.deps.fleet.storedComponent(kind, name);
@@ -1377,17 +1584,18 @@ export class RegistryInstallService {
         name,
         removeFromProfiles: true,
       });
-      await this.deps.fleet.apply(change.id, governance, freshStepUp);
+      notes = removalNotes(await this.deps.fleet.apply(change.id, governance, freshStepUp));
     }
     if (removal !== undefined && removal.remove.length > 0)
       await this.deps.runtimeSkills.remove(name, removal.expected);
+    return notes;
   }
 
   // ── Small things ────────────────────────────────────────────────────────────────────────────────
 
   /** The item's server with every environment value passed through `value`; one that answers `undefined` is left out. */
   #server(
-    item: Extract<SharedRegistryItem, { kind: 'mcp' }>,
+    item: Extract<RegistryReviewItem, { kind: 'mcp' }>,
     value: (text: string) => string | undefined,
   ): SessionMcpServer {
     const setup = item.mcp;
@@ -1416,7 +1624,7 @@ export class RegistryInstallService {
   }
 
   /** The target as this machine spells it, so two spellings of one place are one place (`sameTarget`, the key). */
-  async #canonicalTarget(target: RegistryInstallTarget, item: SharedRegistryItem): Promise<RegistryInstallTarget> {
+  async #canonicalTarget(target: RegistryInstallTarget, item: RegistryReviewItem): Promise<RegistryInstallTarget> {
     if (target.scope === 'machine') return target;
     if (target.scope === 'project') return { ...target, projectRoot: withoutTrailingSlash(target.projectRoot) };
     const runtimes =
@@ -1429,6 +1637,11 @@ export class RegistryInstallService {
 
   async #hash(text: string): Promise<string> {
     return hexOf(await this.deps.crypto.sha256(new TextEncoder().encode(text)));
+  }
+
+  /** Runs `work` in the one queue installs, removals, withdrawal reports and blocks all take their turn in. */
+  exclusive<T>(work: () => Promise<T>): Promise<T> {
+    return this.#inTurn(work);
   }
 
   async #inTurn<T>(work: () => Promise<T>): Promise<T> {

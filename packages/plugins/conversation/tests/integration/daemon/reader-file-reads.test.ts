@@ -87,7 +87,7 @@ class Disk {
 
   put(lines: readonly string[]): void {
     this.#opened += 1;
-    this.#current = { token: `file-${String(this.#opened)}`, bytes: bytesOf(lines) };
+    this.#current = { token: this.#opened.toString(16).padStart(16, '0'), bytes: bytesOf(lines) };
   }
 
   clear(): void {
@@ -172,7 +172,6 @@ const refusal = async (promise: Promise<unknown>) =>
   );
 
 const LOGS = 'GET /v1/ferrets/:ferretId/logs';
-const PAGE = 'GET /v1/ferrets/:ferretId/log-page';
 const SEARCH = 'GET /v1/ferrets/:ferretId/log-search';
 const MESSAGES = 'GET /v1/ferrets/:ferretId/messages';
 const IMAGE = 'GET /v1/ferrets/:ferretId/transcript-images/:handle';
@@ -207,29 +206,12 @@ describe('a ferret’s transcript read from the harness bytes', () => {
     expect(body).not.toContain(SECRET);
   });
 
-  test('log-page carries every kind of event, the file token, and no secret', async () => {
-    const disk = new Disk();
-    disk.put(conversation());
-    const { routes } = reader(disk);
-
-    const raw = (await routes[PAGE](call())).body;
-    const page = JSON.parse(raw) as { file: string; start: number; log: string };
-
-    expect(raw).not.toContain(SECRET);
-    expect(page.file).toBe('file-1');
-    expect(page.start).toBe(0);
-    expect(page.log).toContain('tool-call');
-    expect(page.log).toContain('tool-result');
-    expect(page.log).toContain('assistant/reasoning');
-    expect(page.log).toContain('fy-image');
-  });
-
   test('an image handle the logs print resolves through transcript-images', async () => {
     const disk = new Disk();
     disk.put(conversation());
     const { routes } = reader(disk);
     const logs = (await routes[LOGS](call())).body;
-    const handle = /\[fy-image ([0-9.]+) /u.exec(logs)?.[1];
+    const handle = /\[fy-image ([a-f0-9]{16}@[0-9.]+) /u.exec(logs)?.[1];
     expect(handle).toBeDefined();
 
     const served = await routes[IMAGE](call({}, { handle: handle as string }));
@@ -261,22 +243,6 @@ describe('a ferret’s transcript read from the harness bytes', () => {
     expect(page.messages.map(message => message.text)).toContain('please deploy, the token is [redacted]');
   });
 
-  test('an older page is served for its file, and refused once the transcript is another file', async () => {
-    const disk = new Disk();
-    disk.put([...Array.from({ length: 12 }, (_, index) => user(index + 1, `line ${String(index + 1)}`))]);
-    const { routes } = reader(disk);
-    const first = JSON.parse((await routes[PAGE](call({ limit: '3' }))).body) as { file: string; start: number };
-
-    const older = await routes[PAGE](call({ before: String(first.start), file: first.file, limit: '3' }));
-    disk.put([user(1, 'a different file')]);
-    const stale = await refusal(
-      Promise.resolve(routes[PAGE](call({ before: String(first.start), file: first.file, limit: '3' }))),
-    );
-
-    expect(older.status).toBe(200);
-    expect(stale).toMatchObject({ status: 409, code: 'log_cursor_stale' });
-  });
-
   test('a message cursor goes stale once the transcript file is replaced', async () => {
     const disk = new Disk();
     disk.put(Array.from({ length: 6 }, (_, index) => user(index + 1, `line ${String(index + 1)}`)));
@@ -294,10 +260,9 @@ describe('a ferret’s transcript read from the harness bytes', () => {
     const { routes } = reader(disk);
 
     const logs = await refusal(Promise.resolve(routes[LOGS](call())));
-    const page = await refusal(Promise.resolve(routes[PAGE](call())));
     const messages = await refusal(Promise.resolve(routes[MESSAGES](call())));
 
-    for (const answer of [logs, page, messages]) expect(answer).toMatchObject({ status: 409, code: 'no_transcript' });
+    for (const answer of [logs, messages]) expect(answer).toMatchObject({ status: 409, code: 'no_transcript' });
   });
 
   test('a harness that is off answers its own 503 plugin_unavailable', async () => {
@@ -328,7 +293,6 @@ describe('a ferret’s transcript read from the harness bytes', () => {
     const reading = reader(disk);
 
     for (let index = 0; index < 5; index += 1) await reading.routes[LOGS](call());
-    await reading.routes[PAGE](call());
     await reading.routes[SEARCH](call({ q: 'deploy' }));
     await reading.routes[MESSAGES](call({ limit: '10' }));
     // Let the closes of the duplicates (fire and forget) settle.

@@ -5,6 +5,9 @@ import { registryTerminal } from './adapters/terminal.ts';
 import { workingDirectory } from './adapters/working-directory.ts';
 import { ClientItemGateway } from './lib/item/gateway.ts';
 import { ItemController } from './lib/item/controller.ts';
+import { SiteController } from './lib/site/controller.ts';
+import { ClientSiteGateway } from './lib/site/gateway.ts';
+import { SiteFolder } from './adapters/site-folder.ts';
 import { readToolSource } from './lib/registry/tool-source.ts';
 import { RegistryController } from './lib/registry/controller.ts';
 import { ClientRegistryGateway } from './lib/registry/gateway.ts';
@@ -66,8 +69,19 @@ export default implementCli(manifest, {
       interactive: terminal.interactive,
       cwd: workingDirectory(),
       binaryName: BINARY,
+      nowMs: () => ctx.clock?.nowMs(),
     });
     const items = new ItemController(new ClientItemGateway(ctx.client), terminal.out, BINARY);
+    const sites = new SiteController({
+      registries: registriesGateway,
+      gateway: new ClientSiteGateway(ctx.client),
+      folder: new SiteFolder(),
+      writer: terminal.writer,
+      out: terminal.out,
+      prompt: terminal.prompt,
+      interactive: terminal.interactive,
+      cwd: workingDirectory(),
+    });
     const sharing = new ShareController({
       sharing: new ClientSharingGateway(ctx.client),
       registries: registriesGateway,
@@ -156,7 +170,7 @@ export default implementCli(manifest, {
         }),
         'registry add': verb(
           1,
-          'registry add <registry> --skill <source> | --mcp <source> | --tool <source.json> | --item <item> [--summary <text>] [--yes]',
+          'registry add <registry> --skill <source> | --mcp <source> | --tool <source.json> | --plugin <id> | --item <item> [--summary <text>] [--yes]',
           async ([registry], invocation) => {
             await registries.add(
               String(registry),
@@ -164,6 +178,7 @@ export default implementCli(manifest, {
                 ...confirmed(invocation),
                 skill: text(invocation, 'skill'),
                 mcp: text(invocation, 'mcp'),
+                plugin: text(invocation, 'plugin'),
                 tool:
                   text(invocation, 'tool') === undefined
                     ? undefined
@@ -189,6 +204,20 @@ export default implementCli(manifest, {
           'registry withdraw <registry> <item> [--yes]',
           async ([registry, item], invocation) => {
             await registries.withdraw(String(registry), String(item), confirmed(invocation));
+          },
+        ),
+        'registry site': verb(
+          1,
+          'registry site <registry> --namespace <ns> --out <folder> [--yes] [--json]',
+          async ([registry], invocation) => {
+            await sites.make(
+              String(registry),
+              defined({
+                ...confirmed(invocation),
+                namespace: text(invocation, 'namespace'),
+                out: text(invocation, 'out'),
+              }),
+            );
           },
         ),
         'registry export': verb(

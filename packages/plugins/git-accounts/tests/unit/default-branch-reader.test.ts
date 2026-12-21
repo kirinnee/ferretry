@@ -202,14 +202,7 @@ describe('a push reads the default branch fresh', () => {
   test('the default moves from main to trunk inside the cache window: the push guard protects trunk, not main', async () => {
     let branch = 'main';
     const w = world({ reply: async () => answered(200, { default_branch: branch }) });
-    const refs = () =>
-      defaultBranchRefs(
-        { mayPushDefault: async () => false, defaultBranch: w.reader.read },
-        'helper',
-        'p' as never,
-        ACCOUNT,
-        'acme/app',
-      );
+    const refs = () => defaultBranchRefs({ defaultBranch: w.reader.read }, ACCOUNT, 'acme/app');
     expect(await refs()).toEqual({ kind: 'protect', refs: ['refs/heads/main'] });
     branch = 'trunk';
     w.advance(DEFAULT_BRANCH_TTL_MS - 1);
@@ -224,14 +217,7 @@ describe('a push reads the default branch fresh', () => {
         return answered(200, { default_branch: 'main' });
       },
     });
-    const refs = () =>
-      defaultBranchRefs(
-        { mayPushDefault: async () => false, defaultBranch: w.reader.read },
-        'helper',
-        'p' as never,
-        ACCOUNT,
-        'acme/app',
-      );
+    const refs = () => defaultBranchRefs({ defaultBranch: w.reader.read }, ACCOUNT, 'acme/app');
     expect(await refs()).toEqual({ kind: 'protect', refs: ['refs/heads/main'] });
     down = true;
     expect(await refs()).toEqual({ kind: 'unknown', forGood: false });
@@ -239,28 +225,20 @@ describe('a push reads the default branch fresh', () => {
 });
 
 describe('defaultBranchRefs', () => {
-  const ask = (named: string | undefined | typeof UNREAD_FOR_GOOD | Error, granted: boolean | Error = false) =>
+  const ask = (named: string | undefined | typeof UNREAD_FOR_GOOD | Error) =>
     defaultBranchRefs(
       {
-        mayPushDefault: async () => {
-          if (granted instanceof Error) throw granted;
-          return granted;
-        },
         defaultBranch: async () => {
           if (named instanceof Error) throw named;
           return named;
         },
       },
-      'ferret',
-      'p' as never,
       ACCOUNT,
       'acme/app',
     );
 
-  test('a grant frees the push, the named default is protected, and anything else is unknown', async () => {
-    expect(await ask('main', true)).toEqual({ kind: 'free' });
-    expect(await ask('release', false)).toEqual({ kind: 'protect', refs: ['refs/heads/release'] });
-    expect(await ask('release', new Error('x'))).toEqual({ kind: 'protect', refs: ['refs/heads/release'] });
+  test('the named default is protected, and anything else is unknown', async () => {
+    expect(await ask('release')).toEqual({ kind: 'protect', refs: ['refs/heads/release'] });
     for (const named of [undefined, new Error('down'), 'a b', ''])
       expect(await ask(named)).toEqual({ kind: 'unknown', forGood: false });
     expect(await ask(UNREAD_FOR_GOOD)).toEqual({ kind: 'unknown', forGood: true });

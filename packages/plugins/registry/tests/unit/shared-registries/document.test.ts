@@ -16,7 +16,6 @@ import {
   mayServe,
   offeredVersions,
   revisionsOf,
-  sinceVersionOf,
   type StoredSharedItem,
   type StoredVersion,
   withRegistry,
@@ -114,7 +113,7 @@ describe('the registries document', () => {
     const registry = findRegistry(one, registryId(1));
     const added = withNewItem(one, registryId(1), item(1), T2);
     const listed = findRegistry(added, registryId(1));
-    const entry = { itemId: itemId(1), addedAt: T1 };
+    const entry = { itemId: itemId(1), addedAt: T1, sinceVersion: 1 };
     const base = (patch: Partial<RegistryDocument>) => ({ ...added, ...patch });
     should(problemOf({ ...one, registries: [registry, registry] })).match(/listed twice/u);
     should(problemOf({ ...one, defaultRegistryId: registryId(9) })).match(/default registry/u);
@@ -162,7 +161,7 @@ describe('the registries document', () => {
   it('should refuse a live entry that serves from a version newer than the current one', () => {
     const added = withNewItem(one, registryId(1), item(1), T2);
     const listed = findRegistry(added, registryId(1));
-    const entry = { itemId: itemId(1), addedAt: T1 };
+    const entry = { itemId: itemId(1), addedAt: T1, sinceVersion: 1 };
     const twoVersions = { ...item(1), versions: [version(1), version(2)] };
     const serving = (patch: object) => ({
       ...added,
@@ -217,7 +216,10 @@ describe('the revision rule', () => {
     const shared = {
       ...two,
       items: [item(1, 'item1', [1, 2])],
-      registries: two.registries.map(registry => ({ ...registry, entries: [{ itemId: itemId(1), addedAt: T1 }] })),
+      registries: two.registries.map(registry => ({
+        ...registry,
+        entries: [{ itemId: itemId(1), addedAt: T1, sinceVersion: 1 }],
+      })),
     };
     const next = withPublishedVersion(shared, itemId(1), version(2, 'b', [1, 2]), T2);
     should(next.registries.map(registry => registry.revision)).deepEqual([2, 2]);
@@ -248,9 +250,7 @@ describe('publishing at the item', () => {
     items: [{ ...item(1, 'item1', [1, 2]), current: 2, versions: [version(1, 'a', [1, 2]), version(2, 'b', [1, 2])] }],
     registries: two.registries.map((registry, index) => ({
       ...registry,
-      entries: [
-        { itemId: itemId(1), addedAt: T1, ...(index === 1 && sinceVersion !== undefined ? { sinceVersion } : {}) },
-      ],
+      entries: [{ itemId: itemId(1), addedAt: T1, sinceVersion: (index === 1 ? sinceVersion : undefined) ?? 1 }],
     })),
   });
 
@@ -259,7 +259,7 @@ describe('publishing at the item', () => {
     const next = withPublishedVersion(before, itemId(1), version(3, 'c', [1, 2]), T2);
     should(next.registries.map(registry => registry.revision)).deepEqual([2, 2]);
     should(itemOf(next, itemId(1)).current).equal(3);
-    should(next.registries.map(registry => registry.entries[0]?.sinceVersion)).deepEqual([undefined, 2]);
+    should(next.registries.map(registry => registry.entries[0]?.sinceVersion)).deepEqual([1, 2]);
     should(RegistryDocumentSchema.safeParse(next).success).be.true();
   });
 
@@ -332,6 +332,7 @@ describe('refusals', () => {
       Array.from({ length: count }, (_, n) => ({
         itemId: itemId(n + 1),
         addedAt: T1,
+        sinceVersion: 1,
         ...(withdrawnAt ? { withdrawnAt } : {}),
       }));
     const items = (count: number) => Array.from({ length: count }, (_, n) => item(n + 1));
@@ -340,7 +341,9 @@ describe('refusals', () => {
     const spent = {
       ...one,
       items: [...items(1000), item(2000)],
-      registries: [{ ...registry, entries: [...entries(1000, T1), { itemId: itemId(2000), addedAt: T1 }] }],
+      registries: [
+        { ...registry, entries: [...entries(1000, T1), { itemId: itemId(2000), addedAt: T1, sinceVersion: 1 }] },
+      ],
     };
     should(refusalOf(() => withWithdrawn(spent, registryId(1), itemId(2000), T2))).equal('registry_full');
   });
@@ -352,7 +355,10 @@ describe('deleting a registry', () => {
       ...two,
       defaultRegistryId: registryId(1),
       items: [item(1, 'item1', [1, 2])],
-      registries: two.registries.map(registry => ({ ...registry, entries: [{ itemId: itemId(1), addedAt: T1 }] })),
+      registries: two.registries.map(registry => ({
+        ...registry,
+        entries: [{ itemId: itemId(1), addedAt: T1, sinceVersion: 1 }],
+      })),
     };
     const gone = withoutRegistry(shared, registryId(1));
     should(gone.defaultRegistryId).be.undefined();
@@ -380,9 +386,7 @@ describe('making a version current and retiring one', () => {
     ],
     registries: two.registries.map((registry, index) => ({
       ...registry,
-      entries: [
-        { itemId: itemId(1), addedAt: T1, ...(sinces[index] === undefined ? {} : { sinceVersion: sinces[index] }) },
-      ],
+      entries: [{ itemId: itemId(1), addedAt: T1, sinceVersion: sinces[index] ?? 1 }],
     })),
   });
   const retire = (document: RegistryDocument, n: number): RegistryDocument =>
@@ -415,7 +419,7 @@ describe('making a version current and retiring one', () => {
     should(next.registries[1]).equal(out.registries[1]);
     should(next.registries[0]?.revision).equal(out.registries[0]?.revision ? out.registries[0].revision + 1 : -1);
     const kept = withCurrentVersion(three([undefined, 2]), itemId(1), 2, 3, T2);
-    should(kept.registries.map(registry => registry.entries[0]?.sinceVersion)).deepEqual([undefined, 2]);
+    should(kept.registries.map(registry => registry.entries[0]?.sinceVersion)).deepEqual([1, 2]);
     should(revisionsOf(out, itemId(1))).deepEqual([{ registryId: registryId(1), revision: 1 }]);
   });
 
@@ -479,12 +483,10 @@ describe('making a version current and retiring one', () => {
       offeredVersions(item1, findEntry(document.registries[index] as never, itemId(1))).map(each => each.version);
     should(numbers(0)).deepEqual([1, 3]);
     should(numbers(1)).deepEqual([3]);
-    should(sinceVersionOf({ itemId: itemId(1), addedAt: T1 })).equal(1);
-    should(sinceVersionOf({ itemId: itemId(1), addedAt: T1, sinceVersion: 4 })).equal(4);
     const retiredCurrent = { ...item1, versions: item1.versions.map(each => ({ ...each, retiredAt: T2 })) };
-    should(offeredVersions(retiredCurrent, { itemId: itemId(1), addedAt: T1 }).map(each => each.version)).deepEqual([
-      3,
-    ]);
+    should(
+      offeredVersions(retiredCurrent, { itemId: itemId(1), addedAt: T1, sinceVersion: 1 }).map(each => each.version),
+    ).deepEqual([3]);
   });
 
   it('should serve the version a registry began at and those published after, never the ones that already existed', () => {
@@ -492,7 +494,7 @@ describe('making a version current and retiring one', () => {
     should([2, 3, 4, 5, 6, 7].map(each => mayServe(entry, each))).deepEqual([false, true, false, false, true, true]);
     const open = { itemId: itemId(1), addedAt: T1, sinceVersion: 3 };
     should([2, 3, 4].map(each => mayServe(open, each))).deepEqual([false, true, true]);
-    should(mayServe({ itemId: itemId(1), addedAt: T1 }, 1)).be.true();
+    should(mayServe({ itemId: itemId(1), addedAt: T1, sinceVersion: 1 }, 1)).be.true();
   });
 
   it('should remember the newest version that existed when an item joined after a rollback, and offer around it', () => {

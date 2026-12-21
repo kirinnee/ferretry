@@ -23,6 +23,7 @@ const record = {
   installId: INSTALL,
   installedAt: '2026-10-31T09:00:00.000Z',
   provenance: {
+    source: 'registry',
     publisher: DAEMON,
     publisherName: 'kirin-box',
     registryId: `cat_${'c'.repeat(22)}`,

@@ -8,11 +8,20 @@ import { IDLE } from '../lib/voice-chat/read-aloud.ts';
  *
  * A reply the person did not ask for by pressing a button needs one obvious thing on screen that says
  * what is happening and how to stop it: icon AND words, a 44 px Stop, and the way to stop said in words
- * ("tap anywhere or press a key"), because the microphone is off while it reads. A polite live region
+ * ("tap anywhere or press a key"; during a call "speak, or press Stop"). A polite live region
  * says only "Reading the reply" — never the reply, which the voice already says. Nothing shows when
  * nothing is being read.
  */
-export function AutoReadChip({ reading, onStop }: { readonly reading: boolean; readonly onStop: () => void }) {
+export function AutoReadChip({
+  reading,
+  inCall = false,
+  onStop,
+}: {
+  readonly reading: boolean;
+  /** During a call a tap or a key never stops the reading: the person's voice or Stop does. */
+  readonly inCall?: boolean;
+  readonly onStop: () => void;
+}) {
   const controller = useReadAloudController();
   const state = useSyncExternalStore(controller.subscribe, controller.getState, () => IDLE);
   if (!reading) return <span aria-live="polite" className="sr-only" role="status" />;
@@ -21,7 +30,9 @@ export function AutoReadChip({ reading, onStop }: { readonly reading: boolean; r
       <Volume2 aria-hidden="true" className="fy-auto-read-icon" size={18} />
       <div className="fy-auto-read-words">
         <span className="fy-auto-read-title">Reading the reply</span>
-        <span className="fy-auto-read-hint">Tap anywhere or press a key to stop.</span>
+        <span className="fy-auto-read-hint">
+          {inCall ? 'Speak, or press Stop.' : 'Tap anywhere or press a key to stop.'}
+        </span>
         {state.voiceNote !== null ? <span className="fy-auto-read-hint">{state.voiceNote}</span> : null}
       </div>
       <button className="fy-read-aloud-button" onClick={onStop} type="button">

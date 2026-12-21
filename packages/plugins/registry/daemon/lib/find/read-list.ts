@@ -70,7 +70,7 @@ export function findRow(entry: unknown, head: FindListHead): FindIndexRow | unde
     ...(summary === undefined ? {} : { summary }),
     ...(version === undefined ? {} : { version }),
     screens: raw.screens === true,
-    match: head.type === 'public' ? `public:${key}` : `registry:${head.id}/${key}`,
+    match: head.type === 'public' ? `public:${head.id}/${key}` : `registry:${head.id}/${key}`,
   };
 }
 

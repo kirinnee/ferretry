@@ -54,6 +54,9 @@ const poolMoved = (was: BrowserIdentitySetting | undefined, now: BrowserIdentity
 
 export const browsersLoosens: Loosens<BrowsersConfig> = (before, after) => {
   const sentences: string[] = [];
+  for (const [identity, setting] of Object.entries(after.identities ?? {}))
+    if (setting.proxyDirect === true && before?.identities?.[identity]?.proxyDirect !== true)
+      sentences.push(`the ${identity} browser identity bypasses the machine proxy and goes direct`);
   if (proxyMoved(before?.proxy, after.proxy) && after.proxy !== undefined)
     sentences.push(PROXY_SENTENCE(after.proxy.url));
   // An identity's own proxy is the same act for that identity: it sees every host that identity's browser visits.

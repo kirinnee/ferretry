@@ -79,7 +79,10 @@ describe('"That was me" on a greyed dropped turn', () => {
           for (const button of await buttons.all()) {
             expect((await button.textContent()) ?? '').toBe('That was me');
             const box = await button.boundingBox();
-            expect(box?.height ?? 0).toBeGreaterThanOrEqual(43.5);
+            // The chip is one small line; the button's target is the 44 px ring around its words.
+            expect(
+              await button.evaluate(node => Number.parseFloat(getComputedStyle(node, '::after').height)),
+            ).toBeGreaterThanOrEqual(43.5);
             expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
             expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(viewport.width);
           }
@@ -89,7 +92,7 @@ describe('"That was me" on a greyed dropped turn', () => {
           await tab.waitForTimeout(300);
           const report = await textContrast(tab, {
             within: '[data-fake-chat]',
-            probes: { words: '.fy-voice-draft__words', why: '.fy-voice-draft__why', button: '[data-live-draft-claim]' },
+            probes: { words: '.fy-voice-chip__words', why: '.fy-voice-chip__why', button: '[data-live-draft-claim]' },
           });
           expect(report.failures).toEqual([]);
           if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${theme}-button.png`) });

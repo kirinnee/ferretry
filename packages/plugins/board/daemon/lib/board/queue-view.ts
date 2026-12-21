@@ -9,13 +9,14 @@
  * - the settle trigger ({@link queueMoved}) compares the view of the task before a write with the view after it, on EVERY write
  *   path: a write, a create, a spawn, a refile, an archive. A task born (or archived) counts as a change when the queue can see it.
  *
- * The view is the task with only what is KNOWN to be unread taken out: its event window, its prose, its display order, its
- * snooze, who asked, the visibility, and the facts that only say where it landed. Everything else stays, and a field the task
+ * The view is the task with only what is KNOWN to be unread taken out: its event window, its prose, its display order,
+ * who asked, the visibility, and the facts that only say where it landed. Everything else stays, and a field the task
  * gains later is in the view until someone proves the queue never reads it. So a new field over-settles (one idempotent pass)
  * and never under-settles, which is the direction a wait is safe in.
  */
 import { NO_FACTS, type Task } from '../../../contract/index.ts';
 import { BoardIndex } from './graph.ts';
+import { prHistory } from '../../../contract/pr-selection.ts';
 
 /** The task as the queue and the gate read it: the same shape, with the fields they never read taken out. */
 export const queueView = (task: Task): Task => {
@@ -32,7 +33,6 @@ export const queueView = (task: Task): Task => {
     howToTest: '',
     history: [],
     order: null,
-    snoozed: null,
     blocked: null,
     ...(facts === undefined
       ? {}
@@ -79,7 +79,7 @@ const canonical = (value: unknown): string => {
  * Whether anything in the queue's or the gate's reach could see this task at all: it claims, ships, or waits. A task with none of
  * those holds no merge, rides no unit another task rides, and adds no edge to a wait loop, so its birth or removal changes nothing.
  */
-const seen = (view: Task): boolean => view.files.length > 0 || view.links.prs.length > 0 || view.dependsOn.length > 0;
+const seen = (view: Task): boolean => view.files.length > 0 || prHistory(view).length > 0 || view.dependsOn.length > 0;
 
 /**
  * Whether a write moved anything the clash queue or the merge gate judge: the view of the task before it and after it differ.

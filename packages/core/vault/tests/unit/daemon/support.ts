@@ -4,6 +4,7 @@
  */
 import type { ChildEnvironmentOpener } from '@ferretry/kernel/contract';
 import {
+  type EveryTerminalDocument,
   limitsLoosen,
   type OutboundHttpRequest,
   type SecretLimits,
@@ -11,6 +12,7 @@ import {
   type SecretName,
 } from '../../../contract/index.ts';
 import type { LimitsConfig } from '../../../daemon/adapters/secrets/config-secret-limits.ts';
+import type { EveryTerminalStore } from '../../../daemon/lib/secrets/every-terminal.ts';
 import type { OutboundOutcome, OutboundTransport, SecretValueSource } from '../../../daemon/lib/secrets/authorizer.ts';
 import {
   type SecretChildOutcome,
@@ -99,6 +101,28 @@ export class RecordingTransport implements OutboundTransport {
   async send(request: OutboundHttpRequest): Promise<OutboundOutcome> {
     this.sent.push(request);
     return this.outcome;
+  }
+}
+
+/** The "In every terminal" marks, in memory: names only. `failure` makes every read and write raise (a damaged file). */
+export class MemoryEveryTerminalStore implements EveryTerminalStore {
+  document: EveryTerminalDocument | undefined;
+
+  constructor(private failure?: Error) {}
+
+  async read(): Promise<EveryTerminalDocument | undefined> {
+    if (this.failure !== undefined) throw this.failure;
+    return this.document;
+  }
+
+  async reset(): Promise<void> {
+    this.document = { format: 1, names: [] };
+    this.failure = undefined;
+  }
+
+  async update(change: (current: EveryTerminalDocument) => EveryTerminalDocument): Promise<void> {
+    if (this.failure !== undefined) throw this.failure;
+    this.document = change(this.document ?? { format: 1, names: [] });
   }
 }
 

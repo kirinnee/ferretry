@@ -135,16 +135,6 @@ describe('ScratchCollector', () => {
     expect((await collector.sweep()).ferrets).toBe(2);
   });
 
-  test('a kernel with no lstat plans and sweeps nothing rather than follow a link', async () => {
-    const { folders, collector, stopped } = world();
-    folders.noLstat();
-    stopped('f1', `${ROOT}/f1`);
-    folders.dir(`${ROOT}/f1`).file(`${ROOT}/f1/n`, 3);
-    expect(await collector.plan()).toEqual([]);
-    expect((await collector.sweep(true)).ferrets).toBe(0);
-    expect(folders.removed).toEqual([]);
-  });
-
   test('a ferret folder that cannot be listed is left out of the plan', async () => {
     const { folders, collector, stopped } = world();
     stopped('f1', `${ROOT}/f1`);
@@ -159,21 +149,23 @@ describe('ScratchCollector', () => {
     expect(folders.removed).toEqual([]);
   });
 
-  test('a child that cannot be measured counts as an empty file, and is still reclaimed', async () => {
+  test('an unreadable child keeps the entire folder', async () => {
     const { folders, collector, stopped } = world();
     stopped('f1', `${ROOT}/f1`);
     folders.dir(`${ROOT}/f1`).file(`${ROOT}/f1/broken`, 50).file(`${ROOT}/f1/fine`, 7);
     const lstat = folders.lstat;
     folders.lstat = async path => {
       if (path === `${ROOT}/f1/broken`) throw new Error('stat failed');
-      return lstat?.(path);
+      return lstat(path);
     };
     const plan = await collector.plan();
     expect(plan[0]?.entries).toEqual([
       { name: 'fine', bytes: 7, kind: 'file' },
       { name: 'broken', bytes: 0, kind: 'file' },
     ]);
-    expect(await collector.sweep()).toEqual({ ferrets: 1, bytes: 7, failures: 0 });
+    expect(plan[0]!.eligible).toBe(false);
+    expect(await collector.sweep()).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+    expect(folders.removed).toEqual([]);
   });
 
   test('a subfolder that cannot be listed stands on its own size', async () => {
@@ -223,4 +215,69 @@ describe('defaults', () => {
   test('are on, a day, twenty ferrets a sweep (today’s)', () => {
     expect(SCRATCH_DEFAULTS).toEqual({ enabled: true, ttlHours: 24, perSweep: 20 });
   });
+});
+
+describe('Core-owned descendants stay outside scratch collection', () => {
+  test.each(['.fy-remove-held', 'out/deep/.fy-remove-held', 'out/checkout/.git'])(
+    'keeps the whole folder containing %s',
+    async child => {
+      const w = world();
+      w.stopped('f1', ROOT + '/f1');
+      w.folders.dir(ROOT + '/f1').file(ROOT + '/f1/note', 3);
+      const parts = child.split('/');
+      let at = ROOT + '/f1';
+      for (const part of parts) {
+        at += '/' + part;
+        w.folders.dir(at);
+      }
+      w.folders.file(at + '/kept', 5);
+      expect((await w.collector.plan())[0]!.eligible).toBe(false);
+      expect(await w.collector.sweep()).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+      expect(w.folders.removed).toEqual([]);
+      expect(w.folders.nodes.has(at + '/kept')).toBe(true);
+    },
+  );
+});
+
+test('an unreadable descendant keeps the whole scratch folder', async () => {
+  const w = world();
+  w.stopped('f1', ROOT + '/f1');
+  w.folders
+    .dir(ROOT + '/f1')
+    .dir(ROOT + '/f1/out')
+    .file(ROOT + '/f1/out/kept', 5);
+  const list = w.folders.list.bind(w.folders);
+  w.folders.list = async path => {
+    if (path === ROOT + '/f1/out') throw new Error('unreadable');
+    return await list(path);
+  };
+  expect((await w.collector.plan())[0]!.eligible).toBe(false);
+  expect((await w.collector.sweep()).ferrets).toBe(0);
+  expect(w.folders.removed).toEqual([]);
+});
+
+test.each(['.fy-remove-owned/f1', 'group/.fy-remove-owned/f1'])(
+  'never plans a candidate inside a Core quarantine component: %s',
+  async relative => {
+    const w = world();
+    const folder = `${ROOT}/${relative}`;
+    w.stopped('f1', folder);
+    w.folders.dir(folder).file(`${folder}/keep`, 5);
+    expect(await w.collector.plan()).toEqual([]);
+    expect(await w.collector.sweep()).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+    expect(w.folders.removed).toEqual([]);
+  },
+);
+
+test('reclamation refuses a quarantined candidate even if a stale plan hands it over', async () => {
+  const w = world();
+  w.stopped('f1', `${ROOT}/f1`);
+  w.folders.dir(`${ROOT}/f1`).file(`${ROOT}/f1/keep`, 5);
+  const plan = (await w.collector.plan())[0]!;
+  const held = `${ROOT}/.fy-remove-owned/f1`;
+  w.folders.dir(held).file(`${held}/keep`, 5);
+  w.collector.plan = async () => [{ ...plan, directory: held }];
+  expect(await w.collector.sweep()).toEqual({ ferrets: 0, bytes: 0, failures: 1 });
+  expect(w.folders.nodes.has(`${held}/keep`)).toBe(true);
+  expect(w.folders.removed).toEqual([]);
 });

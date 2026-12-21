@@ -1,8 +1,11 @@
-import { FerretsChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
+import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
+import { BoardPort } from '@ferretry/plugin-board/contract';
+import { LoopsPort } from '@ferretry/plugin-loops/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
 import { definePlugin, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { SshAgentsPort } from '@ferretry/plugin-accounts/contract';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import {
   ProjectChanged,
@@ -58,8 +61,18 @@ export default definePlugin({
 
   needs: { sealed: SealedDocumentsPort, gate: GatePort },
   // Optional: which folder is a project, and which accounts it links (B5). Off = no ferret is given an account.
-  // Asks: the owner's yes to one ferret merge. Without it only a session grant lets a lead merge.
-  uses: { projects: ProjectsPort, ferrets: FerretsPort, pulls: PullsPort, asks: AsksPortV2 },
+  // Asks: the owner's yes to one ferret merge, and his word on a topic. Board and Loops: the task a pull request belongs to
+  // and the judge's pass. Without any of them there is no topic grant; without Asks no ferret merges.
+  // SshAgentsPort: Accounts' one ssh-agent supervisor, lent to this plugin's project keys (W3-3b); without it a key's agent cannot start.
+  uses: {
+    projects: ProjectsPort,
+    ferrets: FerretsPort,
+    pulls: PullsPort,
+    asks: AsksPortV2,
+    board: BoardPort,
+    loops: LoopsPort,
+    sshAgents: SshAgentsPort,
+  },
   provides: { gitAccounts: GitAccountsPort },
 
   actions: {
@@ -84,7 +97,7 @@ export default definePlugin({
         options: [],
       }),
       verb('merge grant', {
-        summary: 'let a lead ferret merge in a project for its session (owner only; a helper is never granted)',
+        summary: 'ended: per-session grants allow nothing; use `fy topic autonomy <id> own`',
         args: [{ name: 'ferret', help: 'the lead ferret: its id or callsign' }],
         options: [
           { flag: '--project <id>', help: "the project (default: the project of the ferret's own folder)" },
@@ -92,12 +105,12 @@ export default definePlugin({
         ],
       }),
       verb('merge revoke', {
-        summary: 'take back a ferret’s leave to merge (owner only)',
+        summary: 'delete a ferret’s old per-session grant record (owner only)',
         args: [{ name: 'ferret', help: 'the ferret: its id or callsign' }],
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
       verb('merge grants', {
-        summary: 'list the leads that may merge now, in which project, who said so and when (owner only)',
+        summary: 'list the old per-session grant records; none allows anything (owner only)',
         args: [],
         options: [{ flag: '--json', help: 'print the answer as JSON' }],
       }),
@@ -158,14 +171,7 @@ export default definePlugin({
     readModels: ['list'],
     publishes: [GitAccountDisconnected],
     // A project made, removed or given another account re-runs the one rule that keeps each project's key (P7).
-    subscribes: [
-      ProjectRegistered,
-      ProjectRemoved,
-      ProjectAccountsChanged,
-      ProjectChanged,
-      GitAccountDisconnected,
-      FerretsChanged,
-    ],
+    subscribes: [ProjectRegistered, ProjectRemoved, ProjectAccountsChanged, ProjectChanged, GitAccountDisconnected],
   },
 
   permissions: {

@@ -7,8 +7,10 @@
  * lane is derived from its stage, and two stages share a lane (spec and plans, done and dropped), so a stage move can leave
  * the lane where it was and must still be recorded.
  */
+import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 import { z } from 'zod';
-import { LaneIdSchema } from './lanes.ts';
+import { APPROVERS } from './work/approval.ts';
+import { WorkLaneIdSchema } from './work-lanes.ts';
 import { RiskLevelSchema, WorkKindSchema, WorkSizeSchema } from './work/kinds.ts';
 import { CardStageSchema } from './work/phases.ts';
 import { TRIAGE_ROUTES } from './work/triage.ts';
@@ -26,7 +28,7 @@ export const TRIAGED_EVENT_FIELDS = {
   /** The tasks triage made for the route: the mitigation of an emergency, the scoping find-out of a vague task. */
   made: z.array(z.string().min(1)).max(2),
   /** The Work lane the task stands in after it (derived from the stage), so the history can say where it landed. */
-  lane: LaneIdSchema,
+  lane: WorkLaneIdSchema,
 };
 
 export const STAGED_EVENT_FIELDS = {
@@ -35,5 +37,35 @@ export const STAGED_EVENT_FIELDS = {
   to: CardStageSchema,
   reason: WorkReasonSchema.nullable(),
   /** The Work lane the task stands in after the move. */
-  lane: LaneIdSchema,
+  lane: WorkLaneIdSchema,
+};
+
+/** A spec was written (a new version). The text is on the task (`work.spec`); the history keeps the version, its size and who the model said approves. */
+export const SPEC_WRITTEN_EVENT_FIELDS = {
+  version: PositiveIntegerSchema,
+  bytes: NonNegativeIntegerSchema,
+  approver: z.enum(APPROVERS),
+};
+
+/** A spec got its yes: from the owner, from the lead, or from the rule that says it needs none (`none`). */
+export const SPEC_APPROVED_EVENT_FIELDS = {
+  version: PositiveIntegerSchema,
+  via: z.enum(APPROVERS),
+  by: z.string().min(1).optional(),
+};
+
+/**
+ * A change of mind: the approved spec was replaced by the next version, its approval void. `stopped` are the tasks with a ferret
+ * to stop at the end of the round and `retriage` the unfinished descendants the lead lists as keep, move or drop.
+ */
+export const SUPERSEDED_EVENT_FIELDS = {
+  fromVersion: PositiveIntegerSchema,
+  toVersion: PositiveIntegerSchema,
+  /** The stage the task stood at when the owner changed his mind. */
+  from: CardStageSchema,
+  words: WorkReasonSchema,
+  stopped: z.array(z.string().min(1)).max(500),
+  retriage: z.array(z.string().min(1)).max(500),
+  /** The Work lane the task stands in after it (the spec stage's). */
+  lane: WorkLaneIdSchema,
 };

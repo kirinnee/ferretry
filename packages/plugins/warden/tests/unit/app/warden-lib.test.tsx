@@ -209,3 +209,29 @@ describe('readSpeedups', () => {
     expect(seen).toEqual([['GET /v1/speedups', { quiet: true }]]);
   });
 });
+
+describe('owner refusal client', () => {
+  it('reads masked refusals and sends only the immutable id with a fresh request id', async () => {
+    const id = crypto.randomUUID();
+    const sent: { route: string; init?: { body?: unknown; headers?: Record<string, string> } }[] = [];
+    const client = wardenClientOf({
+      call: async (route: string, init?: { body?: unknown; headers?: Record<string, string> }) => {
+        sent.push({ route, init });
+        return route.startsWith('GET')
+          ? [{ id, ferret: 'builder', command: 'git push [masked]', at: 1, state: 'refused' }]
+          : { refusal: id, state: 'allowed', told: true, until: 1 };
+      },
+    } as never);
+    expect((await client.commandRefusals!())[0]?.command).toBe('git push [masked]');
+    expect(await client.overruleCommand!(id)).toEqual({ refusal: id, state: 'allowed', told: true, until: 1 });
+    await client.overruleCommand!(id);
+    expect(sent.map(value => value.route)).toEqual([
+      'GET /v1/warden/command-refusals',
+      'POST /v1/warden/command-overrule',
+      'POST /v1/warden/command-overrule',
+    ]);
+    expect(sent[1]?.init?.body).toEqual({ refusal: id });
+    expect(sent[1]?.init?.headers?.['x-fy-request-id']).toBeString();
+    expect(sent[1]?.init?.headers?.['x-fy-request-id']).not.toBe(sent[2]?.init?.headers?.['x-fy-request-id']);
+  });
+});

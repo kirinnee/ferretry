@@ -184,14 +184,14 @@ test('stopping a ferret closes the transcript handle held for it', async () => {
   }
 });
 
-test('real composition masks an escaped tool input in log-page', async () => {
+test('real composition masks an escaped tool input in the retained logs read', async () => {
   const w = await boot();
   try {
     // SECRET is fixture text known to kernel redaction, including characters escaped by JSON.
     w.harness.bytes.set(ferretId(w.id), conversation());
-    const response = await get(w, 'log-page');
+    const response = await get(w, 'logs');
     expect(response.status).toBe(200);
-    expect(response.json<{ log: string }>().log).not.toContain(JSON.stringify(SECRET).slice(1, -1));
+    expect(response.body).not.toContain(JSON.stringify(SECRET).slice(1, -1));
   } finally {
     await w.h.stop();
   }
@@ -239,7 +239,7 @@ test('a cached image is not served once the harness proves no transcript', async
   try {
     w.harness.bytes.set(ferretId(w.id), conversation());
     const logs = await get(w, 'logs');
-    const handle = /\[fy-image ([0-9.]+) /u.exec(logs.body)?.[1];
+    const handle = /\[fy-image ([0-9a-f]{16}@[0-9.]+) /u.exec(logs.body)?.[1];
     expect(handle).toBeDefined();
     expect((await get(w, `transcript-images/${handle}`)).status).toBe(200);
     w.harness.bytes.delete(ferretId(w.id));

@@ -13,7 +13,14 @@ import {
   type BundleContents,
   type BundleMember,
 } from './contents.ts';
-import { ToolBundleSchema, bundleFingerprint, bundlePlaceholders, bundleReview, type ToolBundle } from './package.ts';
+import {
+  ToolBundleSchema,
+  bundleFingerprint,
+  bundlePlaceholders,
+  bundleReview,
+  bundleWarnings,
+  type ToolBundle,
+} from './package.ts';
 
 const Receipt = z.strictObject({
   projectId: z.string(),
@@ -217,10 +224,15 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
                   ],
             ),
           ],
-          warnings: [],
+          warnings: bundleWarnings(bundle),
           placeholders: bundlePlaceholders(bundle),
         },
         async apply({ bindings, provenance }) {
+          if (provenance.source !== 'registry')
+            throw new RegistryItemRefusal(
+              'registry_not_installable',
+              'A tool can only come from a signed registry item. Nothing was written.',
+            );
           const release = await deps.lease?.();
           try {
             const { publisher, registryId, itemId, digest } = provenance;

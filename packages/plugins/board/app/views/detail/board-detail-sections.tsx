@@ -5,6 +5,7 @@
  */
 
 import { type TaskView, formatTaskRef } from '../../../contract/index.ts';
+import { prHistory } from '../../../contract/pr-selection.ts';
 import { type ProseTerm, WorkProse } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import { ExternalLink, GitBranch } from 'lucide-react';
@@ -12,7 +13,6 @@ import { type ReactNode, useId, useState } from 'react';
 import {
   askOrigin,
   askWords,
-  type HistoryContext,
   historyRows,
   isWebLink,
   linkLabel,
@@ -320,7 +320,7 @@ export function LinksSection({
   readonly repoOrder?: readonly string[];
 }) {
   const { branch, docs } = task.links;
-  const prs = prsInMergeOrder(task.links.prs, repoOrder);
+  const prs = prsInMergeOrder(prHistory(task), repoOrder);
   const setLine = prSetLine(prs);
   const empty = prs.length === 0 && branch === null && docs.length === 0 && task.shippedIn === null;
   if (empty) return <p className="fy-board-detail__quiet">No PR, branch or doc linked yet.</p>;
@@ -399,14 +399,14 @@ export const prIconName = (pr: TaskView['links']['prs'][number]) =>
 /** The task's history as a timeline, newest first: who, what, how long ago, and the note behind it muted below. */
 export function HistorySection({
   task,
-  context,
+  names,
   now,
 }: {
   readonly task: TaskView;
-  readonly context: HistoryContext;
+  readonly names: FerretNames;
   readonly now: number;
 }) {
-  const rows = historyRows(task.history, context);
+  const rows = historyRows(task.history, names);
   return (
     <ol className="fy-board-timeline">
       {rows.map(entry => (

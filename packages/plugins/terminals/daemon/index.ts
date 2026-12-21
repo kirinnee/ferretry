@@ -137,6 +137,7 @@ import { processIncarnationFor } from './adapters/session/processes/process-inca
 import { HeldPipes } from './adapters/held-pipes/service.ts';
 import { StateJobFiles } from './adapters/jobs/job-files.ts';
 import { JobRuntimeError, TmuxJobRuntime } from './adapters/jobs/tmux-job-runtime.ts';
+import { openEnvironment } from './lib/terminal/every-terminal-environment.ts';
 import { EMPTY_ATTACHMENTS } from './lib/jobs/attachments.ts';
 import type { AttachmentStore, JobFilesPort, JobRuntimePort } from './lib/jobs/contracts.ts';
 import { buildProcesses, type ProcessHostReads, type RunnerPane } from './processes.ts';
@@ -428,6 +429,18 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         );
       }
     };
+  /**
+   * What EVERY terminal and job opens with, whoever opened it: `terminals.yaml`'s environment and the secrets marked "In every
+   * terminal", the latter opened by the Vault for this one open (`everyTerminalEnvironment`: Terminals alone is handed it).
+   * Scope is the machine's: a marked secret reaches every terminal of every project and ferret.
+   */
+  const openEnvironmentFor = (what: 'terminal' | 'job', refuse: (message: string) => Error) => async () =>
+    await openEnvironment(
+      liveTerminalEnvironment(kernel),
+      ctx.needs.vault.everyTerminalEnvironment?.bind(ctx.needs.vault),
+      what,
+      refuse,
+    );
   const runtime: TerminalRuntimePort =
     overrides.runtime ??
     new TmuxTerminalRuntime(
@@ -435,7 +448,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       nowMs,
       loginShell,
       processes.limits,
-      () => liveTerminalEnvironment(kernel),
+      openEnvironmentFor('terminal', message => new TerminalRuntimeError(message)),
       refusedAround('terminal', message => new TerminalRuntimeError(message)),
     );
   // Who holds each terminal (takeovers, driving markers): built first, because the service asks it who is in a terminal.
@@ -446,7 +459,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     {
       resolve: async reference => {
         const ferret = await ferrets.get(reference as FerretId).catch(() => undefined);
-        return ferret === undefined ? undefined : { id: ferret.id, cwd: ferret.folder };
+        return ferret?.folder === undefined ? undefined : { id: ferret.id, cwd: ferret.folder };
       },
     },
     { now: nowMs },
@@ -758,7 +771,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         tmux,
         loginShell,
         processes.limits,
-        () => liveTerminalEnvironment(kernel),
+        openEnvironmentFor('job', message => new JobRuntimeError(message)),
         undefined,
         refusedAround('job', message => new JobRuntimeError(message)),
       ),
@@ -817,7 +830,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     {
       resolve: async reference => {
         const ferret = await ferrets.get(reference as FerretId).catch(() => undefined);
-        return ferret === undefined ? undefined : { id: ferret.id, cwd: ferret.folder };
+        return ferret?.folder === undefined ? undefined : { id: ferret.id, cwd: ferret.folder };
       },
     },
     { now: nowMs },

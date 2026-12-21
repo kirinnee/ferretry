@@ -372,11 +372,15 @@
   font-size: var(--text-sm);
 }
 
+:root[data-texture='on'] .fy-spec__backdrop {
+  background-image: var(--bg-pattern), var(--body-wash);
+}
+
 /* ---- background + grain: the body's own two layers, tiled in a box ---- */
 .fy-spec__backdrop {
   align-items: center;
   background-color: var(--bg);
-  background-image: var(--bg-pattern), var(--body-wash);
+  background-image: none, var(--body-wash);
   background-repeat: repeat, no-repeat;
   background-size:
     var(--bg-pattern-size) var(--bg-pattern-size),

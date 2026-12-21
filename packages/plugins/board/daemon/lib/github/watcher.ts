@@ -26,23 +26,20 @@
  * of a tick; a failure is reported and the next tick runs.
  */
 import type { ArchivedBoards } from '../board/archived.ts';
-import { ReleaseVersionSchema } from '../board/versions.ts';
 import { type Task, formatTaskRef, prUrlParts, type ReleasedIn, taskRevision } from '../../../contract/index.ts';
 import {
   applyPrUpdate,
   type BoardDiagnostics,
   BoardIndex,
   effectiveAssignee,
-  type LaneSets,
   type PrBatch,
   type PrObservation,
   type PrUpdate,
   type PrUpdateOutcome,
 } from '../board/index.ts';
-import { mayBeBuiltByMerge } from '../work/github-moves.ts';
+import { mayMoveByPr } from '../work/github-moves.ts';
 import type { FerretTranscriptTail } from '../board/transcript-events.ts';
 import {
-  taskCategory,
   isIssueCard,
   isLinkable,
   isSettled,
@@ -79,6 +76,7 @@ import {
 import { compareArguments, MAX_COMPARES_PER_PR, releaseCandidates, releasedIn, tagContains } from './releases.ts';
 import { createdPrUrls, TRANSCRIPT_EVENTS_SCANNED } from './transcript.ts';
 import { type ProjectRemote, readProjectRemotes, type UnfiledRefiler } from './unfiled.ts';
+import { prHistory, reassociation } from '../../../contract/pr-selection.ts';
 
 /** Waits `ms` on the kernel clock; rejects once `signal` aborts. */
 export type WatchSleep = (ms: number, signal: AbortSignal) => Promise<void>;
@@ -95,8 +93,6 @@ export interface GitHubWatcherPorts {
   readonly diagnostics: BoardDiagnostics;
   /** The Unfiled board's refile step, handed the projects' repositories this tick read. */
   readonly unfiled: Pick<UnfiledRefiler, 'run'>;
-  /** This daemon's own version, for a set that still has a `release.running` lane (no shipped template does). */
-  readonly version: string;
   /** Which boards are archived (read-only): their tasks are left out of the watch, so their repositories stop being polled. Absent: none is. */
   readonly archived?: ArchivedBoards;
 }
@@ -222,17 +218,21 @@ export class GitHubWatcher {
 
   /** One look at GitHub and the board (see the file header). */
   async tick(): Promise<WatchReport> {
-    const { cards: tasks, laneSets } = await this.ports.board.snapshot('open');
+    const { cards: tasks } = await this.ports.board.snapshot('open');
     const nowMs = Date.parse(this.ports.clock.now());
-    const watched = await this.unarchived(
-      tasks.filter(task => isWatched(task, laneSets) && !isSettled(task, laneSets)),
-    );
+    const watched = await this.unarchived(tasks.filter(task => isWatched(task) && !isSettled(task)));
     const projects = await this.projectRemotes(nowMs);
-    const candidates = await this.candidates(watched, laneSets, projects);
+    const candidates = await this.candidates(watched, projects);
     const polls = this.polls(watched, candidates);
     const fresh = this.freshRepositories(watched);
     const { answers, reachable, polled } = await this.poll(polls, nowMs, fresh);
-    const claimed = new Set(tasks.flatMap(task => task.links.prs.map(pr => prKey(pr.repo, pr.number))));
+    // How many tasks hold each PR: one that only THIS task holds, under an older spec version, may be linked again for the spec that stands.
+    const holders = new Map<string, number>();
+    tasks.forEach(task => {
+      for (const key of new Set(prHistory(task).map(pr => prKey(pr.repo, pr.number))))
+        holders.set(key, (holders.get(key) ?? 0) + 1);
+    });
+    const claimed = new Set(holders.keys());
     const budget = { compares: MAX_COMPARES_PER_TICK };
     const written: string[] = [];
     const index = new BoardIndex(tasks, '');
@@ -240,8 +240,15 @@ export class GitHubWatcher {
     const changes: Change[] = [];
     for (const task of watched) {
       if (this.stopped) break;
-      const update = await this.updateFor(task, candidates.get(task.id) ?? NO_CANDIDATES, answers, claimed, budget);
-      if (!this.wouldChange(task, update, index, laneSets)) continue;
+      const update = await this.updateFor(
+        task,
+        candidates.get(task.id) ?? NO_CANDIDATES,
+        answers,
+        claimed,
+        holders,
+        budget,
+      );
+      if (!this.wouldChange(task, update, index)) continue;
       changes.push({ task, update });
       // The deciding no longer waits on a write between tasks, so the event loop is handed a turn every few: a slice stays short.
       if (changes.length % CHANGES_PER_SLICE === 0) await this.ports.clock.yieldToLoop?.();
@@ -302,10 +309,9 @@ export class GitHubWatcher {
   /** The branches and `gh pr create` URLs each linkable task's work points at. */
   private async candidates(
     watched: readonly Task[],
-    laneSets: LaneSets,
     projects: readonly ProjectRemote[],
   ): Promise<ReadonlyMap<string, TaskCandidates>> {
-    const linkable = watched.filter(task => isLinkable(task, laneSets));
+    const linkable = watched.filter(task => isLinkable(task));
     const assigned = new Map<string, number>();
     for (const task of linkable) {
       // A card made from an issue is held by a ferret that is working on something else: it never counts toward that ferret's cards.
@@ -318,7 +324,9 @@ export class GitHubWatcher {
     for (const task of linkable) {
       const session = effectiveAssignee(task);
       const projectRepo = projects.find(project => project.id === task.projectId)?.repo ?? null;
-      const named = [projectRepo, ...task.links.prs.map(pr => pr.repo)].filter((repo): repo is string => repo !== null);
+      const named = [projectRepo, ...prHistory(task).map(pr => pr.repo)].filter(
+        (repo): repo is string => repo !== null,
+      );
       const repos = [...new Map(named.map(repo => [repoKey(repo), repo] as const)).values()];
       const branches: BranchCandidate[] =
         task.links.branch === null || SHARED_BRANCHES.has(task.links.branch)
@@ -329,7 +337,7 @@ export class GitHubWatcher {
               because: `its head branch ${task.links.branch as string} is the task's branch`,
             }));
       // A task that already has its PR needs no guess at one: its ferret's folder and transcript are not looked at.
-      const own = !isIssueCard(task) && assigned.get(session) === 1 && task.links.prs.length === 0;
+      const own = !isIssueCard(task) && assigned.get(session) === 1 && prHistory(task).length === 0;
       if (own) looked.add(task.id);
       const work = own ? await this.ferretWork(task.id, session) : NO_WORK;
       if (work.branch !== null) {
@@ -392,7 +400,7 @@ export class GitHubWatcher {
       return created;
     };
     for (const task of watched) {
-      for (const pr of task.links.prs.filter(each => needsPollFor(task, each))) {
+      for (const pr of prHistory(task).filter(each => needsPollFor(task, each))) {
         const poll = entry(pr.repo);
         poll.numbers.add(pr.number);
         if (pr.state !== 'open') poll.releases = true;
@@ -438,7 +446,7 @@ export class GitHubWatcher {
   private freshRepositories(watched: readonly Task[]): ReadonlyMap<string, readonly string[]> {
     const fresh = new Map<string, string[]>();
     for (const task of watched) {
-      for (const pr of task.links.prs) {
+      for (const pr of prHistory(task)) {
         const key = prKey(pr.repo, pr.number);
         if (pr.state !== 'unknown' || this.looked.has(key)) continue;
         const repository = repoKey(pr.repo);
@@ -518,11 +526,12 @@ export class GitHubWatcher {
     candidates: TaskCandidates,
     answers: ReadonlyMap<string, RepositoryAnswer>,
     claimed: Set<string>,
+    holders: ReadonlyMap<string, number>,
     budget: { compares: number },
   ): Promise<PrUpdate> {
     const observed: PrObservation[] = [];
     const link: { url: string; because: string }[] = [];
-    for (const pr of task.links.prs) {
+    for (const pr of prHistory(task)) {
       const polled = answers.get(repoKey(pr.repo))?.prs.get(pr.number);
       if (polled !== undefined) observed.push({ ...polled.observation, url: pr.url });
     }
@@ -533,7 +542,11 @@ export class GitHubWatcher {
           pr.observation.state === 'open' ||
           (pr.observation.state === 'merged' &&
             Date.parse(pr.observation.mergedAt ?? '') >= Date.parse(task.createdAt));
-        if (!fresh || claimed.has(key)) continue;
+        // A PR only this task holds, linked under an older spec version, is its own to take up again (the branch is the kept one).
+        const taking =
+          holders.get(key) === 1 &&
+          reassociation(task, pr.observation.url, this.ports.clock.now(), pr.observation).kind === 'move';
+        if (!fresh || (claimed.has(key) && !taking)) continue;
         claimed.add(key);
         link.push({ url: pr.observation.url, because: candidate.because });
         observed.push(pr.observation);
@@ -547,7 +560,7 @@ export class GitHubWatcher {
       link.push(created);
     }
     const releases = await this.releasesFor(task, observed, answers, budget);
-    return { link, observed, releases, runningVersion: this.runningVersion() };
+    return { link, observed, releases };
   }
 
   /** The release each merged, unreleased PR of the task first shipped in, as far as this tick can tell. */
@@ -558,7 +571,7 @@ export class GitHubWatcher {
     budget: { compares: number },
   ): Promise<readonly { readonly url: string; readonly releasedIn: ReleasedIn }[]> {
     const found: { url: string; releasedIn: ReleasedIn }[] = [];
-    for (const pr of task.links.prs) {
+    for (const pr of prHistory(task)) {
       if (pr.releasedIn !== null) continue;
       const seen = observed.find(entry => entry.url === pr.url);
       const mergedAt = seen === undefined ? pr.mergedAt : seen.mergedAt;
@@ -584,30 +597,21 @@ export class GitHubWatcher {
     return found;
   }
 
-  /** This daemon's version when it reads as one; a development build's label never claims a release. */
-  private runningVersion(): string | null {
-    return ReleaseVersionSchema.safeParse(this.ports.version).success ? this.ports.version : null;
-  }
-
   /**
    * Whether an update would change the task, decided by the same rules the write applies, on the task as
    * this tick read it. It keeps a poll that learned nothing from costing a task write.
    */
-  private wouldChange(task: Task, update: PrUpdate, index: BoardIndex, laneSets: LaneSets): boolean {
-    const laneSet = laneSets.get(task.projectId);
-    if (laneSet === undefined || taskCategory(task, laneSets) === null) return false;
+  private wouldChange(task: Task, update: PrUpdate, index: BoardIndex): boolean {
     const dry = applyPrUpdate(task, update, {
       now: this.ports.clock.now(),
       actor: { kind: 'daemon' },
       standing: 'daemon',
-      laneSet,
       index,
-      laneSets,
     });
     // A stable cache can still hold a build: a make task at work whose PRs are all merged and green goes to the write, which
     // reads its spec (a summary carries none) and moves it only when the spec asks for nothing more; a write that read the spec
     // and found it does not ask is remembered (`declined`), so that task costs no write until it changes.
-    return dry.task !== null || (mayBeBuiltByMerge(task) && this.declined.get(task.id) !== taskRevision(task));
+    return dry.task !== null || (mayMoveByPr(task) && this.declined.get(task.id) !== taskRevision(task));
   }
 
   /**
@@ -635,7 +639,7 @@ export class GitHubWatcher {
     if (queueChanged && (this.stopped || !(await this.settle(batch)))) return sent;
     for (const { live, update } of builds) {
       if (this.stopped) break;
-      if (!mayBeBuiltByMerge(live) || this.declined.get(live.id) === taskRevision(live)) continue;
+      if (!mayMoveByPr(live) || this.declined.get(live.id) === taskRevision(live)) continue;
       // `unnamed`: a cache write changes no history, so it keeps the revision, and the same edge name would be answered from the cache
       // write's stored answer; the build is state-based (stage work, merged, green, no wait) and idempotent.
       const outcome = await this.write(live, () => batch.recordPullRequests(live.id, update, undefined, false));

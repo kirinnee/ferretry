@@ -7,7 +7,6 @@
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import {
-  type BoardProjectId,
   CardActionRequestSchema,
   FindQuerySchema,
   type Task,
@@ -18,7 +17,7 @@ import {
 import { FindReader } from '../../../daemon/find/index.ts';
 import { MAX_TASK_ROW_BYTES } from '../../../daemon/adapters/store/row-budget.ts';
 import { BoardError, BoardService, FindViews } from '../../../daemon/lib/board/index.ts';
-import { FakeLanes, PROJECT, world, boardTask, lanes } from '../../support/board.ts';
+import { PROJECT, world, boardTask, FakeProjects } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
 import { clarity, triage } from '../../unit/work/fixtures.ts';
@@ -28,37 +27,17 @@ afterEach(async () => {
   for (const rig of rigs.splice(0)) await rig.dispose();
 });
 
-const owner = { kind: 'owner' } as const;
 const act = (request: object) => CardActionRequestSchema.parse(request);
 const BUILT = { builtAt: '2026-10-30T09:00:00.000Z' } as const;
 
-/** The default board with its release lane (entered on release.published) named "built": the id a Work lane is also called. */
-const releaseBuilt = (): FakeLanes => {
-  const base = lanes(PROJECT as BoardProjectId);
-  const rename = (id: string): string => (id === 'released' ? 'built' : id);
-  return new FakeLanes(
-    new Map([
-      [
-        PROJECT as BoardProjectId,
-        {
-          ...base,
-          lanes: base.lanes.map(lane => ({ ...lane, id: rename(lane.id) })),
-          variants: Object.fromEntries(Object.entries(base.variants).map(([name, ids]) => [name, ids.map(rename)])),
-        } as typeof base,
-      ],
-    ]),
-  );
-};
-
-const open = async (laneSource: FakeLanes = new FakeLanes()) => {
+const open = async (projects: FakeProjects = new FakeProjects()) => {
   const rig = await boardDbRig();
   rigs.push(rig);
-  const ports = world({ store: rig.store as never, lanes: laneSource });
+  const ports = world({ store: rig.store as never, projects });
   const service = new BoardService(ports);
-  const views = new FindViews({ ...ports, store: rig.store }, async projects => await service.laneSetsFor(projects));
+  const views = new FindViews({ ...ports, store: rig.store });
   const find = new FindReader({
     store: rig.store,
-    laneSetOf: async project => (await service.laneSetsFor([project])).get(project) ?? null,
     viewsOf: async tasks => await views.viewsOf(tasks),
   });
   const seed = async (task: Task) => await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
@@ -77,7 +56,14 @@ describe('a page that mixes legacy rows and Work rows reads whatever the rows we
     // 18 legacy rows of a 40,000-byte brief, then 32 Work rows of a 12,500-byte brief: each alone is fine, 50 together pass 1 MiB
     for (let n = 1; n <= 18; n += 1)
       await seed(
-        boardTask({ id: `F${n}`, owner: 'lead', parent: { id: 'F100' }, laneId: 'doing', brief: 'x'.repeat(40_000) }),
+        boardTask({
+          id: `F${n}`,
+          owner: 'lead',
+          assignee: 'worker',
+          parent: { id: 'F100' },
+          laneId: 'doing',
+          brief: 'x'.repeat(40_000),
+        }),
       );
     for (let n = 19; n <= 50; n += 1)
       await seed(
@@ -159,8 +145,8 @@ describe('a Work task is released by a linked release alone', () => {
     boardTask({ id: 'F1', owner: 'lead', dependsOn: [{ task: { id: 'F2' as TaskId }, until: 'released' }] });
 
   it('should not read a task as released because it sits in a lane id that a release moves tasks into', async () => {
-    // Arrange: the project lane "built" is entered on release.published; Work F2 is only SHOWN in the Work lane of that id
-    const { service, seed } = await open(releaseBuilt());
+    // Arrange: Work F2 stands in the Built lane without a linked release
+    const { service, seed } = await open();
     await seed(workTask({ stage: 'built', milestones: BUILT }, { id: 'F2', owner: 'lead' }));
     await seed(waiting());
 
@@ -175,7 +161,7 @@ describe('a Work task is released by a linked release alone', () => {
 
   it('should free the dependent once a release is linked to the Work task', async () => {
     // Arrange
-    const { service, seed } = await open(releaseBuilt());
+    const { service, seed } = await open();
     const pr = {
       url: 'https://github.com/kirinnee/ferretry/pull/930',
       number: 930,
@@ -291,25 +277,7 @@ describe('a full triage and its tracked list always store', () => {
   });
 });
 
-describe('a project-lane relocation leaves Work tasks where they stand', () => {
-  it('should move only the legacy task, and report nothing the second time', async () => {
-    // Arrange: Work F1 (stage work, assignee worker: its lane is derived) and legacy F2, both with the stored lane "doing"
-    const { rig, service, seed } = await open();
-    await seed(workTask({ stage: 'work' }, { id: 'F1', owner: 'lead', assignee: 'worker', laneId: 'doing' }));
-    await seed(boardTask({ id: 'F2', owner: 'lead', laneId: 'doing' }));
-
-    // Act
-    const first = await service.relocate(PROJECT as never, { doing: 'implement' }, undefined, owner);
-    const second = await service.relocate(PROJECT as never, { doing: 'implement' }, undefined, owner);
-
-    // Assert
-    should(first).eql(['F2']);
-    should(second).eql([]);
-    const work = await rig.store.get('F1' as TaskId);
-    should(work?.history.filter(event => event.type === 'moved')).have.length(0);
-    should((await rig.store.get('F2' as TaskId))?.laneId).equal('implement');
-  });
-});
+describe('a project-lane relocation leaves Work tasks where they stand', () => {});
 
 describe('a spec is well-formed Unicode', () => {
   it('should refuse spec text with a lone surrogate by a sentence, and store nothing', async () => {

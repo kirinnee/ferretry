@@ -104,7 +104,7 @@ An input is the first **Request** the app shows in the one **Requests modal**, a
   wants which account, on which site and profile** (`ferret · account · site · profile`), built from facts the daemon
   told the app (the approval, the account list, the 2FA stage), never from the ask's text; a part nothing names is
   left out, and a machine that wants the owner's unlock for those reads leaves them out and names only the ferret. The
-  profile part has no fact to read yet, so none names one today. Task plans and rule suggestions stay on their ask page.
+  profile part has no fact to read yet, so none names one today. Rule suggestions stay on their ask page.
   The ask page draws the daemon's words for these three and one **Open to answer** button that calls `openRequest`; an app
   that cannot name the ask or the machine draws it inline as before.
   These Requests use the shell's **background** client, so every read and write is a background call: a step-up refusal after
@@ -136,8 +136,18 @@ The dialog is one call site (`requests-host.tsx`); the full-screen variant is a 
   `save` (`{ entry, label }`, typed values only). A one-field input sends **exactly one of** `padded`
   or `entry` (a saved login's handle). An input of several sends `fields` (`[{ field, padded }]`, each
   value padded on its own) and may add `entry` for the fields it did not type.
+  A [secure copy saved onto an account](secure-copy.md#onto-an-account) raises no input request: the owner answers an
+  Accounts ask instead (Save or Decline), and no value travels in either direction.
   A paste of a [secure copy](secure-copy.md) sends `sealed: true` and no value: the daemon pastes the copy the
-  request names.
+  request names. Into the secret store the request names the secret, its scope ("on this machine", "in project shop", "for this
+  ferret only": a machine save says so too, whether the ferret asked for it or it was the default; the approval reads
+  **Save secret**, or **Replace secret** when the value is replaced), the host the copy came from and its length, and is amber "replaces the value the
+  secret holds now" only when the SCOPED key already holds one. The observed facts carry `scope` and `scopeId`, and a
+  change of either since the owner was asked refuses the write as `target_changed`.
+  The approval's **name** box and **Machine / Project / This ferret** choice edit where it is saved: the deliver body adds
+  `place: { name?, scope? }` beside `sealed` (only those, never an id); a changed place only ADDS (a name that holds a value
+  there refuses the save, nothing written) and its action reads **Save secret**. A **Limit** row says what the new secret may be
+  sent to: the page the copy came from, "No host limit" for a command copy, or "its host limits stay" when a value is replaced.
 - **`InputAgentViewSchema`**: what the agent learns: state, whether Enter was pressed, `source`
   (`typed` or `saved`) and a redacted screen. **Never** the value, its length or a saved login's
   name.
@@ -231,7 +241,7 @@ treated like a `secret` for everything the ferret can read, and shown only to th
   but a page that shows the code outside a field, or an agent's own script that re-encodes or probes the value, can still
   get past the scrub.
 - **A login password is never offered to a code or code or payment field, whatever the input shows.** A saved login's password is
-  not offered, not kept by "Save as", not matched by a task-plan line or standing rule (at the raise or at the last look
+  not offered, not kept by "Save as", not matched by a standing rule (at the raise or at the last look
   before the write) and not typed at delivery into a page field the page says is a payment field (card number, expiry, security code) or a one-time code. That
   check does not follow the input's masking: a `type=password` box with `autocomplete="one-time-code"` (or a name, id or
   label that says otp, totp, 2fa, mfa or one-time, with no password word beside it) stays masked as asked **and** gets no
@@ -497,7 +507,7 @@ of blindness after every password, on every sign-in).
   Owner decisions: !A607 (2026-11-23, no lock after typing; the value stays out of tool results by masking, not by
   hiding the surface) and 2026-12-17 ("Currently there's a 2-minute screen lock that blocks everything, which makes
   everything very slow. You're gonna remove that").
-- **A sign-in plan or rule fill** that types a password into a page still has that field emptied shortly before a
+- **A standing rule fill** that types a password into a page still has that field emptied shortly before a
   deadline (the browser's own cleanup, armed before the write). That cleanup holds nothing from the ferret, and its
   deadline is its own fact, **never shortened or lengthened by what the ferret reads**: five seconds after a submitted
   browser fill, or 120 seconds when `submit=agent` leaves the agent to click Sign in. The clear runs two seconds
@@ -808,8 +818,8 @@ facts are `packages/daemon/src/lib/input-requests/login-observer.ts`.
     the sign-in hosts, then left them with no code typed), or `none` (it left at once). Watched for 3 minutes.
   - `tapped`: the fill was the OWNER's own tap from a paired device that went through, on a page that moved on
     unsteered (written beside `navigatedAway`; `false` for one that did not move on). It is never shown to a ferret. Who filled an input maps to
-    the observer through one exhaustive table (`observerByOf`: `device`, `host`, `plan` or `rule`, with no default),
-    and only `device` writes this fact, so plan fills, rule fills and the admin token never count toward a standing
+    the observer through one exhaustive table (`observerByOf`: `device`, `host` or `rule`, with no default),
+    and only `device` writes this fact, so rule fills and the admin token never count toward a standing
     rule's history.
   - Each fact keeps when it was last seen and how often in a row; one seen the other way starts again at 1. Each
     place keeps the field's **identity** (a digest of its origin, frame, tag, type, name, id and autocomplete; or the
@@ -1036,7 +1046,7 @@ It is the **ferret's word (or the page's), never proof**, and it may only take t
 
 Honest limits: an input restored after a daemon restart has no typed username (it was in memory), so its one-tap is
 decided as before. A navigation the page makes by itself on the same host (no ferret act) does not clear the record;
-the delivered password, the next ferret act and the 15 minutes do. A typed username does not stop a task-plan or
+the delivered password, the next ferret act and the 15 minutes do. A typed username does not stop a
 standing-rule fill; those are already pinned to the sign-in the owner approved.
 
 ### The next time: one tap
@@ -1115,15 +1125,35 @@ machine holds. The tap is the permission, as for a password; what follows is whe
 - **Never returned.** The code is made inside the vault (`fill(account, 'totp', now, { factor })`) and handed only to
   the write. `input.delivered` records `source: saved`, the account and the key's id (`factor`); no result, wait,
   journal event, agenda item, push or log line has a field that could hold the code.
-- **Checked by use.** After a submitted code Ferretry made, the observer looks on its own (`LoginObserver.codeTyped`):
-  a page that loads a new document within 10 s, or a terminal whose cursor line at 10 s is not the same prompt
-  again, went through; a page that stayed, or the same prompt again, did not. Either is kept on the key
-  (`verified`, "working" / "didn't work"); it orders the buttons and grants nothing. Nothing is kept when the
-  daemon cannot tell, or when the ferret acted on that kind of surface after the write (or ever ran a page script).
-- **Didn't go through: the input opens again.** The same request goes back to `pending` on a NEW input that starts
-  "The saved key's code didn't go through: type the code.", with the same title. The ferret is told the new input's
-  id, and `input_wait` on the old id still answers. Only for an input that is all codes, while nothing else waits on
-  that target and the target is still there; otherwise the ferret is told to read the target and raise again.
+- **Checked by use.** After ANY submitted code (one Ferretry made, or one the owner typed into an input that is all
+  codes), the observer looks on its own (`LoginObserver.codeTyped`): a page that loads a new document within 10 s, or a
+  terminal whose cursor line at 10 s is not the same prompt again, went through; a page that stayed, or the same prompt
+  again, did not. For a code Ferretry made it is kept on the key (`verified`, "working" / "didn't work"); it orders the
+  buttons and grants nothing. Nothing is kept when the daemon cannot tell, or when the ferret acted on that kind of
+  surface after the write (or ever ran a page script).
+- **A code the site rejects is never sent again (W1-18).** The old request stays `delivered`: it never types a second
+  time, and a repeat of its `deliveryId` answers the first outcome. The value is NOT unmasked: whatever was masked from
+  the ferret's reads stays masked for its normal window, because the page or the terminal may still show the code and a
+  "rejected" verdict is only a guess (an accepted code on a page that loads no new document reads as rejected). The owner
+  is asked for ONE fresh code on a NEW request (a new id, a new input) that starts "The last code was not accepted: send
+  a new one.", with the same title. The ferret is told the new input's id in a message of its own (a send id apart from
+  the one told when the old input ended, so neither is dropped as a repeat). Only for an input that is all codes, while
+  nothing else waits on that target and the target is still there; otherwise the ferret is told to read the target and
+  raise again. **The third rejection for one PLACE inside ten minutes asks for nothing.** The place is what the daemon
+  saw (a page's host, a terminal's `program@host`; a terminal with no proved program counts as
+  `unproved-terminal@<this machine>`, never the name the ferret gave it), and codes Ferretry made and codes the owner
+  typed count together. The owner is handed the page on the agenda ("Ferretry stopped asking for codes for <place> after
+  3 rejected codes in 10 minutes. Take the page to finish signing in."), the ferret is told to raise no more, and a new
+  code request for that place is refused with that sentence (no input is raised) until the ten minutes since its first
+  counted rejection have passed. The count holds times only, in memory (a daemon restart clears it). Not yet: the stop's
+  picture for the owner (W1-17), and reading an error message on the page (only "the page stayed" is seen). **Declared
+  limit:** a single-page sign-in that accepts a code without loading a new document within 10 s reads as "not
+  accepted": it raises one spurious fresh input and counts toward the stop. **While a place is stopped, EVERY raise at it
+  is refused** with the stop sentence, whatever sensitivity the ferret names (a code box it calls a `secret`, or a `code`
+  whose prompt says "password", is the same place), and the refusal comes straight after the look at the target: no
+  projection, no picture, no input raised. A raise at a different place still works. **Declared limit:** the place is the exact
+  host (a page) or `program@argv-host` (a terminal), so `www.example.com` and `example.com`, or `ssh alias` and
+  `ssh user@ip`, count and stop separately for the same account.
 - **Use it now.** A seed saved with a passkey from an open code input (the stage's `request`, from a paired device)
   types the new key's first code into that input at once, through the same deliver and every check above, as that
   device, against the input as it was when the seed was staged (an input redrawn since types nothing, as a tap on it
@@ -1158,7 +1188,7 @@ explicit confirmation of this sentence (`LOGIN_TOTP_WARNING`), shown in the app 
 > Keeping the password and the 2FA key in the same place means one compromise of this machine's vault
 > defeats both factors.
 
-That sentence is about **keeping** the key. A code ticked on a task-plan line or a standing rule says
+That sentence is about **keeping** the key. A code ticked on a standing rule says
 `AUTOMATED_CODE_WARNING` instead, the same sentence on both: "Ferretry types the password and the 2FA code, so a ferret
 it fills for has both factors."
 
@@ -1352,8 +1382,7 @@ part is the username. If either differs, the owner sees: "This key says it is fo
 saving it to GitHub · kirinnee." The daemon refuses the save unless the owner ticked "save it here anyway".
 
 **The passkey is asked every time, even at the machine.** `add-2fa-key` is a step-up act that **every**
-caller must prove, the admin token on loopback included (the others are `approve-task-plan`,
-[secure-copy.md](secure-copy.md#sign-in-plans), and `approve-sign-in-rule` for a standing sign-in rule). Its proof is bound to the one staged save:
+caller must prove, the admin token on loopback included (the others are `approve-paste-rule` and `approve-sign-in-rule` for a standing sign-in rule). Its proof is bound to the one staged save:
 `StepUpOptionsRequest.subject` is the stage (`st_…`), and the challenge carries
 `addTwoFactorKeySubject(accountKey, stage)`. A proof for one save can never commit another.
 
@@ -1523,15 +1552,17 @@ second one), is held no longer than the input has left, and is of kind `request`
 While it waits, the ferret is told only the state and, once the sign-in moved on, `secondFactor: 'push'`
 (`PhoneApprovalAgentView`). It is **never told the number**.
 
-<a id="task-plan-fills-a-sign-in-the-owner-approved-in-advance"></a>
+<a id="pre-approved-fills-the-shared-matcher"></a>
 
-### Sign-in plan fills: a sign-in the owner approved in advance
+### Pre-approved fills: the shared matcher
 
-> **Needs `task-plan.1`.** The daemon fills under a plan line only while it reports `task-plan.1`, which it does now
-> that the app draws the sign-in plan (R3a-5). The plan itself (lines, ticks, the passkey, revoke) is
-> [secure copy › Sign-in plans](secure-copy.md#sign-in-plans).
+> **Task plans are gone** (owner ruling 17 Dec 2026: "A grant covers what a plan pre-approved"). A ferret asks to sign in
+> with the [just-in-time grant](#the-just-in-time-grant) and the [account switch](#the-account-switch); the only source
+> of a fill in advance left in this section is the [standing rule](#standing-rule-fills-a-sign-in-the-owner-approved-for-any-ferret),
+> which goes with W1-12. Any plan a machine still held is ignored (a leftover ask is closed, a leftover paste rule is
+> dropped when the rules file is read) and named once in the log.
 
-A ferret's [sign-in plan](secure-copy.md#sign-in-plans) line that the owner ticked, with a passkey, is a **grant**: a
+A standing rule the owner approved, with a passkey, is a **grant**: a
 permission to fill ONE sign-in without a tap. The ferret still raises `browser_request_input` or
 `terminal_request_input` as usual; when a grant covers the input, Ferretry fills it itself and closes the input.
 
@@ -1541,7 +1572,7 @@ or nothing is typed:
 
 | #       | Check                                                                                                                                                                                                                                                                                         | Miss                                                                                                 |
 | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| 1       | The line is in force: not expired, this very session (a sub-ferret is another), not stopped (uses are row 9)                                                                                                                                                                                  | `expired` · `other-session` · `stopped` · `used-up`                                                  |
+| 1       | The grant is in force: not expired, not stopped (uses are row 9)                                                                                                                                                                                                                              | `expired` · `other-session` · `stopped` · `used-up`                                                  |
 | 2       | The sign-in still exists, is still a password sign-in of its own, and still belongs to the account (its immutable key)                                                                                                                                                                        | `sign-in-gone`                                                                                       |
 | 3       | Its login domains (or `tool@host`) are those pinned at approval                                                                                                                                                                                                                               | `place-changed` (stops the line)                                                                     |
 | 4       | Its recipe version is the one pinned                                                                                                                                                                                                                                                          | `recipe-changed` (stops the line)                                                                    |
@@ -1555,51 +1586,41 @@ or nothing is typed:
 | 17      | The form's identity is one the sign-in has history with (for a password), and the one the first fill of this field set pinned                                                                                                                                                                 | `form-changed` (stops the line)                                                                      |
 
 - **The form is pinned per field set** (`username`, `password`, `password+username`, `totp`): a two-step sign-in
-  shows a different form at each step. A sign-in with no history passes every check above on its first fill and
-  pins what it filled; every later fill of that field set must match it.
+  shows a different form at each step. A rule fills only forms the owner's own taps have history with (row 17 below).
 - **What is typed** is what a tap types: the account's username and password, opened inside the use boundary after
-  every check that can refuse, and a code Ferretry makes only when the line's code tick was approved. Enter is
+  every check that can refuse, and a code Ferretry makes only when the rule's code tick was approved. Enter is
   pressed unless the ferret raised the input with `submit: 'agent'`. Nothing is held from the ferret after the write,
   as for a tap ([no lock after an answer](#no-lock-after-an-answer)); only the field's cleanup deadline applies.
 - **Uses are spent synchronously** (`SignInGrantLedger`), inside the session lock, counting fills still in flight,
-  so two raises can't both spend a line's last use. **One use is one sign-in attempt, and each role is typed once per
+  so two raises can't both spend a grant's last use. **One use is one sign-in attempt, and each role is typed once per
   use.** An attempt records the roles it typed; a later step within three minutes that types only roles it has not
   typed continues on the same use. So a username page, a password page and a code page are ONE use, and a two-step
   sign-in works with the default of 1. A role already typed needs a new use: a second password (a "confirm your
   password" form) is never typed on the use the sign-in spent. A write that typed nothing gives the use back; an
-  uncertain one spends it. With several lines for one sign-in, the one that expires first is used first.
-- **A revoke stops a fill in flight.** The write re-reads the line after its last look, and asks whether it is still
+  uncertain one spends it. With several grants for one sign-in, the one that expires first is used first.
+- **A revoke stops a fill in flight.** The write re-reads the grant after its last look, and asks whether it is still
   held synchronously, again inside the target's own turn (the page's queue, right before arming and right before the
-  first key; the terminal's guarded write): a line revoked, expired or stopped while the fill looked or waited its turn
+  first key; the terminal's guarded write): a grant revoked, expired or stopped while the fill looked or waited its turn
   types nothing. What is left is the worker's own round trip between that check and the keystroke.
 - **A miss is the usual input.** Nothing is typed, the input stays for the owner, and the owner's view of the request
-  carries `preapproval: { by: 'plan', plan, line, outcome: 'did-not-apply', reason }`; the app draws one line from
-  `grantMissLine` ("Sign-in plan line 2 didn't apply: the sign-in form changed since you approved it"). The ferret is
-  told one sentence for every reason (`TASK_PLAN_MISS_AGENT_NOTE`), and the agenda item's context gets one line in
-  the same words whatever the reason, because a ferret can read its own session's agenda: a reason like
+  carries `preapproval: { by: 'rule', rule, revision, outcome: 'did-not-apply', reason }`; the app draws one line from
+  `grantMissLineFor`. The ferret is told nothing: a ferret can read its own session's agenda, and a reason like
   `account-lacks-field` would say which secret fields an account holds.
-- **The input says so.** The owner's input carries the miss line above its fields (`data-input-plan-miss`), and
-  `not-here` has none. An input a line filled shows "Filled under your sign-in plan (line 2) on github.com." from the same
-  `preapproval` note, in the words `grantFilledLineFor` gives the agenda history.
-- **A filled input closes at once**, so the agenda history shows "Filled under your sign-in plan (line 2) on
-  github.com." It is raised **quiet**: it does not buzz the owner's phone ([notifications](notifications.md)).
-- **A password left in a field is emptied, and the line stops.** Before a grant types a password into a page, the
+- **The input says so.** The owner's input carries the miss line above its fields, and `not-here` has none.
+- **A filled input closes at once**, in a tap fill's words. It is raised **quiet**: it does not buzz the owner's phone ([notifications](notifications.md)).
+- **A password left in a field is emptied, and the grant stops.** Before a grant types a password into a page, the
   browser arms (its own `inputArm` call) a `pagehide` listener in an isolated world that empties every password
   input when the page is hidden (the back/forward cache would otherwise keep the value). A worker that refuses the
   call (one from before it) types nothing. The write takes no hold on the page: shortly before the field's cleanup
   deadline (five seconds submitted, 120 seconds unsubmitted; see [no lock after an answer](#no-lock-after-an-answer)) the daemon
   asks the browser whether a typed field still holds ANY value (same document, node still connected). It sends only which nodes, never a value. A field that holds one is emptied,
-  whatever it holds (a character added during the hold changes nothing), and the line stops (`did-not-move-on`). A
+  whatever it holds (a character added during the hold changes nothing), and the grant stops (`did-not-move-on`). A
   node DevTools says is gone, an empty field or another document is `moved`; any other failure is `unknown`, which
-  stops the line too (nothing is held from the ferret either way). The agent
+  stops the grant too (nothing is held from the ferret either way). The agent
   browser runs with the back/forward cache off, so a page never comes back with its old heap; the `pagehide` arm is
   defence in depth. A single-page app that swapped the form has moved on once the node is gone. Terminals need
   none: a line-mode prompt consumes the line. A write that could not say whether it typed (`uncertain`: the
-  password may have landed) gets the same submitted/unsubmitted cleanup deadline, and stops the line at once (`did-not-move-on`).
-- **Audited, never a value.** `input.delivered` carries `by: 'plan'`, the plan, the line and the sign-in beside the
-  usual names and flags. A miss is recorded as `input.requested` with `preapproval: 'did-not-apply'`, the plan, the
-  line and `because`. A stopped line is recorded as `task-plan-line-stopped`; a write back the plan record refuses
-  fails closed (the line is matched no more) and is recorded as `task-plan-line-failed`.
+  password may have landed) gets the same submitted/unsubmitted cleanup deadline, and stops the grant at once (`did-not-move-on`).
 
 ### Standing rule fills: a sign-in the owner approved for any ferret
 
@@ -1609,10 +1630,8 @@ or nothing is typed:
 
 A **standing rule** is one owner-signed permission for Ferretry to fill ONE sign-in, for any ferret unless the owner
 narrowed its scope, until it expires: a page sign-in for at most 90 days, or sudo, su or doas in a terminal for at most 7
-(below). It is the second source of grants beside plan lines,
-through the same matcher, the same write and ONE ledger (`sign-in-grants/rules.ts`, `sources.ts`): the hourly rate
-counts plan and rule fills of a sign-in together, and neither source forgets the other's attempts or pins. Every check
-in the table above holds for a rule too, plus these:
+(below). It is read through the matcher above, the same write and ONE
+ledger (`sign-in-grants/rules.ts`, `source.ts`). Every check in the table above holds for a rule, plus these:
 
 | #   | Check (a standing rule only)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Miss                                                                                           |
 | --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
@@ -1650,15 +1669,13 @@ in the table above holds for a rule too, plus these:
   terminal rule is no page's: its key is never a host, and no page script reaches the tmux pane it types into. Only
   `browser_eval` is seen: a ferret editing the browser profile on disk, or an extension, is outside it.
 - **The clear suspends.** A password left in its field at the cleanup deadline (`cleared`), or a clear that can't tell
-  (`unknown`), suspends the rule (`did-not-move-on`), exactly as it stops a plan line. A write that could not say whether it
+  (`unknown`), suspends the rule (`did-not-move-on`), exactly as it stops any grant. A write that could not say whether it
   typed (`uncertain`) gets the same submitted/unsubmitted cleanup deadline, and suspends the rule at once.
 - **What the ferret is told.** On a fill: "Filled under a rule the owner approved in advance." and `source: saved`,
   never the rule or the account. On a miss: **nothing at all**. Its view, its words and its agenda item are
   byte-identical to a sign-in no rule was ever about (no "didn't apply" note, no context line), and so are the states
   it can read while the rule is tried: until the request really ends it reads the input as it stood when the fill began
-  (never `delivering`), so a late refusal looks the same as an input nobody answered yet. An input a
-  plan line was also tried on says the plan's words, as it would without the rule, even when the rule missed only at
-  the write. **Timing is not equal:** a raise a
+  (never `delivering`), so a late refusal looks the same as an input nobody answered yet. **Timing is not equal:** a raise a
   rule was tried on, and missed, does more work before it answers (the accounts are read, the miss is audited, the input
   is made to buzz), so a ferret that measures how long its raises take could tell that some rule is about that sign-in.
   It learns nothing more (not which account, not why), and it is accepted. A grant fill that finds the target changed
@@ -1679,7 +1696,7 @@ in the table above holds for a rule too, plus these:
 - **Terminal rules: sudo, su or doas only** (owner decision !A197). A rule's signed `surface` is `page` or `terminal`.
   A terminal rule is pinned to exactly one `sudo@host`, `su@host` or `doas@host`, types the password alone, lasts a
   day unless the owner says otherwise and a week at most, and is drawn red as root. It fills only where every terminal
-  check of the table above holds, the same rows a plan line's terminal fill passes (10t–12t): the program PROVED by the
+  check of the table above holds, the same rows a pre-approved terminal fill passes (10t–12t): the program PROVED by the
   kernel ([who reads the terminal](#who-reads-the-terminal)), every process of the foreground group setuid root, line
   mode, echo off, a known secret reader, the proved tool and this machine exactly the pinned key, one password field;
   and row 17, the prompt the owner's own taps have history with. Then the guarded write: `proceed()` is asked right
@@ -1897,10 +1914,10 @@ queue and Accounts draws and answers it). Design: [The modal](https://ferretry-s
 
 Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#switch) and [Just-in-time grant](https://ferretry-secrets.pages.dev/grant/)
 (owner rulings 17 Dec 2026). Every account has **one switch** that says what a ferret may do with it. It replaces the standing
-sign-in rules and task plans. **Use automatically IS a standing rule, made only by the switch (W1-12)**: the rule service stays as the
+sign-in rules and task plans. **Task plans are gone** (W1-11). **Use automatically IS a standing rule, made only by the switch (W1-12)**: the rule service stays as the
 engine and every check below stays on it. **Since W1-12b no route, screen, `fy` verb or tool makes, lists, edits or ends any OTHER page
 rule**: the public rule routes answer a website sign-in `409 use_the_switch` (stage), "not there" (narrow, revoke) or `use-switch`
-(eligibility), and a hand-made page rule a file still holds is retired at boot. Task plans go in W1-11.
+(eligibility), and a hand-made page rule a file still holds is retired at boot. The checks a plan carried that are not already on the switch or grant path live in the shared matcher and the rule sheet: the sudo, su and doas tool list (`GRANT_TERMINAL_TOOLS`), the closed list of miss reasons and their words (`grant-words.ts`), and the "You'll still be asked" list.
 
 | Switch                    | What happens                                                                                                                          | Words in the app                                                          |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
@@ -1916,7 +1933,7 @@ rule**: the public rule routes answer a website sign-in `409 use_the_switch` (st
   A grant the owner already gave does not outlive a later `never`.
 - **Use automatically is the account's ONE page rule, approved with ONE passkey; turning it down never asks one (W1-12).**
   `POST /v1/accounts/:id/switch/stage` has the daemon build the rule from the account (nothing is ticked by the caller): its username
-  and password, its code only when Ferretry already makes that account's codes, every ferret, and **no fixed end** (signed for ten years
+  and password, its code **only when the owner chose "codes made here" in the stage's body (`{ codes: true }`) and a code seed exists** (`409 no-seed` otherwise), every ferret, and **no fixed end** (signed for ten years
   because the schema needs a bound; it pauses at 60 days unused instead). It needs the account's ONE password sign-in on a web page
   (none or several: refused; one through another account is that account's own switch). **It needs no hand sign-ins** (W1-12c): the
   rule pins no form, and the first automatic fill of each form asks once, on a picture (below). Then the ordinary bind and commit take it: ONE `approve-sign-in-rule` passkey bound to the
@@ -1927,6 +1944,14 @@ rule**: the public rule routes answer a website sign-in `409 use_the_switch` (st
   (`409 switch_is_never`). Turning Ask first or Never on **ends the account's page rule first, in one write, and writes nothing if that
   fails** (a repeat of the same value still ends a paused rule left behind); the machine's admin token may do it, since it only narrows. A terminal rule (sudo, su, doas) is no switch's: it keeps its
   own 7-day cap and its own rows, untouched.
+- **Codes made here (W1-19; owner ruling 17 Dec: "two factors become one").** It is a part of the staged rule, not a second setting: the
+  code factor is in the signed bytes the ONE `approve-sign-in-rule` passkey covers, so adding it is never a separate passkey act, and
+  nothing about it is stored in `accounts.yaml` (a hand edit can add nothing; the rule alone says). Turning it off is a narrowing with
+  no passkey (`DELETE /v1/accounts/:id/switch/codes`, which drops the code from the rule in force); adding it back is a new stage with the
+  choice made, or turn Use automatically off and on. `GET /v1/accounts/switches` answers `codes` from the rule. The app draws it as a
+  checkbox under the list (only beside a seed), the 2FA list says "Seed sealed on this machine" on every key whose codes Ferretry
+  makes (up to 8 keys), and the account's page shows the red line **"Codes are made here: one factor."** whenever the machine holds the
+  password AND a code seed (`codesAreMadeHere`), whatever the switch says. Saving a seed is unchanged: a fresh passkey each time.
 - **What the switch reads.** The owner's `never` wins over everything; an owner's `ask-first` entry wins over a rule (a file edited by
   hand fails closed); **`auto` is read only from an active, unpaused rule that is the switch's own** (signed for the switch's lifetime): a
   bare `auto` entry with no rule (the upgrade, or a held edit the owner confirmed) reads `ask-first` and the `paused` note says it needs
@@ -2120,8 +2145,8 @@ trusted.
 
 ### Kinds of account
 
-Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#kinds) (W3-1, part 1: the daemon and the contract; the list, tags,
-favourites, archive, search and the screens are part 2). An account has a **kind**: `login`, `api-key`, `authenticator` (a 2FA seed on
+Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#kinds) (W3-1, part 1: the daemon and the contract; part 2:
+[tags, favourites, archive and search](#tags-favourites-archive-and-search) and the screens). An account has a **kind**: `login`, `api-key`, `authenticator` (a 2FA seed on
 its own), `recovery-codes` or `secure-note`. SSH key and passkey note come later; payment, identity and bank items are not planned. An API key
 can live ON a login account as a sealed extra field.
 
@@ -2130,10 +2155,12 @@ can live ON a login account as a sealed extra field.
   Vault under `<key>_EXTRA_…`, `_CODE_…` or `_NOTE_…`, claimed by its own account exactly as a password is, and is swept when it leaves the record.
 - **A sealed value is only said to exist.** The owner's list says `sealed: true`, how many recovery codes are `left` and whether a note is
   private; a plain extra field's `text` is the owner's own text and is shown to the owner. A ferret's `account_hint` carries none of it, not even
-  the kind. Search (part 2) matches names, labels, tags and hosts only.
+  the kind. [Search](#tags-favourites-archive-and-search) matches names, labels, tags, kinds and hosts only.
 - **A write.** `PUT /v1/accounts/:id` takes `kind`, `extras` (the list replaces the fields; an `id` with no `value` keeps what the field holds), `recoveryCodes`
   (the list replaces every code, none crossed off) and `note`; `null` removes a part. A new account is a login. A merge that would drop one of these
-  from the account folded in is refused; move them first.
+  from the account folded in is refused; move them first. **Recovery codes have two writes:** `addRecoveryCodes` appends (the codes saved, and the
+  ones already crossed off, stay as they are; at most 24 in all) and `recoveryCodes` replaces every code with fresh, uncrossed ones. The two are never sent
+  together, and the app says plainly, before it sends a replacement, that it forgets which codes were used.
 - **A recovery code is typed once.** `AccountVault.useRecoveryCode` takes the next code not yet used, under the store's lock, and writes
   `usedAt` BEFORE it hands the value on, so a failure loses a code rather than allowing a second use. **GAP: nothing calls it yet.** The input
   request's typing path asks for a username, password or code role only; a recovery-code role arrives with the input work (W4), as does revealing a sealed value.
@@ -2141,6 +2168,30 @@ can live ON a login account as a sealed extra field.
   down for every such account (`accounts.kinds-upgrade`, a boot job): `api-key` when it holds a password and nothing else (no username, no 2FA key, no
   sign-in), `login` otherwise; an account that already has a kind keeps it. Only the `kind` word is added, so a sealed field stays sealed and the sealed
   document is untouched. The marker is `state/accounts/kinds-upgrade.json`, set only after the write, so a failed boot tries again and a second boot writes nothing.
+
+### Tags, favourites, archive and search
+
+Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/) "Every field of an account" and "The rest of 1Password" (W3-1, part 2). Three plain facts
+about how the owner keeps their list, none of them secret and none of them in a ferret's hint.
+
+- **The record.** `tags` (up to 12, one lowercase spelling each, a repeat refused at the edge), `favourite` (a `true` or absent) and `archivedAt`. The owner's
+  view says `tags`, `favourite` and `archived`. `PUT /v1/accounts/:id` takes `tags` (the list replaces them; `null` removes them) and `favourite`.
+- **Archive hides an account from ferrets entirely, and from the default list.** `POST /v1/accounts/:id/archive` and `…/unarchive` are the owner's own acts and only
+  ever narrow, so neither takes a passkey. An archived account is: **left out of `AccountDirectory.list()`** (the one listing the ferret's hint, the sign-in tree, the
+  rules and the fills read, so it is never offered to `account_hint` or by `sign_in`, and its sign-ins go with it); **Never** for the account switch
+  (`AccountDefaults.switchOf` and `switches()` read it so whatever the file says; the just-in-time grant therefore refuses a chain through it and asks nothing); refused by
+  name (`account_archived`) at `AccountVault.fill` and `useRecoveryCode`, whoever asks; and its switch cannot be set (`409 account_archived`). Masking
+  still knows its values, so archiving never un-masks a secret. (The `sign_in` tool itself is W1-13; it reads the same listing and the same switch, so it inherits all of this.) The owner's `GET /v1/accounts` hides archived accounts unless `?archived=include` (every account, each marked)
+  or `?archived=only`; the app asks for `include` and filters.
+- **Unarchive returns the account to Ask first, never to Use automatically.** Archive and unarchive each write an explicit Use automatically down to an explicit Ask first
+  FIRST (`AccountDefaults.stepDown`, a tightening that is never held); a Never the owner chose stays Never. Archive proceeds even if that write cannot be made (it reads
+  Never regardless); unarchive refuses if it cannot, so the account can never come back automatic. Turning Use automatically on again is the passkey act it always was.
+- **Search never shows a value.** `searchAccounts` (shared by the route's `?q=` and the app) reads an account's id, label, kind, tags, extra-field LABELS and the hosts of its
+  sign-ins, and nothing else: not a username, a note, a field's text or any value. It answers the summaries it was given, so it cannot show more than the list does.
+- **The screens.** The list draws a kind icon, a favourite star, tags and a kind-specific line (an API key says "key saved", recovery codes "8 of 10 codes left") and has a
+  search box and chips for All, Favourites, Archived and each tag. An account's page draws the parts its kind has (a sealed value is dots and the words "hidden": there is no
+  reveal here), its extra fields, a note and the recovery-code panel, then favourite, tags and Archive. An archived account's page says ferrets cannot see it and offers Unarchive
+  instead of the ferret switch.
 
 ## Who reads the terminal
 
@@ -2230,12 +2281,12 @@ makes the input stricter.
 - **The audit trail is best effort.** Each input's acts are recorded through the common audit log, which
   reports a persistence failure instead of propagating it: a record the log silently loses is lost. (The owner's
   "end quarantine" and "Show anyway" acts are gone with the quarantine, so nothing is audited for them.)
-- **A sign-in plan is for honest-client ferrets** (RF-5 is no-go: nobody can be walled on this machine). Ferrets
+- **A pre-approved fill is for honest-client ferrets** (RF-5 is no-go: nobody can be walled on this machine). Ferrets
   here can read Ferretry's own files, so this stops misuse through their tools and page text, not a ferret that goes
   around Ferretry. A ferret that reads the admin token or `secrets.key` through its shell can already do everything a
-  plan grants, and more: against it a plan is moot, not weakened. What the plan machinery still holds against is a
-  ferret using its tools normally (it can only ask; the owner ticks, a passkey confirms, the daemon matches) and page
-  text or terminal output steering where a value goes: it can't add a line, approve one, or move a fill to another
+  grant allows, and more: against it a grant is moot, not weakened. What the matcher still holds against is a
+  ferret using its tools normally (it can only ask; the owner decides, a passkey confirms, the daemon matches) and page
+  text or terminal output steering where a value goes: it can't approve a grant, or move a fill to another
   origin, a frame, a hidden or text field, or a renamed program.
 - **The field is emptied; a page's own script state may still hold the value.** A framework (React, Vue, a form
   library) keeps a copy of what was typed in its own state, which the clear does not touch and which a page script
@@ -2251,7 +2302,7 @@ makes the input stricter.
   painted over; a canvas or generated image elsewhere is outside that mask.
 - **A slow submitted login can lose its field before it changes documents.** Submitted browser fills clear at about
   three seconds. If the page has not moved on, cleanup reports `did-not-move-on` and suspends the owner's
-  pre-approved rule or plan line. A login needing longer must be retried with that limitation in mind.
+  pre-approved rule. A login needing longer must be retried with that limitation in mind.
 - **A one-time `code` is weaker than `private` on purpose** (the owner's decision, see [one-time codes](#one-time-codes-code)).
 - **Not zeroed, not locked.** Strings are immutable in the runtime. "Dropped" means unreachable. Swap
   and core dumps are out of scope.

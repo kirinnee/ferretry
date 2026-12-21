@@ -19,6 +19,7 @@ import {
 } from '../../../contract/index.ts';
 import { taskVisibility } from '../../lib/board/visibility.ts';
 import { storedWork } from './work-rows.ts';
+import { livePrs, prHistory } from '../../../contract/pr-selection.ts';
 
 /** The most bytes of an event's text kept in its `text` column (the exact event is in `data`). */
 const EVENT_TEXT_BYTES = 4096;
@@ -69,6 +70,8 @@ export interface CardRow {
   readonly stage: string | null;
   /** The agenda item a TOP task belongs to (`<ferret>/<ask id>`); `null` for a child or a task with none. */
   readonly topic: string | null;
+  /** 1 while the task holds an open dispatcher intent or a record of a helper the scheduler launched, else `null` (the reconciler's read, `tasks_intent`). */
+  readonly intent: 1 | null;
 }
 
 export const CARD_COLUMNS = [
@@ -92,32 +95,26 @@ export const CARD_COLUMNS = [
   'body',
   'stage',
   'topic',
+  'intent',
 ] as const satisfies readonly (keyof CardRow)[];
 
 /** What `localParent` needs to tell a parent on this machine from one on another. */
 export type Locality = (machineId: string | undefined) => boolean;
 
 /** Whether a card is out of play: dropped, or in a closed lane. */
-const isClosed = (task: Task, category: LaneCategory | undefined): boolean =>
-  task.dropped !== null || category === 'closed';
+const isClosed = (task: Task, category: LaneCategory): boolean => task.dropped !== null || category === 'closed';
 
 /**
  * The `tasks` row. `closedAt` is the instant the card was first seen closed (the caller keeps it across later writes
  * while the card stays closed); this function stamps the card's last event when it has none yet.
  */
-export function cardRow(
-  task: Task,
-  category: LaneCategory | undefined,
-  local: Locality,
-  closedBefore: string | null = null,
-): CardRow {
+export function cardRow(task: Task, local: Locality, closedBefore: string | null = null): CardRow {
   const { history: _history, facts, work: _work, ...rest } = task;
   const work = storedWork(task);
-  const { landed, sentBackAt, unfiledOnPurpose } = facts ?? NO_FACTS;
-  // A Work task's lane is derived from its stage and written with it, so the body and the index never disagree.
-  const workLane = workLaneOfTask(task);
-  const laneId = workLane ?? task.laneId;
-  const laneCategory = workLane === undefined ? category : workLaneCategory(workLane);
+  const { unfiledOnPurpose } = facts ?? NO_FACTS;
+  // A task's lane is derived from its stage and written with it, so the body and the index never disagree.
+  const laneId = workLaneOfTask(task);
+  const laneCategory = workLaneCategory(laneId);
   return {
     id: task.id,
     idk: idKey(task.id),
@@ -141,10 +138,16 @@ export function cardRow(
       ...rest,
       ...(work === undefined ? {} : { work }),
       laneId,
-      facts: { landed, sentBackAt, unfiledOnPurpose },
+      facts: { unfiledOnPurpose },
     }),
     stage: task.work?.stage ?? null,
     topic: task.parent === null && task.work?.topic !== undefined ? topicKey(task.work.topic) : null,
+    intent:
+      task.work !== undefined &&
+      ((task.work.intent !== undefined && task.work.intent.outcome === undefined) ||
+        (task.work.helpers?.length ?? 0) > 0)
+        ? 1
+        : null,
   };
 }
 
@@ -189,7 +192,13 @@ export function linkRows(task: Task, local: Locality): readonly LinkRow[] {
   const facts = factsOf(task);
   const waits = new Set(facts.claimWaits.filter(wait => local(wait.machineId)).map(wait => wait.id));
   const rows: LinkRow[] = [];
-  for (const pr of task.links.prs) rows.push([task.id, 'pr', pr.url, pr.state, pr.polledAt]);
+  // A PR kept across a revised spec is two rows of the task but one lookup row: the one under the spec that stands speaks.
+  const indexed = new Set<string>();
+  for (const pr of [...livePrs(task), ...prHistory(task)]) {
+    if (indexed.has(pr.url)) continue;
+    indexed.add(pr.url);
+    rows.push([task.id, 'pr', pr.url, pr.state, pr.polledAt]);
+  }
   if (task.links.branch !== null) rows.push([task.id, 'branch', task.links.branch, null, null]);
   for (const commit of task.links.commits) rows.push([task.id, 'commit', commit, null, null]);
   for (const doc of task.links.docs) rows.push([task.id, 'doc', doc, null, null]);

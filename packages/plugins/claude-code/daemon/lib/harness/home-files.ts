@@ -8,6 +8,7 @@ import type { FencedPath, RootHandle } from '@ferretry/kernel/contract';
 import { MAX_HOME_DOCUMENT_BYTES as MAX_CLAUDE_JSON_BYTES, mergeClaudeJson } from './claude-json.ts';
 import { channelsOn, HOME_FILES, homeText } from './launch.ts';
 import type { LaunchSettingsInputs } from './launch-settings.ts';
+import { mergeKeybindings } from './send-now.ts';
 
 export function fenced(resolved: ReturnType<RootHandle['resolve']>): FencedPath {
   if (!resolved.ok) throw new Error(`the home refused a file: ${String(resolved.error)}`);
@@ -39,6 +40,20 @@ async function claudeJsonText(
   if (info === undefined || info.kind !== 'file') return mergeClaudeJson(undefined, fresh, version);
   if (info.size > MAX_CLAUDE_JSON_BYTES) return undefined;
   return mergeClaudeJson(await home.readText(path, MAX_CLAUDE_JSON_BYTES), fresh, version);
+}
+
+/**
+ * The `keybindings.json` to write, or `undefined` to leave it as it is. No file (or no regular file), or one that is only
+ * what Ferretry wrote, is the pinned document whole; a home's own file gets just the chord merged in (`mergeKeybindings`);
+ * one too large to read, or not in the shape Claude reads, is left alone — like `.claude.json`.
+ */
+async function keybindingsText(home: RootHandle, pinned: string): Promise<string | undefined> {
+  const path = fenced(home.resolve(HOME_FILES.keybindings));
+  const info = await home.stat(path);
+  if (info === undefined || info.kind !== 'file') return pinned;
+  if (info.size > MAX_CLAUDE_JSON_BYTES) return undefined;
+  const existing = await home.readText(path, MAX_CLAUDE_JSON_BYTES);
+  return existing === pinned ? pinned : mergeKeybindings(existing);
 }
 
 interface HomeFilesInput {
@@ -79,5 +94,8 @@ export async function writeHomeFiles(home: RootHandle, input: HomeFilesInput): P
   const claudeJson = await claudeJsonText(home, text.claudeJson, input.version);
   if (claudeJson !== undefined) await write(HOME_FILES.claudeJson, claudeJson);
   await write(HOME_FILES.mcp, text.mcp);
+  // Only the send-now chord is pinned: a home's own shortcuts stay (a file Ferretry owns is rewritten whole).
+  const keybindings = await keybindingsText(home, text.keybindings);
+  if (keybindings !== undefined) await write(HOME_FILES.keybindings, keybindings);
   return files;
 }

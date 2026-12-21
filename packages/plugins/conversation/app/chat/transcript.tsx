@@ -1,5 +1,5 @@
 import type { FerretLiveActivity } from '@ferretry/core-ferrets/contract';
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranscriptHold } from '@ferretry/app/ui';
 import { PULL_TO_PALETTE_IGNORE_ATTR } from '@ferretry/app/ui';
 import { useStickToBottom } from './use-stick-to-bottom.ts';
@@ -15,10 +15,8 @@ import { InterruptedLine, LiveActivityLine } from '../transcript/live-activity.t
 import { useQuoteMenu } from '@ferretry/app';
 import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 import { type TranscriptHistoryControl, TranscriptHistoryRow, wantsOlder } from './transcript-history-row.tsx';
-import { TranscriptRow } from './transcript-row.tsx';
-import { STAGED_MARKER_CLASS, watchStagedReadings } from './transcript-staging.ts';
-import { RowSlot } from './row-slots.tsx';
-import { CONVERSATION_ROW_SLOT } from '../../contract/index.ts';
+import { TranscriptWindow } from './transcript-window.tsx';
+import { watchStagedReadings } from './transcript-staging.ts';
 
 export interface TranscriptProps {
   readonly daemonId: string;
@@ -61,14 +59,6 @@ export interface TranscriptProps {
   /** Older messages above the first one shown, loaded as the reader nears the top. Absent: none offered. */
   readonly history?: TranscriptHistoryControl;
 }
-/**
- * An assistant row labelled with the agent's name — "Hadi" rather than "Assistant", the harness, or the
- * runtime's account. The row's time is not part of the label: it is the row's own instant, drawn at the
- * foot of the message on the reader's clock.
- */
-const withAgentName = (entry: TranscriptEntry, agentName: string): TranscriptEntry =>
-  entry.kind !== 'assistant' || agentName === '' ? entry : { ...entry, label: agentName };
-
 /**
  * Return `value`, except while `hold` is engaged — then keep returning what it was when the hold
  * began, and flush to the current one on release.
@@ -155,13 +145,14 @@ export function Transcript({
   const clearCount = useCallback(() => setNewCount(0), []);
   // A new daemon or session is a newly opened transcript; a bumped `pinSignal` is the reader having
   // just sent something. Either lands at the latest message and follows.
-  const { viewportRef, contentRef, following, gap, jumpShown, onScroll, jumpToLatest, scrollTo } = useStickToBottom({
-    resetKey: `${daemonId}\u0000${sessionId}\u0000${pinSignal}`,
-    // Staged rows going on screen are new content too: a following reader is re-pinned in that commit.
-    contentKeys: [shown.entries, shown.busy, stagedBefore],
-    onFollow: clearCount,
-    ...(readingPosition === undefined ? {} : { memory: readingPosition }),
-  });
+  const { viewportRef, contentRef, following, gap, jumpShown, onScroll, jumpToLatest, scrollTo, layoutChanged } =
+    useStickToBottom({
+      resetKey: `${daemonId}\u0000${sessionId}\u0000${pinSignal}`,
+      // Staged rows going on screen are new content too: a following reader is re-pinned in that commit.
+      contentKeys: [shown.entries, shown.busy, stagedBefore],
+      onFollow: clearCount,
+      ...(readingPosition === undefined ? {} : { memory: readingPosition }),
+    });
 
   // ---- DETACHED: count the rows that arrived at the tail, for the pill -----------------------------
   // Declared after the hook, so a reset in the same commit has already re-engaged follow.
@@ -242,27 +233,23 @@ export function Transcript({
           {history === undefined ? null : (
             <TranscriptHistoryRow control={stagedBefore === null ? history : { ...history, status: historyStatus }} />
           )}
-          {items.map((item, index) => (
-            <Fragment key={item.entry.id}>
-              {item.entry.id === stagedBefore ? <div aria-hidden="true" className={STAGED_MARKER_CLASS} /> : null}
-              {compaction?.phase === 'done' && stripAt === index ? <CompactionStrip compaction={compaction} /> : null}
-              <TranscriptRow
-                answered={item.answered === true}
-                entry={agentName === undefined ? item.entry : withAgentName(item.entry, agentName)}
-                isLast={index === items.length - 1}
-                lastAssistant={index === lastAssistantIndex}
-                live={shown.busy}
-                onCancel={onCancel}
-                onDismiss={onDismiss}
-                onExpand={onExpand}
-                onRetry={onRetry}
-                onSubmit={onSubmit}
-                previous={item.previous}
-                run={runs[index]}
-              />
-              <RowSlot entry={item.entry} slot={CONVERSATION_ROW_SLOT} />
-            </Fragment>
-          ))}
+          <TranscriptWindow
+            key={`${daemonId}\u0000${sessionId}`}
+            onLayout={layoutChanged}
+            items={items}
+            runs={runs}
+            lastAssistantIndex={lastAssistantIndex}
+            stagedBefore={stagedBefore}
+            stripAt={stripAt}
+            compaction={compaction?.phase === 'done' ? compaction : undefined}
+            agentName={agentName}
+            live={shown.busy}
+            onCancel={onCancel}
+            onDismiss={onDismiss}
+            onExpand={onExpand}
+            onRetry={onRetry}
+            onSubmit={onSubmit}
+          />
           {compaction?.phase === 'done' && stripAt === items.length ? (
             <CompactionStrip compaction={compaction} />
           ) : null}

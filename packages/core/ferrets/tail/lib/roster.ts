@@ -12,6 +12,7 @@
  */
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
+import type { TailFile } from '../../contract/index.ts';
 import type { RosterItem } from './supervisor.ts';
 
 /** How long a ferret a change touched is looked at on every tick (the harness proves a new file a moment after the message). */
@@ -26,8 +27,8 @@ const STAMP_RETRY_CAP_MS = 60_000;
 export interface RosterSource {
   /** Every ferret that is not stopped, with the harness it runs. */
   live(): readonly { readonly ferretId: string; readonly harness: string | undefined }[];
-  /** The transcript file the ferret's harness proves right now, or `undefined`. Never rejects. */
-  transcript(ferretId: string): Promise<string | undefined>;
+  /** The transcript file the ferret's harness proves right now, and what it is, or `undefined`. Never rejects. */
+  transcript(ferretId: string): Promise<TailFile | undefined>;
   /** The time now, in milliseconds (the clock the daemon runs on). */
   nowMs(): number;
   readonly after: Clock['after'];
@@ -49,7 +50,7 @@ export function createTailRoster(source: RosterSource): TailRoster {
   const listeners = new Set<() => void>();
   let signature = '[]';
   /** What each ferret's harness last proved (`undefined`: nothing yet). */
-  const proved = new Map<string, string | undefined>();
+  const proved = new Map<string, TailFile | undefined>();
   /** Until when a ferret is looked at on every tick. */
   const hotUntil = new Map<string, number>();
   let cursor = 0;
@@ -70,8 +71,18 @@ export function createTailRoster(source: RosterSource): TailRoster {
     for (const id of [...retries.keys()]) if (!liveIds.has(id)) retries.delete(id);
     const next: RosterItem[] = [];
     for (const { ferretId, harness } of live) {
-      const file = proved.get(ferretId);
-      if (harness !== undefined && file !== undefined) next.push({ ferretId, harness, file });
+      const found = proved.get(ferretId);
+      if (harness === undefined || found === undefined) continue;
+      // Picked, never spread: a harness's answer may carry more (a stat), which would read as a change on every look.
+      next.push({
+        ferretId,
+        harness,
+        file: found.file,
+        ...(found.format === undefined ? {} : { format: found.format }),
+        ...(found.session === undefined ? {} : { session: found.session }),
+        // A function never moves the signature (it is not JSON): only the file or its format does.
+        ...(found.settled === undefined ? {} : { settled: found.settled }),
+      });
     }
     const moved = JSON.stringify(next);
     if (moved === signature) return;
@@ -113,10 +124,10 @@ export function createTailRoster(source: RosterSource): TailRoster {
       void source
         .transcript(id)
         .catch(() => undefined)
-        .then(file => {
+        .then(found => {
           // Only this generation may publish. An answer from a retired timeout cannot overwrite its replacement.
           if (pending.get(id) !== mine) return;
-          proved.set(id, file);
+          proved.set(id, found);
           retries.delete(id);
           mine.retire();
         });

@@ -1,4 +1,4 @@
-import { harnessFallbackDirectories, type RuntimeModelChoice } from '@ferretry/core-ferrets/contract';
+import { harnessFallbackDirectories, liveRepliesOn, type RuntimeModelChoice } from '@ferretry/core-ferrets/contract';
 import type { ConfigCollectionDef, ConfigFileDef } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds, seconds } from '@ferretry/std';
@@ -263,7 +263,7 @@ export default implementDaemon(manifest, {
       kernel,
       protocol: {
         threads: protocolThreads,
-        liveReplies: () => kernel.plugins.inventory().some(plugin => plugin.id === 'streaming' && plugin.on),
+        liveReplies: () => liveRepliesOn(kernel),
       },
       // A pane draft's capture: the ferret's own pane through Ferrets' harness seam (read late: Ferrets takes this harness).
       replyPane: async ferret => {

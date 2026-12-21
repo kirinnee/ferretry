@@ -1,78 +1,138 @@
 /**
- * The merge grants' real wiring against a Ferrets port that behaves like the real one at boot (point 21): `list()` never
- * waits for the load, so until `rosterComplete()` is true a live lead is missing from it, and nothing may read that as
- * "gone". Every plugin's `beforeListen` runs at once, so the boot sweep lands in exactly that window.
+ * Merge consent's wiring (`mergeWiring`): lineage from Ferrets, the agenda joined when it arrives, the owner's question with
+ * the kernel's clock behind its wait and deadline, and the topic grant's facts from Board, Asks and Loops.
  */
 import { describe, expect, test } from 'bun:test';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import { MergeGrantsState } from '../../contract/index.ts';
-import { mergeGrantWiring } from '../../daemon/features/merge-consent/wiring.ts';
+import { MergeClaimsState, MergeGrantsState, MergeRequestsState } from '../../contract/index.ts';
+import { MERGE_WAIT_MS, mergeWiring, type MergeWiringPorts } from '../../daemon/features/merge-consent/wiring.ts';
+import type { MergeTarget } from '../../daemon/features/merge-consent/resolver.ts';
 
-const PROJECT = '00000000-0000-4000-8000-000000000001';
-const LEAD = { id: 'lead-1', name: 'jonas', state: 'idle' };
+const HEAD = 'a'.repeat(40);
+const TARGET: MergeTarget = {
+  project: '00000000-0000-4000-8000-000000000001',
+  account: 'github-1' as never,
+  repo: 'acme/app',
+  number: 12,
+  title: 'Fix',
+  headSha: HEAD,
+  ferret: 'lead-1',
+};
+const ROSTER: Record<string, { name?: string; parent?: string }> = {
+  'lead-1': { name: 'jonas' },
+  'helper-1': { parent: 'lead-1' },
+  'helper-2': { parent: 'gone' },
+};
 
-function boot() {
-  const disk = new MemoryStateFolder();
-  const state = disk.port([MergeGrantsState]);
-  const roster = { loaded: true, members: [LEAD] as { id: string; name: string; state: string }[] };
-  const ferrets = {
-    get: async (id: string) => (roster.loaded ? roster.members.find(each => each.id === id) : undefined),
-    // The real `list()` is the registry's, with no wait for the load.
-    list: async () => (roster.loaded ? roster.members : []),
-    rosterComplete: undefined as undefined | (() => Promise<boolean>),
-    resolve: async () => ({ kind: 'ferret', id: LEAD.id }),
-    workFolder: async () => undefined,
-  };
-  ferrets.rosterComplete = async () => roster.loaded;
-  const ports = {
-    state,
-    now: () => '2026-12-16T12:00:00.000Z',
-    ferrets: () => ferrets as never,
+function boot(extra: Partial<MergeWiringPorts> = {}) {
+  const store = new StubAsksV2Store();
+  const timers: { ms: number; fn: () => void }[] = [];
+  const flags = { agenda: true, stopping: false };
+  const ports: MergeWiringPorts = {
+    state: new MemoryStateFolder().port([MergeClaimsState, MergeGrantsState, MergeRequestsState]),
+    clock: {
+      now: (() => new Date(0).toISOString()) as never,
+      nowMs: () => 0,
+      // The short waits are run at once; the long deadline timers are only recorded.
+      after: ((ms: number, fn: () => void) => {
+        timers.push({ ms, fn });
+        if (ms <= 2_000) queueMicrotask(fn);
+        return () => {};
+      }) as never,
+    },
+    stopping: () => flags.stopping,
+    ferrets: () => ({ get: async (id: string) => ROSTER[id], resolve: async () => ({ kind: 'unknown' }) }) as never,
     projects: () => undefined,
-    commonDirectory: (async () => undefined) as never,
+    asks: () => (flags.agenda ? store.view('git-accounts') : undefined),
+    board: () => undefined,
+    loops: () => undefined,
+    api: async () => ({ status: 404, body: {}, headers: {} }),
+    ...extra,
   };
-  return { roster, ports, ferrets };
+  return { ports, store, timers, flags };
 }
 
-describe('a merge grant and a daemon restart', () => {
-  test('a boot sweep before Ferrets has loaded its roster must not delete a live lead grant', async () => {
-    const { roster, ports } = boot();
-    expect((await mergeGrantWiring(ports).grants.grant(LEAD.id, PROJECT, 'owner')).ok).toBe(true);
-    roster.loaded = false; // restart: Ferrets' own load is still reading records
-    const after = mergeGrantWiring(ports);
-    await after.grants.sweep();
-    roster.loaded = true; // the roster lands a moment later
-    expect(await after.grants.find(LEAD.id, PROJECT)).toBeDefined();
+describe('merge consent, wired', () => {
+  test('a helper is refused with its lead’s callsign or id, and an unknown ferret is not a lead', async () => {
+    const { consent } = mergeWiring(boot().ports);
+    const sentence = async (ferret: string): Promise<string> => {
+      const verdict = await consent.decide({ ...TARGET, ferret });
+      return verdict.allowed ? '' : verdict.sentence;
+    };
+    expect(await sentence('helper-1')).toContain('fy send jonas');
+    expect(await sentence('helper-2')).toContain('fy send gone');
+    expect(await sentence('stranger')).toContain('could not tell');
   });
 
-  test('a merge-time find during the window keeps the record and answers "no grant" (the owner is asked)', async () => {
-    const { roster, ports } = boot();
-    await mergeGrantWiring(ports).grants.grant(LEAD.id, PROJECT, 'owner');
-    roster.loaded = false;
-    const after = mergeGrantWiring(ports);
-    expect(await after.grants.find(LEAD.id, PROJECT)).toBeUndefined();
-    expect(await after.grants.list()).toEqual([]);
-    roster.loaded = true;
-    expect(await after.grants.find(LEAD.id, PROJECT)).toBeDefined();
+  test('with no board there is no proof the judge passed: refused, and nobody is asked', async () => {
+    const world = boot();
+    const verdict = await mergeWiring(world.ports).consent.decide(TARGET);
+    expect(verdict).toMatchObject({ allowed: false, reason: 'unreviewed' });
+    expect(verdict).toMatchObject({ sentence: expect.stringContaining('there is no board here') });
+    expect(world.store.asks.size).toBe(0);
   });
 
-  test('a Ferrets that cannot say whether its roster is whole is `unknown`, never gone', async () => {
-    const { ports, ferrets } = boot();
-    expect((await mergeGrantWiring(ports).grants.grant(LEAD.id, PROJECT, 'owner')).ok).toBe(true);
-    ferrets.rosterComplete = undefined; // a provider that does not say
-    const after = mergeGrantWiring(ports);
-    await after.grants.sweep();
-    expect(await after.grants.find(LEAD.id, PROJECT)).toBeUndefined();
-    // the record is still there for when the roster can be trusted
-    expect(await ports.state.list(MergeGrantsState)).toHaveLength(1);
+  test('passed but on no topic: the owner is asked, after the wait, with a deadline armed', async () => {
+    const card = {
+      id: 'F1',
+      work: { kind: 'make', stage: 'work' },
+      links: { prs: [{ url: 'https://github.com/acme/app/pull/12', mergedAt: null }] },
+      effectiveTopic: null,
+      owner: 'lead-1',
+      assignee: null,
+      parent: null,
+    };
+    const world = boot({
+      board: () =>
+        ({
+          card: async () => card,
+          mergeGate: async () => ({ unit: [{ id: 'F1' }], linking: [{ id: 'F1' }], unreadable: [] }),
+        }) as never,
+      loops: () => ({ judgePassed: async () => true }) as never,
+    });
+    const verdict = await mergeWiring(world.ports).consent.decide(TARGET);
+    expect(verdict).toMatchObject({ allowed: false, sentence: expect.stringContaining('F1 is on no topic') });
+    expect(world.store.asks.size).toBe(1);
+    expect(world.timers.filter(timer => timer.ms === 2_000)).toHaveLength(MERGE_WAIT_MS / 2_000);
+    expect(world.timers.some(timer => timer.ms > MERGE_WAIT_MS)).toBe(true);
   });
 
-  test('once the roster is whole, a ferret that is not in it is gone and its grant is swept', async () => {
-    const { roster, ports } = boot();
-    const wiring = mergeGrantWiring(ports);
-    await wiring.grants.grant(LEAD.id, PROJECT, 'owner');
-    roster.members = []; // archived: it left the roster while the roster is complete
-    await wiring.grants.sweep();
-    expect(await ports.state.list(MergeGrantsState)).toEqual([]);
+  test('an agenda that is not there yet is looked for again each second, until the daemon stops', async () => {
+    const world = boot();
+    world.flags.agenda = false;
+    mergeWiring(world.ports);
+    await new Promise(done => setTimeout(done, 5));
+    expect(world.timers.filter(timer => timer.ms === 1_000)).toHaveLength(120);
+    const stopped = boot();
+    stopped.flags.agenda = false;
+    stopped.flags.stopping = true;
+    mergeWiring(stopped.ports);
+    await new Promise(done => setTimeout(done, 5));
+    expect(stopped.timers).toEqual([]);
+  });
+
+  test('an agenda that fails to answer is tried again', async () => {
+    let calls = 0;
+    const world = boot({
+      asks: () => {
+        calls += 1;
+        if (calls === 1) throw new Error('not built');
+        return new StubAsksV2Store().view('git-accounts');
+      },
+    });
+    mergeWiring(world.ports);
+    await new Promise(done => setTimeout(done, 5));
+    expect(calls).toBe(2);
+  });
+
+  test('the old-grant routes resolve through Ferrets, and with Ferrets off a name is taken as an id', async () => {
+    for (const ferrets of [boot().ports.ferrets, () => undefined]) {
+      const { routes } = mergeWiring(boot({ ferrets }).ports);
+      const answer = await routes['DELETE /v1/git-accounts/merge-grants/:ferret']({
+        params: new Map([['ferret', 'lead-1']]),
+      } as never);
+      expect(answer.status).toBe(200);
+    }
   });
 });

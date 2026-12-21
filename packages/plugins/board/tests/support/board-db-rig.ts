@@ -11,7 +11,7 @@ import type { CallOptions } from '@ferretry/kernel/worker-db';
 import { BoardDbFile } from '../../contract/board-db.ts';
 import { type BoardDb, type LazyBoardDb, lazyBoardDb } from '../../daemon/adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from '../../daemon/adapters/store/sqlite-task-store.ts';
-import { KeyedSerial } from '../../daemon/lib/lanes/index.ts';
+import { KeyedSerial } from '../../daemon/lib/projects/index.ts';
 import type { BoardDiagnostics } from '../../daemon/lib/board/index.ts';
 import { MACHINE } from './board.ts';
 
@@ -31,7 +31,10 @@ export interface BoardDbRig {
   dispose(): Promise<void>;
 }
 
-export async function boardDbRig(existingHome?: string): Promise<BoardDbRig> {
+export async function boardDbRig(
+  existingHome?: string,
+  options: { readonly attached?: (topicAskId: string) => Promise<void> } = {},
+): Promise<BoardDbRig> {
   const home = existingHome ?? (await mkdtemp(`${tmpdir()}/fy-board-db-`));
   const port = state.createStatePort({
     home,
@@ -74,8 +77,8 @@ export async function boardDbRig(existingHome?: string): Promise<BoardDbRig> {
       serial: new KeyedSerial(),
       diagnostics,
       machineId: () => MACHINE,
+      ...(options.attached === undefined ? {} : { attached: options.attached }),
       now: () => new Date(nowMs ?? Date.now()).toISOString(),
-      categoryOf: async task => (task.laneId === 'closed' ? 'closed' : task.laneId === 'todo' ? 'backlog' : 'active'),
     });
     return { store, db, lazy };
   };
@@ -126,7 +129,6 @@ export function boardTestDb(): {
     diagnostics: { warn: () => undefined },
     machineId: () => MACHINE,
     now: () => new Date().toISOString(),
-    categoryOf: async task => (task.laneId === 'closed' ? 'closed' : task.laneId === 'todo' ? 'backlog' : 'active'),
   });
   return { workers, store, db };
 }

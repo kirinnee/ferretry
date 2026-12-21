@@ -4,13 +4,15 @@
  * so it serves none of this and answers the bus's `unknown-method`.
  */
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
-import type { BusPayload, LinkConsent } from '@ferretry/kernel/contract/bus';
+import type { BusPayload, LinkConsent, LinkedFerrets } from '@ferretry/kernel/contract/bus';
 import { milliseconds } from '@ferretry/std';
 import type { TailHost } from './host.ts';
-import type { Starts } from './starts.ts';
+import type { HostRunner, Starts } from './starts.ts';
 
 /** How often what is to be stopped is looked at. */
 const STOPS_MS = 1_000;
+/** Every this many looks, the ferrets that ended by themselves are recorded. */
+const LOOKS_PER_SETTLE = 10;
 
 type Served = Pick<TailHost, 'methods' | 'handlers'>;
 
@@ -26,9 +28,30 @@ export interface LinkedDeps {
   readonly say: (line: string) => void;
 }
 
+/** The kernel's ferrets of a linked machine, asked by names alone: the start path is given no path and no command. */
+export function runnerOf(ferrets: LinkedFerrets): HostRunner {
+  return {
+    start: async ({ ferretId, harness, model, effort, mode, conversation, instructions, prompt }, folder) =>
+      await ferrets.start({
+        ferret: ferretId,
+        harness,
+        ...(model === undefined ? {} : { model }),
+        ...(effort === undefined ? {} : { effort }),
+        mode,
+        conversation,
+        instructions,
+        ...(prompt === undefined ? {} : { prompt }),
+        folder,
+      }),
+    stop: ferrets.stop,
+    alive: ferrets.alive,
+  };
+}
+
 export function withStarts(host: Served, deps: LinkedDeps): LinkedStarts {
   let cancel: Cancel | undefined;
   let looking = false;
+  let looks = 0;
   const look = async (): Promise<void> => {
     if (looking) return;
     looking = true;
@@ -37,8 +60,10 @@ export function withStarts(host: Served, deps: LinkedDeps): LinkedStarts {
       if (orders.revoked) await deps.starts.stopAll(undefined, 'the daemon revoked this machine');
       else if (orders.folders.length > 0)
         await deps.starts.stopAll(orders.folders, 'its folder was taken back with --stop');
+      looks += 1;
+      if (looks % LOOKS_PER_SETTLE === 0) await deps.starts.settle();
     } catch {
-      deps.say('what is to be stopped could not be read; looking again');
+      deps.say('what runs here could not be looked after; looking again');
     } finally {
       looking = false;
     }
@@ -62,8 +87,11 @@ export function withStarts(host: Served, deps: LinkedDeps): LinkedStarts {
         const held = await (host.handlers['tails.resume'] as NonNullable<(typeof host.handlers)[string]>)(body);
         if (!held.ok) return held;
         // `null`: the ledger could not be read, which is not the same as nothing running here.
-        const launches = await deps.starts.launches().catch(() => null);
-        return { ok: true, value: { ...(held.value as Record<string, unknown>), launches } as unknown as BusPayload };
+        const launched = await deps.starts.held().catch(() => ({ ledger: null, launches: null }));
+        return {
+          ok: true,
+          value: { ...(held.value as Record<string, unknown>), ...launched } as unknown as BusPayload,
+        };
       },
     },
     start: () => {

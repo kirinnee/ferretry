@@ -3,19 +3,20 @@
  * and `@ferretry/fleet` (`McpComponentSchema`). Strict objects throughout.
  *
  * Copied: every schema and constant of the three protocol files. Stripped (port work, `daemon/lib`): the pure helpers
- * `sha256Hex`, `mcpOAuthServerKey`, `mcpOAuthSecretNames`, `isSignInSecretName`, `mcpOAuthRedirectPath`,
+ * `sha256Hex`, `mcpOAuthSecretNames`, `isSignInSecretName`, `mcpOAuthRedirectPath`,
  * `mcpProjectSubject`, `parseMcpProjectSubject`, `mcpEnvRefusal`, `mcpServerRefusal` (the one rule both ends run:
  * the port copies it back next to the schemas it guards, G180).
  *
  * Inlined foreign pieces (so no contract imports another plugin's): `SecretNameSchema` (Vault), the harness key
  * (`claude` → `claude-code`, the plugin id), the env grammar and the secure-URL rule of the fleet's component schema.
  */
-import { installOrigin } from '@ferretry/std';
 import { z } from 'zod';
 import { HarnessKeySchema, RecordedHarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { looksLikeRawSecret, RAW_SECRET_FIX, RAW_SECRET_MESSAGE } from './raw-secret.ts';
 import { McpApproveTrustSchema, McpTrustScopeSchema } from './trust-wire.ts';
 import { McpWrapperStatusSchema } from './wrapper.ts';
+import { InstalledFromSchema } from './installed-from.ts';
+export { InstalledFromSchema } from './installed-from.ts';
 
 // ─── foreign pieces, inlined ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -112,6 +113,8 @@ export const McpOAuthSignedOutSchema = z.strictObject({
   component: z.string().min(1).max(256),
   removed: z.boolean(),
   revoked: z.boolean(),
+  /** Said only when the server's old wrapper could not be confirmed ended in time (it keeps being ended). */
+  note: z.string().min(1).max(300).optional(),
 });
 export type McpOAuthSignedOut = z.infer<typeof McpOAuthSignedOutSchema>;
 
@@ -523,19 +526,6 @@ export const McpOAuthClientSchema = z.strictObject({
   callbackPort: z.number().int().min(1024).max(65535).optional(),
 });
 
-/** Where an item came from, as this machine VERIFIED it (a catalog install). Provenance only. */
-export const InstalledFromSchema = z.strictObject({
-  publisher: NonEmptyString,
-  publisherName: NonEmptyString,
-  registryId: NonEmptyString,
-  registryName: NonEmptyString,
-  itemId: NonEmptyString,
-  kind: z.enum(['skill', 'mcp']),
-  name: NonEmptyString,
-  version: z.number().int().min(1),
-  digest: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
-});
-
 const isLoopbackHost = (host: string): boolean =>
   host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
 
@@ -550,8 +540,8 @@ export const McpItemSchema = z
     /** On for EVERY runtime of this machine at launch, whatever its profile stack names (a profile cannot subtract it). */
     everywhere: z.literal(true).optional(),
     /**
-     * PINNED: this server's tools are always loaded into the harness's context, never left behind its tool search (Claude's
-     * own `alwaysLoad`). A harness with no tool search reads nothing of it.
+     * PINNED: this server's tools are always loaded into the harness's context, never left behind its tool search (the
+     * harness's own key: `MCP_PIN_SETTING`). A harness with no such key reads nothing of it.
      */
     pinned: z.literal(true).optional(),
     oauth: McpOAuthClientSchema.optional(),
@@ -559,7 +549,7 @@ export const McpItemSchema = z
     clonedFrom: NonEmptyString.optional(),
     clonedFromDaemon: NonEmptyString.optional(),
     clonedFromKey: NonEmptyString.optional(),
-    installedFrom: z.preprocess(installOrigin, InstalledFromSchema).optional(),
+    installedFrom: InstalledFromSchema.optional(),
   })
   .check(ctx => {
     const server = ctx.value;

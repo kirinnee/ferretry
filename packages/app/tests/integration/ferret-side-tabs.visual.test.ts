@@ -159,8 +159,8 @@ const clippedText = async (tab: Page, scope: string): Promise<string[]> =>
     return cut;
   }, scope);
 
-// `dev` is a shell a ferret is using, so its tab carries the in-use dot (role img, "in use") and the tab's name is "dev in use".
-const DEV_TAB = 'dev in use';
+// `dev` is a shell a ferret is using, so its tab ends with the Working mark (drawn, not read: the word is the tab's description), so its name is just "dev".
+const DEV_TAB = 'dev';
 /** Shows a tab by its label: every tab is in the one row, which scrolls sideways, so a press brings it into view. */
 const instanceLabel = (label: string): string =>
   label === 'Terminals' ? DEV_TAB : label === 'Browser' ? 'Invoice 88' : label;
@@ -214,7 +214,8 @@ describe('the ferret page’s side panel at a desk', () => {
           expect(labels).not.toContain(kind);
         await tab.locator('[data-phone-new-tab]').click();
         const choices = await tab.getByRole('menuitem').allTextContents();
-        for (const kind of ['Terminal', 'Browser', 'Files', 'Queue', 'Warden', 'MCP']) expect(choices).toContain(kind);
+        for (const kind of ['New terminal', 'New page', 'Files', 'Queue', 'Warden', 'MCP'])
+          expect(choices.map(choice => choice.trim())).toContain(kind);
         await tab.keyboard.press('Escape');
         const rowHeight = await widthOf(tab, '[data-side-tab-row]');
         expect(rowHeight).toBeGreaterThan(0);
@@ -606,7 +607,8 @@ describe('the ferret page clips no text and keeps its composer', () => {
         await shot(tab, PHONE, mode, 'instance-tabs');
         await tab.locator('[data-phone-new-tab]').tap();
         const choices = await tab.getByRole('menuitem').allTextContents();
-        for (const kind of ['Terminal', 'Browser', 'Files', 'Queue', 'Warden', 'MCP']) expect(choices).toContain(kind);
+        for (const kind of ['New terminal', 'New page', 'Files', 'Queue', 'Warden', 'MCP'])
+          expect(choices.map(choice => choice.trim())).toContain(kind);
         await shot(tab, PHONE, mode, 'instance-menu');
         await tab.keyboard.press('Escape');
         await tapTab(tab, 'Browser');
@@ -692,8 +694,8 @@ describe('open instances replace the kind row', () => {
           );
           expect(
             nextBox.x - listBox.x - listBox.width,
-            'gap before the first control after the list',
-          ).toBeGreaterThanOrEqual(4);
+            'the first control after the list follows it with no padding of its own',
+          ).toBeGreaterThanOrEqual(0);
           expect(nextBox.x - listBox.x - listBox.width).toBeLessThanOrEqual(6.5);
           // The + still sits right after the grid button when there is one.
           if (gridBox !== null)

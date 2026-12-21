@@ -105,6 +105,10 @@ export class SavedLoginsThroughHook implements InputLoginPort, InputChoicePort, 
     await this.provider()?.checkedByUse(account, factor, worked);
   }
 
+  async usedPassword(account: LoginEntryId, use: { readonly by: string; readonly where: string }): Promise<void> {
+    await this.provider()?.usedPassword?.(account, use);
+  }
+
   private async asked<T>(call: (provider: SavedLoginsProvider) => Promise<T>): Promise<T> {
     const provider = this.provider();
     if (provider === undefined) throw new Error(NO_ACCOUNTS);

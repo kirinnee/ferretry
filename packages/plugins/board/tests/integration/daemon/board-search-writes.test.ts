@@ -42,12 +42,6 @@ const started = async (world: World): Promise<void> => {
   await sourceOf(world).settled();
 };
 
-const move = async (world: World, id: string, to: string) =>
-  await world.host.request('POST', `/v1/board/tasks/${id}`, {
-    body: { action: 'move', to, reason: 'for the test' },
-    headers: as('owner'),
-  });
-
 describe('a board write starts the index job (no search and no test kick in between)', () => {
   test('creating a task: the next search finds it by its words', async () => {
     const world = await boot();
@@ -78,30 +72,6 @@ describe('a board write starts the index job (no search and no test kick in betw
     expect(await search(world, 'marigold')).toEqual([]);
   });
 
-  test('closing then reopening a task: the next search finds it in the state it is in now', async () => {
-    const world = await boot();
-    await started(world);
-    const made = await makeTask(world.host, { title: 'Quokka plan' });
-    await sourceOf(world).settled();
-    expect(await search(world, 'quokka', 'open')).toEqual(['Quokka plan']);
-    expect(await search(world, 'quokka', 'closed')).toEqual([]);
-
-    expect((await move(world, made.id, 'doing')).status).toBe(200);
-    expect((await move(world, made.id, 'closed')).status).toBe(200);
-    await sourceOf(world).settled();
-    expect(await search(world, 'quokka', 'closed')).toEqual(['Quokka plan']);
-    expect(await search(world, 'quokka', 'open')).toEqual([]);
-
-    const reopened = await world.host.request('POST', `/v1/board/tasks/${made.id}`, {
-      body: { action: 'reopen', to: 'doing', reason: 'for the test', ask: { text: 'Do it again.', source: 'owner' } },
-      headers: as('owner'),
-    });
-    expect(reopened.status).toBe(200);
-    await sourceOf(world).settled();
-    expect(await search(world, 'quokka', 'open')).toEqual(['Quokka plan']);
-    expect(await search(world, 'quokka', 'closed')).toEqual([]);
-  });
-
   test('a note on a task: the next search finds the task by the note', async () => {
     const world = await boot();
     await started(world);
@@ -115,21 +85,6 @@ describe('a board write starts the index job (no search and no test kick in betw
     await sourceOf(world).settled();
 
     expect(await search(world, 'kookaburra')).toEqual(['Badge colour']);
-  });
-
-  test("a task's archive by retention: the next search no longer finds the archived task", async () => {
-    const world = await boot();
-    await started(world);
-    const made = await makeTask(world.host, { title: 'Quokka plan' });
-    await move(world, made.id, 'doing');
-    await move(world, made.id, 'closed');
-    await sourceOf(world).settled();
-    expect(await search(world, 'quokka')).toEqual(['Quokka plan']);
-
-    expect(await world.host.retention.archive('task', made.id)).toEqual({ done: true });
-    await sourceOf(world).settled();
-
-    expect(await search(world, 'quokka')).toEqual([]);
   });
 
   test('an archive of a task that is not closed writes nothing and starts nothing', async () => {
@@ -157,7 +112,7 @@ describe("a ferret's archive", () => {
       ask: { text: 'a step', source: 'agent' } as never,
     });
     const statements = [
-      { sql: INSERT_TASK_SQL, params: cardParams(cardRow(step, 'active', () => true)) as never },
+      { sql: INSERT_TASK_SQL, params: cardParams(cardRow(step, () => true)) as never },
       { sql: "UPDATE tasks SET visibility = 'private' WHERE id = 'F901'" },
     ];
     const written = await world.db.mutate({
@@ -182,7 +137,7 @@ describe('the plugin starts with marks left from before (no write, no search)', 
     const task = boardTask({ id: 'F900' as TaskId, title: 'Marigold plan', projectId: 'p1' as never });
     const written = await world.db.mutate({
       request: { caller: SELF_CALLER, requestId: 'left-over', digest: requestDigest('left-over'), result: 'null' },
-      statements: [{ sql: INSERT_TASK_SQL, params: cardParams(cardRow(task, 'active', () => true)) as never }],
+      statements: [{ sql: INSERT_TASK_SQL, params: cardParams(cardRow(task, () => true)) as never }],
     });
     expect(written.ok).toBe(true);
     const marks = await world.db.read<{ n: number }>('SELECT count(*) AS n FROM tasks_fts_dirty', []);

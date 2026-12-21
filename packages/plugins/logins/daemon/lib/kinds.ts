@@ -73,6 +73,8 @@ export interface LoginKindDeps {
    * one the empty selector (v4), read nowhere; nothing for any other.
    */
   launchStore(id: string): Promise<LaunchStore>;
+  /** The two account ids a Claude login's own account file records, when it records both (`LoginKind.account`). */
+  accountIds?(id: string): Promise<{ readonly accountUuid: string; readonly organizationUuid: string } | undefined>;
   /** The login health job's hint door: reads this login's file soon (single flight, 30 s floor). The hint decides nothing. */
   hintEnded?(id: string): void;
   /**
@@ -268,6 +270,8 @@ export function loginKinds(deps: LoginKindDeps): Readonly<Record<KindKey, LoginK
               return err(`the login ${login} could not be read, so the ferret was not started`);
             }
           },
+          account: async (login: string, harness: HarnessKey) =>
+            supportedKindOfKey(harness) === 'claude' ? await deps.accountIds?.(login) : undefined,
         }
       : {}),
     // Only a Codex sign-in is a FILE a harness reads. Claude's reaches a ferret as environment (`env`/launch environment).

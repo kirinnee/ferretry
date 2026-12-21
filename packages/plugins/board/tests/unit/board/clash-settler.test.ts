@@ -4,13 +4,12 @@
  */
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { type BoardProjectId, type LaneSet, PrLinkSchema, type Task, type TaskId } from '../../../contract/index.ts';
+import { PrLinkSchema, type Task, type TaskId } from '../../../contract/index.ts';
 import { MAX_SETTLE_ROUNDS, settleBoard, type SettlerPorts } from '../../../daemon/lib/board/clash-settler.ts';
-import { boardTask, lanes, NOW, PROJECT } from './support.ts';
+import { boardTask, NOW } from './support.ts';
 
 const EARLY = '2026-01-01T00:00:00.000Z';
 const LATE = '2026-12-01T00:00:00.000Z';
-const laneSets: ReadonlyMap<BoardProjectId, LaneSet> = new Map([[PROJECT as BoardProjectId, lanes()]]);
 const pr = (number: number) =>
   PrLinkSchema.parse({
     url: `https://github.com/o/r/pull/${String(number)}`,
@@ -45,7 +44,6 @@ const rig = (tasks: readonly Task[], closed: readonly string[] = []) => {
       many: async ids => ids.flatMap(id => stored.get(id) ?? []),
     },
     machineId: 'M1',
-    laneSetsOf: async () => laneSets,
     now: () => NOW,
     write: async (id, decide) => {
       const next = await decide(stored.get(id));

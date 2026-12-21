@@ -8,7 +8,8 @@
  * an endpoint nothing is sent to.
  */
 
-import { isLoopbackHost, mcpOAuthServerKey } from '../../../contract/index.ts';
+import { isLoopbackHost } from '../../../contract/index.ts';
+import { mcpServerAddress } from '@ferretry/std';
 import { z } from 'zod';
 
 /** What a `401`'s `WWW-Authenticate: Bearer …` said, as far as discovery needs it. */
@@ -205,9 +206,6 @@ const parseJson = (text: string): unknown => {
   }
 };
 
-/** The server's canonical address (MCP spec "canonical server URI"): no fragment, no trailing slash. */
-export const canonicalResource = (serverUrl: string): string => mcpOAuthServerKey(serverUrl);
-
 /**
  * RFC 9728 metadata, checked against the server it was fetched for.
  *
@@ -219,7 +217,7 @@ export function protectedResourceFrom(text: string, serverUrl: string): Protecte
   const parsed = ProtectedResourceMetadataSchema.safeParse(parseJson(text));
   if (!parsed.success) throw new DiscoveryRefusal('The server’s sign-in description could not be read.');
   const server = new URL(serverUrl);
-  const resource = parsed.data.resource ?? canonicalResource(serverUrl);
+  const resource = parsed.data.resource ?? mcpServerAddress(serverUrl);
   if (!URL.canParse(resource)) throw new DiscoveryRefusal('The server’s sign-in description names no usable resource.');
   const named = new URL(resource);
   const prefix = named.pathname.replace(/\/+$/u, '');
@@ -231,7 +229,7 @@ export function protectedResourceFrom(text: string, serverUrl: string): Protecte
   if (!endpointAllowed(issuer, serverUrl))
     throw new DiscoveryRefusal('The server sends sign-in to an address Ferretry will not use.');
   return {
-    resource: canonicalResource(resource),
+    resource: mcpServerAddress(resource),
     issuer,
     ...(parsed.data.scopes_supported === undefined ? {} : { scopes: parsed.data.scopes_supported }),
   };

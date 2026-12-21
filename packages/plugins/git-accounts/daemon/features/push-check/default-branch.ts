@@ -1,13 +1,12 @@
 /**
- * WHICH REFS A FERRET MAY NOT PUSH TO (owner Q4: "helpers never merge; only a lead, with the owner's grant"). A push that
- * changes the default branch IS a merge with no pull request, so it needs the same grant a merge does.
+ * WHICH REFS A FERRET'S PUSH MAY NOT CHANGE BY ITSELF (owner Q4, D18). A push that changes the default branch IS a merge with
+ * no pull request: no task and no topic, so no topic grant covers it and the owner is asked about that push.
  *
  * The SSH helper sees the repository a push goes to, never the branches in it; the pushed refs travel inside git's own
- * stream. So the daemon decides WHICH refs are off limits here and the helper (`cli/adapters/ssh.ts`) enforces it by
- * reading the command list git sends first, before ssh sends a byte.
+ * stream. So the daemon names the refs here and the helper (`cli/adapters/ssh.ts`) reads the command list git sends first,
+ * and for a named ref asks the daemon (`ssh/ask`) before ssh sends a byte.
  */
 import { milliseconds } from '@ferretry/std';
-import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount, GitApiAnswer, GitApiCall } from '../../../contract/index.ts';
 
 /** A branch name worth putting in a protected ref: no NUL, no whitespace, a bounded length (GitHub's own bound is 255). */
@@ -33,7 +32,6 @@ type UnreadForGood = typeof UNREAD_FOR_GOOD;
 export type DefaultBranchRead = string | undefined | UnreadForGood;
 
 export interface DefaultBranchDeps {
-  readonly mayPushDefault: (ferret: string, project: ProjectInfo['id']) => Promise<boolean>;
   readonly defaultBranch: (
     account: GitAccount['id'],
     repository: string,
@@ -47,28 +45,23 @@ export interface DefaultBranchReadOptions {
 }
 
 /**
- * What a push by this ferret may not touch: nothing (granted), these refs, or "cannot say yet" (the push may then only
- * CREATE branches: a new branch cannot be the one that is the default). `forGood` says asking again will not help.
+ * What a push may not change by itself: these refs, or "cannot say yet" (the push may then only CREATE branches: a new
+ * branch cannot be the one that is the default). `forGood` says asking again will not help.
  */
 export type DefaultBranchRefs =
-  | { readonly kind: 'free' }
   | { readonly kind: 'protect'; readonly refs: readonly string[] }
   | { readonly kind: 'unknown'; readonly forGood: boolean };
 
 /**
- * The refs this push may not change. Never throws: a failure to read the grant is "no grant", and a failure to read the
- * default branch is `unknown`, which the check turns into "create branches only" (a push that changes an existing branch
- * fails closed while GitHub cannot be asked; guessing main/master/trunk/develop left a repository with another default open).
+ * The refs this push may not change by itself. Never throws: a failure to read the default branch is `unknown`, which the
+ * check turns into "create branches only" (a push that changes an existing branch fails closed while GitHub cannot be asked;
+ * guessing main/master/trunk/develop left a repository with another default open).
  */
 export async function defaultBranchRefs(
   deps: DefaultBranchDeps,
-  ferret: string,
-  project: ProjectInfo['id'],
   account: GitAccount['id'],
   repository: string,
 ): Promise<DefaultBranchRefs> {
-  const granted = await deps.mayPushDefault(ferret, project).catch(() => false);
-  if (granted) return { kind: 'free' };
   // A push may update or delete an existing ref, and the daemon cannot tell which before the helper reads the pushed refs,
   // so the answer is read from GitHub at this moment: a kept one still protects the branch that WAS the default after a rename.
   const named = await deps.defaultBranch(account, repository, { fresh: true }).catch(() => undefined);

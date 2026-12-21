@@ -38,7 +38,18 @@ interface GatedStart {
   readonly replayed: boolean;
 }
 
+/** What a request id holds, read-only: its ferret, and whether that ferret was never recorded (`reserved`), is recorded and not stopped (`launched`), ran and is stopped or removed (`gone`), or ended `start_failed` with no handle (`failed`: its launch never ran). */
+interface HeldStart {
+  readonly requestId: string;
+  readonly ferret: FerretId;
+  readonly state: 'reserved' | 'launched' | 'gone' | 'failed';
+}
+
 export interface StartGate {
+  /** `ReservationsApi.reservationOf`: what this principal's request id holds; `undefined` when nothing. Rejects when the store cannot be read. */
+  reservationOf(principal: string, requestId: string): Promise<HeldStart | undefined>;
+  /** `ReservationsApi.reservationsWith`: every request id of this principal that starts with `prefix`. Rejects when the store cannot be read. */
+  reservationsWith(principal: string, prefix: string): Promise<readonly HeldStart[]>;
   /** `LifecycleApi.reserve`: the id this principal's request id WILL start, kept before anything is spawned. */
   reserve(principal: string, requestId: string, digest: string): Promise<Result<FerretId, ReserveFailure>>;
   /** A start under a request id: reserved, one at a time per (principal, id), and a replay adopts what the first run left. */
@@ -108,7 +119,30 @@ export function createStartGate(deps: StartGateDeps): StartGate {
   const launchedHere = new Set<FerretId>();
   const fresh = (): FerretId => deps.newId();
 
+  const stateOf = (ferret: FerretId, spawned: boolean): HeldStart['state'] => {
+    const record = deps.record(ferret);
+    if (record === undefined) return spawned ? 'gone' : 'reserved';
+    if (record.state !== 'stopped') return 'launched';
+    return record.cause?.kind === 'start_failed' && record.handle === undefined ? 'failed' : 'gone';
+  };
+
   return {
+    reservationOf: async (principal, requestId) => {
+      const held = await deps.reservations.peek(principal, requestId);
+      if (!held.ok) throw new Error(held.error.reason);
+      return held.value === undefined
+        ? undefined
+        : { requestId, ferret: held.value.ferret, state: stateOf(held.value.ferret, held.value.spawned) };
+    },
+    reservationsWith: async (principal, prefix) => {
+      const held = await deps.reservations.list(principal, prefix);
+      if (!held.ok) throw new Error(held.error.reason);
+      return held.value.map(row => ({
+        requestId: row.requestId,
+        ferret: row.ferret,
+        state: stateOf(row.ferret, row.spawned),
+      }));
+    },
     reserve: async (principal, requestId, digest) =>
       await deps.reservations.reserve(principal, requestId, digest, fresh),
     start: async (request, origin, call, admission = {}) =>
@@ -148,7 +182,8 @@ export function createStartGate(deps: StartGateDeps): StartGate {
           const record = deps.record(ferret);
           if (record === undefined) return spawned ? err({ code: 'refused', reason: GONE }) : await spawn(false);
           if (!spawned) await deps.reservations.markSpawned(principal, requestId);
-          const unlaunched = record.state === 'starting' && record.handle === undefined;
+          // A ferret on a linked machine never has a handle here, and its launch is that machine's to tell.
+          const unlaunched = record.state === 'starting' && record.handle === undefined && record.machine === undefined;
           if (!unlaunched) launchedHere.delete(ferret);
           // Ended `start_failed` with no handle: its launch never ran. A replay says so, never "started".
           if (record.state === 'stopped' && record.cause?.kind === 'start_failed' && record.handle === undefined)

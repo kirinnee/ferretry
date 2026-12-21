@@ -9,9 +9,8 @@ opens one only for what the owner alone can give — information, a decision or 
 agenda passes the three-part test; otherwise it adds to the closest. It never opens one just to track or check its
 own work: no "please test X", "please verify Y" or "try it after the release". Testing a task goes through the task's own agenda — the board
 runs itself and a task never asks (the owner, 2026-11-04: _"TASK no longer have user interactivity anymore! agenda
-tracks all those and are the one request user to test so it can move it"_): a finished task reaches its Released or
-Ready to try lane, the daemon puts its task ask on the task's agenda, and the owner's **Done** or **Not good** there
-moves the task ([board.md](board.md#tasks-show-progress-their-asks-ride-the-agenda)). The ferret's instruction says all of this (`AGENDA_INSTRUCTION`,
+tracks all those and are the one request user to test so it can move it"_): a spec waiting for the owner's yes is a task ask on the
+task's agenda, and the owner's answer there moves the task ([board.md](board.md#tasks-show-progress-their-asks-ride-the-agenda)). The ferret's instruction says all of this (`AGENDA_INSTRUCTION`,
 [notifications.md](notifications.md#agenda-mode)).
 
 **A question the owner asks is answered on the agenda too.** The owner reads the agenda, not every reply, so an answer
@@ -25,6 +24,114 @@ resolves only that info item, never the question it was about. A question the ow
 gets one `--kind info` item holding the answer (premise = the question, ask or body = the answer, readable with no chat
 open); a follow-up edits that item rather than adding another. `fy agenda done` on a question the owner has not
 answered asks for `--reason`, and the item reads as **withdrawn**, never as answered.
+
+## The four places
+
+**The Agenda page is four places: Requests, Inbox, Topics and Log.** One tab strip, one place at a time, the place in the
+address (`?place=requests|inbox|topics|log`; the Inbox is the bare page). Requests and the Inbox wear different icons.
+Nothing is stored twice: every place reads what the daemon already holds.
+
+| Place    | Shows                                                                        | Reads                                                           |
+| -------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Requests | Open agendas that stop work, most urgent first, then the one waiting longest | the page's one open read                                        |
+| Inbox    | Every other open agenda, under Needs an answer, Updates, Later and Done      | the same open read; Done reads the closed list when chosen      |
+| Topics   | The topics you follow, the agendas open on each, a dot when the page changed | the topic list, then one read per topic (at most 50, 4 at once) |
+| Log      | Closed agendas, archived topics and the security log, newest first           | the closed list, the archived topics, `GET /v1/audit`           |
+
+- **Requests.** A row opens the ONE Requests modal the shell owns (`openRequest`); the app draws no second modal and the row has
+  no button of its own. A Request the modal does not take (anything but a secure entry) opens its own page. A row is a Request
+  when it is open, on your turn, and either a secure entry or interrupt-now (urgency 3). The fields that will say so outright
+  (expiry, default, place) are not stored yet: `lib/places.ts` is the one file that changes when they are.
+  **Declared gap:** the modal lists only the kinds registered with it (today the vault input), and no agenda Request kind exists
+  yet, so a non-input Request opens its page, not the modal. A journey step "approve in the modal" therefore cannot be met for
+  an agenda Request until the modal lists them. When E24's `place` field lands, `isRequest` becomes `place === 'request'`.
+- **Inbox.** A row acts in place: the answer it can give with one tap and no words (Approve for a permission, Got it for a notice,
+  Done for a task) is on its face, never behind a swipe, and goes through the one answer path once. An agenda row offers Got it
+  (a got-it round) or Use default (a choice whose writer named a default). A form, or a choice with no default, opens its own page.
+  **A tap answers the round the button showed.** The row is drawn from one read of the agenda (its etag, its action type and, for
+  a choice, the option "Use default" stands for). The tap reads the agenda again and, when it no longer says what was shown (the
+  writer rewrote the round, changed the default or moved the etag), sends nothing and says "This changed. Open it to answer."
+  The etag sent is the one of the draw, never one read in the tap, so the daemon also refuses a round rewritten in between.
+  An agenda on your turn holds its button's slot (a fixed size) before the read lands, so a phone's rows never move when it arrives.
+  A row shows its topic as a chip that opens the topic. Rows that need your words open their own page. An empty list says
+  "All done". The counts on the tabs and filters come from the page's one open read; while more of it waits behind a cut they
+  say `n+` (and `99+` past 99), never an exact-looking number.
+- **Topics.** The dot is per device: a topic you never opened, or that changed since you did, shows it. The device keeps that in its
+  own browser storage and sends it nowhere. A topic has no stored health yet, so none is drawn.
+- **Log.** A VIEW. Sources are merged newest first; an entry a source with more behind it could still be hiding something newer than
+  is held back until that source's next page is read, so a page never shows entries out of order. Never pushed. Task history is a
+  source too: what happened to tasks, newest first, read through the board's project-wide history read (`GET /v1/board/history`).
+- **What changed.** A topic's or an agenda's page offers a "What changed" control ONLY when the daemon has a previous stored version
+  of it. It opens the current words against that version, block by block, through the app's one Work prose renderer ([topics.md](topics.md#what-changed)).
+- **Search.** One box above the Inbox, Topics and Log, calling `GET /v1/search` ([work-search.md](work-search.md)) with kind,
+  open or closed, and a topic. One request per 200 ms pause in typing; a new keystroke abandons the one in flight; the daemon's
+  `more` is a "Show more" you press. The box holds at most 200 characters (the daemon's bound). Nothing is searched on the device.
+  A machine without the search (a 404, or an older search refusing `v`) says "Update its daemon"; any other refusal shows the
+  daemon's own sentence.
+
+## Requests
+
+**A Request is an agenda that blocks work: only the owner can unblock it, so it carries a clock and a default.** It is not a third object, and it is
+**ONE question**: a choice, a form or a got-it, never a choice followed by a got-it round (a round that is not a choice after a choice Request is refused).
+It is an agenda with the request fields (below), so an agenda written before them reads with none and is never a Request. The Work
+model's page is [ferretry-work.pages.dev/asks](https://ferretry-work.pages.dev/asks/#requests); the object model is [topics.md](topics.md).
+
+| Field             | What it holds                                                                                                                                                                                                         |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `place`           | `request` (the modal), `inbox` or `log`. Only a fixed daemon part may write `request`.                                                                                                                                |
+| `expiresAt`       | When it ends: an instant, or `never` (below; a fixed part may leave it out). **Required** otherwise; a Request with no expiry or no default is refused. A ferret's raise (or a lead's promotion) is kept at 24 hours. |
+| `default`         | What happens then: `deny`, `park`, `wait-for-reset`, `fail` or `use-option:<id>` where `<id>` is **not** a yes option (refused on every write).                                                                       |
+| `yes`             | The options of a choice round that ARE a yes. **Required for a choice round** (it defaults to the option `match` guards).                                                                                             |
+| `problemKey`      | One per problem. A sign-in is keyed by place and account (`signInProblemKey`).                                                                                                                                        |
+| `pushUntil`       | A read-only restatement of `expiresAt`: a push lives exactly as long as the Request, so a dead prompt never arrives late.                                                                                             |
+| `topic`, `login`  | The agenda's own topic; the login it is about, when it is about one.                                                                                                                                                  |
+| `cause`           | `code`, `daemon-down`, `disk-full`, `unknown-device` (the loudest kinds, which skip the push cap) or `other`.                                                                                                         |
+| `kind`            | For cause `other` only: which no-expiry kind it is (`loosened-limit`, `spec-approval`, `stopped-task`, `chain-merge`, `warden-retry`); the only way such a Request may have no expiry.                                |
+| `match`           | `{yes, text}`: a risky yes (a force-push) is accepted only when the owner types `text` exactly (`fy topic agenda answer --match`).                                                                                    |
+| `unlocks`, `undo` | One line each, for the modal: what a yes unlocks, and what Undo does after it.                                                                                                                                        |
+
+The rules are pure and live in `packages/core/asks/contract/v2/requests.ts`; the daemon half (`daemon/lib/requests/`) only calls them.
+
+- **Who raises.** Only a fixed daemon part (`REQUEST_RAISERS`: Warden, the board, logins, detected prompts, held changes, health checks) sets
+  `place: request`, through its view: `asksV2.raiseRequest(…)`. A ferret's raise (`POST /v1/agendas` with the fields) lands in the Inbox; its lead may
+  **promote it once** (`POST /v1/agendas/:id/promote`, the lead's own session credential). The owner raises none.
+- **One per problem.** A raise with the key an open Request holds **joins** it: the waiting ferret is added and the same id comes back
+  (`joined`). Everything that makes or joins a Request runs in one queue per key. A late joiner is `covered` only when the owner's last act CHOSE a yes option
+  (never a refusal, a got-it, a form, a dismissal or any other option), and only until the Request expires. A ferret joins only a Request it is party to
+  (its raiser, a waiting ferret, or in the lineage of one) or, on a key shared by design (`signin:`), the row the logins part raised; any other ferret's raise,
+  a sign-in raise included, is its own row. **The one rule: a fixed part (and the owner's own path) joins ONLY a row a daemon part raised.** A row a ferret
+  raised, promoted by its lead or not, NEVER shares a yes with a part (problem keys are free text a ferret or its lead chooses, `signin:` and `warden:npm-publish`
+  alike): the part always makes its OWN Request, both may hold the key, and the lookup walks the rows oldest first and SKIPS the ones the joiner may not join.
+  A promotion moves a ferret's row to the owner's Requests and nothing more, and **a promotion onto a sign-in key is refused** (only the logins part raises
+  one). So a ferret's question is never lifted into the Requests, and the owner's yes to it never marks the part's raise `covered`. A ferret's raise waits at most 24 hours (`expiresAt` is kept there), so a stale
+  row of its own holds nothing for long.
+- **Expiry.** The sweep is the job that already wakes snoozes (`asks-wake`, every 30 s); there is no second timer. In the ask's own queue and ONE
+  transaction it records the default as an act in the answers feed (`by: asks`, `expired: <default> was used`; never an `approve`), moves the
+  agenda to the Inbox (`place: inbox`, `expired` on the read) and marks it applied, so a crash leaves all of it or none and a second sweep does
+  nothing. The agenda stays open: **the owner can still answer it in the Inbox.**
+- **Nothing says yes for the owner.** A choice round names its yes options (`yes`), a default can never be one, and the rule is re-checked on EVERY write of the
+  round (a promotion, the raiser's whole write, the round after a reply): a round that drops an option the Request names is refused. The sweep skips a Request
+  whose round is answering (the owner's answer is still being applied), so a default never follows a yes and a stuck row never holds the head of the sweep; a round
+  that has been answering longer than the apply deadline plus 30 s is settled with its raiser by the sweep, as a restart settles one, outside the ask's queue,
+  within 5 s and once per raiser per sweep, so one raiser that never answers cannot hold back any other Request's expiry.
+- **Only the owner answers one.** A lead cannot answer or snooze a Request (one in the Requests, or one whose default already ran), even one it promoted:
+  `403 A lead cannot answer a Request`. A lead cannot promote an expired one either (`409`: its default was already applied: raise it again), and cannot
+  close or dismiss a promoted or expired one (`403 A lead cannot close a Request`): that is the owner's, and the raiser keeps `end`.
+- **A late Allow asks again.** The owner may still answer an expired Request in the Inbox, but it offers no yes: a late yes is recorded for the raiser as
+  `effect: ask-again` (never a second act after the default), and the raiser raises a fresh Request. A late refusal is a plain answer.
+- **Ends with its cause.** `endRequest(ref, reason)` (`POST /v1/requests/:id/end`) closes it with `ended: reset | signed-in-elsewhere | resolved | cleared` and answers
+  `{ended: true}`. An ANSWERED Request is not closed but **stops covering and joining**: a new cause with the same key raises its own Request and is never
+  `covered` by the old yes. A Request already ended, closed or archived answers `{ended: false, reason}`. Only its raiser or the owner may end it. `fy request end <id> --reason <reason>` is that call (ending twice answers `not ended: <why>`, exit 0), and `fy request ls` prints the stack.
+- **The stack.** `GET /v1/requests` (the owner's) lists the open Requests, soonest expiry first, with the clock, default, what it unlocks and how many wait.
+- **No storms.** `requestPush(ref)` is the one question a pusher asks: at most one urgent push per cause (`problemKey`) per 10 minutes. Codes and
+  the four loudest causes skip the cap; an ended Request is never pushed; a push the cap holds back is written on the agenda (the Log), never dropped.
+- **A risky yes needs a match.** The answer path refuses the guarded option without the typed text, before the raiser's `apply`.
+
+Declared gaps: the push itself and the two notification groups are the Surfaces lane's; the modal is Secrets' (`app/features/requests`); `place: log` is stored but nothing writes a Log row from it yet. **Never expires.** The kinds the spec gives an expiry of "none" are named exactly: the causes `daemon-down`, `disk-full` and `unknown-device`, and the `kind`s `loosened-limit`, `spec-approval`, `stopped-task`, `chain-merge` and `warden-retry` (cause `other`). Only those are raised with no `expiresAt` (the daemon stores the word `never`; saying `never` is accepted too) and the default `wait-for-reset` ("stay until the cause ends"; any other default is refused). Only a fixed daemon part may: it needs `place: request`, so a ferret's raise (it must name an instant, kept at 24 hours) and a lead's promotion can never be one, and every other Request (a `code`, any `other` with no `kind`) names an instant even from a fixed part. A raise that would be refused as a new Request is refused before it joins one. The word is stored as it is and sorts after every instant, so no sweep ever applies a default to it, a second raise of its problem still joins it, and the stack lists it after every dated Request. It ends with its cause (`fy request end`) or the owner's answer. If the owner's answer is still being applied past its deadline, the sweep settles that round like any other (it never applies a default). An end that races an answer ends the answer's cover too: it never says `ended` while a yes still covers the next raise. No "remind me" reminder is built: the push cap and the Requests modal are what keep it in front of the owner.
+
+## Topic autonomy and pinned suggestions
+
+The owner sets a topic's autonomy with `fy topic autonomy A12 own|ask`. `own` grants the topic's lead permission to keep working and merge; `ask` asks each time. An absent autonomy field means unanswered and behaves as `ask`. The owner can keep up to twelve suggestions with `fy topic pin A12 "text"` and remove one with `fy topic unpin A12 <pin-id>`. The fields travel in the whole document printed by `fy topic show A12 --yaml` and accepted by `fy topic put`; ferrets may preserve them but cannot change them.
 
 ## One channel per topic
 
@@ -154,91 +261,12 @@ plain message to its ferret — nothing here is a second path).
 ## Task asks
 
 **Tasks show progress; their asks ride the task's agenda.** A task never asks the owner itself. When a task the owner
-asked for reaches a stage that needs them — a plan to approve (**OK to build**) or a release to try (**Done / Not
-good**) — the daemon puts a **task ask** on the agenda that carries the task, and the owner answers it there
-([board.md](board.md#tasks-show-progress-their-asks-ride-the-agenda) owns the rules: which agenda, who passes, what
-each answer does to the task).
+asked for reaches a stage that needs them (a spec's yes), the daemon puts the ask on the agenda that carries the task, and
+the owner answers it there ([board.md](board.md#tasks-show-progress-their-asks-ride-the-agenda) owns the rules). The ask
+carries the task and the answer reaches the board through Asks, once, by its answer id.
 
-- **`cardAsks`** (`AgendaTaskAskSchema`, oldest first, at most 16): each one carries its `gate` (`cardId`, `laneId`,
-  `laneName`, `entry` — the task history's `seq` that put it there —, `projectId`, `projectName?`, `cardTitle?`, and
-  the lane's `options`: `id`, `label`, `outcome` of `next`, `lane`, `reopen-with-agenda` or `close`), `at` (when it
-  was put on this agenda), the task's **How to test** (`howToTest`, Markdown as written), and once answered its
-  `answer` (`at`, `response`, `note?`, `receipt` — a SHA-256 of everything the answer said —, `askVersion?`). A "Not
-  yet" leaves it open with `notYet`. Only the daemon writes one; an add or edit that carries one is refused. Its name is
-  its gate's reference, `gate:<task>:<lane>:<entry>`.
-- **Which agenda.** The open agenda that carries the task (it is about the task, or carries one of its asks), else the
-  one that carries its parent task, else ONE new agenda the daemon opens on the task's ferret's home, named after the
-  task, raised on that ferret's behalf (`sourceRef` `card-agenda:<task>`), stage `test` or `plan`. That agenda's own ask
-  is only a reply; the ferret works and closes it as its own.
-- **It needs you.** A new task ask puts its agenda in Needs you, fresh — even out of a snooze, because it is a blocker
-  of its task — and it stays one entry in the unique queue, blockers first. Its stage moves to `test` (its gate can send
-  the task back with words) or `plan`. While it is open, its ferret cannot rest the agenda, and nobody but the owner
-  closes it: their bare done is refused (answer the ask, or Not needed).
-- **Swipes and labels.** → the first option that moves the task on (Done), ← the reopen-with-agenda option (Not good),
-  ↑ a third (the owner's decision !A205). A gate with one option gets a second answer, **Not yet**: the task stays, and
-  the ask stays open (`gateAskOptions`, `gateAnswers`, `gateChoice` in `@ferretry/protocol`).
-- **Answering** is `resolve` with `{kind: 'multiple-choice', choice: <label>}`, `cardAsk: <its gate reference>` and
-  the owner's words as `note`; Not good needs words (the note, or `{kind: 'other', answer}`) and may carry files. The
-  task moves FIRST; a refusal leaves the ask open (`400 invalid`, `403 forbidden`, `409 gate_moved_on`,
-  `409 gate_not_moved`). An exact repeat comes back unchanged and moves nothing; the same choice with other words or
-  files is refused. **After the answer the agenda RESTS, waiting on its ferret**, which is told; the answer never closes
-  it, and the ferret marks it done once nothing more is expected.
-- **Who.** The owner at the machine, or a paired device the `fleet` grant lets use the board (the same grant guards
-  Not needed on an agenda with an open task ask). A ferret, its lead and the daemon's other producers are refused.
-- **Leaving.** A task that leaves the gate some other way has its open ask withdrawn quietly. When no open ask
-  still waits on the owner (the last one went, or only ones they said Not yet to are left), the agenda stops being a
-  blocker: it rests waiting on its ferret, or, if it is the daemon-opened task agenda (`card-agenda:`) and holds no
-  conversation, it closes. **One rule decides whether the daemon may move a thread when it withdraws an ask: only a
-  thread exactly as the daemon left it.** The daemon seals the thread (`cardAsksSeal`): a digest of everything on it
-  but the task asks and their mirror and the Warden's nudge clock (`resting.nudgedAt`, `nudges`, `nudgeSend`: a nudge
-  of a rest nobody touched does not make it a different thread), taken of the thread **as it is stored** (after the
-  history is cut to its bound, with the seal's own room counted, so a thread with a full history still matches). Anything else written on the thread afterwards — the owner's reply,
-  answer, Needs info or snooze, the ferret's edit (its revision), hand-back, rest or new question, and the daemon's own
-  other lines — makes the digest differ. The seal is renewed only by a task-ask write (put an ask on, restate it,
-  answer it, Not yet, withdraw another) that finds the thread still matching it. **A thread that no longer matches is
-  never sealed again by a restate, a second ask, an answer or a Not yet**: the mismatch lasts for as long as asks are
-  on it. The one fresh seal is for the FIRST ask put on a thread that has no open ask, which starts a turn of its own
-  (the ask remembers the turn it woke the thread out of, `woke`; a second ask joining it keeps that turn).
-  When the last ask that waits on the owner goes from a thread that matches, it rests, as any answer rests it, if the
-  owner answered or said Not yet to ANY ask on it since the withdrawn one was put on — in whichever order the answer
-  and the withdrawal came — and otherwise goes back to the turn the ask woke it out of (the owner's, with the question
-  it had, or the park, rest or wait it was in). A thread that does not match stays as it is, in Needs you — the
-  daemon-opened task agenda too, once it is sealed (an owner's reply already rested it; a ferret's answer is in front
-  of them): a
-  leftover question the owner can read costs nothing, a ferret's answer hidden behind a "waiting on ferret" costs the
-  answer. A thread from before the seal (none is stored) is never moved, and the daemon-opened task agenda from before
-  it keeps the older rule (a conversation line, or an owner's answer on it, is talk, and it rests). The stage the ask moved the
-  agenda to is not undone: the stage is a log of what changed.
-- **It buzzes once**, when the ask is put on. An agenda is left out of a stop's push only while its sole open items are
-  task asks; a question the ferret asks on the same agenda is counted ([notifications.md](notifications.md)).
-- **Not needed.** The owner's Not needed on the task's own agenda (`card-agenda:`, or a converted gate item) means they
-  have seen the ask and want it left: it counts as asked. On any other thread that carries the ask it means "drop this
-  thread", so the ask is put on the next carrier, or on a new task agenda.
-- **An older app** reads `gateAttached`: the daemon mirrors the FIRST open task ask's gate there on every write, so an
-  app that predates task asks still draws Done / Not good on the agenda, and answers it with `gate: true` and no
-  `cardAsk`. Such an answer is to the ask the mirror shows. The app sends `cardAsk` from this version on, naming the ask it
-  drew; one that does not is guarded by the daemon: while an ask on that agenda was answered with the same receipt (the
-  choice, words and files) in the last two minutes, a no-`cardAsk` answer is never applied to another ask, whenever
-  that ask was put on — it is refused `409 gate_moved_on`. The same goes for any no-`cardAsk` answer in the two minutes
-  after the shown ask took another one's place or went (answered or withdrawn elsewhere; the item's
-  `gateAttachedChangedAt`, kept when a new ask appears after it, never set on an agenda that was never mirrored): the
-  screen that sent it may still draw the first. The refusal says to
-  answer again in two minutes. When several asks were answered in that time, the repeat is read against the one whose
-  receipt it matches, else the latest. With no ask left to show, an exact repeat of that answer
-  comes back unchanged, on an open or a closed agenda, so a retry after a lost response succeeds. A
-  daemon that puts task asks lists `agenda.card-asks.1` on `GET /v1/health`; an older one raised standalone gate items
-  (`gate`, deprecated), which no daemon raises any more.
-- **The migration** is read-time, total and idempotent, like the channel's: a thread's bare `gateAttached` becomes its
-  open task ask (a "Not yet" in its history becomes `notYet`); an open gate item whose task has an open thread here puts
-  its ask on that thread and closes, its note naming the thread (the thread takes the gate item's place in Needs you if
-  only the gate item was there); a gate item whose task ask cannot be read stays as it is, and a plain answer to it is
-  refused (it would close the item without moving the task); any other open gate item BECOMES its task's agenda in place — the same id, history,
-  snooze and turn — its gate now its task ask, raised on its ferret's behalf. Closed items stay as they were, so an
-  answered gate keeps its receipt and a replay still finds it. A thread carries asks only when the engine would let it
-  (`canCarryCardAsk`, one predicate for both: not an input, confirm, plan, 2FA, phone-approval or sign-in item).
-
-  **GAP: one ledger.** The migration folds a gate item and a thread only inside one home's ledger. A task that changed
-  hands can keep two agendas, the converted gate item and a thread on another home, until one is closed.
+There is no gate ask any more: no `gate:<task>:<lane>:<entry>` reference, no Done / Not good answer, no lane-proposal ask and
+no `gateAttached` mirror. A machine whose board state still holds one wipes it ([board.md](board.md#gaps-and-work-in-flight)).
 
 ## One ask per thing
 
@@ -851,7 +879,7 @@ answer moves a task. So the grammars the daemon writes `sourceRef` in — `lanes
   the daemon's `task` source too — so a question naming either moves no item, routes no words to a ferret, and, raised
   and closed first, suppresses no real item. The harness settles only its own `question:` and `prompt:` items (and a
   question raised before the namespace that carries no other producer's mark): an input or secret item, a phone
-  approval, a 2FA seed, a login recipe or a task plan — all `question` items too — is never closed by a console
+  approval, a 2FA seed, or a login recipe — all `question` items too — is never closed by a console
   prompt coming and going.
 - **A carried `question:<tool id>` item is answered like the ferret's own item.** A v4 home brings the daemon's question
   form item along; 5.0's questions are `ask:question:…` obligations, so nothing acts on a carried one's answer. The
@@ -1002,7 +1030,7 @@ a standing escalation is never cleared as "recovered" for sitting on a board tha
 about a ferret whose own board could not be read is neither judged nor cleared.
 
 **Hands-on items stay on the sub-ferret** because only that session can consume the answer: a request with `input`,
-`phoneApproval`, `copyPlan`, `taskPlan`, `signInRuleSuggestion`, `signInRuleSuspended` (on an existing item), `twoFactorSeed` or `confirms`, and any raise with
+`phoneApproval`, `signInRuleSuggestion`, `signInRuleSuspended` (on an existing item), `twoFactorSeed` or `confirms`, and any raise with
 the cause `harness-prompt`, `input-request`, `phone-approval`, `secure-copy` or `login-recipe`. A password, a code or an
 approval the daemon asks for is the only thing that reaches the owner from a sub-ferret.
 

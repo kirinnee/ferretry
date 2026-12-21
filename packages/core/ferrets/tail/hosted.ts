@@ -9,19 +9,24 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import type { BusPayload, BusRequestId, HostedProgramFactory } from '@ferretry/kernel/contract/bus';
+import type { BusPayload, BusRequestId, HostedHandler, HostedProgramFactory } from '@ferretry/kernel/contract/bus';
 import { openLocalWorkerDb, SELF_CALLER } from '@ferretry/kernel/worker-db';
 import { TAIL_LOG_SCHEMA } from '../daemon/lib/tail-log/schema.ts';
 import { LAUNCH_LEDGER_FILE, LAUNCH_SCHEMA, launchLedger } from './adapters/launch-ledger.ts';
 import { nodeTranscriptFiles } from './adapters/transcript-files.ts';
-import { withStarts } from './lib/linked.ts';
+import { runnerOf, withStarts } from './lib/linked.ts';
 import { createMaskSupply, type MaskTransport } from './lib/remote-masker.ts';
 import { withOffer } from './lib/offer.ts';
+import { createRowsClient } from './lib/rows-client.ts';
 import { createStarts } from './lib/starts.ts';
 import { createTailProcess } from './lib/process.ts';
 import { transcriptRootsOf } from './lib/roots.ts';
 import { TAIL_MASK_DEADLINE_MS, TAIL_STATE_FILE } from './lib/names.ts';
 import type { TailHost } from './lib/host.ts';
+import { mergeTailServices } from './lib/services.ts';
+
+/** The reader's thread (`daemon/workers/tail-rows.worker.ts`, declared in the Ferrets manifest so the binary embeds it). */
+const ROWS_WORKER_URL = new URL('../daemon/workers/tail-rows.worker.ts', import.meta.url);
 
 const program: HostedProgramFactory = {
   word: 'tails',
@@ -68,11 +73,25 @@ const program: HostedProgramFactory = {
     };
     // One masker per ferret, so each request names whose secrets apply; they share one transport and one readiness.
     const masks = createMaskSupply({ transport, clock: context.clock });
+    const files = nodeTranscriptFiles({ roots: transcriptRootsOf(context.environment.ROOTS) });
+    // One thread for every ferret's database, started with the first one that needs it. A host with no worker threads (a test) reads
+    // no database: a ferret whose tail file is one is refused.
+    const rows =
+      context.workers === undefined
+        ? undefined
+        : createRowsClient({
+            workers: context.workers,
+            url: ROWS_WORKER_URL,
+            files,
+            clock: context.clock,
+            warn: context.say,
+          });
     const host: TailHost = createTailProcess({
+      ...(rows === undefined ? {} : { rows: rows.source }),
       db,
       clock: context.clock,
       boot: randomUUID(),
-      files: nodeTranscriptFiles({ roots: transcriptRootsOf(context.environment.ROOTS) }),
+      files,
       halves: context.halves as never,
       masker: masks,
       emit: event => context.announce('tails.registers', event as unknown as BusPayload),
@@ -87,7 +106,7 @@ const program: HostedProgramFactory = {
       },
     });
     const offered = withOffer(host, context.offer);
-    // Only on a linked machine. There is no runner yet, so a start that consent allows is answered `not-available`.
+    // Only on a linked machine. Where the machine cannot run ferrets, a start that consent allows is `not-available`.
     const linked =
       consent === undefined || ledger === undefined
         ? undefined
@@ -95,6 +114,7 @@ const program: HostedProgramFactory = {
             starts: createStarts({
               ledger: launchLedger(ledger.value, SELF_CALLER),
               folder: consent.folder,
+              ...(context.ferrets === undefined ? {} : { runner: runnerOf(context.ferrets) }),
               signedIn: async harness =>
                 (await context.offer?.())?.logins.some(login => login.harness === harness && login.signedIn) === true,
               digest: text => createHash('sha256').update(text, 'utf8').digest('hex'),
@@ -106,21 +126,36 @@ const program: HostedProgramFactory = {
             say: context.say,
           });
     const served = linked ?? offered;
+    // Other plugins' services (the MCP wrappers) answer beside the tails; neither one's failure stops the other.
+    const services = mergeTailServices({
+      halves: context.halves,
+      context,
+      taken: new Set([...Object.keys(served.methods), ...Object.keys(served.handlers)]),
+    });
     return {
-      methods: served.methods,
-      handlers: served.handlers as never,
+      methods: { ...services.methods, ...served.methods },
+      handlers: { ...services.handlers, ...(served.handlers as unknown as Record<string, HostedHandler>) },
       sources: host.sources as never,
+      // A tails start failure ends the process (the supervisor starts it again); a service fails alone, said once.
       start: () => {
         linked?.start();
         host.start();
         void masks.probe();
+        services.start();
       },
+      // Both at once: a service whose stop is slow never holds up the tails' flush (its own wait is bounded).
       stop: async () => {
         linked?.stop();
-        masks.stop();
-        await host.stop();
-        ledger?.value.close();
-        db.close();
+        await Promise.all([
+          services.stop(),
+          (async () => {
+            masks.stop();
+            await host.stop();
+            await rows?.stop();
+            ledger?.value.close();
+            db.close();
+          })(),
+        ]);
       },
     };
   },

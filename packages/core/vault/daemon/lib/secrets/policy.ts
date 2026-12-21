@@ -16,6 +16,7 @@ import {
   secretReferencePattern,
   secretReferencesIn,
 } from '../../../contract/index.ts';
+import type { SecretLookup } from './resolve.ts';
 import { UnknownSecretError } from './types.ts';
 
 /** Where a configured recipe lives, spelled the way an operator would go and find it. */
@@ -44,7 +45,7 @@ export function configuredReferences(
  * configuration wants the whole list, and reporting one at a time turns one mistake into four
  * round trips.
  */
-export function expandSecretReferences(value: string, values: ReadonlyMap<SecretName, string>): string {
+export function expandSecretReferences(value: string, values: SecretLookup): string {
   const missing: SecretName[] = [];
   const expanded = value.replace(secretReferencePattern(), (_match, name: string) => {
     const resolved = values.get(name);
@@ -67,7 +68,7 @@ export function expandSecretReferences(value: string, values: ReadonlyMap<Secret
  */
 export function launchEnvironment(
   env: Readonly<Record<string, string>>,
-  values: ReadonlyMap<SecretName, string>,
+  values: SecretLookup,
 ):
   | { readonly ok: true; readonly value: Readonly<Record<string, string>> }
   | { readonly ok: false; readonly unknown: readonly SecretName[] } {
@@ -106,7 +107,7 @@ export function launchEnvironment(
 export function resolveChildEnvironment(
   named: readonly SecretName[],
   configured: Readonly<Record<string, string>>,
-  values: ReadonlyMap<SecretName, string>,
+  values: SecretLookup,
 ): Readonly<Record<string, string>> {
   const missing = named.filter(name => !values.has(name));
   if (missing.length > 0) throw new UnknownSecretError(missing);

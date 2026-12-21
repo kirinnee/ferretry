@@ -40,3 +40,7 @@ export function scratchEligibility(input: ScratchEligibilityInput): ScratchEligi
     return { eligible: false, reason: 'a file in the folder changed inside the wait' };
   return { eligible: true };
 }
+
+/** A candidate below Core's quarantine is Core-owned, even when its own children contain no marker. */
+export const quarantinedScratchPath = (folder: string): boolean =>
+  folder.split('/').some(part => part.toLowerCase().startsWith('.fy-remove-'));

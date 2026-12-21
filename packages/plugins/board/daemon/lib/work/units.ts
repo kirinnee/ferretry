@@ -28,7 +28,7 @@
  * Every function is total and deterministic: ties break by task id, so two reads of one board answer the same.
  */
 import { normaliseClaim } from '../board/clash-queue.ts';
-import { BoardIndex, dependencyStatus, type LaneSets } from '../board/graph.ts';
+import { BoardIndex, dependencyStatus } from '../board/graph.ts';
 import { recordedHolds } from './holds.ts';
 import type { BoardProjectId, CardStage, Task, TaskId } from '../../../contract/index.ts';
 import { type WorkUnit, type WorkUnitLink, workUnitIdOf } from '../../../contract/work-units.ts';
@@ -61,12 +61,10 @@ export interface UnitTask {
 }
 
 /** Every task of the units read is Work, so a wait's status needs no lane set: a legacy blocker with none reads as not done. */
-const NO_LANES: LaneSets = new Map();
-
 /** The tasks a task is still waiting on by the live status of each wait (open, or dangling and so never freed), this machine's only. */
 const openWaitsOf = (task: Task, index: BoardIndex): readonly TaskId[] =>
   task.dependsOn
-    .filter(dependency => index.isLocal(dependency.task) && dependencyStatus(dependency, index, NO_LANES) !== 'freed')
+    .filter(dependency => index.isLocal(dependency.task) && dependencyStatus(dependency, index) !== 'freed')
     .map(dependency => dependency.task.id);
 
 /**

@@ -3,6 +3,7 @@ import {
   type AccountDefaultScope,
   accountDefaultScopeWords,
   type AccountSummary,
+  GeneratePasswordRequestSchema,
   LOGIN_LABEL_MAX_LENGTH,
   LOGIN_USERNAME_MAX_LENGTH,
   LoginMatchSchema,
@@ -48,6 +49,16 @@ export interface AccountEditOptions {
   readonly username?: string | false | undefined;
   /** `--password`: prompt for a new one. */
   readonly password?: boolean | undefined;
+}
+
+/** `fy account password generate`. No flag: 24 random characters. */
+export interface AccountGenerateOptions extends AccountYesOptions {
+  readonly words?: boolean | undefined;
+  readonly pin?: boolean | undefined;
+  readonly length?: string | undefined;
+  readonly separator?: string | undefined;
+  readonly maxlength?: string | undefined;
+  readonly rules?: string | undefined;
 }
 
 export interface AccountHintOptions {
@@ -148,6 +159,39 @@ export class AccountController {
     const from = accountHandle(id);
     const saved = await this.ports.gateway.renameAccount(from, accountHandle(to));
     this.ports.out.success(`Renamed ${from} to ${saved.id}. Its sign-ins, 2FA keys and defaults follow it.`);
+  }
+
+  /** The daemon makes the password; this prints how long it is and nothing else. */
+  async generate(id: string, options: AccountGenerateOptions): Promise<void> {
+    const handle = accountHandle(id);
+    if (options.words === true && options.pin === true) throw new Error('pick one style: --words or --pin');
+    const account = await this.#account(handle);
+    const number = (flag: string, text: string | undefined): number | undefined => {
+      if (text === undefined) return undefined;
+      if (!/^\d{1,4}$/u.test(text)) throw new Error(`${flag} is a whole number`);
+      return Number(text);
+    };
+    const length = number('--length', options.length);
+    const maxlength = number('--maxlength', options.maxlength);
+    const body = GeneratePasswordRequestSchema.parse({
+      style: options.words === true ? 'words' : options.pin === true ? 'pin' : 'random',
+      ...(length === undefined ? {} : { length }),
+      ...(options.separator === undefined ? {} : { separator: options.separator }),
+      ...(maxlength === undefined ? {} : { maxlength }),
+      ...(options.rules === undefined ? {} : { rules: options.rules }),
+    });
+    if (
+      account.fields.password &&
+      !(await this.#confirmed(
+        options,
+        `Replace the current password of ${handle}? The old one stays in history. Type yes: `,
+      ))
+    )
+      return void this.ports.out.success(`Kept the password of ${handle}.`);
+    const made = await this.ports.gateway.generatePassword(handle, body);
+    this.ports.out.success(
+      `New password made and saved for ${handle} (${String(made.length)} ${made.style === 'pin' ? 'digits' : 'characters'}${made.ruleApplied ? ', shaped by the site rules' : ''}).${made.keptOld ? ' The old one is kept in history.' : ''}`,
+    );
   }
 
   async remove(id: string, options: AccountYesOptions): Promise<void> {

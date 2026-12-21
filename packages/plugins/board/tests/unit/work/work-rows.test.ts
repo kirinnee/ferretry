@@ -6,22 +6,22 @@ import { TOPIC, workTask } from '../../support/work.ts';
 import { workSpecOf } from '../../../contract/index.ts';
 
 const local = () => true;
-const row = (task: Task, category: Parameters<typeof cardRow>[1] = 'backlog') => cardRow(task, category, local);
+const row = (task: Task) => cardRow(task, local);
 const eventsOf = (task: Task) => task.history.map(event => JSON.stringify(event));
 
 describe('the row of a Work task', () => {
   test('writes the stage and the lane derived from it, with the lane category', () => {
-    const doing = row(workTask({ stage: 'work' }, { assignee: 'helper', laneId: 'todo' }), 'backlog');
+    const doing = row(workTask({ stage: 'work' }, { assignee: 'helper', laneId: 'new' }));
     expect([doing.stage, doing.lane, doing.category, doing.closed_at]).toEqual(['work', 'doing', 'active', null]);
   });
 
   test('a finished stage is in a closed lane and gets a closed time', () => {
-    const done = row(workTask({ stage: 'failed' }), 'backlog');
+    const done = row(workTask({ stage: 'failed' }));
     expect([done.lane, done.category, done.closed_at === null]).toEqual(['done', 'closed', false]);
   });
 
   test('writes the derived lane into the body too, so the two never disagree', () => {
-    const task = workTask({ stage: 'parked' }, { laneId: 'todo' });
+    const task = workTask({ stage: 'parked' }, { laneId: 'new' });
     const stored = JSON.parse(row(task).body) as { laneId: string; work: { stage: string } };
     expect([stored.laneId, stored.work.stage]).toEqual(['parked', 'parked']);
   });
@@ -46,34 +46,12 @@ describe('the row of a Work task', () => {
   });
 });
 
-describe('the row of a task from before the block', () => {
-  test('keeps its own lane and category, and has no stage or topic', () => {
-    const unmarked = row(boardTask({ laneId: 'plan' }), 'active');
-    expect([unmarked.lane, unmarked.category, unmarked.stage, unmarked.topic]).toEqual(['plan', 'active', null, null]);
-  });
-
-  test('keeps its body exactly: no work key, no changed lane', () => {
-    const task = boardTask({ laneId: 'plan' });
-    const stored = JSON.parse(row(task, 'active').body) as Record<string, unknown>;
-    expect('work' in stored).toBe(false);
-    expect(stored.laneId).toBe('plan');
-  });
-});
-
 describe('joining a stored body', () => {
-  test('a body written before the work block existed reads as a task with none', () => {
-    const task = boardTask();
-    const body = JSON.stringify((({ history: _h, facts: _f, ...rest }) => rest)(task));
-    const joined = joinTask(task.id, body, eventsOf(task));
-    expect(joined.ok).toBe(true);
-    if (joined.ok) expect(joined.task.work).toBeUndefined();
-  });
-
   test('a Work task survives the round trip through its row', () => {
     const task = CardSchema.parse(
       workTask(
         { stage: 'spec', topic: TOPIC, spec: workSpecOf({ version: 1, markdown: '## Goal\nx' }) },
-        { laneId: 'todo' },
+        { laneId: 'new' },
       ),
     );
     const joined = joinTask(task.id, row(task).body, eventsOf(task));

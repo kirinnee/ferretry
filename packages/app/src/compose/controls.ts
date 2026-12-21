@@ -13,8 +13,10 @@
  *   - `density` absent means `null`, not a written default,
  *     so the first-load pointer policy stays free to choose compact on a phone
  *     and full on a desktop.
- *   - `chatWidth` absent means `'readable'` (Compact, 720px), the session redesign's
- *     default; a stored choice is kept. Every later field follows the same rule:
+ *   - `chatWidth` absent means `'full'` (the whole pane: no side margin, owner 21 Dec "the margin/padding without the
+ *     side panel isn't needed"); only a CHOSEN narrower width is written, under its own key `conversationWidth` (a Full is
+ *     dropped on write, so the default can move again without pinning anyone), and a stored `chatWidth` — the old
+ *     default every saved record carries — is ignored (5.0 keeps no back-compat). Every later field follows the same rule:
  *     absent reads as the shipped default, so none of them needs a version bump.
  *   - An empty `projectScope` is NO scope, not a folder named nothing.
  *   - A patch that changes nothing writes nothing and notifies nobody.
@@ -70,6 +72,12 @@ export const DEFAULT_SUGGESTION_KEYS: SuggestionKeys = 'ladder';
 
 /** Settings › Appearance › Motion. `system` follows prefers-reduced-motion; `reduced` always reduces. */
 export type MotionPreference = 'system' | 'reduced';
+
+/**
+ * Settings › Appearance › Background texture. `off` is the default for EVERY style: no style draws its grid, dots or lines behind a
+ * reading surface (owner, 2026-12-20: "grid background kinda annoying"). `on` shows the style's own pattern, faintly, on empty chrome only.
+ */
+export type TexturePreference = 'off' | 'on';
 
 /**
  * WHERE AN ORDINARY LINK OPENS — Settings › Appearance › "Open links in".
@@ -129,6 +137,8 @@ export interface DeviceControls {
   readonly composerPhoneEnterKey: ComposerEnterKeyPreference | null;
   /** Reduced motion: follow the operating system, or always reduce it on this device. */
   readonly motion: MotionPreference;
+  /** Whether the style's background pattern is drawn on empty chrome (never behind reading surfaces). */
+  readonly texture: TexturePreference;
   /** The Sessions bar's kind filter. null = never chosen on this device, so the bar opens on Mine. */
   readonly sessionsMode: ModeFilter | null;
   /**
@@ -183,10 +193,11 @@ export const DEFAULT_DEVICE_CONTROLS: DeviceControls = Object.freeze({
   density: null,
   groupNeedsYou: true,
   showStopped: false,
-  chatWidth: 'readable',
+  chatWidth: 'full',
   composerEnterKey: null,
   composerPhoneEnterKey: null,
   motion: 'system',
+  texture: 'off',
   sessionsMode: null,
   machineOrder: Object.freeze([]),
   wardenDaemon: null,
@@ -266,6 +277,25 @@ const readMachineOrder = (value: unknown): readonly string[] =>
     ? [...new Set(value.filter((id): id is string => typeof id === 'string' && id.trim() !== ''))]
     : DEFAULT_DEVICE_CONTROLS.machineOrder;
 
+/**
+ * The stored key for a CHOSEN conversation width. It is not `chatWidth`: before the unified-tabs change EVERY saved
+ * device record carried `chatWidth: 'readable'` (the old default, written whole by every save), so that key cannot tell
+ * a choice from a default. A new key reads only what a person picked after the change; the old key is ignored.
+ */
+const STORED_WIDTH_KEY = 'conversationWidth';
+
+/**
+ * What is written: the conversation width only when it is narrower than the default (a chosen width, never the default
+ * itself), under {@link STORED_WIDTH_KEY}; the in-memory `chatWidth` name never reaches storage.
+ */
+const toStored = (record: ControlsRecord): unknown => {
+  const { chatWidth, ...device } = record.device;
+  return {
+    ...record,
+    device: chatWidth === DEFAULT_DEVICE_CONTROLS.chatWidth ? device : { ...device, [STORED_WIDTH_KEY]: chatWidth },
+  };
+};
+
 const readDeviceControls = (value: unknown): DeviceControls => {
   const fields = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
   return {
@@ -279,8 +309,10 @@ const readDeviceControls = (value: unknown): DeviceControls => {
     groupNeedsYou: readFlag(fields.groupNeedsYou, DEFAULT_DEVICE_CONTROLS.groupNeedsYou),
     showStopped: readFlag(fields.showStopped, DEFAULT_DEVICE_CONTROLS.showStopped),
     chatWidth:
-      fields.chatWidth === 'full' || fields.chatWidth === 'balanced' || fields.chatWidth === 'readable'
-        ? fields.chatWidth
+      fields[STORED_WIDTH_KEY] === 'full' ||
+      fields[STORED_WIDTH_KEY] === 'balanced' ||
+      fields[STORED_WIDTH_KEY] === 'readable'
+        ? fields[STORED_WIDTH_KEY]
         : DEFAULT_DEVICE_CONTROLS.chatWidth,
     composerEnterKey:
       fields.composerEnterKey === 'send' || fields.composerEnterKey === 'newline' ? fields.composerEnterKey : null,
@@ -301,6 +333,7 @@ const readDeviceControls = (value: unknown): DeviceControls => {
         ? fields.composerPhoneEnterKey
         : null,
     motion: fields.motion === 'reduced' ? 'reduced' : 'system',
+    texture: fields.texture === 'on' ? 'on' : 'off',
     openLinksIn:
       fields.openLinksIn === 'panel' || fields.openLinksIn === 'computer'
         ? fields.openLinksIn
@@ -560,11 +593,11 @@ export class DaemonControlsStore {
   #save(record: ControlsRecord): boolean {
     if (!this.#storage) return false;
     try {
-      this.#storage.setItem(CONTROLS_KEY, JSON.stringify(record));
+      this.#storage.setItem(CONTROLS_KEY, JSON.stringify(toStored(record)));
       return true;
     } catch {
       try {
-        this.#storage.setItem(CONTROLS_KEY, JSON.stringify(evictDaemonScopes(record, RETRY_DAEMON_SCOPES)));
+        this.#storage.setItem(CONTROLS_KEY, JSON.stringify(toStored(evictDaemonScopes(record, RETRY_DAEMON_SCOPES))));
         return true;
       } catch {
         return false;

@@ -75,6 +75,13 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
   const connectProvided = useAppHook(daemon, PROJECTS_CONNECT_ACCOUNT_HOOK);
   const connectAccount = isProjectsConnectAccount(connectProvided) ? connectProvided : undefined;
   const saved = useProjectSettings(client, project.id);
+  // Bumped when copied settings were applied: the domain panels read their files again without being remounted.
+  const [appliedCopies, setAppliedCopies] = useState(0);
+  const reloadSaved = saved.reload;
+  const onCopiedApplied = useCallback(() => {
+    reloadSaved();
+    setAppliedCopies(known => known + 1);
+  }, [reloadSaved]);
   const toggle = (id: string) => () => setOpenId(known => (known === id ? null : id));
   const loopsOffered = usePluginOffered(daemon, DOMAIN_FILES.loops.plugin);
   const toolsOffered = usePluginOffered(daemon, DOMAIN_FILES.tools.plugin);
@@ -234,7 +241,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
           className="m-0 text-ui text-muted"
         />
       </div>
-      <ProposalCard client={client} projectId={project.id} onApplied={saved.reload} />
+      <ProposalCard client={client} projectId={project.id} onApplied={onCopiedApplied} />
       <div className="grid min-w-0 content-start gap-panel lg:grid-cols-2" data-settings-sections="">
         <div className="grid min-w-0 content-start gap-panel">
           {panel(
@@ -373,21 +380,27 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
               'loops',
               DOMAIN_FILES.loops.title,
               DOMAIN_FILES.loops.blurb,
-              <LoopsFilePanel client={client} projectId={project.id} />,
+              <LoopsFilePanel client={client} projectId={project.id} reloadKey={appliedCopies} />,
             )}
           {toolsOffered &&
             panel(
               'tools',
               DOMAIN_FILES.tools.title,
               DOMAIN_FILES.tools.blurb,
-              <ToolsFilePanel client={client} projectId={project.id} />,
+              <ToolsFilePanel client={client} projectId={project.id} reloadKey={appliedCopies} />,
             )}
           {pullsOffered &&
             panel(
               'pulls',
               DOMAIN_FILES.pulls.title,
               DOMAIN_FILES.pulls.blurb,
-              <PullsFilePanel client={client} daemon={daemon} projectId={project.id} onNavigate={onNavigate} />,
+              <PullsFilePanel
+                client={client}
+                daemon={daemon}
+                projectId={project.id}
+                onNavigate={onNavigate}
+                reloadKey={appliedCopies}
+              />,
             )}
           {boardOffered &&
             panel(

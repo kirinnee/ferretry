@@ -16,6 +16,8 @@ import { isConversationId } from '../../lib/harness/claude-path.ts';
 import { claudeRun, claudeTokenLogin, startClaudeRun } from '../../lib/harness/run.ts';
 import { HarnessUpdateRefusal } from '../../lib/update/service.ts';
 import { type ClaudeCore, claudeHome, type Serves } from './core.ts';
+import { resumableAs } from './account.ts';
+import { forgetTranscriptBinding } from './transcript.ts';
 import { prepareHomeFrom } from './home.ts';
 import { launchInputs, recordLaunchSettings } from './launch-settings.ts';
 
@@ -44,16 +46,30 @@ export const lifecyclePart = (
     if (!found.found) return err('unavailable');
     // ONE read of the configuration per launch: the home, the argv and the record all describe the same settings, so a
     // reload between them cannot leave a record that differs from what the process runs on.
-    const inputs = await launchInputs(core, spec.runtime);
+    const inputs = await launchInputs(core, spec.runtime, spec.login);
     const tokenLogin = claudeTokenLogin(env);
     // Without /proc the pane would stop at its own check after the token reached it: refuse here, before anything is started.
     if (tokenLogin && !((await core.deps.hasProc?.()) ?? false)) return err('unavailable');
     await prepareHomeFrom(core, spec, { ...inputs, tokenLogin }, found.version);
-    const run = claudeRun({ spec, env, binary: found.binary, inputs, tokenLogin, conversation });
+    // A resume on another Claude account (a move, or a runtime switched to another login) resumes a copy that account owns,
+    // or is refused here: Claude Code would stop at "This session belongs to another account". Nothing is started yet.
+    const resumed =
+      conversation.kind === 'resume'
+        ? { kind: 'resume' as const, ...(await resumableAs(core, spec, conversation.id)) }
+        : conversation;
+    const run = claudeRun({ spec, env, binary: found.binary, inputs, tokenLogin, conversation: resumed });
     await recordLaunchSettings(core, spec.ferret, inputs);
-    return await startClaudeRun(claudeHome(core, spec.ferret), runner, spec.ferret, run, handle =>
-      core.deps.panes.remember(spec.ferret, handle),
+    const started = await startClaudeRun(
+      claudeHome(core, spec.ferret),
+      runner,
+      spec.ferret,
+      run,
+      handle => core.deps.panes.remember(spec.ferret, handle),
+      sentence => core.deps.warn?.(sentence),
     );
+    // The conversation this pane writes may be a copy under another id: its transcript is read at the NEW file from now on.
+    forgetTranscriptBinding(core, spec.ferret);
+    return started;
   }
 
   return {

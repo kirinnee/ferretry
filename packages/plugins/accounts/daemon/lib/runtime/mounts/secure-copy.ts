@@ -1,7 +1,5 @@
 import {
   type CopyMeta,
-  CopyPlanApproveSchema,
-  type CopyPlanList,
   PASTE_RULE_ERROR_CODES,
   PASTE_RULE_REFUSAL_WORDS,
   type PasteRule,
@@ -18,7 +16,6 @@ import {
   PasteRuleStageViewSchema,
   PasteRuleSettingsSchema,
   type PasteRuleSettingsView,
-  taskPlanLineOfCopyItem,
 } from '../../../../contract/routes/index.ts';
 import { parseBody } from '../../http/body.ts';
 import { ApiError, type ApiResponse, jsonResponse } from '@ferretry/kernel/contract';
@@ -31,15 +28,14 @@ import {
   type PasteRuleStages,
 } from '../../secure-copy/rule-stages.ts';
 import type { PasteRuleCaller, PasteRuleService } from '../../secure-copy/rules.ts';
-import type { TaskPlanService } from '../../task-plans/service.ts';
 import { freshSubject, ownerActorOf } from '../../http/grants.ts';
 import { refusedPageInput, refusedSecretWrite, spentSecretWrite } from '../../http/grants.ts';
-import { taskPlanAnswered } from './task-plans.ts';
+import { SecureCopyError } from '../../secure-copy/errors.ts';
 import { STEP_UP_ACTS, STEP_UP_REQUIRED_CODE, type StepUpRequiredBody } from '@ferretry/core-gate/contract';
 
 /**
  * THE OWNER'S ROUTES FOR SECURE COPY (docs/secure-copy.md): the copies a session holds (descriptions only), the
- * rules that approve pastes in advance, and the plans ferrets asked about.
+ * rules that approve pastes in advance.
  *
  * ## MAKING A PASTE RULE: A PASSKEY BOUND TO THAT ONE RULE (owner decision !A244)
  *
@@ -52,7 +48,7 @@ import { STEP_UP_ACTS, STEP_UP_REQUIRED_CODE, type StepUpRequiredBody } from '@f
  * ## OWNER ONLY, TWICE
  *
  * An agent caller (`peer:`, `warden:`) is refused before a body is read, and the services refuse again. Adding a
- * rule or approving a plan LOOSENS what agents may do unasked, so those demand `terminal.configure`, and a rule's commit
+ * rule LOOSENS what agents may do unasked, so those demand `terminal.configure`, and a rule's commit
  * a passkey bound to it (below). Removing a rule only narrows, so it demands
  * `terminal.use`. No route returns a copy's value: the copies list is {@link CopyMeta}, and no schema here has a
  * field for one.
@@ -79,11 +75,28 @@ function stageParam(context: RouteContext): PasteRuleStageId {
   return parsed.data;
 }
 
-/** A stage that is not waiting, as one sentence; anything else is the plans' and rules' own answer. */
+const STATUS: Readonly<Record<SecureCopyError['code'], number>> = {
+  bad_request: 400,
+  not_found: 404,
+  conflict: 409,
+  forbidden: 403,
+  capacity: 429,
+  unavailable: 503,
+  upstream_failed: 502,
+  taken_over: 409,
+};
+
+/** A refusal of the service, in the person's words and a code to branch on. */
+function copyAnswered(error: unknown): never {
+  if (error instanceof SecureCopyError) throw new ApiError(STATUS[error.code], error.message, error.code);
+  throw error;
+}
+
+/** A stage that is not waiting, as one sentence; anything else is the rules' own answer. */
 function stageAnswered(error: unknown): never {
   if (error instanceof PasteRuleStageGone) throw new ApiError(404, error.message, error.code);
   if (error instanceof PasteRuleStagesFull) throw new ApiError(409, error.message, error.code);
-  return taskPlanAnswered(error);
+  return copyAnswered(error);
 }
 
 /** What a rule's destination demands beyond `terminal.configure`: a write into the secret store, or into a page. */
@@ -155,7 +168,6 @@ const stageProofDemand = (act: typeof STEP_UP_ACTS.approvePasteRule | typeof STE
 export function secureCopyRoutes(
   copies: CopyListing,
   rules: PasteRuleService,
-  plans: TaskPlanService,
   stages: PasteRuleStages,
   homes?: RuleProgramHomes,
 ): readonly MountedRoute[] {
@@ -203,7 +215,7 @@ export function secureCopyRoutes(
             PASTE_RULE_REFUSAL_WORDS.profile_targets_passkey_needed,
             PASTE_RULE_ERROR_CODES.profileTargetsPasskeyNeeded,
           );
-        return jsonResponse(await rules.changeSettings(caller, settings).catch(taskPlanAnswered));
+        return jsonResponse(await rules.changeSettings(caller, settings).catch(copyAnswered));
       },
     },
     {
@@ -366,45 +378,8 @@ export function secureCopyRoutes(
       path: '/v1/copy-rules/:ruleId',
       handle: async context => {
         const caller = ruleOwner(context);
-        await rules.revoke(caller, param(context, 'ruleId', ID)).catch(taskPlanAnswered);
+        await rules.revoke(caller, param(context, 'ruleId', ID)).catch(copyAnswered);
         return jsonResponse({ removed: true });
-      },
-    },
-    {
-      method: 'GET',
-      path: '/v1/copy-plans',
-      handle: async context => {
-        // The task plans waiting with paste lines, as paste plans: their paste lines only, numbered as items.
-        const body: CopyPlanList = { plans: [...plans.copyPlans(ruleOwner(context))] };
-        return jsonResponse(body);
-      },
-    },
-    {
-      method: 'POST',
-      path: '/v1/ferrets/:ferretId/copy-plans/:planId/approve',
-      handle: async context => {
-        const caller = ruleOwner(context);
-        const body = await parseBody(context.request, CopyPlanApproveSchema);
-        const sessionId = param(context, 'ferretId', SESSION);
-        const planId = param(context, 'planId', ID);
-        // An item is a PASTE ITEM number, read back into its plan line, never a line number: item 0 is never line 0.
-        const plan = plans.copyPlans(caller, sessionId).some(candidate => candidate.id === planId)
-          ? plans.get(caller, sessionId, planId)
-          : undefined;
-        const into = (kind: string) =>
-          body.items.some(index => {
-            const line = plan === undefined ? undefined : plan.lines[taskPlanLineOfCopyItem(plan, index) ?? -1];
-            return line?.kind === 'paste' && line.to.kind === kind;
-          });
-        const refused =
-          (into('secret') ? refusedSecretWrite(context, 'approve pastes into the secret store') : undefined) ??
-          (into('browser') ? refusedPageInput(context, 'approve pastes into a page') : undefined);
-        if (refused !== undefined) return refused;
-        // Only a decline is answered here now: allowing a paste needs the plan's bound passkey (owner ruling on !A244),
-        // so a tick is refused `409 needs_passkey` and nothing is written.
-        return jsonResponse(
-          await plans.approveCopyItems(caller, sessionId, planId, body.items).catch(taskPlanAnswered),
-        );
       },
     },
   ];

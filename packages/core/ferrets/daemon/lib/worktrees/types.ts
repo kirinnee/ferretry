@@ -72,6 +72,12 @@ export interface WorktreeListEntry {
  * branch you already had", and it would have to refuse both or destroy both.
  */
 export interface ManagedWorktree {
+  readonly trash?: {
+    readonly phase: 'moving' | 'held' | 'restoring' | 'purging';
+    readonly trashedAt: string;
+    readonly head: string;
+    readonly identity: WorktreeRemovalIdentity;
+  };
   readonly origin?: 'managed' | 'adopted';
   readonly adoptionIdentity?: WorktreeAdoptionIdentity;
   readonly pendingMove?: { readonly destination: string; readonly identity: WorktreeAdoptionIdentity };
@@ -266,6 +272,8 @@ export interface WorktreeRemovalEvidence {
 }
 
 export interface CheckManagedWorktreeRemovalInput {
+  /** Only the automatic trash check may accept the fixed rebuildable ignored directories. */
+  readonly automaticTrash?: boolean;
   readonly reviewIdentity?: boolean;
   readonly managed: ManagedWorktree;
   readonly managedRoot: string;
@@ -292,6 +300,8 @@ export interface ManagedWorktreeInspection {
 }
 
 export interface RemoveManagedWorktreeInput extends CheckManagedWorktreeRemovalInput {
+  /** Quarantine and lock, then stop: never delete the checkout or its branch. */
+  readonly retainQuarantine?: boolean;
   readonly recordRemovalIdentity?: RecordRemovalIdentity;
   readonly expectedHead?: string;
   readonly expectedIdentity?: import('../../../contract/worktrees.ts').ReviewedWorktreeIdentity;

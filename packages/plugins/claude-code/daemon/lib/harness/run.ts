@@ -28,7 +28,8 @@ interface ClaudeRunInput {
   readonly binary: string;
   readonly inputs: LaunchSettingsInputs & { readonly channels?: boolean; readonly dangerousRmWaiver: boolean };
   readonly tokenLogin: boolean;
-  readonly conversation: { readonly kind: 'new' | 'resume'; readonly id: string };
+  /** `project`: the project folder Claude keys a resumed copy by when it is not the spelling of the launch folder. */
+  readonly conversation: { readonly kind: 'new' | 'resume'; readonly id: string; readonly project?: string };
 }
 
 interface ClaudeRun {
@@ -70,17 +71,24 @@ export function claudeRun({ spec, env, binary, inputs, tokenLogin, conversation 
     },
     channels,
     conversationId: conversation.id,
-    record: `${JSON.stringify({ format: 1, id: conversation.id, cwd: spec.folder })}\n`,
+    record: `${JSON.stringify({ format: 1, id: conversation.id, cwd: spec.folder, ...(conversation.project === undefined ? {} : { project: conversation.project }) })}\n`,
   };
 }
 
-/** Keeps the conversation's identity, checks the home once more, asks the runner and answers the channel confirm. */
+/** The title of Claude Code's channel confirm; the terminals runner owns the full screen (its own copy of this one line). */
+const DEV_CHANNELS_TITLE = 'WARNING: Loading development channels';
+
+/**
+ * Keeps the conversation's identity, checks the home once more, asks the runner and answers the channel confirm.
+ * `report` says one plain sentence when the confirm could not be answered, so a drift of Claude's text is seen.
+ */
 export async function startClaudeRun(
   home: RootHandle,
   runner: Runner,
   ferret: FerretId,
   run: ClaudeRun,
   started: (handle: RunnerHandle) => void,
+  report: (sentence: string) => void = () => undefined,
 ): Promise<Result<Started, StartRefusal>> {
   await home.writeText(fenced(home.resolve(HOME_FILES.conversation)), run.record);
   // Checked again immediately before the runner is asked: a folder made writable since the write is seen here.
@@ -91,7 +99,30 @@ export async function startClaudeRun(
   // Loading Ferretry's channel makes Claude Code ask "Loading development channels" on EVERY launch. Only a first turn's
   // delivery answered it, so a ferret started with no prompt (the app's New ferret) sat at that confirm and every
   // message sent to it was held behind it. It is answered here, before the start is reported, and nothing else is: any
-  // other dialog is left for a person. A pane that never shows it, or a runner that cannot look, changes nothing.
-  if (run.channels) await runner.answerDevChannels?.(running.value.handle, ferret).catch(() => undefined);
+  // other dialog is left for a person. A pane that never shows it, or a runner that cannot look, changes nothing to the
+  // start — but a failure, or the confirm still on screen unanswered, is REPORTED: the next drift of Claude's text must be seen.
+  if (run.channels) await answerChannelConfirm(runner, running.value.handle, ferret, report);
   return ok({ running: running.value, harnessConversation: run.conversationId });
+}
+
+/** The one best-effort answer, with its two failures said aloud: a pane that could not be read, and a confirm left standing. */
+async function answerChannelConfirm(
+  runner: Runner,
+  handle: RunnerHandle,
+  ferret: FerretId,
+  report: (sentence: string) => void,
+): Promise<void> {
+  if (runner.answerDevChannels === undefined) return;
+  try {
+    if ((await runner.answerDevChannels(handle, ferret)) !== 'absent') return;
+    const screen = (await runner.lastScreen?.(handle, ferret)) ?? '';
+    if (screen.includes(DEV_CHANNELS_TITLE))
+      report(
+        `Claude's development-channels confirm is on screen for ${ferret} but was not answered: its text is not one Ferretry knows`,
+      );
+  } catch (error) {
+    report(
+      `Ferretry could not answer Claude's development-channels confirm for ${ferret}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
 }

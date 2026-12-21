@@ -1,9 +1,6 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from 'bun:test';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { carriedCardIds, run } from '../../src/verify-cards.ts';
+import { join } from 'node:path';
 import { advance, baselineArgs, makeSandbox, type Sandbox } from './migrate-harness.ts';
 
 setDefaultTimeout(60_000);
@@ -754,37 +751,6 @@ describe('verify: the Claude connector (Claude stays signed in)', () => {
   });
 });
 
-/** A card the Board can read (the schema the converter writes with). */
-const card = (id: string) => ({
-  format: 1,
-  id,
-  machineId: 'm1',
-  projectId: '00000000-0000-4000-8000-000000000001',
-  laneId: 'backlog',
-  kind: 'chore',
-  title: 'T',
-  summary: '',
-  ask: { text: 'x', source: 's' },
-  clarifications: [],
-  premise: '',
-  context: '',
-  terms: [],
-  brief: '',
-  owner: 'f1',
-  assignee: null,
-  parent: null,
-  dependsOn: [],
-  blocked: null,
-  dropped: null,
-  workflow: 'quick',
-  links: { prs: [], branch: null, commits: [], docs: [] },
-  files: [],
-  order: null,
-  createdAt: '2026-11-01T00:00:00.000Z',
-  createdBy: { kind: 'owner' },
-  history: [{ seq: 1, type: 'created', at: '2026-11-01T00:00:00.000Z', actor: { kind: 'owner' }, laneId: 'backlog' }],
-});
-
 describe('verify: Board and Agenda are off in 5.0 (fy board exits 69), so the carried data is counted', () => {
   let sb: Sandbox;
   beforeEach(async () => {
@@ -810,24 +776,15 @@ describe('verify: Board and Agenda are off in 5.0 (fy board exits 69), so the ca
   const backup = async (): Promise<string> => /^B=(.*)$/mu.exec(await sb.notesText())?.[1] ?? '';
 
   const carry = async (options: {
-    cards: readonly string[];
     v4Items: readonly string[];
     v5Items: readonly string[];
     /** The v4 file name each folder keeps its ledger under (`attention.json` before the agenda rename). */
     v4Name?: string;
     /** The v4 folder holding the ledger: a ferret's session, or the machine agenda. */
     v4Dir?: readonly string[];
-    /** What each carried card file holds: a real card by default. */
-    cardBody?: (id: string) => unknown;
   }) => {
     const b = await backup();
     const ledger = (ids: readonly string[]) => JSON.stringify({ entries: ids.map(id => ({ item: { id } })) });
-    await mkdir(join(sb.v4home, 'state', 'board', 'cards'), { recursive: true });
-    for (const id of options.cards)
-      await writeFile(
-        join(sb.v4home, 'state', 'board', 'cards', `${id}.json`),
-        JSON.stringify((options.cardBody ?? card)(id)),
-      );
     const dir = join(b, ...(options.v4Dir ?? ['state', 'sessions', 'f1']));
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, options.v4Name ?? 'agenda.json'), ledger(options.v4Items));
@@ -835,29 +792,28 @@ describe('verify: Board and Agenda are off in 5.0 (fy board exits 69), so the ca
     await writeFile(join(sb.v4home, 'state', 'asks', 'ferrets', 'f1', 'agenda.json'), ledger(options.v5Items));
   };
 
-  test('exit 69 from fy board is not a FAIL: the cards are counted, the agenda is said plainly to be not carried', async () => {
+  test('exit 69 from fy board is not a FAIL: the cards and the agenda are said plainly to be not carried', async () => {
     await boardOff();
-    await carry({ cards: ['C1'], v4Items: ['A1', 'A2'], v5Items: [] });
+    await carry({ v4Items: ['A1', 'A2'], v5Items: [] });
     const result = await sb.run('verify');
     expect(result.code, result.all).toBe(0);
     expect(result.out).toMatch(
-      /cards \(Board is off in 5\.0\)\s+OK\s+1 cards carried, same ids \(id-list hash [0-9a-f]{12}\)/,
+      /cards \(Board is off in 5\.0\)\s+OK\s+not carried: the board starts empty in 5\.0 \(1 cards stay in v4's home\)/,
     );
     expect(result.out).toMatch(
       /agenda items \(Agenda is off in 5\.0\)\s+OK\s+not carried: Asks start empty in 5\.0 \(2 items stay in v4's home\)/,
     );
     expect(result.out).toContain(
-      "Your 1 cards were kept. Your 2 agenda items were not: Asks start empty in 5.0 (they stay in v4's home). Board and Agenda are off in 5.0 for now; open questions from ferrets appear under Waiting on you.",
+      "Your 1 cards and 2 agenda items were not carried: the board and Asks start empty in 5.0 (they stay in v4's home). Board and Agenda are off in 5.0 for now; open questions from ferrets appear under Waiting on you.",
     );
     expect(result.out).not.toMatch(/board open .* FAIL/);
   });
 
-  test('a card that did not arrive is still a FAIL, and so is a v4 agenda item that DID land in the v5 home', async () => {
+  test('a v4 agenda item that DID land in the v5 home is a FAIL', async () => {
     await boardOff();
-    await carry({ cards: [], v4Items: ['A1', 'A2'], v5Items: ['A1'] });
+    await carry({ v4Items: ['A1', 'A2'], v5Items: ['A1'] });
     const result = await sb.run('verify');
     expect(result.code).toBe(1);
-    expect(result.out).toMatch(/cards \(Board is off in 5\.0\)\s+FAIL/);
     expect(result.out).toMatch(
       /agenda items \(Agenda is off in 5\.0\)\s+FAIL\s+1 v4 agenda items are in the v5 home, but 5\.0 carries none/,
     );
@@ -865,7 +821,7 @@ describe('verify: Board and Agenda are off in 5.0 (fy board exits 69), so the ca
 
   test('the closing by-eye list does not ask to open a card when Board is off', async () => {
     await boardOff();
-    await carry({ cards: ['C1'], v4Items: ['A1'], v5Items: [] });
+    await carry({ v4Items: ['A1'], v5Items: [] });
     const off = await sb.run('verify');
     expect(off.out).toContain('resume one stopped ferret, reload the app on a phone');
     expect(off.out).not.toContain('open one task');
@@ -873,14 +829,13 @@ describe('verify: Board and Agenda are off in 5.0 (fy board exits 69), so the ca
 
   test('a v4 ledger still named attention.json, and the machine agenda, are counted as left in v4', async () => {
     await boardOff();
-    await carry({ cards: ['C1'], v4Items: ['A1', 'A2'], v5Items: [], v4Name: 'attention.json' });
+    await carry({ v4Items: ['A1', 'A2'], v5Items: [], v4Name: 'attention.json' });
     const old = await sb.run('verify');
     expect(old.code, old.all).toBe(0);
     expect(old.out).toMatch(
       /agenda items \(Agenda is off in 5\.0\)\s+OK\s+not carried: .*\(2 items stay in v4's home\)/,
     );
     await carry({
-      cards: ['C1'],
       v4Items: ['M1'],
       v5Items: [],
       v4Name: 'attention.json',
@@ -894,7 +849,7 @@ describe('verify: Board and Agenda are off in 5.0 (fy board exits 69), so the ca
 
   test('with both names in one folder only agenda.json counts (v4 never read both)', async () => {
     await boardOff();
-    await carry({ cards: ['C1'], v4Items: ['A1'], v5Items: [] });
+    await carry({ v4Items: ['A1'], v5Items: [] });
     await writeFile(
       join(await backup(), 'state', 'sessions', 'f1', 'attention.json'),
       JSON.stringify({ entries: [{ item: { id: 'STALE' } }] }),
@@ -902,109 +857,5 @@ describe('verify: Board and Agenda are off in 5.0 (fy board exits 69), so the ca
     const both = await sb.run('verify');
     expect(both.code, both.all).toBe(0);
     expect(both.out).toMatch(/\(1 items stay in v4's home\)/);
-  });
-
-  test('MUST 2: a carried card that is only {"id": ...} is a FAIL naming the file, never "kept"', async () => {
-    await boardOff();
-    await carry({ cards: ['C1'], v4Items: ['A1'], v5Items: ['A1'], cardBody: id => ({ id }) });
-    const result = await sb.run('verify');
-    expect(result.code).toBe(1);
-    expect(result.out).toMatch(
-      /cards \(Board is off in 5\.0\)\s+FAIL\s+a carried card cannot be read: C1.json is not a task/,
-    );
-    expect(result.out).not.toContain('were kept');
-  });
-
-  describe('MUST (r2): the card check is judged by its EXIT STATUS, never by whether it wrote to stderr', () => {
-    /** Board off, a ZERO-card baseline, one invalid carried C1.json, and a card check that ends as `ending` says. */
-    const brokenHelper = async (ending: string) => {
-      await boardOff();
-      const base = join(dirname(sb.notes), `v4-baseline-${/^STAMP=(.*)$/mu.exec(await sb.notesText())?.[1] ?? ''}`);
-      for (const s of ['open', 'closed', 'dropped']) await writeFile(join(base, `board-${s}.json`), '{"cards":[]}');
-      await carry({ cards: ['C1'], v4Items: [], v5Items: [], cardBody: id => ({ id }) });
-      await sb.fake('bun', [
-        { match: 'src/verify-cards.ts*', run: ending },
-        { match: '--version', run: `cat "$D/bun.version"` },
-      ]);
-      return sb.run('verify');
-    };
-    const refused = (result: { code: number; out: string }, notes: string) => {
-      expect(result.code).toBe(1);
-      expect(result.out).toMatch(/cards \(Board is off in 5\.0\)\s+FAIL\s+a carried card cannot be read/);
-      expect(result.out).not.toContain('were kept');
-      expect(notes).not.toContain('# verified');
-    };
-
-    test('a SILENT exit 1 (no stderr) is a FAIL, not "0 cards were kept"', async () => {
-      const result = await brokenHelper('exit 1');
-      refused(result, await sb.notesText());
-      expect(result.out).toContain('exited 1');
-    });
-
-    test('a SIGKILL (exit 137) is a FAIL', async () => {
-      const result = await brokenHelper('kill -9 $$');
-      refused(result, await sb.notesText());
-      expect(result.out).toContain('exited 137');
-    });
-
-    test('any nonzero exit with an empty stderr is a FAIL (here exit 3)', async () => {
-      const result = await brokenHelper('exit 3');
-      refused(result, await sb.notesText());
-      expect(result.out).toContain('exited 3');
-    });
-
-    test('a nonzero exit WITH a stderr line still shows that line as the detail', async () => {
-      const result = await brokenHelper('echo "C1.json is not a task" >&2; exit 1');
-      refused(result, await sb.notesText());
-      expect(result.out).toContain('C1.json is not a task');
-    });
-  });
-});
-
-describe('carriedCardIds: the carried cards, read through the Board schema', () => {
-  test('the command prints the ids, and names the first problem on stderr with exit 1', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'verify-cards-'));
-    await writeFile(join(dir, 'C1.json'), JSON.stringify(card('C1')));
-    expect(await run([dir])).toEqual({ out: 'C1\n', err: '', code: 0 });
-    await writeFile(join(dir, 'C2.json'), '{}');
-    expect((await run([dir])).code).toBe(1);
-    expect((await run([dir])).err).toContain('C2.json is not a task');
-    expect((await run([])).err).toContain('usage');
-    expect((await run([join(dir, 'C1.json')])).code).toBe(1);
-    await rm(dir, { recursive: true });
-  });
-
-  const folder = async (files: Record<string, unknown>): Promise<string> => {
-    const dir = await mkdtemp(join(tmpdir(), 'verify-cards-'));
-    for (const [name, body] of Object.entries(files)) await writeFile(join(dir, name), JSON.stringify(body));
-    return dir;
-  };
-
-  test('lists the ids sorted, ignores other files, and a missing folder holds no cards', async () => {
-    const dir = await folder({ 'C2.json': card('C2'), 'C1.json': card('C1'), 'note.txt': 'x' });
-    expect(await carriedCardIds(dir)).toEqual(['C1', 'C2']);
-    expect(await carriedCardIds(join(dir, 'nowhere'))).toEqual([]);
-    await rm(dir, { recursive: true });
-  });
-
-  test('an unreadable folder, an invalid card, and a card filed under another id all throw', async () => {
-    const file = await folder({ 'x.json': {} });
-    await expect(carriedCardIds(join(file, 'x.json'))).rejects.toThrow();
-    await expect(carriedCardIds(file)).rejects.toThrow(/x\.json is not a task the Board can read/);
-    const both = await folder({ 'C1.json': { ...card('C1'), history: [] } });
-    await expect(carriedCardIds(both)).rejects.toThrow(/C1.json is not a task the Board can read \(history/);
-    const filed = await folder({ 'C9.json': card('C1') });
-    await expect(carriedCardIds(filed)).rejects.toThrow('C9.json holds task C1, filed under another id');
-    for (const d of [file, both, filed]) await rm(d, { recursive: true });
-  });
-
-  test('cheap add (r2): a card file that is not JSON is named in the error', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'verify-cards-'));
-    await writeFile(join(dir, 'C7.json'), '{"id": ');
-    await expect(carriedCardIds(dir)).rejects.toThrow(/^C7\.json is not valid JSON/);
-    const result = await run([dir]);
-    expect(result.code).toBe(1);
-    expect(result.err).toContain('C7.json is not valid JSON');
-    await rm(dir, { recursive: true });
   });
 });

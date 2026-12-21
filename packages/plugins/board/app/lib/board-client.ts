@@ -26,7 +26,6 @@ import {
   BoardErrorCodeSchema,
   BoardIdsResponseSchema,
   type BoardProject,
-  type BoardProjectId,
   BoardProjectsResponseSchema,
   type BoardCountsResponse,
   BoardCountsResponseSchema,
@@ -46,11 +45,11 @@ import {
   type TaskId,
   type TaskResponse,
   type TaskStartResponse,
-  type LaneSetActionRequestInput,
-  LaneSetActionRequestSchema,
-  type LaneSetChangeResponse,
-  LaneSetChangeResponseSchema,
   readTask,
+  readWorkSpec,
+  type WorkSpecResponse,
+  type WorkSpecState,
+  WorkSpecStateSchema,
   safeReadTask,
   safeReadTaskStart,
 } from '../../contract/index.ts';
@@ -75,16 +74,8 @@ export interface BoardWriteError {
   /** HTTP status, or `0` when the request never got an answer. */
   readonly status: number;
   readonly message: string;
-  /** The daemon's refusal (`reason-required`, `owner-gate`, `blocked-by`, …), when it named one. */
+  /** The daemon's refusal (`reason-required`, `blocked-by`, …), when it named one. */
   readonly boardCode: BoardErrorCode | null;
-}
-
-/** Why a lane-set change was not applied: the daemon's own `code` (`version-conflict`, `owner-only`, …) rides along. */
-export interface LaneWriteError {
-  /** HTTP status, or `0` when the request never got an answer. */
-  readonly status: number;
-  readonly message: string;
-  readonly code: string | null;
 }
 
 /** The daemon reads and writes the board needs, injected rather than imported. */
@@ -118,7 +109,7 @@ export interface BoardPort {
   agenda(daemon: DaemonConnection, ferret: string): Promise<AskListSnapshot | null>;
   /** Every task id on the machine. */
   ids(daemon: DaemonConnection): Promise<readonly TaskId[]>;
-  /** The projects with their lane sets. `press` marks a Try again / Reload a person pressed for. */
+  /** The projects. `press` marks a Try again / Reload a person pressed for. */
   projects(daemon: DaemonConnection, press?: ReadPress): Promise<readonly BoardProject[]>;
   /** The daemon's own version, or `null` when it cannot be read. */
   version(daemon: DaemonConnection): Promise<string | null>;
@@ -129,17 +120,19 @@ export interface BoardPort {
   ): Promise<BoardResult<TaskResponse, BoardWriteError>>;
   /** Starts a NEW ferret on the task, as the owner (`POST /v1/board/cards/:cardId/start`). */
   start(daemon: DaemonConnection, id: TaskId, key?: string): Promise<BoardResult<TaskStartResponse, BoardWriteError>>;
+  /** Where a Work task's spec yes stands NOW, as the daemon decides it; `null` when it cannot say. */
+  specState(daemon: DaemonConnection, id: TaskId): Promise<WorkSpecState | null>;
+  /** The owner's yes to a task's spec (`POST .../spec/approve`); the refusal comes back as a value. */
+  approveSpec(
+    daemon: DaemonConnection,
+    id: TaskId,
+    version?: number,
+  ): Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
   /** Opens a task the owner writes, on the machine that will hold it. */
   create(
     daemon: DaemonConnection,
     request: TaskCreateRequestInput,
   ): Promise<BoardResult<TaskResponse, BoardWriteError>>;
-  /** Proposes, edits or confirms one project's lanes. */
-  lanes(
-    daemon: DaemonConnection,
-    projectId: BoardProjectId,
-    request: LaneSetActionRequestInput,
-  ): Promise<BoardResult<LaneSetChangeResponse, LaneWriteError>>;
 }
 
 /** What the generated client throws for an answer that was not a success: a status, the sentence and the code. */
@@ -304,6 +297,17 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
       writeError,
       'the daemon answered with a start this app cannot read',
     ),
+  specState: async (_daemon, id) => {
+    try {
+      const parsed = WorkSpecStateSchema.safeParse(
+        await client.call<unknown>('GET /v1/board/tasks/:taskId/spec', { params: { taskId: id } }),
+      );
+      return parsed.success ? parsed.data : null;
+    } catch {
+      return null;
+    }
+  },
+  approveSpec: async (_daemon, id, version) => await approveSpec(client, id, version),
   create: async (_daemon, request) => {
     const checked = CardCreateRequestSchema.safeParse(request);
     if (!checked.success) return boardErr(writeError(0, checked.error.message, 'invalid'));
@@ -319,19 +323,42 @@ export const clientBoardPort = (client: BoardClient): BoardPort => ({
       'the daemon answered with a task this app cannot read',
     );
   },
-  lanes: async (_daemon, projectId, request) => {
-    const checked = LaneSetActionRequestSchema.safeParse(request);
-    if (!checked.success) return boardErr({ status: 0, message: checked.error.message, code: 'invalid' });
-    return await write(
-      client,
-      'POST /v1/board/projects/:projectId/lanes',
-      { params: { projectId }, body: checked.data, headers: { [REQUEST_ID_HEADER]: crypto.randomUUID() } },
-      answer => {
-        const parsed = LaneSetChangeResponseSchema.safeParse(answer);
-        return parsed.success ? parsed.data : undefined;
-      },
-      (status, message, code): LaneWriteError => ({ status, message, code: typeof code === 'string' ? code : null }),
-      'the daemon answered with lanes this app cannot read',
-    );
-  },
 });
+
+/**
+ * The owner's yes to a spec, as ONE call: `POST /v1/board/tasks/:taskId/spec/approve`. The agenda ask of a spec says the same
+ * yes through its answer; this is the call a button on the topic page's Decisions row makes in place (E16's button is one line
+ * over it). The refusal comes back as a value, so the button shows its sentence — {@link specApprovalRefusal} — and stays.
+ */
+export const approveSpec = async (
+  client: BoardClient,
+  id: TaskId,
+  version?: number,
+  key: string = crypto.randomUUID(),
+): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> =>
+  await write(
+    client,
+    'POST /v1/board/tasks/:taskId/spec/approve',
+    {
+      params: { taskId: id },
+      body: version === undefined ? {} : { version },
+      headers: { [REQUEST_ID_HEADER]: key },
+    },
+    answer => {
+      try {
+        return readWorkSpec(answer);
+      } catch {
+        return undefined;
+      }
+    },
+    writeError,
+    'the daemon answered with a spec answer this app cannot read',
+  );
+
+/** What a button says when the yes was refused: the daemon's own sentence for a refusal it named, a plain one for the rest. */
+export const specApprovalRefusal = (error: BoardWriteError): string => {
+  if (error.status === 0) return `Could not reach the daemon: ${error.message}`;
+  if (error.status === 403) return `Only the owner can say yes here: ${error.message}`;
+  if (error.status === 409 || error.status === 400 || error.status === 422) return error.message;
+  return `The yes was not saved: ${error.message}`;
+};

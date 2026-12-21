@@ -1,5 +1,7 @@
+import { secretMemoryRefusal } from '@ferretry/kernel/worker';
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { request } from 'node:http';
+import { existsSync, writeSync } from 'node:fs';
 import { mkdir, open, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { arch, homedir, platform } from 'node:os';
@@ -23,6 +25,83 @@ export const stateDirectory = (
     'browsers',
   );
 
+/** How long one `/json/version` probe may take: Chrome announced the port, so a healthy one answers at once. */
+const DEBUGGER_PROBE_MS = 2_000;
+/** `/json/version` is a few hundred bytes; a Chrome that sends more is not answering it. */
+const DEBUGGER_ANSWER_BYTES = 64 * 1024;
+
+/**
+ * Asks `/json/version` once, and ends the request the moment `signal` aborts or the deadline passes: a Chrome that accepted the
+ * connection and never answers cannot hold the host. The request is destroyed, not abandoned. It is `node:http` rather than
+ * `fetch` so a DOM library that replaced the global abort classes (a test process) cannot make the probe refuse its own signal.
+ */
+const probeDebugger = async (port: number, signal: AbortSignal): Promise<string | undefined> =>
+  await new Promise<string | undefined>(resolve => {
+    let over = false;
+    const stop = (): void => end(undefined);
+    const timer = setTimeout(stop, DEBUGGER_PROBE_MS);
+    const call = request({ host: '127.0.0.1', port, path: '/json/version', method: 'GET' }, response => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      response.on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > DEBUGGER_ANSWER_BYTES) return end(undefined);
+        chunks.push(chunk);
+      });
+      response.once('error', stop);
+      response.once('end', () => {
+        try {
+          const answer = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { webSocketDebuggerUrl?: unknown };
+          end(typeof answer.webSocketDebuggerUrl === 'string' ? answer.webSocketDebuggerUrl : undefined);
+        } catch {
+          end(undefined);
+        }
+      });
+    });
+    function end(value: string | undefined): void {
+      if (over) return;
+      over = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+      call.destroy();
+      resolve(value);
+    }
+    call.once('error', stop);
+    if (signal.aborted) stop();
+    else signal.addEventListener('abort', stop, { once: true });
+    call.end();
+  });
+
+/** How often a leader's group is asked whether any member is left. */
+const GROUP_POLL_MS = 50;
+
+/** Whether any process still belongs to the group. Not being allowed to ask is not an answer: that counts as present. */
+const groupPresent = (group: number): boolean => {
+  try {
+    process.kill(-group, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+};
+
+/**
+ * The worker that started this host may give it a pipe (the descriptor this names) to tell which process groups the host leaves
+ * behind it: `+<pgid>` once Chrome's group exists, `-<pgid>` once it is confirmed gone. If this host is killed, the worker signals
+ * the groups still named and waits for them to end before it says the browser is over. Absent, nothing is told.
+ */
+const groupReports = (): ((line: string) => void) => {
+  const fd = Number(env.FYW_GROUPS_FD);
+  if (!Number.isInteger(fd) || fd < 3) return () => undefined;
+  return line => {
+    try {
+      writeSync(fd, `${line}\n`);
+    } catch {
+      // The worker is gone: its pipe has nobody to tell.
+    }
+  };
+};
+
 function child(
   program: string,
   args: readonly string[],
@@ -40,8 +119,22 @@ function child(
   // The pipe nobody reads is drained, or a chatty child would block on it.
   (stdout ? run.stderr : run.stdout).resume();
   stream.setEncoding('utf8');
-  const exited = new Promise<number | null>(resolve => run.once('close', code => resolve(code)));
+  const leader = new Promise<number | null>(resolve => run.once('close', code => resolve(code)));
   run.once('error', () => undefined);
+  const pgid = run.pid;
+  let exited = leader;
+  if (group && pgid !== undefined) {
+    const report = groupReports();
+    // Told in the same turn as the spawn, so no await lies between a running Chrome and its record.
+    report(`+${pgid}`);
+    // The leader closing is not the group ending: a member can outlive it without holding its pipes. The group is retracted, and
+    // the child is "exited", only once no member is left to be confirmed; until then the worker keeps the group for its sweep.
+    exited = leader.then(async code => {
+      while (groupPresent(pgid)) await new Promise(resolve => setTimeout(resolve, GROUP_POLL_MS));
+      report(`-${pgid}`);
+      return code;
+    });
+  }
   return {
     output: stream as unknown as AsyncIterable<string>,
     write: text => void run.stdin.write(text),
@@ -146,23 +239,21 @@ export const hostPorts = (): HostPorts => ({
         );
       });
     }),
-  debuggerUrl: async port => {
-    try {
-      const answer = (await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()) as {
-        webSocketDebuggerUrl?: unknown;
-      };
-      return typeof answer.webSocketDebuggerUrl === 'string' ? answer.webSocketDebuggerUrl : undefined;
-    } catch {
-      return undefined;
-    }
-  },
+  debuggerUrl: probeDebugger,
   sleep: async ms => void (await new Promise(resolve => setTimeout(resolve, ms))),
   now: Date.now,
   say: record => void process.stdout.write(`${JSON.stringify(record)}\n`),
   pass: text => void process.stdout.write(text),
 });
 
-export async function runBrowserHost(): Promise<void> {
+export async function runBrowserHost(protect = secretMemoryRefusal): Promise<void> {
+  // Before constructing a reader: even a rejected first line can carry a complete sign-in.
+  const refusal = protect();
+  if (refusal !== undefined) {
+    process.stdout.write(JSON.stringify({ type: 'fatal', error: refusal }) + '\n');
+    process.exitCode = 2;
+    return;
+  }
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const iterator = lines[Symbol.asyncIterator]();
   const first = await iterator.next();

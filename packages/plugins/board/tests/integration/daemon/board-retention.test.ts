@@ -22,7 +22,7 @@ import {
   SqliteRetentionStore,
 } from '../../../daemon/adapters/store/retention-db.ts';
 import { archiveStepsOnFerretArchive, boardTaskArchivable } from '../../../daemon/lib/retention/index.ts';
-import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
+import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
 import { boardTask } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 
@@ -382,106 +382,6 @@ describe('the focus table', () => {
   });
 });
 
-describe('a task that comes back (B4 fix1: H1)', () => {
-  const closedFixture = async (rig: BoardDbRig, id: string) => {
-    await rig.store.write(id as TaskId, async () => ({
-      task: boardTask({ id: id as TaskId, laneId: 'closed' }),
-      result: null,
-    }));
-    await run(rig, 'UPDATE tasks SET closed_at = ? WHERE id = ?', at(8), id);
-  };
-  /** A write that moves the task to `laneId`, and adds a note when given one. */
-  const moveTo = (rig: BoardDbRig, id: string, laneId: string, note?: string) =>
-    rig.store.write(id as TaskId, async current => {
-      const task = current as NonNullable<typeof current>;
-      const history =
-        note === undefined
-          ? task.history
-          : [
-              ...task.history,
-              {
-                seq: task.history.length + 1,
-                at: task.createdAt,
-                actor: task.createdBy,
-                type: 'note' as const,
-                text: note,
-              },
-            ];
-      return { task: { ...task, laneId, history }, result: null };
-    });
-
-  it('should show a card again when a write reopens it, refuse to remove its history and keep its notes', async () => {
-    const rig = await open();
-    await closedFixture(rig, 'F12');
-    const before = await n(rig, "SELECT count(*) AS n FROM card_events WHERE card_id = 'F12'");
-    await sweep(rig, 'archive', 7);
-    should(await n(rig, "SELECT count(*) AS n FROM tasks WHERE id = 'F12' AND archived_at IS NOT NULL")).equal(1);
-
-    await moveTo(rig, 'F12', 'doing', 'after the reopen');
-
-    should(await n(rig, "SELECT count(*) AS n FROM tasks WHERE id = 'F12' AND archived_at IS NULL")).equal(1);
-    should((await rig.store.read('open')).cards.map(card => card.id)).containEql('F12');
-    should(await retention(rig).remove('F12')).containEql({ done: false, why: 'not_archived' });
-    should(await retention(rig).due('delete', by(0), 500)).have.length(0);
-    should(before).be.above(0);
-    should(await n(rig, "SELECT count(*) AS n FROM card_events WHERE card_id = 'F12'")).equal(before + 1);
-    should((await rig.store.get('F12' as TaskId))?.history.at(-1)).containEql({
-      type: 'note',
-      text: 'after the reopen',
-    });
-  });
-
-  it('should restart the purge clock when a note is added to a card that stays closed and archived (B4b: N1)', async () => {
-    const rig = await open();
-    await closedFixture(rig, 'F12');
-    await retention(rig, NOW - 40 * DAY).archive('F12');
-    const before = await n(rig, "SELECT count(*) AS n FROM card_events WHERE card_id = 'F12'");
-    rig.setNow(NOW);
-
-    await moveTo(rig, 'F12', 'closed', 'a late note');
-
-    should(
-      await n(rig, "SELECT count(*) AS n FROM tasks WHERE id = 'F12' AND archived_at = ?", new Date(NOW).toISOString()),
-    ).equal(1);
-    should(await sweep(rig, 'delete', 30)).equal(0);
-    should(await n(rig, "SELECT count(*) AS n FROM card_events WHERE card_id = 'F12'")).equal(before + 1);
-    should((await rig.store.get('F12' as TaskId))?.history.at(-1)).containEql({ type: 'note', text: 'a late note' });
-    // 30 days after the LAST write the history is due again.
-    should(await retention(rig).due('delete', new Date(NOW).toISOString() as Instant, 500)).have.length(1);
-  });
-
-  it('should leave a never-archived closed card unarchived when a note is added to it', async () => {
-    const rig = await open();
-    await closedFixture(rig, 'F12');
-
-    await moveTo(rig, 'F12', 'closed', 'early note');
-
-    should(await n(rig, "SELECT count(*) AS n FROM tasks WHERE id = 'F12' AND archived_at IS NULL")).equal(1);
-  });
-
-  it('should archive it again only once it is closed again, and re-stamp the time', async () => {
-    const rig = await open();
-    await closedFixture(rig, 'F12');
-    await sweep(rig, 'archive', 7);
-    await moveTo(rig, 'F12', 'doing');
-    should(await retention(rig).archive('F12')).containEql({ done: false, why: 'refused' });
-
-    await moveTo(rig, 'F12', 'closed');
-
-    should(await retention(rig).due('archive', by(0), 500)).have.length(1);
-  });
-
-  it('should never purge or offer an archived row that is open (a legacy row), however old', async () => {
-    const rig = await open();
-    await seed(rig, { from: 1, count: 1, category: 'active', closedAt: null, archivedAt: at(90) });
-    await event(rig, 'F1', 3);
-
-    should(await retention(rig).remove('F1')).containEql({ done: false, why: 'not_archived' });
-    should(await retention(rig).due('delete', by(30), 500)).have.length(0);
-    should(await n(rig, "SELECT count(*) AS n FROM card_events WHERE card_id = 'F1'")).equal(3);
-  });
-});
-
 describe("a ferret's steps after a revive (B4 fix1: M2, L2)", () => {
   const observe = (rig: BoardDbRig) =>
     archiveStepsOnFerretArchive({
@@ -539,7 +439,7 @@ describe('a person-asked private task is not a step (B4 fix1: M3)', () => {
     await rig.store.write('F1' as TaskId, async () => ({
       task: boardTask({
         id: 'F1' as TaskId,
-        laneId: 'todo',
+        laneId: 'new',
         owner: 'f-a1',
         askedBy: 'agent',
         visibility: 'private',
@@ -550,7 +450,7 @@ describe('a person-asked private task is not a step (B4 fix1: M3)', () => {
     await rig.store.write('F2' as TaskId, async () => ({
       task: boardTask({
         id: 'F2' as TaskId,
-        laneId: 'todo',
+        laneId: 'new',
         owner: 'f-a1',
         askedBy: 'person',
         visibility: 'private',
@@ -561,7 +461,7 @@ describe('a person-asked private task is not a step (B4 fix1: M3)', () => {
     await rig.store.write('F3' as TaskId, async () => ({
       task: boardTask({
         id: 'F3' as TaskId,
-        laneId: 'todo',
+        laneId: 'new',
         owner: 'f-a1',
         visibility: 'private',
         ask: { text: 'owner words, old row', source: 'owner via lead jaeda' },

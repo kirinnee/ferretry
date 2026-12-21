@@ -3,6 +3,7 @@
  * removed with the project, kept in a waiting list when GitHub will not delete it, and handed to a launch by the PROJECT
  * (including a work tree outside the project folder). The private half is never in an environment, an argument or a file.
  */
+import { agentKey } from '../../daemon/features/ssh-keys/agent-key.ts';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { connect as netConnect } from 'node:net';
@@ -24,11 +25,10 @@ import {
 import { ProjectAccountsChanged, ProjectChanged, ProjectRemoved } from '@ferretry/plugin-projects/contract';
 import { gitAccountsDaemon } from '../../daemon/index.ts';
 import type { AgentProcessTable } from '../../daemon/features/ssh-keys/sweep.ts';
-import { agentKey } from '../../daemon/features/ssh-keys/agent-key.ts';
 import { titleFor } from '../../daemon/features/project-keys/service.ts';
 import { FAKE_TOKEN, FakeGithub } from './fake-github.ts';
 import { ghHost } from './gh-host.ts';
-import { tmpRunFolder } from './run-folder.ts';
+import { lentAgents, tmpRunFolder } from './run-folder.ts';
 import { fakeCheckouts } from './fake-checkouts.ts';
 
 const folders: Array<ReturnType<typeof tmpRunFolder>> = [];
@@ -148,6 +148,8 @@ interface Project {
   [key: string]: unknown;
 }
 
+const lent = lentAgents;
+
 interface BootOptions {
   /** Install the test's hook on the boot (default). Off: the daemon runs exactly as in production, where nobody watches the boot. */
   readonly watch?: boolean;
@@ -200,6 +202,7 @@ async function boot(
     gate: new StandInAdmission(() => ownerStanding()),
     fakes: { sealed, gate },
     uses: {
+      sshAgents: lent,
       projects: {
         list: async () => {
           if (projects.down) throw new Error('projects is not answering');

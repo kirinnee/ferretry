@@ -25,7 +25,7 @@ describe('board manifest', () => {
     );
     // The Work routes (triage, stage) are new in 5.0: no old client ever called them, so they have no former path.
     const taskKeys = [...byKey.keys()].filter(
-      key => key.includes('/v1/board/tasks') && !/\/(triage|stage)$/u.test(key),
+      key => key.includes('/v1/board/tasks') && !/\/(triage|stage|spec|spec\/approve|supersede)$/u.test(key),
     );
     expect(taskKeys).toHaveLength(6);
     for (const key of taskKeys) {
@@ -50,6 +50,9 @@ describe('board manifest', () => {
       // Work (E2): the triage record and a stage move, audited as any other act on a task, with no former path.
       ['POST /v1/board/tasks/:taskId/triage', 'task.acted'],
       ['POST /v1/board/tasks/:taskId/stage', 'task.acted'],
+      // Work (E3'): the yes to a spec and a change of mind (the spec's own write is a PUT).
+      ['POST /v1/board/tasks/:taskId/spec/approve', 'task.acted'],
+      ['POST /v1/board/tasks/:taskId/supersede', 'task.acted'],
     ]);
   });
   test('the progress tool is task_progress, and card_progress is its old name', () => {
@@ -64,7 +67,7 @@ describe('board manifest', () => {
       ['task', 'task/:id'],
       ['card', 'card/:id'],
     ]);
-    expect(manifest.actions.app.map(action => action.id)).toEqual(['task.move', 'task.start']);
+    expect(manifest.actions.app.map(action => action.id)).toEqual(['task.start']);
   });
   test('the owner’s acts are person routes: the board switch and starting a ferret; plans are Accounts’, not Board’s', () => {
     const person = new Set<string>(
@@ -74,7 +77,7 @@ describe('board manifest', () => {
       expect(person.has(key)).toBe(true);
     expect([...person].filter(key => key.includes('/plans'))).toEqual([]);
   });
-  test('it takes start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12) and Conversation’s search.sources and reference.catalog (&), Ferrets’ ferret.changed (a ferret’s archive archives its steps) and session.archive-keeps, Asks’ agenda.context (board), Ferrets’ launch.parts (the compaction lines), uses Conversation and Usage, and offers card.moving, board.round-roles and board.work-dispatch', () => {
+  test('it takes start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12) and Conversation’s search.sources and reference.catalog (&), Ferrets’ ferret.changed (a ferret’s archive archives its steps) and session.archive-keeps, Asks’ agenda.context (board) and topic.activity (board), Ferrets’ launch.parts (the compaction lines), uses Conversation and Usage, and offers card.moving, board.round-roles and board.work-dispatch', () => {
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'start.decide',
       'sitrep.lines',
@@ -85,6 +88,7 @@ describe('board manifest', () => {
       'reference.catalog',
       'session.archive-keeps',
       'agenda.context',
+      'topic.activity',
       'launch.parts',
     ]);
     expect(manifest.hooks.offers.map(offer => offer.hook.name)).toEqual([

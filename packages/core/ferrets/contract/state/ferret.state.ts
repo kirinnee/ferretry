@@ -8,5 +8,12 @@ export const FerretFiles = defineState({
   path: '*/ferret.json',
   store: 'json',
   format: 1,
-  schema: FerretRecordSchema,
+  // A record has a folder here, or a machine and the folder's name there: never both, never neither.
+  schema: FerretRecordSchema.refine(
+    record =>
+      record.machine === undefined
+        ? record.folder !== undefined && record.machineFolder === undefined
+        : record.folder === undefined && record.machineFolder !== undefined,
+    'a ferret has a folder on this machine, or a linked machine and a folder name there',
+  ),
 });

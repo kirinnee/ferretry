@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { fakeProjects } from '@ferretry/plugin-projects/contract/testing';
+import { requiredSections, triageDepth, type TriageRecord } from '../../../contract/index.ts';
 import { as, boot, makeTask } from './harness.ts';
 
 const CLEAR = {
@@ -30,6 +31,14 @@ type Answer = {
 
 const owner = { headers: as('owner') };
 
+/** The yes a task needs to leave spec: a spec with every section its depth asks for, then the owner's approval (which moves it on). */
+const yes = async (host: Awaited<ReturnType<typeof boot>>['host'], id: string): Promise<void> => {
+  const sections = requiredSections('make', triageDepth(CLEAR as unknown as TriageRecord));
+  const markdown = ['# Spec', ...sections.flatMap(name => [`## ${name}`, 'said', ''])].join('\n');
+  expect((await host.request('PUT', `/v1/board/tasks/${id}/spec`, { body: { markdown }, ...owner })).status).toBe(200);
+  expect((await host.request('POST', `/v1/board/tasks/${id}/spec/approve`, { body: {}, ...owner })).status).toBe(200);
+};
+
 describe('board daemon half: triage and stage moves (Work E2)', () => {
   test('the owner triages a task, moves it through its stages and reads them back from the stored file', async () => {
     const { host, store } = await boot();
@@ -47,6 +56,10 @@ describe('board daemon half: triage and stage moves (Work E2)', () => {
     expect(answer.task.lane).toBe('new');
 
     for (const stage of ['spec', 'work', 'built', 'done']) {
+      if (stage === 'work') {
+        await yes(host, made.id);
+        continue;
+      }
       const moved = await host.request('POST', `/v1/board/tasks/${made.id}/stage`, { body: { stage }, ...owner });
       expect(moved.status).toBe(200);
       expect(moved.json<Answer>().task.work?.stage).toBe(stage);
@@ -59,10 +72,13 @@ describe('board daemon half: triage and stage moves (Work E2)', () => {
     expect(stored?.history.map(event => event.type)).toEqual([
       'created',
       'triaged',
-      'staged',
-      'staged',
-      'staged',
-      'staged',
+      'staged', // spec
+      'spec-written',
+      'note', // the owner's yes has no topic to be asked on: the note says so, and the yes below is his
+      'spec-approved',
+      'staged', // work, by the yes
+      'staged', // built
+      'staged', // done
     ]);
 
     const read = await host.request('GET', `/v1/board/tasks/${made.id}`, owner);
@@ -352,7 +368,7 @@ describe('board daemon half: triage and stage moves (Work E2)', () => {
       host.request('POST', `/v1/board/tasks/${made.id}/stage`, { body: { stage: name }, ...withHeaders });
 
     const first = await stage('spec', { headers });
-    await stage('work');
+    await yes(host, made.id);
     const again = await stage('spec', { headers });
 
     expect(first.json<Answer>().task.work?.stage).toBe('spec');
@@ -390,7 +406,9 @@ describe('board daemon half: triage and stage moves (Work E2)', () => {
     };
 
     // the child is built (not done), and the edge is deleted
-    for (const stage of ['spec', 'work', 'built']) expect((await post(kid.id, 'stage', { stage })).status).toBe(200);
+    expect((await post(kid.id, 'stage', { stage: 'spec' })).status).toBe(200);
+    await yes(host, kid.id);
+    expect((await post(kid.id, 'stage', { stage: 'built' })).status).toBe(200);
     const undepend = await host.request('POST', `/v1/board/tasks/${made.id}`, {
       body: { action: 'undepend', task: { id: kid.id }, reason: 'not needed' } as never,
       ...owner,
@@ -463,7 +481,7 @@ describe('board daemon half: archived boards and waits that are already there (W
     expect(emergency.json<{ error: string }>().error).toContain('is archived');
     expect(moved.status).toBe(403);
     expect((await store.childrenOf([first.id as never])).length).toBe(0);
-    expect((await store.get(first.id as never))?.work).toBeUndefined();
+    expect((await store.get(first.id as never))?.work.stage).toBe('triage');
     expect((await store.get(second.id as never))?.work?.stage).toBe('triage');
     state.archived = false;
     expect(

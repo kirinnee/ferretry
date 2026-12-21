@@ -5,11 +5,6 @@ import { boardTask, NOW } from '../../support/board.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
 
 describe('stageDropped', () => {
-  test('a task with no work block is returned as it came', () => {
-    const legacy = boardTask();
-    expect(stageDropped(legacy)).toBe(legacy);
-  });
-
   test.each(['done', 'superseded', 'dropped'] as const)('a task already %s is refused with the sentence', stage => {
     const finished = workTask({ stage });
     expect(() => stageDropped(finished)).toThrow(BoardError);
@@ -35,10 +30,6 @@ describe('refuseLaneEdit', () => {
     expect(() => refuseLaneEdit(workTask(), 'moved')).toThrow(
       'is a Work task: its lane follows its stage, so it cannot be moved by lane',
     );
-  });
-
-  test('a legacy task passes', () => {
-    expect(refuseLaneEdit(boardTask(), 'moved')).toBeUndefined();
   });
 });
 
