@@ -131,7 +131,7 @@ describe('the MCP Registry row in "Add a registry"', () => {
     'a first look with no names to show (%s) says the preview is unavailable, then Add works',
     async (_name, offers) => {
       const c = client({ added: false, state: 'off', rows: 0 });
-      c.box.offers = offers;
+      c.box.offers = { ...offers, offers: [] }; // a fresh mutable array: the `as const` table holds a readonly one
       const view = await mount(<McpRegistryRow client={c} />);
       await settle();
       expect(q('[data-will-install-unavailable]')?.textContent).toContain('could not be read just now');
