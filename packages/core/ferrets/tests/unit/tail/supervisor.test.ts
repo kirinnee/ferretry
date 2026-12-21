@@ -20,6 +20,7 @@ function rig(options: { linkAnswers?: boolean[] } = {}) {
   const mirror: TailMirror = {
     feed: undefined as never,
     view: () => undefined,
+    fence: async () => undefined,
     page: undefined as never,
     after: undefined as never,
     around: undefined as never,
@@ -177,6 +178,7 @@ describe('the tail supervisor wiring', () => {
       mirror: {
         feed: undefined as never,
         view: () => undefined,
+        fence: async () => undefined,
         page: undefined as never,
         after: undefined as never,
         around: undefined as never,

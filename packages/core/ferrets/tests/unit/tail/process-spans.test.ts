@@ -20,7 +20,7 @@ function world(ids: (string | undefined)[], heads: (Head | 'refused')[]) {
     },
     fence: async () => {
       calls.push('fence');
-      const next = heads[Math.min(head++, heads.length - 1)];
+      const next = heads[Math.min(head++, heads.length - 1)] as Head | 'refused';
       return next === 'refused' ? undefined : { head: next };
     },
   });
