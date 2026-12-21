@@ -161,9 +161,13 @@ describe('the Warden interrupts a ferret', () => {
       harness: async () => ({
         observe: async () => ok({ alive: true, dead: false, activeWork: true, promptReady: false }),
         form: {
-          keyOnly: async (key: string, only: { launch: string; confirm: () => Promise<boolean> }) => {
+          keyOnly: async (
+            key: string,
+            only: { launch: string; confirm: () => Promise<boolean>; refuseOverPrompt?: true },
+          ) => {
             should(key).equal('Escape');
             should(only.launch).equal('%old');
+            should(only.refuseOverPrompt).equal(true);
             should(await only.confirm()).equal(true);
             keys++;
             return ok(undefined);
