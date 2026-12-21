@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'bun:test';
 import {
+  actOnEach,
+  BLOCK_NOTE,
   blockedLine,
+  outcomeLines,
+  scopeLine,
+  uncheckedLine,
   pulledLine,
   removedEverythingSentence,
   removeEverything,
@@ -40,6 +45,49 @@ describe('what remove-everything says', () => {
     expect(blockedLine('Studio', [], false)).toBe('');
     expect(blockedLine('Studio', ['Laptop'], false)).toBe('Plugins from Studio are blocked on this machine.');
     expect(blockedLine('Studio', ['Laptop', 'Box'], true)).toBe('Plugins from Studio are blocked on Laptop and Box.');
+  });
+});
+
+describe('what a publisher-wide action covers', () => {
+  it('says it is the paired machines only, naming them', () => {
+    expect(scopeLine(['Laptop', 'Box'])).toBe(
+      'This covers only the machines this browser is paired with: Laptop and Box.',
+    );
+    expect(scopeLine([])).toContain('there are none');
+  });
+
+  it('names each machine it could not check, and says nothing when every one answered', () => {
+    expect(uncheckedLine([])).toBe('');
+    expect(uncheckedLine(['Box'])).toBe('Could not check Box, so what it holds is not listed here.');
+    expect(uncheckedLine(['Box', 'Pi'])).toBe('Could not check Box and Pi, so what they hold is not listed here.');
+  });
+
+  it('does not say a tool with a code plugin is unaffected', () => {
+    expect(BLOCK_NOTE).toContain('a tool that carries a code plugin');
+    expect(BLOCK_NOTE).not.toContain('Skills and tools are not affected');
+  });
+});
+
+describe('an act on each machine in turn', () => {
+  const machines = [{ name: 'Laptop' }, { name: 'Box' }, { name: 'Pi' }];
+
+  it('goes on past a machine that fails and reports each one', async () => {
+    const seen: string[] = [];
+    const outcomes = await actOnEach(
+      machines,
+      async machine => {
+        seen.push(machine.name);
+        if (machine.name === 'Box') throw new Error('offline');
+      },
+      () => 'Box did not answer.',
+    );
+    expect(seen).toEqual(['Laptop', 'Box', 'Pi']);
+    expect(outcomeLines('block', outcomes)).toEqual([
+      'Blocked on Laptop.',
+      'Could not block on Box: Box did not answer.',
+      'Blocked on Pi.',
+    ]);
+    expect(outcomeLines('unblock', [{ machine: 'Laptop', done: true }])).toEqual(['Unblocked on Laptop.']);
   });
 });
 

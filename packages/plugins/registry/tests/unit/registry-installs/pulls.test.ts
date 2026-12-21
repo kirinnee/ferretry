@@ -114,6 +114,7 @@ describe('a publisher withdraws an installed item', () => {
     expect(answer.withdrawn.map(entry => entry.itemId)).toEqual([PLUGIN_ID]);
     expect(subject.holds.get('standup')).toBe('Withdrawn by its publisher');
     expect((await subject.inner.list()).installs[0]?.withdrawn).toBe(true);
+    expect((await subject.inner.list()).installs[0]?.codePlugin).toBe(true);
   });
 
   test('saying it again changes nothing; an older list cannot undo it', async () => {

@@ -3,6 +3,9 @@
  * item it gave them, on every machine this browser is paired with, after one confirm) and **Block this publisher** (its code
  * plugins stop at once and no new one installs). Removing is the ordinary uninstall, one install at a time, so a file the
  * person edited is left alone and named. Blocking is a configure act; the carrier asks for the passkey on its own.
+ *
+ * Both say they cover only the PAIRED machines and name each one they could not check. A block goes on past a machine that
+ * fails, reports each machine, and can be finished (Finish blocking) without undoing the machines that already took it.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { Button, useBusyAction } from '@ferretry/app/ui';
@@ -16,12 +19,18 @@ import { blockPublisher, listPulls, unblockPublisher } from '../registries/regis
 import { ownerRefusal } from '../registries/registries-model.ts';
 import type { InstallMachine } from './shared-item-sheet.tsx';
 import {
+  actOnEach,
   BLOCK_NOTE,
   BLOCK_PUBLISHER,
   blockedLine,
+  FINISH_BLOCKING,
+  type MachineOutcome,
   NOTHING_TO_REMOVE,
+  outcomeLines,
   type PulledInstall,
   pulledLine,
+  scopeLine,
+  uncheckedLine,
   REMOVE_EVERYTHING,
   REMOVE_EVERYTHING_NOTE,
   removedEverythingSentence,
@@ -38,6 +47,7 @@ export function PublisherPulls({
   machines,
   installHost,
   installs,
+  unchecked = [],
   onChanged,
 }: {
   readonly publisherId: string;
@@ -49,6 +59,8 @@ export function PublisherPulls({
   readonly installHost?: InstallHost;
   /** Every install this publisher gave this person, on each machine. */
   readonly installs: readonly PulledInstall<InstallMachine>[];
+  /** The paired machines whose install records could not be read. */
+  readonly unchecked?: readonly InstallMachine[];
   /** The machines' records changed: read them again. */
   readonly onChanged: () => void;
 }) {
@@ -58,27 +70,31 @@ export function PublisherPulls({
   const [confirming, setConfirming] = useState(false);
   const [done, setDone] = useState<RemovedEverything | null>(null);
   const [blockedOn, setBlockedOn] = useState<readonly InstallMachine[]>([]);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [unreadable, setUnreadable] = useState<readonly InstallMachine[]>([]);
+  const [outcomes, setOutcomes] = useState<{
+    readonly verb: 'block' | 'unblock';
+    readonly list: readonly MachineOutcome[];
+  } | null>(null);
 
   const readBlocks = useCallback(async (): Promise<void> => {
     const answers = await Promise.all(
       machines.map(async machine => {
         try {
           const { blocked } = await listPulls(await createClient(machine.connection));
-          return blocked.some(entry => entry.publisher === publisherId) ? [machine] : [];
+          return { machine, read: true, blocked: blocked.some(entry => entry.publisher === publisherId) };
         } catch {
-          return [];
+          return { machine, read: false, blocked: false };
         }
       }),
     );
-    setBlockedOn(answers.flat());
+    setBlockedOn(answers.filter(answer => answer.blocked).map(answer => answer.machine));
+    setUnreadable(answers.filter(answer => !answer.read).map(answer => answer.machine));
   }, [machines, createClient, publisherId]);
   useEffect(() => {
     void readBlocks();
   }, [readBlocks]);
 
   const removeAll = useBusyAction(async () => {
-    setFailure(null);
     const result = await removeEverything(
       installs,
       several,
@@ -92,18 +108,21 @@ export function PublisherPulls({
   });
 
   const unblocked = blockedOn.length === 0;
-  const toggleBlock = useBusyAction(async () => {
-    setFailure(null);
-    const targets = unblocked ? machines : blockedOn;
-    try {
-      for (const machine of targets) {
+  /** The machines that do not hold the block yet (one that could not be read is tried, and named if it fails). */
+  const notBlocked = machines.filter(machine => !blockedOn.includes(machine));
+  const partlyBlocked = !unblocked && notBlocked.length > 0;
+  const act = useBusyAction(async (verb: 'block' | 'unblock') => {
+    setOutcomes(null);
+    const list = await actOnEach(
+      verb === 'unblock' ? blockedOn : unblocked ? machines : notBlocked,
+      async machine => {
         const client = await createClient(machine.connection);
-        if (unblocked) await blockPublisher(client, { publisher: publisherId, name: publisherName });
+        if (verb === 'block') await blockPublisher(client, { publisher: publisherId, name: publisherName });
         else await unblockPublisher(client, publisherId);
-      }
-    } catch (error) {
-      setFailure(ownerRefusal(error).sentence);
-    }
+      },
+      error => ownerRefusal(error).sentence,
+    );
+    setOutcomes({ verb, list });
     await readBlocks();
     onChanged();
   });
@@ -173,6 +192,14 @@ export function PublisherPulls({
           {NOTHING_TO_REMOVE}
         </p>
       ) : null}
+      <p className="m-0 break-words text-meta text-muted" data-publisher-scope="">
+        {scopeLine(machines.map(machine => machine.name))}
+      </p>
+      {unchecked.length === 0 ? null : (
+        <p className="m-0 break-words text-meta text-warn" role="status" data-publisher-unchecked="">
+          {uncheckedLine(unchecked.map(machine => machine.name))}
+        </p>
+      )}
       {done === null ? null : (
         <div className="flex min-w-0 flex-col gap-0.5" role="status" data-publisher-remove-all-done="">
           <p className="m-0 text-cell text-ok">{removedEverythingSentence(label, done)}</p>
@@ -198,23 +225,65 @@ export function PublisherPulls({
             </p>
           )}
           <p className="m-0 text-meta text-muted">{BLOCK_NOTE}</p>
-          <Button
-            type="button"
-            size="sm"
-            variant={unblocked ? 'ghost' : 'outline'}
-            {...(unblocked ? { className: 'kt-btn--flush-start' } : {})}
-            busy={toggleBlock.spinner}
-            busyLabel="Working…"
-            disabled={toggleBlock.pending}
-            onClick={() => void toggleBlock.run()}
-            data-publisher-block-toggle=""
-          >
-            {unblocked ? BLOCK_PUBLISHER : UNBLOCK_PUBLISHER}
-            <span className="sr-only"> {label}</span>
-          </Button>
-          {failure === null && toggleBlock.error === null ? null : (
-            <FailureLine sentence={failure ?? toggleBlock.error ?? ''} />
+          {unreadable.length === 0 || unblocked ? null : (
+            <p className="m-0 break-words text-meta text-warn" data-publisher-block-unread="">
+              {uncheckedLine(unreadable.map(machine => machine.name))}
+            </p>
           )}
+          <div className="flex flex-wrap gap-xs">
+            {partlyBlocked || unblocked ? (
+              <Button
+                type="button"
+                size="sm"
+                variant={partlyBlocked ? 'outline' : 'ghost'}
+                {...(partlyBlocked ? {} : { className: 'kt-btn--flush-start' })}
+                busy={act.spinner}
+                busyLabel="Working…"
+                disabled={act.pending}
+                onClick={() => void act.run('block')}
+                data-publisher-block-toggle=""
+              >
+                {partlyBlocked ? FINISH_BLOCKING : BLOCK_PUBLISHER}
+                <span className="sr-only"> {label}</span>
+              </Button>
+            ) : null}
+            {unblocked ? null : (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                busy={act.spinner}
+                busyLabel="Working…"
+                disabled={act.pending}
+                onClick={() => void act.run('unblock')}
+                data-publisher-unblock=""
+              >
+                {UNBLOCK_PUBLISHER}
+                <span className="sr-only"> {label}</span>
+              </Button>
+            )}
+          </div>
+          {outcomes === null ? null : (
+            <ul
+              className="m-0 flex list-none flex-col gap-0.5 p-0"
+              role="status"
+              aria-label="What happened on each machine"
+              data-publisher-block-outcomes=""
+            >
+              {outcomeLines(outcomes.verb, outcomes.list).map((line, index) =>
+                outcomes.list[index]?.done === true ? (
+                  <li key={line} className="m-0 break-words text-cell text-ok">
+                    {line}
+                  </li>
+                ) : (
+                  <li key={line} className="m-0 list-none">
+                    <FailureLine sentence={line} />
+                  </li>
+                ),
+              )}
+            </ul>
+          )}
+          {act.error === null ? null : <FailureLine sentence={act.error} />}
         </div>
       )}
     </div>

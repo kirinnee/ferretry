@@ -336,6 +336,7 @@ export class RegistryInstallService {
       target: record.target,
       destination: record.destination,
       ...(record.parts !== undefined && (await this.#parts().removed(record.parts)) ? { removed: true as const } : {}),
+      ...(record.parts?.some(receipt => receipt.part.kind === 'plugin') === true ? { codePlugin: true as const } : {}),
       secretBindings: record.secretBindings,
       ...(pref?.hold === undefined ? {} : { hold: pref.hold }),
       ...(pref?.skippedVersion === undefined ? {} : { skippedVersion: pref.skippedVersion }),

@@ -197,6 +197,8 @@ export const RegistryInstallSchema = z.strictObject({
   secretBindings: RegistrySecretBindingsSchema,
   /** The publisher withdrew this item. It keeps working and gets no updates; it cannot be installed again. */
   withdrawn: z.literal(true).optional(),
+  /** It carries a code plugin: a withdrawn or blocked one is parked (stopped), not left running. */
+  codePlugin: z.literal(true).optional(),
   /** The person chose to stay on this version: the app does not ask about any update. */
   hold: z.literal(true).optional(),
   /** The person skipped this version number: the app does not ask about that one. */

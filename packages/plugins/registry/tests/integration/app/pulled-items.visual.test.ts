@@ -69,6 +69,16 @@ const SCENES: readonly Scene[] = [
     },
   },
   {
+    name: 'withdrawn-row-parked',
+    scene: 'row-parked',
+    run: async tab => {
+      await tab.waitForSelector('[data-withdrawn-banner]');
+      expect(await text(tab, '[data-withdrawn-banner-text]')).toBe(
+        'pdf-merge was withdrawn by the publisher. Its code plugin is parked: it is stopped and gets no updates.',
+      );
+    },
+  },
+  {
     name: 'withdrawn-row-confirm',
     scene: 'row',
     run: async tab => {
@@ -87,6 +97,30 @@ const SCENES: readonly Scene[] = [
         'pdf-merge was withdrawn by the publisher',
       );
       expect(await text(tab, '[data-publisher-remove-all]')).toContain('Remove everything from it');
+      expect(await text(tab, '[data-publisher-scope]')).toBe(
+        'This covers only the machines this browser is paired with: My laptop.',
+      );
+    },
+  },
+  {
+    name: 'publisher-card-unchecked',
+    scene: 'unchecked',
+    run: async tab => {
+      await tab.waitForSelector('[data-publisher-unchecked]');
+      expect(await text(tab, '[data-publisher-unchecked]')).toBe(
+        'Could not check Box, so what it holds is not listed here.',
+      );
+    },
+  },
+  {
+    name: 'block-partial',
+    scene: 'partial',
+    run: async tab => {
+      await tab.waitForSelector('[data-publisher-block-toggle]');
+      await tab.locator('[data-publisher-block-toggle]').click();
+      await tab.waitForSelector('[data-publisher-block-outcomes]');
+      expect(await text(tab, '[data-publisher-block-outcomes]')).toContain('Could not block on Box');
+      expect(await text(tab, '[data-publisher-block-toggle]')).toContain('Finish blocking');
     },
   },
   {
@@ -117,7 +151,7 @@ const SCENES: readonly Scene[] = [
     run: async tab => {
       await tab.waitForSelector('[data-publisher-blocked]');
       expect(await text(tab, '[data-publisher-blocked]')).toBe('Plugins from kirin-box are blocked on this machine.');
-      expect(await text(tab, '[data-publisher-block-toggle]')).toContain('Unblock this publisher');
+      expect(await text(tab, '[data-publisher-unblock]')).toContain('Unblock this publisher');
     },
   },
   {

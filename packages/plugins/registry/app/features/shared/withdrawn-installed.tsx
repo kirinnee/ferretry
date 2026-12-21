@@ -1,6 +1,7 @@
 /**
  * An installed item its publisher withdrew, on a store page: the sentence, and **Remove** with the ordinary one-confirm
- * uninstall ("Uninstall ‹item› from ‹place›?"). It needs no passkey. The copy keeps working until the person removes it.
+ * uninstall ("Uninstall ‹item› from ‹place›?"). It needs no passkey. The copy keeps working until the person removes it,
+ * unless it carries a code plugin: that is parked, and the sentence says so.
  */
 import { useState } from 'react';
 import { Button, useBusyAction } from '@ferretry/app/ui';
@@ -43,7 +44,7 @@ export function WithdrawnInstalled({
   return (
     <div className="flex min-w-0 flex-col items-start gap-xs" data-withdrawn-installed-row={itemId}>
       <p className="m-0 break-words text-meta text-muted" data-shared-withdrawn-installed={itemId}>
-        {withdrawnInstalledLine(name)}
+        {withdrawnInstalledLine(name, installed.install.codePlugin === true)}
       </p>
       {confirming ? (
         <fieldset className="m-0 flex min-w-0 flex-col items-start gap-xs border-0 p-0" aria-label="Remove it">

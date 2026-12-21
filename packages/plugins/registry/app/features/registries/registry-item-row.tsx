@@ -368,6 +368,7 @@ export function RegistryItemRow({
           <WithdrawnBanner
             key={`withdrawn-${install.installId}`}
             name={itemName}
+            parked={install.codePlugin === true}
             onRemove={() => {
               setFailure(null);
               setRemoving(install.installId);

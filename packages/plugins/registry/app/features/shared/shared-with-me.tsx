@@ -288,6 +288,7 @@ function PublisherCard({
           machines={machines}
           {...(installHost === undefined ? {} : { installHost })}
           installs={installed.all}
+          unchecked={installed.unchecked}
           onChanged={() => {
             installed.refresh();
             onChanged();
@@ -545,7 +546,7 @@ function CardBody({
                     <li key={item.entry.itemId} className="min-w-0">
                       <StoreItemRow
                         sub={sub}
-                        installed={installed.items.get(item.entry.itemId)}
+                        installed={installed.forRegistry(block.registryId).get(item.entry.itemId)}
                         view={block.view}
                         entry={item.entry}
                         title={item.title}
@@ -564,7 +565,7 @@ function CardBody({
                 </ul>
                 <WithdrawnNote
                   withdrawn={block.withdrawn}
-                  installed={installed}
+                  installed={installed.forRegistry(block.registryId)}
                   {...(installHost === undefined ? {} : { installHost })}
                   onRemoved={() => {
                     installed.refresh();
@@ -586,16 +587,17 @@ function WithdrawnNote({
   onRemoved,
 }: {
   readonly withdrawn: readonly { readonly itemId: string }[];
-  readonly installed: InstalledFromPublisher;
+  /** What this person has installed from THIS registry only, by item id. */
+  readonly installed: ReadonlyMap<string, InstalledItem>;
   readonly installHost?: InstallHost;
   readonly onRemoved: () => void;
 }) {
-  const summary = withdrawnSummary(withdrawn, itemNames(installed.items));
+  const summary = withdrawnSummary(withdrawn, itemNames(installed));
   if (summary.installed.length === 0 && summary.rest === null) return null;
   return (
     <div className="flex min-w-0 flex-col gap-0.5" data-shared-withdrawn="">
       {summary.installed.map(item => {
-        const held = installed.items.get(item.itemId);
+        const held = installed.get(item.itemId);
         return held === undefined ? null : (
           <WithdrawnInstalled
             key={item.itemId}

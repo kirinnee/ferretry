@@ -20,6 +20,9 @@ describe('the withdrawn banner', () => {
     expect(withdrawnBannerLine('pdf-tools')).toBe(
       'pdf-tools was withdrawn by the publisher. It keeps working but gets no updates.',
     );
+    expect(withdrawnBannerLine('standup', true)).toBe(
+      'standup was withdrawn by the publisher. Its code plugin is parked: it is stopped and gets no updates.',
+    );
     let removed = 0;
     const view = await mount(<WithdrawnBanner name="pdf-tools" onRemove={() => (removed += 1)} />);
     expect(q('[data-withdrawn-banner-text]')?.textContent).toBe(withdrawnBannerLine('pdf-tools'));
@@ -71,6 +74,17 @@ describe('a row whose item the publisher withdrew', () => {
     await click(q('[data-registry-remove-yes]'));
     await settle();
     expect(fake.calls.some(call => call.method === 'DELETE')).toBe(true);
+    await view.unmount();
+  });
+
+  it('says a withdrawn code plugin is parked, not that it keeps working', async () => {
+    const record = { ...installRecord('skill', 'pdf-tools'), withdrawn: true as const, codePlugin: true as const };
+    const fake = fakeClient(handlers([record]));
+    const view = await mount(<Row host={{ connection, createClient: fake.factory }} />);
+    await settle();
+    const line = q('[data-withdrawn-banner-text]')?.textContent ?? '';
+    expect(line).toContain('parked');
+    expect(line).not.toContain('keeps working');
     await view.unmount();
   });
 

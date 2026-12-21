@@ -131,7 +131,93 @@ describe('Remove everything from it', () => {
   });
 });
 
+describe('the scope of a publisher-wide action', () => {
+  it('says it covers only the paired machines, naming each', async () => {
+    const { view } = await show({ machines: [laptop, box] });
+    expect(q('[data-publisher-scope]')?.textContent).toBe(
+      'This covers only the machines this browser is paired with: Laptop and Box.',
+    );
+    expect(q('[data-publisher-unchecked]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('names each machine it could not check, so nobody thinks it covered them', async () => {
+    const fake = fakeClient({ 'GET /v1/registry-pulls': () => ({ blocked: [] }) });
+    const view = await mount(
+      <PublisherPulls
+        publisherId={PUBLISHER}
+        publisherName="kirin-box"
+        label="Studio"
+        machines={[laptop, box]}
+        installHost={{ createClient: fake.factory }}
+        installs={[]}
+        unchecked={[box]}
+        onChanged={() => undefined}
+      />,
+    );
+    await settle();
+    expect(q('[data-publisher-unchecked]')?.textContent).toBe(
+      'Could not check Box, so what it holds is not listed here.',
+    );
+    await view.unmount();
+  });
+});
+
 describe('Block this publisher', () => {
+  it('goes on past a machine that fails, says what happened on each, and finishes without undoing the rest', async () => {
+    const blocked = [{ publisher: PUBLISHER, name: 'kirin-box', at: '2026-12-21T10:00:00.000Z' }];
+    const heldOn = new Set<string>();
+    let boxDown = true;
+    const clients = new Map<string, ReturnType<typeof fakeClient>>();
+    for (const machine of [laptop, box]) {
+      const id = machine.connection.daemonId;
+      clients.set(
+        id,
+        fakeClient({
+          'GET /v1/registry-pulls': () => ({ blocked: heldOn.has(id) ? blocked : [] }),
+          'POST /v1/registry-pulls/blocked': () => {
+            if (id === 'beta' && boxDown) throw new Error('Box did not answer.');
+            heldOn.add(id);
+            return { blocked, changed: 1 };
+          },
+          [`DELETE /v1/registry-pulls/blocked/${encodeURIComponent(PUBLISHER)}`]: () => {
+            heldOn.delete(id);
+            return { blocked: [], changed: 0 };
+          },
+        }),
+      );
+    }
+    const view = await mount(
+      <PublisherPulls
+        publisherId={PUBLISHER}
+        publisherName="kirin-box"
+        label="Studio"
+        machines={[laptop, box]}
+        installHost={{ createClient: async connection => clients.get(connection.daemonId)!.client }}
+        installs={[]}
+        onChanged={() => undefined}
+      />,
+    );
+    await settle();
+    await click(q('[data-publisher-block-toggle]'));
+    await settle();
+    const lines = q('[data-publisher-block-outcomes]')?.textContent ?? '';
+    expect(lines).toContain('Blocked on Laptop.');
+    expect(lines).toContain('Could not block on Box:');
+    expect(q('[data-publisher-blocked]')?.textContent).toBe('Plugins from Studio are blocked on Laptop.');
+    expect(q('[data-publisher-block-toggle]')?.textContent).toContain('Finish blocking');
+    expect(q('[data-publisher-unblock]')).not.toBeNull();
+    boxDown = false;
+    await click(q('[data-publisher-block-toggle]'));
+    await settle();
+    // Only the machine that was missing is asked again: the one that took the block is left as it was.
+    expect(clients.get('alpha')!.calls.filter(call => call.method === 'POST')).toHaveLength(1);
+    expect(clients.get('beta')!.calls.filter(call => call.method === 'POST')).toHaveLength(2);
+    expect(q('[data-publisher-block-toggle]')).toBeNull();
+    expect(q('[data-publisher-blocked]')?.textContent).toBe('Plugins from Studio are blocked on Laptop and Box.');
+    await view.unmount();
+  });
+
   it('is not offered with no machine to block it on', async () => {
     const { view } = await show({ machines: [] });
     expect(q('[data-publisher-block]')).toBeNull();
@@ -161,8 +247,10 @@ describe('Block this publisher', () => {
     await settle();
     expect(fake.calls.find(call => call.method === 'POST')?.body).toEqual({ publisher: PUBLISHER, name: 'kirin-box' });
     expect(q('[data-publisher-blocked]')?.textContent).toBe('Plugins from Studio are blocked on this machine.');
-    expect(q('[data-publisher-block-toggle]')?.textContent).toContain('Unblock this publisher');
-    await click(q('[data-publisher-block-toggle]'));
+    expect(q('[data-publisher-block-toggle]')).toBeNull();
+    expect(q('[data-publisher-unblock]')?.textContent).toContain('Unblock this publisher');
+    expect(q('[data-publisher-block-outcomes]')?.textContent).toBe('Blocked on Laptop.');
+    await click(q('[data-publisher-unblock]'));
     await settle();
     expect(q('[data-publisher-blocked]')).toBeNull();
     expect(q('[data-publisher-block-toggle]')?.textContent).toContain('Block this publisher');
@@ -184,7 +272,7 @@ describe('Block this publisher', () => {
     await view.unmount();
   });
 
-  it('reads a machine that cannot be reached as not blocked', async () => {
+  it('reads a machine that cannot be reached as not blocked, and says so', async () => {
     const { view } = await show({
       handlers: {
         'GET /v1/registry-pulls': () => {

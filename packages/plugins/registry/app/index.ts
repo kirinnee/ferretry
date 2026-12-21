@@ -1,4 +1,10 @@
-import { type DaemonlessPorts, type DaemonlessScreenProps, type DaemonlessViews, provideToShell } from '@ferretry/app';
+import {
+  type DaemonlessPorts,
+  type DaemonlessScreenProps,
+  type DaemonlessViews,
+  daemonOfClient,
+  provideToShell,
+} from '@ferretry/app';
 import type { AppComponent, PanelProps, PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
@@ -98,27 +104,34 @@ const daemonlessPlaceholder = (): null => null;
  */
 export default provideToShell(
   implementApp(manifest, {
-    build: ({ client }) => ({
-      screens: {
-        sharing: sharingScreen(client),
-        find: findScreen(client),
-        'add-skills': addSkillsScreen(client),
-        // `join` and `shared` are daemon-less: the shell draws them from `shell.daemonless`, never from a machine's half.
-        join: daemonlessPlaceholder,
-        shared: daemonlessPlaceholder,
-        get: daemonlessPlaceholder,
-      },
-      panels: {
-        'add-skills': addSkillsPanel(client),
-        'add-skills-row': addSkillsRowPanel(client),
-        'skills-row': skillsRowPanel(client),
-        'mcp-row': mcpRowPanel(client),
-        'plugin-row': pluginRowPanel(client),
-        'mcp-install': mcpInstallPanel(client),
-      },
-      settings: {},
-      renderers: {},
-    }),
+    build: ({ client }) => {
+      // The app hands every joined registry's signed list to this machine itself, whatever page is open; loaded on use
+      // like every view, so this module still holds no React and no member database.
+      void import('./lib/withdrawals.ts')
+        .then(module => module.attachWithdrawals(daemonOfClient(client) ?? 'this', client))
+        .catch(() => undefined);
+      return {
+        screens: {
+          sharing: sharingScreen(client),
+          find: findScreen(client),
+          'add-skills': addSkillsScreen(client),
+          // `join` and `shared` are daemon-less: the shell draws them from `shell.daemonless`, never from a machine's half.
+          join: daemonlessPlaceholder,
+          shared: daemonlessPlaceholder,
+          get: daemonlessPlaceholder,
+        },
+        panels: {
+          'add-skills': addSkillsPanel(client),
+          'add-skills-row': addSkillsRowPanel(client),
+          'skills-row': skillsRowPanel(client),
+          'mcp-row': mcpRowPanel(client),
+          'plugin-row': pluginRowPanel(client),
+          'mcp-install': mcpInstallPanel(client),
+        },
+        settings: {},
+        renderers: {},
+      };
+    },
   }),
   {
     commands: registriesCommands,

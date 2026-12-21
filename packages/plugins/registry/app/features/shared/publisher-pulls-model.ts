@@ -11,8 +11,59 @@ export const UNBLOCK_PUBLISHER = 'Unblock this publisher';
 export const NOTHING_TO_REMOVE = 'You have nothing installed from this publisher.';
 export const REMOVE_EVERYTHING_NOTE =
   'Each one is removed the ordinary way: only the files it wrote, checked by hash. A file you edited is left alone and named. Secrets you mapped stay. No passkey is needed.';
+export const FINISH_BLOCKING = 'Finish blocking';
 export const BLOCK_NOTE =
-  'Blocking stops this publisher’s code plugins at once and refuses new ones. Skills and tools are not affected. You can unblock any time.';
+  'Blocking stops this publisher’s code plugins at once and refuses new ones. That includes a tool that carries a code plugin. Skills and other tools are not affected. You can unblock any time.';
+
+/** What a publisher-wide action covers: only the machines this browser is paired with. */
+export function scopeLine(machineNames: readonly string[]): string {
+  const names = machineNames.map(revealHidden);
+  return names.length === 0
+    ? 'This covers only the machines this browser is paired with, and there are none.'
+    : `This covers only the machines this browser is paired with: ${names.join(' and ')}.`;
+}
+
+/** The machines that could not be read, so what they hold is not in the list. Empty when every one answered. */
+export function uncheckedLine(machineNames: readonly string[]): string {
+  if (machineNames.length === 0) return '';
+  const names = machineNames.map(revealHidden).join(' and ');
+  return `Could not check ${names}, so what ${machineNames.length === 1 ? 'it holds is' : 'they hold is'} not listed here.`;
+}
+
+/** How one machine fared when an act was done on each in turn. */
+export interface MachineOutcome {
+  readonly machine: string;
+  readonly done: boolean;
+  /** Why it did not, in a plain sentence. */
+  readonly sentence?: string;
+}
+
+/** Does `act` on each machine in turn and goes on past one that fails, so one machine never stops the rest. */
+export async function actOnEach<M extends { readonly name: string }>(
+  machines: readonly M[],
+  act: (machine: M) => Promise<void>,
+  say: (error: unknown) => string,
+): Promise<readonly MachineOutcome[]> {
+  const outcomes: MachineOutcome[] = [];
+  for (const machine of machines) {
+    try {
+      await act(machine);
+      outcomes.push({ machine: machine.name, done: true });
+    } catch (error) {
+      outcomes.push({ machine: machine.name, done: false, sentence: say(error) });
+    }
+  }
+  return outcomes;
+}
+
+/** One line per machine: "Blocked on Laptop." or "Could not block on Box: …". */
+export function outcomeLines(verb: 'block' | 'unblock', outcomes: readonly MachineOutcome[]): readonly string[] {
+  return outcomes.map(outcome =>
+    outcome.done
+      ? `${verb === 'block' ? 'Blocked' : 'Unblocked'} on ${revealHidden(outcome.machine)}.`
+      : `Could not ${verb} on ${revealHidden(outcome.machine)}: ${outcome.sentence ?? 'it did not answer'}`,
+  );
+}
 
 /** One thing a publisher gave this person, on one of their machines. */
 export interface PulledInstall<M extends { readonly name: string } = { readonly name: string }> {

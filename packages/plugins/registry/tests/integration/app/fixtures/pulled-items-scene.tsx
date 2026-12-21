@@ -27,7 +27,7 @@ const publisher = shared.identity.daemonId;
 const sub = await testSubscription(publisher, { ownLabel: 'kirin-box', daemonName: 'kirin-box' });
 const target = { scope: 'runtime', runtime: 'box', profile: 'default' } as const;
 const GONE = `itm_${'w'.repeat(22)}`;
-const record = (name: string, kind: 'skill' | 'mcp', n: number, itemId: string, withdrawn = false) => {
+const record = (name: string, kind: 'skill' | 'mcp', n: number, itemId: string, withdrawn = false, code = false) => {
   const base = installRecord(kind, name);
   return {
     ...base,
@@ -36,10 +36,11 @@ const record = (name: string, kind: 'skill' | 'mcp', n: number, itemId: string, 
     destination: 'runtime box, profile default',
     provenance: { ...base.provenance, publisher, registryId: manifest.registryId, itemId },
     ...(withdrawn ? { withdrawn: true as const } : {}),
+    ...(code ? { codePlugin: true as const } : {}),
   };
 };
 let installs = [
-  record('pdf-merge', 'skill', 1, GONE, true),
+  record('pdf-merge', 'skill', 1, GONE, true, scene === 'row-parked'),
   record('acme-search', 'mcp', 2, shared.mcp.itemId),
   record('notes-helper', 'skill', 3, shared.skill.itemId),
 ];
@@ -59,7 +60,7 @@ const removed = (installId: string) => {
 const machine = fakeClient({
   'GET /v1/registry-installs': () => ({ installs }),
   'GET /v1/registry-pulls': () => ({ blocked }),
-  'POST /v1/registry-pulls/withdrawn': () => ({ withdrawn: [], parked: 0 }),
+  'POST /v1/registry-pulls/withdrawn': () => ({ withdrawn: [], parked: 0, incomplete: 0 }),
   'POST /v1/registry-pulls/blocked': (body: unknown) => {
     blocked = [{ ...(body as { publisher: string; name: string }), at: '2026-12-21T10:00:00.000Z' }];
     return { blocked, changed: 1 };
@@ -72,6 +73,21 @@ const machine = fakeClient({
   ),
 });
 const connection = daemonConnection({ daemonId: 'laptop' });
+const boxConnection = daemonConnection({ daemonId: 'box' });
+/** A second paired machine: it holds nothing, and in `partial` it will not take a block, in `unchecked` it cannot be read. */
+const boxBlocked: { publisher: string; name: string; at: string }[] = [];
+const box = fakeClient({
+  'GET /v1/registry-installs': () => {
+    if (scene === 'unchecked') throw new Error('Box did not answer.');
+    return { installs: [] };
+  },
+  'GET /v1/registry-pulls': () => ({ blocked: boxBlocked }),
+  'POST /v1/registry-pulls/blocked': () => {
+    throw new Error('Box did not answer.');
+  },
+});
+const twoMachines = scene === 'partial' || scene === 'unchecked';
+const createClient = async (target: { daemonId: string }) => (target.daemonId === 'box' ? box.client : machine.client);
 const withdrawnView = {
   ...shared.view,
   manifest: { ...manifest, withdrawn: [{ itemId: GONE, at: '2026-12-20T10:00:00.000Z' }] },
@@ -115,13 +131,20 @@ const root = document.getElementById('root');
 if (root === null) throw new Error('missing scene root');
 createRoot(root).render(
   <main className="mx-auto min-h-screen w-full max-w-[920px] px-4 py-5">
-    {scene === 'row' ? (
+    {scene === 'row' || scene === 'row-parked' ? (
       <RowScene />
     ) : (
       <SharedWithMe
         members={members}
-        machines={[{ connection, name: 'My laptop' }]}
-        installHost={{ createClient: machine.factory }}
+        machines={
+          twoMachines
+            ? [
+                { connection, name: 'My laptop' },
+                { connection: boxConnection, name: 'Box' },
+              ]
+            : [{ connection, name: 'My laptop' }]
+        }
+        installHost={{ createClient: createClient as never }}
       />
     )}
   </main>,
