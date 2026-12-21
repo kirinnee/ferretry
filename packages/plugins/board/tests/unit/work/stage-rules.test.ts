@@ -54,6 +54,27 @@ const waitingOn = (id: string): Waiting => ({ ref: { id } });
 const holding = (holds: Partial<Holds>): Holds => ({ ...NO_HOLDS, ...holds });
 const refs = (...ids: string[]) => ids.map(id => ({ id }));
 
+describe("a task made for an agenda of a topic (E3' declared gap)", () => {
+  const topic = { ferret: 'lead', id: 'A12' };
+  it('should put the first Work block of a top task on the topic its agenda was on, and leave a topic it already has', () => {
+    const made = triagedWork(boardTask({ topic }), partly(), FREE);
+    should(made.ok && made.value.work.topic).deepEqual(topic);
+    const kept = triagedWork(
+      boardTask({ topic, work: { kind: 'make', stage: 'triage', topic: { ferret: 'board', id: 'A99' } } }),
+      partly(),
+      FREE,
+    );
+    should(kept.ok && kept.value.work.topic).deepEqual({ ferret: 'board', id: 'A99' });
+  });
+
+  it('should leave a child without it (a child reads its top task’s topic) and a task with none without one', () => {
+    const child = triagedWork(boardTask({ topic, parent: { id: 'F9' } }), partly(), FREE);
+    should(child.ok && child.value.work.topic).equal(undefined);
+    const plain = triagedWork(boardTask(), partly(), FREE);
+    should(plain.ok && plain.value.work.topic).equal(undefined);
+  });
+});
+
 describe('triagedWork', () => {
   it('should give a task with no work block its first one: kind, stage triage, the record and the tracked list', () => {
     // Arrange

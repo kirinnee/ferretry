@@ -414,7 +414,23 @@ describe('the asks a card may be made to carry out', () => {
     expect(await threads.open('f1', notice)).toMatchObject({ raisedBy: 'daemon', gate: false, notice: true });
     expect(await threads.open('f1', closed)).toBeUndefined();
     expect(await threads.open('f1', 'A99')).toBeUndefined();
-    expect(await threads.link()).toEqual({ ok: false, message: expect.stringContaining('cannot be linked') });
+    // the topic is what links an agenda to its task (it is carried when the task is made): nothing more to write in Asks
+    expect(await threads.link()).toEqual({ ok: true });
+  });
+
+  test('an agenda names its own topic, and an old item that names itself has none', async () => {
+    const agenda = { state: 'open', type: 'agenda', raisedBy: 'agent', from: 'f1' };
+    const read = (topic: string) => ({ show: async () => agenda, readAgenda: async () => ({ topic }) }) as never;
+    expect(await new AsksThreads(read('A12')).open('f1', 'A30')).toMatchObject({ topicId: 'A12', topic: false });
+    expect(await new AsksThreads(read('A30')).open('f1', 'A30')).not.toHaveProperty('topicId');
+    const broken = {
+      show: async () => agenda,
+      readAgenda: async () => Promise.reject(new Error('down')),
+    } as never;
+    expect(await new AsksThreads(broken).open('f1', 'A30')).not.toHaveProperty('topicId');
+    expect(await new AsksThreads({ show: async () => agenda } as never).open('f1', 'A30')).not.toHaveProperty(
+      'topicId',
+    );
   });
 
   test('a topic is a thread of many tasks, and says so', async () => {

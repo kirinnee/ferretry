@@ -526,6 +526,8 @@ export interface AskThread {
   readonly card: TaskRef | null;
   /** The thread is a TOPIC: it carries many top-level tasks, so it is never "already linked" (Work wiring E7b). */
   readonly topic?: boolean;
+  /** The id of the topic an AGENDA thread belongs to (its own topic, not an old item that names itself); absent when it has none. */
+  readonly topicId?: string;
 }
 
 /** The asks a task may be made to carry out (`fy task new --thread`): linked to the task, nothing more. */

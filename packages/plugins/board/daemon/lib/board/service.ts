@@ -639,6 +639,7 @@ export class BoardService {
             laneSet,
             index,
             approval,
+            ...(thread?.topic === undefined ? {} : { topic: thread.topic }),
           });
           return { task: ready, result: ready };
         },
@@ -1176,6 +1177,7 @@ export class BoardService {
       visibility,
       visibilitySource,
       ...(facts.approval === undefined ? {} : { approval: facts.approval }),
+      ...(facts.topic === undefined ? {} : { topic: facts.topic }),
     });
     if (task.files.length === 0) return task;
     const open = new BoardIndex((await this.ports.store.read('open')).cards, facts.machineId);

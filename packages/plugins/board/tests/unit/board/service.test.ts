@@ -2532,6 +2532,18 @@ describe('creating a card for a thread (--thread)', () => {
     should(await service.audienceOf(stored(ports))).equal('external');
   });
 
+  it('carries the topic of the thread agenda onto the new task (E3 declared gap)', async () => {
+    linked.length = 0;
+    const { ports, service } = withThread(thread({ topicId: 'A44' }));
+
+    await service.create(forThread, lead);
+
+    should(stored(ports).topic).eql({ ferret: 'lead', id: 'A44' });
+    const none = withThread(thread());
+    await none.service.create(forThread, lead);
+    should(stored(none.ports).topic).equal(undefined);
+  });
+
   it('refuses a thread already linked to another card, and a link the ledger refuses', async () => {
     const taken = thread({ card: { id: 'F9' } });
     should((await refusal(withThread(taken).service.create(forThread, lead))).message).match(
