@@ -189,9 +189,13 @@ export const failsOnBase = (read: CiRunsRead, check: string, sha: string): boole
 export const greenOnBase = (read: Extract<CiRunsRead, { kind: 'read' }>, check: string): boolean =>
   read.checks.some(each => each.name === check && each.status === 'passed');
 
-/** The names of the checks that failed: skipped, cancelled, queued and running ones are never a failure. */
+/**
+ * The names of the checks that failed: skipped, cancelled, queued and running ones are never a failure, and neither is a name
+ * with more than one run on the head (an Actions job and an external check, a re-run): Pulls' pick of one of them is not proof the
+ * name's latest result failed, and a broken-base report on it would stop a ferret on a guess. Refused, like the hang rule.
+ */
 export const failedNames = (checks: readonly CiCheckTiming[]): ReadonlySet<string> =>
-  new Set(checks.filter(check => check.status === 'failed').map(check => check.name));
+  new Set(checks.filter(check => check.status === 'failed' && check.runs === 1).map(check => check.name));
 
 /** The checks that fail on at least {@link BROKEN_PULLS} of the pull requests (each a set of failing names). */
 export function widelyFailing(failing: readonly ReadonlySet<string>[]): readonly string[] {
