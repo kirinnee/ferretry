@@ -845,84 +845,30 @@ describe("a slow machine composites a screenshot's redraw after the shot and its
       });
     }
   }
-
-  it('waits longer and longer between shots that keep finding the page unchanged, up to a cap, when its redraws carry no usable time', async () => {
-    // Arrange: a redraw with no render time is always a change to look at
-    const r = rig(true, 1);
-    r.subject.arrived('A', 'A', null);
-    let answered = 0;
-    const answer = async () => {
-      while (answered < r.shots.length) {
-        answered += 1;
-        await r.shot('masked A');
-        r.fire(SHARP_ECHO_MS);
-      }
-    };
-    await answer();
-    // Act + Assert: two shots at once, then each one waits twice as long as the one before
-    const waits: Array<number | 'now'> = [];
-    for (let n = 0; n < 8; n += 1) {
-      const before = r.shots.length;
-      r.subject.arrived(`B${String(n)}`, `B${String(n)}`, null);
-      if (r.shots.length > before) waits.push('now');
-      else {
-        const wait = Math.max(
-          ...[...r.timers.values()].map(each => each.wait).filter(each => each !== SHARP_CONFIRM_MS),
-        );
-        waits.push(wait);
-        r.fire(wait);
-      }
-      await answer();
-    }
-    expect(waits).toEqual(['now', 'now', 150, 300, 600, 1_200, 2_400, 4_000]);
-  });
-
-  it('starts again at once when an input arrives', async () => {
-    // Arrange: a page already in backoff
-    const r = rig(true, 1);
-    r.subject.arrived('A', 'A', null);
-    let answered = 0;
-    const answer = async () => {
-      while (answered < r.shots.length) {
-        answered += 1;
-        await r.shot('masked A');
-        r.fire(SHARP_ECHO_MS);
-      }
-    };
-    await answer();
-    for (let n = 0; n < 3; n += 1) {
-      r.subject.arrived(`B${String(n)}`, `B${String(n)}`, null);
-      for (const wait of [...r.timers.values()].map(each => each.wait).filter(each => each !== SHARP_CONFIRM_MS))
-        r.fire(wait);
-      await answer();
-    }
-    // Act
-    r.subject.touched();
-    r.subject.changed();
-    // Assert
-    expect(r.shots).toHaveLength(answered + 1);
-  });
 });
 
-describe('a page whose redraws cannot be told from changes costs a bounded number of shots', () => {
-  const BUDGET_WINDOW_MS = 30_000;
+describe('shots that keep finding the same picture draw on ONE budget', () => {
+  const WINDOW_MS = 30_000;
 
-  /** Answers every open shot with the same picture, then lets its redraw (a temporary picture, then the native one) arrive with no render time. */
-  async function churn(guarded: boolean) {
+  /**
+   * An idle page. Every shot of it is followed by a redraw (a temporary picture, then the native one). `late` is how long after the
+   * shot the redraw is rendered, or null when it carries no usable render time.
+   */
+  async function churn(guarded: boolean, late: number | null) {
     const r = rig(guarded, guarded ? 1 : 2);
     const start = r.clock.now;
+    const stamp = () => (late === null ? null : r.clock.now / 1000);
     let answered = 0;
     let heard = 0;
     r.subject.arrived('A', 'A', null);
-    for (let step = 0; step < 4_000 && r.clock.now - start < BUDGET_WINDOW_MS; step += 1) {
-      for (; heard < r.natives.length; heard += 1)
-        r.natives[heard]?.resolve(heard === 0 ? 'A' : heard % 2 === 1 ? 'X' : 'A');
+    for (let step = 0; step < 4_000 && r.clock.now - start < WINDOW_MS; step += 1) {
+      for (; heard < r.natives.length; heard += 1) r.natives[heard]?.resolve('A');
       await r.flush();
       for (; answered < r.shots.length; answered += 1) {
         await r.shot('sharp A');
-        r.advance(SHARP_ECHO_MS);
-        r.subject.arrived('X', 'X', null);
-        r.subject.arrived('A', 'A', null);
+        r.advance(SHARP_ECHO_MS + (late ?? 0));
+        r.subject.arrived('X', 'X', stamp());
+        r.subject.arrived('A', 'A', stamp());
       }
       r.advance(50);
       await r.flush();
@@ -930,79 +876,96 @@ describe('a page whose redraws cannot be told from changes costs a bounded numbe
     return r;
   }
 
-  it('stops taking shots of an idle guarded page whose every redraw looks like a change', async () => {
-    const r = await churn(true);
-    expect(r.shots.length).toBeLessThanOrEqual(4);
-  });
-
-  it('stops taking shots of an idle ordinary 2x page whose every redraw looks like a change', async () => {
-    const r = await churn(false);
-    expect(r.shots.length).toBeLessThanOrEqual(5);
-  });
-
-  it('takes a shot again for a picture it has not seen, and again for an input, once it has stopped', async () => {
-    // Arrange
-    const r = await churn(true);
-    const quiet = r.shots.length;
-    // Act + Assert: a redraw it already knows changes nothing
-    r.subject.arrived('X', 'X', null);
-    r.advance(5_000);
-    await r.flush();
-    expect(r.shots).toHaveLength(quiet);
-    // A picture it has never seen is a change to look at
-    r.subject.arrived('NEW', 'NEW', null);
-    r.advance(5_000);
-    await r.flush();
-    expect(r.shots.length).toBeGreaterThan(quiet);
-    // An input starts over at once
-    await r.shot('sharp A');
-    r.advance(SHARP_ECHO_MS);
-    const looked = r.shots.length;
-    r.subject.touched();
-    r.subject.changed();
-    expect(r.shots).toHaveLength(looked + 1);
-  });
-
-  it('treats a frame with a usable render time as a real change even when its picture was seen, once it has stopped', async () => {
-    // Arrange
-    const r = await churn(false);
-    const quiet = r.natives.length;
-    // Act: X is a picture seen of this page, but this frame says when it was rendered, outside every shot of ours
-    r.clock.now += 5_000;
-    r.subject.arrived('X', 'X', r.clock.now / 1000);
-    // Assert: it is shown natively and sharpened again
-    expect(r.natives).toHaveLength(quiet + 1);
-    r.natives.at(-1)?.resolve('X');
-    await r.flush();
-    expect([...r.timers.values()].some(each => each.wait === SHARP_SETTLE_MS)).toBe(true);
-  });
-
-  it('shows a guarded page that starts moving while it backs off within the first wait, however often it changes', async () => {
-    // Arrange: two shots in a row found the page unchanged, so the next waits
+  /** A guarded page whose pictures all look the same to the guard: `n` different native frames, each shot finds the same masked picture (the first is new, the next three spend the budget). */
+  async function spent(n = 4) {
     const r = rig(true, 1);
     let answered = 0;
-    const answer = async (pixels: string) => {
+    for (let k = 0; k < n; k += 1) {
+      r.subject.arrived(`H${String(k)}`, `H${String(k)}`, null);
+      r.advance(SHARP_SETTLE_MS * 2);
       for (; answered < r.shots.length; answered += 1) {
-        await r.shot(pixels);
+        await r.shot('masked');
         r.advance(SHARP_ECHO_MS);
       }
+    }
+    return {
+      r,
+      answer: async (pixels: string) => {
+        for (; answered < r.shots.length; answered += 1) {
+          await r.shot(pixels);
+          r.advance(SHARP_ECHO_MS);
+        }
+      },
     };
-    r.subject.arrived('A', 'A', null);
-    await answer('masked A');
-    r.subject.arrived('B', 'B', null);
-    await answer('masked A');
-    r.subject.arrived('C', 'C', null);
-    await answer('masked A');
+  }
+
+  for (const guarded of [true, false]) {
+    for (const late of [null, 1_500]) {
+      it(`takes a bounded number of shots of an idle ${guarded ? 'guarded' : 'ordinary 2x'} page whose redraws ${late === null ? 'carry no render time' : 'are rendered long after the shot'}`, async () => {
+        const r = await churn(guarded, late);
+        // The first picture, the budget (3 equal pictures) and the one reconciliation, however many redraws arrive in 30 s
+        expect(r.shots.length).toBeLessThanOrEqual(5);
+      });
+    }
+  }
+
+  it('lands a final guarded state that reuses an earlier native hash, once the budget is spent', async () => {
+    // Arrange: three shots found the same picture
+    const { r, answer } = await spent();
     const before = r.shots.length;
-    // Act: the page now changes every 50 ms, faster than the wait
-    for (let n = 0; n < 12; n += 1) {
-      r.subject.arrived(`M${String(n)}`, `M${String(n)}`);
-      r.advance(50);
+    expect(before).toBe(4);
+    // Act: the page settles on a state whose hash was seen before
+    r.subject.arrived('H0', 'H0', null);
+    r.advance(SHARP_SETTLE_MS);
+    await answer('masked H0');
+    // Assert: one reconciliation ran and its picture reached the viewer
+    expect(r.shots).toHaveLength(before + 1);
+    expect(r.sends.at(-1)?.pixels).toBe('masked H0');
+  });
+
+  it('spends the one reconciliation once: nothing more is shot until progress or an input', async () => {
+    const { r, answer } = await spent();
+    r.subject.arrived('Z0', 'Z0', null);
+    r.advance(SHARP_SETTLE_MS);
+    await answer('masked');
+    const total = r.shots.length;
+    for (let n = 4; n < 12; n += 1) {
+      r.subject.arrived(`H${String(n)}`, `H${String(n)}`, r.clock.now / 1000);
+      r.advance(5_000);
     }
     await r.flush();
-    // Assert: a shot was taken inside the first wait and its picture was sent
-    expect(r.shots.length).toBeGreaterThan(before);
-    await r.shot('masked M');
-    expect(r.sends.at(-1)).toEqual({ pixels: 'masked M', sharp: true, event: undefined });
+    expect(r.shots).toHaveLength(total);
+    // An input starts again
+    r.subject.touched();
+    r.subject.changed();
+    expect(r.shots).toHaveLength(total + 1);
+  });
+
+  it('is refilled by a capture whose pixels differ, never by a timestamp alone', async () => {
+    const { r, answer } = await spent();
+    r.subject.arrived('Z0', 'Z0', r.clock.now / 1000);
+    r.advance(SHARP_SETTLE_MS);
+    // Progress: the reconciliation finds a different picture
+    await answer('masked NEW');
+    const total = r.shots.length;
+    r.subject.arrived('H4', 'H4', r.clock.now / 1000);
+    // Refilled: the next changed state is shot at once
+    expect(r.shots).toHaveLength(total + 1);
+  });
+
+  it('keeps ONE pending guarded reconciliation with a fixed deadline while the page keeps changing', async () => {
+    const { r, answer } = await spent();
+    const before = r.shots.length;
+    // Act: the page changes every 50 ms, faster than the deadline
+    for (let n = 0; n < 6; n += 1) {
+      r.subject.arrived(`M${String(n)}`, `M${String(n)}`);
+      expect([...r.timers.values()].filter(each => each.wait === SHARP_SETTLE_MS).length).toBeLessThanOrEqual(1);
+      r.advance(50);
+      if (r.shots.length > before) break;
+    }
+    // Assert: a shot ran inside the first deadline (150 ms = three events), not after the changes stopped
+    expect(r.shots.length).toBe(before + 1);
+    await answer('masked M');
+    expect(r.sends.at(-1)?.pixels).toBe('masked M');
   });
 });
