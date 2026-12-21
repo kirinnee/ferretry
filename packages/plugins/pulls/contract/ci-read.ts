@@ -32,11 +32,7 @@ export const CiCheckTimingSchema = z.strictObject({
   /** 1 for the first run; a re-run adds one. */
   attempt: z.number().int().positive(),
   status: z.enum(CI_STATUSES),
-  /**
-   * When GitHub says the check's run was created. Absent for a check run of another CI that has not started: GitHub gave it no time,
-   * and the answer never puts its own clock here.
-   */
-  createdAt: Instant.optional(),
+  createdAt: Instant,
   start: Instant.optional(),
   end: Instant.optional(),
   /** `true` while the check runs: `runMs` then ends at the instant of the answer. */
@@ -116,10 +112,7 @@ const stamp = (text: string | undefined, fallback: number): number => {
 
 function fromRun(run: CiRun, nowMs: number): readonly Candidate[] {
   const created = stamp(run.createdAt, 0);
-  // A check run of another CI with no start has no creation time of its own: the run's `createdAt` is then this answer's clock.
-  const madeAt =
-    run.jobs.length === 0 && run.trigger === 'check' && run.start === undefined ? {} : { createdAt: run.createdAt };
-  const tail = { attempt: run.attempt, ...madeAt, ...(run.url === undefined ? {} : { url: run.url }) };
+  const tail = { attempt: run.attempt, createdAt: run.createdAt, ...(run.url === undefined ? {} : { url: run.url }) };
   // A run with no jobs is one bar: a non-Actions check run, or a workflow run whose jobs are not created yet.
   if (run.jobs.length === 0) {
     const made = timed(run, run.status, nowMs);
@@ -181,6 +174,8 @@ export function newestPerCheck(runs: readonly CiRun[], nowMs: number): readonly 
   const newest = new Map<string, Candidate>();
   for (const run of runs) {
     if (run.jobs.length === 0 && run.trigger === 'check' && jobIds.has(run.id)) continue;
+    // A check run of another CI with no start has no time of GitHub's: its `createdAt` is this answer's own clock, so it is not ranked.
+    if (run.jobs.length === 0 && run.trigger === 'check' && run.start === undefined) continue;
     for (const candidate of fromRun(run, nowMs)) {
       const held = newest.get(candidate.timing.name);
       if (held === undefined || beats(candidate, held)) newest.set(candidate.timing.name, candidate);
