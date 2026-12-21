@@ -57,6 +57,16 @@ describe('fy usage spend', () => {
     expect(JSON.parse(world.out.join(''))).toEqual(COST);
   });
 
+  test('forwards a callsign to the daemon as typed, and prints the daemon’s refusal of one it cannot resolve instead of a $0 table', async () => {
+    const world = run({ 'GET /v1/usage/cost': new Error('two ferrets are called twin: lead and helper') });
+
+    expect(await world.verb('usage spend', [], { under: 'twin' })).toBe(1);
+
+    expect(world.calls).toEqual([{ route: 'GET /v1/usage/cost', query: { under: 'twin' } }]);
+    expect(world.out.join('')).toContain('two ferrets are called twin');
+    expect(world.out.join('')).not.toContain('~$0');
+  });
+
   test('says why when the daemon cannot answer, and fails', async () => {
     const world = run({ 'GET /v1/usage/cost': new Error('no daemon') });
     expect(await world.verb('usage spend', [])).toBe(1);

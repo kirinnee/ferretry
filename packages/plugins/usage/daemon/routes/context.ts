@@ -50,7 +50,7 @@ export function contextHandler(
  */
 export function buildContext(deps: {
   readonly kernel: Pick<KernelPorts, 'clock'>;
-  readonly ferrets: Pick<FerretsApi, 'get' | 'list' | 'mayTouch' | 'loginTimeline'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'list' | 'mayTouch' | 'loginTimeline' | 'resolve'>;
   readonly conversation: Pick<ConversationApi, 'events'>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
 }): {

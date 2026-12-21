@@ -16,6 +16,9 @@ const summary = (name: string, parent?: string): FerretSummary =>
     ...(parent === undefined ? {} : { parent: id(parent) }),
   }) as unknown as FerretSummary;
 
+/** What `FerretsApi.resolve` answers for these doubles: an id is its own address, unless a test names the callsigns. */
+const selfAddress = async (reference: string) => ({ kind: 'ferret' as const, id: reference as FerretId });
+
 const callOf = (query: Record<string, string>, ferret?: string) =>
   ({
     request: {
@@ -32,6 +35,9 @@ foldEvents(fold, [usage(0, { messageId: 'm' })], CATALOG);
 const build = (
   mayTouch: (caller: string, ferret: string) => boolean = () => true,
   generationOf?: (ferret: string) => Promise<string | undefined>,
+  resolve: (
+    reference: string,
+  ) => ReturnType<typeof selfAddress> | Promise<Awaited<ReturnType<typeof selfAddress>>> = selfAddress,
 ) => {
   const asked: string[][] = [];
   const generations: (ReadonlyMap<string, string> | undefined)[] = [];
@@ -39,6 +45,7 @@ const build = (
     {
       list: async () => [summary('lead'), summary('helper', 'lead'), summary('stranger')],
       mayTouch: (caller, ferret) => mayTouch(caller, ferret),
+      resolve: reference => Promise.resolve(resolve(reference)) as never,
     },
     {
       spend: (sessions, given) => (
@@ -112,7 +119,7 @@ describe('GET /v1/usage/cost', () => {
     const many = Array.from({ length: SPEND_LIMITS.kept + 10 }, (_, index) => summary(`s${String(index)}`));
     const asked: string[][] = [];
     const handler = costHandler(
-      { list: async () => many, mayTouch: () => true },
+      { list: async () => many, mayTouch: () => true, resolve: selfAddress },
       { spend: sessions => (asked.push([...sessions]), new Map()), windowsOf: () => undefined },
       () => T0,
     );
@@ -133,7 +140,7 @@ describe('the fleet cap applies after the scope, never before it', () => {
   const fresh = (list: readonly FerretSummary[]) => {
     const asked: string[][] = [];
     const handler = costHandler(
-      { list: async () => list, mayTouch: () => true },
+      { list: async () => list, mayTouch: () => true, resolve: selfAddress },
       {
         spend: sessions => (
           asked.push([...sessions]),
@@ -222,5 +229,51 @@ describe('the fleet cap applies after the scope, never before it', () => {
     await handler(callOf({}));
 
     expect(generations[0]).toBeUndefined();
+  });
+
+  describe('--under names a ferret by id OR callsign', () => {
+    // The session's id and its callsign differ, as they do on a real daemon.
+    const callsigns = async (reference: string) =>
+      reference === 'review-helper'
+        ? { kind: 'ferret' as const, id: id('helper') }
+        : reference === 'twin'
+          ? ({ kind: 'ambiguous', message: 'two ferrets are called twin: lead and helper' } as never)
+          : reference === 'nobody'
+            ? ({ kind: 'unknown' } as never)
+            : { kind: 'ferret' as const, id: id(reference) };
+
+    test('a callsign narrows to that ferret exactly as its id does, never to an empty scope shown as $0', async () => {
+      const { handler } = build(undefined, undefined, callsigns);
+
+      const byName = LiveCostSchema.parse(JSON.parse((await handler(callOf({ under: 'review-helper' }))).body));
+      const byId = LiveCostSchema.parse(JSON.parse((await handler(callOf({ under: 'helper' }))).body));
+
+      expect(byName.sessions.map(row => String(row.id))).toEqual(['helper']);
+      expect(byName).toEqual(byId);
+      expect(byName.windows['1h'].calls).toBe(1);
+    });
+
+    test('the lineage check applies to the ferret the callsign resolves to', async () => {
+      const { handler } = build((caller, ferret) => ferret !== 'helper' || caller === 'owner', undefined, callsigns);
+
+      await expect(handler(callOf({ under: 'review-helper' }, 'lead'))).rejects.toMatchObject({ status: 403 });
+    });
+
+    test('a callsign two ferrets hold is refused with the sentence, never guessed between', async () => {
+      const { handler } = build(undefined, undefined, callsigns);
+
+      await expect(handler(callOf({ under: 'twin' }))).rejects.toMatchObject({
+        status: 409,
+        code: 'ambiguous_name',
+        message: 'two ferrets are called twin: lead and helper',
+      });
+    });
+
+    test('a reference that names nobody is an error, not an empty scope: 404 for a person, the lineage refusal for a ferret', async () => {
+      const { handler } = build(undefined, undefined, callsigns);
+
+      await expect(handler(callOf({ under: 'nobody' }))).rejects.toMatchObject({ status: 404, code: 'unknown_ferret' });
+      await expect(handler(callOf({ under: 'nobody' }, 'lead'))).rejects.toMatchObject({ status: 403 });
+    });
   });
 });

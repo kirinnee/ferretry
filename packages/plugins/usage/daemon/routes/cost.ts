@@ -27,19 +27,32 @@ export async function generationsOf(
  * view), the caller being the standing Gate admitted. At most {@link SPEND_LIMITS.kept} sessions are asked for.
  */
 export function costHandler(
-  ferrets: Pick<FerretsApi, 'list' | 'mayTouch'>,
+  ferrets: Pick<FerretsApi, 'list' | 'mayTouch' | 'resolve'>,
   reader: Pick<SessionSpendReader, 'spend' | 'windowsOf'>,
   nowMs: () => number,
   generationOf?: (ferret: string) => Promise<string | undefined>,
 ): RouteHandler {
   return async call => {
-    const under = queryValue(call.request, 'under');
-    if (under !== undefined && under === '') throw new ApiError(400, 'under names a ferret', 'invalid_query');
-    const mayRead = ferretReach(ferretOf(call), (from, ferret) =>
-      ferrets.mayTouch(from as FerretId, ferret as FerretId),
-    );
-    if (under !== undefined && !mayRead(under))
-      throw new ApiError(403, 'a ferret reads the cost of its own lineage only', 'forbidden');
+    const reference = queryValue(call.request, 'under');
+    if (reference !== undefined && reference === '') throw new ApiError(400, 'under names a ferret', 'invalid_query');
+    const caller = ferretOf(call);
+    const mayRead = ferretReach(caller, (from, ferret) => ferrets.mayTouch(from as FerretId, ferret as FerretId));
+    // `under` is an id OR a callsign, resolved by the ONE rule Ferrets applies to every reference (an id wins, a live holder of a
+    // name wins over a dormant one) BEFORE the lineage check and the cap: a name matched against ids alone would be an empty scope
+    // that reads as a measured $0. A name two ferrets hold is refused, and one that names nobody is an error.
+    let under: string | undefined;
+    if (reference !== undefined) {
+      const address = await ferrets.resolve(reference);
+      if (address.kind === 'ambiguous') throw new ApiError(409, address.message, 'ambiguous_name');
+      // A ferret asking after a name that is nobody's is told what it is told of one outside its lineage: its reach is the answer.
+      if (address.kind === 'unknown') {
+        if (caller !== undefined)
+          throw new ApiError(403, 'a ferret reads the cost of its own lineage only', 'forbidden');
+        throw new ApiError(404, `no ferret is called "${reference}"`, 'unknown_ferret');
+      }
+      under = address.id as string;
+      if (!mayRead(under)) throw new ApiError(403, 'a ferret reads the cost of its own lineage only', 'forbidden');
+    }
     const all = (await ferrets.list()).filter(ferret => mayRead(ferret.id));
     // The scope first, THEN the cap: a ferret asked for by name is never cut by older ferrets outside its scope.
     const asked = liveCostScope({ ferrets: all, mayRead, ...(under === undefined ? {} : { under }) }).slice(
