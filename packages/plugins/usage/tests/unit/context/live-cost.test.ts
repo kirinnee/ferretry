@@ -81,7 +81,7 @@ describe('the rolling cost of live sessions', () => {
       lead: 'lead',
       windows: { '1h': { usdMicros: CALL, calls: 1 }, '24h': { usdMicros: 2 * CALL, calls: 2 } },
     });
-    expect(cost.sessions.find(row => String(row.id) === 'grand')?.lead).toBe('lead');
+    expect(String(cost.sessions.find(row => String(row.id) === 'grand')?.lead)).toBe('lead');
     const pack = cost.leads.find(row => String(row.id) === 'lead');
     expect(pack?.sessions).toBe(3);
     expect(pack?.windows['1h'].calls).toBe(3);
@@ -157,6 +157,18 @@ describe('the rolling cost of live sessions', () => {
     expect(cost.sessions).toHaveLength(LIVE_COST_LISTED);
     expect(cost.coverage.omitted).toBe(3);
     expect(cost.windows['1h'].calls).toBe(LIVE_COST_LISTED + 3);
+  });
+
+  test('does not loop on a lineage that names itself, and still gives every session a lead', () => {
+    // Arrange: two ferrets that each name the other as parent.
+    const loop = [ferret('a', { parent: id('b') }), ferret('b', { parent: id('a') })];
+
+    // Act
+    const cost = buildLiveCost(input(loop, { a: foldOf([60]), b: foldOf([60]) }));
+
+    // Assert
+    expect(cost.sessions).toHaveLength(2);
+    expect(cost.sessions.every(row => String(row.lead) === 'a' || String(row.lead) === 'b')).toBe(true);
   });
 
   test('says a week of buckets was cut short', () => {

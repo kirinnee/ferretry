@@ -76,6 +76,11 @@ describe('the live cost table', () => {
     expect(text).toContain('* some calls had no price');
   });
 
+  test('says how many quieter sessions are not listed, and that the totals count them', () => {
+    const lines = renderLiveCost({ ...COST, coverage: { ...COST.coverage, omitted: 3 } });
+    expect(lines).toContain('3 quieter sessions are not listed; every total above counts them.');
+  });
+
   test('is one summary line for fy usage', () => {
     expect(liveCostSummary(COST)).toBe(
       'Live sessions (API-equivalent estimate): 1h ~$0.123 · 24h ~$2.000 · 7d ~$12.00 — `fy usage spend` for the breakdown',
