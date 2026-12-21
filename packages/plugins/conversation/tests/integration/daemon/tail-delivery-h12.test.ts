@@ -10,7 +10,7 @@ for (const seed of [13, 29, 71])
       return value / 4294967296;
     };
     const shown: string[] = [];
-    const counters = { restarts: 0, hostLoss: 0, refused: 0, unknown: 0, late: 0, duplicate: 0, repeated: 0 };
+    const counters = { restarts: 0, hostLoss: 0, refused: 0, unknown: 0, late: 0, duplicateProof: 0, repeated: 0 };
     try {
       for (let index = 0; index < 200; index += 1) {
         const sendId = `invented-${seed}-${index}`;
@@ -57,7 +57,7 @@ for (const seed of [13, 29, 71])
           if (random() < 0.4) counters.late += 1;
           else {
             const duplicate = random() < 0.4;
-            counters.duplicate += Number(duplicate);
+            counters.duplicateProof += Number(duplicate);
             for (const pending of shown.splice(0)) await w.show(pending, duplicate);
           }
         }
@@ -73,10 +73,12 @@ for (const seed of [13, 29, 71])
       expect(rows).toHaveLength(200);
       let duplicate = 0,
         falseDelivered = 0,
-        silent = 0;
+        silent = 0,
+        arrivedUnconfirmed = 0;
       for (const row of rows) {
         const count = w.physical.get(row.sendId) ?? 0;
         if (count > 1) duplicate += 1;
+        if (count === 1 && row.fate === 'unaccounted') arrivedUnconfirmed += 1;
         if (['accepted', 'queued'].includes(row.fate)) silent += 1;
         if (row.fate === 'delivered') {
           const own = w.receipts.get(row.sendId);
@@ -116,10 +118,19 @@ for (const seed of [13, 29, 71])
       expect(counters.hostLoss).toBeGreaterThan(0);
       expect(counters.refused).toBeGreaterThan(0);
       expect(counters.unknown).toBeGreaterThan(0);
-      expect(counters.duplicate).toBeGreaterThan(0);
+      expect(counters.duplicateProof).toBeGreaterThan(0);
       expect(counters.late).toBeGreaterThan(0);
       console.log(
-        JSON.stringify({ kind: 'composed-H12', seed, sends: 200, ...counters, duplicate, falseDelivered, silent }),
+        JSON.stringify({
+          kind: 'composed-H12',
+          seed,
+          sends: 200,
+          ...counters,
+          duplicate,
+          falseDelivered,
+          silent,
+          arrivedUnconfirmed,
+        }),
       );
     } finally {
       await w.stop();

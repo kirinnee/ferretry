@@ -78,3 +78,42 @@ test('ambiguity display updates for twenty long native reservations never become
     f.ledger.dispose();
   }
 });
+
+test('idle and drain facts for twenty long claims stay bounded without dropping the original prose', async () => {
+  const store = new CappedStore();
+  const process = { id: '0123456789abcdef', orderedTyped: true };
+  const f = rig(
+    {
+      process,
+      processIdentity: async () => 'invented-old-process',
+      prepareTyped: async entry => ({
+        text: `Invented pointer ${entry.sendId}.`,
+        matchWords: wordKey(`Invented pointer ${entry.sendId}.`),
+      }),
+    },
+    store,
+  );
+  const text = 'Invented retained original.\n'.repeat(3500);
+  try {
+    for (let index = 0; index < 20; index += 1) {
+      await f.ledger.send({ sendId: `invented-claim-${index}`, text, order: ['typed'] });
+      f.port.settle(f.port.requests.at(-1)!, { result: 'acked' });
+      await flush();
+    }
+    await f.clock.advance(60001);
+    await flush();
+    await f.ledger.idle(
+      'invented-new-process',
+      Array.from({ length: 20 }, (_, index) => ({ sendId: `invented-claim-${index}`, at: f.clock.now() })),
+    );
+    await f.ledger.drained(process.id);
+    expect((await store.get('invented-claim-0'))?.text).toBe(text);
+    expect((await store.get('invented-claim-19'))?.attempts[0]).toMatchObject({
+      sourceDrained: true,
+      idleFences: [{ processIdentity: 'invented-new-process', at: f.clock.now() }],
+    });
+    expect((await f.ledger.status('invented-claim-19'))?.state).toBe('unconfirmed');
+  } finally {
+    f.ledger.dispose();
+  }
+});

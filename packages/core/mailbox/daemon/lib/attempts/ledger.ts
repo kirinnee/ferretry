@@ -311,7 +311,7 @@ export class AttemptLedger {
           ),
         }));
       if (marked.length > 0) {
-        await this.deps.store.putGroup(marked);
+        await this.putMetadata(marked);
         this.dirty = true;
       }
     });
@@ -401,7 +401,15 @@ export class AttemptLedger {
       ];
     });
     if (updated.length > 0) {
-      await this.deps.store.putGroup(updated);
+      await this.putMetadata(updated);
+      this.dirty = true;
+    }
+  }
+
+  /** Independent facts/reasons need no cohort commit. Keep each original in its own bounded state record. */
+  private async putMetadata(entries: readonly SendEntry[]): Promise<void> {
+    for (const entry of entries) {
+      await this.deps.store.put(entry);
       this.dirty = true;
     }
   }
@@ -832,7 +840,7 @@ export class AttemptLedger {
               lastAttempt(entry)?.reason !== reason,
           )
           .map(entry => this.withReason(entry, reason));
-        if (revised.length > 0) await this.deps.store.putGroup(revised);
+        if (revised.length > 0) await this.putMetadata(revised);
       }
     }
   }
@@ -974,7 +982,7 @@ export class AttemptLedger {
       closed.push(result.value);
     }
     if (closed.length > 0) {
-      await this.deps.store.putGroup(closed);
+      await this.putMetadata(closed);
       this.dirty = true;
     }
     for (const entry of closed) {
