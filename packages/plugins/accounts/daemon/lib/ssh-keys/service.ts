@@ -38,7 +38,7 @@ export interface SshKeyTools {
 export interface SshKeyServiceDeps {
   readonly accounts: Pick<AccountDirectory, 'changeSsh' | 'sshAccounts'>;
   readonly tools: SshKeyTools;
-  /** A key left or changed: its agent must stop (the old key leaves memory with it). */
+  /** A key, server or pin changed: existing approvals and loaded agents must stop. */
   readonly keyChanged: (accountKey: string) => void | Promise<void>;
   readonly newServerId?: () => SshServerId;
   readonly nowIso: () => string;
@@ -72,17 +72,25 @@ export class SshKeyService {
     }
     const fingerprint = fingerprintOfPublicKey(publicKey);
     if (fingerprint === undefined) throw new LoginEntryError('invalid_change', 'that public key could not be read');
+    return await this.#change(
+      id,
+      async (held, seal) =>
+        ({
+          seal: await seal(privateKey),
+          publicKey: publicKey.trim(),
+          fingerprint,
+          servers: held?.servers ?? [],
+        }) satisfies SshKeyRecord,
+    );
+  }
+
+  /** An owner changed the key, destination list or pins: existing approvals and agents end together. */
+  async #change(id: AccountId, work: Parameters<AccountDirectory['changeSsh']>[1]): Promise<AccountSummary> {
     let accountKey = '';
-    const summary = await this.deps.accounts.changeSsh(id, async (held, seal, key) => {
+    const summary = await this.deps.accounts.changeSsh(id, (held, seal, key) => {
       accountKey = key;
-      return {
-        seal: await seal(privateKey),
-        publicKey: publicKey.trim(),
-        fingerprint,
-        servers: held?.servers ?? [],
-      } satisfies SshKeyRecord;
+      return work(held, seal, key);
     });
-    // A key that was loaded in the account's agent is the old one now: the agent ends and the next use loads the new one.
     await this.deps.keyChanged(accountKey);
     return summary;
   }
@@ -92,7 +100,7 @@ export class SshKeyService {
     const parsed = parseSshTarget(target);
     if (parsed === undefined)
       throw new LoginEntryError('invalid_change', 'a server is written user@host, or user@host:port');
-    return await this.deps.accounts.changeSsh(id, held => {
+    return await this.#change(id, held => {
       if (held === undefined) throw new LoginEntryError('no_such_field', 'put the key on this account first');
       if (held.servers.length >= MAX_SSH_SERVERS)
         throw new LoginEntryError('invalid_change', `an account keeps at most ${String(MAX_SSH_SERVERS)} servers`);
@@ -106,7 +114,7 @@ export class SshKeyService {
   }
 
   async removeServer(id: AccountId, server: SshServerId): Promise<AccountSummary> {
-    return await this.deps.accounts.changeSsh(id, held => {
+    return await this.#change(id, held => {
       if (held === undefined || !held.servers.some(each => each.id === server))
         throw new LoginEntryError('no_such_field', `there is no server ${server} on this account`);
       return { ...held, servers: held.servers.filter(each => each.id !== server) };
@@ -132,7 +140,7 @@ export class SshKeyService {
         'invalid_change',
         'That server no longer shows the key you confirmed, so nothing was pinned. Look at it again.',
       );
-    return await this.deps.accounts.changeSsh(id, held => {
+    return await this.#change(id, held => {
       const at = held?.servers.find(each => each.id === server);
       if (held === undefined || at === undefined)
         throw new LoginEntryError('no_such_field', `there is no server ${server} on this account`);

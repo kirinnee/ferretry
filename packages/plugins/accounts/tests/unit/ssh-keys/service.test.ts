@@ -70,7 +70,7 @@ describe('the key', () => {
     const { world: same } = await withKey(world);
     await same.keys.addServer('DEPLOY', SERVER);
     await same.keys.putKey('DEPLOY', { make: true });
-    expect(same.changed).toHaveLength(2);
+    expect(same.changed).toHaveLength(3);
     expect((await same.directory.listAll()).accounts.find(each => each.id === 'DEPLOY')?.ssh?.servers).toHaveLength(1);
   });
 

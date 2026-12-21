@@ -284,7 +284,7 @@ export function buildAccounts(
     'PUT /v1/accounts/:id/switch': async (call: Parameters<typeof removeAccount>[0]) => {
       const answer = await routes['PUT /v1/accounts/:id/switch'](call);
       // Any explicit switch change ends existing SSH approvals. Ask first then requires a fresh SSH yes.
-      if (answer.status < 400) await ssh.release(decodeURIComponent(call.params.get('id') ?? ''));
+      if (answer.status < 400) await ssh.switchChanged(decodeURIComponent(call.params.get('id') ?? ''));
       return answer;
     },
   };

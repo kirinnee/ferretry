@@ -110,7 +110,7 @@ export function buildSsh(
     tools,
     keyChanged: async key => {
       const account = (await parts.logins.accounts.sshAccounts()).find(each => each.key === key);
-      if (account !== undefined) await endAccount(account.id, 'key-changed');
+      if (account !== undefined) await endAccount(account.id, 'key-or-server-changed');
     },
     nowIso: () => kernel.clock.now() as string,
   });
@@ -167,5 +167,6 @@ export function buildSsh(
     /** An account (and its key) is gone for good: its agent ends and its files go. */
     release: async (account: string): Promise<void> => await endAccount(account, 'deleted'),
     archived: async (account: string): Promise<void> => await endAccount(account, 'archived'),
+    switchChanged: async (account: string): Promise<void> => await endAccount(account, 'switch-changed'),
   };
 }

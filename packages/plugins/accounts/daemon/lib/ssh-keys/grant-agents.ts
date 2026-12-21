@@ -59,6 +59,7 @@ const names = (lease: SshGrantLease) => ({ ferret: lease.ferret, account: lease.
 export class GrantAgents {
   readonly #entries = new Map<string, Entry>();
   readonly #revoked = new Set<string>();
+  readonly #ending = new Set<Promise<void>>();
   #stopped = false;
   constructor(private readonly deps: Deps) {}
 
@@ -242,6 +243,9 @@ export class GrantAgents {
           .catch(() => undefined);
       await entry.folder?.destroy().catch(() => undefined);
     })();
+    const ending = entry.ending;
+    this.#ending.add(ending);
+    void ending.then(() => this.#ending.delete(ending));
     return entry.ending;
   }
 
@@ -258,5 +262,6 @@ export class GrantAgents {
   async stopAll(): Promise<void> {
     this.#stopped = true;
     await Promise.all([...this.#entries.values()].map(e => this.#end(e, 'daemon-stopped')));
+    await Promise.all([...this.#ending]);
   }
 }
