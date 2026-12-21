@@ -51,6 +51,28 @@ describe('the recorded launch says where in the conversation this launch began',
     expect(await recorded()).toMatchObject({ rollout: { conversation: 'conv-1', position: held.length } });
   });
 
+  test('a conversation held by two files has no one length to start from, so no position is recorded', async () => {
+    const { box, harness, recorded } = world();
+    const spec = box.spec('f1');
+    for (const day of ['20', '21'])
+      box.files.set(
+        `${spec.home}/sessions/2026/10/${day}/rollout-2026-10-${day}T09-00-00-conv-1.jsonl`,
+        rollout('conv-1', spec.home),
+      );
+    await harness.resume(spec, box.runner, ENV, 'conv-1');
+    expect((await recorded())?.rollout).toBeUndefined();
+  });
+
+  test("a pooled ferret resumes a conversation in the shared pool and starts from that file's length", async () => {
+    const { box, harness, recorded } = world();
+    box.poolSessions();
+    const spec = box.spec('f1');
+    const held = rollout('conv-1', spec.home);
+    box.files.set(`${box.pool}/sessions/2026/10/20/rollout-2026-10-20T09-00-00-conv-1.jsonl`, held);
+    await harness.resume(spec, box.runner, ENV, 'conv-1');
+    expect((await recorded())?.rollout).toEqual({ conversation: 'conv-1', position: held.length });
+  });
+
   test('a resume whose conversation file cannot be found records no position (nothing is proved)', async () => {
     const { box, harness, recorded } = world();
     await harness.resume(box.spec('f1'), box.runner, ENV, 'conv-1');
@@ -70,5 +92,16 @@ describe('a launch whose record could not be committed proves nothing until a la
 
     expect(resumed.ok).toBe(true);
     expect(await recorded()).toBeUndefined();
+  });
+
+  test('a later launch that does commit makes the answer current again', async () => {
+    const { box, harness, recorded } = world();
+    box.breakStateWrite();
+    await harness.start(box.spec('f1'), box.runner, ENV);
+    expect(await recorded()).toBeUndefined();
+
+    box.breakStateWrite(false);
+    await harness.start(box.spec('f1'), box.runner, ENV);
+    expect(await recorded()).toMatchObject({ channel: 'typed', rollout: { position: 0 } });
   });
 });

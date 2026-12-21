@@ -341,8 +341,8 @@ export function registeredCodex(proxyStart?: SpawnPort['start'], clock?: KernelP
       stateReadBreaks = how;
     },
     /** A write of any state file fails from now on, and so does removing one: a launch record can be neither kept nor cleared. */
-    breakStateWrite: () => {
-      stateWriteBreaks = true;
+    breakStateWrite: (broken = true) => {
+      stateWriteBreaks = broken;
     },
     missingCodex: () => {
       codexMissing = true;

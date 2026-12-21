@@ -1,4 +1,3 @@
-import type { Instant } from '@ferretry/std';
 import type { PendingToolUse, TranscriptEvent } from './wire-read.ts';
 
 /**
@@ -67,15 +66,14 @@ function turnStillOpen(events: readonly TranscriptEvent[], newest: TranscriptEve
 }
 
 /**
- * Whether the Codex process of THIS launch wrote `call`: its own timestamp is strictly after the instant the daemon wrote the
- * launch's record (always before the process starts). A rollout cannot say which process wrote a call (Codex can cold-resume with
- * no boundary at all), so this is the proof. No launch time, no timestamp or one that does not parse is no proof.
+ * Whether the Codex process of THIS launch wrote `call`: its record starts at or after the byte position of the conversation
+ * file where the launch began (measured before the process started, in the SAME file). A rollout cannot say which process
+ * wrote a call (Codex can cold-resume with no boundary at all) and a clock cannot either (a moved conversation keeps another
+ * machine's stamps), but everything a dead process or another machine wrote is before that position. No position, or a call
+ * that names no place in its file, is no proof.
  */
-function writtenSince(call: TranscriptEvent, notBefore: string | undefined): boolean {
-  if (notBefore === undefined || call.timestamp === undefined) return false;
-  const launched = Date.parse(notBefore);
-  const written = Date.parse(call.timestamp);
-  return Number.isFinite(launched) && Number.isFinite(written) && written > launched;
+function writtenSince(call: TranscriptEvent, since: number | undefined): boolean {
+  return since !== undefined && call.kind === 'tool-call' && call.byteOffset !== undefined && call.byteOffset >= since;
 }
 
 /**
@@ -117,15 +115,15 @@ function codexCommand(call: { readonly name: string; readonly input: unknown }):
  *   `holdsTurnStart`, and `turnStillOpen` (the turn was not completed or aborted after the call and no other turn follows),
  *   and its command is the `cmd` of `exec_command` (`codexCommand`). Pane (TUI) ferrets only: a protocol ferret's approval
  *   arrives with its exact command over the wire and is not read from here. And it must have been written by the LIVE process:
- *   `writtenSince` the launch (`options.notBefore`, the time the daemon wrote the ferret's current launch record). The turn
- *   only groups calls; liveness comes from the launch time, since a rollout alone cannot tell a resumed process's call from a
- *   dead one's.
+ *   `writtenSince` the launch (`options.since`, the byte position of the conversation file where the ferret's current launch
+ *   began). The turn only groups calls; liveness comes from that position, since a rollout alone cannot tell a resumed
+ *   process's call from a dead one's, and a clock cannot tell it from an imported one's.
  *
  * It returns the id, the tool and the command: nothing else of the call, and none of the conversation around it.
  */
 export function pendingToolUseIn(
   events: readonly TranscriptEvent[],
-  options: { readonly notBefore?: Instant } = {},
+  options: { readonly since?: number } = {},
 ): PendingToolUse | undefined {
   const answered = new Set<string>();
   for (const event of events) if (event.kind === 'tool-result') answered.add(event.result.callId);
@@ -141,7 +139,7 @@ export function pendingToolUseIn(
   if (answered.has(call.id)) return undefined;
   if (open.some(other => other.name === call.name && other.id !== call.id)) return undefined;
   if (codex) {
-    if (!writtenSince(newest, options.notBefore)) return undefined;
+    if (!writtenSince(newest, options.since)) return undefined;
     const cmd = codexCommand(call);
     return cmd === undefined ? undefined : { toolUseId: call.id, tool: call.name, input: { command: cmd } };
   }

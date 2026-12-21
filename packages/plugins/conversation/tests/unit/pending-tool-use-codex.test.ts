@@ -5,7 +5,6 @@ import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
-import type { Instant } from '@ferretry/std';
 import { CONVERSATION_STATE, ConversationPort, pendingToolUseIn, type TranscriptEvent } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
 import { memoryStatePort } from '../support/state.ts';
@@ -16,14 +15,16 @@ import { CodexTranscriptParser } from '../../daemon/reader/lib/transcript/codex.
 /**
  * The shell call a CODEX ferret waits on. Codex writes no turn on a call, so the reader carries the turn forward from the
  * rollout's turn markers (`turnId`, and `turnEnded` for a turn that was completed or aborted later in the read) and the
- * Warden's read groups a call by it, as it groups a Claude call by its assistant message. Whether the call is LIVE is the launch
- * time's to say: only a call stamped after the ferret's current launch record is the live process's (`notBefore`).
+ * Warden's read groups a call by it, as it groups a Claude call by its assistant message. Whether the call is LIVE is the launch's
+ * position to say: only a call that starts at or after the byte position of the conversation file where the ferret's current
+ * launch began is the live process's (`since`).
  */
 
-/** The instant the daemon wrote the launch record, and a call's own stamp (one second later: the live process wrote it). */
-const LAUNCHED = '2026-12-20T12:00:00.000Z' as Instant;
+/** The position the launch began at, and where a live call's record starts (after it). */
+const LAUNCHED = 500;
 const CALL_AT = '2026-12-20T12:00:01.000Z';
-const pending = (events: readonly TranscriptEvent[]) => pendingToolUseIn(events, { notBefore: LAUNCHED });
+const CALL_BYTES = 1000;
+const pending = (events: readonly TranscriptEvent[]) => pendingToolUseIn(events, { since: LAUNCHED });
 
 const call = (
   id: string,
@@ -37,6 +38,7 @@ const call = (
     role: 'assistant',
     ...(turnId === null ? {} : { turnId }),
     timestamp: CALL_AT,
+    byteOffset: CALL_BYTES,
     call: { id, name, input },
     ...extra,
   }) as TranscriptEvent;
@@ -54,14 +56,15 @@ describe('transcript candidates require a proved Codex pane launch', () => {
   for (const channel of [
     'typed',
     'typed, launched after the call',
-    'typed, no launch time',
+    'typed, no position',
+    'typed, no launch id',
     'protocol',
     'unrecorded',
     'no method',
     'no port',
     'throws',
   ] as const) {
-    test(`${channel}: only a recorded typed launch from before the call offers the transcript call`, async () => {
+    test(`${channel}: only a recorded typed launch that began before the call offers the transcript call`, async () => {
       const id = ferretId('f1');
       const bytes = new TextEncoder().encode(
         [
@@ -128,12 +131,14 @@ describe('transcript candidates require a proved Codex pane launch', () => {
                         recordedLaunch: async () => {
                           if (channel === 'throws') throw new Error('unreadable launch');
                           if (channel === 'unrecorded') return undefined;
-                          if (channel === 'protocol') return { channel, launchedAt: LAUNCHED };
-                          if (channel === 'typed, no launch time') return { channel: 'typed' as const };
-                          // The record was written AFTER the call: the call belongs to an earlier process.
+                          if (channel === 'protocol') return { channel, launchId: 'A', rollout: { position: 0 } };
+                          if (channel === 'typed, no position') return { channel: 'typed' as const, launchId: 'A' };
+                          if (channel === 'typed, no launch id')
+                            return { channel: 'typed' as const, rollout: { position: 0 } };
+                          // The launch began AFTER the call (at the end of the file): the call belongs to an earlier process.
                           if (channel === 'typed, launched after the call')
-                            return { channel: 'typed' as const, launchedAt: '2026-12-20T12:00:02.000Z' as Instant };
-                          return { channel: 'typed' as const, launchedAt: LAUNCHED };
+                            return { channel: 'typed' as const, launchId: 'A', rollout: { position: bytes.length } };
+                          return { channel: 'typed' as const, launchId: 'A', rollout: { position: 0 } };
                         },
                       }),
                 },
@@ -227,9 +232,8 @@ describe('a Codex shell call is the one a ferret waits on (pendingToolUseIn)', (
 
 describe('the command is the one the real pinned Codex shows on its approval screen', () => {
   const dir = new URL('../fixtures/codex-approval/', import.meta.url);
-  /** The fixtures were recorded at 11:01:39 on 2026-12-20: a launch just before them is the live process's. */
-  const pendingLive = (events: readonly TranscriptEvent[]) =>
-    pendingToolUseIn(events, { notBefore: '2026-12-20T11:00:00.000Z' as Instant });
+  /** The fixtures are the whole file of a fresh launch: everything in them is after its position 0. */
+  const pendingLive = (events: readonly TranscriptEvent[]) => pendingToolUseIn(events, { since: 0 });
   const codec = {
     tag: async (input: Uint8Array) => new Uint8Array(createHmac('sha256', 'k').update(input).digest()),
     matches: async () => true,
@@ -336,10 +340,8 @@ describe('the command is the one the real pinned Codex shows on its approval scr
  * record (a cold resume: everything before it was written by a dead process); with none, the record came before every line.
  */
 describe('a pending Codex call is live only if THIS launch wrote it (every other case fails closed)', () => {
-  /** The daemon wrote the launch record just before the next line (its process then wrote that line). */
+  /** The launch began here: the file is this long, and its process then wrote the next line. */
   const LAUNCH = 'LAUNCH';
-  /** The launch record carries the very instant of the next line: no strictly-later proof. */
-  const LAUNCH_EQUAL = 'LAUNCH_EQUAL';
   const line = (type: string, payload: object) => JSON.stringify({ type, payload });
   const start = (turn?: string) =>
     line('event_msg', { type: 'task_started', ...(turn === undefined ? {} : { turn_id: turn }) });
@@ -365,17 +367,21 @@ describe('a pending Codex call is live only if THIS launch wrote it (every other
     line('event_msg', { type: 'task_complete', turn_id: 'turn-before' }),
   ];
   const at = (index: number) => Date.UTC(2026, 11, 20, 10, 0, 0) + index * 1000;
-  /** The read of these lines, each stamped one second after the last, and the launch time the markers say (`undefined`: no record). */
+  /** The read of these lines, each stamped one second after the last, and the launch position the marker says (`undefined`: no record). */
   const readOf = async (lines: readonly string[], prior: boolean, recorded: boolean) => {
     const all = [...(prior ? earlier : []), ...lines];
-    let launchedAt: string | undefined = recorded ? new Date(at(0) - 1000).toISOString() : undefined;
+    // The launch began where the file ended when the marker stands: before any line, when there is none.
+    let since: number | undefined = recorded ? 0 : undefined;
     const stamped: string[] = [];
+    let length = 0;
     for (const text of all) {
-      if (text === LAUNCH || text === LAUNCH_EQUAL) {
-        if (recorded) launchedAt = new Date(at(stamped.length) - (text === LAUNCH ? 500 : 0)).toISOString();
+      if (text === LAUNCH) {
+        if (recorded) since = length;
         continue;
       }
-      stamped.push(JSON.stringify({ timestamp: new Date(at(stamped.length)).toISOString(), ...JSON.parse(text) }));
+      const written = JSON.stringify({ timestamp: new Date(at(stamped.length)).toISOString(), ...JSON.parse(text) });
+      stamped.push(written);
+      length += new TextEncoder().encode(written).length + 1;
     }
     const parsed = new CodexTranscriptParser().parse({
       text: stamped.join('\n') + '\n',
@@ -393,7 +399,7 @@ describe('a pending Codex call is live only if THIS launch wrote it (every other
           await work({ text: async (value: string) => value, data: async (value: unknown) => value } as never),
       } as never,
     ).transcriptEvents('s1', undefined);
-    return { events: tail.events, launchedAt: launchedAt as Instant | undefined };
+    return { events: tail.events, since };
   };
 
   const rows: readonly {
@@ -401,7 +407,7 @@ describe('a pending Codex call is live only if THIS launch wrote it (every other
     because: string;
     lines: readonly string[];
     prior?: false;
-    /** `none`: the launch record is missing, damaged or has no `launchedAt`. */
+    /** `none`: the launch record is missing, damaged or has no position. */
     record?: 'none';
     eligible: boolean;
   }[] = [
@@ -516,37 +522,50 @@ describe('a pending Codex call is live only if THIS launch wrote it (every other
       record: 'none',
       eligible: false,
     },
-    {
-      name: 'a call stamped at the very instant of the launch record',
-      because: 'fails closed: only a call strictly after the record is the process that was started after it',
-      lines: [start('T'), context('T'), LAUNCH_EQUAL, call('c')],
-      eligible: false,
-    },
   ];
 
   for (const row of rows) {
     test(`${row.name}: ${row.eligible ? 'eligible' : 'fails closed'} — ${row.because}`, async () => {
-      const { events, launchedAt } = await readOf(row.lines, row.prior !== false, row.record !== 'none');
-      const found = pendingToolUseIn(events, { notBefore: launchedAt });
+      const { events, since } = await readOf(row.lines, row.prior !== false, row.record !== 'none');
+      const found = pendingToolUseIn(events, { since });
       if (row.eligible) expect(found).toMatchObject({ toolUseId: 'c' });
       else expect(found).toBeUndefined();
     });
   }
 
-  test('a launch record without launchedAt (an older record) is no proof, and neither is an unreadable time', async () => {
+  test('a launch record without a position (an older record) is no proof', async () => {
     const { events } = await readOf([start('T'), context('T'), call('c')], true, true);
     expect(pendingToolUseIn(events, {})).toBeUndefined();
     expect(pendingToolUseIn(events)).toBeUndefined();
-    expect(pendingToolUseIn(events, { notBefore: 'not a time' as Instant })).toBeUndefined();
   });
 
-  test('a call with no timestamp, or one that does not parse, is no proof', async () => {
-    const { events, launchedAt } = await readOf([LAUNCH, start('T'), context('T'), call('c')], true, true);
+  test('a call that names no place in its file is no proof', async () => {
+    const { events, since } = await readOf([LAUNCH, start('T'), context('T'), call('c')], true, true);
     const last = events.length - 1;
-    const without = events.map((event, index) => (index === last ? { ...event, timestamp: undefined } : event));
-    const garbled = events.map((event, index) => (index === last ? { ...event, timestamp: 'later' } : event));
-    expect(pendingToolUseIn(events, { notBefore: launchedAt })).toMatchObject({ toolUseId: 'c' });
-    expect(pendingToolUseIn(without as TranscriptEvent[], { notBefore: launchedAt })).toBeUndefined();
-    expect(pendingToolUseIn(garbled as TranscriptEvent[], { notBefore: launchedAt })).toBeUndefined();
+    const without = events.map((event, index) => {
+      if (index !== last || event.kind !== 'tool-call') return event;
+      const { byteOffset: _at, ...rest } = event;
+      return rest;
+    });
+    expect(pendingToolUseIn(events, { since })).toMatchObject({ toolUseId: 'c' });
+    expect(pendingToolUseIn(without as TranscriptEvent[], { since })).toBeUndefined();
+  });
+
+  test("the call is the live process's from the very byte the launch began at, and not from one byte before it", async () => {
+    const { events, since } = await readOf([LAUNCH, start('T'), context('T'), call('c')], true, true);
+    const at = (events.findLast(event => event.kind === 'tool-call') as { byteOffset: number }).byteOffset;
+    expect(pendingToolUseIn(events, { since: at })).toMatchObject({ toolUseId: 'c' });
+    expect(pendingToolUseIn(events, { since: at + 1 })).toBeUndefined();
+    expect(since).toBeLessThanOrEqual(at);
+  });
+
+  test("a moved conversation keeps another machine's stamps: stamps are no evidence, only position is", async () => {
+    // Everything of the imported file was written before the launch began here: its position is the end of that file, however
+    // far AHEAD of this machine's clock the stamps are (a clock cutoff would have called the unanswered call live).
+    const { events } = await readOf([start('T'), context('T'), call('c')], true, true);
+    const future = events.map(event => ({ ...event, timestamp: '2099-01-01T00:00:00.000Z' })) as TranscriptEvent[];
+    const last = future.findLast(event => event.kind === 'tool-call') as { byteOffset: number };
+    expect(pendingToolUseIn(future, { since: 0 })).toMatchObject({ toolUseId: 'c' });
+    expect(pendingToolUseIn(future, { since: last.byteOffset + 1 })).toBeUndefined();
   });
 });

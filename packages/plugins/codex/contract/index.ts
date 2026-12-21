@@ -2,7 +2,7 @@
  * @ferretry/plugin-codex/contract — wire schemas, port + token, events, state and config declarations, words.
  * Codex is a harness (§4.3): it takes `harnesses:codex` from Ferrets and offers nothing but a read port.
  */
-import { type Instant, InstantSchema, ITEM_NAME_PATTERN } from '@ferretry/std';
+import { InstantSchema, ITEM_NAME_PATTERN } from '@ferretry/std';
 import {
   type FerretId,
   defineConfig,
@@ -60,10 +60,22 @@ export type ProjectServerApprovals =
 
 // ─── port ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** What a Codex launch record says about the launch: its route, and when the daemon wrote the record (before the process began). */
+/**
+ * Where in the conversation file a launch began: the file's own conversation id (absent for a fresh start, whose file this
+ * launch creates) and the byte length that file had before the process started. A record that begins at or after
+ * `position` of that file was written by this launch's process; one before it, by an earlier one or by another machine.
+ */
+export interface RecordedRollout {
+  readonly conversation?: string;
+  readonly position: number;
+}
+
+/** What a Codex launch record says about the launch: its route, its identity, and where in the conversation it began. */
 export interface RecordedLaunch {
   readonly channel?: 'typed' | 'protocol';
-  readonly launchedAt?: Instant;
+  /** One launch generation: two reads that name the same one saw the same launch. */
+  readonly launchId?: string;
+  readonly rollout?: RecordedRollout;
 }
 
 /** What others (Updates, Onboarding, the app) may read about this harness. The harness itself is offered through Ferrets' `harnesses` hook. */
@@ -73,8 +85,9 @@ export interface CodexApi {
   /** What discovery last found; `undefined` before the first look. Never reads the harness's sign-in files. */
   discovery(): Promise<Discovery | undefined>;
   /**
-   * What the ferret's CURRENT launch recorded: the route it ran on and the instant the daemon wrote the record, which is before
-   * the process started. Read-only, ids and times only; absent or unreadable is unproved, never inferred from runtime config.
+   * What the ferret's CURRENT launch recorded: the route it ran on, its identity and the position in the conversation file
+   * where it began, all written before the process started. Read-only, ids and numbers only. Absent, unreadable, or a launch
+   * whose record could not be committed is unproved, never inferred from runtime config or from an earlier launch's record.
    */
   recordedLaunch?(ferret: FerretId): Promise<RecordedLaunch | undefined>;
   /**
@@ -181,11 +194,15 @@ export const CodexLaunchSettingsRecordSchema = z.strictObject({
   /** One launch generation, changed even when a resume reuses the same native thread and settings. */
   launchId: z.string().uuid().optional(),
   /**
-   * The instant the daemon wrote THIS launch's record, always before it starts the process. A rollout call stamped after it was
-   * written by this process, one stamped before it by an earlier one: the proof the Warden's read of a pane ferret needs.
-   * Absent on a record written before it existed: no pane call is then offered until the next launch.
+   * Where in the conversation file THIS launch began, read before the process started: the conversation it resumes and the
+   * byte length its file already had (a fresh start has no file yet: position 0, no conversation). A rollout record that
+   * starts at or after `position` of that same file was written by this launch's process: the proof the Warden's read of a
+   * pane ferret needs, with no clock in it. Absent when the file could not be measured, or on an older record: no pane call
+   * is then offered until the next launch.
    */
-  launchedAt: InstantSchema.optional(),
+  rollout: z
+    .strictObject({ conversation: z.string().min(1).optional(), position: z.number().int().nonnegative() })
+    .optional(),
   sections: z.strictObject({
     'permission-mode': SectionDigestSchema,
     'fixed-layer': SectionDigestSchema,

@@ -57,6 +57,8 @@ export const TranscriptEventSchema = z.discriminatedUnion('kind', [
     turnId: z.string().min(1).optional(),
     /** A later end or start/context boundary superseded this call: its turn can no longer be proved active. */
     turnEnded: z.literal(true).optional(),
+    /** Where in its rollout file a Codex call's record starts (bytes): the proof of which launch's process wrote it. */
+    byteOffset: z.number().int().nonnegative().optional(),
   }),
   z.strictObject({
     kind: z.literal('tool-result'),
@@ -77,6 +79,8 @@ export const TranscriptEventTailSchema = z.strictObject({
   v: z.literal(1),
   ferret: FerretIdSchema,
   events: z.array(TranscriptEventSchema).readonly(),
+  /** The harness's own id of the conversation the file holds (a Codex rollout's), when the file names one: the file's identity. */
+  conversation: z.string().min(1).optional(),
 });
 export type TranscriptEventTail = z.infer<typeof TranscriptEventTailSchema>;
 

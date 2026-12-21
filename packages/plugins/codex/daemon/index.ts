@@ -260,8 +260,11 @@ export default implementDaemon(manifest, {
     });
     kernel.lifecycle.onStop(() => protocolThreads.close());
 
+    // Ferrets whose current launch record could not be committed: the harness adds them, `recordedLaunch` answers nothing for them.
+    const uncommitted = new Set<string>();
     const harness = codexHarness({
       kernel,
+      uncommitted,
       protocol: {
         threads: protocolThreads,
         liveReplies: () => kernel.plugins.inventory().some(plugin => plugin.id === 'streaming' && plugin.on),
@@ -313,12 +316,18 @@ export default implementDaemon(manifest, {
       update: { view, start, settled: () => service.settled() },
     });
 
-    // Ids and times only: the route and when the daemon wrote THIS launch's record. Never settings, paths or fingerprints.
+    // Ids and numbers only: the route, the launch's identity and where in its conversation file it began. Never settings, paths
+    // or fingerprints. A launch whose own record could not be committed answers nothing, whatever record is still on disk.
     const recordedLaunch = async (ferret: FerretId): Promise<RecordedLaunch | undefined> => {
+      if (uncommitted.has(ferret)) return undefined;
       const record = await kernel.state.read(CODEX_LAUNCH_SETTINGS, ferret);
-      if (!record.ok || record.value === undefined) return undefined;
-      const { channel, launchedAt } = record.value;
-      return { ...(channel === undefined ? {} : { channel }), ...(launchedAt === undefined ? {} : { launchedAt }) };
+      if (!record.ok || record.value === undefined || uncommitted.has(ferret)) return undefined;
+      const { channel, launchId, rollout } = record.value;
+      return {
+        ...(channel === undefined ? {} : { channel }),
+        ...(launchId === undefined ? {} : { launchId }),
+        ...(rollout === undefined ? {} : { rollout }),
+      };
     };
 
     return {

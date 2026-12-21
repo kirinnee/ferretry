@@ -648,7 +648,12 @@ export class TranscriptReadService {
         views.push(...(await eventView(event, scrub, turns[at] ?? {})));
       return views;
     });
-    return { v: 1, ferret: sessionId as FerretId, events };
+    return {
+      v: 1,
+      ferret: sessionId as FerretId,
+      events,
+      ...(result.conversation === undefined ? {} : { conversation: result.conversation }),
+    };
   }
 
   /**
@@ -1215,6 +1220,8 @@ async function eventView(
           ...(event.messageId === undefined ? {} : { messageId: event.messageId }),
           ...(turn.turnId === undefined ? {} : { turnId: turn.turnId }),
           ...(turn.turnEnded === undefined ? {} : { turnEnded: turn.turnEnded }),
+          // A Codex call (it has a turn): where its record starts in the file.
+          ...(turn.turnId === undefined || event.byteOffset === undefined ? {} : { byteOffset: event.byteOffset }),
           call: {
             id: event.call.id,
             name: await scrub.text(event.call.name),

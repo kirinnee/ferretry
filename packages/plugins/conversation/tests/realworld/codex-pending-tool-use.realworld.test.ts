@@ -14,7 +14,6 @@ import { createHmac } from 'node:crypto';
 import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import type { Instant } from '@ferretry/std';
 import { pendingToolUseIn } from '../../contract/index.ts';
 import { TranscriptReadService } from '../../daemon/reader/lib/reads.ts';
 import { CodexTranscriptParser } from '../../daemon/reader/lib/transcript/codex.ts';
@@ -188,8 +187,6 @@ screen_reader_detection_done = true
       }
     };
     /** What the product's reader makes of the rollout Codex has written so far, the way `ConversationApi.pendingToolUse` does. */
-    /** The instant the daemon would record as this launch's, taken just before the process starts. */
-    let launchedAt: Instant | undefined;
     const pendingNow = async () => {
       const [file] = rollouts(join(home, 'sessions'));
       if (file === undefined) return undefined;
@@ -205,12 +202,11 @@ screen_reader_detection_done = true
         codec,
         noMask as never,
       ).transcriptEvents('s1', 200);
-      // The ferret's launch record is older than the model's call: this process (a fresh Codex) wrote it.
-      return pendingToolUseIn(tail.events, { notBefore: launchedAt });
+      // A fresh Codex in an empty home: the launch record's position is 0, so everything this process wrote is after it.
+      return pendingToolUseIn(tail.events, { since: 0 });
     };
     const promptShown = (): boolean => pane().includes('Would you like to run the following command?');
     try {
-      launchedAt = new Date().toISOString() as Instant;
       const made = sh([
         'tmux',
         '-L',

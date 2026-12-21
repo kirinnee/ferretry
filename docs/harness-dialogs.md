@@ -297,10 +297,16 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   **A Codex pane ferret is answered by TURN, not message** (ST-T): Codex writes no turn on a call, so the reader carries the turn forward from the
   rollout's `task_started` / `turn_context` records (`turnId`; `turnEnded` when a later completion, abort, start or context supersedes a call,
   including a boundary with no proved turn id). A recorded `typed` launch is required; a missing, unreadable or protocol launch refuses.
-  **The turn only groups calls; liveness is the launch time.** The Codex launch record carries `launchedAt` (the daemon's clock, written with the
-  `launchId` BEFORE the process starts), and a call is offered only if its own rollout timestamp is strictly after it: a rollout alone cannot tell the
-  live process's call from a dead one's (Codex can cold-resume after a crash with no boundary at all). No record, no `launchedAt`, no timestamp or one
-  that does not parse refuses. Declared residual: a wall-clock step BACKWARD larger than the gap between the old call and the relaunch.
+  **The turn only groups calls; liveness is the launch's POSITION, not a clock.** The Codex launch record carries `rollout` (written with the
+  `launchId` BEFORE the process starts): the conversation it resumes and the byte length that file already had (a fresh start: position 0, no
+  conversation). A call is offered only if its record starts at or after that position of the SAME file: a rollout alone cannot tell the live
+  process's call from a dead one's (Codex can cold-resume after a crash with no boundary at all), and a clock cannot tell it from an imported
+  one's (a moved conversation keeps the source machine's stamps), but everything either wrote is before the position. The ferret must also be
+  RUNNING (`working` or `idle`), and the record must be the same launch (`launchId`) before and after the tail is read, or nothing is
+  offered. When a launch's own record cannot be committed (written, or cleared and written again) the daemon answers nothing for that ferret
+  until a later launch commits (an in-memory mark). No record, no `launchId`, no position, a call with no byte offset, or another
+  conversation's file refuses. Declared residuals: a process the daemon did not stop that still writes after the position was measured, and a
+  daemon restart between a failed commit and the next launch (the mark is memory only: the storage that failed cannot hold it).
   The same rules hold with the turn in the message's place (the window holds the
   turn's start after a record of another turn, nothing of another turn follows, one waiting call), and the command is the `cmd` of an
   `exec_command` call, MEASURED against codex 0.170.0 to be exactly what its approval prompt prints after `$ ` (any other tool form, `shell`,

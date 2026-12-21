@@ -16,9 +16,10 @@ import { wardenStandIn } from '../support/warden-plugin.ts';
 
 const CALL_AT = '2026-12-20T12:00:01.000Z';
 const record = (value: object): string => JSON.stringify(value);
-/** An old finished turn, then a live one whose shell call waits unanswered. */
+/** The file's header (it names the conversation), an old finished turn, then a live one whose shell call waits unanswered. */
 const rolloutLines = (callAt: string): readonly string[] =>
   [
+    { type: 'session_meta', payload: { id: 'conv-1', cwd: '/work' } },
     { type: 'event_msg', payload: { type: 'task_started', turn_id: 'old' } },
     {
       type: 'response_item',
@@ -43,8 +44,14 @@ interface Case {
   readonly state: 'working' | 'idle' | 'starting' | 'stopped';
   /** What the Codex record says, asked once before the tail read and once after it (a function: it can change between). */
   readonly launch: () => Promise<object | undefined>;
+  /** The call's own stamp (the same length as the default, so the file's byte positions do not move). */
   readonly callAt?: string;
 }
+
+/** The whole rollout the cases read, and where its LAST record (the waiting call) starts. */
+const lines = rolloutLines(CALL_AT);
+const length = new TextEncoder().encode(lines.join('\n') + '\n').length;
+const callStart = new TextEncoder().encode(lines.slice(0, -1).join('\n') + '\n').length;
 
 async function pendingOf(run: Case): Promise<unknown> {
   const id = ferretId('f1');
@@ -89,12 +96,11 @@ async function pendingOf(run: Case): Promise<unknown> {
   }
 }
 
-/** The record of a launch whose rollout was empty (a fresh start): every call in the file is after it, and it was written before the call. */
-const launchOf = (launchId: string): object => ({
+/** The record of a launch whose rollout was empty (a fresh start): every call in the file is after its position 0. */
+const launchOf = (launchId: string, rollout: object = { position: 0 }): object => ({
   channel: 'typed',
   launchId,
-  launchedAt: '2026-12-20T12:00:00.000Z',
-  rollout: { position: 0 },
+  rollout,
 });
 const CALL = { toolUseId: 'pending', tool: 'exec_command', input: { command: 'ls' } };
 
@@ -123,5 +129,27 @@ describe('a Codex pane call is offered only while its launch is the live one', (
   test('a launch record with no launch id is no proof of which launch it is', async () => {
     const { launchId: _id, ...anonymous } = launchOf('A') as Record<string, unknown>;
     expect(await pendingOf({ state: 'working', launch: async () => anonymous })).toBeUndefined();
+  });
+});
+
+describe('a Codex pane call is offered only from the conversation file, and the place, the launch began at', () => {
+  const resumed = (conversation: string, position: number): object => launchOf('A', { conversation, position });
+
+  test('a resume answers the call the new process wrote after the position the launch began at', async () => {
+    expect(await pendingOf({ state: 'working', launch: async () => resumed('conv-1', callStart) })).toEqual(CALL);
+  });
+
+  test("an unanswered call from before the position (a dead process's, or an imported one) answers nothing", async () => {
+    expect(await pendingOf({ state: 'working', launch: async () => resumed('conv-1', callStart + 1) })).toBeUndefined();
+    expect(await pendingOf({ state: 'working', launch: async () => resumed('conv-1', length) })).toBeUndefined();
+  });
+
+  test('a moved conversation, stamped far in the future by a source clock that was ahead, answers nothing', async () => {
+    const run = { state: 'working' as const, launch: async () => resumed('conv-1', bytes.length) };
+    expect(await pendingOf({ ...run, callAt: '2099-01-01T00:00:00.000Z' })).toBeUndefined();
+  });
+
+  test("a position in another conversation's file proves nothing about this one", async () => {
+    expect(await pendingOf({ state: 'working', launch: async () => resumed('conv-2', 0) })).toBeUndefined();
   });
 });
