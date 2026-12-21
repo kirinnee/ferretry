@@ -1,5 +1,5 @@
 /**
- * WHAT THE FERRET LIST SHOWS, as pure decisions (today's sessions bar, over `FerretSummary`).
+ * WHAT THE FERRET LIST SHOWS, as pure decisions (today's sessions bar, over `ListedFerret`).
  *
  * WHICH FERRETS. A ferret that is over (stopped) is HIDDEN until the reader ticks "Show stopped". Nothing is cut by age:
  * a stopped ferret is still one you go back to for its transcript, which is why the tick exists and says how many it is
@@ -36,11 +36,12 @@
  */
 
 import type { ModeFilter } from '@ferretry/app';
-import type {
-  FerretListGroupKey,
-  FerretListScopeSnapshot,
-  FerretNeedsYou,
-  FerretSummary,
+import {
+  type FerretListGroupKey,
+  type FerretListScopeSnapshot,
+  type FerretNeedsYou,
+  isMine,
+  type ListedFerret,
 } from '../../../contract/index.ts';
 import { statusMark } from '../../lib/status-mark.tsx';
 import { folderBaseName, normalizeFolder } from '../new-ferret/recent-folders.ts';
@@ -55,29 +56,17 @@ export interface FerretListFilter {
 export const DEFAULT_LIST_FILTER: FerretListFilter = { mode: 'interactive', showStopped: false };
 
 /** The owner pinned this ferret to the top of the list. */
-export const isPinned = (ferret: FerretSummary): boolean => ferret.pinnedAt !== undefined;
+export const isPinned = (ferret: ListedFerret): boolean => ferret.pinnedAt !== undefined;
 
 /** Oldest pin first; the id breaks a tie so the order never shuffles between reads. */
-export const byPinOrder = (left: FerretSummary, right: FerretSummary): number =>
+export const byPinOrder = (left: ListedFerret, right: ListedFerret): number =>
   Date.parse(left.pinnedAt ?? '') - Date.parse(right.pinnedAt ?? '') || left.id.localeCompare(right.id);
 
 /** The ferret is over: the status mark's own finished class, so the list and the mark never disagree. */
-export const isStopped = (ferret: FerretSummary): boolean => statusMark(ferret).klass === 'finished';
-
-/** The kind a ferret is: its recorded mode, and an agent when the record names none (as the daemon reads it). */
-const modeOf = (ferret: FerretSummary): 'auto' | 'interactive' => ferret.mode ?? 'auto';
-
-/**
- * Whether the ferret is the owner's — the "Mine" segment: one a person started. The New ferret form starts an `auto`
- * ferret by default, so a ferret the owner made from the browser is autonomous yet theirs; the record's `birth` says
- * who first started it. A record that names no birth falls back to its mode (one a person drives is theirs). A start by
- * an agent or the daemon is never the owner's, so every ferret is exactly Mine or an agent's.
- */
-const isMine = (ferret: FerretSummary): boolean =>
-  ferret.birth === undefined ? modeOf(ferret) === 'interactive' : ferret.birth === 'person';
+export const isStopped = (ferret: ListedFerret): boolean => statusMark(ferret).klass === 'finished';
 
 /** Whether the ferret is the kind a segment asks for. Mine and Agents split the ferrets by who started them: no overlap. */
-export const matchesMode = (ferret: FerretSummary, mode: ModeFilter): boolean =>
+export const matchesMode = (ferret: ListedFerret, mode: ModeFilter): boolean =>
   mode === 'all' || (mode === 'interactive') === isMine(ferret);
 
 /**
@@ -85,9 +74,9 @@ export const matchesMode = (ferret: FerretSummary, mode: ModeFilter): boolean =>
  * one always, and the open ferret always. `keep` names the open one; a caller that has none passes nothing.
  */
 export const listedBeforeMode = (
-  ferret: FerretSummary,
+  ferret: ListedFerret,
   { showStopped }: FerretListFilter,
-  keep?: (ferret: FerretSummary) => boolean,
+  keep?: (ferret: ListedFerret) => boolean,
   needing?: NeedingYou,
 ): boolean =>
   keep?.(ferret) === true || showStopped || !isStopped(ferret) || isPinned(ferret) || needsYou(ferret, needing);
@@ -96,7 +85,7 @@ export const listedBeforeMode = (
 export type NeedingYou = ReadonlyMap<string, FerretNeedsYou>;
 
 /** The ferret has open items waiting on the owner. */
-const needsYou = (ferret: FerretSummary, needing: NeedingYou | undefined): boolean => needing?.has(ferret.id) === true;
+const needsYou = (ferret: ListedFerret, needing: NeedingYou | undefined): boolean => needing?.has(ferret.id) === true;
 
 /** What the list reads of Needs you: who waits, and whether the device gathers them at the top. */
 export interface NeedsYouRead {
@@ -107,7 +96,7 @@ export interface NeedsYouRead {
 /** Newest `latestAt` first; the id keeps the order from shuffling between reads. */
 const byNeedsYouOrder =
   (needing: NeedingYou) =>
-  (left: FerretSummary, right: FerretSummary): number =>
+  (left: ListedFerret, right: ListedFerret): number =>
     Date.parse(needing.get(right.id)?.latestAt ?? '') - Date.parse(needing.get(left.id)?.latestAt ?? '') ||
     left.id.localeCompare(right.id);
 
@@ -126,9 +115,9 @@ export interface ListTallies {
 }
 
 export const listTallies = (
-  ferrets: readonly FerretSummary[],
+  ferrets: readonly ListedFerret[],
   filter: FerretListFilter,
-  keep?: (ferret: FerretSummary) => boolean,
+  keep?: (ferret: ListedFerret) => boolean,
   needing?: NeedingYou,
 ): ListTallies => {
   const listed = ferrets.filter(ferret => listedBeforeMode(ferret, filter, keep, needing));
@@ -152,8 +141,8 @@ export const listTallies = (
 export const openingFilter = (
   chosen: ModeFilter | null | undefined,
   showStopped: boolean,
-  ferrets: readonly FerretSummary[],
-  keep?: (ferret: FerretSummary) => boolean,
+  ferrets: readonly ListedFerret[],
+  keep?: (ferret: ListedFerret) => boolean,
   needing?: NeedingYou,
 ): FerretListFilter => {
   if (chosen !== null && chosen !== undefined) return { mode: chosen, showStopped };
@@ -166,16 +155,16 @@ export interface FerretGroup {
   readonly name: string;
   /** The group KEY (the normalised folder), not a display path. */
   readonly path: string;
-  readonly rows: readonly FerretSummary[];
+  readonly rows: readonly ListedFerret[];
 }
 
 /** Newest life-sign first; a ferret with no readable instant sorts last rather than making the comparator `NaN`. */
-const activityAt = (ferret: FerretSummary): number => {
+const activityAt = (ferret: ListedFerret): number => {
   const parsed = Date.parse(ferret.stateAt);
   return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
 };
 
-const byActivity = (left: FerretSummary, right: FerretSummary): number => activityAt(right) - activityAt(left);
+const byActivity = (left: ListedFerret, right: ListedFerret): number => activityAt(right) - activityAt(left);
 
 /** Which group a folder files under, as the project provider says ("no say": the list's own folder grouping). */
 export type GroupOf = (folder: string) => FerretListGroupKey | null;
@@ -184,7 +173,7 @@ export type GroupOf = (folder: string) => FerretListGroupKey | null;
  * The group a ferret belongs to: the registered project that covers its folder, as the provider (`ferrets.list-scope`)
  * names it, else its normalised folder named by the folder's base name.
  */
-export const groupOf = (ferret: FerretSummary, provided?: GroupOf): FerretListGroupKey => {
+export const groupOf = (ferret: ListedFerret, provided?: GroupOf): FerretListGroupKey => {
   const registered = provided?.(ferret.folder);
   if (registered !== null && registered !== undefined) return registered;
   const key = normalizeFolder(ferret.folder);
@@ -192,8 +181,8 @@ export const groupOf = (ferret: FerretSummary, provided?: GroupOf): FerretListGr
 };
 
 /** Groups by folder (or by registered project); rows newest first, the busiest group first and ties by name. */
-export const groupByFolder = (ferrets: readonly FerretSummary[], provided?: GroupOf): readonly FerretGroup[] => {
-  const groups = new Map<string, { name: string; path: string; rows: FerretSummary[] }>();
+export const groupByFolder = (ferrets: readonly ListedFerret[], provided?: GroupOf): readonly FerretGroup[] => {
+  const groups = new Map<string, { name: string; path: string; rows: ListedFerret[] }>();
   for (const ferret of ferrets) {
     const { key, name } = groupOf(ferret, provided);
     const existing = groups.get(key);
@@ -207,22 +196,22 @@ export const groupByFolder = (ferrets: readonly FerretSummary[], provided?: Grou
 
 export interface FerretListView extends ListTallies {
   /** The owner's pinned ferrets, oldest pin first: the "Pinned" group above all. Not repeated in `groups`. */
-  readonly pinned: readonly FerretSummary[];
+  readonly pinned: readonly ListedFerret[];
   /** Ferrets with open items, newest first: the "Needs you" group under Pinned. Empty when the device turned it off. */
-  readonly needsYou: readonly FerretSummary[];
+  readonly needsYou: readonly ListedFerret[];
   readonly groups: readonly FerretGroup[];
 }
 
 /** The list's whole content in one pass: the groups and the tallies come from the same pool. */
 export const ferretListView = (
-  ferrets: readonly FerretSummary[],
+  ferrets: readonly ListedFerret[],
   filter: FerretListFilter,
-  keep?: (ferret: FerretSummary) => boolean,
+  keep?: (ferret: ListedFerret) => boolean,
   waiting?: NeedsYouRead,
   scoped?: FerretListScopeSnapshot,
 ): FerretListView => {
   const needing = waiting?.needing;
-  const inScope = (ferret: FerretSummary): boolean =>
+  const inScope = (ferret: ListedFerret): boolean =>
     scoped?.scope == null || groupOf(ferret, scoped.groupOf).key === scoped.scope;
   const drawn = ferrets.filter(
     ferret => listedBeforeMode(ferret, filter, keep, needing) && matchesMode(ferret, filter.mode) && inScope(ferret),
@@ -243,7 +232,7 @@ export const ferretListView = (
 
 /** One row of the list with the sub-ferrets drawn under it. */
 export interface FerretNode {
-  readonly ferret: FerretSummary;
+  readonly ferret: ListedFerret;
   readonly children: readonly FerretNode[];
 }
 
@@ -252,13 +241,13 @@ export interface FerretNode {
  * parent chain that loops back on itself (no daemon writes one) is not nested at all, so it can never recurse or drop
  * a row.
  */
-export const nestRows = (rows: readonly FerretSummary[]): readonly FerretNode[] => {
+export const nestRows = (rows: readonly ListedFerret[]): readonly FerretNode[] => {
   const byId = new Map(rows.map(ferret => [ferret.id, ferret] as const));
-  const nestsUnder = (ferret: FerretSummary): boolean => {
+  const nestsUnder = (ferret: ListedFerret): boolean => {
     const seen = new Set<string>([ferret.id]);
-    let at: FerretSummary | undefined = ferret;
+    let at: ListedFerret | undefined = ferret;
     while (at?.parent !== undefined) {
-      const up: FerretSummary | undefined = byId.get(at.parent);
+      const up: ListedFerret | undefined = byId.get(at.parent);
       if (up === undefined) return at !== ferret;
       if (seen.has(up.id)) return false;
       seen.add(up.id);
@@ -266,8 +255,8 @@ export const nestRows = (rows: readonly FerretSummary[]): readonly FerretNode[] 
     }
     return at !== ferret;
   };
-  const nested = new Map<string, FerretSummary[]>();
-  const roots: FerretSummary[] = [];
+  const nested = new Map<string, ListedFerret[]>();
+  const roots: ListedFerret[] = [];
   for (const ferret of rows) {
     if (ferret.parent !== undefined && nestsUnder(ferret)) {
       const siblings = nested.get(ferret.parent);
@@ -275,7 +264,7 @@ export const nestRows = (rows: readonly FerretSummary[]): readonly FerretNode[] 
       else siblings.push(ferret);
     } else roots.push(ferret);
   }
-  const node = (ferret: FerretSummary): FerretNode => ({
+  const node = (ferret: ListedFerret): FerretNode => ({
     ferret,
     children: (nested.get(ferret.id) ?? []).map(node),
   });
@@ -283,7 +272,7 @@ export const nestRows = (rows: readonly FerretSummary[]): readonly FerretNode[] 
 };
 
 /** Every ferret under a node, not the node itself. */
-export const descendantsOf = (node: FerretNode): readonly FerretSummary[] =>
+export const descendantsOf = (node: FerretNode): readonly ListedFerret[] =>
   node.children.flatMap(child => [child.ferret, ...descendantsOf(child)]);
 
 /**
@@ -292,7 +281,7 @@ export const descendantsOf = (node: FerretNode): readonly FerretSummary[] =>
  */
 export const openByDefault = (
   node: FerretNode,
-  isOpen: (ferret: FerretSummary) => boolean,
+  isOpen: (ferret: ListedFerret) => boolean,
   needing?: NeedingYou,
 ): boolean => descendantsOf(node).some(ferret => isOpen(ferret) || needsYou(ferret, needing));
 
@@ -323,13 +312,13 @@ const HOME_PREFIX = /^\/(?:home|Users)\/[^/]+(?=\/|$)/u;
  * The row's directory line: the folder the ferret runs in, with a home directory shortened to `~`. The list truncates
  * it from the LEFT, so the worktree's own name — the part that differs — stays.
  */
-export const ferretDirectory = (ferret: FerretSummary): string => ferret.folder.replace(HOME_PREFIX, '~');
+export const ferretDirectory = (ferret: ListedFerret): string => ferret.folder.replace(HOME_PREFIX, '~');
 
 /**
  * The focus names a folder this daemon does not know: no registered project covers it and no ferret files under it. A
  * folder that is known but has no ferrets right now is NOT stale (the list says it is empty); a deleted one is.
  */
-export const scopeIsStale = (ferrets: readonly FerretSummary[], scoped: FerretListScopeSnapshot): boolean =>
+export const scopeIsStale = (ferrets: readonly ListedFerret[], scoped: FerretListScopeSnapshot): boolean =>
   scoped.known &&
   scoped.scope !== null &&
   scoped.groupOf(scoped.scope) === null &&
@@ -342,7 +331,7 @@ export const scopeIsStale = (ferrets: readonly FerretSummary[], scoped: FerretLi
  * path cut to a stub says nothing. A row outside any group (Pinned, Needs you) has no project to repeat, so it too names
  * its folder.
  */
-export const folderSuffix = (ferret: FerretSummary, groupPath?: string): string | null => {
+export const folderSuffix = (ferret: Pick<ListedFerret, 'folder'>, groupPath?: string): string | null => {
   const folder = normalizeFolder(ferret.folder);
   if (groupPath === undefined) return folder === '' ? null : folderBaseName(folder);
   if (folder === normalizeFolder(groupPath)) return null;
@@ -351,3 +340,20 @@ export const folderSuffix = (ferret: FerretSummary, groupPath?: string): string 
 
 /** The quota a row mentions only when it matters: percent used (5-hour or weekly) at or above this. */
 export const QUOTA_CHIP_FROM_PERCENT = 50;
+
+/**
+ * What a row says of a ferret on a machine that cannot be reached: "Unreachable since 3:42 PM" (the day too, when it was
+ * not today), and how many sends wait for it. A reachable machine, or this one, has no line.
+ */
+export function linkLine(ferret: Pick<ListedFerret, 'link'>, now: number, timeZone?: string): string | undefined {
+  const { link } = ferret;
+  if (link?.show !== 'unreachable') return undefined;
+  const zone = timeZone === undefined ? {} : { timeZone };
+  const since = Date.parse(link.since);
+  const day = (ms: number): string => new Intl.DateTimeFormat('en-CA', { ...zone, dateStyle: 'short' }).format(ms);
+  const time = new Intl.DateTimeFormat('en-US', { ...zone, hour: 'numeric', minute: '2-digit' }).format(since);
+  const date = new Intl.DateTimeFormat('en-US', { ...zone, month: 'short', day: 'numeric' }).format(since);
+  const when = day(since) === day(now) ? time : `${date}, ${time}`;
+  const waiting = link.held === 0 ? '' : ` · ${link.held} ${link.held === 1 ? 'send waits' : 'sends wait'}`;
+  return `Unreachable since ${when}${waiting}`;
+}

@@ -8,7 +8,7 @@
  * moment reads "Queued" (`restart-overlay.ts`) in muted ink.
  */
 import { Clock, RefreshCw } from 'lucide-react';
-import type { FerretSummary } from '../../../contract/index.ts';
+import type { ListedFerret } from '../../../contract/index.ts';
 import { isOutdated, outdatedLabel } from './outdated-model.ts';
 import { outdatedState, useRestartOverlay } from './restart-overlay.ts';
 
@@ -17,7 +17,7 @@ const QUEUED_LABEL = 'Queued: restarts at this ferret’s next idle moment, keep
 type OutdatedMarkState = 'outdated' | 'queued';
 
 /** What the mark says about a ferret, or null when it says nothing (up to date, or already restarted). */
-function useOutdatedMarkState(ferret: FerretSummary, overlayKey: object | undefined): OutdatedMarkState | null {
+function useOutdatedMarkState(ferret: ListedFerret, overlayKey: object | undefined): OutdatedMarkState | null {
   const { overlay } = useRestartOverlay(overlayKey);
   if (!isOutdated(ferret)) return null;
   const state = outdatedState(ferret, overlay);
@@ -32,7 +32,7 @@ export function OutdatedMark({
   ferret,
   overlayKey,
 }: {
-  readonly ferret: FerretSummary;
+  readonly ferret: ListedFerret;
   readonly overlayKey?: object | undefined;
 }) {
   const state = useOutdatedMarkState(ferret, overlayKey);

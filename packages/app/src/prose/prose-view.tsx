@@ -1,3 +1,4 @@
+import type { PostProcessingTarget } from '@ferretry/kernel/manifest';
 import { type ComponentType, Suspense, useMemo, useSyncExternalStore } from 'react';
 import type { Standing } from '../client/inventory.ts';
 import { registeredProseProvider } from '../connect/provides.ts';
@@ -11,6 +12,11 @@ const noSubscription = (): (() => void) => () => {};
 
 /** What a surface hands the prose view: the text, and the few ways a surface may shape how it is drawn. */
 export type ProseProps = Pick<MarkdownProps, 'text' | 'className' | 'copyable' | 'demoteHeadings'> & {
+  /**
+   * The text may be changed on screen by the plugins that asked to post-process this target (`agenda-text`). Absent: never.
+   * Only a surface that knows its text is plain description sets it; a question, an option or an answer never does.
+   */
+  readonly postProcessing?: PostProcessingTarget;
   /**
    * The glossary of the task the text belongs to: each use of a term in its prose is drawn as a term the reader can ask about.
    * Only Conversation's Durian view draws them (they are Durian host inlines); the shell's own Markdown, which stands in while
@@ -69,6 +75,7 @@ export function ProseView(props: ProseProps) {
 }
 
 function PlainProse({ text, className, copyable, demoteHeadings }: ProseProps) {
+  // The plain stand-in (while Conversation's view loads) never goes to a plugin: the text is the original until the view draws.
   return (
     <Markdown
       text={text}

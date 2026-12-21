@@ -23,6 +23,7 @@ import { type Effects, liveEffects } from './effects.ts';
 import { occupancyOf } from './occupancy.ts';
 import { type PlanWrite, resumeWrite, stallWrite } from './plan-writes.ts';
 import { plan, type Plan } from './scheduler.ts';
+import { unitStepsOf } from './unit-steps.ts';
 import {
   closedProjects,
   isWorkTask,
@@ -112,9 +113,12 @@ export interface WorkPlanReport {
   readonly closed: readonly { readonly project: string; readonly why: string }[];
   /** Whether a dispatcher acts on this plan: `work.dispatch` is on AND one is wired. */
   readonly dispatchMode: 'off' | 'on';
+  /** A ready step whose unit's idle agent takes it (W1); only while dispatch is on. */
+  readonly continues: readonly { readonly task: TaskId; readonly ferret: string }[];
 }
 
-const EMPTY: Pick<WorkPlanReport, 'stalled' | 'resumed' | 'refused' | 'kept'> = {
+const EMPTY: Pick<WorkPlanReport, 'stalled' | 'resumed' | 'refused' | 'kept' | 'continues'> = {
+  continues: [],
   kept: [],
   stalled: [],
   resumed: [],
@@ -122,6 +126,7 @@ const EMPTY: Pick<WorkPlanReport, 'stalled' | 'resumed' | 'refused' | 'kept'> = 
 };
 
 interface Computed {
+  readonly continues: readonly { readonly task: TaskId; readonly ferret: string }[];
   /** The facts besides the tasks that the plan was made from. */
   readonly facts: PlanFacts;
   /** The board's change counter the plan was read at. */
@@ -295,6 +300,7 @@ export class WorkPlanner {
       refused: pass.refused,
       closed: closedList(computed.closed),
       dispatchMode: this.dispatchMode(),
+      continues: computed.continues,
     };
   }
 
@@ -387,7 +393,16 @@ export class WorkPlanner {
     ]);
     const spent = await this.spentIn(scopes, say);
     // The ONE occupancy list: who works what, from the roster and the rounds. The plan, the resume rule and a task's state all read it.
-    const holdings = occupancyOf(tasks, roles, live);
+    // One agent per unit (W1): a ready step goes to its unit's idle agent, who then holds it in this plan (a ferret is one place however many steps).
+    const units = dispatching ? unitStepsOf(tasks, live) : undefined;
+    const continues = [...(units?.agents ?? [])].map(([task, ferret]) => ({ task, ferret }));
+    const holdings = [
+      ...occupancyOf(tasks, roles, live),
+      ...continues.flatMap(({ task, ferret }) => {
+        const step = tasks.find(each => each.id === task);
+        return step === undefined ? [] : [{ ferret, task, project: step.projectId, round: false }];
+      }),
+    ];
     const held = new Set(holdings.map(row => row.task));
     const facts: PlanFacts = {
       index,
@@ -395,6 +410,7 @@ export class WorkPlanner {
       holdings,
       startFerrets: weights,
       ...(dispatching ? { dispatching: true } : {}),
+      ...(units === undefined ? {} : { unitWaits: units.waits }),
       keep: mustStayStalled(workTasks, held, work, spent.unread),
       asks,
       work,
@@ -414,6 +430,7 @@ export class WorkPlanner {
     const open = (id: TaskId): boolean => !closed.has(byId.get(id)?.projectId ?? '');
     const made = plan(input.value, now);
     return {
+      continues: continues.filter(each => open(each.task)),
       facts,
       revision,
       // A project left alone has no room (nothing is assigned there, so no emergency is either) and its running tasks are named

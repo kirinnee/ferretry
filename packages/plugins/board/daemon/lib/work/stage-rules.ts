@@ -125,7 +125,7 @@ export const triagedWork = (
  * Which of the facts a spec holds a move reads. `hasProvenCheck` is read from the spec text (E14: the proof of a quiet watch
  * window needs it); E3 fills `splits` from the parsed spec, and until it does a spec never splits.
  */
-const specFactsOf = (work: WorkBlock): { readonly splits: boolean; readonly hasProvenCheck: boolean } => ({
+export const specFactsOf = (work: WorkBlock): { readonly splits: boolean; readonly hasProvenCheck: boolean } => ({
   splits: false,
   hasProvenCheck: hasProvenCheck(work.spec?.markdown),
 });
@@ -187,7 +187,7 @@ export const NEEDS_UNBLOCKED: readonly CardStage[] = ['work', 'built', 'proven',
  * all open. A stored list that lacks an assumption triage raised is refused with a sentence: a move writes the list it
  * reads back, so moving on a short list would lose the assumption for good.
  */
-const trackedDiscovery = (
+export const trackedDiscovery = (
   task: Task,
   work: WorkBlock,
   triage: TriageRecord,

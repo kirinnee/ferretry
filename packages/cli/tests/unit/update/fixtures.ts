@@ -204,6 +204,14 @@ export class FakePackages implements IPackageManagerPort {
 export class FakeStandalone implements IStandaloneReleasePort {
   refusal: string | undefined;
   #previous: string | undefined;
+  /** Lease, recovery and commit calls, in order; apart from `host.trail` so a trail of binary changes stays what it was. */
+  readonly calls: string[] = [];
+  /** What `recover` answers: whether it put an old set back. */
+  recovers = false;
+  /** What `pending` answers: whether an unverified activation waits. */
+  unfinished = false;
+  /** A reason `commit` throws with, when set. */
+  commitFailure: string | undefined;
 
   constructor(
     private readonly host: FakeHost,
@@ -215,6 +223,34 @@ export class FakeStandalone implements IStandaloneReleasePort {
 
   /** What staging tells an observer, in order. */
   activities: UpdateActivity[] = [];
+
+  lock(directory: string): Promise<() => void> {
+    this.calls.push(`lock:${directory}`);
+    return Promise.resolve(() => {
+      this.calls.push(`unlock:${directory}`);
+    });
+  }
+
+  recover(directory: string): Promise<boolean> {
+    this.calls.push(`recover:${directory}`);
+    if (this.recovers) this.host.versions.set(this.daemonPath, this.#previous);
+    return Promise.resolve(this.recovers);
+  }
+
+  async completeRecovery(directory: string): Promise<void> {
+    this.calls.push(`reconciled:${directory}`);
+    this.recovers = false;
+  }
+
+  pending(directory: string): Promise<boolean> {
+    this.calls.push(`pending:${directory}`);
+    return Promise.resolve(this.unfinished);
+  }
+
+  commit(directory: string): Promise<void> {
+    this.calls.push(`commit:${directory}`);
+    return this.commitFailure === undefined ? Promise.resolve() : Promise.reject(new Error(this.commitFailure));
+  }
 
   stage(version: string, directory: string, observer?: UpdateObserver): Promise<StagedRelease | StandaloneRefusal> {
     for (const activity of this.activities) observer?.(activity);
@@ -240,6 +276,11 @@ export class FakeStandalone implements IStandaloneReleasePort {
 /** A service manager over `FakeHost`: restart serves whatever the definition's path now reports. */
 export class FakeLifecycle implements IUpdateLifecyclePort {
   missing: string | undefined;
+  isolatedFailure: string | undefined;
+  async verifyIsolated(path: string, version: string): Promise<void> {
+    this.host.trail.push(`isolated:${path}:${version}`);
+    if (this.isolatedFailure !== undefined) throw new Error(this.isolatedFailure);
+  }
   /** Why the installed definition is stale; `undefined` for one that is current. */
   stale: string | undefined;
   readonly executables = new Set<string>();

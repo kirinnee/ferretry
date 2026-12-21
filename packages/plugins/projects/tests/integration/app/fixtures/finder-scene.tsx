@@ -28,6 +28,11 @@ import {
 } from '../../../unit/app/support/finder-fixtures.ts';
 
 const params = new URLSearchParams(window.location.search);
+// The page draws the tab its address names (`?tab=`); this scene is about the files tab, so it opens there.
+if (!params.has('tab')) {
+  params.set('tab', 'files');
+  window.history.replaceState(null, '', `${window.location.pathname}?${params}`);
+}
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const view = params.get('view') ?? 'ready';
 

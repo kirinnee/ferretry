@@ -27,6 +27,7 @@ export interface UpdateLifecycleDeps {
   versionOf(path: string): string | undefined;
   executable(path: string): boolean;
   health(): Promise<LocalUpdateHealth | undefined>;
+  verifyIsolated(path: string, version: string, timeoutMs: number): Promise<void>;
 }
 
 export class UpdateLifecycle implements IUpdateLifecyclePort {
@@ -42,6 +43,9 @@ export class UpdateLifecycle implements IUpdateLifecyclePort {
   }
   async probe(): Promise<LocalUpdateHealth | undefined> {
     return await this.deps.health();
+  }
+  async verifyIsolated(path: string, version: string, timeoutMs: number): Promise<void> {
+    await this.deps.verifyIsolated(path, version, timeoutMs);
   }
 
   async staleDefinition(): Promise<string | undefined> {

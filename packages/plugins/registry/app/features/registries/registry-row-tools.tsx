@@ -6,7 +6,9 @@
  */
 
 import type { RegistryInstall, OwnedRegistry } from '../../../contract/wire/index.ts';
+import { PanelSlot } from '@ferretry/app';
 import { useMemo, useState, useSyncExternalStore } from 'react';
+import { REGISTRY_ADD_LIST_SLOT } from '../../../contract/slots.ts';
 import type { DaemonConnection } from '../../lib/machine.ts';
 import { useDaemonClient } from '../../lib/client-context.tsx';
 import { AddRegistryFromLink } from './add-from-link.tsx';
@@ -59,7 +61,7 @@ export function useRegistryRows(host: RegistryRowsHost | undefined): RegistryRow
 }
 
 /**
- * The paste field and the file install, as one block: the top of Sharing › Subscriptions.
+ * The paste field, the file install and the public lists a plugin offers, as one block: the top of Sharing › Subscriptions.
  */
 export function AddRegistryEntry({ host }: { readonly host: RegistryRowsHost }) {
   const [open, setOpen] = useState(false);
@@ -69,6 +71,8 @@ export function AddRegistryEntry({ host }: { readonly host: RegistryRowsHost }) 
       <div>
         <RegistryMoreMenu onInstallFromFile={() => setOpen(true)} />
       </div>
+      {/* The public lists this machine can read for Find: each is its own plugin's row, in the order the manifests give. */}
+      <PanelSlot daemon={host.connection.daemonId} slot={REGISTRY_ADD_LIST_SLOT} />
       {open ? (
         <InstallFromFileSheet
           connection={host.connection}
