@@ -205,6 +205,8 @@ export class RetainedQuarantine {
                     // Every refusal above and this complete occupancy proof precedes the irreversible journal phase.
                     await this.idle(current);
                     idleAt = this.monotonic.elapsedMs();
+                    // Permission gone during the proofs: nothing is recorded, so the checkout stays restorable.
+                    permit();
                     if (!recorded) await save(expected);
                     looked = true;
                     chunkAt = this.monotonic.elapsedMs();

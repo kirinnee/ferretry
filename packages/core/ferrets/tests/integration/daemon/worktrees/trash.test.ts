@@ -1329,7 +1329,8 @@ test('probe 1 purge: permission revoked during any terminal read unlinks nothing
       if (read - start === at) allowed = false;
     });
     await f.build().trash!.purge(saying(() => allowed));
-    if (!allowed) expect([at, await files(f)]).toEqual([at, 5]);
+    // Nothing unlinked, and the checkout can still be restored: the irreversible journal phase was never written.
+    if (!allowed) expect([at, await files(f), f.row().trash?.phase]).toEqual([at, 5, 'held']);
   }
 }, 120_000);
 
