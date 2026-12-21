@@ -1,3 +1,5 @@
+import { MechanicalPrompts } from '../lib/mechanical-prompts.ts';
+import { trustedPromptFolder } from '../adapters/trusted-prompt-folder.ts';
 import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { episodeFingerprint, StateMachineMembers } from '../adapters/index.ts';
@@ -78,6 +80,17 @@ function register({
     memory: new StateMachineMembers(kernel.state, DIALOG_CLEAR_REF),
     record: (type, data) => kernel.log.info(type, data),
   });
+  const pane = ferretClearPane(ferrets);
+  const mechanical = new MechanicalPrompts({
+    frame: pane.frame,
+    key: pane.key,
+    read: async id => await pane.words?.(id),
+    folder: trustedPromptFolder(ferrets, () => host.projects?.()),
+    live: async () => (await ferrets.list({ live: true })).map(ferret => ferret.id),
+    screenState: screenStateOf,
+    memory: new StateMachineMembers(kernel.state, 'warden:mechanical-prompts'),
+    sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
+  });
   const decisions = host.decisions;
   const overrules = commandOverrules(
     kernel,
@@ -138,7 +151,13 @@ function register({
     dialogs: async () => await watchableDialogs(ferrets, fleetNow),
     memory: new StateMachineMembers(kernel.state, DIALOG_WATCH_REF),
     notices: agendaDialogNotices(agenda),
-    clear: dialogClear,
+    clear: {
+      clear: async dialogs => {
+        const first = await mechanical.clear(dialogs);
+        const remaining = await dialogClear.clear(first.toTell);
+        return { toTell: remaining.toTell, cleared: first.cleared + remaining.cleared };
+      },
+    },
     prompts: commandPrompts,
     // A prompt of an autonomous ferret that Warden cannot answer and that has stood: its LEAD hears once (never an owner card).
     // The lead is told through the teller's LEAD-ONLY delivery: it is kept and retried until a lead takes it, never put on the owner's list.
