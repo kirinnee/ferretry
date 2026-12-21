@@ -3,6 +3,7 @@ import type { JsonValue, Result } from '@ferretry/std';
 import type { FerretRole, HarnessKey, PackId } from '../ids.ts';
 import type { CompactionExtras } from '../compaction-text.ts';
 import type { InitialAttachment, StartOptions } from '../port.ts';
+import type { LoginAccount } from './login.ts';
 
 // ─── launch ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -56,6 +57,11 @@ export interface LaunchSpec {
   readonly credential?: SharedCredential;
   /** Optional companion sign-in files from Logins, named by the source. Only the kernel decides each link's destination. Never handed to launch.parts. */
   readonly credentialFiles?: Readonly<Record<string, SharedCredential>>;
+  /**
+   * The account ids the launch's login signs in as (`LoginKind.account`), set by Ferrets at a RESUME only. Two ids and nothing
+   * else; a harness that does not compare conversation owners ignores it.
+   */
+  readonly account?: LoginAccount;
   /** The first message, when the owner gave one. */
   readonly prompt?: string;
   readonly harnessConversation?: string;
