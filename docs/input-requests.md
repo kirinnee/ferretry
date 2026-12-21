@@ -136,12 +136,18 @@ The dialog is one call site (`requests-host.tsx`); the full-screen variant is a 
   `save` (`{ entry, label }`, typed values only). A one-field input sends **exactly one of** `padded`
   or `entry` (a saved login's handle). An input of several sends `fields` (`[{ field, padded }]`, each
   value padded on its own) and may add `entry` for the fields it did not type.
+  A [secure copy saved onto an account](secure-copy.md#onto-an-account) raises no input request: the owner answers an
+  Accounts ask instead (Save or Decline), and no value travels in either direction.
   A paste of a [secure copy](secure-copy.md) sends `sealed: true` and no value: the daemon pastes the copy the
   request names. Into the secret store the request names the secret, its scope ("on this machine", "in project shop", "for this
   ferret only": a machine save says so too, whether the ferret asked for it or it was the default; the approval reads
   **Save secret**, or **Replace secret** when the value is replaced), the host the copy came from and its length, and is amber "replaces the value the
   secret holds now" only when the SCOPED key already holds one. The observed facts carry `scope` and `scopeId`, and a
   change of either since the owner was asked refuses the write as `target_changed`.
+  The approval's **name** box and **Machine / Project / This ferret** choice edit where it is saved: the deliver body adds
+  `place: { name?, scope? }` beside `sealed` (only those, never an id); a changed place only ADDS (a name that holds a value
+  there refuses the save, nothing written) and its action reads **Save secret**. A **Limit** row says what the new secret may be
+  sent to: the page the copy came from, "No host limit" for a command copy, or "its host limits stay" when a value is replaced.
 - **`InputAgentViewSchema`**: what the agent learns: state, whether Enter was pressed, `source`
   (`typed` or `saved`) and a redacted screen. **Never** the value, its length or a saved login's
   name.

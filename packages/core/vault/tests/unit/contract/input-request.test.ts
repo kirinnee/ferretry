@@ -886,4 +886,23 @@ describe('InputDeliverBodySchema: a sealed paste', () => {
     should(InputDeliverBodySchema.safeParse({ ...head, sealed: true, fields: [typed] }).success).be.false();
     should(InputDeliverBodySchema.safeParse({ ...head, sealed: true, entry: 'GOOGLE_COM' }).success).be.false();
   });
+
+  it('should take a new name and/or scope for a saved paste, only beside sealed, never an empty or unknown place', () => {
+    const sealed = { ...head, sealed: true };
+    should(InputDeliverBodySchema.safeParse({ ...sealed, place: { name: 'OPENAI_API_KEY' } }).success).be.true();
+    should(InputDeliverBodySchema.safeParse({ ...sealed, place: { scope: 'project' } }).success).be.true();
+    should(
+      InputDeliverBodySchema.safeParse({ ...sealed, place: { name: 'OPENAI_API_KEY', scope: 'ferret' } }).success,
+    ).be.true();
+    should(InputDeliverBodySchema.safeParse({ ...sealed, place: {} }).success).be.false();
+    should(InputDeliverBodySchema.safeParse({ ...sealed, place: { name: 'not a name' } }).success).be.false();
+    should(InputDeliverBodySchema.safeParse({ ...sealed, place: { scope: 'everyone' } }).success).be.false();
+    // The project and the ferret are never named by the owner's body either: the Vault resolves them.
+    should(
+      InputDeliverBodySchema.safeParse({ ...sealed, place: { scope: 'project', scopeId: 'shop' } }).success,
+    ).be.false();
+    should(
+      InputDeliverBodySchema.safeParse({ ...head, padded: typed.padded, place: { scope: 'machine' } }).success,
+    ).be.false();
+  });
 });

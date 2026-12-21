@@ -96,8 +96,8 @@ fy secret rm STRIPE_KEY --project <project-id>
 - **A secure copy can be saved at a scope.** `secure.paste` with `to: { kind: "secret", scope }` asks the owner to save
   the copy into the ferret's own project or the ferret itself (`docs/secure-copy.md` › Into the secret store); the ferret never
   sees the value and never names the project. Only the owner's Allow writes it, and it is filed under the scoped key.
-  **A key saved from a page starts with its source host as its only host** (`Per-secret limits`, below) is the next slice
-  (W2-4a2): the limits exist, but this save does not write one yet.
+  **A key saved from a page starts with its source host as its only host** (`Per-secret limits`, below; `docs/secure-copy.md`
+  › The source host): written in the store's own turn before the value, and the save is refused when it cannot be.
 - **Audit.** A value that applied from a narrower scope than the machine is written to the security log by name and scope
   (`secrets.used` with `detail.scope`; `secrets.changed` for a scoped put and Keep, `detail.action` `put` / `keep`); a scoped
   delete's subject is the scoped key. Never a value.
@@ -1252,6 +1252,18 @@ its offers name the sign-in, and a deliver's `signIn` must be one of the account
 `accounts.signins.1` and `accounts.2fa-keys.1` now that the app draws the [Accounts screen](#the-accounts-screen); an
 older daemon, which reports neither, keeps today's saved-logins surface.
 
+### A copy saved onto an account
+
+A ferret's [secure copy](secure-copy.md#onto-an-account) can be kept on an account: as a sealed extra field on an
+account its project uses, or as a new API key account whose place is the host the copy was read on. **The owner's Save
+is the only way in**: the save is raised as an Accounts ask (`accounts.copy-save:<id>`, the id alone), answered on the
+owner-only routes `GET /v1/copy-saves`, `POST /v1/copy-saves/:saveId/save` and `/decline`, and a ferret's credential
+is refused each. Accounts writes the value itself, through the same seal path as any extra field, inside one turn of its
+directory: it opens the copy only there, bound to the capture the owner saw, and writes nothing when the account changed
+since or the copy is gone. No answer, ask, audit line or list carries the value, a prefix or a digest. A passkey is not
+asked; an account set to **Use automatically** is refused at the ferret's call instead, because saving onto it would
+widen what a ferret can do without asking.
+
 ### 2FA keys
 
 An account keeps a list of **2FA keys** (at most 8): an authenticator app (`totp`), a phone number that gets SMS
@@ -1351,6 +1363,44 @@ the key.
 
 Each is a kept `secrets.changed` record by account and key id (`factor-added`, `factor-relabelled`,
 `factor-removed`, `factor-seed-staged`, …); a seed's save records `proof: passkey`. None records a value.
+
+### Accounts store: password health
+
+The owner's `GET /v1/accounts/health` returns only account ids, a strength bucket and flags. It is a
+person-only, no-store read with the same capability and audit policy as look-alikes. Ferrets cannot read
+health or receive it in account hints. The holder closure in
+`packages/plugins/accounts/daemon/lib/health.ts` opens the passwords once, in one pass over one sealed snapshot, to compute
+each bucket and to group equal values inside the holder; only groups of account ids leave it. No password, prefix, length or password hash leaves the holder
+or is persisted for this feature. No network request is made.
+
+- **Reused:** the same password is held by another account, even with a different username. Each flagged
+  account names the other accounts. This is independent of the owner's look-alike “keep apart” decision.
+- **Weak / fair / good:** a deliberately small heuristic, not an entropy estimate. A case-folded match in the
+  bundled top-1,000 list or fewer than 10 characters is weak. At least 16 characters with three of lowercase,
+  uppercase, digits and other characters is good; the rest is fair. These buckets do not prove safety.
+- **Old:** the account record's `updatedAt` is more than 365 days ago. The store has no separate password-change
+  date yet; editing other account metadata also resets this date. Age alone does not mean a password is compromised.
+- **2FA available:** every account is checked, even one whose password is kept elsewhere: a sign-in host matches a bundled TOTP site (or its subdomain), and the account has no 2FA key.
+  It offers setup advice; it cannot establish whether 2FA is already enabled at the site. The small snapshot is
+  incomplete, so absence of this flag says nothing about support.
+
+Accounts with no saved password get strength `unchecked` (no reuse or age flag) but still get the 2FA check. The Accounts list loads first and health arrives after it, never blocking it. It has a **Health** filter and badges; account details name reused accounts and explain the
+flags. A failed health read is visible as unavailable, never treated as a clean bill of health.
+
+Health is computed lazily. Process-local buckets are cached by immutable seal name; the sealed document's
+identity invalidates caches if any writer changes it. Reuse groups are recomputed when the seals change.
+Age and 2FA metadata are evaluated on each read. Reads share the store's mutation lock, and processing yields
+every 200 operations, so a large store does not monopolize the event loop.
+
+**Breach checks are off and are not implemented here.** There is no external breach lookup or opt-in switch
+in this piece. Health does not check compromised accounts, leaked credentials, live site settings or passwords
+in other stores.
+
+Bundled data (snapshot 2026-12-21): [SecLists](https://github.com/danielmiessler/SecLists), the first 1,000 entries
+of `Passwords/Common-Credentials/10k-most-common.txt` (MIT, Daniel Miessler), and selected TOTP entries from
+[2fa.directory](https://github.com/2factorauth/twofactorauth) (MIT, 2factorauth and Contributors).
+Exact upstream revisions, extraction rules and full licence notices are in
+`packages/plugins/accounts/daemon/lib/health-data/`.
 
 ## Standing sign-in rules
 
@@ -1814,7 +1864,8 @@ programs: [curl]
   later secret with the same scope and name is then limited the same way: fail-safe, and visible as a file).
 - **GAP:** `kernel.secrets.resolve`, a plugin's minted exchange and `authorizeFetch` serve plugins and are machine-scope
   only, so they ask the machine secret's limits.
-- Out of scope here: a secure copy's key starting with its source host as its only host.
+- A secure copy saved from a page starts with its source host as its only host (`docs/secure-copy.md`); a copy from a command
+  starts with none.
 
 ## Copying secrets to another machine
 

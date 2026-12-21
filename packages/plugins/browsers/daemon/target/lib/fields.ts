@@ -1,3 +1,5 @@
+import { originOfUrl } from './document-origin.ts';
+export { documentOrigin, originOfUrl } from './document-origin.ts';
 import { isCodeBox, type PageFieldFacts } from '@ferretry/core-vault/contract';
 import { recogniseBrowserChallenge } from '../../challenges/recognise.ts';
 import { codeBoxes } from './code-boxes.ts';
@@ -248,7 +250,6 @@ const FIELD_LIMITS = { type: 32, autocomplete: 64, name: 128, id: 128, inputmode
 const LABEL_LIMIT = 128;
 const ACTION_LIMIT = 256;
 const TAG_LIMIT = 32;
-const ORIGIN_LIMIT = 256;
 const FRAME_ID_LIMIT = 128;
 const NAVIGATION_ID_LIMIT = 128;
 
@@ -271,16 +272,6 @@ const REFUSALS = {
 
 /** The page differs from what the owner was shown; caught inside {@link typeInputFields} and never thrown out of it. */
 class Refusal extends Error {}
-
-/** The origin of an address; `null` for one that has none (a `data:` page, a blank one) or does not parse. */
-export function originOfUrl(url: string): string {
-  try {
-    const { origin } = new URL(url);
-    return (origin === '' ? 'null' : origin).slice(0, ORIGIN_LIMIT);
-  } catch {
-    return 'null';
-  }
-}
 
 /** https, or a page on this machine: what is typed does not cross a network in the clear. */
 export function isSecureUrl(url: string): boolean {

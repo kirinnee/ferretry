@@ -203,6 +203,14 @@ export interface TypeOptions {
    */
   readonly refuse?: () => Promise<string | undefined>;
   /**
+   * A secure copy saved as a NEW secret from a page: the host the copy was read on (`host[:port]`, lowercase). The secret store
+   * writes it as the new secret's only host limit in the same turn as the value, before it, and refuses the save when it
+   * cannot (docs/secure-copy.md › The source host). Absent: a copy from a command or a replaced value, which gets none.
+   */
+  readonly limitToHost?: string;
+  /** With {@link limitToHost}: told the sentence when the limit could not be set, and so nothing was saved (never a value). */
+  readonly notSaved?: (sentence: string) => void;
+  /**
    * A sealed paste's protection, installed from INSIDE the target's own write turn after every check that can refuse and
    * before the first byte: `origins` are the document and frame origins the target reports now (empty for a terminal). It
    * throws when it cannot protect, and the target then types nothing.

@@ -6,6 +6,7 @@
  * Nothing is cached at module scope, because an account belongs to a machine. Every answer is parsed by its schema, as
  * today's `request(path, schema)` did.
  */
+import { AccountsHealthSchema, type AccountsHealth } from '../../../contract/routes/health.ts';
 import { z } from 'zod';
 
 const DroppedCodesSchema = z.strictObject({ account: z.string(), codes: z.literal(false) });
@@ -31,6 +32,10 @@ import {
   IdentityLinksViewSchema,
   LinkedAgainIdentitySchema,
   type AddTwoFactorKeyRequest,
+  type CopySaveView,
+  CopySaveViewSchema,
+  type SaveCopyRequest,
+  SaveCopyRequestSchema,
   type DeviceCode,
   type DeviceCodeList,
   DeviceCodeListSchema,
@@ -77,6 +82,10 @@ import type { AccountsClient } from '../../shell.tsx';
 export type { AccountsClient };
 
 type Init = Parameters<AccountsClient['call']>[1];
+
+export async function readHealth(client: AccountsClient): Promise<AccountsHealth> {
+  return await ask(client, 'GET /v1/accounts/health', AccountsHealthSchema);
+}
 
 /** One route by its manifest key, the answer parsed (today's `client.request(path, schema, init)`). */
 async function ask<Schema extends z.ZodType>(
@@ -367,6 +376,36 @@ export async function refusePhoneApproval(
 ): Promise<void> {
   await ask(client, 'POST /v1/ferrets/:ferretId/phone-approvals/:approvalId/refuse', z.unknown(), {
     params: { ferretId: approval.sessionId, approvalId: approval.id },
+    body: {},
+  });
+}
+
+// ─── a copy saved onto an account (W2-4b) ───────────────────────────────────────────────────────────────────────────
+
+/** The save a card draws, read by its id: the daemon's facts only (where from, how long, which account and field). */
+export async function readCopySave(client: AccountsClient, id: string, read: ReadMode = {}): Promise<CopySaveView> {
+  return await ask(client, 'GET /v1/copy-saves/:saveId', CopySaveViewSchema, {
+    params: { saveId: id },
+    ...quietInit(read),
+  });
+}
+
+/** The owner's Save. The daemon writes the value itself; nothing but the owner's tap travels from here. */
+export async function saveCopy(
+  client: AccountsClient,
+  id: string,
+  choice: SaveCopyRequest = {},
+): Promise<CopySaveView> {
+  return await ask(client, 'POST /v1/copy-saves/:saveId/save', CopySaveViewSchema, {
+    params: { saveId: id },
+    body: SaveCopyRequestSchema.parse(choice),
+  });
+}
+
+/** The owner's Decline: nothing is written. */
+export async function declineCopySave(client: AccountsClient, id: string): Promise<CopySaveView> {
+  return await ask(client, 'POST /v1/copy-saves/:saveId/decline', CopySaveViewSchema, {
+    params: { saveId: id },
     body: {},
   });
 }

@@ -5,9 +5,19 @@
  */
 import { describe, expect, it } from 'bun:test';
 import { InputCard } from '../../../app/features/input/input-card.tsx';
-import { inputFailure, pasteRoute, sealedBody, titleWords } from '../../../app/lib/input-card.ts';
+import {
+  editedPlaceWords,
+  inputFailure,
+  pasteLimitWords,
+  pastePlaceOf,
+  pasteRoute,
+  placeEdit,
+  placeNameProblem,
+  sealedBody,
+  titleWords,
+} from '../../../app/lib/input-card.ts';
 import { InputRequestSchema } from '../../../contract/index.ts';
-import { click, settle } from '../../support/app/dom-form.ts';
+import { click, settle, typeInto } from '../../support/app/dom-form.ts';
 import { mount, must } from '../../support/app/dom.ts';
 import {
   COPY_SOURCE,
@@ -462,5 +472,207 @@ describe('the paste card’s layout and weight (secure-clip-1 fix1, P2-6, P3-10)
     });
     expect(inputFailure({ status: 410, code: 'gone', message: 'x' }, 'page').kind).toBe('gone');
     expect(inputFailure({ status: 409, code: 'target_changed' }, 'page').kind).toBe('changed');
+  });
+});
+
+describe('the save card: a suggested name and a scope the owner can change, and the host limit it says', () => {
+  const store = (over: { exists?: boolean; scope?: 'project' | 'ferret'; from?: object } = {}) =>
+    pasteRequest({
+      target: { kind: 'secret', key: 'OPENAI_API_KEY' },
+      observed: {
+        kind: 'secret',
+        name: 'OPENAI_API_KEY',
+        exists: over.exists ?? false,
+        ...(over.scope === undefined ? {} : { scope: over.scope, scopeId: 'shop' }),
+      },
+      source: {
+        ...COPY_SOURCE,
+        from: over.from ?? { kind: 'browser', origin: 'https://platform.openai.com:8443' },
+        length: 51,
+      },
+    } as never);
+
+  it('should read the shown place, send only what the owner changed, and name an invalid name in words', () => {
+    const shown = pastePlaceOf(store({ scope: 'project' }));
+
+    expect(shown).toEqual({ name: 'OPENAI_API_KEY', scope: 'project' });
+    expect(pastePlaceOf(store())).toEqual({ name: 'OPENAI_API_KEY', scope: 'machine' });
+    expect(pastePlaceOf(pasteRequest())).toBeUndefined();
+    expect(placeEdit(shown, shown)).toBeUndefined();
+    expect(placeEdit(shown, { name: ' OPENAI_KEY ', scope: 'project' })).toEqual({ name: 'OPENAI_KEY' });
+    expect(placeEdit(shown, { name: 'OPENAI_API_KEY', scope: 'ferret' })).toEqual({ scope: 'ferret' });
+    expect(placeEdit(shown, { name: 'X_KEY', scope: 'machine' })).toEqual({ name: 'X_KEY', scope: 'machine' });
+    expect(placeEdit(undefined, shown)).toBeUndefined();
+    expect(placeEdit(shown, undefined)).toBeUndefined();
+    expect(placeNameProblem('OPENAI_API_KEY')).toBeUndefined();
+    expect(placeNameProblem('open ai')).toContain('capital letters');
+    expect(placeNameProblem('')).toContain('capital letters');
+  });
+
+  it('should say an edited place in words for each scope, trimming the name', () => {
+    expect(editedPlaceWords({ name: ' X_KEY ', scope: 'machine' })).toBe(
+      'the secret X_KEY on this machine (new; checked when you save)',
+    );
+    expect(editedPlaceWords({ name: 'X_KEY', scope: 'project' })).toBe(
+      "the secret X_KEY in this ferret's project (new; checked when you save)",
+    );
+    expect(editedPlaceWords({ name: 'X_KEY', scope: 'ferret' })).toBe(
+      'the secret X_KEY for this ferret only (new; checked when you save)',
+    );
+  });
+
+  it('should carry the chosen place in the sealed body, and nothing else new', () => {
+    const built = sealedBody(store(), true, 'delivery-3', { name: 'OPENAI_KEY', scope: 'ferret' });
+
+    expect(built.ok && built.body).toMatchObject({ sealed: true, place: { name: 'OPENAI_KEY', scope: 'ferret' } });
+    const plain = sealedBody(store(), true, 'delivery-4');
+    expect(plain.ok && Object.keys(plain.body)).not.toContain('place');
+  });
+
+  it('should say what the new secret may be sent to: the page it came from, any host for a command, its own limits when replaced', () => {
+    expect(pasteLimitWords(store(), false)).toBe('Only sent to platform.openai.com:8443 until you change it.');
+    expect(pasteLimitWords(store({ from: { kind: 'command', program: 'vercel' } }), false)).toContain('No host limit');
+    expect(pasteLimitWords(store({ exists: true }), false)).toBe(
+      'Only sent to platform.openai.com:8443 until you change it.',
+    );
+    expect(pasteLimitWords(store({ exists: true, from: { kind: 'command', program: 'vercel' } }), false)).toBe(
+      'Its host limits stay as they are.',
+    );
+    expect(pasteLimitWords(store({ exists: true }), true)).toBe(
+      'Only sent to platform.openai.com:8443 until you change it.',
+    );
+    for (const origin of ['not a url', 'null'])
+      expect(pasteLimitWords(store({ from: { kind: 'browser', origin } }), false)).toBe(
+        'Ferretry cannot tell which page this came from, so it will not be saved.',
+      );
+    expect(pasteLimitWords(pasteRequest(), false)).toBeUndefined();
+  });
+
+  it('should draw the name, the scope and the limit, and send the place the owner chose with Save secret', async () => {
+    const { mounted, calls } = await card(store());
+    try {
+      const root = mounted.container;
+      expect(q<HTMLInputElement>(root, '[data-input-place-name]').value).toBe('OPENAI_API_KEY');
+      expect(q(root, '[data-input-paste-limit]').textContent).toBe(
+        'Only sent to platform.openai.com:8443 until you change it.',
+      );
+      expect(q(root, '[data-input-paste-to]').textContent).toBe('the secret OPENAI_API_KEY on this machine (new)');
+      expect(q<HTMLButtonElement>(root, '[data-input-allow]').textContent).toBe('Save secret');
+
+      await typeInto(q(root, '[data-input-place-name]'), 'OPENAI_KEY');
+      await click(root.querySelectorAll('[data-input-place-scope] [role="radio"]')[2] ?? null);
+      expect(q(root, '[data-input-paste-to]').textContent).toBe(
+        'the secret OPENAI_KEY for this ferret only (new; checked when you save)',
+      );
+      await click(q(root, '[data-input-allow]'));
+      await settle();
+
+      expect(calls[0]?.init?.body).toMatchObject({ sealed: true, place: { name: 'OPENAI_KEY', scope: 'ferret' } });
+      expect(JSON.stringify(calls)).not.toContain(SENTINEL);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('should confirm the edited machine or project destination that was actually sent', async () => {
+    const cases = [
+      { scope: 'machine', radio: 0, words: 'Saved as the secret OPENAI_KEY on this machine.' },
+      { scope: 'project', radio: 1, words: "Saved as the secret OPENAI_KEY in this ferret's project." },
+    ] as const;
+    for (const { scope, radio, words } of cases) {
+      const { mounted, calls } = await card(store({ scope: 'ferret' }));
+      try {
+        const root = mounted.container;
+        await typeInto(q(root, '[data-input-place-name]'), 'OPENAI_KEY');
+        await click(root.querySelectorAll('[data-input-place-scope] [role="radio"]')[radio] ?? null);
+        await click(q(root, '[data-input-allow]'));
+        await settle();
+
+        expect(calls[0]?.init?.body).toMatchObject({ sealed: true, place: { name: 'OPENAI_KEY', scope } });
+        expect(root.textContent).toContain(words);
+      } finally {
+        await mounted.unmount();
+      }
+    }
+  });
+
+  it('should send no place when nothing was changed, and refuse an invalid name before anything is sent', async () => {
+    const same = await card(store({ scope: 'project' }));
+    try {
+      await click(q(same.mounted.container, '[data-input-allow]'));
+      await settle();
+      expect(Object.keys(same.calls[0]?.init?.body as object)).not.toContain('place');
+    } finally {
+      await same.mounted.unmount();
+    }
+
+    const bad = await card(store());
+    try {
+      await typeInto(q(bad.mounted.container, '[data-input-place-name]'), 'not a name');
+      expect(q(bad.mounted.container, '[data-input-place-problem]').textContent).toContain('capital letters');
+      expect(q<HTMLButtonElement>(bad.mounted.container, '[data-input-allow]').disabled).toBe(true);
+      await click(q(bad.mounted.container, '[data-input-allow]'));
+      expect(bad.calls).toEqual([]);
+    } finally {
+      await bad.mounted.unmount();
+    }
+  });
+
+  it('should keep the replace words only for the place shown, and Save secret once the owner changes it', async () => {
+    const { mounted } = await card(store({ exists: true }));
+    try {
+      const root = mounted.container;
+      expect(q(root, '[data-input-allow]').textContent).toBe('Replace secret');
+      expect(q(root, '[data-input-paste-limit]').textContent).toContain('Only sent to platform.openai.com:8443');
+
+      await typeInto(q(root, '[data-input-place-name]'), 'OPENAI_KEY');
+
+      expect(q(root, '[data-input-allow]').textContent).toBe('Save secret');
+      expect(q(root, '[data-input-paste-limit]').textContent).toContain('Only sent to platform.openai.com:8443');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('should keep the destination fixed while a save is unanswered, retry it exactly, and report what was sent', async () => {
+    let answers = 0;
+    const { mounted, calls } = await card(store(), async () => {
+      answers += 1;
+      if (answers === 1) throw new Error('connection lost');
+      return DELIVERED;
+    });
+    try {
+      const root = mounted.container;
+      await typeInto(q(root, '[data-input-place-name]'), 'OPENAI_KEY');
+      await click(root.querySelectorAll('[data-input-place-scope] [role="radio"]')[2] ?? null);
+      await click(q(root, '[data-input-allow]'));
+      await settle();
+
+      // Lost response: the controls are fixed, and edits to them change nothing.
+      expect(q<HTMLInputElement>(root, '[data-input-place-name]').disabled).toBe(true);
+      await click(root.querySelectorAll('[data-input-place-scope] [role="radio"]')[0] ?? null);
+      expect(q(root, '[data-input-paste-to]').textContent).toContain('OPENAI_KEY for this ferret only');
+
+      await click(q(root, '[data-input-allow]'));
+      await settle();
+
+      const first = calls[0]?.init?.body as { deliveryId: string; place: object };
+      const second = calls[1]?.init?.body as { deliveryId: string; place: object };
+      expect(second.deliveryId).toBe(first.deliveryId);
+      expect(second.place).toEqual({ name: 'OPENAI_KEY', scope: 'ferret' });
+      expect(mounted.container.textContent).toContain('Saved as the secret OPENAI_KEY for this ferret only.');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('should offer no name or scope on a paste into a terminal', async () => {
+    const { mounted } = await card(pasteRequest());
+    try {
+      expect(mounted.container.querySelector('[data-input-place-name]')).toBeNull();
+      expect(mounted.container.querySelector('[data-input-paste-limit]')).toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
   });
 });

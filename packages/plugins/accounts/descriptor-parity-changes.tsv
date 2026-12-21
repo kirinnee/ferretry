@@ -8,6 +8,10 @@ route	GET /v1/ferrets/:ferretId/phone-approvals/:approvalId	added	session routes
 route	POST /v1/sessions/:sessionId/phone-approvals/:approvalId/refuse	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
 route	POST /v1/ferrets/:ferretId/phone-approvals/:approvalId/refuse	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
 tool	sign_in	added	W1-13: one tool to sign in by site or tool name; the ferret never names or sees a username or password
+route	GET /v1/copy-saves	added	W2-4b: the saves a ferret asked for onto an account, waiting for the owner (owner only)
+route	GET /v1/copy-saves/:saveId	added	W2-4b: one such save, read by the card by its id
+route	POST /v1/copy-saves/:saveId/save	added	W2-4b: the owner's one Save; Accounts writes the value itself
+route	POST /v1/copy-saves/:saveId/decline	added	W2-4b: the owner's Decline; nothing is written
 route	GET /v1/sign-in-grants	added	new in 5.0: the just-in-time grant requests the Requests modal reads (W1-9; no v4 route)
 route	POST /v1/sign-in-grants/:ask/answer	added	new in 5.0: the owner's yes or no to one just-in-time grant request, with a fresh approve-sign-in-grant passkey at strength passkey (W1-9; no v4 route)
 route	GET /v1/sign-in-stops	added	new in 5.0: the stopped sign-in requests the Requests modal reads, each with the machine's masked picture (W1-17; no v4 route)
