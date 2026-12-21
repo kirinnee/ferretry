@@ -492,3 +492,120 @@ test('a known secret that happens to be a valid timestamp is masked before proje
   expect(JSON.stringify(actual)).not.toContain(secret);
   expect(actual.events[0]).not.toHaveProperty('at');
 });
+
+describe('what a call acted on, as a key', () => {
+  test('equal inputs share a key, different ones do not, and the key names no text', async () => {
+    const { page } = await projecting([
+      at({ kind: 'tool-call', call: { id: 'a', name: 'Read', input: { file_path: '/p/one/same.ts' } } }),
+      at({ kind: 'tool-call', call: { id: 'b', name: 'Edit', input: { file_path: '/p/one/same.ts' } } }),
+      at({ kind: 'tool-call', call: { id: 'c', name: 'Read', input: { file_path: '/p/two/same.ts' } } }),
+      at({ kind: 'tool-call', call: { id: 'd', name: 'Fetch', input: { url: 'https://example.test/x' } } }),
+      at({ kind: 'tool-call', call: { id: 'e', name: 'Bash', input: { command: 'git status --short' } } }),
+      at({ kind: 'tool-call', call: { id: 'f', name: 'Bash', input: { command: 'git log' } } }),
+      at({ kind: 'tool-call', call: { id: 'g', name: 'Glob', input: { pattern: '*.ts' } } }),
+    ]);
+    const keys = page.events.map(event => (event as { key?: string }).key);
+    expect(keys[0]).toBeDefined();
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+    expect(keys[3]).toBeDefined();
+    expect(keys[4]).not.toBe(keys[5]);
+    expect(keys[6]).toBeUndefined();
+    const raw = JSON.stringify(page);
+    expect(raw).not.toContain('/p/one');
+    expect(raw).not.toContain('git status');
+    expect(keys[0]).toMatch(/^\d{1,20}$/u);
+  });
+
+  test('a Skill call names the skill it loaded', async () => {
+    const { page } = await projecting([
+      at({ kind: 'tool-call', call: { id: 's', name: 'Skill', input: { skill: 'demo-skill' } } }),
+      at({ kind: 'tool-call', call: { id: 't', name: 'Skill', input: { skill: 'not a name!' } } }),
+    ]);
+    expect(page.events[0]).toMatchObject({ tool: 'Skill', target: 'demo-skill' });
+    expect(page.events[1]).not.toHaveProperty('target');
+  });
+});
+
+describe('which part of a place a call read, and whether a repeat is a repeated read', () => {
+  test('two sections of one file are two keys sharing one file hash; a whole-file read has no file hash', async () => {
+    const { page } = await projecting([
+      at({
+        kind: 'tool-call',
+        call: { id: 'a', name: 'Read', input: { file_path: '/p/big.ts', offset: 0, limit: 200 } },
+      }),
+      at({
+        kind: 'tool-call',
+        call: { id: 'b', name: 'Read', input: { file_path: '/p/big.ts', offset: 200, limit: 200 } },
+      }),
+      at({
+        kind: 'tool-call',
+        call: { id: 'c', name: 'Read', input: { file_path: '/p/big.ts', offset: 0, limit: 200 } },
+      }),
+      at({ kind: 'tool-call', call: { id: 'd', name: 'Read', input: { file_path: '/p/big.ts' } } }),
+      at({ kind: 'tool-call', call: { id: 'e', name: 'View', input: { path: '/p/big.ts', view_range: [1, 40] } } }),
+      at({ kind: 'tool-call', call: { id: 'f', name: 'View', input: { path: '/p/big.ts', range: 'a-b' } } }),
+    ]);
+    const calls = page.events as readonly { key?: string; file?: string }[];
+    expect(calls[0]?.key).not.toBe(calls[1]?.key);
+    expect(calls[2]?.key).toBe(calls[0]?.key);
+    expect(calls[0]?.file).toBe(calls[1]?.file);
+    expect(calls[3]?.file).toBeUndefined();
+    expect(calls[0]?.file).toBe(calls[3]?.key);
+    expect(calls[4]?.key).not.toBe(calls[3]?.key);
+    expect(calls[5]?.key).not.toBe(calls[4]?.key);
+    expect(JSON.stringify(page)).not.toContain('/p/big.ts');
+  });
+
+  test('a URL fetch and a provably read-only command are repeatable reads; a state-changing or doubtful command is not', async () => {
+    const { page } = await projecting([
+      at({ kind: 'tool-call', call: { id: 'a', name: 'WebFetch', input: { url: 'https://example.test/x' } } }),
+      at({ kind: 'tool-call', call: { id: 'b', name: 'Bash', input: { command: 'rg needle /p/src' } } }),
+      at({ kind: 'tool-call', call: { id: 'c', name: 'Bash', input: { command: 'rm -rf build' } } }),
+      at({ kind: 'tool-call', call: { id: 'd', name: 'Bash', input: { command: 'cat a.txt > b.txt' } } }),
+      at({
+        kind: 'tool-call',
+        call: { id: 'e', name: 'exec_command', input: { cmd: ['bash', '-lc', 'git status'], workdir: '/p' } },
+      }),
+      at({ kind: 'tool-call', call: { id: 'f', name: 'Read', input: { file_path: '/p/a.ts' } } }),
+      at({ kind: 'tool-call', call: { id: 'g', name: 'mcp__srv__run', input: { command: 'cat a.txt' } } }),
+    ]);
+    const access = page.events.map(event => (event as { access?: string }).access);
+    expect(access).toEqual(['url', 'command', undefined, undefined, 'command', undefined, undefined]);
+  });
+
+  test('a command is the same read only in the same folder: a relative one with no known folder is not counted at all', async () => {
+    const run = (id: string, input: object, name = 'exec_command') =>
+      at({ kind: 'tool-call', call: { id, name, input } });
+    const { page } = await projecting([
+      run('a', { cmd: 'cat README.md', workdir: '/p/one' }),
+      run('b', { cmd: 'cat README.md', workdir: '/p/two' }),
+      run('c', { cmd: 'cat README.md', workdir: '/p/one' }),
+      run('d', { cmd: 'cat README.md' }),
+      run('e', { cmd: 'cat README.md', workdir: 'relative/dir' }),
+      run('f', { command: 'git status' }, 'Bash'),
+      run('g', { command: 'git -C /p/one status' }, 'Bash'),
+      run('h', { command: 'git -C /p/one status' }, 'Bash'),
+      run('i', { command: 'cat /p/one/README.md' }, 'Bash'),
+      run('j', { cmd: 'tree -o listing.txt', workdir: '/p/one' }),
+      run('k', { cmd: 'uniq in.txt out.txt', workdir: '/p/one' }),
+    ]);
+    const calls = page.events as readonly { key?: string; access?: string }[];
+    // The same text in two folders is two reads; the same folder again is the same read.
+    expect(calls[0]?.key).not.toBe(calls[1]?.key);
+    expect(calls[2]?.key).toBe(calls[0]?.key);
+    expect(calls.slice(0, 3).map(call => call.access)).toEqual(['command', 'command', 'command']);
+    // No folder named, or a relative one: the folder is unknown, so it is no repeatable read.
+    expect(calls[3]?.access).toBeUndefined();
+    expect(calls[4]?.access).toBeUndefined();
+    expect(calls[5]?.access).toBeUndefined();
+    // A command that names its place outright reads the same wherever it runs.
+    expect(calls[6]?.access).toBe('command');
+    expect(calls[7]?.key).toBe(calls[6]?.key);
+    expect(calls[8]?.access).toBe('command');
+    // A reader's write mode is never a repeatable read, whatever the folder.
+    expect(calls[9]?.access).toBeUndefined();
+    expect(calls[10]?.access).toBeUndefined();
+    expect(JSON.stringify(page)).not.toContain('/p/one');
+  });
+});

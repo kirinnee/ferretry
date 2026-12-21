@@ -79,6 +79,7 @@ describe('wiring the context read', () => {
         get: async () => summary,
         list: async () => [summary],
         mayTouch: () => true,
+        summary: async () => undefined,
       },
       conversation: conversation as never,
       rates: async () => CATALOG,

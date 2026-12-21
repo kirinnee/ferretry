@@ -1,8 +1,11 @@
-import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
+import type { FerretId, FerretSummary, LaunchRecord } from '@ferretry/core-ferrets/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import type { AnalyticsPricingRate, ContextAnalysis, ContextScope } from '../../../contract/index.ts';
 import { assembleContext, type Folded } from './assemble.ts';
 import { emptyFold } from './fold-state.ts';
+import { fixedLoadOf } from './fixed-load.ts';
+import type { PackFigures } from './median-pack.ts';
+import { SUB_FERRETS_SHOWN } from './sub-ferrets.ts';
 import { type Budget, FoldReads, type FoldReadsDeps, type Read } from './fold-reads.ts';
 
 /**
@@ -27,6 +30,12 @@ export interface ContextAnalyzerDeps extends Omit<FoldReadsDeps, 'pageBytes'> {
   readonly get: (ferret: FerretId) => Promise<FerretSummary | undefined>;
   readonly list: () => Promise<readonly FerretSummary[]>;
   readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
+  /** What the ferret's last launch loaded; absent where Ferrets keeps none. */
+  readonly launchRecord?: (ferret: FerretId) => Promise<LaunchRecord | undefined>;
+  /** The bytes of what a finished helper handed back (`signal done`), or none. */
+  readonly resultBytes?: (ferret: FerretId) => Promise<number | undefined>;
+  /** The machine's last ended packs (the one holding `ferret` left out), as per-turn figures; none where it keeps no index. */
+  readonly packs?: (ferret: FerretId) => readonly PackFigures[];
 }
 
 /** The ferrets of a pack: the root, then everything under it, the newest first. A ferret of no list is the root alone. */
@@ -139,6 +148,7 @@ export class ContextAnalyzer {
           fold: read.fold,
           member: {
             id: member.id,
+            ...(member.parent === undefined || member.id === root ? {} : { parent: member.parent }),
             name: member.name,
             harness: member.harness,
             status: read.status,
@@ -152,11 +162,30 @@ export class ContextAnalyzer {
       const uncertain = reads.filter(read => read.status === 'unreadable').length;
       const stalled = reads.filter(read => read.stalled && !read.limited).length;
       const incomplete = reads.some(read => read.fold.incompleteUsage);
+      const resultBytes = new Map<string, number>();
+      for (const entry of folded.filter(item => item.member.parent !== undefined).slice(0, SUB_FERRETS_SHOWN)) {
+        const bytes = await this.deps.resultBytes?.(entry.member.id).catch(() => undefined);
+        if (bytes !== undefined) resultBytes.set(entry.member.id, bytes);
+      }
+      const launch = await this.deps.launchRecord?.(root).catch(() => undefined);
+      const own = folded.find(entry => entry.member.id === root);
+      const fixedLoad = fixedLoadOf({
+        status: own?.member.status ?? 'unreadable',
+        ferret: root,
+        harness: summary.harness,
+        fold: own?.fold,
+        launch,
+        why:
+          this.deps.launchRecord === undefined ? 'Ferrets keeps no launch record on this daemon.' : 'No launch record',
+      });
       return assembleContext({
         ferret: root,
         scope,
         now: this.deps.nowMs(),
         folded,
+        fixedLoad,
+        resultBytes,
+        packs: this.deps.packs?.(root) ?? [],
         partial:
           limited === 0 && uncertain === 0 && stalled === 0 && !incomplete
             ? null

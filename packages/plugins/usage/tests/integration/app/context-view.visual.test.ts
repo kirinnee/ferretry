@@ -63,7 +63,7 @@ const VIEWPORTS = [
 const THEMES = ['light', 'dark'] as const;
 type Viewport = (typeof VIEWPORTS)[number];
 
-const open = async (scene: string, viewport: Viewport, theme: (typeof THEMES)[number]) => {
+const open = async (scene: string, viewport: Viewport, theme: (typeof THEMES)[number], pane?: number) => {
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
     deviceScaleFactor: viewport.phone ? 2 : 1,
@@ -76,7 +76,7 @@ const open = async (scene: string, viewport: Viewport, theme: (typeof THEMES)[nu
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
   );
   const tab = await context.newPage();
-  await tab.goto(`${origin}/?scene=${scene}&theme=studio-${theme}`);
+  await tab.goto(`${origin}/?scene=${scene}&theme=studio-${theme}${pane === undefined ? '' : `&pane=${String(pane)}`}`);
   await tab.waitForSelector('[data-context-panel] .ctx-kpis, [data-context-panel] .ctx-cap');
   return { context, tab };
 };
@@ -119,7 +119,56 @@ const shoot = async (tab: Page, viewport: string, theme: string, name: string): 
     });
 };
 
+/** The compaction labels' boxes on the growth chart: none may overlap another. */
+const labelOverlaps = async (tab: Page): Promise<string[]> =>
+  await tab.evaluate(() => {
+    const boxes = [...document.querySelectorAll<SVGTextElement>('[data-compaction-label]')].map(label => ({
+      text: label.textContent ?? '',
+      box: label.getBoundingClientRect(),
+    }));
+    const found: string[] = [];
+    for (const [i, a] of boxes.entries())
+      for (const b of boxes.slice(i + 1))
+        if (
+          a.box.left < b.box.right &&
+          b.box.left < a.box.right &&
+          a.box.top < b.box.bottom &&
+          b.box.top < a.box.bottom
+        )
+          found.push(`${a.text} overlaps ${b.text}`);
+    return found;
+  });
+
 describe('the Context view in a browser', () => {
+  // The real side pane: the page is wide, the panel is 400 or 720 px, and its layout follows the PANEL (container queries).
+  for (const pane of [400, 720] as const)
+    for (const theme of THEMES)
+      it(`in a ${String(pane)}px side pane the layout follows the pane, nothing clips and the new sections are there (${theme})`, async () => {
+        const { context, tab } = await open('pack', VIEWPORTS[0], theme, pane);
+        try {
+          expect(await problems(tab)).toEqual([]);
+          const wideOf = (selector: string) =>
+            tab.evaluate((css: string) => {
+              const cell = document.querySelector<HTMLElement>(css);
+              return cell !== null && getComputedStyle(cell).display !== 'none';
+            }, selector);
+          // A 720 px pane is 688 px inside its padding: the lighter tables go wide from 640, the turns table (about 810 px) not before 840.
+          expect(await wideOf('[data-context-fixed] th.ctx-wide'), 'wide columns follow the pane width').toBe(
+            pane >= 720,
+          );
+          expect(await wideOf('.ctx-turns th.ctx-wide'), 'the turns table keeps its phone columns in a pane').toBe(
+            false,
+          );
+          const text = (await tab.textContent('[data-context-panel]')) ?? '';
+          for (const part of ['Compared with your packs', 'Insights', 'Fixed load at start', 'Repeats', 'Sub-ferrets'])
+            expect(text).toContain(part);
+          expect(await labelOverlaps(tab)).toEqual([]);
+          await shoot(tab, `pane${String(pane)}`, theme, 'pack');
+        } finally {
+          await context.close();
+        }
+      });
+
   for (const viewport of VIEWPORTS)
     for (const theme of THEMES) {
       it(`draws every section inside the panel, with the wide columns only when wide (${viewport.name}, ${theme})`, async () => {
@@ -132,12 +181,60 @@ describe('the Context view in a browser', () => {
           });
           expect(wide, 'wide columns follow the panel width').toBe(!viewport.phone);
           const text = (await tab.textContent('[data-context-panel]')) ?? '';
-          for (const part of ['Context growth', 'Where the input went', 'Turns', 'Tools', '$19.57', '~8.73M', '~214k'])
+          for (const part of [
+            'Context growth',
+            'Compared with your packs',
+            'Insights',
+            'Where the input went',
+            'Fixed load at start',
+            'Turns',
+            'Tools',
+            'Repeats',
+            'Sub-ferrets',
+            '$19.57',
+            '~8.73M',
+            '~214k',
+          ])
             expect(text).toContain(part);
           expect(await tab.locator('[data-context-sources] .ctx-t td:nth-child(2)').first().textContent()).toMatch(
             /^~/,
           );
           await shoot(tab, viewport.name, theme, 'pack');
+          // A citation opens the evidence it carries, in place, and the panel still fits.
+          await tab.locator('[data-context-citation]').first().click();
+          await tab.waitForSelector('[data-context-evidence]');
+          expect(await problems(tab)).toEqual([]);
+          expect(await tab.locator('[data-context-evidence]').textContent()).toContain('read again');
+          if (shotsDir !== '')
+            await tab.locator('[data-context-insights]').screenshot({
+              animations: 'disabled',
+              path: join(shotsDir, `${viewport.name}-${theme}-pack-citation.png`),
+            });
+          // The fixed-load table says what it cannot know, in words.
+          expect(await tab.locator('[data-context-fixed] .ctx-cap').last().textContent()).toContain('unknown');
+          if (shotsDir !== '')
+            await tab.locator('[data-context-fixed]').screenshot({
+              animations: 'disabled',
+              path: join(shotsDir, `${viewport.name}-${theme}-pack-fixed.png`),
+            });
+          await tab.locator('[data-context-citation]').first().click();
+          // Suggest lesson opens a dialog that fits the screen, holds the editable sentence and sends nothing by itself.
+          await tab.locator('[data-suggest-lesson]').first().click();
+          await tab.waitForSelector('[role="dialog"] textarea');
+          const fits = await tab.evaluate(() => {
+            const box = document.querySelector('[role="dialog"]')?.getBoundingClientRect();
+            return (
+              box !== undefined &&
+              box.left >= 0 &&
+              box.right <= window.innerWidth &&
+              box.top >= 0 &&
+              box.bottom <= window.innerHeight
+            );
+          });
+          expect(fits, 'the dialog fits the viewport').toBe(true);
+          await shoot(tab, viewport.name, theme, 'pack-suggest');
+          await tab.keyboard.press('Escape');
+          await tab.waitForSelector('[role="dialog"]', { state: 'detached' });
           await tab.locator('.ctx-rowbtn').nth(2).click();
           await tab.waitForSelector('.ctx-detail');
           expect(await problems(tab)).toEqual([]);
@@ -176,6 +273,7 @@ describe('the Context view in a browser', () => {
         const { context, tab } = await open('big', viewport, theme);
         try {
           expect(await problems(tab)).toEqual([]);
+          expect(await labelOverlaps(tab)).toEqual([]);
           const scope = await tab.evaluate(() => ({
             buttons: [...document.querySelectorAll('[data-context-scope] > button')].map(b => b.textContent),
             picker: document.querySelectorAll('[data-context-pick] [role="combobox"]').length,
@@ -192,6 +290,12 @@ describe('the Context view in a browser', () => {
           expect(text).toContain('334 more ferrets have a curve that is not drawn');
           expect(text).toContain('The newest 50 of 12000 turns are shown');
           await shoot(tab, viewport.name, theme, 'big');
+          // Costliest first: the daemon's own list, not the newest rows re-sorted.
+          await tab.locator('[data-segment="costliest"]').click();
+          await tab.waitForFunction(() => document.querySelectorAll('[data-context-turns] tbody tr').length === 25);
+          expect(await problems(tab)).toEqual([]);
+          await shoot(tab, viewport.name, theme, 'big-costliest');
+          await tab.locator('[data-segment="newest"]').click();
 
           // Search the picker and choose one ferret: the phone gets a centred dialog, a desktop a popover.
           await tab.click('[data-context-pick] [role="combobox"]');

@@ -379,3 +379,383 @@ it('shows a fork’s populated history chart even before it spends on a new call
     view.unmount();
   }
 });
+
+describe('usage#0 Context panel · fixed load', () => {
+  it('lists what the launch loaded with ~ sizes, never-used servers, the unrecorded rest and the measured first request', async () => {
+    const { view } = await open(() => contextAnalysis());
+    try {
+      const fixed = text(view.container.querySelector('[data-context-fixed]') as HTMLElement);
+      for (const part of [
+        'CLAUDE.md',
+        '~7.4k',
+        'mobbin',
+        'never used',
+        'ferretry',
+        'used · 41',
+        'not recorded',
+        '~21.2k',
+        'Codex',
+      ])
+        expect(fixed).toContain(part);
+      expect(fixed).toContain('First request, measured');
+      expect(fixed).toContain('31.0k');
+      expect(fixed).toContain('16% of window');
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('says "unknown" where the evidence is partial and "not tracked" for a harness whose calls name no server', async () => {
+    const base = contextAnalysis();
+    const answer = contextAnalysis('pack', {
+      fixedLoad: {
+        ...base.fixedLoad,
+        rows: [
+          { kind: 'mcp', name: 'mobbin', size: null, use: 'unknown', calls: 0 },
+          { kind: 'mcp', name: 'ferretry', size: null, use: 'used', calls: null },
+          { kind: 'skill', name: 'cli-authoring', size: null, use: 'not-tracked', calls: 0 },
+          { kind: 'brief', name: 'Assigned task', size: null, use: 'not-tracked', calls: 0 },
+        ],
+      },
+    });
+    const { view } = await open(() => answer);
+    try {
+      const rows = [...view.container.querySelectorAll('[data-context-fixed] tbody tr')].map(row =>
+        text(row as HTMLElement),
+      );
+      expect(rows[0]).toContain('unknown');
+      expect(rows[0]).not.toContain('never used');
+      expect(rows[1]).toMatch(/used$/u);
+      expect(rows[2]).toContain('not tracked');
+      expect(rows[3]).not.toContain('not tracked');
+      expect(text(view.container.querySelector('[data-context-fixed]') as HTMLElement)).toContain(
+        'Codex’s calls do not name an MCP server or a skill',
+      );
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('says there is no launch record, and lists nothing in its place', async () => {
+    const answer = contextAnalysis('pack', {
+      fixedLoad: {
+        ferret: IDS.mara,
+        record: { status: 'none', why: 'No launch record' },
+        firstRequest: null,
+        rows: [],
+        recorded: { tokens: 0, estimated: true },
+        unrecorded: null,
+      },
+    });
+    const { view } = await open(() => answer);
+    try {
+      const fixed = text(view.container.querySelector('[data-context-fixed]') as HTMLElement);
+      expect(fixed).toContain('No launch record');
+      expect(fixed).not.toContain('Loaded at start');
+    } finally {
+      view.unmount();
+    }
+  });
+});
+
+describe('usage#0 Context panel · repeats, large results and sub-ferrets', () => {
+  it('lists files read again with ~ sizes and the turns, large reads nothing touched, and never-called MCP servers', async () => {
+    const { view } = await open(() => contextAnalysis());
+    try {
+      const repeats = text(view.container.querySelector('[data-context-repeats]') as HTMLElement);
+      for (const part of [
+        'Read handlers.ts',
+        '6×',
+        '3 ferrets',
+        '~74.0k',
+        '~14.8k',
+        'mara #3',
+        'Read build.log',
+        '~31.2k',
+      ])
+        expect(repeats).toContain(part);
+      expect(text(view.container.querySelector('[data-context-idle-mcp]') as HTMLElement)).toContain('mobbin');
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('says so when nothing was read twice, and draws the sub-ferret table with its brief and result', async () => {
+    const { view } = await open(() =>
+      contextAnalysis('pack', { repeats: [], repeatsTotal: 0, unreferenced: [], repeatsPartial: true }),
+    );
+    try {
+      expect(text(view.container.querySelector('[data-context-repeats]') as HTMLElement)).toContain(
+        'Nothing was read more than once among the reads tracked',
+      );
+      const helpers = text(view.container.querySelector('[data-context-subferrets]') as HTMLElement);
+      for (const part of ['tobi', '~9.1k', '~3.4k', '$1.16', 'unpriced', 'none yet', 'not stated'])
+        expect(helpers).toContain(part);
+    } finally {
+      view.unmount();
+    }
+  });
+});
+
+const LESSON_ROUTE = 'POST /v1/lessons/proposals/from-evidence';
+const typeInto = async (element: HTMLTextAreaElement, value: string): Promise<void> => {
+  await interact(() => {
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set;
+    set?.call(element, value);
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+const openSuggest = async (answers: Record<string, (call: RecordedCall) => unknown>) => {
+  const client = fakeClient({ [ROUTE]: () => contextAnalysis(), ...answers });
+  const view = await mount(<ContextPanel client={client} subject={IDS.mara} initialScope="pack" now={() => NOW} />);
+  const buttons = [...view.container.querySelectorAll<HTMLButtonElement>('[data-suggest-lesson]')];
+  await interact(() => buttons[0]?.click());
+  return { client, view };
+};
+const dialog = (): HTMLElement => document.body.querySelector('[role="dialog"]') as HTMLElement;
+
+describe('usage#0 Context panel · insights and comparison', () => {
+  it('ranks the insights with their savings, evidence turns and the not-known size of an idle server', async () => {
+    const { view } = await open(() => contextAnalysis());
+    try {
+      const shown = text(view.container.querySelector('[data-context-insights]') as HTMLElement);
+      for (const part of [
+        '1 read was repeated in the same context',
+        '~14.8k tokens',
+        'mara #3',
+        'Cache missed 1 time',
+        '80.0k tokens',
+        'size not known',
+        'Suggestions only',
+      ])
+        expect(shown).toContain(part);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('opens a citation to the evidence it carries, even for a turn the table does not hold', async () => {
+    const { view } = await open(() => contextAnalysis());
+    try {
+      const insights = view.container.querySelector('[data-context-insights]') as HTMLElement;
+      const cites = [...insights.querySelectorAll<HTMLButtonElement>('[data-context-citation]')];
+      expect(cites.map(cite => [text(cite), cite.getAttribute('aria-expanded')])).toEqual([
+        ['mara #3', 'false'],
+        ['tobi #1', 'false'],
+        ['tobi #1', 'false'],
+      ]);
+      expect(insights.querySelector('[data-context-evidence]')).toBeNull();
+      await interact(() => cites[0]?.click());
+      const body = insights.querySelector('[data-context-evidence]') as HTMLElement;
+      expect(text(body)).toContain('mara turn 3');
+      expect(text(body)).toContain('read again; first read at turn 1 and still in the context.');
+      expect(text(body)).toContain('~12.4k tokens');
+      expect(cites[0]?.getAttribute('aria-expanded')).toBe('true');
+      // Another citation replaces it; a measured size carries no "~".
+      await interact(() => cites[2]?.click());
+      expect(insights.querySelectorAll('[data-context-evidence]')).toHaveLength(1);
+      expect(text(insights.querySelector('[data-context-evidence]') as HTMLElement)).toContain(
+        'Idle for 12 minutes, longer than the cache lives. 80.0k tokens.',
+      );
+      await interact(() => cites[2]?.click());
+      expect(insights.querySelector('[data-context-evidence]')).toBeNull();
+      expect(text(insights)).toContain('+3 more');
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('gives each read its own citation when one turn repeats two reads: each opens alone', async () => {
+    const read = (file: string, tokens: number) => ({
+      ferret: IDS.mara,
+      turn: 4,
+      detail: `${file} read again; first read at turn 1 and still in the context.`,
+      tokens: { tokens, estimated: true },
+    });
+    const analysis = contextAnalysis();
+    const first = analysis.insights[0];
+    if (first === undefined) throw new Error('no insight');
+    const { view } = await open(() =>
+      contextAnalysis('pack', {
+        insights: [
+          { ...first, evidence: [read('a.ts', 1_000), read('b.ts', 2_000), ...first.evidence], evidenceTotal: 4 },
+        ],
+      }),
+    );
+    try {
+      const insights = view.container.querySelector('[data-context-insights]') as HTMLElement;
+      const cites = [...insights.querySelectorAll<HTMLButtonElement>('[data-context-citation]')];
+      expect(cites.map(cite => text(cite))).toEqual(['mara #4 (1 of 2)', 'mara #4 (2 of 2)', 'mara #3', 'tobi #1']);
+      await interact(() => cites[1]?.click());
+      expect(cites.map(cite => cite.getAttribute('aria-expanded'))).toEqual(['false', 'true', 'false', 'false']);
+      const bodies = [...insights.querySelectorAll<HTMLElement>('[data-context-evidence]')];
+      expect(bodies).toHaveLength(1);
+      expect(text(bodies[0] as HTMLElement)).toContain('b.ts read again');
+      await interact(() => cites[0]?.click());
+      expect(cites.map(cite => cite.getAttribute('aria-expanded'))).toEqual(['true', 'false', 'false', 'false']);
+      expect(text(insights.querySelector('[data-context-evidence]') as HTMLElement)).toContain('a.ts read again');
+      expect(insights.querySelectorAll('[data-context-evidence]')).toHaveLength(1);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('says nothing stands out when there are no insights', async () => {
+    const { view } = await open(() => contextAnalysis('pack', { insights: [] }));
+    try {
+      expect(text(view.container.querySelector('[data-context-insights]') as HTMLElement)).toContain(
+        'Nothing stands out',
+      );
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('draws the median and range of your packs, marking only the figure outside the usual range', async () => {
+    const { view } = await open(() => contextAnalysis());
+    try {
+      const compare = view.container.querySelector('[data-context-compare]') as HTMLElement;
+      for (const part of [
+        'Tokens in per turn',
+        '700k',
+        '520k',
+        'Cache hit',
+        '88%',
+        'Cost per turn',
+        '$0.67',
+        '$0.48',
+        '12 ended packs',
+      ])
+        expect(text(compare)).toContain(part);
+      const warned = [...compare.querySelectorAll('td.ctx-warn')].map(cell => text(cell as HTMLElement));
+      expect(warned).toEqual(['700k', '$0.67']);
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('says there are not enough packs yet instead of drawing a range', async () => {
+    const { view } = await open(() =>
+      contextAnalysis('pack', { compare: { status: 'not-enough', packs: 2, needed: 5 } }),
+    );
+    try {
+      expect(text(view.container.querySelector('[data-context-compare]') as HTMLElement)).toBe(
+        'Not enough packs yet: 2 ended packs on this machine, and a comparison needs 5.',
+      );
+    } finally {
+      view.unmount();
+    }
+  });
+});
+
+describe('usage#0 Context panel · suggest a lesson', () => {
+  it('offers the sentence for the person to edit, sends THEIR text with the cited turns, and applies nothing', async () => {
+    const { client, view } = await openSuggest({
+      [LESSON_ROUTE]: () => ({
+        outcome: 'filed',
+        proposalId: 'lesson_a',
+        count: 1,
+        summary: 'Filed a new Global lesson for the owner to review.',
+      }),
+    });
+    try {
+      const rule = dialog().querySelector('textarea') as HTMLTextAreaElement;
+      expect(rule.value).toContain('Read a file once per task');
+      await typeInto(rule, 'Read each file once per task, then work from your notes.');
+      await interact(() => (dialog().querySelector('[data-suggest-send]') as HTMLButtonElement).click());
+      const sent = client.calls.find(call => call.route === LESSON_ROUTE);
+      expect(sent?.body).toEqual({
+        ferretId: IDS.mara,
+        rule: 'Read each file once per task, then work from your notes.',
+        scope: 'global',
+        evidence: [
+          { ferretId: IDS.mara, turn: 3 },
+          { ferretId: IDS.tobi, turn: 1 },
+        ],
+      });
+      expect(text(dialog())).toContain('Filed a new Global lesson for the owner to review.');
+      expect(text(dialog())).toContain('Nothing is applied until you accept and apply it in Lessons.');
+      expect(dialog().querySelector('[data-suggest-send]')).toBeNull();
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('shows the daemon’s refusal in its own words and lets the person try again', async () => {
+    const { view } = await openSuggest({
+      [LESSON_ROUTE]: () => {
+        throw new DaemonCallError(403, 'grant_step_up_required', 'This needs a passkey confirmation.');
+      },
+    });
+    try {
+      await interact(() => (dialog().querySelector('[data-suggest-send]') as HTMLButtonElement).click());
+      expect(text(dialog())).toContain('This needs a passkey confirmation.');
+      expect(dialog().querySelector('[data-suggest-send]')).not.toBeNull();
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('will not send an empty rule, and Cancel closes without a call', async () => {
+    const { client, view } = await openSuggest({});
+    try {
+      await typeInto(dialog().querySelector('textarea') as HTMLTextAreaElement, '   ');
+      expect((dialog().querySelector('[data-suggest-send]') as HTMLButtonElement).disabled).toBe(true);
+      const cancel = [...dialog().querySelectorAll('button')].find(
+        button => text(button) === 'Cancel',
+      ) as HTMLButtonElement;
+      await interact(() => cancel.click());
+      expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+      expect(client.calls.some(call => call.route === LESSON_ROUTE)).toBe(false);
+    } finally {
+      view.unmount();
+    }
+  });
+});
+
+describe('usage#0 Context panel · costliest turns first', () => {
+  it('lists the daemon’s costliest turns of a pack of 12 000, which the newest rows do not reach', async () => {
+    const view = await mount(
+      <ContextPanel
+        client={fakeClient({ [ROUTE]: () => bigPackAnalysis() })}
+        subject={bigPackAnalysis().ferret}
+        now={() => NOW}
+      />,
+    );
+    try {
+      const turns = view.container.querySelector('[data-context-turns]') as HTMLElement;
+      expect(turns.querySelectorAll('tbody tr')).toHaveLength(50);
+      const costliest = turns.querySelector('[data-segment="costliest"]') as HTMLButtonElement;
+      await interact(() => costliest.click());
+      const rows = [...view.container.querySelectorAll('[data-context-turns] tbody tr')];
+      expect(rows).toHaveLength(25);
+      expect(text(rows[0] as HTMLElement)).toContain('$9.00');
+      expect(text(view.container.querySelector('[data-context-turns-note]') as HTMLElement)).toContain(
+        'The 25 costliest of 12000 turns, costliest first.',
+      );
+      expect(view.container.querySelector('.ctx-more')).toBeNull();
+    } finally {
+      view.unmount();
+    }
+  });
+});
+
+describe('usage#0 Context panel · compaction labels on a narrow chart', () => {
+  it('gives each label its own row where lines are close, so none overlaps', async () => {
+    const view = await mount(
+      <ContextPanel
+        client={fakeClient({ [ROUTE]: () => bigPackAnalysis() })}
+        subject={bigPackAnalysis().ferret}
+        now={() => NOW}
+      />,
+    );
+    try {
+      const labels = [...view.container.querySelectorAll('[data-compaction-label]')];
+      expect(labels.length).toBeGreaterThan(0);
+      const spots = labels.map(label => `${label.getAttribute('x')}/${label.getAttribute('y')}`);
+      expect(new Set(spots).size).toBe(spots.length);
+    } finally {
+      view.unmount();
+    }
+  });
+});

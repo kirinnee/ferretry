@@ -10,9 +10,14 @@ import { useEffect, useState } from 'react';
 import type { ContextAnalysis, ContextMember, ContextScope } from '../../../contract/index.ts';
 import type { UsageClient } from '../../shell.ts';
 import { agoText } from './format.ts';
+import { CompareTable } from './compare-table.tsx';
+import { FixedLoadTable } from './fixed-load-table.tsx';
 import { GrowthChart } from './growth-chart.tsx';
+import { InsightList } from './insight-list.tsx';
 import { KpiStrip } from './kpi-strip.tsx';
+import { RepeatsTable } from './repeats-table.tsx';
 import { ScopeSwitch } from './scope-switch.tsx';
+import { SubFerretsTable } from './sub-ferrets-table.tsx';
 import { ToolsTable } from './tools-table.tsx';
 import { TurnsTable } from './turns-table.tsx';
 import { useContextAnalysis, useContextPanelVisible } from './use-context.ts';
@@ -144,14 +149,29 @@ export function ContextPanel({
               >
                 <GrowthChart analysis={analysis} selected={chosen} />
               </Section>
+              <Section title="Compared with your packs" hint="is this unusual?">
+                <CompareTable analysis={analysis} />
+              </Section>
+              <Section title="Insights" hint="ranked by savings · suggestions only">
+                <InsightList analysis={analysis} client={client} />
+              </Section>
               <Section title="Where the input went" hint="billed input by source, all calls">
                 <WhereInputWent analysis={analysis} />
+              </Section>
+              <Section title="Fixed load at start" hint="what every call carries before any work">
+                <FixedLoadTable analysis={analysis} />
               </Section>
               <Section title="Turns" hint="one row per turn, by start time">
                 <TurnsTable analysis={analysis} />
               </Section>
               <Section title="Tools" hint="result tokens added to the context">
                 <ToolsTable analysis={analysis} />
+              </Section>
+              <Section title="Repeats" hint="the same file read more than once">
+                <RepeatsTable analysis={analysis} />
+              </Section>
+              <Section title="Sub-ferrets" hint="brief down · result up">
+                <SubFerretsTable analysis={analysis} />
               </Section>
             </>
           )}

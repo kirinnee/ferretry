@@ -1,6 +1,6 @@
 /** An invented pack's Context answer, shaped like the daemon's: three ferrets, a compaction, a model switch, a TTL gap. */
 import { type FerretId, FerretIdSchema } from '@ferretry/core-ferrets/contract';
-import { type ContextAnalysis, ContextAnalysisSchema } from '../../../../contract/index.ts';
+import { CONTEXT_ESTIMATED_FIELDS, type ContextAnalysis, ContextAnalysisSchema } from '../../../../contract/index.ts';
 
 const START = Date.UTC(2026, 11, 20, 9, 0, 0);
 const at = (minutes: number): string => new Date(START + minutes * 60_000).toISOString();
@@ -46,8 +46,8 @@ const turn = (
 export const contextAnalysis = (
   scope: 'pack' | 'self' = 'pack',
   patch: Partial<ContextAnalysis> = {},
-): ContextAnalysis =>
-  ContextAnalysisSchema.parse({
+): ContextAnalysis => {
+  const built = ContextAnalysisSchema.parse({
     v: 1,
     ferret: IDS.mara,
     scope,
@@ -104,7 +104,12 @@ export const contextAnalysis = (
     turns: [
       turn(IDS.mara, 1, 0, {
         hitPercent: 80,
-        miss: { reason: 'first-call', detail: 'The first call of the ferret wrote the prefix to the cache.', calls: 1 },
+        miss: {
+          reason: 'first-call',
+          detail: 'The first call of the ferret wrote the prefix to the cache.',
+          calls: 1,
+          tokens: 9_000,
+        },
       }),
       turn(IDS.mara, 2, 8),
       turn(IDS.tobi, 1, 12, {
@@ -113,6 +118,7 @@ export const contextAnalysis = (
         hitPercent: 78,
         miss: {
           reason: 'ttl-gap',
+          tokens: 80_000,
           detail: 'Idle 6m 40s; the 5-minute cache expired and ~80k was written again.',
           calls: 1,
         },
@@ -130,20 +136,152 @@ export const contextAnalysis = (
       turn(IDS.mara, 3, 100, { contextAfter: 61_000, added: -52_000 }),
     ],
     turnsTotal: 6,
+    costliest: [],
     tools: [
       { tool: 'Read', server: null, calls: 58, errors: 0, returned: est(214_000), sharePercent: 52 },
       { tool: 'Bash', server: null, calls: 71, errors: 3, returned: est(186_000), sharePercent: 34 },
       { tool: 'mcp__mobbin__search', server: 'mobbin', calls: 9, errors: 0, returned: est(37_000), sharePercent: 7 },
     ],
+    fixedLoad: {
+      ferret: IDS.mara,
+      record: { status: 'recorded', at: at(-1) },
+      firstRequest: 31_000,
+      rows: [
+        {
+          kind: 'instruction-file',
+          name: 'CLAUDE.md',
+          source: 'CLAUDE.md',
+          size: est(7_400),
+          use: 'not-tracked',
+          calls: 0,
+        },
+        { kind: 'mcp', name: 'ferretry', size: est(900), use: 'used', calls: 41 },
+        { kind: 'mcp', name: 'mobbin', size: est(300), use: 'never-used', calls: 0 },
+        { kind: 'skill', name: 'cli-authoring', size: null, use: 'used', calls: 1 },
+        { kind: 'brief', name: 'Assigned task', size: est(1_200), use: 'not-tracked', calls: 0 },
+      ],
+      recorded: est(9_800),
+      unrecorded: est(21_200),
+    },
+    repeats: [
+      {
+        kind: 'file',
+        label: 'Read handlers.ts',
+        times: 6,
+        ferrets: 3,
+        extra: est(74_000),
+        avoidable: est(14_800),
+        turns: [
+          { ferret: IDS.mara, turn: 3 },
+          { ferret: IDS.tobi, turn: 1 },
+        ],
+      },
+    ],
+    repeatsTotal: 1,
+    repeatsPartial: false,
+    unreferenced: [{ ferret: IDS.tobi, turn: 2, label: 'Read build.log', tokens: est(31_200) }],
+    subFerrets: [
+      {
+        ferret: IDS.tobi,
+        name: 'tobi',
+        parent: IDS.mara,
+        brief: est(9_100),
+        result: est(3_400),
+        turns: 2,
+        costUsdMicros: 1_160_000,
+        peak: 168_000,
+      },
+      {
+        ferret: IDS.ines,
+        name: 'ines',
+        parent: IDS.tobi,
+        brief: null,
+        result: null,
+        turns: 1,
+        costUsdMicros: null,
+        peak: null,
+      },
+    ],
+    subFerretsTotal: 2,
+    insights: [
+      {
+        id: 'repeat-read',
+        kind: 'repeat-read',
+        title: '1 read was repeated in the same context',
+        detail: 'Read handlers.ts ×6.',
+        savings: { tokens: 14_800, estimated: true },
+        evidence: [
+          {
+            ferret: IDS.mara,
+            turn: 3,
+            detail: 'Read handlers.ts read again; first read at turn 1 and still in the context.',
+            tokens: { tokens: 12_400, estimated: true },
+          },
+          {
+            // A turn older than any row the table keeps: the citation carries its own evidence.
+            ferret: IDS.tobi,
+            turn: 1,
+            detail: 'Read handlers.ts read again; first read at turn 1 and still in the context.',
+            tokens: { tokens: 2_400, estimated: true },
+          },
+        ],
+        evidenceTotal: 5,
+        rule: 'Read a file once per task and keep what you need from it.',
+      },
+      {
+        id: 'cache-miss:ttl-gap',
+        kind: 'cache-miss',
+        title: 'Cache missed 1 time: a pause longer than the cache lives',
+        detail: '80000 tokens of input were written to the cache again instead of read from it.',
+        savings: { tokens: 80_000, estimated: false },
+        evidence: [
+          {
+            ferret: IDS.tobi,
+            turn: 1,
+            detail: 'Idle for 12 minutes, longer than the cache lives.',
+            tokens: { tokens: 80_000, estimated: false },
+          },
+        ],
+        evidenceTotal: 1,
+        rule: 'Keep a long task moving: avoid pausing more than 5 minutes between model requests.',
+      },
+      {
+        id: 'unused-mcp',
+        kind: 'unused-mcp',
+        title: '1 MCP server loaded, never called',
+        detail: 'mobbin: loaded at launch and not called once by this ferret.',
+        savings: null,
+        evidence: [],
+        evidenceTotal: 0,
+        rule: 'Do not load the mobbin MCP server(s) for work that does not call them.',
+      },
+    ],
+    compare: {
+      status: 'ok',
+      packs: 12,
+      metrics: [
+        { key: 'inPerTurn', thisPack: 700_000, p25: 410_000, median: 520_000, p75: 640_000 },
+        { key: 'cacheHitPercent', thisPack: 91.4, p25: 84, median: 88, p75: 92 },
+        { key: 'costPerTurnUsdMicros', thisPack: 670_000, p25: 380_000, median: 480_000, p75: 590_000 },
+      ],
+    },
     inputSources: [
       { source: 'fixed', tokens: est(8_730_000), sharePercent: 43 },
       { source: 'tool-results', tokens: est(4_260_000), sharePercent: 21 },
       { source: 'file-reads', tokens: est(3_860_000), sharePercent: 19 },
       { source: 'messages', tokens: est(3_450_000), sharePercent: 17 },
     ],
-    estimatedFields: ['turns[].items[].tokens', 'tools[].returned', 'inputSources[].tokens'],
+    estimatedFields: CONTEXT_ESTIMATED_FIELDS,
     ...patch,
   });
+  // The costliest turns, costliest first, unless the case names its own.
+  return patch.costliest === undefined
+    ? {
+        ...built,
+        costliest: [...built.turns].sort((x, y) => (y.costUsdMicros ?? -1) - (x.costUsdMicros ?? -1)).slice(0, 25),
+      }
+    : built;
+};
 
 /**
  * A pack of 340 ferrets (40 live, 300 ended): the answer the daemon gives is bounded, so only 6 curves, the newest 6 of 90
@@ -184,5 +322,9 @@ export const bigPackAnalysis = (): ContextAnalysis => {
     compactionsTotal: 90,
     turns: Array.from({ length: 400 }, (_, n) => turn(ids[n % 40] as FerretId, 1 + Math.floor(n / 40), n)),
     turnsTotal: 12_000,
+    // The dearest turns are old ones the newest 400 rows do not reach.
+    costliest: Array.from({ length: 25 }, (_, n) =>
+      turn(ids[41 + n] as FerretId, 7, 3 + n, { costUsdMicros: 9_000_000 - n * 100_000 }),
+    ),
   });
 };

@@ -95,6 +95,8 @@ export const call = (
   tool: string,
   target?: string,
   inputBytes = 80,
+  key?: string,
+  more: { file?: string; access?: 'url' | 'command' } = {},
 ): Extract<ContextEvent, { kind: 'tool-call' }> => ({
   kind: 'tool-call',
   ...place(seconds, seconds * 1_000),
@@ -102,6 +104,8 @@ export const call = (
   tool,
   inputBytes,
   ...(target === undefined ? {} : { target }),
+  ...(key === undefined ? {} : { key }),
+  ...more,
 });
 
 export const result = (

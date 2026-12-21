@@ -1222,6 +1222,7 @@
         "@ferretry/core-vault": "workspace:*",
         "@ferretry/kernel": "workspace:*",
         "@ferretry/plugin-conversation": "workspace:*",
+        "@ferretry/plugin-lessons": "workspace:*",
         "@ferretry/plugin-logins": "workspace:*",
         "@ferretry/std": "workspace:*",
         "lucide-react": "^0.468.0",
