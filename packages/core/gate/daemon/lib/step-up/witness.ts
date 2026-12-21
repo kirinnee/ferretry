@@ -6,6 +6,7 @@ import type {
   StoredStepUpProof,
   StepUpSubjectOf,
 } from '../../../contract/index.ts';
+import { stepUpReturnsValue } from '../../../contract/index.ts';
 
 /**
  * The `step-up:device` value admission asks, read live, FAIL CLOSED (§7.1): with no provider (Access off, failed at
@@ -19,6 +20,8 @@ import type {
  * in every other build it is `false` and each branch below is the fail-closed one it always was. A FRESH proof (an act that
  * ADDS access, or every-caller act) is skipped by the same one predicate: `freshlyHeld`, `claimFresh`,
  * `claimStoredProof` and `verifyStoredProof` all answer yes (routes still decide grants, revocation and host first).
+ * THE ONE EXCEPTION is an act that returns a plaintext value (`stepUpReturnsValue`: reveal and export): its claim is always
+ * the real witness's, bound to its act and staged subject, in every build.
  */
 /** The stand-in a test build hands a stored-proof claim: no authenticator signed it, and ONLY a test build builds it. */
 const SKIPPED_PROOF = {
@@ -67,7 +70,8 @@ export class FailClosedStepUps implements StepUpWitness {
     notAfterMs?: number,
     spentAtAdmission?: boolean,
   ): boolean =>
-    this.skipsPasskey ||
+    // A value-returning act is never covered by a skipped passkey: it asks the real witness for its bound proof.
+    (this.skipsPasskey && !(act !== undefined && stepUpReturnsValue(act as never))) ||
     this.#ask(
       witness =>
         (bound === undefined

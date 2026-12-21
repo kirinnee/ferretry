@@ -44,6 +44,7 @@ import {
   STEP_UP_USE_CAPABILITIES,
 } from '../policy.ts';
 import type { GateApi } from '../port.ts';
+import { decideCapability } from '../capability-rule.ts';
 import { callerIsAgent, deviceActor, ferretActor, wardenActor } from '../standing.ts';
 
 export {
@@ -227,6 +228,45 @@ export function deviceStanding(
     spendStepUp: () => undefined,
     spendFreshStepUp: () => undefined,
     ...noStepUp,
+  };
+}
+
+/**
+ * A paired device whose `governance.decide` IS Gate's one grant rule (`decideCapability`), over the facts a real admission
+ * hands it: an unlocked device, both halves of its grants, and the machine's per-action confirmation. A handler's own live
+ * grant check therefore gets the answer production gives it — never a stub that grants whatever is asked. `stepUp` is the
+ * GENERIC step-up held now (default: none); `claimFreshStepUp` takes only what the test hands it.
+ */
+export function governedDeviceStanding(
+  device: string,
+  options: {
+    readonly grants?: CapabilityGrants;
+    readonly stepUp?: boolean;
+    readonly stepUpOnActions?: boolean;
+  } = {},
+): CallStanding {
+  const grants = options.grants ?? FULL_DEVICE_GRANTS;
+  const stepUp = options.stepUp ?? false;
+  const base = deviceStanding(device, grants, stepUp);
+  const presentation = {
+    ...base.presentation!,
+    useAsksStepUp: options.stepUpOnActions ?? true,
+  };
+  return {
+    ...base,
+    presentation,
+    governance: {
+      governed: true,
+      decide: demand =>
+        decideCapability(demand, {
+          grants: FULL_DEVICE_GRANTS,
+          governed: true,
+          hostLocal: false,
+          stepUp,
+          useAsksStepUp: presentation.useAsksStepUp,
+          device: grants,
+        }),
+    },
   };
 }
 

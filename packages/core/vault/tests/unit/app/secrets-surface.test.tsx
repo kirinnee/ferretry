@@ -66,8 +66,8 @@ const removals = (calls: readonly { route: string; init?: unknown }[]) =>
   calls.filter(each => each.route === 'DELETE /v1/secrets/:name');
 
 describe('the Secrets page', () => {
-  it('S4 lists a secret by its name, a mask and when it changed, and never a value', async () => {
-    const { client } = daemon();
+  it('S4 keeps listings masked and offers the separate owner-confirmed reveal', async () => {
+    const { client, calls } = daemon();
     const mounted = await mount(<SecretsSurface client={client} />);
     await settle();
     try {
@@ -75,12 +75,29 @@ describe('the Secrets page', () => {
       expect(row.textContent).toContain('ANTHROPIC_KEY');
       expect(row.textContent).toContain('••••••••••••');
       expect(row.textContent).toContain('changed 2026-08-05');
-      // The only controls on a listed secret limit it, replace it or delete it: nothing reveals, copies or reads it back.
+      // A reveal is an explicit, separately passkeyed read; listing never reads a value on its own.
       expect([...row.querySelectorAll('button')].map(each => each.getAttribute('aria-label'))).toEqual([
+        'Reveal ANTHROPIC_KEY · Machine',
         'Limits for ANTHROPIC_KEY',
         'Replace ANTHROPIC_KEY',
         'Delete ANTHROPIC_KEY',
       ]);
+      expect(calls.some(call => call.route === 'POST /v1/secrets/reveal')).toBe(false);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('S4 says the list shows no values and names Reveal as the one owner-only exception, never a plain write-only promise', async () => {
+    const { client } = daemon();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      const text = mounted.container.textContent ?? '';
+      expect(text).not.toContain('write-only');
+      expect(text).not.toContain('Values never reach this browser');
+      expect(text).toContain('never a value');
+      expect(q(mounted.container, '[data-testid="secrets-reveal-note"]').textContent).toContain('fresh passkey');
     } finally {
       await mounted.unmount();
     }

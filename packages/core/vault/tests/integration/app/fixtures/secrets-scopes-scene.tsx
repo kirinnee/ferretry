@@ -48,6 +48,7 @@ if (root !== null)
         onRemove={() => undefined}
         onKeep={() => undefined}
         onEveryTerminal={() => undefined}
+        onReveal={async () => 'synthetic-secret-for-layout-only'}
       />
     </div>,
   );

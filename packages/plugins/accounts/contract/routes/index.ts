@@ -25,3 +25,5 @@ export * from './sign-in-rules.ts';
 export * from './sign-in-stop.ts';
 export * from './sign-in-tree.ts';
 export * from './two-factor.ts';
+
+export * from './reveal.ts';

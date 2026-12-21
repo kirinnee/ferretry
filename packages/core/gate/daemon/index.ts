@@ -1,3 +1,7 @@
+import { StateOwnerRevealBudget } from './adapters/owner-reveal-budget.ts';
+import { randomBytes as ownerValueRandomBytes } from 'node:crypto';
+import { OwnerValueDisclosed, type OwnerValueSubject } from '../contract/owner-values.ts';
+import { OwnerValueStages } from './lib/owner-values.ts';
 import {
   ApiError,
   type ApiResponse,
@@ -9,6 +13,7 @@ import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import { randomBytes } from 'node:crypto';
 import {
+  auditKind,
   AdminTokenFile,
   type AuditDraft,
   AuditLogFile,
@@ -217,7 +222,24 @@ export default implementDaemon(manifest, {
 
     const routes = gateRoutes({ audit, security });
     const grantHandlers = grantRoutes(grants);
+    const revealBudget = new StateOwnerRevealBudget(kernel.state);
+    const ownerValues = new OwnerValueStages({
+      now: () => kernel.clock.nowMs(),
+      newSubject: () => `rv_${ownerValueRandomBytes(12).toString('hex')}` as OwnerValueSubject,
+      takeReveal: (device, now) => revealBudget.take(device, now),
+      record: async (device, target, outcome) => {
+        await record({
+          event: auditKind('secrets.revealed'),
+          actor: { kind: 'device', deviceId: device },
+          subject: target.kind === 'account' ? target.account : target.name,
+          outcome,
+          detail: { act: 'reveal-value', ...target },
+        });
+        if (outcome === 'succeeded') kernel.events.publish(OwnerValueDisclosed, { device, target });
+      },
+    });
     const gate: GateApi = {
+      ownerValues,
       audit: record,
       auditNow: draft => audit.recordNow(draft),
       policy,

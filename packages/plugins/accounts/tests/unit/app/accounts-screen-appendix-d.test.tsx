@@ -46,7 +46,7 @@ describe('Appendix D: the Accounts screen', () => {
     const box = () => s.q('[data-accounts-password]') as HTMLInputElement;
     expect(box().value).toBe('');
     expect(box().type).toBe('password');
-    expect(s.q('[data-accounts-password-state]')?.textContent).toContain('write-only');
+    expect(s.q('[data-accounts-password-state]')?.textContent).toContain('Reveal it with your passkey');
     expect(s.q('[data-accounts-cli-name]')?.textContent).toContain('not an environment variable');
     await typeInto(box(), PASSWORD);
     // Typed: the live value only, never the `value` attribute or anywhere in the markup.

@@ -1007,3 +1007,13 @@ Said plainly, because the useful property is narrower than "zero trust" sounds:
   (`relay-protocol.md` §10); this design hides the device id from it, nothing more.
 - **Denial of service.** A relay can drop traffic; a guesser can spend a pairing code's relay budget.
 - **Device posture.** No OS version, disk encryption or screen-lock check — that needs a native app.
+
+## B: Owner value-returning routes
+
+`reveal-value` and `export-accounts` are every-caller acts: a fresh passkey for one immutable,
+short-lived subject, never an unlock or a generic proof. Gate owns per-device stages and the shared
+ten-reveals-per-hour budget; Access checks a stage belongs to the requesting device before issuing
+options and ends its stages on revocation. Reveal responses bypass value masking only on their own
+owner-device routes; every other route keeps its never-opening directory. The hourly ledger stores
+only device ids and instants, survives a restart and refuses disclosure if it cannot be written.
+[Reveal and export](../secrets.md#the-owners-reveal-and-export) owns the complete contract.

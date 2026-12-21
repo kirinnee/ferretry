@@ -28,6 +28,13 @@ export interface CapabilityDemand {
    */
   readonly promptsAsUse?: true;
   /**
+   * THE HANDLER ASKS THE PASSKEY ITSELF, bound to one staged subject (the owner's value reveal): admission asks and spends
+   * NO generic step-up for it, so the browser's first and only prompt is the subject-bound one. The grants (daemon-wide and
+   * the device's own), the device and the unlock are still asked, and a caller with no device is still refused. It never
+   * removes a proof: the handler's `claimFreshStepUp(act, subject)` is mandatory and no build skips it.
+   */
+  readonly boundProof?: true;
+  /**
    * The act the passkey this route asks for is proved FOR (`STEP_UP_ACTS`): the first `403 grant_step_up_required` names it, so
    * the carrier proves the passkey stamped with it and the route can claim exactly that proof (an import's `loosen-config`).
    * Only names the act; whether the route asks for a step-up at all is still the demand's own rule.

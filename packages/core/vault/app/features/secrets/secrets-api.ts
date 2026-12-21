@@ -1,9 +1,10 @@
 /**
  * The app's half of the secret store.
  *
- * THERE IS NO READ HERE, and there is nothing to add: the daemon serves no route that returns a value, so a browser
- * cannot obtain one however it asks. What this module can do is list what exists, replace one, and delete one —
- * write-only in, masked forever after.
+ * THERE IS NO READ HERE, and there is nothing to add: no ORDINARY route returns a value, so a browser cannot obtain one
+ * by listing however it asks. What this module can do is list what exists, replace one, and delete one — write-only in,
+ * masked forever after. The one exception is the owner's per-value Reveal: a separate, passkey-bound call made by the
+ * shared reveal sheet (`@ferretry/app` `OwnerReveal`), never by this module.
  *
  * Every call goes through the machine's plugin client. A secret belongs to a MACHINE, so nothing here is cached at
  * module scope and every function takes the client it speaks through.
@@ -92,7 +93,11 @@ export const SECRET_MASK = '••••••••••••';
  * cannot drift apart on the wording.
  */
 export const SECRET_PROMISE =
-  'Env vars for the programs ferrets run. The value goes into the command Ferretry runs, never into the agent. Values never reach this browser and never appear in a transcript.';
+  'Env vars for the programs ferrets run. The value goes into the command Ferretry runs, never into the agent, and never appears in a transcript. The list sends this browser names and dates, never a value.';
+
+/** Shown beside Reveal only: the one owner-only exception to "the list sends no value". */
+export const SECRET_REVEAL_NOTE =
+  'The one exception is Reveal: you, on a paired device, with a fresh passkey for that one value. It shows for 30 seconds and is never stored.';
 
 export const SECRET_LIMIT =
   'This does not stop an agent that is deliberately trying to leak a secret it is allowed to use. It is the boundary sudo has.';

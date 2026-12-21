@@ -153,6 +153,7 @@ export const AUDIT_KIND_NAMES = [
   'fleet.configured',
   'grants.changed',
   'secrets.used',
+  'secrets.revealed',
   'secrets.changed',
   'registry.changed',
   'registry.exported',
@@ -281,6 +282,8 @@ export const STEP_UP_ACT_NAMES = [
   'approve-account-default',
   'relocate-ferret',
   'approve-worker-proxy',
+  'reveal-value',
+  'export-accounts',
 ] as const;
 export type StepUpActName = (typeof STEP_UP_ACT_NAMES)[number];
 
@@ -319,6 +322,8 @@ export const STEP_UP_ACTS = {
   approveAccountDefault: act('approve-account-default'),
   relocateFerret: act('relocate-ferret'),
   approveWorkerProxy: act('approve-worker-proxy'),
+  revealValue: act('reveal-value'),
+  exportAccounts: act('export-accounts'),
 } as const;
 export type StepUpAct = (typeof STEP_UP_ACTS)[keyof typeof STEP_UP_ACTS];
 
@@ -329,6 +334,8 @@ export const StepUpActSchema = z.enum(STEP_UP_ACT_NAMES).transform(name => polic
  * local check skips them, and each proof is bound to one staged subject.
  */
 export const STEP_UP_ACTS_EVERY_CALLER = [
+  STEP_UP_ACTS.revealValue,
+  STEP_UP_ACTS.exportAccounts,
   STEP_UP_ACTS.addTwoFactorKey,
   STEP_UP_ACTS.approveSignInRule,
   STEP_UP_ACTS.approvePasteRule,
@@ -341,6 +348,15 @@ export const STEP_UP_ACTS_EVERY_CALLER = [
 export type EveryCallerStepUpAct = (typeof STEP_UP_ACTS_EVERY_CALLER)[number];
 /** An act the machine itself (its admin token, local) is never asked to prove. */
 export type MachineSkippableStepUpAct = Exclude<StepUpAct, EveryCallerStepUpAct>;
+
+/**
+ * THE ACTS THAT RETURN A PLAINTEXT VALUE to the person (the owner's reveal and export). No build skips their passkey, and
+ * none is covered by a generic step-up or an unlock: each takes only a proof bound to its exact act and staged subject
+ * (owner rule 2026-12-17: "Passkey is ALWAYS required").
+ */
+export const STEP_UP_ACTS_RETURN_VALUE = [STEP_UP_ACTS.revealValue, STEP_UP_ACTS.exportAccounts] as const;
+export const stepUpReturnsValue = (a: StepUpAct): boolean =>
+  (STEP_UP_ACTS_RETURN_VALUE as readonly StepUpAct[]).includes(a);
 
 /** THE ACTS WHOSE PROOF IS KEPT (today's `STEP_UP_ACTS_STORED_PROOF`): only a standing sign-in rule. */
 export const STEP_UP_ACTS_STORED_PROOF = [STEP_UP_ACTS.approveSignInRule] as const;
@@ -358,6 +374,11 @@ const stage = <const P extends string>(prefix: P, words: string) =>
   );
 
 /** The staged subjects every-caller acts are bound to (today's stage id schemas, same prefixes). */
+export const OwnerValueSubjectSchema = stage('rv', 'owner reveal');
+export const OwnerExportSubjectSchema = z.custom<`ax_${string}`>(
+  value => typeof value === 'string' && /^ax_[0-9a-f]{64}_[0-9a-f]{24}$/u.test(value),
+  'an export subject is a selection digest and one-use nonce',
+);
 export const TwoFactorStageIdSchema = stage('st', '2FA key');
 /** A held Registry review; its id covers one publication or export and its exact reviewed digest. */
 export const CodePublicationPreviewIdSchema = stage('pcp', 'code publication preview');
@@ -381,6 +402,8 @@ export const PluginApprovalSubjectSchema = z.custom<`${string}@${string}`>(
 
 /** Today's `STEP_UP_SUBJECTS`: one kind of stage per every-caller act. */
 export const STEP_UP_SUBJECTS = {
+  'reveal-value': OwnerValueSubjectSchema,
+  'export-accounts': OwnerExportSubjectSchema,
   'add-2fa-key': TwoFactorStageIdSchema,
   'approve-sign-in-rule': SignInRuleStageIdSchema,
   'approve-paste-rule': PasteRuleStageIdSchema,
@@ -453,6 +476,7 @@ export function cap(
   options: {
     readonly narrowing?: true;
     readonly promptsAsUse?: true;
+    readonly boundProof?: true;
     readonly act?: StepUpActRef;
   } = {},
 ): {
@@ -460,6 +484,7 @@ export function cap(
   readonly axis: CapabilityAxis;
   readonly narrowing?: true;
   readonly promptsAsUse?: true;
+  readonly boundProof?: true;
   readonly act?: StepUpActRef;
 } {
   return Object.freeze({ capability: CAPABILITIES[capability], axis, ...options });

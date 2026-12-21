@@ -13,8 +13,8 @@ export { OPTIONAL_SECRET_REFERENCE_SOURCE, optionalSecretReferenceOf } from '@fe
 
 /**
  * Secrets: values ferrets use by name and never see (§2.2, docs/secrets.md). Today's `protocol/src/lib/secrets.ts`,
- * field for field. A value travels IN on `PutSecretBodySchema` and never travels back: there is no schema for a
- * value on its way out, and no getter on the port. The shared grammar also declares optional child references below.
+ * field for field. Ordinary writes take a value on `PutSecretBodySchema` and return metadata only; the separately
+ * declared owner-reveal contract is the narrow passkey-bound exception. There is no getter on the Vault port. The shared grammar also declares optional child references below.
  */
 
 export const MAX_SECRET_NAME_LENGTH = 64;

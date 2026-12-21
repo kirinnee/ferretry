@@ -265,3 +265,11 @@ query or a session id, and when the sentence the caller was given embeds its own
 instead. Every line carries its time (`at`). The same line for the same caller is said once a minute (`suppressed: N` says how many
 were held back), so a page that retries cannot fill the log. This is the log, not the audit record: it is
 bounded by the log's own rotation and is not the place to count activity.
+
+## Owner value disclosure
+
+`secrets.revealed` records `reveal-value`: device id, account id and field (or secret name,
+scope and scope id), and outcome. `accounts.exported` records `export-accounts` with selected
+account names and included parts. Neither event carries values, prefixes, lengths or hashes.
+Successful reveals/exports also alert the owner's other devices through Access's existing push path;
+the device performing the act is excluded. No plaintext enters the notification event.

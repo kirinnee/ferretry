@@ -1,3 +1,4 @@
+import { SecretOwnerReveal, secretRevealRoute } from './lib/secrets/owner-reveal.ts';
 import type { FerretId, SecretResolver } from '@ferretry/kernel/contract';
 import type { FerretState } from '@ferretry/core-ferrets/contract';
 import { auditKind } from '@ferretry/core-gate/contract';
@@ -402,6 +403,7 @@ export default implementDaemon(manifest, {
     // Its OWN sealed child path (secure-clip-1 fix1, P1-2): the sealed allowlist only, never the git/gh tool overlay.
     const copyRunner = new KernelSecretChildRunner(kernel.spawn, kernel.clock, undefined, true);
     const full: VaultApi = {
+      maskOwnerCode: code => values.hold('owner-reveal', code, 'owner reveal', 120),
       names: async () => await directory.list(),
       has: async name => (await directory.list()).some(secret => secret.name === name),
       put: async (name, value) => {
@@ -657,6 +659,7 @@ export default implementDaemon(manifest, {
         raisePhoneApproval,
         captureCommand,
         maskCopy,
+        maskOwnerCode,
         pageTakenOver,
         pageNoticed,
         inputOpen,
@@ -665,7 +668,7 @@ export default implementDaemon(manifest, {
       } = full;
       return {
         ...rest,
-        ...(needer.id === SECURE_COPY_OWNER ? { captureCommand, maskCopy } : {}),
+        ...(needer.id === SECURE_COPY_OWNER ? { captureCommand, maskCopy, maskOwnerCode } : {}),
         // Browsers alone reports a takeover: the report ends waiting pastes, so no other plugin may make one.
         ...(needer.id === 'browsers' ? { pageTakenOver, pageNoticed } : {}),
         // Terminals alone opens terminals and jobs, so it alone is handed the marked secrets' environment.
@@ -805,6 +808,7 @@ export default implementDaemon(manifest, {
     return {
       doctor: { 'vault-key': keyDoctor(() => placement.report()) },
       routes: {
+        'POST /v1/secrets/reveal': secretRevealRoute(ctx.needs.gate, new SecretOwnerReveal(store, cipher)),
         ...secretRouteHandlers({
           directory,
           references: recipes,
