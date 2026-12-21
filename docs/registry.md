@@ -1327,7 +1327,7 @@ both, and ppl who are all registered won't count against the limit."_ A **sharin
   its place and its name; a person the owner invited by name stays, as before.
 - **Removed people lose access, not their copies.** When a removed person's browser is refused, its installed copies on a
   paired machine show "The publisher ended your access. No more updates." with **Remove** (the ordinary uninstall),
-  under the Access refused card; they keep working until removed.
+  under the Access refused panel; they keep working until removed.
 - **Kept:** the code shown once, only its SHA-256 stored, the hourly limit of 60 exchanges per code, and the passkey step-up
   for minting.
 - **What existed before this change:** the hash-only code, expiries up to a day, single use or many, the hourly limit, the
