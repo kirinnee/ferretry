@@ -385,6 +385,25 @@ describe('the words a ferret reads', () => {
 });
 
 describe('approval use is live', () => {
+  it('returns the finished stopped outcome once before refusing another pending attempt', async () => {
+    const w = world({
+      verify: async () => ({ status: 'stopped', step: 'password', why: 'ambiguous-session', typed: true }),
+    });
+    await w.service.ask('f', 'GitHub work');
+    await w.service.answer(w.service.cards()[0]?.id as never, 'yes');
+    await settle(() => w.told.length > 0);
+    const pending = w.state.pending;
+    const other = await w.service.ask('another-ferret', GITHUB);
+    should(other.status === 'stopped' && other.why).match(/Resolve the pending/u);
+    const ended = await w.service.ask('f', GITHUB);
+    should(ended.status === 'stopped' && ended.why).match(/ambiguous-session/u);
+    const again = await w.service.ask('f', 'GitHub work');
+    should(again.status === 'stopped' && again.why).match(/Resolve the pending/u);
+    should(w.state.pending).equal(pending);
+    should(w.calls.change).have.length(1);
+    should(w.raised).have.length(1);
+  });
+
   it('rechecks Never when an open approval is answered', async () => {
     const options = { switchOf: 'ask-first' as 'ask-first' | 'never' };
     const w = world(options);

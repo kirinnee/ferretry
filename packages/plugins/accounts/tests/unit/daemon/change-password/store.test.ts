@@ -158,6 +158,24 @@ it('protects unresolved pending passwords on both sides of a merge', async () =>
 });
 
 describe('a verification holds its exact pending seal', () => {
+  it('holds a machine-created pending seal before the next store turn can settle it', async () => {
+    for (const settlement of ['promote', 'discard'] as const) {
+      const w = world();
+      const before = await account(w);
+      const begun = w.directory.beginPending('GITHUB', 'github.com', 'pending-password-1', before.key, true);
+      const settled =
+        settlement === 'promote' ? w.directory.promotePending('GITHUB') : w.directory.discardPending('GITHUB');
+      const seal = await begun;
+      should(await settled).be.false();
+      should(await w.vault.passwordFor('GITHUB', 'current')).equal('old-password-1');
+      should(await w.vault.passwordFor('GITHUB', 'pending')).equal('pending-password-1');
+      w.directory.releasePending('GITHUB', seal);
+      should(
+        await (settlement === 'promote' ? w.directory.promotePending('GITHUB') : w.directory.discardPending('GITHUB')),
+      ).be.true();
+    }
+  });
+
   it('blocks discard and owner promotion until the run releases its seal', async () => {
     const w = world();
     const before = await account(w);
