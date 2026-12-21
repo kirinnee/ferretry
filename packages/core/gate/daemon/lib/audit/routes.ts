@@ -482,7 +482,16 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     event: 'registry.changed',
     subject: 'id',
     detail: { action: 'update' },
-    responseFields: { revision: ['revision'], role: ['role'] },
+    responseFields: { revision: ['revision'], role: ['role'], visibility: ['visibility'] },
+  },
+  // Making a registry public (or private) names the device that did it: the kernel records it after the handler
+  // answers, so the actor is the admitted caller. Ids and the visibility only.
+  {
+    method: 'PUT',
+    path: '/v1/registries/:id/visibility',
+    event: 'registry.public.changed',
+    subject: 'id',
+    responseFields: { visibility: ['visibility'] },
   },
   {
     method: 'DELETE',

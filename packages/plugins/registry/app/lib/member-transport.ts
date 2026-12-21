@@ -43,6 +43,7 @@ import {
 } from '../../contract/wire/index.ts';
 import { type MemberClient, MemberRefusedError, MemberUnreachableError } from './member-client.ts';
 import type { MemberSubscription, MintedMemberKeys } from './member-keys.ts';
+import type { PublicRegistrySeed } from '../features/public/public-registry.ts';
 
 /** The carrier a session crossed. */
 type MemberCarrierMethod =
@@ -298,6 +299,45 @@ function openMemberClientOver(
   sessionOf: MemberSessionFactory,
 ): MemberClient {
   const key = crypto.deviceKeyHandle(subscription.signingKey);
+  return openReadClientOver(
+    carriers,
+    crypto,
+    subscription,
+    appSession => ({ kind: 'member', member: { keyId: subscription.keyId, key, appSession } }),
+    sessionOf,
+  );
+}
+
+/** A guest uses the same pinned session walk, deadlines and GET lease replay, without making a key. */
+export function guestClientOver(
+  carriers: MemberCarriers,
+  crypto: WebCryptoRelayCrypto,
+  seed: PublicRegistrySeed,
+  sessionOf: MemberSessionFactory = dependencies => new RelayClientSession(dependencies),
+): MemberClient {
+  return openReadClientOver(
+    carriers,
+    crypto,
+    seed,
+    appSession => ({ kind: 'guest', guest: { registryId: seed.registryId, appSession } }),
+    sessionOf,
+  );
+}
+
+export function currentGuestClient(seed: PublicRegistrySeed): Promise<MemberClient> {
+  const carriers = memberCarriers();
+  return carriers === undefined
+    ? Promise.reject(new MemberUnreachableError(0))
+    : Promise.resolve(guestClientOver(carriers, new WebCryptoRelayCrypto(), seed));
+}
+
+function openReadClientOver(
+  carriers: MemberCarriers,
+  crypto: WebCryptoRelayCrypto,
+  subscription: MemberPublisher,
+  mode: (appSession: string) => RelayClientSessionDependencies['mode'],
+  sessionOf: MemberSessionFactory,
+): MemberClient {
   const appSession = toBase64Url(crypto.randomBytes(APP_SESSION_BYTES));
   let current: Promise<RelayClientSession> | undefined;
   let closed = false;
@@ -314,7 +354,7 @@ function openMemberClientOver(
           held,
           step,
           subscription.daemonId,
-          { kind: 'member', member: { keyId: subscription.keyId, key, appSession } },
+          mode(appSession),
           opened => opened.ready(),
           true,
         );

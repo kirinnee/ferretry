@@ -24,6 +24,8 @@ import type { InstallHost } from '../registries/install-from-file-sheet.tsx';
 import { SharedWithMe } from '../shared/shared-with-me.tsx';
 import type { MachineSkillEntriesLoader } from '../../lib/machine-skills.ts';
 import type { SharedController } from '../shared/shared-controller.ts';
+import { PublicSubscriptions, PUBLIC_SUBSCRIPTIONS_HINT } from '../public/public-page.tsx';
+import { publicRegistries } from '../../lib/public-registries.ts';
 
 export const DEFAULT_SHARING_TAB: SharingTab = 'shared';
 
@@ -95,7 +97,13 @@ export function SharingPage({
               <AddRegistryEntry host={{ connection, ...(createClient === undefined ? {} : { createClient }) }} />
               <SharedWithMe
                 embedded
+                emptyNote={PUBLIC_SUBSCRIPTIONS_HINT}
                 members={members}
+                machines={machines}
+                {...(installHost === undefined ? {} : { installHost })}
+              />
+              <PublicSubscriptions
+                registries={publicRegistries()}
                 machines={machines}
                 {...(installHost === undefined ? {} : { installHost })}
               />

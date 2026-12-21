@@ -1,3 +1,4 @@
+import { admitGuest } from './guest.ts';
 /**
  * The daemon's end of a sealed session: the kernel's session layer (§4.8, §4.13, §7.1, §7.3).
  * The carrier owns control frames and socket demultiplexing. This layer owns the common handshake,
@@ -52,6 +53,7 @@ import {
   type ClientJoinRecord,
   type ClientLinkRecord,
   type ClientMemberRecord,
+  type ClientGuestRecord,
   type ClientPairRecord,
   type ClientRecord,
   type ClientRequestPartRecord,
@@ -119,6 +121,9 @@ import {
 import {
   ACCESS_LEASE_ENDED_REASON,
   DEFAULT_ACCESS_LEASE_POLICY,
+  GUEST_IDLE_MS,
+  GUEST_LEASE_MS,
+  guestCapFor,
   MAX_CONCURRENT_REQUESTS,
   MAX_INCOMING_BODIES,
   MAX_PRE_CREDENTIAL_SESSIONS,
@@ -174,7 +179,22 @@ export function createSessionLayer(deps: SessionLayerDeps): SessionLayerHost {
 /** What every link of one layer shares: the live set (for the pre-credential bound) and the last refusal. */
 class LayerState {
   readonly sessions = new Set<SealedSession>();
+  /** Live guests per carrier, oldest first: each carrier's own small pool (see {@link guestCapFor}). */
+  readonly #guests = new Map<string, SealedSession[]>();
   lastRefusal: string | undefined;
+
+  /** Seats a guest in its carrier's pool, ending the oldest guest if the pool is over its size. Returns the leave. */
+  seatGuest(carrier: string, session: SealedSession): () => void {
+    const pool = this.#guests.get(carrier) ?? [];
+    this.#guests.set(carrier, pool);
+    pool.push(session);
+    while (pool.length > guestCapFor(carrier)) pool.shift()?.evictGuest();
+    return () => {
+      const at = pool.indexOf(session);
+      if (at >= 0) pool.splice(at, 1);
+      if (pool.length === 0 && this.#guests.get(carrier) === pool) this.#guests.delete(carrier);
+    };
+  }
 
   constructor(readonly deps: SessionLayerDeps) {}
 
@@ -212,7 +232,7 @@ class LayerState {
     };
   }
 
-  endMode(mode: 'device' | 'pair' | 'member' | 'link'): void {
+  endMode(mode: 'device' | 'pair' | 'member' | 'guest' | 'link'): void {
     for (const session of [...this.sessions]) session.endIfVerifiedBy(mode);
   }
 
@@ -264,7 +284,7 @@ interface SealedAhead {
 
 /** What a verified session stands on: its mode, the credential it presented, and the principal stamped. */
 interface Standing {
-  readonly mode: 'device' | 'member' | 'link';
+  readonly mode: 'device' | 'member' | 'guest' | 'link';
   readonly proof: ModeProof;
   readonly appSession: string;
   principal: SessionPrincipal;
@@ -328,6 +348,7 @@ class SealedSession implements CarrierLink {
     end: (code, reason) => this.#endSession(code, reason),
   });
   #release: (() => void) | undefined;
+  #guestIdle: (() => void) | undefined;
   #credentialDeadline: (() => void) | undefined;
   /** The session has an outcome and ends once that outcome has actually been handed over. */
   #owesConclusion = false;
@@ -381,7 +402,20 @@ class SealedSession implements CarrierLink {
     });
   }
 
-  endIfVerifiedBy(mode: 'device' | 'pair' | 'member' | 'link'): void {
+  /** A newer guest took this one's place in its carrier's pool. */
+  evictGuest(): void {
+    this.#endSession(SESSION_CLOSE_CODES.rendezvousBusy, 'too many guests are reading on this carrier');
+  }
+
+  /** A guest that asks for nothing for {@link GUEST_IDLE_MS} is ended; every request starts the time again. */
+  #armGuestIdle(): void {
+    this.#guestIdle?.();
+    this.#guestIdle = this.deps.clock.after(milliseconds(GUEST_IDLE_MS), () => {
+      if (this.#live()) this.#endSession(RELAY_ACCESS_LEASE_ENDED_CLOSE_CODE, ACCESS_LEASE_ENDED_REASON);
+    });
+  }
+
+  endIfVerifiedBy(mode: 'device' | 'pair' | 'member' | 'guest' | 'link'): void {
     if (this.#live() && (this.#standing?.mode === mode || this.#phase === 'proving'))
       this.#endSession(SESSION_CLOSE_CODES.authRejected, 'unknown device credential');
   }
@@ -645,6 +679,9 @@ class SealedSession implements CarrierLink {
       case 'member':
         await this.#authenticateMember(message);
         return;
+      case 'guest':
+        await this.#openGuest(message);
+        return;
       case 'link':
         await this.#openLink(message);
         return;
@@ -683,6 +720,60 @@ class SealedSession implements CarrierLink {
       memberAuthMessage(transcript, claim.keyId, claim.appSession),
     );
     if (!proved) return;
+    this.#phase = 'serving';
+    this.#sendRecord({
+      t: 'authenticated',
+      protocol: SESSION_PROTOCOL_ID,
+      accessExpiresAt: instant(this.#leaseExpiresAtMs),
+    });
+  }
+
+  /** A guest holds no key and opens only the member table's public-registry reads. */
+  async #openGuest(claim: ClientGuestRecord): Promise<void> {
+    this.#phase = 'proving';
+    const transcript = this.#transcript;
+    if (transcript === undefined) return;
+    // The carrier's own guest budget is decided FIRST: past it, no admission work is done and nobody is seated, so a
+    // newcomer that is turned away cannot push a seated guest out of the carrier's pool.
+    if (this.peer?.guest?.() === false) {
+      this.#endSession(SESSION_CLOSE_CODES.rendezvousBusy, 'too many guests are reading from this address');
+      return;
+    }
+    const admitted = await admitGuest({
+      claim,
+      transcript,
+      crypto: this.deps.crypto,
+      mode: this.#modeOf('guest'),
+      peer: this.peer,
+      live: () => this.#live(),
+      revoked: () => {
+        if (this.#live()) this.#endSession(SESSION_CLOSE_CODES.authRejected, 'unknown device credential');
+      },
+      lapsed: () => {
+        if (this.#live()) this.#endSession(RELAY_ACCESS_LEASE_ENDED_CLOSE_CODE, ACCESS_LEASE_ENDED_REASON);
+      },
+    });
+    if (!this.#live()) {
+      admitted?.release();
+      return;
+    }
+    if (admitted === undefined) {
+      this.#refuseHolder('guest', 'the guest registry is not available');
+      return;
+    }
+    this.#standing = {
+      mode: 'guest',
+      proof: admitted.proof,
+      appSession: claim.appSession,
+      principal: admitted.principal,
+    };
+    const leaveGuests = this.layer.seatGuest(this.carrier, this);
+    this.#release = () => {
+      leaveGuests();
+      admitted.release();
+    };
+    this.#armLease();
+    this.#armGuestIdle();
     this.#phase = 'serving';
     this.#sendRecord({
       t: 'authenticated',
@@ -776,7 +867,7 @@ class SealedSession implements CarrierLink {
     return true;
   }
 
-  #refuseHolder(modeKey: 'device' | 'member' | 'link', why: string, claimed?: string, code?: number): void {
+  #refuseHolder(modeKey: 'device' | 'member' | 'guest' | 'link', why: string, claimed?: string, code?: number): void {
     refusal.refused(this.deps.log, this.carrier, why, claimed);
     this.layer.lastRefusal = `a client presented a ${modeKey} this daemon does not accept`;
     this.#endSession(code ?? SESSION_CLOSE_CODES.authRejected, 'unknown device credential');
@@ -794,13 +885,14 @@ class SealedSession implements CarrierLink {
     const now = this.deps.clock.nowMs();
     this.#provedAtMs ??= now;
     const lease = this.deps.lease ?? DEFAULT_ACCESS_LEASE_POLICY;
-    const capAtMs = this.#provedAtMs + lease.maxSessionMs;
-    this.#leaseExpiresAtMs = Math.min(now + lease.leaseMs, capAtMs);
+    const guest = this.#standing?.mode === 'guest';
+    const capAtMs = guest ? now + lease.leaseMs : this.#provedAtMs + lease.maxSessionMs;
+    this.#leaseExpiresAtMs = Math.min(now + (guest ? Math.min(lease.leaseMs, GUEST_LEASE_MS) : lease.leaseMs), capAtMs);
     const standing = this.#standing;
     if (standing !== undefined)
       standing.principal = { ...standing.principal, leaseUntil: instant(this.#leaseExpiresAtMs) };
     const renewInMs = this.#leaseExpiresAtMs - lease.renewLeadMs - now;
-    if (this.#leaseExpiresAtMs < capAtMs && renewInMs > 0)
+    if (!guest && this.#leaseExpiresAtMs < capAtMs && renewInMs > 0)
       this.#renewal = this.deps.clock.after(milliseconds(renewInMs), () => this.#askRenewal());
     this.#lease = this.deps.clock.after(milliseconds(this.#leaseExpiresAtMs - now), () => {
       if (this.#live()) this.#endSession(RELAY_ACCESS_LEASE_ENDED_CLOSE_CODE, ACCESS_LEASE_ENDED_REASON);
@@ -808,7 +900,7 @@ class SealedSession implements CarrierLink {
   }
 
   /** The mode a verified session stands on, read live: the `link` mode has its own source. */
-  #modeOf(key: 'device' | 'member' | 'link'): SessionMode | undefined {
+  #modeOf(key: 'device' | 'member' | 'guest' | 'link'): SessionMode | undefined {
     return key === 'link' ? this.deps.linkMode?.() : this.deps.modes(key);
   }
 
@@ -895,6 +987,11 @@ class SealedSession implements CarrierLink {
   }
 
   #serve(request: ClientRequestRecord): void {
+    if (this.#standing?.mode === 'guest' && (request.body !== undefined || request.more === true)) {
+      this.#endSession(SESSION_CLOSE_CODES.protocolError, 'a guest request carries no body');
+      return;
+    }
+    if (this.#standing?.mode === 'guest') this.#armGuestIdle();
     if (this.#answered.has(request.id)) {
       this.#endSession(SESSION_CLOSE_CODES.protocolError, 'a request identifier was reused');
       return;
@@ -1324,6 +1421,8 @@ class SealedSession implements CarrierLink {
     this.#credentialDeadline = undefined;
     this.#lease?.();
     this.#lease = undefined;
+    this.#guestIdle?.();
+    this.#guestIdle = undefined;
     this.#renewal?.();
     this.#renewal = undefined;
     this.#renewNonce = undefined;

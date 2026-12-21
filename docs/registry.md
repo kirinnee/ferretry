@@ -752,8 +752,10 @@ the daemon decides.
   `POST /items`, so its audience starts at its **current** version (`sinceVersion`); older versions are not served.
 - **Undo** (`POST …/quick-add/undo` with `{token}`) is bound to the credential that tapped (a paired device, or the host),
   good once, for 60 seconds. A token is used up only when its write has landed, so a failed write leaves it good. It **retracts** (the entry is removed with no withdrawal record, and the item with it when this
-  tap made it and no registry lists it) only while the registry is still on the revision the add made **and** no signed
-  manifest of that revision was ever produced (a member reading it, or an export). Otherwise it **withdraws**, the ordinary
+  tap made it and no registry lists it) only while the registry is still on the revision the add made, no signed
+  manifest of that revision was ever produced (a member reading it, or an export), **and the registry is not public**: a
+  public registry's Undo always records a withdrawal, because a stranger's read of it is not seen by that record and a
+  trace-free Undo could erase a listing a guest was already sent. Otherwise it **withdraws**, the ordinary
   withdrawal that members see. An item relisted over an earlier withdrawal is always withdrawn again. The default registry
   the tap made stays. An unknown, lapsed, used or other caller's token is 410 `undo_expired` with nothing changed; withdraw the item the ordinary way.
 - Every write, and every manifest or export that signs, runs in the one write queue, so a manifest read and an Undo cannot
@@ -1186,6 +1188,130 @@ code plugin from anyone, never guesses) apart from `installs.json`.
 - **Matching a withdrawal to a copy** uses publisher, **registry** and item id, so Remove never targets a live copy from another
   registry that lists the same item id.
 
+## Public registries
+
+Public means anyone can read and install the registry. No code or sign-in is needed.
+Code plugins are never offered through public sharing. Making a registry public does not publish it in a marketplace.
+
+The owner makes a registry first, then turns on public sharing. `PUT /v1/registries/:id/visibility`
+accepts `{ visibility: 'public' | 'members' }`. **Making a registry public ALWAYS takes a fresh passkey for
+`publish-registry`, claimed once, whoever arrives** (owner rule: an act that outlasts one login always needs a fresh
+passkey, as Secrets' reveal does). There is no bypass: the host's admin token holds no device and so can never hold the
+proof, and a ferret's credential is refused outright — both are answered `403`, and only a governed device that holds
+`sharing.configure` and just proved `publish-registry` can publish, once (the proof is spent by the claim and does not
+buy a second publication). Turning public sharing off narrows access, so the proof is not asked for it — from the
+host's admin token or a device — though Gate's ordinary unlock and `sharing.configure` checks still apply before the
+handler runs.
+Creating or patching a registry with `visibility: 'public'` is refused: use the visibility action.
+The visibility route needs `sharing.configure` (a device with only `sharing.use` is refused, public or private);
+copying the link needs `sharing.use`. A ferret cannot change public access or copy its link. The security log
+records each change as `registry.public.changed` naming the device (or the host) that made it.
+
+`GET /v1/registries/:id/public-link` returns `{ link, notice }` while public. The link is
+`https://<app>/registry#v1;url=…;fp=…;registry=<id>`. It uses the same reachable address and
+app origin as a share link. A machine with no reachable carrier refuses to make one.
+If the relay carries the session, it sees the machine's fingerprint, the person's IP address,
+when they connect and how much is sent. It can tell someone opened the link. It cannot read the
+registry or items; sizes and timing can suggest their number and changes.
+
+A guest session belongs to one registry and reads only these three routes:
+
+- `GET /v1/shared/public/:registryId/manifest`
+- `GET /v1/shared/public/:registryId/items/:itemId/versions`
+- `GET /v1/shared/public/:registryId/items/:itemId/:version`
+
+A private registry and an unknown one give the same refusal. Guests cannot read a second registry,
+use member passkeys or reach the main API. Members cannot use guest routes.
+
+**What a guest can and cannot take on this machine's own carriers.** Guests have a pool of their own on each
+carrier: at most 4 at once on the direct and tunnel carriers and 2 on the relay. A newer guest ends the oldest. A guest
+is never reported as proved, so its socket stays evictable. **A guest budget never refuses an upgrade.** A socket's mode
+is only known from its first sealed record, so the direct and tunnel carriers admit every upgrade by the checks they
+always had (a per-address allowance of 30 a minute, 2 sockets per address that have not yet said who they are, and the
+carrier's total) and know nothing about guests there. Only when the first record says "guest" does the carrier apply
+guest bounds, and only to that guest: one **network** (see below) is admitted at most 10 guests a minute and
+holds at most 2 at once, and a guest past either has its own socket closed at that moment, which hands its slot back.
+Past that, the guest is refused before the kernel does any admission work or seats it, so a refused guest displaces no
+seated guest. An admitted guest stops counting as one of the address's 2 not-yet-identified sockets, but it **still counts in the
+carrier's total of 16 sockets that have not identified themselves**, so guests and unidentified sockets together never pass
+16, and a newcomer that finds the carrier full ends the oldest of them (guest or not) before it is refused.
+
+**Which address each limit reads, per carrier.** The two address-keyed families read different things, and the table says
+exactly what is built:
+
+| Carrier | Where the address comes from                                           | Upgrade allowance (30 a minute) and the 2 unidentified sockets per address                   | Guest window (10 a minute) and guests held (2)      | Guest request budget (30 a minute)    |
+| ------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------- | ------------------------------------- |
+| Direct  | the socket's own peer address, as the operating system reports it      | the **whole address**, so an IPv6 subscriber's /64 holds as many of each as it has addresses | the address's **network**: IPv4 whole, IPv6 its /64 | the same network                      |
+| Tunnel  | `CF-Connecting-IP` from the Cloudflare edge, read once at the listener | the **network**: IPv4 whole, IPv6 its /64 (the listener keys it before the carrier sees it)  | the same network                                    | the same network                      |
+| Relay   | none: the relay hides the peer                                         | not this daemon's (the relay's own allowance, see the declared gap below)                    | not applicable: guests have a pool of 2 sessions    | one shared source for the whole relay |
+
+An IPv4-mapped IPv6 address is read as the IPv4 address it carries wherever a network is taken. On the tunnel, a missing or
+garbled `CF-Connecting-IP` falls into one shared bucket, so those callers share every limit above. The network is taken by one
+function, `ipNetwork` in `@ferretry/std`, that the tunnel listener, the direct carrier's guest bounds and the guest budget all
+call. **What this does not do:** a guest's upgrade is charged to its address's
+30-a-minute allowance exactly as any other arrival's is, admitted or refused. Someone holding the link who makes 30
+connections in a minute from one address can therefore use up that address's allowance, and a paired device or a member
+behind the same NAT or proxy is then refused at the upgrade until the minute ends. That was already true of any caller
+at that address before guests existed, and this change leaves it as it was (on the direct carrier the allowance is keyed by
+the whole address, on the tunnel by its network, as the table says). What it does guarantee: guests alone never exceed 10 admitted a minute and 2 held, so a few
+guests, or a full guest window, leave the rest of that allowance to the others. A guest session ends after 30 seconds with no request and after 2 minutes at most; it cannot renew, and
+the app opens a new one when it needs one.
+
+**Declared gap, pre-existing: guest traffic can fill an address's ordinary upgrade allowance.** The 30-a-minute upgrade
+allowance of one address (one network on the tunnel) existed before guests, and any unauthenticated client could already
+fill it with garbage upgrades, so guests add no new lockout. **Who it affects:** only devices and members behind the
+flooding address (the same NAT, proxy or network); nobody on another address is touched. **What to do:** pair or connect
+over another network, or use the relay, which has its own allowance. This change does not narrow it: the guest bounds above
+only keep guests from being the larger part of it.
+
+**Declared gap: the hosted relay cannot tell a guest from anyone else.** The relay worker assigns a slot and charges its
+arrival window before the daemon can see what kind of session it is, and it counts every byte against one daily
+allowance per daemon. This daemon caps its guests at 2 relay sessions, but that cap is applied after the relay has
+already accepted them. In plain words: **someone holding a public link can use up the relay's 30 client arrivals a
+minute and its daily byte allowance for this machine, and then the owner's own devices cannot connect over the hosted
+relay until the minute or the day ends.** Nothing is read or changed by this, and direct and tunnel connections are not
+affected. It was already true for anyone who had seen a pairing QR or a member link; a public link only makes the
+audience larger. What is guaranteed: no more than 2 relay sessions at a time are guests, and a guest cannot get past
+its own request and byte budgets. What is not: the other relay slots are free of guests, but not of strangers who
+connect and never send a credential. Closing it needs a guest allowance, an arrival budget of its own and a guest byte
+budget at the relay (`packages/plugins/connections/worker`), which this change does not touch.
+
+**The request budget follows the source, not the session.** Each source (a peer address on the direct and tunnel
+carriers, an IPv6 address as its /64; every relay session together, because the relay hides the peer) gets 30 requests
+a minute and 16 MiB a minute, and one registry gets 120 requests and 64 MiB a minute across all sources, then
+`429 guest_rate_limited`. Bytes are counted as encoded (UTF-8) bytes of what is sent, never UTF-16 units. The budget
+is checked before the registry file is read, so an over-budget request costs a counter. The byte allowance is a cap, not a tally: once an
+answer's encoded size is known, both windows (the source's and the registry's) are checked and debited in one step
+before the payload is returned, and an answer that would take either past its allowance is refused with the same
+`429 guest_rate_limited`, so reads that started together cannot all cross it. The signed public manifest and
+version lists are made once and kept until the registry changes (or a minute passes), an unchanged manifest answers
+`304` from the revision without signing, and an answer over 4 MiB is refused `413 guest_response_too_large`.
+
+**A guest never waits in the owner's write queue.** A guest's cache miss (a cold manifest, a version list, an item) is
+computed from the committed snapshot of the registries file, not through the owner's serial queue: at most 2 at a
+time with 16 waiting, then `503 guest_busy`; concurrent misses for the same answer share one computation; and an
+answer that a write superseded while it was being made is discarded and made again from the new document. A guest
+handshake never reads or validates the registries file: it is answered from which registries are public, which the
+daemon learns once at start (before it accepts a guest) and every owner write updates directly. If that has gone a
+minute without being confirmed, one shared refresh runs in the background (the handshake gets the known answer, it does
+not wait), and after a failed refresh nothing counts as public and no new try is made for a minute, so a flood of
+strangers costs at most one read of the file per minute, and none inside the handshake. Turning a registry private or
+deleting it still takes effect at once; a file that cannot be read stops counting as public from the first failed refresh.
+
+The link carries the machine's fingerprint, so everyone who holds it holds the fingerprint too. That is the same
+exposure as a pairing link and gives no way in without a registry made public.
+The manifest is signed again with code plugins removed, at the honest registry revision, and says `visibility: public`;
+a member's copy of the same registry says `members` and keeps its plugins. Plugin,
+withdrawn and retired item reads answer `404 item_unknown`.
+
+Turning public sharing off or deleting the registry ends its live guest sessions and stops new reads.
+Copies already taken stay. Installing still uses the installer's ordinary review, safety signals and
+public wait; public access gives no permission to install on another machine.
+
+At the terminal: `fy registry public <registry> off` and `fy registry link <registry>`. `fy registry public <registry> on`
+sends nothing: a terminal cannot give the fresh passkey that publishing always needs, so it says to make the registry
+public from the app (Registries › the registry › Public). Off asks nothing. `fy registry ls` shows visibility.
+
 ## Members (phase 2)
 
 **Status: the contract (2a) is written; 2b-1 and 2b-2 serve the publisher's half of it.** The relay's `join`
@@ -1613,6 +1739,27 @@ working but gets no updates; it can't be installed again." The count then says "
 only the count shows. A name the publisher chose is shown with hidden and format characters marked. An item opens in the phase 1c review, and
 **Install on a machine** hands the signed manifest and item to the member's **own** daemon's install preview, which
 verifies them again. The offline library is built: [Offline copies in Find](#find).
+
+### The app: public registries
+
+Sharing › My registries offers **Make public…** on each registry. The sheet explains that anyone
+can read and install it without a code or sign-in. Making it public asks for the owner's fresh
+`publish-registry` passkey through the ordinary carrier. The returned link and locally drawn QR
+stay in the sheet until it closes. The relay notice explains what the relay sees. Public registries
+have a **Public** chip and **Stop sharing publicly**; stopping asks for no further confirmation.
+Copies already taken stay.
+
+The `/registry` page takes its code-free link fragment from the shell, which removes it from the
+address and history before rendering. It opens a guest session pinned to that publisher and registry,
+verifies the manifest and each opened item, and uses the subscription store row and existing signed
+file review. **Install** asks for the person's own paired machine. That machine verifies the bytes
+again and applies the normal safety signals, public wait and passkey rules. Code plugins are refused.
+
+**Follow** saves a guest subscription beside member subscriptions in the same browser database,
+under a distinct publisher-and-registry key. It saves no member key or other credential and installs
+nothing. Sharing › Subscriptions and Find read followed public registries live. Public copies are
+online only. An unavailable, private or unknown registry says **“This registry is not available.”**
+**Stop following** removes only that public subscription, leaving memberships and other follows intact.
 
 ### The skill and MCP rows (registries 3b, reworked by &B131 A1)
 
@@ -2142,16 +2289,19 @@ What this does **not** protect against, said plainly (more in design §4.8):
 - **Retiring hides a version, it does not recall one.** A retired version stays in the store and in anything already
   installed from it, and a member who already holds its bytes keeps them. It stops being offered by the list and
   the item route. The owner's app shows retired versions (3d-4); nothing installs from the version list yet (3d-3).
-- `public` and members are not available; a file is the only way a registry leaves.
+- Public registries and member sharing are built. Public guests read one registry online; code plugins stay members only.
 
 ## What is built
+
+Public registry owner controls, guest sessions, filtered signed reads, public links and CLI verbs are built. See [Public registries](#public-registries).
 
 | Phase                                                                                                        | State                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **0. The contract**: items, manifests, files, canonical JSON, signing and checking, the review, the warnings | **Built.**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | **1. Signed registry files**: make registries, export a file, install it on another machine with the review  | **Built**: the publisher side (`fy registry`, the owner routes, the `sharing` capability), the installer side (`fy registry install`, the install routes, a passkey per install), and the app screens (Add to registry, Sharing › My registries, Install from a file). The next phase is 2 (members, live), once decided.                                                                                                                                                                                                                                                                                                                                                                                |
 | **2. Members, live**: shares and codes, joining, member passkeys, the member route table, revoke             | **2a contract written** ([Members](#members-phase-2), relay-protocol §14 "Member sessions"). **2b-1 built**: shares, members, the owner routes and `fy registry share` / `fy member` ([Built in 2b-1](#built-in-2b-1-shares-and-members-on-the-publisher)). **2b-2 built**: relay `join`/`member` records, the member route table, member passkeys, closing sessions on revoke ([Built in 2b-2](#built-in-2b-2-join-and-member-sessions-on-the-publisher)). **2c built**: the app for owners and members ([Built in 2c](#built-in-2c-the-app-for-members)). **2d built**: the end-to-end test of join, passkey, install, join again and revoke in Chromium (`tests/e2e/registries-members.e2e.test.ts`). |
-| 3–7. The offline library, public registries, revoke clean-up, hosted artifacts, passkey-locked ones          | Designed ([design/catalogs.md](design/catalogs.md) §6), not started. **Download links (3f)**: the daemon side is built ([The daemon](#the-daemon-3f-4)), the Worker is bound behind the hosted relay and the owner app makes and manages links; download opening and installation remain unbuilt.                                                                                                                                                                                                                                                                                                                                                                                                        |
+| **4. Public registries**: guest sessions, owner controls, signed reads, public links and CLI                 | **Built.** Anyone can read and install one public registry. Code plugins stay members only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| 3, 5–7. The offline library, revoke clean-up, hosted artifacts, passkey-locked ones                          | Designed ([design/catalogs.md](design/catalogs.md) §6), not started. **Download links (3f)**: the daemon side is built ([The daemon](#the-daemon-3f-4)), the Worker is bound behind the hosted relay and the owner app makes and manages links; download opening and installation remain unbuilt.                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 ### Find pagination while lists change
 

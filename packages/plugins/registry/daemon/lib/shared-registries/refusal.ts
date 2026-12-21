@@ -42,3 +42,15 @@ export class RegistryRefusal extends Error {
     this.name = 'RegistryRefusal';
   }
 }
+
+/**
+ * A public guest's read could not be started now: too many cache misses are being computed, or writes kept superseding
+ * the answer. Nothing was wrong with the request; the guest retries. It is not a refusal a person fixes, so it is not
+ * one of {@link RegistryRefusalCode}.
+ */
+export class PublicReadBusy extends Error {
+  constructor() {
+    super('The registry is busy answering other readers. Try again in a moment.');
+    this.name = 'PublicReadBusy';
+  }
+}

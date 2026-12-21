@@ -578,23 +578,23 @@ digest = SHA-256(canonical JSON of the item)
 
 **Owner routes** (paired devices and `fy`, governed by the new `sharing` capability, §3.6):
 
-| Route                                                          | Axis          | Does                                                                                       |
-| -------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------ |
-| `GET /v1/registries`                                           | `sharing.use` | every registry with its items, versions, revision, member count                            |
-| `POST /v1/registries`, `PATCH /v1/registries/:id`              | `sharing.use` | create, rename, describe                                                                   |
-| `DELETE /v1/registries/:id`                                    | `sharing.use` | delete it: members lose it, snapshots deleted                                              |
-| `POST /v1/registries/:id/items/preview`                        | `sharing.use` | exactly what members will see from a source (every file, the MCP definition), and findings |
-| `POST /v1/registries/:id/items`                                | `sharing.use` | add the previewed item as version 1                                                        |
-| `POST /v1/registries/:id/items/:itemId/versions`               | `sharing.use` | publish the source's current state as the next version (from a preview)                    |
-| `DELETE /v1/registries/:id/items/:itemId`                      | `sharing.use` | withdraw (listed in `withdrawn`, existing installs keep working)                           |
-| `PUT /v1/registries/:id/visibility`                            | `sharing.use` | `public` on: passkey for that act (`act: "publish-registry"`); off: no extra ask           |
-| `POST /v1/registry-shares`                                     | `sharing.use` | mint a share: passkey for that act (`act: "share-registry"`), answers the code ONCE        |
-| `GET /v1/registry-shares`, `DELETE /v1/registry-shares/:id`    | `sharing.use` | list (never a code), end early                                                             |
-| `GET /v1/registry-members`                                     | `sharing.use` | members, each key (client name, joined, last seen, passkeys), registries                   |
-| `DELETE /v1/registry-members/:memberId`                        | `sharing.use` | revoke the person                                                                          |
-| `DELETE /v1/registry-members/:memberId/keys/:keyId`            | `sharing.use` | revoke one browser                                                                         |
-| `DELETE /v1/registry-members/:memberId/registries/:registryId` | `sharing.use` | take one registry away                                                                     |
-| `POST /v1/artifacts/:id/snapshot`, `DELETE …`                  | `sharing.use` | publish, re-key or delete an artifact snapshot (§3.8)                                      |
+| Route                                                          | Axis                | Does                                                                                       |
+| -------------------------------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------ |
+| `GET /v1/registries`                                           | `sharing.use`       | every registry with its items, versions, revision, member count                            |
+| `POST /v1/registries`, `PATCH /v1/registries/:id`              | `sharing.use`       | create, rename, describe                                                                   |
+| `DELETE /v1/registries/:id`                                    | `sharing.use`       | delete it: members lose it, snapshots deleted                                              |
+| `POST /v1/registries/:id/items/preview`                        | `sharing.use`       | exactly what members will see from a source (every file, the MCP definition), and findings |
+| `POST /v1/registries/:id/items`                                | `sharing.use`       | add the previewed item as version 1                                                        |
+| `POST /v1/registries/:id/items/:itemId/versions`               | `sharing.use`       | publish the source's current state as the next version (from a preview)                    |
+| `DELETE /v1/registries/:id/items/:itemId`                      | `sharing.use`       | withdraw (listed in `withdrawn`, existing installs keep working)                           |
+| `PUT /v1/registries/:id/visibility`                            | `sharing.configure` | `public` on: passkey for that act (`act: "publish-registry"`); off: no extra ask           |
+| `POST /v1/registry-shares`                                     | `sharing.use`       | mint a share: passkey for that act (`act: "share-registry"`), answers the code ONCE        |
+| `GET /v1/registry-shares`, `DELETE /v1/registry-shares/:id`    | `sharing.use`       | list (never a code), end early                                                             |
+| `GET /v1/registry-members`                                     | `sharing.use`       | members, each key (client name, joined, last seen, passkeys), registries                   |
+| `DELETE /v1/registry-members/:memberId`                        | `sharing.use`       | revoke the person                                                                          |
+| `DELETE /v1/registry-members/:memberId/keys/:keyId`            | `sharing.use`       | revoke one browser                                                                         |
+| `DELETE /v1/registry-members/:memberId/registries/:registryId` | `sharing.use`       | take one registry away                                                                     |
+| `POST /v1/artifacts/:id/snapshot`, `DELETE …`                  | `sharing.use`       | publish, re-key or delete an artifact snapshot (§3.8)                                      |
 
 Command line: `fy registry ls | create | add | publish | withdraw | public`, `fy registry share <registry>
 --member <name> --expires 15m|1h|3h|8h|1d [--multi [--cap N]]`, `fy member ls | revoke | passkey-window`.

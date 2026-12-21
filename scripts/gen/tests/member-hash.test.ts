@@ -46,6 +46,14 @@ const hashesOf = async (packages: readonly FixturePackage[]) => {
 };
 
 describe('member-surface hash', () => {
+  test('guest standing changes the member surface hash even when the path and bodies stay the same', async () => {
+    const source = alpha();
+    const before = (await hashesOf([source, plain])).hashes.get('alpha');
+    const guest = { ...source, manifest: source.manifest?.replaceAll("member: 'unlocked'", "member: 'guest'") };
+    const after = (await hashesOf([guest, plain])).hashes.get('alpha');
+    expect(after?.member).not.toBe(before?.member as string);
+  });
+
   test('a package with member routes has one, distinct from its effective hash; one without has none', async () => {
     const model = await hashesOf([alpha(), plain]);
     const a = model.hashes.get('alpha');
