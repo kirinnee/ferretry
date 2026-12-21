@@ -721,7 +721,11 @@ describe('one offer is for one source and one selection, and seals once (the who
       );
       return JSON.parse(opened.body) as Record<string, unknown> & { readonly importId: string };
     };
-    const seal = (machine: typeof source, offer: { readonly importId: string }, names: readonly string[]) =>
+    const seal = (
+      machine: typeof source,
+      offer: Record<string, unknown> & { readonly importId: string },
+      names: readonly string[],
+    ) =>
       machine.handlers['POST /v1/secrets/exports/:importId'](
         call(ownerStanding(), { offer, names }, { importId: offer.importId }),
       );
