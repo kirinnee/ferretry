@@ -139,7 +139,7 @@ describe('following a ferret with no page', () => {
     expect(r.client.callsTo(QUESTION).length).toBe(asked);
     r.client.emit(QuestionAsked.name, { ferret: 'F1' });
     await until(() => r.client.callsTo(QUESTION).length > asked);
-    expect(latest?.question).toBeFalsy();
+    expect(latest?.needsInput.question).toBeUndefined();
   });
 
   test('a failed read is said as not live, and stopping closes the stream and says nothing more', async () => {

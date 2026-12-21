@@ -32,7 +32,7 @@ afterEach(async () => {
   for (const off of undo.splice(0)) off();
 });
 
-const draft = (turn: number): LiveDraft => ({ turn, rev: 1, text: 'Okay.', notSent: 'speaker_unsure' }) as LiveDraft;
+const draft = (turn: number): LiveDraft => ({ turn, text: 'Okay.', final: true, notSent: 'speaker_unsure' });
 const running = () => timers.filter(timer => !timer.off);
 const expire = () =>
   interact(() => {
