@@ -773,12 +773,20 @@ describe('what a settings change asks of the harness beyond the control itself',
 
     it('a pane that cannot be read says no rather than failing the change', async () => {
       const w = world({ claude: true });
-      w.screen = { promptReady: true, activeWork: false };
-      const unreadable = new FerretRuntimeControl({
-        ...(w.control as unknown as { deps: FerretRuntimeControlDeps }).deps,
-        seam: async () => ({ form: undefined, deliver: async () => ({ ok: true, value: 'handled-local' }) }) as never,
-      });
-      should(await unreadable.modelConfirmOpen(FERRET, 's1')).equal(false);
+      for (const form of [
+        undefined,
+        {
+          capture: async () => {
+            throw new Error('capture unavailable');
+          },
+        },
+      ]) {
+        const unreadable = new FerretRuntimeControl({
+          ...(w.control as unknown as { deps: FerretRuntimeControlDeps }).deps,
+          seam: async () => ({ form, deliver: async () => ({ ok: true, value: 'handled-local' }) }) as never,
+        });
+        should(await unreadable.modelConfirmOpen(FERRET, 's1')).equal(false);
+      }
     });
 
     it('a ferret nobody holds says no', async () => {
