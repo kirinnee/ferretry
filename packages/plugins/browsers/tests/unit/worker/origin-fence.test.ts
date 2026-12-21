@@ -68,9 +68,13 @@ it('refuses popups, subframes and worker destinations before they can bypass the
   type Route = { request(): { frame(): unknown }; fallback(): Promise<void>; abort(): Promise<void> };
   let route: (route: Route) => Promise<void> = async () => undefined;
   const main = {};
+  let closed = 0;
   const page = {
     mainFrame: () => main,
     context: () => ({
+      close: async () => {
+        closed += 1;
+      },
       route: async (_pattern: string, handler: typeof route) => {
         route = handler;
       },
@@ -100,5 +104,6 @@ it('refuses popups, subframes and worker destinations before they can bypass the
   ])
     await route(request(frame));
   should(refused).equal(2);
+  should(closed).equal(2);
   should(() => fence.check()).throw();
 });

@@ -325,6 +325,7 @@ describe('the page seam (changePageOf)', () => {
   const ORIGIN = 'https://site.example';
   function seam(over: { observe?: unknown; type?: string; top?: string; facts?: BrowserLoginFacts } = {}) {
     const wrote: unknown[] = [];
+    const ops: unknown[] = [];
     const lifetime = new PageLifetime();
     const liveFacts = over.facts ?? FORM;
     const guarded = {
@@ -369,15 +370,15 @@ describe('the page seam (changePageOf)', () => {
         return over.type ?? 'typed';
       },
     };
-    const act = async (_target: unknown, _op: unknown, work: () => Promise<unknown>) => ({
-      ok: true,
-      value: await work(),
-    });
+    const act = async (_target: unknown, op: unknown, work: () => Promise<unknown>) => {
+      ops.push(op);
+      return { ok: true, value: await work() };
+    };
     const page = changePageOf({ browser: browser as never, act: act as never, adapter: adapter as never })(
       { ferret: 'f1', page: 'win0', identity: 'work', host: HOST, url: URL_OK },
       { lifetime, guard: () => undefined } as unknown as RecoveryControl,
     );
-    return { page, wrote };
+    return { page, wrote, ops };
   }
   it('binds the original read and writes its exact document and nodes through the input target', async () => {
     const w = seam();
@@ -403,6 +404,7 @@ describe('the page seam (changePageOf)', () => {
       },
     ]);
     await w.page.navigate(URL_OK);
+    should(w.ops.at(-1)).equal('navigate');
     should(await w.page.navigate('https://evil.example').catch(() => 'refused')).equal('refused');
   });
   it('refuses missing, foreign, unverified and replaced form destinations before typing', async () => {
