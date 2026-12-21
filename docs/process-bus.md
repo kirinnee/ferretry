@@ -361,12 +361,13 @@ candidate interpreter/script launch: it refuses it.
 The Tail host is the process `fyd tails` runs. Every ferret's tail lives in it: its translator, its runtime (FT-7a), a tap that reads its
 transcript file, and its log (FT-6). The code is `packages/core/ferrets/tail/`; the daemon is the bus's host end and the Tail host the process end.
 
-| Method (daemon asks) | Does                                                                                                                          |
-| -------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `tails.attach`       | Tail this ferret's transcript file. Repeating it is harmless; another file is followed from its first byte.                   |
-| `tails.detach`       | Stop; save what waits. Names the file's proved `source` (16 hex, as its rows carry it) only after a complete read to its end. |
-| `tails.resume`       | Say what the host holds: its boot, and per ferret the newest **committed** version and its registers.                         |
-| `tails.read`         | One page (up to 50 rows, fewer when the answer would be too big) of a ferret's committed log after a version.                 |
+| Method (daemon asks) | Does                                                                                                                                                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tails.attach`       | Tail this ferret's transcript file. Repeating it is harmless; another file is followed from its first byte.                                                         |
+| `tails.detach`       | Stop; save what waits. Names the file's proved `source` (16 hex, as its rows carry it) only after a complete read to its end.                                       |
+| `tails.fence`        | Read the transcript to its current end and answer the log head: rows at or below it were written before, rows after it after. Refused unless the read was complete. |
+| `tails.resume`       | Say what the host holds: its boot, and per ferret the newest **committed** version and its registers.                                                               |
+| `tails.read`         | One page (up to 50 rows, fewer when the answer would be too big) of a ferret's committed log after a version.                                                       |
 
 ONE stream, `tails.live`, carries every ferret's newly committed rows (a caller may hold 128 streams; one host serves 300 tails). Its version is the
 host's own running count, so it is a doorbell with the record in it, not the log: a follower that misses items (a drop, a restart, falling behind
@@ -439,3 +440,18 @@ A host that ran `fyd tails link <code> --url <daemon address> --fingerprint <dae
 - Ledgered methods the plugin ANSWERS: return `LedgeredAnswer`. Until CORE-6d lands, no store makes a `LedgerReceipt`.
   So a plugin cannot answer a ledgered method yet. Read-only (`none`) methods can be written today.
 - Not yet: anything that launches, connects or grants. That is CORE-30.
+
+### Which process wrote a row (the Tail's process proof)
+
+A transcript line names no process, so a row cannot say who wrote it. The Tail proves it with **brackets**: the daemon reads the ferret's
+harness process identity (handle, pid, start), asks the host for a **fence** (`tails.fence`: the transcript read to its current end, then the
+log head), and reads the identity again. When two successive brackets read the SAME process on both outer sides, every transcript row
+with a version between their fences was written by that process, because a replaced process never returns under the same identity.
+`TailApi.tailProcess.observe(ferret)` takes one step (there is no timer: the consumer asks when it needs the answer) and
+`processOf(ferret, record)` answers the proved process or `undefined`, which means **not proved**, never "no process".
+
+What it does NOT prove, so a consumer must read `undefined` as "unconfirmed": rows at or below a ferret's first fence and rows after its last
+(until the next step); any bracket whose identity could not be read or differed; a ferret placed on a linked machine; anything after a daemon
+restart (spans are held in memory only) or a new log epoch; and a transcript that something outside Ferretry writes while the process runs
+(one harness process at a time is the assumption, and the identity is only as good as the runner's own). A pane look or a protocol echo is
+never attributed. The rule is `packages/core/ferrets/tail/lib/process-spans.ts`.

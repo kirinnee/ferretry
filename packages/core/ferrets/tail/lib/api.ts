@@ -123,6 +123,9 @@ export const DetachReplySchema = z
     message: 'a source goes only with a complete read',
   });
 export type DetachWire = z.infer<typeof DetachReplySchema>;
+/** A fence: the log head once the transcript was read to its current end (`null`: no row yet). Every row at or below it was written before the fence. */
+export const FenceReplySchema = z.object({ head: z.object({ epoch: count, seq: count }).nullable() });
+export type FenceWire = z.infer<typeof FenceReplySchema>;
 /** What the live stream carries: a committed record of one ferret, or the news that items were skipped. */
 export type LiveWire = { readonly ferretId: string; readonly record: WireRecord } | { readonly lost: true };
 export const LiveSchema = z.union([
@@ -207,6 +210,12 @@ export interface TailsApi extends BusApi {
     readonly 'tails.detach': {
       readonly request: z.infer<typeof FerretOnlySchema>;
       readonly response: DetachWire;
+      readonly effect: 'none';
+    };
+    /** Read the transcript to its current end and answer the log head: the line between what was written before and after (refused when it could not be read whole). */
+    readonly 'tails.fence': {
+      readonly request: z.infer<typeof FerretOnlySchema>;
+      readonly response: FenceWire;
       readonly effect: 'none';
     };
     readonly 'tails.resume': { readonly request: null; readonly response: ResumeWire; readonly effect: 'none' };

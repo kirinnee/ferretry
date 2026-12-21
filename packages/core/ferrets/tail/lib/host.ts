@@ -34,6 +34,7 @@ import type { TailLogWriter } from '../../daemon/lib/tail-log/writer.ts';
 import {
   AttachSchema,
   type DetachWire,
+  type FenceWire,
   FerretOnlySchema,
   AfterSchema,
   AroundSchema,
@@ -185,7 +186,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
   /** An operation owns its attachment until all reads and cleanup have settled. Retries of a pending detach join it. */
   const lanes = new Map<
     string,
-    { readonly kind: 'attach' | 'detach'; readonly done: Promise<BusResult<BusPayload>> }
+    { readonly kind: 'attach' | 'detach' | 'fence'; readonly done: Promise<BusResult<BusPayload>> }
   >();
   let stopped = false;
   let stops: Cancel[] = [];
@@ -411,9 +412,23 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       : refused('log-unreadable');
   };
 
+  /**
+   * The fence: the transcript read through its current end (the same snapshot a detach or a switch takes, without stopping anything),
+   * then the log head. Refused when that read was not complete (an unfinished line, an unreadable or missing file), because a head
+   * taken without it would not separate what was written before from what came after.
+   */
+  const fence = async (ferret: string): Promise<BusResult<FenceWire>> => {
+    const tail = tails.get(ferret);
+    if (tail === undefined || stopped) return refused('not-tailed');
+    if (!(await tail.tap.drain()) || tails.get(ferret) !== tail || stopped) return refused('fence-incomplete');
+    await tail.runtime.flush();
+    const head = await sync.head(ferret);
+    return head.ok ? { ok: true, value: { head: recordHead(head.value) } } : refused('log-unreadable');
+  };
+
   const serial = (
     ferret: string,
-    kind: 'attach' | 'detach',
+    kind: 'attach' | 'detach' | 'fence',
     work: () => Promise<BusResult<BusPayload>>,
   ): Promise<BusResult<BusPayload>> => {
     const prior = lanes.get(ferret);
@@ -446,6 +461,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       ),
     ),
     'tails.detach': handle(FerretOnlySchema, body => serial(body.ferretId, 'detach', () => detach(body.ferretId))),
+    'tails.fence': handle(FerretOnlySchema, body => serial(body.ferretId, 'fence', () => fence(body.ferretId))),
     'tails.resume': async () => {
       const ferrets: ResumeWire['ferrets'][number][] = [];
       const unreadable: string[] = [];

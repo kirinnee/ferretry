@@ -192,7 +192,12 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     return found === 'unavailable' ? undefined : found;
   };
   const harnessOf = (key: HarnessKey) => harnessFrom(hooks, key);
-  const tails = wireTails({ kernel, registry, harnessOf });
+  const tails = wireTails({
+    kernel,
+    registry,
+    harnessOf,
+    processIdentityOf: async ferret => await late.processIdentity?.(ferret),
+  });
   // Sync answers fail closed until records load. A roster missing any record or details file is not whole.
   // `hydrated` answers immediately: never clear a ferret's state on the strength of an incomplete roster.
   let hydrated = false;
@@ -595,6 +600,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // the moves. Assigned when the features register, read only when a call is made.
   const late: LateBindings = {};
   late.tailLook = tails.look;
+  late.processIdentity = async ferret => await (await service.harness(ferret))?.processIdentity?.();
   const lateOf = <T>(held: T | undefined, feature: string): T => {
     if (held === undefined) throw new Error(`ferrets: the ${feature} feature is not registered`);
     return held;
