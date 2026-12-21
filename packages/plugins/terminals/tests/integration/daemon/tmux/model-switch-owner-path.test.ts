@@ -153,4 +153,17 @@ describe('a composer model change reaches Claude and is reported done once the c
     expect(enters()).toBe(1);
     expect(server.modal).toContain('Sonnet 5.5');
   });
+  it('reports a successful switch done and journals it when a quoted "Switch model?" line sits in the transcript above a ready composer', async () => {
+    const { control, server, journal } = await owner();
+    // No confirm is raised (the switch needs none), but an earlier message quoted the title in the visible transcript.
+    server.onSubmit = () => {
+      server.working = false;
+    };
+    server.transcript = 'the last frame\nSwitch model?\nan earlier reply quoting the title';
+
+    const view = await control.control(undefined, 'alice', { action: 'model', model: 'claude-sonnet-5-5' }, 'req-4');
+
+    expect(view.state.observedModel).toBe('claude-sonnet-5-5');
+    expect(journal.map(entry => entry.event)).toContain('control.runtime_model');
+  });
 });

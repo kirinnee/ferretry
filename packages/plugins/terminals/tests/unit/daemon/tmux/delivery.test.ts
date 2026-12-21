@@ -1229,6 +1229,14 @@ describe('claude "Switch model?" screen, answered only for the model Ferretry as
     ]).deepEqual([true, false, false]);
   });
 
+  it('should NOT say the screen is up for a title quoted above a ready composer, or a confirm with anything drawn after it', () => {
+    const quoted = `${screen().split('\n')[0]}\nSwitch model?\nan earlier reply\n\n> `;
+    const withComposer = `${screen().trimEnd()}\n> `;
+    should([modelSwitchShown(quoted), modelSwitchShown(withComposer), modelSwitchShown('Switch model?\n> ')]).deepEqual(
+      [false, false, false],
+    );
+  });
+
   it('should never be answered by the generic startup answer: only a Ferretry-sent switch names the model', () => {
     should(startupDialogAction(screen())).equal(undefined);
   });
