@@ -42,7 +42,7 @@ import {
 } from '../../../contract/index.ts';
 import { ClaimOrder, claimsOf } from './claim-order.ts';
 import { claimsClash } from './clash-queue.ts';
-import { BoardIndex, blockedBy, blockerDone, type LaneSets } from './graph.ts';
+import { BoardIndex, blockedBy, blockerDone, type LaneSets, taskCategory } from './graph.ts';
 import { queueBoard } from './queue-view.ts';
 import { ShippingUnits } from './shipping-unit.ts';
 import { BoardError } from './errors.ts';
@@ -215,6 +215,7 @@ export const mergeGateOf = (
   return {
     pr: url,
     unit: unit.map(task => ({ id: task.id })),
+    linking: linking.filter(task => taskCategory(task, board.laneSets) !== 'closed').map(task => ({ id: task.id })),
     waits: [...added, ...clashes],
     repoWaits: [...repoWaitsOf(url, pr, linking, board.repoOrders ?? new Map())],
     unreadable: [...board.unreadable] as BoardMergeGateResponse['unreadable'],

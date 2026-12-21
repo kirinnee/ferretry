@@ -44,8 +44,9 @@ export function useAsk(runtime: AgendaRuntime, id: string): ShownAsk {
   });
   const read: AskRead = held.client === client && held.id === id ? held.read : { kind: 'reading' };
   const [turn, setTurn] = useState(0);
-  // The row moving (re-worded, answered elsewhere, back from a snooze) is the signal to read the whole ask again.
-  const moved = row === undefined ? '' : `${row.at}|${row.state}|${row.waiting}|${row.title}`;
+  // The row moving (re-worded, answered elsewhere, back from a snooze) is the signal to read the whole ask again. The summary is
+  // the row's clip of the premise, so a rewrite that only changes the premise moves it too.
+  const moved = row === undefined ? '' : `${row.at}|${row.state}|${row.waiting}|${row.title}|${row.summary ?? ''}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: `moved` and `turn` are the re-read signals
   useEffect(() => {
     let live = true;
