@@ -130,7 +130,6 @@ export class GrantAgents {
     publicKey: string,
     privateKey: () => Promise<string | undefined>,
   ): Promise<GrantAgentKit> {
-    const program = await this.deps.program();
     this.#live(entry);
     const folder = await this.deps.createFolder();
     entry.folder = folder;
@@ -147,6 +146,9 @@ export class GrantAgents {
     this.#live(entry);
     const lifetime = Math.floor((entry.lease.expiresAt - this.deps.clock.nowMs()) / 1_000);
     if (lifetime < 1) throw unavailable();
+    // Recheck the pinned executable after all asynchronous preparation, immediately before starting the key receiver.
+    const program = await this.deps.program();
+    this.#live(entry);
     const child = this.deps.spawn.start(program, ['-d', '-a', socket, '-t', String(lifetime)], {
       sealed: true,
       ownGroup: true,

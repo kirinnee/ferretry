@@ -9,6 +9,11 @@ function ports(
   return {
     asked,
     ports: {
+      bindProgram: async (program: string) => ({
+        program,
+        check: { argv: [], expected: '' },
+        verify: async () => true,
+      }),
       daemonPath: () => ('path' in over ? over.path : '/home/o/.ferretry/shims:/usr/bin:relative:/usr/bin'),
       which: async (_name: string, options: { readonly directories: readonly string[] }) => {
         asked.push([...options.directories]);

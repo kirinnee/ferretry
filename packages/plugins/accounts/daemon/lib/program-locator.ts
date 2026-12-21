@@ -9,9 +9,10 @@
  * found in the folders given). The answer is an absolute path, and a program that is not found is a refusal: it never
  * falls back to a bare name.
  */
-import { ApiError } from '@ferretry/kernel/contract';
+import { ApiError, type PathsPort } from '@ferretry/kernel/contract';
 
 export interface ProgramLocatorPorts {
+  readonly bindProgram: PathsPort['bindProgram'];
   /** The daemon's own `PATH` (`undefined`: it has none). */
   readonly daemonPath: () => string | undefined;
   /** `kernel.paths.which`: the folders given first, then the daemon's `PATH`. */
@@ -42,20 +43,28 @@ export function programLocator(what: TrustedProgram, ports: ProgramLocatorPorts)
   const notFound = `Ferretry's ${name} cannot run: no ${name} program was found outside Ferretry's own folders. Install ${name}.`;
   const unsafe = `Ferretry's ${name} cannot run: the ${name} found on this machine's PATH is inside Ferretry's own folders, so it was not trusted with ${what.trustedWith}.`;
   const unchecked = `Ferretry's ${name} cannot run: Ferretry could not check where the ${name} program is.`;
+  let pinned: Promise<{ bound: NonNullable<Awaited<ReturnType<PathsPort['bindProgram']>>>; path: string }> | undefined;
   return async () => {
     try {
-      const folders: string[] = [];
-      for (const folder of (ports.daemonPath() ?? '').split(':')) {
-        if (!folder.startsWith('/') || folders.includes(folder)) continue;
-        if ((await ports.stateHomeHolding(folder)) === undefined) folders.push(folder);
-      }
-      const found = await ports.which(name, { directories: folders });
-      if (found === undefined || !found.startsWith('/')) throw refuse(notFound);
-      if ((await ports.stateHomeHolding(found)) !== undefined) throw refuse(unsafe);
-      // A sealed child inherits the daemon's whole `PATH`, and that can name the shim folder (a pane's `PATH` written into
-      // the unit): the child is given the filtered list instead, and the folder the program was found in is always on it.
-      const home = found.slice(0, found.lastIndexOf('/')) || '/';
-      return { program: found, path: (folders.includes(home) ? folders : [...folders, home]).join(':') };
+      pinned ??= (async () => {
+        const folders: string[] = [];
+        for (const folder of (ports.daemonPath() ?? '').split(':')) {
+          if (!folder.startsWith('/') || folders.includes(folder)) continue;
+          if ((await ports.stateHomeHolding(folder)) === undefined) folders.push(folder);
+        }
+        const found = await ports.which(name, { directories: folders });
+        if (found === undefined || !found.startsWith('/')) throw refuse(notFound);
+        if ((await ports.stateHomeHolding(found)) !== undefined) throw refuse(unsafe);
+        const bound = await ports.bindProgram(found, { requireProof: true });
+        if (bound === undefined || (await ports.stateHomeHolding(bound.program)) !== undefined) throw refuse(unchecked);
+        // A sealed child inherits the daemon's whole `PATH`, and that can name the shim folder (a pane's `PATH` written into
+        // the unit): the child is given the filtered list instead, and the folder the program was found in is always on it.
+        const home = bound.program.slice(0, bound.program.lastIndexOf('/')) || '/';
+        return { bound, path: (folders.includes(home) ? folders : [...folders, home]).join(':') };
+      })();
+      const held = await pinned;
+      if (!(await held.bound.verify())) throw refuse(unchecked);
+      return { program: held.bound.program, path: held.path };
     } catch (error) {
       throw error instanceof ApiError ? error : refuse(unchecked);
     }

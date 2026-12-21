@@ -36,7 +36,7 @@ export function buildSsh(
     daemonPath: () => kernel.hostFacts.launchGuard().searchPath,
     which: (name: string, options: { readonly directories: readonly string[] }) => kernel.paths.which(name, options),
     stateHomeHolding: (path: string) => kernel.paths.stateHomeHolding(path),
-    bindProgram: (path: string) => kernel.paths.bindProgram(path),
+    bindProgram: kernel.paths.bindProgram.bind(kernel.paths),
   };
   const locate = (name: string) => programLocator({ name, trustedWith: 'an SSH key' }, locatorPorts);
   const found = { ssh: locate('ssh'), 'ssh-agent': locate('ssh-agent'), 'ssh-add': locate('ssh-add') };
