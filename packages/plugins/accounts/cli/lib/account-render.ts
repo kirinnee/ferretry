@@ -19,6 +19,7 @@ import {
   placeWords,
   type SignInSummary,
   type TwoFactorKeySummary,
+  visibleText,
 } from '../../contract/routes/index.ts';
 
 const mark = (present: boolean): string => (present ? '✓' : '–');
@@ -175,7 +176,10 @@ export function renderImportPreview(preview: ImportPreview): string {
       ...(row.duplicateOf === undefined ? [] : [`already saved as ${row.duplicateOf}`]),
       ...(row.problem === undefined ? [] : [`cannot be saved (${row.problem.replaceAll('_', ' ')})`]),
     ];
-    const at = [row.host, row.username].filter(part => part !== undefined).join(' · ');
+    // A username is the owner's file text: it prints as visible escapes, never as raw characters a terminal could act on.
+    const at = [row.host, row.username === undefined ? undefined : visibleText(row.username, 256)]
+      .filter(part => part !== undefined)
+      .join(' · ');
     return `  ${String(row.row + 1).padStart(3)}  ${row.name}${at === '' ? '' : `  (${at})`}  [${flags.join(', ')}]`;
   });
   return [`${IMPORT_FORMAT_WORDS[preview.format]}: ${String(preview.rows.length)} logins`, ...lines].join('\n');

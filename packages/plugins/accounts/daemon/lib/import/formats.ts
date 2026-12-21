@@ -160,9 +160,9 @@ export function readImportFile(text: string, maxRows: number): ImportFile {
     if (type !== undefined && type !== 'login') continue;
     const url = cell(index.url);
     const host = url === undefined ? undefined : loginHintSite(url);
-    // Exactly as supplied: only the edge whitespace the store itself trims goes; interior spaces and every other character stay.
-    const username = cell(index.username);
-    const name = oneLine(cell(index.name)) ?? host ?? username;
+    // The raw cell, exactly as supplied: nothing is trimmed here, so a spelling the store cannot keep is judged (and flagged) rather than changed.
+    const username = index.username < 0 || cells[index.username] === '' ? undefined : cells[index.username];
+    const name = oneLine(cell(index.name)) ?? host ?? oneLine(username);
     const password = cells[index.password] === '' ? undefined : cells[index.password];
     const note = index.note < 0 || cells[index.note] === '' ? undefined : cells[index.note];
     const totp = cell(index.totp);

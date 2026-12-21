@@ -58,6 +58,32 @@ const ImportRowProblemSchema = z.enum([
 ]);
 export type ImportRowProblem = z.infer<typeof ImportRowProblemSchema>;
 
+/** What a terminal or a one-line field can act on rather than show: control and format characters. */
+const UNSAFE_TO_SHOW = /[\p{Cc}\p{Cf}]/u;
+
+/**
+ * A file's text as the owner may be shown it, never as the file wrote it: every control or format character, and every
+ * space at either edge (the part a store would trim), becomes a visible `\u{HEX}` escape, so a terminal or a one-line
+ * field cannot be steered by a cell. Text without those is returned as it is; the result is at most `max` characters.
+ */
+export function visibleText(text: string, max: number): string {
+  const chars = [...text];
+  const isSpace = (char: string): boolean => /\s/u.test(char);
+  const first = chars.findIndex(char => !isSpace(char));
+  const last = chars.findLastIndex(char => !isSpace(char));
+  let shown = '';
+  for (const [at, char] of chars.entries()) {
+    const edge = first === -1 || at < first || at > last;
+    const piece =
+      UNSAFE_TO_SHOW.test(char) || (edge && isSpace(char))
+        ? `\\u{${(char.codePointAt(0) ?? 0).toString(16).toUpperCase()}}`
+        : char;
+    if (shown.length + piece.length > max) break;
+    shown += piece;
+  }
+  return shown;
+}
+
 /** One login in the file, as the owner sees it: names, hosts and flags. No password, no note text, no seed. */
 const ImportPreviewRowSchema = z.strictObject({
   row: z.number().int().min(0).max(IMPORT_MAX_ROWS),

@@ -22,6 +22,7 @@ import {
   parseTotpInput,
   type PutAccountRequest,
   suggestedLoginId,
+  visibleText,
 } from '../../../contract/routes/index.ts';
 import type { AccountDirectory, AccountDraft, KeyedAccountListing } from '../accounts.ts';
 import { type ImportFile, ImportFileRefused, type ImportRow, readImportFile, seedUsable } from './formats.ts';
@@ -167,7 +168,9 @@ function problemOf(row: ImportRow): ImportPreviewRow['problem'] {
   if (row.totp !== undefined && !seedUsable(row)) return 'seed_unusable';
   if (row.password !== undefined && !LoginPasswordSchema.safeParse(row.password).success) return 'password_unusable';
   if ((row.username?.length ?? 0) > LOGIN_USERNAME_MAX_LENGTH) return 'username_too_long';
-  if (row.username !== undefined && UNREPRESENTABLE.test(row.username)) return 'username_unusable';
+  // The store trims a username and keeps one plain line: any spelling it would change (edge or only whitespace, a control or format character) is flagged, never saved altered.
+  if (row.username !== undefined && (UNREPRESENTABLE.test(row.username) || row.username.trim() !== row.username))
+    return 'username_unusable';
   return undefined;
 }
 
@@ -180,6 +183,13 @@ function freeHandle(row: ImportRow, taken: Readonly<Record<string, unknown>>): A
   }
 }
 
+const stagesFull = (): ImportRefused =>
+  new ImportRefused(
+    409,
+    IMPORT_ERROR_CODES.stagesFull,
+    'Finish or cancel an import you already started before adding another.',
+  );
+
 export class AccountImports {
   readonly #held = new Map<ImportId, Held>();
   readonly #expiry = new Map<ImportId, () => void>();
@@ -191,12 +201,7 @@ export class AccountImports {
     this.#sweep();
     if (Buffer.byteLength(text, 'utf8') > IMPORT_MAX_BYTES)
       throw new ImportRefused(413, IMPORT_ERROR_CODES.tooLarge, IMPORT_TOO_LARGE_WORDS);
-    if (this.#held.size >= IMPORT_STAGES_MAX)
-      throw new ImportRefused(
-        409,
-        IMPORT_ERROR_CODES.stagesFull,
-        'Finish or cancel an import you already started before adding another.',
-      );
+    if (this.#held.size >= IMPORT_STAGES_MAX) throw stagesFull();
     const file = this.#read(text);
     const held: Held = {
       id: this.ports.importId?.() ?? (`ims_${randomBytes(12).toString('hex')}` as ImportId),
@@ -216,6 +221,12 @@ export class AccountImports {
     } catch (error) {
       held.bytes.fill(0);
       throw error;
+    }
+    // The count is judged again here, after the awaited preview: two overlapping stages must not both take the last slot.
+    this.#sweep();
+    if (this.#held.size >= IMPORT_STAGES_MAX) {
+      held.bytes.fill(0);
+      throw stagesFull();
     }
     this.#held.set(held.id, held);
     try {
@@ -406,8 +417,8 @@ export class AccountImports {
         // Hidden format characters are left out of the DISPLAY of a name (the row is flagged), so the answer always passes its schema.
         name: oneLineOf(row.name.replaceAll(/\p{Cf}/gu, ''), LOGIN_LABEL_MAX_LENGTH) || 'Untitled',
         ...(row.host === undefined ? {} : { host: row.host }),
-        // As supplied; only cut for display when it is too long (and flagged).
-        ...(row.username === undefined ? {} : { username: row.username.slice(0, LOGIN_USERNAME_MAX_LENGTH) }),
+        // As supplied; a character a terminal could act on (or an edge space) shows as a visible escape, and a long one is cut (both flagged).
+        ...(row.username === undefined ? {} : { username: visibleText(row.username, LOGIN_USERNAME_MAX_LENGTH) }),
         hasPassword: row.password !== undefined,
         hasNote: row.note !== undefined,
         hasSeed: seedUsable(row),
