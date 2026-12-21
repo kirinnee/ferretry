@@ -71,6 +71,10 @@ export function payload(value: unknown): string | undefined {
 /** The `seq` member of a record, absent when the agent numbered nothing (so such a record is byte-for-byte what it always was). */
 const stamp = (seq: number | undefined): { seq?: number } => (seq === undefined ? {} : { seq });
 
+/**
+ * The merged message as ONE record, whatever its length: it is masked whole (by the runner's scrubber and then by the Vault) and
+ * only THEN cut into the records a file holds (`TranscriptFiles`), so a secret across the cut is redacted, not left in two halves.
+ */
 const flush = (view: SessionView, at: string): readonly AcpRecord[] =>
   view.merging === undefined || view.merging.text === ''
     ? []
@@ -240,14 +244,24 @@ const digest = (parts: readonly unknown[]): string =>
   createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16);
 
 /** What one look at a live session shows: the same facts a tmux screen gave, from the protocol. */
-export function lookOf(view: SessionView, held: HeldRequest | undefined, mask: (text: string) => string): RunnerLook {
+export function lookOf(
+  view: SessionView,
+  held: HeldRequest | undefined,
+  mask: (text: string) => string,
+  /** Why the conversation log is not being written, when it is not: said in the status, ahead of the tool's title. */
+  logFailure?: string,
+): RunnerLook {
   return {
-    frame: digest([view.phase, view.generation, held?.requestId]),
+    frame: digest([view.phase, view.generation, held?.requestId, logFailure]),
     working: view.phase === 'busy' && held === undefined,
     atPrompt: view.phase === 'idle' && held === undefined,
     permission: held !== undefined,
     ...(held === undefined ? {} : { request: held.view }),
-    ...(view.tool === undefined ? {} : { status: mask(view.tool) }),
+    ...(logFailure !== undefined
+      ? { status: `conversation log not written: ${logFailure}` }
+      : view.tool === undefined
+        ? {}
+        : { status: mask(view.tool) }),
   };
 }
 

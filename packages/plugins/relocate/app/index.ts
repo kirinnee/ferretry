@@ -18,7 +18,9 @@ export default implementApp(manifest, {
         'move-machine-row': createMoveMachineRowPanel(client, store),
         // `props` are Ferrets' (`ferrets.list-row-mark`): narrowed here, a row that hands none draws nothing.
         'moved-mark': (props: PanelProps & { readonly ferret?: string }) =>
-          typeof props.ferret === 'string' ? createElement(MovedMark, { store, ferret: props.ferret }) : null,
+          typeof props.ferret === 'string'
+            ? createElement(MovedMark, { store, ferret: props.ferret, inRow: true })
+            : null,
       },
     };
   },

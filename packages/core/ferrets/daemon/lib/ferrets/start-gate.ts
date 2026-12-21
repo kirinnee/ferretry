@@ -182,7 +182,8 @@ export function createStartGate(deps: StartGateDeps): StartGate {
           const record = deps.record(ferret);
           if (record === undefined) return spawned ? err({ code: 'refused', reason: GONE }) : await spawn(false);
           if (!spawned) await deps.reservations.markSpawned(principal, requestId);
-          const unlaunched = record.state === 'starting' && record.handle === undefined;
+          // A ferret on a linked machine never has a handle here, and its launch is that machine's to tell.
+          const unlaunched = record.state === 'starting' && record.handle === undefined && record.machine === undefined;
           if (!unlaunched) launchedHere.delete(ferret);
           // Ended `start_failed` with no handle: its launch never ran. A replay says so, never "started".
           if (record.state === 'stopped' && record.cause?.kind === 'start_failed' && record.handle === undefined)

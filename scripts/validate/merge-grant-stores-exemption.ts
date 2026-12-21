@@ -18,7 +18,7 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
     'daemon/adapters/answer-feed.ts',
     'daemon/adapters/asks.ts',
     'daemon/lib/board/index.ts',
-    'daemon/lib/lanes/index.ts',
+    'daemon/lib/projects/index.ts',
     'daemon/spec-wiring.ts',
     'tests/support/board.ts',
     'tests/support/board-db-rig.ts',

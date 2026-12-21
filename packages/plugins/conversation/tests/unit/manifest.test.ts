@@ -6,8 +6,8 @@ describe('conversation manifest', () => {
   test('declares every route of the conversation mounts, each with a full descriptor', () => {
     // Today's 38, the composer's reference menus (lead decision Q6), and the ferret's hypermedia switch
     // (GET /v1/ferrets/:ferretId/hypermedia) as the 40th, less the twelve send, queue and composer routes the Mailbox serves,
-    // plus the fork route Ferrets handed over (c58-37 PR11).
-    expect(routes).toHaveLength(29);
+    // plus the fork and current log-row reads, minus the exclusive old page route.
+    expect(routes).toHaveLength(31);
     expect(manifest.actions.sockets).toHaveLength(1);
     for (const route of routes) {
       expect(['operator', 'authenticated']).toContain(route.minimum);
@@ -16,10 +16,21 @@ describe('conversation manifest', () => {
     }
     expect(new Set(routes.map(route => route.key)).size).toBe(routes.length);
   });
-  test('only the transcript tail is held on the device: no other Conversation read is keep:true (perf PR 5)', () => {
-    expect(routes.filter(route => route.keep === true).map(route => route.key)).toEqual([
-      'GET /v1/ferrets/:ferretId/log-page',
+  test('conversation log snapshots are held by Device Sync; no old page body is held by a route', () => {
+    expect(routes.filter(route => route.keep === true)).toEqual([]);
+  });
+  test('scroll back: the three old-row reads are fleet.use reads under the secrets guard, held nowhere on the device', () => {
+    const back = routes.filter(route => /\/conversation-(rows|around)/.test(route.path));
+    expect(back.map(route => route.key).sort()).toEqual([
+      'GET /v1/ferrets/:ferretId/conversation-around',
+      'GET /v1/ferrets/:ferretId/conversation-rows',
+      'GET /v1/ferrets/:ferretId/conversation-rows/:recordId',
     ]);
+    for (const route of back) {
+      expect(route.guard).toBe('secrets');
+      expect(route.capability).toBeDefined();
+      expect(route.noStore).toBe(true);
+    }
   });
   test('no route keeps the old session or import spelling', () => {
     for (const route of [...routes, ...manifest.actions.sockets])

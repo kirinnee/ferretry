@@ -153,7 +153,7 @@ export const continueEntries = (
     if (source !== 'all' && source !== 'ferretry' && view.harness !== source) continue;
     const ferret = ferretMark(view);
     if (since !== undefined && Date.parse(ferretActivityAt(view)) < Date.parse(since)) continue;
-    const haystack = `${ferret.name}\n${view.folder}`.toLowerCase();
+    const haystack = `${ferret.name}\n${view.folder ?? view.machineFolder ?? ''}`.toLowerCase();
     if (wanted.every(word => haystack.includes(word))) entries.push({ kind: 'ferret', view, ferret });
   }
   return entries.sort((left, right) => Date.parse(entryActivityAt(right)) - Date.parse(entryActivityAt(left)));

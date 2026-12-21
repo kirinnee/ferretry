@@ -1,8 +1,9 @@
 /**
- * A FERRET ROW'S MARK LINE SITS RIGHT UNDER ITS DIRECTORY, in a real browser over fake data (`fixtures/row-marks-scene.tsx`):
+ * A FERRET ROW'S MARKS SIT ON ITS ONE TITLE LINE, in a real browser over fake data (`fixtures/row-marks-scene.tsx`):
  * the real list with the `ferrets.list-row-mark` slot holding two panels that draw nothing for these ferrets (a "Moved to"
- * mark and a "Browser page" dot) and one that draws the quota ("5h 1% · wk 0%"). The empty panels must not leave a gap: the
- * quota line starts within a line's gap of the directory line, at the drawer's 390, 884 and 1280 widths.
+ * mark and a "Browser page" dot) and one that draws the quota ("5h 1% · wk 0%"). The empty panels must not leave a gap or a
+ * second line: the quota is on the title's own line (same vertical centre) and the row is one line tall, at the drawer's
+ * 390, 884 and 1280 widths.
  *
  * Set `FY_ROW_MARKS_SHOTS_DIR` to keep `<width>-row-marks.png`.
  */
@@ -19,8 +20,8 @@ const shotsDir = process.env.FY_ROW_MARKS_SHOTS_DIR ?? '';
 
 type Browser = Awaited<ReturnType<typeof sharedChromium>>;
 
-/** The most air the quota line may have above it, in px: a line's own gap, not a stack of empty panels. */
-const MAX_GAP = 6;
+/** The tallest a one-line row may be, in px: a line plus its padding (the phone keeps its 44px touch floor). */
+const MAX_ROW = 48;
 
 const WIDTHS = [
   { width: 390, height: 844, phone: true },
@@ -68,7 +69,7 @@ afterAll(async () => {
 
 describe('a ferret row with empty mark panels', () => {
   for (const size of WIDTHS) {
-    it(`${size.width}: the quota line starts right under the directory line`, async () => {
+    it(`${size.width}: the quota sits on the title line and the row is one line`, async () => {
       const context = await browser.newContext({
         viewport: { width: size.width, height: size.height },
         deviceScaleFactor: size.phone ? 2 : 1,
@@ -82,19 +83,20 @@ describe('a ferret row with empty mark panels', () => {
         await tab.waitForSelector('[data-quota-mark]');
         const boxes = await tab.evaluate(() => {
           const row = document.querySelector('[data-sbar-session]') as HTMLElement;
-          const dir = row.querySelector('[data-sbar-dir]') as HTMLElement;
+          const name = row.querySelector('.fy-sbar__name') as HTMLElement;
           const quota = row.querySelector('[data-quota-mark]') as HTMLElement;
+          const centre = (node: HTMLElement) =>
+            (node.getBoundingClientRect().top + node.getBoundingClientRect().bottom) / 2;
           return {
-            dirBottom: dir.getBoundingClientRect().bottom,
-            quotaTop: quota.getBoundingClientRect().top,
-            quotaHeight: quota.getBoundingClientRect().height,
+            apart: Math.abs(centre(name) - centre(quota)),
+            hasDir: row.querySelector('[data-sbar-dir]') !== null,
             rowHeight: row.getBoundingClientRect().height,
           };
         });
         if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${size.width}-row-marks.png`) });
-        expect(boxes.quotaTop - boxes.dirBottom).toBeLessThanOrEqual(MAX_GAP);
-        expect(boxes.quotaTop - boxes.dirBottom).toBeGreaterThanOrEqual(0);
-        expect(boxes.rowHeight).toBeLessThanOrEqual(boxes.quotaHeight + 60);
+        expect(boxes.apart).toBeLessThanOrEqual(3);
+        expect(boxes.hasDir, 'the folder is the group’s own: nothing repeats it').toBe(false);
+        expect(boxes.rowHeight).toBeLessThanOrEqual(MAX_ROW);
       } finally {
         await context.close();
       }

@@ -18,18 +18,19 @@ const addressSeed = (): string => seedQuery(globalThis.location?.search ?? '');
 export function ProjectFiles({
   client,
   project,
-  ferret,
+  ferrets,
   daemon,
   onNavigate,
 }: {
   readonly client: ProjectsClient;
   readonly project: Pick<ProjectInfo, 'id' | 'path'>;
-  /** The newest ferret working in this project, when the ferret list was read and holds one. */
-  readonly ferret: FerretRow | null;
+  /** The ferrets working in this project, newest first (none while the list is unread, failed or empty). */
+  readonly ferrets: readonly FerretRow[];
   readonly daemon: string;
   readonly onNavigate?: (to: string) => void;
 }) {
   const seed = addressSeed();
+  const newest = ferrets[0];
   return (
     <div className="grid gap-sm" data-project-files={project.id}>
       <FileFinder
@@ -37,20 +38,21 @@ export function ProjectFiles({
         client={client}
         project={project}
         initialQuery={seed}
-        opensIn={ferret === null ? null : { daemon, ferret }}
+        opensIn={newest === undefined ? null : { daemon, ferrets }}
         {...(onNavigate === undefined ? {} : { onNavigate })}
       />
-      {ferret !== null && (
-        <p className="m-0 text-meta text-muted" data-project-files-ferret={ferret.id}>
-          A file opens in{' '}
+      {newest !== undefined && (
+        <p className="m-0 text-meta text-muted" data-project-files-ferret={newest.id}>
+          A file opens in the ferret whose folder holds it; a file none holds copies its path. The most recent ferret
+          here:{' '}
           <RouteLink
-            to={ferretPath(daemon, ferret.id)}
+            to={ferretPath(daemon, newest.id)}
             {...(onNavigate === undefined ? {} : { onNavigate })}
             className="w-fit text-accent underline-offset-4 hover:underline"
           >
-            the files of {ferret.name}
+            the files of {newest.name}
           </RouteLink>
-          , the ferret most recently active here.
+          .
         </p>
       )}
     </div>

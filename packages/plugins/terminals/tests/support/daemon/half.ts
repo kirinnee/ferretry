@@ -147,7 +147,7 @@ export function fakeFerrets(known: readonly FerretSummary[] = [ferretSummary()])
     handle: async () => undefined,
     workFolder: async id => {
       const ferret = known.find(ferret => ferret.id === id);
-      return ferret === undefined ? undefined : { folder: ferret.folder };
+      return ferret?.folder === undefined ? undefined : { folder: ferret.folder };
     },
     agentControl: async id => (known.some(ferret => ferret.id === id) ? DEFAULT_AGENT_CONTROL : NO_AGENT_CONTROL),
     turnUsage: async () => undefined,

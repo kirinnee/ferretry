@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { BoardConfigSchema, type RoundRolesSource, type Task, type WorkBlock } from '../../../contract/index.ts';
 import { boardTell, workPlanner, type WorkDispatchNeeds, type WorkPlannerNeeds } from '../../../daemon/work-wiring.ts';
-import { MemoryBoardStore, MACHINE, PROJECT, lanes } from '../../support/board.ts';
+import { MemoryBoardStore, MACHINE } from '../../support/board.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
 
@@ -36,8 +36,6 @@ const world = (
       log: { warn: () => undefined },
       events: { publish: () => undefined },
     } as never,
-    service: { laneSetsFor: async () => new Map([[PROJECT, lanes(PROJECT)]]) },
-    obligations: { openAll: async () => new Map() },
     ferrets: { list: async () => [] },
     machineId: () => MACHINE,
     config: () => BoardConfigSchema.parse({ work: { dispatch: 'on', ...(extra.config as object | undefined) } }),

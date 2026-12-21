@@ -201,14 +201,13 @@ describe('session fork over a real daemon (SIT)', () => {
     ]);
     const latest = messages.find(message => message.text === 'question 3');
     if (latest === undefined) throw new Error('the fixture has the third question');
-    // The chat names a row by the byte its record begins at (the log page's offsets); the picker finds the same message by the
-    // byte its point begins at, so a clicked row is forked even when other rows say the same words.
-    const log = await call('GET', '/v1/ferrets/F1/log-page');
-    expect(log.status, log.text).toBe(200);
-    const offsets = log.json().offsets as number[];
-    for (const message of messages.filter(each => each.role === 'user'))
-      expect(offsets, `the log has a row at ${message.point}`).toContain(Number(message.point.split('.')[0]));
+    // The retained fork picker point names the exact source record, even when other rows repeat its words.
     const before = await readFile(sourceFile());
+    for (const message of messages.filter(each => each.role === 'user')) {
+      const offset = Number(message.point.split('.')[0]);
+      const record = JSON.parse(before.subarray(offset).toString('utf8').split('\n')[0]!);
+      expect(JSON.stringify(record)).toContain(message.text);
+    }
     const files = await poolFiles();
 
     const forged = await call('POST', '/v1/ferrets/F1/fork', {

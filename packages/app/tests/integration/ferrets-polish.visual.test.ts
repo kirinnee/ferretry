@@ -2,7 +2,7 @@
  * THE FERRETS PLUGIN'S POLISH (B3 rows L291e, L281c, E36), in a real browser over the REAL app and its REAL ferret list
  * (`fixtures/mobile-scene.tsx`: every shipped plugin's own app half), on a fake machine only (no daemon, no network).
  *
- *  - "+ New ferret" fills the list's footer at a finger's height (owner, 10 Dec 2026: a small button floating in a narrow column looked unfinished);
+ *  - "+ New ferret" fills the list's footer (a finger's height on touch) (owner, 10 Dec 2026: a small button floating in a narrow column looked unfinished);
  *  - a ferret's name in the list is small and plain, like a list row (the owner: "the name is too big"), the open row at most medium weight;
  *  - the open Mine | All | Agents filter shows ONE selected cue (the shared neutral fill, ordinary text), and the keyboard's
  *    ring is kept for the keyboard;
@@ -149,7 +149,10 @@ describe('the drawer’s ferret list', () => {
               })(),
             };
           });
-          expect(read.height, 'a finger-sized target').toBeGreaterThanOrEqual(44);
+          // Compact on a desktop pointer (owner, 20 Dec: the list's chrome is too tall), a finger's height under a touch one.
+          expect(read.height, 'the style’s control height, a finger-sized target on touch').toBeGreaterThanOrEqual(
+            viewport.phone ? 44 : 24,
+          );
           // THE DENSITY PASS (owner, 19 Dec): New ferret is pinned at the foot of the list column, the filter row and Find are
           // one slim line each, and a ferret row sits close to the drawer's edge.
           expect(read.dense.footGap, 'New ferret is pinned to the bottom of the list column').toBeLessThanOrEqual(1);
@@ -161,9 +164,10 @@ describe('the drawer’s ferret list', () => {
           for (const group of read.dense.groups) {
             expect(group.heading, 'a group heading is one slim line').toBeLessThanOrEqual(26);
             expect(group.underHeading, 'at most 4px between a heading and its first row').toBeLessThanOrEqual(4);
-            expect(group.rowHeight, 'a ferret row keeps the finger floor on a phone').toBeGreaterThanOrEqual(
-              viewport.phone ? 44 : 30,
-            );
+            expect(
+              group.rowHeight,
+              'a ferret row is one slim line (24px target) on a desktop pointer and keeps the finger floor on a phone',
+            ).toBeGreaterThanOrEqual(viewport.phone ? 44 : 24);
             expect(group.toNext, 'at most 8px between groups').toBeLessThanOrEqual(8);
           }
           expect(read.names.length, 'the list draws ferret names').toBeGreaterThan(0);
@@ -266,9 +270,10 @@ describe('the drawer’s list slot', () => {
         // Both edges: an upper bound alone would also pass a footer clipped off the slot's bottom.
         expect(read.footer.top, 'the footer starts inside its slot').toBeGreaterThanOrEqual(read.slot.top - 0.5);
         expect(read.footer.bottom, 'the footer ends inside its slot').toBeLessThanOrEqual(read.slot.bottom + 0.5);
-        expect(read.footer.height, 'the footer is whole (a finger-height button, not a sliver)').toBeGreaterThanOrEqual(
-          44,
-        );
+        expect(
+          read.footer.height,
+          'the footer is whole (a control-height button, not a sliver)',
+        ).toBeGreaterThanOrEqual(size.phone ? 44 : 24);
         // ...and inside what the person can see of the drawer once scrolled to its end.
         expect(read.footer.bottom, 'the footer is on screen').toBeLessThanOrEqual(read.drawer.bottom + 0.5);
         expect(read.footer.top, 'the footer is on screen from the top').toBeGreaterThanOrEqual(read.drawer.top - 0.5);
@@ -366,6 +371,66 @@ describe('the drawer’s compact targets', () => {
           expect(target.height, 'at least 24px tall').toBeGreaterThanOrEqual(24);
           expect(target.width, 'at least 24px wide').toBeGreaterThanOrEqual(24);
         }
+      } finally {
+        await context.close();
+      }
+    });
+});
+
+// The drawer's top bar is tight (owner, 20 Dec: "the top bar still has a lot of padding"): the drawer's gap and block padding are
+// one small step (--gap-xs, 4px), and the list slot starts right under Find, so Find, the divider and Mine / All / Agents are
+// not a stack of 6px and 10px gaps.
+// Set `FY_COMPACT_LIST_SHOTS_DIR` to keep `topbar-<width>-<mode>-<label>.png` (`FY_COMPACT_LIST_LABEL`, default `after`; with `before`
+// only the shots are taken, for the comparison against the old drawer).
+describe('the drawer’s top bar', () => {
+  const shots = process.env.FY_COMPACT_LIST_SHOTS_DIR ?? '';
+  const label = process.env.FY_COMPACT_LIST_LABEL ?? 'after';
+  for (const kase of [
+    { name: '390', width: 390, height: 844, phone: true, mode: 'light' },
+    { name: '390', width: 390, height: 844, phone: true, mode: 'dark' },
+    { name: '1280', width: 1_280, height: 800, phone: false, mode: 'light' },
+    { name: '1280', width: 1_280, height: 800, phone: false, mode: 'dark' },
+  ] as const)
+    it(`${kase.name} ${kase.mode}: Find, the divider and the filter row sit within one small step of each other`, async () => {
+      const context = await browser.newContext({
+        colorScheme: kase.mode,
+        viewport: { width: kase.width, height: kase.height },
+        deviceScaleFactor: kase.phone ? 2 : 1,
+        hasTouch: kase.phone,
+        isMobile: kase.phone,
+      });
+      const tab = await context.newPage();
+      tab.setDefaultTimeout(30_000);
+      try {
+        await tab.goto(`${origin}/d/ws/projects?style=studio&palette=studio&mode=${kase.mode}`);
+        if (kase.phone) {
+          await tab.click('button[aria-label="Menu"]');
+          await tab.waitForSelector('.fy-drawer--overlay');
+        }
+        await tab.waitForSelector('.fy-drawer [data-sbar-filter][aria-pressed="true"]');
+        await tab.waitForTimeout(300);
+        if (shots !== '') {
+          const { mkdir } = await import('node:fs/promises');
+          await mkdir(shots, { recursive: true });
+          await tab.screenshot({ path: `${shots}/topbar-${kase.name}-${kase.mode}-${label}.png` });
+        }
+        if (label !== 'after') return;
+        const read = await tab.evaluate(() => {
+          const drawer = document.querySelector('.fy-drawer') as HTMLElement;
+          const find = drawer.querySelector('.fy-search') as HTMLElement;
+          const list = drawer.querySelector('.fy-drawer__list') as HTMLElement;
+          const filters = drawer.querySelector('.fy-sbar__filters') as HTMLElement;
+          const step = parseFloat(getComputedStyle(drawer).getPropertyValue('--gap-xs')) || 4;
+          return {
+            step,
+            gap: parseFloat(getComputedStyle(drawer).rowGap),
+            findToDivider: list.getBoundingClientRect().top - find.getBoundingClientRect().bottom,
+            dividerToFilters: filters.getBoundingClientRect().top - list.getBoundingClientRect().top,
+          };
+        });
+        expect(read.gap, 'the drawer’s own gap is one small step').toBeLessThanOrEqual(read.step);
+        expect(read.findToDivider, 'Find to the divider').toBeLessThanOrEqual(read.step * 2 + 1);
+        expect(read.dividerToFilters, 'the divider to Mine / All / Agents').toBeLessThanOrEqual(read.step * 2 + 1);
       } finally {
         await context.close();
       }

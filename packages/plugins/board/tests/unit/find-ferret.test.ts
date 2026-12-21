@@ -45,10 +45,10 @@ describe('the Ferret filter, from the app to the query', () => {
 
   test('a lane page the app asks for carries the ferret into the daemon’s query', async () => {
     asked.length = 0;
-    const lane = { kind: 'lane', project: PROJECT, lane: 'review', visibility: 'private' } as const;
+    const lane = { kind: 'lane', project: PROJECT, lane: 'built', visibility: 'private' } as const;
     await handlers['GET /v1/board/find'](call(findParams(query, lane)));
     expect(asked[0]?.ferret).toBe(CHILD);
-    expect(asked[0]?.lane).toBe('review');
+    expect(asked[0]?.lane).toBe('built');
   });
 
   test('a delta the app asks for carries it too', async () => {

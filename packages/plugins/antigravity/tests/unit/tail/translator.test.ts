@@ -238,3 +238,30 @@ describe('the Antigravity tail half', () => {
     expect(antigravityTailImplementation.translator?.harness).toBe('antigravity');
   });
 });
+
+describe('the Antigravity tail: a turn that stopped with an error says so', () => {
+  const ended = (stopReason: string) => protocol([{ t: 'prompt-ended', requestId: '7', stopReason, at: AT }]);
+
+  it('is an error record of the turn, beside its end, and the turn is idle', () => {
+    const out = ended('error');
+    expect<unknown>(out.records.map(record => [record.recordId, record.kind, record.text])).toEqual([
+      ['agy:turn:7:end', 'turn', 'end'],
+      ['agy:turn:7:error', 'error', 'The agent stopped with an error.'],
+    ]);
+    expect<unknown>(out.records[1]).toMatchObject({ turnId: '7', at: AT });
+    expect<unknown>(ops(out, 'turn')).toEqual([{ register: 'turn', value: { state: 'idle', turnId: '7', since: AT } }]);
+  });
+
+  it('a turn that ended any other way has no error record', () => {
+    expect<unknown>(ended('end_turn').records.map(record => record.kind)).toEqual(['turn']);
+    expect<unknown>(ended('cancelled').records.map(record => record.kind)).toEqual(['turn']);
+  });
+});
+
+describe('the Antigravity tail: a send proof comes with its record', () => {
+  it('the prompt leaving gives its proof (keyed by the request id) beside the user record in the same batch', () => {
+    const out = protocol([{ t: 'prompt-sent', requestId: '5', text: 'hello', at: AT }]);
+    expect<unknown>(out.proofs).toEqual([{ key: '5', recordId: 'agy:prompt:5', via: 'protocol-echo' }]);
+    expect(out.records.some(record => record.recordId === 'agy:prompt:5')).toBe(true);
+  });
+});

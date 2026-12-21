@@ -83,6 +83,9 @@ const NO_ORIGIN = 'a launch must say who it is for: its origin is missing or not
 const NOT_THE_WARDEN = 'only the Warden is recorded as the Warden';
 const NOT_THE_WARDEN_REPLACE = 'only the Warden replaces a live pane';
 const NOT_THE_WARDEN_LABEL = 'only the Warden starts a ferret under its own label';
+/** A plugin's start never runs code on another computer: only an admitted person's own request (the route) holds the authority for that. */
+const NOT_A_PLUGINS_MACHINE_START =
+  'a plugin cannot start a ferret on another machine: only a person’s own request can; nothing was started';
 const NOT_THE_WARDEN_PARENT = 'only the Warden names a parent in its own tree';
 
 /**
@@ -184,6 +187,7 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
         ...rest,
         ...(options === undefined ? {} : { options: { ...options } }),
       };
+      if (request.machine !== undefined) return refused(NOT_A_PLUGINS_MACHINE_START);
       const owner = START_BY_PLUGIN[request.by];
       if (owner !== undefined && owner !== consumer)
         return refused(

@@ -150,10 +150,10 @@ describe('the board by project', () => {
             expect(await ferretry.locator('[data-task]').count()).toBeGreaterThan(0);
 
             // A LIVE UPDATE closes a task: the count follows, nothing else moves.
-            await live(tab, "move('F4', 'closed')");
+            await live(tab, "move('F4', 'done')");
             await live(tab, 'tick()');
             await waitForProjects(tab, { ferretry: '3 tasks', 'docs-site': '2 tasks', Unfiled: '1 task' });
-            await live(tab, "move('F4', 'implement')");
+            await live(tab, "move('F4', 'doing')");
             await live(tab, 'tick()');
             await waitForProjects(tab, { ferretry: '4 tasks', 'docs-site': '2 tasks', Unfiled: '1 task' });
 

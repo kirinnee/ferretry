@@ -55,7 +55,7 @@ export function registerReader(needs: ReaderNeeds) {
     entries,
     needs.parsers,
   );
-  const reads = new TranscriptReadService(files, files, needs.codec, needs.redactor, files, files);
+  const reads = new TranscriptReadService(files, files, needs.codec, needs.redactor, files);
   // The image reader looks a parser up by id when it parses a record, so the declared parsers are asked for then (once).
   let paced: ReturnType<typeof FileTranscriptReads.pacedParsers> | undefined;
   const pacedParsers = new Proxy({} as ReturnType<typeof FileTranscriptReads.pacedParsers>, {
@@ -79,7 +79,6 @@ export function registerReader(needs: ReaderNeeds) {
     close: async () => await files.close(),
     routes: {
       'GET /v1/ferrets/:ferretId/logs': handlers.logs,
-      'GET /v1/ferrets/:ferretId/log-page': handlers.logPage,
       'GET /v1/ferrets/:ferretId/log-search': handlers.logSearch,
       'GET /v1/ferrets/:ferretId/messages': handlers.messages,
       'GET /v1/ferrets/:ferretId/transcript-images/:handle': handlers.transcriptImage,

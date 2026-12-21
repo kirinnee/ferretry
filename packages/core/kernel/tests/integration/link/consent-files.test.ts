@@ -1,17 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
-import {
-  chmod,
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rename,
-  rm,
-  stat,
-  symlink,
-  utimes,
-  writeFile,
-} from 'node:fs/promises';
+import * as fsp from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GeneratedHosted } from '../../../host/generated-registry.ts';
@@ -101,18 +90,103 @@ describe('`allow.json` on the disk of a linked machine', () => {
     expect(await store.read()).toBe('second');
   }, 20_000);
 
-  test('takes over a turn a command that died left behind', async () => {
+  test('a command that died holds nothing: the turn is free the moment it is gone, and what it left is replaced', async () => {
     const store = consentStore(folder());
-    // A command that died leaves its file and no open handle (one left open here is closed by the collector, and throws).
     await mkdir(folder(), { recursive: true, mode: 0o700 });
-    const left = join(folder(), 'allow.json.tmp');
-    await writeFile(left, '', { mode: 0o600 });
-    const old = new Date(Date.now() - 31_000);
-    await utimes(left, old, old);
-    const lock = await store.lock();
-    await lock.commit('after');
+    const holder = Bun.spawn(
+      [
+        process.execPath,
+        '-e',
+        `import { lockPrivateFile } from ${JSON.stringify(join(import.meta.dir, '../../../host/adapters/private-file-lock.ts'))};
+if (lockPrivateFile(${JSON.stringify(folder())}, 'allow.json.lock', 'consent list') === undefined) process.exit(3);
+console.log('held');
+setInterval(() => {}, 1000);`,
+      ],
+      { stdout: 'pipe', stderr: 'inherit' },
+    );
+    try {
+      const reader = holder.stdout.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toContain('held');
+      await expect(store.lock()).rejects.toThrow('is running on this machine');
+      holder.kill('SIGKILL');
+      await holder.exited;
+      // A half-written next text left by the dead command, with open permissions: never trusted, replaced.
+      await writeFile(join(folder(), 'allow.json.tmp'), 'half', { mode: 0o644 });
+      const lock = await store.lock();
+      await lock.commit('after');
+    } finally {
+      holder.kill('SIGKILL');
+    }
     expect(await store.read()).toBe('after');
+    expect((await stat(join(folder(), 'allow.json'))).mode & 0o777).toBe(0o600);
+  }, 20_000);
+
+  test('a commit that fails ends the turn and leaves no half-written next text behind', async () => {
+    const store = consentStore(folder());
+    await put(store, 'kept');
+    await rm(join(folder(), 'allow.json'));
+    await mkdir(join(folder(), 'allow.json'));
+    const lock = await store.lock();
+    await expect(lock.commit('lost')).rejects.toThrow();
+    await rm(join(folder(), 'allow.json'), { recursive: true });
+    expect(await Bun.file(join(folder(), 'allow.json.tmp')).exists()).toBe(false);
+    await (await store.lock()).release();
   });
+
+  test('a commit after its turn was let go is refused before it touches the shared temporary name', async () => {
+    const store = consentStore(folder());
+    await put(store, 'kept');
+    const lock = await store.lock();
+    await lock.release();
+    const other = await store.lock();
+    await expect(lock.commit('stale')).rejects.toThrow('turn');
+    expect(await Bun.file(join(folder(), 'allow.json.tmp')).exists()).toBe(false);
+    await other.release();
+    expect(await readFile(join(folder(), 'allow.json'), 'utf8')).toBe('kept');
+  });
+
+  test('a second commit on the same turn is refused and leaves what the first wrote', async () => {
+    const store = consentStore(folder());
+    const lock = await store.lock();
+    await lock.commit('first');
+    const other = await store.lock();
+    await expect(lock.commit('second')).rejects.toThrow('turn');
+    await other.release();
+    expect(await readFile(join(folder(), 'allow.json'), 'utf8')).toBe('first');
+  });
+
+  test('letting go during a commit waits for it, and no other writer has the turn until it is done', async () => {
+    const store = consentStore(folder());
+    const lock = await store.lock();
+    let reached: () => void = () => undefined;
+    const atRename = new Promise<void>(resolve => (reached = resolve));
+    let proceed: () => void = () => undefined;
+    const held = new Promise<void>(resolve => (proceed = resolve));
+    const real = fsp.rename;
+    const rename = spyOn(fsp, 'rename').mockImplementation(async (from, to) => {
+      reached();
+      await held;
+      return await real(from, to);
+    });
+    try {
+      const committing = lock.commit('mid');
+      await atRename;
+      let released = false;
+      const releasing = lock.release().then(() => (released = true));
+      await Bun.sleep(100);
+      expect(released).toBe(false);
+      await expect(store.lock()).rejects.toThrow('is running on this machine');
+      proceed();
+      await committing;
+      await releasing;
+      expect(released).toBe(true);
+    } finally {
+      rename.mockRestore();
+    }
+    const next = await store.lock();
+    await next.release();
+    expect(await readFile(join(folder(), 'allow.json'), 'utf8')).toBe('mid');
+  }, 20_000);
 
   test('fails a turn for any reason but another holding it', async () => {
     await mkdir(folder(), { recursive: true, mode: 0o700 });
@@ -143,6 +217,8 @@ describe('where a folder may not be allowed', () => {
       '/home/box/.ferretry/fleet/homes',
       '/home/box/.ferretry/state/copilot/agent-homes',
       '/home/box/.ferretry/state/kiro/agent-homes',
+      '/home/box/.ferretry/state/opencode/agent-homes',
+      '/home/box/.ferretry/state/acp/transcripts',
       '/srv/claude',
     ]);
   });

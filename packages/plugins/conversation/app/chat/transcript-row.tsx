@@ -167,7 +167,7 @@ export function TranscriptRow({
   if (entry.kind === 'user' && entry.handoff !== undefined)
     return <HandoffRow answered={answered} entry={entry} handoff={entry.handoff} rhythm={rhythm} />;
   if (entry.kind === 'system' && entry.event !== undefined)
-    return <HarnessEventRow event={entry.event} rhythm={rhythm} />;
+    return <HarnessEventRow event={entry.event} rhythm={rhythm} rest={entry.rest} />;
   if (entry.kind === 'system') return <SystemNoticeRow entry={entry} rhythm={rhythm} />;
   if (entry.kind === 'user' && entry.send !== undefined && isBoardNudge(entry.send))
     return <BoardNudgeRow entry={entry} rhythm={rhythm} text={entry.text} />;
@@ -431,6 +431,7 @@ function OwnMessageRow({
           (sendRow === 'travelling' ? undefined : (
             <MessageMenu
               offsets={entry.offset === undefined ? [] : [entry.offset, ...(entry.alsoAt ?? [])]}
+              sourceIdentity={entry.sourceIdentity}
               text={stripFraming(entry.text).body}
             />
           ))
@@ -561,6 +562,7 @@ function transcriptRhythm(
     'data-transcript-turn': speakerChanged ? 'true' : undefined,
     // Where in the transcript the row begins, so a search hit can be scrolled to (`chat-search-model.ts`).
     'data-transcript-offset': entry.offset === undefined ? undefined : String(entry.offset),
+    'data-transcript-identity': entry.sourceIdentity,
     'data-transcript-also': entry.alsoAt === undefined ? undefined : entry.alsoAt.join(' '),
   };
 }

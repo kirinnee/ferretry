@@ -626,7 +626,6 @@ export class FakeHarness implements Harness {
   /** Every ferret whose handle was closed, in order (a handle's `close()` is idempotent in the real harnesses, not here). */
   readonly bytesClosed: FerretId[] = [];
   readonly #bytesTokens = new WeakMap<Uint8Array, string>();
-  #bytesOpened = 0;
   /** How many times each half of the transcript was asked for, so a test sees what a sample cost. */
   readonly stamped: FerretId[] = [];
   readonly tailed: FerretId[] = [];
@@ -653,8 +652,7 @@ export class FakeHarness implements Harness {
     this.bytesAsked.push(ferret);
     let file = this.#bytesTokens.get(opened);
     if (file === undefined) {
-      this.#bytesOpened += 1;
-      file = `fake-${ferret}-${this.#bytesOpened}`;
+      file = crypto.randomUUID().replaceAll('-', '').slice(0, 22);
       this.#bytesTokens.set(opened, file);
     }
     const still = (): boolean => this.bytes.get(ferret) === opened;
@@ -1136,7 +1134,7 @@ export class FakeFerrets implements FerretsApi {
   }
   async workFolder(ferret: FerretId): Promise<{ readonly folder: string } | undefined> {
     const summary = this.#ferrets.get(ferret);
-    return summary === undefined ? undefined : { folder: summary.folder };
+    return summary?.folder === undefined ? undefined : { folder: summary.folder };
   }
   readonly #handles = new Map<FerretId, RunnerHandle>();
   async attach(ferret: FerretId, handle: RunnerHandle): Promise<Result<FerretId, StartFailure>> {

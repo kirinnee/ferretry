@@ -6,8 +6,6 @@
  *
  * | fact               | set by                                           | kept in                              |
  * | ------------------ | ------------------------------------------------ | ------------------------------------ |
- * | `landed`           | created, moved, reopened, refiled, triaged, staged | the card body                       |
- * | `sentBackAt`       | reopened, a backward move not made by the daemon | the card body                        |
  * | `unfiledOnPurpose` | refiled to Unfiled by a person or a ferret       | the card body                        |
  * | `claims`           | file-claimed (cleared by file-released)          | `card_links` `file` rows, `state_at` |
  * | `released`         | undepended, or unblocked with `waives`           | `card_links` `undepended` rows       |
@@ -16,7 +14,6 @@
  * Pure: no clock, no database. A leaf beside the schemas, so the store, the actions and the test builders share one fold.
  */
 import { z } from 'zod';
-import { LaneIdSchema } from './lanes.ts';
 import { BoardInstantSchema, CardRefSchema, type TaskRef, UNFILED_PROJECT_ID } from './refs.ts';
 import type { TaskEvent } from './wire.ts';
 import { isShipWait } from './work-blocks.ts';
@@ -25,10 +22,6 @@ import { isShipWait } from './work-blocks.ts';
 export const CLAIM_WAIT_STATE = 'claim';
 
 export const CardFactsSchema = z.strictObject({
-  /** The lane the last landing event put the card in, and that event's `seq`. */
-  landed: z.strictObject({ laneId: LaneIdSchema, seq: z.number().int().positive() }).nullable().default(null),
-  /** When a person or a ferret last sent the card back (a reopen, or a backward move); forward and automatic moves never count. */
-  sentBackAt: BoardInstantSchema.nullable().default(null),
   /** Whether the card's last refile to Unfiled was a person's or a ferret's: it stays where it was put. */
   unfiledOnPurpose: z.boolean().default(false),
   /** Each held file path with the moment it was claimed (a path with none was claimed at creation). */
@@ -42,8 +35,6 @@ export type CardFacts = z.infer<typeof CardFactsSchema>;
 
 /** A card with no history behind it yet. */
 export const NO_FACTS: CardFacts = {
-  landed: null,
-  sentBackAt: null,
   unfiledOnPurpose: false,
   claims: {},
   released: [],
@@ -58,37 +49,15 @@ const without = (refs: readonly TaskRef[], ref: TaskRef): TaskRef[] =>
   refs.filter(each => refKey(each) !== refKey(ref));
 const withRef = (refs: readonly TaskRef[], ref: TaskRef): TaskRef[] => [...without(refs, ref), ref];
 
-const later = (known: string | null, at: string): string =>
-  known === null || Date.parse(at) > Date.parse(known) ? at : known;
-
 /** The facts after one more event. Total: an event that changes none returns the facts it was given. */
 export function applyEvent(facts: CardFacts, event: TaskEvent): CardFacts {
   switch (event.type) {
-    case 'created':
-      return { ...facts, landed: { laneId: event.laneId, seq: event.seq } };
-    case 'moved': {
-      const landed = { laneId: event.to, seq: event.seq };
-      return event.backward && event.auto !== true
-        ? { ...facts, landed, sentBackAt: later(facts.sentBackAt, event.at) }
-        : { ...facts, landed };
-    }
-    case 'reopened':
-      return {
-        ...facts,
-        landed: { laneId: event.to, seq: event.seq },
-        sentBackAt: later(facts.sentBackAt, event.at),
-      };
     case 'refiled':
       return {
         ...facts,
-        landed: { laneId: event.toLane, seq: event.seq },
         unfiledOnPurpose:
           event.toProject === UNFILED_PROJECT_ID ? event.actor.kind !== 'daemon' : facts.unfiledOnPurpose,
       };
-    case 'triaged':
-    case 'staged':
-    case 'superseded':
-      return { ...facts, landed: { laneId: event.lane, seq: event.seq } };
     case 'file-claimed':
       return { ...facts, claims: { ...facts.claims, [event.path]: event.at } };
     case 'file-released': {

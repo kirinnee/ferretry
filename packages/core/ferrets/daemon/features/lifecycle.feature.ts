@@ -14,6 +14,7 @@ import { conversationCopyRefusal } from '../lib/route-security/conversation-copy
 import { terminalLaunchRefusal } from '../lib/route-security/launch.ts';
 import { stateHomeLaunchRefusal } from '../lib/route-security/state-home.ts';
 import { callerIsAgent, launchOriginOf } from '../lib/ferrets/launch-origin.ts';
+import { mintLinkedAuthority } from '../lib/ferrets/linked-authority.ts';
 import { FY_REQUEST_ID_HEADER } from '../lib/protocol/headers.ts';
 import { WARDEN_LABEL } from '../lib/session/peers/warden-lifecycle.ts';
 import { RENAME_HTTP } from '../lib/ferrets/service.ts';
@@ -122,6 +123,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
           );
         // Secure browsing (a helper's inheritance, a project's default) is decided in `FerretsService.start`, which every start
         // passes, so this route says nothing of it.
+        const linked = mintLinkedAuthority(call);
         const gated = await startGate.start(
           {
             ...parsed,
@@ -132,6 +134,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
           // Who the start is FOR is the admitted credential's, as the state-home check above judged it.
           launchOriginOf(call),
           { principal: principalOf(call), requestId, digest: payloadDigest(text) },
+          // The authority to run it on a linked machine, only from an admitted person's call (an agent's mints none).
+          { ...(linked === undefined ? {} : { linked }) },
         );
         if (!gated.ok) {
           if (gated.error.code === 'digest-mismatch')

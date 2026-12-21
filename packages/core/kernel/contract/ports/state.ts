@@ -186,10 +186,13 @@ export interface StatePort {
   sqlite(file: StateFileDef, name?: string): SqliteHandle;
   /**
    * The absolute path of one of THIS plugin's own declared `opaque` state files (today's `tmux.sock` under
-   * `state/terminals/`), for a child that makes or opens the file itself. An opaque def whose path ends `/*` is a
+   * `state/terminals/`), for a child that makes or opens the file itself; or of one of its own `jsonl` record files whose
+   * declaration says {@link StateFileDef.outsideReader}, ONLY to name it to that reader: it opens, creates and checks
+   * nothing, the port stays the one writer, and the path never goes to a browser or a log line. An opaque def whose path ends `/*` is a
    * NAMED TREE: its name may be path-safe segments (`F12/turns/turn-001.md`, today's Conversation files), written
-   * with `write` and handed on by this path. Any other store, or an undeclared file,
-   * throws: a path is never handed out for a file the port reads and writes, nor for another plugin's.
+   * with `write` and handed on by this path. Any other file, or an undeclared one,
+   * throws: a path is never handed out for a file the port reads and writes (but the marked record file above), nor for
+   * another plugin's.
    */
   pathOf(file: StateFileDef, name?: string): string;
   /**
@@ -198,7 +201,7 @@ export interface StatePort {
    * it again before this returns, so a root call made after it cannot reach an alias of the new file (a hard link, a bind
    * mount) from the snapshot kept before. A file no private place touches costs nothing. Without this call such a file is
    * pinned only at the index's next look, within 250 ms. Rejects `private_unpinned` (503) when the look cannot be made: the
-   * file is on disk, but no root opens anything until a look succeeds. Only an `opaque` file, as {@link pathOf}.
+   * file is on disk, but no root opens anything until a look succeeds. Only an `opaque` file.
    */
   pinMade(file: StateFileDef, name?: string): Promise<void>;
   /** Whether this subsystem is damaged, and which files. */

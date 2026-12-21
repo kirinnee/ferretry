@@ -160,8 +160,15 @@ export const FerretRecordSchema = z.strictObject({
    * machine. A record written before the field existed reads unchanged, as a ferret on this machine.
    */
   machine: TailHostIdSchema.optional(),
-  /** The folder it was started in: the one `WorkFolders` lets it work in. */
-  folder: z.string().min(1).max(4_096),
+  /**
+   * The folder it was started in: the one `WorkFolders` lets it work in. Absent exactly when `machine` is set: a ferret
+   * on another machine has NO folder here, so nothing on this machine may read one.
+   */
+  folder: z.string().min(1).max(4_096).optional(),
+  /** On a linked machine: the NAME its owner allowed the folder under. Never a path. */
+  machineFolder: z.string().min(1).max(64).optional(),
+  /** On a linked machine: which launch ledger there was asked to start it. Another ledger cannot say that it ended. */
+  machineLedger: z.string().min(1).max(64).optional(),
   state: FerretStateSchema,
   /** The harness's own conversation id, for `resume`. */
   harnessConversation: z.string().min(1).max(256).optional(),
@@ -273,6 +280,11 @@ export const FerretWorkingSchema = z.strictObject({
 });
 export type FerretWorking = z.infer<typeof FerretWorkingSchema>;
 
+/** A ferret on THIS machine has a folder; one on a linked machine has none, and nothing here may read or guess one. */
+export const hasLocalFolder = <T extends { readonly folder?: string | undefined }>(
+  ferret: T,
+): ferret is T & { readonly folder: string } => ferret.folder !== undefined;
+
 /**
  * What other subsystems and the app read about a ferret: its record without the format stamp and runner handle, and
  * today's view fields Ferrets keeps beside it — the model and task it was started with and its task title (from its
@@ -281,6 +293,12 @@ export type FerretWorking = z.infer<typeof FerretWorkingSchema>;
  * without its launch-time `baseline`.
  */
 export const FerretSummarySchema = FerretRecordSchema.omit({ format: true, handle: true }).extend({
+  /**
+   * Present (`true`) only when no callsign and no title could be made into a name, so `name` is the ferret's own id (cut to
+   * the 64 characters a name may hold). A reader that speaks of the ferret to a person says it has no name, never that id or
+   * a piece of it; comparing `name` with `id` cannot tell, because a long id is cut.
+   */
+  unnamed: z.literal(true).optional(),
   /** Permanent read-only source stub, derived from a separate fence; the original record is kept untouched. */
   movedTo: z
     .strictObject({ daemonId: z.string().min(1), ferretId: z.string().min(1), machine: z.string().min(1) })

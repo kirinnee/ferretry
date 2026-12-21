@@ -3,6 +3,7 @@
  * atomically saves source-specific progress, staged registers and provenance. An append carries only the previous
  * transcript checkpoint: a crash or failed batch can replay rows by id, but never skip an earlier failure.
  */
+import { randomBytes } from 'node:crypto';
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
 import { type DbFailure, requestDigest } from '@ferretry/kernel/worker-db';
 import { type Result, epochMs, err, instantFromEpochMs, milliseconds, ok } from '@ferretry/std';
@@ -12,7 +13,6 @@ import type {
   DeliverRequest,
   FerretId,
   HarnessChannel,
-  RecordSourceKind,
   RegisterName,
   RegisterSnapshot,
   SendPort,
@@ -23,10 +23,18 @@ import type {
   TranslatorOutput,
   UnifiedRecord,
 } from '../../../contract/index.ts';
+import {
+  RECORD_IDENTITY,
+  type RecordApp,
+  RecordSentSchema,
+  RecordSourceSchema,
+  recordFieldsOf,
+} from '../../../contract/index.ts';
 import type { TailEntry, TailLogWriter } from '../tail-log/writer.ts';
 import { MAX_BODY_BYTES, bodyBytes } from '../tail-log/schema.ts';
-import { type Masker, createConversation, gapRecord, maskOps, maskRecord } from './conversation.ts';
+import { type Masker, correlationOf, createConversation, gapRecord, maskOps, maskRecord } from './conversation.ts';
 import { type LaneFailure, type LaneLimits, type LaneName, LANE_LIMITS, createLanes } from './lanes.ts';
+import { DIGEST_PATTERN, type LineProof, PROOF_BYTES, lineProof } from './line-proof.ts';
 import { createRegisterTable, savedRegisters } from './registers.ts';
 
 export const BODY_KEEP_OVER = 64 * 1024;
@@ -36,6 +44,11 @@ const offsetSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const cursorSchema = z.string().max(16 * 1024);
 const checkpointSchema = z.object({
   version: z.literal(1),
+  /** This ferret's own random salt for its tool call ids ({@link correlationOf}): no secret, and never a raw id. */
+  salt: z
+    .string()
+    .regex(/^[0-9a-f]{32}$/u)
+    .optional(),
   selection: offsetSchema.optional(),
   transcriptOffset: offsetSchema,
   sources: z.record(
@@ -44,8 +57,15 @@ const checkpointSchema = z.object({
       offset: offsetSchema,
       cursor: cursorSchema,
       identity: z.string().max(128).optional(),
+      reader: z.string().max(4096).optional(),
       file: z.string().max(4096).optional(),
+      /** Who read this file ({@link TailRuntimeDeps.reads}): a restart drains its rest with that translator, no other. */
+      reads: z.string().max(160).optional(),
       discarding: z.boolean().optional(),
+      /** The last complete line before `offset`, saved in the same record: what a later read (after a switch or a restart) finds again before it trusts that offset. */
+      proof: z
+        .object({ length: z.number().int().positive().max(PROOF_BYTES), digest: z.string().regex(DIGEST_PATTERN) })
+        .optional(),
     }),
   ),
 });
@@ -120,6 +140,8 @@ export interface TailRuntimeDeps<E> {
   readonly ferret: FerretId;
   readonly boot: string;
   readonly translator: Translator<E>;
+  /** Names the translator (`harness:x` or `format:y`): saved with every file read with it. */
+  readonly reads?: string;
   readonly masker: Masker;
   readonly log: Pick<TailLogWriter, 'append' | 'checkpoint'>;
   readonly channel: Pick<HarnessChannel, 'deliver'>;
@@ -133,6 +155,8 @@ export interface TailRuntimeDeps<E> {
   readonly remember?: number;
   /** How long progress that stored no row waits for company before it is saved; 0 saves it with every input. Default {@link CHECKPOINT_COALESCE_MS}. */
   readonly checkpointEveryMs?: number;
+  /** A new salt for a ferret whose checkpoint names none (tests make it fixed). */
+  readonly mintSalt?: () => string;
 }
 
 export type IngestFailure =
@@ -162,8 +186,19 @@ export interface TailRuntime<E> extends SendPort {
    * `source-rotated`); only a checkpoint that knows no transcript file at all answers its bare offset, the log's resume point.
    */
   position(file: string, identity?: string): number;
+  /**
+   * The proof saved in the same record as {@link position} of `file`: the last complete line before that offset. `undefined` when
+   * none was saved (an offset above 0 with no proof is NOT trusted) or the file is not the one the offset belongs to.
+   */
+  proof(file: string, identity?: string): LineProof | undefined;
   /** The selected transcript in the saved checkpoint, recovered before following a different desired path. */
   currentFile(): string | undefined;
+  /** The translator cursor the checkpoint holds for a non-file source (`protocol`): where a rows tap reads from. */
+  cursor(source: 'protocol'): string | undefined;
+  /** What the tap that reads `protocol` input last saved beside the cursor (see `SourceInput.reader`): never part of the translator's cursor. */
+  reader(source: 'protocol'): string | undefined;
+  /** Who read that file ({@link TailRuntimeDeps.reads}), when the checkpoint says. */
+  currentReads(): string | undefined;
   /** Durably selects a source even before its first bytes exist. Selecting the current source is a no-op. */
   select(file: string): Promise<Result<void, IngestFailure>>;
   /** The saved offset is inside a line over the cap: continue bounded discard until its newline. */
@@ -225,14 +260,30 @@ async function prepared(masker: Masker, texts: readonly string[]): Promise<boole
   }
 }
 
+/** The strings of an app reference that the masker sees (the numbers and flags carry no words). */
+function appWords(app: RecordApp): string[] {
+  return [
+    app.server,
+    app.tool,
+    app.resourceUri,
+    ...(app.serverDigest === undefined ? [] : [app.serverDigest]),
+    ...(app.csp?.connectDomains ?? []),
+    ...(app.csp?.resourceDomains ?? []),
+  ];
+}
+
 /** Every text one translator output sends through the masker: record and gap texts, approval summaries, partials, cursors. */
 function textsToMask(out: TranslatorOutput, next: string, unreadable = false): string[] {
   const texts: string[] = [];
   if (unreadable) texts.push(SOURCE_UNREADABLE_TEXT);
   for (const record of out.records) {
     if (record.text !== undefined) texts.push(record.text);
-    if (record.tool !== undefined) texts.push(record.tool.name);
+    if (record.tool !== undefined) texts.push(record.tool.name, record.tool.id);
+    // The words an app's reference stores, and the key of each send proof, are masked too: a masker that must be told first is told them.
+    const app = recordFieldsOf({ app: record.app }).app;
+    if (app !== undefined) texts.push(...appWords(app));
   }
+  texts.push(...out.proofs.map(proof => proof.key));
   for (const [index, gap] of out.gaps.entries()) texts.push(gapRecord(gap, '', index).text ?? '');
   for (const op of out.registers) {
     if (op.register === 'approvals' && op.upsert !== undefined) texts.push(op.upsert.summary);
@@ -243,6 +294,10 @@ function textsToMask(out: TranslatorOutput, next: string, unreadable = false): s
 }
 
 export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
+  /** This reader's own entry: another translator's cursor means nothing to this one. */
+  const mine = <S extends { readonly reads?: string | undefined }>(entry: S | undefined): S | undefined =>
+    entry === undefined || entry.reads === undefined || entry.reads === deps.reads ? entry : undefined;
+  const reading = deps.reads === undefined ? {} : { reads: deps.reads };
   const limits = deps.limits ?? LANE_LIMITS;
   const lanes = createLanes({
     clock: deps.clock,
@@ -292,6 +347,11 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     }
   }
 
+  // Every tool id of this ferret is keyed by ONE salt that its checkpoint keeps; a checkpoint without one gets one now.
+  const salt = checkpoint.salt ?? (deps.mintSalt ?? ((): string => randomBytes(16).toString('hex')))();
+  checkpoint = { ...checkpoint, salt };
+  const correlate = deps.translator.toolIds === 'opaque' ? (id: string): string => id : correlationOf(salt);
+
   // Progress an input left without a row to carry it: saved once, after {@link CHECKPOINT_COALESCE_MS}, or by `flush`.
   let dirty = false;
   let flushTimer: Cancel | undefined;
@@ -330,17 +390,26 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     flushTimer ??= deps.clock.after(milliseconds(deps.checkpointEveryMs ?? CHECKPOINT_COALESCE_MS), () => void flush());
   };
 
-  const select = async (file: string, signal: AbortSignal): Promise<Result<void, IngestFailure>> => {
-    const current = Object.entries(checkpoint.sources)
+  /** The newest transcript entry: the file selected now. */
+  const selectedSource = () =>
+    Object.entries(checkpoint.sources)
       .filter(([name]) => isTranscriptKey(name))
-      .at(-1)?.[1].file;
-    if (current === file) return ok(undefined);
+      .at(-1)?.[1];
+  const select = async (file: string, signal: AbortSignal): Promise<Result<void, IngestFailure>> => {
+    const current = selectedSource();
+    if (current?.file === file && mine(current) !== undefined) return ok(undefined);
     const key = transcriptKey(file);
     const held = checkpoint.sources[key];
-    const selected = { ...(held ?? { offset: 0, cursor: '' }), file };
+    const selected = {
+      ...(held ?? { offset: 0, cursor: '' }),
+      ...(mine(held) === undefined ? { cursor: '' } : {}),
+      file,
+      ...reading,
+    };
     const next = withinBudget(
       {
         version: 1,
+        salt,
         selection: (checkpoint.selection ?? 0) + 1,
         transcriptOffset: selected.offset,
         sources: withSource(checkpoint.sources, key, selected),
@@ -376,13 +445,34 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     return ok(undefined);
   };
 
-  const shorten = (
-    record: UnifiedRecord,
-    via: RecordSourceKind,
-    file: string | undefined,
-    at: number,
-    cutFrom?: number,
-  ): UnifiedRecord => {
+  /**
+   * The row contract's place: a transcript row keeps the byte `offset` and `length` of its line (the translator knows them), with the
+   * file's `identity` beside them when it is 16 lowercase hex characters (anything else, `i:<dev:ino>` included, is no proof and is
+   * left out). A row from a pane or a protocol has no file, and a place that is not whole counts is dropped: the row is still a row.
+   */
+  const withPlace = (record: UnifiedRecord, identity: string | undefined, fromFile: boolean): UnifiedRecord => {
+    // The other fields are checked as the contract spells them (an app's csp over its cap is left off): one that does not fit is left out.
+    const { source: given, by, clipped, images, failed, app, sent: _forged, ...words } = record;
+    const rest: UnifiedRecord = { ...words, ...recordFieldsOf({ by, clipped, images, failed, app }) };
+    if (!fromFile || given === undefined) return rest;
+    const parsed = RecordSourceSchema.safeParse({
+      via: 'transcript',
+      ...(identity !== undefined && RECORD_IDENTITY.test(identity) ? { identity } : {}),
+      offset: given.offset,
+      length: given.length,
+    });
+    return parsed.success ? { ...rest, source: parsed.data } : rest;
+  };
+  /**
+   * The send proof on the stored row: the runtime alone sets it, from the proof of the same batch for this record. The key goes through
+   * the masks, and a key they CHANGE leaves the field off (a changed key must never match anything); so does one that does not fit.
+   */
+  const withSent = (record: UnifiedRecord, proof: SendProof | undefined): UnifiedRecord => {
+    if (proof === undefined || deps.masker.mask(proof.key) !== proof.key) return record;
+    const sent = RecordSentSchema.safeParse({ key: proof.key, via: proof.via });
+    return sent.success ? { ...record, sent: sent.data } : record;
+  };
+  const shorten = (record: UnifiedRecord, cutFrom?: number): UnifiedRecord => {
     const text = record.text;
     if (text === undefined || (cutFrom === undefined && bodyBytes(JSON.stringify(record)) <= BODY_KEEP_OVER))
       return record;
@@ -393,7 +483,8 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
         bodyBytes(JSON.stringify(record)) <= BODY_KEEP_OVER
           ? text
           : `${text.slice(0, KEEP_EDGE)}\n…\n${text.slice(-KEEP_EDGE)}`,
-      source: { via, ...(file === undefined ? {} : { file }), offset: at, length: cutFrom ?? text.length },
+      // The mark of a shortened text is its own: the whole length. Where the line sits is `source`, a different fact.
+      clipped: cutFrom ?? text.length,
     };
   };
   const entryOf = (record: UnifiedRecord): TailEntry => ({
@@ -403,6 +494,15 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     body: JSON.stringify(record),
     atMs: record.at === undefined ? deps.clock.nowMs() : epochMs(record.at),
     sourceOffset: checkpoint.transcriptOffset,
+    // The line's own place, for a search hit or a fork to find the row by.
+    ...(record.source === undefined
+      ? {}
+      : {
+          place: {
+            ...(record.source.identity === undefined ? {} : { identity: record.source.identity }),
+            start: record.source.offset,
+          },
+        }),
   });
 
   const translate = async (
@@ -412,25 +512,24 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     if (signal.aborted) return timedOut();
     const source = input.input;
     const via = source.source;
-    const file = source.source === 'transcript' ? source.file : undefined;
     const key = source.source === 'transcript' ? transcriptKey(source.file) : via;
     const held = checkpoint.sources[key];
     const identity =
       source.source === 'transcript'
         ? (source.identity ?? (source.lost?.why === 'source-unreadable' ? held?.identity : undefined))
         : undefined;
+    // What the tap that reads a protocol source keeps beside the cursor: the new one, or the one already saved.
+    const reader = source.source === 'protocol' ? (source.reader ?? held?.reader) : undefined;
     // A NEW transcript file has no cursor of its own: it is handed the previous file's, so its translator can see that
     // the file changed and say `source-rotated` (the entries keep insertion order, the newest file last).
-    const previous = Object.entries(checkpoint.sources)
-      .filter(([name]) => isTranscriptKey(name))
-      .at(-1)?.[1].cursor;
-    const cursor = input.cursor ?? held?.cursor ?? (source.source === 'transcript' ? previous : undefined);
+    const previous = mine(selectedSource())?.cursor;
+    const cursor = input.cursor ?? mine(held)?.cursor ?? (source.source === 'transcript' ? previous : undefined);
     if (cursor !== undefined && !(await prepared(deps.masker, cursorStrings(cursor) ?? [])))
       return err({ kind: 'masks-unavailable' });
     if (cursor !== undefined && !safeCursor(deps.masker, cursor))
       return err({ kind: 'translator', message: 'the translator cursor is unsafe' });
     let out: TranslatorOutput;
-    const lost = source.source === 'transcript' ? source.lost : undefined;
+    const lost = source.source === 'pane' ? undefined : source.lost;
     if (
       source.source === 'transcript' &&
       lost?.why === 'line-too-large' &&
@@ -450,7 +549,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
                   : [],
               // Missing bytes or an unreadable source invalidate the harness's turn context. The explicit gap replaces it;
               // a fresh translator cursor avoids reporting the same omission again on the next complete line.
-              cursor: '',
+              cursor: source.source === 'protocol' ? (cursor ?? '') : '',
               consumed: lost.why === 'source-unreadable' ? 0 : lost.bytes,
             }
           : deps.translator.translate({ ...input, cursor });
@@ -461,18 +560,31 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const end = start + out.consumed;
     if (!offsetSchema.safeParse(end).success || !offsetSchema.safeParse(out.consumed).success)
       return err({ kind: 'translator', message: 'the translator source progress is invalid' });
+    // The last line the offset now stands behind is saved WITH it. An input that took nothing keeps the proof only while it
+    // leaves the offset where it was, in the same file.
+    const lastLine: LineProof | undefined =
+      source.source !== 'transcript'
+        ? undefined
+        : out.consumed > 0
+          ? lineProof(source.bytes.subarray(0, out.consumed))
+          : end === held?.offset && held.identity === identity
+            ? held.proof
+            : undefined;
     // The envelope this input would save is judged BEFORE a row is written: a refusal after the rows would leave them stored with
     // no progress to match, and every later input of this file refused the same way.
     const next: Checkpoint = withinBudget(
       {
         version: 1,
+        salt,
         ...(checkpoint.selection === undefined ? {} : { selection: checkpoint.selection }),
         transcriptOffset: via === 'transcript' ? end : checkpoint.transcriptOffset,
         sources: withSource(checkpoint.sources, key, {
           offset: end,
           cursor: out.cursor,
           ...(identity === undefined ? {} : { identity }),
-          ...(source.source === 'transcript' ? { file: source.file } : {}),
+          ...(reader === undefined ? {} : { reader }),
+          ...(source.source === 'transcript' ? { file: source.file, ...reading } : {}),
+          ...(lastLine === undefined ? {} : { proof: lastLine }),
           ...(source.source === 'transcript' && lost?.why === 'line-too-large' && source.bytes.at(-1) !== 10
             ? { discarding: true }
             : {}),
@@ -517,8 +629,14 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const arrival = source.source === 'pane' ? source.at : instantFromEpochMs(deps.clock.nowMs());
     const changed = staged.apply(maskOps(deps.masker, out.registers), arrival);
     const anchor = JSON.stringify(
-      source.source === 'transcript' ? [key, identity ?? null, start] : [key, input.cursor ?? start],
+      source.source === 'transcript'
+        ? [key, identity ?? null, start]
+        : source.source === 'protocol' && source.incident !== undefined
+          ? [key, input.cursor ?? start, source.incident]
+          : [key, input.cursor ?? start],
     );
+    // The send proof of this batch, by the record it shows: one record has at most one proof.
+    const proofOf = new Map(out.proofs.map(proof => [proof.recordId, proof]));
     const masked = [
       ...out.gaps.map((gap, index) => {
         const record = gapRecord(gap, anchor, index);
@@ -529,10 +647,10 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       ...out.records,
     ].map(record =>
       shorten(
-        maskRecord(deps.masker, record),
-        via,
-        file,
-        start,
+        withSent(
+          maskRecord(deps.masker, withPlace(record, identity, source.source === 'transcript'), correlate),
+          proofOf.get(record.recordId),
+        ),
         record.text === undefined ? undefined : deps.masker.cutLength?.(record.text),
       ),
     );
@@ -558,7 +676,14 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       else duplicates += 1;
     }
     // No row to anchor the progress to: remember it and let it wait for company, instead of one transaction per input.
-    if (fresh.length === 0 && merged.length === 0 && (deps.checkpointEveryMs ?? CHECKPOINT_COALESCE_MS) > 0) {
+    // An input that asks to be durable is the exception: it is saved before it is answered.
+    const durable = source.source === 'protocol' && source.durable === true;
+    if (
+      !durable &&
+      fresh.length === 0 &&
+      merged.length === 0 &&
+      (deps.checkpointEveryMs ?? CHECKPOINT_COALESCE_MS) > 0
+    ) {
       // Nothing changed (the same look again, a repeat of the turn): there is nothing to save, so nothing is written.
       const unchanged = changed.length === 0 && withoutLookCount(next) === withoutLookCount(checkpoint);
       table = staged;
@@ -610,10 +735,10 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       const ran = await runTranslate(signal => select(file, signal));
       return ran.ok ? ran.value : err(ran.error);
     },
-    currentFile: () =>
-      Object.entries(checkpoint.sources)
-        .filter(([key]) => isTranscriptKey(key))
-        .at(-1)?.[1].file,
+    cursor: source => checkpoint.sources[source]?.cursor,
+    reader: source => checkpoint.sources[source]?.reader,
+    currentFile: () => selectedSource()?.file,
+    currentReads: () => selectedSource()?.reads,
     skipping: (file, identity) => {
       const held = checkpoint.sources[transcriptKey(file)];
       return held?.discarding === true && (identity === undefined || held.identity === identity);
@@ -623,6 +748,11 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       if (identity !== undefined && held?.identity !== identity) return 0;
       if (held !== undefined) return held.offset;
       return Object.keys(checkpoint.sources).some(isTranscriptKey) ? 0 : checkpoint.transcriptOffset;
+    },
+    proof: (file, identity) => {
+      const held = checkpoint.sources[transcriptKey(file)];
+      if (held === undefined || (identity !== undefined && held.identity !== identity)) return undefined;
+      return held.proof;
     },
     flush,
     run: (lane, task) => lanes.run(lane, task),

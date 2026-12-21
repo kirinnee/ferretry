@@ -5,7 +5,7 @@
  */
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { AskRef, BoardProjectId, LaneSet, TaskId } from '../../../contract/index.ts';
+import type { AskRef, BoardProjectId, TaskId } from '../../../contract/index.ts';
 import {
   ProjectNeedsIncomplete,
   ProjectNeedsReader,
@@ -13,7 +13,7 @@ import {
   type OwnerAsk,
   type ProjectNeedsPorts,
 } from '../../../daemon/lib/board/index.ts';
-import { OTHER_PROJECT, PROJECT, lanes } from './support.ts';
+import { OTHER_PROJECT, PROJECT } from './support.ts';
 
 /** An ask `ferret` raised: on that ferret's board, and a tap opens it there. */
 const raised = (id: string, ferret: string): OwnerAsk => ({ id, from: ferret, ferret });
@@ -42,8 +42,6 @@ class FakeBoard implements ProjectNeedsPorts {
 
   constructor(
     private readonly options: {
-      /** The project's own lane set; absent, it has none. */
-      readonly laneSet?: LaneSet;
       /** Per to-test lane: how many tasks wait there. */
       readonly waiting?: Readonly<Record<string, number>>;
       /** The one waiting task, for a project where exactly one waits. */
@@ -60,10 +58,6 @@ class FakeBoard implements ProjectNeedsPorts {
       readonly linksIncomplete?: boolean;
     } = {},
   ) {}
-
-  async laneSet(): Promise<LaneSet | null> {
-    return this.options.laneSet ?? null;
-  }
 
   async waitingIn(project: BoardProjectId, lanes: readonly string[]): Promise<Readonly<Record<string, number>>> {
     this.counted.push({ project, lanes });
@@ -104,51 +98,38 @@ class FakeBoard implements ProjectNeedsPorts {
 }
 
 describe('what waits on the owner in one project: the tasks', () => {
-  it('should count the tasks that wait in the to-test lanes, the lane set’s own and the Work lane Proving, and name the first lane that holds one', async () => {
-    // Arrange: 2 tasks wait in To test and 1 in Proving
-    const board = new FakeBoard({ laneSet: lanes(), waiting: { tested: 2, proving: 1 } });
+  it('should count the tasks that wait in the Work lane Proving, and name the first lane that holds one', async () => {
+    // Arrange: 3 tasks wait in Proving
+    const board = new FakeBoard({ waiting: { proving: 3 } });
     const subject = new ProjectNeedsReader(board);
 
     // Act
     const actual = await subject.read(PROJECT, false);
 
     // Assert: the to-test lanes alone are counted, in board order
-    should(actual.tasks).eql({ count: 3, lane: 'tested' });
-    should(board.counted).eql([{ project: PROJECT, lanes: ['tested', 'proving'] }]);
-  });
-
-  it('should read a to-test lane the counts do not name as holding no task', async () => {
-    // Arrange: Proving alone holds waiting tasks
-    const board = new FakeBoard({ laneSet: lanes(), waiting: { proving: 2 } });
-    const subject = new ProjectNeedsReader(board);
-
-    // Act
-    const actual = await subject.read(PROJECT, false);
-
-    // Assert: To test is not in the counts, and the first lane that holds one is Proving
-    should(actual.tasks).eql({ count: 2, lane: 'proving' });
+    should(actual.tasks).eql({ count: 3, lane: 'proving' });
+    should(board.counted).eql([{ project: PROJECT, lanes: ['proving'] }]);
   });
 
   it('should name the one task that waits, when exactly one does', async () => {
     // Arrange
-    const board = new FakeBoard({ laneSet: lanes(), waiting: { tested: 1 }, one: 'F7' });
+    const board = new FakeBoard({ waiting: { proving: 1 }, one: 'F7' });
     const subject = new ProjectNeedsReader(board);
 
     // Act
     const actual = await subject.read(PROJECT, false);
 
     // Assert: its id is looked for in the to-test lanes
-    should(actual.tasks).eql({ count: 1, only: 'F7', lane: 'tested' });
-    should(board.named).eql([{ project: PROJECT, lanes: ['tested', 'proving'] }]);
+    should(actual.tasks).eql({ count: 1, only: 'F7', lane: 'proving' });
+    should(board.named).eql([{ project: PROJECT, lanes: ['proving'] }]);
   });
 
   it.each([
     ['none', {}, { count: 0 }],
-    ['two in one lane', { tested: 2 }, { count: 2, lane: 'tested' }],
-    ['one in each lane', { tested: 1, proving: 1 }, { count: 2, lane: 'tested' }],
+    ['two in one lane', { proving: 2 }, { count: 2, lane: 'proving' }],
   ] as const)('should not look for the one task when %s wait', async (_, waiting, expected) => {
     // Arrange
-    const board = new FakeBoard({ laneSet: lanes(), waiting, one: 'F7' });
+    const board = new FakeBoard({ waiting, one: 'F7' });
     const subject = new ProjectNeedsReader(board);
 
     // Act
@@ -159,7 +140,7 @@ describe('what waits on the owner in one project: the tasks', () => {
     should(board.named).eql([]);
   });
 
-  it('should count what waits in Proving for a project that has no lane set of its own', async () => {
+  it('should count what waits in Proving', async () => {
     // Arrange: the lane source has no set for this project
     const board = new FakeBoard({ waiting: { proving: 1 }, one: 'F9' });
     const subject = new ProjectNeedsReader(board);
@@ -174,28 +155,28 @@ describe('what waits on the owner in one project: the tasks', () => {
 
   it('should answer for the project asked, reading each count there', async () => {
     // Arrange
-    const board = new FakeBoard({ laneSet: lanes(OTHER_PROJECT), waiting: { tested: 2 } });
+    const board = new FakeBoard({ waiting: { proving: 2 } });
     const subject = new ProjectNeedsReader(board);
 
     // Act
     const actual = await subject.read(OTHER_PROJECT, true);
 
     // Assert: the whole answer, with no ask on the project's boards
-    should(actual).eql({ projectId: OTHER_PROJECT, tasks: { count: 2, lane: 'tested' }, asks: { count: 0 } });
-    should(board.counted).eql([{ project: OTHER_PROJECT, lanes: ['tested', 'proving'] }]);
+    should(actual).eql({ projectId: OTHER_PROJECT, tasks: { count: 2, lane: 'proving' }, asks: { count: 0 } });
+    should(board.counted).eql([{ project: OTHER_PROJECT, lanes: ['proving'] }]);
     should(board.askedFor).eql([OTHER_PROJECT]);
   });
 
   it('should leave the asks out, and say so with null, when the caller may not read them', async () => {
     // Arrange: the project has an ask, and two tasks wait
-    const board = new FakeBoard({ laneSet: lanes(), waiting: { tested: 2 }, asks: [raised('A1', 'lead')] });
+    const board = new FakeBoard({ waiting: { proving: 2 }, asks: [raised('A1', 'lead')] });
     const subject = new ProjectNeedsReader(board);
 
     // Act
     const actual = await subject.read(PROJECT, false);
 
     // Assert: the tasks are still counted, and Asks is never opened: null is left out, not none
-    should(actual).eql({ projectId: PROJECT, tasks: { count: 2, lane: 'tested' }, asks: null });
+    should(actual).eql({ projectId: PROJECT, tasks: { count: 2, lane: 'proving' }, asks: null });
     should(board.askedFor).eql([]);
     should(board.linked).eql([]);
   });
@@ -219,8 +200,7 @@ describe('what waits on the owner in one project: the asks', () => {
   it('should not count an ask a counted task stands for, and still count one whose task is elsewhere', async () => {
     // Arrange: F1 is the one task that waits, and carries A1 and A4; F2 (A2's) is still in Todo; A3 was raised by no ferret
     const board = new FakeBoard({
-      laneSet: lanes(),
-      waiting: { tested: 1 },
+      waiting: { proving: 1 },
       one: 'F1',
       standing: ['F1'],
       asks: [raised('A1', 'lead'), raised('A2', 'helper'), unraised('A3', 'clerk'), raised('A4', 'clerk')],
@@ -232,16 +212,15 @@ describe('what waits on the owner in one project: the asks', () => {
     const actual = await subject.read(PROJECT, true);
 
     // Assert: A2 and A3 wait on the owner; A1 and A4 stand for F1. The linked tasks are matched once each.
-    should(actual.tasks).eql({ count: 1, only: 'F1', lane: 'tested' });
+    should(actual.tasks).eql({ count: 1, only: 'F1', lane: 'proving' });
     should(actual.asks).eql({ count: 2 });
-    should(board.matched).eql([{ project: PROJECT, lanes: ['tested', 'proving'], ids: ['F1', 'F2', 'F3'] }]);
+    should(board.matched).eql([{ project: PROJECT, lanes: ['proving'], ids: ['F1', 'F2', 'F3'] }]);
   });
 
   it('should count no ask when each stands for a counted task', async () => {
     // Arrange: A1 and A2 both stand for F1, the one task that waits
     const board = new FakeBoard({
-      laneSet: lanes(),
-      waiting: { tested: 1 },
+      waiting: { proving: 1 },
       one: 'F1',
       standing: ['F1'],
       asks: [raised('A1', 'lead'), raised('A2', 'helper')],
@@ -254,7 +233,7 @@ describe('what waits on the owner in one project: the asks', () => {
 
     // Assert: the task they share is asked about once
     should(actual.asks).eql({ count: 0 });
-    should(board.matched).eql([{ project: PROJECT, lanes: ['tested', 'proving'], ids: ['F1'] }]);
+    should(board.matched).eql([{ project: PROJECT, lanes: ['proving'], ids: ['F1'] }]);
   });
 
   it('should let asks no task can carry stand alone, asking no link and no lane', async () => {
@@ -274,8 +253,7 @@ describe('what waits on the owner in one project: the asks', () => {
   it('should name, as the one ask, the ferret a tap opens it on', async () => {
     // Arrange: A1 stands for the one waiting task; A3, the Warden's about clerk, is the only ask left
     const board = new FakeBoard({
-      laneSet: lanes(),
-      waiting: { tested: 1 },
+      waiting: { proving: 1 },
       one: 'F1',
       standing: ['F1'],
       asks: [raised('A1', 'lead'), unraised('A3', 'clerk')],
@@ -309,8 +287,7 @@ describe('a read that cannot be complete', () => {
   it('should fail, never giving a partial total, when the owner’s asks cannot be read: the reason says why', async () => {
     // Arrange: Asks throws, though the tasks were counted
     const board = new FakeBoard({
-      laneSet: lanes(),
-      waiting: { tested: 2 },
+      waiting: { proving: 2 },
       asks: [raised('A1', 'lead')],
       asksFail: new Error('Asks is down'),
     });
@@ -343,8 +320,7 @@ describe('a read that cannot be complete', () => {
   it('should fail, never giving a partial total, when the link between the asks and their tasks was not read in full', async () => {
     // Arrange: A1 is linked to the one waiting task, but the link read is incomplete
     const board = new FakeBoard({
-      laneSet: lanes(),
-      waiting: { tested: 1 },
+      waiting: { proving: 1 },
       one: 'F1',
       standing: ['F1'],
       asks: [raised('A1', 'lead')],

@@ -76,6 +76,7 @@ describe('merge consent, wired', () => {
   test('passed but on no topic: the owner is asked, after the wait, with a deadline armed', async () => {
     const card = {
       id: 'F1',
+      work: { kind: 'make', stage: 'work' },
       links: { prs: [{ url: 'https://github.com/acme/app/pull/12', mergedAt: null }] },
       effectiveTopic: null,
       owner: 'lead-1',
@@ -84,7 +85,10 @@ describe('merge consent, wired', () => {
     };
     const world = boot({
       board: () =>
-        ({ card: async () => card, mergeGate: async () => ({ unit: [{ id: 'F1' }], unreadable: [] }) }) as never,
+        ({
+          card: async () => card,
+          mergeGate: async () => ({ unit: [{ id: 'F1' }], linking: [{ id: 'F1' }], unreadable: [] }),
+        }) as never,
       loops: () => ({ judgePassed: async () => true }) as never,
     });
     const verdict = await mergeWiring(world.ports).consent.decide(TARGET);

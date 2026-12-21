@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { mount, type Mounted } from '@ferretry/app/testing';
+import { WORK_LANES } from '../../../contract/index.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
 import { NO_BOARD_FILTERS } from '../../../app/lib/board-model.ts';
 import { ferretNamer } from '../../../app/lib/board-present.ts';
@@ -7,7 +8,7 @@ import { taskPlaces } from '../../../app/lib/board-view.ts';
 import { TableView } from '../../../app/views/board-table.tsx';
 import { type BoardTaskEnv, DependenciesView, KanbanView, TreeView } from '../../../app/views/board-views.tsx';
 import { BoardDetail } from '../../../app/views/detail/board-detail.tsx';
-import { boardModelOf, boardTask, fakeEnvironment, fakePort, flush, laneSetFor, laptop } from './board-support.ts';
+import { boardModelOf, boardTask, fakeEnvironment, fakePort, flush, laptop } from './board-support.ts';
 
 /**
  * A CARD HAS NO OWNER BUTTONS; THE AGENDA ASKS (owner rule, !A707). The board list, the card tile and the card page
@@ -21,9 +22,9 @@ const NOW = Date.parse('2026-08-01T10:04:00.000Z');
 const OWNER_ACTION =
   /\b(done|not good|send back|reopen|accept|try it|good|looks good|approve|ok to build|close|drop|block|reject|verdict)\b/iu;
 
-const laneIds = laneSetFor().lanes.map(lane => lane.id);
-const cards = laneIds.map(laneId =>
-  boardTask(`F${laneIds.indexOf(laneId) + 1}`, { laneId, title: `Card in ${laneId}` }),
+const laneIds = WORK_LANES.map(lane => lane.id);
+const cards = laneIds.map((laneId, index) =>
+  boardTask(`F${index + 1}`, { laneId, lane: laneId, title: `Card in ${laneId}` }),
 );
 
 const controlName = (control: Element): string =>
@@ -51,8 +52,8 @@ const envOf = (model: Awaited<ReturnType<typeof boardModelOf>>): BoardTaskEnv =>
 });
 
 describe('a card shows no owner buttons', () => {
-  it('has a card in every lane of the set, the To test and Merged lanes among them', () => {
-    expect(laneIds).toEqual(expect.arrayContaining(['merged', 'released', 'tested', 'closed']));
+  it('has a card in every Work lane, Built and Proving among them', () => {
+    expect(laneIds).toEqual(expect.arrayContaining(['built', 'proving', 'done', 'parked']));
     expect(cards.length).toBe(laneIds.length);
   });
 
@@ -87,10 +88,7 @@ describe('a card shows no owner buttons', () => {
 
   it('the card page draws none for a card in any lane', async () => {
     for (const card of cards) {
-      const store = new DaemonBoardStore(
-        fakePort({ card: async () => ({ card, laneSet: laneSetFor() }) }),
-        fakeEnvironment(),
-      );
+      const store = new DaemonBoardStore(fakePort({ card: async () => ({ card }) }), fakeEnvironment());
       view = await mount(
         <BoardDetail
           machine={{ connection: laptop, name: 'Laptop' }}

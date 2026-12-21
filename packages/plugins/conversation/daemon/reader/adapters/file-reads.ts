@@ -2,24 +2,15 @@ import type { FerretId, HarnessTranscriptBytes, TranscriptFormatId } from '@ferr
 import type {
   MessageRowReadResult,
   MessageRowSource,
-  SessionTranscriptPages,
   SessionTranscriptSearch,
   SessionTranscriptTail,
-  TranscriptPageResult,
   TranscriptSearchReadResult,
   TranscriptTailResult,
 } from '../lib/reads.ts';
 import { ConversationDigestError } from '../lib/session/digest.ts';
 import { ConversationIndex } from '../lib/session/conversation-index.ts';
 import type { TranscriptImageLocator, TranscriptImageTarget } from '../lib/session/image-reader.ts';
-import {
-  lastBoundary,
-  pageEnd,
-  readTranscriptForward,
-  readTranscriptPage,
-  tailEnd,
-  tailPage,
-} from '../lib/session/log-page.ts';
+
 import { searchTranscriptRecords } from '../lib/session/log-search.ts';
 import { readTranscriptTail, tailTranscriptEvents } from '../lib/session/reader.ts';
 import { TranscriptTailCache } from '../lib/session/tail-cache.ts';
@@ -43,10 +34,7 @@ type OpenedTranscript = HarnessTranscriptBytes | undefined | 'unsupported';
 export type TranscriptOpener = (ferret: FerretId) => Promise<OpenedTranscript>;
 
 /** What each read falls back to when the harness offers no bytes: the entries reads (one port per read). */
-export type EntriesFallback = SessionTranscriptTail &
-  SessionTranscriptPages &
-  SessionTranscriptSearch &
-  MessageRowSource;
+export type EntriesFallback = SessionTranscriptTail & SessionTranscriptSearch & MessageRowSource;
 
 /**
  * How long a held handle stays proved to be the ferret's transcript without asking the harness again. The harness's
@@ -79,20 +67,14 @@ type Located =
 
 /**
  * A ferret's transcript read from the harness's own raw bytes: v4's reader composition (`fyd.ts`: location, tail,
- * pages, search, addressable messages, image location) keyed by ferret and over {@link HarnessBytesRuntime}.
+ * search, addressable messages, image location) keyed by ferret and over {@link HarnessBytesRuntime}.
  *
  * It holds RAW bytes, and its answers are RAW events and rows: every one goes through `reads.ts`'s read-scoped
  * redactor before it leaves (the masking point is unchanged from v4). Nothing here names a path; a transcript is
- * known by the harness's opaque token, and a replaced file has a new token, which is what makes older pages
- * (`log_cursor_stale`) and message cursors stale.
+ * known by the harness's opaque token, and a replaced file has a new token, which makes message cursors stale.
  */
 export class FileTranscriptReads
-  implements
-    SessionTranscriptTail,
-    SessionTranscriptPages,
-    SessionTranscriptSearch,
-    MessageRowSource,
-    TranscriptImageLocator
+  implements SessionTranscriptTail, SessionTranscriptSearch, MessageRowSource, TranscriptImageLocator
 {
   readonly runtime = new HarnessBytesRuntime();
   /**
@@ -255,7 +237,7 @@ export class FileTranscriptReads
       const tail = await readTranscriptTail(where.source, where.token, ferret, limit, DEFAULT_MAX_STEP_BYTES).catch(
         () => undefined,
       );
-      return tail === undefined ? { kind: 'unreadable' } : { kind: 'read', ...tail };
+      return tail === undefined ? { kind: 'unreadable' } : { kind: 'read', ...tail, file: where.token };
     }
     return await this.#tail(ferret, where, limit);
   }
@@ -275,7 +257,9 @@ export class FileTranscriptReads
     const events = await this.#tails.tail(ferret, where.token, limit, fingerprint, async () => await read());
     if (events === undefined) return { kind: 'unreadable' };
     const conversation = await this.#conversation(ferret, where);
-    return conversation === undefined ? { kind: 'read', events } : { kind: 'read', events, conversation };
+    return conversation === undefined
+      ? { kind: 'read', events, file: where.token }
+      : { kind: 'read', events, conversation, file: where.token };
   }
 
   /**
@@ -293,51 +277,6 @@ export class FileTranscriptReads
     // A header not yet whole is asked again next time; a whole one is remembered under the file's token.
     if (id !== undefined) this.#conversations.set(ferret, { token: where.token, id });
     return id;
-  }
-
-  async page(
-    ferret: string,
-    query: { readonly before?: number; readonly from?: number; readonly limit: number },
-  ): Promise<TranscriptPageResult> {
-    const where = await this.#located(ferret);
-    if (where.kind === 'unsupported') return await (this.fallback as EntriesFallback).page(ferret, query);
-    if (where.kind !== 'found') return where;
-    const bytes = (offset: number, length: number) => where.handle.read(offset, length);
-    if (query.before === undefined && query.from !== undefined) {
-      // FORWARD: a cursor past the end of this file names a place in another one.
-      if (query.from > where.size) return { kind: 'stale' };
-      const forward = await readTranscriptForward(where.source, where.token, ferret, query.from, query.limit).catch(
-        () => undefined,
-      );
-      // A file replaced or truncated under the read is a different file than the cursor came from.
-      if (forward === undefined) return { kind: 'stale' };
-      return { kind: 'read', ...forward, file: where.token };
-    }
-    if (query.before === undefined) {
-      // `size` was taken before the tail is read, so every whole record below its last line feed is in what follows.
-      const tail = await this.#tail(ferret, where, query.limit);
-      if (tail.kind !== 'read') return tail;
-      const page = tailPage(tail.events, query.limit, where.size);
-      if (page !== undefined) {
-        // `end` comes from what the tail SERVED, not from `where.size`: the tail read came after that size was taken.
-        const end = await tailEnd(bytes, page.events, where.size).catch(() => undefined);
-        // An `end` that cannot be found is never replaced by a guess: the page start would serve the tail again.
-        if (end === undefined) return { kind: 'unreadable' };
-        return { kind: 'read', ...page, end, file: where.token };
-      }
-    }
-    const before = Math.min(query.before ?? where.size, where.size);
-    const range = { from: query.from ?? 0, before, limit: query.limit };
-    const page = await readTranscriptPage(where.source, where.token, ferret, range).catch(() => undefined);
-    if (page === undefined) return { kind: 'unreadable' };
-    const ended = async (): Promise<number> => {
-      const floor = query.before === undefined ? await lastBoundary(bytes, page.start, where.size) : page.start;
-      return await pageEnd(bytes, page.events, floor, where.size);
-    };
-    // A read that fails with events in hand is unreadable: falling back to the page start would serve them again.
-    const end = await ended().catch(() => undefined);
-    if (end === undefined) return { kind: 'unreadable' };
-    return { kind: 'read', ...page, end, file: where.token };
   }
 
   // read-scoped: none — returns raw events to the reads service, which masks every snippet through the read-scoped redactor

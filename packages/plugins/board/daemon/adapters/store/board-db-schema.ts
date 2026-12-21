@@ -2,9 +2,9 @@ import { TASK_SEARCH_SCHEMA } from './task-search-schema.ts';
 
 /**
  * The board's own tables, built once in an empty file beside the standard `requests` / `outbox` / `changes` tables the
- * worker-db gives every store (PLAN §2.2, §6, §7, §13c). The schema is an append-only list: later PRs append their
- * CREATE TABLE / CREATE INDEX statements (kernel CORE-9a runs only the new tail); never edit or reorder an existing
- * statement.
+ * worker-db gives every store (PLAN §2.2, §6, §7, §13c). The schema is a list of CREATE TABLE / CREATE INDEX
+ * statements (kernel CORE-9a). 5.0 keeps no migrations: the list may change between releases, and a file built from an
+ * older list is refused as damaged (`StoreDamagedError`, left untouched) and the board store is wiped.
  *
  * - `tasks` holds the card MINUS its history (`body` is the rest as JSON) and the columns a read filters or orders by.
  *   `idk` is the id padded so that text order is board order (`F2` before `F10`); `ord_key` is `order`, with the
@@ -23,21 +23,6 @@ import { TASK_SEARCH_SCHEMA } from './task-search-schema.ts';
  *   claimed) and the waits a ferret released on purpose (`undepended`, `ref` = the blocker's id): everything another
  *   card is looked up BY, and three of the card's own facts.
  */
-/**
- * The snooze deadline of a card snoozed in the lane it is stored in, and not a Work task (those are never parked by a snooze):
- * the key of `tasks_snoozed`. Frozen text, like any statement of the schema, and written ONCE: the read in
- * `snoozed-lanes.ts` repeats it (and the filter below) so SQLite can prove the index holds what the read asks for.
- * A body that is not JSON (a damaged row, which the board quarantines and never serves) yields NULL: `json_extract` throws on
- * it, and an index expression that throws would refuse the row's insert, or the index's own build over a file that holds one.
- */
-export const SNOOZED_UNTIL_SQL = `(CASE WHEN NOT json_valid(body) THEN NULL WHEN json_extract(body, '$.snoozed.laneId') = lane AND json_extract(body, '$.work') IS NULL THEN json_extract(body, '$.snoozed.until') END)`;
-
-/** The cards `tasks_snoozed` holds: public, live, not closed, with a snooze that names their lane. */
-export const SNOOZED_FILTER_SQL = `${SNOOZED_UNTIL_SQL} IS NOT NULL AND visibility = 'public' AND archived_at IS NULL AND dropped = 0 AND (category IS NULL OR category <> 'closed')`;
-
-/** The cards `tasks_dropped` holds: public, live, dropped. A dropped card reads as Done wherever it is stored (written once; the read repeats it). */
-export const DROPPED_FILTER_SQL = "visibility = 'public' AND archived_at IS NULL AND dropped = 1";
-
 /**
  * The ask id inside a task's `topic` key (`<ferret>/<ask id>`): the text after the LAST `/`. Ask ids are unique on a machine, so the
  * id alone names the topic whichever ferret wrote it. Frozen text like any statement of the schema; the read in `topic-activity.ts`
@@ -98,18 +83,6 @@ export const BOARD_DB_SCHEMA: readonly string[] = [
   'CREATE INDEX tasks_topic ON tasks (topic) WHERE topic IS NOT NULL',
   // Work wiring E1 (appended): a spec's TEXT, one row per task, so a page of tasks never reads it (the row holds its summary).
   'CREATE TABLE work_specs (task_id TEXT PRIMARY KEY, version INTEGER NOT NULL, markdown TEXT NOT NULL) WITHOUT ROWID',
-  // Work lanes (appended): the lane headers' Parked count. An index of only the SNOOZED cards (a snooze that names the lane
-  // the card is stored in, not a Work task), per project and stored lane, keyed by an expression over the body, so a task
-  // stored before it needs no backfill and nothing is written. The filtered columns are trailing keys on purpose: SQLite
-  // calls an index covering only when every column the read names is in it (as at `tasks_lane_count`), so the read never
-  // fetches a row and never walks the open set.
-  `CREATE INDEX tasks_snoozed ON tasks (project, lane, ${SNOOZED_UNTIL_SQL}, visibility, dropped, archived_at, category)
-     WHERE ${SNOOZED_FILTER_SQL}`,
-  // Work lanes (appended): the lane headers' Done count while dropped tasks are shown. `tasks_lane_count` is partial on
-  // `dropped = 0`, so it cannot serve this; this index holds only the DROPPED cards, per project and stored lane, with the
-  // filtered columns as trailing keys so the read is covering (as at `tasks_lane_count`). No backfill, nothing written.
-  `CREATE INDEX tasks_dropped ON tasks (project, lane, visibility, dropped, archived_at)
-     WHERE ${DROPPED_FILTER_SQL}`,
   // Work wiring E22 (appended): the full-text index of tasks and the triggers that keep it current (a file that already holds tasks is filled by a background job, never here).
   ...TASK_SEARCH_SCHEMA,
   // Work wiring E5 (appended): the Work tasks a ferret is assigned, ARCHIVED ones included. A ferret keeps its slot until it

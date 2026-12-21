@@ -843,7 +843,25 @@ describe('StatePort: records() and tail() check each line on its own', () => {
   });
 });
 
-describe('SS pathOf: the absolute path of an own declared opaque file only', () => {
+describe('SS pathOf: the absolute path of an own declared opaque or append-only record file only', () => {
+  test('only a jsonl file that marked itself for an outside reader has its path named; nothing is opened or made', () => {
+    const marked = defineState({
+      name: 'followed',
+      path: 'followed.jsonl',
+      store: 'jsonl',
+      format: 1,
+      outsideReader: 'tail',
+    });
+    const json = defineState({ name: 'doc', path: 'doc.json', store: 'json', format: 1, outsideReader: 'tail' });
+    const secret = defineState({ name: 'key', path: 'k.bin', store: 'secret', format: 1, outsideReader: 'tail' });
+    const { port, path, fs } = memoryStore({ files: [logFile, marked, json, secret] });
+    expect(port.pathOf(marked)).toBe(path('followed.jsonl'));
+    expect(fs.snapshot().has(path('followed.jsonl'))).toBe(false);
+    for (const other of [logFile, json, secret]) expect(() => port.pathOf(other)).toThrow(TypeError);
+    // The mark is the declaration's: a copy that adds it to a file declared without it gets nothing.
+    expect(() => port.pathOf({ ...logFile, outsideReader: 'tail' })).toThrow(TypeError);
+  });
+
   test('an opaque file gets its path under the plugin’s state folder; any other store or an undeclared file throws', () => {
     const { port, path } = memoryStore();
     expect(port.pathOf(blobFile)).toBe(path('blob.bin'));

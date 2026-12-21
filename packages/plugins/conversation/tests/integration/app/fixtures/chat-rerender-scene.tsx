@@ -1,6 +1,6 @@
 /**
  * The browser entry for "new messages reset what I was doing": the REAL `Transcript` fed by the REAL
- * `transcriptEntriesFromLog`, over a log whose window SLIDES — the newest `WINDOW` records of the session,
+ * `conversationEntries`, over a log whose window SLIDES — the newest `WINDOW` records of the session,
  * as the daemon's 200-tail does — so every appended message pushes the oldest one off the top.
  *
  * The session holds one assistant message with an interactive `html` block (a tab strip whose choice
@@ -13,7 +13,9 @@
 import { ReferenceSurfaceProvider } from '@ferretry/app';
 import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { transcriptEntriesFromLog } from '../../../../app/chat/chat-refresh.ts';
+import { conversationEntries, type ChatLogRow } from '../../../../app/chat/conversation-rows.ts';
+import { logRow } from '../../../support/chat-log-rows.ts';
+import { InstantSchema } from '@ferretry/std';
 import { chatReferenceSurface } from '../../../../app/chat/reference-surface.ts';
 import { Transcript } from '../../../../app/chat/transcript.tsx';
 
@@ -43,12 +45,15 @@ const NOW = Date.UTC(2026, 9, 29, 12, 0, 0);
 const clockAt = (second: number): string =>
   `10:${String(Math.floor(second / 60)).padStart(2, '0')}:${String(second % 60).padStart(2, '0')}`;
 
-const record = (second: number, role: string, lines: readonly string[]): string =>
-  [`[${clockAt(second)}] ${role}/message: ${lines[0] ?? ''}`, ...lines.slice(1).map(line => `    ${line}`)].join('\n');
+const record = (second: number, role: string, lines: readonly string[]): ChatLogRow =>
+  logRow(second + 1, role === 'user' ? 'user' : 'assistant-text', lines.join('\n'), {
+    at: InstantSchema.parse(new Date(NOW).toISOString().slice(0, 11) + clockAt(second) + '.000Z'),
+  });
 
-const toolCall = (second: number, name: string, input: string): string =>
-  `[${clockAt(second)}] assistant/tool-call: ${name}(${input})`;
-const toolResult = (second: number): string => `[${clockAt(second)}] tool/tool-result: ok`;
+const toolCall = (second: number, name: string, input: string): ChatLogRow =>
+  logRow(second + 1, 'tool-call', input, { tool: { name, id: `call:${second}` } });
+const toolResult = (second: number): ChatLogRow =>
+  logRow(second + 1, 'tool-result', 'ok', { tool: { name: '', id: `call:${second - 1}` } });
 
 const AGENDA_PAGE = [
   '<style>',
@@ -80,8 +85,8 @@ const AGENDA_MESSAGE = [
 ];
 
 /** The session as it would read with no window at all: `total` records, the interesting ones in the middle. */
-const fullLog = (total: number): readonly string[] => {
-  const records: string[] = [];
+const fullLog = (total: number): readonly ChatLogRow[] => {
+  const records: ChatLogRow[] = [];
   for (let second = 0; second < total; second++) {
     if (second === 8) records.push(record(second, 'assistant', AGENDA_MESSAGE));
     else if (second === 10) records.push(toolCall(second, 'Read', '{"path":"itinerary.md"}'));
@@ -95,17 +100,14 @@ const fullLog = (total: number): readonly string[] => {
 };
 
 /** What the daemon's `logs()` returns: the newest `WINDOW` records. */
-const windowAt = (total: number): string =>
-  fullLog(total)
-    .slice(Math.max(0, total - WINDOW))
-    .join('\n');
+const windowAt = (total: number): readonly ChatLogRow[] => fullLog(total).slice(Math.max(0, total - WINDOW));
 
 function Scene() {
   const [total, setTotal] = useState(INITIAL_TOTAL);
   useEffect(() => {
     window.__appendMessages = (count: number) => setTotal(current => current + count);
   }, []);
-  const entries = useMemo(() => transcriptEntriesFromLog(windowAt(total), NOW), [total]);
+  const entries = useMemo(() => conversationEntries(windowAt(total)), [total]);
   return (
     <div className="scene-chat">
       <ReferenceSurfaceProvider surface={surface}>

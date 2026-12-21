@@ -3,6 +3,7 @@
  * panel reads what the ferret is stopped on through the prompt route, draws its card for a recorded request, answers
  * through the existing POST, and draws nothing for a ferret that is stopped on nothing. Fixed fake data only.
  */
+import { harnessPromptCardsOf } from '@ferretry/app';
 import { interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import { FerretsChanged } from '@ferretry/core-ferrets/contract';
 import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
@@ -300,5 +301,61 @@ describe('what Ferrets records', () => {
     await view?.unmount();
     const dialog = await draw(client, 'harness-dialog');
     expect(dialog.querySelector(`[data-harness-dialog="${DIALOG.id}"]`)).not.toBeNull();
+  });
+});
+
+describe('the report that a harness card is shown (what the chat’s asks surfaces read)', () => {
+  const shownFor = (): readonly string[] => harnessPromptCardsOf(FERRET).map(card => `${card.kind}/${card.prompt}`);
+
+  it('is on for exactly as long as the permission card is drawn, then off when the ferret has moved on', async () => {
+    const client = daemon([{ turnState: 'needs-input', permissionRequest: PERMISSION }, { turnState: 'working' }]);
+    await draw(client, 'permission-request');
+    expect(shownFor()).toEqual([`permission/${ID}`]);
+
+    await interact(() => client.wake());
+    await settle();
+
+    expect(shownFor()).toEqual([]);
+  });
+
+  it('is on for the dialog card, under the dialog kind, and off once the panel leaves', async () => {
+    await draw(daemon([{ turnState: 'needs-input', dialog: DIALOG }]), 'harness-dialog');
+    expect(shownFor()).toEqual([`dialog/${DIALOG.id}`]);
+
+    await view?.unmount();
+    view = null;
+
+    expect(shownFor()).toEqual([]);
+  });
+
+  it('follows the prompt: a second dialog of the ferret replaces the first one’s report, never adds to it', async () => {
+    const next = { ...DIALOG, id: 'fedcba9876543210' };
+    const client = daemon([
+      { turnState: 'needs-input', dialog: DIALOG },
+      { turnState: 'needs-input', dialog: next },
+    ]);
+    await draw(client, 'harness-dialog');
+    expect(shownFor()).toEqual([`dialog/${DIALOG.id}`]);
+
+    await interact(() => client.wake());
+    await settle();
+
+    expect(shownFor()).toEqual(['dialog/fedcba9876543210']);
+  });
+
+  it('is never on when the prompt read failed or says nothing is asked: no card is drawn, so none is reported', async () => {
+    await draw(daemon([new Error('refused')]), 'permission-request');
+    expect(shownFor()).toEqual([]);
+    await view?.unmount();
+    view = null;
+
+    await draw(daemon([{ turnState: 'needs-input', permissionRequest: { id: 'nope' } }]), 'harness-dialog');
+    expect(shownFor()).toEqual([]);
+  });
+
+  it('is on for the card that is drawn only: a dialog on the pane says nothing for the permission kind', async () => {
+    await draw(daemon([{ turnState: 'needs-input', dialog: DIALOG }]), 'permission-request');
+
+    expect(shownFor()).toEqual([]);
   });
 });
