@@ -6,7 +6,9 @@ const probe = (versions: string[]) => {
   const waiting: (() => void)[] = [];
   return {
     calls: () => calls,
-    release: () => waiting.splice(0).forEach(go => go()),
+    release: () => {
+      for (const go of waiting.splice(0)) go();
+    },
     discover: async (_key: string) => {
       calls += 1;
       const version = versions[Math.min(calls, versions.length) - 1];
@@ -54,6 +56,27 @@ describe('the harness version reader', () => {
     expect(await launch).toBe('2.0.0');
     expect(await read('claude-code')).toBe('2.0.0');
     expect(p.calls()).toBe(2);
+  });
+
+  test('a probe that FAILED is asked again after the minute, not kept for good', async () => {
+    let calls = 0;
+    let now = 0;
+    const read = harnessVersionReader({
+      discover: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error('timeout');
+        return { found: true, version: '1.2.3' };
+      },
+      nowMs: () => now,
+      ttlMs: 60_000,
+    });
+    expect(await read('claude-code')).toBeUndefined();
+    now = 30_000;
+    expect(await read('claude-code')).toBeUndefined();
+    expect(calls).toBe(1);
+    now = 61_000;
+    expect(await read('claude-code')).toBe('1.2.3');
+    expect(calls).toBe(2);
   });
 
   test('a harness that cannot be read answers nothing, and a failing probe does too', async () => {
