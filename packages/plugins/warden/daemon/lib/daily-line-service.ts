@@ -1,5 +1,5 @@
 import type { Outage } from '../../contract/outages.ts';
-import { dailyLine, dailyLineRef, previousDay } from './daily-line.ts';
+import { dailyLine, dailyLineRef, previousDay, type WeeklyReading } from './daily-line.ts';
 import type { MachineKeyedPort } from './machine-notices.ts';
 import type { WardenAction } from './protocol.ts';
 
@@ -7,6 +7,8 @@ export interface DailyLinePorts {
   nowMs(): number;
   actions(): Promise<readonly WardenAction[]>;
   outages(): Promise<readonly Outage[]>;
+  /** Every login's weekly reading now (an unreadable Logins is `[]`: nothing is named, and the line is still said). */
+  weekly(): Promise<readonly WeeklyReading[]>;
   notices: MachineKeyedPort;
   /** Whether the feature is still armed: asked right before the one write, so nothing new is written once disarming starts. */
   armed(): boolean;
@@ -28,6 +30,7 @@ export class DailyLineService {
       ...day,
       actions: await this.ports.actions(),
       outages: await this.ports.outages(),
+      weekly: await this.ports.weekly().catch(() => []),
       nowMs: now,
     });
     if (line === undefined || previousDay(this.ports.nowMs()).day !== day.day || !this.ports.armed()) return 'nothing';

@@ -9,6 +9,7 @@
 import type { Outage } from '../../contract/outages.ts';
 import type { WardenAction, WardenActionKind } from './protocol.ts';
 import { downMsBetween, OUTAGES_KEPT } from './outage.ts';
+import type { FleetCredentialView } from './foreign-pack.ts';
 import type { MachineRaise } from './machine-notices.ts';
 
 const OWNER_ZONE = 'America/Los_Angeles';
@@ -64,12 +65,63 @@ export function shortSpan(ms: number, floored = false): string {
   return rest === 0 ? `${Math.floor(minutes / 60)} h` : `${Math.floor(minutes / 60)} h ${rest} min`;
 }
 
+/** A login's weekly reading as the line needs it: how much of the week is used, and when that was read. */
+export interface WeeklyReading {
+  readonly login: string;
+  readonly usedPercent: number | undefined;
+  /** An instant (ms) the reading was taken; absent: unknown. */
+  readonly readAtMs: number | undefined;
+}
+
+/** A login is named above this share of its week used (design: limits, case 7). */
+const WEEKLY_NAMED_ABOVE_PERCENT = 80;
+/**
+ * How old a reading may be and still be said. Idle logins are read every 15 minutes, so two hours is a reading that is
+ * still the login's own; older, missing or in the future is UNKNOWN, and an unknown number is never said.
+ */
+const WEEKLY_READING_MAX_AGE_MS = 2 * 3_600_000;
+
+/** The weekly readings of the logins as Logins lists them: the week's used share and when it was read (the weekly window's own stamp, else the row's). */
+export function weeklyReadings(rows: readonly Pick<FleetCredentialView, 'id' | 'usage'>[]): readonly WeeklyReading[] {
+  return rows.map(row => {
+    const stamp = row.usage.at ?? row.usage.provider?.at;
+    const readAt = stamp === undefined ? Number.NaN : Date.parse(stamp);
+    return {
+      login: row.id,
+      usedPercent: row.usage.weekly.usedPercent,
+      readAtMs: Number.isFinite(readAt) ? readAt : undefined,
+    };
+  });
+}
+
+/** The logins to name: a fresh weekly reading above the line, the fullest first, each login once. */
+function weeklyHigh(readings: readonly WeeklyReading[], nowMs: number): readonly WeeklyReading[] {
+  const named = new Map<string, WeeklyReading>();
+  for (const reading of readings) {
+    const { usedPercent, readAtMs } = reading;
+    if (usedPercent === undefined || !Number.isFinite(usedPercent) || usedPercent <= WEEKLY_NAMED_ABOVE_PERCENT)
+      continue;
+    if (
+      readAtMs === undefined ||
+      !Number.isFinite(readAtMs) ||
+      readAtMs > nowMs ||
+      nowMs - readAtMs > WEEKLY_READING_MAX_AGE_MS
+    )
+      continue;
+    const before = named.get(reading.login);
+    if (before === undefined || (before.usedPercent ?? 0) < usedPercent) named.set(reading.login, reading);
+  }
+  return [...named.values()].toSorted((left, right) => (right.usedPercent ?? 0) - (left.usedPercent ?? 0));
+}
+
 export interface DayFacts {
   readonly day: string;
   readonly start: number;
   readonly end: number;
   readonly actions: readonly WardenAction[];
   readonly outages: readonly Outage[];
+  /** The logins' weekly readings now; absent or unreadable: none are named. */
+  readonly weekly?: readonly WeeklyReading[];
   readonly nowMs: number;
 }
 
@@ -92,11 +144,15 @@ export function dailyLine(facts: DayFacts): MachineRaise | undefined {
   // The ledger keeps the newest outages only: once it is full and its oldest begins after the day did, an older outage of that day may be gone.
   const capped =
     facts.outages.length >= OUTAGES_KEPT && (facts.outages[0]?.since ?? Number.POSITIVE_INFINITY) > facts.start;
-  if (counts.size === 0 && down === 0) return undefined;
+  const high = weeklyHigh(facts.weekly ?? [], facts.nowMs);
+  if (counts.size === 0 && down === 0 && high.length === 0) return undefined;
   const did = [...counts].map(([word, count]) => `${word} ${count}`);
   const said = [
     did.length === 0 ? undefined : `Warden ${did.join(', ')}.`,
     down === 0 ? undefined : `The internet was down for ${capped ? 'at least ' : ''}${shortSpan(down, capped)}.`,
+    high.length === 0
+      ? undefined
+      : `Above ${WEEKLY_NAMED_ABOVE_PERCENT} % of the week used: ${high.map(r => `${r.login} ${Math.floor(r.usedPercent ?? 0)} %`).join(', ')}.`,
   ].filter(part => part !== undefined);
   const when = WORDS.format(new Date(facts.start));
   return {
