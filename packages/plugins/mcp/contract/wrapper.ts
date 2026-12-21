@@ -22,6 +22,13 @@ export const McpWrapperAddressSchema = z.strictObject({
 });
 export type McpWrapperAddress = z.infer<typeof McpWrapperAddressSchema>;
 
+/**
+ * `config/mcp-wrappers.yaml`: where the wrappers listen, and whether the gateway is on. `enabled: false` is the off switch (docs/mcp-oauth.md
+ * › The off switch): new launches then carry the sign-in the old way. Off is a LOOSENING (the token is back in a ferret's environment).
+ */
+export const McpWrappersConfigSchema = McpWrapperAddressSchema.extend({ enabled: z.boolean().default(true) });
+export type McpWrappersConfig = z.infer<typeof McpWrappersConfigSchema>;
+
 /** A credential a ferret holds for ONE wrapper: 32 random bytes, base64url. It is not the server's token and opens nothing else. */
 export const McpWrapperCredentialSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/u);
 

@@ -46,10 +46,17 @@ interface Ask {
 }
 
 function rig(
-  options: { held?: readonly SecretName[]; parked?: boolean; format?: 'json' | 'toml' | undefined; acp?: boolean } = {},
+  options: {
+    held?: readonly SecretName[];
+    parked?: boolean;
+    format?: 'json' | 'toml' | undefined;
+    acp?: boolean;
+    enabled?: boolean;
+  } = {},
 ) {
   const asked: Ask[] = [];
   const launched: Array<{ ferret: string; servers: string[] }> = [];
+  const leftOut: string[] = [];
   const wrappers: McpLaunchWrappers = {
     endpoint: async request => {
       asked.push(request);
@@ -73,8 +80,10 @@ function rig(
     mcpAcp: () => options.acp === true,
     layered: async () => new Set(ITEMS.keys()),
     wrappers,
+    ...(options.enabled === undefined ? {} : { wrappersEnabled: () => options.enabled === true }),
+    signIn: { leftOut: server => void leftOut.push(server) },
   });
-  return { launch, asked, launched };
+  return { launch, asked, launched, leftOut };
 }
 
 const configOf = (parts: readonly LaunchPart[], name: string): unknown =>
@@ -208,6 +217,81 @@ describe('which wrappers a launch was given', () => {
   test('a server nobody signed in to is not carried now', async () => {
     const { launch } = rig({ held: [] });
     expect(await launch.wrappedServers(specFor('claude-code'))).toEqual(new Set());
+  });
+});
+
+describe('a server left out for no token is reported once per launch, to the sign-in request', () => {
+  test('a launch that leaves a server out says so, and still starts', async () => {
+    const { launch, leftOut } = rig({ held: [] });
+    const parts = await launch.parts(specFor('claude-code'));
+    expect(configOf(parts, 'linear')).toBeUndefined();
+    expect(leftOut).toEqual(['legacy', 'linear']);
+    // Every other server is there: the ferret starts.
+    expect(configOf(parts, 'lint')).toEqual({ command: 'npx', args: ['lint-mcp'] });
+  });
+
+  test('a read of what a launch would carry (the token route, the sweep) reports nothing', async () => {
+    const { launch, leftOut } = rig({ held: [] });
+    await launch.bindings({
+      ferret: ferretId('f1'),
+      harness: 'claude-code' as KnownHarnessKey,
+      runtime: 'rt' as RuntimeId,
+      folder: '/work/app' as never,
+    });
+    await launch.wrappedServers(specFor('claude-code') as never);
+    expect(leftOut).toEqual([]);
+  });
+
+  test('a server that holds a token is not reported', async () => {
+    const { launch, leftOut } = rig();
+    await launch.parts(specFor('claude-code'));
+    expect(leftOut).toEqual([]);
+  });
+});
+
+describe('the gateway switched off', () => {
+  test('Claude is given the old way: the variable, the Authorization header and the helper; no wrapper is asked for', async () => {
+    const { launch, asked } = rig({ enabled: false });
+    const parts = await launch.parts(specFor('claude-code'));
+    expect(asked).toEqual([]);
+    expect(configOf(parts, 'linear')).toMatchObject({
+      type: 'http',
+      url: SERVER,
+      headers: { Authorization: `Bearer \${${NAMES.variable}}` },
+    });
+    expect(JSON.stringify(configOf(parts, 'linear'))).toContain('headersHelper');
+    expect(parts.some(part => part.kind === 'env')).toBe(true);
+  });
+
+  test('Codex is given launch-time bearer_token_env_var', async () => {
+    const { launch, asked } = rig({ enabled: false });
+    const parts = await launch.parts(specFor('codex'));
+    expect(asked).toEqual([]);
+    expect(configOf(parts, 'linear')).toMatchObject({ url: SERVER, bearer_token_env_var: NAMES.variable });
+  });
+
+  test('an ACP harness, which cannot read a token, has the server left out: never written with one it cannot read', async () => {
+    const { launch, asked } = rig({ enabled: false, format: undefined, acp: true });
+    const parts = await launch.parts(specFor('dsh'));
+    expect(configOf(parts, 'linear')).toBeUndefined();
+    expect(asked).toEqual([]);
+    expect(JSON.stringify(parts)).not.toContain(NAMES.variable);
+  });
+
+  test('with the gateway on, an ACP harness still gets the wrapper address', async () => {
+    const { launch } = rig({ enabled: true, format: undefined, acp: true });
+    expect(configOf(await launch.parts(specFor('dsh')), 'linear')).toMatchObject({ url: WRAPPER });
+  });
+
+  test('the sweep is told nothing about what a launch carries (the grants already handed out keep working)', async () => {
+    const { launch } = rig({ enabled: false });
+    expect(await launch.wrappedServers(specFor('claude-code') as never)).toBeUndefined();
+  });
+
+  test('a launch while it is off still ends that ferret’s grants: its old launch is over', async () => {
+    const { launch, launched } = rig({ enabled: false });
+    await launch.parts(specFor('claude-code'));
+    expect(launched).toEqual([{ ferret: 'f1', servers: [] }]);
   });
 });
 

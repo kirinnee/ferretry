@@ -546,6 +546,25 @@ describe('McpOAuthService', () => {
       should((await w.service.connections())[0]?.state).equal('needs-sign-in');
     });
 
+    it('should tell the sign-in request about a refusal once per refused renewal, and about nothing that is only transient', async () => {
+      // Arrange
+      const told: string[] = [];
+      const w = world({ expiresIn: 10 }, undefined, undefined, component => told.push(component));
+      await signIn(w);
+      w.provider.refreshError = 'temporarily_unavailable';
+      w.clock.at += 20_000;
+
+      // Act — a provider that is only down is not a refusal.
+      await w.service.refreshForLaunch([NAMES.access]);
+      const transient = [...told];
+      w.provider.refreshError = 'invalid_grant';
+      await w.service.refreshForLaunch([NAMES.access]);
+
+      // Assert
+      should(transient).eql([]);
+      should(told).eql(['linear']);
+    });
+
     it('should keep the old token when a refresh fails for any other reason', async () => {
       // Arrange
       const w = world({ expiresIn: 10 });

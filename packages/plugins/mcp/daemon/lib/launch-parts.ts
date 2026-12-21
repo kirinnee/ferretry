@@ -126,6 +126,10 @@ export interface McpLaunchPartsDeps {
    * server with no wrapper here (an `/sse` address) keeps the token variable and header of {@link signedInConfig}.
    */
   readonly wrappers?: McpLaunchWrappers;
+  /** Whether the gateway is on (`enabled` in `config/mcp-wrappers.yaml`, default on). Off: a launch carries a sign-in the old way, and a harness that cannot read it gets the server left out. */
+  readonly wrappersEnabled?: () => boolean;
+  /** Told, from a real launch only, that a server was LEFT OUT because no token is held: the "Sign in again" request. Never awaited. */
+  readonly signIn?: { leftOut(server: string): void };
   /**
    * The host's own log. A launch refusal for an unexpected failure says only that the servers could not be checked (its
    * text can carry launch values), so this is where the host learns WHICH failure it was: the error's type and the
@@ -212,15 +216,22 @@ export class McpLaunchParts implements LaunchPartSource {
    * The wrapper servers (by wrapper name) a launch for this ferret would be given an address for NOW, as the launch would choose
    * them and WITHOUT starting or renewing anything. What the sweep asks to see whether a grant still belongs to its launch.
    */
-  async wrappedServers(subject: McpLaunchSubject): Promise<ReadonlySet<string>> {
+  async wrappedServers(subject: McpLaunchSubject): Promise<ReadonlySet<string> | undefined> {
+    // Gateway off: nothing says which grants still belong to a launch (the ones already handed out run until their ferrets end).
+    if (this.gatewayOff()) return undefined;
     const wrapped = new Set<string>();
     await this.compose(subject, false, wrapped);
     return wrapped;
   }
 
-  /** Whether a signed-in server at this address goes through a wrapper: it speaks streamable HTTP (a legacy `/sse` address does not). */
+  /** Whether the owner switched the gateway off (`enabled: false`). */
+  private gatewayOff(): boolean {
+    return this.deps.wrappersEnabled?.() === false;
+  }
+
+  /** Whether a signed-in server at this address goes through a wrapper: the gateway is on and it speaks streamable HTTP (a legacy `/sse` address does not). */
   private wrapped(url: string): boolean {
-    return this.deps.wrappers !== undefined && !isSseAddress(url);
+    return this.deps.wrappers !== undefined && !this.gatewayOff() && !isSseAddress(url);
   }
 
   private async compose(spec: McpLaunchSubject, renew: boolean, wrapped?: Set<string>): Promise<readonly LaunchPart[]> {
@@ -256,7 +267,14 @@ export class McpLaunchParts implements LaunchPartSource {
     // holds the token: one it cannot be wrapped (a legacy `/sse` address) is LEFT OUT, never written as an address that answers 401.
     const servers = (served ? mcpParts(items, spec.harness, format) : []).filter(part => {
       const item = items.get(part.name);
-      return !(item?.auth === 'oauth' && item.url !== undefined && !bindsSignIn && !acp && !this.wrapped(item.url));
+      return !(
+        item?.auth === 'oauth' &&
+        item.url !== undefined &&
+        !bindsSignIn &&
+        // An ACP harness is handed the plain server only while the gateway is on and the address is one it cannot wrap (a sign-in it cannot read is never written).
+        (!acp || this.gatewayOff()) &&
+        !this.wrapped(item.url)
+      );
     });
     const signedIn = new Map<string, { readonly names: McpOAuthSecretNames; readonly url: string }>();
     const named = new Set<SecretName>();
@@ -295,7 +313,10 @@ export class McpLaunchParts implements LaunchPartSource {
       // A server that signs in through Ferretry and holds no token yet is LEFT OUT: written as a plain address the
       // harness would meet a 401 and start its own login (a localhost redirect a phone cannot finish). It reads as
       // "Needs sign-in" in the app until somebody signs in, and the next start carries it.
-      if (!held.has(server.names.access)) continue;
+      if (!held.has(server.names.access)) {
+        if (renew) this.deps.signIn?.leftOut(part.name);
+        continue;
+      }
       if (this.wrapped(server.url)) {
         // Through its wrapper: the entry is the plain address of the wrapper, whatever the harness reads, with no token,
         // header, helper or variable. The token-route read (`renew: false`) binds no variable for it, so it starts nothing.

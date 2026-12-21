@@ -163,6 +163,8 @@ export interface McpOAuthServiceDeps {
   readonly reach?: McpDiscoveryRecorder;
   /** Told after a refresh filed a new access token, so a running wrapper is handed it before a 401 costs it a call. */
   readonly onRefreshed?: (component: string) => void;
+  /** Told when the provider REFUSED a renewal (`invalid_grant`), so only a new sign-in helps. Never for a transient failure (no answer, a 5xx). */
+  readonly onNeedsSignIn?: (component: string) => void;
 }
 
 /** What discovery found for one server. */
@@ -1042,6 +1044,7 @@ export class McpOAuthService {
 
   private async failedRenewal(component: string, reason: string, needsSignIn: boolean): Promise<'failed'> {
     await this.noteRenewFailure(component, reason, needsSignIn);
+    if (needsSignIn) this.deps.onNeedsSignIn?.(component);
     return 'failed';
   }
 

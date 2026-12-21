@@ -23,6 +23,8 @@ interface Options {
   readonly failList?: boolean;
   readonly failBound?: boolean;
   readonly unresolved?: boolean;
+  /** The gateway is switched off (`enabled: false`). */
+  readonly off?: boolean;
 }
 
 function rig(options: Options = {}) {
@@ -66,6 +68,7 @@ function rig(options: Options = {}) {
     execPath: '/bin/fyd',
     credential: () => credentialOf(++issued),
     launcher,
+    enabled: () => options.off !== true,
   });
   const running = options.running ?? ['f1', 'f2'];
   const keep: WrappersKeep = {
@@ -75,6 +78,7 @@ function rig(options: Options = {}) {
     },
     wrappedBy: async subject => {
       if (options.failBound === true) throw new Error('catalog down');
+      if (options.off === true) return undefined;
       return options.bound?.get(String(subject.ferret)) ?? new Set(['a']);
     },
     resolve: async server =>
@@ -147,6 +151,51 @@ describe('the sweep', () => {
     await t.clock.advance(10 * 60_000);
     await t.sweep();
     expect(t.feature.wrappers.status('a')?.state).toBe('running');
+    expect(behindEvents(t.published)).toEqual([]);
+  });
+});
+
+describe('the gateway switched off', () => {
+  test('a running ferret keeps the grant it was handed: the sweep ends nothing for want of a launch to compare it with', async () => {
+    const t = rig({ running: ['f1'], off: true });
+    t.feature.keep(t.keep);
+    await ask(t.feature, 'f1');
+    await t.clock.advance(MCP_WRAPPER_SWEEP_MS * 3);
+    await t.sweep();
+    expect(t.feature.wrappers.grants().map(grant => grant.ferret)).toEqual(['f1']);
+    expect(t.launcher.processes[0]!.killed).toBe(0);
+  });
+
+  test('a ferret that ended still loses its grant, and the wrapper nobody holds any more then stops', async () => {
+    const t = rig({ running: ['f1'], off: true });
+    t.feature.keep(t.keep);
+    await ask(t.feature, 'f1');
+    await ask(t.feature, 'f2', 'b');
+    await t.clock.advance(MCP_WRAPPER_SWEEP_MS);
+    await t.sweep();
+    // f2 is not running: its grant ends; the wrapper that held only it stops. f1's wrapper keeps serving.
+    expect(t.feature.wrappers.grants().map(grant => grant.server)).toEqual(['a']);
+    expect(t.launcher.processes[0]!.killed).toBe(0);
+    expect(t.launcher.processes[1]!.killed).toBeGreaterThan(0);
+    expect(t.feature.wrappers.status('b')).toBeUndefined();
+  });
+
+  test('with the gateway on, an idle wrapper is not stopped', async () => {
+    const t = rig({ running: ['f1'] });
+    t.feature.keep(t.keep);
+    await ask(t.feature, 'f2');
+    await t.clock.advance(MCP_WRAPPER_SWEEP_MS);
+    await t.sweep();
+    expect(t.feature.wrappers.grants()).toEqual([]);
+    expect(t.launcher.processes[0]!.killed).toBe(0);
+    expect(t.feature.wrappers.status('a')?.state).toBe('running');
+  });
+
+  test('names ferrets behind for nothing while it is off: nobody is told to restart for a server the gateway no longer carries', async () => {
+    const t = rig({ running: ['f1'], off: true });
+    t.feature.keep(t.keep);
+    t.feature.signInFinished('a');
+    await settle();
     expect(behindEvents(t.published)).toEqual([]);
   });
 });

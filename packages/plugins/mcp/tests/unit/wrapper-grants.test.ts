@@ -144,6 +144,42 @@ describe('the servers a launch was given', () => {
   });
 });
 
+describe('a wrapper nobody holds', () => {
+  test('is stopped and forgotten, one that holds a grant is left alone, and the daemon is told to save', async () => {
+    const clock = new FakeClock();
+    const launcher = new FakeLauncher();
+    let changes = 0;
+    const seen: string[] = [];
+    const wrappers = new McpWrappers({
+      launcher,
+      clock,
+      address: () => ({ host: '127.0.0.1', port: 0 }),
+      credential: () => credentialOf(1),
+      tokens: (access, server) => {
+        seen.push(`${server}:${access}`);
+        return { renew: async () => undefined, current: async () => ({ token: 't' }) };
+      },
+      onChange: () => {
+        changes += 1;
+      },
+    });
+    const ask = (server: string, ferret: string) =>
+      wrappers.endpoint({ server, url: `https://${server}.example.test/mcp`, access: `A_${server}`, ferret });
+    await ask('linear', 'f1');
+    await ask('slack', 'f2');
+    // The sign-in store is asked about each server by the name of its secret AND the server's own name.
+    expect(seen).toEqual(['linear:A_linear', 'slack:A_slack']);
+    wrappers.revokeFerret('f2');
+    const before = changes;
+    wrappers.stopIdle();
+    expect(launcher.processes[0]!.killed).toBe(0);
+    expect(launcher.processes[1]!.killed).toBeGreaterThan(0);
+    expect(wrappers.status('slack')).toBeUndefined();
+    expect(wrappers.status('linear')?.state).toBe('running');
+    expect(changes).toBeGreaterThan(before);
+  });
+});
+
 describe('the saved grants', () => {
   test('hold digests and ports only: no credential, no token, no address of the server', async () => {
     const clock = new FakeClock();

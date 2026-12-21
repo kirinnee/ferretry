@@ -12,7 +12,7 @@ import type { McpScreenUse, McpScreenDecision } from './screens.ts';
 import { configDef } from './config-def.ts';
 import { McpCatalogStateFileSchema } from './catalog-state.ts';
 import { McpOAuthStateFileSchema } from './oauth-state.ts';
-import { type McpWrapperAddress, McpWrapperAddressSchema } from './wrapper.ts';
+import { type McpWrappersConfig, McpWrappersConfigSchema } from './wrapper.ts';
 import {
   type McpCheckResult,
   type McpInventory,
@@ -28,6 +28,7 @@ export * from './harness-trust.ts';
 export * from './oauth-state.ts';
 export * from './repo-files.ts';
 export * from './rules.ts';
+export * from './sign-in-asks.ts';
 export * from './slots.ts';
 export * from './screens.ts';
 export * from './tail-wrapper.ts';
@@ -165,14 +166,18 @@ const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '
  * `config/mcp-wrappers.yaml`: where the per-server wrappers listen (`host`, `port`) and, when a ferret reaches them by
  * another name, `advertise`. The default is loopback with a port the system picks. Listening beyond loopback lets
  * another machine's ferret reach a wrapper, and a wrapper's only gate is the ferret's credential in the address, so
- * choosing it is held for the owner like any other loosening.
+ * choosing it is held for the owner like any other loosening. `enabled: false` (the off switch) is a loosening too.
  */
 export const MCP_WRAPPER_CONFIG = defineConfig({
   file: 'mcp-wrappers.yaml',
-  schema: McpWrapperAddressSchema,
+  schema: McpWrappersConfigSchema,
   axis: 'configure',
-  loosens: (before: McpWrapperAddress | undefined, after: McpWrapperAddress): readonly string[] =>
-    !LOOPBACK_HOSTS.has(after.host) && after.host !== (before?.host ?? '127.0.0.1')
+  loosens: (before: McpWrappersConfig | undefined, after: McpWrappersConfig): readonly string[] => [
+    ...(!LOOPBACK_HOSTS.has(after.host) && after.host !== (before?.host ?? '127.0.0.1')
       ? ['MCP server wrappers can be reached from other machines.']
-      : [],
+      : []),
+    ...(after.enabled === false && (before?.enabled ?? true)
+      ? ['Signed-in MCP servers reach new ferrets as a token in their environment again, not through a wrapper.']
+      : []),
+  ],
 });

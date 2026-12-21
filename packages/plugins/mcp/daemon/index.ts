@@ -9,6 +9,7 @@ import { randomBytes } from 'node:crypto';
 import type { RuntimeId } from '@ferretry/plugin-runtimes/contract';
 import {
   MCP_CONFIG,
+  MCP_WRAPPER_CONFIG,
   MCP_EVENING_STATE,
   mcpOAuthSecretNames,
   parseMcpProjectSubject,
@@ -59,6 +60,7 @@ import { catalogItemsFeature } from './features/catalog-items/index.ts';
 import { McpLaunchParts } from './lib/launch-parts.ts';
 import type { McpWrappers } from './lib/wrapper/directory.ts';
 import { MCP_WRAPPER_URL } from './adapters/wrapper-process.ts';
+import { signInAsksFeature } from './features/sign-in-asks/index.ts';
 import { wrappersFeature } from './features/wrappers/index.ts';
 import { FerretMcpTokens } from './features/token/service.ts';
 import { tokenRoutes } from './features/token/routes.ts';
@@ -211,10 +213,17 @@ export default implementDaemon(manifest, {
     const servers = reach.observeServers(
       combinedMcpOAuthServers(new ConfigMcpServers(items), new ProjectMcpOAuthServers(folders, documents)),
     );
+    // The "Sign in again" request: one per server per episode, raised by a launch that leaves a server out and by a refused renewal.
+    const signInAsks = signInAsksFeature({
+      kernel,
+      asks: () => asks,
+      nameOf: component => parseMcpProjectSubject(component)?.name ?? component,
+    });
     // Late-bound: the wrappers are built after the service that renews the tokens they hold.
     let wrappersOf: McpWrappers | undefined;
     const oauth = new McpOAuthService({
       onRefreshed: component => void wrappersOf?.signInChanged(component).catch(() => undefined),
+      onNeedsSignIn: component => signInAsks.refused(component),
       servers,
       http: new FetchMcpOAuthHttp(kernel.fetch),
       crypto: webCryptoMcpOAuth,
@@ -227,6 +236,8 @@ export default implementDaemon(manifest, {
       reach,
     });
 
+    // The gateway's off switch (`enabled` in config/mcp-wrappers.yaml, default on), read at each launch and sweep.
+    const gatewayOn = (): boolean => kernel.config.file(MCP_WRAPPER_CONFIG)?.enabled !== false;
     // ── the wrappers (features/wrappers): one child per signed-in remote server, holding its token ─────────────────────
     const wrapping = wrappersFeature({
       kernel,
@@ -234,6 +245,7 @@ export default implementDaemon(manifest, {
       vault,
       execPath: process.execPath,
       credential: () => randomBytes(32).toString('base64url'),
+      enabled: gatewayOn,
     });
     const { wrappers } = wrapping;
     wrappersOf = wrappers;
@@ -317,6 +329,8 @@ export default implementDaemon(manifest, {
       neutral: neutralMachine(kernel),
       client: kernel.identity.binaries.client,
       wrappers,
+      wrappersEnabled: gatewayOn,
+      signIn: signInAsks,
       log: kernel.log,
     });
 
@@ -605,6 +619,7 @@ export default implementDaemon(manifest, {
           complete: async (flow, request) => {
             const done = await oauth.complete(flow, request);
             wrapping.signInFinished(done.component);
+            void signInAsks.signedIn(done.component);
             return done;
           },
           cancel: async flow => oauth.cancel(flow),

@@ -34,6 +34,8 @@ export interface WrappersFeatureDeps {
   readonly vault: Parameters<typeof mintedValueOf>[0];
   /** The daemon's own executable, which the fallback launcher starts a wrapper from. */
   readonly execPath: string;
+  /** Whether the gateway is on (`enabled` in `config/mcp-wrappers.yaml`, default on). */
+  readonly enabled: () => boolean;
   /** Where wrappers run instead of the Tail host and the daemon's own spawn (a test's fake). Absent in the daemon. */
   readonly launcher?: WrapperLauncher;
   /** 32 random bytes, base64url. */
@@ -44,8 +46,8 @@ export interface WrappersFeatureDeps {
 export interface WrappersKeep {
   /** The ferrets that are not stopped. A ferret with no `subject` (another machine's) is kept while it runs and never checked against a launch. */
   running(): Promise<readonly { readonly id: string; readonly subject?: McpLaunchSubject }[]>;
-  /** The servers (by wrapper name) a launch for this ferret would be given a wrapper address for now. */
-  wrappedBy(subject: McpLaunchSubject): Promise<ReadonlySet<string>>;
+  /** The servers (by wrapper name) a launch for this ferret would be given a wrapper address for now; `undefined` when the gateway is off. */
+  wrappedBy(subject: McpLaunchSubject): Promise<ReadonlySet<string> | undefined>;
   /** The server as it is configured now: its address and the name of its access secret. */
   resolve(server: string): Promise<{ readonly url: string; readonly access: string } | undefined>;
 }
@@ -124,16 +126,19 @@ export function wrappersFeature(deps: WrappersFeatureDeps): WrappersFeature {
     if (keeping === undefined) return;
     wrappers.heal();
     const grants = wrappers.grants();
-    if (grants.length === 0) return;
-    const running = await keeping.running();
-    const held = new Set(grants.map(grant => grant.ferret));
-    for (const ended of grantsToEnd({
-      grants,
-      now: kernel.clock.nowMs(),
-      running: new Set(running.map(ferret => ferret.id)),
-      bound: await boundOf(running.filter(ferret => held.has(ferret.id))),
-    }))
-      wrappers.revokeGrant(ended.server, ended.ferret);
+    if (grants.length > 0) {
+      const running = await keeping.running();
+      const held = new Set(grants.map(grant => grant.ferret));
+      for (const ended of grantsToEnd({
+        grants,
+        now: kernel.clock.nowMs(),
+        running: new Set(running.map(ferret => ferret.id)),
+        bound: await boundOf(running.filter(ferret => held.has(ferret.id))),
+      }))
+        wrappers.revokeGrant(ended.server, ended.ferret);
+    }
+    // Off: grants already handed out keep working until their ferrets end; a wrapper nobody holds any more then stops.
+    if (!deps.enabled()) wrappers.stopIdle();
   };
   const wrappers = new McpWrappers({
     onChange: () => ledger.changed(),
