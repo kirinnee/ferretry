@@ -698,6 +698,7 @@ describe('R9: an open start owns the ferret ITS key launched, and no other helpe
     expect(world.store.cards.get('F2')?.work?.helpers).toEqual([{ key: 'work:F2:1', ferret: own }]);
     // an older helper the board recorded under another key, still live, that a person unassigned
     world.live.add('old-h');
+    world.minted.set('work:F2:0', 'old-h');
     const row = world.store.cards.get('F2') as Task;
     world.store.cards.set('F2', {
       ...row,
