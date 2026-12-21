@@ -389,6 +389,21 @@
 .fy-sbar__line:has(> .fy-sbar__branch[data-sbar-wide]) {
   --w-branch: 38px;
 }
+/* A narrow row (Accessible's big type in a 220px drawer): the title keeps its minimum before the chevron's NUMBER does, so the number goes
+   (the chevron stays, and its accessible name keeps the count) and the slot shrinks back to the chevron alone. */
+.fy-sbar__row {
+  container-type: inline-size;
+  container-name: fy-row;
+}
+@container fy-row (max-width: 240px) {
+  .fy-sbar__branch > span {
+    display: none;
+  }
+  .fy-sbar__line:has(> .fy-sbar__branch[data-sbar-wide]),
+  .fy-sbar__line:has(> .fy-sbar__branch) {
+    --w-branch: calc(var(--target-min) + 2px);
+  }
+}
 /* The ⋯ and the pin are drawn on hover (and always on a coarse pointer; a pinned ferret's pin always). */
 .fy-sbar__more,
 .fy-sbar__pin {
@@ -478,6 +493,11 @@
    the parts after it must leave, or they wrap out of the line. */
 .fy-sbar__head {
   display: flex;
+  /* ONE line, like the title: the count wraps out of it (clipped, never seen) when the core would fall under its minimum. */
+  height: calc(var(--text-sm) * 1.5);
+  flex-wrap: wrap;
+  align-content: flex-start;
+  overflow: hidden;
   min-width: 0;
   max-width: 100%;
   /* About nine letters of title plus the count and the question: sized in the row's own type, so a bigger theme asks for more. */
@@ -486,15 +506,27 @@
   gap: 4px;
   order: 0;
 }
-.fy-sbar__head > .fy-sbar__name {
+/* The core: the title and the question. Its basis is about eight letters of title plus the question, so the count after it stays
+   only while the title keeps that much; when it does not, the count is the part that goes. */
+.fy-sbar__core {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 calc(var(--text-sm) * 5 + 18px);
+  align-items: center;
+  gap: 4px;
+}
+.fy-sbar__head > .fy-sbar__unread {
+  flex: none;
+}
+.fy-sbar__core > .fy-sbar__name {
   flex: 0 1 auto;
   min-width: 0;
   max-width: none;
   /* The title line is exactly 1.5 of this type tall; a theme with a taller body line (Accessible's 1.6) must not outgrow it. */
   line-height: 1.5;
 }
-.fy-sbar__head > .fy-sbar__unread,
-.fy-sbar__head > .fy-sbar__ask-mark {
+.fy-sbar__core > .fy-sbar__ask-mark {
   flex: none;
 }
 .fy-outdated-mark {

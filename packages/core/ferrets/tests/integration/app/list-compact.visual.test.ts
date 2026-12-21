@@ -409,9 +409,13 @@ describe('the tight edges of the title line', () => {
         });
         if (!asserting) return;
         expect(read.nameInLine, 'the title is on line one').toBe(true);
-        expect(read.unreadInLine, 'the count is on line one').toBe(true);
+        // The count is the part that gives way when the title would fall under its minimum (Accessible at 220px); otherwise it is on line one.
+        if (!(variant.style === 'accessible' && variant.width === 1_280 && variant.drawer === '220px'))
+          expect(read.unreadInLine, 'the count is on line one').toBe(true);
+        else expect(read.nameWidth, 'the count yields so the title keeps its minimum').toBeGreaterThanOrEqual(56);
         expect(read.askInLine, 'the question is on line one, not wrapped below the title').toBe(true);
-        expect(read.nameRight, 'the title ends before the count').toBeLessThanOrEqual(read.unreadLeft + 0.5);
+        if (read.unreadInLine)
+          expect(read.nameRight, 'the title ends before the count').toBeLessThanOrEqual(read.unreadLeft + 0.5);
         expect(read.askRight, 'the question is inside the line').toBeLessThanOrEqual(read.lineRight + 0.5);
       } finally {
         await context.close();
@@ -612,6 +616,63 @@ describe('the head of the list and the moved mark', () => {
         await tab.waitForSelector('[data-sbar-options]');
         await tab.waitForTimeout(250);
         await tab.screenshot({ path: join(shotsDir, `dark-${shot.name}-${label}.png`) });
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+// The title minimum wins over the NUMBER marks (judge, round 5): at Accessible 220 the pinned parent keeps about eight letters of its title;
+// the count and the chevron's number go first, the question and the chevron stay.
+describe('the title minimum wins over the numbers', () => {
+  const CASES = [
+    { name: 'accessible-220', style: 'accessible', drawer: '220px' },
+    { name: 'studio-220', style: 'studio', drawer: '220px' },
+  ] as const;
+  for (const variant of CASES) {
+    it(`${variant.name}: the parent's title keeps its minimum; the count and the chevron's number hide, the ? and the chevron stay`, async () => {
+      const context = await browser.newContext({ viewport: { width: 1_280, height: 800 } });
+      try {
+        const tab = await context.newPage();
+        tab.setDefaultTimeout(8_000);
+        await tab.goto(
+          `${server?.url.origin ?? ''}/?theme=studio-light&style=${variant.style}&worst=1&kids=100&width=${variant.drawer}`,
+        );
+        await tab.waitForSelector('[data-sbar-session="p"]');
+        await tab.hover('[data-sbar-session="p"]');
+        await tab.waitForTimeout(200);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `minimum-${variant.name}-${label}.png`) });
+        const read = await tab.evaluate(() => {
+          const row = document.querySelector('[data-sbar-session="p"]') as Element;
+          const line = (row.querySelector('.fy-sbar__title') as Element).getBoundingClientRect();
+          const inLine = (node: Element | null): boolean => {
+            if (node === null) return false;
+            const at = node.getBoundingClientRect();
+            return at.width > 0 && at.top >= line.top - 1 && at.bottom <= line.bottom + 1;
+          };
+          const name = row.querySelector('.fy-sbar__name') as HTMLElement;
+          const chevron = (row.closest('li') as Element).querySelector(
+            ':scope > .fy-sbar__line > [data-sbar-branch-toggle]',
+          ) as Element;
+          const number = chevron.querySelector('span');
+          return {
+            nameWidth: name.getBoundingClientRect().width,
+            fontSize: Number.parseFloat(getComputedStyle(name).fontSize),
+            askShown: inLine(row.querySelector('[data-sbar-ask]')),
+            countShown: inLine(row.querySelector('[data-sbar-unread]')),
+            chevronShown: chevron.getBoundingClientRect().width > 0,
+            chevronNumberShown: number !== null && number.getBoundingClientRect().width > 0,
+          };
+        });
+        if (!asserting) return;
+        expect(read.nameWidth, 'the title keeps about eight letters').toBeGreaterThanOrEqual(read.fontSize * 4.5);
+        expect(read.askShown, 'the question stays').toBe(true);
+        expect(read.chevronShown, 'the chevron stays').toBe(true);
+        if (variant.style === 'accessible') {
+          expect(read.countShown, 'the count gives way before the title goes under its minimum').toBe(false);
+          expect(read.chevronNumberShown, 'the chevron’s number gives way too').toBe(false);
+        }
       } finally {
         await context.close();
       }

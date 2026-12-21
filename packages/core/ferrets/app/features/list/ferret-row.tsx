@@ -114,7 +114,24 @@ function FerretRowView({
             {/* The head: the title, its count and the question. One non-wrapping unit, so the three stay on the line together and the
                 TITLE gives way first (it ellipsizes); everything after it wraps out of the one clipped line when it does not fit. */}
             <span className="fy-sbar__head">
-              <span className="fy-sbar__name">{title}</span>
+              {/* The CORE (the title and the question) never splits; the COUNT after it wraps out of the one clipped line when the title
+                  would otherwise fall under its minimum. The question is the one number-free signal, so it stays. */}
+              <span className="fy-sbar__core">
+                <span className="fy-sbar__name">{title}</span>
+                {/* The question it waits on is an icon here, never a second line: the words are on hover (and in the row's own
+                    tooltip), the open item itself is in the Inbox. */}
+                {needsYou === undefined || needsYou.ask === '' ? null : (
+                  <span
+                    aria-label={`Waiting on you: ${needsYou.ask}`}
+                    className="fy-sbar__ask-mark"
+                    data-sbar-ask=""
+                    role="img"
+                    title={needsYou.ask}
+                  >
+                    <CircleHelp aria-hidden="true" size={14} />
+                  </span>
+                )}
+              </span>
               {needsYou === undefined ? null : (
                 <span
                   aria-label={waitingWords(needsYou.count)}
@@ -123,19 +140,6 @@ function FerretRowView({
                   role="img"
                 >
                   {needsYou.count}
-                </span>
-              )}
-              {/* The question it waits on is an icon here, never a second line: the words are on hover (and in the row's own
-                tooltip), the open item itself is in the Inbox. */}
-              {needsYou === undefined || needsYou.ask === '' ? null : (
-                <span
-                  aria-label={`Waiting on you: ${needsYou.ask}`}
-                  className="fy-sbar__ask-mark"
-                  data-sbar-ask=""
-                  role="img"
-                  title={needsYou.ask}
-                >
-                  <CircleHelp aria-hidden="true" size={14} />
                 </span>
               )}
             </span>
