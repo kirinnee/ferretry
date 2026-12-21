@@ -1042,6 +1042,24 @@ describe('a paste into a project or a ferret secret (docs/secure-copy.md › Whe
     should(String((await w.pending().catch(() => ({ state: 'gone' }))).state)).not.equal('delivered');
   });
 
+  it('should name the held hand-back when the copy ends during the pending limit write of an existing secret', async () => {
+    const w = world({ withSealed: true, facts: SHOP(true) });
+    w.copy({ from: { kind: 'browser', origin: 'https://platform.openai.com' } });
+    const held = 'the other hosts of this secret could not be put back and wait for the owner in Settings';
+    w.state.limitRefusal = held;
+    await w.service.raise(SESSION_ID, STORE_RAISE);
+    const request = await w.pending();
+    w.state.onBeforeProtect = () => void w.copies.delete('vercel');
+
+    const error = await refusal(w.service.deliver(SESSION_ID, request.id, w.send(request, { sealed: true }), OWNER));
+
+    should(error.code).equal('gone');
+    should(error.message).containEql('discarded or expired');
+    should(error.message).containEql(held);
+    should(w.writes).eql([]);
+    should(w.events.at(-1)).match({ state: 'cancelled', reason: 'copy_gone' });
+  });
+
   it('should never reserve a rule for a paste that would replace a scoped secret, and keep one that adds', async () => {
     const replacing = world({ withSealed: true, withRules: true, facts: SHOP(true) });
     replacing.copy();

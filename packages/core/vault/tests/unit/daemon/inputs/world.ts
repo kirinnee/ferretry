@@ -275,6 +275,8 @@ export function world(options: WorldOptions = {}) {
       state.onBeforeProtect?.();
       if (state.limitRefusal !== undefined) {
         typeOptions?.notSaved?.(state.limitRefusal);
+        // The target's post-write look at the copy: one that ended during the limit write is seen here.
+        await typeOptions?.refuse?.();
         return 'guard_refused';
       }
       // A sealed paste's protection is installed here, in the target's own turn, before the write (a throw types nothing).

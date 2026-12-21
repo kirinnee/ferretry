@@ -2052,7 +2052,9 @@ export class InputRequestService {
         await this.finish(held, 'cancelled', 'copy_gone', undefined, { closeCard: true, tellAgent: true });
         throw new InputRequestError(
           'gone',
-          `${copyHandle(pasted as string)} was discarded or expired, so there is nothing to paste`,
+          // A held hand-back of narrowed host limits (notSaved) is said too: the copy ending must not hide it.
+          `${copyHandle(pasted as string)} was discarded or expired, so there is nothing to paste` +
+            (unprotected.sentence === undefined ? '' : ` ${unprotected.sentence}`),
           INPUT_ERROR_CODES.gone,
         );
       }

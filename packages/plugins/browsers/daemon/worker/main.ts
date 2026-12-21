@@ -55,6 +55,7 @@ import {
 } from '../challenges/recognise.ts';
 import { ContextClipboardHelper, readClipboardOf } from './clipboard-read.ts';
 import { type CopyablePage, readCopyElement } from './copy-read.ts';
+import { trustedFrameOrigin } from './frame-origin.ts';
 import { DownloadStage } from './download-stage.ts';
 import {
   describeInputDocument,
@@ -624,6 +625,15 @@ async function pageSession(page: Page): Promise<CDPSession> {
   return await session;
 }
 
+/** The page, with the browser's own answer for a frame's security origin (never the page's `self.origin`, which a script can overwrite). */
+function withFrameOrigins(page: Page): CopyablePage {
+  const frameOrigin = async (url?: string): Promise<string> => await trustedFrameOrigin(await cdpOf(page), url);
+  return {
+    locator: selector => page.locator(selector) as unknown as ReturnType<CopyablePage['locator']>,
+    frameOrigin,
+  };
+}
+
 /** The page's CDP session, as the acts that need DevTools directly see it. */
 async function cdpOf(
   page: Page,
@@ -1184,7 +1194,7 @@ async function act(request: Request): Promise<Record<string, unknown>> {
       const attribute = typeof params.attribute === 'string' ? params.attribute : undefined;
       return {
         read: await readCopyElement(
-          page as unknown as CopyablePage,
+          withFrameOrigins(page),
           async () => await describeInputDocument(inputSubject(page)),
           target,
           part,
@@ -1203,7 +1213,11 @@ async function act(request: Request): Promise<Record<string, unknown>> {
     case 'clipboardRead': {
       const page = targetPage(params.pageId);
       return {
-        read: await readClipboardOf(page, async () => await describeInputDocument(inputSubject(page)), clipboard),
+        read: await readClipboardOf(
+          withFrameOrigins(page),
+          async () => await describeInputDocument(inputSubject(page)),
+          clipboard,
+        ),
       };
     }
     case 'pointer': {

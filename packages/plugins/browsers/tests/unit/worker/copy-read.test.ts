@@ -25,9 +25,9 @@ function page(
     readonly element?: FakeElement;
     readonly frame?: string | null;
     readonly url?: string;
-    /** What the page's own `self.origin` answers; absent: the address's origin (an ordinary document). */
+    /** What the browser's frame tree answers for the main document; absent: the address's origin (an ordinary document). */
     readonly pageOrigin?: unknown;
-    /** What the element's document's `self.origin` answers; absent: the frame address's origin. */
+    /** What the browser's frame tree answers for the element's frame; absent: the frame address's origin. */
     readonly frameDocOrigin?: unknown;
     readonly count?: number | Error;
     readonly handle?: 'none' | Error;
@@ -43,15 +43,7 @@ function page(
   const handle: CopyHandle = {
     ownerFrame: async () =>
       options.frame === null ? null : { url: () => options.frame ?? 'https://github.com/settings' },
-    evaluate: async (read, argument) => {
-      const found = read(node, argument) as { origin?: unknown } | null;
-      if (found === null) return found as never;
-      const frameUrl = options.frame ?? 'https://github.com/settings';
-      return {
-        ...found,
-        origin: 'frameDocOrigin' in options ? options.frameDocOrigin : new URL(frameUrl).origin,
-      } as never;
-    },
+    evaluate: async (read, argument) => read(node, argument) as never,
     dispose: async () => void disposed.push(true),
   };
   const locator: CopyLocator = {
@@ -70,10 +62,14 @@ function page(
       asked.push(selector);
       return locator;
     },
-    evaluate: (async () =>
-      'pageOrigin' in options
-        ? options.pageOrigin
-        : new URL(options.url ?? 'https://github.com/settings/tokens/new').origin) as never,
+    frameOrigin: async (url?: string) => {
+      if (url === undefined)
+        return 'pageOrigin' in options
+          ? (options.pageOrigin as string)
+          : new URL(options.url ?? 'https://github.com/settings/tokens/new').origin;
+      if ('frameDocOrigin' in options) return options.frameDocOrigin as string;
+      return new URL(url).origin;
+    },
   };
   return { subject, asked, disposed };
 }
@@ -127,13 +123,10 @@ describe('reading a page element for a secure copy', () => {
     should(read).match({ ok: true, origin: 'https://github.com', frameOrigin: 'https://auth.example' });
   });
 
-  it("should answer the browser's security origin of the element's document, never an address-derived or clipped one", async () => {
+  it("should pass on the browser's answer for each frame's origin, as given", async () => {
     const opaque = page({ frame: 'https://sandbox.example/x', frameDocOrigin: 'null', pageOrigin: 'null' });
-    const missing = page({ frameDocOrigin: undefined, pageOrigin: undefined });
-    const overlong = 'https://' + 'a'.repeat(300) + '.example';
-    const long = page({ frameDocOrigin: overlong, pageOrigin: overlong });
 
-    for (const each of [opaque, missing, long])
+    for (const each of [opaque])
       should(await readCopyElement(each.subject, DOCUMENT, REF, 'text')).match({
         ok: true,
         origin: 'null',
