@@ -29,7 +29,7 @@ export const initialChoice = (preview: ImportPreview): ImportChoice => ({
 });
 
 /** Whether the row can be ticked at all, and whether a duplicate can have its password replaced (it needs one). */
-export const rowTickable = (row: ImportPreviewRow): boolean => row.problem === undefined;
+const rowTickable = (row: ImportPreviewRow): boolean => row.problem === undefined;
 export const rowReplaceable = (row: ImportPreviewRow): boolean => rowTickable(row) && row.hasPassword;
 
 /** The rows the request names, and how many code seeds the passkey covers. Seeds count only on a NEW account of the selection. */

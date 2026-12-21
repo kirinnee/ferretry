@@ -10,7 +10,7 @@ import { oneLine } from './login-entries.ts';
 
 /** The export formats read today. 1PUX and Bitwarden JSON are later. */
 export const IMPORT_FORMATS = ['1password', 'bitwarden', 'chrome', 'apple', 'keepass'] as const;
-export const ImportFormatSchema = z.enum(IMPORT_FORMATS);
+const ImportFormatSchema = z.enum(IMPORT_FORMATS);
 export type ImportFormat = z.infer<typeof ImportFormatSchema>;
 
 /** The words an owner reads for a format, and what that format's export does not hold. */
@@ -45,7 +45,7 @@ export const ImportIdSchema = z.string().regex(/^ims_[0-9a-f]{24}$/u, 'an import
 export type ImportId = z.infer<typeof ImportIdSchema>;
 
 /** Why a row cannot be saved, in a fixed word (never a quote of the row). */
-export const ImportRowProblemSchema = z.enum([
+const ImportRowProblemSchema = z.enum([
   'password_unusable',
   'username_too_long',
   'name_missing',
@@ -57,7 +57,7 @@ export const ImportRowProblemSchema = z.enum([
 export type ImportRowProblem = z.infer<typeof ImportRowProblemSchema>;
 
 /** One login in the file, as the owner sees it: names, hosts and flags. No password, no note text, no seed. */
-export const ImportPreviewRowSchema = z.strictObject({
+const ImportPreviewRowSchema = z.strictObject({
   row: z.number().int().min(0).max(IMPORT_MAX_ROWS),
   name: oneLine(80),
   host: z.string().max(260).optional(),
@@ -84,11 +84,9 @@ export const ImportPreviewSchema = z.strictObject({
 export type ImportPreview = z.infer<typeof ImportPreviewSchema>;
 
 export const ImportListSchema = z.strictObject({ v: z.literal(1), imports: z.array(ImportPreviewSchema).readonly() });
-export type ImportList = z.infer<typeof ImportListSchema>;
 
 /** `POST /v1/accounts/imports`: the export file's text, as the owner's machine read it. Held in daemon memory only. */
 export const StageImportRequestSchema = z.strictObject({ text: z.string().min(1) });
-export type StageImportRequest = z.infer<typeof StageImportRequestSchema>;
 
 /** `POST /v1/accounts/imports/:id/commit`: which rows, whether to keep code seeds, and which duplicates replace a password. */
 export const CommitImportRequestSchema = z.strictObject({
