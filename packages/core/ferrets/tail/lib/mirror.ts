@@ -439,7 +439,10 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
         admitted = true;
       }
       if (current !== link) return closedAnswer;
-      const left = Math.max(1, OLDER_DEADLINE_MS - (deps.clock.nowMs() - started));
+      // A place handed over at the very expiry (before the timeout callback ran) finds no budget left: busy, and `admitted` frees the place.
+      const left = OLDER_DEADLINE_MS - (deps.clock.nowMs() - started);
+      if (left <= 0) return olderBusy;
+
       const call = link.peer.call(deps.newId(), method, body, { deadlineMs: left } as never);
       const settled = call.finally(olderRelease);
       admitted = false;

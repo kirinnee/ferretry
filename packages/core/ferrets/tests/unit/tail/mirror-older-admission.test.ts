@@ -83,3 +83,61 @@ describe('reads of old rows have their own bounded admission (review point 5)', 
     await Promise.allSettled([...first, late]);
   });
 });
+
+describe('a place handed over exactly at the deadline (review round 2, point S3)', () => {
+  test('the budget is used up before the timer callback ran: busy, NO call with a 1 ms deadline, and the place is freed', async () => {
+    const { clock, held, calls, pages } = await slowHost2();
+    const first = Array.from({ length: OLDER_PARALLEL }, () => held.mirror.page('oak', undefined, 5));
+    const late = held.mirror.page('oak', undefined, 5);
+    await turns();
+    // Time reaches the expiry, but the timer callback has not run yet (the clock is read, no timer is fired).
+    held.skew.by = OLDER_DEADLINE_MS;
+    held.release.shift()?.();
+    await turns();
+    expect(await late).toMatchObject({ ok: false, why: 'host-busy' });
+    expect(pages()).toBe(OLDER_PARALLEL);
+    expect(calls().some(call => call.options?.deadlineMs !== undefined && call.options.deadlineMs <= 1)).toBe(false);
+    // The slot it held was released: a read that follows is admitted at once and reaches the host.
+    held.skew.by = 0;
+    const next = held.mirror.page('oak', undefined, 5);
+    await turns();
+    expect(pages()).toBe(OLDER_PARALLEL + 1);
+    for (let round = 0; round < 5; round += 1) {
+      for (const release of held.release.splice(0)) release();
+      await turns();
+    }
+    await Promise.allSettled([...first, next]);
+    void clock;
+  });
+});
+
+/** Like `slowHost`, with a clock whose reading can run ahead of its timers (time passes, the callback has not fired). */
+async function slowHost2() {
+  const driven = fixedClock();
+  const skew = { by: 0 };
+  const clock = { ...driven, nowMs: () => driven.nowMs() + skew.by };
+  const mirror = createTailMirror({ newId: nextId, clock });
+  const log: { method: string; options: { deadlineMs?: number } | undefined }[] = [];
+  const release: (() => void)[] = [];
+  const peer = {
+    call: async (_id: unknown, method: string, _body: unknown, options?: { deadlineMs?: number }) => {
+      log.push({ method, options });
+      if (method === 'tails.page') {
+        await new Promise<void>(resolve => release.push(resolve));
+        return okay(PAGE);
+      }
+      if (method === 'tails.attach') return okay({ epoch: 1, seq: 3 });
+      return okay({ boot: 'b', ferrets: [] });
+    },
+    cancel: () => undefined,
+    onEvent: () => () => undefined,
+    open: () => () => undefined,
+  } as unknown as BusPeer<TailsApi>;
+  await mirror.link(peer);
+  return {
+    clock: driven,
+    calls: () => log,
+    pages: () => log.filter(call => call.method === 'tails.page').length,
+    held: { mirror, skew, release },
+  };
+}
