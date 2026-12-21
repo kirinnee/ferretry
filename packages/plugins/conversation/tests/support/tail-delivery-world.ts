@@ -8,13 +8,14 @@ import {
   type TailEvent,
   type TailRecord,
 } from '@ferretry/core-ferrets/contract';
+import type { StatePort } from '@ferretry/kernel/contract';
 import { fixedClock, MemoryStateFolder } from '@ferretry/kernel/testing';
 import { err, ok } from '@ferretry/std';
 import mailboxManifest from '@ferretry/core-mailbox/manifest';
 import { foldQueue, KeyedSerialExecutor, parseSessionId, type QueueEvent } from '@ferretry/core-mailbox/contract';
 import { AttemptStores } from '../../../../core/mailbox/daemon/adapters/attempt-stores.ts';
 import { buildNativeSendHalf } from '../../../../core/mailbox/daemon/native-wiring.ts';
-import type { SendHalfDeps } from '../../../../core/mailbox/daemon/send-half.ts';
+import { buildSendHalf, type SendHalfDeps } from '../../../../core/mailbox/daemon/send-half.ts';
 import { SessionQueueService } from '../../../../core/mailbox/daemon/lib/queue/service.ts';
 import { createTailDelivery } from '../../../../core/mailbox/daemon/tail-delivery.ts';
 import { ledgerDelivery } from '../../../../core/mailbox/daemon/lib/attempts/executor.ts';
@@ -30,13 +31,27 @@ export interface TailFault {
 }
 
 /** Real public/attempt writers, production composition and M7; only the physical harness and Tail transport are controlled. */
-export function tailDeliveryWorld() {
+export function tailDeliveryWorld(
+  options: {
+    readonly throughTail?: boolean;
+    readonly remote?: boolean;
+    readonly mainState?: StatePort;
+    readonly attemptState?: StatePort;
+  } = {},
+) {
   const id = parseSessionId('invented-recipient');
   const clock = fixedClock();
   const mainFolder = new MemoryStateFolder();
   const attemptFolder = new MemoryStateFolder();
-  const state = attemptFolder.port(mailboxManifest.state);
-  const ledger = new StateSendLedger(mainFolder.port([SENDS_STATE]), clock);
+  const state = options.attemptState ?? attemptFolder.port(mailboxManifest.state);
+  const ledger = new StateSendLedger(options.mainState ?? mainFolder.port([SENDS_STATE]), clock);
+  const latencies = new Map<string, { accepted: number; handed?: number; typed?: number }>();
+  const accept = ledger.accept.bind(ledger);
+  ledger.accept = async (...args) => {
+    const answer = await accept(...args);
+    if (answer.created) latencies.set(args[1].sendId, { accepted: performance.now() });
+    return answer;
+  };
   const mutation = new KeyedSerialExecutor();
   const answers = new Set<(answer: AttemptSettled) => void>();
   const proofs = new Set<(proof: SendProof) => void>();
@@ -57,7 +72,8 @@ export function tailDeliveryWorld() {
   let linked = true;
   let currentPhysical: TailDeliveryRequest | undefined;
   let sequence = 0;
-  let wired: ReturnType<typeof buildNativeSendHalf>;
+  let wired: ReturnType<typeof buildNativeSendHalf> | undefined;
+  let send: ReturnType<typeof buildSendHalf>;
   let attempts: AttemptStores;
   let bridge: ReturnType<typeof ledgerDelivery>;
   const view = {
@@ -73,6 +89,8 @@ export function tailDeliveryWorld() {
     const sendId = currentPhysical?.sendId ?? active;
     const fault = faults.get(sendId);
     if (fault?.refuse === true) return;
+    const timing = latencies.get(sendId);
+    if (timing !== undefined) timing.typed = performance.now();
     physical.set(sendId, (physical.get(sendId) ?? 0) + 1);
     physicalEvents.push({ sendId, active, typed });
     executionOrder.push(sendId);
@@ -101,7 +119,7 @@ export function tailDeliveryWorld() {
       state: 'working',
       mode: 'interactive',
       harness: 'codex',
-      machine: 'invented-other-host',
+      ...(options.remote === false ? {} : { machine: 'invented-other-host' }),
     }),
     list: async () => [],
     tailView: () => view,
@@ -128,6 +146,8 @@ export function tailDeliveryWorld() {
           channel: request.attempt.channel,
           text: request.text,
         };
+        const timing = latencies.get(handed.sendId);
+        if (timing !== undefined) timing.handed = performance.now();
         requests.push(handed);
         const job = bridge.deliver(handed).then(result => {
           if (faults.get(handed.sendId)?.dropAck === true) return;
@@ -204,7 +224,8 @@ export function tailDeliveryWorld() {
         notices.push(text);
       },
     } as unknown as SendHalfDeps;
-    wired = buildNativeSendHalf(deps, attempts);
+    wired = options.throughTail === false ? undefined : buildNativeSendHalf(deps, attempts);
+    send = wired?.send ?? buildSendHalf(deps);
     bridge = ledgerDelivery({
       open: async ferret => await attempts.open(ferret),
       owns: async request =>
@@ -246,6 +267,7 @@ export function tailDeliveryWorld() {
     mainFolder,
     attemptFolder,
     notices,
+    latencies,
     rows: async () => await ledger.list(id),
     submit: async (sendId: string, text: string, fault: TailFault = {}) => {
       active = sendId;
@@ -253,7 +275,7 @@ export function tailDeliveryWorld() {
       launch = fault.typed === true ? 'typed' : 'app-server';
       identity = fault.missingIdentity === true ? undefined : 'invented-live-process';
       currentPhysical = undefined;
-      return await wired.send.submit(id, { sendId, message: text, origin: AGENT_ORIGIN, notice: true });
+      return await send.submit(id, { sendId, message: text, origin: AGENT_ORIGIN, notice: true });
     },
     show: async (sendId: string, duplicate = false) => {
       const receipt = receipts.get(sendId);
@@ -267,24 +289,24 @@ export function tailDeliveryWorld() {
     drain,
     host: (up: boolean) => {
       linked = up;
-      wired.coordinator.changed(id);
+      wired?.coordinator.changed(id);
     },
     restoreIdentity: () => {
       identity = 'invented-live-process';
-      wired.coordinator.changed(id);
+      wired?.coordinator.changed(id);
     },
     restart: async () => {
       await drain();
-      wired.coordinator.dispose();
-      await wired.send.stop();
+      wired?.coordinator.dispose();
+      await send.stop();
       start();
-      await wired.coordinator.trackerRows(id, await ledger.list(id));
+      await wired?.coordinator.trackerRows(id, await ledger.list(id));
       await drain();
     },
     stop: async () => {
       await drain();
-      wired.coordinator.dispose();
-      await wired.send.stop();
+      wired?.coordinator.dispose();
+      await send.stop();
     },
   };
 }

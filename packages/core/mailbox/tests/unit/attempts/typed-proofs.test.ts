@@ -172,3 +172,34 @@ test('the last complete USER source scopes ordering while native evidence remain
   }
   expect(w.proofs.lastSource()).toBeUndefined();
 });
+
+test('following the same immutable window again emits each receipt once while a new exact alias still arrives', () => {
+  const own = record();
+  const native = record({
+    recordId: 'invented-native-record',
+    sent: { key: 'invented-native-key', via: 'protocol-echo' },
+  });
+  const w = world([own, native]);
+  try {
+    expect(w.seen).toHaveLength(2);
+    w.proofs.unfollow();
+    w.proofs.follow();
+    w.proofs.follow();
+    expect(w.seen).toHaveLength(2);
+    w.push(record({ recordId: 'invented-new-record' }));
+    expect(w.seen).toHaveLength(3);
+    w.upstream.port.proof({
+      recordId: 'invented-native-record',
+      key: 'invented-new-exact-alias',
+      via: 'protocol-echo',
+    });
+    expect(w.seen).toHaveLength(4);
+    expect(w.aliases).toContainEqual({
+      recordId: 'invented-native-record',
+      key: 'invented-new-exact-alias',
+      via: 'protocol-echo',
+    });
+  } finally {
+    w.proofs.dispose();
+  }
+});
