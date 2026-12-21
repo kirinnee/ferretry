@@ -65,7 +65,7 @@ const ALTERED_DEVICE_CONTROLS: DeviceControls = {
   density: 'compact',
   groupNeedsYou: false,
   showStopped: true,
-  chatWidth: 'full',
+  chatWidth: 'readable',
   composerEnterKey: 'send',
   composerPhoneEnterKey: 'send',
   motion: 'reduced',
@@ -106,7 +106,7 @@ describe('parseControlsRecord — kteam controls cases, on the new nested shape'
       // A payload written before `chatWidth` existed degrades to 'full', which
       // IS the previous behaviour — so the field cannot change what an older
       // blob meant, which is why it needed no version bump.
-      chatWidth: 'readable',
+      chatWidth: 'full',
       // Enter follows the current device until the reader explicitly chooses.
       composerEnterKey: null,
       composerPhoneEnterKey: null,
@@ -149,15 +149,37 @@ describe('parseControlsRecord — kteam controls cases, on the new nested shape'
     should(controlsFor(record, daemonId('daemon-gamma')).projectScope).be.null();
   });
 
-  it('preserves both existing chatWidth values, accepts balanced, and rejects anything else', () => {
+  it('reads the three chosen conversation widths from conversationWidth and rejects anything else', () => {
     for (const chatWidth of ['full', 'balanced', 'readable'] as const) {
-      should(parseControlsRecord(stored({ format: CONTROLS_FORMAT, device: { chatWidth } })).device.chatWidth).equal(
-        chatWidth,
-      );
+      should(
+        parseControlsRecord(stored({ format: CONTROLS_FORMAT, device: { conversationWidth: chatWidth } })).device
+          .chatWidth,
+      ).equal(chatWidth);
     }
     should(
-      parseControlsRecord(stored({ format: CONTROLS_FORMAT, device: { chatWidth: 'wide' } })).device.chatWidth,
-    ).equal('readable');
+      parseControlsRecord(stored({ format: CONTROLS_FORMAT, device: { conversationWidth: 'wide' } })).device.chatWidth,
+    ).equal('full');
+  });
+
+  it('ignores the old chatWidth key: a record saved before the change reads Full, never the old default', () => {
+    // Every device record saved before unified tabs carried `chatWidth: 'readable'` (the old default, not a choice).
+    const oldDefault = {
+      query: '',
+      mode: 'all',
+      density: 'compact',
+      groupNeedsYou: true,
+      showStopped: false,
+      chatWidth: 'readable',
+      motion: 'system',
+    };
+    const record = parseControlsRecord(stored({ format: CONTROLS_FORMAT, device: oldDefault }));
+    should(record.device.chatWidth).equal('full');
+    // The rest of the saved controls still read.
+    should(record.device.density).equal('compact');
+    // Even an old balanced is not a post-change choice.
+    should(
+      parseControlsRecord(stored({ format: CONTROLS_FORMAT, device: { chatWidth: 'balanced' } })).device.chatWidth,
+    ).equal('full');
   });
 
   it('keeps an explicit composer Enter choice device-local and rejects invented values', () => {
@@ -262,7 +284,7 @@ describe('parseControlsRecord — kteam controls cases, on the new nested shape'
 
     should(record.device.query).equal('keep me');
     should(record.device.density).be.null();
-    should(record.device.chatWidth).equal('readable');
+    should(record.device.chatWidth).equal('full');
     should(record.device.motion).equal('system');
   });
 
@@ -586,6 +608,40 @@ describe('DaemonControlsStore', () => {
     store.setDeviceControls({ density: 'minimal' });
     should(store.controls(beta)).not.be.exactly(betaScoped);
     should(store.controls(beta).density).equal('minimal');
+  });
+
+  it('writes the conversation width only when it is a chosen, narrower one', () => {
+    const storage = new MemoryStorage();
+    const store = new DaemonControlsStore(storage);
+    store.setDeviceControls({ density: 'minimal' });
+    should(String(storage.getItem(CONTROLS_KEY))).not.containEql('chatWidth');
+    should(store.controls(alpha).chatWidth).equal('full');
+    store.setDeviceControls({ chatWidth: 'readable' });
+    should(String(storage.getItem(CONTROLS_KEY))).containEql('"conversationWidth":"readable"');
+    should(String(storage.getItem(CONTROLS_KEY))).not.containEql('"chatWidth"');
+    should(new DaemonControlsStore(storage).controls(alpha).chatWidth).equal('readable');
+    store.setDeviceControls({ chatWidth: 'full' });
+    should(String(storage.getItem(CONTROLS_KEY))).not.containEql('chatWidth');
+    should(new DaemonControlsStore(storage).controls(alpha).chatWidth).equal('full');
+  });
+
+  it('shows Full for a device that saved the old default, and keeps a fresh Compact choice', () => {
+    const storage = new MemoryStorage(
+      stored({
+        format: CONTROLS_FORMAT,
+        device: { density: 'minimal', chatWidth: 'readable' },
+        scopes: {},
+      }),
+    );
+    const store = new DaemonControlsStore(storage);
+    should(store.controls(alpha).chatWidth).equal('full');
+    // Saving an unrelated control must not resurrect the old default…
+    store.setDeviceControls({ density: 'full' });
+    should(store.controls(alpha).chatWidth).equal('full');
+    should(String(storage.getItem(CONTROLS_KEY))).not.containEql('chatWidth');
+    // …and a Compact picked now is kept across a reload.
+    store.setDeviceControls({ chatWidth: 'readable' });
+    should(new DaemonControlsStore(storage).controls(alpha).chatWidth).equal('readable');
   });
 
   it('applies device preferences with no daemon in context', () => {

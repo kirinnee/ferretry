@@ -156,7 +156,7 @@ export interface UnifiedBrowserSurfaceProps {
 interface BrowserBarHost {
   /** What the page is called (`app` in `%browser:app`). */
   readonly name: string;
-  /** The session's pages, as the host lists them. Absent: the daemon's own Chrome pages are listed here. */
+  /** The session's pages, as the host lists them. Absent: the daemon's own Chrome pages are listed here. `null`: none (listed elsewhere). */
   readonly pages?: ReactNode;
   readonly control?: BrowserBarControl & {
     readonly onTakeOver: () => void;
@@ -520,10 +520,12 @@ export function UnifiedBrowserSurface({
     remote?.clearError();
   };
 
-  // The page list: the host's, or — for a surface with no host — the daemon's own Chrome pages.
+  // The page list: the host's, or — for a surface with no host — the daemon's own Chrome pages. A host that passes `null` has
+  // said the pages are listed elsewhere (the workspace's tab strip): that is "no list", never "fall back to the daemon's".
   const pages: ReactNode =
-    host?.pages ??
-    (engine === 'remote' && remote !== null ? (
+    host?.pages !== undefined ? (
+      host.pages
+    ) : engine === 'remote' && remote !== null ? (
       <BrowserSurfaceList
         driverFor={() => null}
         onClosePage={candidate => dispatchRemote({ action: 'close-page', pageId: candidate.id })}
@@ -533,7 +535,7 @@ export function UnifiedBrowserSurface({
         status={status}
         takenOver={() => false}
       />
-    ) : undefined);
+    ) : undefined;
 
   const takeOver =
     host?.control === undefined ? null : (
@@ -896,7 +898,7 @@ export function UnifiedBrowserSurface({
         }}
         menu={menu}
         menuTitle={menuTitle}
-        {...(pages === undefined ? {} : { pages })}
+        {...(pages === undefined || pages === null ? {} : { pages })}
         working={engine === 'remote' && working}
         resetKey={scopeKey}
       />

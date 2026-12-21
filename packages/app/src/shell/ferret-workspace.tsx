@@ -4,6 +4,7 @@ import type { PanelIntent } from '@ferretry/kernel/manifest';
 import type { PanelRef } from '../layout/engine.ts';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ResizeHandle } from '../ui/resize-handle.tsx';
+import { useTabOrientation } from '../ui/tab-orientation.ts';
 import { useLayoutMode } from '../ui/hooks/use-layout-mode.ts';
 import { FerretWorkspaceActionsProvider } from './ferret-workspace-actions.tsx';
 import {
@@ -159,6 +160,8 @@ function FerretWorkspaceBody({
     [panels],
   );
   const phone = useLayoutMode() === 'drawer';
+  // This device's choice of a rail or a row; the wide column is the only place it applies (a phone is always the row).
+  const orientation = useTabOrientation();
   const sideId = sideColumnId(subject);
   const open = useSyncExternalStore(sidePaneOpen.subscribe, sidePaneOpen.get, sidePaneOpen.get);
   // Panels mount the first time the column opens and then stay mounted (a terminal keeps its stream behind a closed column).
@@ -253,6 +256,7 @@ function FerretWorkspaceBody({
                 aria-label="Ferret side panel"
                 className="fy-ferret-side"
                 data-ferret-side=""
+                data-tab-orientation={orientation}
                 id={sideId}
                 style={open ? undefined : { display: 'none' }}
               >
@@ -263,6 +267,7 @@ function FerretWorkspaceBody({
                   label="Side panel tabs"
                   onChoose={choose}
                   onSelect={setChosenTab}
+                  orientation={orientation}
                   rowId={rowId}
                   tabs={tabs}
                   {...(onSideTab ? { expand: { expanded, onToggle: () => sideExpand.set(!expanded) } } : {})}

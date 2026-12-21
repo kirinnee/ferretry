@@ -223,7 +223,7 @@ export function SessionChatPage({
   readingPosition,
   history,
   conversationSearch,
-  chatWidth = 'readable',
+  chatWidth = 'full',
   compact = false,
   embedded = false,
   ask,

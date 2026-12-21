@@ -2359,7 +2359,7 @@ body {
    text column centres in the scroller's client box, so the composer reserves the same strip on the
    right and both centre on one axis. Themes may tune either measure. */
 .kt-chat-surface {
-  --chat-column: var(--chat-measure-readable, 720px);
+  --chat-column: none;
   --chat-gutter-x: 12px;
   /* THE COMPOSER RUNS NEARLY EDGE TO EDGE ON A PHONE, the way kteam's does: the owner asked for a box
      that "ALMOST spans the whole width". The text column keeps its reading gutter; the composer's
@@ -2374,6 +2374,9 @@ body {
     --chat-gutter-x: 16px;
     --chat-input-gutter-x: var(--chat-gutter-x);
   }
+}
+.kt-chat-surface[data-chat-width='readable'] {
+  --chat-column: var(--chat-measure-readable, 720px);
 }
 .kt-chat-surface[data-chat-width='balanced'] {
   --chat-column: var(--chat-measure-balanced, 1200px);

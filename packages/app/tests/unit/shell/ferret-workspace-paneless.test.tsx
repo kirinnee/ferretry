@@ -150,11 +150,6 @@ describe('the phone page of a ferret with no pane', () => {
     await interact(() => page.querySelector<HTMLButtonElement>('[data-phone-new-tab]')?.click());
     await interact(() =>
       [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
-        .find(item => item.textContent?.includes('More panels'))
-        ?.click(),
-    );
-    await interact(() =>
-      [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
         .find(item => item.textContent?.includes('Agent process'))
         ?.click(),
     );
