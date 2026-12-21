@@ -72,9 +72,6 @@ import {
   shouldPressStopKey,
   type StartRefusal,
   type Started,
-  type RunnerStopOptions,
-  StopGuardDeclined,
-  stopCleared,
 } from '../kinds.ts';
 import type {
   AutoResumeReport,
@@ -92,8 +89,8 @@ import type {
   StartFailure,
   StartRequest,
   StartReservation,
+  PaneLookOutcome,
   StopOnly,
-  SurvivorOutcome,
 } from '../port.ts';
 import { STOP_DECLINED, STOP_LAUNCH_MOVED } from '../port.ts';
 import { type AgentControl, DEFAULT_AGENT_CONTROL, NO_AGENT_CONTROL } from '../state.ts';
@@ -151,17 +148,10 @@ export class FakeRunner implements Runner {
     this.#live.set(handle, { ...running, ferret: spec.ferret });
     return ok(running);
   }
-  async stop(
-    handle: RunnerHandle,
-    _how?: 'polite' | 'now',
-    ferret?: FerretId,
-    options?: RunnerStopOptions,
-  ): Promise<void> {
+  async stop(handle: RunnerHandle, _how?: 'polite' | 'now', ferret?: FerretId): Promise<void> {
     // As the tmux runner does: a handle that names ANOTHER ferret's pane stops nothing.
     const live = this.#live.get(handle);
     if (ferret !== undefined && live !== undefined && live.ferret !== ferret) return;
-    // As the tmux runner does: the caller's last look, once the pane is proved this ferret's and before anything is ended.
-    if (live !== undefined && !(await stopCleared(options))) throw new StopGuardDeclined();
     this.#live.delete(handle);
   }
   async resume(spec: RunSpec): Promise<Result<RunningFerret, StartRefusal>> {
@@ -1147,41 +1137,23 @@ export class FakeFerrets implements FerretsApi {
     }
     this.setState(ferret, 'stopped');
   }
-  /** The panes still alive after a finished stop (TEST ONLY: see {@link leavePane}), by ferret. */
-  readonly #panes = new Map<FerretId, { readonly launch: string; stubborn: boolean }>();
-  /** Every pane `endSurvivor` stopped, in order. */
-  readonly survivorStops: { readonly ferret: FerretId; readonly reason: string }[] = [];
+  /** What a look finds of the pane a finished stop left (TEST ONLY: see {@link leavePane}), by ferret. */
+  readonly #panes = new Map<FerretId, { readonly launch: string; readonly answer: PaneLookOutcome }>();
+  /** Every look {@link paneLook} was asked, in order. Nothing is ever stopped by one. */
+  readonly paneLooks: { readonly ferret: FerretId; readonly launch: string }[] = [];
   /**
-   * TEST ONLY: the ferret's last stop finished but its pane is still alive. `stubborn` means a stop of the pane leaves it
-   * alive (it `survived`).
+   * TEST ONLY: the ferret's last stop finished and a look at its launch finds `answer` (default `alive`; `unknown` is a pane
+   * whose absence cannot be proved). A ferret with nothing left reads `gone`.
    */
-  leavePane(ferret: FerretId, options: { readonly stubborn?: boolean } = {}): void {
-    this.#panes.set(ferret, { launch: this.launchOf(ferret), stubborn: options.stubborn === true });
+  leavePane(ferret: FerretId, answer: 'alive' | 'unknown' = 'alive'): void {
+    this.#panes.set(ferret, { launch: this.launchOf(ferret), answer });
   }
-  /** TEST ONLY: whether the pane left by {@link leavePane} is still alive. */
-  paneAlive(ferret: FerretId): boolean {
-    return this.#panes.has(ferret);
-  }
-  async endSurvivor(
-    ferret: FerretId,
-    launch: string,
-    reason: string,
-    confirm?: () => Promise<boolean>,
-    beforeKill?: () => Promise<boolean>,
-  ): Promise<SurvivorOutcome> {
-    return await this.exclusive(ferret, async () => {
-      const current = this.#ferrets.get(ferret);
-      if (current === undefined) return 'gone';
-      if (current.state !== 'stopped') return 'moved';
-      const pane = this.#panes.get(ferret);
-      if (pane === undefined || pane.launch !== launch) return 'gone';
-      if (confirm !== undefined && (await confirm().catch(() => false)) !== true) return 'declined';
-      if (!(await stopCleared(beforeKill === undefined ? undefined : { beforeKill }))) return 'declined';
-      this.survivorStops.push({ ferret, reason });
-      if (pane.stubborn) return 'survived';
-      this.#panes.delete(ferret);
-      return 'stopped';
-    });
+  async paneLook(ferret: FerretId, launch: string): Promise<PaneLookOutcome> {
+    this.paneLooks.push({ ferret, launch });
+    const current = this.#ferrets.get(ferret);
+    if (current === undefined || current.state !== 'stopped') return 'unknown';
+    const pane = this.#panes.get(ferret);
+    return pane === undefined || pane.launch !== launch ? 'gone' : pane.answer;
   }
   async resume(
     ferret: FerretId,

@@ -14,14 +14,11 @@ import {
   type RunnerRequestAnswer,
   type RunnerRequestOutcome,
   type RunnerStop,
-  type RunnerStopOptions,
   type RunnerStopOutcome,
   type RunningFerret,
   type RunSpec,
   shouldPressStopKey,
   type StartRefusal,
-  StopGuardDeclined,
-  stopCleared,
 } from '@ferretry/core-ferrets/contract';
 import { randomBytes } from 'node:crypto';
 import type { ChildHandle, Clock, FerretId, Log, Redaction, SpawnPort } from '@ferretry/kernel/contract';
@@ -938,17 +935,10 @@ export class AcpRunner implements Runner, AcpApi {
 
   // ── stop, attach, the facts a turn watch reads ──────────────────────────────────────────────────────────────────
 
-  async stop(
-    handle: RunnerHandle,
-    how: 'polite' | 'now',
-    ferret?: FerretId,
-    options?: RunnerStopOptions,
-  ): Promise<void> {
+  async stop(handle: RunnerHandle, how: 'polite' | 'now', ferret?: FerretId): Promise<void> {
     const live = this.#byHandle.get(handle);
     const child = live?.child;
     if (live === undefined || child === undefined || (ferret !== undefined && live.ferret !== ferret)) return;
-    // The caller's last look, before anything is asked of or signalled to the agent.
-    if (!(await stopCleared(options))) throw new StopGuardDeclined();
     const { clock } = this.deps;
     const exited = (): boolean => live.view.phase === 'exited';
     if (how === 'polite' && !exited()) {

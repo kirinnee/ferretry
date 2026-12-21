@@ -401,6 +401,19 @@ describe('what a lead is told when the stop check could not end a survivor', () 
   });
 });
 
+describe('what a lead is told when a finished stop left its pane running', () => {
+  it('should name the ferret, say the Warden does not end the pane by itself, and offer no stop command', () => {
+    const report = buildLeadReport(WREN, { kind: 'stop_unfinished', why: { code: 'running' } });
+    should(report.happened).equal('wren was stopped, but its pane is still running.');
+    should(report.why).containEql('does not end the pane of a finished stop by itself');
+    should(report.options.map(option => option.label)).eql([
+      'Look at its pane, and end it yourself if it is not wanted',
+      'Leave it running if it is still wanted',
+    ]);
+    should(report.options.flatMap(option => option.commands)).eql([]);
+  });
+});
+
 describe('the done check tells the lead', () => {
   it('should claim the stop only when the Warden knows it made it', () => {
     const fact = 'its PR #12 is merged';

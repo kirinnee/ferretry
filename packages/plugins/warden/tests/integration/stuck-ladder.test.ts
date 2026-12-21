@@ -37,8 +37,6 @@ function world(
     readonly workingUntil?: string;
     /** How Terminals and Browsers answer for the ferret: a person watching one of its terminals, browser pages it holds, or a read that fails. */
     readonly surfaces?: 'viewed' | 'page' | 'terminals-fail' | 'browsers-fail';
-    /** After a CLEAN stop the runner forgets the pane and Terminals has no registration: its own-pane read is `unreadable`. */
-    readonly paneAfterStop?: 'unreadable';
   } = {},
 ) {
   const configured = options.config as { enabled?: boolean; mayActAlone?: Record<string, boolean> } | undefined;
@@ -144,15 +142,7 @@ function world(
   const terminals =
     options.surfaces === 'terminals-fail'
       ? { ...plain, of: async () => Promise.reject(new Error('unreadable')) }
-      : options.paneAfterStop === 'unreadable'
-        ? {
-            ...plain,
-            paneWatchers: async (ferret: never) =>
-              (await ferrets.get(ferret))?.state === 'stopped'
-                ? ({ kind: 'unreadable', reason: 'no registration for that pane' } as const)
-                : await plain.paneWatchers(ferret),
-          }
-        : plain;
+      : plain;
   const browsers =
     options.surfaces === 'page'
       ? { pagesOf: async () => [{ id: 'p1' }] }
@@ -560,24 +550,6 @@ it('conditionally stops and ordinarily resumes once, ending the episode while it
   w.restart();
   await w.pass(5 * 60);
   should((await w.state()).recoveryRestarts).eql(before);
-  should(w.ferrets.resumes.filter(r => r.ferret === 'f1')).have.length(1);
-  should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).eql([]);
-});
-
-it('still resumes a ferret its clean stop left stopped, though Terminals can no longer read its forgotten pane', async () => {
-  // Arrange — the conditional stop finishes cleanly: TmuxRunner forgets the pane, so the own-pane read says `unreadable`.
-  const w = world({
-    restartRung: true,
-    paneAfterStop: 'unreadable',
-    config: { enabled: true, mayActAlone: { kill: false } },
-  });
-
-  // Act
-  await w.pass(25 * 60);
-  await w.sweep();
-
-  // Assert — the ordinary resume was never blocked: one stop, one start.
-  should(w.ferrets.stops).eql([{ ferret: 'f1', how: 'polite', reason: LADDER_STOP_REASON }]);
   should(w.ferrets.resumes.filter(r => r.ferret === 'f1')).have.length(1);
   should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).eql([]);
 });

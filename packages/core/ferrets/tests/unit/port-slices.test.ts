@@ -46,8 +46,8 @@ import type {
   StartFailure,
   StartRequest,
   StartReservation,
+  PaneLookOutcome,
   StopOnly,
-  SurvivorOutcome,
 } from '../../contract/port.ts';
 import type { AgentControl, LimitsFile } from '../../contract/state.ts';
 import type { CompactAt } from '../../contract/view/compact-at.ts';
@@ -85,13 +85,7 @@ interface FerretsApiAtBase {
   reservationOf(requestId: string): Promise<StartReservation | undefined>;
   reservationsWith(prefix: string): Promise<readonly StartReservation[]>;
   stop(ferret: FerretId, how: 'polite' | 'now', reason?: string, only?: StopOnly): Promise<void>;
-  endSurvivor(
-    ferret: FerretId,
-    launch: string,
-    reason: string,
-    confirm?: () => Promise<boolean>,
-    beforeKill?: () => Promise<boolean>,
-  ): Promise<SurvivorOutcome>;
+  paneLook(ferret: FerretId, launch: string): Promise<PaneLookOutcome>;
   resume(
     ferret: FerretId,
     message: string | undefined,

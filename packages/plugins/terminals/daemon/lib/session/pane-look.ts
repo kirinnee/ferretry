@@ -136,11 +136,10 @@ export class PaneLook {
    * from a read that failed.
    */
   async watchers(ferret: string): Promise<PaneWatchers> {
+    const open = this.ports.consoleOpen(ferret) ? 1 : 0;
     const clients = await Promise.resolve()
       .then(() => this.ports.attachedClients(ferret))
       .catch(() => undefined);
-    // The Console is sampled AFTER the tmux read: a Console opened while that read was awaited is still seen.
-    const open = this.ports.consoleOpen(ferret) ? 1 : 0;
     if (clients !== undefined) return { kind: 'read', watchers: open + clients };
     return open > 0
       ? { kind: 'read', watchers: open }

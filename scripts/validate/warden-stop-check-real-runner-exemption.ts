@@ -2,16 +2,15 @@ import { dirname, resolve } from 'node:path';
 import type { ImportEdge } from '../gen/lib/imports.ts';
 
 /**
- * The stop check's last look is only proved by the REAL pieces together: Ferrets' own `endSurvivor`, Terminals' real tmux runner
- * (its ownership proof, process preparation and first destructive command) and the real pane look (the Console lease and the
- * tmux clients), under the real Warden subsystem over a scripted tmux. A fake of any of the three cannot tell a viewer read
- * before the runner's own I/O from one read right before its kill. Only this one named integration test may import exactly
- * these three files.
+ * The stop check only DETECTS a pane a finished stop left alive, and it is only proved by the REAL pieces together: Ferrets'
+ * own read-only pane look (`launch-pane-look.ts`: the ownership-checked `alive` and the runner's proof of absence) and
+ * Terminals' real tmux runner, under the real Warden subsystem over a scripted tmux. A fake of either cannot tell an
+ * unreadable tmux from a pane proved gone, nor prove that no command that ends a pane is ever sent. Only this one named
+ * integration test may import exactly these two files.
  */
 const TARGETS: readonly (readonly [string, string])[] = [
-  ['@ferretry/core-ferrets', 'daemon/lib/ferrets/survivor-stop.ts'],
+  ['@ferretry/core-ferrets', 'daemon/lib/ferrets/launch-pane-look.ts'],
   ['@ferretry/plugin-terminals', 'daemon/adapters/tmux/tmux-runner.ts'],
-  ['@ferretry/plugin-terminals', 'daemon/lib/session/pane-look.ts'],
 ];
 
 export function wardenStopCheckRealRunnerExemption(edge: ImportEdge): boolean {

@@ -98,21 +98,6 @@ describe('the Warden stops a ferret', () => {
     should(acted).eql([]);
   });
 
-  it('should end a survivor pane through Ferrets and hand back its answer', async () => {
-    const { ferrets, endSurvivor } = subject();
-    ferrets.add({ id: ferretId('f1'), state: 'stopped' });
-    ferrets.leavePane(ferretId('f1'));
-    let confirms = 0;
-    const outcome = await endSurvivor('f1', ferrets.launchOf(ferretId('f1')), 'still alive', async () => {
-      confirms++;
-      return true;
-    });
-    should(outcome).equal('stopped');
-    should(confirms).equal(1);
-    should(ferrets.survivorStops).eql([{ ferret: 'f1', reason: 'still alive' }]);
-    should(ferrets.paneAlive(ferretId('f1'))).equal(false);
-  });
-
   it('should give Ferrets the Warden reason, so the history does not say "stopped by client"', async () => {
     // Arrange
     const { ferrets, remedies } = subject();

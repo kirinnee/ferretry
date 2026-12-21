@@ -1,6 +1,5 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
@@ -12,18 +11,10 @@ import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 /**
  * The stop check through the real subsystem: a lead and its two helpers are stopped; one helper's stop is REJECTED by
  * Ferrets (its harness failed, nothing was killed) and the registry leaves it live. A while later the Warden stops that one
- * again, as the Warden, and no other. A stop that reports success while its pane survives is out of this piece's scope.
+ * again, as the Warden, and no other. A stop that reports success while its pane survives is only DETECTED: the lead is told, nothing is ended.
  */
 
 const TICK = 5_000;
-
-/** Ferrets whose `stubborn` ferret runs in a real tmux pane handle, which is what a watched launch looks like on a machine. */
-class PaneFerrets extends FakeFerrets {
-  override launchOf(ferret: FerretId): string {
-    const launch = super.launchOf(ferret);
-    return ferret === 'stubborn' ? launch.replace('pane-stubborn-', '%') : launch;
-  }
-}
 
 type Surfaces =
   | 'clear'
@@ -33,9 +24,7 @@ type Surfaces =
   | 'terminals-swallowed'
   | 'console-open'
   | 'console-unreadable'
-  | 'browsers-fail'
-  /** A person opens the ferret's own screen WHILE the browser pages are being read. */
-  | 'console-opens-during-pages';
+  | 'browsers-fail';
 
 function world(
   options: {
@@ -49,7 +38,7 @@ function world(
     config: wardenConfig(options.config ?? { enabled: true }),
     start: '2026-12-19T18:00:00.000Z',
   });
-  const ferrets = new PaneFerrets();
+  const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('boss'), mode: 'auto', state: 'working' });
   for (const id of ['good', 'stubborn'])
     ferrets.add({ id: ferretId(id), mode: 'auto', state: 'working', parent: ferretId('boss') });
@@ -70,17 +59,13 @@ function world(
     createdAt: '2026-12-19T17:00:00.000Z' as never,
     lastActivityAt: '2026-12-19T17:00:00.000Z' as never,
   };
-  const watchers: Record<string, never> = {};
-  Object.assign(
-    watchers,
-    surfaces === 'console-open'
-      ? { stubborn: { kind: 'read', watchers: 1 } }
-      : surfaces === 'console-unreadable'
-        ? { stubborn: { kind: 'unreadable', reason: 'tmux did not answer' } }
-        : {},
-  );
   const plain = fakeTerminals(surfaces === 'viewed' || surfaces === 'terminals-swallowed' ? [view] : [], {
-    watchers,
+    watchers:
+      surfaces === 'console-open'
+        ? { stubborn: { kind: 'read', watchers: 1 } }
+        : surfaces === 'console-unreadable'
+          ? { stubborn: { kind: 'unreadable', reason: 'tmux did not answer' } }
+          : {},
   });
   const terminals =
     surfaces === 'terminals-fail'
@@ -94,16 +79,7 @@ function world(
       ? { pagesOf: async () => [{ id: 'p1' }] }
       : surfaces === 'browsers-fail'
         ? { pagesOf: async () => Promise.reject(new Error('unreadable')) }
-        : surfaces === 'console-opens-during-pages'
-          ? {
-              pagesOf: async () => {
-                // The slow browser read: somebody opens the ferret's own screen while it is in flight.
-                await new Promise(resolve => setTimeout(resolve, 1));
-                Object.assign(watchers, { stubborn: { kind: 'read', watchers: 1 } });
-                return [];
-              },
-            }
-          : { pagesOf: async () => [] };
+        : { pagesOf: async () => [] };
   const subsystem = createWardenSubsystem({
     kernel: fake.kernel,
     accounts: () => ({ ownerHold: (ferret: string) => (options.held ?? false) && ferret === 'stubborn' }) as never,
@@ -126,7 +102,6 @@ function world(
   };
   return {
     ferrets,
-    subsystem,
     disarm,
     /** A lead's stop: `ferret.stop_intent` for each, then the stop of each (the Warden hears the hook). A rejected one is the caller's to see. */
     stopAll: async (...ids: readonly string[]): Promise<void> => {
@@ -259,82 +234,6 @@ describe('a survivor somebody is looking at', () => {
   }
 });
 
-describe('a pane a finished stop left alive, somebody is looking at', () => {
-  /** The stop FINISHED (the record is `stopped`) but its pane lives on, so only the launch the hook named can say where. */
-  const survivor = async (surfaces: Surfaces) => {
-    const w = world({ surfaces, failures: 0 });
-    await w.stopAll('stubborn');
-    w.ferrets.leavePane(ferretId('stubborn'));
-    return w;
-  };
-
-  it('should end the pane when nobody is looking at it', async () => {
-    const w = await survivor('clear');
-    await w.pass(STOP_CHECK_GRACE_MS + 4 * TICK);
-    should(w.ferrets.survivorStops).have.length(1);
-    should(w.ferrets.paneAlive(ferretId('stubborn'))).equal(false);
-    w.disarm();
-  });
-
-  for (const surfaces of ['console-open', 'console-unreadable'] as const) {
-    it(`should leave the pane alone while its own screen reads ${surfaces}`, async () => {
-      const w = await survivor(surfaces);
-      await w.pass(STOP_CHECK_GRACE_MS + 10 * TICK);
-      should(w.ferrets.survivorStops).have.length(0);
-      should(w.ferrets.paneAlive(ferretId('stubborn'))).equal(true);
-      w.disarm();
-    });
-  }
-});
-
-describe('a pane somebody starts viewing during the hold reads', () => {
-  it('should not be killed when its own screen opens while the browser pages are read, and its lead hears once', async () => {
-    // Arrange — the stop finished, its pane lives on, and the own-screen read must come AFTER the slow browser read.
-    const w = world({ surfaces: 'console-opens-during-pages', failures: 0 });
-    await w.stopAll('stubborn');
-    w.ferrets.leavePane(ferretId('stubborn'));
-
-    // Act
-    await w.pass(STOP_CHECK_GRACE_MS + 10 * TICK);
-    await w.sweep();
-
-    // Assert
-    should(w.ferrets.survivorStops).have.length(0);
-    should(w.ferrets.paneAlive(ferretId('stubborn'))).equal(true);
-    should((await w.typedTo('boss')).filter(text => text.includes('The Warden did not stop it again'))).have.length(1);
-    w.disarm();
-  });
-});
-
-describe('a second stop that settled the record while its pane lived on', () => {
-  it('should tell the lead once and never stop a third time', async () => {
-    // Arrange — the first stop was rejected (the record stays live); the pane the retry will leave behind is alive.
-    const w = world();
-    await w.stopAll('stubborn');
-    w.ferrets.leavePane(ferretId('stubborn'));
-
-    // Act
-    await w.pass(STOP_CHECK_GRACE_MS * 6);
-    await w.sweep();
-
-    // Assert — one retry settled the record, the pane survived it: told once, nothing else stopped, no survivor stop.
-    should(stopsOf(w, 'stubborn').map(stop => stop.reason)).eql(['stopped by owner', STOP_CHECK_REASON]);
-    should(w.ferrets.survivorStops).have.length(0);
-    should(w.ferrets.paneAlive(ferretId('stubborn'))).equal(true);
-    should((await w.typedTo('boss')).filter(text => text.includes('second stop did not end it'))).have.length(1);
-    w.disarm();
-  });
-
-  it('should say nothing when its pane went with it', async () => {
-    const w = world();
-    await w.stopAll('stubborn');
-    await w.pass(STOP_CHECK_GRACE_MS * 6);
-    await w.sweep();
-    should((await w.typedTo('boss')).filter(text => text.includes('did not end it'))).have.length(0);
-    w.disarm();
-  });
-});
-
 describe('a move or restart whose release fails', () => {
   it('should leave the old ferret alone: no stop check, no stop', async () => {
     // Arrange — Ferrets said `ferret.stop_intent` for the release, the release failed, no new launch was announced.
@@ -385,6 +284,86 @@ describe('a ferret that was relaunched', () => {
       'stopped by owner',
       STOP_CHECK_REASON,
     ]);
+    w.disarm();
+  });
+});
+
+describe('a stop that finished while its pane lives on', () => {
+  const stillRunning = async (w: ReturnType<typeof world>) =>
+    (await w.typedTo('boss')).filter(text => text.includes('pane is still running'));
+
+  it('should tell its lead once, and end nothing: the Warden only looks', async () => {
+    // Arrange — `good`'s stop reported success, but its pane is still there.
+    const w = world();
+    await w.stopAll('good');
+    w.ferrets.leavePane(ferretId('good'));
+
+    // Act
+    await w.pass(STOP_CHECK_GRACE_MS + 2 * TICK);
+    await w.sweep();
+    await w.pass(STOP_CHECK_GRACE_MS * 2);
+    await w.sweep();
+
+    // Assert
+    should(await stillRunning(w)).have.length(1);
+    should(stopsOf(w, 'good')).have.length(1);
+    should(w.ferrets.paneLooks.filter(look => look.ferret === ferretId('good'))).have.length(1);
+    w.disarm();
+  });
+
+  it('should tell nobody when the pane is gone, or when that could not be proved', async () => {
+    // Arrange
+    const w = world();
+    await w.stopAll('good', 'boss');
+    w.ferrets.leavePane(ferretId('good'), 'unknown');
+
+    // Act
+    await w.pass(STOP_CHECK_GRACE_MS + 2 * TICK);
+    await w.sweep();
+
+    // Assert
+    should(await stillRunning(w)).have.length(0);
+    should(w.ferrets.paneLooks.length).be.aboveOrEqual(2);
+    w.disarm();
+  });
+
+  it('should still tell the lead when the owner does not let the Warden stop alone, but not when the Warden is off', async () => {
+    // Arrange
+    const kill = world({ config: { enabled: true, mayActAlone: { kill: false } } });
+    await kill.stopAll('good');
+    kill.ferrets.leavePane(ferretId('good'));
+    const off = world({ config: { enabled: false } });
+    await off.stopAll('good');
+    off.ferrets.leavePane(ferretId('good'));
+
+    // Act
+    await kill.pass(STOP_CHECK_GRACE_MS + 2 * TICK);
+    await kill.sweep();
+    await off.pass(STOP_CHECK_GRACE_MS + 2 * TICK);
+    await off.sweep();
+
+    // Assert
+    should(await stillRunning(kill)).have.length(1);
+    should(await stillRunning(off)).have.length(0);
+    should(off.ferrets.paneLooks).eql([]);
+    kill.disarm();
+    off.disarm();
+  });
+
+  it('should leave a ferret alone that was started again after its stop', async () => {
+    // Arrange
+    const w = world();
+    await w.stopAll('good');
+    w.ferrets.leavePane(ferretId('good'));
+    w.launch('good');
+
+    // Act
+    await w.pass(STOP_CHECK_GRACE_MS + 2 * TICK);
+    await w.sweep();
+
+    // Assert
+    should(await stillRunning(w)).have.length(0);
+    should(w.ferrets.paneLooks.filter(look => look.ferret === ferretId('good'))).have.length(0);
     w.disarm();
   });
 });

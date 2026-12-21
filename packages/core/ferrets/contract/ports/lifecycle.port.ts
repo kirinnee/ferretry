@@ -311,17 +311,14 @@ export interface StopOnly {
 }
 
 /**
- * What {@link LifecycleApi.endSurvivor} found, judged inside the ferret's own queue:
+ * What {@link LifecycleApi.paneLook} found. Read-only: nothing was touched whatever the answer.
  *
- * - `gone`: the runner PROVES nothing of that launch is alive for this ferret (the common answer), or no runner reads it;
- * - `unknown`: the pane is not alive for this ferret, but its absence could not be proved (the read was refused, or the
- *   runner cannot prove a session gone): nothing was touched, and it is NOT an answer that the pane ended;
- * - `moved`: the ferret is live again (a new life); nothing was touched;
- * - `declined`: the caller's `confirm` said no, threw or was too slow; nothing was touched;
- * - `stopped`: the pane was alive, was stopped, and is gone now;
- * - `survived`: the pane was stopped and is STILL alive.
+ * - `alive`: the runner says that pane is alive FOR THIS FERRET;
+ * - `gone`: ONLY on positive proof: not alive for this ferret AND the runner proves the ferret's session absent;
+ * - `unknown`: everything else (no runner, a runner that cannot prove absence, an unreadable read, a throw, a late answer, a
+ *   ferret that is live again or unknown): NOT an answer that the pane ended.
  */
-export type SurvivorOutcome = 'gone' | 'unknown' | 'moved' | 'declined' | 'stopped' | 'survived';
+export type PaneLookOutcome = 'alive' | 'gone' | 'unknown';
 
 /** Starting, stopping, resuming, adopting and moving a ferret: the lifecycle the Ferrets service owns. */
 export interface LifecycleApi {
@@ -346,21 +343,13 @@ export interface LifecycleApi {
    */
   stop(ferret: FerretId, how: 'polite' | 'now', reason?: string, only?: StopOnly): Promise<void>;
   /**
-   * Ends the pane of a ferret whose stop FINISHED (the record is `stopped` and holds no pane handle) but whose pane is
-   * still alive. `launch` is the pane handle the caller saw (`ferret.stop_intent`'s `launch`). Judged inside the ferret's
-   * own queue; the pane must be alive FOR THIS FERRET (another ferret's pane behind a reused id is `gone`), and `confirm`
-   * is asked only once a live pane is proved. Writes no cause, changes no record, starts nothing ({@link SurvivorOutcome}).
-   * `beforeKill` is the caller's LAST look: the runner asks it after its own proof and preparation, immediately before the
-   * first destructive command ({@link RunnerStopOptions}), and a no (or a throw, or a late answer) leaves the pane untouched
-   * and answers `declined`. Rejects when the runner cannot say.
+   * READ-ONLY. Whether the pane a FINISHED stop was of (the record is `stopped` and holds no pane handle) is still alive.
+   * `launch` is the pane handle the caller saw (`ferret.stop_intent`'s `launch`). The pane must be alive FOR THIS FERRET
+   * (another ferret's pane behind a reused id is not alive), and absence is `gone` only when the runner PROVES it
+   * ({@link PaneLookOutcome}). Never stops, signals or writes anything, and never rejects: whatever it could not prove is
+   * `unknown`. Only the Warden may ask.
    */
-  endSurvivor(
-    ferret: FerretId,
-    launch: string,
-    reason: string,
-    confirm?: () => Promise<boolean>,
-    beforeKill?: () => Promise<boolean>,
-  ): Promise<SurvivorOutcome>;
+  paneLook(ferret: FerretId, launch: string): Promise<PaneLookOutcome>;
   /**
    * Revives a stopped ferret with its conversation. `message` is recorded in its history; delivering it into the
    * conversation is the Conversation's.

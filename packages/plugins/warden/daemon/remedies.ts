@@ -1,6 +1,6 @@
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { STOP_DECLINED, STOP_LAUNCH_MOVED } from '@ferretry/core-ferrets/contract';
-import type { FerretId, FerretsApi, LaunchOrigin, SurvivorOutcome } from '@ferretry/core-ferrets/contract';
+import type { FerretId, FerretsApi, LaunchOrigin } from '@ferretry/core-ferrets/contract';
 import type { BrowsersApi, LeftoverBrowsersClosed } from '@ferretry/plugin-browsers/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { hasOpenQuestion } from './fleet.ts';
@@ -65,13 +65,6 @@ export interface WardenRemedies {
     origin: LaunchOrigin,
   ) => Promise<{ kind: 'started' | 'running' | 'refused' | 'failed' | 'unknown'; reason?: string }>;
   /** Conditional transport; callers verify the resulting cause before recording their act. Errors remain unknown. */
-  readonly endSurvivor: (
-    ferret: string,
-    launch: string,
-    reason: string,
-    confirm: () => Promise<boolean>,
-    beforeKill?: () => Promise<boolean>,
-  ) => Promise<SurvivorOutcome>;
   readonly stopIf: (
     ferret: string,
     launch: string,
@@ -310,9 +303,6 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
         throw error;
       }
     },
-    // The pane a FINISHED stop left alive, ended once; Ferrets proves it is alive for this ferret and asks `confirm` only then.
-    endSurvivor: async (ferret, launch, reason, confirm, beforeKill) =>
-      await ferrets.endSurvivor(ferret as FerretId, launch, reason, confirm, beforeKill),
     // Total, as the auto-revive wants it: a refusal is `{ ok: false }`, never a throw.
     resume: async (ferret, message, origin) => {
       // Fail closed: once Ferrets was asked to start the ferret, anything but its own refusal counts as a revive, so

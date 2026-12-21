@@ -13,21 +13,17 @@
  * was attempted. A stop settles the ferret `stopped` only after its harness has been stopped, so a stop Ferrets REJECTED
  * (the harness or runner failed, nothing was killed) leaves exactly a ferret the registry still shows live.
  *
- * A STOP THAT ONLY LOOKS FINISHED. A stop that REPORTED SUCCESS settles the record `stopped` and drops its pane handle, so
- * the registry cannot say the pane lived on. The watch keeps the launch (the pane handle), and when the registry says
- * `ended` the check asks Ferrets once to end THAT pane (`endSurvivor`): Ferrets proves, inside the ferret's own queue,
- * that the pane is alive FOR THIS FERRET (a pane id another ferret now holds reads as gone), asks `confirm` only then,
- * stops it and reads it again. Every refusal below holds for this path too; `gone` (the common answer) is silent.
- *
- * THE LAST LOOK. The ferret's own pane (a person's console or `tmux attach`) is read after every slower surface (Accounts,
- * side terminals, browser pages), and THEN the kill permission is read: a screen opened or a permission taken back during a slow
- * read is seen. For a survivor the two reads are the RUNNER's last look (`endSurvivor`'s `beforeKill`): the runner asks them
- * after its own ownership proof and process preparation, immediately before its first destructive command, so no I/O of the
- * runner's own sits between the look and the kill; only then is the launch spent. A confirmed live retry whose record settled is
- * checked once, READ-ONLY, for a pane that lived on (`paneAlive`: Ferrets' own ownership-checked proof, with a confirm that always
- * says no): the lead hears of a survivor once and nothing is stopped a third time. `fleet.warden_stop_checked` is journalled only
- * for a pane PROVEN gone (the runner's own proof of absence): a pane that could not be read journals
- * `fleet.warden_stop_check_failed` and nothing more.
+ * A STOP THAT ONLY LOOKS FINISHED (detect and tell, never end). A stop that REPORTED SUCCESS settles the record `stopped` and
+ * drops its pane handle, so the registry cannot say the pane lived on. The watch keeps the launch (the pane handle), and when
+ * the grace has passed and the registry says `ended`, the check takes ONE READ-ONLY look at THAT pane (`paneLook`: Ferrets'
+ * own ownership-checked read, a pane another ferret now holds is not alive): `gone` (only on the runner's positive proof) is
+ * journalled `fleet.warden_stop_checked`; `alive` is journalled `fleet.warden_stop_check_unfinished` and the lead is told
+ * ONCE per launch (the pane is still running, the Warden does not end it); anything unproved (an unavailable runner, an
+ * unreadable pane, a refused or failing read) is `unknown` and journals `fleet.warden_stop_check_failed` only, never
+ * "checked". NOTHING is ever stopped, signalled or killed from this path: a person may start viewing the pane between the
+ * last read and any kill, and only a claim taken in Terminals (declared GAP, a later change) can close that race. Only
+ * "the Warden is on" is asked for a look and a tell (no kill permission is spent), and the refusals below that are not about
+ * stopping still hold: a relaunched or live-again ferret and a newer stop are left alone, and a launch is looked at once.
  *
  * WHAT IT NEVER DOES, each a refusal with its own test:
  *
@@ -58,8 +54,6 @@ export const STOP_CHECK_GRACE_MS = 30_000;
 
 /** The reason the second stop is recorded with. */
 export const STOP_CHECK_REASON = 'still running after its stop';
-/** The reason a pane a finished stop left alive is ended with. */
-export const STOP_CHECK_SURVIVOR_REASON = 'its pane was still alive after its stop finished';
 
 /** The most stops watched at once; the oldest is forgotten past it (a watch is only ever a reason to look). */
 const MAX_WATCHES = 200;
@@ -76,48 +70,28 @@ export type StopCheckStopped = 'stopped' | 'moved' | 'declined';
 export interface StopCheckPorts {
   /** Whether the Warden is on and the owner lets it stop by rule (`mayActAlone.kill`). A throw reads as no. */
   allowed(): Promise<boolean>;
+  /** Whether the Warden is on (a read-only look and a tell need no kill permission). A throw reads as no. */
+  enabled(): Promise<boolean>;
   /** The ferret's state in the registry, read fresh. */
   look(ferret: string): Promise<StopCheckLook>;
   /** Whether a launch of the ferret was announced after `ms`. */
   launchedSince(ferret: string, ms: number): boolean;
   /**
    * Why a person's hands are on the ferret (so it must not be stopped), or `undefined`. A check that cannot be made, a
-   * surface that cannot be read and a read that takes too long all answer a reason (fail closed). `launch` is the watched
-   * launch (its pane handle): a stopped record has none, so the pane's own screen is read FOR THAT LAUNCH.
+   * surface that cannot be read and a read that takes too long all answer a reason (fail closed).
    */
-  held(ferret: string, stopped: boolean, launch: string): Promise<string | undefined>;
+  held(ferret: string): Promise<string | undefined>;
   /**
-   * The LAST look, and the only one that reads the ferret's own pane (a person's console or `tmux attach`): asked after every
-   * other hold read, and followed only by the final permission read, so a screen opened while a slower surface was being read
-   * is still seen. `undefined` is clear; anything unproved is a reason.
-   * A stopped ferret with no watched launch has no pane to read and answers clear.
+   * READ-ONLY: what Ferrets finds of THAT launch's pane for THAT ferret. `gone` only on the runner's positive proof; anything it
+   * could not prove is `unknown`. Nothing is ever stopped. A rejection reads as `unknown`.
    */
-  paneHeld(ferret: string, stopped: boolean, launch: string): Promise<string | undefined>;
-  /**
-   * READ-ONLY: whether THAT launch's pane is still alive for THAT ferret (Ferrets' own ownership-checked read; nothing is ever
-   * stopped). `undefined` when it could not be proved.
-   */
-  paneAlive(ferret: string, launch: string): Promise<boolean | undefined>;
+  paneLook(ferret: string, launch: string): Promise<'alive' | 'gone' | 'unknown'>;
   /**
    * The Warden's stop through Ferrets, recorded as a Warden act, ONLY while the ferret is still in `launch`: `confirm` is
    * asked inside Ferrets' queue for that ferret right before the stop, and a `false` leaves the ferret untouched.
    * Rejects when Ferrets rejected the stop.
    */
   stopIf(ferret: string, launch: string, reason: string, confirm: () => Promise<boolean>): Promise<StopCheckStopped>;
-  /**
-   * Ends the pane of a ferret whose stop FINISHED but whose pane may still be alive (`gone`: it is not; `moved`: the ferret
-   * is live again; `declined`: `confirm` said no; `stopped`/`survived`: the pane was alive and was stopped, and is gone
-   * or still there; `unknown`: its absence could not be proved). `confirm` is asked inside Ferrets' queue, only once a live pane is
-   * proved, and `beforeKill` is the LAST look, asked by the runner immediately before the first destructive command (the own-pane
-   * viewer read, then the permission). Rejects when Ferrets cannot say.
-   */
-  endSurvivor(
-    ferret: string,
-    launch: string,
-    reason: string,
-    confirm: () => Promise<boolean>,
-    beforeKill: () => Promise<boolean>,
-  ): Promise<'gone' | 'unknown' | 'moved' | 'declined' | 'stopped' | 'survived'>;
   /** Tell the lead (or the owner's quiet notice): once per cause key. */
   lead(request: LeadRequest): Promise<LeadOutcome>;
   journal: { record(type: string, data: Readonly<Record<string, unknown>>): void };
@@ -200,10 +174,14 @@ export class WardenStopCheck {
   }
 
   private async one(ferret: string, watch: Watch, flight: Flight): Promise<void> {
-    if (!(await this.ports.allowed().catch(() => false))) return;
+    if (!(await this.ports.enabled().catch(() => false))) return;
     const seen = await this.ports.look(ferret);
-    if ((seen !== 'live' && seen !== 'ended') || this.ports.launchedSince(ferret, watch.at)) return;
-    if (seen === 'ended') return await this.survivor(ferret, watch, flight);
+    if (this.ports.launchedSince(ferret, watch.at)) return;
+    // The stop finished: only look (read-only), and tell.
+    if (seen === 'ended') return await this.lookAndTell(ferret, watch, flight);
+    if (seen !== 'live') return;
+    // Stopping again is an act: it needs the kill permission.
+    if (!(await this.ports.allowed().catch(() => false))) return;
     // Everything above awaited. The stop is CONDITIONAL on the launch the original stop was of, and Ferrets asks `confirm`
     // inside that ferret's own queue right before acting: everything is judged again there, with nothing able to
     // complete in between.
@@ -220,12 +198,11 @@ export class WardenStopCheck {
     } catch (error) {
       failure = reasonOf(error);
     }
-    // Ferrets answered `stopped` WITHOUT asking `confirm`: the stop that was still running settled before this retry was
-    // queued, so no retry was attempted and the pane was never proved gone. Verify it through the guarded survivor path, for
-    // the same watch (a newer stop or a launch heard meanwhile ended the flight: then there is nothing to do).
+    // Ferrets answered `stopped` WITHOUT asking `confirm`: the stop that was still running settled before this retry was queued,
+    // so no retry was attempted and nothing says the pane is gone. Look at it (read-only) for the same watch; a newer stop or
+    // a launch heard meanwhile ended the flight, and then there is nothing to do.
     if (failure === undefined && outcome === 'stopped' && !said.asked) {
-      if (flight.superseded) return;
-      return await this.survivor(ferret, watch, flight);
+      return await this.lookAndTell(ferret, watch, flight);
     }
     // Ferrets has answered: a `confirm` still reading (it ran past Ferrets' deadline) can no longer spend this launch, and one whose yes
     // was dropped did not stop it, so a later stop of the same launch is watched again.
@@ -245,21 +222,8 @@ export class WardenStopCheck {
       return;
     }
     if (failure === undefined && (await this.ports.look(ferret).catch(() => 'unknown')) === 'ended') {
-      // The registry settled, but a settled record says nothing of the pane: look ONCE, read-only, whether THAT pane lives on.
-      // Never a third stop: a survivor here is only told to the lead.
-      if (outcome === 'stopped') {
-        const lived = await this.paneLived(ferret, watch);
-        if (lived === 'alive') {
-          const reason = 'its pane was still alive after the second stop';
-          this.ports.journal.record('fleet.warden_stop_check_unfinished', { sessionId: ferret, why: reason });
-          await this.tell(ferret, watch.at, { code: 'failed', reason });
-          return;
-        }
-        // Checked means the pane is PROVEN gone: a probe that could not say has journalled its own failure and nothing more.
-        if (lived === 'unknown') return;
-      }
-      this.ports.journal.record('fleet.warden_stop_checked', { sessionId: ferret });
-      return;
+      // The registry settled, but a settled record says nothing of the pane: look ONCE, read-only. Never a third stop.
+      return await this.lookAndTell(ferret, watch);
     }
     // The second stop did not take: said once, never a third try.
     const reason = failure ?? 'it still shows as running after the second stop';
@@ -267,69 +231,53 @@ export class WardenStopCheck {
     await this.tell(ferret, watch.at, { code: 'failed', reason });
   }
 
-  /** The read-only look after a retry that settled the record: `alive`, `gone` or `unknown` (journalled, nobody told). */
-  private async paneLived(ferret: string, watch: Watch): Promise<'alive' | 'gone' | 'unknown'> {
-    try {
-      const alive = await this.ports.paneAlive(ferret, watch.launch);
-      if (alive === undefined) throw new Error('whether its pane is alive could not be proved');
-      return alive ? 'alive' : 'gone';
-    } catch (error) {
-      this.ports.journal.record('fleet.warden_stop_check_failed', { sessionId: ferret, why: reasonOf(error) });
-      return 'unknown';
-    }
-  }
-
   /**
-   * A stop that finished: is its pane still alive? Ferrets answers, and asks `confirm` only for a pane it proved alive for
-   * this ferret. Quiet unless a person holds the screen, the pane was ended (journal) or it would not end (the lead is told).
+   * A stop that finished: ONE read-only look at its pane, and what it says: `gone` (checked), `alive` (journal, tell the lead
+   * once), `unknown` (journal a failure only). Nothing is stopped. Refused: a newer stop or a launch replaced this watch, the
+   * Warden went off, the ferret is live again (`flight`: the check still in flight; none after a retry that has answered).
    */
-  private async survivor(ferret: string, watch: Watch, flight: Flight): Promise<void> {
-    // Two looks: `confirm` (every read but the ferret's own pane, once a live pane is proved) and `beforeKill`, which the RUNNER
-    // asks right before its first destructive command: the own pane's viewers, then the permission, then the launch is spent.
-    const said: { verdict?: Verdict; last: boolean } = { last: false };
-    const confirm = async (): Promise<boolean> => {
-      said.verdict = await this.again(ferret, watch, flight, 'ended', false);
-      return said.verdict === undefined;
-    };
-    const beforeKill = async (): Promise<boolean> => {
-      said.verdict = await this.last(ferret, watch, flight, 'ended');
-      said.last = true;
-      return said.verdict === undefined;
-    };
-    let outcome: 'gone' | 'unknown' | 'moved' | 'declined' | 'stopped' | 'survived' | undefined;
+  private async lookAndTell(ferret: string, watch: Watch, flight?: Flight): Promise<void> {
+    if (flight?.superseded === true) return;
+    let found: 'alive' | 'gone' | 'unknown' = 'unknown';
     let failure: string | undefined;
     try {
-      outcome = await this.ports.endSurvivor(ferret, watch.launch, STOP_CHECK_SURVIVOR_REASON, confirm, beforeKill);
+      found = await this.ports.paneLook(ferret, watch.launch);
     } catch (error) {
       failure = reasonOf(error);
     }
-    flight.superseded = true;
-    // A yes that was dropped (a deadline, a throw inside Ferrets or the runner) ended nothing: the launch is not spent.
-    const approved = said.last && said.verdict === undefined;
-    if (!approved) this.spent.delete(ferret);
-    if (failure !== undefined) {
-      this.ports.journal.record('fleet.warden_stop_check_failed', { sessionId: ferret, why: failure });
-      if (approved) await this.tell(ferret, watch.at, { code: 'failed', reason: failure });
+    // The look awaited: a newer stop, a launch, the Warden switched off or the ferret live again make its answer moot.
+    if (flight !== undefined) {
+      if (flight.superseded || this.ports.launchedSince(ferret, watch.at)) return;
+      if (!(await this.ports.enabled().catch(() => false))) return;
+      if ((await this.ports.look(ferret).catch(() => 'unknown')) !== 'ended') return;
+    }
+    if (found === 'gone') {
+      this.rememberSpent(ferret, watch.launch);
+      this.ports.journal.record('fleet.warden_stop_checked', { sessionId: ferret });
       return;
     }
-    if (outcome === 'moved') this.ports.journal.record('fleet.warden_stop_check_moved', { sessionId: ferret });
-    else if (outcome === 'unknown')
-      // Not alive for this ferret, but its absence was not proved: nothing was touched, and nobody is told it ended.
-      this.ports.journal.record('fleet.warden_stop_check_failed', {
+    if (found === 'alive') {
+      // Once per launch: its own later stop is not watched again, and the lead's notice is keyed by the watch.
+      this.rememberSpent(ferret, watch.launch);
+      this.ports.journal.record('fleet.warden_stop_check_unfinished', {
         sessionId: ferret,
-        why: 'whether its pane is alive could not be proved',
+        why: 'its pane is still running after its stop finished',
       });
-    else if (outcome === 'declined') {
-      if (said.verdict?.kind === 'held') {
-        this.ports.journal.record('fleet.warden_stop_check_held', { sessionId: ferret, why: said.verdict.why });
-        await this.tell(ferret, watch.at, { code: 'held', reason: said.verdict.why });
-      }
-    } else if (outcome === 'stopped' && approved)
-      this.ports.journal.record('fleet.warden_stop_check_survivor_ended', { sessionId: ferret });
-    else if (outcome === 'survived' && approved) {
-      const reason = 'its pane was still alive after the Warden ended it';
-      this.ports.journal.record('fleet.warden_stop_check_unfinished', { sessionId: ferret, why: reason });
-      await this.tell(ferret, watch.at, { code: 'failed', reason });
+      await this.tell(ferret, watch.at, { code: 'running' });
+      return;
+    }
+    // Checked means PROVEN gone: a look that could not say journals its own failure and nothing more.
+    this.ports.journal.record('fleet.warden_stop_check_failed', {
+      sessionId: ferret,
+      why: failure ?? 'whether its pane is alive could not be proved',
+    });
+  }
+
+  private rememberSpent(ferret: string, launch: string): void {
+    this.spent.set(ferret, launch);
+    for (const oldest of this.spent.keys()) {
+      if (this.spent.size <= MAX_WATCHES) break;
+      this.spent.delete(oldest);
     }
   }
 
@@ -337,48 +285,16 @@ export class WardenStopCheck {
    * The last look, inside Ferrets' queue: `undefined` means go ahead (and the launch is then spent, so the stop this makes
    * is never watched). Anything unproved is a no.
    */
-  private async again(
-    ferret: string,
-    watch: Watch,
-    flight: Flight,
-    expected: StopCheckLook = 'live',
-    final = true,
-  ): Promise<Verdict | undefined> {
+  private async again(ferret: string, watch: Watch, flight: Flight): Promise<Verdict | undefined> {
     if (flight.superseded) return { kind: 'quiet' };
     if (!(await this.ports.allowed().catch(() => false))) return { kind: 'quiet' };
-    if ((await this.ports.look(ferret)) !== expected || this.ports.launchedSince(ferret, watch.at))
+    if ((await this.ports.look(ferret)) !== 'live' || this.ports.launchedSince(ferret, watch.at))
       return { kind: 'quiet' };
-    const held = await this.ports
-      .held(ferret, expected === 'ended', watch.launch)
-      .catch(() => 'whether a person holds it could not be checked');
+    const held = await this.ports.held(ferret).catch(() => 'whether a person holds it could not be checked');
     if (held !== undefined) return { kind: 'held', why: held };
-    return final ? await this.last(ferret, watch, flight, expected) : undefined;
-  }
-
-  /**
-   * The LAST reads, in this order: the ferret's own pane (its viewers: a person can open a screen at any moment, and the read
-   * is I/O), THEN the permission, judged AGAIN at the decision itself (the owner may have taken it back while anything above
-   * awaited). Nothing is awaited after it: what follows is synchronous, and then the launch is spent. For a survivor the
-   * runner asks this right before its first destructive command; for a live stop Ferrets stops the pane right after.
-   */
-  private async last(
-    ferret: string,
-    watch: Watch,
-    flight: Flight,
-    expected: StopCheckLook,
-  ): Promise<Verdict | undefined> {
-    const paneHeld = await this.ports
-      .paneHeld(ferret, expected === 'ended', watch.launch)
-      .catch(() => 'whether someone has its own screen open could not be checked');
-    const stillAllowed = await this.ports.allowed().catch(() => false);
-    if (!stillAllowed) return { kind: 'quiet' };
-    if (flight.superseded || this.ports.launchedSince(ferret, watch.at)) return { kind: 'quiet' };
-    if (paneHeld !== undefined) return { kind: 'held', why: paneHeld };
-    this.spent.set(ferret, watch.launch);
-    for (const oldest of this.spent.keys()) {
-      if (this.spent.size <= MAX_WATCHES) break;
-      this.spent.delete(oldest);
-    }
+    // A newer stop or a launch may have been heard while the reads above awaited.
+    if (flight.superseded) return { kind: 'quiet' };
+    this.rememberSpent(ferret, watch.launch);
     return undefined;
   }
 

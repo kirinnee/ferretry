@@ -162,10 +162,14 @@ type CiWaitWhy =
       readonly since: string;
     };
 
-/** Why the stop check left a survivor running: someone holds its screen, or its second stop did not take. */
+/**
+ * Why the stop check left a survivor running: someone holds its screen, its second stop did not take, or the stop finished
+ * (the record says stopped) while its pane is still running (`running`: the Warden only looks and tells).
+ */
 type StopUnfinishedWhy =
   | { readonly code: 'held'; readonly reason: string }
-  | { readonly code: 'failed'; readonly reason: string };
+  | { readonly code: 'failed'; readonly reason: string }
+  | { readonly code: 'running' };
 
 export type LeadCauseKind = LeadCause['kind'];
 
@@ -581,6 +585,17 @@ function ciWaitReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'ci_
 
 function stopUnfinishedReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'stop_unfinished' }>): LeadReport {
   const { why } = cause;
+  if (why.code === 'running')
+    return {
+      kind: 'stop_unfinished',
+      ferret,
+      happened: `${ferret.name} was stopped, but its pane is still running.`,
+      why: 'The Warden looked at its pane after the stop finished and found it alive. The Warden does not end the pane of a finished stop by itself (a person may be looking at it), so it did nothing.',
+      options: [
+        { label: 'Look at its pane, and end it yourself if it is not wanted', commands: [] },
+        { label: 'Leave it running if it is still wanted', commands: [] },
+      ],
+    };
   return why.code === 'held'
     ? {
         kind: 'stop_unfinished',

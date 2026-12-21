@@ -10,24 +10,11 @@ function register({
   ferrets,
   nowMs,
   stopIf,
-  endSurvivor,
   ladderHeld,
-  paneHeld,
   boundedHold,
   currentConfig,
   late,
-}: Pick<
-  WardenContext,
-  | 'kernel'
-  | 'ferrets'
-  | 'nowMs'
-  | 'stopIf'
-  | 'endSurvivor'
-  | 'ladderHeld'
-  | 'paneHeld'
-  | 'boundedHold'
-  | 'currentConfig'
-> & {
+}: Pick<WardenContext, 'kernel' | 'ferrets' | 'nowMs' | 'stopIf' | 'ladderHeld' | 'boundedHold' | 'currentConfig'> & {
   readonly late: Pick<WardenBindings, 'service' | 'liveness' | 'leadTeller' | 'loop'>;
 }) {
   const stopCheck = new WardenStopCheck({
@@ -35,6 +22,8 @@ function register({
       const config = await currentConfig();
       return config.enabled && config.mayActAlone.kill;
     },
+    // A read-only look and a tell need the Warden on, and no kill permission: nothing is ever stopped by them.
+    enabled: async () => (await currentConfig()).enabled,
     look: async ferret => {
       const found = await ferrets.get(ferret as FerretId).catch(() => 'unreadable' as const);
       if (found === 'unreadable') return 'unknown';
@@ -42,23 +31,9 @@ function register({
     },
     launchedSince: (ferret, ms) => late.liveness.launchedSince(ferret, ms),
     // Asked again inside Ferrets' queue for the ferret, so it is bounded: an unreadable surface or a slow one is held.
-    // Every surface but the ferret's own pane; that one is the check's LAST read (`paneHeld`).
-    held: async (ferret, stopped, launch) => await boundedHold(ladderHeld(ferret, stopped, launch, false)),
-    paneHeld: async (ferret, stopped, launch) => await boundedHold(paneHeld(ferret, stopped, launch)),
-    // Read-only: Ferrets proves the pane alive for THIS ferret and asks the confirm below, which always says no, so nothing is
-    // ever stopped. A confirm that was asked is the proof of life; `gone` is the runner's PROOF of absence; anything else
-    // (the ferret is live again, the read was unreadable) proves nothing, and a runner that cannot answer rejects.
-    paneAlive: async (ferret, launch) => {
-      let proved = false;
-      const outcome = await endSurvivor(ferret, launch, 'read-only look: nothing is stopped', async () => {
-        proved = true;
-        return false;
-      });
-      if (proved) return true;
-      return outcome === 'gone' ? false : undefined;
-    },
-    endSurvivor: async (ferret, launch, reason, confirm, beforeKill) =>
-      await endSurvivor(ferret, launch, reason, confirm, beforeKill),
+    held: async ferret => await boundedHold(ladderHeld(ferret)),
+    // READ-ONLY: Ferrets' own ownership-checked look at the pane of a finished stop; `gone` only on the runner's proof.
+    paneLook: async (ferret, launch) => await ferrets.paneLook(ferret as FerretId, launch),
     stopIf: async (ferret, launch, reason, confirm) => await stopIf(ferret, launch, reason, confirm),
     lead: async request => await late.leadTeller.tell(request),
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },

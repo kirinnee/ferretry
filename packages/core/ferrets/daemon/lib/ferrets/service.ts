@@ -685,7 +685,7 @@ class ResumeRefusal extends Error {
 }
 
 export class FerretsService
-  implements Omit<FerretsApi, 'start' | 'reserve' | 'reservationOf' | 'reservationsWith' | 'stop' | 'endSurvivor'>
+  implements Omit<FerretsApi, 'start' | 'reserve' | 'reservationOf' | 'reservationsWith' | 'stop' | 'paneLook'>
 {
   private readonly worktreeFolders = new FerretFolderGuard();
   /** The latest launch of each ferret, so a slow harness-version read of an EARLIER launch never overwrites a later launch's record. */
