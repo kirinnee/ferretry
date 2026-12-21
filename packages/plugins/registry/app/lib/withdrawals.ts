@@ -1,8 +1,8 @@
 /**
  * THE APP'S OWN WITHDRAWAL DELIVERY, independent of any open page. A machine can park a withdrawn code plugin only when it is
  * handed the publisher's signed list, and only this browser can read that list (over its membership). So the app itself reads
- * EVERY joined registry — when it starts (as soon as a machine's half is built), on a timer, and when the tab comes back —
- * and hands each list to every paired machine it is connected to. A list a machine could not take waits in a small durable
+ * EVERY joined registry — when it starts (as soon as a machine's background view is mounted), on a timer, and when the tab comes back —
+ * and hands each list to every paired machine it is connected to. The shell mounts `views/withdrawal-forwarder.tsx` once per allowed paired daemon, so this runs whatever page is open and for every paired machine, not only the ones whose Registries views were drawn. A list a machine could not take waits in a small durable
  * queue and is tried again on the next pass. Nothing here needs a Subscriptions card to be open.
  *
  * What still needs a device: the read itself. The registry is read through this browser's membership, so a machine whose
@@ -87,6 +87,16 @@ export class WithdrawalForwarder {
     }
   }
 
+  /** This machine's half is gone (blocked, paused or unpaired): lists stop going to it. */
+  detach(machine: string): void {
+    this.#machines.delete(machine);
+  }
+
+  /** The machines lists are handed to now. */
+  attached(): readonly string[] {
+    return [...this.#machines.keys()];
+  }
+
   /** The live, signed list of every registry of every publisher this browser joined. A saved copy is never one. */
   async #lists(): Promise<readonly SignedRegistryManifest[]> {
     const found: SignedRegistryManifest[] = [];
@@ -167,7 +177,11 @@ export function sharedForwarder(): WithdrawalForwarder {
   return forwarder;
 }
 
-/** The shell built this machine's half: it is now somewhere the app can hand a list to, with no page open. */
-export function attachWithdrawals(machine: string, client: Pick<PluginClient, 'call'>): void {
+/**
+ * The shell's background view for this paired machine is mounted: it is now somewhere the app can hand a list to, whatever
+ * page is open. Answers how to stop (the view unmounted).
+ */
+export function attachWithdrawals(machine: string, client: Pick<PluginClient, 'call'>): () => void {
   sharedForwarder().attach(machine, registryClientOf(client));
+  return () => sharedForwarder().detach(machine);
 }

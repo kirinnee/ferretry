@@ -3,6 +3,7 @@ import {
   actOnEach,
   BLOCK_NOTE,
   blockedLine,
+  incompleteLine,
   outcomeLines,
   scopeLine,
   uncheckedLine,
@@ -88,6 +89,30 @@ describe('an act on each machine in turn', () => {
       'Blocked on Pi.',
     ]);
     expect(outcomeLines('unblock', [{ machine: 'Laptop', done: true }])).toEqual(['Unblocked on Laptop.']);
+  });
+});
+
+describe('a block that did not park every plugin', () => {
+  it('is reported per machine with the reason, never as a plain success', async () => {
+    const outcomes = await actOnEach(
+      [{ name: 'Laptop' }, { name: 'Box' }],
+      async machine => (machine.name === 'Box' ? 2 : 0),
+      () => 'no',
+    );
+    expect(outcomes).toEqual([
+      { machine: 'Laptop', done: true },
+      { machine: 'Box', done: true, incomplete: 2 },
+    ]);
+    expect(outcomeLines('block', outcomes)).toEqual([
+      'Blocked on Laptop.',
+      'Not fully blocked on Box: 2 plugins could not be stopped. Finish blocking asks it again, and it tries again when it starts.',
+    ]);
+    expect(incompleteLine('Pi', 1)).toBe(
+      'Not fully blocked on Pi: 1 plugin could not be stopped. Finish blocking asks it again, and it tries again when it starts.',
+    );
+    expect(outcomeLines('unblock', [{ machine: 'Box', done: true, incomplete: 1 }])).toEqual([
+      'Unblocked on Box, but 1 plugin could not be let go. It tries again when the machine starts.',
+    ]);
   });
 });
 

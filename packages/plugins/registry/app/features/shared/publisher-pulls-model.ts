@@ -36,19 +36,31 @@ export interface MachineOutcome {
   readonly done: boolean;
   /** Why it did not, in a plain sentence. */
   readonly sentence?: string;
+  /** It answered, but this many code plugins could not be stopped (or let go) there. */
+  readonly incomplete?: number;
 }
+
+const plugins = (count: number): string => `${count} ${count === 1 ? 'plugin' : 'plugins'}`;
+
+/** A machine that took a block but could not stop every plugin: not blocked yet, and what to do about it. */
+export const incompleteLine = (machineName: string, count: number): string =>
+  `Not fully blocked on ${revealHidden(machineName)}: ${plugins(count)} could not be stopped. Finish blocking asks it again, and it tries again when it starts.`;
 
 /** Does `act` on each machine in turn and goes on past one that fails, so one machine never stops the rest. */
 export async function actOnEach<M extends { readonly name: string }>(
   machines: readonly M[],
-  act: (machine: M) => Promise<void>,
+  act: (machine: M) => Promise<number | void>,
   say: (error: unknown) => string,
 ): Promise<readonly MachineOutcome[]> {
   const outcomes: MachineOutcome[] = [];
   for (const machine of machines) {
     try {
-      await act(machine);
-      outcomes.push({ machine: machine.name, done: true });
+      const incomplete = await act(machine);
+      outcomes.push({
+        machine: machine.name,
+        done: true,
+        ...(typeof incomplete === 'number' && incomplete > 0 ? { incomplete } : {}),
+      });
     } catch (error) {
       outcomes.push({ machine: machine.name, done: false, sentence: say(error) });
     }
@@ -59,9 +71,13 @@ export async function actOnEach<M extends { readonly name: string }>(
 /** One line per machine: "Blocked on Laptop." or "Could not block on Box: …". */
 export function outcomeLines(verb: 'block' | 'unblock', outcomes: readonly MachineOutcome[]): readonly string[] {
   return outcomes.map(outcome =>
-    outcome.done
-      ? `${verb === 'block' ? 'Blocked' : 'Unblocked'} on ${revealHidden(outcome.machine)}.`
-      : `Could not ${verb} on ${revealHidden(outcome.machine)}: ${outcome.sentence ?? 'it did not answer'}`,
+    outcome.done && outcome.incomplete !== undefined
+      ? verb === 'block'
+        ? incompleteLine(outcome.machine, outcome.incomplete)
+        : `Unblocked on ${revealHidden(outcome.machine)}, but ${plugins(outcome.incomplete)} could not be let go. It tries again when the machine starts.`
+      : outcome.done
+        ? `${verb === 'block' ? 'Blocked' : 'Unblocked'} on ${revealHidden(outcome.machine)}.`
+        : `Could not ${verb} on ${revealHidden(outcome.machine)}: ${outcome.sentence ?? 'it did not answer'}`,
   );
 }
 

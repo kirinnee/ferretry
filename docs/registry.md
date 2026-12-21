@@ -1073,7 +1073,7 @@ code plugin from anyone, never guesses) apart from `installs.json`.
   counts the list only for a registry it is already pinned to that publisher for (any other list changes nothing; a different
   publisher for a pinned registry is `registry_publisher_changed`), and ignores a revision older than the **floor** (below). It
   then marks the installs of those items. Marked installs list as `withdrawn: true` (and `codePlugin: true` when the copy
-  carries a code plugin) in `GET /v1/registry-installs`. A newer list that has the item again clears the mark. The answer is what
+  carries a code plugin) in `GET /v1/registry-installs`. A withdrawal stays until a **strictly newer** verified list **names the item again**: a list that merely leaves the item out, or one at the same revision, clears nothing. A committed install from such a newer list records the same decision (the mark and the hold are lifted at once, with no browser report needed). The answer is what
   is withdrawn there now, how many code plugins were parked, and how many could **not** be (`incomplete`). It needs only
   `fleet.use` (it can only stop things) and is a person's act; it is recorded as `fleet.configured`.
 - **One floor, one decision.** The floor of a registry is the newer of the revision an install came from (`installs.json`) and the
@@ -1098,7 +1098,7 @@ code plugin from anyone, never guesses) apart from `installs.json`.
   installing a code plugin**: `fleet.configure` and a fresh passkey for the `registry-install` act from **every** person,
   the machine's own shell included (an unblock can resume code that was approved long ago). Unblocking releases only the plugins
   that were held for the block; one that was also withdrawn stays parked.
-- **Parking that did not finish.** A provider that fails to hold or release a plugin is counted in `incomplete` (the report, the
+- **Parking that did not finish.** A provider that fails to hold or release a plugin, or that has no way to hold one it recorded, is counted in `incomplete` (the report, the
   block and the unblock say so); nothing is swallowed. The durable record already says what must be true, so the daemon settles
   it again at boot and every later report, block or unblock does too.
 - **Holding a plugin.** A registry part provider may offer `hold(receipt, reason | undefined)`. Plugin Host's does: it keeps a
@@ -1114,14 +1114,15 @@ code plugin from anyone, never guesses) apart from `installs.json`.
   named and the rest go on. Every removal is the ordinary `DELETE`, so each is in the security log (names and ids only). The
   card says it covers **only the paired machines** and names each machine it could not check. **Declared gap:** a machine this
   browser is not paired with is not listed, and no machine lists another's installs. **Block** goes on past a failing machine,
-  reports each machine, and **Finish blocking** asks only the machines that do not hold it, so the ones that took it are never undone.
+  reports each machine, and **Finish blocking** asks only the machines that do not hold it, so the ones that took it are never undone. A machine that answers a block with `incomplete > 0` is shown as "Not fully blocked" with the count, and stays a Finish blocking target even though its policy entry exists (what the app shows is from the last block this page made).
 - **A registry that stopped answering.** Where the person has something installed from that publisher, its line says
   "‹publisher› has not answered since ‹time›. Your copies keep working." (or "‹publisher› is not answering. Your copies keep
   working." when no copy of its list was saved).
-- **Delivery needs no open page.** The app reads **every** registry of every publisher this browser joined — when a machine's half
-  is built, every 15 minutes, and when the tab comes back — and hands each live, signed list to every machine it is connected
+- **Delivery needs no open page.** The shell mounts Registries' withdrawal forwarder as a **background view once per allowed paired
+  daemon**, so the app reads **every** registry of every publisher this browser joined — shortly after the page loads, every 15
+  minutes, and when the tab comes back — and hands each live, signed list to every machine it is connected
   to. A list a machine could not take waits in a small durable queue in this browser (newest list per machine and registry, at
-  most 40, given up after 8 refusals or 7 days) and is tried at the next pass. **Declared gap:** the registry is read over the
+  most 40, given up after 8 refusals or 7 days) and is tried at the next pass; it is written to the queue **before** it is sent, so a browser closed mid-pass keeps the retry. **Declared gap:** the registry is read over the
   browser's membership, so a machine learns of a withdrawal only while some paired browser is open on it (or was within the
   last pass); one nobody opens hears nothing. Nothing here removes a file by itself; removal is always the person's act.
 - **Matching a withdrawal to a copy** uses publisher, **registry** and item id, so Remove never targets a live copy from another

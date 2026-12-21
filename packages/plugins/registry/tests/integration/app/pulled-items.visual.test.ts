@@ -124,6 +124,17 @@ const SCENES: readonly Scene[] = [
     },
   },
   {
+    name: 'block-incomplete',
+    scene: 'incomplete',
+    run: async tab => {
+      await tab.waitForSelector('[data-publisher-block-toggle]');
+      await tab.locator('[data-publisher-block-toggle]').click();
+      await tab.waitForSelector('[data-publisher-block-incomplete]');
+      expect(await text(tab, '[data-publisher-block-incomplete]')).toContain('Not fully blocked on Box: 2 plugins');
+      expect(await text(tab, '[data-publisher-block-toggle]')).toContain('Finish blocking');
+    },
+  },
+  {
     name: 'remove-everything-confirm',
     scene: 'card',
     run: async tab => {

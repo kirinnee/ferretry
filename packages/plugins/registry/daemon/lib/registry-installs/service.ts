@@ -133,6 +133,11 @@ export interface RegistryInstallServiceDeps {
   readonly parts?: RegistryPartInstalls;
   /** Withdrawn items and blocked publishers. Without it nothing is withdrawn or blocked. */
   readonly pulls?: RegistryPullsStore;
+  /**
+   * Called inside the install's own turn once an install from a registry list is committed, so a withdrawal the list has
+   * explicitly lifted is recorded and its hold released. A failure here never undoes the install.
+   */
+  readonly relisted?: (provenance: RegistryProvenance, revision: number) => Promise<void>;
   readonly publicReader?: RegistryPublicReader;
   /** Registered targets, independent of Skills and MCP being enabled. */
   packageTargets?(): Promise<{
@@ -689,6 +694,7 @@ export class RegistryInstallService {
             );
       this.#previews.consume(held.previewId);
       await this.#dropPrefs(replaces?.installId);
+      await this.deps.relisted?.(held.provenance, held.revision).catch(() => undefined);
       return result;
     });
   }

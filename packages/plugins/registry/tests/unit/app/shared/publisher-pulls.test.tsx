@@ -218,6 +218,75 @@ describe('Block this publisher', () => {
     await view.unmount();
   });
 
+  it('shows a machine that answered with plugins it could not stop as not fully blocked, and keeps it a Finish blocking target', async () => {
+    const blocked = [{ publisher: PUBLISHER, name: 'kirin-box', at: '2026-12-21T10:00:00.000Z' }];
+    let boxIncomplete = 2;
+    const held = new Set<string>();
+    const clients = new Map<string, ReturnType<typeof fakeClient>>();
+    for (const machine of [laptop, box]) {
+      const id = machine.connection.daemonId;
+      clients.set(
+        id,
+        fakeClient({
+          // Both hold the policy entry after the first block, so only the answer says Box is not done.
+          'GET /v1/registry-pulls': () => ({ blocked: held.has(id) ? blocked : [] }),
+          'POST /v1/registry-pulls/blocked': () => {
+            held.add(id);
+            return { blocked, changed: 1, incomplete: id === 'beta' ? boxIncomplete : 0 };
+          },
+        }),
+      );
+    }
+    const view = await mount(
+      <PublisherPulls
+        publisherId={PUBLISHER}
+        publisherName="kirin-box"
+        label="Studio"
+        machines={[laptop, box]}
+        installHost={{ createClient: async connection => clients.get(connection.daemonId)!.client }}
+        installs={[]}
+        onChanged={() => undefined}
+      />,
+    );
+    await settle();
+    await click(q('[data-publisher-block-toggle]'));
+    await settle();
+    expect(q('[data-publisher-block-outcomes]')?.textContent).toBe('Blocked on Laptop.');
+    expect(q('[data-publisher-block-incomplete]')?.textContent).toContain('Not fully blocked on Box');
+    expect(q('[data-publisher-blocked]')?.textContent).toBe('Plugins from Studio are blocked on Laptop.');
+    expect(q('[data-publisher-block-toggle]')?.textContent).toContain('Finish blocking');
+    boxIncomplete = 0;
+    await click(q('[data-publisher-block-toggle]'));
+    await settle();
+    // Only the machine that did not finish is asked again.
+    expect(clients.get('alpha')!.calls.filter(call => call.method === 'POST')).toHaveLength(1);
+    expect(clients.get('beta')!.calls.filter(call => call.method === 'POST')).toHaveLength(2);
+    expect(q('[data-publisher-block-incomplete]')).toBeNull();
+    expect(q('[data-publisher-block-toggle]')).toBeNull();
+    expect(q('[data-publisher-blocked]')?.textContent).toBe('Plugins from Studio are blocked on Laptop and Box.');
+    await view.unmount();
+  });
+
+  it('says an unblock that could not let every plugin go, as a warning on that machine', async () => {
+    const blocked = [{ publisher: PUBLISHER, name: 'kirin-box', at: '2026-12-21T10:00:00.000Z' }];
+    let isBlocked = true;
+    const { view } = await show({
+      handlers: {
+        'GET /v1/registry-pulls': () => ({ blocked: isBlocked ? blocked : [] }),
+        [`DELETE /v1/registry-pulls/blocked/${encodeURIComponent(PUBLISHER)}`]: () => {
+          isBlocked = false;
+          return { blocked: [], changed: 0, incomplete: 1 };
+        },
+      },
+    });
+    await click(q('[data-publisher-unblock]'));
+    await settle();
+    expect(q('[data-publisher-block-outcomes]')?.textContent).toBe(
+      'Unblocked on Laptop, but 1 plugin could not be let go. It tries again when the machine starts.',
+    );
+    await view.unmount();
+  });
+
   it('is not offered with no machine to block it on', async () => {
     const { view } = await show({ machines: [] });
     expect(q('[data-publisher-block]')).toBeNull();

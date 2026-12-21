@@ -24,6 +24,7 @@ import {
   BLOCK_PUBLISHER,
   blockedLine,
   FINISH_BLOCKING,
+  incompleteLine,
   type MachineOutcome,
   NOTHING_TO_REMOVE,
   outcomeLines,
@@ -70,6 +71,8 @@ export function PublisherPulls({
   const [confirming, setConfirming] = useState(false);
   const [done, setDone] = useState<RemovedEverything | null>(null);
   const [blockedOn, setBlockedOn] = useState<readonly InstallMachine[]>([]);
+  /** Machines that took the block but could not stop every plugin (name → how many), as the last block answered. */
+  const [incomplete, setIncomplete] = useState<ReadonlyMap<InstallMachine, number>>(new Map());
   const [unreadable, setUnreadable] = useState<readonly InstallMachine[]>([]);
   const [outcomes, setOutcomes] = useState<{
     readonly verb: 'block' | 'unblock';
@@ -109,7 +112,8 @@ export function PublisherPulls({
 
   const unblocked = blockedOn.length === 0;
   /** The machines that do not hold the block yet (one that could not be read is tried, and named if it fails). */
-  const notBlocked = machines.filter(machine => !blockedOn.includes(machine));
+  const notBlocked = machines.filter(machine => !blockedOn.includes(machine) || incomplete.has(machine));
+  const fullyBlocked = blockedOn.filter(machine => !incomplete.has(machine));
   const partlyBlocked = !unblocked && notBlocked.length > 0;
   const act = useBusyAction(async (verb: 'block' | 'unblock') => {
     setOutcomes(null);
@@ -117,11 +121,24 @@ export function PublisherPulls({
       verb === 'unblock' ? blockedOn : unblocked ? machines : notBlocked,
       async machine => {
         const client = await createClient(machine.connection);
-        if (verb === 'block') await blockPublisher(client, { publisher: publisherId, name: publisherName });
-        else await unblockPublisher(client, publisherId);
+        const answer =
+          verb === 'block'
+            ? await blockPublisher(client, { publisher: publisherId, name: publisherName })
+            : await unblockPublisher(client, publisherId);
+        return answer.incomplete ?? 0;
       },
       error => ownerRefusal(error).sentence,
     );
+    const targets = verb === 'unblock' ? blockedOn : unblocked ? machines : notBlocked;
+    setIncomplete(previous => {
+      const next = new Map(previous);
+      for (const machine of targets) next.delete(machine);
+      if (verb === 'block')
+        for (const outcome of list)
+          if (outcome.incomplete !== undefined)
+            for (const machine of targets) if (machine.name === outcome.machine) next.set(machine, outcome.incomplete);
+      return next;
+    });
     setOutcomes({ verb, list });
     await readBlocks();
     onChanged();
@@ -215,15 +232,25 @@ export function PublisherPulls({
       )}
       {machines.length === 0 ? null : (
         <div className="flex min-w-0 flex-col items-start gap-xs" data-publisher-block="">
-          {unblocked ? null : (
+          {fullyBlocked.length === 0 ? null : (
             <p className="m-0 break-words text-cell text-fg" role="status" data-publisher-blocked="">
               {blockedLine(
                 revealHidden(label),
-                blockedOn.map(machine => machine.name),
+                fullyBlocked.map(machine => machine.name),
                 several,
               )}
             </p>
           )}
+          {[...incomplete].map(([machine, count]) => (
+            <p
+              key={machine.name}
+              className="m-0 break-words text-cell text-warn"
+              role="status"
+              data-publisher-block-incomplete=""
+            >
+              {incompleteLine(machine.name, count)}
+            </p>
+          ))}
           <p className="m-0 text-meta text-muted">{BLOCK_NOTE}</p>
           {unreadable.length === 0 || unblocked ? null : (
             <p className="m-0 break-words text-meta text-warn" data-publisher-block-unread="">
@@ -271,7 +298,14 @@ export function PublisherPulls({
               data-publisher-block-outcomes=""
             >
               {outcomeLines(outcomes.verb, outcomes.list).map((line, index) =>
-                outcomes.list[index]?.done === true ? (
+                outcomes.list[index]?.incomplete !== undefined ? (
+                  // A block that did not finish is the standing warning above; an unblock that did not finish says so here.
+                  outcomes.verb === 'block' ? null : (
+                    <li key={line} className="m-0 break-words text-cell text-warn">
+                      {line}
+                    </li>
+                  )
+                ) : outcomes.list[index]?.done === true ? (
                   <li key={line} className="m-0 break-words text-cell text-ok">
                     {line}
                   </li>

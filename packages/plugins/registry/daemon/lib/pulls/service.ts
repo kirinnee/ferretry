@@ -122,16 +122,25 @@ export class PulledItems {
         const held = new Set(
           installState.installs.filter(from).map(record => (record.provenance as { itemId: string }).itemId),
         );
-        const others = state.withdrawn.filter(
-          line => !(line.publisher === manifest.publisher && line.registryId === manifest.registryId),
+        const taken = state.revisions[manifest.registryId];
+        const strictlyNewer = taken === undefined || manifest.revision > taken;
+        const listed = new Set(manifest.items.map(entry => entry.itemId));
+        const withdrawnNow = new Set(manifest.withdrawn.map(entry => entry.itemId));
+        const ours = (line: RegistryPullsState['withdrawn'][number]) =>
+          line.publisher === manifest.publisher && line.registryId === manifest.registryId;
+        // A withdrawal stays until a STRICTLY newer verified list names the item again; a list that merely omits it, or an
+        // equal one, changes nothing about it.
+        const kept = state.withdrawn.filter(
+          line => !ours(line) || withdrawnNow.has(line.itemId) || !(strictlyNewer && listed.has(line.itemId)),
         );
+        const known = new Set(kept.filter(ours).map(line => line.itemId));
         current = {
           ...state,
           revisions: { ...state.revisions, [manifest.registryId]: manifest.revision },
           withdrawn: [
-            ...others,
+            ...kept,
             ...manifest.withdrawn
-              .filter(entry => held.has(entry.itemId))
+              .filter(entry => held.has(entry.itemId) && !known.has(entry.itemId))
               .map(entry => ({
                 publisher: manifest.publisher,
                 registryId: manifest.registryId,
@@ -151,6 +160,30 @@ export class PulledItems {
         ...settled,
       };
     });
+  }
+
+  /**
+   * An install just committed from a verified list at `revision`. When this machine knew the item as withdrawn and that list
+   * is strictly newer than the one that withdrew it, the list has explicitly listed the item again: record that decision
+   * and release the hold. Runs inside the install's own turn, so it never waits for the queue.
+   */
+  async relisted(provenance: RegistryProvenance, revision: number): Promise<void> {
+    if (provenance.source !== 'registry') return;
+    const state = await this.deps.store.read();
+    const taken = state.revisions[provenance.registryId];
+    if (taken !== undefined && revision <= taken) return;
+    const withdrawn = state.withdrawn.filter(
+      line =>
+        !(
+          line.publisher === provenance.publisher &&
+          line.registryId === provenance.registryId &&
+          line.itemId === provenance.itemId
+        ),
+    );
+    if (withdrawn.length === state.withdrawn.length) return;
+    const next = { ...state, withdrawn };
+    await this.deps.store.write(next);
+    await this.#reconcile((await this.deps.installs.read()).installs, next);
   }
 
   /** `POST /v1/registry-pulls/blocked`: its code plugins stop at once and no new one installs. */
@@ -214,7 +247,9 @@ export class PulledItems {
         if (receipt.part.kind !== 'plugin') continue;
         try {
           if (await this.deps.parts.removed([receipt])) continue;
-          if (await this.deps.parts.hold(receipt, reason)) parked += reason === undefined ? 0 : 1;
+          // A provider that cannot hold is not a success: nothing confirmed the plugin is parked (or released).
+          if (!(await this.deps.parts.hold(receipt, reason))) incomplete += 1;
+          else parked += reason === undefined ? 0 : 1;
         } catch {
           incomplete += 1;
         }

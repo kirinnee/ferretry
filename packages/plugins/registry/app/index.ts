@@ -2,7 +2,7 @@ import {
   type DaemonlessPorts,
   type DaemonlessScreenProps,
   type DaemonlessViews,
-  daemonOfClient,
+  type BackgroundViewProps,
   provideToShell,
 } from '@ferretry/app';
 import type { AppComponent, PanelProps, PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
@@ -88,6 +88,16 @@ const daemonlessScreen = (
 /** The views module's screen factories, as this module calls them. */
 type DaemonlessFactory = () => AppComponent<DaemonlessScreenProps>;
 
+/**
+ * The withdrawal forwarder (`views/withdrawal-forwarder.tsx`) is a shell BACKGROUND view: mounted once per allowed paired
+ * daemon at the frame root, so the app hands every joined registry's signed list to every paired machine whatever page is
+ * open, instead of waiting for a machine's lazily built half. Loaded on use, like every view.
+ */
+const withdrawalForwarder = lazyComponent<BackgroundViewProps>(
+  async () =>
+    (await import('./views/withdrawal-forwarder.tsx')).WithdrawalForwarderView as AppComponent<BackgroundViewProps>,
+) as NonNullable<import('@ferretry/app').ShellProvides['background']>[string];
+
 /** `/shared` reads the paired list (and nothing else of the ports) to know whether there is a machine to install on. */
 type SharedFactory = (ports: DaemonlessPorts) => AppComponent<DaemonlessScreenProps>;
 
@@ -105,11 +115,6 @@ const daemonlessPlaceholder = (): null => null;
 export default provideToShell(
   implementApp(manifest, {
     build: ({ client }) => {
-      // The app hands every joined registry's signed list to this machine itself, whatever page is open; loaded on use
-      // like every view, so this module still holds no React and no member database.
-      void import('./lib/withdrawals.ts')
-        .then(module => module.attachWithdrawals(daemonOfClient(client) ?? 'this', client))
-        .catch(() => undefined);
       return {
         screens: {
           sharing: sharingScreen(client),
@@ -135,6 +140,7 @@ export default provideToShell(
   }),
   {
     commands: registriesCommands,
+    background: { 'withdrawal-forwarder': withdrawalForwarder },
     // A share link's whole fragment on `/join` is the shell's to take (shell contract S3): it leaves the address bar
     // and the history entry before the first render and before the views chunk is asked for, and is held in memory
     // until the join screen takes it. Beneath `/join` it is stripped and dropped.

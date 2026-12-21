@@ -99,6 +99,8 @@ export class WithdrawalDelivery {
         if (known === undefined || revision > known.revision)
           held.set(key, { machine: target.machine, registryId, revision, attempts: 0, queuedAt: this.now(), signed });
       }
+    // Persist BEFORE sending: a browser closed in the middle of one machine's request keeps every retry.
+    this.#save(held);
     const answers: DeliveryAnswer[] = [];
     for (const [key, entry] of [...held]) {
       const target = targets.find(candidate => candidate.machine === entry.machine);
@@ -111,8 +113,13 @@ export class WithdrawalDelivery {
         else held.set(key, { ...entry, attempts: entry.attempts + 1 });
       }
     }
+    return { answers, queued: this.#save(held) };
+  }
+
+  /** Writes the newest few; answers how many are kept. */
+  #save(held: ReadonlyMap<string, QueuedList>): number {
     const kept = [...held.values()].toSorted((left, right) => right.queuedAt - left.queuedAt).slice(0, QUEUE_MAX);
     this.store.save(kept);
-    return { answers, queued: kept.length };
+    return kept.length;
   }
 }

@@ -81,8 +81,9 @@ function fixture() {
   };
   const parts = new RegistryPartInstalls(kind => (kind === 'plugin' ? provider : undefined));
   const pulls = new MemoryPulls();
-  const r = rig({ parts, pulls });
-  const items = new PulledItems({
+  let items!: PulledItems;
+  const r = rig({ parts, pulls, relisted: (provenance, revision) => items.relisted(provenance, revision) });
+  items = new PulledItems({
     crypto,
     installs: r.store,
     store: pulls,
@@ -139,6 +140,71 @@ describe('a publisher withdraws an installed item', () => {
     expect((await subject.inner.list()).installs[0]?.withdrawn).toBeUndefined();
   });
 
+  test('an accepted list that just leaves the item out keeps the withdrawal', async () => {
+    const subject = fixture();
+    await installPlugin(subject);
+    await subject.items.report(await listOf());
+    const silent = (await publish(identity, [], { revision: 3 })).signedManifest;
+    const answer = await subject.items.report(silent);
+    expect(answer.withdrawn.map(entry => entry.itemId)).toEqual([PLUGIN_ID]);
+    expect(subject.pulls.state.withdrawn).toHaveLength(1);
+    expect(subject.holds.get('standup')).toBe('Withdrawn by its publisher');
+  });
+
+  test('a list at the same revision that has the item does not lift the withdrawal', async () => {
+    const subject = fixture();
+    await installPlugin(subject);
+    await subject.items.report(await listOf());
+    const same = (await publish(identity, [pluginItem()], { revision: 2 })).signedManifest;
+    expect((await subject.items.report(same)).withdrawn).toHaveLength(1);
+    expect(subject.holds.get('standup')).toBe('Withdrawn by its publisher');
+  });
+
+  test('an install committed from a strictly newer list that has the item again lifts the withdrawal and the hold', async () => {
+    const subject = fixture();
+    await installPlugin(subject);
+    await subject.items.report(await listOf());
+    expect(subject.holds.get('standup')).toBe('Withdrawn by its publisher');
+    const preview = await subject.service.preview(
+      'machine',
+      await request(identity, pluginItem(2), { scope: 'machine' }, { revision: 3 }),
+    );
+    await subject.service.apply('machine', { previewId: preview.previewId, secretBindings: {} }, GOVERNANCE);
+    expect(subject.pulls.state.withdrawn).toEqual([]);
+    expect(subject.holds.has('standup')).toBe(false);
+    expect((await subject.inner.list()).installs.every(install => install.withdrawn === undefined)).toBe(true);
+  });
+
+  test('a relisting that is not strictly newer, or not from a registry, lifts nothing', async () => {
+    const subject = fixture();
+    await installPlugin(subject);
+    await subject.items.report(await listOf());
+    const provenance = (await subject.inner.list()).installs[0]!.provenance;
+    await subject.items.relisted(provenance, 2);
+    await subject.items.relisted({ source: 'public' } as typeof provenance, 9);
+    expect(subject.pulls.state.withdrawn).toHaveLength(1);
+    expect(subject.holds.get('standup')).toBe('Withdrawn by its publisher');
+  });
+
+  test('a relisting write that fails never undoes the install', async () => {
+    const subject = fixture();
+    await installPlugin(subject);
+    await subject.items.report(await listOf());
+    const preview = await subject.service.preview(
+      'machine',
+      await request(identity, pluginItem(2), { scope: 'machine' }, { revision: 3 }),
+    );
+    subject.pulls.write = async () => {
+      throw new Error('disk full');
+    };
+    const installed = await subject.service.apply(
+      'machine',
+      { previewId: preview.previewId, secretBindings: {} },
+      GOVERNANCE,
+    );
+    expect(installed.install.installId).toBeDefined();
+  });
+
   test('a list from a registry it never installed from changes nothing', async () => {
     const subject = fixture();
     const unknown = (await publish(identity, [], { withdrawn: [PLUGIN_ID], registryId: `cat_${'z'.repeat(22)}` }))
@@ -185,6 +251,15 @@ describe('a publisher withdraws an installed item', () => {
     subject.provider.hold = hold;
     expect(await subject.items.settle()).toEqual({ parked: 1, incomplete: 0 });
     expect(subject.holds.get('standup')).toBe('Withdrawn by its publisher');
+  });
+
+  test('a recorded plugin whose provider cannot hold it is incomplete, never a silent success', async () => {
+    const subject = fixture();
+    await installPlugin(subject);
+    delete (subject.provider as { hold?: unknown }).hold;
+    const answer = await subject.items.report(await listOf());
+    expect(answer.parked).toBe(0);
+    expect(answer.incomplete).toBe(1);
   });
 
   test('a block that could not park every plugin says so, and a later pass finishes it', async () => {

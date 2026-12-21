@@ -348,6 +348,7 @@ export function rig(
     parts?: RegistryInstallServiceDeps['parts'];
     publicReader?: RegistryInstallServiceDeps['publicReader'];
     pulls?: RegistryInstallServiceDeps['pulls'];
+    relisted?: RegistryInstallServiceDeps['relisted'];
   } = {},
 ): Rig {
   const store = new MemoryStore();
@@ -387,6 +388,7 @@ export function rig(
       ...(options.parts === undefined ? {} : { parts: options.parts }),
       ...(options.publicReader === undefined ? {} : { publicReader: options.publicReader }),
       ...(options.pulls === undefined ? {} : { pulls: options.pulls }),
+      ...(options.relisted === undefined ? {} : { relisted: options.relisted }),
       ...(options.parts === undefined
         ? {}
         : {

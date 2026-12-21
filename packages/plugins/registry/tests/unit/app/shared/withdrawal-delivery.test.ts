@@ -29,6 +29,27 @@ class MemoryQueue implements WithdrawalQueueStore {
   }
 }
 
+describe('a list is queued before it is sent', () => {
+  it('is already in the store when the machine is asked, so a browser closed mid-request keeps the retry', async () => {
+    const queue = new MemoryQueue();
+    const seen: number[] = [];
+    await new WithdrawalDelivery(queue).deliver(
+      [list],
+      [
+        {
+          machine: 'alpha',
+          send: async () => {
+            seen.push(queue.entries.length);
+            return answer;
+          },
+        },
+      ],
+    );
+    expect(seen).toEqual([1]);
+    expect(queue.entries).toEqual([]);
+  });
+});
+
 const answer = { withdrawn: [{}], parked: 1, incomplete: 0 };
 const target = (machine: string, up: () => boolean, sent: number[] = []): DeliveryTarget => ({
   machine,
