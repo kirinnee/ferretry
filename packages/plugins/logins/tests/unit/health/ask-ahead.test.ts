@@ -214,6 +214,18 @@ function fake(): Fake {
 const expiring = (id: string, left: number): ExpiringLogin => ({ id, harness: 'claude', expiresAt: NOW + left });
 
 describe('AskAhead: one Request, silent first, one buzz', () => {
+  it('keeps one Request and one buzz across countdown estimate jitter', async () => {
+    const f = fake();
+    f.tools.push(tool('aws', 9 * MIN + 250));
+    await f.pass();
+    await f.clock.advance(MIN + 400);
+    f.tools[0] = tool('aws', 9 * MIN + 650);
+    await f.pass();
+    should(f.raised).have.length(1);
+    should(f.ended).eql([]);
+    should(f.pushes).have.length(1);
+  });
+
   it('nothing before 30 minutes; at 30 minutes ONE Request, silent, with the Request fields of an owner-only wait', async () => {
     const f = fake();
     f.logins.push(expiring('a', 31 * MIN));
