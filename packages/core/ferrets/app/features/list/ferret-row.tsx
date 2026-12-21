@@ -187,7 +187,7 @@ function FerretRowView({
             aria-label={`${branch.open ? 'Hide' : 'Show'} ${branch.count} sub-${branch.count === 1 ? 'ferret' : 'ferrets'} of ${title}`}
             className="fy-sbar__branch"
             data-sbar-branch-toggle=""
-            data-sbar-wide={branch.count > 99 ? '' : undefined}
+            data-sbar-digits={branch.count > 99 ? 3 : String(branch.count).length}
             onClick={branch.toggle}
             type="button"
           >

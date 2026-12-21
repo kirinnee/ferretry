@@ -123,16 +123,16 @@ describe('the sub-ferret count on the chevron', () => {
     );
     return must(mounted.container.querySelector('[data-sbar-branch-toggle]'), 'the chevron');
   };
-  it('reads the count as it is up to 99, and the slot keeps its usual width', async () => {
+  it('reads the count as it is up to 99, and the slot is sized for two glyphs', async () => {
     const chevron = await withKids(99);
     expect(chevron.textContent).toBe('99');
-    expect(chevron.hasAttribute('data-sbar-wide')).toBe(false);
+    expect(chevron.getAttribute('data-sbar-digits')).toBe('2');
   });
-  it('reads "99+" from 100, with the full count in its accessible name and a slot that grows to the rendered width', async () => {
+  it('reads "99+" from 100, with the full count in its accessible name and a slot sized for three glyphs', async () => {
     const chevron = await withKids(100);
     expect(chevron.textContent).toBe('99+');
     expect(chevron.getAttribute('aria-label')).toContain('100 sub-ferrets');
-    expect(chevron.hasAttribute('data-sbar-wide')).toBe(true);
+    expect(chevron.getAttribute('data-sbar-digits')).toBe('3');
   });
 });
 

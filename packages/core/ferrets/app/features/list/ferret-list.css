@@ -324,11 +324,14 @@
    row, and a hover on the line (not on a child) reveals them. Each control that is drawn takes its own WIDTH from the right edge, in
    the order ⋯, pin, chevron; the link reserves exactly those widths, so the title and its marks (count, question, outdated, usage)
    always end before the controls begin and nothing is drawn under one. A desktop control is 24px (WCAG 2.5.8) with 2px between;
-   on touch the ⋯ is the full 44px floor and the pin and chevron are 32px wide by 44px tall, so the title keeps its room. */
+   on touch all three are the full 44px floor. */
 .fy-sbar__line {
   --w-more: calc(var(--target-min) + 2px);
   --w-pin: calc(var(--target-min) + 2px);
-  --w-branch: calc(var(--target-min) + 2px);
+  /* The chevron's slot is sized from what it RENDERS: the icon, its gap and the count's glyphs at this theme's own count size (a row's
+     number is 1 to 3 glyphs: "9", "99", "99+"), never below the 24px target. `--branch-n` is the glyph count. */
+  --branch-n: 1;
+  --w-branch: max(calc(var(--target-min) + 2px), calc(18px + var(--text-2xs) * 0.8 * var(--branch-n) + 4px));
   --sbar-more: 0;
   --sbar-pin: 0;
   --sbar-branch: 0;
@@ -384,10 +387,11 @@
   right: calc(var(--sbar-more) * var(--w-more) + var(--sbar-pin) * var(--w-pin) + 2px);
   min-width: var(--target-min);
 }
-/* A count past 99 reads "99+": three glyphs, a chevron wider than the reserved slot, so the slot grows to the rendered width (the
-   link reserves it, nothing is drawn under the chevron). */
-.fy-sbar__line:has(> .fy-sbar__branch[data-sbar-wide]) {
-  --w-branch: 38px;
+.fy-sbar__line:has(> .fy-sbar__branch[data-sbar-digits='2']) {
+  --branch-n: 2;
+}
+.fy-sbar__line:has(> .fy-sbar__branch[data-sbar-digits='3']) {
+  --branch-n: 3;
 }
 /* A narrow row (Accessible's big type in a 220px drawer): the title keeps its minimum before the chevron's NUMBER does, so the number goes
    (the chevron stays, and its accessible name keeps the count) and the slot shrinks back to the chevron alone. */
@@ -399,7 +403,6 @@
   .fy-sbar__branch > span {
     display: none;
   }
-  .fy-sbar__line:has(> .fy-sbar__branch[data-sbar-wide]),
   .fy-sbar__line:has(> .fy-sbar__branch) {
     --w-branch: calc(var(--target-min) + 2px);
   }
@@ -430,8 +433,8 @@
 @media (pointer: coarse) {
   .fy-sbar__line {
     --w-more: var(--target-floor, 44px);
-    --w-pin: 32px;
-    --w-branch: 32px;
+    --w-pin: var(--target-floor, 44px);
+    --w-branch: max(var(--target-floor, 44px), calc(18px + var(--text-2xs) * 0.8 * var(--branch-n) + 4px));
   }
   .fy-sbar__session {
     min-height: var(--target-floor, 44px);
@@ -455,11 +458,15 @@
   .fy-sbar__branch {
     right: calc(var(--sbar-more) * var(--w-more) + var(--sbar-pin) * var(--w-pin));
   }
-  /* The app's touch floor (design-system.css `:root button`) makes every button 44px each way; the pin and the chevron are 44px
-     TALL and 32px wide (well over WCAG 2.5.8's 24px), so a title shares a 320px phone's row with them. */
-  :root .fy-sbar__pin,
-  :root .fy-sbar__branch {
-    min-width: 32px;
+  /* The house touch floor: every control is 44px each way (design-system.css `:root button`, `--target-floor`), and the row reserves all of it so
+     the three targets stay separate. The title keeps its minimum by the size-aware rule below (the count and the chevron's number go first). */
+  @container fy-row (max-width: 300px) {
+    .fy-sbar__branch > span {
+      display: none;
+    }
+    .fy-sbar__line:has(> .fy-sbar__branch) {
+      --w-branch: var(--target-floor, 44px);
+    }
   }
   .fy-sbar__line > .fy-sbar__session {
     padding-right: calc(

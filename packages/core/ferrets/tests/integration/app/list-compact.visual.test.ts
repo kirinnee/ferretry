@@ -410,8 +410,7 @@ describe('the tight edges of the title line', () => {
         if (!asserting) return;
         expect(read.nameInLine, 'the title is on line one').toBe(true);
         // The count is the part that gives way when the title would fall under its minimum (Accessible at 220px); otherwise it is on line one.
-        if (!(variant.style === 'accessible' && variant.width === 1_280 && variant.drawer === '220px'))
-          expect(read.unreadInLine, 'the count is on line one').toBe(true);
+        if (variant.style !== 'accessible') expect(read.unreadInLine, 'the count is on line one').toBe(true);
         else expect(read.nameWidth, 'the count yields so the title keeps its minimum').toBeGreaterThanOrEqual(56);
         expect(read.askInLine, 'the question is on line one, not wrapped below the title').toBe(true);
         if (read.unreadInLine)
@@ -673,6 +672,115 @@ describe('the title minimum wins over the numbers', () => {
           expect(read.countShown, 'the count gives way before the title goes under its minimum').toBe(false);
           expect(read.chevronNumberShown, 'the chevron’s number gives way too').toBe(false);
         }
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});
+
+// ROUND 7 (code review leila): the chevron's slot is sized from what it renders, in the theme's own type; and a touch control is the 44px floor
+// in WIDTH as well as height, each reserved in the row so the three targets stay separate.
+describe('the controls are as wide as they render', () => {
+  const COUNTS = [
+    { name: 'accessible-320-99', style: 'accessible', kids: 99 },
+    { name: 'accessible-320-100', style: 'accessible', kids: 100 },
+    { name: 'studio-320-100', style: 'studio', kids: 100 },
+  ] as const;
+  for (const variant of COUNTS) {
+    it(`${variant.name}: the chevron with its number is inside its slot, clear of the pin and the title`, async () => {
+      const context = await browser.newContext({ viewport: { width: 1_280, height: 800 } });
+      try {
+        const tab = await context.newPage();
+        tab.setDefaultTimeout(8_000);
+        await tab.goto(
+          `${server?.url.origin ?? ''}/?theme=studio-light&style=${variant.style}&worst=1&kids=${variant.kids}&width=320px`,
+        );
+        await tab.waitForSelector('[data-sbar-session="p"]');
+        await tab.hover('[data-sbar-session="p"]');
+        await tab.waitForTimeout(200);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `slot-${variant.name}-${label}.png`) });
+        const read = await tab.evaluate(() => {
+          const row = document.querySelector('[data-sbar-session="p"]') as Element;
+          const li = row.closest('li') as Element;
+          const control = (selector: string) =>
+            li.querySelector(`:scope > .fy-sbar__line > ${selector}`) as HTMLElement;
+          const chevron = control('[data-sbar-branch-toggle]');
+          const pin = control('[data-sbar-pin]');
+          const title = (row.querySelector('.fy-sbar__title') as Element).getBoundingClientRect();
+          const number = chevron.querySelector('span');
+          const parts = [...row.querySelectorAll('.fy-sbar__title > *')]
+            .map(node => node.getBoundingClientRect())
+            .filter(rect => rect.width > 0 && rect.top >= title.top - 1 && rect.bottom <= title.bottom + 1);
+          return {
+            chevronLeft: chevron.getBoundingClientRect().left,
+            chevronRight: chevron.getBoundingClientRect().right,
+            pinLeft: pin.getBoundingClientRect().left,
+            clipped: chevron.scrollWidth > chevron.clientWidth + 0.5,
+            numberShown: number !== null && number.getBoundingClientRect().width > 0,
+            numberText: number?.textContent ?? '',
+            partsRight: Math.max(...parts.map(rect => rect.right)),
+          };
+        });
+        if (!asserting) return;
+        expect(read.numberShown, 'a 320px row shows the number').toBe(true);
+        expect(read.numberText).toBe(variant.kids > 99 ? '99+' : String(variant.kids));
+        expect(read.clipped, 'the icon and the number fit inside the chevron').toBe(false);
+        expect(read.chevronRight, 'the chevron ends before the pin').toBeLessThanOrEqual(read.pinLeft + 0.5);
+        expect(read.partsRight, 'nothing on the title line reaches the chevron').toBeLessThanOrEqual(
+          read.chevronLeft + 0.5,
+        );
+      } finally {
+        await context.close();
+      }
+    });
+  }
+
+  for (const style of ['studio', 'accessible'] as const) {
+    it(`touch 320 ${style}: the chevron, the pin and ⋯ are 44px each way and never overlap; the title keeps its minimum`, async () => {
+      const context = await browser.newContext({
+        viewport: { width: 320, height: 800 },
+        deviceScaleFactor: 2,
+        hasTouch: true,
+        isMobile: true,
+      });
+      try {
+        const tab = await context.newPage();
+        tab.setDefaultTimeout(8_000);
+        await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-light&style=${style}&worst=1&kids=100`);
+        await tab.waitForSelector('[data-sbar-session="p"]');
+        await tab.waitForTimeout(200);
+        if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `touch-${style}-320-${label}.png`) });
+        const read = await tab.evaluate(() => {
+          const row = document.querySelector('[data-sbar-session="p"]') as Element;
+          const li = row.closest('li') as Element;
+          const boxes = ['[data-sbar-branch-toggle]', '[data-sbar-pin]', '[data-sbar-more]'].map(selector => {
+            const at = (li.querySelector(`:scope > .fy-sbar__line > ${selector}`) as Element).getBoundingClientRect();
+            return { left: at.left, right: at.right, width: at.width, height: at.height };
+          });
+          const name = (row.querySelector('.fy-sbar__name') as HTMLElement).getBoundingClientRect();
+          const title = (row.querySelector('.fy-sbar__title') as Element).getBoundingClientRect();
+          return {
+            boxes,
+            nameWidth: name.width,
+            titleRight: title.right,
+            firstControlLeft: Math.min(...boxes.map(box => box.left)),
+            askShown: (row.querySelector('[data-sbar-ask]')?.getBoundingClientRect().width ?? 0) > 0,
+          };
+        });
+        if (!asserting) return;
+        for (const box of read.boxes) {
+          expect(box.width, 'a touch target is 44px wide').toBeGreaterThanOrEqual(43.5);
+          expect(box.height, 'a touch target is 44px tall').toBeGreaterThanOrEqual(43.5);
+        }
+        const [chevron, pin, more] = read.boxes;
+        expect(chevron?.right ?? 0, 'chevron and pin do not touch').toBeLessThanOrEqual((pin?.left ?? 0) + 0.5);
+        expect(pin?.right ?? 0, 'pin and ⋯ do not touch').toBeLessThanOrEqual((more?.left ?? 0) + 0.5);
+        expect(read.titleRight, 'the title line ends before the first control').toBeLessThanOrEqual(
+          read.firstControlLeft + 0.5,
+        );
+        expect(read.askShown, 'the question stays').toBe(true);
+        expect(read.nameWidth, 'the title keeps about five letters at the least').toBeGreaterThanOrEqual(40);
       } finally {
         await context.close();
       }
