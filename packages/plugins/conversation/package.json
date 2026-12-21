@@ -28,6 +28,7 @@
     "@ferretry/plugin-access": "workspace:*",
     "@ferretry/plugin-acp": "workspace:*",
     "@ferretry/plugin-claude-code": "workspace:*",
+    "@ferretry/plugin-codex": "workspace:*",
     "@ferretry/plugin-connections": "workspace:*",
     "@ferretry/plugin-ferretry-harness": "workspace:*",
     "@ferretry/app": "workspace:*",

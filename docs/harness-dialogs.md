@@ -293,7 +293,31 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   has its result already, when it is not a shell call, or when its window does not provably hold the START of the assistant message that made the call (events carry
   the harness's `messageId`; the first event of that message in the window is not the window's first, and before it sits a user message or the
   result of a call, in the window, of another message: otherwise an older shell call of the same message may wait just outside it, and a message
-  longer than the 200-record window is simply refused, however many results sit between its calls; a call that names no message, Codex today, is refused).
+  longer than the 200-record window is simply refused, however many results sit between its calls; a call that names no message is refused).
+  **A Codex pane ferret is answered by TURN, not message** (ST-T): Codex writes no turn on a call, so the reader carries the turn forward from the
+  rollout's `task_started` / `turn_context` records (`turnId`; `turnEnded` when a later completion, abort, start or context supersedes a call,
+  including a boundary with no proved turn id). A recorded `typed` launch is required; a missing, unreadable or protocol launch refuses.
+  **The turn only groups calls; liveness is the launch's POSITION, not a clock.** The Codex launch record carries `rollout` (written with the
+  `launchId` BEFORE the process starts): the conversation it resumes and the byte length that file already had (a fresh start: position 0, no
+  conversation, and only when the baseline of rollouts already there saw every one: a baseline that missed one records no position,
+  since the missed rollout could later be taken for this launch's). A call is offered only if its record starts at or after that position of the SAME file: a rollout alone cannot tell the live
+  process's call from a dead one's (Codex can cold-resume after a crash with no boundary at all), and a clock cannot tell it from an imported
+  one's (a moved conversation keeps the source machine's stamps), but everything either wrote is before the position. The ferret must also be
+  RUNNING (`working` or `idle`) before the tail is read and again after it (a stop in between offers nothing), and the record must be the same launch (`launchId`) before and after the tail is read, or nothing is
+  offered. When a launch's own record cannot be committed (written, or cleared and written again) the daemon answers nothing for that ferret
+  until a later launch commits (an in-memory mark, and on disk: the rollout binding, written first, names the newest launch, and a record of
+  another launch is never served, so a daemon restart cannot bring an earlier launch's record back). No record, no `launchId`, no position, a call with no byte offset, or another
+  conversation's file refuses. Another unanswered shell call written BEFORE the position (a dead process's) does not compete with the live one; one that names no place in its
+  file still does. Declared residual: a process the daemon did not stop that still writes after the position was measured.
+  Declared residual (stop window): a stop marks the launch unproved before its pane is killed, but a read already past that check, and a crash,
+  an external kill or a first-turn cleanup that bypasses the mark, can still offer the dying pane's call until `stopped` is published. Any
+  answer then lands in a pane that is gone, and a later launch's record (another `launchId`) refuses that call. In the other direction, a stop
+  whose runner fails before the kill keeps the mark, so that launch offers nothing more (the old behaviour) until a later launch commits.
+  The same rules hold with the turn in the message's place (the window holds the
+  turn's start after a record of another turn, nothing of another turn follows, one waiting call), and the command is the `cmd` of an
+  `exec_command` call, MEASURED against codex 0.170.0 to be exactly what its approval prompt prints after `$ ` (any other tool form, `shell`,
+  `shell_command`, `local_shell`, is not offered by that Codex and answers nothing). A protocol (app-server) ferret is not read from the
+  transcript at all: its approval arrives over the wire with the exact command.
   The command is judged as the RAW string: a transcript command is refused unless it equals its own trim and is printable ASCII only
   (space to `~`: no CR, LF, tab, BOM, no-break or zero-width space, control or non-ASCII byte), BEFORE any trim or fold and before the
   allowlist, and a command with such a byte is never put to a later decider. A command that passes the allowlist but has no pending
