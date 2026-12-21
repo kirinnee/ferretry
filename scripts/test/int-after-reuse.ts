@@ -45,7 +45,7 @@ const trainStatus = (over: Record<string, unknown> = {}) =>
 const verdictLog = (pr = 7, base = baseRef) =>
   [
     '##[group]Run ./scripts/ci/full-status.sh verdict',
-    './scripts/ci/full-status.sh verdict',
+    '\u001b[36;1m./scripts/ci/full-status.sh verdict\u001b[0m',
     'shell: /usr/bin/bash -e {0}',
     'env:',
     `  HEAD_SHA: ${head}`,
@@ -110,7 +110,11 @@ case "$2" in
 esac
 printf '%s\\n' "$name" >>"$FIXTURE_CALLS"
 [[ ! -e "$FIXTURE_DIR/$name.fail" ]] || { echo "HTTP 500" >&2; exit 1; }
-if [[ $name == log ]]; then cat "$FIXTURE_DIR/log.txt"; else cat "$FIXTURE_DIR/$name.json"; fi
+if [[ $name == log ]]; then
+  # Modern gh refuses raw ANSI-containing runner logs unless explicitly allowed; the gate captures, never prints them.
+  [[ $* == *--allow-escape-sequences* ]] || { echo 'the response contains terminal escape sequences' >&2; exit 1; }
+  cat "$FIXTURE_DIR/log.txt"
+else cat "$FIXTURE_DIR/$name.json"; fi
 `,
 );
 writeFileSync(
@@ -566,6 +570,13 @@ try {
   assert.equal(loggedIdentity.proved, 'true', loggedIdentity.stdout);
   assert.equal(loggedIdentity.proof, runUrl);
   assert.deepEqual(loggedIdentity.calls, ['pulls', 'statuses', 'run', 'jobs', 'log']);
+  const colouredIdentity = emptyAssociations();
+  colouredIdentity.jobLog = colouredIdentity.jobLog
+    .split('\n')
+    .map(line => `\u001b[32m${line}\u001b[0m`)
+    .join('\n');
+  const colouredProof = decide(colouredIdentity);
+  assert.equal(colouredProof.proved, 'true', colouredProof.stdout);
   const verdictJobs = (f: Fixture) =>
     (f.jobs as [{ jobs: [{ run_id: number; conclusion: string; steps: unknown[] }] }])[0].jobs;
   for (const [name, change] of [

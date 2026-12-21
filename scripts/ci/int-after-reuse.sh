@@ -145,11 +145,14 @@ if jq -e '.pull_requests | length == 0' <<<"${run}" >/dev/null; then
     then .[0].id else empty end
   ' <<<"${jobs}" 2>/dev/null)" || no "run ${run_id} has no unique successful Full CI verdict job identity"
   [[ ${job_id} =~ ^[0-9]+$ ]] || no "run ${run_id} has a malformed Full CI job identity"
-  job_log="$(gh api "repos/${repo}/actions/jobs/${job_id}/logs")" || no "API error reading Full CI job ${job_id} identity"
+  # gh requires this flag for runner colour escapes. The bytes stay captured here; they are never printed to a terminal.
+  job_log="$(gh api "repos/${repo}/actions/jobs/${job_id}/logs" --allow-escape-sequences)" ||
+    no "API error reading Full CI job ${job_id} identity"
   # Only the runner's closed setup group for THIS verdict command counts. Env-like script output later in the
   # log is not evidence. Require each field exactly once and reject duplicate groups, missing fields or conflicts.
   identity_ok="$(awk -v pr="${number}" -v base="${base}" -v head="${head}" -v ref="${head_ref}" '
     {
+      gsub(/\033\[[0-?]*[ -/]*[@-~]/, "")
       sub(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z /, "")
       sub(/\r$/, "")
     }
