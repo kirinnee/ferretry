@@ -156,11 +156,11 @@ export async function startDaemon(release: Release, options: StartDaemonOptions)
   const production = real.hosted;
   if (options.tailHost === true && production === undefined)
     throw new Error('the real adapters carry no hosted adapters, so the Tail host cannot be run');
-  const hostedAdapters =
+  const hostedAdapters: typeof production =
     options.tailHost === true && production !== undefined
       ? {
           ...production,
-          planner: (kind: string, environment: Readonly<Record<string, string>>) =>
+          planner: (kind, environment) =>
             hosted.scopePlanner({
               kind,
               product: PRODUCT_BINARIES.daemon,
