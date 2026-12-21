@@ -10,7 +10,11 @@
  * A FENCE is the Tail host reading the transcript to its current end and answering the log head: every row at or below it was
  * written before the fence, every row above it after. When the identity read before A and the identity read after B are the SAME
  * process (handle, pid and start time: a replaced process never comes back), that process ran, alone, through the whole of
- * (A, B], so each transcript row with a version in it was written by it. Rows at or below the first fence, rows above the last, and
+ * (A, B], so each transcript row with a version in it was written by it. A span is also BOUND to what was read: both fences must name
+ * the same ATTACHMENT (the host starts another at every attach) and the same proved SOURCE (the 16 hex of the file the fence read
+ * to its end), and only a row whose own `source.identity` is that source is in it. A fence that has no proved source, or an attach or
+ * a switch of file between the two fences, closes the span: history imported from another file at higher versions (a later attach of
+ * a transcript nobody had read) is never inside an earlier span, and proof reopens only with fresh fences after the change. Rows at or below the first fence, rows above the last, and
  * any span where an identity could not be read or differed, are NOT attributed: `undefined` means "not proved", never "no process".
  *
  * What it rests on, said once: one harness process writes a ferret's transcript at a time, and the identity is only as good as the
@@ -26,6 +30,10 @@ export const MAX_SPANS = 256;
 /** A fence's answer: the log head after a complete read to the file's end (`null`: the log holds no row yet). */
 export interface FenceAnswer {
   readonly head: TailVersion | null;
+  /** The 16 hex source of the file the fence read to its end; absent when the reader had no proof of which file it was (no span can start or end there). */
+  readonly source?: string;
+  /** Which attachment of the ferret the fence was taken on: two fences with the same value saw no attach in between. */
+  readonly attachment: string;
 }
 
 export interface ProcessSpansDeps {
@@ -50,6 +58,8 @@ export interface ProcessSpans {
 
 /** A confirmed span: `after` is exclusive (`null`: the start of the log), `through` inclusive; both of one epoch. */
 interface Span {
+  readonly source: string;
+  readonly attachment: string;
   readonly process: string;
   readonly epoch: number;
   readonly after: number;
@@ -58,6 +68,8 @@ interface Span {
 
 /** What a step has seen so far: the process read BEFORE the fence at `at`. */
 interface Open {
+  readonly source: string;
+  readonly attachment: string;
   readonly process: string;
   /** The fence's head; `null` when the log was still empty (every row of the next epoch the log reports is after it). */
   readonly at: TailVersion | null;
@@ -81,7 +93,16 @@ export function createProcessSpans(deps: ProcessSpansDeps): ProcessSpans {
     return made;
   };
 
-  const confirm = (lane: Lane, open: Open, process: string, through: TailVersion): void => {
+  const confirm = (
+    lane: Lane,
+    open: Open,
+    process: string,
+    through: TailVersion,
+    source: string,
+    attachment: string,
+  ): void => {
+    // Another file or another attachment between the two fences: what was imported in between is nobody's to claim.
+    if (open.source !== source || open.attachment !== attachment) return;
     // A rebuilt log makes every earlier version mean something else: nothing carries over, the new epoch starts again from this fence.
     if (open.at !== null && open.at.epoch !== through.epoch) {
       lane.spans = [];
@@ -90,11 +111,17 @@ export function createProcessSpans(deps: ProcessSpansDeps): ProcessSpans {
     const after = open.at === null ? 0 : open.at.seq;
     if (through.seq <= after) return;
     const last = lane.spans.at(-1);
-    if (last?.process === process && last.epoch === through.epoch && last.through === after) {
+    if (
+      last?.process === process &&
+      last.source === source &&
+      last.attachment === attachment &&
+      last.epoch === through.epoch &&
+      last.through === after
+    ) {
       lane.spans[lane.spans.length - 1] = { ...last, through: through.seq };
       return;
     }
-    lane.spans.push({ process, epoch: through.epoch, after, through: through.seq });
+    lane.spans.push({ process, source, attachment, epoch: through.epoch, after, through: through.seq });
     if (lane.spans.length > MAX_SPANS) lane.spans.splice(0, lane.spans.length - MAX_SPANS);
   };
 
@@ -124,10 +151,19 @@ export function createProcessSpans(deps: ProcessSpansDeps): ProcessSpans {
       lane.open = undefined;
       return false;
     }
+    const { source, attachment } = fenced;
+    if (source === undefined) {
+      // The head is real but not bound to a file the rows can name: nothing may start or end at it.
+      lane.open = undefined;
+      return false;
+    }
     const open = lane.open;
-    if (open !== undefined && open.process === before && fenced.head !== null) confirm(lane, open, before, fenced.head);
+    if (open !== undefined && open.process === before && fenced.head !== null)
+      confirm(lane, open, before, fenced.head, source, attachment);
     // Whatever was open is now confirmed, or could not be: the next span starts at this fence for this process.
-    lane.open = fenced.head === null && open?.process === before ? open : { process: before, at: fenced.head };
+    const stillOpen =
+      fenced.head === null && open?.process === before && open.source === source && open.attachment === attachment;
+    lane.open = stillOpen ? open : { process: before, source, attachment, at: fenced.head };
     return true;
   };
 
@@ -157,13 +193,14 @@ export function createProcessSpans(deps: ProcessSpansDeps): ProcessSpans {
       return lane.queued;
     },
     processOf: (ferret, record) => {
-      if (record.source?.via !== 'transcript') return undefined;
+      if (record.source?.via !== 'transcript' || record.source.identity === undefined) return undefined;
       const lane = lanes.get(ferret);
       if (lane === undefined) return undefined;
       const { epoch, seq } = record.version;
       for (let n = lane.spans.length - 1; n >= 0; n -= 1) {
         const span = lane.spans[n] as Span;
-        if (span.epoch === epoch && seq > span.after && seq <= span.through) return span.process;
+        if (span.epoch === epoch && span.source === record.source.identity && seq > span.after && seq <= span.through)
+          return span.process;
       }
       return undefined;
     },

@@ -12,6 +12,9 @@ const call = (host: TailHost, method: string, body: BusPayload) => {
   if (handler === undefined) throw new Error('the test host must serve the method');
   return handler(body);
 };
+/** The 16-hex source the in-memory file names (the first file it ever held). */
+const SOURCE = 'aaaaaaaaaaaaaaa1';
+type FenceResult = { readonly value: { readonly attachment: string } };
 const rig = () => {
   const files = memoryFiles({ sourced: true });
   return { files, rig: tailRig({ files: { ...files, watch: () => () => {} }, translators: () => placingTranslator }) };
@@ -32,9 +35,12 @@ test('the fence answers the head after reading rows the file had written but nob
   files.append(FILE, line('three'));
   const next = await call(host.host, 'tails.fence', { ferretId: 'oak' });
   await host.host.stop();
-  expect(answer).toEqual({ ok: true, value: { head: { epoch: 1, seq: 2 } } });
+  expect(answer).toMatchObject({ ok: true, value: { head: { epoch: 1, seq: 2 }, source: SOURCE } });
   expect(during).toEqual(['one', 'two']);
-  expect(next).toEqual({ ok: true, value: { head: { epoch: 1, seq: 3 } } });
+  expect(next).toMatchObject({ ok: true, value: { head: { epoch: 1, seq: 3 }, source: SOURCE } });
+  // One attachment throughout: both fences name the same one, and it is never a path.
+  expect((answer as FenceResult).value.attachment).toBe((next as FenceResult).value.attachment);
+  expect(JSON.stringify(answer)).not.toContain(FILE);
 });
 
 test('a log with no row yet answers a null head', async () => {
@@ -42,7 +48,10 @@ test('a log with no row yet answers a null head', async () => {
   files.append(FILE, '');
   await call(host.host, 'tails.attach', attach);
   await settle();
-  expect(await call(host.host, 'tails.fence', { ferretId: 'oak' })).toEqual({ ok: true, value: { head: null } });
+  expect(await call(host.host, 'tails.fence', { ferretId: 'oak' })).toMatchObject({
+    ok: true,
+    value: { head: null, source: SOURCE },
+  });
   await host.host.stop();
 });
 
@@ -86,9 +95,49 @@ test('through the mirror: the head is the one the mirror will hold, and a ferret
   await mirror.attach('oak', 'fake', FILE);
   await settle();
   files.append(FILE, line('one'));
-  expect(await mirror.fence('oak')).toEqual({ head: { epoch: 1, seq: 1 } });
+  expect(await mirror.fence('oak')).toMatchObject({ head: { epoch: 1, seq: 1 }, source: SOURCE });
   expect(await mirror.fence('elsewhere')).toBeUndefined();
   expect(connection.daemonT.sent.filter(frame => frame.t === 'req' && frame.method === 'tails.fence')).toHaveLength(1);
   mirror.unlink();
   await host.host.stop();
+});
+
+test('every attach is another attachment: a fence before it and a fence after it never name the same one', async () => {
+  const { files, rig: host } = rig();
+  files.append(FILE, line('one'));
+  files.append('/demo/other.jsonl', line('history'));
+  await call(host.host, 'tails.attach', attach);
+  await settle();
+  const first = (await call(host.host, 'tails.fence', { ferretId: 'oak' })) as unknown as FenceResult & {
+    value: { source: string };
+  };
+  const again = (await call(host.host, 'tails.fence', { ferretId: 'oak' })) as unknown as FenceResult;
+  await call(host.host, 'tails.attach', { ...attach, file: '/demo/other.jsonl' });
+  await settle();
+  const second = (await call(host.host, 'tails.fence', { ferretId: 'oak' })) as unknown as FenceResult & {
+    value: { source: string };
+  };
+  await call(host.host, 'tails.attach', { ...attach, file: '/demo/other.jsonl' }); // the same file again is still another attachment
+  const third = (await call(host.host, 'tails.fence', { ferretId: 'oak' })) as unknown as FenceResult;
+  await host.host.stop();
+  expect(again.value.attachment).toBe(first.value.attachment);
+  expect(second.value.attachment).not.toBe(first.value.attachment);
+  expect(second.value.source).not.toBe(first.value.source);
+  expect(third.value.attachment).not.toBe(second.value.attachment);
+});
+
+test('a file with no proved source is fenced without a source (nothing can be bound to it)', async () => {
+  const files = memoryFiles(); // no birth time: no source
+  const host = tailRig({ files: { ...files, watch: () => () => {} }, translators: () => placingTranslator });
+  files.append(FILE, line('one'));
+  await call(host.host, 'tails.attach', attach);
+  await settle();
+  const answer = (await call(host.host, 'tails.fence', { ferretId: 'oak' })) as unknown as {
+    ok: boolean;
+    value: object;
+  };
+  await host.host.stop();
+  expect(answer.ok).toBe(true);
+  expect(answer.value).not.toHaveProperty('source');
+  expect(answer.value).toHaveProperty('attachment');
 });

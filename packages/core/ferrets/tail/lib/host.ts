@@ -171,6 +171,10 @@ export function createTailHost(deps: TailHostDeps): TailHost {
   const delivery = createDelivery({ clock: deps.clock, announce: deps.send.deliver });
   const tails = new Map<string, Tail>();
   // One flag per recent detach. Unknown history never proves a file was fully read, including after eviction or restart.
+  /** Which attachment of a ferret is current: every attach starts another, so a fence can say whether two of them saw the same one. */
+  const attachments = new Map<string, number>();
+  let attachmentCount = 0;
+  const newAttachment = (ferret: string): void => void attachments.set(ferret, ++attachmentCount);
   const outcomes = new Map<string, { readonly unread: boolean; readonly source?: string }>();
   /** `source`: the proved source of the file read to its end; only ever kept with a clean (not unread) detach. */
   const rememberOutcome = (ferret: string, unread: boolean, source?: string): void => {
@@ -207,6 +211,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     session: string | undefined,
     unsettled: boolean,
   ): Promise<BusResult<HeadWire | null>> => {
+    newAttachment(ferret);
     outcomes.delete(ferret);
     // Who reads this file is the EFFECTIVE reader: a live reattach by another harness of a format that is not its own changes it.
     const asked: Route = { harness, format: deps.readerFormat?.(harness, format) ?? format };
@@ -252,6 +257,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     unsettled = false,
     session?: string,
   ): Promise<BusResult<HeadWire | null>> => {
+    newAttachment(ferret);
     const { harness, format } = asked;
     const reads = readsOf(asked);
     const rows = session === undefined ? undefined : deps.rows?.of(harness, format);
@@ -420,10 +426,25 @@ export function createTailHost(deps: TailHostDeps): TailHost {
   const fence = async (ferret: string): Promise<BusResult<FenceWire>> => {
     const tail = tails.get(ferret);
     if (tail === undefined || stopped) return refused('not-tailed');
+    const attachment = attachments.get(ferret);
+    if (attachment === undefined) return refused('not-tailed');
     if (!(await tail.tap.drain()) || tails.get(ferret) !== tail || stopped) return refused('fence-incomplete');
+    // Taken at once: it is the file THIS drain read through its end, and it is what the rows below the head came from.
+    const source = tail.tap.drainedSource?.();
     await tail.runtime.flush();
     const head = await sync.head(ferret);
-    return head.ok ? { ok: true, value: { head: recordHead(head.value) } } : refused('log-unreadable');
+    // An attach that came in meanwhile (the lane serializes them, so this is a guard) makes the pair unprovable.
+    if (attachments.get(ferret) !== attachment) return refused('fence-incomplete');
+    return head.ok
+      ? {
+          ok: true,
+          value: {
+            head: recordHead(head.value),
+            ...(source === undefined ? {} : { source }),
+            attachment: `${deps.boot}:${attachment}`,
+          },
+        }
+      : refused('log-unreadable');
   };
 
   const serial = (

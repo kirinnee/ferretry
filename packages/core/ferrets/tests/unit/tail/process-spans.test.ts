@@ -7,9 +7,13 @@ import { expect, test } from 'bun:test';
 import { createProcessSpans, MAX_SPANS } from '../../../tail/lib/process-spans.ts';
 
 type Head = { epoch: number; seq: number } | null;
+const SRC = 'aaaaaaaaaaaaaaaa';
+const OTHER_SRC = 'bbbbbbbbbbbbbbbb';
+/** A fence on a named source and attachment (`source: null`: the host could not prove which file it read); a bare head is source SRC on attachment A1. */
+type Scripted = { at: Head; source?: string | null; attachment?: string };
 
 /** A scripted world: `ids` is what `identify` answers in order (the last one repeats), `heads` what each fence answers. */
-function world(ids: (string | undefined)[], heads: (Head | 'refused')[]) {
+function world(ids: (string | undefined)[], heads: (Head | Scripted | 'refused')[]) {
   let id = 0;
   let head = 0;
   const calls: string[] = [];
@@ -20,15 +24,24 @@ function world(ids: (string | undefined)[], heads: (Head | 'refused')[]) {
     },
     fence: async () => {
       calls.push('fence');
-      const next = heads[Math.min(head++, heads.length - 1)] as Head | 'refused';
-      return next === 'refused' ? undefined : { head: next };
+      const next = heads[Math.min(head++, heads.length - 1)] as Head | Scripted | 'refused';
+      if (next === 'refused') return undefined;
+      const scripted = next !== null && 'at' in next ? next : { at: next as Head };
+      const source = scripted.source === undefined ? SRC : (scripted.source ?? undefined);
+      return {
+        head: scripted.at,
+        attachment: scripted.attachment ?? 'A1',
+        ...(source === undefined ? {} : { source }),
+      };
     },
   });
   return { spans, calls };
 }
-const row = (seq: number, epoch = 1, source: 'transcript' | 'none' = 'transcript') => ({
+const row = (seq: number, epoch = 1, source: 'transcript' | 'none' | 'unproved' = 'transcript', identity = SRC) => ({
   version: { epoch, seq },
-  ...(source === 'none' ? {} : { source: { via: source, offset: 0, length: 1 } }),
+  ...(source === 'none'
+    ? {}
+    : { source: { via: 'transcript' as const, offset: 0, length: 1, ...(source === 'unproved' ? {} : { identity }) } }),
 });
 
 test('one bracket opens nothing that can be claimed; the next one confirms the rows between the two fences', async () => {
@@ -184,6 +197,169 @@ test('callers arriving while a bracket runs share ONE more bracket that starts a
   expect(w.calls.filter(call => call === 'fence')).toHaveLength(3);
 });
 
+test('random worlds: whatever a process wrote is attributed to that process or to nobody, never to another', async () => {
+  let attributedSomewhere = 0;
+  let importedHistory = 0;
+  for (let seed = 1; seed <= 200; seed += 1) {
+    let state = seed * 2654435761;
+    const next = (n: number): number => {
+      state = (state * 1664525 + 1013904223) >>> 0;
+      return state % n;
+    };
+    // Ground truth: one writer at a time; each row is written by whoever runs, into the file being followed. A process change may
+    // happen at any step; a read of the identity may fail; a fence may be refused or answer a head that is behind the truth only by
+    // its own lag (never ahead). The followed file may be switched or re-attached at any step: that starts another attachment, and
+    // may import the HISTORY of a transcript nobody had read (written by an earlier process, not by anything that runs here).
+    let runner = 'P0';
+    let generation = 0;
+    let source = SRC;
+    let attachment = 0;
+    const rows: { writer: string; source: string }[] = [];
+    // Time passes between the reads of ONE bracket too: rows land, the process is replaced and the file is switched at any moment.
+    const tick = (): void => {
+      if (next(3) === 0) rows.push({ writer: runner, source });
+      if (next(7) === 0) runner = `P${++generation}`;
+      if (next(9) === 0) {
+        attachment += 1;
+        if (next(2) === 0) source = next(3) === 0 ? SRC : next(2) === 0 ? OTHER_SRC : 'cccccccccccccccc';
+        if (next(2) === 0) {
+          for (let n = 0; n <= next(3); n += 1) rows.push({ writer: `H${seed}-${rows.length}`, source });
+          importedHistory += 1;
+        }
+      }
+    };
+    const spans = createProcessSpans({
+      identify: async () => {
+        tick();
+        return next(6) === 0 ? undefined : runner;
+      },
+      fence: async () => {
+        tick();
+        return next(8) === 0
+          ? undefined
+          : {
+              head: rows.length === 0 ? null : { epoch: 1, seq: rows.length },
+              ...(next(10) === 0 ? {} : { source }),
+              attachment: `A${attachment}`,
+            };
+      },
+    });
+    for (let step = 0; step < 60; step += 1) {
+      tick();
+      if (next(3) === 0) await spans.observe('oak');
+    }
+    for (let seq = 1; seq <= rows.length; seq += 1) {
+      const row_ = rows[seq - 1] as { writer: string; source: string };
+      const attributed = spans.processOf('oak', row(seq, 1, 'transcript', row_.source));
+      if (attributed !== undefined) expect(attributed).toBe(row_.writer);
+      // Asked about under any other source, the same version is nobody's.
+      expect(spans.processOf('oak', row(seq, 1, 'transcript', 'dddddddddddddddd'))).toBeUndefined();
+    }
+    attributedSomewhere += rows.filter(
+      (r, n) => spans.processOf('oak', row(n + 1, 1, 'transcript', r.source)) !== undefined,
+    ).length;
+  }
+  // The rule is not vacuous: across the worlds it does attribute rows, and history was imported in some of them.
+  expect(attributedSomewhere).toBeGreaterThan(0);
+  expect(importedHistory).toBeGreaterThan(0);
+});
+
+test('an attach between the two fences closes the span; fresh fences on the new attachment reopen it', async () => {
+  const w = world(
+    ['P'],
+    [
+      { at: { epoch: 1, seq: 2 }, attachment: 'A1' },
+      { at: { epoch: 1, seq: 6 }, attachment: 'A2' }, // history of a never-read transcript was imported at (2, 6]
+      { at: { epoch: 1, seq: 9 }, attachment: 'A2' },
+    ],
+  );
+  await w.spans.observe('oak');
+  await w.spans.observe('oak');
+  expect([3, 4, 5, 6].map(seq => w.spans.processOf('oak', row(seq)))).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
+  await w.spans.observe('oak');
+  expect([3, 6, 7, 9, 10].map(seq => w.spans.processOf('oak', row(seq)))).toEqual([
+    undefined,
+    undefined,
+    'P',
+    'P',
+    undefined,
+  ]);
+});
+
+test('a change of source between the two fences closes the span, whatever the attachment says', async () => {
+  const w = world(
+    ['P'],
+    [
+      { at: { epoch: 1, seq: 2 }, source: SRC },
+      { at: { epoch: 1, seq: 6 }, source: OTHER_SRC },
+      { at: { epoch: 1, seq: 9 }, source: OTHER_SRC },
+    ],
+  );
+  for (let n = 0; n < 3; n += 1) await w.spans.observe('oak');
+  expect([3, 5].map(seq => w.spans.processOf('oak', row(seq, 1, 'transcript', SRC)))).toEqual([undefined, undefined]);
+  expect([3, 5].map(seq => w.spans.processOf('oak', row(seq, 1, 'transcript', OTHER_SRC)))).toEqual([
+    undefined,
+    undefined,
+  ]);
+  expect([7, 9].map(seq => w.spans.processOf('oak', row(seq, 1, 'transcript', OTHER_SRC)))).toEqual(['P', 'P']);
+});
+
+test("a row is only ever inside the span of its own source: another source's row in the same versions is nobody's", async () => {
+  const w = world(
+    ['P'],
+    [
+      { at: { epoch: 1, seq: 2 }, source: SRC },
+      { at: { epoch: 1, seq: 9 }, source: SRC },
+    ],
+  );
+  await w.spans.observe('oak');
+  await w.spans.observe('oak');
+  expect(w.spans.processOf('oak', row(5, 1, 'transcript', SRC))).toBe('P');
+  expect(w.spans.processOf('oak', row(5, 1, 'transcript', OTHER_SRC))).toBeUndefined();
+  expect(w.spans.processOf('oak', row(5, 1, 'unproved'))).toBeUndefined();
+});
+
+test("two sources interleaved: each has its own spans, and neither covers the other's rows", async () => {
+  const w = world(
+    ['P'],
+    [
+      { at: { epoch: 1, seq: 1 }, source: SRC, attachment: 'A1' },
+      { at: { epoch: 1, seq: 4 }, source: SRC, attachment: 'A1' }, // (1,4] SRC
+      { at: { epoch: 1, seq: 6 }, source: OTHER_SRC, attachment: 'A2' }, // switch: closes
+      { at: { epoch: 1, seq: 9 }, source: OTHER_SRC, attachment: 'A2' }, // (6,9] OTHER
+      { at: { epoch: 1, seq: 11 }, source: SRC, attachment: 'A3' }, // switch back: closes
+      { at: { epoch: 1, seq: 14 }, source: SRC, attachment: 'A3' }, // (11,14] SRC
+    ],
+  );
+  for (let n = 0; n < 6; n += 1) await w.spans.observe('oak');
+  const at = (seq: number, identity: string) => w.spans.processOf('oak', row(seq, 1, 'transcript', identity));
+  expect([2, 4].map(seq => at(seq, SRC))).toEqual(['P', 'P']);
+  expect([2, 4].map(seq => at(seq, OTHER_SRC))).toEqual([undefined, undefined]);
+  expect([7, 9].map(seq => at(seq, OTHER_SRC))).toEqual(['P', 'P']);
+  expect([7, 9].map(seq => at(seq, SRC))).toEqual([undefined, undefined]);
+  expect([5, 6, 10, 11].map(seq => at(seq, SRC))).toEqual([undefined, undefined, undefined, undefined]);
+  expect([12, 14].map(seq => at(seq, SRC))).toEqual(['P', 'P']);
+});
+
+test('a fence with no proved source starts and ends nothing', async () => {
+  const w = world(
+    ['P'],
+    [{ at: { epoch: 1, seq: 2 } }, { at: { epoch: 1, seq: 6 }, source: null }, { at: { epoch: 1, seq: 9 } }],
+  );
+  for (let n = 0; n < 3; n += 1) await w.spans.observe('oak');
+  expect([3, 5, 7, 9].map(seq => w.spans.processOf('oak', row(seq)))).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});
+
 test('forget drops a ferret that is gone', async () => {
   const w = world(
     ['P'],
@@ -196,46 +372,4 @@ test('forget drops a ferret that is gone', async () => {
   await w.spans.observe('oak');
   w.spans.forget('oak');
   expect(w.spans.processOf('oak', row(5))).toBeUndefined();
-});
-
-test('random worlds: whatever a process wrote is attributed to that process or to nobody, never to another', async () => {
-  let attributedSomewhere = 0;
-  for (let seed = 1; seed <= 200; seed += 1) {
-    let state = seed * 2654435761;
-    const next = (n: number): number => {
-      state = (state * 1664525 + 1013904223) >>> 0;
-      return state % n;
-    };
-    // Ground truth: one writer at a time; each row is written by whoever runs. A process change may happen at any step;
-    // a read of the identity may fail; a fence may be refused or answer a head that is behind the truth only by its own lag (never ahead).
-    let runner = 'P0';
-    let generation = 0;
-    const writers: string[] = [];
-    // Time passes between the reads of ONE bracket too: rows land and the process is replaced at any moment.
-    const tick = (): void => {
-      if (next(3) === 0) writers.push(runner);
-      if (next(7) === 0) runner = `P${++generation}`;
-    };
-    const spans = createProcessSpans({
-      identify: async () => {
-        tick();
-        return next(6) === 0 ? undefined : runner;
-      },
-      fence: async () => {
-        tick();
-        return next(8) === 0 ? undefined : { head: writers.length === 0 ? null : { epoch: 1, seq: writers.length } };
-      },
-    });
-    for (let step = 0; step < 60; step += 1) {
-      tick();
-      if (next(3) === 0) await spans.observe('oak');
-    }
-    for (let seq = 1; seq <= writers.length; seq += 1) {
-      const attributed = spans.processOf('oak', row(seq));
-      if (attributed !== undefined) expect(attributed).toBe(writers[seq - 1] as string);
-    }
-    attributedSomewhere += writers.filter((_, n) => spans.processOf('oak', row(n + 1)) !== undefined).length;
-  }
-  // The rule is not vacuous: across the worlds it does attribute rows.
-  expect(attributedSomewhere).toBeGreaterThan(0);
 });

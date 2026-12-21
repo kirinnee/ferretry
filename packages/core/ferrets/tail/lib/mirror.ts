@@ -941,7 +941,13 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       if (link === undefined) return undefined;
       const answer = await rpc(link, 'tails.fence', { ferretId: ferret }, FENCE_DEADLINE_MS, () => current === link, 1);
       const parsed = answer.ok ? FenceReplySchema.safeParse(answer.value) : undefined;
-      return parsed?.success === true ? { head: parsed.data.head } : undefined;
+      return parsed?.success === true
+        ? {
+            head: parsed.data.head,
+            attachment: parsed.data.attachment,
+            ...(parsed.data.source === undefined ? {} : { source: parsed.data.source }),
+          }
+        : undefined;
     },
     registers: ferret => ferrets.get(ferret)?.registers,
     page: async (ferret, before, max) => {

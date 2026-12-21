@@ -64,7 +64,7 @@ export interface TailApi {
   ) => Promise<TailOlderResult<TailAroundView>>;
   /**
    * Additive (tail proof identity): which harness PROCESS wrote a transcript row, proved by brackets of identical process-identity reads
-   * around two fences of the Tail host (see `tail/lib/process-spans.ts`). `observe` takes one bracket step (call it when the answer
+   * around two fences of the Tail host (see `tail/lib/process-spans.ts`), bound to the SAME attachment and the same proved source file (a row of another source, or imported after an attach, is never inside an earlier span). `observe` takes one bracket step (call it when the answer
    * is needed: there is no timer); `processOf` answers `undefined` for anything not proved, a row of another source (a pane, a protocol
    * echo) and a ferret placed on another machine. It is in memory: a restart forgets it, and later rows are proved again.
    */

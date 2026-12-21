@@ -123,7 +123,13 @@ export const DetachReplySchema = z
   });
 export type DetachWire = z.infer<typeof DetachReplySchema>;
 /** A fence: the log head once the transcript was read to its current end (`null`: no row yet). Every row at or below it was written before the fence. */
-export const FenceReplySchema = z.object({ head: z.object({ epoch: count, seq: count }).nullable() });
+export const FenceReplySchema = z.object({
+  head: z.object({ epoch: count, seq: count }).nullable(),
+  /** The file the fence read through its final EOF, as its rows name it (16 lowercase hex); absent when the reader had no proof of which file it was. Never a path. */
+  source: z.string().regex(RECORD_IDENTITY).optional(),
+  /** Names the ATTACHMENT the fence was taken on: every attach (a new file, a new translator, a re-attach) is another one, so two fences with the same value saw one uninterrupted attachment. */
+  attachment: z.string().min(1).max(200),
+});
 export type FenceWire = z.infer<typeof FenceReplySchema>;
 /** What the live stream carries: a committed record of one ferret, or the news that items were skipped. */
 export type LiveWire = { readonly ferretId: string; readonly record: WireRecord } | { readonly lost: true };

@@ -26,6 +26,7 @@ async function world() {
     Object.fromEntries((mirror.view('oak')?.all() ?? []).map(row => [row.recordId, spans.processOf('oak', row)]));
   return {
     files,
+    mirror,
     runner,
     spans,
     writers,
@@ -93,5 +94,68 @@ test('an unfinished last line refuses the fence, so nothing is proved from that 
   await settle();
   expect(await w.spans.observe('oak')).toBe(false);
   expect(Object.values(w.writers())).not.toContain('P1');
+  await w.done();
+});
+
+const OTHER = '/demo/other.jsonl';
+
+test("a P1 row imported from an unread transcript after the first P2 fence is never P2's", async () => {
+  // The reviewer's repro: P2 runs throughout; the first P2 bracket fences the OLD attachment; a later attach then imports P1's
+  // history from a transcript nobody had read, at higher versions; the second P2 bracket must not claim it.
+  const w = await world();
+  w.runner.now = 'P2';
+  await w.write('old');
+  expect(await w.spans.observe('oak')).toBe(true); // first P2 fence: head (1,1), on FILE
+  w.files.append(OTHER, line('p1-history-1') + line('p1-history-2')); // P1 wrote these before it ended; never read
+  await w.mirror.attach('oak', 'fake', OTHER);
+  await settle();
+  expect(await w.spans.observe('oak')).toBe(true); // second P2 fence: head (1,3), on OTHER
+  const writers = w.writers();
+  expect(writers['p1-history-1']).not.toBe('P2');
+  expect(writers['p1-history-2']).not.toBe('P2');
+  expect(writers['p1-history-1']).toBeUndefined();
+  expect(writers['p1-history-2']).toBeUndefined();
+  await w.done();
+});
+
+test('an attach between two brackets closes the span, and proof reopens only with fresh brackets after it', async () => {
+  const w = await world();
+  await w.write('a');
+  await w.spans.observe('oak');
+  await w.write('b');
+  await w.mirror.attach('oak', 'fake', OTHER); // a new attachment (an empty file)
+  await settle();
+  w.files.append(OTHER, line('c'));
+  await settle();
+  await w.spans.observe('oak');
+  expect(w.writers()).toEqual({ a: undefined, b: undefined, c: undefined });
+  w.files.append(OTHER, line('d'));
+  await settle();
+  await w.spans.observe('oak'); // fresh brackets on the new attachment: (fence 2, fence 3]
+  expect(w.writers()).toEqual({ a: undefined, b: undefined, c: undefined, d: 'P1' });
+  await w.done();
+});
+
+test('two transcripts interleaved: a row is only ever inside the span of its own source', async () => {
+  const w = await world();
+  w.files.append(OTHER, '');
+  await w.spans.observe('oak'); // FILE, open
+  await w.write('f1');
+  await w.spans.observe('oak'); // (open, fence] on FILE
+  await w.mirror.attach('oak', 'fake', OTHER);
+  await settle();
+  await w.spans.observe('oak'); // opens on OTHER
+  w.files.append(OTHER, line('o1'));
+  await settle();
+  await w.spans.observe('oak'); // confirms on OTHER
+  await w.mirror.attach('oak', 'fake', FILE);
+  await settle();
+  w.files.append(FILE, line('f2'));
+  await settle();
+  await w.spans.observe('oak');
+  w.files.append(FILE, line('f3'));
+  await settle();
+  await w.spans.observe('oak');
+  expect(w.writers()).toMatchObject({ f1: 'P1', o1: 'P1', f2: undefined, f3: 'P1' });
   await w.done();
 });
