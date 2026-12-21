@@ -1,22 +1,20 @@
 /**
- * The Asks card of a ferret parked on a permission prompt or a harness dialog: its chat already holds the harness's own
- * card, so the chat's Asks panel leaves this ask out and the Inbox keeps it, headed by the whole title in the ferret's
+ * The Asks card of a ferret parked on a permission prompt or a harness dialog: while the harness's own card is SHOWN in
+ * its chat (its plugin says so), the chat's Asks panel leaves this ask out and the Inbox keeps it, headed by the whole title in the ferret's
  * name, one sentence of what to do and a Cancel as big as its word. Over the REAL Asks daemon half.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import {
-  ShellContext,
-  WithAppHooks,
-  interact,
-  type Mounted,
-  mount,
-  must,
-  noteClientDaemon,
-} from '@ferretry/app/testing';
+import { reportHarnessPromptCard } from '@ferretry/app';
+import { WithAppHooks, interact, type Mounted, mount, must, noteClientDaemon } from '@ferretry/app/testing';
 import { FerretAsksPanel } from '../../../app/features/asks/ferret-asks-panel.tsx';
 import { WaitingScreen } from '../../../app/features/asks/waiting-screen.tsx';
 import { headingOf, headlineOf } from '../../../app/features/asks/asks-model.ts';
-import { isHarnessPromptAsk, isHarnessPromptKey } from '../../../contract/v2/index.ts';
+import {
+  harnessCardShowsAsk,
+  harnessPromptFlag,
+  harnessPromptKindOfAsk,
+  harnessPromptKindOfKey,
+} from '../../../contract/v2/index.ts';
 import { CHOICE, world } from './support.ts';
 
 let mounted: Mounted | undefined;
@@ -59,28 +57,45 @@ async function raisePrompt(
 }
 
 describe('which asks are a harness prompt wait', () => {
-  it('is a permission or a dialog wait of any raiser, and nothing else', () => {
+  it('is a permission or a dialog wait of any raiser, named by its kind, and nothing else', () => {
     const ref = (sourceRef: string | null) => ({ sourceRef });
-    expect(isHarnessPromptAsk(ref(`standing:conversation:conversation.prompt:p:dialog:${hash}`))).toBe(true);
-    expect(isHarnessPromptAsk(ref(`standing:conversation:conversation.prompt:p:permission:${hash}`))).toBe(true);
+    expect(harnessPromptKindOfAsk(ref(`standing:conversation:conversation.prompt:p:dialog:${hash}`))).toBe('dialog');
+    expect(harnessPromptKindOfAsk(ref(`standing:conversation:conversation.prompt:p:permission:${hash}`))).toBe(
+      'permission',
+    );
     // The pane's own words have no card of their own in the chat, so their ask stays there.
-    expect(isHarnessPromptAsk(ref(`standing:conversation:conversation.prompt:p:prompt:${hash}`))).toBe(false);
-    expect(isHarnessPromptAsk(ref('standing:budget:budget.paid-call-blocked:1'))).toBe(false);
-    expect(isHarnessPromptAsk(ref(null))).toBe(false);
-    expect(isHarnessPromptAsk({})).toBe(false);
+    expect(harnessPromptKindOfAsk(ref(`standing:conversation:conversation.prompt:p:prompt:${hash}`))).toBeUndefined();
+    expect(harnessPromptKindOfAsk(ref('standing:budget:budget.paid-call-blocked:1'))).toBeUndefined();
+    expect(harnessPromptKindOfAsk(ref(null))).toBeUndefined();
+    expect(harnessPromptKindOfAsk({})).toBeUndefined();
   });
 
   it('reads the same rule off a raise key, which is what a list row’s flag is made from', () => {
-    expect(isHarnessPromptKey(`conversation.prompt:p:dialog:${hash}`)).toBe(true);
-    expect(isHarnessPromptKey(`conversation.prompt:p:permission:${hash}`)).toBe(true);
-    expect(isHarnessPromptKey(`conversation.prompt:p:prompt:${hash}`)).toBe(false);
-    // The Warden's notice for the same wait stands under its own key.
-    expect(isHarnessPromptKey('f.mxkpfrbl-1dcb94eb.warden-dialog:abc123')).toBe(true);
-    expect(isHarnessPromptKey('f.mxkpfrbl-1dcb94eb.warden:stuck-loop')).toBe(false);
-    expect(isHarnessPromptAsk({ sourceRef: 'standing:warden:f.mxkpfrbl-1dcb94eb.warden-dialog:abc123' })).toBe(true);
-    expect(isHarnessPromptKey('budget.paid-call-blocked:1')).toBe(false);
-    expect(isHarnessPromptKey(null)).toBe(false);
-    expect(isHarnessPromptKey(undefined)).toBe(false);
+    expect(harnessPromptKindOfKey(`conversation.prompt:p:dialog:${hash}`)).toBe('dialog');
+    expect(harnessPromptKindOfKey(`conversation.prompt:p:permission:${hash}`)).toBe('permission');
+    expect(harnessPromptKindOfKey(`conversation.prompt:p:prompt:${hash}`)).toBeUndefined();
+    // The Warden's notice for the same wait stands under its own key, and is a dialog's.
+    expect(harnessPromptKindOfKey('f.mxkpfrbl-1dcb94eb.warden-dialog:abc123')).toBe('dialog');
+    expect(harnessPromptKindOfKey('f.mxkpfrbl-1dcb94eb.warden:stuck-loop')).toBeUndefined();
+    expect(harnessPromptKindOfAsk({ sourceRef: 'standing:warden:f.mxkpfrbl-1dcb94eb.warden-dialog:abc123' })).toBe(
+      'dialog',
+    );
+    expect(harnessPromptKindOfKey('budget.paid-call-blocked:1')).toBeUndefined();
+    expect(harnessPromptKindOfKey(null)).toBeUndefined();
+    expect(harnessPromptKindOfKey(undefined)).toBeUndefined();
+  });
+
+  it('flags a row only for a wait the daemon raised', () => {
+    expect(harnessPromptFlag('daemon', `conversation.prompt:p:dialog:${hash}`)).toEqual({ harnessPrompt: 'dialog' });
+    expect(harnessPromptFlag('agent', `conversation.prompt:p:dialog:${hash}`)).toEqual({});
+    expect(harnessPromptFlag('daemon', null)).toEqual({});
+  });
+
+  it('leaves an ask out of the chat only for a card of its own kind that is shown', () => {
+    expect(harnessCardShowsAsk('dialog', new Set(['dialog']))).toBe(true);
+    expect(harnessCardShowsAsk('dialog', new Set(['permission']))).toBe(false);
+    expect(harnessCardShowsAsk('dialog', new Set())).toBe(false);
+    expect(harnessCardShowsAsk(undefined, new Set(['dialog', 'permission']))).toBe(false);
   });
 });
 
@@ -103,81 +118,110 @@ describe('the heading and the header', () => {
   });
 });
 
-describe("a ferret's chat", () => {
+/** The chat's panel for f1, mounted over the real Asks half. */
+async function drawPanel(w: Awaited<ReturnType<typeof world>>): Promise<void> {
+  mounted = await mount(
+    <WithAppHooks provided={{}}>
+      <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
+    </WithAppHooks>,
+  );
+  await settle();
+}
+
+const askKinds = (): (string | null)[] =>
+  [...(mounted?.container.querySelectorAll('[data-ask]') ?? [])].map(card => card.getAttribute('data-ask-kind'));
+
+describe("a ferret's chat while the harness card is shown", () => {
   it('draws no second card for a dialog wait, but still draws its other asks', async () => {
     const w = await world();
     await w.raise('f1', CHOICE);
     await raisePrompt(w, 'dialog', 'zelda is waiting on a dialog');
+    const clear = reportHarnessPromptCard('f1', 'dialog');
+    try {
+      await drawPanel(w);
+    } finally {
+      clear();
+    }
 
-    mounted = await mount(
-      <WithAppHooks provided={{}}>
-        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
-      </WithAppHooks>,
-    );
-    await settle();
-
-    const kinds = [...mounted.container.querySelectorAll('[data-ask]')].map(card => card.getAttribute('data-ask-kind'));
-    expect(kinds).toEqual(['choice']);
-    expect(mounted.container.textContent).not.toContain('zelda is waiting');
+    expect(askKinds()).toEqual(['choice']);
+    expect(mounted?.container.textContent).not.toContain('zelda is waiting');
   });
 
-  it('draws nothing at all when the dialog is the only thing waiting', async () => {
+  it('draws nothing at all when the shown cards are the only thing waiting', async () => {
     const w = await world();
     await raisePrompt(w, 'dialog', 'zelda is waiting on a dialog');
     await raisePrompt(w, 'permission', 'zelda is waiting on a permission prompt');
+    const clears = [reportHarnessPromptCard('f1', 'dialog'), reportHarnessPromptCard('f1', 'permission')];
+    try {
+      await drawPanel(w);
+    } finally {
+      for (const clear of clears) clear();
+    }
 
-    mounted = await mount(
-      <WithAppHooks provided={{}}>
-        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
-      </WithAppHooks>,
-    );
-    await settle();
-
-    expect(mounted.container.querySelector('[data-ferret-asks]')).toBeNull();
-    expect(mounted.container.querySelector('[data-ask]')).toBeNull();
+    expect(mounted?.container.querySelector('[data-ferret-asks]')).toBeNull();
+    expect(mounted?.container.querySelector('[data-ask]')).toBeNull();
   });
 
   it('keeps the card of a pane’s own prompt words, which the chat has no card for', async () => {
     const w = await world();
     await raisePrompt(w, 'prompt', 'zelda is waiting on a prompt');
+    const clear = reportHarnessPromptCard('f1', 'dialog');
+    try {
+      await drawPanel(w);
+    } finally {
+      clear();
+    }
 
-    mounted = await mount(
-      <WithAppHooks provided={{}}>
-        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
-      </WithAppHooks>,
-    );
-    await settle();
-
-    expect(mounted.container.querySelectorAll('[data-ask]')).toHaveLength(1);
+    expect(mounted?.container.querySelectorAll('[data-ask]')).toHaveLength(1);
   });
 });
 
-/** A shell that has the claude-code plugin built in and says it is OFF on this machine (no harness card can be mounted). */
-const claudeCodeOff = {
-  runtime: {
-    appHook: () => undefined,
-    surfaces: [{ id: 'claude-code' }],
-    listedSurfaces: () => [],
-    standing: () => ({ state: 'blocked', reason: 'off' }),
-    subscribe: () => () => undefined,
-    version: () => 0,
-  },
-};
-
-describe('a ferret’s chat with the plugin that draws the harness card OFF', () => {
-  it('still draws the Asks card for a dialog wait, since it is then the only card the owner has', async () => {
+describe("a ferret's chat while the harness card is NOT shown", () => {
+  it('draws the Asks card for a dialog wait when no card is shown (its plugin off or its panel blocked), the only notice there is', async () => {
     const w = await world();
     await raisePrompt(w, 'dialog', 'zelda is waiting on a dialog');
+    await drawPanel(w);
 
-    mounted = await mount(
-      <ShellContext.Provider value={claudeCodeOff as never}>
-        <FerretAsksPanel client={w.client} daemon="alpha" ferret="f1" />
-      </ShellContext.Provider>,
-    );
-    await settle();
+    expect(askKinds()).toEqual(['cancel']);
+    expect(mounted?.container.textContent).toContain('zelda is waiting on a dialog');
+  });
 
-    expect(mounted.container.querySelectorAll('[data-ask-kind="cancel"]')).toHaveLength(1);
-    expect(mounted.container.textContent).toContain('zelda is waiting on a dialog');
+  it('draws it when only the other kind of card is shown, or another ferret’s', async () => {
+    const w = await world();
+    await raisePrompt(w, 'dialog', 'zelda is waiting on a dialog');
+    const clears = [reportHarnessPromptCard('f1', 'permission'), reportHarnessPromptCard('f2', 'dialog')];
+    try {
+      await drawPanel(w);
+    } finally {
+      for (const clear of clears) clear();
+    }
+
+    expect(askKinds()).toEqual(['cancel']);
+  });
+
+  it('draws it again the moment the card goes (its prompt read failed or was declined), and hides it again when it returns', async () => {
+    const w = await world();
+    await raisePrompt(w, 'dialog', 'zelda is waiting on a dialog');
+    const first = reportHarnessPromptCard('f1', 'dialog');
+    try {
+      await drawPanel(w);
+      expect(askKinds()).toEqual([]);
+
+      await interact(() => first());
+      await settle();
+      expect(askKinds()).toEqual(['cancel']);
+
+      const back = reportHarnessPromptCard('f1', 'dialog');
+      try {
+        await interact(() => undefined);
+        await settle();
+        expect(askKinds()).toEqual([]);
+      } finally {
+        back();
+      }
+    } finally {
+      first();
+    }
   });
 });
 

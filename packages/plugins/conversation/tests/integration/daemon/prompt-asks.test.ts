@@ -186,10 +186,29 @@ describe('a ferret parked on a prompt', () => {
     const { prompts, asks } = harness();
     const id = 'mxkpfrbl-1dcb94eb';
 
-    await prompts.sweep([{ id, name: id, state: 'idle' }]);
+    await prompts.sweep([{ id, name: id, unnamed: true, state: 'idle' }]);
 
     expect(asks.raises[0]?.subject).toBe('A ferret is waiting on a permission prompt');
     expect(JSON.stringify(asks.raises[0]?.subject)).not.toContain(id);
+  });
+
+  test('a long id (Ferrets cuts a name to 64 characters) is no name either: "A ferret", never a piece of the id', async () => {
+    for (const length of [64, 65, 120]) {
+      const { prompts, asks } = harness();
+      const id = `a${'b'.repeat(length - 1)}`;
+
+      await prompts.sweep([{ id, name: id.slice(0, 64), unnamed: true, state: 'idle' }]);
+
+      expect(asks.raises[0]?.subject).toBe('A ferret is waiting on a permission prompt');
+    }
+  });
+
+  test('a ferret named from its title is called by that name, even a name that looks like an id', async () => {
+    const { prompts, asks } = harness();
+
+    await prompts.sweep([{ id: 'mxkpfrbl-1dcb94eb', name: 'Fix Dialog', state: 'idle' }]);
+
+    expect(asks.raises[0]?.subject).toBe('Fix Dialog is waiting on a permission prompt');
   });
 
   test('falls back to "A ferret" when the roster carries no name, never the id', async () => {

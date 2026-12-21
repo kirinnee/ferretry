@@ -7,21 +7,43 @@
  * holds (the raise key, an item's `sourceRef`, a list row's flag).
  */
 
-const HARNESS_PROMPT_KEY = /^(?:conversation\.prompt:p:(?:permission|dialog):|f\.[A-Za-z0-9_-]+\.warden-dialog:)/u;
+/** The two cards the harness draws for a wait: a tool-permission prompt and one of its own dialogs. */
+export type HarnessPromptKind = 'permission' | 'dialog';
+
+/** Conversation's key names its kind; the Warden's dialog notice is, by its name, a dialog's. */
+const HARNESS_PROMPT_KEY =
+  /^(?:conversation\.prompt:p:(?<kind>permission|dialog):|f\.[A-Za-z0-9_-]+\.(?<warden>warden-dialog):)/u;
 
 /** `standing:<raiser>:<raise key>`: how a daemon's keyed task names its source on an agenda item. */
 const STANDING_SOURCE = /^standing:[^:]+:/u;
 
-/** Whether a raise key is a harness prompt wait's. */
-export const isHarnessPromptKey = (key: string | null | undefined): boolean => HARNESS_PROMPT_KEY.test(key ?? '');
+/** The kind of card a raise key's wait has, or `undefined` when the key is no harness prompt wait's. */
+export const harnessPromptKindOfKey = (key: string | null | undefined): HarnessPromptKind | undefined => {
+  const groups = HARNESS_PROMPT_KEY.exec(key ?? '')?.groups;
+  if (groups === undefined) return undefined;
+  return groups['warden'] === undefined ? (groups['kind'] as HarnessPromptKind) : 'dialog';
+};
 
-/** Whether an agenda item is a harness prompt wait's card (its `sourceRef` carries the raise key). */
-export const isHarnessPromptAsk = (item: { readonly sourceRef?: string | null | undefined }): boolean =>
-  isHarnessPromptKey(item.sourceRef?.replace(STANDING_SOURCE, ''));
+/** A list row's flag for an ask: its card's kind, only for a wait the DAEMON raised (an agent's ask is never a harness card's). */
+export const harnessPromptFlag = (
+  raisedBy: string,
+  raiseKey: string | null | undefined,
+): { readonly harnessPrompt: HarnessPromptKind } | Record<never, never> => {
+  const kind = raisedBy === 'daemon' ? harnessPromptKindOfKey(raiseKey) : undefined;
+  return kind === undefined ? {} : { harnessPrompt: kind };
+};
+
+/** The kind of card an agenda item's wait has (its `sourceRef` carries the raise key), or `undefined`. */
+export const harnessPromptKindOfAsk = (item: {
+  readonly sourceRef?: string | null | undefined;
+}): HarnessPromptKind | undefined => harnessPromptKindOfKey(item.sourceRef?.replace(STANDING_SOURCE, ''));
 
 /**
- * The plugin that draws the harness's own cards (a permission prompt, a dialog) in a ferret's chat. Only while it is on is a
- * ferret's wait on one of them already shown there, so only then may a chat surface leave that wait's ask out; with it off
- * the ask is the only card the owner has. Given as a string, as every taker of another plugin's name does.
+ * THE CHAT'S RULE: a chat surface leaves an ask out only while the harness's card for that wait is ACTUALLY SHOWN in this
+ * ferret's chat. `kind` is the ask's (a row's `harnessPrompt`, or {@link harnessPromptKindOfAsk}); `shown` is what the card's
+ * plugin reports for the ferret (the app shell's `useHarnessPromptCards`). A card that is not shown (its plugin off or
+ * blocked, the prompt unreadable) leaves the ask, the only notice the owner has. Asks, being core, imports no plugin: the
+ * kind and the report are the whole agreement.
  */
-export const HARNESS_CARD_PLUGIN = 'claude-code';
+export const harnessCardShowsAsk = (kind: HarnessPromptKind | undefined, shown: ReadonlySet<string>): boolean =>
+  kind !== undefined && shown.has(kind);

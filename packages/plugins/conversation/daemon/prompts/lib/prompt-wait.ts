@@ -109,12 +109,13 @@ export const PROMPT_HOW_TO_RESOLVE = 'Nothing to answer on this card; it closes 
 
 /**
  * A ferret's name as the card may say it: the roster's `name` is the callsign, else the title made into a name, else (with
- * neither) the ferret's own id, which is no word the owner knows; that last reads as no name.
+ * neither) the ferret's own id, which is no word the owner knows. Ferrets says that last case itself (`unnamed`), so a long
+ * id that was cut to 64 characters is no more taken for a name than a short one; it reads as no name.
  */
 export const nameOfFerret = (ferret: {
-  readonly id: string;
   readonly name?: string | undefined;
-}): string | undefined => (ferret.name === ferret.id ? undefined : ferret.name);
+  readonly unnamed?: true | undefined;
+}): string | undefined => (ferret.unnamed === true ? undefined : ferret.name);
 
 /**
  * The card's entry id: the ferret, the prompt and which OCCURRENCE of waiting it is. The same prompt of the same ferret

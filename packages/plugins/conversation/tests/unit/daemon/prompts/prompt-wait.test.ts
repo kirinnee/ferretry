@@ -104,12 +104,21 @@ describe('the card’s subject and the entry it is kept under on the Agenda', ()
     expect(promptSubject('mary-jane', { kind: 'dialog', prompt: 'a' })).toBe('Mary-Jane is waiting on a dialog');
   });
 
-  test('a ferret whose only name is its id is no name: the roster’s name is dropped, so the card says "A ferret"', () => {
-    expect(nameOfFerret({ id: 'mxkpfrbl-1dcb94eb', name: 'mxkpfrbl-1dcb94eb' })).toBeUndefined();
-    expect(nameOfFerret({ id: 'mxkpfrbl-1dcb94eb', name: 'derron' })).toBe('derron');
-    expect(nameOfFerret({ id: 'mxkpfrbl-1dcb94eb' })).toBeUndefined();
-    const named = nameOfFerret({ id: 'mxkpfrbl-1dcb94eb', name: 'mxkpfrbl-1dcb94eb' });
+  test('a ferret Ferrets says is unnamed (its name is its id) is no name: the roster’s name is dropped, so the card says "A ferret"', () => {
+    expect(nameOfFerret({ name: 'mxkpfrbl-1dcb94eb', unnamed: true })).toBeUndefined();
+    expect(nameOfFerret({ name: 'derron' })).toBe('derron');
+    expect(nameOfFerret({})).toBeUndefined();
+    const named = nameOfFerret({ name: 'mxkpfrbl-1dcb94eb', unnamed: true });
     expect(promptSubject(named, { kind: 'dialog', prompt: 'a' })).toBe('A ferret is waiting on a dialog');
+  });
+
+  test('a long id cut to the 64 characters a name holds is no more a name than a short one', () => {
+    for (const length of [64, 65, 100, 128]) {
+      const id = 'a'.repeat(length);
+      const named = nameOfFerret({ name: id.slice(0, 64), unnamed: true });
+      expect(named).toBeUndefined();
+      expect(promptSubject(named, { kind: 'dialog', prompt: 'a' })).toBe('A ferret is waiting on a dialog');
+    }
   });
 
   test('with no name to read the subject says "A ferret", never an id', () => {

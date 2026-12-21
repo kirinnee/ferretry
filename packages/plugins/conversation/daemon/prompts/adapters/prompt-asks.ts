@@ -44,6 +44,8 @@ export interface PromptRoster {
   readonly id: string;
   /** The ferret's name (its callsign), as Ferrets lists it: what the card says instead of the id. */
   readonly name?: string | undefined;
+  /** Ferrets' own word that `name` is the ferret's id, not a name (`FerretSummary.unnamed`). */
+  readonly unnamed?: true | undefined;
   readonly state: 'starting' | 'working' | 'idle' | 'stopped';
 }
 

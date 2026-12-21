@@ -84,8 +84,8 @@ export const AskRowSchema = z.strictObject({
   raiser: z.string().min(1).max(128).optional(),
   at: z.string(),
   summary: z.string().max(200).optional(),
-  /** Present (`true`) only on a ferret's wait on a permission prompt or harness dialog: its chat draws that card itself (`isHarnessPromptKey`). */
-  harnessPrompt: z.literal(true).optional(),
+  /** Present only on a ferret's wait on a permission prompt or harness dialog, and says which card its chat draws (`harnessPromptKindOfKey`). */
+  harnessPrompt: z.enum(['permission', 'dialog']).optional(),
 });
 export type AskRow = z.infer<typeof AskRowSchema>;
 

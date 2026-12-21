@@ -35,7 +35,7 @@ import {
   digestOf,
   findRows,
   fitRow,
-  isHarnessPromptKey,
+  harnessPromptFlag,
   InMemoryReceipts,
   isOwner,
   isOwnerOrLead,
@@ -508,9 +508,7 @@ export class StubAsksV2 implements AsksApiV2 {
             ...(raiser === undefined ? {} : { raiser }),
             at,
             ...(summary === undefined ? {} : { summary }),
-            ...(full.raisedBy === 'daemon' && isHarnessPromptKey(full.raiseKey)
-              ? { harnessPrompt: true as const }
-              : {}),
+            ...harnessPromptFlag(full.raisedBy, full.raiseKey),
           });
         }),
       query,
