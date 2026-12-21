@@ -6,8 +6,9 @@
  * bound, the `Decisions` marks) so a writer cannot claim "no new decision" or "every step has an undo" (reviewer items A4, A5).
  * Every reader goes through `specSection` / `specSectionList` / `specSectionGroups`, so none can disagree with the validator
  * about a heading. EVERY fact that cannot be read is read in the direction that ASKS the owner:
- * - a step is `no undo` unless its own lines say how to undo it (and none of them says there is none);
- * - an act spec whose `Steps` holds no readable step has one step with no undo;
+ * - an act is reversible only in the strict form (`act-form.ts`): numbered steps, each with its own `Undo: <instruction>` line;
+ *   anything else (a fenced or prose step, a step with no `Undo:` line, "rollback" in a check) is `no undo`;
+ * - an act spec whose `Steps` holds no readable step, or any line the reader cannot place, adds a step with no undo;
  * - a `Decisions` row with no mark, a `(new)` mark anywhere in a row or a paragraph, or a paragraph that is not a row is `new`;
  * - a find-out's `Bound` is bounded only in the strict form (`bound-form.ts`): labelled `Time:` (and optional `Money:`) lines and nothing else.
  */
@@ -19,18 +20,11 @@ import { specFirstSectionWords, specSection, specSectionGroups, specSectionScan 
 /** A step that says there is no way back: "no undo", "undo: none", "irreversible", "cannot be undone". */
 const NO_UNDO =
   /\bno[ -]undo\b|\bundo\s*[:=—–-]?\s*(?:none|n\/a|nothing|no|impossible|not possible)\b|\birreversible\b|\bcannot be (?:undone|reversed)\b|\bcan(?:'|’)?t be (?:undone|reversed)\b/iu;
-/**
- * A step's own `Undo:` line and what follows it (to the end of its sentence). ONLY this says how to undo a step: a bare
- * "rollback", "revert" or "restore" elsewhere in its words (a rollback policy named in a check) is no undo instruction.
- */
-const UNDO_LINE = /\bundo\s*[:=—–-]\s*([^;\n]*?)(?:[.!](?=\s|$)|;|$)/giu;
 /** A section that says "none" (the `Proven check` of a make spec) says nothing. */
 const NO_BOUND = /^(?:none|n\/a|no bound|unbounded|unlimited|tbd)\b/iu;
 /** What an undo clause may hold and still say nothing: "TBD", "n/a", "unknown", "?", nothing at all. */
 const PLACEHOLDER =
   /^(?:tbd|tba|todo|to\s+do|n\/?a|na|none|no|nothing|unknown|unsure|unclear|not\s+(?:known|sure|decided|yet\s+\w+)|to\s+be\s+(?:decided|determined|defined|confirmed|written)|\?+|-+|…|\.{2,}|)$/iu;
-/** An undo, rollback, revert or restore LABEL and what follows it, up to the end of its sentence. */
-const UNDO_CLAUSE = /\b(?:undo|rollback|roll back|revert|restore)\b\s*[:=—–-]\s*([^;\n]*?)(?:[.!](?=\s|$)|;|$)/giu;
 const SOURCES: readonly string[] = DECISION_SOURCES;
 const MARK = /(?:^|[\s[(:—–-])(owner|lead|rule|new)[\])\s.,;]*$/iu;
 /** A row that says there is nothing decided: no decision to ask about. It is the WHOLE sentence: "None of the templates cover it" is a decision. */
@@ -49,36 +43,61 @@ const clauseWords = (clause: string | undefined): string =>
     .trim()
     .replace(/[.!]+$/u, '');
 
-/**
- * Whether a step's words say how to undo it: its own `Undo:` line with a real instruction, no "no undo", and no undo,
- * rollback, revert or restore clause left unresolved ("Undo: TBD", "Rollback: n/a").
- */
-const undoable = (words: string): boolean => {
-  if (NO_UNDO.test(words)) return false;
-  const lines = [...words.matchAll(UNDO_LINE)];
-  if (lines.length === 0) return false;
-  return [...words.matchAll(UNDO_CLAUSE)].every(clause => !PLACEHOLDER.test(clauseWords(clause[1])));
-};
+/** A numbered step: `1. words` or `1) words`, at any indent. */
+const STEP_LINE = /^[ \t]*[0-9]{1,9}[.)][ \t]+(\S.*?)[ \t]*$/u;
+/** A step's labelled line: `Undo: words` or `Check: words`, with an optional list marker (`- Undo: ...`). The label is case-insensitive. */
+const STEP_LABEL = /^[ \t]*(?:[-*+][ \t]+)?(undo|check)[ \t]*:[ \t]*(.*?)[ \t]*$/iu;
+
+interface StepRead {
+  readonly lines: string[];
+  readonly undos: string[];
+  checks: number;
+}
 
 /**
- * The acts steps of an `act` spec: one per top-level item (its own lines decide its undo), one per prose line that says no undo,
- * and one with no undo for any code-fenced line under `Steps` (a fenced step is not read as a step, so it can never show its
- * undo: it asks the owner instead of vanishing).
+ * THE STEPS of an `act` spec, read from the section scanner's own line classification (the one the validator fills `Steps`
+ * from), so a fenced line is never a step for one reader and nothing for the other.
+ *
+ * A step is REVERSIBLE only in the strict form (`act-form.ts`): a numbered line, then its own `Undo: <instruction>` line (one
+ * only; a real instruction, not a placeholder) and optionally one `Check:` line; nothing in its words says "no undo" or "cannot
+ * be undone". NO other word counts: "rollback" in a check is no undo. Anything the reader cannot place (a fence, prose, a line
+ * that is not a numbered step or a `Check:` / `Undo:` line, a comment beside words, text before the first step) adds ONE step
+ * with no undo, and a section with no readable step is one step with no undo: every shape the reader cannot read ASKS the owner.
  */
 const stepsOf = (markdown: string): ApprovalInput['steps'] => {
-  const read = specSectionGroups(markdown, 'Steps');
-  if (read === undefined) return [];
-  const items = read.groups.map(group => {
-    const words = group.lines.join(' ');
-    return { undo: undoable(words) };
-  });
-  const hidden = read.prose.filter(line => NO_UNDO.test(line)).map(() => ({ undo: false }));
-  const fenced = (specSectionScan(markdown, 'Steps') ?? []).some(line => line.fenced || line.delimiter)
-    ? [{ undo: false }]
-    : [];
-  const steps = [...items, ...hidden, ...fenced];
-  // Steps that cannot be read as steps (a paragraph) are read as a step with no undo: the owner is asked.
-  return steps.length === 0 && read.prose.length > 0 ? [{ undo: false }] : steps;
+  const lines = specSectionScan(markdown, 'Steps');
+  if (lines === undefined) return [{ undo: false }];
+  const steps: StepRead[] = [];
+  let unreadable = false;
+  for (const line of lines) {
+    if (line.fenced || line.delimiter) {
+      unreadable = true;
+      continue;
+    }
+    if (line.text.trim() === '') continue;
+    if (line.text !== line.source) {
+      unreadable = true;
+      continue;
+    }
+    const step = STEP_LINE.exec(line.text);
+    const label = STEP_LABEL.exec(line.text);
+    const current = steps[steps.length - 1];
+    if (step !== null) steps.push({ lines: [line.text], undos: [], checks: 0 });
+    else if (current === undefined || label === null) unreadable = true;
+    else {
+      current.lines.push(line.text);
+      if ((label[1] ?? '').toLowerCase() === 'undo') current.undos.push(clauseWords(label[2]));
+      else current.checks += 1;
+    }
+  }
+  const read = steps.map(step => ({
+    undo:
+      step.undos.length === 1 &&
+      step.checks <= 1 &&
+      !PLACEHOLDER.test(step.undos[0] ?? '') &&
+      !NO_UNDO.test(step.lines.join(' ')),
+  }));
+  return unreadable || read.length === 0 ? [...read, { undo: false }] : read;
 };
 
 const sourceOf = (words: string): DecisionSource => {

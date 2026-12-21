@@ -12,6 +12,7 @@
  * `## Section` lines (outside code fences and comments), so it needs no Markdown library and cannot be fooled by
  * the template's own placeholder comments.
  */
+import { ACT_STEPS_HINT } from './act-form.ts';
 import { BOUND_HINT } from './bound-form.ts';
 import type { WorkKind } from './kinds.ts';
 import { depthAtLeast, type SpecDepth } from './triage.ts';
@@ -80,7 +81,7 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
     {
       name: 'Steps',
       from: 'minimal',
-      hint: 'A numbered list. Each step has: do, check, undo. Write `no undo` on a step that cannot be reversed: that is the point of no return.',
+      hint: ACT_STEPS_HINT,
     },
     { name: 'Abort if', from: 'standard', hint: 'The signs that mean stop now.' },
   ],
