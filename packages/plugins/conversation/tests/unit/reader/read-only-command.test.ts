@@ -12,8 +12,6 @@ describe('isReadOnlyCommand', () => {
     "sed -n '10,40p' file.ts",
     'find . -name "*.ts"',
     'sort -rn counts.txt',
-    'bash -lc rg needle src',
-    '"cat a.txt"',
     '/usr/bin/wc -l a.txt',
     'tree -L 2 src',
     'tree -a -I node_modules',
@@ -142,7 +140,6 @@ describe('namesPlaceOutright', () => {
     'cat ./a.txt',
     'cat /p/a.txt | grep x b.txt',
     'pwd',
-    'bash -lc cat a.txt',
     'grep -f pats.txt /p/x',
     'grep --file=pats.txt /p/x',
     'grep -nf pats.txt /p/x',
@@ -290,6 +287,19 @@ describe('round 2: an allow list, exact spellings only', () => {
     './cat a.txt',
     '/tmp/evil/cat a.txt',
     'env cat a.txt',
+    // round 3: rg --files walks every path it is given, and a wrapper's quoting is the OUTER shell's to expand
+    'rg --files',
+    'rg --files src /tmp/shared',
+    'rg --files /tmp/shared',
+    'bash -c "cat \'/tmp/$PWD/x\'"',
+    'bash -c "cat /p/a.txt"',
+    "bash -c 'cat /p/a.txt'",
+    'bash -lc cat /p/a.txt',
+    'bash -lc rg needle src',
+    "sh -c 'cat /p/a.txt'",
+    'zsh -c "git -C /p status"',
+    'dash -c "ls /p"',
+    '"cat /p/a.txt"',
   ];
   test.each(notRead)('is not counted as a read: %j', command => {
     expect(isReadOnlyCommand(command)).toBe(false);
@@ -332,7 +342,6 @@ describe('round 2: an allow list, exact spellings only', () => {
     'file --brief /p/a.bin',
     'du -sh /p',
     'cat /p/a.txt | rg needle',
-    'bash -lc "cat /p/a.txt"',
   ])('is a read that names its place: %j', command => {
     expect(isReadOnlyCommand(command)).toBe(true);
     expect(namesPlaceOutright(command)).toBe(true);

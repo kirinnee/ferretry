@@ -565,7 +565,7 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
       at({ kind: 'tool-call', call: { id: 'd', name: 'Bash', input: { command: 'cat a.txt > b.txt' } } }),
       at({
         kind: 'tool-call',
-        call: { id: 'e', name: 'exec_command', input: { cmd: ['bash', '-lc', 'git status'], workdir: '/p' } },
+        call: { id: 'e', name: 'exec_command', input: { cmd: ['git', 'status'], workdir: '/p' } },
       }),
       at({ kind: 'tool-call', call: { id: 'f', name: 'Read', input: { file_path: '/p/a.ts' } } }),
       at({ kind: 'tool-call', call: { id: 'g', name: 'mcp__srv__run', input: { command: 'cat a.txt' } } }),
@@ -627,6 +627,10 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
       // And the plain reads still count.
       run('j', { command: 'rg needle /p/src' }, 'Bash'),
       run('k', { cmd: 'sort -rn counts.txt', workdir: '/p/one' }),
+      // A shell wrapper is never classified: its quoting belongs to the outer shell.
+      run('l', { cmd: ['bash', '-lc', 'cat /p/a.txt'], workdir: '/p/one' }),
+      run('m', { command: `bash -c "cat '/tmp/$PWD/x'"` }, 'Bash'),
+      run('n', { command: 'rg --files src /tmp/shared' }, 'Bash'),
     ]);
     const access = page.events.map(event => (event as { access?: string }).access);
     expect(access).toEqual([
@@ -641,6 +645,9 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
       undefined,
       'command',
       'command',
+      undefined,
+      undefined,
+      undefined,
     ]);
   });
 });

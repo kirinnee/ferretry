@@ -4,7 +4,7 @@
  *
  * 1. the line must be plain words: a quote is accepted only around a WHOLE word (and decoded exactly), and any `$`,
  *    backslash, backtick, glob character, brace, parenthesis, `!`, redirect, chain or leading `~` / `#` leaves it unproven;
- * 2. the command must be one of the known readers below, by its plain name;
+ * 2. the command must be one of the known readers below, by its plain name (a `bash -c` / `sh -c` wrapper is never opened);
  * 3. every option must be on that command's list in its EXACT spelling (no abbreviation, no unknown long option, a bundle
  *    of short flags only when each letter is listed, an option's value always the next word or `--name=value`);
  *    options that read a file (`-f`, `--file`, `--ignore-file`) or run something (`--pre`, `-exec`) are simply not listed.
@@ -128,7 +128,6 @@ const SPECS: Readonly<Record<string, Spec>> = {
       '--hidden',
       '--no-ignore',
       '--column',
-      '--files',
     ],
     longValue: {
       '--max-count': 'num',
@@ -387,18 +386,6 @@ function parseGit(words: readonly string[]): Parsed | undefined {
   return parsed === undefined ? undefined : { ...parsed, git: folder === undefined ? {} : { folder } };
 }
 
-/** Whole-line enclosing quotes (`bash -c "cat a.txt"` leaves `"cat a.txt"`): the text inside, when it holds no such quote. */
-const unquoted = (text: string): string => {
-  const first = text[0];
-  return text.length >= 2 &&
-    (first === '"' || first === "'") &&
-    text.at(-1) === first &&
-    !text.slice(1, -1).includes(first)
-    ? text.slice(1, -1)
-    : text;
-};
-
-const SHELL_WRAPPER = /^(?:ba|z|da)?sh\s+-[a-z]*c\s+/u;
 /** Characters that redirect, chain, background or substitute: any of them leaves the command unproven, even quoted. */
 const UNPROVEN_SYNTAX = /[;&<>`\n\r]|\$\(|\$\{/u;
 /** In an unquoted word: expansion, escape, glob, brace, group, history. */
@@ -456,9 +443,12 @@ function parseSegment(words: readonly string[]): Parsed | undefined {
   return spec === undefined ? undefined : parseOptions(spec, words);
 }
 
-/** The line with a `bash -c` wrapper and one pair of enclosing quotes removed, or `undefined` when it is unproven syntax. */
+/**
+ * The line as one parsed segment per pipe stage, or `undefined` when any of it is unproven. A shell wrapper (`bash -c`, `sh -c`)
+ * is never opened: its argument's quoting is the OUTER shell's to expand, so no reader of it can be proven.
+ */
 function parsedLine(commandLine: string): Parsed[] | undefined {
-  const text = unquoted(commandLine.trim().replace(SHELL_WRAPPER, '').trim());
+  const text = commandLine.trim();
   if (text === '' || UNPROVEN_SYNTAX.test(text)) return undefined;
   const segments = shellWords(text);
   if (segments === undefined) return undefined;
