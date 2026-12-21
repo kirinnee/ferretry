@@ -124,16 +124,27 @@ describe('the MCP Registry row in "Add a registry"', () => {
     }
   });
 
-  test('a first look that read nothing is not called unavailable', async () => {
-    const c = client({ added: false, state: 'off', rows: 0 });
-    c.box.offers = { state: 'read', offers: [], more: false };
-    const view = await mount(<McpRegistryRow client={c} />);
-    await settle();
-    expect(q('[data-will-install-unavailable]')).toBeNull();
-    expect(q('[data-will-install-loading]')).toBeNull();
-    expect(q('[data-will-install-kind="MCP server"]')).not.toBeNull();
-    await view.unmount();
-  });
+  test.each([
+    ['an empty page that goes on', { state: 'read', offers: [], more: true }],
+    ['an empty page that ends', { state: 'read', offers: [], more: false }],
+  ] as const)(
+    'a first look with no names to show (%s) says the preview is unavailable, then Add works',
+    async (_name, offers) => {
+      const c = client({ added: false, state: 'off', rows: 0 });
+      c.box.offers = offers;
+      const view = await mount(<McpRegistryRow client={c} />);
+      await settle();
+      expect(q('[data-will-install-unavailable]')?.textContent).toContain('could not be read just now');
+      expect(q('[data-will-install-item]')).toBeNull();
+      expect(q('[data-will-install-loading]')).toBeNull();
+      expect(q('[data-will-install-kind="MCP server"]')).not.toBeNull();
+      // Add is open only because the unavailable message is on screen
+      expect((q('[data-add-list-add]') as HTMLButtonElement).disabled).toBe(false);
+      await click('[data-add-list-add]');
+      expect(c.calls).toContain('PUT /v1/registry-mcp/added');
+      await view.unmount();
+    },
+  );
 
   test('says it is reading what the list offers until the first look answers', async () => {
     const c = client({ added: false, state: 'off', rows: 0 });

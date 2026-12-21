@@ -146,7 +146,8 @@ export function McpRegistryRow({
                 <p className="m-0 text-meta text-muted" data-will-install-loading="" aria-live="polite">
                   {OFFERS_LOADING}
                 </p>
-              ) : offers.state === 'unavailable' ? (
+              ) : /* a sample with no names to show says so, whatever the registry said about more pages */ offers.state ===
+                  'unavailable' || offers.offers.length === 0 ? (
                 <p className="m-0 text-meta text-muted" data-will-install-unavailable="" role="status">
                   {OFFERS_UNAVAILABLE}
                 </p>

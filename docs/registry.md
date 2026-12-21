@@ -137,7 +137,7 @@ The official MCP Registry is the first public list: its own small plugin (`packa
   hides a character are left out) or `{ state: "unavailable", sentence }`; a failed look is **not** a failed read: it
   sets no failure and never makes the next real read wait, though while the registry has asked to be left alone it asks
   nothing. The row shows the names and the kind ("MCP server · 1.4.2"), "A first look at what this list offers today; it
-  can change.", and the disclosure line; if the look fails it says the list could not be read just now, still names the
+  can change.", and the disclosure line; if the look fails, or has no names to show (even when the registry says it goes on), it says the list could not be read just now, still names the
   kind, and still offers Add.
 - **Read in the background, gently.** Find reads it at boot and hourly, never during a search. A first read is the whole
   list, a pause of 100 ms between pages. After that it asks only for what changed since the last read began
