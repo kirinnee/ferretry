@@ -90,7 +90,9 @@ test('only picked accounts are exported, quoted for Bitwarden; seeds and recover
   expect(csv).not.toContain('other-private-value');
   const allowed = index.accounts.accounts.WORK!;
   expect(opened.at(-1)?.toSorted()).toEqual(
-    [allowed.seals.password, allowed.note?.seal, allowed.extras?.[0]?.seal].toSorted(),
+    [allowed.seals.password, allowed.note?.seal, allowed.extras?.[0]?.seal]
+      .filter((seal): seal is string => seal !== undefined)
+      .toSorted(),
   );
 });
 

@@ -50,7 +50,7 @@ test('an export proof takes only its staged selection once, even unlocked, and n
   proof = demand.subject;
   expect(stages.subjectOf(proof, 'phone', STEP_UP_ACTS.revealValue)).toBeUndefined();
   expect(stages.subjectOf(proof, 'other', STEP_UP_ACTS.exportAccounts)).toBeUndefined();
-  expect(stages.subjectOf(proof, 'phone', STEP_UP_ACTS.exportAccounts)).toBe(proof);
+  expect(String(stages.subjectOf(proof, 'phone', STEP_UP_ACTS.exportAccounts))).toBe(proof);
   expect((await claimOwnerValue(call, stages, 'phone', { ...target, seeds: true }, 'fleet'))?.status).toBe(403);
   expect(await claimOwnerValue(call, stages, 'phone', target, 'fleet')).toBeUndefined();
   expect((await claimOwnerValue(call, stages, 'phone', target, 'fleet'))?.status).toBe(403);
