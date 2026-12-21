@@ -56,3 +56,5 @@ export {
 /** A ferret workspace's instance store and its provider, for a plugin suite that proves its panel's tab actions. */
 export { WorkspaceInstances } from '../shell/workspace-instances.ts';
 export { WorkspaceInstancesProvider } from '../shell/workspace-instances-context.tsx';
+/** The shell's tab row and the tab it draws: a plugin suite proves what its instance tabs look like on the real row. */
+export { type NewTabChoice, type PhoneTab, SideTabRow } from './shell.ts';

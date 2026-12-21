@@ -33,6 +33,19 @@ function pinMemo() {
 }
 
 /**
+ * The one way a pin is stamped on a summary: the same input with the same pin answers the same object. A reader that is
+ * asked for a list (`withPinned`) and a source that is read synchronously (Device Sync) both mark through it, so there is
+ * no second way to stamp.
+ */
+export function pinMarker(): (ferret: FerretSummary, pinned: ReadonlyMap<string, string>) => PinnedFerret {
+  const memo = pinMemo();
+  return (ferret, pinned) => {
+    const pinnedAt = pinned.get(ferret.id);
+    return pinnedAt === undefined ? ferret : memo(ferret, pinnedAt);
+  };
+}
+
+/**
  * Puts `pinnedAt` on the ferrets the owner pinned, and leaves every other one as it is.
  *
  * It wraps the ferret reader, like the other derived marks, so the pin can ride the fleet list to every device the
@@ -40,11 +53,7 @@ function pinMemo() {
  * preference, and a roster that fails to load because of it would be the worse defect.
  */
 export function withPinned(reader: FerretReader, pins: Pick<AgentPinService, 'pinnedAt'>): PinnedFerretReader {
-  const memo = pinMemo();
-  const mark = (ferret: FerretSummary, pinned: ReadonlyMap<string, string>): PinnedFerret => {
-    const pinnedAt = pinned.get(ferret.id);
-    return pinnedAt === undefined ? ferret : memo(ferret, pinnedAt);
-  };
+  const mark = pinMarker();
   const pinned = async (): Promise<ReadonlyMap<string, string>> =>
     await pins.pinnedAt().catch((): ReadonlyMap<string, string> => new Map());
   return {

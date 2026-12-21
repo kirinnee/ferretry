@@ -139,7 +139,7 @@ export function createMaskSupply(deps: {
     ferrets.set(ferret, held);
     return held;
   };
-  const probing = maskerFor('probe');
+  const probing = createRemoteMasker({ ferret: 'probe', transport: deps.transport, setAvailable });
   return {
     longest: 12,
     mask: () => MASKS_MISSING,
@@ -149,11 +149,18 @@ export function createMaskSupply(deps: {
       return () => void listeners.delete(listener);
     },
     forFerret: maskerFor,
+    releaseFerret: ferret => {
+      ferrets.get(ferret)?.done();
+      ferrets.delete(ferret);
+    },
     probe: () => probing.prepare([]),
     stop: () => {
       stopped = true;
       again?.();
       again = undefined;
+      probing.done();
+      for (const masker of ferrets.values()) masker.done();
+      ferrets.clear();
     },
   };
 }
@@ -166,9 +173,11 @@ function createRemoteMasker(deps: {
   let answers = new Map<string, Answer>();
   /** The texts whose answer is only that of a prefix, with the length of the original. */
   let cuts = new Map<string, number>();
+  let generation = 0;
   const setAvailable = deps.setAvailable;
 
   const prepare = async (texts: readonly string[]): Promise<boolean> => {
+    const mine = ++generation;
     // Replaced at once: nothing of an earlier ingest survives, and a failure below leaves no answer to be mistaken for one.
     answers = new Map();
     cuts = new Map();
@@ -188,6 +197,7 @@ function createRemoteMasker(deps: {
     /** One request; one the daemon calls too large (its answer would not fit one response) is halved and asked again. */
     const ask = async (request: string[]): Promise<boolean> => {
       const reply = await deps.transport.ask(deps.ferret, request);
+      if (generation !== mine) return false;
       if (!reply.ok && reply.error.code === 'too-large') {
         if (request.length > 1) {
           const half = Math.ceil(request.length / 2);
@@ -206,7 +216,7 @@ function createRemoteMasker(deps: {
     };
     for (const request of requests) {
       if (!(await ask(request))) {
-        setAvailable(false);
+        if (generation === mine) setAvailable(false);
         return false;
       }
     }
@@ -240,6 +250,7 @@ function createRemoteMasker(deps: {
     cutLength: text => cuts.get(text),
     prepare,
     done: () => {
+      generation += 1;
       answers = new Map();
       cuts = new Map();
     },

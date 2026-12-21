@@ -199,14 +199,19 @@ export default implementDaemon(manifest, {
     // A create-only write by a plugin (`permissions.createSecrets`) leaves a `secrets.changed` record in the security log: the
     // secret's NAME and the plugin that filed it, never a value, a digest or a write identity. The route that carried the act
     // (the fleet apply) records who asked; this records what was added. The log reports its own failures; the write is decided.
-    const auditCreate = async (plugin: string, name: string, outcome: 'succeeded' | 'refused'): Promise<void> => {
+    const auditCreate = async (
+      plugin: string,
+      name: string,
+      outcome: 'succeeded' | 'refused',
+      action: 'import-create' | 'import-take-back' = 'import-create',
+    ): Promise<void> => {
       try {
         await ctx.needs.gate.audit({
           event: auditKind('secrets.changed'),
           actor: { kind: 'host' },
           subject: name,
           outcome,
-          detail: { action: 'import-create', plugin },
+          detail: { action, plugin },
         });
       } catch {
         // see above
@@ -404,6 +409,8 @@ export default implementDaemon(manifest, {
       );
       if (!request.success || !placed.success) return { kind: 'refused' };
       const secret = String(name);
+      // A name the needer only CREATED (`putNew`) is never placed: it may add and take back such a key, not use it.
+      if (!isMintedSecret(needer, secret)) return { kind: 'refused' };
       let parsed: URL;
       try {
         parsed = new URL(request.data.url);
@@ -549,6 +556,18 @@ export default implementDaemon(manifest, {
                 await auditCreate(needer.id, secret, 'succeeded');
                 return 'stored' as const;
               },
+              // The undo of a create, by NAME: only while the entry is still this plugin's own write. It reads nothing out
+              // and grants no read of the name, which stays outside the plugin's minted names.
+              takeBackNew: async (name: SecretName) => {
+                if ((await openOwnMint(needer.id, name)) === undefined) return false;
+                const removed = await full.remove(name);
+                await mints.forget(name).catch(() => undefined);
+                if (removed) {
+                  changed();
+                  await auditCreate(needer.id, String(name), 'succeeded', 'import-take-back');
+                }
+                return removed;
+              },
               // One boolean, decided in here: the entry must be THIS plugin's own create (the ledger's word) and equal.
               filedSame: async (name: SecretName, value: string) => {
                 const opened = await openOwnMint(needer.id, name);
@@ -567,7 +586,10 @@ export default implementDaemon(manifest, {
         // The ONE getter: only for the plugin that declares `permissions.revealMinted` (the kernel's boot lets only MCP and the ChatGPT sign-in declare it), and only for a value the
         // mint ledger says it wrote itself (`openOwnMint`, the same word `fetchMinted` takes).
         ...(needer.permissions.revealMinted === true
-          ? { mintedValue: async (name: SecretName) => (await openOwnMint(needer.id, name))?.value }
+          ? {
+              mintedValue: async (name: SecretName) =>
+                isMintedSecret(needer, String(name)) ? (await openOwnMint(needer.id, name))?.value : undefined,
+            }
           : {}),
         // Every narrowed call reads what the caller passed ONCE, into plain data of its own, checks that copy and uses
         // only that copy: a getter on the caller's object cannot show a declared value to the check and another to the use.

@@ -593,6 +593,55 @@ server.
 - **Declared gaps.** A profile cannot opt out of an `everywhere` item (profile layers only add). A running ferret picks it up on
   restart. A hostname that resolves to a private address is not caught by the literal rule (as for the sign-in itself).
 
+## Adopting a server this machine declares
+
+`GET /v1/mcp/servers/adopt` lists what the machine declares (a repository's MCP file, a server written inside a runtime,
+a server in the host's own `~/.claude.json` or `~/.codex/config.toml`, the servers already added). `POST
+/v1/mcp/servers/adopt` takes `{id, layer, profiles?, name?}`: `global` (every ferret) or `personal` (the picked profiles,
+and no others). Leaving a server where it is needs no call.
+
+**What a person sees before the yes**: the program and every argument, or the address, and the names of the variables and
+headers. Their values are shown as kept secret, except the plain forms below.
+
+**The yes is bound to what was shown.** `id` is a keyed digest of the whole declaration as it reads now (and of which of
+its values are plain). The daemon reads the declaration again at the `POST`; anything changed matches no id and is refused
+("This changed since you looked").
+
+**Which values are secrets.** Every header value, always. Every variable's value too, unless the whole of it is one of
+these forms and its name does not contain `key`, `token`, `secret`, `pass`, `auth`, `credential`, `pin` or `code`:
+
+- `true`, `false`, `yes`, `no`, `on`, `off`, `0`, `1`;
+- `trace`, `debug`, `info`, `warn`, `warning`, `error`, `silent`, `production`, `development`, `test`, `staging` (any case);
+- a whole number of 1 to 5 digits;
+- an absolute path that exists on this machine, with no control characters;
+- `http` or `https` with a host and an optional port, and nothing more.
+
+A plain value is shown and written as it is. A secret is filed as `MCPKEY_<SERVER>_<VARIABLE>` before the item is
+written, and the item names it. MCP can never read it back; when the item is not written, what that call created is
+removed by name. A secret already held with another value is never replaced.
+
+**What is refused**, with one sentence naming the field and never its value, so the person can add it by hand:
+
+- a command or address that may hold a key: a value after or inside a flag, variable or query name with `key`, `token`,
+  `secret`, `pass`, `auth` or `credential` in it, any header flag's value, sign-in details in an address, or a long
+  random-looking string that is not a path, a package name or a plain host;
+- a secret value under 8 characters (the store takes none), or one that reads another variable (`${VAR}`);
+- a server that sends its own headers.
+
+Those rules refuse more than they must, on purpose. A password written as an ordinary word among the arguments, under no
+telling flag, is not recognised: it is shown in full before the yes.
+
+**The host's own files** are read by Runtimes through a port only MCP can hold (`runtimes-host-mcp`), inside the request
+and nowhere else: only the server table of each, nothing kept, nothing written. A link, a broken file or one over 8 MiB is
+reported by its file name.
+
+- A repository server is added only after it was [approved](#trust-scopes) as it reads now. Its file is never touched.
+- It is the same capability and audit line as adding a server for every ferret; a caller with secrets to file also needs
+  `secrets.configure`. Adding the same server again changes nothing.
+- **Testing** an added server (`POST /v1/mcp/check` with `item:<digest>`) takes the digest the person was shown, so one
+  edited since is not started.
+- GAP: there is no per-project personal layer: `personal` is what a profile carries.
+
 ## Tests
 
 | Property                                                                                                                                                                                                                                                   | Test (under `packages/daemon/tests/`)                                                                                                            |

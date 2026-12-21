@@ -197,6 +197,21 @@ describe('the update machine a person’s fy builds', () => {
     should(((await stat(path)).mode & 0o777).toString(8)).equal('600');
   });
 
+  it('should resolve recovery health from the journal home instead of this invocation home', async () => {
+    // Arrange
+    const serving = standInDaemon(() => Response.json({ ...HEALTH, pid: 4242 }));
+    const original = await aHome(serving.port);
+    const current = await aHome(await deadPort());
+    const { machine } = await machineIn(current);
+    // Act
+    const recovery = machine.deps.lifecycleForHome(original.home);
+    // Assert
+    should(machine.deps.home).equal(current.home);
+    should(await recovery.probe()).containEql({ version: '5.0.0' });
+    should(await machine.deps.lifecycle.probe()).be.undefined();
+    should(serving.seen.map(request => request.path)).eql(['/healthz']);
+  });
+
   it('should drive the service manager of whichever platform it is told it is on', async () => {
     const h = await aHome();
     for (const platform of ['linux', 'darwin', 'freebsd']) {

@@ -33,6 +33,7 @@ function gate(): SpeakerGate {
   const g = new SpeakerGate(
     { speaker: new FakeEmbedder(), clock: fixedClock(), streamId: 'gate', log: { info: () => undefined } },
     () => undefined,
+    () => undefined,
   );
   g.begin({
     t: 'start',

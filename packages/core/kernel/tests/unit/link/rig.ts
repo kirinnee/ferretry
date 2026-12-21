@@ -38,6 +38,8 @@ class FakeLinkMode implements SessionMode {
   readonly keys = new Map<string, string>();
   readonly watches: HolderWatch[] = [];
   releases = 0;
+  /** What the mode says of an id it holds no key for; `undefined` is a mode that does not say. */
+  wasRevoked?: (proof: ModeProof) => Promise<boolean>;
   /** `true`: `watch` answers nothing, as a mode whose key went away meanwhile does. */
   unwatchable = false;
 
@@ -215,7 +217,9 @@ function connectFake(layer: SessionLayerHost): FakeConnection {
       const next = link.outbound.next();
       if (next === undefined) return;
       if (isSessionEnd(next)) {
-        finish({ code: next.code, reason: next.reason });
+        // After the frames before it, as a socket delivers: the daemon's last sealed word is heard, then the close.
+        const end = { code: next.code, reason: next.reason };
+        queueMicrotask(() => finish(end));
         return;
       }
       received.push(next.bytes);

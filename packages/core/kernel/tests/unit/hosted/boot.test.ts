@@ -1,14 +1,28 @@
 import { describe, expect, test } from 'bun:test';
 import type { Manifest } from '../../../manifest/types.ts';
-import { planLaunch } from '../../../host/hosted/lib/launch.ts';
+import { type LaunchPlan, planLaunch } from '../../../host/hosted/lib/launch.ts';
 import { declarationOf, hostedAtBoot } from '../../../host/hosted/lib/boot.ts';
 import type { HostedAdapters } from '../../../host/hosted/lib/mount.ts';
+import type { HostedChild } from '../../../host/hosted/lib/supervisor.ts';
 import { TAILS_ROOTS_ENVIRONMENT, TAILS_STATE_ENVIRONMENT } from '../../../host/hosted/lib/mount.ts';
 import { BUILD, clockAt, FakeSpawn, settle } from './rig.ts';
 
 const NO_MASK = { read: async <T>(fn: (scope: never) => T | Promise<T>) => await fn({} as never) };
 const manifest = (id: string, tail?: Manifest['tail'], permissions?: Manifest['permissions']): Manifest =>
   ({ id, ...(tail === undefined ? {} : { tail }), ...(permissions === undefined ? {} : { permissions }) }) as Manifest;
+
+/** A spawn port whose process cannot be ended: saying it should end throws. */
+class UnendableSpawn extends FakeSpawn {
+  override async start(plan: LaunchPlan): Promise<HostedChild> {
+    const child = await super.start(plan);
+    return {
+      ...child,
+      kill: () => {
+        throw new Error('operation not permitted');
+      },
+    };
+  }
+}
 
 const adapters = (spawn: FakeSpawn, folders: string[]): HostedAdapters => ({
   spawn,
@@ -70,7 +84,7 @@ describe('the Tail host at boot', () => {
     expect(warned).toEqual([]);
   });
 
-  test('a start that fails is said once, never thrown into the boot', async () => {
+  test('a folder failure is reported as a restarting host instead of escaping into boot', async () => {
     const warned: string[] = [];
     const failing = adapters(new FakeSpawn(() => undefined), []);
     const booted = hostedAtBoot(
@@ -83,8 +97,11 @@ describe('the Tail host at boot', () => {
     );
     booted.start();
     await settle();
-    expect(warned).toHaveLength(1);
-    expect(warned[0]).toContain('could not start');
+    expect(warned).toEqual([]);
+    const states: string[] = [];
+    booted.registry.portFor('ferrets' as never).onState('tails', state => states.push(state));
+    expect(states).toEqual(['restarting']);
+    await booted.stop();
   });
 
   test('with no adapters, no owner or two owners, nothing starts and the port answers nothing', async () => {
@@ -178,4 +195,49 @@ describe('the Tail host while its owner is, or is not, serving (review round 1)'
     await settle();
     expect(spawn.starts).toHaveLength(0);
   });
+
+  test('a process the host cannot end is said in the log with its error, not left as a failure nobody sees', async () => {
+    // Arrange
+    const warned: string[] = [];
+    let serving = true;
+    const spawn = new UnendableSpawn(() => undefined, false);
+    const booted = hostedAtBoot(adapters(spawn, []), [own], '/home/x', clockAt(), log(warned), NO_MASK, () => serving);
+    booted.start();
+    await settle();
+
+    // Act
+    serving = false;
+    booted.reconcile();
+    await settle();
+
+    // Assert
+    expect(warned).toEqual(['the Tail host could not start or stop cleanly: Error: operation not permitted']);
+    expect(spawn.starts).toHaveLength(1);
+  });
+});
+
+test('a transient state folder failure follows the bounded supervisor restart path', async () => {
+  const clock = clockAt();
+  const spawn = new FakeSpawn(() => {});
+  let attempts = 0;
+  const booted = hostedAtBoot(
+    {
+      ...adapters(spawn, []),
+      makeFolder: async () => {
+        if (++attempts === 1) throw new Error('temporary disk failure');
+      },
+    },
+    [manifest('ferrets', { entry: 'tail/hosted.ts', hosts: 'tails' })],
+    '/h',
+    clock,
+    { warn: () => {} },
+    NO_MASK,
+  );
+  booted.start();
+  await settle();
+  expect(spawn.starts).toHaveLength(0);
+  await clock.advance(1_000);
+  await settle();
+  expect(spawn.starts).toHaveLength(1);
+  await booted.stop();
 });
