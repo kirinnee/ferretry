@@ -8,6 +8,7 @@ import { dialogRuleSource, ferretClearPane } from '../dialog-clear.ts';
 import { ferretScreenState } from '../screen-state.ts';
 import { dialogRulesView } from '../dialog-learn.ts';
 import { builtInDialogRules } from '../dialog-rules-source.ts';
+import { apartFromHooksReview } from '../lib/hooks-trust.ts';
 import { DIALOG_CLEAR_REF, WardenDialogClear } from '../lib/dialog-clear.ts';
 import { DIALOG_WATCH_REF, WardenDialogWatch } from '../lib/dialog-watch.ts';
 import { DialogLearnRefused } from '../lib/dialog-learn.ts';
@@ -46,7 +47,9 @@ function register({
   | 'browsers'
   | 'fleetNow'
   | 'currentConfig'
-> & { readonly late: Pick<WardenBindings, 'service' | 'leadTeller' | 'dialogProposals' | 'dialogLearn'> }) {
+> & {
+  readonly late: Pick<WardenBindings, 'service' | 'leadTeller' | 'dialogProposals' | 'dialogLearn'>;
+}) {
   // ── dialog watch: a ferret parked on a harness screen nothing pre-answered is told to the owner ONCE per episode ───
   // Not a flag and not a sweep step: a rule over the dialog Ferrets already recorded (`dialog-watch.ts`).
   // A screen a rule knows how to leave is left in the same look, before the owner is told of anything (`dialog-clear.ts`).
@@ -63,16 +66,18 @@ function register({
     pages: async id => (browsers() === undefined ? 0 : (await browsers()?.pagesOf(id as FerretId))?.length),
   });
   const dialogRules = dialogRuleSource(kernel.config, builtInRules);
-  const dialogClear = new WardenDialogClear({
-    rules: dialogRules.rules,
-    builtIn: dialogRules.isBuiltIn,
-    screenState: screenStateOf,
-    nudgeOf: ruleId => builtInRules.nudgeOf(ruleId),
-    ...ferretClearPane(ferrets),
-    sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
-    memory: new StateMachineMembers(kernel.state, DIALOG_CLEAR_REF),
-    record: (type, data) => kernel.log.info(type, data),
-  });
+  const newDialogClear = (ref: string): WardenDialogClear =>
+    new WardenDialogClear({
+      rules: dialogRules.rules,
+      builtIn: dialogRules.isBuiltIn,
+      screenState: screenStateOf,
+      nudgeOf: ruleId => builtInRules.nudgeOf(ruleId),
+      ...ferretClearPane(ferrets),
+      sleep: async ms => await kernel.clock.sleep(milliseconds(ms)),
+      memory: new StateMachineMembers(kernel.state, ref),
+      record: (type, data) => kernel.log.info(type, data),
+    });
+  const dialogClear = newDialogClear(DIALOG_CLEAR_REF);
   const decisions = host.decisions;
   const commandPrompts = new WardenCommandPrompts({
     ...ferretCommandPrompt(ferrets, conversation),
@@ -99,7 +104,8 @@ function register({
     record: (type, data) => kernel.log.info(type, data),
   });
   const dialogWatch = new WardenDialogWatch({
-    dialogs: async () => await watchableDialogs(ferrets, fleetNow),
+    // Codex's hooks review screen is the hooks trust feature's alone (`200-hooks-trust.feature.ts`): neither cleared nor told here.
+    dialogs: async () => apartFromHooksReview(await watchableDialogs(ferrets, fleetNow)),
     memory: new StateMachineMembers(kernel.state, DIALOG_WATCH_REF),
     notices: agendaDialogNotices(agenda),
     clear: dialogClear,
@@ -129,7 +135,7 @@ function register({
     },
   };
   return {
-    bindings: { builtInRules },
+    bindings: { builtInRules, newDialogClear },
     port,
     lifecycleOrder: 3,
     arm: (stopped: () => boolean) => {
