@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test';
-import { AskAnsweredV2 } from '@ferretry/core-asks/contract/v2';
 import { as, boot, makeTask, NEW_TASK } from './harness.ts';
 
 describe('board daemon half', () => {

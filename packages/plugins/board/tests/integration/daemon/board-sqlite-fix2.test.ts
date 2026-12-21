@@ -113,8 +113,6 @@ describe('N3: the schema has the purge index', () => {
   });
 });
 
-describe('L2: an effect that runs out of tries is reported dead by its release', () => {});
-
 describe('N1: the rows that carry facts are read for every card of a scan', () => {
   it('should read the facts of more cards than one chunk holds', async () => {
     // Arrange: 30 cards, each with a claim, so the fact rows of a 25-card chunk and the rest are both read.

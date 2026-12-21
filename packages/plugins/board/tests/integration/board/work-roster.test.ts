@@ -812,3 +812,92 @@ describe('a roster of more than one batch is one snapshot', () => {
     should((await rig.store.workHeldBy(ferrets)).map(task => task.id)).deepEqual(['F1']);
   });
 });
+
+describe('what a failed read or a lapsed deadline does to a task', () => {
+  const assembled = async (
+    tasks: readonly Task[],
+    config: unknown,
+    live: Set<string>,
+    over: Partial<WorkPlannerNeeds> = {},
+  ) => {
+    const base = await world(tasks, config, live, over);
+    return { ...base, store: base.rig.store, planner: workPlanner(base.needs) };
+  };
+  const stageIn = async (store: { get(id: TaskId): Promise<Task | undefined> }, id: string) =>
+    (await store.get(id as TaskId))?.work.stage;
+  const down = (what: string) => async (): Promise<never> => {
+    throw new Error(`${what} is down`);
+  };
+
+  it('should fail F1 when ONLY the roster read (ferrets.list) throws', async () => {
+    const { planner, store } = await assembled([named('F1', { deadline: NOW }), named('F2')], caps(1), new Set(['a']), {
+      ferrets: { list: down('ferrets') } as never,
+    });
+
+    const report = await planner.tick();
+
+    should(report.plan).equal(null);
+    should(report.failed).deepEqual(['F1']);
+    should(await stageIn(store, 'F1')).equal('failed');
+    should(await stageIn(store, 'F2')).equal('work');
+  });
+
+  it('should fail F1 when the holding scan (workHeldBy) fails', async () => {
+    const { needs, store } = await assembled(
+      [named('F1', { deadline: NOW }), named('F2', {}, { assignee: 'a' })],
+      {},
+      new Set(['a']),
+    );
+    const scanless = Object.create(store, { workHeldBy: { value: down('holding scan') } }) as typeof store;
+
+    const report = await workPlanner({ ...needs, store: scanless }).tick();
+
+    should(report.plan).equal(null);
+    should(report.problem).containEql('roster unknown');
+    should(report.failed).deepEqual(['F1']);
+    should(await stageIn(store, 'F1')).equal('failed');
+  });
+
+  it('should fail a stalled F1 past its deadline whatever it returns to, and leave the resume of a stall within its deadline alone', async () => {
+    const { planner, store } = await assembled(
+      [
+        named('F1', { stage: 'stalled', resumeTo: 'spec', deadline: NOW }),
+        named('F2', { stage: 'stalled', resumeTo: 'plans', deadline: NOW }),
+        named('F3', { stage: 'stalled', resumeTo: 'work', deadline: NOW }),
+        named('F4', { stage: 'stalled', resumeTo: 'spec' }),
+      ],
+      {},
+      new Set(),
+    );
+
+    const report = await planner.tick();
+
+    should(report.failed).deepEqual(['F1', 'F2', 'F3']);
+    should(await stageIn(store, 'F4')).equal('stalled');
+    should(report.resumed).deepEqual([]);
+    should(((await store.get('F1' as TaskId)) as Task).work?.resumeTo).equal(undefined);
+  });
+
+  it('should fail F1 with 64 open world blocks of 48 characters: the bounded note is stored', async () => {
+    const worldBlocks = Array.from({ length: 64 }, (_, i) => ({
+      kind: `${'a'.repeat(46)}${String(i + 10)}`,
+      on: null,
+      freedBy: 'by-hand',
+      since: NOW,
+      note: 'x',
+    }));
+    const { planner, store } = await assembled(
+      [named('F1', { deadline: NOW }, { worldBlocks } as unknown as Partial<Task>)],
+      {},
+      new Set(),
+    );
+
+    const report = await planner.tick();
+
+    should(report.failed).deepEqual(['F1']);
+    should(report.refused).deepEqual([]);
+    const note = ((await store.get('F1' as TaskId)) as Task).history.at(-1) as { text: string };
+    should(note.text.length).be.belowOrEqual(2048);
+    should(note.text).equal(`Deadline ${NOW} passed; failed as of ${LATER}.`);
+  });
+});

@@ -12,15 +12,9 @@
  */
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
-import {
-  CardActionRequestSchema,
-  CardCreateRequestSchema,
-  type PrLink,
-  type Task,
-  type TaskId,
-} from '../../../contract/index.ts';
+import { CardCreateRequestSchema, type Task, type TaskId } from '../../../contract/index.ts';
 import { scanSql } from '../../../daemon/adapters/store/sqlite-task-store.ts';
-import { BoardService, type PrUpdate } from '../../../daemon/lib/board/index.ts';
+import { BoardService } from '../../../daemon/lib/board/index.ts';
 import { boardTask, world, FakeProjects } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 
@@ -34,11 +28,7 @@ const open = async (): Promise<BoardDbRig> => {
   return rig;
 };
 
-const owner = { kind: 'owner' } as const;
 const lead = { kind: 'ferret', ferret: 'lead' } as const;
-const move = (to: string, reason?: string) =>
-  CardActionRequestSchema.parse({ action: 'move', to, ...(reason === undefined ? {} : { reason }) });
-const note = (text: string) => CardActionRequestSchema.parse({ action: 'note', text });
 const create = () =>
   CardCreateRequestSchema.parse({ kind: 'feature', title: 'Retried', ask: { text: 'once', source: 'owner' } });
 
@@ -240,29 +230,3 @@ describe('M2: a whole-board scan pages on an index', () => {
     should(big.calls.length / small.calls.length).be.belowOrEqual(4.2);
   }, 120_000);
 });
-
-describe('M3: the frozen schema carries what the next PRs read by', () => {});
-
-describe('M4: the same watcher edge twice is one move', () => {
-  const pr: PrLink = {
-    url: 'https://github.com/acme/widgets/pull/7',
-    number: 7,
-    repo: 'acme/widgets',
-    state: 'unknown',
-    draft: false,
-    checks: 'none',
-    mergedAt: null,
-    mergeSha: null,
-    releasedIn: null,
-    polledAt: null,
-  };
-  const update: PrUpdate = {
-    link: [],
-    observed: [{ url: pr.url, state: 'open', draft: false, checks: 'pending', mergedAt: null, mergeSha: null }],
-    releases: [],
-  };
-});
-
-describe('M5: what a write tells a ferret rides the outbox', () => {});
-
-describe('M6: a stored request answer is small', () => {});

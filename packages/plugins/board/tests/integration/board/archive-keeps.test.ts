@@ -15,7 +15,7 @@ import { type BoardTaskSnapshot, boardArchiveKeeps } from '../../../daemon/adapt
 import { BoardPort, type Task, CardCreateRequestSchema } from '../../../contract/index.ts';
 import daemon from '../../../daemon/index.ts';
 import manifest from '../../../manifest.ts';
-import { boardTask, OTHER_PROJECT } from '../../support/board.ts';
+import { boardTask } from '../../support/board.ts';
 import { boardTestDb } from '../../support/board-db-rig.ts';
 
 /**

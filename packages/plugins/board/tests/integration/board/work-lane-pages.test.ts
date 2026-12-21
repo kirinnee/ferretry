@@ -6,7 +6,7 @@
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import { FindQuerySchema, type Task, type TaskId } from '../../../contract/index.ts';
-import { BoardError, FindViews } from '../../../daemon/lib/board/index.ts';
+import { FindViews } from '../../../daemon/lib/board/index.ts';
 import { FindReader } from '../../../daemon/find/index.ts';
 import { PROJECT, world, FakeProjects } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';

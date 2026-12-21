@@ -10,8 +10,7 @@
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import { CardActionRequestSchema, type Task, type TaskId } from '../../../contract/index.ts';
-import { lanePageSql } from '../../../daemon/adapters/store/sqlite-task-store.ts';
-import { BoardService, BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
+import { BoardError, BoardService, BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
 import { boardTask, world, FakeProjects } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 
@@ -26,7 +25,7 @@ const open = async (home?: string): Promise<BoardDbRig> => {
 };
 
 const owner = { kind: 'owner' } as const;
-const move = (to: string) => CardActionRequestSchema.parse({ action: 'move', to });
+const note = (text: string) => CardActionRequestSchema.parse({ action: 'note', text });
 
 const count = async (rig: BoardDbRig, sql: string, ...params: unknown[]): Promise<number> => {
   const rows = await rig.db.read<{ n: number }>(sql, params);
@@ -45,11 +44,94 @@ async function serviceOver(rig: BoardDbRig, overrides: Parameters<typeof world>[
   return { ports, service: new BoardService(ports) };
 }
 
-describe('a move on board.sqlite', () => {});
+describe('a note on board.sqlite', () => {
+  it('should write one event row and one card update, in one mutation', async () => {
+    // Arrange
+    const rig = await open();
+    const { service } = await serviceOver(rig);
+    const before = { events: await events(rig), version: await version(rig), marks: await marks(rig) };
+    rig.calls.length = 0;
 
-describe('exactly once', () => {});
+    // Act
+    await service.act('F1', note('first'), owner);
 
-describe('a stale write', () => {});
+    // Assert
+    should(await events(rig)).equal(before.events + 1);
+    should(await version(rig)).equal(before.version + 1);
+    should(await marks(rig)).equal(before.marks + 1);
+    const mutations = rig.calls.filter(sql => sql.includes('UPDATE tasks'));
+    should(mutations).have.length(1);
+    should(mutations[0]?.match(/INSERT INTO card_events/gu)).have.length(1);
+    should(mutations[0]).not.containEql('card_links');
+  });
+
+  it('should keep the card row free of its history and the history in order', async () => {
+    // Arrange
+    const rig = await open();
+    const { service } = await serviceOver(rig);
+
+    // Act
+    await service.act('F1', note('first'), owner);
+    const stored = await rig.store.get('F1' as TaskId);
+    const body = await rig.db.read<{ body: string }>('SELECT body FROM tasks WHERE id = ?', ['F1']);
+
+    // Assert
+    should(stored?.history.map(event => event.seq)).eql([1, 2]);
+    should(body.ok && JSON.parse(body.value[0]?.body ?? '{}')).not.have.property('history');
+  });
+});
+
+describe('exactly once', () => {
+  it('should scope a request id to the caller who sent it', async () => {
+    // Arrange
+    const rig = await open();
+    const { service } = await serviceOver(rig);
+    await service.act('F1', note('first'), owner, undefined, 'req-1');
+
+    // Act: another caller's "req-1" is a different request, not a replay.
+    const answer = await service
+      .act('F1', note('second'), { kind: 'daemon' }, undefined, 'req-1')
+      .catch((e: unknown) => e);
+
+    // Assert
+    should(answer).not.be.instanceOf(BoardUnavailableError);
+    should(await events(rig)).be.aboveOrEqual(2);
+  });
+});
+
+describe('a stale write', () => {
+  it('should be a conflict and write nothing', async () => {
+    // Arrange
+    const rig = await open();
+    await serviceOver(rig);
+    const before = { events: await events(rig), version: await version(rig), marks: await marks(rig) };
+
+    // Act: someone else bumps the card between this write's read and its commit.
+    const error = await rig.store
+      .write('F1' as TaskId, async current => {
+        await rig.db.mutate({
+          request: { caller: 'other', requestId: 'sneaky', digest: 'd', result: 'null' },
+          statements: [
+            { sql: 'UPDATE tasks SET version = version + 1 WHERE id = ?', params: ['F1'], expectChanges: 1 },
+          ],
+        });
+        const task = current as Task;
+        const noted = {
+          ...task,
+          history: [...task.history, { seq: 2, at: task.createdAt, actor: task.createdBy, type: 'note', text: 'late' }],
+        } as Task;
+        return { task: noted, result: null };
+      })
+      .catch((thrown: unknown) => thrown);
+
+    // Assert
+    should(error).be.instanceOf(BoardError);
+    should((error as BoardError).code).equal('version-conflict');
+    should(await events(rig)).equal(before.events);
+    should(await version(rig)).equal(before.version + 1);
+    should(await marks(rig)).equal(before.marks);
+  });
+});
 
 describe('boot', () => {
   it('should read no card, and hold none', async () => {

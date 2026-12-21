@@ -8,6 +8,11 @@ import { describe, expect, test } from 'bun:test';
 import { deadlineIn } from '@ferretry/std';
 import type { WorkSourceAnswer } from '@ferretry/plugin-conversation/contract';
 import type { BoardWorkSource } from '../../../daemon/adapters/work-source.ts';
+import { SELF_CALLER, requestDigest } from '@ferretry/kernel/worker-db';
+import type { TaskId } from '../../../contract/index.ts';
+import { INSERT_TASK_SQL } from '../../../daemon/adapters/store/board-db-sql.ts';
+import { cardParams, cardRow } from '../../../daemon/adapters/store/card-rows.ts';
+import { boardTask } from '../../support/board.ts';
 import { as, boot, makeTask } from './harness.ts';
 
 type World = Awaited<ReturnType<typeof boot>>;
@@ -36,12 +41,6 @@ const started = async (world: World): Promise<void> => {
   await job?.run(new AbortController().signal);
   await sourceOf(world).settled();
 };
-
-const move = async (world: World, id: string, to: string) =>
-  await world.host.request('POST', `/v1/board/tasks/${id}`, {
-    body: { action: 'move', to, reason: 'for the test' },
-    headers: as('owner'),
-  });
 
 describe('a board write starts the index job (no search and no test kick in between)', () => {
   test('creating a task: the next search finds it by its words', async () => {
@@ -101,6 +100,51 @@ describe('a board write starts the index job (no search and no test kick in betw
   });
 });
 
-describe("a ferret's archive", () => {});
+describe("a ferret's archive", () => {
+  test('a ferret archived with its steps: the next search no longer finds a step of it,', async () => {
+    const world = await boot();
+    // One of the ferret's own steps (private, asked by an agent), written straight into the file the way a ferret's own write leaves it.
+    const step = boardTask({
+      id: 'F901' as TaskId,
+      title: 'Quokka step',
+      projectId: 'p1' as never,
+      owner: 'f-a1',
+      ask: { text: 'a step', source: 'agent' } as never,
+    });
+    const statements = [
+      { sql: INSERT_TASK_SQL, params: cardParams(cardRow(step, () => true)) as never },
+      { sql: "UPDATE tasks SET visibility = 'private' WHERE id = 'F901'" },
+    ];
+    const written = await world.db.mutate({
+      request: { caller: SELF_CALLER, requestId: 'a-step', digest: requestDigest('a-step'), result: 'null' },
+      statements,
+    });
+    expect(written.ok).toBe(true);
+    await started(world);
+    expect(await search(world, 'quokka')).toEqual(['Quokka step']);
 
-describe('the plugin starts with marks left from before (no write, no search)', () => {});
+    await world.observe('ferret.changed', { ferret: 'f-a1', state: 'stopped', change: 'archived' });
+    await sourceOf(world).settled();
+
+    expect(await search(world, 'quokka')).toEqual([]);
+  });
+});
+
+describe('the plugin starts with marks left from before (no write, no search)', () => {
+  test('the start-up job indexes a task a crash left marked, with no write and no search to start the job', async () => {
+    const world = await boot();
+    // A task written straight into the file, as the last moments before a stop leave it: marked by the trigger, indexed by nobody.
+    const task = boardTask({ id: 'F900' as TaskId, title: 'Marigold plan', projectId: 'p1' as never });
+    const written = await world.db.mutate({
+      request: { caller: SELF_CALLER, requestId: 'left-over', digest: requestDigest('left-over'), result: 'null' },
+      statements: [{ sql: INSERT_TASK_SQL, params: cardParams(cardRow(task, () => true)) as never }],
+    });
+    expect(written.ok).toBe(true);
+    const marks = await world.db.read<{ n: number }>('SELECT count(*) AS n FROM tasks_fts_dirty', []);
+    expect(marks.ok && marks.value[0]?.n).toBe(1);
+
+    await started(world);
+
+    expect(await search(world, 'marigold')).toEqual(['Marigold plan']);
+  });
+});

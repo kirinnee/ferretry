@@ -8,7 +8,7 @@ import should from 'should';
 import { SELF_CALLER, requestDigest } from '@ferretry/kernel/worker-db';
 import type { Instant } from '@ferretry/std';
 import type { Archivable } from '@ferretry/kernel/contract';
-import type { TaskId, WorkLaneId } from '../../../contract/index.ts';
+import type { TaskId } from '../../../contract/index.ts';
 import { SqliteFerretFocus } from '../../../daemon/adapters/store/focus-store.ts';
 import {
   ADVANCE_MARK_SQL,
