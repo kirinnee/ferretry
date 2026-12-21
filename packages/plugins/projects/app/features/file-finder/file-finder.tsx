@@ -16,6 +16,7 @@ import { useState } from 'react';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import { relativeTime } from '../../lib/folders.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
+import { type FerretRow, ferretOpening } from '../../lib/ferrets.ts';
 import { ferretFilePath } from '../../lib/paths.ts';
 import {
   absolutePath,
@@ -46,13 +47,10 @@ export interface FileFinderProps {
   /** The wall clock, for "updated 3m ago". */
   readonly now?: () => number;
   /**
-   * The ferret whose file view a chosen file opens in (the newest one working in this project), with the daemon it is on.
-   * Without one there is no gated view of the folder to open the file in, and a row copies the file's path instead.
+   * The ferrets working in this project, newest first, with the daemon they are on. A chosen file opens in the first one whose
+   * folder contains it (`ferretOpening`); a file none contains has no gated view to open in, and its row copies the path.
    */
-  readonly opensIn?: {
-    readonly daemon: string;
-    readonly ferret: { readonly id: string; readonly name: string };
-  } | null;
+  readonly opensIn?: { readonly daemon: string; readonly ferrets: readonly FerretRow[] } | null;
   readonly onNavigate?: (to: string) => void;
 }
 
@@ -216,7 +214,8 @@ export function FileFinder({
             );
             // With a ferret working here the row OPENS the file in that ferret's file view (its own gated read); a small
             // button beside it still copies the path. Without one, copying the path is all a name can do.
-            return opensIn === null ? (
+            const opening = opensIn === null ? undefined : ferretOpening(project.path, file.path, opensIn.ferrets);
+            return opensIn === null || opening === undefined ? (
               <li key={file.path} className="min-w-0">
                 <button
                   type="button"
@@ -231,10 +230,10 @@ export function FileFinder({
             ) : (
               <li key={file.path} className="flex min-w-0 items-center gap-xs">
                 <RouteLink
-                  to={ferretFilePath(opensIn.daemon, opensIn.ferret.id, file.path)}
+                  to={ferretFilePath(opensIn.daemon, opening.ferret.id, opening.path)}
                   {...(onNavigate === undefined ? {} : { onNavigate })}
                   className={`${rowClass} flex-1 text-fg no-underline`}
-                  aria-label={`Open ${file.path} in the files of ${opensIn.ferret.name}`}
+                  aria-label={`Open ${file.path} in the files of ${opening.ferret.name}`}
                   data-finder-row={file.path}
                   data-finder-opens="ferret"
                 >

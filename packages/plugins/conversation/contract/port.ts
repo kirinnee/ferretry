@@ -15,8 +15,6 @@ import type {
 import type { DraftEdit, DraftEditResult, DraftSlot, DraftSnapshot } from './wire-draft.ts';
 import type { KeepRequest, KeepResult, LinkListing, LinkPreview, LinkQuery } from './wire-link.ts';
 import type {
-  LogPage,
-  LogPageOptions,
   LogSearch,
   LogSearchOptions,
   MessagesTailOptions,
@@ -29,6 +27,7 @@ import type {
   TranscriptPage,
 } from './wire-read.ts';
 import type { WorkRelatedRequest, WorkRelatedResponse, WorkSearchQuery, WorkSearchResponse } from './wire-search.ts';
+import type { ContextEventPage, ContextEventsOptions } from './wire-context-events.ts';
 import type { CompactAtPatch, CompactAtPatchResult, FerretCompactAt } from './wire-compact.ts';
 
 /** Why Conversation refused (the code is the route's `code`; `status` is its HTTP status). */
@@ -86,7 +85,12 @@ export interface ConversationApi extends MailboxApi {
    * record cannot be read (`unreadable`), where the default answers with what it could.
    */
   ownerWords(ferret: FerretId, options?: OwnerWordsOptions): Promise<Result<OwnerWords, ConversationRefusal>>;
-  logPage(ferret: FerretId, options?: LogPageOptions): Promise<Result<LogPage, ConversationRefusal>>;
+  /**
+   * A transcript's events as numbers and short masked names, read forward from a byte a bounded page at a time: what Usage
+   * folds into a ferret's per-turn context numbers. Optional (additive); refuses as `transcriptEvents` does, and with
+   * `unsupported` when the harness offers no transcript bytes.
+   */
+  events?(ferret: FerretId, options?: ContextEventsOptions): Promise<Result<ContextEventPage, ConversationRefusal>>;
   logSearch(
     ferret: FerretId,
     query: string,

@@ -255,3 +255,29 @@ test('an unreadable descendant keeps the whole scratch folder', async () => {
   expect((await w.collector.sweep()).ferrets).toBe(0);
   expect(w.folders.removed).toEqual([]);
 });
+
+test.each(['.fy-remove-owned/f1', 'group/.fy-remove-owned/f1'])(
+  'never plans a candidate inside a Core quarantine component: %s',
+  async relative => {
+    const w = world();
+    const folder = `${ROOT}/${relative}`;
+    w.stopped('f1', folder);
+    w.folders.dir(folder).file(`${folder}/keep`, 5);
+    expect(await w.collector.plan()).toEqual([]);
+    expect(await w.collector.sweep()).toEqual({ ferrets: 0, bytes: 0, failures: 0 });
+    expect(w.folders.removed).toEqual([]);
+  },
+);
+
+test('reclamation refuses a quarantined candidate even if a stale plan hands it over', async () => {
+  const w = world();
+  w.stopped('f1', `${ROOT}/f1`);
+  w.folders.dir(`${ROOT}/f1`).file(`${ROOT}/f1/keep`, 5);
+  const plan = (await w.collector.plan())[0]!;
+  const held = `${ROOT}/.fy-remove-owned/f1`;
+  w.folders.dir(held).file(`${held}/keep`, 5);
+  w.collector.plan = async () => [{ ...plan, directory: held }];
+  expect(await w.collector.sweep()).toEqual({ ferrets: 0, bytes: 0, failures: 1 });
+  expect(w.folders.nodes.has(`${held}/keep`)).toBe(true);
+  expect(w.folders.removed).toEqual([]);
+});

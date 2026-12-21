@@ -17,7 +17,7 @@ import { type TestHost, testHost } from '../../../testing/index.ts';
  * Transcript reads through the real Ferrets + Conversation composition (fix round 4):
  *
  * - a secret used as an OBJECT KEY of a tool input (one with a quote, a backslash and a newline, so its JSON spelling
- *   differs from the secret) is masked on every surface: logs, log-page, log-search and both Warden ports, beside the
+ *   differs from the secret) is masked on every surface: logs, log-search and both Warden ports, beside the
  *   same secret in a nested value and in an array;
  * - a read already opening a transcript when POST /stop arrives cannot leave a descriptor open after stop settles, and
  *   a read begun afterwards opens afresh.
@@ -25,7 +25,7 @@ import { type TestHost, testHost } from '../../../testing/index.ts';
  * CI only (integration tier). Fixture values only; the descriptor test uses a newly created temp file.
  */
 
-const SECRET = 'review-fixture\"\\\nend';
+const SECRET = 'review-fixture"\\\nend';
 
 const real = (id: string) => {
   const found = daemonImplementations.find(implementation => implementation.manifest.id === id);
@@ -175,7 +175,7 @@ const get = async (w: World, route: string, query: Record<string, string> = {}) 
   await w.h.request('GET', `/v1/ferrets/${w.id}/${route}`, { query });
 
 for (const shape of ['nested-object', 'array', 'object-key'] as const) {
-  for (const surface of ['logs', 'log-page', 'log-search', 'warden-log', 'warden-events'] as const) {
+  for (const surface of ['logs', 'log-search', 'warden-log', 'warden-events'] as const) {
     test(`MASK: ${shape} secret stays masked on ${surface}`, async () => {
       const w = await boot();
       try {
@@ -203,12 +203,10 @@ for (const shape of ['nested-object', 'array', 'object-key'] as const) {
           shown =
             surface === 'logs'
               ? response.body
-              : surface === 'log-page'
-                ? response.json<{ log: string }>().log
-                : response
-                    .json<{ matches: { snippet: string }[] }>()
-                    .matches.map(m => m.snippet)
-                    .join('\n');
+              : response
+                  .json<{ matches: { snippet: string }[] }>()
+                  .matches.map(m => m.snippet)
+                  .join('\n');
         }
         expect(shown).toContain(shape === 'object-key' ? 'fixture-key-marker' : 'deploy');
         expect(shown).not.toContain('review-fixture');

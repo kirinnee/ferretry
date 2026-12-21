@@ -61,6 +61,9 @@ export function auditRecord(entry: AuditDraft, at: string): AuditRecord {
 
 const isKept = (event: string): boolean => (AUDIT_KEPT_KINDS as readonly string[]).includes(event);
 
+/** The refusals the daemon itself tells one per secret NAME (a marked secret skipped, or gone, at a terminal open). */
+const PER_NAME_REFUSALS: ReadonlySet<string> = new Set(['every-terminal', 'every-terminal-paused']);
+
 /**
  * Which repeats fold together, or nothing for a record that is never folded (today's `auditFoldKey`). A refusal or a
  * failure folds by who, what, how it ended and the carrier; a successful act of activity folds by who, what, its
@@ -74,7 +77,11 @@ export function auditFoldKey(entry: AuditDraft): string | undefined {
     return JSON.stringify([who, entry.event, entry.subject ?? '', detail]);
   }
   const carrier = typeof entry.detail?.carrier === 'string' ? entry.detail.carrier : '';
-  return `${who}|${entry.event}|${entry.outcome}|${carrier}`;
+  // Two secrets paused in the same window are two records, never one counted twice. ONLY the daemon's own per-name
+  // refusals: a refused CALL also carries an action, and its subject is the caller's to choose, so it must keep folding.
+  const action = typeof entry.detail?.action === 'string' ? entry.detail.action : '';
+  const perName = PER_NAME_REFUSALS.has(action) ? `|${action}|${entry.subject ?? ''}` : '';
+  return `${who}|${entry.event}|${entry.outcome}|${carrier}${perName}`;
 }
 
 /** How many kept records of ONE kind every caller who is not a person at this machine may write per UTC day. */

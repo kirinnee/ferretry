@@ -15,6 +15,11 @@ import {
 } from '../../../../daemon/lib/registry/lineage-store.ts';
 
 const id = (value: string): FerretId => value as FerretId;
+/** A page the way the store answers it: SQL fetched every row, all of them decoded. */
+const whole = (rows: readonly LineageRow[]) => ({
+  ok: true as const,
+  value: { rows, fetched: rows.length, ...(rows.length === 0 ? {} : { last: rows[rows.length - 1]!.id }) },
+});
 const row = (ferret: string, over: Partial<LineageRow> = {}): LineageRow => ({
   id: id(ferret),
   state: 'stopped',
@@ -55,10 +60,10 @@ describe('the lineage store over its sqlite table', () => {
     const written = row('a', { parent: id('lead'), archived: true });
     await store.write([{ row: written }, { row: row('b') }]);
     const page = await store.page(undefined, 10);
-    expect(page.ok && page.value).toEqual([written, row('b')]);
+    expect(page.ok && page.value.rows).toEqual([written, row('b')]);
     await store.write([{ remove: id('a') }]);
     const after = await store.page(undefined, 10);
-    expect(after.ok && after.value.map(each => each.id)).toEqual([id('b')]);
+    expect(after.ok && after.value.rows.map(each => each.id)).toEqual([id('b')]);
   });
 
   test('an archived row keeps what it kept: when, name, the config times and the position, and drops it with the flag', async () => {
@@ -74,11 +79,11 @@ describe('the lineage store over its sqlite table', () => {
     const written = row('a', { archived: true, archive });
     await store.write([{ row: written }]);
     const page = await store.page(undefined, 10);
-    expect(page.ok && page.value).toEqual([written]);
+    expect(page.ok && page.value.rows).toEqual([written]);
     // The bare minimum (no name, no config times, no updatedAt) reads back bare too.
     await store.write([{ row: row('b', { archived: true, archive: { archivedAtMs: 6_000, lastSequence: 0 } }) }]);
     const bare = await store.page('a', 10);
-    expect(bare.ok && bare.value[0]?.archive).toEqual({ archivedAtMs: 6_000, lastSequence: 0 });
+    expect(bare.ok && bare.value.rows[0]?.archive).toEqual({ archivedAtMs: 6_000, lastSequence: 0 });
     // A revive (the flag off) leaves no archive_info row behind.
     await store.write([{ row: row('a') }]);
     expect(db.raw.query('SELECT count(*) AS n FROM archive_info WHERE id = ?').get('a')).toEqual({ n: 0 });
@@ -90,7 +95,9 @@ describe('the lineage store over its sqlite table', () => {
     await store.write([{ row: row('good', { parent: id('lead') }) }, { row: row('bad', { parent: id('x') }) }]);
     db.raw.run("UPDATE lineage SET parent = 'not a ferret id!' WHERE id = 'bad'");
     const page = await store.page(undefined, 10);
-    expect(page.ok && page.value.map(each => each.id)).toEqual([id('good')]);
+    expect(page.ok && page.value.rows.map(each => each.id)).toEqual([id('good')]);
+    // The dropped row still counts as fetched, and the cursor is the last row SQL returned.
+    expect(page.ok && [page.value.fetched, page.value.last]).toEqual([2, 'good']);
     const index = new LineageIndex();
     await loadLineage(store, index);
     expect(index.has(id('bad'))).toBe(false);
@@ -143,10 +150,31 @@ describe('the lineage store over its sqlite table', () => {
 
   test('a feed that does not advance is not drained forever', async () => {
     const stuck = {
-      page: async () => ({ ok: true, value: Array.from({ length: LINEAGE_PAGE }, () => row('same')) }) as never,
+      page: async () => whole(Array.from({ length: LINEAGE_PAGE }, () => row('same'))),
     };
     const loaded = await loadLineage(stuck, new LineageIndex());
     expect(loaded.ok).toBe(true);
+  });
+
+  test('a malformed row that leaves a full page short is skipped with a warning: the load goes on past it, never ends there', async () => {
+    const db = sqliteDb();
+    const store = workerLineageStore(db, () => 0);
+    const total = LINEAGE_PAGE + 100;
+    const at = (n: number) => `f${String(n).padStart(6, '0')}`;
+    for (let n = 0; n < total; n += 500)
+      await store.write(Array.from({ length: Math.min(500, total - n) }, (_, k) => ({ row: row(at(n + k)) })));
+    db.raw.run(`UPDATE lineage SET parent = 'not a ferret id!' WHERE id = '${at(3)}'`);
+    db.pages.length = 0;
+    const warned: string[] = [];
+    const index = new LineageIndex();
+    const loaded = await loadLineage(store, index, { log: { warn: message => void warned.push(message) } });
+    expect(loaded).toEqual({ ok: true, value: total - 1 });
+    expect(index.size()).toBe(total - 1);
+    expect(index.has(id(at(3)))).toBe(false);
+    expect(index.has(id(at(total - 1)))).toBe(true);
+    expect(db.pages).toEqual([LINEAGE_PAGE, 100]);
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain('malformed lineage');
   });
 
   test('a failed page is the caller’s to decide: nothing is loaded and no throw', async () => {
@@ -154,6 +182,76 @@ describe('the lineage store over its sqlite table', () => {
     const index = new LineageIndex();
     expect((await loadLineage(down, index)).ok).toBe(false);
     expect(index.size()).toBe(0);
+  });
+
+  test('oversized pages shrink at the same cursor and retain the smaller size for later pages', async () => {
+    const rows = Array.from({ length: 1_101 }, (_, at) => row(`f${String(at).padStart(6, '0')}`));
+    const calls: [string | undefined, number][] = [];
+    const store = {
+      page: async (after: string | undefined, limit: number) => {
+        calls.push([after, limit]);
+        const max = after === undefined ? 500 : 100;
+        return limit > max
+          ? { ok: false as const, error: { kind: 'too-large' as const, bytes: 300_000, cap: 262_144 } }
+          : whole(rows.filter(row => after === undefined || row.id > after).slice(0, limit));
+      },
+    };
+    const index = new LineageIndex();
+    expect(await loadLineage(store, index)).toEqual({ ok: true, value: rows.length });
+    expect(index.size()).toBe(rows.length);
+    expect(calls.slice(0, 6)).toEqual([
+      [undefined, 1_000],
+      [undefined, 500],
+      ['f000499', 500],
+      ['f000499', 250],
+      ['f000499', 125],
+      ['f000499', 62],
+    ]);
+    expect(calls.slice(6).every(([, limit]) => limit === 62)).toBe(true);
+  });
+
+  test('an oversized 50-row page follows the existing failure path with a bounded retry count', async () => {
+    const failure = { ok: false as const, error: { kind: 'too-large' as const, bytes: 300_000, cap: 262_144 } };
+    const sizes: number[] = [];
+    const index = new LineageIndex();
+    expect(
+      await loadLineage(
+        {
+          page: async (_after, limit) => {
+            sizes.push(limit);
+            return failure;
+          },
+        },
+        index,
+      ),
+    ).toEqual(failure);
+    expect(sizes).toEqual([1_000, 500, 250, 125, 62, 50]);
+    expect(index.size()).toBe(0);
+  });
+
+  test('a page can become oversized after its database upgrade finishes', async () => {
+    let calls = 0;
+    const sleeps: number[] = [];
+    const index = new LineageIndex();
+    const store = {
+      page: async (_after: string | undefined, limit: number) => {
+        calls++;
+        if (calls === 1) return { ok: false as const, error: { kind: 'upgrading' as const } };
+        if (limit > 500)
+          return { ok: false as const, error: { kind: 'too-large' as const, bytes: 300_000, cap: 262_144 } };
+        return whole([row('kept', { archived: true })]);
+      },
+    };
+    expect(
+      await loadLineage(store, index, {
+        sleep: async ms => {
+          sleeps.push(ms);
+        },
+      }),
+    ).toEqual({ ok: true, value: 1 });
+    expect(index.isArchived(id('kept'))).toBe(true);
+    expect(sleeps).toEqual([500]);
+    expect(calls).toBe(3);
   });
 });
 
@@ -180,10 +278,7 @@ describe('a store that cannot answer', () => {
       page: async () => {
         const first = served;
         served += LINEAGE_PAGE;
-        return {
-          ok: true,
-          value: Array.from({ length: LINEAGE_PAGE }, (_, at) => row(`f${String(first + at).padStart(8, '0')}`)),
-        } as never;
+        return whole(Array.from({ length: LINEAGE_PAGE }, (_, at) => row(`f${String(first + at).padStart(8, '0')}`)));
       },
     };
     const loaded = await loadLineage(store, new LineageIndex(), { maxPages: 2 });
@@ -198,7 +293,7 @@ describe('a store that cannot answer', () => {
         asked: () => asked,
         page: async () => {
           asked += 1;
-          return (asked <= answers ? upgrading : { ok: true, value: rows }) as never;
+          return (asked <= answers ? upgrading : whole(rows)) as never;
         },
       };
     };
@@ -405,7 +500,7 @@ describe('the purge on the lineage store (CORE-20)', () => {
       { id: 'half', archived: 2 },
     ]);
     const page = await store.page(undefined, 10);
-    expect(page.ok && page.value).toEqual([
+    expect(page.ok && page.value.rows).toEqual([
       row('done', { archived: true, purge: 'done' }),
       row('half', { archived: true, purge: 'started' }),
     ]);
@@ -480,7 +575,7 @@ describe('what an archive keeps (archive_info, CORE-20b): the lineage database i
     const written = row('a', { archived: true, archive: kept });
     await store.write([{ row: written }, { row: row('b') }]);
     const page = await store.page(undefined, 10);
-    expect(page.ok && page.value).toEqual([written, row('b')]);
+    expect(page.ok && page.value.rows).toEqual([written, row('b')]);
     expect(db.pages).toHaveLength(1);
   });
 

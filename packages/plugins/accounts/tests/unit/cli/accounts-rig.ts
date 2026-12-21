@@ -114,6 +114,15 @@ class FakeAccountGateway implements IAccountGateway {
   async renameAccount(id: string, to: string): Promise<AccountSummary> {
     return await this.#go('renameAccount', [id, to], () => account({ id: to }));
   }
+  async generatePassword(id: string, body: Parameters<IAccountGateway['generatePassword']>[1]) {
+    return await this.#go('generatePassword', [id, body], () => ({
+      account: id,
+      style: body.style,
+      length: body.style === 'pin' ? 6 : 24,
+      ruleApplied: body.rules !== undefined || body.maxlength !== undefined,
+      keptOld: true,
+    }));
+  }
   async removeAccount(id: string) {
     return await this.#go('removeAccount', [id], () => ({ id, removed: true as const }));
   }

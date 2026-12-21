@@ -7,6 +7,7 @@ import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import {
   CardActionRequestSchema,
+  linkedUnder,
   type PrLink,
   type Task,
   type TaskId,
@@ -14,10 +15,10 @@ import {
   workSpecOf,
 } from '../../../contract/index.ts';
 import { BoardService } from '../../../daemon/lib/board/index.ts';
-import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
+import { KeyedSerial } from '../../../daemon/lib/projects/index.ts';
 import { StackKeeper } from '../../../daemon/lib/work/stack-keeper.ts';
 import { INTEGRATION_BRANCH, STACK_ROW_NOTE } from '../../../daemon/lib/work/stack.ts';
-import { FakeLanes, MACHINE, world } from '../../support/board.ts';
+import { MACHINE, world } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { workTask } from '../../support/work.ts';
 
@@ -67,7 +68,6 @@ const open = async () => {
   const service = new BoardService(
     world({
       store: rig.store as never,
-      lanes: new FakeLanes(),
       serial: new KeyedSerial(),
       stack: { reconcile: async (id, board) => await keeper?.reconcile(id, board) },
     }),
@@ -75,34 +75,51 @@ const open = async () => {
   const kept = new StackKeeper({
     store: rig.store,
     machineId: () => MACHINE,
-    act: async (id, request, requestId) => await service.act(id, request, { kind: 'daemon' }, undefined, requestId),
+    act: async (id, request, requestId) => await service.act(id, request, { kind: 'daemon' }, requestId),
     diagnostics: { warn: message => warnings.push(message) },
   });
   keeper = kept;
   const seed = async (task: Task) => await rig.store.write(task.id as TaskId, async () => ({ task, result: null }));
-  /** What a spec save does: stores the new spec text and brings the stack in line. */
+  /**
+   * What a spec save does: stores the new spec text and brings the stack in line. The task's PRs stay the ones of the spec that
+   * stands (these stories are about the stack, not about a superseded spec), so they are linked under the new version.
+   */
   const saveSpec = async (id: string, repos: string, version: number) => {
     await rig.store.write(id as TaskId, async current => {
       const task = current as Task;
+      const work = { ...(task.work as NonNullable<Task['work']>), spec: spec(repos, version) };
       return {
-        task: { ...task, work: { ...(task.work as NonNullable<Task['work']>), spec: spec(repos, version) } },
+        task: {
+          ...task,
+          work,
+          links: { ...task.links, prs: task.links.prs.map(link => ({ ...link, ...linkedUnder(work) })) },
+        },
         result: null,
       };
     });
     return await kept.reconcile(id as TaskId);
   };
-  /** What the watcher does when a PR merges. */
+  /** What the watcher does when a PR merges: the link is made under the spec version that stands. */
   const merge = async (id: string, number: number, refs: Refs = {}) => {
     await rig.store.write(id as TaskId, async current => {
       const task = current as Task;
-      return { task: { ...task, links: { ...task.links, prs: [pr(number, 'merged', refs)] } }, result: null };
+      return {
+        task: {
+          ...task,
+          links: { ...task.links, prs: [{ ...pr(number, 'merged', refs), ...linkedUnder(task.work) }] },
+        },
+        result: null,
+      };
     });
   };
   /** What the watcher does when a PR is retargeted or moved: the open PR now says these branches. */
   const repoint = async (id: string, number: number, refs: Refs) => {
     await rig.store.write(id as TaskId, async current => {
       const task = current as Task;
-      return { task: { ...task, links: { ...task.links, prs: [pr(number, 'open', refs)] } }, result: null };
+      return {
+        task: { ...task, links: { ...task.links, prs: [{ ...pr(number, 'open', refs), ...linkedUnder(task.work) }] } },
+        result: null,
+      };
     });
   };
   /** What the lead does when the build passes: the `builtAt` milestone. */

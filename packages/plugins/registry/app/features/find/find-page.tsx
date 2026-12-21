@@ -28,6 +28,7 @@ import type { FindAddress } from '../../lib/find-address.ts';
 import type { RegistryClient } from '../../lib/registry-client.ts';
 import { exportRegistry } from '../registries/registries-api.ts';
 import type { InstallHost } from '../registries/install-from-file-sheet.tsx';
+import { PublicInstallSheet, type PublicInstallStart } from '../registries/public-install-sheet.tsx';
 import { type InstallMachine, SharedItemSheet } from '../shared/shared-item-sheet.tsx';
 import { readFindOpening } from './find-api.ts';
 import { LIVE_TIMEOUT_MS, type LiveTarget, mergeFind, mergeLists } from './find-live.ts';
@@ -35,6 +36,7 @@ import {
   nothingToOpen,
   type Opening,
   openOwnItem,
+  openPublicFindItem,
   openSharedItem,
   type OwnRegistryExport,
   type SharedPort,
@@ -120,6 +122,7 @@ export function FindPage({
   const sent = useRef(filter.q);
   const [opening, setOpening] = useState<string | null>(null);
   const [sentence, setSentence] = useState<string | null>(null);
+  const [publicStart, setPublicStart] = useState<PublicInstallStart | null | undefined>(undefined);
   const [shown, setShown] = useState<{
     readonly opening: Extract<Opening, { kind: 'sheet' }>;
   } | null>(null);
@@ -159,7 +162,10 @@ export function FindPage({
     () => mergeFind(find.rows, find.next !== undefined, live.rows, filter),
     [find.rows, find.next, live.rows, filter],
   );
-  const rows = useMemo(() => merged.map(entry => findRow(entry.item)), [merged]);
+  const rows = useMemo(
+    () => merged.map(entry => findRow(entry.item, live.settled ? entry.phone : undefined)),
+    [merged, live.settled],
+  );
   const targets = useMemo(
     () =>
       new Map<string, LiveTarget>(
@@ -188,7 +194,9 @@ export function FindPage({
       // A registry this browser joined, read over that membership: the machine is not asked about it.
       const joined = targets.get(item.id);
       if (joined !== undefined) return await openSharedItem(members, joined);
-      const target = await readFindOpening(client, item.id);
+      const opened = await readFindOpening(client, item.id);
+      const target = opened.open;
+      if (target?.sheet === 'public-item') return openPublicFindItem(opened);
       if (target?.sheet !== 'shared-item') return nothingToOpen();
       // This machine's own registry: the owner's way in, with every gate the file path has. No membership is needed.
       if (item.list.type === 'yours')
@@ -209,6 +217,8 @@ export function FindPage({
     try {
       const result = await (open ?? defaultOpen)(item);
       if (result.kind === 'sheet') setShown({ opening: result });
+      else if (result.kind === 'public' && machines[0] !== undefined) setPublicStart(result.start);
+      else if (result.kind === 'public') setSentence('Choose a machine before opening a public review.');
       else setSentence(result.sentence);
     } catch {
       // A route the machine does not have, or an answer this screen cannot read: one line, never a guess.
@@ -266,8 +276,18 @@ export function FindPage({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-find="">
       <div className={`min-h-0 flex-1 overflow-y-auto overscroll-y-contain scroll-thin py-4 ${GUTTER_CLASS}`}>
         <div className={`${COLUMN_CLASS} flex min-w-0 flex-col gap-md`}>
-          <header className="flex min-w-0 flex-col gap-1">
+          <header className="flex min-w-0 flex-wrap items-center justify-between gap-xs">
             <h1 className="m-0 text-lg font-semibold text-fg">{FIND_TITLE}</h1>
+            <Button
+              type="button"
+              variant="outline"
+              className="min-h-11"
+              disabled={machines.length === 0}
+              onClick={() => setPublicStart(null)}
+              data-find-open-address=""
+            >
+              Open an address…
+            </Button>
           </header>
 
           <search className="flex min-w-0 flex-col gap-xs">
@@ -491,6 +511,14 @@ export function FindPage({
           machines={machines}
           {...(installHost === undefined ? {} : { installHost })}
           onClose={() => setShown(null)}
+        />
+      )}
+      {publicStart === undefined || machines[0] === undefined ? null : (
+        <PublicInstallSheet
+          connection={machines[0].connection}
+          {...(installHost === undefined ? {} : { host: installHost })}
+          {...(publicStart === null ? {} : { initial: publicStart })}
+          onClose={() => setPublicStart(undefined)}
         />
       )}
     </div>

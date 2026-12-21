@@ -27,6 +27,36 @@ const request = {
   expectedHead: initial.initialHead,
   expectedIdentity: { recordId: 'own', branchRef: 'refs/heads/feature', checkout: '1:2', head: initial.initialHead },
 };
+
+test('overlapping purge requests share one native walk until it completes', async () => {
+  const w = world();
+  await w.guard.trash(request);
+  w.setNow(new Date(Date.parse(at) + WORKTREE_TRASH_KEEP_MS).toISOString());
+  let entered!: () => void, release!: () => void;
+  const started = new Promise<void>(resolve => {
+    entered = resolve;
+  });
+  const paused = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  let walks = 0;
+  const purge = w.deps.disk.purge;
+  w.deps.disk.purge = async (...args) => {
+    walks++;
+    entered();
+    await paused;
+    await purge(...args);
+  };
+  const first = w.guard.purge();
+  await started;
+  const second = w.guard.purge();
+  release();
+  await Promise.all([first, second]);
+  expect(second).toBe(first);
+  expect(walks).toBe(1);
+  await w.guard.purge();
+  expect(walks).toBe(1);
+});
 function world() {
   let state: ManagedWorktreeRegistryState = { worktrees: [{ ...initial }], intents: [] };
   let now = at;

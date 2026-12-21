@@ -54,6 +54,16 @@ export function accountVerbs(
       { command: 'edit', args: ['id'], values: ['label', 'username'], switches: ['no-username', 'password'] },
       async (read, c) => c.accounts.edit(arg(read, 0), bag(read)),
     ),
+    'account password generate': verb(
+      {
+        command: 'generate',
+        args: ['id'],
+        values: ['length', 'separator', 'maxlength', 'rules'],
+        ...YES,
+        switches: ['words', 'pin', 'yes'],
+      },
+      async (read, c) => c.accounts.generate(arg(read, 0), bag(read)),
+    ),
     'account rename': verb({ command: 'rename', args: ['id', 'new-id'] }, async (read, c) =>
       c.accounts.rename(arg(read, 0), arg(read, 1)),
     ),

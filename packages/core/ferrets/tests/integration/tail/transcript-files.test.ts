@@ -166,6 +166,19 @@ describe('transcript files on disk', () => {
     expect(fine).toMatchObject({ ok: true, value: { identity: '0:0', size: 5 } });
   });
 
+  test('a FIFO planted at the path is refused at once: the open never waits for a writer', async () => {
+    const dir = await folder();
+    const file = join(dir, 'opencode.db');
+    const made = Bun.spawnSync(['mkfifo', file]);
+    expect(made.exitCode).toBe(0);
+    const files = nodeTranscriptFiles({ roots: [dir] });
+    const verdict = await Promise.race([
+      files.read(file, Number.MAX_SAFE_INTEGER, 0),
+      new Promise<'hung'>(resolve => setTimeout(() => resolve('hung'), 2_000)),
+    ]);
+    expect(verdict).toEqual({ ok: false, error: 'unreadable' });
+  });
+
   test('watch wakes when the file changes, and stops when cancelled', async () => {
     const dir = await folder();
     const file = join(dir, 'a.jsonl');

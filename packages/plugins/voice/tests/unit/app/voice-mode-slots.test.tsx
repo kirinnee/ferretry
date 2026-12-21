@@ -83,8 +83,10 @@ describe('the voice-mode panel slots', () => {
     await interact(() => r.store.start('f1', 'desk'));
     await interact(() => r.listeners().onOpen?.());
     expect(r.store.get('f1').active).toBe(true);
-    // The composer, and nothing else: no panel, no section.
-    expect(mounted.container.innerHTML).toBe('<i></i>');
+    // The composer and the empty, zero-height place a not-sent chip would appear in: no panel, no section.
+    expect(mounted.container.innerHTML).toBe(
+      '<div aria-live="polite" class="fy-voice-chips" data-voice-chips=""></div><i></i>',
+    );
   });
 
   test('banner and notices draw what is registered, in that order and beside the composer, with the stream', async () => {
@@ -112,7 +114,7 @@ describe('the voice-mode panel slots', () => {
     await interact(() => r.store.start('f1', 'desk'));
     await interact(() => r.listeners().onOpen?.());
     const order = [...mounted.container.children].map(child => child.getAttribute('data-fake-slot') ?? child.tagName);
-    expect(order).toEqual(['banner', 'below', 'I']);
+    expect(order).toEqual(['banner', 'below', 'DIV', 'I']);
     expect(mounted.container.querySelector('[data-fake-slot="below"]')?.textContent).toBe('below f1');
     const last = seen.at(-1);
     expect(last?.machine).toBe('desk');

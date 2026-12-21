@@ -58,6 +58,8 @@ export type SettingsCopyRequest = z.infer<typeof SettingsCopyRequestSchema>;
 /** What a machine holds for one project until its owner applies or discards it. */
 export const SettingsProposalSchema = z.strictObject({
   from: SettingsCopyRequestSchema.shape.from,
+  /** This proposal's own id: a newer proposal gets another, even in the same millisecond. Apply and Discard name it. */
+  revision: z.uuid(),
   receivedAt: InstantSchema,
   files: SettingsCopyRequestSchema.shape.files,
 });

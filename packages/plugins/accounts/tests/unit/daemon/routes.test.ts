@@ -62,11 +62,45 @@ describe('the account routes through the kernel', () => {
       ['POST', '/v1/accounts/GITHUB/sign-ins'],
       ['POST', '/v1/accounts/GITHUB/factors'],
       ['DELETE', '/v1/accounts/GITHUB'],
+      ['POST', '/v1/accounts/GITHUB/password/generate'],
     ] as const) {
       const refused = await h.request(method, path, { body: 'not json at all', as: ferret('F1') });
       should(refused.status).equal(403);
     }
     should(h.state('accounts').files.size).equal(0);
+  });
+
+  it('W4-1a should make a password for the owner, answer only its length, keep the old in history, and refuse a ferret', async () => {
+    const h = await host();
+    await h.request('PUT', '/v1/accounts/GITHUB', { body: { label: 'GitHub', password: 'the-old-one-UNIQUE' } });
+    const refused = await h.request('POST', '/v1/accounts/GITHUB/password/generate', {
+      body: { style: 'random' },
+      as: ferret('F1'),
+    });
+    should(refused.status).equal(403);
+    const made = await h.request('POST', '/v1/accounts/GITHUB/password/generate', {
+      body: { style: 'words', separator: '.' },
+    });
+    should(made.status).equal(200);
+    const answer = made.json<{ length: number; style: string; keptOld: boolean }>();
+    should(answer).have.properties({ style: 'words', keptOld: true });
+    should(Object.keys(answer).sort()).eql(['account', 'keptOld', 'length', 'ruleApplied', 'style']);
+    const listed = await h.request('GET', '/v1/accounts');
+    should(listed.json<{ accounts: { history?: { kept: number } }[] }>().accounts[0]?.history?.kept).equal(1);
+    const view = await h.request('GET', '/v1/accounts/GITHUB/history');
+    should(view.status).equal(200);
+    should(view.json<{ passwords: unknown[]; uses: unknown[] }>()).have.properties({ uses: [] });
+    should((await h.request('GET', '/v1/accounts/GITHUB/history', { as: ferret('F1') })).status).equal(403);
+    should((await h.request('GET', '/v1/accounts/NOPE/history')).status).equal(404);
+    should(
+      (
+        await h.request('POST', '/v1/accounts/GITHUB/password/generate', {
+          body: { style: 'pin', rules: 'allowed: lower' },
+        })
+      ).status,
+    ).equal(409);
+    for (const text of [made.json(), listed.json(), view.json()])
+      should(JSON.stringify(text)).not.containEql('the-old-one-UNIQUE');
   });
 
   it('S78 S134 I126 should list which fields exist and never a value, and say ready', async () => {
@@ -354,12 +388,8 @@ describe('the account routes through the kernel', () => {
     should(seed.status).equal(409);
     should(seed.json<{ code: string }>().code).equal('passkey_required');
     should((await h.request('GET', '/v1/accounts/look-alike')).json()).match({ v: 1, groups: [] });
-    // The secure-copy tools are built (a ferret with no copies is told so), and so are the two asking tools.
+    // The secure-copy tools are built (a ferret with no copies is told so), and so is the asking tool.
     should(await h.tool('secure_list', {}, { as: ferret('F1') })).match({ text: 'This session holds no copies.' });
-    should(await h.tool('signin_plan', {}, { as: ferret('F1') })).match({
-      isError: true,
-      text: 'the plan is not usable: Invalid input: expected array, received undefined',
-    });
   });
 
   it('S99 should add, relabel and remove a 2FA key with no value and no passkey', async () => {

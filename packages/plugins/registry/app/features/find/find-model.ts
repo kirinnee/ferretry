@@ -151,12 +151,17 @@ const LIST_TYPE_WORD: Readonly<Record<RegistryFindListType, string>> = {
 
 const listTypeWord = (type: RegistryFindListType): string => LIST_TYPE_WORD[type];
 
-export function findRow(item: RegistryFindItem): FindRow {
+/** The one sentence on a list shown from this device's saved copy (the quiet line adds how old the copy is). */
+export const PHONE_COPY_NOTE = 'From the copies on this device';
+const NOT_SAVED_BADGE = 'Not saved on this device';
+
+export function findRow(item: RegistryFindItem, phone?: 'saved' | 'list-only'): FindRow {
   // Signed is the normal case and stays in the item's sheet; Update is what the button says. Only what is unusual is a badge.
   const badges: string[] = [];
   if (!item.signed) badges.push(NOT_SIGNED_BADGE);
   if (item.screens) badges.push(SCREENS_BADGE);
   if (item.installed) badges.push(DOWNLOADED_BADGE);
+  if (phone === 'list-only') badges.push(NOT_SAVED_BADGE);
   const held = item.list.type === 'public' ? '' : ` (${listTypeWord(item.list.type)})`;
   return {
     id: item.id,
@@ -193,7 +198,13 @@ export function listLines(lists: readonly RegistryFindList[], nowMs: number): re
   for (const list of lists) {
     if (list.state === 'ready') {
       // A list may say something even when it is current ("Only the first 5,000 items"): shown as the list gave it.
-      if (list.note !== undefined) lines.push(`${list.name}: ${list.note}`);
+      if (list.note === PHONE_COPY_NOTE)
+        lines.push(
+          list.readAt === undefined
+            ? `${list.name}: ${PHONE_COPY_NOTE}.`
+            : `${list.name}: ${PHONE_COPY_NOTE}, checked ${relativeWords(list.readAt, nowMs)}.`,
+        );
+      else if (list.note !== undefined) lines.push(`${list.name}: ${list.note}`);
       continue;
     }
     const read = list.readAt === undefined ? undefined : relativeWords(list.readAt, nowMs);

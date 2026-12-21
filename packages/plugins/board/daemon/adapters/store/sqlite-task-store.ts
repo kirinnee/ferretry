@@ -9,8 +9,7 @@
  *   Each events read is one `page` (256 KiB): over it the read is split by card, then the window halves; a card that
  *   still does not fit is quarantined for that read instead of failing the board.
  * - **One task write = ONE mutation**: the card row guarded on `version` (`expectChanges: 1`), one row per NEW history
- *   entry (a move is one), the link rows only when they changed, a `changes` mark, the request row and the effects the
- *   write causes (the outbox) — committed together or not at all. A write that lost a race is `version-conflict`.
+ *   entry (a move is one), the link rows only when they changed, a `changes` mark, and the request row — committed together or not at all. A write that lost a race is `version-conflict`.
  * - **Exactly once** (PLAN §4): a write that carries a {@link WriteStamp} whose caller, id and digest were already
  *   answered returns BEFORE `decide` runs, so a retry repeats no hook and no side effect. Another digest under the
  *   same id is refused. A create's stamp covers the id allocation too: the probe comes first, then the counter and the
@@ -24,7 +23,6 @@
  */
 import {
   type BoardProjectId,
-  type LaneCategory,
   type BoardQuarantinedTask,
   CardEventSchema,
   type CardStage,
@@ -46,6 +44,7 @@ import {
   type BoardEventsPage,
   type BoardScope,
   type BoardSnapshot,
+  type WorkAtOptions,
   type BoardStore,
   BoardUnavailableError,
   type BoardWrite,
@@ -53,13 +52,12 @@ import {
   type ClosedCountScope,
   type LanePageCursor,
   type LaneRef,
-  type LeasedBoardEffect,
   type TaskPage,
   type WriteGuard,
   type WriteOptions,
   type WriteStamp,
 } from '../../lib/board/index.ts';
-import type { SerialRun } from '../../lib/lanes/serial.ts';
+import type { SerialRun } from '../../lib/projects/serial.ts';
 import {
   CARD_COLUMNS,
   type CardRow,
@@ -72,23 +70,16 @@ import {
 } from './card-rows.ts';
 import { COLUMN_LIST, INSERT_TASK_SQL } from './board-db-sql.ts';
 import { gatherRows } from './gather-rows.ts';
-import { readDropped, readSnoozed } from './snoozed-lanes.ts';
 import { requireRowBudget } from './row-budget.ts';
 import { SPEC_COLUMNS, type SpecText, specStatements, withSpecText } from './work-rows.ts';
+import { type Window, windowSql } from './card-window.ts';
+import { TopicWake } from './topic-wake.ts';
 import { workHeldBy } from './work-held.ts';
 import { workAtSql } from './work-at.ts';
 import { readWorkAt } from '../../lib/work/work-at.ts';
 import { WorkTree } from './work-tree.ts';
 import { MAX_COUNTER, type TaskWriteHost, writeTask } from './task-write.ts';
-import {
-  counterStatement,
-  eventStatement,
-  linkStatements,
-  outboxOf,
-  self,
-  staleError,
-  stampOf,
-} from './write-parts.ts';
+import { counterStatement, eventStatement, linkStatements, self, staleError, stampOf } from './write-parts.ts';
 
 /** A stored card that does not parse: refused a write, and said so on a read (never served, never replaced). */
 class CardQuarantinedError extends BoardUnavailableError {}
@@ -104,18 +95,12 @@ const MAX_EVENTS_PAGE = 100;
 /** The newest events of any kind a task read carries beside its structural ones, by default. */
 const DEFAULT_TAIL = 5;
 
-/** What a task read takes of a card's history. */
-export interface Window {
-  /** The newest this many structural (non-bulk) events. */
-  readonly structural: number;
-  /** The newest this many events of any kind. */
-  readonly tail: number;
-}
-
 /** A scan of the open set: the structural events the derivations walk and the newest few. */
 const OPEN_WINDOW: Window = { structural: 60, tail: DEFAULT_TAIL };
 /** A scan of every card (closed ones included): the same structural events, and only the newest one besides. */
 const ALL_WINDOW: Window = { structural: 60, tail: 1 };
+
+export type { Window };
 
 interface StoredCard extends CardRow {
   readonly version: number;
@@ -173,37 +158,17 @@ export const cardsByIdSql = (count: number): string => `${SELECT_CARD} WHERE id 
 export const archivedAmongSql = (count: number): string =>
   `SELECT id FROM tasks WHERE id IN (${marks(count)}) AND archived_at IS NOT NULL`;
 
-/**
- * The events of these cards that a window takes, in one statement: per card, its newest `structural` structural events
- * and its newest `tail` events of any kind (each a bounded index read), joined with `UNION ALL`.
- */
-const windowSql = (count: number, window: Window): string =>
-  Array.from({ length: count }, () =>
-    [
-      ...(window.structural > 0
-        ? [
-            `SELECT * FROM (SELECT card_id, seq, data FROM card_events WHERE card_id = ? AND bulk = 0 ORDER BY seq DESC LIMIT ${window.structural})`,
-          ]
-        : []),
-      ...(window.tail > 0
-        ? [
-            `SELECT * FROM (SELECT card_id, seq, data FROM card_events WHERE card_id = ? ORDER BY seq DESC LIMIT ${window.tail})`,
-          ]
-        : []),
-    ].join(' UNION ALL '),
-  ).join(' UNION ALL ');
-
 /** What the store needs besides the database. */
 export interface SqliteTaskStoreOptions {
   readonly db: BoardDb;
   readonly serial: SerialRun;
   readonly diagnostics: BoardDiagnostics;
-  /** The category of the lane a task sits in, or `undefined` when its board has no lanes this build knows. */
-  readonly categoryOf: (task: Task) => Promise<LaneCategory | undefined>;
   /** This daemon's id: a ref to another machine's card is not a row this store can look up. */
   readonly machineId: () => string | undefined;
   /** The time a restarted archive is stamped with (the kernel clock). */
   readonly now: () => string;
+  /** A write changed what makes a card run on a topic: that topic's ask id, before and after (`topic-wake.ts`); called AFTER the write committed. */
+  readonly attached?: (topicAskId: string) => Promise<void>;
 }
 
 interface Loaded {
@@ -215,6 +180,8 @@ interface Loaded {
 export class SqliteTaskStore implements BoardStore {
   /** The tree rules of a write: depth, and the tasks below a moved topic or parent (`work-tree.ts`). */
   private readonly tree: WorkTree;
+  /** Which topics a write may have put to work (`topic-wake.ts`). */
+  private readonly topicWake: TopicWake;
 
   constructor(private readonly options: SqliteTaskStoreOptions) {
     this.tree = new WorkTree(
@@ -222,16 +189,24 @@ export class SqliteTaskStore implements BoardStore {
       task => (task.parent !== null && this.local(task.parent.machineId) ? task.parent.id : undefined),
       options.now,
     );
+    this.topicWake = new TopicWake({
+      attached: options.attached,
+      diagnostics: options.diagnostics,
+      machineId: options.machineId,
+      tree: this.tree,
+      many: async ids => await this.many(ids),
+      get: async id => await this.get(id),
+    });
     this.writing = {
       db: options.db,
       serial: options.serial,
       local: this.local,
       tree: this.tree,
-      categoryOf: options.categoryOf,
       load: id => this.load(id, DEFAULT_TAIL),
       nextOf: prefix => this.nextOf(prefix),
-      cardStatements: (task, loaded, category) => this.cardStatements(task, loaded, category),
+      cardStatements: (task, loaded) => this.cardStatements(task, loaded),
       unwrap: result => this.unwrap(result),
+      wrote: async (task, before) => await this.topicWake.written(task, before),
     };
   }
 
@@ -278,11 +253,10 @@ export class SqliteTaskStore implements BoardStore {
       // The card's facts are folded from its history here, in the same transaction that stores the history.
       const parsed = CardSchema.parse(decision.task);
       const task: Task = { ...parsed, facts: factsFromHistory(parsed.history) };
-      const category = await this.options.categoryOf(task);
       const request = stamp === undefined ? self(`create:${id}`) : stampOf(stamp, { id, version: 1 });
       const own = [
         counterStatement(prefix, next),
-        ...this.cardStatements(task, undefined, category),
+        ...this.cardStatements(task, undefined),
         ...specStatements(task, undefined),
       ];
       const tree = this.tree.statements(task, undefined, own.length);
@@ -295,10 +269,10 @@ export class SqliteTaskStore implements BoardStore {
           ...linkStatements(id, linkRows(task, this.local)).slice(1),
         ],
         changes: [{ entity: 'card', id, tombstone: false }],
-        outbox: outboxOf(decision.effects),
       });
       await this.tree.refuse(sent, task, tree.depthAt);
       if (this.unwrap(sent).replayed) throw staleError();
+      await this.topicWake.written(task, undefined);
       return { id, replayed: false, result: decision.result };
     });
   }
@@ -433,32 +407,9 @@ export class SqliteTaskStore implements BoardStore {
     });
   }
 
-  // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  // the outbox: effects written with a change, leased to a drainer
-  // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-  async claimEffects(limit: number, leaseMs: number): Promise<readonly LeasedBoardEffect[]> {
-    const claimed = this.unwrap(await this.db.claim(limit, leaseMs));
-    return claimed.effects.map(effect => ({
-      effectId: effect.effectId,
-      kind: effect.kind,
-      payload: JSON.parse(effect.payload) as unknown,
-      token: effect.attempts,
-    }));
-  }
-
-  async completeEffect(effect: LeasedBoardEffect): Promise<void> {
-    const done = await this.db.complete(effect.effectId, effect.token);
-    // `lease-lost`: another holder took the effect; whichever finishes it, the receiver dedupes on the effect id.
-    if (!done.ok && done.error.kind !== 'lease-lost') this.unwrap(done);
-  }
-
-  async releaseEffect(effect: LeasedBoardEffect, retryAtMs: number): Promise<{ readonly dead: boolean }> {
-    const released = await this.db.release(effect.effectId, effect.token, retryAtMs);
-    if (released.ok) return { dead: released.value.dead };
-    // `lease-lost`: another holder has it now; it is theirs to retry or to kill.
-    if (released.error.kind !== 'lease-lost') this.unwrap(released);
-    return { dead: false };
+  /** A watch that starts on a stored card keeps its topic too, whatever lane the card is in. */
+  async wakeTopicOf(id: TaskId): Promise<void> {
+    await this.topicWake.ofCard(id);
   }
 
   // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -558,15 +509,36 @@ export class SqliteTaskStore implements BoardStore {
   }
 
   /** The Work tasks standing at these stages (see `work-at.ts`). */
-  async workAt(stages: readonly CardStage[]): Promise<readonly Task[]> {
+  async workAt(stages: readonly CardStage[], options?: WorkAtOptions): Promise<readonly Task[]> {
     if (stages.length === 0) return [];
-    return await readWorkAt({
-      rows: async (after, limit) => {
-        const read = await this.db.read<StoredCard>(workAtSql(stages.length, limit), [...stages, after]);
-        return !read.ok && read.error.kind === 'too-large' ? 'too-large' : this.unwrap(read);
+    return await readWorkAt(
+      {
+        rows: async (after, limit) => {
+          const read = await this.db.read<StoredCard>(workAtSql(stages.length, limit), [...stages, after]);
+          return !read.ok && read.error.kind === 'too-large' ? 'too-large' : this.unwrap(read);
+        },
+        join: async rows => await this.joinRows(rows, OPEN_WINDOW),
       },
-      join: async rows => (await this.joinRows(rows, OPEN_WINDOW)).tasks,
-    });
+      options,
+    );
+  }
+
+  /** Every Work task that holds an OPEN dispatcher intent or a record of a launched helper, dropped and archived ones included (the reconciler's read). */
+  async openIntents(): Promise<readonly Task[]> {
+    return await readWorkAt(
+      {
+        rows: async (after, limit) => {
+          const read = await this.db.read<StoredCard>(
+            `${SELECT_CARD} INDEXED BY tasks_intent WHERE intent = 1 AND idk > ? ORDER BY idk LIMIT ${limit}`,
+            [after],
+          );
+          return !read.ok && read.error.kind === 'too-large' ? 'too-large' : this.unwrap(read);
+        },
+        join: async rows => await this.joinRows(rows, OPEN_WINDOW),
+      },
+      // An intent on a row that cannot be read whole is never skipped: it may owe an effect, so the whole read refuses.
+      { requireWhole: true },
+    );
   }
 
   /** One Work task per live ferret per project it holds Work in, whatever became of it (see `work-held.ts`). */
@@ -597,9 +569,6 @@ export class SqliteTaskStore implements BoardStore {
     const rows = this.unwrap(await this.db.page<{ lane: string; n: number }>(LANE_COUNTS_SQL, [project]));
     return Object.fromEntries(rows.map(row => [row.lane, row.n]));
   }
-
-  snoozedCounts = async (project: BoardProjectId, now: number) => this.unwrap(await readSnoozed(this.db, project, now));
-  droppedCounts = async (project: BoardProjectId) => this.unwrap(await readDropped(this.db, project));
 
   async version(): Promise<number> {
     // A cursor no change can be newer than: the answer holds no rows, only the counter.
@@ -689,8 +658,8 @@ export class SqliteTaskStore implements BoardStore {
   }
 
   /** The statements that store a card's row: an insert for a new one, else the update guarded on the version it was read at. */
-  private cardStatements(task: Task, loaded: Loaded | undefined, category: LaneCategory | undefined) {
-    const row = cardRow(task, category, this.local, loaded?.closedAt ?? null);
+  private cardStatements(task: Task, loaded: Loaded | undefined) {
+    const row = cardRow(task, this.local, loaded?.closedAt ?? null);
     requireRowBudget(task, row);
     return [
       loaded === undefined

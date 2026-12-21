@@ -3,9 +3,15 @@ import { implementApp } from '@ferretry/kernel/manifest';
 import { CONVERSATION_READING_MARK_HOOK } from '@ferretry/plugin-conversation/contract';
 import manifest from '../manifest.ts';
 import { provideOpusWorker } from './lib/stream/opus-env.ts';
+import { createCallBoard } from './features/call/call-board.ts';
+import { callHostView } from './features/call/call-host.tsx';
+import { createVoiceModeStore } from './lib/voice-mode/voice-mode-store.ts';
 import { voiceSurfaces } from './surfaces.tsx';
 import { readingMark } from './lib/voice-chat/reading-mark.ts';
 import { speedupKeyPanel } from './features/speedups/key-row.tsx';
+
+/** The page's one voice call: every machine's surfaces and call host share it, so one call is on at a time. */
+const calls = createCallBoard(createVoiceModeStore());
 
 /**
  * Voice's app half (§2.3): the Audio settings tabs (Dictation, Read aloud, Voice mode, Voice clean-up) and the Speed-up keys tabs, the composer's dictation control, "Read aloud" in an
@@ -32,6 +38,7 @@ const voiceApp = implementApp(manifest, {
       SpeedupsStepPanel,
     } = voiceSurfaces(client, {
       loadSpeechAssets: async () => (await import('./speech-assets.ts')).speechAssets,
+      board: calls,
     });
     // The WebAssembly Opus worker's built URL, read only when a browser without WebCodecs Opus needs it.
     provideOpusWorker(async () => (await import('./opus-assets.ts')).opusWorkerUrl);
@@ -63,4 +70,6 @@ const voiceApp = implementApp(manifest, {
 // Conversation's spoken lines draw the words the reply voice has said (`conversation.reading-mark`): the one store the reading feeds.
 export default provideToShell(voiceApp, {
   hooks: { [CONVERSATION_READING_MARK_HOOK]: () => readingMark },
+  // The voice call runs here, once per machine at the frame root, so it goes on whatever page is open.
+  background: { call: callHostView(calls) },
 });

@@ -1,4 +1,5 @@
 /** Searching work and a ferret's own words (today's `work-search.ts`, `session-search.ts`). */
+import { ASK_OBJECT_KINDS } from '@ferretry/core-asks/contract/v2';
 import { type Deadline, InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 
@@ -30,14 +31,25 @@ export const MAX_WORK_RELATED_HITS = 5;
 export const WorkKindSchema = z.enum(['card', 'ask']);
 export type WorkKind = z.infer<typeof WorkKindSchema>;
 
+/** The two objects of Asks a search can be limited to by the ask row's own kind. */
+export const WorkAskKindSchema = z.enum(ASK_OBJECT_KINDS);
+export type WorkAskKind = z.infer<typeof WorkAskKindSchema>;
+
 /**
- * What a search is asked for by KIND: today's own spellings (`task`, `agenda`) are accepted beside `card` and `ask` and
- * mean the same, so a v4 script or an agent's old instructions (`--kind agenda`, `search_work kind: task`) still work.
- * The answer always says `card` or `ask`.
+ * What a search is asked for by KIND: `task` is the other name of `card`; `ask` is every ask; `topic` and `agenda` are the asks
+ * whose own row is a topic or an agenda (E22b: they read the row's real kind, they are no longer another name for `ask`). The answer
+ * always says `card` or `ask`. {@link workKindOf} reads one.
  */
-export const WorkKindInputSchema = z
-  .enum(['card', 'ask', 'task', 'agenda'])
-  .transform((kind): WorkKind => (kind === 'task' ? 'card' : kind === 'agenda' ? 'ask' : kind));
+export const WorkKindInputSchema = z.enum(['card', 'ask', 'task', 'agenda', 'topic']);
+export type WorkKindInput = z.infer<typeof WorkKindInputSchema>;
+
+/** A kind as asked, resolved: the store that holds it, and the ask kind inside Asks when it names one. */
+export const workKindOf = (kind: WorkKindInput): { readonly kind: WorkKind; readonly askKind?: WorkAskKind } =>
+  kind === 'task' || kind === 'card'
+    ? { kind: 'card' }
+    : kind === 'topic' || kind === 'agenda'
+      ? { kind: 'ask', askKind: kind }
+      : { kind: 'ask' };
 export const WorkStateSchema = z.enum(['open', 'closed', 'dropped']);
 /** Which pieces of work a search is asked for by STATE: the open ones, the closed ones (closed, dropped, addressed) or both. */
 export const WorkStateFilterSchema = z.enum(['open', 'closed', 'all']);
@@ -82,6 +94,7 @@ export const WorkTopicSchema = z
 const signatureOf = (query: {
   readonly q: string;
   readonly kind?: WorkKind | undefined;
+  readonly askKind?: WorkAskKind | undefined;
   readonly state: WorkStateFilter;
   readonly all?: boolean | undefined;
   readonly project?: string | undefined;
@@ -90,6 +103,7 @@ const signatureOf = (query: {
   JSON.stringify([
     query.q,
     query.kind ?? null,
+    query.askKind ?? null,
     query.state,
     query.all ?? null,
     query.project ?? null,
@@ -140,7 +154,13 @@ const WorkSearchInputSchema = z.strictObject({
 });
 
 /** What a search is asked, resolved: the state spelled one way, the offset a cursor named, and the instant a cursor's search began at. */
-export type WorkSearchQuery = Omit<z.output<typeof WorkSearchInputSchema>, 'open' | 'state' | 'cursor' | 'offset'> & {
+export type WorkSearchQuery = Omit<
+  z.output<typeof WorkSearchInputSchema>,
+  'kind' | 'open' | 'state' | 'cursor' | 'offset'
+> & {
+  readonly kind?: WorkKind;
+  /** `topic` or `agenda`: only the asks whose own row is of that kind (`kind` is then `ask`). */
+  readonly askKind?: WorkAskKind;
   readonly state: WorkStateFilter;
   readonly offset: number;
   /** The instant (epoch ms) a cursor's search began at; absent for a first page, which begins now. */
@@ -148,14 +168,14 @@ export type WorkSearchQuery = Omit<z.output<typeof WorkSearchInputSchema>, 'open
 };
 
 export const WorkSearchQuerySchema = WorkSearchInputSchema.transform((input, context): WorkSearchQuery => {
-  const { open, state: asked, cursor, offset: given, ...rest } = input;
+  const { open, state: asked, cursor, offset: given, kind: askedKind, ...rest } = input;
   const refuse = (message: string, path: string): never => {
     context.addIssue({ code: 'custom', message, path: [path] });
     return z.NEVER;
   };
   if (open === true && asked !== undefined && asked !== 'open') return refuse('open means state=open', 'open');
   const state: WorkStateFilter = asked ?? (open === true ? 'open' : 'all');
-  const query = { ...rest, state };
+  const query = { ...rest, ...(askedKind === undefined ? {} : workKindOf(askedKind)), state };
   if (cursor === undefined) return { ...query, offset: given ?? 0 };
   if (given !== undefined) return refuse('give an offset or a cursor, not both', 'cursor');
   const found = CURSOR.exec(cursor);
@@ -271,7 +291,9 @@ export interface WorkSourceSearch {
   /** An exact id the query names (`F291`, `A3`): found whatever its age, the window never applies. */
   readonly named?: string;
   readonly project?: string;
-  /** The qualified key of an agenda item (`lead/A12`), resolved already. */
+  /** The ask kind inside Asks the search is limited to (`topic` or `agenda`); absent: every ask. */
+  readonly askKind?: WorkAskKind;
+  /** The topic's key: `lead/A12` when it stands on a ferret's board, else its bare id (`A12`), resolved already. */
   readonly topic?: string;
   /** The FERRET asking, when one is: what it may read of the work applies before anything is matched. Absent for the owner and a device. */
   readonly caller?: string;

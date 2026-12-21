@@ -23,6 +23,7 @@ import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { APP_STORAGE } from '../../../src/storage/names.ts';
 import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
+import { conversationSync } from './conversation-sync.ts';
 import { FakeTransport, inventoryOf, json } from '../../unit/client/fixtures.ts';
 
 const params = new URLSearchParams(window.location.search);
@@ -31,7 +32,10 @@ const agendaOn = params.get('agenda') !== 'off';
 const asks = Number(params.get('asks') ?? '1');
 const instances = params.getAll('instances').at(-1);
 const closedTerminals = new Set<string>();
-let pageOpen = instances !== 'none';
+// `?terms=N&pages=M` sets how many shells and browser pages the fake machine lists (default 2 and 1): the unified tab bar's 0 / 3 / 8 cases.
+const termCount = Number(params.get('terms') ?? '2');
+const pageCount = Number(params.get('pages') ?? '1');
+let pageOpen = instances !== 'none' && pageCount > 0;
 
 const AT = '2026-11-18T09:00:00.000Z';
 const surfaces = generated.surfaces;
@@ -50,6 +54,7 @@ const summary = {
   title: 'Fixture running',
 };
 
+const PAGE_TITLES = ['Invoice 88', 'Grafana: latency', 'Claims queue', 'Release notes'];
 const askTitle = (n: number): string => (n === 1 ? 'Which fix should I apply?' : `Fake ask number ${n}`);
 
 /** The asks as 5.0 lists them (`GET /v1/agenda/asks`: one row per ask, the ferret's own raise, waiting on the owner). */
@@ -151,7 +156,8 @@ const transport = new FakeTransport((request: TransportRequest): TransportAnswer
     const terminals =
       instances === undefined || instances === 'none'
         ? []
-        : ['dev', 'logs']
+        : ['dev', 'logs', 'build', 'tests']
+            .slice(0, termCount)
             .map((title, index) => ({
               id: String(index + 1).padStart(12, '0'),
               sessionId: 'zoe',
@@ -190,7 +196,15 @@ const transport = new FakeTransport((request: TransportRequest): TransportAnswer
       state: pageOpen ? 'running' : 'stopped',
       url: 'https://example.invalid/invoices/88',
       title: 'Invoice 88',
-      pages: pageOpen ? [{ id: 'p2', url: 'https://example.invalid/invoices/88', title: 'Invoice 88' }] : [],
+      pages: pageOpen
+        ? PAGE_TITLES.slice(0, pageCount).map((title, index) => ({
+            id: `p${index + 2}`,
+            url: `https://example.invalid/${index === 0 ? 'invoices/88' : `page-${index + 2}`}`,
+            title,
+            // the second page shows a check only a person can pass: its tab reads "Needs you"
+            ...(index === 1 ? { challenge: { provider: 'cloudflare' } } : {}),
+          }))
+        : [],
       activePageId: 'p2',
       canGoBack: false,
       canGoForward: false,
@@ -204,8 +218,6 @@ const transport = new FakeTransport((request: TransportRequest): TransportAnswer
     return json(request.method === 'POST' ? { status } : status);
   }
   if (path === '/v1/browser/login' && request.method === 'GET') return json({ state: 'closed', profilePrimed: true });
-  if (path === '/v1/ferrets/zoe/log-page')
-    return json({ v: 2, ferret: 'zoe', log: '', start: 0, end: 0, file: 'zoe.jsonl', offsets: [] });
   (window as unknown as { __unanswered: string[] }).__unanswered.push(`${request.method} ${path}`);
   return json({ ok: true });
 });
@@ -234,6 +246,7 @@ const runtime = new ShellRuntime({
     location: () => window.location.href,
   },
 });
+conversationSync(runtime, []);
 const storage = memoryStore();
 // `?sidepanels=queue,ferret-info` makes this device list exactly those `ferret.side` panels (what a layout like Compact lists).
 const sidePanels = params.get('sidepanels');

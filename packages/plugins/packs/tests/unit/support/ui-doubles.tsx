@@ -5,6 +5,7 @@ import { editConfigText, readConfigText } from '@ferretry/std/yaml';
 import type { ConfigFiles } from '../../../app/lib/pack-config.ts';
 import * as realUiModule from '../../../app/ui.ts';
 import { clockAt } from './timers.ts';
+import type { ShellClock } from '../../../app/ui.ts';
 
 /**
  * What the app shell will offer a plugin half (`app/ui.ts`, PENDING.md), as the smallest honest stand-ins: the
@@ -34,7 +35,69 @@ export const mockUi = (doubles: object = uiDoubles): void => {
   });
 };
 
+/** The clock every double reads: a test swaps `impl` for a steered one to run a long press without waiting. */
+export const testClock: { impl: ShellClock } = { impl: clockAt(Date.now()) };
+const sharedClock: ShellClock = {
+  now: () => testClock.impl.now(),
+  after: (ms, run) => testClock.impl.after(ms, run),
+  every: (ms, run) => testClock.impl.every(ms, run),
+};
+/** Whether the doubles say the page is visible. */
+export const pageVisible = { value: true };
+/**
+ * What the browser's IntersectionObserver tells a panel about being on screen. The unit DOM has none that ever answers, so every
+ * suite that draws a panel gets this one: it says "on screen" the moment something is watched, and a test moves it with
+ * {@link setOnScreen} to prove a hidden panel does no work.
+ */
+const watchers = new Set<{ readonly callback: (entries: { isIntersecting: boolean }[]) => void }>();
+let onScreenNow = true;
+export const setOnScreen = (value: boolean): void => {
+  onScreenNow = value;
+  for (const watcher of watchers) watcher.callback([{ isIntersecting: value }]);
+};
+export const resetOnScreen = (): void => {
+  onScreenNow = true;
+  pageVisible.value = true;
+};
+class FakeIntersectionObserver {
+  private readonly self: { readonly callback: (entries: { isIntersecting: boolean }[]) => void };
+  constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+    this.self = { callback };
+  }
+  observe(): void {
+    watchers.add(this.self);
+    this.self.callback([{ isIntersecting: onScreenNow }]);
+  }
+  disconnect(): void {
+    watchers.delete(this.self);
+  }
+}
+(globalThis as { IntersectionObserver?: unknown }).IntersectionObserver = FakeIntersectionObserver;
+
+/** Every side-panel request the doubles were asked for, newest last. */
+export const sidePanelRequests: { daemon?: string | undefined; ferret: string; panelId: string }[] = [];
+
 export const uiDoubles = {
+  Loading: ({ label }: { label?: string }): ReactNode => <p role="status">{label}</p>,
+  BottomSheet: ({ open, ariaLabel, closeLabel, onClose, children }: Props): ReactNode =>
+    open === true ? (
+      <div aria-label={String(ariaLabel)} role="dialog">
+        <button aria-label={String(closeLabel)} onClick={onClose as () => void} type="button" />
+        {children}
+      </div>
+    ) : null,
+  relativeTime: realUiModule.relativeTime,
+  /** The machine a client talks to: a test names it on the client (`daemon`); a bare one is the first machine. */
+  daemonOfClient: (client?: { daemon?: string }): string => client?.daemon ?? 'daemon-1',
+  // The shell's own hooks, as they ship: a suite supplies the route table through `ScreenHrefProvider` and `RouterProvider`.
+  useScreenHref: realUiModule.useScreenHref,
+  /** Whether the page is visible: a test flips it to prove a hidden page reads nothing. */
+  useDocumentVisible: (): boolean => pageVisible.value,
+  useOptionalRouter: realUiModule.useOptionalRouter,
+  requestSidePanel: (request: { daemon?: string | undefined; ferret: string; panelId: string }): void => {
+    sidePanelRequests.push(request);
+  },
+  shellClock: sharedClock,
   Badge: ({ tone, children, ...rest }: Props): ReactNode => (
     <span data-badge-tone={String(tone ?? 'neutral')} {...rest}>
       {children}
@@ -66,7 +129,7 @@ export const uiDoubles = {
   ToolGroup: (): ReactNode => <pre />,
   useReferenceSurface: () => ({}),
   cn: (...parts: readonly unknown[]): string => parts.filter(part => typeof part === 'string' && part !== '').join(' '),
-  useShellClock: () => clockAt(Date.now()),
+  useShellClock: () => sharedClock,
   useConfigFiles: (): ConfigFiles => ({
     text: {
       read: text => {

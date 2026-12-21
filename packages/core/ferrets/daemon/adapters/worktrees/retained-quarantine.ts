@@ -1,3 +1,5 @@
+import { SystemMonotonicClock } from '../session/health/system-monotonic-clock.ts';
+import type { MonotonicClockPort } from '../../lib/session/health/types.ts';
 import path from 'node:path';
 import type { WorktreeFileSystem } from '../../lib/worktrees/ports.ts';
 import type { ManagedWorktree, RecordRemovalIdentity } from '../../lib/worktrees/types.ts';
@@ -20,7 +22,9 @@ export class RetainedQuarantine {
     private readonly files: WorktreeFileSystem,
     private readonly processInUse: (folder: string) => Promise<boolean | undefined>,
     private readonly unchanged: (entry: ManagedWorktree) => Promise<void>,
-    private readonly idle?: (entry: ManagedWorktree) => Promise<void>,
+    private readonly idle: (entry: ManagedWorktree) => Promise<void>,
+    private readonly monotonic: MonotonicClockPort = new SystemMonotonicClock(),
+    private readonly withFolderLease?: <T>(folder: string, run: () => Promise<T>) => Promise<T>,
   ) {}
 
   private async verify(entry: ManagedWorktree, check: () => Promise<void>, allowUnlocked = false): Promise<void> {
@@ -89,47 +93,133 @@ export class RetainedQuarantine {
     }
   }
 
-  async purge(entry: ManagedWorktree, check: () => Promise<void>, record: RecordRemovalIdentity): Promise<void> {
-    const expected = entry.trash!.identity;
-    if ((await this.files.type(entry.path)) !== 'missing') return refuse();
-    // A completed metadata cleanup can be confirmed without reopening anything that disappeared.
-    if (expected.metadataCleanupStarted && (await this.files.type(entry.gitDir)) === 'missing') {
+  private async noLocalRefs(entry: ManagedWorktree): Promise<void> {
+    // Git leaves empty private ref directories. Any leaf, unreadable listing or non-directory remains evidence.
+    let inspected = 0;
+    const containsRef = async (folder: string): Promise<boolean> => {
+      if (++inspected > 256) return true;
+      const kind = await this.files.type(folder);
+      if (kind === 'missing') return false;
+      if (kind !== 'directory') return true;
+      const names = await this.files.listDirectory(folder);
+      if (names.length > 256) return true;
+      for (const name of names) {
+        if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) return true;
+        if (await containsRef(path.join(folder, name))) return true;
+      }
+      return false;
+    };
+    if (
+      (await containsRef(path.join(entry.gitDir, 'refs'))) ||
+      (await this.files.type(path.join(entry.gitDir, 'packed-refs'))) !== 'missing'
+    )
+      throw new WorktreeError('unsafe_remove', 'worktree-local refs are present; trash and metadata kept');
+  }
+
+  async purge(
+    entry: ManagedWorktree,
+    check: () => Promise<void>,
+    record: RecordRemovalIdentity,
+    cooperate?: () => Promise<void>,
+  ): Promise<void> {
+    let current = entry;
+    const expected = current.trash!.identity;
+    if ((await this.files.type(current.path)) !== 'missing') return refuse();
+    if (expected.metadataCleanupStarted && (await this.files.type(current.gitDir)) === 'missing') {
       await check();
       if (
-        (await this.files.type(quarantinePath(entry))) !== 'missing' ||
-        (await this.files.directoryIdentity(entry.commonDir)) !== expected.commonDirectory
+        (await this.files.type(quarantinePath(current))) !== 'missing' ||
+        (await this.files.directoryIdentity(current.commonDir)) !== expected.commonDirectory
       )
         return refuse();
       return;
     }
-    await this.verify(entry, check);
-    if (expected.checkoutRemoved && (await this.files.type(quarantinePath(entry))) !== 'missing') return refuse();
-    let looked = false;
+    const lease = this.withFolderLease;
+    if (lease === undefined)
+      throw new WorktreeError('unsafe_remove', 'folder launch exclusion unavailable; trash kept');
+    await this.verify(current, check);
+    await this.noLocalRefs(current);
+    if (expected.checkoutRemoved && (await this.files.type(quarantinePath(current))) !== 'missing') return refuse();
+    let recorded = current.trash!.phase === 'purging';
+    const save: RecordRemovalIdentity = async identity => {
+      await record(identity);
+      current = { ...current, trash: { ...current.trash!, phase: 'purging', identity } };
+      recorded = true;
+    };
+    const handoff = new Error('yield retained checkout purge');
     const guarded: WorktreeFileSystem = {
       ...this.files,
-      removeTree: async (target, identity, veto) =>
-        await this.files.removeTree(target, identity, async () => {
-          await check();
-          if ((await this.files.type(entry.path)) !== 'missing') return refuse();
-          if (!looked) {
-            if ((await this.files.type(quarantinePath(entry))) !== 'missing') {
-              if ((await this.processInUse(quarantinePath(entry))) !== false) return refuse();
-              await this.unchanged(entry);
-              if (entry.trash!.phase !== 'purging') await record(expected);
-            }
-            looked = true;
+      removeTree: async (target, identity, veto) => {
+        const checkout = target === quarantinePath(current);
+        for (;;) {
+          try {
+            return await lease(quarantinePath(current), async () => {
+              let looked = false,
+                entries = 0,
+                proofEntries = 0;
+              let chunkAt = this.monotonic.elapsedMs();
+              let idleAt: number | undefined, proofAt: number | undefined;
+              return await this.files.removeTree(target, identity, async relative => {
+                if (
+                  checkout &&
+                  looked &&
+                  cooperate !== undefined &&
+                  (++entries >= 256 || this.monotonic.elapsedMs() - chunkAt >= 250)
+                )
+                  throw handoff;
+                if (
+                  checkout &&
+                  looked &&
+                  relative !== undefined &&
+                  relative !== '' &&
+                  path.basename(relative) !== '.git' &&
+                  ++proofEntries < 256 &&
+                  proofAt !== undefined &&
+                  this.monotonic.elapsedMs() - proofAt < 1000
+                )
+                  return;
+                proofAt = this.monotonic.elapsedMs();
+                proofEntries = 0;
+                await check();
+                if ((await this.files.type(current.path)) !== 'missing') return refuse();
+                await veto?.();
+                await this.noLocalRefs(current);
+                if (
+                  checkout &&
+                  (await this.files.readText(path.join(current.gitDir, 'worktree-owner'))) !== current.ownershipToken
+                )
+                  return refuse();
+                if (checkout && !looked) {
+                  if ((await this.processInUse(target)) !== false) return refuse();
+                  await this.unchanged(current);
+                  // Every refusal above and this complete occupancy proof precedes the irreversible journal phase.
+                  await this.idle(current);
+                  idleAt = this.monotonic.elapsedMs();
+                  if (!recorded) await save(expected);
+                  looked = true;
+                  chunkAt = this.monotonic.elapsedMs();
+                } else if (checkout && (idleAt === undefined || this.monotonic.elapsedMs() - idleAt >= 1000)) {
+                  await this.idle(current);
+                  idleAt = this.monotonic.elapsedMs();
+                }
+              });
+            });
+          } catch (error) {
+            if (error !== handoff) throw error;
           }
-          await veto?.();
-          if (target === quarantinePath(entry)) await this.idle?.(entry);
-        }),
+          // Both the native descriptors and launch/terminal lease have closed. Reopen from the held root
+          // only after the worktree queue is reacquired, so a subtree moved out in the gap is never reached.
+          await cooperate?.();
+        }
+      },
     };
     let completed = expected;
     if (!expected.checkoutRemoved) {
-      if (entry.trash!.phase === 'purging' && (await this.files.type(quarantinePath(entry))) === 'missing') {
+      if (current.trash!.phase === 'purging' && (await this.files.type(quarantinePath(current))) === 'missing') {
         completed = { ...expected, checkoutRemoved: true };
-        await record(completed);
-      } else completed = await removeQuarantinedCheckout(guarded, entry, expected, record, trashLockReason(entry));
+        await save(completed);
+      } else completed = await removeQuarantinedCheckout(guarded, current, expected, save, trashLockReason(current));
     }
-    await removeRecordedMetadata(guarded, entry, completed, record, trashLockReason(entry));
+    await removeRecordedMetadata(guarded, current, completed, save, trashLockReason(current));
   }
 }

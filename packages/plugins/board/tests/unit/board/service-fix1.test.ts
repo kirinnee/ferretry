@@ -9,16 +9,7 @@ import {
 } from '../../../contract/index.ts';
 import { BoardService, BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
 import { openWorking } from '../../../daemon/lib/board/working-index.ts';
-import {
-  boardTask,
-  FakeReopen,
-  ferretActor,
-  MemoryBoardStore,
-  NOW,
-  PROJECT,
-  type ServiceWorld,
-  world,
-} from './support.ts';
+import { boardTask, MemoryBoardStore, NOW, PROJECT, type ServiceWorld, world } from './support.ts';
 
 const action = (input: TaskActionRequestInput) => CardActionRequestSchema.parse(input);
 const owner = { kind: 'owner' } as const;
@@ -29,45 +20,18 @@ const serviceWith = (tasks: readonly Task[], overrides: Partial<ServiceWorld> = 
   return { ports, service: new BoardService(ports) };
 };
 
-describe('a daemon write named by the gate entry it closes', () => {
-  const atTested = (): Task =>
-    boardTask({
-      laneId: 'tested',
-      history: [{ seq: 1, at: NOW, actor: ferretActor('lead'), type: 'created', laneId: 'tested' }],
-    });
-
-  it('should leave a card that moved on from that gate, and one the verdict no longer calls empty', async () => {
-    // Arrange
-    const { service } = serviceWith([atTested()]);
-
-    // Act
-    const moved = await service.closeWhereNothingToTry('F1' as TaskId, { laneId: 'closed', entry: 1 }, 'whatever');
-    const asks = await service.closeWhereNothingToTry('F1' as TaskId, { laneId: 'tested', entry: 1 }, 'whatever');
-
-    // Assert
-    should(moved).equal(false);
-    should(asks).equal(false);
-  });
-});
-
 describe('a write that carries a request id', () => {
   it('should stamp a write by who asked: the app, a ferret, or the daemon', async () => {
     // Arrange
     const { ports, service } = serviceWith([boardTask()]);
 
     // Act
-    await service.act('F1', action({ action: 'note', text: 'one' }), owner, undefined, 'r-owner');
-    await service.act(
-      'F1',
-      action({ action: 'note', text: 'two' }),
-      { kind: 'owner', via: 'admin-token' },
-      undefined,
-      'r-admin',
-    );
-    await service.act('F1', action({ action: 'note', text: 'three' }), lead, undefined, 'r-ferret');
-    await service.act('F1', action({ action: 'note', text: 'three' }), lead, undefined, 'r-ferret');
+    await service.act('F1', action({ action: 'note', text: 'one' }), owner, 'r-owner');
+    await service.act('F1', action({ action: 'note', text: 'two' }), { kind: 'owner', via: 'admin-token' }, 'r-admin');
+    await service.act('F1', action({ action: 'note', text: 'three' }), lead, 'r-ferret');
+    await service.act('F1', action({ action: 'note', text: 'three' }), lead, 'r-ferret');
 
-    await service.act('F1', action({ action: 'note', text: 'four' }), { kind: 'daemon' }, undefined, 'r-daemon');
+    await service.act('F1', action({ action: 'note', text: 'four' }), { kind: 'daemon' }, 'r-daemon');
 
     // Assert: the retried one decided nothing.
     should(ports.store.cards.get('F1')?.history.filter(event => event.type === 'note')).have.length(4);
@@ -106,36 +70,5 @@ describe('the open board a whole-board read derives from', () => {
 
     // Assert
     should(working.cards.map(task => task.id).sort()).eql(['F1', 'F2', 'F3']);
-  });
-});
-
-describe('the outbox drain', () => {
-  it('should report an outbox it cannot read, and an effect of a kind it does not know, and keep trying', async () => {
-    // Arrange
-    const { ports, service } = serviceWith([boardTask()], { reopen: new FakeReopen() });
-    ports.store.outbox.push({
-      effect: { effectId: 'weird-1', kind: 'board.weird', payload: { id: 'F1', seq: 1, by: 'owner' } },
-      attempts: 0,
-      dueAt: 0,
-      dead: false,
-    });
-
-    // Act
-    const delivered = await service.drainEffects();
-    const claim = ports.store.claimEffects.bind(ports.store);
-    ports.store.claimEffects = async () => {
-      throw new Error('the outbox is unreadable');
-    };
-    const none = await service.drainEffects();
-    ports.store.claimEffects = claim;
-
-    // Assert
-    should(delivered).equal(0);
-    should(none).equal(0);
-    should(ports.warnings.some(line => line.includes('an effect of an unknown kind: board.weird'))).equal(true);
-    should(
-      ports.warnings.some(line => line.includes('could not drain the board outbox: the outbox is unreadable')),
-    ).equal(true);
-    should(ports.store.outbox).have.length(1);
   });
 });

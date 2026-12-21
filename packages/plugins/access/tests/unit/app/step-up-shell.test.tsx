@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import type { PairedDaemon, PasskeyNeed, PasskeyPorts } from '@ferretry/app';
 import type { PluginClient } from '@ferretry/kernel/manifest';
+import { CODE_PUBLICATION_REFUSAL } from '../../../../registry/contract/wire/shared-registry-owner.ts';
 import { currentInlineUnlock } from '../../../app/lib/inline-passkey-offer.ts';
 import { daemonConnection, toBase64Url } from '../../../app/shell-grants.ts';
 import { accessPasskey, PASSKEY_UNREACHABLE, passkeyNeed } from '../../../app/step-up-shell.tsx';
@@ -206,6 +207,52 @@ describe('G95 the prompt comes from the machine on screen', () => {
 });
 
 describe('G105 one prompt, one ceremony', () => {
+  it.each(['confirm', 'ask'] as const)(
+    "carries Registry's contract code-publication refusal through %s to Access options",
+    async mode => {
+      const preview = `pcp_${'a'.repeat(24)}` as const;
+      const refusal = {
+        status: CODE_PUBLICATION_REFUSAL.status,
+        body: {
+          ...CODE_PUBLICATION_REFUSAL.body,
+          demand: { ...CODE_PUBLICATION_REFUSAL.body.demand, subject: preview },
+        },
+      };
+      const need = passkeyNeed(refusal);
+      if (need?.kind !== 'step-up') throw new Error('Expected the shared passkey need');
+      expect(need).toMatchObject({ actId: 'publish-code', subject: preview });
+      const { provision, options } = harness();
+      const view = await mount(<provision.Prompts />);
+      try {
+        let confirmed: boolean | undefined;
+        await interact(
+          () =>
+            void (
+              mode === 'confirm'
+                ? provision.handler.confirm(ONE, need, 'explicit')
+                : provision.handler.ask(ONE, { act: need.act, actId: need.actId, subject: need.subject })
+            ).then(value => {
+              confirmed = value;
+            }),
+        );
+        await settle();
+        const button = view.container.querySelector<HTMLButtonElement>('[data-step-up-confirm]');
+        if (button !== null) {
+          await interact(() => button.click());
+          await settle();
+        }
+        expect(confirmed).toBe(true);
+        expect(options).toEqual([{ origin: 'https://app.example', act: 'publish-code', subject: preview }]);
+        expect(
+          await provision.handler.ask(ONE, { actId: 'publish-code', subject: 'srs_0123456789abcdef01234567' }),
+        ).toBe(false);
+        expect(options).toHaveLength(1);
+      } finally {
+        await view.unmount();
+      }
+    },
+  );
+
   it('carries the staged subject from a login refusal into its passkey challenge request', async () => {
     const { provision, options } = harness();
     const view = await mount(<provision.Prompts />);

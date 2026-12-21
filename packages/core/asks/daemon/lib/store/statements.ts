@@ -6,7 +6,7 @@ import { summaryOf } from './rows.ts';
 /** At most this many OPEN asks per ferret (v4's `MAX_AGENDA_PER_SESSION`), enforced in the same statement as the insert. */
 const MAX_OPEN_PER_FERRET = 20;
 /** At most this many versions are kept of an open ask (PLAN §2.1). */
-const MAX_VERSIONS = 20;
+export const MAX_VERSIONS = 20;
 
 /** What the ferret's words are: everything a standing re-raise may replace, hashed so an unchanged wording writes nothing. */
 export const wordingOf = (input: RaiseParsed): string =>
@@ -74,10 +74,11 @@ export function insertAsk(ask: NewAsk): Statement {
     wordingOf(input),
   ];
   const marks = values.map(() => '?').join(', ');
-  if (input.from === undefined)
+  // A topic is nobody's ask to answer: the per-ferret cap of open asks never applies to its INSERT (the count below already leaves topics out).
+  if (input.from === undefined || input.kind === 'topic')
     return { sql: `INSERT INTO asks (${COLUMNS}) VALUES (${marks})`, params: values, expectChanges: 1 };
   return {
-    sql: `INSERT INTO asks (${COLUMNS}) SELECT ${marks} WHERE (SELECT count(*) FROM asks WHERE from_ferret = ? AND state = 'open') < ?`,
+    sql: `INSERT INTO asks (${COLUMNS}) SELECT ${marks} WHERE (SELECT count(*) FROM asks WHERE from_ferret = ? AND state = 'open' AND kind <> 'topic') < ?`,
     params: [...values, input.from, MAX_OPEN_PER_FERRET],
     expectChanges: 1,
   };
@@ -104,6 +105,16 @@ export const insertTabs = (id: number, input: RaiseParsed): Statement[] =>
 
 export const deleteTabs = (id: number): Statement => ({ sql: 'DELETE FROM ask_tabs WHERE ask_id = ?', params: [id] });
 
+/**
+ * The prune that keeps the newest {@link MAX_VERSIONS} version ROWS of one ask. It counts rows, not version numbers: `asks.version`
+ * also moves with no row (later, a snooze wake, an archive, an answer), so a prune by number could delete the very version a
+ * rewrite just replaced. Fewer than that many rows: the sub-select is NULL and nothing goes.
+ */
+export const pruneVersions = (id: number): Statement => ({
+  sql: `DELETE FROM ask_versions WHERE ask_id = ? AND v < (SELECT v FROM ask_versions WHERE ask_id = ? ORDER BY v DESC LIMIT 1 OFFSET ${String(MAX_VERSIONS - 1)})`,
+  params: [id, id],
+});
+
 /** One version row (the words as they stood) and the prune that keeps the last {@link MAX_VERSIONS}. */
 export const insertVersion = (id: number, version: number, at: string, input: RaiseParsed): Statement[] => [
   {
@@ -125,7 +136,7 @@ export const insertVersion = (id: number, version: number, at: string, input: Ra
       }),
     ],
   },
-  { sql: 'DELETE FROM ask_versions WHERE ask_id = ? AND v <= ?', params: [id, version - MAX_VERSIONS] },
+  pruneVersions(id),
 ];
 
 /** The ferret re-worded its standing ask: replace the words in place, one version up, only if nobody moved it first. */
@@ -182,6 +193,17 @@ export const moveAsk = (
     expectChanges: 1,
   };
 };
+
+/**
+ * The raiser says how an agenda the owner ANSWERED came out (`approved`, `changes-asked`…): only the reason is written. The state, the
+ * answer, who gave it and the time it ended stay as they were recorded, and an agenda that already has a reason keeps it (once).
+ */
+export const settleAnswered = (id: number, version: number, reason: string): Statement => ({
+  sql: `UPDATE asks SET close_reason = ?, version = version + 1
+        WHERE id = ? AND kind = 'agenda' AND state = 'answered' AND close_reason IS NULL AND version = ?`,
+  params: [reason, id, version],
+  expectChanges: 1,
+});
 
 export interface NewAct {
   readonly answerId: string;

@@ -1,10 +1,11 @@
 /**
  * THE ADOPTION RULE: the ended owner ferret a live lead may adopt a task from, or the refusal (split from the board service).
  */
-import { categoryOf, formatTaskRef, type BoardProjectId, type LaneSet, type Task } from '../../../contract/index.ts';
+import { formatTaskRef, type BoardProjectId, type Task } from '../../../contract/index.ts';
 import { presenceOf, type FerretRoster } from './activity.ts';
 import { type BoardCaller, effectiveAssignee } from './authority.ts';
 import { BoardError } from './errors.ts';
+import { taskCategory } from './graph.ts';
 
 /**
  * The standing of the sessions an adoption rests on, held still while its task is written: `fresh` is their roster read
@@ -27,7 +28,6 @@ export const orphanedOwnerOf = async (
   caller: BoardCaller,
   task: Task,
   hold: AdoptionHold | undefined,
-  laneSet: () => Promise<LaneSet>,
   projectOf: (ferret: string) => Promise<BoardProjectId>,
 ): Promise<string> => {
   const ref = formatTaskRef(task);
@@ -37,8 +37,7 @@ export const orphanedOwnerOf = async (
       `adopt is a ferret's: the owner assigns ${ref} with \`fy task assign ${ref} <ferret>\``,
     );
   if (task.dropped !== null) throw new BoardError('invalid', `${ref} is dropped: nothing to adopt`);
-  const category = categoryOf(await laneSet(), task.laneId);
-  if (category.ok && category.value === 'closed') throw new BoardError('invalid', `${ref} is closed: nothing to adopt`);
+  if (taskCategory(task) === 'closed') throw new BoardError('invalid', `${ref} is closed: nothing to adopt`);
   if (hold === undefined)
     throw new BoardError(
       'forbidden',

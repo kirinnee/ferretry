@@ -5,7 +5,8 @@ import { RETENTION_MS, SWEEP_MS } from '../../../tail/lib/host.ts';
 import { instantFromEpochMs } from '@ferretry/std';
 import { DELIVER_DEADLINE_MS } from '../../../tail/lib/channels.ts';
 import { literalMasker } from '../daemon/tail/masking.ts';
-import { line, nextId, settle, tailRig } from './support.ts';
+import type { Translator } from '../../../contract/index.ts';
+import { line, lineTranslator, nextId, settle, tailRig } from './support.ts';
 
 const FILE = '/h/oak.jsonl';
 const catchUp = async (): Promise<void> => {
@@ -23,6 +24,61 @@ const attach = (peer: BusPeer<TailsApi>, ferretId = 'oak', file = FILE, harness 
   peer.call(nextId(), 'tails.attach', { ferretId, harness, file });
 
 describe('the Tail host over the bus', () => {
+  const other: Translator<never> = {
+    harness: 'other-v1',
+    translate: ({ input }) => ({
+      records:
+        input.source === 'transcript' && input.bytes.length > 0
+          ? [{ recordId: `other-${input.from}`, kind: 'user', text: 'read as the other format' }]
+          : [],
+      registers: [],
+      proofs: [],
+      gaps: [],
+      cursor: 'other',
+      consumed: input.source === 'transcript' ? input.bytes.length : 0,
+    }),
+  };
+  const formats = () =>
+    tailRig({
+      translators: (name, format) => {
+        if (format === undefined) return name === 'fake' ? lineTranslator : undefined;
+        return format === 'other-v1' ? other : undefined;
+      },
+    });
+  const attachAs = (peer: BusPeer<TailsApi>, file: string, format?: string) =>
+    peer.call(nextId(), 'tails.attach', {
+      ferretId: 'oak',
+      harness: 'fake',
+      file,
+      ...(format === undefined ? {} : { format }),
+    });
+  const textsOf = async (peer: BusPeer<TailsApi>) => {
+    const read = await peer.call(nextId(), 'tails.read', { ferretId: 'oak', epoch: 1, after: 0 });
+    return read.ok ? read.value.records.map(record => record.text) : [];
+  };
+
+  test('a file that says what it is is read by that translator, not by the harness’s', async () => {
+    const { rig, peer } = await connected(formats());
+    rig.files.append(FILE, line('a'));
+    await attachAs(peer, FILE, 'other-v1');
+    await catchUp();
+    expect(await textsOf(peer)).toEqual(['read as the other format']);
+    expect(errorOf(await attachAs(peer, FILE, 'nobody-v9'))).toBe('refused:unknown-harness');
+  });
+
+  test('a ferret whose file changes what it is: the old one is drained by its own translator, the new one by the new', async () => {
+    const { rig, peer } = await connected(formats());
+    rig.files.append(FILE, line('a'));
+    await attachAs(peer, FILE);
+    await catchUp();
+    rig.files.append(FILE, line('b'));
+    rig.files.append('/h/oak.acp.jsonl', line('c'));
+    await attachAs(peer, '/h/oak.acp.jsonl', 'other-v1');
+    await catchUp();
+    expect(await textsOf(peer)).toEqual(['text of a', 'text of b', 'read as the other format']);
+    expect(rig.host.retained().tails).toBe(1);
+  });
+
   test('attach tails the file: rows go into the log and the answer is the newest committed version', async () => {
     const { rig, peer } = await connected();
     rig.files.append(FILE, line('a') + line('b'));

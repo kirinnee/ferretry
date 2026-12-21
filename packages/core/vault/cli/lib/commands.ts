@@ -1,5 +1,6 @@
 import type { TerminalIo, VerbHandler, VerbInvocation } from '@ferretry/kernel/manifest';
 import { type ExitStatus, type OptionShape, verbHandler } from '../shell.ts';
+import type { SecretTarget } from '../../contract/index.ts';
 import type { SecretController } from './secret-controller.ts';
 
 const JSON_OPTION: OptionShape = { names: ['json'], takesValue: false };
@@ -18,6 +19,20 @@ function all(invocation: VerbInvocation, names: readonly string[]): readonly str
     if (typeof value === 'string') return [value];
     return Array.isArray(value) ? (value as readonly string[]) : [];
   });
+}
+
+const SCOPE_OPTIONS: readonly OptionShape[] = [
+  { names: ['project'], takesValue: true },
+  { names: ['ferret'], takesValue: true },
+];
+
+/** The scope `--project` or `--ferret` names; none means the machine. Both at once is a mistake, never a guess. */
+function scopeOf(invocation: VerbInvocation): SecretTarget | undefined {
+  const project = text(invocation, 'project');
+  const ferret = text(invocation, 'ferret');
+  if (project !== undefined && ferret !== undefined) throw new Error('name one scope: --project or --ferret, not both');
+  if (project !== undefined) return { scope: 'project', id: project };
+  return ferret === undefined ? undefined : { scope: 'ferret', id: ferret };
 }
 
 /** What `secret use` was asked to run and with which names, or the usage sentence that refuses the words. */
@@ -116,6 +131,7 @@ export function secretVerbs(
   readonly 'secret set': VerbHandler;
   readonly 'secret ls': VerbHandler;
   readonly 'secret rm': VerbHandler;
+  readonly 'secret keep': VerbHandler;
   readonly 'secret use': VerbHandler;
   readonly 'secret limits': VerbHandler;
 } {
@@ -165,13 +181,26 @@ export function secretVerbs(
   return {
     // Bare `fy secret` lists, as it always did.
     secret: list,
-    'secret set': verbHandler(io, exit, { command: 'set', args: ['name'] }, async ({ args }) => {
-      await controller.set(args[0] ?? '');
-    }),
+    'secret set': verbHandler(
+      io,
+      exit,
+      { command: 'set', args: ['name'], options: SCOPE_OPTIONS },
+      async invocation => {
+        await controller.set(invocation.args[0] ?? '', scopeOf(invocation));
+      },
+    ),
     'secret ls': list,
-    'secret rm': verbHandler(io, exit, { command: 'rm', args: ['name'] }, async ({ args }) => {
-      await controller.remove(args[0] ?? '');
+    'secret rm': verbHandler(io, exit, { command: 'rm', args: ['name'], options: SCOPE_OPTIONS }, async invocation => {
+      await controller.remove(invocation.args[0] ?? '', scopeOf(invocation));
     }),
+    'secret keep': verbHandler(
+      io,
+      exit,
+      { command: 'keep', args: ['name'], options: [{ names: ['ferret'], takesValue: true }] },
+      async invocation => {
+        await controller.keep(invocation.args[0] ?? '', text(invocation, 'ferret') ?? '');
+      },
+    ),
     'secret limits': verbHandler(
       io,
       exit,
@@ -184,10 +213,13 @@ export function secretVerbs(
           { names: ['any-host'], takesValue: false },
           { names: ['any-program'], takesValue: false },
           JSON_OPTION,
+          ...SCOPE_OPTIONS,
         ],
       },
       async invocation => {
+        const scope = scopeOf(invocation);
         await controller.limits(invocation.args[0] ?? '', {
+          ...(scope === undefined ? {} : { scope }),
           ...(all(invocation, ['host']).length === 0 ? {} : { host: all(invocation, ['host']) }),
           ...(all(invocation, ['program']).length === 0 ? {} : { program: all(invocation, ['program']) }),
           anyHost: on(invocation, 'any-host'),

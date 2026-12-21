@@ -3,7 +3,7 @@ import should from 'should';
 import type { Task, PrLink } from '../../../contract/index.ts';
 import { BoardService } from '../../../daemon/lib/board/index.ts';
 import { GitHubWatcher, type GitHubWatcherPorts, UnfiledRefiler } from '../../../daemon/lib/github/index.ts';
-import { boardTask, FakeLanes, lanes, NOW, PROJECT, world } from '../board/support.ts';
+import { boardTask, NOW, world } from '../board/support.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { answer, prNode, prUrl, REPO } from './support.ts';
 
@@ -44,13 +44,11 @@ describe('GitHubWatcher: one tick over many changed cards', () => {
       const seeded: Task = boardTask({
         id: `F${String(at)}`,
         laneId: 'implement',
-        workflow: 'quick',
         links: { prs: [linked(at)], branch: null, commits: [], docs: [] },
       });
       await store.write(seeded.id, async () => ({ task: seeded, result: null }));
     }
-    const boardLanes = new FakeLanes(new Map([[PROJECT, lanes(PROJECT)]]));
-    const service = new BoardService(world({ store: store as never, lanes: boardLanes }));
+    const service = new BoardService(world({ store: store as never }));
     const board: GitHubWatcherPorts['board'] = {
       snapshot: async () => await service.snapshot(),
       act: async (...parameters) => await service.act(...parameters),
@@ -84,13 +82,11 @@ describe('GitHubWatcher: one tick over many changed cards', () => {
       unfiled: new UnfiledRefiler({
         board,
         sessions: { boardOf: async () => null },
-        lanes: { laneSet: async project => await boardLanes.laneSet(project), propose: async () => null },
         projects,
         copies,
         clock: { now },
         diagnostics,
       }),
-      version: '4.114.0',
     });
 
     const report = await watcher.tick();

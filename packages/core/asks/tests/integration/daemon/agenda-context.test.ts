@@ -27,8 +27,6 @@ const ferrets: AgendaFerretsContext = {
 };
 const board: AgendaBoardContext = {
   focusOf: async ferret => (ferret === 'lead' ? ({ id: 'F12' } as never) : null),
-  inToTest: async () => true,
-  asking: async () => undefined,
 };
 const bind = (halves: { ferrets?: AgendaFerretsContext; board?: AgendaBoardContext }) =>
   agendaContext(

@@ -1313,3 +1313,35 @@ describe('a lead that never reads its notice', () => {
     should(h.nudges).have.length(3);
   });
 });
+
+describe('N: transcript-loop words through the durable outbox', () => {
+  it.each(['lead', 'owner'] as const)(
+    'delivers one truthful word to %s while the child is still running, including after rearm',
+    async destination => {
+      const h = harness([
+        view({ id: 'child', status: 'running', ...(destination === 'lead' ? { parent: 'boss' } : {}) }),
+        view({ id: 'boss' }),
+      ]);
+      const loop = request({
+        causeKey: 'tool-loop:stable-first-record',
+        cause: {
+          kind: 'tool_loop',
+          episode: 'stable-first-record',
+          step: 'Bash [MASKED]',
+          count: 5,
+          since: '2026-12-18T18:00:00.000Z',
+        },
+      });
+      should(await h.tell(loop)).equal(destination);
+      const sentence =
+        'child seems to repeat the same failing step: Bash [MASKED], 5 times since 10:00; Warden did nothing.';
+      if (destination === 'lead') should(h.nudges[0]?.message).equal(sentence);
+      else should(h.notes[0]?.why).containEql(sentence);
+      const replacement = new WardenLeadTeller(h.ports);
+      should(await replacement.tell(loop)).equal('already');
+      await replacement.reconcile();
+      should(h.nudges.length + h.notes.length).equal(1);
+      should(Object.values(h.stored())[0]?.payload?.unresolved).equal(false);
+    },
+  );
+});

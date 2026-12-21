@@ -1,18 +1,15 @@
 import { describe, it } from 'bun:test';
 import {
-  type BoardProjectId,
   type Task,
   type TaskActionRequestInput,
   factsOf,
   CardActionRequestSchema,
   CardCreateRequestSchema,
-  type LaneSet,
   MAX_BOARD_DEPENDENCIES,
   type PrLink,
   PrLinkSchema,
 } from '../../../contract/index.ts';
 import should from 'should';
-import { FakeLanes } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 import {
   type BoardCaller,
@@ -33,12 +30,12 @@ import {
 import { cycleCheck } from '../../../daemon/lib/work/blocks-service.ts';
 import {
   boardTask,
-  lanes,
   MACHINE,
   MemoryBoardStore,
   NOW,
   OTHER_PROJECT,
   PROJECT,
+  FakeProjects,
   type ServiceWorld,
   world,
 } from './support.ts';
@@ -47,7 +44,6 @@ const ferret = (ferret: string): BoardCaller => ({ kind: 'ferret', ferret });
 const lead = ferret('lead');
 const child = ferret('child');
 const action = (input: TaskActionRequestInput) => CardActionRequestSchema.parse(input);
-const laneSets: ReadonlyMap<BoardProjectId, LaneSet> = new Map([[PROJECT as BoardProjectId, lanes()]]);
 
 const serviceWith = (tasks: readonly Task[], overrides: Partial<ServiceWorld> = {}) => {
   const ports = world({ store: new MemoryBoardStore(tasks), ...overrides });
@@ -55,7 +51,7 @@ const serviceWith = (tasks: readonly Task[], overrides: Partial<ServiceWorld> = 
 };
 const stored = (ports: ServiceWorld, id = 'F1'): Task => ports.store.cards.get(id) as Task;
 const plan = (subject: Task, claimed: readonly string[], tasks: readonly Task[]) =>
-  planClashes(subject, claimed, new BoardIndex([subject, ...tasks], MACHINE), laneSets);
+  planClashes(subject, claimed, new BoardIndex([subject, ...tasks], MACHINE));
 
 describe('claimsClash', () => {
   it('should clash on the same path, however it is spelled', () => {
@@ -140,7 +136,7 @@ describe('planClashes', () => {
     const subject = boardTask({
       dependsOn: [{ task: { id: 'F2' }, until: 'released' }],
       history: [
-        { seq: 1, at: NOW, actor: { kind: 'ferret', name: 'lead', ferret: 'lead' }, type: 'created', laneId: 'todo' },
+        { seq: 1, at: NOW, actor: { kind: 'ferret', name: 'lead', ferret: 'lead' }, type: 'created', laneId: 'new' },
         {
           seq: 2,
           at: NOW,
@@ -165,7 +161,7 @@ describe('planClashes', () => {
     const subject = boardTask({
       id: 'F3',
       history: [
-        { seq: 1, at: NOW, actor: { kind: 'ferret', name: 'lead', ferret: 'lead' }, type: 'created', laneId: 'todo' },
+        { seq: 1, at: NOW, actor: { kind: 'ferret', name: 'lead', ferret: 'lead' }, type: 'created', laneId: 'new' },
         {
           seq: 2,
           at: NOW,
@@ -478,7 +474,6 @@ describe('queueBehindClashes', () => {
     // Act
     const queued = queueBehindClashes(subject, ['knip.json'], {
       index: new BoardIndex([subject, first], MACHINE),
-      laneSets,
       now: NOW,
     });
 
@@ -507,7 +502,6 @@ describe('queueBehindClashes', () => {
     const subject = boardTask();
     const queued = queueBehindClashes(subject, ['knip.json'], {
       index: new BoardIndex([subject], MACHINE),
-      laneSets,
       now: NOW,
     });
     should(queued).equal(subject);
@@ -620,7 +614,7 @@ describe('the board service queues clashing claims', () => {
     });
     const ports = world({
       store: new MemoryBoardStore([card, boardTask({ id: 'F21', laneId: 'todo' })]),
-      lanes: new FakeLanes(undefined, undefined, new Map([[PROJECT, ['o/zinc', 'o/argon']]])),
+      projects: new FakeProjects(undefined, new Map([[PROJECT, ['o/zinc', 'o/argon']]])),
     });
 
     // Act
@@ -726,7 +720,7 @@ describe('the board service queues clashing claims', () => {
 describe('the clash queue in the gate order, and settling it (3487 round 5)', () => {
   const EARLY = '2026-01-01T00:00:00.000Z';
   const LATE = '2026-12-01T00:00:00.000Z';
-  const board = (...tasks: Task[]) => ({ index: new BoardIndex(tasks, MACHINE), laneSets, now: NOW });
+  const board = (...tasks: Task[]) => ({ index: new BoardIndex(tasks, MACHINE), now: NOW });
   const linkedPr = (number: number): Task['links'] => ({
     prs: [
       {
@@ -859,7 +853,7 @@ describe('the clash queue in the gate order, and settling it (3487 round 5)', ()
     const early = boardTask({ id: 'F2', files: ['x.ts'], createdAt: EARLY });
     const subject = boardTask({ id: 'F3', files: ['x.ts'], createdAt: LATE });
     const queued = settleClashes(subject, board(early, subject));
-    const shipped = { ...early, files: ['y.ts'], laneId: 'merged' };
+    const shipped = boardTask({ id: 'F2', files: ['y.ts'], createdAt: EARLY, laneId: 'built' });
     const personal = boardTask({
       id: 'F4',
       files: ['x.ts'],
@@ -924,7 +918,6 @@ describe('a write settles every task whose waits it reaches (3487 round 5)', () 
     const bare = boardTask({ id: 'F3', files: ['x.ts'], createdAt: LATE });
     const settled = settleClashes(bare, {
       index: new BoardIndex([early, bare], MACHINE),
-      laneSets,
       now: NOW,
     });
     const store = new Racy([boardTask({ id: 'F1' }), early, settled]);
@@ -967,13 +960,7 @@ describe('planClashes reads the cycle rule through one view (round 9)', () => {
     };
 
     // Act
-    const result = planClashes(
-      subject,
-      ['shared.ts'],
-      new BoardIndex([subject, ...earlier], MACHINE),
-      laneSets,
-      counting,
-    );
+    const result = planClashes(subject, ['shared.ts'], new BoardIndex([subject, ...earlier], MACHINE), counting);
 
     // Assert
     should(result.waits.length).equal(10);
@@ -1009,7 +996,7 @@ describe('planClashes and a recorded Work hold (one cycle rule)', () => {
     const f3 = boardTask({ id: 'F3', laneId: 'todo' });
 
     // Act
-    const result = planClashes(f3, ['knip.json'], new BoardIndex([f3, f1, f2], MACHINE), laneSets);
+    const result = planClashes(f3, ['knip.json'], new BoardIndex([f3, f1, f2], MACHINE));
 
     // Assert
     should(result.waits).eql([]);
@@ -1028,7 +1015,7 @@ describe('planClashes and a recorded Work hold (one cycle rule)', () => {
     );
     const f3 = boardTask({ id: 'F3', laneId: 'todo' });
     const queue = (stage: 'triage' | 'done') =>
-      planClashes(f3, ['knip.json'], new BoardIndex([f3, f1, helper(stage), f2], MACHINE), laneSets);
+      planClashes(f3, ['knip.json'], new BoardIndex([f3, f1, helper(stage), f2], MACHINE));
 
     // Act / Assert: a live holder closes the loop F3 -> F1 -> F2 -> F3 (a note); a done one holds nothing, so F3 queues behind F1
     should(queue('triage').waits).eql([]);
@@ -1047,7 +1034,7 @@ describe('planClashes and a recorded Work hold (one cycle rule)', () => {
     const f4 = boardTask({ id: 'F4', parent: { id: 'F9' } });
 
     // Act
-    const result = planClashes(f4, ['knip.json'], new BoardIndex([f9, f1, f2, f4], MACHINE), laneSets);
+    const result = planClashes(f4, ['knip.json'], new BoardIndex([f9, f1, f2, f4], MACHINE));
 
     // Assert
     should(result.waits).eql([]);
@@ -1060,7 +1047,7 @@ describe('planClashes and a recorded Work hold (one cycle rule)', () => {
     const f3 = boardTask({ id: 'F3' });
 
     // Act
-    const result = planClashes(f3, ['knip.json'], new BoardIndex([f3, f1], MACHINE), laneSets);
+    const result = planClashes(f3, ['knip.json'], new BoardIndex([f3, f1], MACHINE));
 
     // Assert
     should(result.waits.map(wait => wait.card.id)).eql(['F1']);

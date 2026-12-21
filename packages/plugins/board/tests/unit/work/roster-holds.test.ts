@@ -37,15 +37,6 @@ describe('the live ferrets the open board does not show', () => {
     expect(asked).toEqual([]);
   });
 
-  test('ignores a legacy task (no work block) when deciding who is shown', async () => {
-    const legacy = { ...named('F1', 'a'), work: undefined } as Task;
-    const { store } = storeOf([named('F9', 'a')]);
-
-    const found = await rosterHolds(store, new Set(['a']), [legacy]);
-
-    expect(found.map(task => task.id)).toEqual(['F9']);
-  });
-
   test('never lets a task of a ferret that is not live, or one already shown in that project, count', async () => {
     const { store } = storeOf([named('F7', 'gone'), named('F6', 'a'), named('F5', null), named('F4', 'b')]);
 

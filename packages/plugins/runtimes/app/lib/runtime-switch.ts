@@ -59,6 +59,9 @@ const runtimeSessionViewOf = (summary: FerretSummary): RuntimeSessionView => ({
   state: {
     ...stateOf(summary),
     ...(summary.observedModel === undefined ? {} : { observedModel: summary.observedModel }),
+    ...(summary.observedModelEvidenceAt === undefined
+      ? {}
+      : { observedModelEvidenceAt: summary.observedModelEvidenceAt }),
   },
 });
 

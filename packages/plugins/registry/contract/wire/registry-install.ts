@@ -24,12 +24,7 @@ import { DaemonIdSchema } from './foreign.ts';
 import { SecretNameSchema } from '@ferretry/core-vault/contract';
 import {
   REGISTRY_MCP_MAX_ENV,
-  RegistryDigestSchema,
-  RegistryItemKindSchema,
-  RegistryItemNameSchema,
   RegistryLabelSchema,
-  SharedRegistryIdSchema,
-  SharedRegistryItemIdSchema,
   SharedRegistryItemSchema,
   SignedRegistryItemVersionsSchema,
   SignedRegistryManifestSchema,
@@ -37,6 +32,14 @@ import {
 import { RegistryChangesSchema } from './shared-registry-diff.ts';
 import { RegistryInstallWarningSchema, RegistryReviewEntrySchema } from './shared-registry-review.ts';
 import { RegistryInstallPreviewIdSchema, RegistryInstallIdSchema } from '../wire.ts';
+import { RegistryProvenanceSchema } from './registry-provenance.ts';
+export {
+  RegistryProvenanceSchema,
+  type RegistryProvenance,
+  type RegistrySignedProvenance,
+  type RegistryPublicProvenance,
+  type RegistryLinkProvenance,
+} from './registry-provenance.ts';
 export { RegistryInstallPreviewIdSchema, RegistryInstallIdSchema, type RegistryInstallId } from '../wire.ts';
 
 export const REGISTRY_INSTALLS_PATH = '/v1/registry-installs' as const;
@@ -111,20 +114,6 @@ export const RegistryInstallPreviewRequestSchema = z.strictObject({
 });
 export type RegistryInstallPreviewRequest = z.infer<typeof RegistryInstallPreviewRequestSchema>;
 
-/** Where an install came from, as B VERIFIED it — never as a caller reported it. Recorded on what it wrote. */
-export const RegistryProvenanceSchema = z.strictObject({
-  publisher: DaemonIdSchema,
-  publisherName: RegistryLabelSchema,
-  registryId: SharedRegistryIdSchema,
-  registryName: RegistryLabelSchema,
-  itemId: SharedRegistryItemIdSchema,
-  kind: RegistryItemKindSchema,
-  name: RegistryItemNameSchema,
-  version: z.number().int().min(1),
-  digest: RegistryDigestSchema,
-});
-export type RegistryProvenance = z.infer<typeof RegistryProvenanceSchema>;
-
 /**
  * One secret the item asks for, and whether B holds a secret of that same name (it is never bound for you).
  * `held` is OPTIONAL BECAUSE IT IS A DISCLOSURE: it tells the caller which secret NAMES exist on this
@@ -149,12 +138,17 @@ export const RegistryInstallEditedSchema = z.strictObject({
 export type RegistryInstallEdited = z.infer<typeof RegistryInstallEditedSchema>;
 
 /** The review: what B verified, and everything the item brings. */
+export const RegistryMcpUseSchema = z.strictObject({
+  everywhere: z.boolean(),
+  profiles: z.array(z.string().min(1).max(128)).max(1000),
+});
+export type RegistryMcpUse = z.infer<typeof RegistryMcpUseSchema>;
 export const RegistryInstallPreviewSchema = z.strictObject({
   previewId: RegistryInstallPreviewIdSchema,
   expiresAt: InstantSchema,
   provenance: RegistryProvenanceSchema,
   /** `firstSeen`: B had no install from this publisher, so its fingerprint is pinned by this one. */
-  publisher: z.strictObject({ daemonId: DaemonIdSchema, name: RegistryLabelSchema, firstSeen: z.boolean() }),
+  publisher: z.strictObject({ daemonId: DaemonIdSchema, name: RegistryLabelSchema, firstSeen: z.boolean() }).optional(),
   target: RegistryInstallTargetSchema,
   /** Where it would write, in words: a folder, `.mcp.json`, or a runtime and profile. */
   destination: z.string().min(1),
@@ -162,11 +156,25 @@ export const RegistryInstallPreviewSchema = z.strictObject({
   secrets: z.array(RegistryInstallSecretSchema).max(REGISTRY_MCP_MAX_ENV),
   warnings: z.array(RegistryInstallWarningSchema),
   /** The install this would replace at the same target, when there is one. */
-  replaces: z.strictObject({ installId: RegistryInstallIdSchema, version: z.number().int().min(1) }).optional(),
+  replaces: z
+    .strictObject({
+      installId: RegistryInstallIdSchema,
+      version: z.union([z.number().int().min(1), z.string().min(1).max(256)]),
+    })
+    .optional(),
   /** When it replaces: what changed, from the copy on THIS machine (as installed, local edits included) to this item. */
   changes: RegistryChangesSchema.optional(),
+  /** A public/download MCP replacement keeps these existing choices; a changed choice invalidates Confirm. */
+  mcpUse: RegistryMcpUseSchema.optional(),
   /** `replaceEdited` was asked for: what this machine's edits are that the install will overwrite. */
   edited: RegistryInstallEditedSchema.optional(),
+  /** When the offered version was published, when its source says so (RG-15). Left out when nothing tells. */
+  publishedAt: InstantSchema.optional(),
+  /**
+   * A PUBLIC item published under 3 days ago waits until this time (RG-15). Installing before it needs
+   * `installBeforeWait` on the apply, and the same confirm as any install.
+   */
+  waitsUntil: InstantSchema.optional(),
 });
 export type RegistryInstallPreview = z.infer<typeof RegistryInstallPreviewSchema>;
 
@@ -180,6 +188,8 @@ export type RegistryInstallPreview = z.infer<typeof RegistryInstallPreviewSchema
 export const RegistryInstallRequestSchema = z.strictObject({
   previewId: RegistryInstallPreviewIdSchema,
   secretBindings: RegistrySecretBindingsSchema,
+  /** The person chose "Download now" on an item that still waits (RG-15). Without it a waiting item is refused. */
+  installBeforeWait: z.literal(true).optional(),
 });
 export type RegistryInstallRequest = z.infer<typeof RegistryInstallRequestSchema>;
 
@@ -190,8 +200,14 @@ export const RegistryInstallSchema = z.strictObject({
   provenance: RegistryProvenanceSchema,
   target: RegistryInstallTargetSchema,
   destination: z.string().min(1),
+  /** Removed through its owning plugin. Uninstall now forgets this receipt without touching a replacement. */
+  removed: z.literal(true).optional(),
   /** Placeholder → the installer's own secret it was bound to, or `null` when left unbound. */
   secretBindings: RegistrySecretBindingsSchema,
+  /** The publisher withdrew this item. It keeps working and gets no updates; it cannot be installed again. */
+  withdrawn: z.literal(true).optional(),
+  /** It carries a code plugin: a withdrawn or blocked one is parked (stopped), not left running. */
+  codePlugin: z.literal(true).optional(),
   /** The person chose to stay on this version: the app does not ask about any update. */
   hold: z.literal(true).optional(),
   /** The person skipped this version number: the app does not ask about that one. */
@@ -224,6 +240,7 @@ export const RegistryInstallRemovedSchema = z.strictObject({
   installId: RegistryInstallIdSchema,
   provenance: RegistryProvenanceSchema,
   destination: z.string().min(1),
+  notes: z.array(z.string().min(1).max(500)).max(16).optional(),
 });
 export type RegistryInstallRemoved = z.infer<typeof RegistryInstallRemovedSchema>;
 
@@ -253,6 +270,10 @@ export type RegistryInstallList = z.infer<typeof RegistryInstallListSchema>;
  *   overwritten until the person asks to replace the edits (`replaceEdited`); a file edited again after
  *   that review is refused the same way.
  * - `registry_install_unknown`: B has no install with that id (remove).
+ * - `registry_waiting`: a public item published under 3 days ago was applied before its wait ended without
+ *   `installBeforeWait`. Nothing was installed; the preview is kept so the same review can be applied with it.
+ * - `registry_item_withdrawn`: the publisher withdrew this item, so it cannot be installed again.
+ * - `registry_publisher_blocked`: the person blocked this publisher's code plugins on this machine.
  */
 export const REGISTRY_INSTALL_REFUSALS = [
   'registry_signature_invalid',
@@ -269,6 +290,9 @@ export const REGISTRY_INSTALL_REFUSALS = [
   'registry_install_conflict',
   'registry_install_edited',
   'registry_install_unknown',
+  'registry_waiting',
+  'registry_item_withdrawn',
+  'registry_publisher_blocked',
 ] as const;
 export const RegistryInstallRefusalSchema = z.enum(REGISTRY_INSTALL_REFUSALS);
 export type RegistryInstallRefusal = z.infer<typeof RegistryInstallRefusalSchema>;

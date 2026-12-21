@@ -1,9 +1,20 @@
 import { ACTIONS_ROW_SLOT, FerretsPort } from '@ferretry/core-ferrets/contract';
 import { GITHUB_HOSTS } from './contract/github.ts';
 import { githubRoutesDeclaration } from './manifest/github.ts';
+import { publicInstallRoutesDeclaration } from './manifest/public-install.ts';
+import { siteRoutesDeclaration } from './manifest/sites.ts';
+import { linkOpenRoutesDeclaration } from './manifest/link-open.ts';
+import { pullsRoutesDeclaration } from './manifest/pulls.ts';
 import { Credentials, GatePort } from '@ferretry/core-gate/contract';
 import { VaultPort, SealedDocumentsPort } from '@ferretry/core-vault/contract';
-import { RegistryLinkKeys, RegistryInstallPrefs, RegistryFindIndexState } from './contract/storage.ts';
+import {
+  RegistryLinkKeys,
+  RegistryInstallPrefs,
+  RegistryFirstSeen,
+  RegistryFindIndexState,
+  RegistryPulls,
+  RegistrySites,
+} from './contract/storage.ts';
 import { RegistryConfigFile } from './contract/config.ts';
 import { defineState, SessionModes } from '@ferretry/kernel/contract';
 import { definePlugin, memberRoute, panel, route, screen, verb } from '@ferretry/kernel/manifest';
@@ -86,11 +97,15 @@ export default definePlugin({
   // The install mapping offers the person the NAMES of their secrets for a `${secret:NAME}` placeholder (never a value),
   // behind the secrets-use grant. Registries mints no Vault secret and writes none: its link keys are its own sealed documents.
   // `network`: the link store's hosts, answered by the daemon half's `link-store` resolver (configured store, directory origin, remembered link stores).
-  permissions: { secretNamePicker: true, network: [{ resolver: 'link-store' }, ...GITHUB_HOSTS] },
+  permissions: { secretNamePicker: true, network: [{ resolver: 'link-store' }, ...GITHUB_HOSTS], publicWeb: true },
 
   actions: {
     routes: [
       ...githubRoutesDeclaration,
+      ...publicInstallRoutesDeclaration,
+      ...siteRoutesDeclaration,
+      ...linkOpenRoutesDeclaration,
+      ...pullsRoutesDeclaration,
       route('POST /v1/registry-installs/machine/preview', {
         naturallyIdempotent: 'only holds a bounded, expiring review for its caller; it never applies any part',
         minimum: 'operator',
@@ -723,6 +738,10 @@ export default definePlugin({
             help: 'an item this machine already keeps (id or name), listed here too at its current version',
           },
           { flag: '--tool <source.json>', help: 'a portable tool bundle source file, read in full before publishing' },
+          {
+            flag: '--plugin <id>',
+            help: 'a locally added plugin, read from its approved copy; never from a downloaded plugin',
+          },
           { flag: '--skill <source>', help: 'a SKILL.md path from the skills inventory, or a skill name' },
           { flag: '--mcp <source>', help: 'an MCP inventory server id, or a server name' },
           { flag: '--summary <text>', help: "your own words for what it does, instead of the skill's description" },
@@ -757,6 +776,26 @@ export default definePlugin({
         ],
         options: [
           { flag: '-y, --yes', help: 'skip the y/N question; required when not on a terminal' },
+          { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
+        ],
+      }),
+      verb('registry site', {
+        summary:
+          "write this registry's MCP servers as a static site in the standard MCP registry format, plus the signed file",
+        args: [{ name: 'registry', help: 'the registry id or name' }],
+        options: [
+          {
+            flag: '--namespace <ns>',
+            help: 'your reverse-DNS name, such as io.github.<your name>; every server is named <ns>/<name>',
+          },
+          {
+            flag: '--out <folder>',
+            help: 'the folder to write into: empty, or one this wrote before and nobody changed',
+          },
+          {
+            flag: '-y, --yes',
+            help: 'write without asking; every file is still printed. Required when not on a terminal',
+          },
           { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
         ],
       }),
@@ -861,6 +900,7 @@ export default definePlugin({
       panel(SKILLS_ROW_SLOT, { id: 'skills-row', order: 10 }),
       // The same on each MCP server's row and in the MCP tab's header ("Install from a file…"): MCP offers, Registries draws.
       panel(MCP_ROW_SLOT, { id: 'mcp-row', order: 10 }),
+      panel('plugin-host.row', { id: 'plugin-row', order: 10 }),
       panel(MCP_INSTALL_SLOT, { id: 'mcp-install', order: 10 }),
     ],
     screens: [
@@ -872,6 +912,7 @@ export default definePlugin({
       // Daemon-less on purpose: a share link lands here, and what is shared with this browser spans daemons.
       screen('join', { path: '/join', daemonless: true }),
       screen('shared', { path: '/shared', daemonless: true }),
+      screen('get', { path: '/get', daemonless: true }),
     ],
   },
 
@@ -896,6 +937,7 @@ export default definePlugin({
       }),
       defineState({ name: 'links', path: 'links.json', store: 'json', format: 1 }),
       RegistryLinkKeys.state,
+      RegistrySites,
       defineState({ name: 'members', path: 'members.json', store: 'json', format: 1 }),
       /** Shares keep a hash of their code, never the code. */
       defineState({ name: 'shares', path: 'shares.json', store: 'json', format: 1 }),
@@ -903,6 +945,8 @@ export default definePlugin({
       defineState({ name: 'member-unlocks', path: 'member-unlocks.json', store: 'json', format: 1 }),
       defineState({ name: 'installs', path: 'installs.json', store: 'json', format: 1 }),
       RegistryInstallPrefs,
+      RegistryFirstSeen,
+      RegistryPulls,
       RegistryFindIndexState,
     ],
     readModels: ['installs'],

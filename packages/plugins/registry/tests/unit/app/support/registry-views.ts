@@ -1,3 +1,4 @@
+import type { RegistrySignedProvenance } from '../../../../contract/wire/index.ts';
 import {
   type RegistryInstall,
   RegistryChangesSchema,
@@ -27,6 +28,7 @@ export function ownedRegistry(
     name: 'Team skills',
     description: '',
     publisherName: 'kirin-box',
+    role: 'collection',
     visibility: 'members',
     revision: 4,
     issuedAt: AT,
@@ -38,6 +40,7 @@ export function ownedRegistry(
         name: 'pdf-tools',
         summary: 'Split, merge and OCR PDFs',
         source: { kind: 'skill', path: '/home/k/.claude/skills/pdf-tools/SKILL.md' },
+        current: 2,
         versions: [
           { version: 1, digest: DIGEST, size: 100, publishedAt: AT },
           { version: 2, digest: DIGEST, size: 120, publishedAt: AT },
@@ -67,10 +70,11 @@ export function itemPreview(change: Record<string, unknown> = {}): RegistryItemP
 }
 
 export function installPreview(change: Record<string, unknown> = {}) {
-  return RegistryInstallPreviewSchema.parse({
+  const preview = RegistryInstallPreviewSchema.parse({
     previewId: PREVIEW_ID,
     expiresAt: AT,
     provenance: {
+      source: 'registry',
       publisher: PUBLISHER,
       publisherName: 'kirin-box',
       registryId: REGISTRY,
@@ -89,9 +93,15 @@ export function installPreview(change: Record<string, unknown> = {}) {
     warnings: [],
     ...change,
   });
+  if (preview.provenance.source !== 'registry' || preview.publisher === undefined)
+    throw new Error('expected signed preview fixture');
+  return { ...preview, provenance: preview.provenance, publisher: preview.publisher };
 }
 
-export function installRecord(kind: 'skill' | 'mcp' = 'skill', name = 'pdf-tools'): RegistryInstall {
+export function installRecord(
+  kind: 'skill' | 'mcp' = 'skill',
+  name = 'pdf-tools',
+): RegistryInstall & { provenance: RegistrySignedProvenance } {
   const preview = installPreview();
   return {
     installId: INSTALL_ID,

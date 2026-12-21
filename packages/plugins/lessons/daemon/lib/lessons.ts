@@ -11,12 +11,16 @@ import type {
   FerretLessons,
   LessonsFerret,
 } from '../../contract/index.ts';
-import type { AgentLessonToolResult, LessonsGlobalDocument } from '../../contract/index.ts';
+import type {
+  AgentLessonToolResult,
+  LessonsGlobalDocument,
+  ProposalFromEvidenceRequest,
+} from '../../contract/index.ts';
 import { GLOBAL_LESSONS_DOCUMENT } from '../../contract/index.ts';
 import { insertLesson, lessonFileEtag, repoInstructionsFileName, unifiedDiff } from './apply.ts';
 import { batchesOf, estimateScan, scanProgress, selectScanSessions } from './scan.ts';
 import type { LessonsStorePort } from './store.ts';
-import { fileSuggestion, lessonTarget } from './suggest.ts';
+import { fileSuggestion, lessonTarget, type SuggestionInput } from './suggest.ts';
 import type { ScanRecord, StoredFerretLessons } from './types.ts';
 
 /**
@@ -264,7 +268,7 @@ export class LessonsService {
       this.deps.files.projectRoot(facts.cwd),
     ]);
     const at = this.deps.now();
-    const result = fileSuggestion(await this.deps.store.loadProposals(), await this.deps.store.loadTombstones(), {
+    return await this.file(scope, {
       rule,
       scope,
       ferretId,
@@ -278,6 +282,37 @@ export class LessonsService {
           : { quote: owner.text, source: 'human', at: owner.at, turn: owner.turn },
       at,
     });
+  }
+
+  /**
+   * A PERSON files a lesson from the turns the Context view showed them. The rule is their own words and the quote is the rule
+   * itself (no transcript text is read or kept); the cited ferrets must exist. It lands on the board as a pending proposal:
+   * accepting and applying it are separate acts, so nothing is written to any instruction file here.
+   */
+  async proposeFromEvidence(request: ProposalFromEvidenceRequest): Promise<AgentLessonToolResult> {
+    const facts = await this.deps.sessions.facts(request.ferretId);
+    if (facts === undefined) throw new LessonsError('not-found', `no session ${request.ferretId}`);
+    for (const cited of request.evidence)
+      if (cited.ferretId !== request.ferretId && (await this.deps.sessions.facts(cited.ferretId)) === undefined)
+        throw new LessonsError('not-found', `no session ${cited.ferretId}`);
+    const project = await this.deps.files.projectRoot(facts.cwd);
+    const at = this.deps.now();
+    return await this.file(request.scope, {
+      rule: request.rule,
+      scope: request.scope,
+      ferretId: request.ferretId,
+      teammate: facts.teammate,
+      mode: facts.mode,
+      cwd: facts.cwd,
+      project,
+      evidence: { quote: request.rule, source: 'human', at },
+      at,
+      cited: request.evidence.map(cited => `${cited.ferretId}#${String(cited.turn)}`).join(', '),
+    });
+  }
+
+  private async file(scope: ProposalCategory, input: SuggestionInput): Promise<AgentLessonToolResult> {
+    const result = fileSuggestion(await this.deps.store.loadProposals(), await this.deps.store.loadTombstones(), input);
     if (result.outcome === 'previously-rejected') {
       return {
         outcome: 'previously-rejected',

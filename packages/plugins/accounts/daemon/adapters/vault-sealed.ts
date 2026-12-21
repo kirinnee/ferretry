@@ -142,5 +142,15 @@ export function vaultSealedStore(handle: SealedDocumentHandle): AccountSealedSto
       throw new SecretStoreError('unreadable', 'the Vault could not name the accounts’ sealed values');
     return await handle.identity().catch((error: unknown) => failed(error, 'name the accounts’ sealed values'));
   };
-  return { sealed, cipher, identity };
+  const snapshot: AccountSealedStore['snapshot'] = async (wanted, changed) => {
+    if (handle.snapshot === undefined)
+      throw new SecretStoreError('unreadable', 'the Vault could not read the accounts’ sealed values together');
+    const taken = await handle
+      .snapshot(wanted.map(sealedName), changed)
+      .catch((error: unknown) => failed(error, 'read the accounts’ sealed values'));
+    return taken.values === undefined
+      ? { identity: taken.identity }
+      : { identity: taken.identity, values: new Map(taken.values) };
+  };
+  return { sealed, cipher, identity, snapshot };
 }

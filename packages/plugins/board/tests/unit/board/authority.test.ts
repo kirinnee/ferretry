@@ -8,7 +8,6 @@ import {
   MAX_LINEAGE_DEPTH,
   mayDo,
   mayHandDown,
-  mayPassGate,
   OPERATION_STANDINGS,
   refusalMessage,
   standingOf,
@@ -31,13 +30,11 @@ describe("a lead's standing over its subtree", () => {
     should(mayDo('assign', standing)).be.true();
   });
 
-  it('should hold nothing but drop and assign as an assignee-lead, and never pass a gate', () => {
+  it('should hold nothing but drop and assign as an assignee-lead,', () => {
     // Act / Assert
     for (const operation of Object.keys(OPERATION_STANDINGS) as BoardOperation[]) {
       should(mayDo(operation, 'assignee-lead')).equal(operation === 'drop' || operation === 'assign');
     }
-    should(mayPassGate('assignee-lead', 'internal')).be.false();
-    should(mayPassGate('assignee-lead', 'external')).be.false();
   });
 
   it('should stay an ancestor of a card whose owner descends from it, whoever its assignee is', () => {
@@ -112,11 +109,9 @@ describe('the authority matrix', () => {
     { operation: 'drop', expected: ['owner-human', 'owner', 'ancestor'] },
     { operation: 'assign', expected: ['owner-human', 'owner', 'ancestor'] },
     { operation: 'order', expected: ['owner-human', 'owner', 'ancestor'] },
-    { operation: 'snooze', expected: ['owner-human'] },
     { operation: 'reparent', expected: ['owner-human', 'owner', 'ancestor'] },
     { operation: 'replan', expected: ['owner-human', 'owner', 'ancestor'] },
     { operation: 'override', expected: ['owner-human'] },
-    { operation: 'pass-gate', expected: ['owner-human'] },
     { operation: 'trigger', expected: ['daemon'] },
   ])('should let exactly $expected $operation', ({ operation, expected }) => {
     // Act

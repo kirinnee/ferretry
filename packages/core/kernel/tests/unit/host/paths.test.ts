@@ -144,6 +144,83 @@ describe('bindProgram installed-client trust', () => {
     expect(await bindProgram(disk, `${parent}/fy`)).toBeUndefined();
   });
 
+  test('requireProof distinguishes absence, failed trust, and filesystem errors at the real binding boundary', async () => {
+    const { fs, writable } = installed();
+    const strict = { requireProof: true };
+    expect((await bindProgram(fs, '/installed/fy', undefined, strict))?.program).toBe('/installed/fy');
+    const missing = Object.assign(new Error('missing'), { code: 'ENOENT' });
+    const absentFs = {
+      ...fs,
+      realpath: async () => {
+        throw missing;
+      },
+    };
+    expect(await bindProgram(absentFs, '/missing/gjs', undefined, strict)).toBeUndefined();
+    // A dangling symlink is present even though realpath answers ENOENT.
+    await expect(bindProgram(absentFs, '/installed/fy', undefined, strict)).rejects.toBe(missing);
+    writable.add('/installed/fy');
+    await expect(bindProgram(fs, '/installed/fy', undefined, strict)).rejects.toThrow('Cannot prove');
+    const denied = Object.assign(new Error('denied'), { code: 'EACCES' });
+    for (const code of ['EACCES', 'EIO', 'ELOOP', 'ENOTDIR']) {
+      const error = Object.assign(new Error(code), { code });
+      await expect(
+        bindProgram(
+          {
+            ...fs,
+            realpath: async () => {
+              throw error;
+            },
+          },
+          '/installed/fy',
+          undefined,
+          strict,
+        ),
+      ).rejects.toBe(error);
+    }
+    await expect(
+      bindProgram(
+        {
+          ...absentFs,
+          identity: async () => {
+            throw denied;
+          },
+        },
+        '/missing/gjs',
+        undefined,
+        strict,
+      ),
+    ).rejects.toBe(denied);
+    writable.clear();
+    await expect(
+      bindProgram(
+        {
+          ...fs,
+          writable: async () => {
+            throw denied;
+          },
+        },
+        '/installed/fy',
+        undefined,
+        strict,
+      ),
+    ).rejects.toBe(denied);
+    let looks = 0;
+    await expect(
+      bindProgram(
+        {
+          ...fs,
+          realpath: async path => {
+            if (++looks > 1) throw missing;
+            return path;
+          },
+        },
+        '/installed/fy',
+        undefined,
+        strict,
+      ),
+    ).rejects.toBe(missing);
+  });
+
   test('R1: the running daemon trusts its own user-owned ~/.local/bin sibling, bound to identity', async () => {
     const { fs, files, writable } = installed();
     const local = '/home/owner/.local/bin';

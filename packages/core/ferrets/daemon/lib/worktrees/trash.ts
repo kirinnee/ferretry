@@ -17,6 +17,7 @@ interface TrashDisk {
     entry: ManagedWorktree,
     check: () => Promise<void>,
     record: (identity: WorktreeRemovalIdentity) => Promise<void>,
+    cooperate?: () => Promise<void>,
   ): Promise<void>;
 }
 interface TrashNeeds {
@@ -30,7 +31,7 @@ interface TrashNeeds {
   readonly disk: TrashDisk;
   readonly managedRoot: string;
   readonly processInUse: (folder: string) => Promise<boolean | undefined>;
-  readonly exclusive: <T>(act: () => Promise<T>) => Promise<T>;
+  readonly exclusive: <T>(act: (cooperate?: () => Promise<void>) => Promise<T>) => Promise<T>;
 }
 const refuse = (message: string): never => {
   throw new WorktreeError('unsafe_remove', message);
@@ -45,6 +46,7 @@ const view = (entry: ManagedWorktree): TrashedWorktree => ({
 
 /** One queue and registry with ordinary removal. Trash never enters removal recovery, and never deletes a branch. */
 export class WorktreeTrash {
+  private purging: Promise<void> | undefined;
   constructor(private readonly needs: TrashNeeds) {}
 
   candidates(): Promise<readonly import('../../../contract/worktree-trash.ts').WorktreeTrashCandidate[]> {
@@ -172,7 +174,14 @@ export class WorktreeTrash {
   }
 
   purge(): Promise<void> {
-    return this.needs.exclusive(async () => {
+    this.purging ??= this.purgeOnce().finally(() => {
+      this.purging = undefined;
+    });
+    return this.purging;
+  }
+
+  private purgeOnce(): Promise<void> {
+    return this.needs.exclusive(async cooperate => {
       const now = Date.parse(this.needs.clock.nowIso());
       for (let entry of (await this.needs.registry.read()).worktrees.filter(row => row.trash)) {
         await (async () => {
@@ -189,6 +198,7 @@ export class WorktreeTrash {
               await this.save(entry, { ...entry.trash!, phase: 'purging', identity });
               entry = await this.row(entry.path);
             },
+            cooperate,
           );
           await this.needs.registry.write(state => ({
             ...state,

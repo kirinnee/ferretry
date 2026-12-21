@@ -1,3 +1,4 @@
+import { RemoteLaunches } from './worker/remote-launches.ts';
 import type { ConfigFileDef, FerretId } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { type DaemonContext, type DaemonHalf, implementDaemon, perNeeder } from '@ferretry/kernel/manifest';
@@ -189,6 +190,10 @@ export function buildBrowsers(
       ok: false as const,
       sentence: `The machine "${machine}" is not reachable: this daemon has no remote machines.`,
     };
+  const remoteLaunches = new RemoteLaunches(kernel.clock);
+  let stopProxyWatch: (() => void) | undefined;
+  kernel.lifecycle.onStop(() => stopProxyWatch?.());
+
   const launcher =
     seams.launcher ??
     new NodeSessionBrowserLauncher(
@@ -204,16 +209,99 @@ export function buildBrowsers(
         // `${secret:…}` sign-in is read here, at the moment of the launch, to answer the proxy's challenge; a secret it may not read, or
         // that is not held, refuses the launch.
         proxy: async identity => {
+          if (config()?.identities?.[identity]?.proxyDirect === true) return undefined;
           const pooled = await poolRouting.route(identity);
           if (pooled !== undefined) return pooled;
           const current = config();
           const setting = current?.identities?.[identity]?.proxy ?? current?.proxy;
+          if (setting === undefined && ctx.uses.proxies.current() === undefined && ctx.uses.proxies.enabled() !== false)
+            throw new Error(
+              'Proxies is enabled but is not serving. This browser will not go direct; check Settings › Proxies.',
+            );
           return setting === undefined ? undefined : resolveBrowserProxy(setting, await proxySecrets(setting));
+        },
+        remoteLaunches,
+        remoteInherits: identity => {
+          const own = config()?.identities?.[identity];
+          return (
+            own?.proxyDirect !== true &&
+            own?.proxy === undefined &&
+            own?.pool === undefined &&
+            own?.proxyMode === undefined &&
+            config()?.proxy === undefined
+          );
+        },
+        remoteProxy: async (identity, machine) => {
+          const current = config();
+          const own = current?.identities?.[identity];
+          const placement = JSON.stringify([own, current?.proxy]);
+          const valid = () => JSON.stringify([config()?.identities?.[identity], config()?.proxy]) === placement;
+          if (own?.proxyDirect === true) return { inherited: false, valid };
+          if (own?.proxy !== undefined)
+            return { proxy: resolveBrowserProxy(own.proxy, await proxySecrets(own.proxy)), inherited: false, valid };
+          const pooled = await poolRouting.route(identity);
+          if (pooled !== undefined) return { proxy: pooled, inherited: false, valid };
+          if (current?.proxy !== undefined)
+            return {
+              proxy: resolveBrowserProxy(current.proxy, await proxySecrets(current.proxy)),
+              inherited: false,
+              valid,
+            };
+          const proxies = ctx.uses.proxies.current();
+          if (proxies === undefined) {
+            if (ctx.uses.proxies.enabled() !== false)
+              throw new Error(
+                'Proxies is enabled but is not serving. This browser will not go direct; check Settings › Proxies.',
+              );
+            return { inherited: true, valid: () => valid() && ctx.uses.proxies.enabled() === false };
+          }
+          if (proxies.workerProxy === undefined)
+            throw new Error(
+              'The worker proxy choice cannot be checked. Check Settings › Proxies before launching this browser.',
+            );
+          // A provider can recover after beforeListen; its first inherited launch must also watch withdrawals.
+          stopProxyWatch ??= proxies.onWorkerProxyChange?.(() => remoteLaunches.changed());
+          const choice = await proxies.workerProxy(machine);
+          const proxy = choice.proxy;
+          return {
+            inherited: true,
+            // The kernel hands every lookup its own live wrapper of the provider, so identity is never compared: the provider must
+            // still be serving, and the decision it handed out carries its own lifetime (a stop or any change ends it).
+            valid: () => valid() && choice.valid() && ctx.uses.proxies.current() !== undefined,
+            onDown: choice.onDown,
+            ...(proxy === undefined
+              ? {}
+              : {
+                  proxy: {
+                    setting: {
+                      url: proxy.url,
+                      bypass: [],
+                      ...(proxy.credentials === undefined
+                        ? {}
+                        : {
+                            username: `\${secret:${proxy.credentials.username.name}}`,
+                            password: `\${secret:${proxy.credentials.password.name}}`,
+                          }),
+                    },
+                    ...(proxy.credentials === undefined
+                      ? {}
+                      : {
+                          credentials: {
+                            username: proxy.credentials.username.reveal(),
+                            password: proxy.credentials.password.reveal(),
+                          },
+                        }),
+                  },
+                }),
+          };
         },
         machine: machineOf,
         machineState,
         remote,
-        audit: async draft => await ctx.needs.gate.audit(draft),
+        audit: async draft => {
+          if (!(await ctx.needs.gate.auditNow(draft)))
+            throw new Error('The credential transfer audit was not appended.');
+        },
         engine: identity => engineFor(config()?.identities?.[identity]?.engine ?? config()?.engine),
         // Stealth (docs/browser-mode.md): the machine switch in EFFECT (a held `on` is not read) is on, and this identity has not
         // opted out. Its zone and language come from where its proxy exits, and a direct launch keeps the machine's own.
@@ -549,6 +637,9 @@ export function buildBrowsers(
   const secureCopy = secureCopyReach({ tools, pages, gate });
 
   return {
+    beforeListen: async () => {
+      stopProxyWatch = ctx.uses.proxies.current()?.onWorkerProxyChange?.(() => remoteLaunches.changed());
+    },
     routes: {
       ...pageRoutes(kernel, login, pages, ferretGuard, protection, gate),
       ...proxyRoutes({ tester, state: () => pages.overview() }),

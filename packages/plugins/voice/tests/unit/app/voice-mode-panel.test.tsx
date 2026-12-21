@@ -13,7 +13,7 @@ import {
   type MicUnit,
   VOICE_STREAM_ROUTE,
 } from '../../../app/lib/stream/voice-stream.ts';
-import { COLD_LINK_CLASS, downUnit, micUnit, sentUnit, unitValue } from '../../support/app/stream-wire.ts';
+import { PANEL_CLASS, downUnit, micUnit, sentUnit, unitValue } from '../../support/app/stream-wire.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { IDLE, type ReadAloudController, type ReadAloudState } from '../../../app/lib/voice-chat/read-aloud.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
@@ -32,8 +32,7 @@ afterEach(async () => {
 });
 
 const NONCE = 'aaaaaaaaaaaaaaaa';
-const unit = (patch: Partial<StreamSnapshot> = {}): Uint8Array =>
-  downUnit({ nonce: NONCE, ...patch }, [], COLD_LINK_CLASS);
+const unit = (patch: Partial<StreamSnapshot> = {}): Uint8Array => downUnit({ nonce: NONCE, ...patch }, [], PANEL_CLASS);
 
 const rig = (call?: (route: string, init?: unknown) => Promise<unknown>) => {
   const sent: (string | Uint8Array)[] = [];
@@ -118,9 +117,7 @@ const rig = (call?: (route: string, init?: unknown) => Promise<unknown>) => {
       });
     },
     uplinks: () =>
-      sent
-        .filter((frame): frame is Uint8Array => typeof frame !== 'string')
-        .map(frame => sentUnit(frame, COLD_LINK_CLASS)),
+      sent.filter((frame): frame is Uint8Array => typeof frame !== 'string').map(frame => sentUnit(frame, PANEL_CLASS)),
   };
 };
 
@@ -174,7 +171,7 @@ describe('voice mode in front of the composer', () => {
       t: 'start',
       v: 2,
       codec: 'opus',
-      class: 'a',
+      class: 'clean', // a call opens clean whatever the cold link reads (it steps down only after a sustained failure)
       purpose: 'chat',
       ferretId: 'ferret-1',
       session: expect.stringMatching(/^vm-[0-9a-f-]{36}$/u),

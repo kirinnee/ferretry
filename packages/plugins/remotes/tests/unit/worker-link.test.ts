@@ -24,7 +24,7 @@ function harness() {
       },
     },
     name: 'build box',
-    offers: ['browser', 'proxy'],
+    offers: ['browser'],
     now: () => clock.ms,
     after: (delay, run) => {
       const timer = { delay, run, live: true };
@@ -47,7 +47,7 @@ describe('one link', () => {
       t: 'hello',
       protocol: REMOTES_PROTOCOL,
       name: 'build box',
-      capabilities: ['browser', 'proxy'],
+      capabilities: ['browser'],
     });
     h.listeners().onFrame(JSON.stringify({ t: 'welcome', protocol: REMOTES_PROTOCOL, worker: 'fy_device_id_x' }));
     h.listeners().onFrame(new Uint8Array([1, 2, 3]));

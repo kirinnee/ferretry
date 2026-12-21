@@ -38,14 +38,6 @@ describe('join simulation using the board rules', () => {
     expect(source).toEqual(before);
     expect(source[1]?.work?.stage).toBe('spec');
   });
-  test('R1: closed legacy children do not make their shaped parent unshaped', async () => {
-    const report = await joinIntent(
-      input([joinTask('F3'), joinTask('F4', {}, { parent: { id: 'F3' }, laneId: 'closed', work: undefined })]),
-      noJoinTrains,
-    );
-    expect(report.refused).toEqual([]);
-    expect(report.units.flatMap(unit => unit.tasks)).toEqual(['F3']);
-  });
   test('R2: refuses a file cycle through a spec-stage task outside W2 units', async () => {
     const tasks = [
       joinTask('F1', {}, { dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] }),
@@ -73,14 +65,6 @@ describe('join simulation using the board rules', () => {
     expect(report.refused[0]?.reason).toBe('cycle');
     expect(report.refused[0]?.message).toContain('F3');
     expect(report.invalidations).toEqual([]);
-  });
-  test('R3: counts a legacy active PR claimant through the canonical queue', async () => {
-    const report = await joinIntent(
-      input([joinTask('F1', {}, { work: undefined, laneId: 'doing' }), joinTask('F3')]),
-      noJoinTrains,
-    );
-    expect(report.waits).toEqual([{ task: 'F3', on: 'F1', reason: 'file' }]);
-    expect(report.clashes).toEqual([{ task: 'F3', on: 'F1', ours: 'src/a.ts', theirs: 'src/a.ts' }]);
   });
   test('R3: overridden spec-after still queues, but a deliberate file release stays waived', async () => {
     const incoming = joinTask(

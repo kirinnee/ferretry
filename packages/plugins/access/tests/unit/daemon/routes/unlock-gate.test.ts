@@ -109,7 +109,7 @@ function machine(initial: Partial<SecuritySettings> = {}) {
     audit: { record: async () => {} },
   });
   const refusals: PasskeyRefusalNote[] = [];
-  const routes = stepUpRoutes(service, undefined, undefined, undefined, undefined, note => refusals.push(note));
+  const routes = stepUpRoutes(service, undefined, undefined, undefined, note => refusals.push(note));
   const ask = (key: string, body?: string, overrides: CallOverrides = {}) =>
     respond(routes, key, { device: phone, ...(body === undefined ? {} : { body }), ...overrides });
   const unlock = async () => {

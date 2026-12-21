@@ -958,6 +958,36 @@ describe('re-attempting a send under its original id', () => {
     return built;
   }
 
+  it('returns a newer attempt unchanged when a forced person Retry wins the send lock', async () => {
+    for (const changed of ['attempt', 'attemptAt'] as const) {
+      const built = await settled('accepted', { attempt: 1, attemptAt: NOW });
+      const expected = built.ledger.only();
+      let current = expected;
+      built.serial.beforeRun = () => {
+        current = {
+          ...expected,
+          ...(changed === 'attempt' ? { attempt: 2 } : { attemptAt: '2026-08-01T12:00:01.000Z' }),
+        };
+        built.ledger.records.set('send-1', current);
+      };
+      const events = [...built.repository.events];
+      const calls = [...built.terminal.calls];
+      const after = await built.service.reattempt(ID, 'send-1', { by: 'daemon', expected });
+      should(after).equal(current);
+      should(built.ledger.only()).equal(current);
+      should(built.terminal.typed).be.empty();
+      should(built.terminal.calls).eql(calls);
+      should(built.repository.events).eql(events);
+    }
+  });
+
+  it('retypes the same attempt after checking the expected number and timestamp', async () => {
+    const built = await settled('accepted', { attempt: 1, attemptAt: NOW });
+    const record = await built.service.reattempt(ID, 'send-1', { by: 'daemon', expected: built.ledger.only() });
+    should(record).match({ attempt: 2 });
+    should(built.terminal.typed).eql(['ship it']);
+  });
+
   it('retypes a send proven absent into an idle prompt as attempt two, ledgered first', async () => {
     const { service, ledger, terminal, repository, tracked } = await settled('timed_out', {
       retryable: true,
@@ -1013,7 +1043,20 @@ describe('re-attempting a send under its original id', () => {
 
     should(daemon.terminal.by).eql(['agent']);
     should(person.terminal.by).eql(['human']);
-    should(queued.terminal.by).eql(['human']);
+    should(queued.terminal.by).eql(['daemon']);
+  });
+
+  it('holds an automatic resend of the owner’s already-typed words while the owner types', async () => {
+    const typing = pane({ promptReady: true, typing: true });
+    const automatic = await settled('accepted', { senderKind: 'human' }, [typing, typing]);
+    const refused = await automatic.service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+    should(refused).be.instanceof(SendRetypeWithheld);
+    should(automatic.terminal.typed).be.empty();
+    should(automatic.ledger.only().attempt).equal(1);
+    const explicit = await settled('timed_out', { senderKind: 'human', retryable: true, attempt: 2 }, [typing, typing]);
+    await explicit.service.reattempt(ID, 'send-1', { by: 'person' });
+    should(explicit.terminal.typed).eql(['ship it']);
+    should(explicit.ledger.only().attempt).equal(3);
   });
 
   it('keeps a retype retryable when a person starts typing during the write itself: nothing typed, the record restored', async () => {
@@ -3370,5 +3413,33 @@ describe('the ledger row a send id is answered from', () => {
     should(sendRecordFor([record('q-1')], [{ id: 'q-2', deliveredAs: 'q-1' }], 'q-9')).be.undefined();
     should(sendRecordFor([], [{ id: 'q-2', deliveredAs: 'q-1' }], 'q-2')).be.undefined();
     should(sendRecordFor([record('q-1')], [{ id: 'q-2' }], 'q-2')).be.undefined();
+  });
+});
+
+describe('a combined delivery that includes the owner’s own messages', () => {
+  const loge = { id: PEER, status: 'waiting', mode: 'auto', turn: 2, teammate: 'loge' } as SendTarget;
+
+  it('joins the owner’s part and a ferret’s in order, with the ferret’s banner verbatim and none for the owner', async () => {
+    const { service, ledger } = parts(
+      target({ harness: 'claude', directSendMaxChars: 4_096 }),
+      [pane({ promptReady: true })],
+      { [PEER]: loge },
+    );
+    await service.send(
+      request({
+        sendId: 'o-1',
+        message: 'owner words\n\nstatus?',
+        parts: [
+          { queueId: 'o-1', senderReference: '', text: 'owner words', replyExpected: false },
+          { queueId: 'q-2', senderReference: PEER, text: 'status?', replyExpected: false, label: 'blocker' },
+        ],
+      }),
+    );
+
+    should(ledger.only().message).equal(
+      'owner words\n\n[message · blocker from ferret loge (session session-2) — not from the owner] To reply: fy send loge "<reply>"\nstatus?',
+    );
+    // The owner is not a ferret: only the ferret is remembered, so a failure is handed back to it alone.
+    should(ledger.only().batch).eql([{ queueId: 'q-2', from: PEER }]);
   });
 });

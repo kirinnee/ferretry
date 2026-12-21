@@ -1,3 +1,4 @@
+import { publicOriginWords, linkOriginWords } from '../../../contract/wire/provenance-words.ts';
 /**
  * What a skill or MCP row says about registries, worked out from the two lists the machine already
  * answers: its own registries and the installs it recorded. Pure functions; the row only draws them.
@@ -32,10 +33,12 @@ export function ownedMatches(registries: readonly OwnedRegistry[], source: Regis
     for (const item of registry.items) {
       if (item.withdrawnAt !== undefined) continue;
       const held =
-        source.kind === 'mcp'
-          ? item.source.kind === 'mcp' && item.source.id === source.mcp
-          : item.source.kind === 'skill' &&
-            (isPath(source.skill) ? item.source.path === source.skill : item.name === source.skill);
+        source.kind === 'plugin'
+          ? item.source.kind === 'plugin' && item.source.name === source.plugin
+          : source.kind === 'mcp'
+            ? item.source.kind === 'mcp' && item.source.id === source.mcp
+            : item.source.kind === 'skill' &&
+              (isPath(source.skill) ? item.source.path === source.skill : item.name === source.skill);
       if (held) matches.push({ registry, item });
     }
   }
@@ -50,9 +53,11 @@ export function sharedItemFor(
   if (source.kind === 'tool') return undefined;
   const path = source.kind === 'skill' && isPath(source.skill);
   return items.find(item =>
-    source.kind === 'mcp'
-      ? item.source.kind === 'mcp' && item.source.id === source.mcp
-      : item.source.kind === 'skill' && (path ? item.source.path === source.skill : item.name === source.skill),
+    source.kind === 'plugin'
+      ? item.source.kind === 'plugin' && item.source.name === source.plugin
+      : source.kind === 'mcp'
+        ? item.source.kind === 'mcp' && item.source.id === source.mcp
+        : item.source.kind === 'skill' && (path ? item.source.path === source.skill : item.name === source.skill),
   );
 }
 
@@ -82,6 +87,27 @@ export const versionChip = (version: number): string => `v${version}`;
 export function rowChips(installs: readonly RegistryInstall[], matches: readonly OwnedMatch[]): RowChips {
   const [install] = installs;
   if (install !== undefined) {
+    if (install.removed === true)
+      return {
+        version: null,
+        from: {
+          text: 'Removed in Settings › Plugins',
+          title: 'Uninstall forgets this receipt and leaves local plugins untouched.',
+        },
+      };
+    if (install.provenance.source === 'public')
+      return {
+        version: null,
+        from: { text: publicOriginWords(install.provenance), title: publicOriginWords(install.provenance) },
+      };
+    if (install.provenance.source === 'link')
+      return {
+        version: null,
+        from: {
+          text: revealHidden(linkOriginWords(install.provenance)),
+          title: revealHidden(linkOriginWords(install.provenance)),
+        },
+      };
     const publisher = revealHidden(install.provenance.publisherName);
     return {
       version: null,
@@ -103,4 +129,6 @@ export const canAdd = (installs: readonly RegistryInstall[]): boolean => install
 
 /** The ⋯ menu's label for Uninstall: bare for the usual one install, naming the registry when there are several. */
 export const removeLabel = (install: RegistryInstall, several: boolean): string =>
-  several ? `Uninstall (from ${revealHidden(install.provenance.registryName)})` : 'Uninstall';
+  several
+    ? `Uninstall (from ${revealHidden(install.provenance.source === 'registry' ? install.provenance.registryName : install.provenance.source === 'link' ? 'a signed link' : new URL(install.provenance.url).hostname)})`
+    : 'Uninstall';

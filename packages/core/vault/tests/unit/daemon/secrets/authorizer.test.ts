@@ -193,3 +193,18 @@ describe('allowed destinations on this machine', () => {
     should(actual).deepEqual({ loopback: true, loopbackIp: true, unlisted: false, remote: false });
   });
 });
+
+describe('the outbound send resolves a name through the one resolver', () => {
+  it('should send the machine secret, and refuse a name that reaches into a project or ferret key', async () => {
+    const vault = new FixedVault({ GROQ_API_KEY: KEY, 'project:p1:GROQ_API_KEY': 'project-key-0001' });
+    const { transport, authorizer } = holder(vault);
+
+    const reach = await authorizer.send('project:p1:GROQ_API_KEY', ['api.groq.com'], request());
+    const machine = await authorizer.send('GROQ_API_KEY', ['api.groq.com'], request());
+
+    should(reach).deepEqual({ kind: 'secret_missing' });
+    should(machine).deepEqual({ kind: 'completion', payload: { ok: true } });
+    should(transport.sent).have.length(1);
+    should(transport.sent[0]?.headers.authorization).equal(`Bearer ${KEY}`);
+  });
+});

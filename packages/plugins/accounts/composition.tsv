@@ -1,3 +1,3 @@
 kind	path	limit	expires	reason
-oversize	contract/routes/accounts.ts	1572	2026-12-31	the accounts route table; the base already held 1567 lines, +5 from #3781 (W1-16) in train 6efg; split by feature (one route file per feature) before expiry, owed by Secrets
-oversize	daemon/lib/accounts.ts	1639	2026-12-31	one accounts module; split by concern when next touched; renewed 2026-12-18: split tracked; raised 2026-12-19 in train 6efg: the base already held 1632 lines, +7 from #3781 (W1-16 the machine acts on each step); the split is owed by Secrets before expiry
+oversize	contract/routes/accounts.ts	1583	2026-12-31	the accounts route table; the base held 1572 lines, +11 from W3-1 part 2 (archive and unarchive routes, tags, search); split by feature (one route file per feature) before expiry, owed by Secrets
+oversize	daemon/lib/accounts.ts	1714	2026-12-31	one accounts module; split by concern when next touched; the base held 1639 lines, +75 from W3-1 part 2 (archive, tags, owner-wide listing); split listing/summary and kinds out of it before expiry, owed by Secrets

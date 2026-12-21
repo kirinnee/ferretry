@@ -17,6 +17,8 @@ describe('browserPageInstance', () => {
       opener: 'You',
       state: 'running',
       inUse: false,
+      status: 'idle',
+      glyph: 'browser',
     });
   });
 
@@ -36,5 +38,23 @@ describe('browserPageInstance', () => {
   test('a page that closed elsewhere is an ended tab and is never in use', () => {
     const gone = page({ openedBy: { by: 'agent', sessionId: 'S1' }, ownerName: 'Kit' });
     expect(browserPageInstance(gone, { name: 'Kit' }, true)).toMatchObject({ state: 'ended', inUse: false });
+  });
+
+  describe('its status is what the panel really reads', () => {
+    test('a ferret driving it is working', () => {
+      expect(browserPageInstance(page(), { name: 'Kit' }).status).toBe('working');
+    });
+    test('a challenge on the page, or a question the ferret asked, needs the person', () => {
+      const challenged = page({ challenge: { provider: 'cloudflare' } as never });
+      expect(browserPageInstance(challenged, null).status).toBe('needs-you');
+      expect(browserPageInstance(page(), { name: 'Kit' }, false, { asking: true }).status).toBe('needs-you');
+    });
+    test('a page that failed to load is an error, ahead of everything else', () => {
+      const challenged = page({ challenge: { provider: 'cloudflare' } as never });
+      expect(browserPageInstance(challenged, { name: 'Kit' }, false, { failed: true }).status).toBe('error');
+    });
+    test('a quiet page is idle', () => {
+      expect(browserPageInstance(page(), null).status).toBe('idle');
+    });
   });
 });

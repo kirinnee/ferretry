@@ -17,13 +17,14 @@
  */
 import { z } from 'zod';
 import { commandLine } from './foreign.ts';
+import { tellsToRun, tellsToRunWords } from './safety-signals.ts';
 import {
   REGISTRY_SKILL_ENTRY_FILE,
   type RegistryMcpSetup,
   hiddenCharacters,
   holdsCredential,
   revealHidden,
-  type SharedRegistryItem,
+  type RegistryReviewItem,
 } from './shared-registry.ts';
 
 export { revealHidden };
@@ -62,6 +63,12 @@ export const REGISTRY_INSTALL_WARNING_CODES = [
   'possible-secret',
   'code-plugin',
   'unsigned-public-source',
+  /** Published under 3 days ago (RG-15). The daemon adds it; a public item then also waits. */
+  'brand-new',
+  /** Its name is a near miss of something already installed here, or of a well-known name (RG-15). The daemon adds it. */
+  'looks-like-another',
+  /** A skill's own text asks a ferret to run commands or reach the web (RG-15). */
+  'tells-to-run',
   /** Publisher-only: prose names a person's folder; installers never receive this warning. */
   'personal-path',
 ] as const;
@@ -114,7 +121,7 @@ const mcpEntries = (setup: RegistryMcpSetup): RegistryReviewEntry[] => {
 };
 
 /** Everything an item brings, in a fixed order, so two readers list it identically. */
-export function registryItemReview(item: SharedRegistryItem): readonly RegistryReviewEntry[] {
+export function registryItemReview(item: RegistryReviewItem): readonly RegistryReviewEntry[] {
   switch (item.kind) {
     case 'skill':
       return skillEntries(item.skill.files);
@@ -534,7 +541,7 @@ const filesWithHidden = (files: readonly { readonly path: string; readonly conte
  * What a person must read before installing this item, from the item alone. The installer adds the
  * warnings only it can know (`first-publisher`, `older-version`, `edited-locally`).
  */
-export function registryItemWarnings(item: SharedRegistryItem): readonly RegistryInstallWarning[] {
+export function registryItemWarnings(item: RegistryReviewItem): readonly RegistryInstallWarning[] {
   if (item.kind === 'tool' || item.kind === 'plugin')
     return [
       ...(item.kind === 'plugin'
@@ -560,6 +567,7 @@ export function registryItemWarnings(item: SharedRegistryItem): readonly Registr
     const automatic = files.filter(file => runsOnItsOwnPath(file.path)).map(file => file.path);
     const hidden = filesWithHidden(files);
     const secrets = filesWithPossibleSecret(files);
+    const tells = tellsToRunWords(tellsToRun(files, isScriptFile));
     return [
       ...(scripts.length === 0
         ? []
@@ -593,6 +601,7 @@ export function registryItemWarnings(item: SharedRegistryItem): readonly Registr
               text: `${listed(secrets)} ${secrets.length === 1 ? 'holds' : 'hold'} what looks like a key or token. It may only be an example, but if it is real, installing this skill puts that credential on your computer, and it was seen by everyone who had the file.`,
             },
           ]),
+      ...(tells === undefined ? [] : [{ code: 'tells-to-run' as const, text: tells }]),
     ];
   }
   if (item.kind !== 'mcp') return [];

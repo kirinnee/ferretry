@@ -99,13 +99,13 @@ function recordingProgram(
   options: { readonly refused?: string; readonly owner?: string | null; readonly stopFails?: boolean } = {},
 ) {
   const holder: { value: Parameters<HostedProgramFactory['build']>[0] | undefined } = { value: undefined };
-  const built: { environment: Readonly<Record<string, string>>; identity: unknown }[] = [];
+  const built: { environment: Readonly<Record<string, string>>; identity: unknown; linked: boolean | undefined }[] = [];
   const events: string[] = [];
   const factory: HostedProgramFactory = {
     word: 'tails',
     ...(options.owner === null ? {} : { owner: options.owner ?? 'ferrets' }),
     build: async context => {
-      built.push({ environment: context.environment, identity: context.identity });
+      built.push({ environment: context.environment, identity: context.identity, linked: context.linked });
       holder.value = context;
       if (options.refused !== undefined) return { refused: options.refused };
       const program: HostedProgram = {
@@ -233,7 +233,19 @@ describe('reading the words after `tails link`', () => {
 
   test('puts the key and the Tail host log in two folders under the home', () => {
     expect(tailsLinkFolder(HOME)).toBe(`${HOME}/state/tails-link`);
-    expect(tailsStateFolder(HOME)).toBe(`${HOME}/state/tails-link/tails`);
+    expect(tailsStateFolder(HOME, 'daemon-a', 'host-1')).toStartWith(`${HOME}/state/tails-link/tails/`);
+  });
+
+  test('gives every pairing its own state folder: a ledger, a runner socket and homes another daemon never reaches', () => {
+    const first = tailsStateFolder(HOME, 'daemon-a', 'host-1');
+    expect(tailsStateFolder(HOME, 'daemon-a', 'host-1')).toBe(first);
+    expect(tailsStateFolder(HOME, 'daemon-b', 'host-1')).not.toBe(first);
+    expect(tailsStateFolder(HOME, 'daemon-a', 'host-2')).not.toBe(first);
+    // Two fields that run together are not one: "a" + "bc" is not "ab" + "c".
+    expect(tailsStateFolder(HOME, 'a', 'bc')).not.toBe(tailsStateFolder(HOME, 'ab', 'c'));
+    // A unix socket path is short, and no id of either side is ever a path.
+    expect(`${tailsStateFolder(HOME, 'd'.repeat(200), 'h'.repeat(200))}/t.sock`.length).toBeLessThan(100);
+    expect(tailsStateFolder(HOME, '../x', '/..')).toStartWith(`${HOME}/state/tails-link/tails/`);
   });
 });
 
@@ -312,11 +324,16 @@ describe('`fyd tails link`', () => {
     expect(machine.saved.get(`${tailsLinkFolder(HOME)}/link.json`)).toBe(
       JSON.stringify({ url: URL, daemonId: rig.daemonId }),
     );
-    expect(machine.made).toEqual([tailsStateFolder(HOME)]);
+    expect(machine.made).toEqual([tailsStateFolder(HOME, rig.daemonId, 'host-1')]);
     expect(program.built).toEqual([
       {
-        environment: { STATE: tailsStateFolder(HOME), ROOTS: JSON.stringify(['/home/box/.claude']) },
+        environment: {
+          STATE: tailsStateFolder(HOME, rig.daemonId, 'host-1'),
+          ROOTS: JSON.stringify(['/home/box/.claude']),
+        },
         identity: expect.objectContaining({ kind: 'tails', owner: 'ferrets', instance: 'host-1' }),
+        // A host that runs on its own machine says so: a plugin's service in it refuses what only the daemon's own host may do.
+        linked: true,
       },
     ]);
     expect(program.events).toEqual(['start', 'stop']);
@@ -507,6 +524,56 @@ describe('`fyd tails link`', () => {
     expect(sighted).toEqual({ revoked: false, folders: ['old'] });
     expect(refused).toEqual({ refused: 'the daemon revoked this machine' });
     expect(believed).toEqual({ revoked: true, folders: ['old'] });
+  });
+
+  test.each([
+    ['clears the homes of ended ferrets first', false],
+    ['says when those homes cannot be cleared, and links all the same', true],
+  ])('hands the program the means to run ferrets, and %s', async (_name, sweepFails) => {
+    const program = recordingProgram();
+    const { ports, rig, stop, said } = await world({ program });
+    const consent = { folder: async () => ({ refused: 'none' }), stops: async () => [] };
+    const made: string[] = [];
+    const running = runTailsLink(
+      ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId], {
+        consent,
+        ferrets: ({ stateFolder, folder }) => {
+          made.push(stateFolder);
+          return {
+            start: async asked => ({ failed: JSON.stringify(await folder(asked.folder.name)) }),
+            stop: async () => true,
+            alive: async () => false,
+            sweep: async () => {
+              made.push('swept');
+              if (sweepFails) throw new Error('busy');
+            },
+          };
+        },
+      }),
+    );
+    await until(() => program.events.includes('start'), 'the host linked');
+    const held = program.context()?.ferrets;
+    expect(made).toEqual([tailsStateFolder(HOME, rig.daemonId, 'host-1'), 'swept']);
+    expect(await held?.alive('f1')).toBe(false);
+    expect(await held?.start({ folder: { name: 'work' } } as never)).toEqual({ failed: '{"refused":"none"}' });
+    expect(said.some(line => line.includes('could not be cleared'))).toBe(sweepFails);
+    stop();
+    await running;
+  });
+
+  test('a machine that cannot run ferrets says why and does not link', async () => {
+    const program = recordingProgram();
+    const { ports, rig, said } = await world({ program });
+    const consent = { folder: async () => ({ refused: 'none' }), stops: async () => [] };
+    const code = await runTailsLink(
+      ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId], {
+        consent,
+        ferrets: () => ({ refused: 'the state folder path is too long' }),
+      }),
+    );
+    expect(code).toBe(64);
+    expect(said).toContain('the state folder path is too long');
+    expect(program.built).toEqual([]);
   });
 
   test('says when a revoke cannot be noted, and lets a note that cannot be cleared be', async () => {

@@ -10,6 +10,7 @@ import {
 } from '../contract/index.ts';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { TidyPort } from '@ferretry/plugin-tidy/contract';
+import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
@@ -38,6 +39,7 @@ export const uses = {
   logins: LoginsPort,
   accounts: AccountsPort,
   board: BoardPort,
+  projects: ProjectsPort,
   terminals: TerminalsPort,
   browsers: BrowsersPort,
   runtimes: RuntimesPort,

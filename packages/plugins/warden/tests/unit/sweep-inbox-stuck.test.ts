@@ -3,6 +3,7 @@ import type { QueuedMessage } from '../../daemon/lib/protocol.ts';
 import should from 'should';
 import { type Instant, instantFromEpochMs } from '@ferretry/std';
 import type { StuckInboxNotice } from '../../daemon/lib/inbox-stuck-list.ts';
+import { WardenInboxFix } from '../../daemon/lib/inbox-fix.ts';
 import type { InboxSend, WardenFleetSession, WardenStuckInboxPort } from '../../daemon/lib/index.ts';
 import { enabled, harness, journalTypes, NOW, session } from './sweep-harness.ts';
 
@@ -568,5 +569,156 @@ describe('a stuck queue never reaches the owner (design: Messages, Case 2)', () 
 
     should(stuckInbox.notices.has('ryu')).be.true();
     should(journalTypes(subject)).containEql('fleet.warden_lead_unreached');
+  });
+});
+
+/** A ferret whose queue waits on a dialog that is on its screen: a usage-limit menu. */
+const behindSignIn = (): readonly QueuedMessage[] => [
+  message('d1', 30, { waitReason: 'dialog' }),
+  message('d2', 25, { waitReason: 'dialog' }),
+];
+
+/** The fix over fake ports: what the screen is, and what the existing move answers. */
+const signInFix = (over: { away?: boolean; kind?: string } = {}) => {
+  const calls: string[] = [];
+  const fix = new WardenInboxFix({
+    dialog: async sessionId => ({
+      sessionId,
+      name: sessionId,
+      harness: 'codex',
+      mode: 'auto',
+      dialog: { id: 'aaaaaaaaaaaaaaaa', harness: 'codex', kind: over.kind ?? 'usage-limit' },
+    }),
+    move: async subject => {
+      calls.push(`move:${subject.id}`);
+      return {
+        away: over.away ?? true,
+        action: {
+          at: iso(NOW),
+          sessionId: subject.id,
+          action: 'failover' as const,
+          outcome: 'done' as const,
+          by: 'warden' as const,
+          detail: 'Moved it to another login.',
+        },
+      };
+    },
+    record: () => undefined,
+  });
+  return { fix, calls };
+};
+
+const withAgent = (): WardenFleetSession => {
+  const base = ryu();
+  return { ...base, config: { ...base.config, agent: 'codex-a', harness: 'codex' } };
+};
+
+describe('a queue stuck behind a usage-limit menu (WD-Q1)', () => {
+  it('should move the ferret once, record the move, and let the queue drain with no notice', async () => {
+    let now = NOW;
+    const stuckInbox = new FakeStuckInbox();
+    stuckInbox.queues = { ryu: behindSignIn() };
+    const { fix, calls } = signInFix();
+    const subject = harness({ config: enabled(), fleet: [withAgent()], stuckInbox, inboxFix: fix, now: () => now });
+
+    await subject.service.run({ force: false });
+    should(calls).eql(['move:ryu']);
+    should(subject.state().actions?.map(action => action.action)).eql(['failover']);
+    // Mailbox delivers once the ferret is ready: the Warden typed nothing.
+    should(stuckInbox.acts).eql(['delivery:ryu']);
+
+    stuckInbox.queues = { ryu: behindSignIn().map(each => ({ ...each, state: 'read' as const })) };
+    now = NOW + 5 * MINUTE;
+    await subject.service.run({ force: false });
+    should(calls).have.length(1);
+    should(stuckInbox.notices.size).equal(0);
+    should(subject.state().stuckInbox).be.undefined();
+  });
+
+  it('should try once per episode: a move that did not free the queue is not tried again, and the lead notice follows as before', async () => {
+    let now = NOW;
+    const stuckInbox = new FakeStuckInbox();
+    stuckInbox.queues = { ryu: behindSignIn() };
+    const { fix, calls } = signInFix({ away: false });
+    const subject = harness({ config: enabled(), fleet: [withAgent()], stuckInbox, inboxFix: fix, now: () => now });
+
+    for (const minutes of [0, 5, 10]) {
+      now = NOW + minutes * MINUTE;
+      await subject.service.run({ force: false });
+    }
+
+    should(calls).have.length(1);
+    should(subject.state().stuckInbox?.ryu?.noticedAt).equal(iso(NOW + 5 * MINUTE));
+    should(stuckInbox.notices.has('ryu')).be.true();
+  });
+
+  it('should not try again after a daemon restart, which keeps the episode in its state file', async () => {
+    const stuckInbox = new FakeStuckInbox();
+    stuckInbox.queues = { ryu: behindSignIn() };
+    const first = signInFix({ away: false });
+    const before = harness({ config: enabled(), fleet: [withAgent()], stuckInbox, inboxFix: first.fix });
+    await before.service.run({ force: false });
+
+    const second = signInFix({ away: false });
+    const after = harness({
+      config: enabled(),
+      fleet: [withAgent()],
+      stuckInbox,
+      inboxFix: second.fix,
+      state: before.state(),
+    });
+    await after.service.run({ force: false });
+
+    should(first.calls).have.length(1);
+    should(second.calls).be.empty();
+  });
+
+  it('should leave any other screen to what already handles it, and fall back to the notice', async () => {
+    let now = NOW;
+    const stuckInbox = new FakeStuckInbox();
+    stuckInbox.queues = { ryu: behindSignIn() };
+    const { fix, calls } = signInFix({ kind: 'directory-trust' });
+    const subject = harness({ config: enabled(), fleet: [withAgent()], stuckInbox, inboxFix: fix, now: () => now });
+    await subject.service.run({ force: false });
+    now = NOW + 5 * MINUTE;
+    await subject.service.run({ force: false });
+
+    should(calls).be.empty();
+    should(subject.state().actions ?? []).be.empty();
+    should(stuckInbox.notices.has('ryu')).be.true();
+  });
+
+  it('should fix nothing while the Warden is off, or for a queue stuck for another reason', async () => {
+    const off = signInFix();
+    const stuckOff = new FakeStuckInbox();
+    stuckOff.queues = { ryu: behindSignIn() };
+    await harness({
+      config: enabled({ enabled: false }),
+      fleet: [withAgent()],
+      stuckInbox: stuckOff,
+      inboxFix: off.fix,
+    }).service.run({ force: false });
+    should(off.calls).be.empty();
+
+    const other = signInFix();
+    const hung = new FakeStuckInbox();
+    await harness({ config: enabled(), fleet: [withAgent()], stuckInbox: hung, inboxFix: other.fix }).service.run({
+      force: false,
+    });
+    should(other.calls).be.empty();
+  });
+
+  it('should move nothing on a forced run while the Warden is off, though it re-checks', async () => {
+    const forced = signInFix();
+    const stuckInbox = new FakeStuckInbox();
+    stuckInbox.queues = { ryu: behindSignIn() };
+    await harness({
+      config: enabled({ enabled: false }),
+      fleet: [withAgent()],
+      stuckInbox,
+      inboxFix: forced.fix,
+    }).service.run({ force: true });
+    should(forced.calls).be.empty();
+    should(stuckInbox.acts).eql(['delivery:ryu']);
   });
 });

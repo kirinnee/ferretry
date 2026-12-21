@@ -12,8 +12,9 @@ import { z } from 'zod';
 import { BoardInstantSchema, AskRefSchema, FerretRefSchema } from './refs.ts';
 import { DiscoveryOutcomeSchema, TrackedAssumptionsSchema } from './work/discovery.ts';
 import { WorkCardIdSchema, WorkKindSchema } from './work/kinds.ts';
-import { CardPhaseSchema, CardStageSchema } from './work/phases.ts';
+import { CARD_PHASES, CardPhaseSchema, CardStageSchema } from './work/phases.ts';
 import { TriageRecordSchema } from './work/triage.ts';
+import { TRIPS_KEPT, WorkOwnerHoldSchema } from './work-round.ts';
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 
 /** The most bytes of a stored spec (Markdown). Every older version is a history event, not kept here. */
@@ -59,6 +60,11 @@ export const WorkSpecSchema = z
     bytes: NonNegativeIntegerSchema.max(MAX_WORK_SPEC_BYTES),
     markdown: z.string().optional(),
     approved: WorkApprovalSchema.optional(),
+    /**
+     * This version moved a bound the approved one had (a find-out's `Bound`), or follows a discovery that ended at its bound: a CROSSED
+     * bound, which is the owner's whatever the idea. Recorded with the version so the write, the yes and the ask all read one fact.
+     */
+    boundCrossed: z.literal(true).optional(),
   })
   .superRefine((spec, context) => {
     if (spec.markdown !== undefined && !spec.markdown.isWellFormed())
@@ -73,11 +79,13 @@ export const workSpecOf = (spec: {
   readonly version: number;
   readonly markdown: string;
   readonly approved?: WorkApproval | undefined;
+  readonly boundCrossed?: true | undefined;
 }): WorkSpec => ({
   version: spec.version,
   bytes: specBytes(spec.markdown),
   markdown: spec.markdown,
   ...(spec.approved === undefined ? {} : { approved: spec.approved }),
+  ...(spec.boundCrossed === undefined ? {} : { boundCrossed: true as const }),
 });
 
 /** What a task shows of its spec without the text. */
@@ -90,9 +98,22 @@ export const WorkDiscoverySchema = z.strictObject({
 });
 export type WorkDiscovery = z.infer<typeof WorkDiscoverySchema>;
 
+/** A build or a proof a superseded spec version had: kept as history, and no longer what the task stands on. */
+export const EarlierMilestoneSchema = z.strictObject({
+  version: PositiveIntegerSchema,
+  builtAt: BoardInstantSchema.optional(),
+  provenAt: BoardInstantSchema.optional(),
+});
+export const MAX_EARLIER_MILESTONES = 20;
+
+/**
+ * The milestones of the spec version that STANDS: `builtAt` and `provenAt` are facts about it alone. A change of mind moves what
+ * the old version had into `earlier` (history, with its version), so a superseding spec is never built or proven by the old one's work.
+ */
 export const WorkMilestonesSchema = z.strictObject({
   builtAt: BoardInstantSchema.optional(),
   provenAt: BoardInstantSchema.optional(),
+  earlier: z.array(EarlierMilestoneSchema).max(MAX_EARLIER_MILESTONES).optional(),
 });
 export type WorkMilestones = z.infer<typeof WorkMilestonesSchema>;
 
@@ -106,6 +127,48 @@ export type WorkProof = z.infer<typeof WorkProofSchema>;
 /** Why a task a triage route made exists: the kind of route and the task it was made for. */
 export const WorkOriginSchema = z.strictObject({ kind: z.enum(['mitigation', 'scoping']), of: WorkCardIdSchema });
 export type WorkOrigin = z.infer<typeof WorkOriginSchema>;
+
+/** What a dispatcher intent does: launch a helper, hand a unit's next step to its idle agent, hand a parent to its lead, or stop what a failed task still holds. */
+export const WorkIntentKindSchema = z.enum(['start', 'continue', 'lead', 'stop']);
+export type WorkIntentKind = z.infer<typeof WorkIntentKindSchema>;
+
+/** The fact a refusal waits on: it is read as a wait that takes no place until THAT fact changes (or the config digest moves). */
+export const WorkRefusalCodeSchema = z.enum(['no-lead', 'no-folder', 'no-authority', 'start-refused']);
+export type WorkRefusalCode = z.infer<typeof WorkRefusalCodeSchema>;
+
+/** How an intent ended. A terminal outcome is never reopened: the next intent has the next id. */
+export const WorkIntentOutcomeSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('done') }),
+  z.strictObject({ kind: z.literal('cancelled'), why: z.string().min(1) }),
+  z.strictObject({ kind: z.literal('gave-up'), why: z.string().min(1) }),
+  /** `after` is the seq of the last history event when the refusal was written: a later move by a person clears it. */
+  z.strictObject({
+    kind: z.literal('refused'),
+    code: WorkRefusalCodeSchema,
+    why: z.string().min(1),
+    after: NonNegativeIntegerSchema,
+  }),
+]);
+export type WorkIntentOutcome = z.infer<typeof WorkIntentOutcomeSchema>;
+
+/**
+ * ONE durable per-task intent: what the dispatcher has decided to do, committed in the planner's own revision-guarded write (or the
+ * deadline sweep's fail), against the config it read. `key` is the one identity of every effect it makes (the start's request id, the
+ * hand-over's send id); `ferret` is the carrier, lead or holder it concerns; `attempt` and `nextAt` only pace the reconciler (the
+ * Mailbox owns a send's own attempts). No other row names an effect.
+ */
+export const WorkIntentSchema = z.strictObject({
+  id: NonNegativeIntegerSchema,
+  kind: WorkIntentKindSchema,
+  key: z.string().min(1),
+  ferret: z.string().min(1).optional(),
+  /** The digest of the work config (the switch and the caps) the decision read: a moved digest cancels the intent. */
+  config: z.string().min(1),
+  attempt: NonNegativeIntegerSchema,
+  nextAt: BoardInstantSchema.optional(),
+  outcome: WorkIntentOutcomeSchema.optional(),
+});
+export type WorkIntent = z.infer<typeof WorkIntentSchema>;
 
 export const WorkBlockSchema = z
   .strictObject({
@@ -142,17 +205,52 @@ export const WorkBlockSchema = z
      */
     topic: AskRefSchema.optional(),
     milestones: WorkMilestonesSchema.optional(),
+    /**
+     * When a quick task's helper signalled done while a pull request of it was still open. The Board records it so that done is
+     * not lost: the merge (or the close) of the LAST open PR then finishes the task (work/quick-path `quickDoneOwed`). Written only
+     * by the Board's own signal-done on a quick task; never by a person or a ferret.
+     */
+    doneSignalledAt: BoardInstantSchema.optional(),
     /** The live proof of a built task; absent while none runs (and on every task not yet built). */
     proof: WorkProofSchema.optional(),
+    /** Successful hand-outs of the task to a ferret the scheduler chose (a helper launch or a lead taking it), the one count behind the replacement cap (a continuation, a refused or cancelled start adds none). */
+    launches: NonNegativeIntegerSchema.optional(),
     /**
-     * How many times the scheduler has handed this task to a ferret. It names the next start (`work:<task>:<starts>`), so a start
-     * that crashed before it was recorded replays as the SAME start (one ferret), and a later start is a new one.
+     * The helpers the scheduler launched for this task that may still be live, as `{key, ferret}` pairs (the start key that launched the ferret),
+     * recorded in the step that launched each one and dropped once the ferret is gone. It is the board's own durable proof of what it launched,
+     * so the orphan sweep never depends on a reservation Ferrets has kept only seven days, and an open start owns only the ferret of ITS key.
      */
-    starts: NonNegativeIntegerSchema.optional(),
+    helpers: z
+      .array(z.object({ key: z.string().min(1), ferret: z.string().min(1) }).strict())
+      .max(16)
+      .optional(),
+    /**
+     * The dispatcher's ONE durable intent for this task: the latest it wrote. Open while it has no `outcome`. Written only by the
+     * planner (in its revision-guarded chain) and the deadline sweep, and closed only by the reconciler; see {@link WorkIntentSchema}.
+     */
+    /**
+     * Set by a breaker trip: the rounds stopped this task and only the OWNER's disposition lets it go back to work. A stage move out of
+     * `stalled` or `parked` into a phase is refused while it stands (unless the owner moves it), the
+     * scheduler never resumes it and a new round start cannot release it. A drop or a supersede closes the task, which the scheduler and the rounds ignore.
+     */
+    ownerHold: WorkOwnerHoldSchema.optional(),
+    /**
+     * The round trips the board has already applied (each trip's own key, the last {@link TRIPS_KEPT}): a replay of one is answered and
+     * writes nothing, also after the owner's disposition lifted its hold. Written only by the round outcome.
+     */
+    roundTrips: z.array(z.string().min(1).max(200)).max(TRIPS_KEPT).optional(),
+    intent: WorkIntentSchema.optional(),
   })
   .superRefine((work, context) => {
     if (work.proof !== undefined && work.stage !== 'built')
       context.addIssue({ code: 'custom', message: 'a proof is live only on a built task', path: ['proof'] });
+    // A hold is the owner's to lift before the task goes back to a phase; a task that ENDED (dropped, superseded, failed) may carry it.
+    if (work.ownerHold !== undefined && (CARD_PHASES as readonly string[]).includes(work.stage))
+      context.addIssue({
+        code: 'custom',
+        message: 'an owner hold does not stand on a task at a phase: only the owner sends a held task back',
+        path: ['ownerHold'],
+      });
   });
 export type WorkBlock = z.infer<typeof WorkBlockSchema>;
 

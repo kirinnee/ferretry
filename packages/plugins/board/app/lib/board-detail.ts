@@ -10,28 +10,25 @@
 import {
   ADMIN_TOKEN_ACTOR_NOTE,
   ADMIN_TOKEN_ACTOR_WORDS,
-  attachmentsPhrase,
   type TaskActor,
   type BoardEditableField,
   type TaskEvent,
   type TaskView,
-  boardEventActor,
   formatTaskRef,
   type LaneCategory,
-  type LaneSet,
   type PrLink,
   type TaskRef,
+  workLaneCategory,
+  workLaneName,
+  type WorkLaneId,
 } from '../../contract/index.ts';
 import { compareRepos } from '@ferretry/plugin-projects/contract';
+import { prHistory } from '../../contract/pr-selection.ts';
 import { type FerretNames, prSetOf } from './board-present.ts';
 
-type Lanes = Pick<LaneSet, 'lanes'>;
+export const laneCategoryOf = (laneId: WorkLaneId): LaneCategory => workLaneCategory(laneId);
 
-export const laneCategoryOf = (laneSet: Lanes | null, laneId: string): LaneCategory | null =>
-  laneSet?.lanes.find(lane => lane.id === laneId)?.category ?? null;
-
-export const laneNameOf = (laneSet: Lanes | null, laneId: string): string =>
-  laneSet?.lanes.find(lane => lane.id === laneId)?.name ?? laneId;
+export const laneNameOf = (laneId: string): string => workLaneName(laneId);
 
 // ---------------------------------------------------------------------------------------------------
 // Header
@@ -107,11 +104,6 @@ export const isWebLink = (value: string): boolean => /^https?:\/\//iu.test(value
 // History
 // ---------------------------------------------------------------------------------------------------
 
-export interface HistoryContext {
-  readonly names: FerretNames;
-  readonly laneName: (laneId: string) => string;
-}
-
 const actorName = (actor: TaskActor, names: FerretNames): string => {
   if (actor.kind === 'owner') return actor.via === 'admin-token' ? 'Admin token' : 'You';
   if (actor.kind === 'daemon') return 'Ferretry';
@@ -135,36 +127,11 @@ export interface HistoryRow {
 
 const refText = (ref: TaskRef): string => formatTaskRef(ref);
 
-const describe = (event: TaskEvent, context: HistoryContext): Pick<HistoryRow, 'text' | 'detail' | 'minor'> => {
-  const lane = context.laneName;
+const describe = (event: TaskEvent, names: FerretNames): Pick<HistoryRow, 'text' | 'detail' | 'minor'> => {
+  const lane = workLaneName;
   switch (event.type) {
     case 'created':
       return { text: `opened it in ${lane(event.laneId)}`, detail: null, minor: false };
-    case 'moved': {
-      const moved = `${lane(event.from)} → ${lane(event.to)}`;
-      if (event.reportedBy !== undefined) {
-        // Somebody's word, carried out by Ferretry: it reads as theirs, never as a fact Ferretry saw.
-        return {
-          text: `reported ${event.trigger ?? 'a trigger'} → moved ${moved}`,
-          detail: event.reason,
-          minor: false,
-        };
-      }
-      return {
-        text: `${event.auto === true ? 'moved automatically' : event.backward ? 'moved back' : 'moved'} ${moved}`,
-        detail: event.reason,
-        minor: false,
-      };
-    }
-    case 'reopened':
-      return {
-        // The files the owner sent with it are part of what happened: "reopened To test → Implement with 2 images".
-        text: `reopened ${lane(event.from)} → ${lane(event.to)}${
-          event.attachments === undefined ? '' : ` with ${attachmentsPhrase(event.attachments)}`
-        }`,
-        detail: event.reason,
-        minor: false,
-      };
     case 'note':
       return { text: 'noted', detail: event.text, minor: false };
     case 'clarified':
@@ -174,21 +141,21 @@ const describe = (event: TaskEvent, context: HistoryContext): Pick<HistoryRow, '
     case 'assigned':
       if (event.claimedFrom !== undefined && event.to !== null) {
         return {
-          text: `claimed by ${context.names(event.to)} from ${context.names(event.claimedFrom)}`,
+          text: `claimed by ${names(event.to)} from ${names(event.claimedFrom)}`,
           detail: null,
           minor: false,
         };
       }
       if (event.adopted !== undefined && event.to !== null) {
         return {
-          text: `adopted by ${context.names(event.to)} from ${context.names(event.adopted.from)}, whose ferrets ended: ${event.adopted.reason}`,
+          text: `adopted by ${names(event.to)} from ${names(event.adopted.from)}, whose ferrets ended: ${event.adopted.reason}`,
           detail: null,
           minor: false,
         };
       }
       if (event.returnedFrom !== undefined && event.to !== null) {
         return {
-          text: `returned to ${context.names(event.to)}: ${context.names(event.returnedFrom)} finished`,
+          text: `returned to ${names(event.to)}: ${names(event.returnedFrom)} finished`,
           detail: null,
           minor: false,
         };
@@ -197,7 +164,7 @@ const describe = (event: TaskEvent, context: HistoryContext): Pick<HistoryRow, '
         text:
           event.to === null
             ? 'took the assignee off'
-            : `${event.handedDown === true ? 'handed it down to' : 'assigned it to'} ${context.names(event.to)}${event.from === null ? '' : ` (was ${context.names(event.from)})`}`,
+            : `${event.handedDown === true ? 'handed it down to' : 'assigned it to'} ${names(event.to)}${event.from === null ? '' : ` (was ${names(event.from)})`}`,
         detail: null,
         minor: false,
       };
@@ -232,34 +199,46 @@ const describe = (event: TaskEvent, context: HistoryContext): Pick<HistoryRow, '
         detail: event.reason,
         minor: false,
       };
-    case 'snoozed':
-      return {
-        text: event.until === null ? 'woke it from snooze' : `snoozed it until ${event.until}`,
-        detail: null,
-        minor: true,
-      };
     case 'dropped':
       return { text: 'dropped it', detail: event.reason, minor: false };
     case 'triaged':
       return { text: `triaged it as ${event.kind}, ${event.size}`, detail: `Next: ${event.route}`, minor: false };
     case 'staged':
       return { text: `moved it to ${event.to}`, detail: event.reason, minor: false };
+    case 'spec-written':
+      return {
+        text: `wrote spec version ${String(event.version)}`,
+        detail: event.approver === 'none' ? 'needs no yes' : `${event.approver} approves`,
+        minor: false,
+      };
+    case 'spec-approved':
+      return {
+        text: `approved spec version ${String(event.version)}`,
+        detail: event.via === 'none' ? 'needed no yes' : `by the ${event.via}`,
+        minor: false,
+      };
+    case 'superseded':
+      return {
+        text: `replaced spec version ${String(event.fromVersion)} with version ${String(event.toVersion)}`,
+        detail: event.words,
+        minor: false,
+      };
   }
 };
 
 /** Every event as a row, newest first. */
-export const historyRows = (history: readonly TaskEvent[], context: HistoryContext): readonly HistoryRow[] =>
+export const historyRows = (history: readonly TaskEvent[], names: FerretNames): readonly HistoryRow[] =>
   [...history]
     .sort((a, b) => b.seq - a.seq)
     .map(event => {
-      const actor = boardEventActor(event);
+      const actor = event.actor;
       return {
         seq: event.seq,
         at: event.at,
-        actor: actorName(actor, context.names),
+        actor: actorName(actor, names),
         actorNote: actor.kind === 'owner' && actor.via === 'admin-token' ? ADMIN_TOKEN_ACTOR_NOTE : null,
         type: event.type,
-        ...describe(event, context),
+        ...describe(event, names),
       };
     });
 
@@ -377,7 +356,7 @@ const FIELD_WORDS: Readonly<Record<BoardEditableField, string>> = {
 
 /** The task has a PR, a branch, a doc or a release to show. */
 export const hasLinks = (task: Pick<TaskView, 'links' | 'shippedIn'>): boolean =>
-  task.links.prs.length > 0 || task.links.branch !== null || task.links.docs.length > 0 || task.shippedIn !== null;
+  prHistory(task).length > 0 || task.links.branch !== null || task.links.docs.length > 0 || task.shippedIn !== null;
 
 /** Who said the ask and where, in the parts the section strings together. */
 export interface AskOrigin {

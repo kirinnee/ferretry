@@ -18,6 +18,7 @@ import { ferretConversationNames, startTitleSweep, titleOffer, titleWatch } from
 import { indexSourcesOf } from './links/lib/history-groups.ts';
 import { readFromHandle } from './links/lib/title-follower.ts';
 import type { LinkKeeper } from './links/lib/service.ts';
+import { ContextEventsError } from './reader/lib/context-events.ts';
 import type { TranscriptOpener } from './reader/adapters/file-reads.ts';
 import type { HarnessTranscripts } from './reader/adapters/entries-source.ts';
 import { registerReader } from './reader/index.ts';
@@ -94,6 +95,8 @@ const refusalOf = (error: unknown): ConversationRefusal => {
   if (error instanceof RenderError) return { code: error.code, message: error.message };
   if (error instanceof ApiError) return { code: error.code ?? 'failed', message: error.message };
   // No transcript this daemon can prove is the ferret's reads as "no such transcript"; the rest keep their own word.
+  if (error instanceof ContextEventsError)
+    return { code: error.failure === 'no_transcript' ? 'not_found' : error.failure, message: error.message };
   if (error instanceof TranscriptReadError)
     return { code: error.failure === 'no_transcript' ? 'not_found' : error.failure, message: error.message };
   return { code: 'failed', message: error instanceof Error ? error.message : String(error) };
@@ -110,10 +113,10 @@ type ReadingApi = Pick<
   ConversationApi,
   | 'transcript'
   | 'transcriptEvents'
+  | 'events'
   | 'transcriptStamp'
   | 'pendingToolUse'
   | 'transcriptLog'
-  | 'logPage'
   | 'logSearch'
   | 'addAttachment'
   | 'attachment'
@@ -333,7 +336,13 @@ export function buildReading(deps: {
     transcriptEvents: async (ferret, options) =>
       await guarded(async () => {
         await knownFerret(ferret);
-        return await reader.reads.transcriptEvents(ferret, options?.limit);
+        return await reader.reads.transcriptEvents(ferret, options?.limit, options?.strict);
+      }),
+    // Numbers and masked short names only, a bounded page from a byte (`reader.contextEvents`).
+    events: async (ferret, options) =>
+      await guarded(async () => {
+        await knownFerret(ferret);
+        return await reader.contextEvents.page(ferret, options);
       }),
     transcriptStamp: async ferret => await reader.stamp(ferret).catch(() => undefined),
     // The one shell call a ferret waits on, from the masked tail of its own transcript; any failure is "none" (Warden refuses).
@@ -352,11 +361,7 @@ export function buildReading(deps: {
         await knownFerret(ferret);
         return { v: 1 as const, ferret, log: await reader.reads.logs(ferret, options?.limit) };
       }),
-    logPage: async (ferret, options) =>
-      await guarded(async () => {
-        await knownFerret(ferret);
-        return await reader.reads.logPage(ferret, options ?? {});
-      }),
+
     logSearch: async (ferret, query, options) =>
       await guarded(async () => {
         await knownFerret(ferret);

@@ -15,12 +15,20 @@
 
    The messages: this page posts { type: 'callback', id, href }; the tab answers { type: 'received', id }
    as soon as it takes the address, then { type: 'finished', id, ok } once the daemon answered. No answer
-   repeats the address. */
+   repeats the address.
+
+   A PROVIDER ERROR IS HANDED OVER TOO, so the sheet can show the sentence the daemon has for it (the provider
+   refusing Ferretry's return address, say). Only the error code the daemon has a sentence for, and the flow's
+   `state` that lets the right tab take it, ever leave this page — never the provider's description, `iss` or
+   anything else it sent. `KNOWN_ERRORS` is SPELLED TWICE: its owner is `PROVIDER_ERRORS` in
+   `packages/plugins/mcp/daemon/lib/oauth/callback.ts`, and `tests/unit/app/mcp-callback-page.test.ts` fails if they drift. */
 
 (function () {
   var CHANNEL = 'ferretry-mcp-oauth';
   /** How long to wait for a Ferretry tab before asking for the address by hand. */
   var ANSWER_MS = 4000;
+  /** The provider error codes the daemon says something specific about. */
+  var KNOWN_ERRORS = ['access_denied', 'invalid_scope', 'unauthorized_client'];
 
   var root = document.getElementById('callback');
   var title = document.getElementById('title');
@@ -48,12 +56,57 @@
   }
 
   if (query.has('error')) {
+    var code = query.get('error');
+    var flowState = query.get('state');
     wipe();
     show(
       'error',
       'Sign-in didn’t finish',
       'The provider did not finish the sign-in. Go back to Ferretry and start again.',
     );
+    /* A provider that refuses Ferretry's app address has one way out, and it is on the sheet. When the sheet cannot
+       be reached (an installed app opens links in a separate browser) this page says it itself, in static words. */
+    var refusedAddress = code === 'unauthorized_client';
+    var sayPasteWay = function () {
+      show(
+        'error',
+        'Sign-in didn’t finish',
+        'The provider does not let Ferretry sign in from this app address. Go back to the Ferretry sheet and choose “Use the paste method instead”.',
+      );
+    };
+    if (KNOWN_ERRORS.indexOf(code) !== -1 && flowState && typeof BroadcastChannel === 'function') {
+      var errorChannel = new BroadcastChannel(CHANNEL);
+      var errorId = crypto.randomUUID();
+      var sheetAnswered = false;
+      errorChannel.onmessage = function (event) {
+        var data = event.data;
+        if (!data || data.id !== errorId || data.type !== 'finished') return;
+        sheetAnswered = true;
+        errorChannel.close();
+        show(
+          'failed',
+          'Sign-in didn’t finish',
+          'Ferretry couldn’t finish the sign-in. Go back to Ferretry to see why.',
+        );
+      };
+      errorChannel.postMessage({
+        type: 'callback',
+        id: errorId,
+        href:
+          location.origin +
+          location.pathname +
+          '?error=' +
+          encodeURIComponent(code) +
+          '&state=' +
+          encodeURIComponent(flowState),
+      });
+      if (refusedAddress)
+        setTimeout(function () {
+          if (!sheetAnswered) sayPasteWay();
+        }, ANSWER_MS);
+    } else if (refusedAddress) {
+      sayPasteWay();
+    }
     return;
   }
   if (!query.has('code')) {

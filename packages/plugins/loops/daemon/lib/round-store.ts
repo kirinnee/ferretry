@@ -36,6 +36,7 @@ import {
 } from '../../contract/index.ts';
 import { type RulingRequest, buildRuling } from './ruling.ts';
 import { type LoopsStore, LoopsStoreError, type WriteRefusal, unwrap } from './store.ts';
+import { DesignStore } from './rounds/design-store.ts';
 
 export interface RoundRecord {
   readonly task: string;
@@ -242,7 +243,12 @@ export class RoundStore {
     private readonly db: WorkerDb,
     /** How many bytes of an answer one page of a long list may take (a test makes it small). */
     private readonly pageBytes: number = ANSWER_PAGE_BYTES,
-  ) {}
+  ) {
+    this.designs = new DesignStore(store, db);
+  }
+
+  /** The run's one design review (step back after round 3), beside the rounds it belongs to. */
+  readonly designs: DesignStore;
 
   // ── paging rows of long text ────────────────────────────────────────────────────────────────────────────────────
 
@@ -456,12 +462,14 @@ export class RoundStore {
   }
 
   /** Every role whose ferret was not yet seen ended, oldest first, with the project of the run it belongs to. */
-  async unendedRoles(): Promise<readonly (RoleRecord & { readonly project: string })[]> {
+  async unendedRoles(): Promise<readonly (RoleRecord & { readonly project: string; readonly open: number })[]> {
     return unwrap(
-      await this.db.page<RoleRecord & { readonly project: string }>(
+      await this.db.page<RoleRecord & { readonly project: string; readonly open: number }>(
         `SELECT r.task AS task, r.round AS round, r.ferret AS ferret, r.role AS role, r.lead AS lead,
-                  r.started_at AS startedAt, r.generation AS generation, r.slot AS slot, r.visit AS visit, p.project AS project
+                  r.started_at AS startedAt, r.generation AS generation, r.slot AS slot, r.visit AS visit, p.project AS project,
+                  (d.ended_at IS NULL) AS open
              FROM round_roles r JOIN round_runs p ON p.task = r.task
+             LEFT JOIN rounds d ON d.task = r.task AND d.n = r.round
              WHERE r.ended_at IS NULL ORDER BY r.started_at LIMIT ?`,
         [UNENDED_ROLES_MAX],
       ),

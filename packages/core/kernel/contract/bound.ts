@@ -437,6 +437,13 @@ export type {
   LinkRelayDirectoryFactory,
   LinkOfferedFolder,
   LinkHostLogin,
+  LinkedLaunch,
+  LinkedLaunchHalf,
+  LinkedLaunchInput,
+  LinkedPane,
+  LinkedPanes,
+  LinkedPanesFactory,
+  LinkedStarted,
   LinkHostOffer,
 } from './host-link.ts';
 

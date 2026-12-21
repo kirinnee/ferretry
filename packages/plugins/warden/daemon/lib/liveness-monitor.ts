@@ -28,6 +28,7 @@
 
 import type { SessionTurnState } from './protocol.ts';
 import { ACTIVE_MONITORED } from './detect.ts';
+import { compactionOpen, foldPace, graceUntilMs, hungAfterSeconds, type GraceMarks, type PaceTrack } from './checks.ts';
 import {
   foldLivenessSample,
   type LivenessSample,
@@ -35,6 +36,7 @@ import {
   type LivenessTrack,
   type ReflexAssessment,
   type ReflexStep,
+  paneWorkCounters,
   reflexSettingsFor,
   reflexStep,
   workCountersMoved,
@@ -61,6 +63,8 @@ export interface LivenessTarget {
   readonly killAfterSeconds?: number;
   /** The tmux session its pane lives in, when it has one. */
   readonly tmuxSession?: string;
+  /** Warden's launch identity captured with this judgment's fleet snapshot. */
+  readonly launch?: string;
 }
 
 export interface WardenLivenessPorts {
@@ -103,11 +107,16 @@ export interface ReflexEvent {
   readonly sessionId: string;
   readonly kind: 'nudge' | 'frozen';
   readonly assessment: ReflexAssessment;
+  readonly launch?: string;
 }
 
 /** What the monitor needs to know of a ferret's ladder episode: where it stands, and when Escape was confirmed pressed. */
 export interface InterruptWatch {
   readonly phase: InterruptPhase;
+  /** Durable episode instants restore a nudge without treating the first sample as progress. */
+  readonly at?: string;
+  readonly lastActAt?: string;
+  readonly nudge?: { readonly at: string; readonly delivery: string; readonly tries: number };
   readonly pressedAt?: string;
   /** Whether the resume words after Escape were DELIVERED: the five quiet minutes are counted only after they were. */
   readonly messaged?: 'delivered' | 'undelivered';
@@ -117,6 +126,7 @@ export interface InterruptWatch {
 export interface LadderEvent {
   readonly sessionId: string;
   readonly kind: 'interrupt' | 'unanswered' | 'answered';
+  readonly launch?: string;
 }
 
 /** Whether an event is the ladder's rather than the reflex's. */
@@ -155,8 +165,16 @@ export class WardenLivenessMonitor {
   private readonly delivered = new Map<string, number>();
   /** Nudges accepted but not yet delivered: the send to look for. */
   private readonly receipts = new Map<string, string>();
+  private readonly watchedEpisodes = new Map<string, string>();
   /** The last launch announced for each ferret, ever this run: a gate refuses an act planned before it. */
   private readonly lastLaunch = new Map<string, number>();
+  private readonly paces = new Map<string, PaceTrack>();
+  private readonly marks = new Map<
+    string,
+    GraceMarks & {
+      readonly afterGrace?: { readonly until: number; readonly wall: number; readonly track: LivenessTrack };
+    }
+  >();
   /**
    * Valid observation of silence since the resume words were delivered, per ferret: milliseconds on the monotonic clock, KEYED to
    * the episode (`pressedAt`) — a window of one episode is never another's.
@@ -168,7 +186,7 @@ export class WardenLivenessMonitor {
   private lastMono: number | undefined;
   private armedAtMs: number | undefined;
   private lastTickMs: number | undefined;
-  /** When the last tick that saw anything finished — however late: the monitor is alive while it sees. */
+  /** Monotonic end of the last complete look that saw something. Repeated overlong looks are stalled. */
   private lastSightedTickMs: number | undefined;
 
   constructor(
@@ -176,9 +194,13 @@ export class WardenLivenessMonitor {
     readonly tickSeconds: number,
   ) {}
 
+  private monotonicMs(): number {
+    return this.ports.monotonicMs?.() ?? this.ports.nowMs();
+  }
+
   /** Start the grace period: until a tick has had the chance to run, every ferret counts as watched. */
   arm(): void {
-    this.armedAtMs = this.ports.nowMs();
+    this.armedAtMs = this.monotonicMs();
   }
 
   /**
@@ -192,10 +214,42 @@ export class WardenLivenessMonitor {
     this.missedLooks.delete(sessionId);
     this.delivered.delete(sessionId);
     this.receipts.delete(sessionId);
+    this.watchedEpisodes.delete(sessionId);
     this.silent.delete(sessionId);
     this.firstLookAt.set(sessionId, nowMs);
     this.launchedAt.set(sessionId, nowMs);
     this.lastLaunch.set(sessionId, nowMs);
+    this.paces.delete(sessionId);
+    this.marks.set(sessionId, { launchedAtMs: this.monotonicMs() });
+  }
+
+  /** Start stays open until done, bounded by one ten-minute episode; only later strong work renews an exhausted episode. */
+  compacted(sessionId: string, phase: 'start' | 'done'): void {
+    const now = this.monotonicMs(),
+      before = this.marks.get(sessionId);
+    const compactionBeganAtMs = before?.compactionBeganAtMs ?? now;
+    this.marks.set(sessionId, {
+      ...before,
+      ...(phase === 'start'
+        ? { compactionBeganAtMs, compactionRunning: true as const, compactedAtMs: undefined }
+        : { compactionBeganAtMs, compactionRunning: false as const, compactedAtMs: now }),
+    });
+  }
+
+  inGrace(sessionId: string): boolean {
+    const end = graceUntilMs(this.marks.get(sessionId) ?? {});
+    return end !== undefined && this.monotonicMs() < end;
+  }
+
+  isCompacting(sessionId: string): boolean {
+    return compactionOpen({ nowMs: this.monotonicMs(), ...this.marks.get(sessionId) });
+  }
+
+  private settings(target: LivenessTarget) {
+    const settings = reflexSettingsFor(target, this.tickSeconds);
+    const learned = hungAfterSeconds(this.paces.get(target.id)?.pace);
+    // Learning may defer the frozen verdict; it must never shorten the existing wait (including explicit settings).
+    return { ...settings, frozenAfterSeconds: Math.max(settings.frozenAfterSeconds, learned ?? 0) };
   }
 
   /**
@@ -271,30 +325,47 @@ export class WardenLivenessMonitor {
     const floorMs = await this.ports.silenceFloor?.().catch((): undefined => undefined);
     const mono = this.ports.monotonicMs?.() ?? nowMs;
     // Late by EITHER clock: a starved host (monotonic) and a clock that was set (wall) both leave time nobody observed.
+    const wallGap = this.lastTickMs === undefined ? undefined : nowMs - this.lastTickMs;
+    const monoGap = this.lastMono === undefined ? undefined : mono - this.lastMono;
+    const clockJumped =
+      (wallGap !== undefined && wallGap < 0) ||
+      (monoGap !== undefined && monoGap < 0) ||
+      (wallGap !== undefined && monoGap !== undefined && Math.abs(wallGap - monoGap) >= LIVENESS_LAG_MS);
     const late =
       (this.lastTickMs !== undefined && nowMs - this.lastTickMs - this.tickSeconds * 1000 >= LIVENESS_LAG_MS) ||
       (this.lastMono !== undefined && mono - this.lastMono - this.tickSeconds * 1000 >= LIVENESS_LAG_MS);
     this.lastTickMs = nowMs;
     this.lastMono = mono;
     // An interrupted ferret stays watched while its status says so: the interrupt itself moves it there.
-    const targets = (await this.ports.targets()).filter(
+    const known = await this.ports.targets();
+    const targets = known.filter(
       target =>
         ACTIVE_MONITORED.includes(target.status) ||
         (target.status === 'interrupted' && interrupted?.has(target.id) === true),
     );
     const present = new Set(targets.map(target => target.id));
+    const starting = new Set(known.filter(target => target.status === 'starting').map(target => target.id));
     for (const id of new Set([
       ...this.tracks.keys(),
       ...this.missedLooks.keys(),
       ...this.firstLookAt.keys(),
       ...this.launchedAt.keys(),
+      ...this.marks.keys(),
+      ...this.paces.keys(),
+      ...this.watchedEpisodes.keys(),
     ])) {
-      if (present.has(id)) continue;
+      if (present.has(id) || starting.has(id)) continue;
       this.tracks.delete(id);
       this.missedLooks.delete(id);
       this.firstLookAt.delete(id);
       this.launchedAt.delete(id);
+      this.paces.delete(id);
+      this.marks.delete(id);
+      this.watchedEpisodes.delete(id);
     }
+    // Reflex messages/frozen marks are the parent's. Holds protect only open ladder episodes.
+    const episodeSteps = new Map<string, () => void>();
+    const holdIds = new Set<string>();
     const events: (ReflexEvent | LadderEvent)[] = [];
     const blind: string[] = [];
     for (const target of targets) {
@@ -302,7 +373,24 @@ export class WardenLivenessMonitor {
       const sample = await this.ports.sample(target).catch((): LivenessSample => ({}));
       const launchMs = this.launchedAt.get(target.id);
       this.launchedAt.delete(target.id);
-      const looked = foldLivenessSample(this.tracks.get(target.id), sample, target.turn, nowMs);
+      const watch = interrupted?.get(target.id);
+      let previous = this.tracks.get(target.id);
+      if (watch?.at !== undefined) this.watchedEpisodes.set(target.id, watch.at);
+      else if (this.watchedEpisodes.delete(target.id)) {
+        previous = undefined;
+        this.delivered.delete(target.id);
+        this.receipts.delete(target.id);
+        this.silent.delete(target.id);
+      }
+      let looked = foldLivenessSample(previous, sample, target.turn, nowMs);
+      const attempt = watch?.nudge?.at;
+      if (attempt !== undefined && previous !== undefined && previous.nudgedAt !== attempt) {
+        const { frozenAt: _frozen, ...fresh } = looked;
+        looked = { ...fresh, anchorAt: attempt, nudgedAt: attempt, frozenTicks: 0 };
+        this.delivered.delete(target.id);
+        this.receipts.delete(target.id);
+        this.silent.delete(target.id);
+      }
       // A launch announced since the last look: the clock began then, not at this look.
       const folded = launchMs === undefined ? looked : { ...looked, anchorAt: new Date(launchMs).toISOString() };
       const lagged = late ? { ...folded, anchorAt: new Date(nowMs).toISOString(), frozenTicks: 0 } : folded;
@@ -314,9 +402,70 @@ export class WardenLivenessMonitor {
       // A ferret at its prompt or on a question is waiting on its owner: a nudge would only type into
       // their conversation. (Its helpers used to look like a live subprocess and hid this.)
       const handedBack = target.waiting || target.mode === 'interactive';
+      let grace = this.inGrace(target.id);
+      const lookWall = this.ports.nowMs() - nowMs;
+      const lookMono = (this.ports.monotonicMs?.() ?? this.ports.nowMs()) - mono;
+      const timely = lookWall >= 0 && lookMono >= 0 && lookWall < LIVENESS_LAG_MS && lookMono < LIVENESS_LAG_MS;
+      const before = this.tracks.get(target.id);
+      const marks = this.marks.get(target.id);
+      if (marks?.compactionBeganAtMs !== undefined && !this.isCompacting(target.id)) {
+        const until = graceUntilMs({ ...marks, launchedAtMs: undefined });
+        const old = marks.afterGrace?.until === until ? marks.afterGrace : undefined;
+        const counters = sample.pane === undefined ? undefined : paneWorkCounters(sample.pane);
+        const baseline = old ?? { until, wall: nowMs - (mono - until), track: { ...looked, counters } };
+        const modelAt = instantMs(sample.model?.at);
+        const modelWork =
+          modelAt !== undefined &&
+          modelAt <= nowMs &&
+          modelAt > baseline.wall &&
+          modelAt > (instantMs(before?.modelAt) ?? -Infinity) &&
+          (old === undefined || modelAt > (instantMs(old.track.modelAt) ?? -Infinity));
+        const countersWork =
+          old !== undefined &&
+          old.track.turn === target.turn &&
+          before?.turn === target.turn &&
+          (['tokens', 'elapsedSeconds'] as const).some(key => {
+            const value = looked.counters?.[key],
+              atExpiry = old.track.counters?.[key],
+              previous = before.counters?.[key];
+            return (
+              value !== undefined &&
+              atExpiry !== undefined &&
+              previous !== undefined &&
+              value > atExpiry &&
+              value > previous
+            );
+          });
+        if (timely && !late && !clockJumped && (modelWork || countersWork)) {
+          this.marks.set(target.id, {
+            ...(marks.launchedAtMs === undefined ? {} : { launchedAtMs: marks.launchedAtMs }),
+          });
+          grace = this.inGrace(target.id);
+        } else if (
+          old === undefined ||
+          old.track.turn !== target.turn ||
+          (['tokens', 'elapsedSeconds'] as const).some(
+            key => old.track.counters?.[key] === undefined && counters?.[key] !== undefined,
+          )
+        ) {
+          const observed = old?.track.turn === target.turn ? { ...old.track.counters, ...counters } : counters;
+          this.marks.set(target.id, {
+            ...marks,
+            afterGrace: { ...baseline, track: { ...looked, counters: observed } },
+          });
+        }
+      }
       const suspended =
-        late || handedBack || waitingOnOwner(target.turnState, false) || declaredLongWork(target, nowMs);
-      const step = reflexStep(anchored, nowMs, reflexSettingsFor(target, this.tickSeconds), {
+        late ||
+        !timely ||
+        handedBack ||
+        waitingOnOwner(target.turnState, false) ||
+        declaredLongWork(target, nowMs) ||
+        grace;
+      const normal =
+        !suspended && !clockJumped && (sample.paneHash !== undefined || sample.transcriptHash !== undefined);
+      this.paces.set(target.id, foldPace(this.paces.get(target.id), anchored.ledger, target.turn, normal));
+      const step = reflexStep(anchored, nowMs, this.settings(target), {
         nudgeAllowed: options.nudgeAllowed,
         suspended,
       });
@@ -325,10 +474,27 @@ export class WardenLivenessMonitor {
       // read is exactly the one nothing is watching.
       if (sample.paneHash !== undefined || sample.transcriptHash !== undefined) this.missedLooks.delete(target.id);
       else blind.push(target.id);
-      const settled = step.nudge ? await this.judged(target, step, anchored, sample, nowMs) : step;
+      const judged = step.nudge ? await this.judged(target, step, anchored, sample, nowMs) : step;
+      const modelAt = instantMs(sample.model?.at);
+      const lastAct = instantMs(watch?.lastActAt ?? watch?.pressedAt ?? watch?.nudge?.at ?? watch?.at);
+      const progressAfter =
+        lastAct !== undefined &&
+        ((modelAt !== undefined && modelAt > lastAct && modelAt <= nowMs) ||
+          (watch?.nudge !== undefined && previous !== undefined && previous.turn !== target.turn) ||
+          (previous !== undefined &&
+            [looked.ledger.lastTokenAdvanceAt, looked.ledger.lastCounterAdvanceAt].some(
+              stamp => (instantMs(stamp) ?? -Infinity) > lastAct,
+            )));
+      // Restoring an episode is not another nudge and a cold baseline is not an answer.
+      const settled =
+        watch?.at === undefined || progressAfter
+          ? judged
+          : {
+              ...judged,
+              nudge: false,
+              track: { ...judged.track, nudgedAt: watch.nudge?.at ?? watch.at },
+            };
       if (settled.track !== step.track) this.tracks.set(target.id, settled.track);
-      if (settled.nudge) events.push({ sessionId: target.id, kind: 'nudge', assessment: settled.assessment });
-      if (settled.frozen) events.push({ sessionId: target.id, kind: 'frozen', assessment: settled.assessment });
       // A nudge that was never delivered, or whose delivery a life sign has since ended, is not one step 3 may follow.
       if (settled.track.nudgedAt === undefined) {
         this.delivered.delete(target.id);
@@ -339,61 +505,97 @@ export class WardenLivenessMonitor {
         this.receipts.delete(target.id);
         this.delivered.set(target.id, nowMs);
       }
+      if (settled.nudge)
+        events.push({ sessionId: target.id, kind: 'nudge', assessment: settled.assessment, launch: target.launch });
+      if (settled.frozen) events.push({ sessionId: target.id, kind: 'frozen', assessment: settled.assessment });
       if (interrupted !== undefined) {
-        const watch = interrupted.get(target.id);
-        // Step 3 is for a ferret CONFIRMED frozen AFTER a nudge that was DELIVERED to this launch, not suspended, and read this tick.
-        const deliveredAt = this.delivered.get(target.id);
-        const frozenMs = instantMs(settled.track.frozenAt);
-        const read = sample.paneHash !== undefined && sample.model !== undefined;
-        const due =
-          options.nudgeAllowed &&
-          !suspended &&
-          read &&
-          deliveredAt !== undefined &&
-          frozenMs !== undefined &&
-          frozenMs >= deliveredAt;
-        // The window belongs to a confirmed Escape that is being counted; in any other state there is none.
-        if (watch?.phase !== 'pressed' || watch.pressedAt === undefined) this.silent.delete(target.id);
-        if (watch === undefined || watch.phase === 'intended') {
-          if (due) events.push({ sessionId: target.id, kind: 'interrupt' });
-          // An intended Escape that was never confirmed is not a step the ferret took: once it shows life it is forgotten.
-          else if (watch !== undefined && read && settled.track.nudgedAt === undefined)
-            events.push({ sessionId: target.id, kind: 'answered' });
-          continue;
-        }
-        if (watch.phase !== 'pressed' || watch.pressedAt === undefined) continue;
-        // After a CONFIRMED Escape the ferret is judged only on what it does next. A turn that is over is no reason to let it go:
-        // only a declared wait, an interactive pane (the owner's), a question, or a relaunch since is.
-        const pressedMs = Date.parse(watch.pressedAt);
-        const left = handedBack || target.turnState === 'needs-input' || this.launchedSince(target.id, pressedMs);
-        // Silence is observed time only: an unreadable look, a late tick or a first look adds none (and starts the count again).
-        // Only time after the resume words were DELIVERED, and never time the owner held it (a hold, or one that cannot be read, restarts it).
-        const before = this.silent.get(target.id);
-        const held = watch.messaged === 'delivered' && (await this.held(target.id));
-        const counting = watch.messaged === 'delivered' && read && !late && !held;
-        // An outage that ended since the count began starts it again: time the internet was down is nobody's silence.
-        const floor = floorMs ?? 0;
-        const same = before !== undefined && before.key === watch.pressedAt && before.floor === floor;
-        const counted = counting && same ? before.ms + Math.max(0, mono - before.lastMono) : 0;
-        this.silent.set(target.id, { key: watch.pressedAt, ms: counted, lastMono: mono, floor });
-        const look = left ? 'answered' : lookAfterInterrupt(watch.pressedAt, settled.track, sample, counted);
-        if (look !== 'waiting') events.push({ sessionId: target.id, kind: look });
+        if (
+          (watch !== undefined && watch.phase !== 'stopped' && watch.phase !== 'stop-requested') ||
+          before?.nudgedAt !== undefined
+        )
+          holdIds.add(target.id);
+        episodeSteps.set(target.id, () => {
+          if (watch !== undefined && progressAfter) {
+            this.silent.delete(target.id);
+            events.push({ sessionId: target.id, kind: 'answered', launch: target.launch });
+            return;
+          }
+          // Step 3 is for a ferret CONFIRMED frozen AFTER a nudge that was DELIVERED to this launch, not suspended, and read this tick.
+          const courtesy =
+            watch?.nudge !== undefined &&
+            !(watch.nudge.delivery === 'not-delivered' && watch.nudge.tries < 2) &&
+            watch.nudge.tries > 0;
+          const deliveredAt = this.delivered.get(target.id) ?? (courtesy ? instantMs(watch.nudge?.at) : undefined);
+          const frozenMs = instantMs(settled.track.frozenAt);
+          const read = sample.paneHash !== undefined && sample.model !== undefined;
+          const due =
+            options.nudgeAllowed &&
+            !suspended &&
+            read &&
+            deliveredAt !== undefined &&
+            frozenMs !== undefined &&
+            frozenMs >= deliveredAt;
+          // The window belongs to a confirmed Escape that is being counted; in any other state there is none.
+          if (watch?.phase !== 'pressed' || watch.pressedAt === undefined) this.silent.delete(target.id);
+          if (watch === undefined || watch.phase === 'intended') {
+            if (due) events.push({ sessionId: target.id, kind: 'interrupt', launch: target.launch });
+            // An intended Escape that was never confirmed is not a step the ferret took: once it shows life it is forgotten.
+            else if (watch !== undefined && watch.at === undefined && read && settled.track.nudgedAt === undefined)
+              events.push({ sessionId: target.id, kind: 'answered', launch: target.launch });
+            return;
+          }
+          if (watch.phase !== 'pressed' || watch.pressedAt === undefined) return;
+          // After a CONFIRMED Escape the ferret is judged only on what it does next. A turn that is over is no reason to let it go:
+          // only a declared wait, an interactive pane (the owner's), a question, or a relaunch since is.
+          const pressedMs = Date.parse(watch.pressedAt);
+          const left = handedBack || target.turnState === 'needs-input' || this.launchedSince(target.id, pressedMs);
+          // Silence is observed time only: an unreadable look, a late tick or a first look adds none (and starts the count again).
+          // Only time after the resume words were DELIVERED, and never time the owner held it (a hold, or one that cannot be read, restarts it).
+          const before = this.silent.get(target.id);
+          const counting =
+            watch.messaged === 'delivered' &&
+            read &&
+            !late &&
+            timely &&
+            !clockJumped &&
+            !grace &&
+            !declaredLongWork(target, nowMs);
+          const afterAct = watch.lastActAt ?? watch.pressedAt;
+          // An outage that ended since the count began starts it again: time the internet was down is nobody's silence.
+          const floor = floorMs ?? 0;
+          const same = before !== undefined && before.key === afterAct && before.floor === floor;
+          const counted = counting && same ? before.ms + Math.max(0, mono - before.lastMono) : 0;
+          this.silent.set(target.id, { key: afterAct, ms: counted, lastMono: mono, floor });
+          const look = left ? 'answered' : lookAfterInterrupt(afterAct, settled.track, sample, counted);
+          if (look !== 'waiting') events.push({ sessionId: target.id, kind: look, launch: target.launch });
+        });
       }
     }
-    // An interrupted ferret that is no longer there to watch — it answered and ended its turn, finished, or the owner stopped it.
     if (interrupted !== undefined)
-      for (const id of interrupted.keys()) {
-        if (targets.some(target => target.id === id)) continue;
-        this.silent.delete(id);
-        events.push({ sessionId: id, kind: 'answered' });
+      for (const [id, watch] of interrupted) {
+        if (present.has(id)) continue;
+        if (watch.phase !== 'stopped' && watch.phase !== 'stop-requested') holdIds.add(id);
+        episodeSteps.set(id, () => {
+          this.silent.delete(id);
+          events.push({ sessionId: id, kind: 'answered' });
+        });
       }
+    // All bounded reads start together, after samples and receipts, immediately before episode transitions.
+    const holds = new Map(await Promise.all([...holdIds].map(async id => [id, await this.held(id)] as const)));
+    for (const [id, advance] of episodeSteps) {
+      if (holds.get(id) === true) this.silent.delete(id);
+      else advance();
+    }
     // A tick blind to EVERY ferret of several failed as a whole: the monitor's (or the host's) fault, not
     // any one ferret's — `stalled` says it once if it lasts. A tick that started late or ran long saw a
     // starved host, so its blind looks are counted against no ferret either.
     const endMs = this.ports.nowMs();
     const blindToAll = targets.length >= 2 && blind.length === targets.length;
-    if (!blindToAll) this.lastSightedTickMs = endMs;
-    if (!blindToAll && !late && endMs - nowMs < LIVENESS_LAG_MS)
+    const endMono = this.monotonicMs();
+    const complete =
+      endMs >= nowMs && endMs - nowMs < LIVENESS_LAG_MS && endMono >= mono && endMono - mono < LIVENESS_LAG_MS;
+    if (!blindToAll && complete) this.lastSightedTickMs = endMono;
+    if (!blindToAll && complete && !late)
       for (const id of blind) this.missedLooks.set(id, (this.missedLooks.get(id) ?? 0) + 1);
     return events;
   }
@@ -423,7 +625,7 @@ export class WardenLivenessMonitor {
   ): Promise<ReflexStep> {
     const ports = this.ports;
     if (ports.judge === undefined || !workCountersMoved(step.track.ledger)) return step;
-    const settings = reflexSettingsFor(target, this.tickSeconds);
+    const settings = this.settings(target);
     /** No nudge, nothing frozen on a guess: the track as it was, minus the nudge, with the question's time. */
     const hold = (judgedAt: string | undefined): ReflexStep => {
       const { nudgedAt: _nudged, judgedUnsure: _unsure, ...rest } = step.track;
@@ -455,14 +657,14 @@ export class WardenLivenessMonitor {
   }
 
   /**
-   * Whether the monitor itself has stopped seeing: armed, and no tick that saw anything — however late —
+   * Whether the monitor itself has stopped seeing: armed, and no complete look that saw anything
    * has finished for {@link STALLED_TICKS} ticks (since it was armed, when none has). While it is stalled
    * no ferret is watched, and that is ONE fault of this daemon, not one per ferret.
    */
   stalled(): boolean {
     if (this.armedAtMs === undefined) return false;
     const since = this.lastSightedTickMs ?? this.armedAtMs;
-    return this.ports.nowMs() - since >= STALLED_TICKS * this.tickSeconds * 1000;
+    return this.monotonicMs() - since >= STALLED_TICKS * this.tickSeconds * 1000;
   }
 
   /** The ledger the monitor has built for a ferret, or `undefined` when it has none. */
@@ -512,7 +714,7 @@ export class WardenLivenessMonitor {
    */
   watching(sessionId: string): boolean {
     if (this.armedAtMs === undefined) return false;
-    if (this.ports.nowMs() - this.armedAtMs < MISSED_LOOKS_LIMIT * this.tickSeconds * 1000) return true;
+    if (this.monotonicMs() - this.armedAtMs < MISSED_LOOKS_LIMIT * this.tickSeconds * 1000) return true;
     if (this.stalled()) return false;
     return (this.missedLooks.get(sessionId) ?? 0) < MISSED_LOOKS_LIMIT;
   }

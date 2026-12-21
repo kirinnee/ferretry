@@ -27,7 +27,7 @@ import {
 import { SqliteRetentionStore } from '../../../daemon/adapters/store/retention-db.ts';
 import { CountsReader, FindReader, MAX_BATCHES } from '../../../daemon/find/index.ts';
 import { BoardError, BoardService, FindViews } from '../../../daemon/lib/board/index.ts';
-import { boardTask, FakeLanes, PROJECT, world } from '../../support/board.ts';
+import { boardTask, PROJECT, world, FakeProjects } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 
 const rigs: BoardDbRig[] = [];
@@ -38,12 +38,11 @@ afterEach(async () => {
 const open = async (): Promise<{ rig: BoardDbRig; find: FindReader; service: BoardService; counts: CountsReader }> => {
   const rig = await boardDbRig();
   rigs.push(rig);
-  const ports = world({ store: rig.store as never, lanes: new FakeLanes() });
+  const ports = world({ store: rig.store as never, projects: new FakeProjects() });
   const service = new BoardService(ports);
-  const views = new FindViews({ ...ports, store: rig.store }, async projects => await service.laneSetsFor(projects));
+  const views = new FindViews({ ...ports, store: rig.store });
   const find = new FindReader({
     store: rig.store,
-    laneSetOf: async project => (await service.laneSetsFor([project])).get(project) ?? null,
     viewsOf: async tasks => await views.viewsOf(tasks),
   });
   const counts = new CountsReader({
@@ -69,45 +68,18 @@ const query = (input: FindQueryInput) => FindQuerySchema.parse({ project: PROJEC
 const ids = (page: { readonly tasks: readonly { readonly id: string }[] }): string[] => page.tasks.map(task => task.id);
 
 describe('a lane page', () => {
-  it('should hold at most 25 tasks and walk every task of the lane once, a write between pages included', async () => {
-    // Arrange
-    const { rig, find } = await open();
-    await seed(rig, 60, n => (n % 10 === 0 ? { order: n } : {}));
-
-    // Act
-    const first = await find.page(query({ lane: 'plan' }));
-    // A card leaves the lane between two pages: the walk neither repeats nor skips one that stayed.
-    await rig.store.write('F57' as TaskId, async current => ({
-      task: { ...(current as Task), laneId: 'todo' },
-      result: null,
-    }));
-    const second = await find.page(query({ lane: 'plan', ...(first.next === null ? {} : { cursor: first.next }) }));
-    const third = await find.page(query({ lane: 'plan', ...(second.next === null ? {} : { cursor: second.next }) }));
-
-    // Assert
-    should(first.tasks).have.length(25);
-    should(first.next).not.equal(null);
-    should(first.category).equal('active');
-    should(ids(first).slice(0, 6)).eql(['F10', 'F20', 'F30', 'F40', 'F50', 'F60']); // manual order first
-    const walked = [...ids(first), ...ids(second), ...ids(third)];
-    should(new Set(walked).size).equal(walked.length);
-    should(walked).have.length(59);
-    should(walked).not.containEql('F57');
-    should(third.next).equal(null);
-  });
-
   it('should refuse a cursor made for another lane or another filter', async () => {
     // Arrange
     const { rig, find } = await open();
     await seed(rig, 30);
-    const first = await find.page(query({ lane: 'plan' }));
+    const first = await find.page(query({ lane: 'spec' }));
 
     // Act
-    const otherLane = await find.page(query({ lane: 'todo', cursor: first.next ?? '' })).catch((e: unknown) => e);
+    const otherLane = await find.page(query({ lane: 'new', cursor: first.next ?? '' })).catch((e: unknown) => e);
     const otherFilter = await find
-      .page(query({ lane: 'plan', state: 'all', cursor: first.next ?? '' }))
+      .page(query({ lane: 'spec', state: 'all', cursor: first.next ?? '' }))
       .catch((e: unknown) => e);
-    const forged = await find.page(query({ lane: 'plan', cursor: 'bm90LW9uZQ' })).catch((e: unknown) => e);
+    const forged = await find.page(query({ lane: 'spec', cursor: 'bm90LW9uZQ' })).catch((e: unknown) => e);
 
     // Assert
     for (const error of [otherLane, otherFilter, forged]) {
@@ -123,19 +95,13 @@ describe('a lane page', () => {
     const calls = rig.calls.length;
 
     // Act: none of these has a merged PR.
-    const page = await find.page(query({ lane: 'plan', prState: 'merged', limit: 10 }));
+    const page = await find.page(query({ lane: 'spec', prState: 'merged', limit: 10 }));
 
     // Assert
     should(page.tasks).have.length(0);
     should(page.next).not.equal(null);
     const laneReads = rig.calls.slice(calls).filter(sql => sql.includes('ORDER BY ord_key'));
     should(laneReads).have.length(MAX_BATCHES);
-  });
-
-  it('should say a lane that does not exist is not found', async () => {
-    const { find } = await open();
-    const error = await find.page(query({ lane: 'nowhere' })).catch((e: unknown) => e);
-    should((error as BoardError).code).equal('not-found');
   });
 
   it('should carry each task with its newest five events and the cursor of the rest', async () => {
@@ -159,7 +125,7 @@ describe('a lane page', () => {
       });
 
     // Act
-    const page = await find.page(query({ lane: 'plan' }));
+    const page = await find.page(query({ lane: 'spec' }));
     const card = page.tasks[0];
     const older = await find.history('F1' as TaskId, { limit: 50 });
 
@@ -182,10 +148,10 @@ describe('the ferret filter', () => {
     await owned(rig);
 
     // Act
-    const mine = await find.page(query({ lane: 'plan', ferret: 'ferret-a' }));
-    const small = await find.page(query({ lane: 'plan', ferret: 'ferret-a', limit: 1 }));
+    const mine = await find.page(query({ lane: 'spec', ferret: 'ferret-a' }));
+    const small = await find.page(query({ lane: 'spec', ferret: 'ferret-a', limit: 1 }));
     const crossed = await find
-      .page(query({ lane: 'plan', ferret: 'ferret-b', limit: 1, cursor: small.next ?? '' }))
+      .page(query({ lane: 'spec', ferret: 'ferret-b', limit: 1, cursor: small.next ?? '' }))
       .catch((e: unknown) => e);
 
     // Assert
@@ -197,7 +163,7 @@ describe('the ferret filter', () => {
     // Arrange
     const { rig, find } = await open();
     await owned(rig);
-    const base = await find.page(query({ lane: 'plan' }));
+    const base = await find.page(query({ lane: 'spec' }));
     for (const id of ['F1', 'F2'])
       await rig.store.write(id as TaskId, async current => ({
         task: { ...(current as Task), title: 'renamed' },
@@ -245,38 +211,6 @@ describe('children and ferrets', () => {
 });
 
 describe('since=', () => {
-  it('should answer exactly what changed, and an archived card as gone', async () => {
-    // Arrange
-    const { rig, find } = await open();
-    await seed(rig, 6);
-    await rig.store.write('F9' as TaskId, async () => ({
-      task: boardTask({ id: 'F9', laneId: 'closed' }),
-      result: null,
-    }));
-    const base = await find.page(query({ lane: 'plan' }));
-
-    // Act
-    await rig.store.write('F2' as TaskId, async current => ({
-      task: { ...(current as Task), title: 'renamed' },
-      result: null,
-    }));
-    await rig.store.write('F3' as TaskId, async current => ({
-      task: { ...(current as Task), laneId: 'todo' },
-      result: null,
-    }));
-    await new SqliteRetentionStore(rig.db).archiveCard({ id: 'F9', at: '2026-12-09T00:00:00.000Z' });
-    const delta = await find.delta(FindQuerySchema.parse({ project: PROJECT, since: base.version }));
-    const quiet = await find.delta(FindQuerySchema.parse({ project: PROJECT, since: delta.version }));
-
-    // Assert
-    should(delta.reset).equal(false);
-    should(ids(delta).sort()).eql(['F2', 'F3']);
-    should(delta.tasks.find(task => task.id === 'F2')?.title).equal('renamed');
-    should(delta.gone).eql(['F9']);
-    should(delta.version).be.above(base.version);
-    should(quiet).eql({ v: 1, tasks: [], gone: [], reset: false, version: delta.version });
-  });
-
   it('should answer a write to an archived card as gone, never as a live task', async () => {
     // Arrange
     const { rig, find } = await open();
@@ -286,7 +220,7 @@ describe('since=', () => {
       result: null,
     }));
     await new SqliteRetentionStore(rig.db).archiveCard({ id: 'F9', at: '2026-12-09T00:00:00.000Z' });
-    const base = await find.page(query({ lane: 'plan' }));
+    const base = await find.page(query({ lane: 'spec' }));
 
     // Act
     await rig.store.write('F9' as TaskId, async current => ({
@@ -304,7 +238,7 @@ describe('since=', () => {
     // Arrange
     const { rig, find } = await open();
     await seed(rig, 2);
-    const base = await find.page(query({ lane: 'plan' }));
+    const base = await find.page(query({ lane: 'spec' }));
     await rig.store.write('F20' as TaskId, async () => ({
       task: boardTask({ id: 'F20', projectId: '22222222-2222-4222-8222-222222222222' as BoardProjectId }),
       result: null,
@@ -369,9 +303,9 @@ describe('counts', () => {
     const third = await counts.counts({ state: 'open', project: PROJECT });
 
     // Assert
-    should(first.lanes[PROJECT]).eql({ plan: 7, todo: 1 });
+    should(first.lanes[PROJECT]).eql({ spec: 7, new: 1 });
     // A write moves the version: the answer is made again at once, not 30 s later.
-    should(second.lanes[PROJECT]).eql({ plan: 8, todo: 1 });
+    should(second.lanes[PROJECT]).eql({ spec: 8, new: 1 });
     should(second.version).be.above(first.version);
     should(third).equal(second); // no write since: the same answer inside the window
   });

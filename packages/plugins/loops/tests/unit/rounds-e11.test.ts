@@ -21,6 +21,7 @@ const VERIFIER = 'verify-fnd-1';
 /** The authority and the verbs a ferret reaches over HTTP, over the same store the runner reads. */
 const verbs = (r: Rig) =>
   new RoundsService({
+    nowMs: () => Date.now(),
     store: r.rounds,
     authority: new RoundAuthority({
       roleOf: (task, round, ferret) => r.rounds.roleOf(task, round, ferret),
@@ -358,10 +359,10 @@ describe('a breaker trip', () => {
 
   test('a Board that cannot move the task is said, and the lead is told to move it', async () => {
     const r = await tripped(rig => {
-      rig.fakes.stageResult = { moved: false, reason: 'the Board has no stage move yet' };
+      rig.fakes.stageResult = { moved: false, reason: 'the Board refused: its deadline has passed' };
     });
     expect(r.fakes.sent.find(each => each.sendId.endsWith(':trip'))?.message).toContain(
-      'F12 was NOT moved to stalled (the Board has no stage move yet): move it yourself',
+      'F12 was NOT moved to stalled (the Board refused: its deadline has passed): move it yourself',
     );
   });
 

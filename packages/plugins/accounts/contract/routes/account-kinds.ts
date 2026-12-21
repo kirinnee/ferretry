@@ -81,7 +81,16 @@ export type NoteSummary = z.infer<typeof NoteSummarySchema>;
  * Vault, through its own strict copy of the shape) needs. The hook that lists saved accounts for the Vault leaves them behind; a test fails when the
  * Vault's copy and this summary drift apart without a key being named here.
  */
-export const OWNER_ONLY_SUMMARY_KEYS: readonly string[] = ['kind', 'extras', 'recoveryCodes', 'note'];
+export const OWNER_ONLY_SUMMARY_KEYS: readonly string[] = [
+  'kind',
+  'extras',
+  'recoveryCodes',
+  'note',
+  'history',
+  'tags',
+  'favourite',
+  'archived',
+];
 
 /** The owner's view of the kind-specific parts of an account. The one projection: nothing else can leak in. */
 export function kindPartsOf(account: {

@@ -96,7 +96,7 @@ describe('policy vocabulary', () => {
     expect(stepUpSkippableAtMachine(STEP_UP_ACTS.addDevice)).toBe(true);
     expect(stepUpSkippableAtMachine(STEP_UP_ACTS.addTwoFactorKey)).toBe(false);
     expect(stepUpKeepsProof(STEP_UP_ACTS.approveSignInRule)).toBe(true);
-    expect(stepUpKeepsProof(STEP_UP_ACTS.approveTaskPlan)).toBe(false);
+    expect(stepUpKeepsProof(STEP_UP_ACTS.addTwoFactorKey)).toBe(false);
     expect(StepUpActSchema.parse('share-link')).toBe(STEP_UP_ACTS.shareLink);
     expect(STEP_UP_SUBJECTS['add-2fa-key'].safeParse('st_0123456789abcdef01234567').success).toBe(true);
     expect(STEP_UP_SUBJECTS['add-2fa-key'].safeParse('tps_0123456789abcdef01234567').success).toBe(false);
@@ -119,6 +119,13 @@ describe('policy vocabulary', () => {
     expect(subject.safeParse('ad_0123456789abcdef01234567').success).toBe(true);
     expect(subject.safeParse('ad_0123456789abcdef0123456').success).toBe(false);
     expect(subject.safeParse('st_0123456789abcdef01234567').success).toBe(false);
+  });
+  test('code publication requires every caller to prove one held review', () => {
+    expect(StepUpActSchema.parse('publish-code')).toBe(STEP_UP_ACTS.publishCode);
+    expect(stepUpSkippableAtMachine(STEP_UP_ACTS.publishCode)).toBe(false);
+    expect(stepUpKeepsProof(STEP_UP_ACTS.publishCode)).toBe(false);
+    expect(STEP_UP_SUBJECTS['publish-code'].safeParse(`pcp_${'a'.repeat(24)}`).success).toBe(true);
+    expect(STEP_UP_SUBJECTS['publish-code'].safeParse(`tps_${'a'.repeat(24)}`).success).toBe(false);
   });
   test('ferret relocation is a named act the machine itself is never asked for, stamped per machine (lead ruling 2026-12-18)', () => {
     expect(StepUpActSchema.parse('relocate-ferret')).toBe(STEP_UP_ACTS.relocateFerret);

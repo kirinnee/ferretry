@@ -10,6 +10,7 @@ import type { FerretSummary } from '../../contract/index.ts';
 import { worktreeProcessInUse } from '../adapters/worktrees/process-use.ts';
 import { TrashWorktreeRequestSchema } from '../../contract/worktree-trash.ts';
 import {
+  hasLocalFolder,
   GuardedWorktreeRemovalRequestSchema,
   ProjectWorktreeRemovalRequestSchema,
   LAUNCH_ROOTS_KEY,
@@ -19,7 +20,7 @@ import {
 } from '../../contract/index.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
-const sessionFact = (ferret: FerretSummary): WorktreeSessionFact => ({
+const sessionFact = (ferret: FerretSummary & { readonly folder: string }): WorktreeSessionFact => ({
   id: ferret.id,
   cwd: ferret.folder,
   status: ferret.state === 'stopped' ? 'stopped' : 'running',
@@ -37,7 +38,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   const hostInputs = {
     worktrees: kernel.roots.root('worktrees'),
     work: (ferret: FerretId) => kernel.roots.root('work', { ferret }),
-    ferrets: () => registry.list().map(ferret => ({ id: ferret.id, folder: ferret.folder })),
+    ferrets: () =>
+      registry
+        .list()
+        .filter(hasLocalFolder)
+        .map(ferret => ({ id: ferret.id, folder: ferret.folder })),
     spawn: kernel.spawn,
   };
   const worktreeIo = createKernelWorktreeHostIo(hostInputs);
@@ -70,31 +75,31 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     state: kernel.state,
     processInUse: folder => worktreeProcessInUse(kernel.hostFacts, folder),
     trashKept: (path, reason) => kernel.log.info('worktree.trash_kept', { path, reason }),
-    trashSessions: async owners => {
+    trashSessions: async (owners, ownersOnly) => {
       await ready();
-      if (!(await f.service.rosterComplete())) return undefined;
+      if (!(await f.service.rosterComplete()) || !(await f.lineageFlush())) return undefined;
       const all = registry.list().filter(row => !registry.lineage.isPurged(row.id));
       for (const row of registry.lineage.archivedRows()) {
-        const old =
-          row.state === 'stopped' &&
-          Number.isFinite(row.endedAtMs) &&
-          kernel.clock.nowMs() - row.endedAtMs! > WORKTREE_TRASH_KEEP_MS;
-        if (old && !owners.includes(row.id)) continue;
+        const ended = row.state === 'stopped' && Number.isFinite(row.endedAtMs);
+        const old = ended && kernel.clock.nowMs() - row.endedAtMs! > WORKTREE_TRASH_KEEP_MS;
+        // Purge holds launch admission and reads current live rows plus its recorded owner. A known archived
+        // non-owner cannot launch; a non-terminal or incomplete archive still has to be read and proved.
+        if ((old || (ownersOnly && ended)) && !owners.includes(row.id)) continue;
         const summary = await f.archivedSummary(row.id);
         if (summary === undefined) {
-          if (!old) return undefined;
+          if (!old || owners.includes(row.id)) return undefined;
           continue;
         }
         all.push(summary);
       }
-      return all.map(sessionFact);
+      return all.filter(hasLocalFolder).map(sessionFact);
     },
     clock: kernel.clock,
     stateHomeHolding: async folder => await kernel.paths.stateHomeHolding(folder),
     sessions: async () => {
       await ready();
       // A ferret standing in a folder, as today's session directory reported it: stopped ferrets are finished.
-      return registry.list().map(sessionFact);
+      return registry.list().filter(hasLocalFolder).map(sessionFact);
     },
     terminalRoots: async () => await liveTerminalRoots(hooks.contributions(TerminalRoots).map(entry => entry.item)),
     withFerretMove: async (path, move) => {

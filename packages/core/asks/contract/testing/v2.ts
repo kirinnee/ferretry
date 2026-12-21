@@ -30,15 +30,24 @@ import {
   type AskTab,
   type AskVersion,
   type AsksApiV2,
+  CLOSE_REASONS,
   type CloseInput,
   checkRaiseAuthority,
   digestOf,
   findRows,
   fitRow,
+  harnessPromptFlag,
   InMemoryReceipts,
   isOwner,
   isOwnerOrLead,
   type NoticeInput,
+  type AgendaCreate,
+  AgendaCreateSchema,
+  type OneOffInput,
+  OneOffSchema,
+  type OneOffRef,
+  oneOffHash,
+  oneOffKey,
   type OwnerAction,
   OwnerActionSchema,
   type Page,
@@ -455,9 +464,19 @@ export class StubAsksV2 implements AsksApiV2 {
   async find(query: AskFindQuery): Promise<Page<AskRow>> {
     const store = this.#store;
     const key = query.key === undefined ? undefined : store.raiseKeys.get(`${this.#caller}\u0000${query.key}`);
+    const own = `${this.#caller}\u0000`;
+    const prefixed =
+      query.keyPrefix === undefined
+        ? undefined
+        : new Set(
+            [...store.raiseKeys]
+              .filter(([name]) => name.startsWith(own) && name.slice(own.length).startsWith(query.keyPrefix as string))
+              .map(([, id]) => id),
+          );
     return findRows(
       [...store.asks.values()]
         .filter(({ full }) => query.key === undefined || full.id === key)
+        .filter(({ full }) => prefixed === undefined || prefixed.has(full.id))
         .map(({ full }) => {
           const {
             id,
@@ -490,6 +509,7 @@ export class StubAsksV2 implements AsksApiV2 {
             ...(raiser === undefined ? {} : { raiser }),
             at,
             ...(summary === undefined ? {} : { summary }),
+            ...harnessPromptFlag(full.raisedBy, full.raiseKey),
           });
         }),
       query,
@@ -752,7 +772,7 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
 
     test('close, whatever its reason, is the owner’s or the raiser’s', async () => {
       const { api, other, agenda, input } = await make();
-      for (const reason of ['withdrawn', 'superseded', 'source-gone', 'expired', 'dismissed'] as const) {
+      for (const reason of CLOSE_REASONS) {
         const ref = await api.raise(input(1, { title: `T ${reason}` }), { requestId: `r-${reason}` });
         expect(await failure(other.close(ref, { reason }, { requestId: `x-${reason}` }))).toBeInstanceOf(
           AskForbiddenError,
@@ -1354,4 +1374,64 @@ export function asksV2Conformance(name: string, fresh: () => AsksV2Fixture | Pro
 }
 
 /** Re-exported for a consumer's test: what a view's `by` means. */
+/**
+ * A view with the one-off port a build with topics has. The stub keeps no topics, so a one-off request is ONE ask (a task) under its
+ * one-off key, made once per key, and it stands for both of its ids. Opt-in: a view without it behaves as a build with no topics.
+ */
+export const withOneOff = (view: AsksApiV2): AsksApiV2 =>
+  new Proxy(view, {
+    get: (target, name) => {
+      if (name === 'oneOff')
+        return async (input: OneOffInput): Promise<OneOffRef> => {
+          const parsed = OneOffSchema.parse(input);
+          const id = (await target.raise(
+            {
+              kind: 'task',
+              title: parsed.title,
+              why: parsed.premise,
+              context: parsed.context,
+              about: { kind: 'machine' },
+              raisedBy: 'daemon',
+              urgency: parsed.urgency,
+            },
+            { requestId: `oneoff:${oneOffHash(parsed.key)}`, raiseKey: oneOffKey(parsed.key) },
+          )) as AskId;
+          return { topic: id, agenda: id };
+        };
+      const value = Reflect.get(target, name) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+
 export { actorOf, isOwner };
+
+/**
+ * A view with the agenda port a build with topics has. The stub keeps no topics, so an agenda is ONE `choice` ask under its raise key,
+ * made once per key, whose options are the agenda's option IDS (so an owner's reply names an option by id, as a real agenda's does).
+ * Opt-in: a view without it behaves as a build with no topics.
+ */
+export const withAgendas = (view: AsksApiV2): AsksApiV2 =>
+  new Proxy(view, {
+    get: (target, name) => {
+      if (name === 'raiseAgenda')
+        return async (input: AgendaCreate, meta: RaiseMeta): Promise<AskId> => {
+          const { agenda } = AgendaCreateSchema.parse(input);
+          const action = agenda.rounds[0]?.action;
+          const task = agenda.links.tasks[0];
+          return (await target.raise(
+            {
+              kind: 'choice',
+              title: agenda.title,
+              why: agenda.premise,
+              context: agenda.context,
+              about: task === undefined ? { kind: 'machine' } : { kind: 'task', ref: task },
+              raisedBy: 'daemon',
+              ...(action?.type === 'choice' ? { options: action.options.map(option => ({ label: option.id })) } : {}),
+            },
+            meta,
+          )) as AskId;
+        };
+      const value = Reflect.get(target, name) as unknown;
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });

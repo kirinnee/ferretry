@@ -66,6 +66,33 @@ describe('the default-branch read is fast, cached and shared', () => {
     expect(w.calls).toHaveLength(2);
   });
 
+  test('a fresh read ignores the kept answer, so a default that moved inside the TTL is the one protected', async () => {
+    let branch = 'main';
+    const w = world({ reply: async () => answered(200, { default_branch: branch }) });
+    expect(await w.reader.read(ACCOUNT, 'acme/app')).toBe('main');
+    branch = 'trunk';
+    w.advance(DEFAULT_BRANCH_TTL_MS - 1);
+    expect(await w.reader.read(ACCOUNT, 'acme/app')).toBe('main');
+    expect(await w.reader.read(ACCOUNT, 'acme/app', { fresh: true })).toBe('trunk');
+    // The fresh answer replaces the kept one for every read after it.
+    expect(await w.reader.read(ACCOUNT, 'acme/app')).toBe('trunk');
+    expect(w.calls).toHaveLength(2);
+  });
+
+  test('a fresh read that fails says nothing even while an older answer is still kept', async () => {
+    let down = false;
+    const w = world({
+      reply: async () => {
+        if (down) throw new Error('GitHub down');
+        return answered(200, { default_branch: 'main' });
+      },
+    });
+    expect(await w.reader.read(ACCOUNT, 'acme/app')).toBe('main');
+    down = true;
+    expect(await w.reader.read(ACCOUNT, 'acme/app', { fresh: true })).toBeUndefined();
+    expect(await w.reader.read(ACCOUNT, 'acme/app')).toBe('main');
+  });
+
   test('a read slower than the timeout is "cannot say", is not kept, and the next push asks again', async () => {
     let release: (answer: GitApiAnswer) => void = () => undefined;
     let first = true;
@@ -171,29 +198,47 @@ describe('the default-branch read is fast, cached and shared', () => {
   });
 });
 
+describe('a push reads the default branch fresh', () => {
+  test('the default moves from main to trunk inside the cache window: the push guard protects trunk, not main', async () => {
+    let branch = 'main';
+    const w = world({ reply: async () => answered(200, { default_branch: branch }) });
+    const refs = () => defaultBranchRefs({ defaultBranch: w.reader.read }, ACCOUNT, 'acme/app');
+    expect(await refs()).toEqual({ kind: 'protect', refs: ['refs/heads/main'] });
+    branch = 'trunk';
+    w.advance(DEFAULT_BRANCH_TTL_MS - 1);
+    expect(await refs()).toEqual({ kind: 'protect', refs: ['refs/heads/trunk'] });
+  });
+
+  test('when the fresh read fails inside the cache window the push is create-only, not guarded by the old name', async () => {
+    let down = false;
+    const w = world({
+      reply: async () => {
+        if (down) throw new Error('GitHub down');
+        return answered(200, { default_branch: 'main' });
+      },
+    });
+    const refs = () => defaultBranchRefs({ defaultBranch: w.reader.read }, ACCOUNT, 'acme/app');
+    expect(await refs()).toEqual({ kind: 'protect', refs: ['refs/heads/main'] });
+    down = true;
+    expect(await refs()).toEqual({ kind: 'unknown', forGood: false });
+  });
+});
+
 describe('defaultBranchRefs', () => {
-  const ask = (named: string | undefined | typeof UNREAD_FOR_GOOD | Error, granted: boolean | Error = false) =>
+  const ask = (named: string | undefined | typeof UNREAD_FOR_GOOD | Error) =>
     defaultBranchRefs(
       {
-        mayPushDefault: async () => {
-          if (granted instanceof Error) throw granted;
-          return granted;
-        },
         defaultBranch: async () => {
           if (named instanceof Error) throw named;
           return named;
         },
       },
-      'ferret',
-      'p' as never,
       ACCOUNT,
       'acme/app',
     );
 
-  test('a grant frees the push, the named default is protected, and anything else is unknown', async () => {
-    expect(await ask('main', true)).toEqual({ kind: 'free' });
-    expect(await ask('release', false)).toEqual({ kind: 'protect', refs: ['refs/heads/release'] });
-    expect(await ask('release', new Error('x'))).toEqual({ kind: 'protect', refs: ['refs/heads/release'] });
+  test('the named default is protected, and anything else is unknown', async () => {
+    expect(await ask('release')).toEqual({ kind: 'protect', refs: ['refs/heads/release'] });
     for (const named of [undefined, new Error('down'), 'a b', ''])
       expect(await ask(named)).toEqual({ kind: 'unknown', forGood: false });
     expect(await ask(UNREAD_FOR_GOOD)).toEqual({ kind: 'unknown', forGood: true });

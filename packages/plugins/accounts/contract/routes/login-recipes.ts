@@ -89,7 +89,7 @@ const LOGIN_SECOND_FACTORS = ['push', 'code', 'none'] as const;
 const LoginSecondFactorSchema = z.enum(LOGIN_SECOND_FACTORS);
 type LoginSecondFactor = z.infer<typeof LoginSecondFactorSchema>;
 
-export const LoginObservedSecondFactorSchema = z.strictObject({
+const LoginObservedSecondFactorSchema = z.strictObject({
   value: LoginSecondFactorSchema,
   observedAt: InstantSchema,
   count: z.number().int().min(1).max(1_000_000),
@@ -173,6 +173,11 @@ export interface LoginObservation {
   readonly secondFactor?: LoginSecondFactor;
   /** The owner's own device tap went through (written for `by: 'device'` only). */
   readonly tapped?: boolean;
+  /**
+   * Who typed the password, set ONCE per typing: `you` (the owner), or the ferret session that asked. It becomes a use
+   * of the account (names and times, never a value) and is not a fact of the sign-in, so it is never folded.
+   */
+  readonly by?: string;
   /** The owner said yes to this form's picture: its identity is kept as seen (never a tap). */
   readonly shown?: boolean;
 }
@@ -271,10 +276,22 @@ const RECIPE_ASKS_MAX = 20;
 const RECIPE_ASK_MAX_LENGTH = 120;
 const RecipeStepKindSchema = z.enum(['username', 'password', 'login', 'code', 'picker', 'consent']);
 export type RecipeStepKind = z.infer<typeof RecipeStepKindSchema>;
+/** What the password box at a step was seen to allow: its length bounds and character classes. Numbers and names only. */
+export const RECIPE_LIMIT_CLASSES = ['upper', 'lower', 'digit', 'special'] as const;
+const RecipeLimitsSchema = z.strictObject({
+  minLength: z.number().int().min(0).optional(),
+  maxLength: z.number().int().min(0).optional(),
+  classes: z.array(z.enum(RECIPE_LIMIT_CLASSES)).max(4).optional(),
+  /** The site's password rules could not be read whole: no password is generated for it and no default stands in. */
+  unreadable: z.literal(true).optional(),
+});
+export type RecipeLimits = z.infer<typeof RecipeLimitsSchema>;
 const RecipeStepSchema = z.strictObject({
   origin: RecipeOriginSchema,
   kind: RecipeStepKindSchema,
   asks: z.array(z.string().min(1).max(RECIPE_ASK_MAX_LENGTH)).max(RECIPE_ASKS_MAX).optional(),
+  /** Seen at a password or sign-in step: the limits the box showed. Generation starts from them. */
+  limits: RecipeLimitsSchema.optional(),
 });
 export type RecipeStep = z.infer<typeof RecipeStepSchema>;
 export const RecipeStepsSchema = z.array(RecipeStepSchema).max(RECIPE_STEPS_MAX);

@@ -1,3 +1,4 @@
+import type { RegistrySignedProvenance, RegistryProvenance } from '../../../contract/wire/index.ts';
 import type { ItemRuntime } from '../../../daemon/lib/item-runtime.ts';
 type FleetAccountChange = Parameters<ItemRuntime['propose']>[0];
 type FleetAccountChangeView = Awaited<ReturnType<ItemRuntime['propose']>>;
@@ -10,6 +11,7 @@ import type {
   RegistryInstall,
   RegistryInstallPrefsRequest,
   RegistryInstallPreviewRequest,
+  RegistryPublicInstallPreviewRequest,
   RegistryInstallRequest,
   RegistryInstallScope,
   RegistryInstallTarget,
@@ -41,6 +43,11 @@ import {
   type RegistryInstallPrefsStore,
   EMPTY_REGISTRY_INSTALL_PREFS,
 } from '../../../daemon/lib/registry-installs/prefs.ts';
+import {
+  EMPTY_FIRST_SEEN,
+  type FirstSeenState,
+  type FirstSeenStore,
+} from '../../../daemon/lib/registry-installs/first-seen.ts';
 import { RegistryPreviews } from '../../../daemon/lib/registry-installs/previews.ts';
 import type { FreshStepUpContext } from '../../../daemon/lib/item-runtime.ts';
 import {
@@ -62,8 +69,25 @@ class AsCaller {
     readonly caller: RegistryCaller,
   ) {}
 
-  preview(scope: RegistryInstallScope, request: RegistryInstallPreviewRequest): Promise<RegistryInstallPreview> {
-    return this.inner.preview(scope, request, this.caller);
+  async preview(
+    scope: RegistryInstallScope,
+    request: RegistryInstallPreviewRequest,
+  ): Promise<
+    RegistryInstallPreview & {
+      provenance: RegistrySignedProvenance;
+      publisher: NonNullable<RegistryInstallPreview['publisher']>;
+    }
+  > {
+    const preview = await this.inner.preview(scope, request, this.caller);
+    if (preview.provenance.source !== 'registry' || preview.publisher === undefined)
+      throw new Error('expected a verified registry preview');
+    return { ...preview, provenance: preview.provenance, publisher: preview.publisher };
+  }
+  previewPublic(
+    scope: RegistryInstallScope,
+    request: RegistryPublicInstallPreviewRequest,
+  ): Promise<RegistryInstallPreview> {
+    return this.inner.previewPublic(scope, request, this.caller);
   }
 
   apply(
@@ -115,6 +139,17 @@ class MemoryPrefs implements RegistryInstallPrefsStore {
 
   async write(state: RegistryInstallPrefsState): Promise<void> {
     if (this.failWrite !== undefined) throw this.failWrite;
+    this.state = structuredClone(state);
+  }
+}
+
+class MemoryFirstSeen implements FirstSeenStore {
+  state: FirstSeenState = EMPTY_FIRST_SEEN;
+  async read(): Promise<FirstSeenState> {
+    return structuredClone(this.state);
+  }
+
+  async write(state: FirstSeenState): Promise<void> {
     this.state = structuredClone(state);
   }
 }
@@ -246,6 +281,7 @@ class FakeFleet {
   constructor(private readonly assets: FakeFolders) {}
 
   readonly api: RegistryInstallServiceDeps['fleet'] = {
+    mcpUse: async () => ({ everywhere: false, profiles: [] }),
     runtimes: async () =>
       ({
         format: 'version-2',
@@ -310,6 +346,7 @@ export interface Rig {
   as(caller: RegistryCaller): AsCaller;
   readonly store: MemoryStore;
   readonly prefs: MemoryPrefs;
+  readonly firstSeen: MemoryFirstSeen;
   readonly mcp: FakeMcpFiles;
   readonly folders: FakeFolders;
   readonly fleet: FakeFleet;
@@ -326,10 +363,15 @@ export function rig(
     maxKept?: number;
     fleet?: RegistryInstallServiceDeps['fleet'];
     parts?: RegistryInstallServiceDeps['parts'];
+    publicReader?: RegistryInstallServiceDeps['publicReader'];
+    inventory?: RegistryInstallServiceDeps['inventory'];
+    pulls?: RegistryInstallServiceDeps['pulls'];
+    relisted?: RegistryInstallServiceDeps['relisted'];
   } = {},
 ): Rig {
   const store = new MemoryStore();
   const prefs = new MemoryPrefs();
+  const firstSeen = new MemoryFirstSeen();
   const mcp = new FakeMcpFiles();
   const folders = new FakeFolders();
   const fleet = new FakeFleet(folders);
@@ -340,6 +382,7 @@ export function rig(
   const state: Rig = {
     store,
     prefs,
+    firstSeen,
     mcp,
     folders,
     fleet,
@@ -357,12 +400,17 @@ export function rig(
       crypto,
       store,
       prefs,
+      firstSeen,
       projectRoots: async () => state.roots,
       mcpFiles: mcp,
       skillFiles: new FakeProjectSkills(folders),
       runtimeSkills: new FakeRuntimeSkills(folders),
       fleet: options.fleet ?? fleet.api,
       ...(options.parts === undefined ? {} : { parts: options.parts }),
+      ...(options.publicReader === undefined ? {} : { publicReader: options.publicReader }),
+      ...(options.inventory === undefined ? {} : { inventory: options.inventory }),
+      ...(options.pulls === undefined ? {} : { pulls: options.pulls }),
+      ...(options.relisted === undefined ? {} : { relisted: options.relisted }),
       ...(options.parts === undefined
         ? {}
         : {
@@ -422,4 +470,13 @@ export async function request(
     ...(options.replaceEdited === true ? { replaceEdited: true as const } : {}),
     ...(options.signedVersions === undefined ? {} : { signedVersions: options.signedVersions }),
   };
+}
+
+/** A signed-version assertion belongs only in tests of the signed installer. */
+export function signedVersion(origin: RegistryProvenance): number;
+export function signedVersion(origin: RegistryProvenance | undefined): number | undefined;
+export function signedVersion(origin: RegistryProvenance | undefined): number | undefined {
+  if (origin === undefined) return undefined;
+  if (origin.source !== 'registry') throw new Error('expected a registry origin');
+  return origin.version;
 }

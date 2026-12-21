@@ -6,6 +6,9 @@ import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { GitAccount } from '../../contract/index.ts';
 import { remoteRepository } from '../../contract/repository.ts';
 import { GitSshCheck } from '../../daemon/features/push-check/check.ts';
+import { gitSshRoutes } from '../../daemon/features/push-check/routes.ts';
+import type { AuditDraft } from '@ferretry/core-gate/contract';
+import type { MergeVerdict } from '../../daemon/features/merge-consent/resolver.ts';
 import { UNREAD_FOR_GOOD } from '../../daemon/features/push-check/default-branch.ts';
 import { gitRemoteCommand, gitSshInvocation, projectWriteRefusal } from '../../daemon/features/push-check/policy.ts';
 import { ghWriteRefusal } from '../../daemon/features/push-check/gh-write.ts';
@@ -52,7 +55,8 @@ const check = (projects: readonly ProjectInfo[] = [project]) =>
     workFolder: async id => (id === 'mine' ? '/work' : undefined),
     kit: async () => kit,
     ssh: async () => '/usr/bin/ssh',
-    mayPushDefault: async () => true,
+    decidePush: async () => ({ allowed: false, sentence: 'no' }),
+    audit: async () => {},
     defaultBranch: async () => 'main',
   });
 
@@ -161,7 +165,8 @@ test('the check takes the project’s key from the one launchKit(account, projec
       return kit;
     },
     ssh: async () => '/usr/bin/ssh',
-    mayPushDefault: async () => true,
+    decidePush: async () => ({ allowed: false, sentence: 'no' }),
+    audit: async () => {},
     defaultBranch: async () => 'main',
   });
   const answer = await ssh.check('tree', { argv: ['git@github.com', "git-receive-pack 'acme/app'"] });
@@ -178,7 +183,8 @@ test('the check takes the project’s key from the one launchKit(account, projec
       throw new Error('no agent');
     },
     ssh: async () => '/usr/bin/ssh',
-    mayPushDefault: async () => true,
+    decidePush: async () => ({ allowed: false, sentence: 'no' }),
+    audit: async () => {},
     defaultBranch: async () => 'main',
   });
   expect(await down.check('mine', { argv: ['git@github.com', "git-upload-pack 'acme/app'"] })).toEqual({
@@ -186,12 +192,76 @@ test('the check takes the project’s key from the one launchKit(account, projec
   });
 });
 
-test('repo account pins refuse the wrong identity, and a missing pin never chooses a default', () => {
+test('repo account pins refuse the wrong identity', () => {
   const pinned = { ...project, repos: [{ ...project.repos?.[0], path: '.', account: other.id }] };
   expect(projectWriteRefusal('acme/app', pinned, account, [account, other])).toBe(
-    'Refused: acme/app pushes as @right; this project is @octo.',
+    'Refused: acme/app writes as @right, not as @octo.',
   );
   expect(projectWriteRefusal('acme/app', pinned, account, [account])).toContain('pinned Git account is unavailable');
+  expect(projectWriteRefusal('acme/app', pinned, other, [account, other])).toBeUndefined();
+});
+
+describe('a write goes out as the TARGET repository’s account (pin, else the project default)', () => {
+  // The default account is @octo. A sibling checkout is pinned to @right, so a ferret there resolves to @right.
+  const sibling = {
+    ...project,
+    repos: [
+      { path: '.', remote: 'https://github.com/acme/app' },
+      { path: 'sib', remote: 'https://github.com/acme/sib', account: other.id },
+    ],
+    extraRepos: [
+      {
+        path: '/srv/zinc',
+        commonDirectory: '/srv/zinc/.git',
+        addedAt: account.createdAt,
+        remote: 'https://github.com/acme/zinc',
+      },
+    ],
+  } as ProjectInfo;
+  const expected = (repository: string) => `Refused: ${repository} writes as @octo, not as @right.`;
+  test('an unpinned scanned repository refuses a ferret that resolved to the sibling’s pinned account', () => {
+    expect(projectWriteRefusal('acme/app', sibling, other, [account, other])).toBe(expected('acme/app'));
+    expect(projectWriteRefusal('acme/app', sibling, account, [account, other])).toBeUndefined();
+  });
+  test('an unpinned attached repository refuses it too', () => {
+    expect(projectWriteRefusal('acme/zinc', sibling, other, [account, other])).toBe(expected('acme/zinc'));
+    expect(projectWriteRefusal('acme/zinc', sibling, account, [account, other])).toBeUndefined();
+  });
+  test('the sibling’s own pinned repository takes its own account, and refuses the default one', () => {
+    expect(projectWriteRefusal('acme/sib', sibling, other, [account, other])).toBeUndefined();
+    expect(projectWriteRefusal('acme/sib', sibling, account, [account, other])).toBe(
+      'Refused: acme/sib writes as @right, not as @octo.',
+    );
+  });
+  test('a gh write follows the same rule', () => {
+    const write = ['api', 'repos/acme/app/issues', '-X', 'POST'];
+    expect(ghWriteRefusal(write, undefined, sibling, other, [account, other])).toBe(expected('acme/app'));
+    expect(ghWriteRefusal(write, undefined, sibling, account, [account, other])).toBeUndefined();
+    expect(
+      ghWriteRefusal(['api', 'repos/acme/zinc/issues', '-X', 'POST'], undefined, sibling, other, [account, other]),
+    ).toBe(expected('acme/zinc'));
+  });
+  test('a managed push as the wrong account is refused before any key is asked for', async () => {
+    const asked: string[] = [];
+    const guarded = new GitSshCheck({
+      commonDirectory: fakeCheckouts([sibling], {}),
+      accounts: { list: async () => [account, other] },
+      projects: async () => [sibling],
+      workFolder: async () => '/work/sib',
+      kit: async (id: GitAccount['id']) => {
+        asked.push(id);
+        return kit;
+      },
+      ssh: async () => '/usr/bin/ssh',
+      decidePush: async () => ({ allowed: false, sentence: 'no' }),
+      audit: async () => {},
+      defaultBranch: async () => 'main',
+    });
+    expect(await guarded.check('mine', { argv: ['git@github.com', "git-receive-pack 'acme/app'"] })).toEqual({
+      refused: expected('acme/app'),
+    });
+    expect(asked).toEqual([]);
+  });
 });
 
 test('the scan’s canonical .git repo name is not stripped twice or confused with another repo', async () => {
@@ -465,12 +535,14 @@ describe('gh writes use the project fence', () => {
   });
 });
 
-describe('a push to the default branch needs the owner’s merge grant (Q4)', () => {
+describe('a push to the default branch needs the owner’s yes (Q4, D18)', () => {
   const PUSH = { argv: ['git@github.com', "git-receive-pack 'Acme/App.git'"] };
+  const ASK = { ...PUSH, ref: 'refs/heads/main', from: '1'.repeat(40), to: '2'.repeat(40) };
   const without = (options: {
-    granted?: boolean | Error;
     branch?: string | undefined | typeof UNREAD_FOR_GOOD | Error;
     asked?: unknown[];
+    verdict?: MergeVerdict;
+    audits?: AuditDraft[];
   }) =>
     new GitSshCheck({
       commonDirectory: fakeCheckouts([project]),
@@ -479,11 +551,11 @@ describe('a push to the default branch needs the owner’s merge grant (Q4)', ()
       workFolder: async id => (id === 'mine' ? '/work' : undefined),
       kit: async () => kit,
       ssh: async () => '/usr/bin/ssh',
-      mayPushDefault: async (ferret, projectId) => {
-        options.asked?.push(['grant', ferret, projectId]);
-        if (options.granted instanceof Error) throw options.granted;
-        return options.granted ?? false;
+      decidePush: async push => {
+        options.asked?.push(['ask', push]);
+        return options.verdict ?? { allowed: false, sentence: 'Still waiting.' };
       },
+      audit: async draft => void options.audits?.push(draft),
       defaultBranch: async (accountId, repository) => {
         options.asked?.push(['default', accountId, repository]);
         if (options.branch instanceof Error) throw options.branch;
@@ -491,25 +563,14 @@ describe('a push to the default branch needs the owner’s merge grant (Q4)', ()
       },
     });
 
-  test('a ferret without a grant is told which ref the helper must refuse: the one GitHub names as the default', async () => {
+  test('every ferret push is told which ref it may not change by itself: the one GitHub names as the default', async () => {
     const asked: unknown[] = [];
     const answer = await without({ branch: 'trunk-2', asked }).check('mine', PUSH);
     expect(answer).toMatchObject({ pushed: true, protect: ['refs/heads/trunk-2'] });
-    expect(asked).toEqual([
-      ['grant', 'mine', project.id],
-      ['default', account.id, 'acme/app'],
-    ]);
+    expect(asked).toEqual([['default', account.id, 'acme/app']]);
   });
 
-  test('a ferret with the grant is given no protected ref, and GitHub is not asked', async () => {
-    const asked: unknown[] = [];
-    const answer = await without({ granted: true, asked }).check('mine', PUSH);
-    expect(answer).toMatchObject({ pushed: true });
-    expect(answer).not.toHaveProperty('protect');
-    expect(asked).toEqual([['grant', 'mine', project.id]]);
-  });
-
-  test('when GitHub cannot say which branch is the default, a ferret without the grant may only create branches, and is told to retry', async () => {
+  test('when GitHub cannot say which branch is the default, a ferret’s push may only create branches, and is told to retry', async () => {
     for (const branch of [undefined, new Error('GitHub down'), 'has space', '', 'x'.repeat(300)]) {
       const answer = await without({ branch }).check('mine', PUSH);
       expect(answer).toMatchObject({
@@ -531,20 +592,60 @@ describe('a push to the default branch needs the owner’s merge grant (Q4)', ()
     expect(said).not.toContain('Try again');
   });
 
-  test('an unreadable default branch refuses nothing else: a granted ferret and a fetch go on', async () => {
-    const granted = await without({ granted: true, branch: undefined }).check('mine', PUSH);
-    expect(granted).toMatchObject({ pushed: true });
-    expect(granted).not.toHaveProperty('createOnly');
+  test('an unreadable default branch refuses nothing else: a fetch goes on', async () => {
     const fetch = await without({ branch: undefined }).check('mine', {
       argv: ['git@github.com', "git-upload-pack 'acme/app.git'"],
     });
     expect(fetch).not.toHaveProperty('refused');
   });
 
-  test('a grant that cannot be read is no grant', async () => {
-    expect(await without({ granted: new Error('ferrets down'), branch: 'main' }).check('mine', PUSH)).toMatchObject({
-      protect: ['refs/heads/main'],
+  test('the ask is about this push in the caller’s own project, and his answer is what comes back', async () => {
+    const asked: unknown[] = [];
+    expect(await without({ asked }).ask('mine', ASK, { kind: 'host' })).toEqual({
+      refused: 'Refused: Still waiting.',
     });
+    expect(asked).toEqual([
+      [
+        'ask',
+        {
+          project: project.id,
+          account: account.id,
+          repo: 'acme/app',
+          ferret: 'mine',
+          ref: 'refs/heads/main',
+          oldSha: ASK.from,
+          newSha: ASK.to,
+        },
+      ],
+    ]);
+  });
+
+  test('a push his yes lets through is recorded as a merge', async () => {
+    for (const source of [
+      { kind: 'owner-yes', ask: 'A7' },
+      { kind: 'topic-grant', tasks: ['F1'], topics: ['A1'] },
+    ] as const) {
+      const audits: AuditDraft[] = [];
+      const ssh = without({ verdict: { allowed: true, source } as MergeVerdict, audits });
+      expect(await ssh.ask('mine', ASK, { kind: 'host' })).toEqual({ allowed: true });
+      expect(audits).toMatchObject([
+        { outcome: 'succeeded', detail: { command: 'git push', repo: 'acme/app', consent: source.kind } },
+      ]);
+    }
+  });
+
+  test('only a push of this project can ask', async () => {
+    const asked: unknown[] = [];
+    const ssh = without({ asked });
+    for (const [ferret, command] of [
+      ['mine', "git-upload-pack 'acme/app'"],
+      ['mine', "git-receive-pack 'acme/other'"],
+      ['neighbour', "git-receive-pack 'acme/app'"],
+    ] as const)
+      expect(await ssh.ask(ferret, { ...ASK, argv: ['git@github.com', command] }, { kind: 'host' })).toHaveProperty(
+        'refused',
+      );
+    expect(asked).toEqual([]);
   });
 
   test('a fetch and an LFS call have no refs to protect', async () => {
@@ -555,7 +656,7 @@ describe('a push to the default branch needs the owner’s merge grant (Q4)', ()
     expect(asked).toEqual([]);
   });
 
-  test('a refused push (a repo outside the project) is refused before any grant is read', async () => {
+  test('a refused push (a repo outside the project) is refused before the default branch is read', async () => {
     const asked: unknown[] = [];
     const answer = await without({ asked }).check('mine', {
       argv: ['git@github.com', "git-receive-pack 'acme/other'"],
@@ -580,7 +681,7 @@ describe('a push to the default branch needs the owner’s merge grant (Q4)', ()
     const invocation = { words: ['--', ...PUSH.argv], args: [], options: {} };
     await verb(invocation);
     await verb(invocation);
-    expect(runs).toEqual([{ protect: ['refs/heads/main'] }, undefined]);
+    expect(runs).toEqual([{ protect: ['refs/heads/main'], ask: expect.any(Function) }, undefined]);
   });
 
   test('a create-only answer reaches the runner as its sentence, with or without a protected ref', async () => {
@@ -602,7 +703,8 @@ describe('a push to the default branch needs the owner’s merge grant (Q4)', ()
     await verb(invocation);
     expect(runs).toEqual([
       { createOnly: 'Refused: only new branches.' },
-      { protect: ['refs/heads/main'], createOnly: 'Refused: only new branches.' },
+      // A protected ref also carries the owner ask (D18): the helper asks before it sends a push that names it.
+      { protect: ['refs/heads/main'], createOnly: 'Refused: only new branches.', ask: expect.any(Function) },
     ]);
   });
 });
@@ -647,7 +749,8 @@ describe('the push nudge (P10 poke)', () => {
       workFolder: async id => (id === 'mine' ? '/work' : undefined),
       kit: async () => kit,
       ssh: async () => '/usr/bin/ssh',
-      mayPushDefault: async () => true,
+      decidePush: async () => ({ allowed: false, sentence: 'no' }),
+      audit: async () => {},
       defaultBranch: async () => 'main',
       poke: async request => {
         poked.push(request);
@@ -765,5 +868,55 @@ describe('a repository added from elsewhere', () => {
     expect(
       await check([withExtra]).check('mine', { argv: ['git@github.com', "git-receive-pack 'acme/other'"] }),
     ).toEqual({ refused });
+  });
+});
+
+describe('the helper’s ask, from the pushed ref to the daemon and back', () => {
+  const PUSH = { argv: ['git@github.com', "git-receive-pack 'acme/app'"] };
+  const change = { ref: 'refs/heads/main', from: '1'.repeat(40), to: '2'.repeat(40) };
+
+  test('the helper posts the change and hands on the daemon’s sentence, or nothing for a yes', async () => {
+    const bodies: unknown[] = [];
+    const answers: unknown[] = [{ refused: 'Refused: not yet.' }, { allowed: true }];
+    const said: unknown[] = [];
+    const verb = gitSshVerb(
+      {
+        client: {
+          call: async (route: string, request: { body: unknown }) => {
+            if (route !== 'POST /v1/git-accounts/ssh/ask')
+              return { program: '/usr/bin/ssh', argv: ['-F', 'none'], protect: ['refs/heads/main'] };
+            bodies.push(request.body);
+            return answers.shift();
+          },
+        },
+        io: { err: () => undefined },
+      } as never,
+      async (_program, _argv, options) => {
+        said.push(await options?.ask?.(change), await options?.ask?.(change));
+        return 0;
+      },
+    );
+    await verb({ words: ['--', ...PUSH.argv], args: [], options: {} });
+    expect(said).toEqual(['Refused: not yet.', undefined]);
+    expect(bodies[0]).toEqual({ ...PUSH, ...change });
+  });
+
+  test('the routes parse the body and pass the caller on', async () => {
+    const seen: unknown[] = [];
+    const routes = gitSshRoutes({
+      check: async () => ({ refused: 'c' }),
+      pushed: async () => ({ poked: false }),
+      ask: async (ferret: string | undefined, request: unknown) => {
+        seen.push([ferret, request]);
+        return { allowed: true };
+      },
+    } as never);
+    const call = (body: string) => ({ request: { text: async () => body }, params: new Map() }) as never;
+    const ask = routes['POST /v1/git-accounts/ssh/ask'];
+    expect((await ask(call(JSON.stringify({ ...PUSH, ...change })))).status).toBe(200);
+    expect(seen).toEqual([[undefined, { ...PUSH, ...change }]]);
+    expect((await routes['POST /v1/git-accounts/ssh/check'](call(JSON.stringify(PUSH)))).status).toBe(200);
+    expect((await routes['POST /v1/git-accounts/ssh/pushed'](call(JSON.stringify(PUSH)))).status).toBe(200);
+    for (const bad of ['{', JSON.stringify(PUSH)]) await expect(ask(call(bad))).rejects.toThrow('the SSH check needs');
   });
 });

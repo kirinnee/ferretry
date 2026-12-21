@@ -3,6 +3,8 @@ import { milliseconds } from '@ferretry/std';
 import {
   FERRET_WAKE_KEY,
   FerretWaitFiles,
+  type FerretId,
+  FerretDone,
   FerretSummaryFiles,
   FerretWake,
   MonitorTickFile,
@@ -75,6 +77,9 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     terminal: new FerretSignalTerminal(signalHost),
     serial: new KeyedSerialExecutor(),
     clock: { now: () => kernel.clock.now() },
+    // Once per launch (the service tells only a NEW completion): Board and any other taker hear `ferret.done`.
+    completed: (id, message) =>
+      f.hooks.observe(FerretDone, { ferret: id as unknown as FerretId, ...(message === undefined ? {} : { message }) }),
   });
   const signalRoutes = sessionSignalRoutes(
     new FerretSignals(signalService, { resolve: resolveFerret, view: async ferret => await service.get(ferret) }),

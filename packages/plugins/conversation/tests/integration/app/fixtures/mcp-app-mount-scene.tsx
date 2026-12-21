@@ -1,6 +1,6 @@
 /**
- * The browser entry for the MCP Apps MOUNT evidence: the chat's real rows. A transcript LOG (the text the daemon serves) goes
- * through the real `transcriptEntriesFromLog`, the real `ToolGroup` draws its rows, and the real `useMcpAppScope` gives them
+ * The browser entry for the MCP Apps MOUNT evidence: the chat's real rows. Current conversation log rows go
+ * through the real `conversationEntries`, the real `ToolGroup` draws its rows, and the real `useMcpAppScope` gives them
  * the run, the grants, the ports and the Settings › MCP switch — over a scripted daemon client that records every route it is
  * asked. The composer is the real draft registry, and there is no send of any kind in this scene.
  *
@@ -10,14 +10,14 @@ import { registerComposerQuoteTarget } from '@ferretry/app';
 import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { ToolGroup } from '../../../../app/chat/tool-group.tsx';
-import { transcriptEntriesFromLog } from '../../../../app/chat/chat-refresh.ts';
+import { conversationEntries, type ChatLogRow } from '../../../../app/chat/conversation-rows.ts';
 import type { McpScreensChange } from '@ferretry/plugin-mcp/contract';
 import { useMcpAppScope } from '../../../../app/chat/mcp-app-scope.ts';
 import { McpAppMountScope, type McpAppMountContext } from '../../../../app/render/mcp-app-mount.tsx';
 
 interface Config {
-  /** The transcript log text. */
-  readonly log: string;
+  /** Current, typed conversation log rows. */
+  readonly log: readonly ChatLogRow[];
   /** What `conversation.yaml` says. */
   readonly screensOn: boolean;
   /** The state the kernel reports for that file (`ok`; `pending` while an edit of it is held). */
@@ -111,7 +111,7 @@ const client = {
 function Page({ config, status }: { readonly config: Config; readonly status: string }) {
   const scope = useMcpAppScope({ client, daemonId: 'daemon-1', ferretId: 'ferret-1', status });
   latest = scope;
-  const entries = transcriptEntriesFromLog(config.log, Date.UTC(2026, 11, 9, 12, 0, 0));
+  const entries = conversationEntries(config.log);
   return (
     <McpAppMountScope.Provider value={scope}>
       {entries.map(entry =>

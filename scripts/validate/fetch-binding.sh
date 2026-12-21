@@ -30,6 +30,7 @@ cd "${root_dir}"
 # such a call is a failure, so the list can only shrink honestly. The app shell adds its one wrapper and
 # its service worker here, with their reasons, when it lands.
 declare -A call_allowlist=(
+  ['packages/plugins/registry/app/lib/download-link-network.ts']='the public encrypted link store only, never a daemon; HTTPS host shown before opening, no cookies or referrer, redirects refused, with byte cap and deadline'
   ['packages/app/src/connect/directory.ts']='the one public, credential-free GET of the hosted relay directory advertisement (R580), pinned to the build-time directory origin and refusing every other address and method; it never builds a daemon request'
   ['packages/app/src/worker/service-worker.ts']='the service worker fetches this site'"'"'s own signed release files (FetchReleaseNetwork, pinned to its own origin and refusing a cross-origin answer) and passes an unanswered same-origin request through unchanged; it never builds a daemon request'
   ['packages/plugins/conversation/app/render/fy-render-media.tsx']='the read of one credential-free cors https image a message links to, from a stranger'"'"'s server with credentials omitted and no referrer; it never builds a daemon request'

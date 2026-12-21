@@ -1347,6 +1347,30 @@ describe('the machine agent browser — a page’s lifecycle', () => {
     should(seen).eql(['github.com', undefined]);
   });
 
+  it('should read a login reply it cannot parse whole as a refusal at the page’s own address, or nothing when it cannot place it', async () => {
+    // Arrange — the stand-in answers `ran:…`, which is not JSON: the shape of a clipped reply.
+    const { tabs, service } = harness();
+    await service.openPage('s1', 'app');
+    tabs.documentHost = 'Example.com';
+    tabs.documentOrigin = 'https://example.com';
+    const seen: unknown[] = [];
+    const guard = async (page: { login?(names: readonly string[]): Promise<unknown> }) =>
+      void seen.push(await page.login?.([]));
+
+    // Act
+    await service.actOnPage('s1', 'app', { action: 'back' }, guard);
+    tabs.documentOrigin = undefined;
+    await service.actOnPage('s1', 'app', { action: 'back' }, guard);
+
+    // Assert
+    should(seen[0]).containEql({
+      url: 'https://example.com/',
+      host: 'example.com',
+      step: { kind: 'password', fields: [], limits: { unreadable: true } },
+    });
+    should(seen[1]).be.undefined();
+  });
+
   it('should refuse a lifecycle request on a page of another session', async () => {
     // Arrange
     const { service } = harness();

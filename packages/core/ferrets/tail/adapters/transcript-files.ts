@@ -14,6 +14,7 @@ import { isAbsolute, sep } from 'node:path';
 import { type PinnedTarget, type SessionRootPinner, FsError } from '@ferretry/kernel/contract';
 import { platformRootPinner } from '@ferretry/kernel/host';
 import { type Result, err, ok } from '@ferretry/std';
+import { transcriptSourceIdentity } from '../../contract/transcript-bytes.ts';
 import type { TranscriptFiles, TranscriptRead } from '../lib/taps.ts';
 
 export interface TranscriptFilesDeps {
@@ -35,6 +36,14 @@ function homeOf(roots: readonly string[], file: string): { root: string; rel: st
   for (const root of roots) {
     const base = root.endsWith(sep) ? root : `${root}${sep}`;
     if (!file.startsWith(base) || file.length === base.length) continue;
+    // A prefix is not a containment: `<home>/../elsewhere` starts with the home. Every part beneath it must be a plain name.
+    if (
+      file
+        .slice(base.length)
+        .split(sep)
+        .some(part => part === '' || part === '.' || part === '..')
+    )
+      continue;
     if (best === undefined || root.length > best.root.length) best = { root, rel: file.slice(base.length) };
   }
   return best;
@@ -65,7 +74,7 @@ export function nodeTranscriptFiles(deps: TranscriptFilesDeps): TranscriptFiles 
         const sourceId =
           birth === undefined || birth === 0n
             ? undefined
-            : createHash('sha256').update(`${file}\0${identity}\0${birth}`).digest('hex').slice(0, 16);
+            : transcriptSourceIdentity(createHash('sha256').update(`${file}\0${identity}\0${birth}`).digest('hex'));
         const origin = sourceId === undefined ? {} : { sourceId };
         if (from >= size) return ok({ bytes: NO_BYTES, size, identity, ...origin });
         const bytes = await target.read(ANY_SIZE, { start: from, length: Math.min(max, size - from) });

@@ -43,6 +43,7 @@ const NAMES = [
   'unlock',
   'redeem',
   'browse',
+  'savedBrowse',
   'openItem',
   'versions',
   'openVersion',
@@ -215,8 +216,14 @@ export function installedAtV1(fixture: UpdateFixture, change: Record<string, unk
     ...change,
   } as RegistryInstall;
   return {
+    registryId: fixture.opened.manifest.registryId,
     name: install.provenance.name,
-    version: install.provenance.version,
+    version:
+      install.provenance.source === 'registry'
+        ? install.provenance.version
+        : (() => {
+            throw new Error('expected registry fixture');
+          })(),
     install,
     machine: {
       connection: daemonConnection({ daemonId: 'alpha' }),

@@ -1,12 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import { aboveComposerProps } from '../../../../app/chat/above-composer-props.ts';
-import { chatReadApi } from '../../../../app/chat/chat-reads.ts';
+import { chatCompanionApi } from '../../../../app/chat/chat-reads.ts';
 import { fakeClient } from '../../../support/app/fake-client.ts';
 import { ferretSummary } from '../../../support/app/ferret-view.ts';
 
 /**
  * WHAT THE ABOVE-COMPOSER SLOT IS HANDED, from what the daemon's two routes answer: Ferrets' summary and the observer's
- * redacted prompt read, through the chat's own read (`chatReadApi.get`), `chatSessionOf` and `aboveComposerProps`.
+ * redacted prompt read, through the chat's own read (`chatCompanionApi.get`), `chatSessionOf` and `aboveComposerProps`.
  * Voice's suite (`auto-read-boundary.test.tsx`) feeds its panel exactly these literals; a package reaches another only
  * through its contract, so the two suites meet at `ConversationAboveComposerProps`.
  */
@@ -40,7 +40,7 @@ const slotFor = async (
       return prompt;
     },
   });
-  const session = await chatReadApi(client).get('f');
+  const session = await chatCompanionApi(client).get('f');
   return aboveComposerProps({ session, entries: [], sends: [], question: null, ended: false, live: true });
 };
 

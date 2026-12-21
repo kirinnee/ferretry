@@ -1,5 +1,6 @@
+import { clipText } from '../../../contract/v2/text.ts';
 import type { AskAbout, AskFull, AskId, AskRow } from '../../../contract/v2/index.ts';
-import { fitRow } from '../../../contract/v2/index.ts';
+import { fitRow, harnessPromptFlag } from '../../../contract/v2/index.ts';
 
 /** One row of `asks`, as SQLite hands it back (snake_case, `null` for absent). */
 export interface AskDb {
@@ -34,7 +35,7 @@ export interface AskDb {
 
 /** The columns a LIST needs: never the body (`why`, `context`, `options`, tabs). */
 export const ROW_COLUMNS =
-  'id, kind, state, title, urgency, waiting, snoozed_until, about_kind, about_ref, from_ferret, raised_by, raiser, raised_at, summary';
+  'id, kind, state, title, urgency, waiting, snoozed_until, about_kind, about_ref, from_ferret, raised_by, raiser, raise_key, raised_at, summary';
 
 export type AskListDb = Pick<
   AskDb,
@@ -50,6 +51,7 @@ export type AskListDb = Pick<
   | 'from_ferret'
   | 'raised_by'
   | 'raiser'
+  | 'raise_key'
   | 'raised_at'
   | 'summary'
 >;
@@ -58,7 +60,7 @@ export const idText = (id: number): AskId => `A${id}` as AskId;
 export const idNumber = (id: string): number => Number(id.slice(1));
 
 /** What the summary column holds: the first words of `why`, one line. */
-export const summaryOf = (why: string): string => why.replace(/\s+/gu, ' ').trim().slice(0, 160);
+export const summaryOf = (why: string): string => clipText(why.replace(/\s+/gu, ' ').trim(), 160);
 
 const aboutOf = (kind: AskAbout['kind'], ref: string | null): AskAbout =>
   (kind === 'machine' ? { kind } : { kind, ref: ref ?? '' }) as AskAbout;
@@ -67,7 +69,7 @@ const aboutOf = (kind: AskAbout['kind'], ref: string | null): AskAbout =>
  * Who the ask waits on: `snoozed` while its `snoozed_until` lies ahead (nobody's turn), else what the row says. A snooze
  * whose time has passed reads as the owner's turn at once; the wake job then clears the column.
  */
-const waitingOf = (
+export const waitingOf = (
   row: Pick<AskDb, 'state' | 'waiting' | 'snoozed_until'>,
   now: string,
 ): 'owner' | 'ferret' | 'snoozed' =>
@@ -91,6 +93,7 @@ export function toRow(row: AskListDb, now: string): AskRow {
     raiser: row.raiser,
     at: row.raised_at,
     ...(row.summary === '' ? {} : { summary: row.summary }),
+    ...harnessPromptFlag(row.raised_by, row.raise_key),
   });
 }
 
