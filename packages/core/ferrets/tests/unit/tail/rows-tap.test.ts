@@ -22,7 +22,7 @@ import { decodeReader, encodeReader, opaque } from '../../../tail/lib/rows-state
 const LOST_ONE = {
   events: [],
   lost: { why: 'source-unreadable' },
-  incident: true,
+  incident: true as const,
   reader: encodeReader({ scan: {}, open: opaque(rowsTarget('db', 'ses_a')) }),
 };
 type Polled = Extract<PollRead, { ok: true }>;

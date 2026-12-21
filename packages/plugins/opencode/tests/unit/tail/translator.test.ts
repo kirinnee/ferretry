@@ -483,7 +483,7 @@ describe('the size of the cursor is fixed by its shape (train 17)', () => {
     expect(decodeCursor(again.cursor)?.open).toEqual([]);
     // Its end still comes through: the parts of an ended message are final.
     const ending = [
-      { ...message('bad"id', 'assistant', T + 5, { time: { created: T + 1 }, content: [], ...ended }) },
+      { ...message('bad"id', 'assistant', T + 5, { content: [], ...ended }) },
       text('bad"id', 0, 4, 'the answer'),
     ] as OpenCodeRow[];
     const done = translate(ending, again.cursor);
