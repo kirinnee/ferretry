@@ -3238,7 +3238,7 @@ Supported publish options are `--tag <tag>`, `--access public|restricted`, `--js
 Queries accept only `--json`. Every other command, option, alias or abbreviated spelling is refused.
 
 **Who decides, at use.** Never refuses without opening a token. Ask first raises a just-in-time request for the calling
-ferret and registry sign-in. Its card names only the exact registry host receiving the token, and both its grant and
+ferret and registry sign-in. Its approval prompt names only the exact registry host receiving the token, and both its grant and
 the final spawn lease carry that host. A yes for one host cannot authorize another host on the same saved sign-in.
 Use automatically also requires the approved rule to cover that exact registry and the
 ferret's **stamped project**, with its current revision, proof, account pins and lifetime still valid. A folder or a
