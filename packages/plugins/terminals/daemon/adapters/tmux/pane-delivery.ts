@@ -309,7 +309,12 @@ export class TmuxPaneDelivery {
    * readiness attempts. Any other dialog is waited out with nothing pressed; a pane that dies first rejects.
    */
   // read-scoped: none — it reads the pane only to find that one dialog; no pane text leaves it or is kept
-  async answerModelSwitch(session: string, requested: string): Promise<'answered' | 'absent'> {
+  async answerModelSwitch(
+    session: string,
+    requested: string,
+    /** Told the exact rows the answer was read from, BEFORE its key: the write re-finds them (`WriteGuard.onScreenRows`). */
+    expectRows?: (rows: readonly string[]) => void,
+  ): Promise<'answered' | 'absent'> {
     let idle = false;
     for (const delay of retryDelays(this.settings.readinessAttempts)) {
       const frame = await captureFrame(this.tmux, session);
@@ -317,6 +322,7 @@ export class TmuxPaneDelivery {
         throw new PaneNotReadyError(`the ferret pane exited before its prompt; tmux session ${session}`, 'exited');
       const action = modelSwitchAction(frame.visible, requested);
       if (action !== undefined) {
+        expectRows?.(action.rows ?? []);
         for (const key of action.keys) await this.tmux.sendKey(session, key);
         await this.sleep(this.settings.dialogSettleMs);
         return 'answered';

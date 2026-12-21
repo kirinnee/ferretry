@@ -103,6 +103,6 @@ describe('the write guard’s whole-row check against the real tmux', () => {
     for (const row of ['', '   ', 'a\nb', 'a\u0000b'])
       should(guardedWriteArguments('%1', { ...base, onScreenRows: [row] }, 'send-keys -t %1 Enter')).equal(undefined);
     const built = guardedWriteArguments('%1', { ...base, onScreenRows: ['a, #{b} (c)'] }, 'send-keys -t %1 Enter');
-    should(built?.[4]).containEql('#{C/r:^[[:space:]│|]*a#, ##{b#} \\(c\\)[[:space:]│|]*$}');
+    should(built?.[4]).containEql('#{C/r:^[[:space:]│|]*a#, ##\\{b\\#} \\(c\\)[[:space:]│|]*$}');
   });
 });

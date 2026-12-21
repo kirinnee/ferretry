@@ -29,6 +29,11 @@ export interface StartupDialogAction {
     | 'model-switch'
     | 'codex-update';
   readonly keys: readonly string[];
+  /**
+   * Whole screen rows the write that sends `keys` must still find IN the write itself (`WriteGuard.onScreenRows`), for an
+   * answer that depends on a row's exact text (which model a confirm names), not just on a dialog being up.
+   */
+  readonly rows?: readonly string[];
 }
 
 export interface StartupDialogOptions {
@@ -224,7 +229,9 @@ export function modelSwitchAction(pane: string, requested: string): StartupDialo
     (no[3] ?? '').trim() === MODEL_SWITCH_NO;
   if (named === null || !rowsRight || modelWord(named[1] ?? '') !== wanted) return undefined;
   if (!rest.slice(firstRow + 2).every(line => MODEL_SWITCH_FOOTER.test(line))) return undefined;
-  return { kind: 'model-switch', keys: ['Enter'] };
+  // The row exactly as read, selected: the write re-finds THIS line, so a redraw naming another model (or one whose name
+  // merely extends this one) between the frame and the key answers nothing.
+  return { kind: 'model-switch', keys: ['Enter'], rows: [`❯ 1. ${(yes[3] ?? '').trim()}`] };
 }
 
 /** Whether the "Switch model?" confirm is on screen at all, for whatever model: a watch for ITS model ends on another's. */

@@ -762,6 +762,7 @@ export class TmuxRunner implements Runner {
       return await new TmuxPaneDelivery(this.controller(pane.port, handle), pane.sleep).answerModelSwitch(
         pane.session,
         requested,
+        pane.expectRows,
       );
     } catch (error) {
       if (pane.written().blocked === 'moved') return 'absent';
@@ -1058,6 +1059,8 @@ export class TmuxRunner implements Runner {
     onScreen?: readonly string[],
   ): Promise<{
     readonly port: TmuxCommandPort;
+    /** Whole rows every LATER write of this binding requires on screen too, learned from the frame that recognised the dialog. */
+    readonly expectRows: (rows: readonly string[]) => void;
     readonly session: string;
     readonly sleep: DeliverySleep;
     /** What this binding's writes did so far: payload typings, an act's refusal, a write the binding refused. */
@@ -1093,6 +1096,7 @@ export class TmuxRunner implements Runner {
     let typings = 0;
     let refused: RefusalCode | undefined;
     let blocked: BindingBlock | undefined;
+    let onScreenRows: readonly string[] = [];
     /** After the server's guard refused a write: `moved` when only the cursor row differs from the bound pane. */
     const whyRefused = async (): Promise<BindingBlock> => {
       const now = await this.facts(handle, true).catch(() => undefined);
@@ -1130,6 +1134,7 @@ export class TmuxRunner implements Runner {
               session: original.session,
               sessionCreated: original.created,
               ...(onScreen === undefined ? {} : { onScreen }),
+              ...(onScreenRows.length === 0 ? {} : { onScreenRows }),
             },
             scriptLine(
               args[0] === 'load-buffer'
@@ -1164,6 +1169,9 @@ export class TmuxRunner implements Runner {
     };
     return {
       port: bound,
+      expectRows: rows => {
+        onScreenRows = rows;
+      },
       session: original.session,
       sleep: guard.sleep,
       written: () => ({ typings, refused, blocked }),
