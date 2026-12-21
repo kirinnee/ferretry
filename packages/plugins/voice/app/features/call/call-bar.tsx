@@ -14,7 +14,7 @@ import type { CallBoard, LiveCall } from './call-board.ts';
 import './call.css';
 
 /** One short word for what the call is doing. A question or a paused microphone says to come back. */
-export function callWord({ muted, status }: Pick<VoiceModeState, 'muted' | 'status'>, asking: boolean): string {
+function callWord({ muted, status }: Pick<VoiceModeState, 'muted' | 'status'>, asking: boolean): string {
   if (asking) return 'Asks you';
   if (muted) return 'Muted';
   if (status.state === 'muted') return 'Mic paused';

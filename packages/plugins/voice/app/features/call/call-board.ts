@@ -13,11 +13,11 @@ import type { ConversationComposerProps } from '@ferretry/plugin-conversation/co
 import type { VoiceModeStore } from '../../lib/voice-mode/voice-mode-store.ts';
 import type { VoicePluginClient } from '../../shell-voice.ts';
 
-export type CallClient = Pick<VoicePluginClient, 'socket'> & Partial<Pick<VoicePluginClient, 'call'>>;
+type CallClient = Pick<VoicePluginClient, 'socket'> & Partial<Pick<VoicePluginClient, 'call'>>;
 export type CallTurn = ConversationComposerProps['turn'];
 
 /** Where a ferret's call would run: its machine and this plugin's client there. */
-export interface CallSeat {
+interface CallSeat {
   readonly daemon: string;
   readonly client: CallClient;
 }
@@ -27,13 +27,13 @@ export interface LiveCall extends CallSeat {
 }
 
 /** The chat's own composer on screen: where the call draws its notices, and whose turn that chat reads. */
-export interface CallView {
+interface CallView {
   readonly element: HTMLElement;
   readonly turn: CallTurn | undefined;
 }
 
 /** The end-of-turn reading of the call, as the host runs it: how to stop what is being read, `null` while nothing is. */
-export interface CallReading {
+interface CallReading {
   readonly stop: (() => void) | null;
 }
 
