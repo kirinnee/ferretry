@@ -232,7 +232,7 @@ test('X6 concurrent recovery and older paging settle the older status', async ()
 
 test('X10 unproved trailing rows keep their place across a live append', () => {
   const history = new ConversationHistory({ page: async () => page([]) });
-  history.accept({ ...view([100]), value: JsonValueSchema.parse([row(100), null]) });
+  history.accept({ ...view([100, 101]), value: JsonValueSchema.parse([row(100), null]) });
   history.accept({ ...view([100, 102]), value: JsonValueSchema.parse([row(100), null, row(102)]) });
   expect(
     history
@@ -253,7 +253,8 @@ test('X7 a complete forward page replaces an unproved boundary placeholder', asy
     },
     around: async () => around(110),
   });
-  history.accept({ ...view([100]), value: JsonValueSchema.parse([row(100), null]) });
+  // Without an envelope version, the unproved row must keep its neighbouring place.
+  history.accept({ ...view([100]), version: undefined, value: JsonValueSchema.parse([row(100), null]) });
   await history.reach(110, source.identity);
   await history.fillGap(history.get().rows.find(r => history.get().holes.has(r.id))!.id);
   expect(queries).toEqual([{ afterId: 'r100' }]);
@@ -305,4 +306,118 @@ test('X10 a proved held row wins over the same durable id with a damaged version
   });
   expect(history.get().rows.map(r => r.id)).toEqual(['r100', 'r101', 'r102']);
   expect(history.get().rows[1]?.kind).toBe('assistant-text');
+});
+
+test.each([false, true])('X10 a damaged place keeps its durable id across anonymous windows, reverse=%s', reverse => {
+  const history = new ConversationHistory({ page: async () => page([]) });
+  const identified = { id: 'r101', version: null };
+  history.accept({
+    ...view([100, 102]),
+    value: JsonValueSchema.parse([row(100), reverse ? null : identified, row(102)]),
+  });
+  history.accept({
+    ...view([102, 103]),
+    value: JsonValueSchema.parse([reverse ? identified : null, row(102), row(103)]),
+  });
+  expect(history.get().rows.map(r => r.id)).toEqual(['r100', 'r101', 'r102', 'r103']);
+});
+
+test.each([false, true])(
+  'X10 a partial repair preserves the next damaged place in order, anonymous=%s',
+  async anonymous => {
+    const history = new ConversationHistory({ page: async () => page([]), around: async () => around(101) });
+    history.accept({
+      ...view([100, 103]),
+      value: JsonValueSchema.parse([
+        row(100),
+        anonymous ? null : { id: 'r101', version: null },
+        anonymous ? null : { id: 'r102', version: null },
+        row(103),
+      ]),
+    });
+    await history.reach(101, source.identity);
+    expect(history.get().rows.map(r => r.kind)).toEqual(['assistant-text', 'assistant-text', 'gap', 'assistant-text']);
+    expect(history.get().rows[1]?.id).toBe('r101');
+  },
+);
+
+test('X10 mixed damaged-field windows retain unique places and a whole page repairs them all', async () => {
+  const broken = [
+    (_seq: number) => null,
+    (seq: number) => ({ id: `r${seq}`, version: null }),
+    (seq: number) => ({ id: null, version: row(seq).version, kind: 'invalid' }),
+    (seq: number) => ({ ...row(seq), text: 123 }),
+  ];
+  for (const first of broken)
+    for (const later of broken) {
+      const history = new ConversationHistory({
+        page: async () => page([]),
+        around: async () => ({ ...around(108), rows: Array.from({ length: 9 }, (_, i) => row(100 + i)) }),
+      });
+      for (let start = 100; start <= 104; start++) {
+        const seqs = Array.from({ length: 4 }, (_, i) => start + i);
+        history.accept({
+          ...view(seqs),
+          value: JsonValueSchema.parse(
+            seqs.map(seq => ([101, 102, 105].includes(seq) ? (start === 100 ? first : later)(seq) : row(seq))),
+          ),
+        });
+        const rows = history.get().rows;
+        expect(new Set(rows.map(r => r.id)).size).toBe(rows.length);
+        expect(rows.filter(r => r.kind === 'gap').length).toBeLessThanOrEqual(3);
+        expect(history.get().holes.size).toBe(0);
+      }
+      expect(await history.reach(108, source.identity)).toBe(true);
+      expect(history.get().rows.map(r => r.id)).toEqual(Array.from({ length: 9 }, (_, i) => `r${100 + i}`));
+    }
+});
+
+test('X10 separately proved id and version remain usable through a later damaged copy', () => {
+  const history = new ConversationHistory({ page: async () => page([]) });
+  for (const bad of [
+    { id: null, version: row(101).version },
+    { id: 'r101', version: null },
+    { id: null, version: row(101).version },
+  ]) {
+    history.accept({ ...view([100, 102]), value: JsonValueSchema.parse([row(100), bad, row(102)]) });
+  }
+  const held = history.get().rows[1]!;
+  expect(held.id).toBe('r101');
+  expect(held.damaged).toEqual({ id: 'r101', version: row(101).version });
+});
+
+test('X10 a lone malformed row follows its shared live prefix through append and repair', async () => {
+  const history = new ConversationHistory({
+    page: async () => page([]),
+    around: async () => ({ ...around(101), rows: [row(101), row(102)] }),
+  });
+  history.accept({ ...view([101]), value: [null] });
+  history.accept({ ...view([101, 102]), value: JsonValueSchema.parse([null, row(102)]) });
+  expect(history.get().rows).toHaveLength(2);
+  await history.reach(101, source.identity);
+  expect(history.get().rows.map(r => r.id)).toEqual(['r101', 'r102']);
+});
+
+test('X10 an id proved before the version is retained on the version-only read', () => {
+  const history = new ConversationHistory({ page: async () => page([]) });
+  for (const bad of [
+    { id: 'r101', version: null },
+    { id: null, version: row(101).version },
+  ]) {
+    history.accept({ ...view([100, 102]), value: JsonValueSchema.parse([row(100), bad, row(102)]) });
+  }
+  expect(history.get().rows[1]?.id).toBe('r101');
+  expect(history.get().rows[1]?.damaged).toEqual({ id: 'r101', version: row(101).version });
+});
+
+test('X10 an unchanged malformed object prefix survives a fresh sync snapshot too', async () => {
+  const history = new ConversationHistory({
+    page: async () => page([]),
+    around: async () => ({ ...around(101), rows: [row(101), row(102)] }),
+  });
+  history.accept({ ...view([101]), value: JsonValueSchema.parse([{}]) });
+  history.accept({ ...view([101, 102]), value: JsonValueSchema.parse([{}, row(102)]) });
+  expect(history.get().rows).toHaveLength(2);
+  await history.reach(101, source.identity);
+  expect(history.get().rows.map(r => r.id)).toEqual(['r101', 'r102']);
 });

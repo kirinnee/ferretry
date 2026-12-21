@@ -32,13 +32,21 @@ function mergeRows(
     const key = coordinateKey(x);
     if ((key !== undefined && key === coordinateKey(y)) || x.id === y.id) {
       const newest = key === undefined ? undefined : incoming.get(key);
-      rows.push(
+      let chosen =
         x.damaged === undefined && y.damaged !== undefined
           ? x
           : y.damaged === undefined && x.damaged !== undefined
             ? y
-            : (newest ?? y),
-      );
+            : (newest ?? y);
+      if (x.damaged !== undefined && y.damaged !== undefined) {
+        const id = chosen.damaged?.id ?? x.damaged.id ?? y.damaged.id;
+        chosen = {
+          ...chosen,
+          id: id ?? chosen.id,
+          damaged: { ...x.damaged, ...y.damaged, ...(id === undefined ? {} : { id }) },
+        };
+      }
+      rows.push(chosen);
       left++;
       right++;
     } else if (order <= 0) {
@@ -125,5 +133,14 @@ export function insertConversationPiece(
     rows.push(...piece);
     previous = piece;
   }
-  return { rows: restoreConversationPlaces(rows, heldPlaces.places, newPlaces.places, incoming), holes: remaining };
+  return {
+    rows: restoreConversationPlaces(
+      rows,
+      heldPlaces.places,
+      newPlaces.places,
+      incoming,
+      new Set(remaining.map(gap => gap.row.id)),
+    ),
+    holes: remaining,
+  };
 }

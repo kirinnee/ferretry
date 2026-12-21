@@ -59,6 +59,7 @@ export class ConversationHistory {
     holes: new Map(),
   };
   #object: ObjectView | undefined;
+  #liveRows: readonly ChatLogRow[] = [];
   #generation = 0;
   #epoch: number | undefined;
   #cursor: ConversationQuery | undefined;
@@ -81,6 +82,7 @@ export class ConversationHistory {
     this.#cursor = undefined;
     this.#pending = undefined;
     this.#holes.clear();
+    this.#liveRows = [];
     this.#view = {
       ...this.#view,
       generation: this.#generation,
@@ -133,11 +135,44 @@ export class ConversationHistory {
       this.#say({ status: object.status, heldAt: object.status === 'live' ? undefined : object.asOf });
       return;
     }
-    const rows = readConversationRows(object.value);
+    let rows = readConversationRows(object.value);
     if (rows === undefined) {
       this.#say({ status: 'unreadable', error: 'Transcript: the conversation log could not be read.' });
       return;
     }
+    const beforeValue = previous?.value,
+      value = object.value;
+    const decoded = rows;
+    // An appended shared-store document keeps its raw prefix. Give unreadable primitive
+    // rows that same in-memory identity without pretending the sync head is their version
+    // (a duplicate record can advance that head without adding a displayed row).
+    if (
+      Array.isArray(beforeValue) &&
+      Array.isArray(value) &&
+      beforeValue.length <= value.length &&
+      beforeValue.every((raw, index) => {
+        if (raw === value[index]) return true;
+        const old = this.#liveRows[index],
+          next = decoded[index];
+        // Reset snapshots may clone a bounded malformed row. Healthy settled rows never take this path.
+        return (
+          old?.damaged !== undefined &&
+          old.damaged.version === undefined &&
+          next?.damaged !== undefined &&
+          next.damaged.version === undefined &&
+          JSON.stringify(raw) === JSON.stringify(value[index])
+        );
+      })
+    ) {
+      rows = decoded.map((row, index) =>
+        row.damaged?.version === undefined &&
+        row.damaged !== undefined &&
+        this.#liveRows[index]?.damagedToken !== undefined
+          ? { ...row, damagedToken: this.#liveRows[index]!.damagedToken }
+          : row,
+      );
+    }
+    this.#liveRows = rows;
     const previousHoles = new Set(this.#holes.keys());
     const inserted = this.#insert(rows, true);
     const history = this.#view.history === 'unavailable' ? (object.more ? 'more' : 'start') : this.#view.history;
