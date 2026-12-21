@@ -49,6 +49,9 @@ import { AccountRulesRevoke } from './account-rules.tsx';
 import { MethodFields } from './method-fields.tsx';
 import type { RulesBinding } from './use-sign-in-rules.ts';
 
+import type { AccountsHealth } from '../../../contract/routes/health.ts';
+import { AccountHealthSection } from './account-health.tsx';
+
 export type AccountTab = 'details' | 'keys' | 'sites';
 
 const TABS = [
@@ -58,6 +61,7 @@ const TABS = [
 ] as const;
 
 export interface AccountDetailProps {
+  readonly health?: AccountsHealth | null;
   readonly account: AccountSummary;
   readonly accounts: readonly AccountSummary[];
   readonly signIns: readonly SignInSummary[];
@@ -99,7 +103,12 @@ export function AccountDetail(props: AccountDetailProps): ReactNode {
         selected={tab}
         tabs={withKeys ? TABS : TABS.filter(each => each.id !== 'keys')}
       />
-      {tab === 'details' ? <DetailsTab {...props} /> : null}
+      {tab === 'details' ? (
+        <>
+          <AccountHealthSection account={account} accounts={props.accounts} health={props.health} />
+          <DetailsTab {...props} />
+        </>
+      ) : null}
       {tab === 'keys' && withKeys ? <KeysTab {...props} /> : null}
       {tab === 'sites' ? <SitesTab {...props} /> : null}
     </section>

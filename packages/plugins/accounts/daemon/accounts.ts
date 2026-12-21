@@ -35,6 +35,7 @@ import {
 import { MemoryCipher, vaultSealedStore } from './adapters/vault-sealed.ts';
 import { LOGIN_SECRETS } from '../contract/routes/sealed.ts';
 import { AccountDefaults, type SwitchRulePort } from './lib/account-defaults.ts';
+import { narrowAccountHealth } from './lib/health.ts';
 import { AccountVault, LoginStoreLock, narrowAccountVault } from './lib/accounts.ts';
 import { IdentityLinks } from './lib/identity-links.ts';
 import { IdentityObserver } from './lib/identity-observer.ts';
@@ -122,7 +123,7 @@ export function buildAccounts(
   const { sealed, cipher } = store;
   const lock = new LoginStoreLock();
   const vault = new AccountVault(index, sealed, cipher, { lock, clock: kernel.clock });
-  const narrowed = vault === undefined ? undefined : narrowAccountVault(vault);
+  const narrowed = narrowAccountVault(vault);
   const declared = ctx.manifest.data.config[0];
   if (declared?.shape !== 'file') throw new Error('accounts declares accounts.yaml as its one config file');
   const configDef = declared as ConfigFileDef<AccountsConfig>;
@@ -238,6 +239,7 @@ export function buildAccounts(
 
   const routes = accountRoutes({
     accounts,
+    health: narrowAccountHealth(index, store, narrowed.seals, kernel.clock, lock),
     get recipes() {
       return recipes();
     },

@@ -6,6 +6,7 @@
  *
  * EVERY WRITE IS THE OWNER'S: a ferret is refused before the body is read (S77, I176).
  */
+import type { AccountsHealth } from '../../contract/routes/health.ts';
 import { createHash } from 'node:crypto';
 import {
   CAPABILITIES,
@@ -122,6 +123,7 @@ export interface RecipeMasking {
 
 /** Everything these routes need, already built. */
 export interface AccountRoutesDeps {
+  readonly health?: { read(): Promise<AccountsHealth> };
   /** Management only: it seals and never opens. */
   readonly accounts: AccountDirectory;
   readonly recipes?: RecipeMasking & {
@@ -481,6 +483,10 @@ export function accountRoutes(deps: AccountRoutesDeps) {
       ownerOnly(call, 'list the accounts');
       return await listAccounts(accounts, deps.recipes);
     },
+    'GET /v1/accounts/health': owned('see account health', async () => {
+      if (deps.health === undefined) throw new ApiError(503, 'Account health is unavailable.', 'health_unavailable');
+      return await deps.health.read();
+    }),
     'GET /v1/accounts/hint': async (call: Call) =>
       jsonResponse(await accountHint(deps, call.request.query.get('site')?.[0] ?? '', callingSession(call))),
     // WHERE EACH ACCOUNT LIVES (W-124 U8): the graph's edges joined to their sign-ins. The owner's view, like the listing it

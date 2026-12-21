@@ -1192,6 +1192,45 @@ the key.
 Each is a kept `secrets.changed` record by account and key id (`factor-added`, `factor-relabelled`,
 `factor-removed`, `factor-seed-staged`, …); a seed's save records `proof: passkey`. None records a value.
 
+### Accounts store: password health
+
+The owner's `GET /v1/accounts/health` returns only account ids, a strength bucket and flags. It is a
+person-only, no-store read with the same capability and audit policy as look-alikes. Ferrets cannot read
+health or receive it in account hints. The holder closure in
+`packages/plugins/accounts/daemon/lib/health.ts` opens a password only to compute its bucket; reuse asks
+the existing seal port's equality operation. No password, prefix, length or password hash leaves the holder
+or is persisted for this feature. No network request is made.
+
+- **Reused:** the same password is held by another account, even with a different username. Each flagged
+  account names the other accounts. This is independent of the owner's look-alike “keep apart” decision.
+- **Weak / fair / good:** a deliberately small heuristic, not an entropy estimate. A case-folded match in the
+  bundled top-1,000 list or fewer than 10 characters is weak. At least 16 characters with three of lowercase,
+  uppercase, digits and other characters is good; the rest is fair. These buckets do not prove safety.
+- **Old:** the account record's `updatedAt` is more than 365 days ago. The store has no separate password-change
+  date yet; editing other account metadata also resets this date. Age alone does not mean a password is compromised.
+- **2FA available:** a sign-in host matches a bundled TOTP site (or its subdomain), and the account has no 2FA key.
+  It offers setup advice; it cannot establish whether 2FA is already enabled at the site. The small snapshot is
+  incomplete, so absence of this flag says nothing about support.
+
+Accounts with no saved password are omitted from this password-health response and labelled unchecked in the
+UI. The Accounts list has a **Health** filter and badges; account details name reused accounts and explain the
+flags. A failed health read is visible as unavailable, never treated as a clean bill of health.
+
+Health is computed lazily. Process-local buckets are cached by immutable seal name; the sealed document's
+identity invalidates caches if any writer changes it. Reuse groups are recomputed when the seals change.
+Age and 2FA metadata are evaluated on each read. Reads share the store's mutation lock, and processing yields
+every 200 operations, including comparisons, so a large store does not monopolize the event loop.
+
+**Breach checks are off and are not implemented here.** There is no external breach lookup or opt-in switch
+in this piece. Health does not check compromised accounts, leaked credentials, live site settings or passwords
+in other stores.
+
+Bundled data (snapshot 2026-12-21): [SecLists](https://github.com/danielmiessler/SecLists), the first 1,000 entries
+of `Passwords/Common-Credentials/10k-most-common.txt` (MIT, Daniel Miessler), and selected TOTP entries from
+[2fa.directory](https://github.com/2factorauth/twofactorauth) (MIT, 2factorauth and Contributors).
+Exact upstream revisions, extraction rules and full licence notices are in
+`packages/plugins/accounts/daemon/lib/health-data/`.
+
 ## Standing sign-in rules
 
 > **Since W1-12 a page rule is made only by the account switch** ([input requests › The account switch](input-requests.md#the-account-switch)):

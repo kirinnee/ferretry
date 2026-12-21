@@ -32,6 +32,7 @@ import {
   readAccounts,
   putSignIn,
   readLookAlike,
+  readHealth,
   removeAccount,
   removeSignIn,
   removeTwoFactorKey,
@@ -39,7 +40,10 @@ import {
 import type { AccountOps } from './accounts-parts.tsx';
 import { AccountsScreen } from './accounts-screen.tsx';
 
+import type { AccountsHealth } from '../../../contract/routes/health.ts';
+
 interface Loaded {
+  readonly health: AccountsHealth | null;
   readonly list: AccountList;
   readonly lookAlike: readonly (readonly AccountId[])[];
   readonly defaults: DefaultsRead;
@@ -49,7 +53,7 @@ const message = (cause: unknown): string => (cause instanceof Error ? cause.mess
 
 async function readAll(client: AccountsClient, pressed = false): Promise<Loaded> {
   const list = await readAccounts(client, pressed ? { quiet: false } : {});
-  const [lookAlike, defaults] = await Promise.all([
+  const [lookAlike, defaults, health] = await Promise.all([
     readLookAlike(client).then(
       found => found.groups,
       () => [],
@@ -60,8 +64,9 @@ async function readAll(client: AccountsClient, pressed = false): Promise<Loaded>
         why: 'This daemon would not show accounts.yaml',
       }),
     ),
+    readHealth(client).catch(() => null),
   ]);
-  return { list, lookAlike, defaults };
+  return { list, lookAlike, defaults, health };
 }
 
 export function AccountsSurface({
@@ -188,6 +193,7 @@ export function AccountsSurface({
       defaults={loaded.defaults}
       error={error}
       list={loaded.list}
+      health={loaded.health}
       lookAlike={loaded.lookAlike}
       onNavigate={() => setError(null)}
       onRefresh={() => void refresh()}

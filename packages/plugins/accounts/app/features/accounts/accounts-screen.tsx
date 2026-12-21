@@ -35,12 +35,16 @@ import { type AccountOps, INPUT as FULL_INPUT, Refusal, SelectField, useSubmitAc
 import { SiteDetail, type SiteTab } from './site-detail.tsx';
 import type { RulesBinding } from './use-sign-in-rules.ts';
 
+import type { AccountsHealth, AccountHealth } from '../../../contract/routes/health.ts';
+import { HealthBadges, needsHealth } from './account-health.tsx';
+
 type AccountsView =
   | { readonly kind: 'list' }
   | { readonly kind: 'account'; readonly id: AccountId; readonly tab: AccountTab }
   | { readonly kind: 'site'; readonly id: SignInSummary['id']; readonly tab: SiteTab };
 
 export interface AccountsScreenProps {
+  readonly health?: AccountsHealth | null;
   readonly list: AccountList;
   /** Handles the daemon thinks are one account; empty when it has no such route. */
   readonly lookAlike: readonly (readonly AccountId[])[];
@@ -79,6 +83,7 @@ export function AccountsScreen(props: AccountsScreenProps): ReactNode {
       <Frame back={back} backLabel="All accounts">
         <AccountDetail
           account={account}
+          health={props.health}
           accounts={list.accounts}
           addKey={props.addKey}
           withKeys={props.withKeys}
@@ -148,17 +153,48 @@ function Frame({
 function ListView({
   list,
   lookAlike,
+  health,
   ops,
   busy,
   error,
   onOpen,
 }: AccountsScreenProps & { readonly onOpen: (view: AccountsView) => void }): ReactNode {
-  const { groups, unplaced } = accountsBySite(list);
+  const [healthOnly, setHealthOnly] = useState(false);
+  const visible = healthOnly
+    ? {
+        ...list,
+        accounts: list.accounts.filter(each => needsHealth(health, each.id)),
+        signIns: list.signIns.filter(each => needsHealth(health, each.account)),
+      }
+    : list;
+  const { groups, unplaced } = accountsBySite(visible);
   const similar = lookAlikeGroups(lookAlike, list);
   const damaged = list.health === 'damaged';
 
   return (
     <div className="flex min-w-0 max-w-[48rem] flex-col gap-3" data-accounts-screen="">
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          aria-pressed={healthOnly}
+          className="kt-btn min-h-[44px]"
+          data-accounts-health-filter=""
+          disabled={health == null}
+          onClick={() => setHealthOnly(value => !value)}
+          type="button"
+        >
+          Health
+        </button>
+        {health == null ? (
+          <span className="text-meta text-muted">Health could not be checked.</span>
+        ) : (
+          <span className="text-meta text-muted">{healthOnly ? 'Accounts needing attention' : 'All accounts'}</span>
+        )}
+      </div>
+      {healthOnly && visible.accounts.length === 0 && health != null ? (
+        <p className="m-0 text-meta text-muted" role="status">
+          No health flags in the checked accounts.
+        </p>
+      ) : null}
       {damaged ? (
         <p className="m-0 text-ui text-err" data-accounts-damaged="" role="alert">
           {list.diagnosis ?? 'The account store could not be read cleanly.'} What is listed here may not be everything
@@ -177,7 +213,13 @@ function ListView({
         <div key={group.key} data-accounts-site-group={group.key}>
           <SettingGroup label={group.key}>
             {group.rows.map(({ signIn, account }) => (
-              <AccountRow key={signIn.id} account={account} method={signInMethodWords(signIn)} onOpen={onOpen} />
+              <AccountRow
+                key={signIn.id}
+                account={account}
+                health={health?.accounts[account.id]}
+                method={signInMethodWords(signIn)}
+                onOpen={onOpen}
+              />
             ))}
           </SettingGroup>
         </div>
@@ -186,7 +228,13 @@ function ListView({
         <div data-accounts-unplaced="">
           <SettingGroup label="No site yet">
             {unplaced.map(account => (
-              <AccountRow key={account.id} account={account} method={undefined} onOpen={onOpen} />
+              <AccountRow
+                key={account.id}
+                account={account}
+                health={health?.accounts[account.id]}
+                method={undefined}
+                onOpen={onOpen}
+              />
             ))}
           </SettingGroup>
         </div>
@@ -199,11 +247,13 @@ function ListView({
 
 /** One saved account: a hairline row that opens it, its chevron beside the words, not at the far edge of the panel. */
 function AccountRow({
+  health,
   account,
   method,
   onOpen,
 }: {
   readonly account: AccountSummary;
+  readonly health: AccountHealth | undefined;
   readonly method: string | undefined;
   readonly onOpen: (view: AccountsView) => void;
 }): ReactNode {
@@ -215,7 +265,10 @@ function AccountRow({
         onClick={() => onOpen({ kind: 'account', id: account.id, tab: 'details' })}
         type="button"
       >
-        <AccountLine account={account} method={method} />
+        <span className="min-w-0 flex-1">
+          <AccountLine account={account} method={method} />
+          <HealthBadges health={health} />
+        </span>
         <ChevronRight aria-hidden="true" className="shrink-0 text-faint" size={16} />
       </button>
     </li>

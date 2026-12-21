@@ -6,6 +6,7 @@
  * Nothing is cached at module scope, because an account belongs to a machine. Every answer is parsed by its schema, as
  * today's `request(path, schema)` did.
  */
+import { AccountsHealthSchema, type AccountsHealth } from '../../../contract/routes/health.ts';
 import { z } from 'zod';
 import {
   type AccountId,
@@ -69,6 +70,10 @@ import type { AccountsClient } from '../../shell.tsx';
 export type { AccountsClient };
 
 type Init = Parameters<AccountsClient['call']>[1];
+
+export async function readHealth(client: AccountsClient): Promise<AccountsHealth> {
+  return await ask(client, 'GET /v1/accounts/health', AccountsHealthSchema);
+}
 
 /** One route by its manifest key, the answer parsed (today's `client.request(path, schema, init)`). */
 async function ask<Schema extends z.ZodType>(
