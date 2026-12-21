@@ -29,7 +29,7 @@ import { nativeProofGate } from './native-proof-gate.ts';
 import { SendOwnership } from './ownership.ts';
 import { orderedTrackerRows } from './ordered-view.ts';
 import { lastAttempt, newEntry, type SendEntry } from './rules.ts';
-import { AttemptStoreFull, encodedBytes, prepareEntry } from './entry-storage.ts';
+import { AttemptStoreFull, FULL_SENTENCE, encodedBytes, prepareEntry } from './entry-storage.ts';
 import type { TailRouting } from './routing.ts';
 import type { ClaudeChannel } from '../../../contract/index.ts';
 import type { OwnedSnapshot } from './owned-acts.ts';
@@ -122,7 +122,8 @@ export class NativeCoordinator implements TailRouting {
     } catch {
       return (await this.mailboxAvailable(ferret)) ? undefined : await this.holdTail(ferret, row);
     }
-    if ((await graph.store.get(row.sendId)) === undefined) {
+    let held = await this.olderMissing(ferret, graph, row.sendId);
+    if (!held && (await graph.store.get(row.sendId)) === undefined) {
       const full = this.refusal(graph, row, channel);
       if (full !== undefined) throw new SendRefused(full);
     }
@@ -132,8 +133,10 @@ export class NativeCoordinator implements TailRouting {
       this.changed(ferret);
       return queued(ferret, row.sendId);
     }
-    let held = false;
-    if (accepted.created) {
+    // Acceptance may have queued another row since preflight. Never spend its missing entry's capacity.
+    held ||= await this.olderMissing(ferret, graph, row.sendId);
+    if (held) this.deps.warn(FULL_SENTENCE);
+    if (accepted.created && !held) {
       try {
         const status = await this.sendEntry(graph, row, channel);
         held = status.state === 'held';
@@ -495,6 +498,14 @@ export class NativeCoordinator implements TailRouting {
   }
 
   /** Absence is usable only after the store's checked and durable open. M7 never executes a missing entry. */
+  private async olderMissing(ferret: SessionId, graph: Graph, sendId: string): Promise<boolean> {
+    for (const row of await this.deps.ledger.list(ferret)) {
+      if (row.sendId === sendId) break;
+      if (row.owner === 'tail' && open(row) && (await graph.store.get(row.sendId)) === undefined) return true;
+    }
+    return false;
+  }
+
   private async repairMissing(ferret: SessionId, graph: Graph, rows: readonly LedgerRecord[]): Promise<void> {
     for (const row of rows) {
       if (row.owner !== 'tail' || !open(row) || (await graph.store.get(row.sendId)) !== undefined) continue;
@@ -503,16 +514,16 @@ export class NativeCoordinator implements TailRouting {
       else {
         const full = this.refusal(graph, row, channel);
         if (full !== undefined) {
-          // A concurrent send can fill the store after offer's preflight. Keep this row held, but recover older work.
+          // Keep newer missing rows unprepared too; older release/idle recovery still runs after this loop.
           this.deps.warn(full);
-          continue;
+          break;
         }
         try {
           await this.sendEntry(graph, row, channel);
         } catch (error) {
           if (!(error instanceof AttemptStoreFull)) throw error;
           this.deps.warn(error.message);
-          continue;
+          break;
         }
       }
       await this.deps.clock.sleep(milliseconds(0));

@@ -260,6 +260,73 @@ test('offer refuses the encoded prepared entry before accepting ownership', asyn
   }
 });
 
+for (const source of ['offer race', 'crash before offer', 'crash before repair', 'repair write race'])
+  test(`capacity-held Tail rows prepare oldest-first after ${source}, including restart`, async () => {
+    const w = world();
+    let c = w.create();
+    const big = { message: 'B'.repeat(4000), matchText: 'B' };
+    const small = { message: 's', matchText: 's' };
+    const sizes: number[] = [];
+    // Measure the real prepared writes, rather than estimating from the smaller public rows.
+    for (const [sendId, patch] of [
+      ['A', big],
+      ['B', small],
+    ] as const) {
+      const probe = world();
+      const coordinator = probe.create();
+      probe.store.afterPut = entry => {
+        if (entry.attempts.at(-1)?.phase === 'prepared') sizes.push(encodedBytes(entry));
+      };
+      try {
+        await coordinator.offer(probe.id, probe.row(sendId, patch));
+      } finally {
+        coordinator.dispose();
+      }
+    }
+    const [a, b] = sizes as [number, number];
+    try {
+      if (source === 'offer race') {
+        w.store.fillOnSend = 'A';
+        expect(await c.offer(w.id, w.row('A', big))).toMatchObject({ disposition: 'queued' });
+        w.store.fillOnSend = undefined;
+        w.store.full = false;
+      } else w.rows.push(w.row('A', { ...big, owner: 'tail' }));
+      w.store.limit = 4 * a - 1; // A cannot fit yet, but B's own prepared entry could fit.
+      if (source === 'crash before repair' || source === 'repair write race')
+        w.rows.push(w.row('B', { ...small, owner: 'tail' }));
+      else expect(await c.offer(w.id, w.row('B', small))).toMatchObject({ disposition: 'queued' });
+      if (source === 'repair write race') {
+        w.store.limit = Infinity;
+        w.store.fillOnSend = 'A';
+        w.store.releaseAfterRefusal = true;
+      }
+      c.changed(w.id);
+      for (let i = 0; i < 120; i += 1) {
+        await w.clock.advance(1000);
+        await flush();
+      }
+      const youngerWhileFull = await w.store.get('B');
+      expect(w.requests).toEqual([]);
+      expect(await w.store.get('A')).toBeUndefined();
+      expect(w.warns).toContain(FULL_SENTENCE);
+      c.dispose();
+      c = w.create();
+      w.store.fillOnSend = undefined;
+      // A alone now fits; a prepared B would consume the last byte A needs, permanently.
+      w.store.limit = 4 * a + b - 1;
+      c.changed(w.id);
+      for (let i = 0; i < 3600; i += 1) {
+        await w.clock.advance(1000);
+        await flush();
+      }
+      expect(w.requests.map(request => request.sendId)).toEqual(['A', 'B']);
+      expect(youngerWhileFull).toBeUndefined();
+      expect(w.resumed).toEqual([]);
+    } finally {
+      c.dispose();
+    }
+  });
+
 for (const race of [false, true])
   test(`a full missing row cannot stall an older prepared send, capacity race=${race}`, async () => {
     const w = world();
