@@ -28,6 +28,7 @@ const windows = (hour: number, day: number, week: number, unpriced = 0) => ({
   '7d': fig(week, unpriced),
 });
 
+const COVERED_ALL = { sessions: 2, read: 2, pending: 0, unreadable: 0, notAsked: 0 };
 const COVERED = { sessions: 3, read: 2, pending: 1, unreadable: 0, notAsked: 0 };
 const READ: SpendRead = {
   windows: windows(300_000, 2_000_000, 12_000_000, 2),
@@ -184,5 +185,12 @@ describe('a figure that is not there is said, never printed as $0', () => {
     const pack = statusSpendLines({ ...READ, windows: windows(300_000, 2_000_000, 12_000_000) }, 'lead').join('\n');
     expect(pack).toContain('pack spend (it and 2 below it): 1h ~$0.300* · 24h ~$2.000* · 7d ~$12.00*');
     expect(pack).toContain('their cost is not in these totals');
+  });
+});
+
+describe('a window in which nothing ran', () => {
+  test('is an honest ~$0 of a read session, not a missing number', () => {
+    expect(spendCell({ usdMicros: 0, calls: 0, unpricedCalls: 0 })).toBe('~$0.0000');
+    expect(spendCell({ usdMicros: 0, calls: 0, unpricedCalls: 0 }, COVERED_ALL)).toBe('~$0.0000');
   });
 });
