@@ -376,6 +376,7 @@ export const ACP_TOOL_IDS = defineState({
   name: 'tool-ids',
   path: 'tool-ids/*.json',
   store: 'json',
+  maxBytes: 1_024,
   format: 1,
   schema: z.strictObject({ salt: z.string().regex(/^[0-9a-f]{32}$/u) }),
   onDamaged: {
