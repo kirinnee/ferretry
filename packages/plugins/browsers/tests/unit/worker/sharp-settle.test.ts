@@ -911,17 +911,34 @@ describe('shots that keep finding the same picture draw on ONE budget', () => {
   }
 
   it('lands a final guarded state that reuses an earlier native hash, once the budget is spent', async () => {
-    // Arrange: the budget is spent
+    // Arrange: the budget is spent, then progress (a different picture) and spent again on other hashes
     const { r, answer } = await spent();
+    r.subject.arrived('Z0', 'Z0', null);
+    r.advance(SHARP_RECONCILE_MS);
+    await answer('masked NEW');
+    for (const hash of ['Y0', 'Y1', 'Y2']) {
+      r.subject.arrived(hash, hash, null);
+      await answer('masked NEW');
+    }
     const before = r.shots.length;
-    expect(before).toBe(4);
-    // Act: the page settles on a state whose hash was seen before
+    // Act: the page settles on a state whose hash was seen before, but not as a picture the viewer shows now
     r.subject.arrived('H0', 'H0', null);
     r.advance(SHARP_RECONCILE_MS);
     await answer('masked H0');
     // Assert: a reconciliation ran and its picture reached the viewer
     expect(r.shots).toHaveLength(before + 1);
     expect(r.sends.at(-1)?.pixels).toBe('masked H0');
+  });
+
+  it('does not look again at a redraw of the picture it already verified, at any lateness', async () => {
+    const { r } = await spent();
+    const total = r.shots.length;
+    for (const hash of ['H0', 'H1', 'H2', 'H3', 'H0']) {
+      r.subject.arrived(hash, hash, r.clock.now / 1000);
+      r.advance(SHARP_RECONCILE_MS * 3);
+    }
+    await r.flush();
+    expect(r.shots).toHaveLength(total);
   });
 
   it('lands a sign-in page that updates its status in place after the last retry was spent on an equal picture, without an input', async () => {

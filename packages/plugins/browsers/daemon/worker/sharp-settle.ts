@@ -17,6 +17,8 @@ const SHARP_ECHO_MAX_MS = 1_000;
  * last shot, none once the changes stop.
  */
 const EQUAL_SHOT_BUDGET = 3;
+/** The native hashes remembered as rendering the delivered picture. */
+const VERIFIED_MAX = 8;
 /** Looks in a row that found nothing new. After these a redraw that never goes back is believed, so a still page stays quiet. */
 const RETURN_LOOKS = 2;
 
@@ -77,9 +79,9 @@ export class SharpSettle<T> {
   private suspect: { hash: string; lag: number } | undefined;
   /** Shots in a row that found the same picture as the last one delivered (the one budget). */
   private equalShots = 0;
-  /** The newest native hash seen, and the one the last shot was taken of. They differ when a state has not been looked at. */
+  /** The newest native hash seen, and the native hashes known to render as the picture last delivered (shot-start hashes of captures that found it, and validated redraws of it). A newest hash outside that set has not been looked at. */
   private latest: string | undefined;
-  private captured: string | undefined;
+  private readonly verified = new Set<string>();
   /** A guarded reconciliation is waiting on its fixed deadline; later changes join it. */
   private due = false;
 
@@ -146,7 +148,6 @@ export class SharpSettle<T> {
     this.since = this.ports.now();
     this.previousNative = undefined;
     this.latest = undefined;
-    this.captured = undefined;
   }
 
   stop(): void {
@@ -184,7 +185,7 @@ export class SharpSettle<T> {
   /** The budget: free while it lasts, then (ordinary pages only) one reconciliation of a native state not yet looked at. */
   private permitted(): boolean {
     if (this.equalShots < EQUAL_SHOT_BUDGET) return true;
-    return !this.ports.guarded() && this.equalShots === EQUAL_SHOT_BUDGET && this.latest !== this.captured;
+    return !this.ports.guarded() && this.equalShots === EQUAL_SHOT_BUDGET && this.unverified();
   }
 
   private drain(): void {
@@ -240,13 +241,21 @@ export class SharpSettle<T> {
       this.timer = undefined;
       this.due = false;
       // A state already looked at needs nothing; one that still differs gets this one shot, and the next waits a window again.
-      if (this.live() && this.phase === 'idle' && this.latest !== this.captured) void this.shoot();
+      if (this.live() && this.phase === 'idle' && this.unverified()) void this.shoot();
     }, SHARP_RECONCILE_MS);
+  }
+
+  private unverified(): boolean {
+    return this.latest !== undefined && !this.verified.has(this.latest);
+  }
+
+  private verify(hash: string | undefined): void {
+    if (hash !== undefined && this.verified.size < VERIFIED_MAX) this.verified.add(hash);
   }
 
   private async shoot(): Promise<void> {
     this.phase = 'shot';
-    this.captured = this.latest;
+    const sampled = this.latest;
     const exposure: Exposure = { start: this.ports.now() };
     this.exposures.push(exposure);
     if (this.exposures.length > 4) this.exposures.shift();
@@ -263,11 +272,14 @@ export class SharpSettle<T> {
       }
       this.suspect = undefined;
       this.equalShots = equal ? this.equalShots + 1 : 0;
+      if (!equal) this.verified.clear();
+      this.verify(sampled);
       if (equal) {
         // Equality is against the preceding screenshot, even when a late redraw put a native image on screen in between. That image
         // still needs its sharp replacement, but its validated redraw hashes must not keep postponing the confirmation forever.
         for (const hash of this.contentRedraws) this.echo(hash);
         if (this.previousNative !== undefined) this.echo(this.previousNative);
+        for (const hash of this.echoes) this.verify(hash);
       }
       this.lastShotPixels = pixels;
       if (this.shown?.sharp !== true || pixels !== this.shown.pixels) {
@@ -337,5 +349,6 @@ export class SharpSettle<T> {
     this.contentRedraws = [];
     this.lastShotPixels = undefined;
     this.suspect = undefined;
+    this.verified.clear();
   }
 }
