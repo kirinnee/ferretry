@@ -24,8 +24,7 @@
     "@ferretry/plugin-terminals": "workspace:*",
     "@ferretry/std": "workspace:*",
     "zod": "4.4.3",
-    "react": "^19.0.0",
-    "@ferretry/app": "workspace:*"
+    "react": "^19.0.0"
   },
   "devDependencies": {
     "@happy-dom/global-registrator": "^20.11.1",

@@ -18,10 +18,9 @@ import {
   putWorldBlock,
 } from '../../../daemon/lib/work/blocks-service.ts';
 import { effectiveBlocks } from '../../../daemon/lib/work/holds.ts';
-import { boardTask, lanes, MACHINE, NOW, PROJECT } from '../board/support.ts';
+import { boardTask, MACHINE, NOW } from '../board/support.ts';
 import { workTask } from '../../support/work.ts';
 
-const sets = new Map([[PROJECT, lanes(PROJECT)]]);
 const index = (...tasks: Task[]): BoardIndex => new BoardIndex(tasks, MACHINE);
 const dep = (id: string, until: string, over: Partial<BoardDependency> = {}): BoardDependency => ({
   task: { id },
@@ -34,14 +33,14 @@ const approved = { via: 'owner', at: NOW, by: 'owner' } as const;
 describe('what happened to a task others wait for', () => {
   test('a Work task is approved by its spec, built by its milestone, proven and done by its stage', () => {
     const spec = { version: 1, bytes: 0, approved };
-    expect(targetEvents(workTask({ stage: 'spec', spec }), sets, false).approved).toBe(true);
-    expect(targetEvents(workTask({ stage: 'spec' }), sets, false).approved).toBe(false);
-    expect(targetEvents(workTask({ stage: 'built', milestones: { builtAt: NOW } }), sets, false).built).toBe(true);
-    expect(targetEvents(workTask({ stage: 'work' }), sets, false).built).toBe(false);
-    expect(targetEvents(workTask({ stage: 'proven' }), sets, false).proven).toBe(true);
-    expect(targetEvents(workTask({ stage: 'built', milestones: { builtAt: NOW } }), sets, false).proven).toBe(false);
-    expect(targetEvents(workTask({ stage: 'done' }), sets, false).done).toBe(true);
-    expect(targetEvents(workTask({ stage: 'work' }), sets, false).done).toBe(false);
+    expect(targetEvents(workTask({ stage: 'spec', spec }), false).approved).toBe(true);
+    expect(targetEvents(workTask({ stage: 'spec' }), false).approved).toBe(false);
+    expect(targetEvents(workTask({ stage: 'built', milestones: { builtAt: NOW } }), false).built).toBe(true);
+    expect(targetEvents(workTask({ stage: 'work' }), false).built).toBe(false);
+    expect(targetEvents(workTask({ stage: 'proven' }), false).proven).toBe(true);
+    expect(targetEvents(workTask({ stage: 'built', milestones: { builtAt: NOW } }), false).proven).toBe(false);
+    expect(targetEvents(workTask({ stage: 'done' }), false).done).toBe(true);
+    expect(targetEvents(workTask({ stage: 'work' }), false).done).toBe(false);
   });
 
   // 3487 round 3: a make task's build is read from its stage as well as its milestone, so the two never disagree.
@@ -68,7 +67,7 @@ describe('what happened to a task others wait for', () => {
     ['an act at done', { kind: 'act', stage: 'done' }, { built: false, proven: false, done: true }],
     ['a find-out at built', { kind: 'find-out', stage: 'built' }, { built: false, proven: false, done: false }],
   ] as const)('a make task at %s with no other record reads %j', (_name, work, expected) => {
-    expect(targetEvents(workTask(work as never), sets, false)).toMatchObject(expected);
+    expect(targetEvents(workTask(work as never), false)).toMatchObject(expected);
   });
 
   test.each([
@@ -77,34 +76,21 @@ describe('what happened to a task others wait for', () => {
     ['done', { stage: 'done' }],
   ] as const)('released follows a build read from the %s stage, and needs a linked release', (_name, work) => {
     const task = workTask(work as never);
-    expect(targetEvents(task, sets, false).released).toBe(false);
-    expect(targetEvents(task, sets, true).released).toBe(true);
-    expect(targetEvents(workTask({ stage: 'work' }), sets, true).released).toBe(false);
+    expect(targetEvents(task, false).released).toBe(false);
+    expect(targetEvents(task, true).released).toBe(true);
+    expect(targetEvents(workTask({ stage: 'work' }), true).released).toBe(false);
   });
 
   test('released needs a recorded build AND a release; nothing else about the lane says so', () => {
     const built = workTask({ stage: 'built', milestones: { builtAt: NOW } });
-    expect(targetEvents(built, sets, false).released).toBe(false);
-    expect(targetEvents(built, sets, true).released).toBe(true);
+    expect(targetEvents(built, false).released).toBe(false);
+    expect(targetEvents(built, true).released).toBe(true);
   });
 
   test('merged is a linked PR that merged', () => {
     const pr = { ...boardTask().links, prs: [mergedPr()] };
-    expect(targetEvents(boardTask({ links: pr }), sets, false).merged).toBe(true);
-    expect(targetEvents(boardTask(), sets, false).merged).toBe(false);
-  });
-
-  test('a task from before Work reads from the category of its lane', () => {
-    expect(targetEvents(boardTask({ laneId: 'todo' }), sets, false)).toEqual({
-      approved: false,
-      built: false,
-      proven: false,
-      done: false,
-      released: false,
-      merged: false,
-    });
-    const done = targetEvents(boardTask({ laneId: 'closed' }), sets, false);
-    expect(done).toMatchObject({ approved: true, built: true, proven: true, done: true });
+    expect(targetEvents(boardTask({ links: pr }), false).merged).toBe(true);
+    expect(targetEvents(boardTask(), false).merged).toBe(false);
   });
 });
 
@@ -112,38 +98,34 @@ describe('dependencies read as block kinds', () => {
   test('a stored shipped waits for the build, exactly as before', () => {
     const blocker = workTask({ stage: 'work' }, { id: 'F2' });
     const built = workTask({ stage: 'built', milestones: { builtAt: NOW } }, { id: 'F2' });
-    expect(blockedBy(waiter(dep('F2', 'shipped')), index(blocker), sets)).toEqual([{ id: 'F2' }]);
-    expect(blockedBy(waiter(dep('F2', 'shipped')), index(built), sets)).toEqual([]);
+    expect(blockedBy(waiter(dep('F2', 'shipped')), index(blocker))).toEqual([{ id: 'F2' }]);
+    expect(blockedBy(waiter(dep('F2', 'shipped')), index(built))).toEqual([]);
   });
 
   test('build-after is the same as shipped, spec-after waits for approval, done-after for done', () => {
     const built = workTask({ stage: 'built', milestones: { builtAt: NOW } }, { id: 'F2' });
     const inSpec = workTask({ stage: 'spec' }, { id: 'F2' });
-    expect(blockedBy(waiter(dep('F2', 'build-after')), index(built), sets)).toEqual([]);
-    expect(blockedBy(waiter(dep('F2', 'spec-after')), index(inSpec), sets)).toEqual([{ id: 'F2' }]);
-    expect(blockedBy(waiter(dep('F2', 'spec-after')), index(built), sets)).toEqual([]);
-    expect(blockedBy(waiter(dep('F2', 'done-after')), index(built), sets)).toEqual([{ id: 'F2' }]);
-    expect(blockedBy(waiter(dep('F2', 'done-after')), index(workTask({ stage: 'done' }, { id: 'F2' })), sets)).toEqual(
-      [],
-    );
+    expect(blockedBy(waiter(dep('F2', 'build-after')), index(built))).toEqual([]);
+    expect(blockedBy(waiter(dep('F2', 'spec-after')), index(inSpec))).toEqual([{ id: 'F2' }]);
+    expect(blockedBy(waiter(dep('F2', 'spec-after')), index(built))).toEqual([]);
+    expect(blockedBy(waiter(dep('F2', 'done-after')), index(built))).toEqual([{ id: 'F2' }]);
+    expect(blockedBy(waiter(dep('F2', 'done-after')), index(workTask({ stage: 'done' }, { id: 'F2' })))).toEqual([]);
   });
 
   test('freedBy beats the kind', () => {
     const built = workTask({ stage: 'built', milestones: { builtAt: NOW } }, { id: 'F2' });
-    expect(blockedBy(waiter(dep('F2', 'done-after', { freedBy: 'built' })), index(built), sets)).toEqual([]);
+    expect(blockedBy(waiter(dep('F2', 'done-after', { freedBy: 'built' })), index(built))).toEqual([]);
   });
 
   test('a kind of your own is held until a person frees it', () => {
     const done = workTask({ stage: 'done' }, { id: 'F2' });
-    expect(blockedBy(waiter(dep('F2', 'legal-review')), index(done), sets)).toEqual([{ id: 'F2' }]);
-    expect(blockedBy(waiter(dep('F2', 'legal-review', { freedAt: NOW })), index(done), sets)).toEqual([]);
+    expect(blockedBy(waiter(dep('F2', 'legal-review')), index(done))).toEqual([{ id: 'F2' }]);
+    expect(blockedBy(waiter(dep('F2', 'legal-review', { freedAt: NOW })), index(done))).toEqual([]);
   });
 
   test('an owner override frees it', () => {
     const override = { by: 'owner', reason: 'fine', at: NOW } as const;
-    expect(blockedBy(waiter(dep('F2', 'done-after', { override })), index(workTask({}, { id: 'F2' })), sets)).toEqual(
-      [],
-    );
+    expect(blockedBy(waiter(dep('F2', 'done-after', { override })), index(workTask({}, { id: 'F2' })))).toEqual([]);
   });
 });
 
@@ -156,14 +138,14 @@ describe('a dangling block', () => {
   ])('on %s still holds the waiter and is reported', (_name, blocker) => {
     const all = index(...(blocker === undefined ? [] : [blocker]));
     const task = waiter(dep('F2', 'build-after'));
-    expect(blockedBy(task, all, sets)).toEqual([{ id: 'F2' }]);
-    expect(danglingBy(task, all, sets)).toEqual([{ id: 'F2' }]);
-    expect(dependencyStatus(task.dependsOn[0] as BoardDependency, all, sets)).toBe('dangling');
+    expect(blockedBy(task, all)).toEqual([{ id: 'F2' }]);
+    expect(danglingBy(task, all)).toEqual([{ id: 'F2' }]);
+    expect(dependencyStatus(task.dependsOn[0] as BoardDependency, all)).toBe('dangling');
   });
 
   test('a block on a finished task is not dangling', () => {
     const task = waiter(dep('F2', 'done-after'));
-    expect(danglingBy(task, index(workTask({ stage: 'done' }, { id: 'F2' })), sets)).toEqual([]);
+    expect(danglingBy(task, index(workTask({ stage: 'done' }, { id: 'F2' })))).toEqual([]);
   });
 
   // 3487 round 3: a make task at built, proven or done with no milestone frees what waits for its build, and a wait on it
@@ -181,17 +163,17 @@ describe('a dangling block', () => {
   ])('a make task at stage %s with no milestone frees a %s wait and it is not dangling', (stage, until) => {
     const blocker = workTask({ stage } as never, { id: 'F2' });
     const task = waiter(dep('F2', until));
-    expect(blockedBy(task, index(blocker), sets)).toEqual([]);
-    expect(danglingBy(task, index(blocker), sets)).toEqual([]);
+    expect(blockedBy(task, index(blocker))).toEqual([]);
+    expect(danglingBy(task, index(blocker))).toEqual([]);
   });
 
   test('a released wait on a make task at done waits for a linked release, then is freed, and is never dangling', () => {
     const blocker = workTask({ stage: 'done' }, { id: 'F2' });
     for (const until of ['released', 'release-after']) {
       const task = waiter(dep('F2', until));
-      expect(blockedBy(task, index(blocker), sets)).toEqual([{ id: 'F2' }]);
+      expect(blockedBy(task, index(blocker))).toEqual([{ id: 'F2' }]);
       const shipped = workTask({ stage: 'done' }, { id: 'F2', links: { ...blocker.links, prs: [releasedPr()] } });
-      expect(blockedBy(task, index(shipped), sets)).toEqual([]);
+      expect(blockedBy(task, index(shipped))).toEqual([]);
     }
   });
 
@@ -199,7 +181,6 @@ describe('a dangling block', () => {
     const task = workTask({ stage: 'work' }, { id: 'F1', dependsOn: [dep('F9', 'build-after')] });
     const view = deriveView(task, {
       index: index(task),
-      laneSets: sets,
       activity: new Map(),
       asks: new Map(),
       now: NOW,
@@ -324,9 +305,7 @@ describe('the actions', () => {
     now: NOW,
     actor: { kind: 'owner' },
     standing: 'owner',
-    laneSet: lanes(PROJECT),
     index: all,
-    laneSets: sets,
   });
   const run = (task: Task, action: unknown, others: Task[] = []): Task => {
     const outcome = applyAction(task, action as never, context(index(task, ...others)));
@@ -391,44 +370,11 @@ describe('the actions', () => {
       const child = boardTask({ id: 'F2' });
       const action = { action: 'depend', task: { id: 'F1' }, until };
       expect(() => run(child, action, [parent])).toThrow('&F2 -> &F1 -> &F2');
-      expect(() => run({ ...child, laneId: 'closed' }, action, [parent])).toThrow('&F2 -> &F1 -> &F2');
+      expect(() => run({ ...child, laneId: 'done' }, action, [parent])).toThrow('&F2 -> &F1 -> &F2');
     },
   );
 
   // 3492 round 8 #2: the hold survives the child's close, so the cycle is refused at the write that would add it.
-  test('a closed legacy fan-out child cannot be made to wait on its parent, so reopening it never closes a loop', () => {
-    const parent = workTask({
-      discovery: { assumptions: [], outcome: { outcome: 'fanned-out', children: ['F2'] } },
-    });
-    const closed = boardTask({ id: 'F2', laneId: 'closed' });
-    expect(() => run(closed, { action: 'depend', task: { id: 'F1' }, until: 'done-after' }, [parent])).toThrow('cycle');
-  });
-
-  describe('reopen of a dropped child brings its recorded hold back, under the one cycle rule', () => {
-    const dropped = { reason: 'not needed', at: NOW };
-    const reopen = { action: 'reopen', to: 'todo', reason: 'needed after all', ask: { text: 'again', source: 'chat' } };
-    const parent = (): Task =>
-      workTask({
-        discovery: { assumptions: [], outcome: { outcome: 'fanned-out', children: ['F2'] } },
-      });
-
-    test('refuses a reopen that would close a loop, naming it like depend does', () => {
-      // F2 waits on F1 (written while F2 was dropped, so the hold did not count); reopening F2 revives F1 -> F2.
-      const child = boardTask({ id: 'F2', dropped, dependsOn: [dep('F1', 'done-after')] });
-      expect(() => run(child, reopen, [parent()])).toThrow('that dependency would close a cycle: &F1 -> &F2 -> &F1');
-    });
-
-    test('reopens when no loop would close, and when the dropped task has no holder', () => {
-      const clean = boardTask({ id: 'F2', dropped });
-      expect(run(clean, reopen, [parent()]).dropped).toBeNull();
-      expect(run(clean, reopen, []).dropped).toBeNull();
-    });
-
-    test('an ordinary reopen of a task that is not dropped asks nothing of the graph', () => {
-      const child = boardTask({ id: 'F2', laneId: 'closed', dependsOn: [dep('F1', 'done-after')] });
-      expect(run(child, reopen, [parent()]).laneId).toBe('todo');
-    });
-  });
   test('the older spelling shares the effective cycle walk', () => {
     const f2Waits = boardTask({ id: 'F2', dependsOn: [dep('F1', 'shipped')] });
     expect(() => run(boardTask({ id: 'F1' }), { action: 'depend', task: { id: 'F2' } }, [f2Waits])).toThrow('cycle');

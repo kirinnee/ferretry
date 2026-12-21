@@ -56,7 +56,7 @@ import type { ProcessTreeRead } from '../../lib/session/processes/ports.ts';
 import { isTmuxServerAbsent } from '../../lib/tmux/server-absent.ts';
 import { scriptLine } from '../../lib/tmux/script.ts';
 import { guardedWriteArguments, GUARD_REFUSED } from '../../lib/tmux/write-guard.ts';
-import { DEV_CHANNELS_ON_SCREEN } from '../../lib/tmux/startup.ts';
+import { DEV_CHANNELS_ON_SCREEN, MODEL_SWITCH_ON_SCREEN } from '../../lib/tmux/startup.ts';
 import { TERMINAL_TMUX_PREFIX } from '../../lib/terminal/runtime-policy.ts';
 import { paneBlockingDialog, readDialogFrame } from '../../lib/tmux/harness-dialog.ts';
 import { paneBlockingPermission } from '../../lib/tmux/permission-prompt.ts';
@@ -762,6 +762,30 @@ export class TmuxRunner implements Runner {
   }
 
   /**
+   * `Runner.answerModelSwitch`: Claude Code's "Switch model?" confirm, answered Yes through the SAME guarded binding the
+   * development-channels answer uses (one key, acted on under `kernel.act(terminal %n, 'keys')`), and only for the model
+   * `requested` — the one a Ferretry-sent `/model` named. No second key-presser exists for it.
+   */
+  async answerModelSwitch(
+    handle: RunnerHandle,
+    requested: string,
+    ferret?: FerretId,
+  ): Promise<'answered' | 'absent' | 'awaiting'> {
+    // The key is written only if tmux still finds the dialog and its selected first row on screen IN the write.
+    const pane = await this.guardedPane(handle, ferret, MODEL_SWITCH_ON_SCREEN);
+    try {
+      return await new TmuxPaneDelivery(this.controller(pane.port, handle), pane.sleep).answerModelSwitch(
+        pane.session,
+        requested,
+        pane.expectRows,
+      );
+    } catch (error) {
+      if (pane.written().blocked === 'moved') return 'absent';
+      throw error;
+    }
+  }
+
+  /**
    * Today's `PaneScreenReader.text`: the visible screen of the ferret pane behind `handle`, dead or alive, for its
    * harness to explain a failed start. Only a ferret's own pane is read (a person's shell answers `''`), only by its
    * exact id, and nothing is written. The text goes to the caller and is never logged here.
@@ -945,9 +969,25 @@ export class TmuxRunner implements Runner {
    * Structured questions: ONE key of the closed {@link FORM_KEYS} typed at the pane through the guarded binding (every
    * write is `kernel.act(terminal %n, 'keys')`, so a Vault hold types nothing and rejects `held`), exactly as `deliver`'s.
    */
-  async formKey(handle: RunnerHandle, key: FormKey, ferret?: FerretId): Promise<void> {
+  async formKey(
+    handle: RunnerHandle,
+    key: FormKey,
+    ferret?: FerretId,
+    options?: Pick<RunnerStop, 'refuseOverPrompt'>,
+  ): Promise<void> {
     if (!(FORM_KEYS as readonly string[]).includes(key))
       throw new TypeError('that key is not one a form is driven with');
+    if (options?.refuseOverPrompt === true) {
+      if (key !== 'Escape')
+        throw new PaneNotReadyError('prompt refusal is supported only for the Escape stop key', 'dialog');
+      const stopped = await this.stopTurn(handle, { key, whenIdle: false, refuseOverPrompt: true }, ferret);
+      if (!stopped.pressed)
+        throw new PaneNotReadyError(
+          'the runner withheld the unattended Escape',
+          stopped.questionOpen === true || stopped.working === true ? 'dialog' : 'busy',
+        );
+      return;
+    }
     const pane = await this.guardedPane(handle, ferret);
     try {
       await this.controller(pane.port, handle).sendKey(pane.session, key);
@@ -1050,6 +1090,8 @@ export class TmuxRunner implements Runner {
     onScreen?: readonly string[],
   ): Promise<{
     readonly port: TmuxCommandPort;
+    /** Whole rows every LATER write of this binding requires on screen too, learned from the frame that recognised the dialog. */
+    readonly expectRows: (rows: readonly string[]) => void;
     readonly session: string;
     readonly sleep: DeliverySleep;
     /** What this binding's writes did so far: payload typings, an act's refusal, a write the binding refused. */
@@ -1085,6 +1127,7 @@ export class TmuxRunner implements Runner {
     let typings = 0;
     let refused: RefusalCode | undefined;
     let blocked: BindingBlock | undefined;
+    let onScreenRows: readonly string[] = [];
     /** After the server's guard refused a write: `moved` when only the cursor row differs from the bound pane. */
     const whyRefused = async (): Promise<BindingBlock> => {
       const now = await this.facts(handle, true).catch(() => undefined);
@@ -1122,6 +1165,7 @@ export class TmuxRunner implements Runner {
               session: original.session,
               sessionCreated: original.created,
               ...(onScreen === undefined ? {} : { onScreen }),
+              ...(onScreenRows.length === 0 ? {} : { onScreenRows }),
             },
             scriptLine(
               args[0] === 'load-buffer'
@@ -1156,6 +1200,9 @@ export class TmuxRunner implements Runner {
     };
     return {
       port: bound,
+      expectRows: rows => {
+        onScreenRows = rows;
+      },
       session: original.session,
       sleep: guard.sleep,
       written: () => ({ typings, refused, blocked }),

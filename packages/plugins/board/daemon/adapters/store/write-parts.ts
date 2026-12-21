@@ -1,11 +1,11 @@
 /**
  * The statements and rows every task write of the board's store is made of: the request row (a stamped write's small
- * answer, or the daemon's own deterministic key), the outbox rows, the counter move, one row per history entry and the
+ * answer, or the daemon's own deterministic key), the counter move, one row per history entry and the
  * link rows. They are pure: a write assembles them into ONE mutation (`sqlite-task-store.ts`, `task-write.ts`).
  */
 import type { TaskEvent } from '../../../contract/index.ts';
 import { requestDigest, SELF_CALLER } from '@ferretry/kernel/worker-db';
-import { BoardError, type BoardEffect, type WriteStamp } from '../../lib/board/index.ts';
+import { BoardError, type WriteStamp } from '../../lib/board/index.ts';
 import { INSERT_COUNTER_SQL, INSERT_EVENT_SQL, INSERT_LINK_SQL } from './board-db-sql.ts';
 import { eventParams, type LinkRow } from './card-rows.ts';
 
@@ -33,13 +33,6 @@ export const staleError = (): BoardError =>
     'version-conflict',
     'the task changed while you were writing it; read it again and retry (nothing was written)',
   );
-
-export const outboxOf = (effects: readonly BoardEffect[] | undefined) =>
-  (effects ?? []).map(effect => ({
-    effectId: effect.effectId,
-    kind: effect.kind,
-    payload: JSON.stringify(effect.payload ?? null),
-  }));
 
 /** Takes the counter's next number: the row is created at 2 for the first id, else moved on from the number just read. */
 export const counterStatement = (prefix: string, next: number) =>

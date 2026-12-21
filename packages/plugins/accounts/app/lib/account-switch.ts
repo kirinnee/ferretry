@@ -24,6 +24,14 @@ export const SWITCH_PASSKEY_NOTE = 'Use automatically asks for your passkey once
 /** The switch is stored now and read by the matcher only: no real fill follows it yet (W1-12a / W1-13), and the screen says so. */
 export const SWITCH_SAVED_NOTE = 'Saved now; ferrets start following it in a coming update.';
 
+/** The choice beside Use automatically (W1-19): what it lets a ferret do, what it costs, and when it can change. */
+export const CODES_HERE_TITLE = 'Codes made here';
+export const CODES_HERE_VALUE = 'Ferretry types the codes its saved seed makes, so a sign-in can finish alone.';
+export const CODES_HERE_BEFORE_NOTE =
+  'Part of the same passkey as Use automatically: choose it before you turn that on.';
+export const CODES_HERE_AFTER_NOTE =
+  'Untick to stop typing codes (no passkey). To add them again, turn Use automatically off and on.';
+
 /** A refused or failed write, in fixed words: a grant refusal says so, anything else says nothing changed. Never an echo. */
 export const switchFailureWords = (error: unknown): string =>
   grantRefusalNotice(error)?.guidance.explanation ?? 'Could not change that. Nothing changed.';

@@ -24,7 +24,7 @@
  *   send id; `alerts.withheld` = the journal of a withheld alert on that ferret (Conversation).
  * - `roster` = the Ferrets contract's live roster as {@link FerretRoster}; `helpers` = {@link HelperDirectory}.
  * - `refiler.sessions` (`FerretBoards`) = the project a ferret's folder belongs to, registering its repository by
- *   `ProjectAdoption`'s rules; `refiler.lanes.propose` = the inferred lane proposal as the task's ferret.
+ *   `ProjectAdoption`'s rules.
  * - `clock` = `kernel.clock` (`now()` as an instant string, `random()` for jitter); `diagnostics.warn` = the log.
  */
 import { milliseconds } from '@ferretry/std';

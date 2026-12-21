@@ -38,17 +38,17 @@ export const addressKey = (address: string): string => {
 };
 
 /**
- * Whether two rows at one path are the SAME repository, which is what lets an account pin survive a rescan. Two rows that name
- * DIFFERENT origins are one repository only when they share a Git common directory both recorded (the origin was renamed in
- * place); the same normalized address is the same repository. A row that names no origin proves nothing against one that does
- * (a remote added later), so the pin stays.
+ * Whether two rows at one path are the SAME repository, which is what lets an account pin survive a rescan. A pin carries only on
+ * POSITIVE identity evidence: the same normalized origin; or, when either row names no origin, the same Git common directory both
+ * recorded (a local-only checkout, or a remote added later). Two different origins are two repositories, and no evidence at all
+ * is no proof, so the pin is dropped and the project's default account applies until the owner picks again.
  */
 const sameRepository = (
   before: Pick<ProjectRepo, 'remote' | 'commonDirectories'>,
   found: Pick<ProjectRepo, 'remote' | 'commonDirectories'>,
 ): boolean => {
-  if (before.remote === undefined || found.remote === undefined) return true;
-  if (addressKey(before.remote) === addressKey(found.remote)) return true;
+  if (before.remote !== undefined && found.remote !== undefined)
+    return addressKey(before.remote) === addressKey(found.remote);
   const directories = new Set(before.commonDirectories ?? []);
   return (found.commonDirectories ?? []).some(directory => directories.has(directory));
 };

@@ -234,7 +234,12 @@ describe('every lookup by name goes through the one resolver', () => {
     );
     should(await stripped('daemon/lib/secrets/clone.ts')).match(/lookupFor\(await this\.deps\.vault\.values\(\)/u);
     should(await stripped('daemon/lib/secrets/use.ts')).match(/lookupFor\(values, caller/u);
-    // The only direct entry read is the minted-secret send, authorized by the mint ledger by flat name.
-    should([...composition.matchAll(/vault\.openEntry\(/gu)]).have.length(1);
+    // The only direct entry reads are the minted-secret send, authorized by the mint ledger by flat name, and the
+    // "In every terminal" marks, which name MACHINE secrets only: each is refused for a stored scoped key first.
+    should([...composition.matchAll(/vault\.openEntry\(/gu)]).have.length(2);
+    should([...composition.matchAll(/isPlainName\(name\) \? await vault\.openEntry\(name\)/gu)]).have.length(1);
+    should(composition).match(
+      /if \(!isPlainName\(name\)\) return undefined;\s*const opened = await vault\.openEntry\(name\)/u,
+    );
   });
 });

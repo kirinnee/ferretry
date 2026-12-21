@@ -1,0 +1,67 @@
+/* THE CALL BAR (call-bar.tsx) and the question before a second call (end-call-ask.tsx). Theme tokens only. */
+.fy-call-bar {
+  align-items: center;
+  background: var(--surface-2);
+  border-bottom: var(--border-width) solid var(--border);
+  color: var(--fg);
+  display: flex;
+  flex: none;
+  gap: var(--gap-sm);
+  min-width: 0;
+  padding: 0 var(--gap-sm);
+}
+.fy-call-bar__back {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  display: flex;
+  flex: 1 1 auto;
+  font: inherit;
+  font-size: var(--text-sm, 0.875rem);
+  gap: var(--gap-sm);
+  min-height: max(var(--target-floor, 0px), 44px);
+  min-width: 0;
+  text-align: left;
+}
+.fy-call-bar__back svg {
+  color: var(--accent);
+  flex: none;
+}
+.fy-call-bar__name {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fy-call-bar__state {
+  color: var(--muted);
+  flex: none;
+}
+.fy-call-bar__why {
+  flex: 1 1 auto;
+  font-size: var(--text-sm, 0.875rem);
+  margin: 0;
+  min-width: 0;
+}
+:root .fy-call-bar__key {
+  flex: none;
+  min-height: max(var(--target-floor, 0px), 44px);
+  min-width: 44px;
+}
+:root .fy-call-bar__end {
+  color: var(--err);
+}
+.fy-call-ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md);
+  padding: var(--pad-panel, var(--gap-md));
+}
+.fy-call-ask p {
+  margin: 0;
+}
+.fy-call-ask > button {
+  min-height: max(var(--target-floor, 0px), 44px);
+}

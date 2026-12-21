@@ -62,7 +62,7 @@ import {
  * One opened set of values, as `batch` hands it over: pure, and valid only while that batch runs.
  * Structurally `lib/secrets`'s `Scrub`, declared here for the reason the redactor is.
  */
-interface TranscriptReadScrub {
+export interface TranscriptReadScrub {
   /** Async: a transcript record can be up to 64 MiB, so the vault masks it sliced by work with the event loop handed back. */
   text(text: string): Promise<string>;
   data(value: unknown): Promise<unknown>;

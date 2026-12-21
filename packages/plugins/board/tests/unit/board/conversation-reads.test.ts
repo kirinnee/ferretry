@@ -3,10 +3,10 @@ import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import type { RawWork, TranscriptEvent, WorkSource } from '@ferretry/plugin-conversation/contract';
 import type { Instant } from '@ferretry/std';
-import { ConversationMessages, sendIdOf } from '../../../daemon/adapters/messages.ts';
+import { ConversationMessages } from '../../../daemon/adapters/messages.ts';
 import { ConversationOwnerWords } from '../../../daemon/adapters/owner-words.ts';
 import { BoardWorkSource, taskWork } from '../../../daemon/adapters/work-source.ts';
-import { BoardTurnCheck, boardCheckSendId, mutatingWork, raisesAsk } from '../../../daemon/lib/board/index.ts';
+import { BoardTurnCheck, boardCheckSendId, mutatingWork } from '../../../daemon/lib/board/index.ts';
 import { createdPrUrls } from '../../../daemon/lib/github/transcript.ts';
 import { as, boot, makeTask } from '../../integration/daemon/harness.ts';
 
@@ -30,52 +30,6 @@ const messagesOver = (conversation = fakeConversation()) => {
   });
   return { conversation, messages, warnings };
 };
-
-describe('Board sends with the key as the send id: the same message is one message across runs', () => {
-  test('a reopen delivered twice by two runs of Board is typed once, and the second answers as the first did', async () => {
-    const conversation = fakeConversation();
-    const firstRun = messagesOver(conversation).messages;
-    const secondRun = messagesOver(conversation).messages;
-
-    const first = await firstRun.deliver('f1', 'The owner reopened &F1', 'board-reopen-F1-4');
-    const again = await secondRun.deliver('f1', 'The owner reopened &F1', 'board-reopen-F1-4');
-
-    expect([first, again]).toEqual(['delivered', 'delivered']);
-    const sends = (await conversation.sends(F1)).sends;
-    expect(sends.map(send => send.sendId)).toEqual(['board-reopen-F1-4']);
-  });
-
-  test('nothing is remembered in Board: the dedupe is Conversation’s, so a message it does not hold is sent', async () => {
-    const { conversation, messages } = messagesOver();
-
-    await messages.deliver('f1', 'one', 'board-check-f1-1');
-    await messages.deliver('f1', 'two', 'board-check-f1-2');
-
-    expect((await conversation.sends(F1)).sends.map(send => send.sendId)).toEqual([
-      'board-check-f1-1',
-      'board-check-f1-2',
-    ]);
-  });
-
-  test('a key that is not a usable send id is named by its digest, the same one every time', () => {
-    const long = `board-done-${Array.from({ length: 40 }, (_, index) => `F${index}-9`).join('+')}`;
-    expect(sendIdOf('board-reopen-F1-4')).toBe('board-reopen-F1-4');
-    expect(sendIdOf(long)).toMatch(/^board-[0-9a-f]{48}$/u);
-    expect(sendIdOf(long)).toBe(sendIdOf(long));
-    expect(sendIdOf(`${long}x`)).not.toBe(sendIdOf(long));
-    expect(sendIdOf('has space')).toMatch(/^board-[0-9a-f]{48}$/u);
-  });
-
-  test('a done message whose key names many cards is still one message, however long the key', async () => {
-    const { conversation, messages } = messagesOver();
-    const key = `board-done-${Array.from({ length: 40 }, (_, index) => `F${index}-9`).join('+')}`;
-
-    await messages.deliver('f1', 'all done', key);
-    await messages.deliver('f1', 'all done', key);
-
-    expect((await conversation.sends(F1)).sends).toHaveLength(1);
-  });
-});
 
 const events: readonly TranscriptEvent[] = [
   { kind: 'message', role: 'user', text: 'open the PR', ...stamp },
@@ -139,21 +93,6 @@ describe('Board reads the tool calls of a turn through Conversation’s transcri
     expect(sent.map(each => each.sendId)).toEqual([boardCheckSendId('f1', 1_000)]);
     const tail = await messages.tail('f1', 400);
     expect(tail.kind === 'read' ? mutatingWork(tail.events, 'fy') : []).toEqual(['git commit', 'gh pr create']);
-  });
-
-  test('the gate check sees a ferret’s own raising of an ask in its tool calls', async () => {
-    const { conversation, messages } = messagesOver();
-    conversation.setEvents(F1, [
-      { kind: 'message', role: 'user', text: 'go', ...stamp },
-      {
-        kind: 'tool-call',
-        role: 'assistant',
-        ...stamp,
-        call: { id: 't2', name: 'mcp__ferretry__terminal_ask_owner', input: {} },
-      },
-    ]);
-    const tail = await messages.tail('f1', 400);
-    expect(tail.kind === 'read' && tail.events.some(raisesAsk)).toBe(true);
   });
 
   test('a ferret with no transcript Conversation can prove is its own is unresolved, and with Conversation off too', async () => {
@@ -271,27 +210,24 @@ describe('J-0091 Board hands its cards to Conversation’s work search through s
   });
 
   test('J-0091 a card’s searchable fields are the text the owner reads on it, and only those', () => {
-    const work = taskWork(
-      {
-        id: 'F7',
-        projectId: 'p1',
-        laneId: 'doing',
-        owner: 'f1',
-        title: 'Badge',
-        summary: 'green',
-        ask: { text: 'make it green', source: 'owner' },
-        clarifications: [{ text: 'not lime' }],
-        premise: '',
-        context: 'ctx',
-        brief: 'plan',
-        howToTest: 'look',
-        progress: { now: 'painting', doneSoFar: '', next: 'ship' },
-        dropped: null,
-        createdAt: AT,
-        history: [{ type: 'note', text: 'a note', at: AT }],
-      } as never,
-      undefined,
-    );
+    const work = taskWork({
+      id: 'F7',
+      projectId: 'p1',
+      laneId: 'doing',
+      owner: 'f1',
+      title: 'Badge',
+      summary: 'green',
+      ask: { text: 'make it green', source: 'owner' },
+      clarifications: [{ text: 'not lime' }],
+      premise: '',
+      context: 'ctx',
+      brief: 'plan',
+      howToTest: 'look',
+      progress: { now: 'painting', doneSoFar: '', next: 'ship' },
+      dropped: null,
+      createdAt: AT,
+      history: [{ type: 'note', text: 'a note', at: AT }],
+    } as never);
     expect(work.fields).toEqual([
       ['id', 'F7'],
       ['title', 'Badge'],
@@ -304,12 +240,10 @@ describe('J-0091 Board hands its cards to Conversation’s work search through s
       ['progress', 'painting\nship'],
       ['note', 'a note'],
     ]);
-    expect(work.identity).toMatchObject({ standing: 'doing', state: 'open', project: 'p1', ferret: 'f1' });
+    expect(work.identity).toMatchObject({ standing: 'Doing', state: 'open', project: 'p1', ferret: 'f1' });
   });
 
   test('J-0091 a source over an empty board lists nothing', async () => {
-    expect(await new BoardWorkSource({ snapshot: async () => ({ cards: [], laneSets: new Map() }) }).list()).toEqual(
-      [],
-    );
+    expect(await new BoardWorkSource({ snapshot: async () => ({ cards: [] }) }).list()).toEqual([]);
   });
 });

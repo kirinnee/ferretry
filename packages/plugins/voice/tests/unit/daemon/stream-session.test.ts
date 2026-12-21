@@ -717,23 +717,23 @@ describe('the voice stream: malformed is fatal', () => {
     expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
   });
 
-  test('with no stall the bound is the slack: the 126th unit at once trips, and real-time cadence before it earns only what time passed', async () => {
+  test('with no stall the bound is the slack: the 151st unit at once trips, and real-time cadence before it earns only what time passed', async () => {
     const r = await rig();
     r.start(test_);
     const unit = uplink('clean');
-    for (let index = 0; index < 125; index += 1) r.stream.fromClient(unit);
+    for (let index = 0; index < 150; index += 1) r.stream.fromClient(unit);
     expect(r.closes).toEqual([]);
     r.stream.fromClient(unit);
     expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
 
-    // 50 units at the real-time cadence earn 49 intervals: 49 + the 125 slack is 174 units in all, so 124 more at once pass and the 125th trips.
+    // 50 units at the real-time cadence earn 49 intervals: 49 + the 150 slack is 199 units in all, so 149 more at once pass and the 150th trips.
     const steady = await rig();
     steady.start(test_);
     for (let index = 0; index < 50; index += 1) {
       await steady.clock.advance(40);
       steady.stream.fromClient(unit);
     }
-    for (let index = 0; index < 124; index += 1) steady.stream.fromClient(unit);
+    for (let index = 0; index < 149; index += 1) steady.stream.fromClient(unit);
     expect(steady.closes).toEqual([]);
     steady.stream.fromClient(unit);
     expect(steady.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
@@ -789,7 +789,7 @@ describe('the voice stream: malformed is fatal', () => {
     expect(sentFor).toBeLessThanOrEqual(10_000);
   });
 
-  test('the rule is one line: units received never pass the units real time sent plus 5 s of slack (review 4015, round 2)', async () => {
+  test('the rule is one line: units received never pass the units real time sent plus 6 s of slack (review 4015, rounds 2 and 6)', async () => {
     const unit = uplink('clean');
     // The reviewer's trickle: an honest 40 ms source delivered one packet per 440 ms, caught up at 7 s and again at 11.8 s. The longest
     // gap is 4.8 s and the source never got ahead of real time, so it is admitted for ever.
@@ -815,9 +815,9 @@ describe('the voice stream: malformed is fatal', () => {
     }
     expect(trickle.closes).toEqual([]);
 
-    // A steady 1.2x source (a unit every 33.3 ms) runs out of slack in about 25 s; twice real time in about 5 s.
+    // A steady 1.2x source (a unit every 33.3 ms) runs out of slack in about 30 s; twice real time in about 6 s.
     for (const [every, within] of [
-      [100 / 3, 30_000],
+      [100 / 3, 35_000],
       [20, 7_000],
     ] as const) {
       const r = await rig();
@@ -830,6 +830,22 @@ describe('the voice stream: malformed is fatal', () => {
       expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
       expect(streamMs).toBeLessThanOrEqual(within);
     }
+  });
+
+  test('the pre-roll a barge-in releases is not counted against real time, however often (review 4015, round 3)', async () => {
+    const r = await rig();
+    r.start(test_);
+    const live = uplink('clean');
+    const released = uplink('clean', { preRoll: true });
+    // Nine barge-ins, 20 s apart: real time, plus 15 kept units on top at each one. Unmarked, the ninth closed the call.
+    for (let barge = 0; barge < 20; barge += 1) {
+      for (let index = 0; index < 500; index += 1) {
+        await r.clock.advance(40);
+        r.stream.fromClient(live);
+      }
+      for (let index = 0; index < 15; index += 1) r.stream.fromClient(released);
+    }
+    expect(r.closes).toEqual([]);
   });
 
   test('a tunnel that delivers in bursts but averages real time is never closed (owner call 2026-12-20: 1008 twice in 3 min)', async () => {

@@ -319,7 +319,9 @@ new download), and the backups of an uncommitted activation are never discarded.
 the journal becomes **restored**: the old files are back, but the running daemon may still be the new one. Under the same lock, recovery
 uses the original daemon's running state and state-home path, durably recorded before activation can stop anything. If it was running,
 recovery starts or restarts that home's daemon through the normal lifecycle and checks it reports the restored version before clearing
-the journal or looking up a release. If it was stopped, recovery leaves it stopped. A failure leaves `restored` for the next invocation.
+the journal or looking up a release. If it was stopped, recovery leaves it stopped, **unless** a daemon is running that reports another version than the restored one: the owner started it
+from the build that never proved itself, so recovery restarts it on the restored set and says so. A failure leaves `restored` for the next invocation and
+says how to get out for the journal's recorded home (`FY_HOME=<that home> fy daemon logs`, then `FY_HOME=<that home> fy daemon restart` until it reports the restored version), then run `fy update` again; that retry finishes once the recorded home already reports the restored version and restarts nothing.
 Recovery restores a previously running daemon even if the owner deliberately stopped it after the crash: the journal preserves the
 state before the interrupted update, and cannot distinguish a later owner stop from that interruption; the command says so before starting it.
 Journals from earlier builds of this change without that field retain the health-probe behavior: restart only if a daemon answers now.

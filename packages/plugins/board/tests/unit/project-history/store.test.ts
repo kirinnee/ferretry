@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
 import { projectHistorySql, readProjectHistory } from '../../../daemon/adapters/store/project-history.ts';
-import { PROJECT_ID, created, moved, row } from './fixtures.ts';
+import { PROJECT_ID, created, noted, row } from './fixtures.ts';
 
 type Page = Parameters<typeof readProjectHistory>[0];
 
@@ -62,11 +62,11 @@ describe('the statements of the history', () => {
 
 describe('reading a page', () => {
   test('answers the entries it was asked for, each event parsed, and says nothing is older when the page was short', async () => {
-    const { db, asked } = dbOf(rows(row('F2', 2, AT, moved(2, AT, 'todo', 'doing')), row('F1', 1, AT)));
+    const { db, asked } = dbOf(rows(row('F2', 2, AT, noted(2, AT, 'a note')), row('F1', 1, AT)));
     const page = await readProjectHistory(db, {}, undefined, 5);
     expect(page.more).toBe(false);
     expect(page.entries.map(each => [each.task, each.seq, each.event.type, each.title])).toEqual([
-      ['F2', 2, 'moved', 'title of F2'],
+      ['F2', 2, 'note', 'title of F2'],
       ['F1', 1, 'created', 'title of F1'],
     ]);
     // It asks for one more than the page holds, to know whether an older one waits.

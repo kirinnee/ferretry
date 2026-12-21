@@ -41,6 +41,7 @@ import {
   type HarnessKey,
   LimitsConfigFile,
   FerretLaunchBasisFiles,
+  FerretLaunchRecordFiles,
   LAUNCH_ROOTS_KEY,
   LaunchRoots,
   Logins,
@@ -123,6 +124,7 @@ import { LastSnapshotCapture } from './lib/session/snapshot/capture.ts';
 import { LastSnapshotReading } from './lib/session/snapshot/read.ts';
 import { HarnessTranscript } from './adapters/session/live/harness-transcript.ts';
 import { outdatedReasons } from './lib/ferrets/launch-basis.ts';
+import { LAUNCH_INSTRUCTION_FILES } from './lib/ferrets/launch-record.ts';
 import { lifecycleStatus, withLifecycleStatus } from './lib/ferrets/session-document.ts';
 import features from './generated/features.ts';
 import { callerFerret, NOT_OWN_FERRET_CODE } from './features/caller.ts';
@@ -194,7 +196,12 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     return found === 'unavailable' ? undefined : found;
   };
   const harnessOf = (key: HarnessKey) => harnessFrom(hooks, key);
-  const tails = wireTails({ kernel, registry, harnessOf });
+  const tails = wireTails({
+    kernel,
+    registry,
+    harnessOf,
+    processIdentityOf: async ferret => await late.processIdentity?.(ferret),
+  });
   // Sync answers fail closed until records load. A roster missing any record or details file is not whole.
   // `hydrated` answers immediately: never clear a ferret's state on the strength of an incomplete roster.
   let hydrated = false;
@@ -597,6 +604,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // the moves. Assigned when the features register, read only when a call is made.
   const late: LateBindings = {};
   late.tailLook = tails.look;
+  late.processIdentity = async ferret => await (await service.harness(ferret))?.processIdentity?.();
   const lateOf = <T>(held: T | undefined, feature: string): T => {
     if (held === undefined) throw new Error(`ferrets: the ${feature} feature is not registered`);
     return held;
@@ -643,6 +651,24 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       forget: async ferret => await kernel.state.remove(FerretLaunchBasisFiles, ferret),
     },
     harnessVersion: async (key, options) => await harnessVersionOf(key, options),
+    // What a launch loaded, as names and sizes (the Context view's fixed load); the instruction files are sized through the
+    // ferret's own fenced `work` root, so a path out of it answers nothing.
+    launchRecord: {
+      write: async (ferret, record) => await kernel.state.write(FerretLaunchRecordFiles, record, ferret),
+      forget: async ferret => await kernel.state.remove(FerretLaunchRecordFiles, ferret),
+      files: async ferret => {
+        const root = kernel.roots.root('work', { ferret });
+        const found = await Promise.all(
+          LAUNCH_INSTRUCTION_FILES.map(async name => {
+            const checked = root.resolve(name);
+            if (!checked.ok) return undefined;
+            const text = await root.readText(checked.value, 4 * 1024 * 1024).catch(() => undefined);
+            return text === undefined ? undefined : { name, bytes: Buffer.byteLength(text, 'utf8') };
+          }),
+        );
+        return found.filter(file => file !== undefined);
+      },
+    },
     ready,
     // Every start asks it (secure-browser.ts), so no caller of `FerretsApi.start` can skip a project's secure default.
     projectSecureBrowser: async folder => await projectSecureBrowser(folder),
@@ -1220,6 +1246,10 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         // What the features add to the port (a read each owns, `lastAutoResume` among them).
         ...forkPortFor(needer.id, worktreePortFor(needer.id, relocationPortFor(needer.id, served.port))),
         displayModel: displayModelOf,
+        launchRecord: async ferret => {
+          const read = await kernel.state.read(FerretLaunchRecordFiles, ferret);
+          return read.ok ? read.value : undefined;
+        },
         // One folder of a ferret's tree for the composer's `@` menu, through the file browser's own service and fence.
         listFolder: folderLister({
           folderOf: id => registry.get(id)?.folder,

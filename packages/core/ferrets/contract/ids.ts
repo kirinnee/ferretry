@@ -172,6 +172,10 @@ export const FerretRecordSchema = z.strictObject({
   state: FerretStateSchema,
   /** The harness's own conversation id, for `resume`. */
   harnessConversation: z.string().min(1).max(256).optional(),
+  /** The daemon's fork receipt, bound to its conversation. Never accepted from a start request or a transcript record. */
+  spendFrom: z
+    .strictObject({ conversation: z.string().min(1).max(256), offset: z.number().int().nonnegative() })
+    .optional(),
   /** The runner's handle while it runs (Terminals: the tmux pane id), for `attach` (spine D15). */
   handle: z.string().min(1).max(256).optional(),
   createdAt: InstantSchema,
@@ -293,6 +297,12 @@ export const hasLocalFolder = <T extends { readonly folder?: string | undefined 
  * without its launch-time `baseline`.
  */
 export const FerretSummarySchema = FerretRecordSchema.omit({ format: true, handle: true }).extend({
+  /**
+   * Present (`true`) only when no callsign and no title could be made into a name, so `name` is the ferret's own id (cut to
+   * the 64 characters a name may hold). A reader that speaks of the ferret to a person says it has no name, never that id or
+   * a piece of it; comparing `name` with `id` cannot tell, because a long id is cut.
+   */
+  unnamed: z.literal(true).optional(),
   /** Permanent read-only source stub, derived from a separate fence; the original record is kept untouched. */
   movedTo: z
     .strictObject({ daemonId: z.string().min(1), ferretId: z.string().min(1), machine: z.string().min(1) })
@@ -316,6 +326,11 @@ export const FerretSummarySchema = FerretRecordSchema.omit({ format: true, handl
    * Never on the list, which does not open the document.
    */
   observedModel: z.string().min(1).optional(),
+  /**
+   * When the harness last NAMED a model (the same one again included), as the same read serves it: the marker that proves a
+   * model report is newer than a choice. Not `observedModelAt`, which also moves for an effort or fast-mode record.
+   */
+  observedModelEvidenceAt: InstantSchema.optional(),
   /** The startup reasoning choice it was launched with (opaque: the runtime validated it). */
   effort: z.string().min(1).optional(),
   /** Whether it was launched in the harness's fast mode. */

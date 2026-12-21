@@ -20,6 +20,7 @@ import {
   launchOptions,
   movedLaunchOptions,
 } from './launch-options.ts';
+import { launchRecordOf, type LaunchFileSize } from './launch-record.ts';
 import { collectLaunchParts, harnessProgram, prepareLaunchHome, type PreparedLaunch } from './launch-preparation.ts';
 import { launchCredentials } from './launch-credentials.ts';
 import type { FerretsCore } from './core.ts';
@@ -107,6 +108,7 @@ import type {
   SitrepLineSource,
   StartDecideInput,
   StartFailure,
+  LaunchRecord,
   StartOptions,
   StartRequest,
 } from '../../../contract/index.ts';
@@ -336,6 +338,17 @@ export interface FerretsPorts {
    * minute the daemon holds an answer for and replaces it: a launch records what it really ran on.
    */
   harnessVersion?(harness: HarnessKey, options?: { readonly fresh?: boolean }): Promise<string | undefined>;
+  /**
+   * Where a launch records WHAT IT LOADED (instruction sections, MCP servers, skills, instruction files, the brief) as names
+   * and sizes, once the pane has started (`launch-record.json`). Unbound, or a write that fails: none is kept, and a failed
+   * write `forget`s the previous launch's, so a reader never shows what an earlier launch loaded.
+   */
+  launchRecord?: {
+    write(ferret: FerretId, record: LaunchRecord): Promise<void>;
+    forget(ferret: FerretId): Promise<void>;
+    /** The size of each instruction file the work folder holds (`LAUNCH_INSTRUCTION_FILES`); a missing file is absent. */
+    files(ferret: FerretId): Promise<readonly LaunchFileSize[]>;
+  };
   /** Where every start, stop and revive writes its cause FIRST, and "your stop sticks" is asked (unbound in a unit fixture only). */
   causes?: CauseLedger;
   /** `limits.yaml` as it is now (the kernel's config port), read fresh for every agent-control answer. */
@@ -1187,6 +1200,11 @@ export class FerretsService
             folder: folder.value,
             state: 'starting',
             ...(request.harnessConversation === undefined ? {} : { harnessConversation: request.harnessConversation }),
+            ...(admission.conversationInPool !== true ||
+            request.harnessConversation === undefined ||
+            admission.spendFromOffset === undefined
+              ? {}
+              : { spendFrom: { conversation: request.harnessConversation, offset: admission.spendFromOffset } }),
             createdAt: at,
             stateAt: at,
           };
@@ -2453,6 +2471,10 @@ export class FerretsService
     const guards = this.guards();
     const claimed = await beforePane(guards, { record, conversation: resumable });
     if (!claimed.ok) return err(claimed.error);
+    // The launch boundary is taken BEFORE the harness starts: a resumed ferret may call a tool the moment it is up, and
+    // the Context view counts only calls at or after this instant as this launch's. Stamped after the start, it would
+    // place such a call in the previous launch and report a tool this launch used as "never used".
+    const launchedAt = this.ports.now();
     let started: Awaited<ReturnType<Harness['start']>>;
     try {
       started =
@@ -2510,6 +2532,22 @@ export class FerretsService
             });
           });
     }
+    // What it LOADED, as names and sizes: the Context view's fixed load. Never a text, never a configuration value.
+    const loaded = this.ports.launchRecord;
+    if (loaded !== undefined)
+      await (async () => {
+        const files = await loaded.files(record.id).catch(() => []);
+        await loaded.write(
+          record.id,
+          launchRecordOf({
+            at: launchedAt,
+            instructions: spec.instructions,
+            parts: spec.parts,
+            files,
+            prompt: spec.prompt,
+          }),
+        );
+      })().catch(async () => await loaded.forget(record.id).catch(() => undefined));
     // A new conversation in place of a missing one: the old conversation id and the transcript it pointed at are no
     // longer this ferret's, so neither is kept (a later resume would name the missing one again).
     const { harnessConversation: _missing, transcript: _gone, ...unbound } = record;

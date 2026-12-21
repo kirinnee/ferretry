@@ -120,7 +120,55 @@ describe('ferretSummaryOfSessionView names and conversation', () => {
 
     // Assert
     should(summary.name).equal('s1');
+    should(summary.unnamed).equal(true);
     should(FerretSummarySchema.safeParse(summary).success).be.true();
+  });
+
+  it.each([
+    ['64', 64],
+    ['65', 65],
+    ['128', 128],
+  ])(
+    'should say a %s-character id is the name, cut to 64, so a reader never takes a piece of it for a name',
+    (_label, length) => {
+      // Arrange
+      const id = `a${'b'.repeat(length - 1)}`;
+      const view = sessionView(id, { teammate: '###', name: '!!!' });
+
+      // Act
+      const summary = ferretSummaryOfSessionView(view);
+
+      // Assert
+      should(summary.name).equal(id.slice(0, 64));
+      should(summary.unnamed).equal(true);
+      should(FerretSummarySchema.parse(summary)).deepEqual(summary);
+    },
+  );
+
+  it('should say a title with no Latin letters is no name (it has none to make one of)', () => {
+    // Arrange
+    const view = sessionView('s1', { teammate: '###', name: '修复对话框' });
+
+    // Act
+    const summary = ferretSummaryOfSessionView(view);
+
+    // Assert
+    should(summary.name).equal('s1');
+    should(summary.unnamed).equal(true);
+  });
+
+  it('should NOT say unnamed when the callsign or the title makes a name', () => {
+    // Arrange
+    const callsign = sessionView('s1', { teammate: 'Fable', name: '!!!' });
+    const title = sessionView('s2', { teammate: '###', name: 'Wire Subsystems' });
+
+    // Act
+    const answers = [ferretSummaryOfSessionView(callsign), ferretSummaryOfSessionView(title)];
+
+    // Assert
+    should(answers[0]).not.have.property('unnamed');
+    should(answers[1]).not.have.property('unnamed');
+    should(answers[1]?.name).equal('Wire Subsystems');
   });
 
   it('should carry the conversation the harness named for the session', () => {

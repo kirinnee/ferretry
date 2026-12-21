@@ -31,6 +31,7 @@ import { LEAD_IN, SECOND } from './samples.ts';
 import { StopSeen } from './stop-seen.ts';
 import { TapCut } from './tap-cut.ts';
 import { bareStopFields, stopInOtherTurn, stopIsCallers } from './stop-verdict.ts';
+import { SpotStops } from './spotter-proof.ts';
 
 /**
  * THE SPEAKER LOCK OF ONE STREAM (owner order 2026-12-15), for `session.ts`: the lock, the embed queue and the open turn's windows;
@@ -106,8 +107,8 @@ export class SpeakerGate {
   private heardAtMs = 0;
   /** The stop words of the turn that is ending, by the engine's own word times (none when it gave none: WebAssembly, Google). */
   private timedStops: readonly StopSpan[] = [];
-  /** A stop only the spotter heard, placed in the open turn's audio: a window of the caller must cover it to vouch. */
-  private spot: StopSpan | undefined;
+  /** Every stop only the spotter heard, placed in the open turn's audio: a window of the caller must cover one to vouch, and hold one whole to stop the work. */
+  private readonly spots = new SpotStops();
   /** The caller's vouched stop word inside another voice's open turn, seen in `tie`: the work stops then (once), kept turn or not. */
   private readonly seen = new StopSeen();
   /** What `mine` made of the turn that is ending, for `judge`. Absent when the embedder failed on it. */
@@ -197,7 +198,7 @@ export class SpeakerGate {
     this.stops = [];
     this.stopsHeard = 0;
     this.timedStops = [];
-    this.spot = undefined;
+    this.spots.clear();
     this.seen.words = '';
     this.heardAtMs = 0;
     this.audio.clear();
@@ -241,7 +242,7 @@ export class SpeakerGate {
    * the TV's own "no" or "wait" is never taken for hers. Never taken back inside the turn (the page cannot un-cut); the WORK is `judge`'s.
    */
   private tie(): void {
-    const stops = this.spot === undefined ? this.stops : [...this.stops, this.spot];
+    const stops = [...this.stops, ...this.spots.all];
     if (this.verdict?.turn === this.turn && this.verdict.verdict === 'other' && tiedToCaller(this.windows, stops))
       this.verdict = { turn: this.turn, verdict: 'me' };
     const locked = this.reports && this.lock?.state === 'locked';
@@ -279,9 +280,9 @@ export class SpeakerGate {
   /** A stop only the spotter heard, over `span` (ms from the turn's onset; `null`: unplaced): whether a window of the caller covers it. The turn's verdict ties to it too. */
   spotted(span: { readonly startMs: number; readonly endMs: number } | null): boolean {
     if (span === null || this.mode !== 'active') return false;
-    this.spot = { startMs: span.startMs + this.leadMs, endMs: span.endMs + this.leadMs, text: '' };
+    this.spots.add(span, this.leadMs);
     this.tie();
-    return tiedToCaller(this.windows, [this.spot]);
+    return tiedToCaller(this.windows, this.spots.latest);
   }
 
   /** The open turn is given up (it failed). */
@@ -470,19 +471,13 @@ export class SpeakerGate {
     return code;
   }
 
-  /**
-   * Nothing followed a held short turn in time (or a bare stop came): it is dropped as it would have been, visible and claimable with
-   * "That was me" under `turn`, with `words` (the held ones, joined). Nothing held: nothing happens.
-   */
+  /** Nothing followed a held short turn in time (or a bare stop came): it is dropped, visible and claimable under `turn` with `words`. Nothing held: nothing happens. */
   expireHold(turn: number, words: string): void {
     const held = this.short.take();
     if (held !== undefined) this.dropped.keep(turn, words, held.embeds);
   }
 
-  /**
-   * "That was me" for `turn`: what a claim finds (`DroppedTurns`; only the lock's last few dropped turns). Nothing found and a repeat
-   * of a sent claim are answered here (the snapshot says so); only a first claim is for the caller to send.
-   */
+  /** "That was me" for `turn` (`DroppedTurns`): nothing found and a repeat of a sent claim are answered here; only a first claim is for the caller to send. */
   claim(turn: number): Claim {
     const found = this.dropped.claim(turn);
     if (found.kind === 'expired') this.claims.add({ turn, outcome: 'dropped', code: SPEAKER_CLAIM_CODES.expired });
@@ -513,7 +508,10 @@ export class SpeakerGate {
       this.logStop('relearn', -1, false);
       return false;
     }
-    if (spot !== undefined && this.locked) return this.spotted(spot); // a spotter-only stop: no window over its time, no vouch
+    if (spot !== undefined && this.locked) {
+      this.spotted(spot); // a spotter-only stop cuts the audio on a brush; the WORK needs ANY spotted stop of the turn held whole (`spotter-proof.ts`)
+      return this.spots.stopsWork(this.windows);
+    }
     if (this.mode !== 'active' || this.lock?.state !== 'locked' || this.reading === undefined) return true;
     const best = this.windows.reduce((top, window) => Math.max(top, window.score), -1);
     const callers = stopIsCallers('unsure', best);
@@ -533,13 +531,12 @@ export class SpeakerGate {
     // The voiceprint is gone: the machine says to give it a sentence (the page shows it, and speaks it when the voice is the phone's).
     const relearn = applied && frame.answer === 'me';
     if (relearn) {
-      this.short.clear(); // a short turn held against the print just thrown away joins nothing said after
       this.tap.mark(this.current !== undefined, buffer.length); // the audio that has arrived is before the tap
       this.windows = disowned(this.windows); // the open turn's windows were labelled by that print: it is judged again by what follows the tap
       if (this.verdict?.turn === this.turn) this.verdict = { turn: this.turn, verdict: 'other' };
     }
     if (relearn && this.speaks) this.say(SPEAKER_RELEARN_SENTENCE);
-    return relearn; // true: learning again, so the stream drops its held short words too
+    return relearn; // true: learning again, so the stream drops its held short words too (`expireHold` keeps them for "That was me" and clears the evidence: they join nothing said after)
   }
 
   /** `snapshot` as the key of a snapshot: nothing for a stream whose page did not ask for it. */

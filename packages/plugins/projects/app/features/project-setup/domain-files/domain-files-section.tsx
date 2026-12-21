@@ -57,6 +57,8 @@ function useReading(
   id: DomainFileId,
   projectId: string,
   load: (client: ProjectsClient, projectId: string) => Promise<Summary>,
+  /** Bumped by the screen when a write to the files it shows settled (copied settings applied): the panel reads again, no remount. */
+  reloadKey: number,
 ): Reading {
   const key = `${id}\u0000${projectId}`;
   const [reading, setReading] = useState<Reading>(() => {
@@ -65,6 +67,7 @@ function useReading(
   });
   const latest = useRef(load);
   latest.current = load;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `reloadKey` is not read here; a new one is the screen saying the files changed, so read again
   useEffect(() => {
     let stale = false;
     const held = rememberedFor(client, key);
@@ -92,7 +95,7 @@ function useReading(
     return () => {
       stale = true;
     };
-  }, [client, key, projectId]);
+  }, [client, key, projectId, reloadKey]);
   return reading;
 }
 
@@ -161,13 +164,15 @@ function FileOnlyPanel({
   id,
   projectId,
   load,
+  reloadKey,
 }: {
   client: ProjectsClient;
   id: DomainFileId;
   projectId: string;
   load: (client: ProjectsClient, projectId: string) => Promise<Summary>;
+  reloadKey: number;
 }) {
-  const reading = useReading(client, id, projectId, load);
+  const reading = useReading(client, id, projectId, load, reloadKey);
   return (
     <Frame id={id} projectId={projectId}>
       <SummaryLine id={id} reading={reading} />
@@ -185,12 +190,28 @@ const loadTools = async (client: ProjectsClient, projectId: string): Promise<Sum
 const loadPulls = async (client: ProjectsClient, projectId: string): Promise<Summary> =>
   pullsSummary(await readWatchRow(client, projectId));
 
-export function LoopsFilePanel({ client, projectId }: { client: ProjectsClient; projectId: string }) {
-  return <FileOnlyPanel client={client} id="loops" projectId={projectId} load={loadLoops} />;
+export function LoopsFilePanel({
+  client,
+  projectId,
+  reloadKey = 0,
+}: {
+  client: ProjectsClient;
+  projectId: string;
+  reloadKey?: number;
+}) {
+  return <FileOnlyPanel client={client} id="loops" projectId={projectId} load={loadLoops} reloadKey={reloadKey} />;
 }
 
-export function ToolsFilePanel({ client, projectId }: { client: ProjectsClient; projectId: string }) {
-  return <FileOnlyPanel client={client} id="tools" projectId={projectId} load={loadTools} />;
+export function ToolsFilePanel({
+  client,
+  projectId,
+  reloadKey = 0,
+}: {
+  client: ProjectsClient;
+  projectId: string;
+  reloadKey?: number;
+}) {
+  return <FileOnlyPanel client={client} id="tools" projectId={projectId} load={loadTools} reloadKey={reloadKey} />;
 }
 
 const PATCH_WATCH = 'PATCH /v1/pulls/watch/:project';
@@ -202,13 +223,15 @@ export function PullsFilePanel({
   daemon,
   projectId,
   onNavigate,
+  reloadKey = 0,
 }: {
   client: ProjectsClient;
   daemon: string;
   projectId: string;
   onNavigate: (to: string) => void;
+  reloadKey?: number;
 }) {
-  const reading = useReading(client, 'pulls', projectId, loadPulls);
+  const reading = useReading(client, 'pulls', projectId, loadPulls, reloadKey);
   const change = useMayChange(PATCH_WATCH);
   return (
     <Frame id="pulls" projectId={projectId}>
@@ -243,7 +266,7 @@ const loadBoard = async (client: ProjectsClient, projectId: string): Promise<Sum
 
 /** The board switch as a reading only, for a device that may not set it. */
 function BoardReading({ client, projectId, why }: { client: ProjectsClient; projectId: string; why: string }) {
-  const reading = useReading(client, 'board', projectId, loadBoard);
+  const reading = useReading(client, 'board', projectId, loadBoard, 0);
   return (
     <div className="grid gap-xs" data-domain-read-only="board">
       <SummaryLine id="board" reading={reading} />

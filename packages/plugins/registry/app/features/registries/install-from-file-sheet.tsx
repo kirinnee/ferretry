@@ -44,8 +44,12 @@ import {
   INSTALL_BUTTON,
   type InstallRefusal,
   installRefusal,
+  ageLine,
+  DOWNLOAD_NOW_BUTTON,
   installRequest,
   installState,
+  waitLine,
+  WAIT_NOTE,
   LEAVE_UNBOUND,
   NO_AUTO_UPDATE,
   type OpenedRegistryFile,
@@ -315,9 +319,9 @@ function InstallSheetBody({
     [opened, itemId, draft, createClient, connection],
   );
 
-  const install = async (): Promise<void> => {
+  const install = async (beforeWait = false): Promise<void> => {
     if (preview === null) return;
-    const request = installRequest(preview, picks);
+    const request = installRequest(preview, picks, beforeWait);
     if (request === null) return;
     setBusy(true);
     setFailure(null);
@@ -454,7 +458,7 @@ function InstallSheetBody({
           }
           state={state}
           busy={busy}
-          onInstall={() => void install()}
+          onInstall={beforeWait => void install(beforeWait)}
         />
       )}
     </RegistrySheet>
@@ -764,13 +768,17 @@ export function Confirm({
   readonly onPick: (placeholder: string, choice: string | null | undefined) => void;
   readonly state: ReturnType<typeof installState>;
   readonly busy: boolean;
-  readonly onInstall: () => void;
+  /** `beforeWait` is true for Download now: the same confirm, on an item that still waits. */
+  readonly onInstall: (beforeWait?: boolean) => void;
   readonly label?: string;
   readonly busyLabel?: string;
   readonly beforeInstall?: ReactNode;
   readonly showExpiry?: boolean;
 }) {
   const names = bindableSecretNames(secrets ?? null);
+  const now = Date.now();
+  const age = ageLine(preview, now);
+  const wait = waitLine(preview, now);
   return (
     <section className="flex min-w-0 flex-col gap-sm" aria-label="Confirm" data-registry-confirm="">
       <WarningList warnings={preview.warnings.filter(warning => warning.code !== 'first-publisher')} />
@@ -804,6 +812,14 @@ export function Confirm({
             {preview.provenance.source === 'link' ? 'First time you install from this signer.' : FIRST_INSTALL_NOTE}
           </p>
         ) : null}
+        <Fact label="Age">
+          <span
+            className={age.fresh ? 'font-semibold text-warn' : undefined}
+            data-registry-age={age.fresh ? 'new' : 'old'}
+          >
+            {age.text}
+          </span>
+        </Fact>
         <Fact label="Into">{preview.destination}</Fact>
         <Fact label="Version">
           {preview.provenance.name} ·{' '}
@@ -851,17 +867,38 @@ export function Confirm({
         </p>
       )}
       {beforeInstall}
-      <Button
-        type="button"
-        variant="primary"
-        busy={busy}
-        busyLabel={busyLabel}
-        disabled={!state.enabled}
-        onClick={onInstall}
-        data-registry-install=""
-      >
-        {label}
-      </Button>
+      {wait === null ? (
+        <Button
+          type="button"
+          variant="primary"
+          busy={busy}
+          busyLabel={busyLabel}
+          disabled={!state.enabled}
+          onClick={() => onInstall()}
+          data-registry-install=""
+        >
+          {label}
+        </Button>
+      ) : (
+        <>
+          <p className="m-0 text-cell text-muted" data-registry-wait-note="">
+            {WAIT_NOTE}
+          </p>
+          <Button type="button" variant="primary" disabled data-registry-install="" data-registry-waiting="">
+            {wait}
+          </Button>
+          <Button
+            type="button"
+            busy={busy}
+            busyLabel={busyLabel}
+            disabled={!state.enabled}
+            onClick={() => onInstall(true)}
+            data-registry-download-now=""
+          >
+            {DOWNLOAD_NOW_BUTTON}
+          </Button>
+        </>
+      )}
     </section>
   );
 }

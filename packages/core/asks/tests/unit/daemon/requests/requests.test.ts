@@ -189,6 +189,61 @@ describe('one per problem', () => {
     expect(await sentence(r.requests.raise('warden', { ...input, title: 'Other' }, meta))).toContain('already used');
   });
 
+  test('a retry of a create, a join or a raise answers from its stamp after the expiry it named has passed', async () => {
+    const raised = await raise({ key: 'k-replay' });
+    const topic = (await agenda(raised.id)).topic as string;
+    const expiry = r.iso(minutes(1));
+    const body = (key: string) =>
+      ({
+        agenda: { title: 'T', topic, premise: 'P', whereWeAre: 'W', rounds: [CHOICE] },
+        request: {
+          place: 'request',
+          expiresAt: expiry,
+          default: 'deny',
+          problemKey: key,
+          yes: ['allow'],
+        },
+      }) as never;
+    const raiseAgain = (waiting: string) =>
+      ({
+        title: 'T',
+        premise: 'P',
+        round: CHOICE,
+        request: { expiresAt: expiry, default: 'deny', problemKey: 'k-replay-raise', yes: ['allow'] },
+        waiting,
+      }) as RequestRaiseInput;
+    const made = await r.requests.create('warden', body('k-replay-create'), { requestId: 'rp-create' });
+    const joined = await r.requests.create('warden', body('k-replay-create'), { requestId: 'rp-join' });
+    expect(joined).toMatchObject({ id: (made as { id: string }).id, joined: true });
+    const withTopic = await r.requests.raise(
+      'warden',
+      { ...raiseAgain('f-1'), topic },
+      { requestId: 'rp-raise-topic' },
+    );
+    const bare = await r.requests.raise('warden', raiseAgain('f-2'), { requestId: 'rp-raise' });
+    r.at += minutes(2);
+    try {
+      expect(await r.requests.create('warden', body('k-replay-create'), { requestId: 'rp-create' })).toEqual(made);
+      expect(await r.requests.create('warden', body('k-replay-create'), { requestId: 'rp-join' })).toEqual(joined);
+      expect(
+        await r.requests.raise('warden', { ...raiseAgain('f-1'), topic }, { requestId: 'rp-raise-topic' }),
+      ).toEqual(withTopic);
+      expect(await r.requests.raise('warden', raiseAgain('f-2'), { requestId: 'rp-raise' })).toEqual(bare);
+      // the stamp answers only the same words: another body under the same id is still refused, and a NEW raise still meets the expiry rule
+      expect(await sentence(r.requests.create('warden', body('k-other'), { requestId: 'rp-create' }))).toContain(
+        'already used',
+      );
+      expect(await sentence(r.requests.create('warden', body('k-replay-new'), { requestId: 'rp-new' }))).toContain(
+        'expires in the future',
+      );
+      expect(await sentence(r.requests.raise('warden', raiseAgain('f-3'), { requestId: 'rp-raise-new' }))).toContain(
+        'expires in the future',
+      );
+    } finally {
+      r.at -= minutes(2);
+    }
+  });
+
   test('a yes covers a late joiner only until the Request expires', async () => {
     const first = await raise({ key: 'k-late' });
     const yes = await r.send('POST', `/v1/agendas/${first.id}/answer`, human, {
@@ -528,7 +583,7 @@ describe('what a race or a retry leaves alone', () => {
       title: 'T',
       premise: 'P',
       round: CHOICE,
-      request: { expiresAt: r.iso(minutes(10)), default: 'deny' as const, problemKey: 'k-race-join' },
+      request: { expiresAt: r.iso(minutes(10)), default: 'deny' as const, problemKey: 'k-race-join', yes: ['allow'] },
     };
     expect(await sentence(service.raise('warden', { ...input, waiting: 'f-x' }, { requestId: rid() }))).toContain(
       'changed while you joined',
@@ -552,103 +607,173 @@ describe('what a race or a retry leaves alone', () => {
     );
   });
 
-  describe('an end that races the owner answer never says ended while a yes still covers the next raise', () => {
-    /** An end whose close finds the owner's answer already in: the answer lands after the end read the Request open, before its close decides. */
-    const endRacingAnAnswer = (id: string, etag: string) => {
+  describe('an end decides its outcome once, in the ask queue, on the state it finds there', () => {
+    const NEVER = { expiresAt: 'never', default: 'wait-for-reset', cause: 'disk-full' } as const;
+    /** An end whose turn in the ask's queue comes after `before` ran: what lands between its first read and its turn. */
+    const endAfter = (before: () => Promise<unknown>) => {
       const real = r.rig.service();
-      let answered: Promise<unknown> | undefined;
-      const service = new RequestsService({
+      let ran = false;
+      return new RequestsService({
         store: r.rig.store(),
         topics: r.topics,
         asks: {
-          exclusive: (ref, run) => real.exclusive(ref, run),
-          settleOverdue: ref => real.settleOverdue(ref),
-          close: async (caller, ref, input, meta) => {
-            answered ??= r.send('POST', `/v1/agendas/${id}/answer`, human, {
-              etag,
-              reply: { type: 'choice', choice: 'allow' },
-            });
-            await answered;
-            return await real.close(caller, ref, input, meta);
+          exclusive: async (ref, run) => {
+            if (!ran) {
+              ran = true;
+              await before();
+            }
+            return await real.exclusive(ref, run);
           },
+          settleOverdue: ref => real.settleOverdue(ref),
         },
         lineage: { isLeadOf: async (lead, ferret) => r.rig.leads.get(ferret) === lead },
         clock: { now: () => r.iso() },
         publish: { changed: () => undefined, answered: () => undefined },
       });
-      return service;
     };
+    const answerIt = async (id: string, etag: string) =>
+      await r.send('POST', `/v1/agendas/${id}/answer`, human, { etag, reply: { type: 'choice', choice: 'allow' } });
 
     test('one end: the answer wins the race, and the end then ends its cover', async () => {
-      const first = await raise({
-        key: 'k-race-end-open',
-        request: { expiresAt: 'never', default: 'wait-for-reset', cause: 'disk-full' },
-      });
-      const service = endRacingAnAnswer(first.id, first.etag);
+      const first = await raise({ key: 'k-race-end-open', request: NEVER });
+      const service = endAfter(async () => void (await answerIt(first.id, first.etag)));
       expect(await service.end('warden', first.id, 'reset', { requestId: rid() })).toEqual({ ended: true });
       expect((await agenda(first.id)).state).toBe('answered');
       // the yes no longer covers, nor does the next raise join it
-      expect(
-        await raise({
-          key: 'k-race-end-open',
-          request: { expiresAt: 'never', default: 'wait-for-reset', cause: 'disk-full' },
-        }),
-      ).toMatchObject({
-        joined: false,
-        covered: false,
-      });
+      expect(await raise({ key: 'k-race-end-open', request: NEVER })).toMatchObject({ joined: false, covered: false });
       expect(await service.end('warden', first.id, 'reset', { requestId: rid() })).toMatchObject({ ended: false });
     });
 
     test('somebody else closing it first is said, not claimed', async () => {
-      const first = await raise({
-        key: 'k-race-end-closed',
-        request: { expiresAt: 'never', default: 'wait-for-reset', cause: 'disk-full' },
-      });
-      const real = r.rig.service();
-      const service = new RequestsService({
-        store: r.rig.store(),
-        topics: r.topics,
-        asks: {
-          exclusive: (ref, run) => real.exclusive(ref, run),
-          settleOverdue: ref => real.settleOverdue(ref),
-          close: async (caller, ref, input, meta) => {
-            await real.close(caller, ref, { reason: 'withdrawn' }, { requestId: rid() });
-            return await real.close(caller, ref, input, meta);
-          },
-        },
-        lineage: { isLeadOf: async () => false },
-        clock: { now: () => r.iso() },
-        publish: { changed: () => undefined, answered: () => undefined },
-      });
+      const first = await raise({ key: 'k-race-end-closed', request: NEVER });
+      const service = endAfter(
+        async () =>
+          void (await r.rig.service().close('warden', first.id, { reason: 'withdrawn' }, { requestId: rid() })),
+      );
       expect(await service.end('warden', first.id, 'reset', { requestId: rid() })).toEqual({
         ended: false,
         reason: expect.stringContaining('already dismissed'),
       });
     });
 
-    test('two ends and the answer: exactly one ends it, the other says it already was', async () => {
-      const first = await raise({
-        key: 'k-race-end-two',
-        request: { expiresAt: 'never', default: 'wait-for-reset', cause: 'disk-full' },
-      });
-      const a = endRacingAnAnswer(first.id, first.etag);
-      const b = endRacingAnAnswer(first.id, first.etag);
+    test('two concurrent ends: one says ended, the other says it already ended and why', async () => {
+      const first = await raise({ key: 'k-race-end-two', request: NEVER });
       const both = await Promise.all([
-        a.end('warden', first.id, 'reset', { requestId: rid() }),
-        b.end('warden', first.id, 'reset', { requestId: rid() }),
+        r.requests.end('warden', first.id, 'reset', { requestId: rid() }),
+        r.requests.end('warden', first.id, 'cleared', { requestId: rid() }),
+      ]);
+      expect(both[0]).toEqual({ ended: true });
+      expect(both[1]).toEqual({ ended: false, reason: expect.stringContaining('already ended (reset)') });
+      expect((await agenda(first.id)).state).toBe('dismissed');
+    });
+
+    test('two concurrent ends of an answered Request: one ends its cover, the other says it already ended', async () => {
+      const first = await raise({ key: 'k-race-end-two-answered', request: NEVER });
+      expect((await answerIt(first.id, first.etag)).status).toBe(200);
+      const both = await Promise.all([
+        r.requests.end('warden', first.id, 'reset', { requestId: rid() }),
+        r.requests.end('warden', first.id, 'cleared', { requestId: rid() }),
       ]);
       expect(both.filter(done => done.ended)).toHaveLength(1);
-      expect(both.find(done => !done.ended)).toMatchObject({ reason: expect.stringContaining('already') });
-      expect(
-        await raise({
-          key: 'k-race-end-two',
-          request: { expiresAt: 'never', default: 'wait-for-reset', cause: 'disk-full' },
-        }),
-      ).toMatchObject({
-        joined: false,
-        covered: false,
+      expect(both.find(done => !done.ended)).toMatchObject({ reason: expect.stringContaining('already ended') });
+    });
+
+    test('an end that races a new agenda round reports what it did: the round reopened it, so the end closed it', async () => {
+      const first = await raise({ key: 'k-race-end-round', request: NEVER });
+      expect((await answerIt(first.id, first.etag)).status).toBe(200);
+      const read = await agenda(first.id);
+      const service = endAfter(async () => {
+        await r.topics.replaceAgenda(
+          'warden',
+          first.id,
+          {
+            etag: read.etag,
+            agenda: {
+              title: read.agenda.title,
+              topic: read.topic,
+              premise: 'P',
+              whereWeAre: 'W',
+              rounds: [CHOICE, CHOICE],
+            },
+          } as never,
+          { requestId: rid() },
+        );
       });
+      expect(await service.end('warden', first.id, 'reset', { requestId: rid() })).toEqual({ ended: true });
+      // it left the owner's stack: ended means ended
+      expect((await agenda(first.id)).state).toBe('dismissed');
+      expect((await r.requests.list()).map(row => row.id)).not.toContain(first.id);
+      expect(await r.requests.push(first.id)).toMatchObject({ push: false, reason: 'ended' });
+    });
+
+    test('a Request that ended cannot be reopened by a new round', async () => {
+      const first = await raise({ key: 'k-race-end-terminal', request: NEVER });
+      expect((await answerIt(first.id, first.etag)).status).toBe(200);
+      expect(await r.requests.end('warden', first.id, 'reset', { requestId: rid() })).toEqual({ ended: true });
+      const read = await agenda(first.id);
+      expect(
+        await sentence(
+          r.topics.replaceAgenda(
+            'warden',
+            first.id,
+            {
+              etag: read.etag,
+              agenda: {
+                title: read.agenda.title,
+                topic: read.topic,
+                premise: 'P',
+                whereWeAre: 'W',
+                rounds: [CHOICE, CHOICE],
+              },
+            } as never,
+            { requestId: rid() },
+          ),
+        ),
+      ).toContain('that Request ended (reset)');
+    });
+  });
+
+  describe('a raise that would be refused as a new Request never joins an existing one', () => {
+    test('a no-expiry choice naming a yes the round does not offer is refused instead of joining', async () => {
+      const first = await raise({
+        key: 'k-join-unfit',
+        request: { expiresAt: 'never', default: 'wait-for-reset', cause: 'disk-full' },
+      });
+      const unfit = {
+        title: 'Disk full',
+        premise: 'P',
+        round: CHOICE,
+        request: {
+          expiresAt: 'never' as const,
+          default: 'wait-for-reset' as const,
+          cause: 'disk-full' as const,
+          problemKey: 'k-join-unfit',
+          yes: ['missing'],
+        },
+      };
+      // as a new Request it is refused (its yes is not an option of the round); the same words must not join
+      expect(await sentence(r.requests.raise('warden', unfit as never, { requestId: rid() }))).toContain(
+        'the yes option missing is not an option',
+      );
+      expect(
+        await sentence(
+          r.requests.create(
+            'warden',
+            {
+              agenda: {
+                title: 'T',
+                topic: (await agenda(first.id)).topic,
+                premise: 'P',
+                whereWeAre: 'W',
+                rounds: [CHOICE],
+              },
+              request: { ...unfit.request, place: 'request' },
+            } as never,
+            { requestId: rid() },
+          ),
+        ),
+      ).toContain('the yes option missing is not an option');
+      expect((await r.requests.list()).find(row => row.id === first.id)?.waiting).toBe(1);
     });
   });
 

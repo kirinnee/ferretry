@@ -27,6 +27,7 @@ import type { BusApi, BusPayload, BusResult, StreamFrom, StreamVersion } from '@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import {
+  RECORD_IDENTITY,
   RecordFieldsSchema,
   type RecordFields,
   type TailRecord,
@@ -110,11 +111,28 @@ export const LookSchema = z.object({
   look: z.string().max(LOOK_TEXT_MAX),
 });
 export type HeadWire = { readonly epoch: number; readonly seq: number };
-export const DetachReplySchema = z.object({
-  head: z.object({ epoch: count, seq: count }).nullable(),
-  unread: z.literal(true).optional(),
-});
+export const DetachReplySchema = z
+  .object({
+    head: z.object({ epoch: count, seq: count }).nullable(),
+    unread: z.literal(true).optional(),
+    /** The file the detach read through its final EOF, as its rows name it (16 lowercase hex): only with a complete read, only when the reader proved it. Never a path. */
+    source: z.string().regex(RECORD_IDENTITY).optional(),
+  })
+  .refine(reply => reply.source === undefined || reply.unread !== true, {
+    message: 'a source goes only with a complete read',
+  });
 export type DetachWire = z.infer<typeof DetachReplySchema>;
+/** A fence: the log head once the transcript was read to its current end (`null`: no row yet). Every row at or below it was written before the fence. */
+export const FenceReplySchema = z.object({
+  head: z.object({ epoch: count, seq: count }).nullable(),
+  /** The file the fence read through its final EOF, as its rows name it (16 lowercase hex); absent when the reader had no proof of which file it was. Never a path. */
+  source: z.string().regex(RECORD_IDENTITY).optional(),
+  /** Names the ATTACHMENT the fence was taken on: every attach (a new file, a new translator, a re-attach) is another one, so two fences with the same value saw one uninterrupted attachment. */
+  attachment: z.string().min(1).max(200),
+  /** The source generation of the followed file: it moves on every change of what the tap follows (a switch at one path A -> B -> A, a file rewritten in place), so two fences with the same value read one uninterrupted file. */
+  generation: count,
+});
+export type FenceWire = z.infer<typeof FenceReplySchema>;
 /** What the live stream carries: a committed record of one ferret, or the news that items were skipped. */
 export type LiveWire = { readonly ferretId: string; readonly record: WireRecord } | { readonly lost: true };
 export const LiveSchema = z.union([
@@ -199,6 +217,12 @@ export interface TailsApi extends BusApi {
     readonly 'tails.detach': {
       readonly request: z.infer<typeof FerretOnlySchema>;
       readonly response: DetachWire;
+      readonly effect: 'none';
+    };
+    /** Read the transcript to its current end and answer the log head: the line between what was written before and after (refused when it could not be read whole). */
+    readonly 'tails.fence': {
+      readonly request: z.infer<typeof FerretOnlySchema>;
+      readonly response: FenceWire;
       readonly effect: 'none';
     };
     readonly 'tails.resume': { readonly request: null; readonly response: ResumeWire; readonly effect: 'none' };

@@ -16,6 +16,7 @@ import {
   UNLOCK_THEN_LINK,
   UNLOCKED_THEN_LINK,
 } from '../../../../app/features/shared/shared-screens-model.ts';
+import type { SharedBrowse } from '../../../../app/features/shared/shared-controller.ts';
 import type { Ticker } from '../../../../app/features/shared/use-clock.ts';
 import { fingerprintHead, type MemberSubscription } from '../../../../app/lib/member-keys.ts';
 import { interact, mount } from '@ferretry/app/testing';
@@ -85,6 +86,21 @@ async function open(handlers: Parameters<typeof fakeMembers>[0], start = '2026-1
   await settle();
   return { ...fake, time, view, shared, homes: () => homes };
 }
+
+/** A browse answer whose one registry lists these skills (the manifest is all the list reads). */
+const browseOf = (names: readonly string[]) =>
+  ({
+    registries: [
+      {
+        registryId: 'cat_x',
+        name: 'Studio',
+        revision: 1,
+        manifest: {
+          items: names.map((name, index) => ({ itemId: `itm_${index}`, kind: 'skill', name })),
+        },
+      },
+    ],
+  }) as unknown as SharedBrowse;
 
 const fresh = { begin: async () => ({ kind: 'new' as const, seed: SEED }) } satisfies Partial<Members>;
 const joined = (): Partial<Members> => ({ join: async () => ({ kind: 'joined', subscription: sub, proved: false }) });
@@ -227,12 +243,23 @@ describe('adding the passkey', () => {
     await view.unmount();
   });
 
-  it('adds the passkey, then unlocks with it and opens Shared with me', async () => {
+  it('says the list appears after joining, before anything is sent, and the honest line', async () => {
+    const { view, calls } = await open({ ...fresh });
+    expect(q('[data-will-install-unavailable]')?.textContent).toContain('The list appears after you join');
+    expect(q('[data-will-install-unavailable] [data-will-install-line]')?.textContent).toBe(
+      'This lists what it installs, not what it does.',
+    );
+    expect(calls).toEqual(['begin']);
+    await view.unmount();
+  });
+
+  it('adds the passkey, unlocks with it, shows the list right after admission, then opens Shared with me', async () => {
     const { view, calls, shared } = await open({
       ...fresh,
       ...joined(),
       addPasskey: async () => okAttempt(undefined),
       unlock: async () => okAttempt('unlocked'),
+      browse: async () => okAttempt(browseOf(['notes', 'weather'])),
     });
     await click(q('[data-join-button]'));
     await click(q('[data-passkey-step="add"]'));
@@ -241,9 +268,84 @@ describe('adding the passkey', () => {
     expect(q('[data-passkey-step="unlock"]')?.textContent).toBe('Unlock with passkey');
     expect(shared).toEqual([]);
     await click(q('[data-passkey-step="unlock"]'));
+    await settle();
+    expect(shared).toEqual([]);
+    expect(q('[data-will-install]')?.textContent).toContain('It offers 2 items.');
+    expect(q('[data-will-install-item="notes"]')?.textContent).toContain('Skill');
+    expect(q('[data-will-install-line]')?.textContent).toBe('This lists what it installs, not what it does.');
+    await click(q('[data-join-open-shared]'));
     expect(shared).toEqual([SEED.daemonId]);
-    expect(calls).toEqual(['begin', 'join', 'addPasskey', 'unlock']);
+    expect(calls).toEqual(['begin', 'join', 'addPasskey', 'unlock', 'browse']);
     await view.unmount();
+  });
+
+  it('says so when a registry list could not be verified, instead of listing it', async () => {
+    const { view } = await open({
+      ...fresh,
+      ...joined(),
+      addPasskey: async () => okAttempt(undefined),
+      unlock: async () => okAttempt('unlocked'),
+      browse: async () =>
+        okAttempt({ registries: [{ registryId: 'cat_x', name: 'Studio', revision: 1 }] } as unknown as SharedBrowse),
+    });
+    await click(q('[data-join-button]'));
+    await click(q('[data-passkey-step="add"]'));
+    await click(q('[data-passkey-step="unlock"]'));
+    await settle();
+    expect(q('[data-will-install]')?.textContent).toContain('its list could not be verified.');
+    expect(q('[data-will-install-item]')).toBeNull();
+    await view.unmount();
+  });
+
+  it('still opens Shared with me when the list cannot be read right after admission', async () => {
+    const { view, shared } = await open({
+      ...fresh,
+      ...joined(),
+      addPasskey: async () => okAttempt(undefined),
+      unlock: async () => okAttempt('unlocked'),
+      browse: async () => failedAttempt('unreachable', 'down'),
+    });
+    await click(q('[data-join-button]'));
+    await click(q('[data-passkey-step="add"]'));
+    await click(q('[data-passkey-step="unlock"]'));
+    await settle();
+    expect(text()).toContain('The list could not be read just now');
+    await click(q('[data-join-open-shared]'));
+    expect(shared).toEqual([SEED.daemonId]);
+    await view.unmount();
+  });
+
+  it('survives a list that throws, and counts entries past the first page', async () => {
+    const many = Array.from({ length: 27 }, (_, index) => `item-${String(index).padStart(2, '0')}`);
+    const throwing = await open({
+      ...fresh,
+      ...joined(),
+      addPasskey: async () => okAttempt(undefined),
+      unlock: async () => okAttempt('unlocked'),
+      browse: async () => {
+        throw new Error('boom');
+      },
+    });
+    await click(q('[data-join-button]'));
+    await click(q('[data-passkey-step="add"]'));
+    await click(q('[data-passkey-step="unlock"]'));
+    await settle();
+    expect(text()).toContain('The list could not be read just now');
+    await throwing.view.unmount();
+    document.body.replaceChildren();
+    const long = await open({
+      ...fresh,
+      ...joined(),
+      addPasskey: async () => okAttempt(undefined),
+      unlock: async () => okAttempt('unlocked'),
+      browse: async () => okAttempt(browseOf(many)),
+    });
+    await click(q('[data-join-button]'));
+    await click(q('[data-passkey-step="add"]'));
+    await click(q('[data-passkey-step="unlock"]'));
+    await settle();
+    expect(q('[data-will-install-more]')?.textContent).toContain('And 2 more');
+    await long.view.unmount();
   });
 
   it('says Working… while a passkey is being made', async () => {
@@ -385,12 +487,15 @@ describe('a publisher this browser already belongs to', () => {
     const { view, calls, shared } = await open({
       ...known,
       redeem: async () => okAttempt({ kind: 'added' as const, response: added }),
+      browse: async () => okAttempt(browseOf(['notes'])),
     });
     expect(q('h1')?.textContent).toBe('You are already in Studio');
     expect(calls).toEqual(['begin']);
     await click(q('[data-known-redeem]'));
+    await settle();
     expect(q('[data-known-result="added"]')?.textContent).toBe('Added Team tools.');
-    expect(calls).toEqual(['begin', 'redeem']);
+    expect(q('[data-will-install-item="notes"]')).not.toBeNull();
+    expect(calls).toEqual(['begin', 'redeem', 'browse']);
     await click(q('[data-join-open-shared]'));
     expect(shared).toEqual([SEED.daemonId]);
     await view.unmount();

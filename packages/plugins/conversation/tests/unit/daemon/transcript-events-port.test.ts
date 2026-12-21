@@ -70,3 +70,21 @@ describe('the port’s messages, log page and log search (G162, served by the sa
     await host.stop();
   });
 });
+
+describe('the port’s bounded context read (events, additive)', () => {
+  test('a ferret with no proved transcript is not_found, never an empty page', async () => {
+    const host = await boot();
+    const read = host.provided(ConversationPort).events;
+    if (read === undefined) throw new Error('Conversation provides events');
+    expect(await read(F1, { from: 0 })).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    await host.stop();
+  });
+
+  test('a ferret nobody knows is not_found', async () => {
+    const host = await boot();
+    const read = host.provided(ConversationPort).events;
+    if (read === undefined) throw new Error('Conversation provides events');
+    expect(await read(ferretId('ghost'))).toMatchObject({ ok: false, error: { code: 'not_found' } });
+    await host.stop();
+  });
+});

@@ -29,11 +29,20 @@ beforeEach(() => {
 const q = (selector: string): HTMLElement | null => document.querySelector<HTMLElement>(selector);
 const all = (selector: string): HTMLElement[] => [...document.querySelectorAll<HTMLElement>(selector)];
 const names = (): string[] => all('[data-find-row] h2').map(heading => heading.firstChild?.textContent?.trim() ?? '');
-const wait = async (ms: number): Promise<void> => {
-  await interact(async () => {
-    await new Promise(resolve => setTimeout(resolve, ms));
-  });
-  await settle();
+/**
+ * Waits for the exact state a test needs, never for a number of milliseconds: each turn is one real timer tick
+ * inside `act` (the component's own deadlines are real timers here), and the wait fails naming `what` if the
+ * state never arrives.
+ */
+const until = async (ready: () => boolean, what: string): Promise<void> => {
+  let turns = 0;
+  while (!ready()) {
+    if (turns >= 5_000) throw new Error(`waited ${turns} turns for ${what}, which never became true`);
+    await interact(async () => {
+      await new Promise(resolve => setTimeout(resolve, 1));
+    });
+    turns += 1;
+  }
 };
 const machines = [{ connection: daemonConnection({ daemonId: 'alpha' }), name: 'Studio' }];
 const NOW = Date.parse('2026-12-20T12:00:00Z');
@@ -156,7 +165,10 @@ describe('the registries this browser has joined, in Find', () => {
     });
     await open(() => page([item(1, { name: 'machine-row' })]), members, { liveTimeoutMs: 20 });
     expect(names()).toContain('machine-row');
-    await wait(80);
+    await until(
+      () => (q('[data-find-lines]')?.textContent ?? '').includes('Slow lab is late'),
+      'the slow registry named late',
+    );
     for (const entry of fixture.entries) expect(names()).toContain(entry.name);
     const lines = q('[data-find-lines]')?.textContent ?? '';
     expect(lines).toContain('Slow lab is late: it has not been read yet.');
@@ -285,8 +297,7 @@ describe('a publisher that cannot be reached: the copies saved on this phone', (
     expect(document.body.textContent).not.toContain('Not saved on this device');
     const before = all('[data-find-row]').map(row => row.dataset.findRow);
     live.resolve(okAttempt(fixture.browse));
-    await settle();
-    await wait(5);
+    await until(() => q('[data-find-indexing]') === null, 'the live read to finish');
     expect(all('[data-find-row]').map(row => row.dataset.findRow)).toEqual(before);
     expect(document.body.textContent).not.toContain('Not saved on this device');
     expect(q('[data-find-indexing]')).toBeNull();
@@ -471,9 +482,7 @@ describe('an item of a registry this machine publishes', () => {
       () => ({ item: item(1), open: target() }),
     );
     await click(q('[data-find-download]'));
-    // The sheet arrives after the export's answer and its own lazy draw: wait for it (bounded), not for one tick, so a busy
-    // test process does not read the page before it lands.
-    for (let tick = 0; tick < 100 && q('[data-registry-sheet="shared-item"]') === null; tick++) await settle();
+    await until(() => q('[data-registry-sheet="shared-item"]') !== null, 'the review sheet to open');
     expect(exported).toEqual([[fixture.view.registryId, skill?.itemId]]);
     expect(q('[data-registry-sheet="shared-item"]')).not.toBeNull();
     expect(q('[data-find-sentence]')).toBeNull();
@@ -488,7 +497,7 @@ describe('an item of a registry this machine publishes', () => {
       () => ({ item: item(1), open: target() }),
     );
     await click(q('[data-find-download]'));
-    await settle();
+    await until(() => q('[data-find-sentence]') !== null, 'the refusal sentence');
     expect(q('[data-registry-sheet]')).toBeNull();
     expect(q('[data-find-sentence]')?.textContent).toContain('no longer lists');
     document.body.replaceChildren();
@@ -499,13 +508,9 @@ describe('an item of a registry this machine publishes', () => {
       () => ({ item: item(1), open: target() }),
     );
     await click(q('[data-find-download]'));
-    await settle();
+    // The real signature check finishes after an unknown number of ticks: wait for the refusal the person sees.
+    await until(() => q('[data-find-sentence]') !== null, 'the refusal sentence');
     expect(q('[data-registry-sheet]')).toBeNull();
-    // The real signature check can finish after a timer tick on a busy runner.
-    // Wait for the refusal the person sees, rather than treating a tick as completed verification.
-    const deadline = Date.now() + 1000;
-    while (q('[data-find-sentence]') === null && Date.now() < deadline) await wait(5);
-    expect(q('[data-find-sentence]')).not.toBeNull();
   });
 });
 
@@ -532,10 +537,7 @@ describe('the newest answer wins', () => {
     const { changes } = await open(() => page([item(1)], { lists: [list('mine'), list('mcp')] }), members, {
       start: { ...EMPTY_FILTER, list: 'gone' },
     });
-    await interact(async () => {
-      await new Promise(resolve => setTimeout(resolve, 20));
-    });
-    await settle();
+    await until(() => changes.at(-1)?.filter.list === 'all', 'the unknown list to be dropped from the address');
     expect(changes.at(-1)?.filter.list).toBe('all');
   });
 });

@@ -1,7 +1,6 @@
 import {
   ADMIN_TOKEN_ACTOR_WORDS,
   type AskRef,
-  boardEventActor,
   type BoardCounts,
   type BoardProject,
   type BoardResponse,
@@ -11,9 +10,9 @@ import {
   describeTaskEvent,
   formatAskRef,
   formatTaskRef,
-  type Lane,
-  type LaneSet,
   type PrLink,
+  WORK_LANES,
+  workLaneName,
   writtenProgressParts,
 } from '../../contract/index.ts';
 import { livePrs, prHistory } from '../../contract/pr-selection.ts';
@@ -30,11 +29,8 @@ const cell = (value: string): string => value.replace(/\|/gu, '\\|').replace(/\s
 
 const refOf = (ref: TaskRef): string => formatTaskRef(ref);
 
-const laneOf = (laneSet: LaneSet | null | undefined, id: string): Lane | undefined =>
-  laneSet?.lanes.find(lane => lane.id === id);
-
-/** A lane's display name, falling back to its id when the lane set no longer has it. */
-export const laneName = (laneSet: LaneSet | null | undefined, id: string): string => laneOf(laneSet, id)?.name ?? id;
+/** A lane's display name, falling back to its id for one this build does not know. */
+export const laneName = (id: string): string => workLaneName(id);
 
 // ─── one task's face ───────────────────────────────────────────────────────────────────────────
 
@@ -98,14 +94,12 @@ function groupBoard(response: BoardResponse, projects: readonly BoardProject[]):
   for (const projectId of projectIds) {
     const tasks = response.cards.filter(task => task.projectId === projectId);
     if (tasks.length === 0) continue;
-    const laneSet =
-      response.laneSet?.projectId === projectId ? response.laneSet : (known.get(projectId)?.laneSet ?? null);
-    const ordered = (laneSet?.lanes ?? []).map(lane => lane.id);
+    const ordered: readonly string[] = WORK_LANES.map(lane => lane.id);
     const stray = [...new Set(tasks.map(task => task.laneId))].filter(id => !ordered.includes(id));
     const lanes = [...ordered, ...stray]
       .map(id => ({
         id,
-        name: laneName(laneSet, id),
+        name: laneName(id),
         cards: tasks.filter(task => task.laneId === id).sort(byOrder),
       }))
       .filter(lane => lane.cards.length > 0);
@@ -190,9 +184,9 @@ export function renderBoardMarkdown(
 
 // ─── one task in full ──────────────────────────────────────────────────────────────────────────
 
-/** Who a line is by: the reporter of a reported trigger, else the actor (`boardEventActor`). */
+/** Who a line is by: the event's actor. */
 const actorLabel = (event: TaskEvent, names: FerretNames): string => {
-  const actor = boardEventActor(event);
+  const actor = event.actor;
   if (actor.kind === 'ferret') return names(actor.ferret);
   // The daemon's own act, with the ferret whose session caused it: "daemon via lanie" (the id when unnamed).
   if (actor.kind === 'daemon')
@@ -201,8 +195,8 @@ const actorLabel = (event: TaskEvent, names: FerretNames): string => {
 };
 
 /** One history line's wording, as the protocol spells it for every surface. */
-export const describeEvent = (event: TaskEvent, laneSet: LaneSet | null, names: FerretNames): string =>
-  describeTaskEvent(event, id => laneName(laneSet, id), names);
+export const describeEvent = (event: TaskEvent, names: FerretNames): string =>
+  describeTaskEvent(event, laneName, names);
 
 const section = (title: string, body: string): string[] => ['', title, ...body.split('\n').map(line => `  ${line}`)];
 
@@ -233,22 +227,16 @@ export function renderTermsTable(terms: TaskView['terms']): string {
  * the glossary, the brief, how the owner tests it, how it relates to other tasks, and its history. Empty parts
  * are left out.
  */
-export function renderTask(
-  task: TaskView,
-  laneSet: LaneSet | null,
-  children: readonly TaskView[],
-  names: FerretNames,
-): string {
+export function renderTask(task: TaskView, children: readonly TaskView[], names: FerretNames): string {
   const lines: string[] = [
     `${formatTaskRef(task)}  ${task.title}  [${task.kind}]`,
-    `lane      ${laneName(laneSet, task.laneId)}  ·  ${activityLabel(task)}  ·  workflow ${task.workflow}`,
+    `lane      ${laneName(task.laneId)}  ·  ${activityLabel(task)}`,
     `who       ${whoLabel(task, names)}`,
     `project   ${task.projectId}`,
   ];
   if (task.summary !== '') lines.push(`summary   ${task.summary}`);
   if (task.parent !== null) lines.push(`parent    ${refOf(task.parent)}`);
   if (task.shippedIn !== null) lines.push(`shipped   ${task.shippedIn.version}`);
-  if (task.suggestedLane !== null) lines.push(`suggests  ${laneName(laneSet, task.suggestedLane)}`);
   if (task.blocked !== null) lines.push(`blocked   ${task.blocked.reason}`);
   if (task.dropped !== null) lines.push(`dropped   ${task.dropped.reason}`);
 
@@ -267,7 +255,7 @@ export function renderTask(
   if (children.length > 0 || task.rollup.children > 0) {
     const roll = `${String(task.rollup.children)} children, ${String(task.rollup.active)} active`;
     const rows = children.map(
-      child => `${formatTaskRef(child)}  ${child.title}  (${laneName(laneSet, child.laneId)}, ${activityLabel(child)})`,
+      child => `${formatTaskRef(child)}  ${child.title}  (${laneName(child.laneId)}, ${activityLabel(child)})`,
     );
     lines.push(...section(`Children — ${roll}`, rows.length > 0 ? rows.join('\n') : 'not on this board'));
   }
@@ -295,7 +283,7 @@ export function renderTask(
 
   const history = task.history.map(
     event =>
-      `${String(event.seq).padStart(3)}  ${event.at}  ${actorLabel(event, names)}  ${describeEvent(event, laneSet, names)}`,
+      `${String(event.seq).padStart(3)}  ${event.at}  ${actorLabel(event, names)}  ${describeEvent(event, names)}`,
   );
   lines.push(...section('History', history.join('\n')));
   return lines.join('\n');
@@ -305,15 +293,12 @@ export function renderTask(
 
 export type BoardVerb =
   | 'create'
-  | 'move'
-  | 'trigger'
   | 'focus'
   | 'block'
   | 'unblock'
   | 'depend'
   | 'undepend'
   | 'drop'
-  | 'reopen'
   | 'clarify'
   | 'link'
   | 'patch'
@@ -331,15 +316,12 @@ export type BoardVerb =
 
 const PAST: Readonly<Record<BoardVerb, string>> = {
   create: 'created',
-  move: 'moved',
-  trigger: 'event reported',
   focus: 'is now your focus',
   block: 'blocked',
   unblock: 'unblocked',
   depend: 'dependency recorded',
   undepend: 'dependency removed',
   drop: 'dropped',
-  reopen: 'reopened',
   clarify: 'clarified',
   link: 'linked',
   assign: 'assigned',
@@ -357,6 +339,6 @@ const PAST: Readonly<Record<BoardVerb, string>> = {
 };
 
 /** One line that says what the verb did and where the task stands now. */
-export function renderActed(verb: BoardVerb, task: TaskView, laneSet: LaneSet | null, names: FerretNames): string {
-  return `${formatTaskRef(task)} ${PAST[verb]} — ${laneName(laneSet, task.laneId)}, ${whoLabel(task, names)}, ${activityLabel(task)}`;
+export function renderActed(verb: BoardVerb, task: TaskView, names: FerretNames): string {
+  return `${formatTaskRef(task)} ${PAST[verb]} — ${laneName(task.laneId)}, ${whoLabel(task, names)}, ${activityLabel(task)}`;
 }

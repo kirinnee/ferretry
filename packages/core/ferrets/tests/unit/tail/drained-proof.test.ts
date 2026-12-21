@@ -6,13 +6,15 @@ import { createTailMirror } from '../../../tail/lib/mirror.ts';
 import { line, memoryFiles, nextId, settle, tailRig } from './support.ts';
 
 const FILE = '/invented/transcript.jsonl';
+/** What the sourced memory files name the first file they hold (its generation, 16 hex): the proof a drain must carry instead of the path. */
+const SOURCE = 'aaaaaaaaaaaaaaa1';
 
 async function scenario(
   kind: 'complete' | 'empty' | 'partial' | 'missing' | 'hanging',
   loseAnswer = false,
   followed = true,
 ) {
-  const files = memoryFiles();
+  const files = memoryFiles({ sourced: true });
   const late = Promise.withResolvers<void>();
   let hanging = false;
   const host = tailRig({
@@ -38,11 +40,11 @@ async function scenario(
         },
       } as unknown as BusPeer<TailsApi>)
     : connection.peer;
-  const proofs: { ferret: string; file: string | undefined }[] = [];
+  const proofs: { ferret: string; source: string }[] = [];
   const mirror = createTailMirror({
     clock: host.time,
     newId: nextId,
-    onDrained: (ferret, file) => proofs.push({ ferret, file }),
+    onDrained: (ferret, source) => proofs.push({ ferret, source }),
   });
   await mirror.link(via);
   await mirror.attach('oak', 'fake', FILE);
@@ -76,7 +78,7 @@ async function scenario(
 
 test('a real final file read and a real empty log read prove the captured file once', async () => {
   const r = await scenario('complete');
-  expect(r.proofs).toEqual([{ ferret: 'oak', file: FILE }]);
+  expect(r.proofs).toEqual([{ ferret: 'oak', source: SOURCE }]);
   expect(
     r.mirror
       .view('oak')
@@ -94,7 +96,7 @@ test('a real final file read and a real empty log read prove the captured file o
 
 test('an empty real file still needs a followed window and an actual empty log read', async () => {
   const r = await scenario('empty');
-  expect(r.proofs).toEqual([{ ferret: 'oak', file: FILE }]);
+  expect(r.proofs).toEqual([{ ferret: 'oak', source: SOURCE }]);
   expect(r.connection.daemonT.sent.filter(frame => frame.t === 'req' && frame.method === 'tails.read')).toHaveLength(1);
   await r.cleanup();
 });
@@ -126,7 +128,7 @@ for (const kind of ['complete', 'partial'] as const)
     r.connection.process.close('ended');
     await r.mirror.link((await r.host.connect()).peer);
     await settle();
-    expect(r.proofs).toEqual(kind === 'complete' ? [{ ferret: 'oak', file: FILE }] : []);
+    expect(r.proofs).toEqual(kind === 'complete' ? [{ ferret: 'oak', source: SOURCE }] : []);
     r.mirror.unlink();
     await r.mirror.link((await r.host.connect()).peer);
     await settle();
@@ -156,8 +158,12 @@ test('a refused desired selection cannot be announced as physically drained', as
   rig.files.append(old, '');
   rig.files.append(desired, line('unread'));
   const { peer } = await rig.connect();
-  const proofs: (string | undefined)[] = [];
-  const mirror = createTailMirror({ clock: rig.time, newId: nextId, onDrained: (_ferret, file) => proofs.push(file) });
+  const proofs: string[] = [];
+  const mirror = createTailMirror({
+    clock: rig.time,
+    newId: nextId,
+    onDrained: (_ferret, source) => proofs.push(source),
+  });
   await mirror.link(peer);
   await mirror.attach('oak', 'fake', old);
   const leave = mirror.view('oak')?.subscribe(() => {});
@@ -177,12 +183,16 @@ test('a refused desired selection cannot be announced as physically drained', as
 });
 
 test('a new link cannot reuse an earlier link attach ACK when its own replay answer is lost', async () => {
-  const rig = tailRig();
+  const rig = tailRig({}, undefined, { sourced: true });
   const file = '/invented/reconnect.jsonl';
   rig.files.append(file, '');
   const old = await rig.connect();
-  const proofs: (string | undefined)[] = [];
-  const mirror = createTailMirror({ clock: rig.time, newId: nextId, onDrained: (_ferret, path) => proofs.push(path) });
+  const proofs: string[] = [];
+  const mirror = createTailMirror({
+    clock: rig.time,
+    newId: nextId,
+    onDrained: (_ferret, source) => proofs.push(source),
+  });
   await mirror.link(old.peer);
   await mirror.attach('oak', 'fake', file);
   const leave = mirror.view('oak')?.subscribe(() => {});
@@ -209,7 +219,7 @@ test('a new link cannot reuse an earlier link attach ACK when its own replay ans
   await mirror.link(confirmed.peer);
   await mirror.attach('oak', 'fake', file);
   await mirror.detach('oak');
-  expect(proofs).toEqual([file]);
+  expect(proofs).toEqual([SOURCE]);
   leave?.();
   mirror.unlink();
   await rig.host.stop();

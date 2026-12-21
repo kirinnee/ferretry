@@ -13,6 +13,7 @@ export type QuestionFacts = Pick<
   | 'needsHumanKind'
   | 'observedModel'
   | 'observedModelAt'
+  | 'observedModelEvidenceAt'
   | 'observedReasoningEffort'
   | 'observedFast'
   | 'contextTokens'
@@ -34,6 +35,7 @@ export function observerFactsOf(state: SessionState): ObserverFacts {
     ...(state.needsHumanKind === undefined ? {} : { needsHumanKind: state.needsHumanKind }),
     ...(state.observedModel === undefined ? {} : { observedModel: state.observedModel }),
     ...(state.observedModelAt === undefined ? {} : { observedModelAt: state.observedModelAt }),
+    ...(state.observedModelEvidenceAt === undefined ? {} : { observedModelEvidenceAt: state.observedModelEvidenceAt }),
     ...(state.observedReasoningEffort === undefined ? {} : { observedReasoningEffort: state.observedReasoningEffort }),
     ...(state.observedFast === undefined ? {} : { observedFast: state.observedFast }),
     ...(state.contextTokens === undefined ? {} : { contextTokens: state.contextTokens }),

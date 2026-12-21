@@ -10,14 +10,16 @@
  * not yet read, could still outrank. "Earlier" reads the next page of every source that has one.
  */
 
-import { type ReactNode, useState } from 'react';
+import type { ClosedCursor } from '@ferretry/core-asks/contract/v2';
+import type { ReactNode } from 'react';
+import { useClosedAgendas } from '../../hooks/use-closed-agendas.ts';
 import { useTaskHistory } from '../../hooks/use-places.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import { askAge, pacificMoment } from '../../lib/ask-time.ts';
 import { type LogEntry, mergeLog } from '../../lib/places-log.ts';
-import { endedAgendas, endedAt } from '../../lib/topic-model.ts';
-import { type AgendaSummaryRead, readClosedAgendas } from '../../lib/topic-read.ts';
+import { endedAgendas, endedAt, endedWords } from '../../lib/topic-model.ts';
+import type { AgendaSummaryRead } from '../../lib/topic-read.ts';
 import { Button, RouteLink } from '../../shell.ts';
 
 const AGENDA_KEY = 'agenda:';
@@ -28,7 +30,7 @@ export const agendaLogEntry = (agenda: AgendaSummaryRead): LogEntry => ({
   kind: 'closed',
   at: endedAt(agenda),
   title: agenda.title,
-  detail: agenda.state,
+  detail: endedWords(agenda),
 });
 
 /** The Log's lines: the ended agendas and the task history, merged newest first (a source with more behind it holds back what it could outrank). */
@@ -55,38 +57,21 @@ export function TopicLog({
   readonly checks?: ReactNode;
   readonly topic: string;
   readonly agendas: readonly AgendaSummaryRead[];
-  readonly moreClosed: string | undefined;
+  readonly moreClosed: ClosedCursor | undefined;
 }) {
-  // Pagination starts with the first press of Earlier. Until then the continuation is the topic read's own (`moreClosed`, live: an agenda that
-  // closes while the Log is open makes Earlier appear); after it, the page's own. All of it belongs to this topic: the page is keyed by it.
-  const [paged, setPaged] = useState<{
-    readonly older: readonly AgendaSummaryRead[];
-    readonly next: string | undefined;
-  } | null>(null);
-  const older = paged?.older ?? [];
-  const next = paged === null ? moreClosed : paged.next;
-  const [failed, setFailed] = useState(false);
-  const [reading, setReading] = useState(false);
+  // The closed agendas are paged in the order the Log shows them; the first page is live, and whatever it does after Earlier was pressed
+  // (an agenda closes, one closes late, one is brought back) the whole loaded interval is reconciled (see `useClosedAgendas`).
+  const closed = useClosedAgendas(runtime, topic, agendas, moreClosed);
+  const { next, reading, failed } = closed;
   const history = useTaskHistory(runtime.client, topic);
   const links = useAgendaLinks();
   const daemon = runtime.connection.daemonId;
-  const ended = [...agendas, ...older.filter(each => !agendas.some(known => known.id === each.id))];
-  const lines = topicLogLines(ended, next !== undefined, history.entries, history.more);
+  const lines = topicLogLines(closed.agendas, next !== undefined, history.entries, history.more);
   const more = next !== undefined || history.more;
   const earlier = async (): Promise<void> => {
     if (reading) return;
     if (history.more) history.loadMore();
-    if (next === undefined) return;
-    setReading(true);
-    setFailed(false);
-    try {
-      const page = await readClosedAgendas(runtime.client, topic, next);
-      setPaged(current => ({ older: [...(current?.older ?? []), ...page.agendas], next: page.next }));
-    } catch {
-      setFailed(true);
-    } finally {
-      setReading(false);
-    }
+    await closed.earlier();
   };
   if (lines.length === 0 && !more && !history.reading)
     return (

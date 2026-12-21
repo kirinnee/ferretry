@@ -33,13 +33,13 @@ function machine(over: Partial<InstallPorts> = {}) {
   };
   return { ports, files, commands };
 }
-const plan = { offers: ['browser', 'proxy'] } as const;
+const plan = { offers: ['browser'] } as const;
 const UNIT = `/home/kit/.config/systemd/user/${UNIT_NAME}`;
 
 describe('the service definitions', () => {
   test('the systemd user unit runs as the user, restarts a crash but never a final stop', () => {
     const text = renderSystemdUnit(machine({ env: { FYW_HOME: '/data/my key', FYW_NAME: 'box' } }).ports, plan);
-    expect(text).toContain(`ExecStart="/usr/local/bin/${WORKER_BIN}" "run" "--offer" "browser,proxy"`);
+    expect(text).toContain(`ExecStart="/usr/local/bin/${WORKER_BIN}" "run" "--offer" "browser"`);
     expect(text).toContain('Environment="FYW_HOME=/data/my key"');
     expect(text).toContain('Environment="FYW_NAME=box"');
     expect(text).toContain('Restart=on-failure');
@@ -95,7 +95,7 @@ describe('install and uninstall', () => {
     m.commands.length = 0;
     await install(m.ports, plan);
     expect(m.commands.some(c => c.includes('restart'))).toBe(false);
-    await install(m.ports, { ...plan, offers: ['browser'] });
+    await install(m.ports, { ...plan, offers: ['ios'] });
     expect(m.files.get(UNIT)).not.toBe(before);
     expect(m.commands.at(-1)).toBe(`systemctl --user restart ${UNIT_NAME}`);
   });
@@ -143,9 +143,9 @@ describe('install and uninstall', () => {
 
 describe('what a worker offers', () => {
   test('is read from a comma list, once each, and a refusal names the flag', () => {
-    expect(parseOffers('browser, proxy,browser')).toEqual(['browser', 'proxy']);
+    expect(parseOffers('browser,browser')).toEqual(['browser']);
     expect(() => parseOffers(undefined)).toThrow(
-      /Say what this machine can run: .* run --offer <android,ios,ipados,watchos,browser,proxy>/u,
+      /Say what this machine can run: .* run --offer <android,ios,ipados,watchos,browser>/u,
     );
     expect(() => parseOffers('toaster')).toThrow(InstallRefusal);
     expect(() => parseOffers('toaster')).toThrow(/"toaster" is not something a worker can run/u);

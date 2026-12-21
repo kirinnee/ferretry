@@ -5,6 +5,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { Task } from '../../../contract/index.ts';
 import { dispatchLine } from '../../../daemon/lib/work/reconciler.ts';
+import { PROJECT } from '../../support/board.ts';
 import { advance, buildWorld, child, named, top, type World } from '../../support/intent-world.ts';
 
 const MINUTE = 60_000;
@@ -448,7 +449,7 @@ const HELD_BY_LIMITED = [
   {
     seq: 1,
     at: '2026-10-30T10:00:00.000Z',
-    laneId: 'todo',
+    laneId: 'new',
     type: 'created',
     actor: { kind: 'owner', via: 'limited-device' },
   },
@@ -594,10 +595,17 @@ describe('r1 GPT 1: an effect re-checks what it stands on, after the last await 
   test('a carrier a Board write made busy while the hand-over was decided is sent nothing', async () => {
     const tasks = [...unit(), child('F8', {}, { files: ['z.ts'] })];
     const world = buildWorld({ tasks, live: LIVE, caps: { project: 4, machine: 8 } });
-    during(world, 'record', () => {
-      const row = world.store.cards.get('F8') as Task;
-      world.store.cards.set('F8', { ...row, assignee: 'h-pre' });
-    });
+    // the carrier's own held-tasks read is the last thing the admission reads about the carrier (the task is read after it)
+    world.knobs.pageReads = true;
+    during(
+      world,
+      'record',
+      () => {
+        const row = world.store.cards.get('F8') as Task;
+        world.store.cards.set('F8', { ...row, assignee: 'h-pre' });
+      },
+      'store.ferretPage',
+    );
     await world.run();
     expect(callsOf(world, 'send')).toEqual([]);
   });
@@ -610,7 +618,8 @@ describe('r1 GPT 1: an effect re-checks what it stands on, after the last await 
     });
     // the person takes it at the moment of the commit's own write
     world.knobs.perturb = name => {
-      if (name !== 'write' || world.calls.every(call => call.op !== 'start')) return;
+      // the first write after the launch was recorded is the commit's own
+      if (name !== 'write' || (world.store.cards.get('F2')?.work?.helpers?.length ?? 0) === 0) return;
       const row = world.store.cards.get('F2') as Task;
       if (row.assignee === null) world.store.cards.set('F2', { ...row, assignee: 'human-1' });
     };
@@ -662,7 +671,7 @@ describe('r1 GPT 3: the orphan sweep protects a hand-over’s carrier and loses 
     await world.run();
     const ferret = world.minted.get('work:F2:1') as string;
     expect(world.store.cards.get('F2')?.assignee).toBe(ferret);
-    expect(world.store.cards.get('F2')?.work?.helpers).toEqual([ferret]);
+    expect(world.store.cards.get('F2')?.work?.helpers).toEqual([{ key: 'work:F2:1', ferret }]);
     world.expired.add('work:F2:1');
     const row = world.store.cards.get('F2') as Task;
     world.store.cards.set('F2', { ...row, assignee: null, work: { ...row.work, stage: 'parked' } } as Task);
@@ -672,6 +681,39 @@ describe('r1 GPT 3: the orphan sweep protects a hand-over’s carrier and loses 
     // the record of a helper that is gone is dropped
     await ticks(world, 1);
     expect(world.store.cards.get('F2')?.work?.helpers).toBeUndefined();
+  });
+});
+
+describe('R9: an open start owns the ferret ITS key launched, and no other helper of the task', () => {
+  test('the helper its own launch recorded is kept past an expired reservation; an older recorded helper nothing names is swept', async () => {
+    const world = buildWorld({
+      tasks: [top(), child('F2')],
+      live: { lead: undefined },
+      caps: { project: 4, machine: 8 },
+    });
+    // the process dies at the commit's write: the launch was recorded, nothing was assigned
+    world.knobs.fault = name =>
+      name === 'write' && (world.store.cards.get('F2')?.work?.helpers?.length ?? 0) > 0 ? 'before' : 'none';
+    await world.run();
+    const own = world.minted.get('work:F2:1') as string;
+    expect(world.store.cards.get('F2')?.work?.helpers).toEqual([{ key: 'work:F2:1', ferret: own }]);
+    // an older helper the board recorded under another key, still live, that a person unassigned
+    world.live.add('old-h');
+    world.minted.set('work:F2:0', 'old-h');
+    const row = world.store.cards.get('F2') as Task;
+    world.store.cards.set('F2', {
+      ...row,
+      work: { ...row.work, helpers: [{ key: 'work:F2:0', ferret: 'old-h' }, ...(row.work?.helpers ?? [])] },
+    } as Task);
+    // Ferrets forgot the reservation of the key, and the start can make no progress (its commit's write keeps failing): the intent stays open
+    world.knobs.fault = name => (name === 'write' ? 'throw' : 'none');
+    world.expired.add('work:F2:1');
+    world.revive();
+    await ticks(world, 3, 0.1);
+    expect(intentOf(world, 'F2')).toMatchObject({ kind: 'start', key: 'work:F2:1' });
+    expect(intentOf(world, 'F2')?.outcome).toBeUndefined();
+    expect(callsOf(world, 'stop').map(call => [call.ferret, call.named])).toEqual([['old-h', 'orphan']]);
+    expect(world.live.has(own)).toBe(true);
   });
 });
 
@@ -821,5 +863,628 @@ describe('what the reconciler does at the edges of a lead and of a given-up hand
     await ticks(world, 1);
     expect(callsOf(world, 'stop').map(call => [call.ferret, call.named])).toEqual([['h-pre', 'release']]);
     expect(world.seen.intents.get('work-next:F5:1')?.outcome).toBe('gave-up');
+  });
+});
+
+// ── 4005 r2: the stop paths re-check, the round stop is independent, a resume is write-ahead, a launch is durable from the launch ─────────────────
+describe('r2 Opus 1 / GPT 1, 2: the two stops that never launched anything re-check right before the effect', () => {
+  /** Runs the scenario with `act` happening at the `nth` port call of a tick that is not an effect, for every nth, and returns what went wrong. */
+  const everyRead = async (
+    build: () => World,
+    act: (world: World) => void,
+    wrong: (world: World, effect: string) => string,
+  ): Promise<string[]> => {
+    const found: string[] = [];
+    for (let nth = 1; nth <= 40; nth += 1) {
+      const world = build();
+      let seen = 0;
+      world.knobs.perturb = name => {
+        // an effect is judged at the moment it is made, from the world as it is THEN
+        if (['start', 'stop', 'resume', 'order', 'send', 'retry', 'tell', 'focus'].includes(name)) {
+          const problem = wrong(world, name);
+          if (problem !== '') found.push(`at call ${String(nth)}: ${problem}`);
+          return;
+        }
+        seen += 1;
+        if (seen === nth) act(world);
+      };
+      await ticks(world, 1, 3);
+    }
+    return found;
+  };
+
+  test('Q1: a unit carrier the scheduler never launched is not released once the switch went off, at any read', async () => {
+    const found = await everyRead(
+      () => {
+        const world = buildWorld({ tasks: unit(), live: LIVE, caps: { project: 4, machine: 8 } });
+        world.ledger.set('work-next:F5:1', { ferret: 'h-pre', delivered: 0, fate: 'failed', attempts: 4 });
+        return world;
+      },
+      world => {
+        world.knobs.on = false;
+      },
+      (world, effect) => (effect === 'stop' && !world.knobs.on ? 'a carrier was stopped with dispatch off' : ''),
+    );
+    expect(found).toEqual([]);
+  });
+
+  test('a release that the switch held back leaves the intent open, and is made once dispatch is on again', async () => {
+    const world = buildWorld({ tasks: unit(), live: LIVE, caps: { project: 4, machine: 8 } });
+    world.ledger.set('work-next:F5:1', { ferret: 'h-pre', delivered: 0, fate: 'failed', attempts: 4 });
+    // the switch goes off at the release's own read of what the carrier holds: after the execute gate, before the stop
+    let flipped = false;
+    world.knobs.pageReads = true;
+    world.knobs.perturb = name => {
+      if (name !== 'store.ferretPage' || flipped) return;
+      flipped = true;
+      world.knobs.on = false;
+    };
+    await ticks(world, 1);
+    expect(callsOf(world, 'stop')).toEqual([]);
+    expect(intentOf(world, 'F5')?.outcome).toBeUndefined();
+    world.knobs.perturb = undefined;
+    world.knobs.on = true;
+    await ticks(world, 1);
+    expect(callsOf(world, 'stop').map(call => [call.ferret, call.named])).toEqual([['h-pre', 'release']]);
+  });
+
+  test('N4: a carrier that holds another step is never released', async () => {
+    const tasks = [...unit(), child('F8', { stage: 'work' }, { files: ['q.ts'], assignee: 'h-pre' })];
+    const world = buildWorld({ tasks, live: LIVE, caps: { project: 4, machine: 8 } });
+    world.ledger.set('work-next:F5:1', { ferret: 'h-pre', delivered: 0, fate: 'failed', attempts: 4 });
+    world.store.cards.set('F5', {
+      ...(world.store.cards.get('F5') as Task),
+      work: {
+        ...(world.store.cards.get('F5')?.work as object),
+        intent: { id: 1, kind: 'continue', key: 'work-next:F5:1', ferret: 'h-pre', config: 'x', attempt: 0 },
+      },
+    } as Task);
+    await ticks(world, 2);
+    expect(callsOf(world, 'stop')).toEqual([]);
+  });
+
+  test('Q2: a hand-started helper a person took the failed task from is not stopped, at any read', async () => {
+    const found = await everyRead(
+      () =>
+        buildWorld({
+          tasks: [top(), child('F6', { deadline: PAST }, { files: ['c.ts'], assignee: 'lead-helper' })],
+          live: { lead: undefined, 'lead-helper': 'lead', 'human-1': undefined },
+          caps: { project: 4, machine: 8 },
+        }),
+      world => {
+        const row = world.store.cards.get('F6') as Task;
+        world.store.cards.set('F6', { ...row, assignee: 'human-1' });
+      },
+      (world, effect) =>
+        effect === 'stop' && world.store.cards.get('F6')?.assignee !== 'lead-helper'
+          ? 'the helper was stopped after it stopped holding the task'
+          : '',
+    );
+    expect(found).toEqual([]);
+  });
+
+  test('T1: a person who takes the task at any read before a start gets no helper', async () => {
+    const found = await everyRead(
+      () =>
+        buildWorld({
+          tasks: [top(), child('F2')],
+          live: { lead: undefined, 'human-1': undefined },
+          caps: { project: 4, machine: 8 },
+        }),
+      world => {
+        const row = world.store.cards.get('F2') as Task;
+        world.store.cards.set('F2', { ...row, assignee: 'human-1' });
+      },
+      (world, effect) =>
+        effect === 'start' && world.store.cards.get('F2')?.assignee !== null
+          ? 'a helper was launched for a task a person had taken'
+          : '',
+    );
+    expect(found).toEqual([]);
+  });
+
+  test('T2: an owner block added at any read before a hand-over is sent stops the send', async () => {
+    const found = await everyRead(
+      () => buildWorld({ tasks: unit(), live: LIVE, caps: { project: 4, machine: 8 } }),
+      world => {
+        const row = world.store.cards.get('F5') as Task;
+        world.store.cards.set('F5', { ...row, worldBlocks: OWNER_BLOCK } as never);
+      },
+      (world, effect) =>
+        (effect === 'send' || effect === 'retry') && (world.store.cards.get('F5')?.worldBlocks?.length ?? 0) > 0
+          ? 'a hand-over was sent to a blocked task'
+          : '',
+    );
+    expect(found).toEqual([]);
+  });
+
+  test('S3: a person who gives the task to the carrier at any read of its release keeps the carrier: it is not stopped', async () => {
+    const found = await everyRead(
+      () => {
+        const world = buildWorld({ tasks: unit(), live: LIVE, caps: { project: 4, machine: 8 } });
+        world.ledger.set('work-next:F5:1', { ferret: 'h-pre', delivered: 0, fate: 'failed', attempts: 4 });
+        return world;
+      },
+      world => {
+        const row = world.store.cards.get('F5') as Task;
+        world.store.cards.set('F5', { ...row, assignee: 'h-pre' });
+      },
+      (world, effect) =>
+        effect === 'stop' && world.store.cards.get('F5')?.assignee === 'h-pre'
+          ? 'the carrier was stopped after it was given the very task'
+          : '',
+    );
+    expect(found).toEqual([]);
+  });
+
+  test('S3b: a task another person gives the carrier while its roles were read is seen: the carrier is not released', async () => {
+    const build = (): World => {
+      const world = buildWorld({
+        tasks: [...unit(), child('F8', {}, { files: ['q.ts'] })],
+        live: LIVE,
+        caps: { project: 4, machine: 8 },
+      });
+      world.ledger.set('work-next:F5:1', { ferret: 'h-pre', delivered: 0, fate: 'failed', attempts: 4 });
+      return world;
+    };
+    // a dry run counts the roles reads that come before the release's stop
+    const dry = build();
+    let reads = 0;
+    let before = 0;
+    dry.knobs.perturb = name => {
+      if (name === 'roles') reads += 1;
+      if (name === 'stop') before = reads;
+    };
+    await ticks(dry, 1);
+    expect(callsOf(dry, 'stop').map(call => call.named)).toEqual(['release']);
+    const world = build();
+    let seen = 0;
+    world.knobs.perturb = name => {
+      if (name !== 'roles') return;
+      seen += 1;
+      if (seen !== before) return;
+      const row = world.store.cards.get('F8') as Task;
+      world.store.cards.set('F8', { ...row, assignee: 'h-pre', work: { ...row.work, stage: 'work' } } as Task);
+    };
+    await ticks(world, 1);
+    expect(world.store.cards.get('F8')?.assignee).toBe('h-pre');
+    expect(callsOf(world, 'stop')).toEqual([]);
+  });
+
+  test('the lead is not told of a failed make task while dispatch is off: the stop stays open', async () => {
+    const failing = child('F9', { kind: 'make', deadline: PAST }, { files: ['g.ts'], assignee: 'lead' });
+    const world = buildWorld({ tasks: [top(), failing], live: { lead: undefined }, caps: { project: 4, machine: 8 } });
+    world.rounds.add('F9');
+    world.knobs.perturb = name => {
+      if (name === 'order') world.knobs.on = false;
+    };
+    await ticks(world, 2, 3);
+    expect(callsOf(world, 'tell')).toEqual([]);
+    expect(intentOf(world, 'F9')?.outcome).toBeUndefined();
+  });
+});
+
+describe('r2 GPT 4: the round stop is independent of the helper stop', () => {
+  test('a helper stop that throws every time never suppresses the order: the rounds stop, the stop is retried and finally given up', async () => {
+    const failing = child('F2', { kind: 'make', deadline: PAST }, { files: ['z.ts'], assignee: 'h-run' });
+    const world = buildWorld({
+      tasks: [top(), failing],
+      live: { lead: undefined, 'h-run': 'lead' },
+      caps: { project: 4, machine: 8 },
+    });
+    world.rounds.add('F2');
+    world.knobs.stopThrows = true;
+    await ticks(world, 8, 15);
+    expect(world.rounds.has('F2')).toBe(false);
+    expect(callsOf(world, 'order').length).toBeGreaterThan(0);
+    expect(world.live.has('h-run')).toBe(true);
+    expect(world.seen.intents.get('work-stop:F2:1')?.outcome).toBe('gave-up');
+  });
+
+  test('a helper stop that fails is said out loud: the failure is a warning, never swallowed', async () => {
+    const failing = child('F2', { kind: 'make', deadline: PAST }, { files: ['z.ts'], assignee: 'h-run' });
+    const world = buildWorld({
+      tasks: [top(), failing],
+      live: { lead: undefined, 'h-run': 'lead' },
+      caps: { project: 4, machine: 8 },
+    });
+    world.rounds.add('F2');
+    world.knobs.stopThrows = true;
+    await ticks(world, 1, 3);
+    expect(world.warnings.some(line => line.includes('the dispatch step stopFerret of &F2 failed'))).toBe(true);
+  });
+
+  test('an order that throws never keeps the helper alive; the order is made on a later tick', async () => {
+    const failing = child('F2', { kind: 'make', deadline: PAST }, { files: ['z.ts'], assignee: 'h-run' });
+    const world = buildWorld({
+      tasks: [top(), failing],
+      live: { lead: undefined, 'h-run': 'lead' },
+      caps: { project: 4, machine: 8 },
+    });
+    world.rounds.add('F2');
+    world.knobs.takerFails = true;
+    await ticks(world, 1, 3);
+    expect(world.live.has('h-run')).toBe(false);
+    world.knobs.takerFails = false;
+    await ticks(world, 3, 15);
+    expect(world.rounds.has('F2')).toBe(false);
+    expect(intentOf(world, 'F2')?.outcome).toEqual({ kind: 'done' });
+  });
+});
+
+describe('r2 GPT 5: a lead resume is write-ahead, so a crash after it and a lead that ends again is one resume', () => {
+  test('the replay of the tick inside the backoff resumes nothing', async () => {
+    const parent = { ...top(), work: { ...(top().work as object), stage: 'work' } } as Task;
+    const world = buildWorld({
+      tasks: [parent, child('F2')],
+      live: { 'lead-x': undefined },
+      caps: { project: 4, machine: 8 },
+    });
+    world.live.clear();
+    world.ends.set('lead', 'stopped');
+    crashOnceAfter(world, 'resume');
+    await world.run();
+    expect(callsOf(world, 'resume')).toHaveLength(1);
+    // the lead ends again, the daemon comes back at once
+    world.live.delete('lead');
+    world.ends.set('lead', 'stopped');
+    world.knobs.fault = () => 'none';
+    world.revive();
+    advance(world, 10_000);
+    await world.run();
+    expect(callsOf(world, 'resume')).toHaveLength(1);
+    advance(world, 5 * MINUTE);
+    await world.run();
+    expect(callsOf(world, 'resume')).toHaveLength(2);
+  });
+});
+
+describe('r2 GPT 3: a launch is durable from the launch, and a helper that claimed its own task is never undone', () => {
+  test('a crash between the launch and the commit, a swept reservation and a task that no longer wants it: the helper is still found and stopped', async () => {
+    const world = buildWorld({
+      tasks: [top(), child('F2')],
+      live: { lead: undefined },
+      caps: { project: 4, machine: 8 },
+    });
+    world.knobs.fault = name =>
+      name === 'write' && (world.store.cards.get('F2')?.work?.helpers?.length ?? 0) > 0 ? 'before' : 'none';
+    await world.run();
+    const ferret = world.minted.get('work:F2:1') as string;
+    expect(world.store.cards.get('F2')?.work?.helpers).toEqual([{ key: 'work:F2:1', ferret }]);
+    expect(world.store.cards.get('F2')?.assignee).toBeNull();
+    world.knobs.fault = () => 'none';
+    world.expired.add('work:F2:1');
+    const row = world.store.cards.get('F2') as Task;
+    world.store.cards.set('F2', { ...row, work: { ...row.work, stage: 'parked' } } as Task);
+    world.revive();
+    await ticks(world, 3);
+    expect(world.live.has(ferret)).toBe(false);
+    expect(callsOf(world, 'stop').map(call => call.ferret)).toEqual([ferret]);
+  });
+
+  test('N5: the record of a LIVE helper survives every later sweep', async () => {
+    const world = buildWorld({
+      tasks: [top(), child('F2')],
+      live: { lead: undefined },
+      caps: { project: 4, machine: 8 },
+    });
+    await ticks(world, 4);
+    const ferret = world.store.cards.get('F2')?.assignee as string;
+    expect(world.store.cards.get('F2')?.work?.helpers).toEqual([{ key: 'work:F2:1', ferret }]);
+    expect(callsOf(world, 'stop')).toEqual([]);
+  });
+
+  test('Q3: a helper that claimed the task before the commit landed is committed even when the config moved', async () => {
+    const world = buildWorld({
+      tasks: [top(), child('F2')],
+      live: { lead: undefined },
+      caps: { project: 4, machine: 8 },
+    });
+    crashOnceAfter(world, 'start');
+    await world.run();
+    const ferret = world.minted.get('work:F2:1') as string;
+    const row = world.store.cards.get('F2') as Task;
+    world.store.cards.set('F2', { ...row, assignee: ferret });
+    world.knobs.fault = () => 'none';
+    world.knobs.caps = { project: 3, machine: 8 };
+    world.revive();
+    await ticks(world, 3);
+    expect(callsOf(world, 'stop')).toEqual([]);
+    expect(world.store.cards.get('F2')?.assignee).toBe(ferret);
+    expect(intentOf(world, 'F2')?.outcome).toEqual({ kind: 'done' });
+  });
+});
+
+// ── 4059 r1 (GPT): one idle check for a hand-over and a release, a recovered launch, an undo that re-checks, a cap that counts reservations ──────────
+describe('4059 r1 GPT 1: a release and a hand-over share ONE observation of the carrier and the task', () => {
+  const FAILED = { ferret: 'h-pre', delivered: 0, fate: 'failed', attempts: 4 } as const;
+  const released = (): World => {
+    const world = buildWorld({ tasks: unit(), live: LIVE, caps: { project: 4, machine: 8 } });
+    world.ledger.set('work-next:F5:1', FAILED);
+    return world;
+  };
+  const stopsOf = (world: World) => callsOf(world, 'stop').filter(call => call.ferret === 'h-pre');
+  const roleOf = (world: World): void => {
+    if (world.roles.length === 0) world.roles.push({ task: 'F1', ferret: 'h-pre', project: PROJECT });
+  };
+  const atPages = (world: World, act: () => void): void => {
+    world.knobs.pageReads = true;
+    let done = false;
+    world.knobs.perturb = name => {
+      if (name !== 'store.ferretPage' || done) return;
+      done = true;
+      act();
+    };
+  };
+
+  test('P1: a round role published while the held tasks were read keeps the carrier: a release stops nothing', async () => {
+    const world = released();
+    atPages(world, () => roleOf(world));
+    await world.run();
+    expect(world.roles).toHaveLength(1);
+    expect(stopsOf(world)).toEqual([]);
+  });
+
+  test('P1b: the same role keeps the carrier from a new hand-over', async () => {
+    const world = buildWorld({ tasks: unit(), live: LIVE, caps: { project: 4, machine: 8 } });
+    atPages(world, () => roleOf(world));
+    await world.run();
+    expect(world.roles).toHaveLength(1);
+    expect(callsOf(world, 'send')).toEqual([]);
+  });
+
+  test('P2: a different task assigned to the carrier at ANY read of the observation keeps it, for a release and for a send', async () => {
+    const found: string[] = [];
+    for (const [what, build, effect] of [
+      ['release', released, 'stop'],
+      ['send', () => buildWorld({ tasks: unit(), live: LIVE, caps: { project: 4, machine: 8 } }), 'send'],
+    ] as const) {
+      for (let nth = 1; nth <= 40; nth += 1) {
+        const world = build();
+        let seen = 0;
+        let judged = false;
+        world.knobs.perturb = name => {
+          if (['start', 'stop', 'resume', 'order', 'send', 'retry', 'tell', 'focus'].includes(name)) {
+            // the first effect of the kind is the one under test
+            if (name === effect && !judged && world.store.cards.get('F8')?.assignee === 'h-pre')
+              found.push(`${what} at call ${String(nth)}: made for a carrier that holds another step`);
+            if (name === effect) judged = true;
+            return;
+          }
+          seen += 1;
+          if (seen !== nth) return;
+          const row = world.store.cards.get('F8') as Task;
+          world.store.cards.set('F8', { ...row, assignee: 'h-pre', work: { ...row.work, stage: 'work' } } as Task);
+        };
+        world.store.cards.set('F8', child('F8', {}, { files: ['q.ts'] }));
+        await ticks(world, 1, 3);
+      }
+    }
+    expect(found).toEqual([]);
+  });
+
+  test('N3: an intent that closed at any read of its release has nothing left to release: the carrier is not stopped', async () => {
+    const found: string[] = [];
+    for (let nth = 1; nth <= 40; nth += 1) {
+      const world = released();
+      let seen = 0;
+      let judged = false;
+      world.knobs.perturb = name => {
+        if (name === 'stop') {
+          if (!judged && intentOf(world, 'F5')?.outcome !== undefined)
+            found.push(`at call ${String(nth)}: the carrier was stopped for an intent that had closed`);
+          judged = true;
+          return;
+        }
+        if (['start', 'resume', 'order', 'send', 'retry', 'tell', 'focus'].includes(name)) return;
+        seen += 1;
+        if (seen !== nth) return;
+        const row = world.store.cards.get('F5') as Task;
+        const held = row.work?.intent;
+        if (held !== undefined && held.outcome === undefined)
+          world.store.cards.set('F5', {
+            ...row,
+            work: { ...row.work, intent: { ...held, outcome: { kind: 'cancelled', why: 'a person' } } },
+          } as Task);
+      };
+      await ticks(world, 1, 3);
+    }
+    expect(found).toEqual([]);
+  });
+
+  test('P3: 101 owner-only cards before an assigned F999 hide nothing: the carrier is not released', async () => {
+    const world = buildWorld({ tasks: unit(), live: LIVE, caps: { project: 4, machine: 8 } });
+    await world.run();
+    world.ledger.set('work-next:F5:1', FAILED);
+    for (let id = 100; id < 201; id += 1)
+      world.store.cards.set(`F${String(id)}`, child(`F${String(id)}`, { stage: 'built' }, { owner: 'h-pre' }));
+    world.store.cards.set('F999', child('F999', {}, { files: ['other.ts'], assignee: 'h-pre' }));
+    await ticks(world, 1);
+    expect(stopsOf(world)).toEqual([]);
+  });
+
+  test('P3b: 101 owner-only cards before an assigned F999 hide nothing from a hand-over either', async () => {
+    const world = buildWorld({ tasks: unit(), live: LIVE, caps: { project: 4, machine: 8 } });
+    for (let id = 100; id < 201; id += 1)
+      world.store.cards.set(`F${String(id)}`, child(`F${String(id)}`, { stage: 'built' }, { owner: 'h-pre' }));
+    world.store.cards.set('F999', child('F999', {}, { files: ['other.ts'], assignee: 'h-pre' }));
+    await ticks(world, 1);
+    expect(callsOf(world, 'send')).toEqual([]);
+  });
+
+  test('a carrier that holds only finished steps across many pages IS released', async () => {
+    const world = released();
+    for (let id = 100; id < 201; id += 1)
+      world.store.cards.set(`F${String(id)}`, child(`F${String(id)}`, { stage: 'built' }, { assignee: 'h-pre' }));
+    await ticks(world, 1);
+    expect(stopsOf(world).map(call => call.named)).toEqual(['release']);
+  });
+
+  test('a carrier that holds more than the pages the check reads cannot be shown idle: it is not released', async () => {
+    const world = released();
+    for (let id = 100; id < 1200; id += 1)
+      world.store.cards.set(`F${String(id)}`, child(`F${String(id)}`, { stage: 'built' }, { assignee: 'h-pre' }));
+    await ticks(world, 1);
+    expect(stopsOf(world)).toEqual([]);
+  });
+
+  test('a board that keeps changing while the carrier is read is no answer: nothing is stopped, the intent stays open, and the release is made once it settles', async () => {
+    const world = released();
+    world.knobs.pageReads = true;
+    let churn = true;
+    world.knobs.perturb = name => {
+      if (name === 'store.ferretPage' && churn) world.store.feed.push({ id: 'F1', tombstone: false });
+    };
+    await ticks(world, 1);
+    expect(stopsOf(world)).toEqual([]);
+    expect(intentOf(world, 'F5')?.outcome).toBeUndefined();
+    churn = false;
+    await ticks(world, 1);
+    expect(stopsOf(world).map(call => call.named)).toEqual(['release']);
+    expect(world.seen.intents.get('work-next:F5:1')?.outcome).toBe('gave-up');
+  });
+
+  test('a board that keeps changing sends nothing; one change then quiet still sends', async () => {
+    const world = buildWorld({ tasks: unit(), live: LIVE, caps: { project: 4, machine: 8 } });
+    world.knobs.pageReads = true;
+    let churn = 3;
+    world.knobs.perturb = name => {
+      if (name === 'store.ferretPage' && churn > 0) {
+        churn -= 1;
+        world.store.feed.push({ id: 'F1', tombstone: false });
+      }
+    };
+    await ticks(world, 1);
+    expect(callsOf(world, 'send')).toEqual([]);
+    churn = 1;
+    await ticks(world, 1);
+    expect(callsOf(world, 'send')).toHaveLength(1);
+  });
+});
+
+describe('4059 r1 GPT 2: a replayed start whose reservation Ferrets swept recovers the launch it recorded', () => {
+  const crashedAfterRecord = async (): Promise<{ world: World; original: string }> => {
+    const world = buildWorld({
+      tasks: [top(), child('F2')],
+      live: { lead: undefined },
+      caps: { project: 4, machine: 8 },
+    });
+    world.knobs.fault = name =>
+      name === 'write' && (world.store.cards.get('F2')?.work?.helpers?.length ?? 0) > 0 ? 'before' : 'none';
+    await world.run();
+    const original = world.minted.get('work:F2:1') as string;
+    expect(world.store.cards.get('F2')?.work?.helpers).toEqual([{ key: 'work:F2:1', ferret: original }]);
+    expect(world.live.has(original)).toBe(true);
+    world.knobs.fault = () => 'none';
+    // Ferrets' sweep removed the reservation by age, and a start under the key would reserve a NEW id and launch a NEW ferret
+    world.expired.add('work:F2:1');
+    world.revive();
+    return { world, original };
+  };
+
+  test('TTL: the replay assigns the FIRST launch, starts nothing, and the helper is never orphaned', async () => {
+    const { world, original } = await crashedAfterRecord();
+    await ticks(world, 3);
+    expect(callsOf(world, 'start')).toHaveLength(1);
+    expect(world.store.cards.get('F2')?.assignee).toBe(original);
+    expect(world.live.has(original)).toBe(true);
+    expect(callsOf(world, 'stop')).toEqual([]);
+    expect(world.store.cards.get('F2')?.work?.helpers).toEqual([{ key: 'work:F2:1', ferret: original }]);
+  });
+
+  test('a recorded launch that has ended is replaced by a new one, and the ended one is forgotten', async () => {
+    const { world, original } = await crashedAfterRecord();
+    world.live.delete(original);
+    world.ends.set(original, 'stopped');
+    await ticks(world, 3);
+    const replacement = world.store.cards.get('F2')?.assignee as string;
+    expect(replacement).not.toBe(original);
+    expect(world.live.has(replacement)).toBe(true);
+    expect(world.store.cards.get('F2')?.work?.helpers).toEqual([{ key: 'work:F2:1', ferret: replacement }]);
+  });
+
+  test('a launch replayed under a swept key never drops the record of a first launch that still lives', async () => {
+    const { world, original } = await crashedAfterRecord();
+    // the recovery does not see it (the roster read said it was not live), so the replay launches a second ferret; the first is still running
+    world.live.delete(original);
+    world.knobs.perturb = name => {
+      if (name === 'start') world.live.add(original);
+    };
+    await ticks(world, 3);
+    const replacement = world.store.cards.get('F2')?.assignee as string;
+    expect(replacement).not.toBe(original);
+    // the first launch is still tracked, so it is found as an orphan and stopped: it is never left running with nothing that names it
+    expect(callsOf(world, 'stop').map(call => call.ferret)).toEqual([original]);
+    expect(world.live.has(original)).toBe(false);
+    expect(world.live.has(replacement)).toBe(true);
+  });
+});
+
+describe('4059 r1 GPT 3: an undo that was due is vetoed by a claim that is current when it is made', () => {
+  const undoable = async (): Promise<{ world: World; ferret: string }> => {
+    const world = buildWorld({
+      tasks: [top(), child('F2')],
+      live: { lead: undefined },
+      caps: { project: 4, machine: 8 },
+    });
+    world.knobs.fault = name =>
+      name === 'write' && (world.store.cards.get('F2')?.work?.helpers?.length ?? 0) > 0 ? 'before' : 'none';
+    await world.run();
+    const ferret = world.minted.get('work:F2:1') as string;
+    world.knobs.fault = () => 'none';
+    world.knobs.caps = { project: 5, machine: 8 };
+    world.revive();
+    return { world, ferret };
+  };
+
+  test('the helper takes its own task at the undo’s reservation read: it is not stopped, and the claim is committed', async () => {
+    const { world, ferret } = await undoable();
+    let reads = 0;
+    world.knobs.perturb = name => {
+      if (name !== 'reservationOf' || ++reads !== 2) return;
+      const row = world.store.cards.get('F2') as Task;
+      world.store.cards.set('F2', { ...row, assignee: ferret });
+    };
+    await ticks(world, 2);
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(callsOf(world, 'stop')).toEqual([]);
+    expect(world.live.has(ferret)).toBe(true);
+    expect(world.store.cards.get('F2')?.assignee).toBe(ferret);
+  });
+
+  test('a claim by the helper of a task that no longer wants it closes the intent without stopping anything', async () => {
+    const { world, ferret } = await undoable();
+    let reads = 0;
+    world.knobs.perturb = name => {
+      if (name !== 'reservationOf' || ++reads !== 2) return;
+      const row = world.store.cards.get('F2') as Task;
+      world.store.cards.set('F2', { ...row, assignee: ferret, work: { ...row.work, stage: 'parked' } } as Task);
+    };
+    await ticks(world, 2);
+    expect(callsOf(world, 'stop')).toEqual([]);
+    expect(intentOf(world, 'F2')?.outcome).toMatchObject({ kind: 'cancelled' });
+  });
+
+  test('an intent closed meanwhile owes no undo', async () => {
+    const { world } = await undoable();
+    let reads = 0;
+    world.knobs.perturb = name => {
+      if (name !== 'reservationOf' || ++reads !== 2) return;
+      const row = world.store.cards.get('F2') as Task;
+      const held = row.work?.intent;
+      if (held === undefined) throw new Error('expected an intent');
+      world.store.cards.set('F2', {
+        ...row,
+        work: { ...row.work, intent: { ...held, outcome: { kind: 'cancelled', why: 'a person' } } },
+      } as Task);
+    };
+    await ticks(world, 1);
+    expect(callsOf(world, 'stop')).toEqual([]);
+  });
+
+  test('without a claim the undo is still made', async () => {
+    const { world, ferret } = await undoable();
+    await ticks(world, 2);
+    expect(callsOf(world, 'stop').map(call => [call.ferret, call.named])).toEqual([[ferret, 'undo']]);
   });
 });

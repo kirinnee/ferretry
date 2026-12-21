@@ -1,4 +1,4 @@
-import type { ClearJob, ClearOutcome, InputRaise, InputTargetFacts } from '../../../../contract/index.ts';
+import type { ClearJob, ClearOutcome, InputRaise, InputTarget, InputTargetFacts } from '../../../../contract/index.ts';
 import type {
   AccountId,
   AccountKey,
@@ -87,7 +87,7 @@ export const copyMeta = (over: Partial<CopyMeta> = {}): CopyMeta => ({
 
 export interface WorldOptions {
   /** What the target shows; the default is a sudo prompt. A function is asked at every look. */
-  readonly facts?: InputTargetFacts | (() => InputTargetFacts);
+  readonly facts?: InputTargetFacts | ((target: InputTarget) => InputTargetFacts);
   readonly observe?: () => ObserveResult;
   /** The browser says the page has no shared profile (a secure ferret's throwaway page): `noSavedSignIns` on every look. */
   readonly noSavedSignIns?: boolean;
@@ -159,6 +159,8 @@ export function world(options: WorldOptions = {}) {
     protectRefusal: undefined as string | undefined,
     /** What the target reports to the protection as the document/frame origins it is about to write into. */
     protectOrigins: ['https://form.example.test'] as readonly string[],
+    /** What the secret store says when it could not set the new secret's host limit: a sentence, and nothing is written. */
+    limitRefusal: undefined as string | undefined,
     /** Runs while the write waits its turn in the target's own queue, before the target's takeover check. */
     onQueue: undefined as (() => void) | undefined,
     /** Runs while the attempt is journalled as delivering, before the target's turn (fix2, R4). */
@@ -183,8 +185,13 @@ export function world(options: WorldOptions = {}) {
     /** Asked inside the agenda's raise, before it answers: what the card is while it is being raised. */
     onAgendaRaise: undefined as ((card: InputCard) => void) | undefined,
   };
-  const writes: { values: string[]; submit: boolean; options: TypeOptions | undefined; protectedBefore?: number }[] =
-    [];
+  const writes: {
+    values: string[];
+    submit: boolean;
+    options: TypeOptions | undefined;
+    protectedBefore?: number;
+    target?: InputTarget;
+  }[] = [];
   const cleared: ClearJob[] = [];
   const cards: InputCard[] = [];
   const closed: string[] = [];
@@ -254,9 +261,9 @@ export function world(options: WorldOptions = {}) {
   };
 
   const target: InputRequestServiceDependencies['target'] = {
-    observe: async () => {
+    observe: async (_session, observed) => {
       if (state.observe !== undefined) return state.observe();
-      const facts = typeof state.facts === 'function' ? state.facts() : state.facts;
+      const facts = typeof state.facts === 'function' ? state.facts(observed) : state.facts;
       return {
         ok: true,
         facts,
@@ -268,16 +275,23 @@ export function world(options: WorldOptions = {}) {
     shoot: async () => state.shot,
     ...(options.refind === undefined ? {} : { refind: async () => (options.refind as () => ObserveResult)() }),
     document: async () => state.document,
-    type: async (_session, _target, typedValues, submit, _expected, typeOptions) => {
+    type: async (_session, typedTarget, typedValues, submit, _expected, typeOptions) => {
       state.onQueue?.();
       // The target's own turn: a takeover that landed since the last look types nothing (secure-clip-1 fix1, P1-1).
       if ((await typeOptions?.refuse?.()) !== undefined) return 'guard_refused';
       state.onBeforeProtect?.();
+      if (state.limitRefusal !== undefined) {
+        typeOptions?.notSaved?.(state.limitRefusal);
+        // The target's post-write look at the copy: one that ended during the limit write is seen here.
+        await typeOptions?.refuse?.();
+        return 'guard_refused';
+      }
       // A sealed paste's protection is installed here, in the target's own turn, before the write (a throw types nothing).
       typeOptions?.protect?.({ origins: state.protectOrigins });
       writes.push({
         values: typedValues.map(each => each.text),
         submit,
+        target: typedTarget,
         options: typeOptions,
         protectedBefore: protects.length,
       });

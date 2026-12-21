@@ -7,22 +7,14 @@ import {
   type ActivityInputs,
   BoardIndex,
   blockedBy,
-  taskCategory,
   type DerivationInputs,
   deriveView,
   gatherDerivation,
   rollupOf,
   shippedIn,
-  storedCategory,
-  suggestedLaneOf,
   UNOBSERVED,
 } from '../../../daemon/lib/board/index.ts';
-import { boardTask, lanes, MACHINE, NOW, OTHER_PROJECT, PROJECT } from './support.ts';
-
-const laneSets = new Map([
-  [PROJECT, lanes(PROJECT)],
-  [OTHER_PROJECT, lanes(OTHER_PROJECT, 'pr')],
-]);
+import { boardTask, MACHINE, NOW } from './support.ts';
 
 const pr = (overrides: Partial<PrLink> = {}): PrLink => ({
   url: 'https://github.com/kirinnee/ferretry/pull/930',
@@ -40,7 +32,6 @@ const pr = (overrides: Partial<PrLink> = {}): PrLink => ({
 
 const inputs = (tasks: readonly Task[], overrides: Partial<DerivationInputs> = {}): DerivationInputs => ({
   index: new BoardIndex(tasks, MACHINE),
-  laneSets,
   activity: new Map(),
   asks: new Map(),
   now: NOW,
@@ -80,40 +71,6 @@ describe('the board index', () => {
   });
 });
 
-describe('a card category', () => {
-  it('should read the lane category, or nothing without known lanes', () => {
-    // Assert
-    should(taskCategory(boardTask({ laneId: 'review' }), laneSets)).equal('review');
-    should(taskCategory(boardTask({ projectId: 'unfiled' }), laneSets)).be.undefined();
-    should(taskCategory(boardTask({ laneId: 'gone' }), laneSets)).be.undefined();
-  });
-});
-
-describe('the category a write stores', () => {
-  const never = async (): Promise<never> => {
-    throw new Error('the lane file of this project is damaged');
-  };
-
-  it('should come from the stage of a Work task and read NO lane set for it, even a damaged one', async () => {
-    // Act
-    const stalled = await storedCategory(workTask({ stage: 'stalled', resumeTo: 'work' }), never);
-    const failed = await storedCategory(workTask({ stage: 'failed' }), never);
-
-    // Assert
-    should(stalled).equal(taskCategory(workTask({ stage: 'stalled', resumeTo: 'work' }), new Map()));
-    should(failed).equal('closed');
-  });
-
-  it('should come from the lane of a task with no work block, looked up for that task only', async () => {
-    // Act / Assert
-    should(await storedCategory(boardTask({ laneId: 'review' }), async () => lanes(PROJECT))).equal('review');
-    should(await storedCategory(boardTask({ laneId: 'review' }), async () => null)).be.undefined();
-    await should(storedCategory(boardTask({ laneId: 'review' }), never)).be.rejectedWith(
-      'the lane file of this project is damaged',
-    );
-  });
-});
-
 describe('shipped in', () => {
   it('should be the earliest release over the merged PRs', () => {
     // Arrange
@@ -137,79 +94,8 @@ describe('shipped in', () => {
 });
 
 describe('blocked by', () => {
-  const blocker = (overrides: Partial<Task>) => boardTask({ id: 'F2', ...overrides });
   const dependent = (until: 'shipped' | 'released' = 'shipped', extra: Partial<Task> = {}) =>
     boardTask({ id: 'F1', dependsOn: [{ task: { id: 'F2' }, until }], ...extra });
-
-  it.each([
-    {
-      name: 'a blocker still in implement',
-      blocker: blocker({ laneId: 'implement' }),
-      until: 'shipped' as const,
-      blocks: true,
-    },
-    { name: 'a merged blocker', blocker: blocker({ laneId: 'merged' }), until: 'shipped' as const, blocks: false },
-    {
-      name: 'a merged blocker awaited until released',
-      blocker: blocker({ laneId: 'merged' }),
-      until: 'released' as const,
-      blocks: true,
-    },
-    {
-      name: 'a blocker in the Released lane',
-      blocker: blocker({ laneId: 'released' }),
-      until: 'released' as const,
-      blocks: false,
-    },
-    {
-      name: 'a merged blocker with a released PR',
-      blocker: blocker({
-        laneId: 'merged',
-        links: {
-          prs: [pr({ releasedIn: { version: '4.110.0', tag: 'v4.110.0', at: NOW } })],
-          branch: null,
-          commits: [],
-          docs: [],
-        },
-      }),
-      until: 'released' as const,
-      blocks: false,
-    },
-    { name: 'a closed blocker', blocker: blocker({ laneId: 'closed' }), until: 'released' as const, blocks: false },
-    {
-      name: 'a dropped blocker',
-      blocker: blocker({ laneId: 'merged', dropped: { reason: 'superseded', at: NOW } }),
-      until: 'shipped' as const,
-      blocks: true,
-    },
-    {
-      name: 'a blocker on a board without lanes',
-      blocker: blocker({ projectId: 'unfiled', laneId: 'merged' }),
-      until: 'shipped' as const,
-      blocks: true,
-    },
-    {
-      name: 'a blocker in a lane its board lost',
-      blocker: blocker({ laneId: 'gone' }),
-      until: 'released' as const,
-      blocks: true,
-    },
-    {
-      name: 'a blocker on a board with no lanes awaited until released',
-      blocker: blocker({ projectId: 'unfiled', laneId: 'merged' }),
-      until: 'released' as const,
-      blocks: true,
-    },
-  ])('should decide $name', ({ blocker: found, until, blocks }) => {
-    // Arrange
-    const waiting = dependent(until);
-
-    // Act
-    const refs = blockedBy(waiting, new BoardIndex([waiting, found], MACHINE), laneSets);
-
-    // Assert
-    should(refs.length > 0).equal(blocks);
-  });
 
   describe('a Work task is shipped and released by its Work facts, never by its display lane', () => {
     const BUILT = '2026-01-01T00:00:00Z';
@@ -320,16 +206,8 @@ describe('blocked by', () => {
         const found = work(block, extra);
 
         // Act
-        const byShipped = blockedBy(
-          dependent('shipped'),
-          new BoardIndex([dependent('shipped'), found], MACHINE),
-          laneSets,
-        );
-        const byReleased = blockedBy(
-          dependent('released'),
-          new BoardIndex([dependent('released'), found], MACHINE),
-          laneSets,
-        );
+        const byShipped = blockedBy(dependent('shipped'), new BoardIndex([dependent('shipped'), found], MACHINE));
+        const byReleased = blockedBy(dependent('released'), new BoardIndex([dependent('released'), found], MACHINE));
 
         // Assert
         should(byShipped.length === 0).equal(shipped);
@@ -337,36 +215,10 @@ describe('blocked by', () => {
       },
     );
 
-    it('should release a Work task by a linked release only, never by a lane it shares an id with', () => {
-      // Arrange: a project lane named "released" moves a legacy task in when a release publishes; the Work task only sits in a lane with that id
-      const waiting = dependent('released');
-      const sameLane = work({ stage: 'built', ...built }, { laneId: 'released' });
-      const linked = work(
-        { stage: 'built', ...built },
-        { laneId: 'released', links: { prs: [pr({ releasedIn: RELEASE })], branch: null, commits: [], docs: [] } },
-      );
-      const legacy = blocker({ laneId: 'released' });
-      const held = (found: Task) => blockedBy(waiting, new BoardIndex([waiting, found], MACHINE), laneSets).length > 0;
-
-      // Act / Assert: the legacy task is released by its lane (as before); the Work task is not, until a release is linked
-      should(held(legacy)).be.false();
-      should(held(sameLane)).be.true();
-      should(held(linked)).be.false();
-    });
-
-    it('should block even when the legacy dropped field is empty, and free a legacy task that ships', () => {
-      // Arrange
+    it('should block a failed task even when the dropped field is empty', () => {
       const waiting = dependent('shipped');
       const failed = work({ stage: 'failed', ...built }, { dropped: null });
-      const merged = blocker({ laneId: 'merged' });
-
-      // Act
-      const byFailed = blockedBy(waiting, new BoardIndex([waiting, failed], MACHINE), laneSets);
-      const byMerged = blockedBy(waiting, new BoardIndex([waiting, merged], MACHINE), laneSets);
-
-      // Assert
-      should(byFailed).eql([{ id: 'F2' }]);
-      should(byMerged).eql([]);
+      should(blockedBy(waiting, new BoardIndex([waiting, failed], MACHINE))).eql([{ id: 'F2' }]);
     });
   });
 
@@ -381,7 +233,7 @@ describe('blocked by', () => {
     });
 
     // Act
-    const refs = blockedBy(waiting, new BoardIndex([waiting], MACHINE), laneSets);
+    const refs = blockedBy(waiting, new BoardIndex([waiting], MACHINE));
 
     // Assert
     should(refs).eql([{ id: 'F9' }, { id: 'F2', machineId: 'mac' }]);
@@ -395,7 +247,7 @@ describe('blocked by', () => {
     });
 
     // Act
-    const refs = blockedBy(waiting, new BoardIndex([waiting], MACHINE), laneSets);
+    const refs = blockedBy(waiting, new BoardIndex([waiting], MACHINE));
 
     // Assert
     should(refs).eql([]);
@@ -411,7 +263,6 @@ describe('the derived view', () => {
       boardTask({ id: 'F2', parent: { id: 'F1' }, laneId: 'review' }),
       boardTask({ id: 'F3', parent: { id: 'F1' }, laneId: 'merged' }),
       boardTask({ id: 'F4', parent: { id: 'F1' }, laneId: 'merged', dropped: { reason: 'no', at: NOW } }),
-      boardTask({ id: 'F5', parent: { id: 'F1' }, projectId: 'unfiled' }),
       boardTask({ id: 'F6', parent: { id: 'F3' }, laneId: 'todo' }),
     ];
     const activity = new Map([
@@ -425,7 +276,7 @@ describe('the derived view', () => {
     // Assert
     should(rollup).eql({
       children: 2,
-      byCategory: { backlog: 0, active: 0, review: 1, shipped: 1, verify: 0, closed: 0 },
+      byCategory: { backlog: 0, active: 0, shipped: 2, verify: 0, closed: 0 },
       active: 1,
       lastTouchedAt: '2026-10-30T12:00:00.000Z',
     });
@@ -442,76 +293,6 @@ describe('the derived view', () => {
     // Assert
     should(rollup.children).equal(1);
     should(rollup.lastTouchedAt).be.null();
-  });
-
-  it.each([
-    { name: 'children all merged', children: ['merged', 'released'], parentLane: 'implement', expected: 'merged' },
-    { name: 'children all closed', children: ['closed'], parentLane: 'implement', expected: 'tested' },
-    { name: 'a child behind the parent', children: ['todo', 'merged'], parentLane: 'implement', expected: null },
-    { name: 'children level with the parent', children: ['implement'], parentLane: 'plan', expected: null },
-  ])('should suggest a lane for $name', ({ children, parentLane, expected }) => {
-    // Arrange
-    const parent = boardTask({ id: 'F1', laneId: parentLane });
-    const tasks = [
-      parent,
-      ...children.map((laneId, index) => boardTask({ id: `F${index + 2}`, laneId, parent: { id: 'F1' } })),
-    ];
-
-    // Act
-    const suggested = suggestedLaneOf(parent, inputs(tasks));
-
-    // Assert
-    should(suggested).equal(expected);
-  });
-
-  it('should skip a category the parent variant does not walk', () => {
-    // Arrange: a pr board has no verify lane, and its last lane is closed.
-    const parent = boardTask({ id: 'F1', projectId: OTHER_PROJECT, laneId: 'implement' });
-    const child = boardTask({ id: 'F2', projectId: OTHER_PROJECT, laneId: 'merged', parent: { id: 'F1' } });
-
-    // Act
-    const suggested = suggestedLaneOf(parent, inputs([parent, child]));
-
-    // Assert: shipped and verify are missing there, so the furthest it may suggest is review.
-    should(suggested).equal('review');
-  });
-
-  it.each([
-    { name: 'no children', cards: () => [boardTask({ id: 'F1', laneId: 'implement' })] },
-    {
-      name: 'a parent without lanes',
-      cards: () => [
-        boardTask({ id: 'F1', projectId: 'unfiled' }),
-        boardTask({ id: 'F2', parent: { id: 'F1' }, laneId: 'merged' }),
-      ],
-    },
-    {
-      name: 'a parent in a lane its board lost',
-      cards: () => [
-        boardTask({ id: 'F1', laneId: 'gone' }),
-        boardTask({ id: 'F2', parent: { id: 'F1' }, laneId: 'merged' }),
-      ],
-    },
-    {
-      name: 'a dropped parent',
-      cards: () => [
-        boardTask({ id: 'F1', dropped: { reason: 'no', at: NOW } }),
-        boardTask({ id: 'F2', parent: { id: 'F1' }, laneId: 'merged' }),
-      ],
-    },
-    {
-      name: 'a child without lanes',
-      cards: () => [boardTask({ id: 'F1' }), boardTask({ id: 'F2', parent: { id: 'F1' }, projectId: 'unfiled' })],
-    },
-  ])('should suggest nothing for $name', ({ cards: tasks }) => {
-    // Arrange
-    const all = tasks();
-
-    // Act
-    const suggested = suggestedLaneOf(all[0] as Task, inputs(all));
-
-    // Assert
-    should(suggested).be.null();
   });
 
   it('should put the derived fields beside the stored card', () => {
@@ -554,7 +335,7 @@ describe('the derived view', () => {
     };
 
     // Act
-    const gathered = await gatherDerivation(tasks, new BoardIndex(tasks, MACHINE), laneSets, {
+    const gathered = await gatherDerivation(tasks, new BoardIndex(tasks, MACHINE), {
       activity,
       asks: { asksFor: async () => asks },
       clock: { now: () => NOW },
@@ -563,7 +344,6 @@ describe('the derived view', () => {
     // Assert
     should(seen).have.length(1);
     should(seen[0]?.cards).equal(tasks);
-    should(seen[0]?.laneSets).equal(laneSets);
     should(seen[0]?.asks).equal(asks);
     should(gathered.activity.get('F1')?.activity).equal('active');
     should(gathered.asks).equal(asks);
@@ -600,7 +380,7 @@ describe('who a card is for, in its view', () => {
     const index = new BoardIndex(tasks, MACHINE);
 
     // Act
-    const gathered = await gatherDerivation(tasks, index, laneSets, {
+    const gathered = await gatherDerivation(tasks, index, {
       activity: NO_ACTIVITY,
       asks: NO_AGENDA,
       parents,
@@ -623,12 +403,12 @@ describe('who a card is for, in its view', () => {
     const failing = { parentOf: async () => Promise.reject(new Error('config unreadable')) };
 
     // Act
-    const without = await gatherDerivation(tasks, index, laneSets, {
+    const without = await gatherDerivation(tasks, index, {
       activity: NO_ACTIVITY,
       asks: NO_AGENDA,
       clock: { now: () => NOW },
     });
-    const broken = await gatherDerivation(tasks, index, laneSets, {
+    const broken = await gatherDerivation(tasks, index, {
       activity: NO_ACTIVITY,
       asks: NO_AGENDA,
       parents: failing,

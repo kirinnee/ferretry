@@ -26,23 +26,20 @@
  * of a tick; a failure is reported and the next tick runs.
  */
 import type { ArchivedBoards } from '../board/archived.ts';
-import { ReleaseVersionSchema } from '../board/versions.ts';
 import { type Task, formatTaskRef, prUrlParts, type ReleasedIn, taskRevision } from '../../../contract/index.ts';
 import {
   applyPrUpdate,
   type BoardDiagnostics,
   BoardIndex,
   effectiveAssignee,
-  type LaneSets,
   type PrBatch,
   type PrObservation,
   type PrUpdate,
   type PrUpdateOutcome,
 } from '../board/index.ts';
-import { mayBeBuiltByMerge } from '../work/github-moves.ts';
+import { mayMoveByPr } from '../work/github-moves.ts';
 import type { FerretTranscriptTail } from '../board/transcript-events.ts';
 import {
-  taskCategory,
   isIssueCard,
   isLinkable,
   isSettled,
@@ -96,8 +93,6 @@ export interface GitHubWatcherPorts {
   readonly diagnostics: BoardDiagnostics;
   /** The Unfiled board's refile step, handed the projects' repositories this tick read. */
   readonly unfiled: Pick<UnfiledRefiler, 'run'>;
-  /** This daemon's own version, for a set that still has a `release.running` lane (no shipped template does). */
-  readonly version: string;
   /** Which boards are archived (read-only): their tasks are left out of the watch, so their repositories stop being polled. Absent: none is. */
   readonly archived?: ArchivedBoards;
 }
@@ -223,13 +218,11 @@ export class GitHubWatcher {
 
   /** One look at GitHub and the board (see the file header). */
   async tick(): Promise<WatchReport> {
-    const { cards: tasks, laneSets } = await this.ports.board.snapshot('open');
+    const { cards: tasks } = await this.ports.board.snapshot('open');
     const nowMs = Date.parse(this.ports.clock.now());
-    const watched = await this.unarchived(
-      tasks.filter(task => isWatched(task, laneSets) && !isSettled(task, laneSets)),
-    );
+    const watched = await this.unarchived(tasks.filter(task => isWatched(task) && !isSettled(task)));
     const projects = await this.projectRemotes(nowMs);
-    const candidates = await this.candidates(watched, laneSets, projects);
+    const candidates = await this.candidates(watched, projects);
     const polls = this.polls(watched, candidates);
     const fresh = this.freshRepositories(watched);
     const { answers, reachable, polled } = await this.poll(polls, nowMs, fresh);
@@ -255,7 +248,7 @@ export class GitHubWatcher {
         holders,
         budget,
       );
-      if (!this.wouldChange(task, update, index, laneSets)) continue;
+      if (!this.wouldChange(task, update, index)) continue;
       changes.push({ task, update });
       // The deciding no longer waits on a write between tasks, so the event loop is handed a turn every few: a slice stays short.
       if (changes.length % CHANGES_PER_SLICE === 0) await this.ports.clock.yieldToLoop?.();
@@ -316,10 +309,9 @@ export class GitHubWatcher {
   /** The branches and `gh pr create` URLs each linkable task's work points at. */
   private async candidates(
     watched: readonly Task[],
-    laneSets: LaneSets,
     projects: readonly ProjectRemote[],
   ): Promise<ReadonlyMap<string, TaskCandidates>> {
-    const linkable = watched.filter(task => isLinkable(task, laneSets));
+    const linkable = watched.filter(task => isLinkable(task));
     const assigned = new Map<string, number>();
     for (const task of linkable) {
       // A card made from an issue is held by a ferret that is working on something else: it never counts toward that ferret's cards.
@@ -568,7 +560,7 @@ export class GitHubWatcher {
       link.push(created);
     }
     const releases = await this.releasesFor(task, observed, answers, budget);
-    return { link, observed, releases, runningVersion: this.runningVersion() };
+    return { link, observed, releases };
   }
 
   /** The release each merged, unreleased PR of the task first shipped in, as far as this tick can tell. */
@@ -605,30 +597,21 @@ export class GitHubWatcher {
     return found;
   }
 
-  /** This daemon's version when it reads as one; a development build's label never claims a release. */
-  private runningVersion(): string | null {
-    return ReleaseVersionSchema.safeParse(this.ports.version).success ? this.ports.version : null;
-  }
-
   /**
    * Whether an update would change the task, decided by the same rules the write applies, on the task as
    * this tick read it. It keeps a poll that learned nothing from costing a task write.
    */
-  private wouldChange(task: Task, update: PrUpdate, index: BoardIndex, laneSets: LaneSets): boolean {
-    const laneSet = laneSets.get(task.projectId);
-    if (laneSet === undefined || taskCategory(task, laneSets) === null) return false;
+  private wouldChange(task: Task, update: PrUpdate, index: BoardIndex): boolean {
     const dry = applyPrUpdate(task, update, {
       now: this.ports.clock.now(),
       actor: { kind: 'daemon' },
       standing: 'daemon',
-      laneSet,
       index,
-      laneSets,
     });
     // A stable cache can still hold a build: a make task at work whose PRs are all merged and green goes to the write, which
     // reads its spec (a summary carries none) and moves it only when the spec asks for nothing more; a write that read the spec
     // and found it does not ask is remembered (`declined`), so that task costs no write until it changes.
-    return dry.task !== null || (mayBeBuiltByMerge(task) && this.declined.get(task.id) !== taskRevision(task));
+    return dry.task !== null || (mayMoveByPr(task) && this.declined.get(task.id) !== taskRevision(task));
   }
 
   /**
@@ -656,7 +639,7 @@ export class GitHubWatcher {
     if (queueChanged && (this.stopped || !(await this.settle(batch)))) return sent;
     for (const { live, update } of builds) {
       if (this.stopped) break;
-      if (!mayBeBuiltByMerge(live) || this.declined.get(live.id) === taskRevision(live)) continue;
+      if (!mayMoveByPr(live) || this.declined.get(live.id) === taskRevision(live)) continue;
       // `unnamed`: a cache write changes no history, so it keeps the revision, and the same edge name would be answered from the cache
       // write's stored answer; the build is state-based (stage work, merged, green, no wait) and idempotent.
       const outcome = await this.write(live, () => batch.recordPullRequests(live.id, update, undefined, false));

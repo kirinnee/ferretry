@@ -8,6 +8,7 @@ import type { TailsApi } from '../../tail/lib/api.ts';
 import { createTailDeliveryListener } from '../../tail/lib/delivery.ts';
 import { createLookSender, paneLookOf } from '../../tail/lib/looks.ts';
 import { createTailMirror } from '../../tail/lib/mirror.ts';
+import { createProcessSpans } from '../../tail/lib/process-spans.ts';
 import { createTailRoster } from '../../tail/lib/roster.ts';
 import { createTailSupervisor } from '../../tail/lib/supervisor.ts';
 import { sweepWhileUp } from '../../tail/lib/sweep.ts';
@@ -26,6 +27,8 @@ export interface TailsDeps {
         readonly transcriptStamp?: (ferret: FerretId) => Promise<{ readonly file: string } | undefined>;
       }
     | undefined;
+  /** The process that runs a ferret's harness now (the harness seam's `processIdentity`); `undefined`: unreadable or not offered. */
+  readonly processIdentityOf?: (ferret: FerretId) => Promise<string | undefined>;
 }
 
 export interface Tails {
@@ -44,7 +47,7 @@ export interface Tails {
  * Tails run in the Tail host (FT-7b): the mirror follows every ferret's tail over the kernel's read-only `hosted` port, and
  * the roster says which ferrets have one. Nothing here starts the host; the kernel does, and tells this when it is up.
  */
-export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
+export function wireTails({ kernel, registry, harnessOf, processIdentityOf }: TailsDeps): Tails {
   const roster = createTailRoster({
     nowMs: () => kernel.clock.nowMs(),
     after: kernel.clock.after,
@@ -88,6 +91,13 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
     onDrained: (ferret, file) => sends.drained(ferret, file),
     onThisMachine: ferret => registry.get(ferret as FerretId)?.machine === undefined,
   });
+  // Which process wrote a row: brackets of the same process identity around two fences of the host. A ferret placed on a linked machine
+  // has no process here to read and its fence would be another machine's, so it proves nothing.
+  const local = (ferret: string): boolean => registry.get(ferret as FerretId)?.machine === undefined;
+  const spans = createProcessSpans({
+    identify: async ferret => (local(ferret) ? await processIdentityOf?.(ferret as FerretId) : undefined),
+    fence: ferret => mirror.fence(ferret),
+  });
   // A tail send: the Tail host announces an attempt and this puts it on the channel (the Mailbox registers how).
   const delivery = createTailDeliveryListener({ newId });
   const supervisor = createTailSupervisor({
@@ -128,6 +138,10 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
       tailAround: (ferret, place, before, after) => mirror.around(ferret, place, before, after),
       tailRecord: (ferret, recordId) => mirror.record(ferret, recordId),
       registerTailDelivery: handler => delivery.register(handler),
+      tailProcess: {
+        observe: ferret => spans.observe(ferret),
+        processOf: (ferret, record) => spans.processOf(ferret, record),
+      },
     },
   };
 }

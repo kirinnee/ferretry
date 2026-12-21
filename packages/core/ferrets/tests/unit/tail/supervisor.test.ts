@@ -20,6 +20,7 @@ function rig(options: { linkAnswers?: boolean[] } = {}) {
   const mirror: TailMirror = {
     feed: undefined as never,
     view: () => undefined,
+    fence: async () => undefined,
     page: undefined as never,
     after: undefined as never,
     around: undefined as never,
@@ -118,6 +119,17 @@ describe('the tail supervisor wiring', () => {
     expect(log).toEqual(['attach oak claude-code /f/new unsettled']);
   });
 
+  test('an old file whose end cannot be read is switched away from at once, the attach saying it is unsettled', async () => {
+    const { log, supervisor, change, setRoster } = rig();
+    setRoster([{ ...item('oak', '/f/old'), settled: () => Promise.reject(new Error('unreadable')) }]);
+    supervisor.onState('up');
+    await supervisor.settled();
+    log.length = 0;
+    change([item('oak', '/f/new')]);
+    await supervisor.settled();
+    expect(log).toEqual(['attach oak claude-code /f/new unsettled']);
+  });
+
   test('a file nobody asked about the end of is switched at once', async () => {
     const { log, supervisor, change, setRoster } = rig();
     setRoster([item('oak', '/f/old')]);
@@ -177,6 +189,7 @@ describe('the tail supervisor wiring', () => {
       mirror: {
         feed: undefined as never,
         view: () => undefined,
+        fence: async () => undefined,
         page: undefined as never,
         after: undefined as never,
         around: undefined as never,

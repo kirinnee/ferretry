@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { StreamSnapshot } from '../../../contract/index.ts';
 import { LiveDraftBubbles } from '../../../app/components/live-draft.tsx';
+import { RejectedChips } from '../../../app/features/speaker-lock/rejected-chips.tsx';
 import {
   type DraftState,
   type LiveDraft,
@@ -44,7 +45,12 @@ const held = (state: DraftState, turn: number, text: string): DraftState => {
 };
 
 const draw = async (state: DraftState, rows: { send?: { sendId: string } }[] = []) => {
-  mounted = await mount(<LiveDraftBubbles drafts={state.drafts} ferretId="f-test" rows={rows} />);
+  mounted = await mount(
+    <>
+      <LiveDraftBubbles drafts={state.drafts} rows={rows} />
+      <RejectedChips drafts={state.drafts} ferretId="f-test" />
+    </>,
+  );
   const nodes = [...mounted.container.querySelectorAll('[data-live-draft]')] as HTMLElement[];
   return {
     count: nodes.length,
@@ -139,7 +145,7 @@ describe('V3: held words that run out unsent are ONE greyed bubble', () => {
     expect(expired.held).toBe(0);
     expect(expired.greyed).toBe(1);
     expect(expired.text[0]).toContain('okay so');
-    expect(expired.text[0]).toContain('Not sent — too short to tell');
+    expect(expired.text[0]).toContain('not sent, too short');
     expect(expired.nodes[0]?.querySelector('[data-live-draft-claim="3"]')?.textContent).toBe('That was me');
   });
 
@@ -154,7 +160,7 @@ describe('V3: held words that run out unsent are ONE greyed bubble', () => {
     expect(shown.greyed).toBe(1);
     expect(shown.held).toBe(0);
     expect(shown.text[0]).toContain('okay so then');
-    expect(shown.text[0]).toContain('Not sent — too short to tell');
+    expect(shown.text[0]).toContain('not sent, too short');
   });
 
   test("another voice's turn while words are held is its own greyed bubble; the held words stay one 'not sent yet' bubble", async () => {

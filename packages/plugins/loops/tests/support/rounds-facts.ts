@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { TaskFacts } from '../../daemon/lib/rounds/ports.ts';
+import type { TaskFacts, TaskPr } from '../../daemon/lib/rounds/ports.ts';
 
 export const SPEC = `# Make spec
 
@@ -26,6 +26,16 @@ export const HEAD_C = 'c'.repeat(40);
 /** The digest the Board adapter gives a spec's markdown. */
 export const digestOf = (markdown: string): string => createHash('sha256').update(markdown).digest('hex');
 
+/** A live PR of a task, open, opened from `work/x` (the rig's branch) unless said otherwise. */
+export const pr = (url: string, over: Partial<TaskPr> = {}): TaskPr => ({
+  url,
+  repo: /github\.com\/([^/]+\/[^/]+)\/pull\//u.exec(url)?.[1] ?? '',
+  state: 'open',
+  headRef: 'work/x',
+  revision: undefined,
+  ...over,
+});
+
 export const facts = (over: Partial<TaskFacts> = {}): TaskFacts => ({
   task: 'F12',
   project: 'unfiled',
@@ -39,7 +49,7 @@ export const facts = (over: Partial<TaskFacts> = {}): TaskFacts => ({
   specDigest: digestOf(over.specMarkdown ?? SPEC),
   specApproved: true,
   deadlineMs: undefined,
-  prUrl: 'https://github.com/o/r/pull/9',
+  prs: [pr('https://github.com/o/r/pull/9')],
   holder: 'fy-lead',
   ...over,
 });

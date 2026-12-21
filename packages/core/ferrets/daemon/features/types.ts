@@ -66,6 +66,8 @@ export interface LateBindings {
   wakeTurnWatch?: (ferret: FerretId) => void;
   /** Hands each pane look of the turn watch to that ferret's tail: the same look the turn uses, never a second capture (the composition, which owns the tails). */
   tailLook?: (ferret: FerretId, look: RunnerLook) => void;
+  /** The process that runs a ferret's harness now, from the harness seam (the composition, which owns the service): the Tail's process proof reads it on both sides of a fence. */
+  processIdentity?: (ferret: FerretId) => Promise<string | undefined>;
   /** Opens once the auto-resume boot pass has closed its recorder; the turn watch's vanished-pane observers wait on it. */
   bootPass?: BootPassGate;
   /** Gate revoked this linked host (the remote-machines feature). */

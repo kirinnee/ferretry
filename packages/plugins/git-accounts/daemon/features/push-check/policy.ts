@@ -54,7 +54,11 @@ export function gitSshInvocation(argv: readonly string[], host: string): GitSshI
   return command === undefined ? undefined : { command, argv: [...options, `git@${host}`, argv[at + 1] as string] };
 }
 
-/** A repo pin is authoritative, including a removed account. Nothing falls back to the project's default. */
+/**
+ * A write goes out as the TARGET repository's account: its explicit pin, else its project's default (first linked) account. A
+ * pin is authoritative, including a removed account. The ferret's own account (the one its checkout resolved to, which a
+ * sibling checkout pinned elsewhere makes a different one) is only what is being compared: a write as any other account is refused.
+ */
 export function projectWriteRefusal(
   repository: string,
   project: ProjectInfo,
@@ -62,17 +66,21 @@ export function projectWriteRefusal(
   accounts: readonly GitAccount[],
 ): string | undefined {
   const matches = (project.repos ?? []).filter(repo => remoteRepository(repo.remote, account.host) === repository);
-  // A repository from elsewhere names no account of its own: it pushes under the project's (first) account, as `accountForFolder` decides.
+  const standing = project.accounts?.[0];
+  // A repository from elsewhere names no account of its own: it writes as the project's default account.
   const extra = (project.extraRepos ?? []).some(each => remoteRepository(each.remote, account.host) === repository);
-  if (matches.length === 0 && extra) return undefined;
-  if (matches.length === 0)
+  if (matches.length === 0 && !extra)
     return `Refused: ${repository} is not a repo of project ${project.name.replace(/\p{Cc}/gu, ' ').slice(0, 200)}. Add it to the project, or push from its own project.`;
-  const wrong = matches.find(repo => repo.account !== undefined && repo.account !== account.id);
-  if (wrong !== undefined) {
-    const right = accounts.find(each => each.id === wrong.account)?.login;
-    if (right === undefined)
-      return `Refused: ${repository}'s pinned Git account is unavailable. Choose its account on the project page.`;
-    return `Refused: ${repository} pushes as @${right}; this project is @${account.login}.`;
-  }
-  return undefined;
+  const expected = [
+    ...matches.map(repo => ({ id: repo.account ?? standing, pinned: repo.account !== undefined })),
+    ...(extra ? [{ id: standing, pinned: false }] : []),
+  ];
+  const wrong = expected.find(each => each.id !== undefined && each.id !== account.id);
+  if (wrong?.id === undefined) return undefined;
+  const right = accounts.find(each => each.id === wrong.id)?.login;
+  if (right === undefined)
+    return wrong.pinned
+      ? `Refused: ${repository}'s pinned Git account is unavailable. Choose its account on the project page.`
+      : `Refused: ${repository}'s project account is unavailable. Check the project's Git account on the project page.`;
+  return `Refused: ${repository} writes as @${right}, not as @${account.login}.`;
 }

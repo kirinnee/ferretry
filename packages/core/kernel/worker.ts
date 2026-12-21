@@ -12,6 +12,7 @@
  * `no-sync-io`) and the worker bundle diet test. Grants end when the plugin's lifecycle stops (or it fails to build); a wait still pending when the channel closes is rejected with `WorkerGrantRefusal('closed')`.
  */
 import { workerData } from 'node:worker_threads';
+export { secretMemoryRefusal } from './host/adapters/secret-memory.ts';
 import type { StateFileDef } from './contract/define.ts';
 import type {
   FetchPort,

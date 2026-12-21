@@ -1,4 +1,5 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
+import type { RouteHandler } from '@ferretry/kernel/contract';
 import { HARNESS_DIALOG_RULES_KEY, WardenDialogRulesClaude, WardenDialogRulesCodex } from '../contract/dialog-rules.ts';
 import { WARDEN_CONFIG } from '../contract/state.ts';
 import { type WardenFile, wardenNamesJevKey } from '../contract/wire.ts';
@@ -8,6 +9,7 @@ import { wardenSignalTrigger } from './lib/triggers.ts';
 import { wardenFlags } from './lib/protocol.ts';
 import { toWireBlessing, toWireFlag, toWireLeave, toWireRun } from './lib/wire-map.ts';
 import { wardenRoutes } from './routes.ts';
+import { mergeWardenRoutes } from './lib/feature-routes.ts';
 import { kernelSecretSender } from './adapters/index.ts';
 import { CallBudget, WardenDecisions } from './lib/decisions.ts';
 import { maskedRedactor } from './lib/masked-redactor.ts';
@@ -69,7 +71,11 @@ export default implementDaemon(manifest, {
       budget: new CallBudget(() => kernel.clock.nowMs()),
       warn: (what, detail) => kernel.log.warn(`warden: ${what}`, detail),
     });
+    const featureRoutes: Record<string, RouteHandler> = {};
+    const launchListeners: ((ferret: string, left: boolean) => void)[] = [];
     const subsystem = createWardenSubsystem({
+      routes: featureRoutes,
+      launchListeners,
       kernel,
       decisions,
       ferrets,
@@ -80,6 +86,7 @@ export default implementDaemon(manifest, {
       accounts: () => ctx.uses.accounts.current(),
       runtimes: () => ctx.uses.runtimes.current(),
       board: () => ctx.uses.board.current(),
+      projects: () => ctx.uses.projects.current(),
       terminals: () => ctx.uses.terminals.current(),
       browsers: () => ctx.uses.browsers.current(),
       // The built-in dialog rules live in the harness plugins; read live, so one that starts late is heard from the next look.
@@ -102,7 +109,10 @@ export default implementDaemon(manifest, {
     });
 
     return {
-      routes: wardenRoutes(subsystem, ferrets, subsystem.dialogs),
+      routes: mergeWardenRoutes(wardenRoutes(subsystem, ferrets, subsystem.dialogs), featureRoutes, [
+        'GET /v1/warden/command-refusals',
+        'POST /v1/warden/command-overrule',
+      ]),
       provides: {
         decisions,
         warden: {
@@ -130,7 +140,13 @@ export default implementDaemon(manifest, {
           if (payload.state === 'stopped') subsystem.nudgeSweep('paneDied');
           // A launch writes the ferret `starting` (a fresh start says `started`, an attach comes back `working` from
           // `stopped`): the quiet clock starts there.
-          if (isLaunchChange(payload)) subsystem.launched(payload.ferret);
+          if (isLaunchChange(payload)) {
+            subsystem.launched(payload.ferret);
+            for (const listener of launchListeners) listener(payload.ferret, false);
+          }
+          // Left the live roster: what is held for it, and its launch count, go.
+          if (payload.change === 'archived' || payload.change === 'removed')
+            for (const listener of launchListeners) listener(payload.ferret, true);
         },
         // A harness's own hook said so (docs/launch-settings.md): sweep now, not at the next minute.
         'ferret.signal': payload => {

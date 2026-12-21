@@ -14,9 +14,9 @@
  */
 import { z } from 'zod';
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
-import { LaneSetSchema, LaneCategorySchema } from './lanes.ts';
+import { LaneCategorySchema, WorkLaneIdSchema } from './work-lanes.ts';
 import { CardIdSchema, FerretRefSchema } from './refs.ts';
-import { CardKindSchema } from './workflow.ts';
+import { CardKindSchema } from './card-vocabulary.ts';
 import {
   BoardActivityFilterSchema,
   BoardCountsSchema,
@@ -28,7 +28,6 @@ import {
   CardViewSchema,
 } from './wire.ts';
 import { BoardProjectIdSchema } from './refs.ts';
-import { LaneIdSchema } from './lanes.ts';
 
 /** The tasks a page holds by default, and the most it may hold. */
 export const DEFAULT_FIND_PAGE = 25;
@@ -54,7 +53,7 @@ const integer = (max: number) =>
 export const FindQuerySchema = z
   .strictObject({
     project: BoardProjectIdSchema.optional(),
-    lane: LaneIdSchema.optional(),
+    lane: WorkLaneIdSchema.optional(),
     parent: CardIdSchema.optional(),
     /** A comma-separated list: tasks any of them owns or is assigned. */
     ferrets: z
@@ -93,7 +92,7 @@ export const FindQuerySchema = z
 export type FindQuery = z.infer<typeof FindQuerySchema>;
 export type FindQueryInput = z.input<typeof FindQuerySchema>;
 
-/** One page of tasks. `laneSet`/`category` are the lane scope's own; `next` is `null` on the last page. */
+/** One page of tasks. `category` is the lane scope's own; `next` is `null` on the last page. */
 export const FindPageSchema = z.strictObject({
   v: z.literal(1),
   tasks: z.array(CardViewSchema),
@@ -101,7 +100,6 @@ export const FindPageSchema = z.strictObject({
   /** The board's change counter read BEFORE the rows: a delta `since` it can never miss a write. */
   version: NonNegativeIntegerSchema,
   category: LaneCategorySchema.nullable(),
-  laneSet: LaneSetSchema.nullable(),
 });
 export type FindPage = z.infer<typeof FindPageSchema>;
 
@@ -119,10 +117,6 @@ export type FindDelta = z.infer<typeof FindDeltaSchema>;
 export const BoardCountsResponseSchema = z.strictObject({
   counts: BoardCountsSchema,
   lanes: z.record(z.string(), z.record(z.string(), NonNegativeIntegerSchema)),
-  /** Of each stored lane's count, how many are snoozed old tasks (read as Parked, still stored there). Absent: none. */
-  snoozed: z.record(z.string(), z.record(z.string(), NonNegativeIntegerSchema)).optional(),
-  /** Of each stored lane, how many DROPPED tasks it holds (`lanes` leaves them out); each reads as Done. Absent: none. */
-  dropped: z.record(z.string(), z.record(z.string(), NonNegativeIntegerSchema)).optional(),
   version: NonNegativeIntegerSchema,
   quarantined: z.array(BoardQuarantinedCardSchema).default([]),
 });

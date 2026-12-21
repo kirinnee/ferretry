@@ -6,7 +6,6 @@ import {
   taskResponse,
   DENISHA,
   FERRETRY_ID,
-  laneSet,
   listing,
   project,
   response,
@@ -18,7 +17,7 @@ const STANDARD = {
   'GET /v1/board/projects': PROJECTS,
   'GET /v1/ferrets': [{ id: DENISHA, name: 'denisha' }],
 };
-const TASK = taskResponse(boardTask({ id: 'F7' }), laneSet());
+const TASK = taskResponse(boardTask({ id: 'F7' }));
 const body = (result: { calls: readonly { route: string; init?: unknown }[] }, index = 0) =>
   (result.calls[index]?.init as { body?: unknown } | undefined)?.body;
 /** The body of the one write a verb sent (a POST), wherever the reads fall around it. */
@@ -126,7 +125,7 @@ describe('fy task new', () => {
   });
 });
 
-describe('fy task show, move and progress', () => {
+describe('fy task show and progress', () => {
   it('should show one card in full', async () => {
     const result = await run('task show', {
       args: ['&F7'],
@@ -146,31 +145,6 @@ describe('fy task show, move and progress', () => {
     should(result.out)
       .match(/revision:/u)
       .and.match(/task patch F7 --file/u);
-  });
-
-  it('should print the task under the task key with --json, and read an answer that still says card', async () => {
-    const current = await run('task show', {
-      args: ['F7'],
-      options: { json: true },
-      answers: { ...STANDARD, 'GET /v1/board/tasks/:taskId': TASK },
-    });
-    should(JSON.parse(current.out)).have.property('task').and.not.have.property('card');
-    const former = await run('task show', {
-      args: ['F7'],
-      options: { json: true },
-      answers: { ...STANDARD, 'GET /v1/board/tasks/:taskId': { task: TASK.card, laneSet: TASK.laneSet } },
-    });
-    should(JSON.parse(former.out)).have.property('task');
-  });
-
-  it('should move a card to a lane by name', async () => {
-    const result = await run('task move', {
-      args: ['F7', 'Implement'],
-      options: { reason: 'started' },
-      answers: { ...STANDARD, 'GET /v1/board/tasks/:taskId': TASK, 'POST /v1/board/tasks/:taskId': TASK },
-    });
-    should(result.code).equal(0);
-    should(written(result)).containEql({ action: 'move', to: 'implement' });
   });
 
   it('should write the progress as ONE edit with only the parts named (card progress replaces the status writer)', async () => {
@@ -262,7 +236,15 @@ describe('the other card verbs', () => {
 describe('fy task merge-gate', () => {
   const PR = 'https://github.com/kirinnee/ferretry/pull/42';
   const gate = (overrides: object) => ({
-    'GET /v1/board/merge-gate': { pr: PR, unit: [], waits: [], repoWaits: [], unreadable: [], ...overrides },
+    'GET /v1/board/merge-gate': {
+      pr: PR,
+      unit: [],
+      linking: [],
+      waits: [],
+      repoWaits: [],
+      unreadable: [],
+      ...overrides,
+    },
   });
 
   it('should exit 0 and print nothing when the PR waits on nothing', async () => {
@@ -288,32 +270,8 @@ describe('fy task merge-gate', () => {
   });
 });
 
-describe('fy board lanes, workflow and status', () => {
+describe('fy board status', () => {
   const lanes = { ...STANDARD, 'GET /v1/board/projects/:projectId/lanes': project() };
-
-  it('should show the project’s lanes', async () => {
-    const result = await run('board lanes show', { answers: lanes });
-    should(result.code).equal(0);
-    should(result.out).match(/Ferretry lanes, version 3/u);
-  });
-
-  it('should propose a lane set and say the owner is asked', async () => {
-    const result = await run('board lanes propose', {
-      options: { template: 'pr' },
-      answers: {
-        ...lanes,
-        'POST /v1/board/projects/:projectId/lanes': { laneSet: laneSet({ version: 4 }), ask: 'raised' },
-      },
-    });
-    should(result.code).equal(0);
-    should(result.out).match(/Accept \/ Edit choice/u);
-  });
-
-  it('should show the workflow', async () => {
-    const result = await run('board workflow show', { answers: lanes });
-    should(result.code).equal(0);
-    should(result.out).match(/workflow/u);
-  });
 
   it('should say whether the board is on, and who set it', async () => {
     const result = await run('board status', {

@@ -180,6 +180,8 @@ export type RegistryFindRead =
       readonly itemName: string;
       readonly setup: RegistryMcpSetup;
       readonly source: { readonly url: string; readonly namespace: string; readonly revision: string };
+      /** When the list says this version was published; left out when it does not say. */
+      readonly publishedAt?: string;
       /** Suggestions are review text only, never silently inserted into the setup. */
       readonly review: readonly RegistryReviewEntry[];
     }

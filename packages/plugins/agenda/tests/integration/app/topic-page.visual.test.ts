@@ -127,6 +127,15 @@ describe('the topic page', () => {
           const gate = tab.locator('[data-agenda="A5"] [data-spec-gate="F1"]');
           expect(await gate.textContent()).toContain('Spec version 2 of &F1');
           expect(await gate.locator('button').textContent()).toBe('Approve version 2');
+          // The row drops its own Approve one render after the gate appears; reading at once lost that race on CI (train 15).
+          await tab.waitForFunction(
+            () =>
+              ![...document.querySelectorAll('[data-agenda="A5"] .fy-topic__answers button')].some(
+                button => button.textContent === 'Approve',
+              ),
+            undefined,
+            { timeout: 5_000 },
+          );
           expect(await tab.locator('[data-agenda="A5"] .fy-topic__answers button').allTextContents()).toEqual([
             'Change',
             'Not now',
@@ -154,7 +163,15 @@ describe('the topic page', () => {
             await tab
               .locator('[data-log] li')
               .evaluateAll(rows => rows.map(row => row.getAttribute('data-task') ?? row.getAttribute('data-agenda'))),
-          ).toEqual(['F2', 'F1', 'F3', 'A4']);
+          ).toEqual(['F2', 'F1', 'F3', 'A4', 'A6', 'A7']);
+          // How an ended agenda ENDED is worded from its close reason: an approved spec's agenda reads "approved", never "dismissed".
+          const ended = (await tab.locator('[data-log] [data-agenda="A6"]').textContent()) ?? '';
+          expect(ended).toContain('approved · ');
+          expect(ended).not.toContain('dismissed');
+          // The owner's Not now on a spec reads what came of it, not "answered".
+          const parked = (await tab.locator('[data-log] [data-agenda="A7"]').textContent()) ?? '';
+          expect(parked).toContain('not now · ');
+          expect(parked).not.toContain('answered');
           expect(await tab.locator('[data-log] [data-task="F1"]').textContent()).toContain(
             'spec version 2 approved by the owner',
           );

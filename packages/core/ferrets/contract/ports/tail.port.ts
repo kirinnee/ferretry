@@ -22,6 +22,14 @@ export interface FerretTailView {
   subscribe(listener: (event: TailEvent) => void): () => void;
 }
 
+/** What the ferrets port publishes of the process proof. */
+export interface TailProcess {
+  /** One bracket step for this ferret; `true` when the process was read the same on both sides of a fence that was answered. */
+  observe(ferret: FerretId): Promise<boolean>;
+  /** The process proved to have written this transcript row, or `undefined` (not proved, never "none"). */
+  processOf(ferret: FerretId, record: Pick<TailRecord, 'version' | 'source'>): string | undefined;
+}
+
 /** The conversation, published to the plugins that read a ferret's conversation as it grows (Voice, Conversation, Device Sync). */
 export interface TailApi {
   /**
@@ -57,6 +65,13 @@ export interface TailApi {
     before: number,
     after: number,
   ) => Promise<TailOlderResult<TailAroundView>>;
+  /**
+   * Additive (tail proof identity): which harness PROCESS wrote a transcript row, proved by brackets of identical process-identity reads
+   * around two fences of the Tail host (see `tail/lib/process-spans.ts`), bound to the SAME attachment, the same proved source file and the same source generation (a row of another source, imported after an attach, or ingested again after the file changed under the same path, is never inside an earlier span). `observe` takes one bracket step (call it when the answer
+   * is needed: there is no timer); `processOf` answers `undefined` for anything not proved, a row of another source (a pane, a protocol
+   * echo) and a ferret placed on another machine. It is in memory: a restart forgets it, and later rows are proved again.
+   */
+  readonly tailProcess?: TailProcess;
   /** Additive (FT-25): one record whole by id, from the log; the stored words, which may be a cut text (it says so). */
   readonly tailRecord?: (ferret: FerretId, recordId: string) => Promise<TailOlderResult<TailRecordView>>;
   /**

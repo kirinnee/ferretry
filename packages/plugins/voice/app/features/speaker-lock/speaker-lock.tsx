@@ -2,7 +2,7 @@
  * SPEAKER LOCK IN VOICE MODE (the page's half; the machine's is `daemon/lib/speaker/`). It fills V-0's `banner` slot beside the
  * composer and Settings › Voice mode, and nothing else in voice mode knows it exists:
  *
- *   - a quiet line: "Learning your voice…", then "Locked to your voice" (nothing when the lock is off);
+ *   - a small mark in the composer's row (`lock-mark.tsx`): learning, locked or asking (nothing when the lock is off);
  *   - ONE dismissable note, once per voice-mode session, when this machine cannot run the lock;
  *   - the question, while the machine has one open: "Someone else is talking. Is that you?" with It's me / Let them in / Ignore
  *     them. A tap sends the answer frame and hides the card at once; the snapshot without `ask` confirms it. The machine speaks
@@ -10,7 +10,7 @@
  *
  * Words the lock did not send are drawn greyed by the live draft (`lib/voice-mode/draft.ts`), not here.
  */
-import { Fingerprint, Lock, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReplyState, SpeakerAnswer, SpeakerSnapshot } from '../../../contract/index.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../../hooks/use-live-voice-settings.ts';
@@ -19,6 +19,7 @@ import { type VoiceModeStore, useVoiceMode } from '../../lib/voice-mode/voice-mo
 import { Button, SettingRow, SettingSwitch } from '../../shell-voice.ts';
 import './speaker-lock.css';
 import { attachClaimSender } from './claim.ts';
+import { setLockMark } from './lock-mark.tsx';
 import { ASK_ANSWERS, SPEAKER_ASK_SENTENCE, UNAVAILABLE_SENTENCE, speakerView } from './speaker-view.ts';
 
 /** "Speaker lock": this device's choice, kept in this browser. On by default; read when a voice-mode stream starts. */
@@ -107,44 +108,43 @@ function SpeakerLockPanel({ ferretId, stream, store }: PanelSlotProps & { readon
     if (choice === 'me') setRelearning(true);
   };
   const showNote = note === 'shown' && view.unavailable;
-  if (view.status === null && ask === null && !showNote) return null;
+  const kind = ask !== null ? 'asking' : view.lock === 'locked' ? 'locked' : 'learning';
+  const sentence = ask !== null ? SPEAKER_ASK_SENTENCE : view.status;
+  useEffect(() => {
+    setLockMark(ferretId, sentence === null ? null : { kind, sentence });
+  }, [ferretId, kind, sentence]);
+  useEffect(() => () => setLockMark(ferretId, null), [ferretId]);
+  if (ask === null && !showNote) return null;
   return (
+    // No height of its own: the question and the note lie over the end of the chat, above the composer.
     <div className="fy-speaker" data-speaker-lock={view.lock ?? ''}>
-      {ask === null ? null : (
-        <section aria-labelledby="fy-speaker-ask-text" className="fy-speaker__ask" data-speaker-ask={ask}>
-          <p id="fy-speaker-ask-text">{SPEAKER_ASK_SENTENCE}</p>
-          <div className="fy-speaker__answers">
-            {ASK_ANSWERS.map(choice => (
-              <Button
-                data-speaker-answer={choice.answer}
-                key={choice.answer}
-                onClick={() => answer(ask, choice.answer)}
-                type="button"
-              >
-                {choice.label}
-              </Button>
-            ))}
-          </div>
-        </section>
-      )}
-      {view.status === null ? null : (
-        <p className="fy-speaker__status" data-speaker-status={view.lock ?? ''} role="status">
-          {view.lock === 'locked' ? (
-            <Lock aria-hidden="true" size={14} />
-          ) : (
-            <Fingerprint aria-hidden="true" size={14} />
-          )}
-          <span>{view.status}</span>
-        </p>
-      )}
-      {showNote ? (
-        <p className="fy-speaker__note" data-speaker-note="" role="status">
-          <span>{UNAVAILABLE_SENTENCE}</span>
-          <button aria-label="Dismiss" data-speaker-note-dismiss="" onClick={() => setNote('done')} type="button">
-            <X aria-hidden="true" size={16} />
-          </button>
-        </p>
-      ) : null}
+      <div className="fy-speaker__over">
+        {ask === null ? null : (
+          <section aria-labelledby="fy-speaker-ask-text" className="fy-speaker__ask" data-speaker-ask={ask}>
+            <p id="fy-speaker-ask-text">{SPEAKER_ASK_SENTENCE}</p>
+            <div className="fy-speaker__answers">
+              {ASK_ANSWERS.map(choice => (
+                <Button
+                  data-speaker-answer={choice.answer}
+                  key={choice.answer}
+                  onClick={() => answer(ask, choice.answer)}
+                  type="button"
+                >
+                  {choice.label}
+                </Button>
+              ))}
+            </div>
+          </section>
+        )}
+        {showNote ? (
+          <p className="fy-speaker__note" data-speaker-note="" role="status">
+            <span>{UNAVAILABLE_SENTENCE}</span>
+            <button aria-label="Dismiss" data-speaker-note-dismiss="" onClick={() => setNote('done')} type="button">
+              <X aria-hidden="true" size={16} />
+            </button>
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 }

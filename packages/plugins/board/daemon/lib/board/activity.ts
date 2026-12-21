@@ -20,11 +20,7 @@ import {
   type TaskId,
   type TaskActivity,
   type TaskRef,
-  type Lane,
   type LaneCategory,
-  laneOf,
-  type StaleAfter,
-  staleAfterMinutes,
   waitsOnWorld,
 } from '../../../contract/index.ts';
 import { effectiveAssignee } from './authority.ts';
@@ -49,14 +45,13 @@ const isTerminalStatus = (status: FerretStatus): boolean => status === 'stopped'
 export const ACTIVE_WINDOW_MS = 2 * 60_000;
 
 /**
- * How long a lane's tasks may sit untouched when the lane names no `staleAfter`. `null` is never: a
- * `verify` lane is the owner's clock and a `closed` one is finished.
+ * How long (in minutes) a lane's tasks may sit untouched. `null` is never: a `verify` lane is the owner's clock and a
+ * `closed` one is finished.
  */
-const DEFAULT_STALE_AFTER: Readonly<Record<LaneCategory, StaleAfter | null>> = {
-  backlog: '3d',
-  active: '2h',
-  review: '24h',
-  shipped: '3d',
+const STALE_AFTER_MINUTES: Readonly<Record<LaneCategory, number | null>> = {
+  backlog: 3 * 24 * 60,
+  active: 2 * 60,
+  shipped: 3 * 24 * 60,
   verify: null,
   closed: null,
 };
@@ -157,24 +152,10 @@ export const strongSignalAt = (session: FerretLiveness): string | undefined => {
   return latest;
 };
 
-/**
- * How long a lane's tasks may sit untouched, in milliseconds; `null` is never. A lane's own `staleAfter`
- * wins. A shipped lane a release moves tasks into waits for this machine to run that release, which no
- * ferret can hurry, so it is never stale unless it says otherwise.
- */
-export const staleAfterMsOf = (lane: Lane): number | null => {
-  if (lane.staleAfter !== undefined) return staleAfterMinutes(lane.staleAfter) * 60_000;
-  if (lane.category === 'shipped' && lane.enterOn?.includes('release.published') === true) return null;
-  const fallback = DEFAULT_STALE_AFTER[lane.category];
-  return fallback === null ? null : staleAfterMinutes(fallback) * 60_000;
-};
-
-/** The stale threshold of the lane a task sits in; `null` when it is never stale or its lanes are unknown. */
-export const taskStaleAfterMs = (task: Task, inputs: Pick<ActivityInputs, 'laneSets'>): number | null => {
-  const laneSet = inputs.laneSets.get(task.projectId);
-  if (laneSet === undefined) return null;
-  const lane = laneOf(laneSet, task.laneId);
-  return lane.ok ? staleAfterMsOf(lane.value) : null;
+/** The stale threshold of the lane a task stands in, in milliseconds; `null` when it is never stale. */
+export const taskStaleAfterMs = (task: Task): number | null => {
+  const minutes = STALE_AFTER_MINUTES[taskCategory(task)];
+  return minutes === null ? null : minutes * 60_000;
 };
 
 interface Touch {
@@ -248,7 +229,7 @@ export const deriveActivities = (
     // An UNASSIGNED task still in the backlog is nobody's work yet: it falls to its owner only as a default,
     // so the owner being alive keeps nothing under a parent alive. Counted, a lead's live session hid every
     // task whose ferret had finished behind one Todo child it had not handed out (&F240, 2026-10-31).
-    const unclaimed = task.assignee === null && taskCategory(task, inputs.laneSets) === 'backlog';
+    const unclaimed = task.assignee === null && taskCategory(task) === 'backlog';
     let live = !unclaimed && presenceOf(roster, effectiveAssignee(task)) !== 'dead';
     for (const child of inputs.index.children(task.id)) {
       if (child.dropped !== null) continue;
@@ -284,28 +265,21 @@ const stateOf = (
   nowMs: number,
   walk: (task: Task) => Walked,
 ): TaskActivity => {
-  const category = taskCategory(task, inputs.laneSets);
+  const category = taskCategory(task);
   if (task.dropped !== null || category === 'closed') return 'idle';
   if (own.active) return 'active';
   if (
-    (category === 'active' || category === 'review') &&
+    category === 'active' &&
     presenceOf(roster, effectiveAssignee(task)) === 'dead' &&
     nearestLiveLead(roster, effectiveAssignee(task)) === null &&
     !inputs.index.children(task.id).some(child => child.dropped === null && walk(child).live)
   ) {
     return 'orphaned';
   }
-  // Someone else's clock is never stale: a task blocked, waiting on another task, or whose agenda carries its open ask
-  // (docs/agenda.md § Task asks). It is idle, never `waiting`: a task does not wait on the owner itself.
-  const asks = inputs.asks.get(task.id);
-  if (
-    waitsOnWorld(task) ||
-    (asks !== undefined && asks.asking.length > 0) ||
-    blockedBy(task, inputs.index, inputs.laneSets).length > 0
-  ) {
-    return 'idle';
-  }
-  const staleAfter = taskStaleAfterMs(task, inputs);
+  // Someone else's clock is never stale: a task blocked, or waiting on another task. It is idle, never `waiting`: a task does
+  // not wait on the owner itself.
+  if (waitsOnWorld(task) || blockedBy(task, inputs.index).length > 0) return 'idle';
+  const staleAfter = taskStaleAfterMs(task);
   const since = instant(own.touch?.at ?? task.createdAt);
   if (staleAfter !== null && nowMs - since > staleAfter) return 'stale';
   return 'idle';
