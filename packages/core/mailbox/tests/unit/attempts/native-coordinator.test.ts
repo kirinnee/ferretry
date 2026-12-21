@@ -359,6 +359,41 @@ test('the coordinator publishes an exact native receipt with its canonical name 
   }
 });
 
+test('forget during a failed store open handles its rejection and cannot hand the old send into a new graph', async () => {
+  const w = world();
+  let entered!: () => void;
+  let fail!: (error: Error) => void;
+  const started = new Promise<void>(resolve => {
+    entered = resolve;
+  });
+  const opening = new Promise<Store>((_resolve, reject) => {
+    fail = reject;
+  });
+  let opens = 0;
+  const c = w.create({
+    open: async () => {
+      if (++opens > 1) return w.store;
+      entered();
+      return await opening;
+    },
+  });
+  try {
+    const offered = c.offer(w.id, w.row('invented-forgotten'));
+    await started;
+    c.forget(w.id);
+    fail(new Error('invented store open failure'));
+    expect(await offered).toBeUndefined();
+    await flush();
+    expect(w.rows).toEqual([]);
+    expect(w.requests).toEqual([]);
+    expect(w.port.listeners()).toBe(0);
+    await c.offer(w.id, w.row('invented-new-graph'));
+    expect(w.requests.map(request => request.sendId)).toEqual(['invented-new-graph']);
+  } finally {
+    c.dispose();
+  }
+});
+
 test('forget during recovery prevents a newly completed graph from ever handing bytes', async () => {
   const w = world();
   let entered!: () => void;
