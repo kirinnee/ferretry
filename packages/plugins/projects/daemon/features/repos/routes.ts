@@ -170,10 +170,11 @@ export const keepScan = async (
   // The registry says so from inside its serial update: a scan that overlapped another is judged against what that one wrote.
   // A scan that did not see everything must not shrink a saved row (a dropped clone would start with the host's identity).
   // The fresh record's own list is the base: an empty one (a complete scan removed the last row) must not fall back to the list
-  // THIS scan started from, which would bring back a checkout it never saw. A project that is gone answers 404 below.
+  // THIS scan started from, which would bring back a checkout it never saw. A project that is gone answers 404 below, and one
+  // moved since the scan began (its folder is no longer the one scanned) keeps its record: the registry drops the stale rows.
   const kept = await oneAtATime(id, async () => {
     const found = result.truncated ? unshrunk((await registry.find(id))?.repos ?? [], result.repos) : result.repos;
-    return registry.recordRepos(id, found, !result.truncated, () => listChanged(id));
+    return registry.recordRepos(id, found, !result.truncated, () => listChanged(id), project.path);
   });
   if (!kept.ok) throw new ApiError(404, kept.error.message, 'not-found');
   return {
