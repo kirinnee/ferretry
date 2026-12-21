@@ -17,7 +17,7 @@ function register({
     pulse,
     notices: machineNotices,
     configuredCadenceMs: async () => await late.service.intervalMs(),
-    blockedMs: () => kernel.loop?.blockedMs() ?? 0,
+    blockedMs: () => kernel.loop?.blockedMs?.() ?? 0,
     holdIsDelay: () => kernel.loop?.machineHold?.().reason === 'delay',
     armed: () => !isStopped(),
     nowMs: () => kernel.clock.nowMs(),

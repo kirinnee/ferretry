@@ -9,7 +9,9 @@ const flush = async (): Promise<void> => {
 };
 const MIN = 60_000;
 
-function world(options: { loop?: boolean; delay?: boolean; interval?: () => Promise<number> } = {}) {
+function world(
+  options: { loop?: boolean; holdOnly?: boolean; delay?: boolean; interval?: () => Promise<number> } = {},
+) {
   let now = 0;
   const pulse = new SweepPulse(() => now);
   const writes: string[] = [];
@@ -32,7 +34,10 @@ function world(options: { loop?: boolean; delay?: boolean; interval?: () => Prom
       ...(options.loop === false
         ? {}
         : {
-            loop: { blockedMs: () => 0, machineHold: () => ({ reason: options.delay === true ? 'delay' : 'healthy' }) },
+            loop: {
+              ...(options.holdOnly === true ? {} : { blockedMs: () => 0 }),
+              machineHold: () => ({ reason: options.delay === true ? 'delay' : 'healthy' }),
+            },
           }),
     },
     pulse,
@@ -107,6 +112,15 @@ describe('the sweep silence feature', () => {
 
   it('should work on a host that has no loop port at all', async () => {
     const w = world({ loop: false });
+    w.pulse.armed();
+    w.advance(4 * MIN);
+    w.tick();
+    await flush();
+    should(w.writes).eql(['raise warden:sweep-silent']);
+  });
+
+  it('should read no blocked time, rather than fail, from a loop port that only publishes the machine hold', async () => {
+    const w = world({ holdOnly: true });
     w.pulse.armed();
     w.advance(4 * MIN);
     w.tick();
