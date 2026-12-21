@@ -58,6 +58,7 @@ import {
   SweepFileSchema,
   TOPIC_TASKS_SLOT,
   TOPIC_HEALTH_SLOT,
+  DECISION_ACTION_SLOT,
 } from './contract/index.ts';
 
 // state/board/ (§9.2). A task is one file; a collection path holds one `*`.
@@ -1160,6 +1161,8 @@ export default definePlugin({
       // The Agenda's topic page (Work E16): the topic's tasks in the nine lanes, and its health line (`app/views/topic-tasks.tsx`).
       panel(TOPIC_TASKS_SLOT, { id: 'topic-tasks', order: 10 }),
       panel(TOPIC_HEALTH_SLOT, { id: 'topic-health', order: 10 }),
+      // The spec gate on a Decisions row of that page: the version a spec waits on and the owner's Approve (`app/views/spec-gate.tsx`).
+      panel(DECISION_ACTION_SLOT, { id: 'decision-action', order: 10 }),
     ],
     settings: [settingsTab('board', { icon: 'columns', group: 'agent-settings', label: 'Board', order: 40 })],
     renderers: [

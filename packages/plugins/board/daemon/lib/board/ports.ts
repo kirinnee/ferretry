@@ -244,6 +244,11 @@ export interface BoardStore {
    * a silent partial answer: read surfaces may collect quarantines, while dispatch explicitly requires the whole set.
    */
   workAt(stages: readonly CardStage[], options?: WorkAtOptions): Promise<readonly Task[]>;
+  /**
+   * Every Work task that holds an OPEN dispatcher intent (`work.intent` with no outcome) or a record of a helper the scheduler launched (`work.helpers`), dropped and archived ones included: the
+   * reconciler's one read. Never a partial answer.
+   */
+  openIntents(): Promise<readonly Task[]>;
   /** How many public, unarchived, not dropped cards each lane of the project holds, by lane id. */
   laneCounts(project: BoardProjectId): Promise<Readonly<Record<string, number>>>;
   /** How many of those cards are snoozed (and so read as Parked) as of `nowMs`, by the lane each is stored in. */

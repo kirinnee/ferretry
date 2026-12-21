@@ -56,6 +56,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
       });
       const nowMs = (): number => kernel.clock.nowMs();
       const roundsService = new RoundsService({
+        nowMs,
         store: rounds,
         authority: new RoundAuthority({
           roleOf: (task, round, ferret) => rounds.roleOf(task, round, ferret),

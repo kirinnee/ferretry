@@ -3,7 +3,12 @@
  * `fy loop report` gap is replaced by these verbs). The caller is read from the credential, never the body.
  */
 import { ApiError, type CallContext, queryValue } from '@ferretry/kernel/contract';
-import { FindingsRequestSchema, RoundQuerySchema, VerdictRequestSchema } from '../contract/index.ts';
+import {
+  DesignRequestSchema,
+  FindingsRequestSchema,
+  RoundQuerySchema,
+  VerdictRequestSchema,
+} from '../contract/index.ts';
 import { loopCaller } from './lib/caller.ts';
 import type { RoundsService } from './lib/rounds-service.ts';
 import { answer, body, param, requestId } from './routes.ts';
@@ -41,6 +46,13 @@ export function roundRoutes(service: RoundsService) {
       const request = await body(call, VerdictRequestSchema);
       return await answer(
         async () => await service.submitVerdict(caller, requestId(call), param(call, 'task'), request),
+      );
+    },
+    'POST /v1/rounds/:task/design': async (call: CallContext) => {
+      const caller = loopCaller(call);
+      const request = await body(call, DesignRequestSchema);
+      return await answer(
+        async () => await service.submitDesign(caller, requestId(call), param(call, 'task'), request),
       );
     },
   };

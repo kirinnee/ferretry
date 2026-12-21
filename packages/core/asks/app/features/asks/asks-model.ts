@@ -12,8 +12,10 @@ import {
   type AgendaItem,
   type AgendaResponse,
   agendaShape,
+  agendaTitle,
   agendaTurn,
   hasOpenTaskAsk,
+  hasOwnTitle,
   ownAnswerIsWithFerret,
 } from '../../../contract/index.ts';
 
@@ -74,6 +76,25 @@ export function controlOf(item: AgendaItem): AskControl {
   }
 }
 
+/**
+ * The words that head a card: the ask's own title WHOLE. An item with no title of its own has only its subject, which
+ * `agendaTitle` cuts at 40 characters for a lock screen; a card has the room, and a title cut in the middle hides the
+ * only useful words. A subject of several lines is not a title, so it keeps the cut.
+ */
+export const headingOf = (item: Pick<AgendaItem, 'title' | 'subject'>): string => {
+  const subject = item.subject.trim();
+  return hasOwnTitle(item) || subject.includes('\n') || subject === '' ? agendaTitle(item) : subject;
+};
+
+/**
+ * Whether an ask is Conversation's card for a ferret parked on a permission prompt or a harness dialog
+ * (`conversation.prompt:p:<kind>:<hash>`, its raise key as the item's `sourceRef` carries it). Both have their own card in
+ * that ferret's chat, so the chat's Asks panel leaves this one out; the Inbox and the waiting screen keep it. The key is
+ * the whole agreement: Asks, being core, imports nothing of the plugin.
+ */
+export const isHarnessPromptAsk = (item: Pick<AgendaItem, 'sourceRef'>): boolean =>
+  /^standing:[^:]+:conversation\.prompt:p:(?:permission|dialog):/u.test(item.sourceRef ?? '');
+
 /** The asks of one board whose turn is the owner's, newest first. */
 export const waitingOn = (ferret: WaitingAsk['ferret'], items: readonly AgendaItem[]): readonly WaitingAsk[] =>
   items.filter(item => agendaTurn(item) === 'owner').map(item => ({ ferret, item }));
@@ -121,7 +142,7 @@ export const headlineOf = (control: AskControl): string => {
     case 'reply':
       return 'Waiting for your answer';
     case 'cancel':
-      return 'Needs you to close it';
+      return 'Needs your attention';
     case 'answered':
       return 'You answered this';
     case 'elsewhere':

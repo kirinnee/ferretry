@@ -36,6 +36,7 @@ import {
 } from '../../contract/index.ts';
 import { type RulingRequest, buildRuling } from './ruling.ts';
 import { type LoopsStore, LoopsStoreError, type WriteRefusal, unwrap } from './store.ts';
+import { DesignStore } from './rounds/design-store.ts';
 
 export interface RoundRecord {
   readonly task: string;
@@ -242,7 +243,12 @@ export class RoundStore {
     private readonly db: WorkerDb,
     /** How many bytes of an answer one page of a long list may take (a test makes it small). */
     private readonly pageBytes: number = ANSWER_PAGE_BYTES,
-  ) {}
+  ) {
+    this.designs = new DesignStore(store, db);
+  }
+
+  /** The run's one design review (step back after round 3), beside the rounds it belongs to. */
+  readonly designs: DesignStore;
 
   // ── paging rows of long text ────────────────────────────────────────────────────────────────────────────────────
 

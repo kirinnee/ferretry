@@ -13,8 +13,7 @@ const report = (over: Partial<WorkPlanReport> = {}): WorkPlanReport => ({
   closed: [],
   dispatchMode: 'off',
   continues: [],
-  stopping: [],
-  delivering: [],
+  intents: [],
   ...over,
 });
 
@@ -46,10 +45,8 @@ describe('fy board plan', () => {
     expect(lines).toContain('&F4 waits: its unit’s step &F3 is built first');
   });
 
-  test('names a failed task whose work a live ferret still holds, which the next tick stops again', () => {
-    expect(body(report({ stopping: ['F7'] }))).toContain(
-      'would stop the work of &F7: it failed and a live ferret still holds it',
-    );
+  test('names each intent the pass would commit, as a reference', () => {
+    expect(body(report({ intents: [{ task: 'F7', kind: 'start' }] }))).toContain('would commit the start of &F7');
   });
 
   test('says there is nothing to do when the plan is empty', () => {
