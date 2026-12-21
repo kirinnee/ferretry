@@ -79,7 +79,7 @@ export function registryPublicRoutes(deps: {
         if (!(await deps.registries.publicRegistry(registryId)))
           throw new ApiError(409, 'Make this registry public first.', 'registry_not_public');
         const target = deps.target();
-        if (target.kind === 'unavailable') throw new ApiError(409, target.reason, 'share_link_unavailable');
+        if (target.kind === 'unavailable') throw new ApiError(503, target.reason, 'share_link_unavailable');
         const link = new URL('/registry', target.appOrigin);
         link.hash = `v1;url=${encodeURIComponent(target.daemonUrl)};fp=${encodeURIComponent(target.daemonId)};registry=${encodeURIComponent(registryId)}`;
         return jsonResponse({ link: link.toString(), notice: PUBLIC_REGISTRY_RELAY_NOTICE });

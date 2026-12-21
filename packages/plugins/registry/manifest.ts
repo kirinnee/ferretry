@@ -42,9 +42,6 @@ import {
 } from './contract/index.ts';
 // Package-internal wire: the bodies each member route parses and answers, which the member-surface hash covers (§9.6).
 import {
-  RegistryVisibilityRequestSchema,
-  RegistryPublicLinkSchema,
-  OwnedRegistrySchema,
   SharedRegistryItemSchema,
   SharedContractSchema,
   SharedMeSchema,
@@ -106,8 +103,6 @@ export default definePlugin({
     routes: [
       route('PUT /v1/registries/:id/visibility', {
         naturallyIdempotent: 'sets visibility to the requested state; repeating it leaves the same public access',
-        request: RegistryVisibilityRequestSchema,
-        response: OwnedRegistrySchema,
         minimum: 'operator',
         caller: 'person',
         capability: USE.sharing,
@@ -116,7 +111,6 @@ export default definePlugin({
         guard: GUARD_NONE,
       }),
       route('GET /v1/registries/:id/public-link', {
-        response: RegistryPublicLinkSchema,
         minimum: 'operator',
         caller: 'person',
         capability: USE.sharing,

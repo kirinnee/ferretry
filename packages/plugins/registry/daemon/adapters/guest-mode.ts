@@ -4,13 +4,16 @@ import type { MemberAuditSink } from '../lib/registry-members/ports.ts';
 import type { LiveGuestSessions } from '../lib/registry-public/sessions.ts';
 
 export function guestMode(deps: {
-  registries: { publicRegistry(id: string): Promise<boolean>; publicRegistryNow(id: string): boolean };
+  registries: {
+    publicRegistry(id: string): Promise<boolean>;
+    publicRegistryNow(id: string): boolean;
+    publicGeneration(): number;
+  };
   live: LiveGuestSessions;
   audit: MemberAuditSink;
   now(): number;
   after(run: () => void, ms: number): void;
 }) {
-  let generation = 0;
   const windows = new Map<string, { at: number; count: number; armed: boolean }>();
   const record = async (registryId: string, count: number) => {
     await deps.audit
@@ -51,8 +54,7 @@ export function guestMode(deps: {
         ? { kind: 'member', holder, registries: [id] }
         : 'unknown';
     },
-    // Public visibility can change outside this adapter; never cache a guest's standing across requests.
-    generation: () => ++generation,
+    generation: () => deps.registries.publicGeneration(),
   };
   const mode: SessionMode = {
     principalKind: 'guest',
