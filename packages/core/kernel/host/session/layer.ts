@@ -121,6 +121,9 @@ import {
 import {
   ACCESS_LEASE_ENDED_REASON,
   DEFAULT_ACCESS_LEASE_POLICY,
+  GUEST_IDLE_MS,
+  GUEST_LEASE_MS,
+  guestCapFor,
   MAX_CONCURRENT_REQUESTS,
   MAX_INCOMING_BODIES,
   MAX_PRE_CREDENTIAL_SESSIONS,
@@ -176,7 +179,22 @@ export function createSessionLayer(deps: SessionLayerDeps): SessionLayerHost {
 /** What every link of one layer shares: the live set (for the pre-credential bound) and the last refusal. */
 class LayerState {
   readonly sessions = new Set<SealedSession>();
+  /** Live guests per carrier, oldest first: each carrier's own small pool (see {@link guestCapFor}). */
+  readonly #guests = new Map<string, SealedSession[]>();
   lastRefusal: string | undefined;
+
+  /** Seats a guest in its carrier's pool, ending the oldest guest if the pool is over its size. Returns the leave. */
+  seatGuest(carrier: string, session: SealedSession): () => void {
+    const pool = this.#guests.get(carrier) ?? [];
+    this.#guests.set(carrier, pool);
+    pool.push(session);
+    while (pool.length > guestCapFor(carrier)) pool.shift()?.evictGuest();
+    return () => {
+      const at = pool.indexOf(session);
+      if (at >= 0) pool.splice(at, 1);
+      if (pool.length === 0 && this.#guests.get(carrier) === pool) this.#guests.delete(carrier);
+    };
+  }
 
   constructor(readonly deps: SessionLayerDeps) {}
 
@@ -330,6 +348,7 @@ class SealedSession implements CarrierLink {
     end: (code, reason) => this.#endSession(code, reason),
   });
   #release: (() => void) | undefined;
+  #guestIdle: (() => void) | undefined;
   #credentialDeadline: (() => void) | undefined;
   /** The session has an outcome and ends once that outcome has actually been handed over. */
   #owesConclusion = false;
@@ -380,6 +399,19 @@ class SealedSession implements CarrierLink {
       this.#credentialDeadline = undefined;
       if (!this.#live() || (this.#phase !== 'awaiting-hello' && this.#phase !== 'awaiting-credential')) return;
       this.#endSession(SESSION_CLOSE_CODES.protocolError, 'no credential arrived before the deadline');
+    });
+  }
+
+  /** A newer guest took this one's place in its carrier's pool. */
+  evictGuest(): void {
+    this.#endSession(SESSION_CLOSE_CODES.rendezvousBusy, 'too many guests are reading on this carrier');
+  }
+
+  /** A guest that asks for nothing for {@link GUEST_IDLE_MS} is ended; every request starts the time again. */
+  #armGuestIdle(): void {
+    this.#guestIdle?.();
+    this.#guestIdle = this.deps.clock.after(milliseconds(GUEST_IDLE_MS), () => {
+      if (this.#live()) this.#endSession(RELAY_ACCESS_LEASE_ENDED_CLOSE_CODE, ACCESS_LEASE_ENDED_REASON);
     });
   }
 
@@ -729,8 +761,13 @@ class SealedSession implements CarrierLink {
       appSession: claim.appSession,
       principal: admitted.principal,
     };
-    this.#release = admitted.release;
+    const leaveGuests = this.layer.seatGuest(this.carrier, this);
+    this.#release = () => {
+      leaveGuests();
+      admitted.release();
+    };
     this.#armLease();
+    this.#armGuestIdle();
     this.#phase = 'serving';
     this.#sendRecord({
       t: 'authenticated',
@@ -844,7 +881,7 @@ class SealedSession implements CarrierLink {
     const lease = this.deps.lease ?? DEFAULT_ACCESS_LEASE_POLICY;
     const guest = this.#standing?.mode === 'guest';
     const capAtMs = guest ? now + lease.leaseMs : this.#provedAtMs + lease.maxSessionMs;
-    this.#leaseExpiresAtMs = Math.min(now + lease.leaseMs, capAtMs);
+    this.#leaseExpiresAtMs = Math.min(now + (guest ? Math.min(lease.leaseMs, GUEST_LEASE_MS) : lease.leaseMs), capAtMs);
     const standing = this.#standing;
     if (standing !== undefined)
       standing.principal = { ...standing.principal, leaseUntil: instant(this.#leaseExpiresAtMs) };
@@ -948,6 +985,7 @@ class SealedSession implements CarrierLink {
       this.#endSession(SESSION_CLOSE_CODES.protocolError, 'a guest request carries no body');
       return;
     }
+    if (this.#standing?.mode === 'guest') this.#armGuestIdle();
     if (this.#answered.has(request.id)) {
       this.#endSession(SESSION_CLOSE_CODES.protocolError, 'a request identifier was reused');
       return;
@@ -1377,6 +1415,8 @@ class SealedSession implements CarrierLink {
     this.#credentialDeadline = undefined;
     this.#lease?.();
     this.#lease = undefined;
+    this.#guestIdle?.();
+    this.#guestIdle = undefined;
     this.#renewal?.();
     this.#renewal = undefined;
     this.#renewNonce = undefined;

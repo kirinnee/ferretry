@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import type { HolderId } from '../../../contract/ids.ts';
 import type { HolderWatch, SessionMode } from '../../../contract/session.ts';
 import { SESSION_PROTOCOL_ID, toBase64Url } from '../../../host/session/index.ts';
+import { GUEST_IDLE_MS, GUEST_LEASE_MS, GUEST_SESSION_CAPS } from '../../../host/session/limits.ts';
 import { fixture, pairedDevice, TestClient } from './harness.ts';
 import { relayCrypto, stubbedCrypto } from './identities.ts';
 
@@ -170,14 +171,10 @@ test('ending a guest while its admission waits cannot resurrect the session', as
   expect(client.last('authenticated')).toBeUndefined();
   expect(client.end?.code).toBe(4403);
 });
-test('watch lapse ends a guest lease and a carrier callback cannot veto accepted admission', async () => {
+test('watch lapse ends a guest lease', async () => {
   const m = mode();
   const fx = await fixture({ guest: m.guest });
-  const client = TestClient.open(fx, 'direct', {
-    proved: () => {
-      throw Error('carrier failed');
-    },
-  });
+  const client = TestClient.open(fx, 'direct');
   await client.handshake(fx.daemonId);
   await client.send(claim());
   await client.pump();
@@ -222,4 +219,84 @@ test('a guest sends no request body or multipart body', async () => {
     expect(client.end?.code).toBe(4400);
     expect(fx.requests).toHaveLength(0);
   }
+});
+
+async function guestOn(fx: Awaited<ReturnType<typeof fixture>>, carrier: string, peer?: { proved: () => void }) {
+  const client = TestClient.open(fx, carrier, peer);
+  await client.handshake(fx.daemonId);
+  await client.send(claim());
+  await client.pump();
+  return client;
+}
+
+test('a guest is never reported as proved, so the carrier keeps it evictable and counted as unproved', async () => {
+  const fx = await fixture({ guest: mode().guest });
+  let proved = 0;
+  const client = await guestOn(fx, 'direct', { proved: () => (proved += 1) });
+  expect(client.last('authenticated')).toBeDefined();
+  expect(proved).toBe(0);
+});
+
+test('guests have their own small pool per carrier: the oldest guest is ended, never a device', async () => {
+  const fx = await fixture({ guest: mode().guest });
+  const device = await pairedDevice(fx.device);
+  const relay = [];
+  for (let index = 0; index < GUEST_SESSION_CAPS.relay + 1; index += 1) relay.push(await guestOn(fx, 'relay'));
+  await relay[0]?.pump();
+  expect(relay[0]?.end?.code).toBe(4429);
+  for (const live of relay.slice(1)) expect(live.end).toBeUndefined();
+  // Another carrier has its own pool, and a device is never counted in it.
+  const direct = await guestOn(fx, 'direct');
+  expect(direct.end).toBeUndefined();
+  for (const live of relay.slice(1)) expect(live.end).toBeUndefined();
+  const owner = TestClient.open(fx, 'relay');
+  await owner.handshake(fx.daemonId);
+  await owner.auth(device);
+  expect(owner.last('authenticated')).toBeDefined();
+  expect(owner.end).toBeUndefined();
+});
+
+test('a guest that ends frees its place in the pool', async () => {
+  const fx = await fixture({ guest: mode().guest });
+  const first = await guestOn(fx, 'relay');
+  const second = await guestOn(fx, 'relay');
+  first.link.closed('gone');
+  const third = await guestOn(fx, 'relay');
+  expect(second.end).toBeUndefined();
+  expect(third.end).toBeUndefined();
+  expect(GUEST_SESSION_CAPS.relay).toBe(2);
+});
+
+test('a guest that sends nothing for the idle time is ended, and each request starts the time again', async () => {
+  const fx = await fixture({ guest: mode().guest });
+  const idle = await guestOn(fx, 'direct');
+  const busy = await guestOn(fx, 'direct');
+  fx.clock.advance(GUEST_IDLE_MS - 1);
+  await busy.send({ t: 'req', id: 1, method: 'GET', path: '/v1/shared/public/public/manifest' });
+  await busy.pump();
+  fx.clock.advance(1);
+  await idle.pump();
+  expect(idle.end?.code).toBe(4441);
+  fx.clock.advance(GUEST_IDLE_MS - 2);
+  await busy.pump();
+  expect(busy.end).toBeUndefined();
+  fx.clock.advance(1);
+  await busy.pump();
+  expect(busy.end?.code).toBe(4441);
+});
+
+test('a guest lives at most the guest lease however busy it is, and never the fifteen minutes', async () => {
+  const fx = await fixture({ guest: mode().guest });
+  const client = await guestOn(fx, 'direct');
+  let id = 1;
+  for (let at = 0; at < GUEST_LEASE_MS - 10_000; at += 10_000) {
+    fx.clock.advance(10_000);
+    await client.send({ t: 'req', id: id++, method: 'GET', path: '/v1/shared/public/public/manifest' });
+    await client.pump();
+    expect(client.end).toBeUndefined();
+  }
+  fx.clock.advance(10_000);
+  await client.pump();
+  expect(client.end?.code).toBe(4441);
+  expect(GUEST_LEASE_MS).toBeLessThan(15 * 60_000);
 });

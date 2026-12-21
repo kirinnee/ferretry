@@ -66,11 +66,8 @@ export async function admitGuest(input: {
     return undefined;
   }
   if (release === undefined) return await refuse();
-  try {
-    input.peer?.proved?.();
-  } catch {
-    /* The carrier owns its callback. */
-  }
+  // The carrier is never told this link is proved: a guest stays an unproved link (evictable, counted against the
+  // per-peer limit), so it can never crowd out a device or a member.
   return {
     proof,
     release,
