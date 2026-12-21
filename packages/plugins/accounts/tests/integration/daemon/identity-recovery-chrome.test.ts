@@ -265,6 +265,8 @@ function aliceRule(
       signIn: signIn.id,
       surface: 'page',
       fields: [...fields],
+      // W1-19b: a rule types a code only with the owner's signed opt-in.
+      ...(fields.includes('totp') ? { codes: true as const } : {}),
       scope: { kind: 'any' },
       pins: {
         accountKey: undefined as never,
