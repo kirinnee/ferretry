@@ -12,6 +12,16 @@ export const CLAUDE_PROMPTS_SEEN = {
 } as const;
 
 /**
+ * The auto-compact window every ferret starts with, written explicitly so no model is left "on auto": Claude Code 2.1.353
+ * offers "Autocompact now defaults to 400k tokens · Apply (all models) / Apply (Opus 5.5 only) / Keep 1M" to a model that is
+ * on auto, and that screen has no key of its own. Measured on 2.1.353 in a private pane, with the key in the `--settings`
+ * overlay alone: `/autocompact` reads "1m tokens (from settings)" for every model, and for a smaller one "· capped to 200k by
+ * model" (Haiku 4.5, Sonnet 4.5; `/context` reads "Auto-compact window: 200k tokens"), so compaction still fires before the
+ * context is full. 1M is what the screen's own "Keep 1M" row writes, per model.
+ */
+export const CLAUDE_AUTO_COMPACT_WINDOW = 1_000_000;
+
+/**
  * `.claude.json` keys set ONLY when absent or `null` (today's `SEED_FILTER`): `claudeInChromeDefaultEnabled` is the
  * gate for Claude's browser prompt, and a home where somebody chose `true` must not be silently turned off.
  */

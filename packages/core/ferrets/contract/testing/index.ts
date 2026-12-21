@@ -306,6 +306,16 @@ export class FakeRunner implements Runner {
     if (!this.#owns(handle, ferret)) throw new FakeRunnerFailure({ kind: 'not_ready', why: 'exited' });
     this.pickerKeys.push({ handle, key });
   }
+  readonly modelSwitchAnswers: { readonly handle: RunnerHandle; readonly requested: string }[] = [];
+  /** What `answerModelSwitch` answers (a test sets it). */
+  modelSwitchOutcome: 'answered' | 'absent' = 'absent';
+  async answerModelSwitch(handle: RunnerHandle, requested: string, ferret?: FerretId): Promise<'answered' | 'absent'> {
+    this.#named('answerModelSwitch', ferret);
+    this.#fail();
+    if (!this.#owns(handle, ferret)) throw new FakeRunnerFailure({ kind: 'not_ready', why: 'exited' });
+    this.modelSwitchAnswers.push({ handle, requested });
+    return this.modelSwitchOutcome;
+  }
   async formPaste(handle: RunnerHandle, text: string, ferret?: FerretId): Promise<void> {
     this.#named('formPaste', ferret);
     this.#fail();
