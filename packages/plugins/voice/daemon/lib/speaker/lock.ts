@@ -11,8 +11,7 @@ import { cosine, median, normalised, weightedMean } from './vectors.ts';
 
 /**
  * THE SPEAKER LOCK: whose voice a stretch of speech is. PURE: no I/O, no clock (the caller passes the time), no logging. The
- * voiceprint lives in this object only, is never written or logged, and is gone when the stream drops the object (the stream's gate may keep it in memory for the same device and
- * voice-mode session's next stream: `keep.ts`).
+ * voiceprint lives in this object only, is never written or logged, and is gone when the stream drops the object.
  *
  * IT JUDGES WINDOWS. {@link observe} takes each window of an open turn as it is embedded (1.5 s, every 0.75 s) and says `me`,
  * `other` or `unsure` (`reading.ts` turns a row of them into a turn's words); {@link judge} settles the turn once it is over.
