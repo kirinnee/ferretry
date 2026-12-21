@@ -49,10 +49,17 @@ export class NamedSealedDocuments {
         this.calls.push(`get ${name}`);
         return this.values.get(name);
       },
-      getAll: async (names: readonly string[]) => {
-        this.calls.push(`getAll ${names.length}`);
+      snapshot: async (names: readonly string[], changed: (identity: string) => boolean) => {
+        this.calls.push(`snapshot ${names.length}`);
         await this.holdBatch;
-        return new Map(names.flatMap(name => (this.values.has(name) ? [[name, this.values.get(name)!] as const] : [])));
+        const identity = `names:${[...this.values.keys()].sort().join(', ')}`;
+        if (!changed(identity)) return { identity };
+        return {
+          identity,
+          values: new Map(
+            names.flatMap(name => (this.values.has(name) ? [[name, this.values.get(name)!] as const] : [])),
+          ),
+        };
       },
       getBytes: async (name: string) => {
         const value = this.values.get(name);

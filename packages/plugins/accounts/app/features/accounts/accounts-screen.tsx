@@ -160,7 +160,9 @@ function ListView({
   onOpen,
 }: AccountsScreenProps & { readonly onOpen: (view: AccountsView) => void }): ReactNode {
   const [healthOnly, setHealthOnly] = useState(false);
-  const visible = healthOnly
+  // The filter only applies once THIS revision has a result: while health is pending or unavailable the whole list shows.
+  const filtering = healthOnly && health != null;
+  const visible = filtering
     ? {
         ...list,
         accounts: list.accounts.filter(each => needsHealth(health, each.id)),
@@ -178,7 +180,6 @@ function ListView({
           aria-pressed={healthOnly}
           className="kt-btn min-h-[44px]"
           data-accounts-health-filter=""
-          disabled={health == null}
           onClick={() => setHealthOnly(value => !value)}
           type="button"
         >
@@ -191,10 +192,10 @@ function ListView({
         ) : health === null ? (
           <span className="text-meta text-muted">Health could not be checked.</span>
         ) : (
-          <span className="text-meta text-muted">{healthOnly ? 'Accounts needing attention' : 'All accounts'}</span>
+          <span className="text-meta text-muted">{filtering ? 'Accounts needing attention' : 'All accounts'}</span>
         )}
       </div>
-      {healthOnly && visible.accounts.length === 0 && health != null ? (
+      {filtering && visible.accounts.length === 0 ? (
         <p className="m-0 text-meta text-muted" role="status">
           No health flags in the checked accounts.
         </p>

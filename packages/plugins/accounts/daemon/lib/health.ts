@@ -36,7 +36,6 @@ export function narrowAccountHealth(
   return Object.freeze({
     read: async () =>
       await lock.run(async () => {
-        const currentIdentity = await store.identity();
         const document = await index.read();
         const candidates = Object.entries(document?.accounts ?? {}).flatMap(([id, account]) =>
           account.seals.password === undefined ? [] : [{ id, name: account.seals.password }],
@@ -46,27 +45,21 @@ export function narrowAccountHealth(
         const slice = async (): Promise<void> => {
           if (++work % 200 === 0) await yieldWork();
         };
-        if (
-          identity !== currentIdentity ||
-          names.length !== previous.length ||
-          names.some((name, i) => previous[i] !== name)
-        ) {
-          // ONE read of the sealed document, ONE open, and ONE equality pass over that snapshot: equal values are
-          // grouped here by value, so only groups of seal names ever leave this block.
-          const sealed = names.length === 0 ? undefined : await store.sealed.read();
-          const entries: Record<string, NonNullable<typeof sealed>['entries'][string]> = {};
-          for (const name of names) {
-            const entry = sealed?.entries[name];
-            if (entry === undefined) throw new SecretStoreError('undecipherable', 'An account password is missing.');
-            entries[name] = entry;
-          }
-          const opened = names.length === 0 ? new Map<string, string>() : await store.cipher.openAll(entries);
+        const sameNames = names.length === previous.length && names.every((name, i) => previous[i] === name);
+        // ONE read of the sealed document answers the identity AND, only when the cache is stale, the values: nothing
+        // else touches the state port in a scan, warm or cold.
+        const { identity: currentIdentity, values: opened } = await store.snapshot(
+          names,
+          each => !sameNames || identity !== each,
+        );
+        if (opened !== undefined) {
+          // ONE equality pass over that snapshot: equal values are grouped here by value, so only groups of seal names
+          // ever leave this block.
           const nextBuckets = new Map<string, AccountHealth['strength']>();
           const byValue = new Map<string, string[]>();
           for (const name of names) {
             const value = opened.get(name);
-            if (value === undefined)
-              throw new SecretStoreError('undecipherable', 'An account password could not be opened.');
+            if (value === undefined) throw new SecretStoreError('undecipherable', 'An account password is missing.');
             nextBuckets.set(name, strength(value));
             const same = byValue.get(value);
             if (same === undefined) byValue.set(value, [name]);

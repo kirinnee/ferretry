@@ -88,10 +88,10 @@ it('lists accounts while health is still being checked', async () => {
   await settle();
   expect(view.container.querySelector('[data-accounts-row="GITHUB"]')).not.toBeNull();
   expect(view.container.textContent).toContain('Checking health');
-  expect((view.container.querySelector('[data-accounts-health-filter]') as HTMLButtonElement).disabled).toBe(true);
+  expect((view.container.querySelector('[data-accounts-health-filter]') as HTMLButtonElement).disabled).toBe(false);
 });
 
-it('keeps health failure visible and disables the filter rather than claiming healthy accounts', async () => {
+it('keeps health failure visible and the full list shown rather than claiming healthy accounts', async () => {
   const fake = fakeClient(call => {
     if (call.route === 'GET /v1/accounts') return list();
     throw new Error('unavailable');
@@ -101,7 +101,7 @@ it('keeps health failure visible and disables the filter rather than claiming he
   await settle();
   await settle();
   expect(view.container.textContent).toContain('Health could not be checked.');
-  expect((view.container.querySelector('[data-accounts-health-filter]') as HTMLButtonElement).disabled).toBe(true);
+  expect((view.container.querySelector('[data-accounts-health-filter]') as HTMLButtonElement).disabled).toBe(false);
   await click(view.container.querySelector<HTMLElement>('[data-accounts-row="GITHUB"] button'));
   expect(view.container.querySelector('[data-accounts-health]')?.textContent).toContain('Try refreshing Accounts.');
 });
@@ -164,4 +164,54 @@ it('does not keep the old health active after a refresh: it shows checking until
   await settle();
   expect(view.container.textContent).not.toContain('Checking health');
   expect(q('[data-accounts-row="VERCEL"]')?.textContent).not.toContain('2FA available');
+});
+
+it('keeps the FULL list and a usable Health toggle while a refresh triggered from the filtered list waits for its health', async () => {
+  let release: (value: AccountsHealth) => void = () => undefined;
+  let healthCalls = 0;
+  let apart = false;
+  const fake = fakeClient(call => {
+    if (call.route === 'GET /v1/accounts') return list();
+    if (call.route === 'GET /v1/accounts/health') {
+      healthCalls++;
+      return healthCalls === 1
+        ? health
+        : new Promise<AccountsHealth>(resolve => {
+            release = resolve;
+          });
+    }
+    if (call.route === 'GET /v1/accounts/look-alike') return { v: 1, groups: apart ? [] : [['GITHUB', 'GITHUB_WORK']] };
+    if (call.route === 'POST /v1/accounts/:id/apart') {
+      apart = true;
+      return { v: 1 };
+    }
+    throw new Error('unavailable');
+  });
+  const view = await mount(<AccountsSurface client={fake.client} />);
+  mounted.push(view);
+  await settle();
+  await settle();
+  const q = (selector: string) => view.container.querySelector<HTMLElement>(selector);
+  await click(q('[data-accounts-health-filter]'));
+  expect(q('[data-accounts-row="GOOGLE"]')).toBeNull(); // filtered while this revision has a result
+  await click(q('[data-accounts-apart]'));
+  await settle();
+  expect(healthCalls).toBe(2);
+  // The refresh is in flight: the whole list is back, the toggle works, and it says it is checking.
+  expect(view.container.textContent).toContain('Checking health');
+  expect(q('[data-accounts-row="GOOGLE"]')).not.toBeNull();
+  expect(q('[data-accounts-row="GITHUB"]')).not.toBeNull();
+  const toggle = q('[data-accounts-health-filter]') as HTMLButtonElement;
+  expect(toggle.disabled).toBe(false);
+  await click(toggle);
+  expect(toggle.getAttribute('aria-pressed')).toBe('false');
+  await click(toggle);
+  expect(q('[data-accounts-row="GOOGLE"]')).not.toBeNull();
+  // The current revision has its result: filtering resumes.
+  release(health);
+  await settle();
+  expect(view.container.textContent).not.toContain('Checking health');
+  expect(q('[data-accounts-health-filter]')?.getAttribute('aria-pressed')).toBe('true');
+  expect(q('[data-accounts-row="GOOGLE"]')).toBeNull();
+  expect(q('[data-accounts-row="VERCEL"]')).not.toBeNull();
 });

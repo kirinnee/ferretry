@@ -152,22 +152,25 @@ export class KernelSealedDocuments implements SealedDocumentsApi {
     };
 
     return {
-      getAll: async names => {
+      snapshot: async (names, changed) => {
         for (const name of names) named(name);
-        // ONE snapshot: the document is read and parsed once, the key read and imported once.
-        const snapshot = (await read()).entries;
-        const found = names.filter(name => snapshot[name] !== undefined);
+        // ONE read of the state file: the identity and the values both come from this document, never from two reads.
+        const entries = (await read()).entries;
+        const identity = sealedIdentity(entries);
+        if (!identities().has(document.state.name)) identities().set(document.state.name, identity);
+        if (!changed(identity)) return { identity };
+        const found = names.filter(name => entries[name] !== undefined);
         const values = new Map<SealedName, string>();
-        if (found.length === 0) return values;
+        if (found.length === 0) return { identity, values };
         const material = await this.keys.read();
         if (material === undefined)
           throw new SecretStoreError('key_missing', `the vault key is gone, so ${label} cannot be opened`);
         const key = await importKey(material);
         for (const name of found) {
-          const sealed = snapshot[name];
+          const sealed = entries[name];
           if (sealed !== undefined) values.set(name, new TextDecoder().decode(await decrypted(name, sealed, key)));
         }
-        return values;
+        return { identity, values };
       },
       names: async () => Object.keys((await read()).entries),
       identity: async () => {

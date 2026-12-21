@@ -25,23 +25,20 @@ async function world() {
   const health = narrowAccountHealth(
     index,
     {
-      sealed: {
-        read: async () => {
-          sealedReads++;
-          return await sealed.read();
-        },
-        write: sealed.write.bind(sealed),
-      },
-      cipher: {
-        ...cipher,
-        algorithm: cipher.algorithm,
-        seal: cipher.seal.bind(cipher),
-        openAll: async entries => {
-          reads++;
-          return await cipher.openAll(entries);
-        },
-      },
+      sealed,
+      cipher,
       identity: async () => JSON.stringify(await sealed.read()) + generation,
+      snapshot: async (names, changed) => {
+        sealedReads++;
+        const document = await sealed.read();
+        const identity = JSON.stringify(document) + generation;
+        if (!changed(identity)) return { identity };
+        reads++;
+        const entries = Object.fromEntries(
+          names.flatMap(name => (document?.entries[name] === undefined ? [] : [[name, document.entries[name]!]])),
+        );
+        return { identity, values: await cipher.openAll(entries) };
+      },
     },
     clock,
     lock,
@@ -205,6 +202,7 @@ describe('owner account health holder', () => {
         sealed: { read: async () => undefined, write: async () => {} },
         cipher: new FakeSecretCipher(),
         identity: async () => '',
+        snapshot: async () => ({ identity: '', values: new Map() }),
       },
       { now: () => '2026-01-01T00:00:00Z' as Instant },
       new LoginStoreLock(),
@@ -216,14 +214,15 @@ describe('owner account health holder', () => {
       w.index,
       {
         sealed: w.sealed,
-        cipher: { algorithm: 'fake', seal: async () => ({ iv: '', ciphertext: '' }), openAll: async () => new Map() },
+        cipher: new FakeSecretCipher(),
         identity: async () => '',
+        snapshot: async () => ({ identity: '', values: new Map() }),
       },
       { now: () => '2026-01-01T00:00:00Z' as Instant },
       new LoginStoreLock(),
       async () => undefined,
     );
-    await expect(broken.read()).rejects.toThrow('could not be opened');
+    await expect(broken.read()).rejects.toThrow('missing');
   });
 
   it('reads the sealed document once and opens once for 256 distinct passwords, then none while unchanged', async () => {
@@ -339,7 +338,7 @@ it('scans 256 distinct passwords through the production adapter in one Vault sna
     const list = await h.request('GET', '/v1/accounts');
     expect(list.status).toBe(200);
     expect(Object.keys((list.json() as { accounts: Record<string, unknown> | unknown[] }).accounts)).toHaveLength(256);
-    expect(sealed.calls.slice(start).some(call => call.startsWith('getAll '))).toBe(true);
+    expect(sealed.calls.slice(start).some(call => call.startsWith('snapshot '))).toBe(true);
     release();
     const done = await scan;
     expect(done.status).toBe(200);
@@ -347,8 +346,8 @@ it('scans 256 distinct passwords through the production adapter in one Vault sna
     expect(Object.keys(parsed.accounts)).toHaveLength(256);
     expect(Object.values(parsed.accounts).every(each => each.reused.length === 0)).toBe(true);
     const reads = sealed.calls.slice(start);
-    expect(reads.filter(call => call === 'getAll 256')).toHaveLength(1); // one snapshot for the whole batch
-    expect(reads.filter(call => call.startsWith('get '))).toHaveLength(0); // never one document read per name
+    expect(reads.filter(call => call === 'snapshot 256')).toHaveLength(1); // ONE Vault read for the whole scan
+    expect(reads).toEqual(['snapshot 256']); // no name listing, no identity read, no per-name get
     expect(JSON.stringify(parsed)).not.toContain('distinct-fixture');
   } finally {
     await h.stop();

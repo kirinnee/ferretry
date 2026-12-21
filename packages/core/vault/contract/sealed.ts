@@ -90,11 +90,15 @@ export interface SealedDocumentHandle {
   /** The value as the bytes that were sealed, or `undefined`. */
   getBytes(name: SealedName): Promise<Uint8Array | undefined>;
   /**
-   * Many values from ONE snapshot of the document: it is read and parsed once and the key read once, however many names are asked for
-   * (`get` in a loop re-reads the whole document each time). The map holds only the names that have a value; text as UTF-8. A handle that
-   * cannot take a snapshot leaves it out and the caller falls back to `get`.
+   * ONE read of the document answers both the identity and, only when `changed(identity)` says that identity is new to the caller, the values
+   * of `names` (text as UTF-8; the map holds only names that have a value): the document is read and parsed once and the key read once,
+   * however many names are asked for, and a caller whose cached answer is still current opens nothing. The identity is the one of THIS
+   * snapshot, so it and the values can never come from two reads. A handle that cannot take a snapshot leaves it out and the caller refuses.
    */
-  getAll?(names: readonly SealedName[]): Promise<ReadonlyMap<SealedName, string>>;
+  snapshot?(
+    names: readonly SealedName[],
+    changed: (identity: string) => boolean,
+  ): Promise<{ readonly identity: string; readonly values?: ReadonlyMap<SealedName, string> }>;
   /** Forgets `name`. Answers whether there was one. */
   delete(name: SealedName): Promise<boolean>;
   /**

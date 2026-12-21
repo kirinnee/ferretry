@@ -125,23 +125,12 @@ export function vaultSealedStore(handle: SealedDocumentHandle): AccountSealedSto
     seal: async (name, plaintext) => await memory.seal(name, plaintext),
     openAll: async entries => {
       const opened = new Map<string, string>();
-      const stored = Object.entries(entries)
-        .filter(([, entry]) => !memory.holds(entry))
-        .map(([name]) => sealedName(name));
-      // One snapshot of the Vault document for the whole batch (a handle without one is read name by name).
-      const snapshot =
-        handle.getAll === undefined || stored.length === 0
-          ? undefined
-          : await handle.getAll(stored).catch((error: unknown) => failed(error, 'open the values'));
       for (const [name, entry] of Object.entries(entries)) {
         if (memory.holds(entry)) {
           opened.set(name, memory.open(name, entry));
           continue;
         }
-        const value =
-          snapshot !== undefined
-            ? snapshot.get(sealedName(name))
-            : await handle.get(sealedName(name)).catch((error: unknown) => failed(error, 'open a value'));
+        const value = await handle.get(sealedName(name)).catch((error: unknown) => failed(error, 'open a value'));
         if (value === undefined) throw new SecretStoreError('undecipherable', `${name} is not in the Vault`);
         opened.set(name, value);
       }
@@ -153,5 +142,15 @@ export function vaultSealedStore(handle: SealedDocumentHandle): AccountSealedSto
       throw new SecretStoreError('unreadable', 'the Vault could not name the accounts’ sealed values');
     return await handle.identity().catch((error: unknown) => failed(error, 'name the accounts’ sealed values'));
   };
-  return { sealed, cipher, identity };
+  const snapshot: AccountSealedStore['snapshot'] = async (wanted, changed) => {
+    if (handle.snapshot === undefined)
+      throw new SecretStoreError('unreadable', 'the Vault could not read the accounts’ sealed values together');
+    const taken = await handle
+      .snapshot(wanted.map(sealedName), changed)
+      .catch((error: unknown) => failed(error, 'read the accounts’ sealed values'));
+    return taken.values === undefined
+      ? { identity: taken.identity }
+      : { identity: taken.identity, values: new Map(taken.values) };
+  };
+  return { sealed, cipher, identity, snapshot };
 }

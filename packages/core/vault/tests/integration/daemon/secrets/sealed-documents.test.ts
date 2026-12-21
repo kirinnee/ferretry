@@ -157,8 +157,8 @@ describe('sealed documents: scope', () => {
   });
 });
 
-describe('sealed documents: a batch read is one snapshot', () => {
-  test('256 names are opened from ONE read of the state file (the production handle, counted at the state port)', async () => {
+describe('sealed documents: a snapshot is one read', () => {
+  test('256 names and the identity come from ONE read of the state file, cold or after a write, and a current cache reads once and opens nothing', async () => {
     const w = world();
     const real = w.plugin('mcp', MCP_SECRETS);
     let reads = 0;
@@ -176,11 +176,24 @@ describe('sealed documents: a batch read is one snapshot', () => {
     const names = Array.from({ length: 256 }, (_, i) => `MCP_${i}_REFRESH` as SealedName);
     for (const [i, name] of names.entries()) await handle.put(name, `value-${i}`);
     reads = 0;
-    const all = await handle.getAll!([...names, 'MCP_ABSENT_REFRESH' as SealedName]);
+    // After a write (identity known in memory): still exactly one read for identity + values.
+    const warm = await handle.snapshot!([...names, 'MCP_ABSENT_REFRESH' as SealedName], () => true);
     expect(reads).toBe(1);
-    expect(all.size).toBe(256);
-    expect(all.get(names[255]!)).toBe('value-255');
-    expect(all.has('MCP_ABSENT_REFRESH' as SealedName)).toBe(false);
+    expect(warm.values!.size).toBe(256);
+    expect(warm.values!.get(names[255]!)).toBe('value-255');
+    expect(warm.values!.has('MCP_ABSENT_REFRESH' as SealedName)).toBe(false);
+    // A cold handle (a fresh port over the same files): the identity is not known yet, and it is STILL one read.
+    const cold = new KernelSealedDocuments(w.key, CLOCK).open(counting, MCP_SECRETS);
+    reads = 0;
+    const first = await cold.snapshot!(names, () => true);
+    expect(reads).toBe(1);
+    expect(first.values!.size).toBe(256);
+    expect(first.identity).toBe(warm.identity);
+    reads = 0;
+    const current = await cold.snapshot!(names, identity => identity !== first.identity);
+    expect(reads).toBe(1);
+    expect(current.values).toBeUndefined();
+    expect(current.identity).toBe(first.identity);
     reads = 0;
     await handle.get(names[0]!);
     expect(reads).toBe(1); // what one name costs; a loop of 256 would have cost 256
@@ -193,9 +206,9 @@ describe('sealed documents: a batch read is one snapshot', () => {
     await handle.put('MCP_A_REFRESH' as SealedName, 'secret-a-value');
     await handle.put('MCP_B_REFRESH' as SealedName, 'secret-b-value');
     const both = ['MCP_A_REFRESH', 'MCP_B_REFRESH'] as SealedName[];
-    expect((await handle.getAll!(both)).get(both[0]!)).toBe('secret-a-value');
+    expect((await handle.snapshot!(both, () => true)).values!.get(both[0]!)).toBe('secret-a-value');
     await w.fs.remove(`${HOME}/state/vault/vault.key`);
-    const refused = await handle.getAll!(both).then(
+    const refused = await handle.snapshot!(both, () => true).then(
       () => undefined,
       (error: unknown) => error as { failure?: string; message: string },
     );
