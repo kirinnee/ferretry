@@ -108,7 +108,6 @@ describe('the tail log reader: the rows around a place in a transcript', () => {
 
   test('a row too big to carry stands in without its body; a failure of the store comes back as it is', async () => {
     const { db, reader } = await filed(5);
-    const read = db.read;
     const page = db.page;
     db.page = async (sql, params) =>
       sql.includes('src_start')
