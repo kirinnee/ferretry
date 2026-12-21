@@ -81,12 +81,14 @@ function world() {
   let fail = false;
   let trashFails = false;
   const calls: unknown[] = [];
+  const asked: (string | undefined)[] = [];
   const needs: ConstructorParameters<typeof TidyWorktreesService>[0] = {
     projects: () => ({ find: async () => project, list: async () => projects }),
     pulls: () => ({ branchPulls: async () => [pull] }),
     ferrets: {
       managedWorktrees: async () => registry,
-      repoWorktrees: async commonDirectory => {
+      repoWorktrees: async (commonDirectory, only) => {
+        asked.push(only);
         if (fail) throw new Error('unreadable');
         return { commonDirectory, worktrees: rows, total: rows.length, truncated };
       },
@@ -147,6 +149,7 @@ function world() {
       trashFails = true;
     },
     calls,
+    asked,
     service: new TidyWorktreesService(needs),
   };
 }
@@ -158,6 +161,21 @@ test('automatic Tidy delegates only a current merged verdict and exact identity 
   });
   expect(w.calls).toEqual([{ path: folder, expectedHead: head, expectedIdentity: identity }]);
   expect((await w.service.list(w.project.id)).rows[0]!.verdict.removable).toBe(false);
+});
+test('a trash verdict asks Core for the one named checkout, never the whole repository', async () => {
+  const w = world();
+  await w.service.trashMergedWorktree(folder);
+  expect(w.asked).toEqual([folder]);
+  await w.service.list(w.project.id);
+  expect(w.asked).toEqual([folder, undefined]);
+});
+test.each([
+  ['both live', {}, true],
+  ['Projects off', { projects: () => undefined }, false],
+  ['Pulls off', { pulls: () => undefined }, false],
+] as const)('trash is ready only while Projects and Pulls are live: %s', async (_name, off, expected) => {
+  const w = world();
+  expect(new TidyWorktreesService({ ...w.needs, ...off }).ready()).toBe(expected);
 });
 test('Projects being off gives no automatic permission', async () => {
   const w = world();

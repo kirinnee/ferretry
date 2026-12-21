@@ -62,6 +62,7 @@ export default implementDaemon(manifest, {
       routes: { ...tidyRoutes(collector, planner), ...worktreeRoutes(worktrees, needs.ferrets) },
       provides: {
         tidy: {
+          trashReady: async () => worktrees.ready(),
           trashMergedWorktree: path => worktrees.trashMergedWorktree(path),
           totals: async (): Promise<TidyTotals> => {
             const kept = await kernel.state.read(HousekeepingFile);

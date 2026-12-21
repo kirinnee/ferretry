@@ -61,7 +61,8 @@ export class TidyWorktreesService {
     let truncated = false;
     for (const repo of repositories(project)) {
       try {
-        const listing = await listRepo(repo.commonDirectory);
+        // A named checkout asks Core for that one row's live state, never the whole repository's.
+        const listing = await listRepo(repo.commonDirectory, only);
         truncated ||= listing.truncated;
         const selected = listing.worktrees.filter(row => only === undefined || row.path === only);
         const branches = [
@@ -99,6 +100,11 @@ export class TidyWorktreesService {
       }
     }
     return { project: projectId, rows, unavailable, truncated };
+  }
+
+  /** Whether what a trash verdict reads is live (Projects and Pulls); Warden purges the existing trash only then. */
+  ready(): boolean {
+    return this.needs.projects() !== undefined && this.needs.pulls() !== undefined;
   }
 
   async trashMergedWorktree(target: string): Promise<{ readonly trashed: boolean; readonly reason: string }> {
