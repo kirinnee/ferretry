@@ -1327,6 +1327,35 @@
       ],
       "summary": "alias of fy worktree fork",
       "verb": "worktree add <branch>"
+    },
+    {
+      "args": [
+        {
+          "help": "files, links or folders inside your work folder",
+          "name": "paths",
+          "variadic": true
+        }
+      ],
+      "options": [
+        {
+          "flag": "--json",
+          "help": "print the moved paths and refusals as JSON"
+        },
+        {
+          "flag": "-r",
+          "help": "accepted, not needed"
+        },
+        {
+          "flag": "-f",
+          "help": "accepted, not needed"
+        },
+        {
+          "flag": "-rf",
+          "help": "accepted, not needed"
+        }
+      ],
+      "summary": "move paths in your own Ferretry-made work folder to trash for seven days",
+      "verb": "rm <paths...>"
     }
   ],
   "rest": {},
@@ -2122,6 +2151,26 @@
       "minimum": "operator",
       "noStore": true,
       "path": "/v1/worktrees"
+    },
+    {
+      "audit": {
+        "skip": "moves selected work paths into local trash; the response names the retained paths"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "configure",
+        "capability": "filesystem"
+      },
+      "guard": "secrets",
+      "idempotent": {
+        "reconcile": "GET /v1/worktrees",
+        "via": "kernel"
+      },
+      "key": "POST /v1/worktrees/trash",
+      "method": "POST",
+      "minimum": "operator",
+      "noStore": true,
+      "path": "/v1/worktrees/trash"
     }
   ],
   "sockets": [

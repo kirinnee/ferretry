@@ -1,4 +1,5 @@
 import { reserveForLogin } from './login-owned-env.ts';
+import { machineStartRefusal } from './machine-start-hold.ts';
 import { posix } from 'node:path';
 import { canonicalFolder, canonicalHome } from './folder-spelling.ts';
 import { FerretFolderGuard } from '../worktrees/ferret-folders.ts';
@@ -171,6 +172,8 @@ const DEFAULT_STOP_REASON = 'stopped by client';
 
 /** Everything the service reaches outside its own memory. The daemon half binds these to kernel ports. */
 export interface FerretsPorts {
+  /** Kernel's shared read-only opinion; absent or unknown does not hold a start. */
+  machineHold?(): import('@ferretry/kernel/contract').MachineHold | undefined;
   readonly mutationAllowed?: (ferret: FerretId) => void;
   /** Resolves once the held ferret records are loaded (a read before then would see no ferret). */
   ready?(): Promise<void>;
@@ -919,6 +922,12 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
       return failed('refused', 'the harness conversation id must contain between 1 and 256 characters');
     if (request.parent !== undefined && this.registry.get(request.parent) === undefined)
       return failed('refused', `no ferret ${request.parent} to be the lead of this one`);
+    const busy = machineStartRefusal(
+      origin,
+      admission.ferret !== undefined && this.registry.get(admission.ferret) !== undefined,
+      this.ports.machineHold,
+    );
+    if (busy !== undefined) return err(busy);
     // Secure browsing is decided HERE, for every caller of `FerretsApi.start`: a helper inherits it from its parent and a project's
     // default applies, whatever the request carries; the effective value is what the record persists.
     try {
@@ -1999,7 +2008,18 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
 
   /** The harness seam: the pane side of message delivery, built in `harness-facade.ts` from what Ferrets holds here. */
   async harness(ferret: FerretId, caller?: FerretId): Promise<FerretHarness | undefined> {
-    return await openHarness(this.core, ferret, caller);
+    return await openHarness(
+      {
+        ...this.core,
+        keyGuard: {
+          exclusive: (id, work) => this.exclusive(id, work),
+          withinDeadline: (answer, late) => this.withinDeadline(answer, late, 2_000),
+          monotonicMs: () => performance.now(),
+        },
+      },
+      ferret,
+      caller,
+    );
   }
 
   /** A ferret's turn documents, bound to it (`turns.ts`). */
@@ -2732,12 +2752,12 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
    * `answer`, or `late` when it has not settled within {@link RUNTIME_START_DEADLINE_MS}. A late answer is dropped (the
    * caller has already refused, so nothing launches on it) and the wait ends, so a serial queue held across it is released.
    */
-  async withinDeadline<T>(answer: Promise<T>, late: T): Promise<T> {
+  async withinDeadline<T>(answer: Promise<T>, late: T, ms = RUNTIME_START_DEADLINE_MS): Promise<T> {
     const after = this.ports.after;
     if (after === undefined) return await answer;
     let cancel: () => void = () => {};
     const expired = new Promise<T>(resolve => {
-      cancel = after(RUNTIME_START_DEADLINE_MS, () => {
+      cancel = after(ms, () => {
         resolve(late);
       });
     });

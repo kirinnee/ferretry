@@ -619,6 +619,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     },
   });
   const servicePorts = {
+    machineHold: () => kernel.loop?.machineHold?.(),
     launchEnvironment,
     recordLaunchSecrets: async (ferret, names) => {
       await kernel.state.write(FerretLaunchSecretFiles, { names: [...new Set(names)].sort() }, ferret);

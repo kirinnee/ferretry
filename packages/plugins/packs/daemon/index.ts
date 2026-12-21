@@ -131,6 +131,7 @@ export default implementDaemon(manifest, {
     };
 
     const cleanUp = new CleanUpService({
+      startHeld: () => kernel.loop.machineHold?.().holdStarts === true,
       inventory: async () => await service.inventory(),
       runtime: async name => {
         const id = RuntimeIdSchema.safeParse(name);

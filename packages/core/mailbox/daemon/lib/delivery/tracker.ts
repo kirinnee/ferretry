@@ -1,3 +1,5 @@
+import type { Clock } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
 import type { SendEvidenceReading, SendEvidenceSource } from '../../../contract/index.ts';
 import type { SendUnaccountedReason } from '../../../contract/index.ts';
 import type { ClockPort, SerialExecutor } from '../../../contract/index.ts';
@@ -13,7 +15,7 @@ import {
   type SendTrackerSettings,
   type SendVerdict,
 } from '../../../contract/index.ts';
-import { type LedgerRecord as SendRecord } from '../../../contract/index.ts';
+import type { LedgerRecord as SendRecord } from '../../../contract/index.ts';
 import {
   isUpdateUnconfirmed,
   type SendHeldAt,
@@ -21,9 +23,11 @@ import {
   type SendNoticeOwed,
   type SendRepository,
   SendRetypeWithheld,
+  SendDraftRefused,
   type SendTarget,
   type SendTerminal,
   type SendTracking,
+  type SendSettlement,
   TERMINAL_SEND_STATUSES,
 } from '../../../contract/index.ts';
 
@@ -59,7 +63,7 @@ interface SendReattempter {
    * Answers the record as it then stands — retyped, or proven `queued` when the pane showed it held.
    * Throws `SendRetypeWithheld` when the pane said not to type at all.
    */
-  reattempt(id: SessionId, sendId: string): Promise<SendRecord>;
+  reattempt(id: SessionId, sendId: string, expected: Pick<SendRecord, 'attempt' | 'attemptAt'>): Promise<SendRecord>;
   /**
    * One more verified Enter for this send's own pointer, still typed in the composer. Answers the
    * record as it then stands; every condition is the implementer's to re-check under its lock.
@@ -118,7 +122,9 @@ interface SendRoster {
 export interface SendTrackerPorts {
   readonly ledger: Pick<SendLedger, 'list' | 'settle'>;
   readonly evidence: SendEvidenceSource;
-  readonly terminal: Pick<SendTerminal, 'observe' | 'heldAt'>;
+  readonly terminal: Pick<SendTerminal, 'observe'> & {
+    heldAt(id: SessionId, text: string, sendId: string): ReturnType<SendTerminal['heldAt']>;
+  };
   readonly repository: Pick<SendRepository, 'read' | 'journal'>;
   readonly attempts: SendReattempter;
   readonly notifier: SendFailureNotifier;
@@ -135,6 +141,7 @@ export interface SendTrackerPorts {
   /** Its own queue: a look reads a whole transcript and must not hold the send lock while it does. */
   readonly serial: SerialExecutor;
   readonly clock: ClockPort;
+  readonly after: Clock['after'];
 }
 
 /** The background half of the tracker, as the composition root arms it. */
@@ -152,6 +159,7 @@ type PaneHold = SendHeldAt | 'nowhere' | 'unreadable';
 export const OWED_NOTICE_RETRY_LIMIT = 6;
 
 export class SendTracker implements SendTracking, SendTrackingLoop {
+  private readonly freshReads = new Map<SessionId, Promise<SendEvidenceReading>>();
   /** Sessions whose failure notices a look in this process could not send, so its own settling is retried too. */
   private readonly unpaid = new Set<SessionId>();
   /** Consecutive looks that left a debt unpaid, per session; the backoff and its cap. Cleared when the debt is. */
@@ -331,24 +339,27 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     // Presence is proof whatever else could not be read: a record that carries the send IS the send
     // arriving. Only absence needs the whole transcript, and `expire` is where absence is decided.
     const verdicts = judgeWatchedSends(watched, claimed, reading.inputs, this.settings.matchSlackMs);
+    const freshProofs = new Map<string, SendVerdict>();
     let next: number | undefined;
-    for (const record of watched) {
-      const verdict = verdicts.get(record.sendId);
+    const lookAt = async (record: SendRecord): Promise<void> => {
+      // A fresh read for an earlier send may have proved this one in the same look.
+      if (freshProofs.get(record.sendId)?.delivered !== undefined) return;
+      const verdict = freshProofs.get(record.sendId) ?? verdicts.get(record.sendId);
       if (verdict?.delivered !== undefined) {
         await this.deliver(id, record, verdict);
-        continue;
+        return;
       }
       if (!isOpenSend(record)) {
         // An UNCONFIRMED send may still be sitting typed in the composer: its keys reached a stalled pane
         // after the fill stopped looking (B144). Its Enter is finished here, like an open send's.
         const look = await this.unconfirmedInComposer(id, record, now);
         if (look !== undefined) next = next === undefined ? look : Math.min(next, look);
-        continue;
+        return;
       }
       if (record.path === 'channel') {
         const look = await this.channelStep(id, record, verdict, claimed, now);
         if (look !== undefined) next = next === undefined ? look : Math.min(next, look);
-        continue;
+        return;
       }
       const proven =
         verdict?.queuedAt !== undefined && record.fate === 'accepted'
@@ -357,7 +368,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       const { record: nudged, hold } = await this.nudged(id, proven, await this.paneHold(id, proven), now);
       const current = await this.observed(id, nudged, hold, now);
       const deadline = deadlineOf(current, this.settings);
-      const after = now < deadline ? current : await this.expire(id, current, reading, verdict, hold, now);
+      const after = now < deadline ? current : await this.expire(id, current, reading, verdict, hold, now, freshProofs);
       if (!isOpenSend(after)) {
         // Settled unconfirmed at the hold ceiling with its text still in the composer: the long watch of
         // `unconfirmedInComposer` takes over, and must be armed now — nothing else would schedule it.
@@ -365,7 +376,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
           const look = now + this.settings.busyExtensionMs;
           next = next === undefined ? look : Math.min(next, look);
         }
-        continue;
+        return;
       }
       // A send this look re-typed is looked at again soon, like any fresh transport.
       const due = deadlineOf(after, this.settings);
@@ -377,6 +388,15 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
             ? due
             : Math.min(due, composerLook);
       next = next === undefined ? at : Math.min(next, at);
+    };
+    for (const record of watched) {
+      try {
+        await lookAt(record);
+      } catch (error) {
+        if (!(error instanceof ChangedSendAttempt)) throw error;
+        const at = now + this.settings.firstCheckMs;
+        if (isOpenSend(error.record)) next = Math.min(next ?? at, at);
+      }
     }
     return next === undefined ? undefined : Math.max(0, next - now);
   }
@@ -473,7 +493,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
 
   private async deliver(id: SessionId, record: SendRecord, verdict: SendVerdict): Promise<void> {
     if (record.path === 'channel') this.ports.channel.received(id, record.sendId);
-    await this.ports.ledger.settle(id, record.sendId, {
+    await this.patch(id, record, {
       fate: 'delivered',
       fateAt: this.ports.clock.now(),
       evidence: verdict.delivered,
@@ -498,7 +518,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     queuedAt: string,
     proof: 'transcript' | 'pane',
   ): Promise<SendRecord> {
-    const next = await this.ports.ledger.settle(id, record.sendId, {
+    const next = await this.patch(id, record, {
       fate: 'queued',
       fateAt: this.ports.clock.now(),
       queuedAt,
@@ -512,7 +532,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
   /** Where the pane holds this send right now. A held-for-revive record has no pane to look in. */
   private async paneHold(id: SessionId, record: SendRecord): Promise<PaneHold> {
     const text = record.matchText ?? record.message;
-    return await this.ports.terminal.heldAt(id, text).then(
+    return await this.ports.terminal.heldAt(id, text, record.sendId).then(
       where => where ?? 'nowhere',
       () => 'unreadable' as const,
     );
@@ -536,7 +556,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       hold === 'composer' &&
       (record.typedNotSent === true || now - this.typedSince(record) >= this.typedAfterMs(record));
     if (hold === 'unreadable' || typed === (record.typedNotSent === true)) return record;
-    const next = await this.ports.ledger.settle(id, record.sendId, { typedNotSent: typed ? true : undefined });
+    const next = await this.patch(id, record, { typedNotSent: typed ? true : undefined });
     if (typed) await this.ports.repository.journal(id, 'control.send_typed_not_sent', { sendId: record.sendId });
     return next ?? record;
   }
@@ -622,14 +642,14 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     if (hold === 'unreadable') return now + this.settings.busyExtensionMs;
     if (hold !== 'composer') {
       // Gone from the composer: the flag the app and the Warden read is dropped, so neither calls it stuck.
-      if (seen) await this.ports.ledger.settle(id, record.sendId, { typedNotSent: undefined });
+      if (seen) await this.patch(id, record, { typedNotSent: undefined });
       this.pressedAt.delete(record.sendId);
       return seen ? undefined : now + this.unseenLookDelay(age);
     }
     // There: said so on the record, so the Warden reads a fresh fact rather than a guess from the turn clock.
     let current = record;
     if (!seen) {
-      current = (await this.ports.ledger.settle(id, record.sendId, { typedNotSent: true })) ?? record;
+      current = (await this.patch(id, record, { typedNotSent: true })) ?? record;
       await this.ports.repository.journal(id, 'control.send_typed_not_sent', { sendId: record.sendId });
     }
     // Seen past its whole Enter schedule, it has one Enter, not the overdue three.
@@ -657,7 +677,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     const pressed = this.pressedAt.get(record.sendId);
     if (pressed !== undefined && now - pressed < this.settings.typedStableMs)
       return pressed + this.settings.typedStableMs;
-    await this.ports.ledger.settle(id, record.sendId, { unaccountedReason: 'typed_not_submitted' });
+    await this.patch(id, record, { unaccountedReason: 'typed_not_submitted' });
     await this.ports.repository.journal(id, 'control.send_stranded', { sendId: record.sendId });
     return now + this.settings.busyExtensionMs;
   }
@@ -700,6 +720,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     verdict: SendVerdict | undefined,
     hold: PaneHold,
     now: number,
+    freshProofs: Map<string, SendVerdict>,
   ): Promise<SendRecord> {
     if (record.untyped === true) return await this.typeUntyped(id, record, now);
     // Still reading a long transcript is waiting, not unreadable: the lead's 369 MB transcript was called
@@ -750,10 +771,67 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     // PROVEN ABSENT: not in the transcript, not in the harness's queue, not on screen.
     const reason: SendUnaccountedReason = verdict?.released === true ? 'composer_discarded' : 'not_delivered';
     if ((record.attempt ?? 1) < attemptsAllowed(record, this.settings)) {
-      const retried = await this.ports.attempts.reattempt(id, record.sendId).then(
-        (next): SendRecord | SendRetypeWithheld | undefined => next,
-        (error: unknown) => (error instanceof SendRetypeWithheld ? error : undefined),
+      // The earlier transcript read may have become stale while the pane was read. Re-prove now;
+      // the remaining read-to-key interval is guarded by the service's fresh pane/ledger checks.
+      const latest = await this.ports.ledger.list(id);
+      const current = latest.find(row => row.sendId === record.sendId);
+      if (current === undefined) throw new Error('the send disappeared before its resend');
+      if (!isOpenSend(current) || current.attempt !== record.attempt || current.attemptAt !== record.attemptAt)
+        return current;
+      const watching = latest.filter(row => this.watches(row, now));
+      const since = new Date(
+        Math.min(...watching.map(row => Date.parse(row.acceptedAt))) - this.settings.matchSlackMs,
+      ).toISOString();
+      if (this.freshReads.has(id)) return await this.holdOff(id, current, now);
+      const pending = this.ports.evidence.read(id, since).catch(() => UNREADABLE);
+      this.freshReads.set(id, pending);
+      void pending.then(() => this.freshReads.delete(id));
+      let cancel = (): void => {};
+      const timeout = new Promise<SendEvidenceReading>(resolve => {
+        cancel = this.ports.after(milliseconds(5_000), () => resolve(UNREADABLE));
+      });
+      const fresh = await Promise.race([pending, timeout]).finally(() => cancel());
+      const claimed = new Set(latest.flatMap(row => (row.evidence === undefined ? [] : [row.evidence.key])));
+      const verdicts = judgeWatchedSends(watching, claimed, fresh.inputs, this.settings.matchSlackMs);
+      for (const row of watching) {
+        const proof = verdicts.get(row.sendId);
+        if (proof?.delivered !== undefined || proof?.holding === true) freshProofs.set(row.sendId, proof);
+        // Another row's changed attempt ends only that row's work, never this row's own hold-off below.
+        if (proof?.delivered !== undefined)
+          await this.deliver(id, row, proof).catch((error: unknown) => {
+            if (!(error instanceof ChangedSendAttempt) || row.sendId === record.sendId) throw error;
+          });
+      }
+      const again = verdicts.get(record.sendId);
+      if (again?.delivered !== undefined) {
+        return { ...current, fate: 'delivered', evidence: again.delivered };
+      }
+      if (!fresh.readable || again?.holding === true) return await this.holdOff(id, current, now);
+      // A claimed receipt cannot prove delivery twice, but its words still rule out absence.
+      const alone = judgeWatchedSends([current], new Set(), fresh.inputs, this.settings.matchSlackMs).get(
+        record.sendId,
       );
+      const words = (text: string): string => text.normalize('NFC').replace(/\s+/gu, '');
+      const needle = words(current.matchText ?? current.message);
+      const found = fresh.inputs.some(
+        input =>
+          Date.parse(input.observedAt) >= Date.parse(current.acceptedAt) - this.settings.matchSlackMs &&
+          words(input.text).includes(needle),
+      );
+      if (alone?.delivered !== undefined || found) return await this.holdOff(id, current, now);
+      const typedFrom = Date.parse(this.ports.clock.now());
+      const retried = await this.ports.attempts.reattempt(id, record.sendId, current).then(
+        (next): SendRecord | SendRetypeWithheld | undefined => next,
+        (error: unknown) =>
+          error instanceof SendDraftRefused
+            ? new SendRetypeWithheld('the composer holds a draft; no key was sent', 'held')
+            : error instanceof SendRetypeWithheld
+              ? error
+              : undefined,
+      );
+      // The absence proof preceded this typing: an unknown failure may have sent keys, so it
+      // cannot prove the new attempt absent or offer the sender an unqualified Retry.
+      if (retried === undefined) return await this.afterUnknownRetype(id, record, typedFrom);
       // The pane, re-read under the send lock, said not to type: held or mid-turn is waiting, and a
       // pane that could not rule a held copy out is unconfirmed — never "not delivered".
       if (retried instanceof SendRetypeWithheld)
@@ -761,10 +839,41 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
           ? await this.settle(id, record, 'unaccounted', 'pane_unreadable')
           : await this.holdOff(id, record, now);
       // A retry that found the send held proved it `queued` instead of typing it, and waits like one.
-      if (retried !== undefined)
-        return retried.attempt === record.attempt ? await this.holdOff(id, retried, now) : retried;
+      return retried.attempt === record.attempt && retried.attemptAt === record.attemptAt
+        ? await this.holdOff(id, retried, now)
+        : retried;
     }
     return await this.settle(id, record, 'timed_out', reason);
+  }
+
+  /**
+   * An unknown failure of this lease's own resend: the stored row, not our snapshot, says what happened.
+   *
+   * The service stores its attempt BEFORE the keys and a landing it could not confirm AFTER them, so the
+   * row may already be attempt N+1 and final, with the error thrown past us. Settling with the old
+   * attempt would be refused and swallowed, and a final row is looked at by nobody: its sender would
+   * never be told. So: this lease's own N+1 that is final still owes its audience (told once, no second
+   * journal line); that one still open is settled unconfirmed with its notice; the old attempt is settled
+   * as before; anything else (a person's Retry, a vanished row) is left alone. Never typed again.
+   */
+  private async afterUnknownRetype(id: SessionId, record: SendRecord, typedFrom: number): Promise<SendRecord> {
+    const row = await this.ports.ledger
+      .list(id)
+      .then(rows => rows.find(entry => entry.sendId === record.sendId))
+      .catch(() => undefined);
+    if (row === undefined) return record;
+    const attempt = record.attempt ?? 1;
+    if ((row.attempt ?? 1) === attempt && row.attemptAt === record.attemptAt)
+      return await this.settle(id, record, 'unaccounted', 'landing_unconfirmed');
+    const ours = (row.attempt ?? 1) === attempt + 1 && Date.parse(row.attemptAt ?? row.acceptedAt) >= typedFrom;
+    if (!ours) return row;
+    if (isOpenSend(row)) return await this.settle(id, row, 'unaccounted', 'landing_unconfirmed');
+    // Cancelled or proven delivered meanwhile: there is no bad news to tell.
+    if (row.fate !== 'unaccounted') return row;
+    const audience = row.senderKind === 'agent' ? failureAudience(row) : [];
+    if (audience.length === 0 || (row.noticesOwed ?? []).length > 0) return row;
+    const owed = (await this.patch(id, row, { noticesOwed: audience })) ?? row;
+    return await this.tell(id, owed, audience);
   }
 
   /**
@@ -804,9 +913,16 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     const target = await this.ports.repository.read(id);
     if (target === undefined || TERMINAL_SEND_STATUSES.has(target.status))
       return await this.settle(id, record, 'timed_out', 'ferret_ended');
-    const typed = await this.ports.attempts.reattempt(id, record.sendId).catch(() => undefined);
-    if (typed !== undefined && typed.untyped !== true) return await this.unstuck(id, typed, now);
-    return await this.holdOff(id, await this.raiseStuck(id, typed ?? record, now), now);
+    const typed = await this.ports.attempts.reattempt(id, record.sendId, record).catch(async () => {
+      const current = (await this.ports.ledger.list(id)).find(row => row.sendId === record.sendId);
+      if (current === undefined) throw new Error('the send disappeared during its first typing');
+      // The service clears untyped BEFORE its first key. Its stored row, not our stale snapshot,
+      // decides whether a lost answer may still mean the owner's words reached the pane.
+      return current.untyped !== true && isOpenSend(current) ? await this.holdOff(id, current, now) : current;
+    });
+    if (!isOpenSend(typed)) return typed;
+    if (typed.untyped !== true) return await this.unstuck(id, typed, now);
+    return await this.holdOff(id, await this.raiseStuck(id, typed, now), now);
   }
 
   /**
@@ -821,8 +937,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
   private async raiseStuck(id: SessionId, record: SendRecord, now: number): Promise<SendRecord> {
     const waited = now - Date.parse(record.acceptedAt);
     if (record.stuckAt !== undefined || waited < this.settings.stuckAlarmMs) return record;
-    const marked =
-      (await this.ports.ledger.settle(id, record.sendId, { stuckAt: new Date(now).toISOString() })) ?? record;
+    const marked = (await this.patch(id, record, { stuckAt: new Date(now).toISOString() })) ?? record;
     await this.ports.repository.journal(id, 'control.send_stuck', {
       sendId: record.sendId,
       outcome: 'untyped',
@@ -836,7 +951,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
   /** A stuck send that a try finally typed: the mark comes off, and the journal says how long it waited. */
   private async unstuck(id: SessionId, record: SendRecord, now: number): Promise<SendRecord> {
     if (record.stuckAt === undefined) return record;
-    const cleared = (await this.ports.ledger.settle(id, record.sendId, { stuckAt: undefined })) ?? record;
+    const cleared = (await this.patch(id, record, { stuckAt: undefined })) ?? record;
     await this.ports.repository.journal(id, 'control.send_unstuck', {
       sendId: record.sendId,
       outcome: 'typed',
@@ -864,12 +979,20 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       return record.untyped === true
         ? await this.settle(id, record, 'timed_out', 'not_delivered')
         : await this.settle(id, record, 'unaccounted', 'timeout');
-    const extended = await this.ports.ledger.settle(id, record.sendId, {
+    const extended = await this.patch(id, record, {
       deadlineAt: new Date(
         now + (record.untyped === true ? this.settings.untypedLookMs : this.settings.busyExtensionMs),
       ).toISOString(),
     });
     return extended ?? record;
+  }
+
+  /** A changed attempt ends this row's work before any journal or notice can use stale proof. */
+  private async patch(id: SessionId, record: SendRecord, patch: SendSettlement): Promise<SendRecord | undefined> {
+    const next = await this.ports.ledger.settle(id, record.sendId, patch, record);
+    if (next && (next.attempt !== record.attempt || next.attemptAt !== record.attemptAt))
+      throw new ChangedSendAttempt(next);
+    return next;
   }
 
   /** A final fate, journalled, and handed back to an agent that sent it. */
@@ -884,7 +1007,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     // the fate can leave a final record that forgot whom it still had to tell.
     const audience = record.senderKind === 'agent' ? failureAudience(record) : [];
     const next =
-      (await this.ports.ledger.settle(id, record.sendId, {
+      (await this.patch(id, record, {
         fate,
         fateAt: this.ports.clock.now(),
         unaccountedReason: reason,
@@ -925,7 +1048,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       if (!sent) continue;
       remaining = remaining.filter(entry => entry !== member);
       current =
-        (await this.ports.ledger.settle(id, record.sendId, {
+        (await this.patch(id, current, {
           noticesOwed: remaining.length > 0 ? remaining : undefined,
         })) ?? current;
     }
@@ -997,4 +1120,10 @@ export async function lookBeforeReading(
 ): Promise<void> {
   if (!(await tracker.watching(id))) return;
   await Promise.race([tracker.check(id).catch(() => undefined), wait(budgetMs)]);
+}
+
+class ChangedSendAttempt extends Error {
+  constructor(readonly record: SendRecord) {
+    super('the send attempt changed');
+  }
 }
