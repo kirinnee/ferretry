@@ -77,7 +77,7 @@ export class ProxySignIns {
             ];
             for (const [secret, value] of pair) {
               if ((await this.vault.putNew!(secret as SecretName, value)) !== 'stored') {
-                if (!record.names.includes(secret)) await this.#forget([secret]);
+                if (!record.names.includes(secret) && !mine.includes(secret)) await this.#forget([secret]);
                 await undo();
                 return refused(
                   409,

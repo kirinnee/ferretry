@@ -150,6 +150,31 @@ describe('credential lifecycle security regressions', () => {
     expect(await w.filed()).toEqual([]);
   });
 
+  test('a shared username/password reference stays tracked when its conflict rollback fails', async () => {
+    // Arrange
+    const w = world({
+      ...GOOD,
+      pool: {
+        ...GOOD.pool,
+        us1: { ...GOOD.pool.us1, password: GOOD.pool.us1.username },
+      },
+    });
+    const take = w.vault.takeBackNew.bind(w.vault);
+    w.vault.takeBackNew = async () => {
+      throw new Error('temporarily unavailable');
+    };
+    // Act
+    expect(await w.signIns.file('us1', 'carol', 'p1')).toMatchObject({ code: 'secret_exists' });
+    // Assert
+    expect(await w.held()).toEqual(['PROXY_US1_USER']);
+    expect(await w.filed()).toEqual(['PROXY_US1_USER']);
+    w.vault.takeBackNew = take;
+    w.set(without('us1'));
+    await w.signIns.sweep();
+    expect(await w.held()).toEqual([]);
+    expect(await w.filed()).toEqual([]);
+  });
+
   test('a failed durable tracking update never reports a successful filing', async () => {
     // Arrange
     const w = world();
