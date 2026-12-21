@@ -16,7 +16,7 @@ const be32 = (value: number): number[] => [
   (value >>> 8) & 255,
   value & 255,
 ];
-const png = (width: number, height: number, padding = 0): Uint8Array =>
+const png = (width: number, height: number, padding = 0): Uint8Array<ArrayBuffer> =>
   Uint8Array.from([
     0x89,
     0x50,
