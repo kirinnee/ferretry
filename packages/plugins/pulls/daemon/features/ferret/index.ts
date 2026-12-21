@@ -24,7 +24,7 @@ export interface FerretPullDeps {
   readonly ferrets: () => Pick<FerretsApi, 'workFolder' | 'workBranch' | 'managedWorktrees'> | undefined;
   readonly nowMs: () => number;
   /** The owner's home folder: a project there or above is the home project, whose scan ranks last (the ownership table). */
-  readonly home?: () => string;
+  readonly home?: () => Promise<string>;
 }
 
 const unavailable = (why: keyof typeof FERRET_PULL_WORDS) =>
@@ -56,7 +56,7 @@ export const ferretPullRoutes = (deps: FerretPullDeps): Readonly<Record<typeof F
       await deps.projects.list(),
       id => accounts.some(account => account.id === id),
       common,
-      deps.home?.(),
+      await deps.home?.(),
     );
     if (!verdict.ok) return unavailable(verdict.why);
     const tree = trees.find(each => folder === each.path || folder.startsWith(`${each.path}/`));
@@ -87,7 +87,7 @@ export const prFlowLaunchParts = (deps: Pick<FerretPullDeps, 'projects' | 'accou
       await deps.projects.list(),
       id => accounts.some(account => account.id === id),
       (await deps.projects.ownershipOfFolder(spec.folder)).commonDirectory,
-      deps.home?.(),
+      await deps.home?.(),
     );
     // `no-repo` is reached only after the account check, so it still means "linked".
     const linked = verdict.ok || verdict.why === 'no-repo';

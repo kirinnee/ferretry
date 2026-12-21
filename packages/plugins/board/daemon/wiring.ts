@@ -6,7 +6,7 @@ import {
   PERSON_ORIGIN,
   type SitrepLine,
 } from '@ferretry/core-ferrets/contract';
-import { ProjectIdSchema, type ProjectId } from '@ferretry/plugin-projects/contract';
+import { ProjectIdSchema, type ProjectId, resolvedHome } from '@ferretry/plugin-projects/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { Archivable, ConfigFileDef, KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
 import {
@@ -273,7 +273,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const probe = new GitRepositoryProbe(kernel.spawn);
   const gitFacts = new GitProjectFacts(kernel.spawn, probe);
   const registry = new UsedProjects(needs.projects);
-  const ferretProjects = new FerretProjects(facts, registry, probe, SCRATCH_ROOTS, () => kernel.paths.home());
+  const ferretProjects = new FerretProjects(facts, registry, probe, SCRATCH_ROOTS, () => resolvedHome(kernel.paths));
   // An archived project's board is read-only (Projects, "Archived"): the project record says so. The board, Work, the switch and the refiler all ask it.
   const archived: ArchivedBoards = async projectId => {
     const found = await needs.projects()?.find(projectId as unknown as ProjectId);

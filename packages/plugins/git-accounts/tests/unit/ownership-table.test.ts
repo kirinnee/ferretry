@@ -55,7 +55,7 @@ describe('the account a folder pushes as is the ownership table’s, on every ro
 
         const launch = accountLaunchParts({
           commonDirectory: common,
-          home: () => TABLE_HOME,
+          home: async () => TABLE_HOME,
           projects: async () => projects,
           accounts: async () => IDS.map(gitAccount),
           kit: async () => ({

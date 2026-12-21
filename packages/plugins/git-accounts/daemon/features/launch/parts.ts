@@ -12,7 +12,7 @@ const GIT_ACCOUNTS_PLUGIN = 'git-accounts';
 export interface AccountLaunchDeps {
   readonly commonDirectory: CommonDirectory;
   /** The owner's home folder: a project there or above is the home project, whose scan ranks last (the ownership table). */
-  readonly home?: () => string;
+  readonly home?: () => Promise<string>;
   /** The registered projects; empty when Projects is not there (a ferret then gets nothing). */
   projects(): Promise<readonly ProjectInfo[]>;
   accounts(): Promise<readonly GitAccount[]>;
@@ -52,7 +52,7 @@ export function accountLaunchParts(deps: AccountLaunchDeps): LaunchPartSource {
         projects,
         id => accounts.some(account => account.id === id),
         deps.commonDirectory,
-        deps.home?.(),
+        await deps.home?.(),
       );
       // A checkout that several configured projects still claim is never started on the machine's own Git identity.
       if (found !== undefined && 'conflict' in found) throw new LaunchRefusal(claimedBy(found.conflict));

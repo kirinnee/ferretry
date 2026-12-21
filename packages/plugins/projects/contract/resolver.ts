@@ -1,3 +1,4 @@
+import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { ExtraRepo, ProjectRepo } from './repos.ts';
 import { type HoldingProject, projectHoldingFolder } from './membership.ts';
 import type { ProjectInfo } from './wire.ts';
@@ -254,3 +255,14 @@ export const projectOwningFolder = <T extends OwningProject>(
   commonDirectory: string | null | undefined,
   home?: string,
 ): T | undefined => decideFolder({ projects, folder, commonDirectory, home }).project;
+
+/**
+ * The owner's home folder with its links resolved: what the ownership table's home project is judged against. Projects' own
+ * folders are resolved paths, so a home reached through a link (`/home` -> `/var/home`) must be resolved too, or one surface would
+ * see the home project and another would not. Every daemon caller reads it here. A home that cannot be checked stays as named.
+ */
+export const resolvedHome = async (paths: Pick<KernelPorts['paths'], 'home' | 'checkDirectory'>): Promise<string> => {
+  const home = paths.home();
+  const checked = await paths.checkDirectory(home).catch(() => undefined);
+  return checked?.ok === true ? checked.value.realPath : home;
+};

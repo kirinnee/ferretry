@@ -10,7 +10,7 @@ import { type GitSshInvocation, gitSshInvocation, projectWriteRefusal } from './
 export interface GitSshCheckDeps {
   readonly commonDirectory: CommonDirectory;
   /** The owner's home folder (a project there or above is the home project: the ownership table ranks its scan last). */
-  readonly home?: () => string;
+  readonly home?: () => Promise<string>;
   readonly accounts: Pick<GitAccountsApi, 'list'>;
   readonly projects: () => Promise<readonly ProjectInfo[]>;
   readonly workFolder: (ferret: string) => Promise<string | undefined>;
@@ -59,7 +59,7 @@ export class GitSshCheck {
       projects,
       id => accounts.some(account => account.id === id),
       this.deps.commonDirectory,
-      this.deps.home?.(),
+      await this.deps.home?.(),
     );
     const account = accounts.find(each => each.id === found?.account);
     const project = projects.find(each => each.id === found?.project);

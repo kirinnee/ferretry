@@ -48,7 +48,7 @@ import { TokenConnect } from './lib/token-connect.ts';
 import { GitSshCheck } from './features/push-check/check.ts';
 import { defaultBranchReader } from './features/push-check/default-branch.ts';
 import { gitSshRoutes } from './features/push-check/routes.ts';
-import type { ProjectId } from '@ferretry/plugin-projects/contract';
+import { type ProjectId, resolvedHome } from '@ferretry/plugin-projects/contract';
 
 /** How long one `gh pr merge` waits for the owner's yes before it answers "still waiting" (the ferret runs it again). */
 const MERGE_WAIT_MS = 20_000;
@@ -223,13 +223,19 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         (id, work) => locks.run(id, work),
       );
       keys.gpg = gpgService;
+      const folderDeps = {
+        commonDirectory,
+        home: () => resolvedHome(kernel.paths),
+        accounts: service,
+        projects: async () => (await projects.current()?.list()) ?? [],
+        workFolder: async (ferret: string) => (await ferrets.current()?.workFolder(ferret as never))?.folder,
+      };
       const merge = mergeGrantWiring({
+        ...folderDeps,
         state: kernel.state,
         now: () => kernel.clock.now(),
         ferrets: () => ferrets.current(),
         projects: () => projects.current(),
-        commonDirectory,
-        home: () => kernel.paths.home(),
       });
       // Whether a ferret may merge (owner, Q4; point 21): a lead the owner granted for its session, or the owner's yes to this one merge.
       // The project's `always` and CLAUDE.md lines are shown as standing consent, never allowed by themselves.
@@ -261,23 +267,15 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
       };
       attachConsent(120);
       const gh = new GhRunner({
-        commonDirectory,
-        home: () => kernel.paths.home(),
-        accounts: service,
+        ...folderDeps,
         consent,
         poke: async request => await pulls.current()?.poke(request),
         mergeOrder: async (repo, number) => await pulls.current()?.mergeOrder(repo, number),
         help: args => service.help(args),
-        projects: async () => (await projects.current()?.list()) ?? [],
-        workFolder: async ferret => (await ferrets.current()?.workFolder(ferret as never))?.folder,
         audit: async draft => await needs.gate.audit(draft),
       });
       const ssh = new GitSshCheck({
-        commonDirectory,
-        home: () => kernel.paths.home(),
-        accounts: service,
-        projects: async () => (await projects.current()?.list()) ?? [],
-        workFolder: async ferret => (await ferrets.current()?.workFolder(ferret as never))?.folder,
+        ...folderDeps,
         kit: (account, project) => keyService.launchKit(account, project),
         ssh: async () => (await sshPrograms.ssh()).program,
         mayPushDefault: async (ferret, project) => await consent.mayPushDefault(ferret, project),
@@ -334,9 +332,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
             {
               id: 'git-accounts',
               item: accountLaunchParts({
-                commonDirectory,
-                home: () => kernel.paths.home(),
-                projects: async () => (await projects.current()?.list()) ?? [],
+                ...folderDeps,
                 accounts: () => service.list(),
                 kit: (account, project) => keyService.launchKit(account, project),
                 gpg: account => gpgService.launchKit(account),
@@ -354,10 +350,10 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
                 async folder => {
                   const linked = await accountForFolder(
                     folder,
-                    (await projects.current()?.list()) ?? [],
+                    await folderDeps.projects(),
                     () => true,
                     commonDirectory,
-                    kernel.paths.home(),
+                    await folderDeps.home(),
                   );
                   return linked !== undefined;
                 },

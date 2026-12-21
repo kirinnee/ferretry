@@ -5,6 +5,7 @@ import {
   type ProjectInfo,
   projectCommonDirectories,
   decideFolder,
+  resolvedHome,
   projectOwningFolder,
   repoCommonDirectories,
   repoIsIncomplete,
@@ -128,5 +129,22 @@ describe('the ownership decision table: one row per line, each in both list orde
     expect(
       decideFolder({ projects: row.projects, folder: row.folder, commonDirectory: row.commonDirectory }).project?.id,
     ).toBe('home' as never);
+  });
+});
+
+describe('the home folder the table judges against', () => {
+  test('is resolved through its links, and stays as named when it cannot be checked', async () => {
+    const paths = (answer: 'ok' | 'refused' | 'throws') => ({
+      home: () => '/home/alex',
+      checkDirectory: async () => {
+        if (answer === 'throws') throw new Error('gone');
+        return answer === 'ok'
+          ? ({ ok: true, value: { realPath: '/var/home/alex' } } as never)
+          : ({ ok: false, error: { code: 'missing' } } as never);
+      },
+    });
+    expect(await resolvedHome(paths('ok'))).toBe('/var/home/alex');
+    expect(await resolvedHome(paths('refused'))).toBe('/home/alex');
+    expect(await resolvedHome(paths('throws'))).toBe('/home/alex');
   });
 });

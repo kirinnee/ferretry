@@ -19,7 +19,7 @@ export interface MergeGrantPorts {
   readonly projects: () => Pick<ProjectsApi, 'list' | 'find'> | undefined;
   readonly commonDirectory: CommonDirectory;
   /** The owner's home folder (a project there or above is the home project: the ownership table ranks its scan last). */
-  readonly home?: () => string;
+  readonly home?: () => Promise<string>;
 }
 
 export function mergeGrantWiring(ports: MergeGrantPorts) {
@@ -59,7 +59,7 @@ export function mergeGrantWiring(ports: MergeGrantPorts) {
         (await ports.projects()?.list()) ?? [],
         () => true,
         ports.commonDirectory,
-        ports.home?.(),
+        await ports.home?.(),
       );
       return found?.project;
     },
