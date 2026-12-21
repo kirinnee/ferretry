@@ -44,7 +44,7 @@ export interface StrayLoginPorts {
   /** Authoritative inventories; absent means unknown, never removal. */
   known(): Promise<ReadonlySet<string> | undefined>;
   knownLogins(): Promise<ReadonlySet<string> | undefined>;
-  /** Fresh live state and login, including runtime fallback; absent means do nothing. */
+  /** Fresh live state, qualifying failure and login, including runtime fallback; absent means do nothing. */
   current(ferret: string): Promise<StrayTarget | undefined>;
   held(ferret: string): Promise<string | undefined>;
   /** MUST be inbox-only, with no path to harness delivery. Absent: leave the retry owed on Why. */
@@ -74,7 +74,7 @@ function episodeKey(rows: Rows, signal: StraySignal): string {
   return key;
 }
 const sameEpisode = (target: StrayTarget, login: string, counter: string): boolean =>
-  target.login === login && (target.signIn === undefined || counter === 'unknown' || String(target.signIn) === counter);
+  target.login === login && (target.signIn === undefined || String(target.signIn) === counter);
 
 export class WardenStrayLogins {
   private whys: ReadonlyMap<string, StrayWhy> = new Map();
@@ -118,18 +118,17 @@ export class WardenStrayLogins {
     for (const key of gone) rows.delete(key);
     if (gone.length > 0) await this.save(rows);
   }
-  /** Re-read after every await that could change the target; load is read last, immediately before the effect. */
+  /** Read enablement after the target lookup, and load last, so a gate change during that read prevents the effect. */
+  private async target(ferret: string, nudge = false): Promise<StrayTarget | undefined> {
+    const target = await this.ports.current(ferret);
+    const allowed = await this.ports.allowed();
+    return !allowed.enabled || (nudge && !allowed.mayNudge) || this.ports.paused() ? undefined : target;
+  }
+  /** A counter learned only after persistence must wait for a new, correctly keyed attempt. */
   private async ready(key: string, nudge = false): Promise<boolean> {
     const [ferret = '', login = '', counter = ''] = key.split('|');
-    const allowed = await this.ports.allowed();
-    const target = await this.ports.current(ferret);
-    return (
-      allowed.enabled &&
-      (!nudge || allowed.mayNudge) &&
-      target !== undefined &&
-      sameEpisode(target, login, counter) &&
-      !this.ports.paused()
-    );
+    const target = await this.target(ferret, nudge);
+    return target !== undefined && sameEpisode(target, login, counter);
   }
   private async boundedRenew(
     renew: (login: string, reporter: string) => Promise<string>,
@@ -154,13 +153,21 @@ export class WardenStrayLogins {
     renew: (login: string, reporter: string) => Promise<string>,
   ): Promise<void> {
     for (const signal of signals) {
-      const key = episodeKey(rows, signal);
+      const target = await this.target(signal.ferret);
+      if (
+        target === undefined ||
+        target.login !== signal.login ||
+        (signal.signIn !== undefined && target.signIn !== undefined && signal.signIn !== target.signIn)
+      )
+        continue;
+      // Inventory can lack a counter that the fresh lookup already knows. Persist the counter we will actually renew.
+      const key = episodeKey(rows, { ...signal, ...(target.signIn === undefined ? {} : { signIn: target.signIn }) });
       const prefix = `${signal.ferret}|${signal.login}|`;
       const older = [...rows].filter(([old]) => old !== key && old.startsWith(prefix));
       if (
         strayStep(rows.get(key)) !== 'renew' ||
         rows.size - older.length >= STRAY_MAX_EPISODES ||
-        !(await this.ready(key))
+        !sameEpisode(target, signal.login, key.split('|')[2] ?? '')
       )
         continue;
       for (const [old] of older) rows.delete(old);

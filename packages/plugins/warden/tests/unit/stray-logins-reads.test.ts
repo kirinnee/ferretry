@@ -90,6 +90,7 @@ describe('fresh stray-login targets and authoritative removal', () => {
   it('should read live login and counter, including runtime fallback, and refuse unavailable targets', async () => {
     const ferrets = new FakeFerrets();
     ferrets.add({ id: ferretId('f1'), state: 'idle', runtime: 'claude-work' as never });
+    ferrets.setPrompt(ferretId('f1'), screen('login-ended'));
     const runtimes = fakeRuntimes();
     const deps = {
       ferrets,
@@ -108,8 +109,39 @@ describe('fresh stray-login targets and authoritative removal', () => {
     should(await currentStrayTarget(deps, 'gone')).equal(undefined);
     ferrets.add({ id: ferretId('f1'), state: 'stopped', login: 'work' as never });
     should(await currentStrayTarget(deps, 'f1')).equal(undefined);
+    should(await currentStrayTarget({ ...deps, ferrets: { get: async id => await ferrets.get(id) } }, 'f1')).equal(
+      undefined,
+    );
     ferrets.add({ id: ferretId('f1'), state: 'idle', login: 'work' as never });
     should(await currentStrayTarget({ ...deps, runtimes: () => undefined }, 'f1')).eql({ login: 'work', signIn: 3 });
+  });
+  it('should require a current readable login-ended prompt before renewal', async () => {
+    const ferrets = new FakeFerrets();
+    ferrets.add({ id: ferretId('f1'), state: 'idle', login: 'work' as never });
+    const deps = {
+      ferrets,
+      logins: () => ({ list: async () => ({ logins: [{ id: 'work', signInCounter: 3 }] }) }),
+      runtimes: () => undefined,
+    };
+    should(await currentStrayTarget(deps, 'f1')).equal(undefined);
+    ferrets.setPrompt(ferretId('f1'), screen('update'));
+    should(await currentStrayTarget(deps, 'f1')).equal(undefined);
+    ferrets.setPrompt(ferretId('f1'), screen('login-ended'));
+    should(await currentStrayTarget(deps, 'f1')).eql({ login: 'work', signIn: 3 });
+    should(
+      await currentStrayTarget(
+        {
+          ...deps,
+          ferrets: {
+            get: async id => await ferrets.get(id),
+            prompt: async () => {
+              throw new Error('unreadable');
+            },
+          },
+        },
+        'f1',
+      ),
+    ).equal(undefined);
   });
   it('should prune only from an authoritative login inventory, never an absent or failed one', async () => {
     should([...((await knownStrayLogins({ list: async () => ({ logins: [{ id: 'work' }] }) })) ?? [])]).eql(['work']);

@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
+import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { WardenStrayLogins } from '../../daemon/lib/stray-logins.ts';
+import { currentStrayTarget } from '../../daemon/stray-logins.ts';
 
 type Signal = { ferret: string; login: string; signIn?: number };
 const failure = (ferret = 'f1', login = 'work', signIn: number | undefined = 3): Signal => ({
@@ -22,13 +24,14 @@ function rig() {
     ]),
     logins: new Set(['work', 'other']),
     paused: false,
+    enabled: true,
     held: false,
   };
   let memory: Readonly<Record<string, readonly string[]>> = {};
   const calls: string[] = [],
     sent: string[] = [];
   const ports = {
-    allowed: async () => ({ enabled: true, mayNudge: true }),
+    allowed: async () => ({ enabled: state.enabled, mayNudge: true }),
     paused: () => state.paused,
     renewer:
       () =>
@@ -59,6 +62,98 @@ function rig() {
 }
 
 describe('stray-login review regressions', () => {
+  test('a cleared login-ended prompt while persisting prevents renewal through the production reader', async () => {
+    const w = rig();
+    const ferrets = new FakeFerrets();
+    ferrets.add({ id: ferretId('f1'), state: 'idle', login: 'work' as never });
+    ferrets.setPrompt(ferretId('f1'), {
+      dialog: {
+        id: '0123456789abcdef',
+        harness: 'claude',
+        kind: 'login-ended',
+        title: 'Login ended',
+        options: [],
+        escape: 'dismiss',
+      },
+    });
+    w.ports.current = async id => {
+      const target = await currentStrayTarget(
+        {
+          ferrets,
+          logins: () => ({ list: async () => ({ logins: [{ id: 'work', signInCounter: 3 }] }) }),
+          runtimes: () => undefined,
+        },
+        id,
+      );
+      return target === undefined ? undefined : { ...target, ferret: id };
+    };
+    const save = w.ports.memory.write;
+    w.ports.memory.write = async rows => {
+      await save(rows);
+      if (rows['f1|work|3']?.[0] === 'renewing') ferrets.setPrompt(ferretId('f1'), {});
+    };
+    await w.catcher.look();
+    expect(w.calls).toEqual([]);
+    expect(w.memory()).toEqual({});
+    expect(w.catcher.why('f1')).toBeUndefined();
+  });
+
+  for (const gate of ['enabled', 'paused'] as const)
+    test(`rechecks ${gate} after the final target lookup before renewal`, async () => {
+      const w = rig();
+      let reads = 0;
+      w.ports.current = async id => {
+        if (++reads === 2) w.state[gate] = gate === 'paused';
+        return w.state.current.get(id);
+      };
+      await w.catcher.look();
+      expect(w.calls).toEqual([]);
+      expect(w.memory()).toEqual({});
+      w.state.enabled = true;
+      w.state.paused = false;
+      await w.catcher.look();
+      expect(w.calls).toEqual(['work:f1']);
+    });
+
+  test('persists the fresh counter when inventory is unknown so the next sign-in still renews', async () => {
+    const w = rig();
+    w.state.signals = [{ ferret: 'f1', login: 'work' }];
+    const { tell: _tell, ...ports } = w.ports;
+    let atCall: ReturnType<typeof w.memory> = {};
+    ports.renewer = () => async (login, reporter) => {
+      atCall = w.memory();
+      w.calls.push(`${login}:${reporter}`);
+      return 'renewed';
+    };
+    await new WardenStrayLogins(ports).look();
+    expect(w.calls).toEqual(['work:f1']);
+    expect(atCall).toEqual({ 'f1|work|3': ['renewing'] });
+    expect(w.memory()).toEqual({ 'f1|work|3': ['owed'] });
+    w.state.signals = [failure('f1', 'work', 4)];
+    w.state.current.set('f1', failure('f1', 'work', 4));
+    ports.renewer = w.ports.renewer;
+    await new WardenStrayLogins(ports).look();
+    expect(w.calls).toEqual(['work:f1', 'work:f1']);
+    expect(w.memory()).toEqual({ 'f1|work|4': ['owed'] });
+  });
+
+  test('a counter learned only after persistence cannot spend an unknown episode on a later sign-in', async () => {
+    const w = rig();
+    w.state.signals = [{ ferret: 'f1', login: 'work' }];
+    w.state.current.set('f1', w.state.signals[0] ?? failure());
+    const save = w.ports.memory.write;
+    w.ports.memory.write = async rows => {
+      await save(rows);
+      if (rows['f1|work|unknown']?.[0] === 'renewing') w.state.current.set('f1', failure());
+    };
+    await w.catcher.look();
+    expect(w.calls).toEqual([]);
+    expect(w.memory()).toEqual({});
+    await w.catcher.look();
+    expect(w.calls).toEqual(['work:f1']);
+    expect(Object.keys(w.memory())).toEqual(['f1|work|3']);
+  });
+
   test('bounds a hung renewal, persists its attempt and moves on to another reporter', async () => {
     const w = rig();
     w.state.signals.push(failure('f2', 'other'));

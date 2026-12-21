@@ -9,17 +9,17 @@ import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { LoginFactsApi } from '../contract/others.ts';
 import { ferretInventory } from './dialogs.ts';
-import type { WardenFleetSession } from './lib/index.ts';
+import { type WardenFleetSession, WatchedDialogSchema } from './lib/index.ts';
 import type { FleetCredentialView } from './lib/foreign-pack.ts';
 import type { StraySignal, StrayTarget } from './lib/stray-logins.ts';
 
 interface TargetReads {
-  readonly ferrets: Pick<FerretsApi, 'get'>;
+  readonly ferrets: Pick<FerretsApi, 'get' | 'prompt'>;
   readonly logins: () => Pick<LoginFactsApi, 'list'> | undefined;
   readonly runtimes: () => Pick<RuntimesApi, 'catalog'> | undefined;
 }
 
-/** The current live target, read afresh before every effect; a stopped or removed login is never a recipient. */
+/** A current live target still showing a login failure; an absent or unreadable prompt cannot authorize renewal. */
 export async function currentStrayTarget(deps: TargetReads, id: string): Promise<StrayTarget | undefined> {
   const logins = deps.logins();
   if (logins === undefined) return undefined;
@@ -27,6 +27,9 @@ export async function currentStrayTarget(deps: TargetReads, id: string): Promise
   const catalog = (await deps.runtimes()?.catalog()) ?? [];
   const ferret = await deps.ferrets.get(id as FerretId);
   if (ferret === undefined || ferret.state === 'stopped') return undefined;
+  const prompt = await deps.ferrets.prompt?.(id as FerretId).catch(() => undefined);
+  const screen = WatchedDialogSchema.safeParse(prompt?.dialog);
+  if (!screen.success || screen.data.kind !== 'login-ended') return undefined;
   const login = ferret.login ?? catalog.find(runtime => runtime.name === ferret.runtime)?.credential.id;
   const row = rows.find(candidate => candidate.id === login);
   return row === undefined
