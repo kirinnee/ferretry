@@ -42,6 +42,9 @@ import {
 } from './contract/index.ts';
 // Package-internal wire: the bodies each member route parses and answers, which the member-surface hash covers (§9.6).
 import {
+  RegistryVisibilityRequestSchema,
+  RegistryPublicLinkSchema,
+  OwnedRegistrySchema,
   SharedRegistryItemSchema,
   SharedContractSchema,
   SharedMeSchema,
@@ -101,6 +104,26 @@ export default definePlugin({
 
   actions: {
     routes: [
+      route('PUT /v1/registries/:id/visibility', {
+        naturallyIdempotent: 'sets visibility to the requested state; repeating it leaves the same public access',
+        request: RegistryVisibilityRequestSchema,
+        response: OwnedRegistrySchema,
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.sharing,
+        noStore: true,
+        audit: SKIP_UNRECORDED,
+        guard: GUARD_NONE,
+      }),
+      route('GET /v1/registries/:id/public-link', {
+        response: RegistryPublicLinkSchema,
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.sharing,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
       ...githubRoutesDeclaration,
       ...publicInstallRoutesDeclaration,
       ...siteRoutesDeclaration,
@@ -910,6 +933,7 @@ export default definePlugin({
       // Reached from Skills' `skills.add` slot (the panel above); the ferret's place rides in the query.
       screen('add-skills', { path: 'ferrets/:ferret/add-skills' }),
       // Daemon-less on purpose: a share link lands here, and what is shared with this browser spans daemons.
+      screen('registry', { path: '/registry', daemonless: true }),
       screen('join', { path: '/join', daemonless: true }),
       screen('shared', { path: '/shared', daemonless: true }),
       screen('get', { path: '/get', daemonless: true }),
