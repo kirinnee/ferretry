@@ -34,6 +34,10 @@ const RecordSchema = z.strictObject({
   resource: Text,
   scope: z.string().max(2048).optional(),
   signedInAt: Text,
+  /** The successful sign-in flow, distinguishing replacements even when the clock repeats. */
+  generation: Text.optional(),
+  /** Durable notification outbox; removed only after the request ledger acknowledges it. */
+  signInNotification: z.enum(['refused', 'signed-in']).optional(),
   expiresAt: Text.optional(),
   renewable: z.boolean(),
   needsSignIn: z.boolean().optional(),

@@ -36,7 +36,7 @@ function upstream(accepted: () => string) {
   return { url: `http://127.0.0.1:${server.port}/mcp`, seen };
 }
 
-async function startWrapper(upstreamUrl: string, listenOn = 0, waitReady = true) {
+async function startWrapper(upstreamUrl: string, listenOn = 0, waitReady = true, replayComplete = true) {
   const child = Bun.spawn([process.execPath, fileURLToPath(MCP_WRAPPER_URL)], {
     stdin: 'pipe',
     stdout: 'pipe',
@@ -73,6 +73,7 @@ async function startWrapper(upstreamUrl: string, listenOn = 0, waitReady = true)
   };
   send({ type: 'configure', upstream: upstreamUrl, host: '127.0.0.1', port: listenOn });
   const { port } = waitReady ? await event('ready') : { port: 0 };
+  if (waitReady && replayComplete) send({ type: 'granted' });
   return { child, send, event, events, port, address: mcpWrapperUrl('127.0.0.1', port, credential) };
 }
 
@@ -84,6 +85,39 @@ const call = async (address: string, body = '{"jsonrpc":"2.0","method":"tools/li
   });
 
 describe('the wrapper process', () => {
+  test('a replacement answers 503 until restored grants are replayed, then accepts the same credential and rejects unknown ones', async () => {
+    const token = tokenOf(5);
+    const server = upstream(() => token);
+    const old = await startWrapper(server.url);
+    old.send({ type: 'grant', digest: credentialDigest(credential) });
+    old.send({ type: 'token', token });
+    expect((await call(old.address)).status).toBe(200);
+    old.child.kill();
+    await old.child.exited;
+
+    // Hold the replacement's replay open deliberately: a known-valid address must never start harness OAuth.
+    const replacement = await startWrapper(server.url, old.port, true, false);
+    const unknown = mcpWrapperUrl('127.0.0.1', replacement.port, 'r'.repeat(43));
+    const waiting = await call(old.address);
+    expect(waiting.status).toBe(503);
+    expect(waiting.headers.get('www-authenticate')).toBeNull();
+    expect(await waiting.json()).toMatchObject({ jsonrpc: '2.0', error: { code: -32_000 } });
+    expect((await call(unknown)).status).toBe(503);
+    replacement.send({ type: 'token', token });
+    replacement.send({ type: 'grant', digest: credentialDigest(credential) });
+    expect((await call(old.address)).status).toBe(503);
+    expect(server.seen).toHaveLength(1);
+    replacement.send({ type: 'granted' });
+    let answer = await call(old.address);
+    for (let tries = 0; tries < 50 && answer.status === 503; tries++) {
+      await Bun.sleep(20);
+      answer = await call(old.address);
+    }
+    expect(answer.status).toBe(200);
+    expect((await call(unknown)).status).toBe(401);
+    expect(server.seen).toHaveLength(2);
+  });
+
   test('adds the token to each call, and never holds it in its argument list or environment', async () => {
     const token = tokenOf(1);
     const server = upstream(() => token);

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { McpWrappers } from '../../daemon/lib/wrapper/directory.ts';
 import { FakeClock, FakeLauncher, settle } from '../support/wrapper-fakes.ts';
+import { credentialDigest } from '../../daemon/lib/wrapper/digest.ts';
 
 const credentialOf = (n: number): string => String(n).padStart(43, 'k');
 
@@ -29,6 +30,17 @@ const request = (server: string, ferret: string, url = `https://${server}.exampl
 });
 
 describe('one wrapper per server', () => {
+  test('revocation requires the captured launch identity as well as its digest', async () => {
+    const { wrappers } = rig();
+    await wrappers.endpoint({ ...request('linear', 'f1'), attempt: 'pending' });
+    const inspected = wrappers.grants()[0]!;
+    wrappers.commit('f1', 'pending', credentialDigest('committed'));
+    wrappers.revokeGrant('linear', 'f1', inspected.digest, inspected);
+    expect(wrappers.grants()).toHaveLength(1);
+    const current = wrappers.grants()[0]!;
+    wrappers.revokeGrant('linear', 'f1', current.digest, current);
+    expect(wrappers.grants()).toEqual([]);
+  });
   test('each server has its own process, under its own name, with its own token', async () => {
     const { wrappers, launcher, accessSeen } = rig();
     const linear = await wrappers.endpoint(request('linear', 'f1'));
@@ -52,6 +64,22 @@ describe('one wrapper per server', () => {
     await wrappers.endpoint(request('linear', 'f1', 'https://linear2.example.test/mcp'));
     expect(launcher.processes[0]!.killed).toBeGreaterThan(0);
     expect(launcher.processes[1]!.ofType('configure')[0]?.upstream).toBe('https://linear2.example.test/mcp');
+  });
+
+  test('a URL change cannot start a replacement until the old wrapper confirms exit, including concurrent callers', async () => {
+    const { wrappers, launcher } = rig();
+    await wrappers.endpoint(request('linear', 'f1'));
+    const old = launcher.processes[0]!;
+    old.holdKill = true;
+    const a = wrappers.endpoint(request('linear', 'f1', 'https://linear2.example.test/mcp'));
+    const b = wrappers.endpoint(request('linear', 'f2', 'https://linear2.example.test/mcp'));
+    await settle();
+    expect(old.killed).toBeGreaterThan(0);
+    expect(launcher.processes).toHaveLength(1);
+    old.crash(0);
+    expect(await a).toBeDefined();
+    expect(await b).toBeDefined();
+    expect(launcher.processes).toHaveLength(2);
   });
 
   test('a ferret that ended is revoked on every wrapper it held', async () => {

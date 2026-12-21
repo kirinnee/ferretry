@@ -42,6 +42,187 @@ async function signIn(w: ReturnType<typeof world>) {
 
 describe('McpOAuthService', () => {
   describe('starting a sign-in', () => {
+    it('a late notification acknowledgement cannot erase a replacement sign-in or resurrect a sign-out', async () => {
+      for (const replacement of ['sign-in', 'sign-out']) {
+        let release = () => {};
+        const blocked = new Promise<void>(resolve => {
+          release = resolve;
+        });
+        let notified = 0;
+        const w = world(
+          { expiresIn: 10 },
+          undefined,
+          undefined,
+          async () => {
+            notified += 1;
+            await blocked;
+          },
+          async () => {
+            throw new Error('closing ledger unavailable');
+          },
+        );
+        await signIn(w);
+        w.clock.at += 20_000;
+        w.provider.refreshError = 'invalid_grant';
+        await w.service.refreshForLaunch([NAMES.access]);
+        await w.service.reconcileSignInNotifications();
+        should(notified).equal(1);
+        if (replacement === 'sign-in') await signIn(w);
+        else await w.service.signOut('linear');
+        release();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        if (replacement === 'sign-in') {
+          should(w.state.document.connections.linear?.signInNotification).equal('signed-in');
+          should(w.state.document.connections.linear?.needsSignIn).be.undefined();
+        } else should(w.state.document.connections.linear).be.undefined();
+      }
+    });
+
+    it('retries a notification whose acknowledgement could not be saved, and never blocks boot on unreadable state', async () => {
+      let release = () => {};
+      const blocked = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      let notified = 0;
+      const w = world({ expiresIn: 10 }, undefined, undefined, async () => {
+        notified += 1;
+        await blocked;
+      });
+      await signIn(w);
+      w.clock.at += 20_000;
+      w.provider.refreshError = 'invalid_grant';
+      await w.service.refreshForLaunch([NAMES.access]);
+      w.state.failure = new Error('state unreadable');
+      release();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      await w.service.reconcileSignInNotifications();
+      w.state.failure = undefined;
+      await w.service.reconcileSignInNotifications();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      should(notified).equal(2);
+      should(w.state.document.connections.linear?.signInNotification).be.undefined();
+    });
+    it('a refused renewal does not hold a launch open while its request is unavailable', async () => {
+      let release = () => {};
+      const blocked = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const w = world({ expiresIn: 10 }, undefined, undefined, async () => await blocked);
+      await signIn(w);
+      w.provider.refreshError = 'invalid_grant';
+      w.clock.at += 20_000;
+      let finished = false;
+      const renewal = w.service.refreshForLaunch([NAMES.access]).then(() => {
+        finished = true;
+      });
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const didNotWaitForAsks = finished;
+      release();
+      await renewal;
+      should(didNotWaitForAsks).be.true();
+    });
+    it('replays a completed sign-in whose request ledger could not acknowledge the close', async () => {
+      const w = world({}, undefined, undefined, undefined, async () => {
+        throw new Error('ledger down');
+      });
+      await signIn(w);
+      should(w.state.document.connections.linear?.signInNotification).equal('signed-in');
+      const closed: string[] = [];
+      const restarted = world({}, undefined, undefined, undefined, component => {
+        closed.push(component);
+      });
+      restarted.state.document = w.state.document;
+      await restarted.service.reconcileSignInNotifications();
+      should(closed).eql(['linear']);
+      should(restarted.state.document.connections.linear?.signInNotification).be.undefined();
+      await restarted.service.reconcileSignInNotifications();
+      should(closed).eql(['linear']);
+    });
+
+    it('a transient recovery of a missing access secret is reported to the launch as retryable', async () => {
+      const w = world({ expiresIn: 10 });
+      await signIn(w);
+      await w.secrets.remove(NAMES.access);
+      w.http.failing.add(w.state.document.connections.linear?.tokenEndpoint ?? '');
+      should([...(await w.service.refreshForLaunch([NAMES.access]))]).eql([NAMES.access]);
+      should(w.state.document.connections.linear?.needsSignIn).be.undefined();
+      w.state.failure = new Error('state unreadable');
+      should([...(await w.service.refreshForLaunch([NAMES.access]))]).eql([NAMES.access]);
+    });
+    it('replays an unacknowledged refusal after a restart without another renewal', async () => {
+      const w = world({ expiresIn: 10 }, undefined, undefined, () => {
+        throw new Error('stopped before notification');
+      });
+      await signIn(w);
+      w.clock.at += 20_000;
+      w.provider.refreshError = 'invalid_grant';
+      await w.service.refreshForLaunch([NAMES.access]);
+      const told: string[] = [];
+      const restarted = world({}, undefined, undefined, component => {
+        told.push(component);
+      });
+      restarted.state.document = w.state.document;
+      await restarted.service.reconcileSignInNotifications();
+      should(told).eql(['linear']);
+    });
+
+    it('ignores a late refusal from the sign-in replaced at the same address and clock tick', async () => {
+      const told: string[] = [];
+      const w = world({ expiresIn: 10 }, undefined, undefined, component => {
+        told.push(component);
+      });
+      await signIn(w);
+      let release!: () => void;
+      let started!: () => void;
+      const blocked = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const entered = new Promise<void>(resolve => {
+        started = resolve;
+      });
+      const request = w.http.request.bind(w.http);
+      w.http.request = async input => {
+        if (input.body?.includes('grant_type=refresh_token')) {
+          started();
+          await blocked;
+          return { status: 400, text: '{"error":"invalid_grant"}', header: () => undefined };
+        }
+        return await request(input);
+      };
+      const renewal = w.service.renewAhead(NAMES.access);
+      await entered;
+      await signIn(w);
+      release();
+      await renewal;
+      should(told).eql([]);
+      should(w.state.document.connections.linear?.needsSignIn).not.be.true();
+    });
+
+    it('local refresh faults and a 5xx invalid_grant body never report provider refusal', async () => {
+      for (const fault of ['missing-refresh', 'endpoint', '5xx']) {
+        const told: string[] = [];
+        const w = world({ expiresIn: 10 }, undefined, undefined, component => {
+          told.push(component);
+        });
+        await signIn(w);
+        w.clock.at += 20_000;
+        if (fault === 'missing-refresh') await w.internal.remove(NAMES.refresh);
+        const record = w.state.document.connections.linear;
+        if (record === undefined) throw new Error('missing sign-in');
+        if (fault === 'endpoint')
+          w.state.document = {
+            ...w.state.document,
+            connections: {
+              linear: { ...record, tokenEndpoint: 'http://hostile.example/token' },
+            },
+          };
+        if (fault === '5xx')
+          w.http.request = async () => ({ status: 503, text: '{"error":"invalid_grant"}', header: () => undefined });
+        await w.service.refreshForLaunch([NAMES.access]);
+        should(told).eql([]);
+        should(w.state.document.connections.linear?.needsSignIn).not.be.true();
+      }
+    });
     it('should discover, register for the PWA address, and answer an S256 authorization URL', async () => {
       // Arrange
       const w = world();
@@ -549,7 +730,9 @@ describe('McpOAuthService', () => {
     it('should tell the sign-in request about a refusal once per refused renewal, and about nothing that is only transient', async () => {
       // Arrange
       const told: string[] = [];
-      const w = world({ expiresIn: 10 }, undefined, undefined, component => told.push(component));
+      const w = world({ expiresIn: 10 }, undefined, undefined, component => {
+        told.push(component);
+      });
       await signIn(w);
       w.provider.refreshError = 'temporarily_unavailable';
       w.clock.at += 20_000;
@@ -580,7 +763,7 @@ describe('McpOAuthService', () => {
       should(w.secrets.entries.get(NAMES.access)).equal(w.provider.issued[0]);
     });
 
-    it('should mark a sign-in whose refresh token is gone as needing a new one', async () => {
+    it('should record a missing local refresh secret without claiming the provider refused', async () => {
       // Arrange
       const w = world({ expiresIn: 10 });
       await signIn(w);
@@ -591,7 +774,8 @@ describe('McpOAuthService', () => {
       await w.service.refreshForLaunch([NAMES.access]);
 
       // Assert
-      should(w.state.document.connections.linear?.needsSignIn).be.true();
+      should(w.state.document.connections.linear?.needsSignIn).be.undefined();
+      should(w.state.document.connections.linear?.lastRenewError).equal('no refresh token');
     });
 
     it('should never throw, even over a state document it cannot read', async () => {
@@ -772,7 +956,7 @@ describe('McpOAuthService', () => {
 
       // Assert
       should((await w.service.connections())[0]).containEql({
-        state: 'needs-sign-in',
+        state: 'expired',
         lastRenewError: 'no refresh token',
       });
       await refusedWith(w.service.refreshNow('linear'), 'mcp_auth_cannot_refresh');
@@ -1119,7 +1303,7 @@ describe('McpOAuthService — review hardening', () => {
     const signedOut = await w.service.signOut('linear');
 
     // Assert
-    should(marked).be.true();
+    should(marked).be.undefined();
     should(signedOut.revoked).be.false();
     should(w.http.requests.length).equal(before);
   });
