@@ -99,7 +99,7 @@ function switchOf(
                   reason: 'picker cleanup failed',
                   needsHuman: 'resume the ferret',
                   needsHumanKind: 'codex_picker_cleanup',
-                  evidence: {},
+                  evidence: { driveError: 'the picker rejected a key', cleanupError: 'the picker stayed open' },
                 },
               }
             : { kind: 'recovered' },
