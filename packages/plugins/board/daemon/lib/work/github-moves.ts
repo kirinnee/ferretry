@@ -8,6 +8,7 @@
  * dependency rule the stage service applies (`waitingOn`, asked here of the task the write holds): a refusal there (the
  * task is not where this expects it, or it still waits on something) leaves the outcome as it was.
  */
+import { createHash } from 'node:crypto';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { toString as textOf } from 'mdast-util-to-string';
 import { livePrs, specSection, type Task, workLaneOfTask } from '../../../contract/index.ts';
@@ -71,6 +72,15 @@ const MAX_NESTING = 16;
  * the raw text, so such a spec is never parsed (the parser's cost on one line of them is quadratic, tens of seconds at 30 KiB).
  */
 const DEEP_CONTAINERS = new RegExp(`^(?:[ \\t]*(?:>|[-*+]|\\d{1,9}[.)])(?=[ \\t>]|$)){${MAX_NESTING + 1}}`, 'm');
+
+/**
+ * The request name of one PR update write: the edge (the task and the revision it was read at) AND a digest of what the write
+ * carries. A cache-only write keeps the task's revision, so a later poll's DIFFERENT update (open, then merged) read at the same
+ * revision must not share its name: the request store would refuse it as a reused id and the task would never move (e2e walk D2).
+ * The same update applied twice still shares one name, so a retry stays one write.
+ */
+export const prUpdateRequestName = (id: string, seen: number, update: PrUpdate): string =>
+  `pr-update:${id}:r${seen}:${createHash('sha256').update(JSON.stringify(update)).digest('hex').slice(0, 16)}`;
 
 /**
  * The automatic move is a convenience; the safe default is a human move. So it asks for a spec that TWO readers agree on, and

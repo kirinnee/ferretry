@@ -860,6 +860,29 @@ describe('GitHubWatcher: a Work task whose build waits on a green merge', () => 
     });
   const mergedGreen = repoAnswer({ prs: { 940: prNode(940, { state: 'MERGED', rollup: 'SUCCESS' }) }, releases: [] });
 
+  it('should still build the task on a later tick after a cache-only write kept its revision (e2e walk D2)', async () => {
+    // Arrange: poll 1 sees the PR open (a cache-only write, which keeps the task's revision); poll 2 sees it merged green
+    let merged = false;
+    const open = repoAnswer({ prs: { 940: prNode(940, { state: 'OPEN', rollup: 'PENDING' }) }, releases: [] });
+    const subject = rig({
+      cards: [work([link(940)])],
+      gh: new FakeGh((repo, args) => (merged ? mergedGreen(repo) : open(repo)) ?? args),
+    });
+    await subject.watcher.tick();
+    should(subject.stored().links.prs[0]?.state).equal('open');
+    merged = true;
+    subject.clock.ms += POLL_OPEN_MS;
+
+    // Act
+    const report = await subject.watcher.tick();
+
+    // Assert: the second update is stored and moves the task, and nothing was refused
+    should(subject.warnings).deepEqual([]);
+    should(report.written).deepEqual(['F1']);
+    should(subject.stored().links.prs[0]?.state).equal('merged');
+    should(subject.stored().work?.stage).equal('built');
+  });
+
   it('should build the task from a cache that already shows the merge green, though the poll changed nothing', async () => {
     // Arrange
     const subject = rig({ cards: [work([mergedLink()])], gh: new FakeGh(mergedGreen) });
