@@ -87,6 +87,7 @@ test('ten thousand equal and fenced attempts retain their original claims throug
     expect((await reopened.get('invented-9999'))?.attempts[0]?.execution).toEqual({ started: true });
     expect((await reopened.get('invented-9999'))?.attempts[0]?.idleFences).toHaveLength(1);
     expect(compactions).toBeGreaterThan(0);
+    expect(markerBytes).toBeGreaterThan(0);
     expect(markerBytes).toBeLessThan(100);
     console.log(
       JSON.stringify({
@@ -96,7 +97,7 @@ test('ten thousand equal and fenced attempts retain their original claims throug
         fenced: 5000,
         startedWrites: 10000,
         beforeBytes: before,
-        reopenedBytes: (await stat(file)).size,
+        reopenedBytes: await size(),
         compactions,
         markerBytes,
         elapsedMs: Math.round(performance.now() - started),
