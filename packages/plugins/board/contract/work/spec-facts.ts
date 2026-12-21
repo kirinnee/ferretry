@@ -14,7 +14,7 @@
 import type { ApprovalInput, Autonomy, DecisionSource, Idea } from './approval.ts';
 import { DECISION_SOURCES } from './approval.ts';
 import type { RiskTag, WorkKind } from './kinds.ts';
-import { specFirstSectionWords, specSection, specSectionGroups, specSectionLines } from './spec.ts';
+import { specFirstSectionWords, specSection, specSectionGroups, specSectionScan } from './spec.ts';
 
 /** A step that says there is no way back: "no undo", "undo: none", "irreversible", "cannot be undone". */
 const NO_UNDO =
@@ -91,42 +91,63 @@ const decisionsOf = (markdown: string): readonly DecisionSource[] => {
   ];
 };
 
-/** A fence line (a code block opener or closer): a code block is words, not a labelled line, so it is never a strict Bound. */
-const FENCE_LINE = /^ {0,3}(?:`{3,}|~{3,})/u;
 /** One labelled line: `Time: 20 minutes`, `money : none`. The label is case-insensitive; spaces around the colon and the line are fine. */
 const LABELLED_LINE = /^[ \t]*(time|money)[ \t]*:[ \t]*(.*?)[ \t]*$/iu;
 /** A positive number of minutes or hours (a decimal point, no other form): `20 minutes`, `1.5 hours`, `1 hour`. */
-const TIME_VALUE = /^([0-9]+(?:\.[0-9]+)?)[ \t]*(?:minutes?|hours?)$/iu;
+const TIME_VALUE = /^([0-9]+(?:\.[0-9]+)?)[ \t]*(minutes?|hours?)$/iu;
 /** `none`, or an amount: a number then a three-letter currency code (`5 USD`), or a currency sign then a number (`$5`). */
 const MONEY_VALUE = /^(?:none|[0-9]+(?:\.[0-9]+)?[ \t]*[a-z]{3}|[$€£][ \t]*[0-9]+(?:\.[0-9]+)?)$/iu;
+const MINUTES_PER_HOUR = 60;
+const MICRO = 1e6;
 
 /**
- * The `Bound` section is in the STRICT form (`bound-form.ts`): nothing but blank lines and labelled lines, `Time: <number>
- * <minutes|hours>` (required, a positive number) and optionally `Money: <amount>` or `Money: none`, at most one line per label.
- * Everything else is NOT bounded, so the lead is asked: prose, a bullet or bold label, a code block, a second `Time` or `Money`
- * line, a missing `Time`, a zero or a unit that is not minutes or hours. No word around a number is read, so no wording can
- * argue its way into a bound. Label case and spaces around the colon and the line are accepted; nothing else is.
+ * THE CAP a find-out's `Bound` section states, or `undefined` when it is NOT bounded: the one set of Bound facts, read from the
+ * section scanner's own classification (`specSectionScan`) by every caller (the approval input, a write, a supersede), so no
+ * second reader can disagree about a fence or a comment.
+ *
+ * The section must be in the STRICT form (`bound-form.ts`): nothing but blank lines, whole-line comments and labelled lines,
+ * `Time: <number> <minutes|hours>` (required, positive) and optionally `Money: <amount>` or `Money: none`, at most one line per label.
+ * Everything else is NOT bounded: prose, a bullet or bold label, any line the scanner put in a code fence or read as a fence
+ * delimiter (a fence opened after a comment on the same line included), a line that holds a comment AND words, a second `Time` or
+ * `Money` line, a missing `Time`, a zero or a unit that is not minutes or hours. Label case and spaces around the colon and the
+ * line are accepted; nothing else is. The cap is canonical (`1 hour` and `60 minutes` are one cap), so two specs can be compared.
  */
-export const boundStatedIn = (markdown: string): boolean => {
-  const bound = specSection(markdown, 'Bound');
-  if (bound === undefined || (specSectionLines(markdown, 'Bound') ?? []).some(line => FENCE_LINE.test(line)))
-    return false;
-  const seen = new Set<string>();
-  for (const line of bound.split('\n')) {
-    if (line.trim() === '') continue;
-    const labelled = LABELLED_LINE.exec(line);
+const specBoundCap = (markdown: string): string | undefined => {
+  const lines = specSectionScan(markdown, 'Bound');
+  if (lines === undefined) return undefined;
+  const seen = new Map<string, string>();
+  for (const line of lines) {
+    if (line.fenced || line.delimiter) return undefined;
+    if (line.text.trim() === '') continue;
+    if (line.text !== line.source) return undefined;
+    const labelled = LABELLED_LINE.exec(line.text);
     const label = labelled?.[1]?.toLowerCase();
     const value = labelled?.[2] ?? '';
-    if (label === undefined || seen.has(label)) return false;
-    seen.add(label);
-    const time = TIME_VALUE.exec(value);
-    if (label === 'time' ? time === null || Number(time[1]) <= 0 : !MONEY_VALUE.test(value)) return false;
+    if (label === undefined || seen.has(label)) return undefined;
+    if (label === 'time') {
+      const time = TIME_VALUE.exec(value);
+      const amount = Number(time?.[1]);
+      if (time === null || amount <= 0) return undefined;
+      const minutes = (time[2] ?? '').toLowerCase().startsWith('h') ? amount * MINUTES_PER_HOUR : amount;
+      seen.set(label, String(Math.round(minutes * MICRO) / MICRO));
+    } else if (MONEY_VALUE.test(value)) seen.set(label, value.toLowerCase().replace(/[ \t]+/gu, ''));
+    else return undefined;
   }
-  return seen.has('time');
+  const time = seen.get('time');
+  return time === undefined ? undefined : `time=${time}m;money=${seen.get('money') ?? 'none'}`;
 };
 
-/** What the spec says its bound is, as written (blank edges trimmed), or `undefined` when it has no `Bound` section. */
-export const specBound = (markdown: string): string | undefined => specSection(markdown, 'Bound');
+/** Whether the `Bound` section is in the strict form (it states a cap). */
+export const boundStatedIn = (markdown: string): boolean => specBoundCap(markdown) !== undefined;
+
+/**
+ * Whether a replacement CROSSED the bound of the spec it replaces: the old spec stated a cap and the new one states none (no
+ * `Bound`, or not in the strict form) or a different one. A spec that stated no cap had no bound to cross.
+ */
+export const boundMoved = (before: string, after: string): boolean => {
+  const was = specBoundCap(before);
+  return was !== undefined && was !== specBoundCap(after);
+};
 
 /** What a spec says about the phases after it: whether it splits (a `Plans` section) and whether it has a proof check. */
 export const specPhaseFacts = (

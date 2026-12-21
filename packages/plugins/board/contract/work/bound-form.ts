@@ -1,6 +1,6 @@
 /**
  * THE WORDS ABOUT A FIND-OUT'S `Bound` SECTION, in one place: the template hint and the approval sentence say the same form, so
- * neither can drift from the reader (`boundStatedIn` in `spec-facts.ts`).
+ * neither can drift from the reader (`specBoundCap` in `spec-facts.ts`, which reads the section scanner's own line classification: the ONE reader of the section, shared by the approval input, a write and a supersede).
  *
  * The form is STRICT. A find-out runs without a yes only when its `## Bound` section is nothing but labelled lines: one
  * `Time: <number> <minutes|hours>` (required) and, optionally, one `Money: <amount>` or `Money: none`. Anything else in the
