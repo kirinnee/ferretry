@@ -50,6 +50,8 @@ interface Options {
   readonly held?: boolean;
   /** The ferret holding the pull request has stopped. */
   readonly ended?: boolean;
+  /** The Mailbox types a send to the worker and then answers `send_unconfirmed`, as the real one does when nothing proved it landed. */
+  readonly unconfirmed?: boolean;
 }
 
 function world(options: Options) {
@@ -65,7 +67,19 @@ function world(options: Options) {
   });
   ferrets.setPrompt(ferretId('boss'), { turnState: 'working' });
   ferrets.setPrompt(ferretId('worker'), { turnState: 'working' });
-  const conversation = fakeConversation({ now: () => new Date(fake.clock.nowMs()).toISOString() as never });
+  const plain = fakeConversation({ now: () => new Date(fake.clock.nowMs()).toISOString() as never });
+  const conversation: typeof plain =
+    options.unconfirmed === true
+      ? {
+          ...plain,
+          send: async (ferret, caller, request) => {
+            const answer = await plain.send(ferret, caller, request);
+            return ferret === ferretId('worker') && answer.ok
+              ? { ok: false, error: { code: 'send_unconfirmed', message: `not proven (send ${request.sendId})` } }
+              : answer;
+          },
+        }
+      : plain;
   const { asks } = wardenAsks();
   const ci = fakeCiRuns(options.answers);
   let baseReads = 0;
@@ -132,6 +146,8 @@ function world(options: Options) {
       disarm?.();
       boot();
     },
+    /** The ferret holding the pull request stops. */
+    stopWorker: () => ferrets.setState(ferretId('worker'), 'stopped'),
     typedTo: async (ferret: string) => (await conversation.sends(ferretId(ferret))).sends.map(send => send.message),
     /** What reached the owner's list about CI (the test ferrets sit still, so other notices stand there too). */
     owner: async () => (await daemonNotices(asks)).filter(notice => notice.key.includes('ci_wait')),
@@ -290,6 +306,18 @@ describe('a conflict that stops CI', () => {
     await w.pass(30 * 60);
 
     should(await mine(w, 'worker')).eql([]);
+    should(await mine(w, 'boss')).eql([]);
+    should(await w.owner()).eql([]);
+  });
+
+  it('should send the lead nothing after a send_unconfirmed to the builder: that copy may still land, and a second one is worse', async () => {
+    const w = world({ answers, unconfirmed: true });
+
+    await w.pass(3 * 60);
+    w.stopWorker();
+    await w.pass(30 * 60);
+
+    should(await mine(w, 'worker')).have.length(1);
     should(await mine(w, 'boss')).eql([]);
     should(await w.owner()).eql([]);
   });

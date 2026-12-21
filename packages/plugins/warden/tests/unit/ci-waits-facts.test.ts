@@ -2,7 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { BoardApi, PrLink, TaskPage, TaskView } from '@ferretry/plugin-board/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
-import { builderSender, ciRunsOf, openPulls, stillTrueOf } from '../../daemon/ci-waits.ts';
+import { builderSender, ciRunsOf, MAX_BUILDER_ATTEMPTS, openPulls, stillTrueOf } from '../../daemon/ci-waits.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { session } from './sweep-harness.ts';
 import type { CiPull } from '../../daemon/lib/ci-waits-service.ts';
@@ -216,93 +216,286 @@ describe('whether a CI report is still true, at the moment of delivery', () => {
   });
 });
 
-describe('typing a builder to merge the base: only a notice the Mailbox types NOW is told', () => {
-  type Sent = Awaited<ReturnType<Parameters<typeof builderSender>[0]['send']>>;
-  type Cancelled = Awaited<ReturnType<Parameters<typeof builderSender>[0]['cancelSend']>>;
-  const accepted = (disposition: string, sendId?: string): Sent =>
-    ({ ok: true, value: { ferret: 'worker', disposition, ...(sendId === undefined ? {} : { sendId }) } }) as never;
-  const cancelled = (cancelEffect: string | undefined): Cancelled =>
-    ({ ok: true, value: { fate: 'cancelled', ...(cancelEffect === undefined ? {} : { cancelEffect }) } }) as never;
-  const sender = (
-    send: () => Promise<Sent>,
-    cancelSend: (ferret: string, sendId: string) => Promise<Cancelled> = async () => cancelled('cleared'),
-    held: string | undefined = undefined,
-  ) => {
-    const cancels: string[] = [];
+/**
+ * A model of the real Mailbox's send states for ONE ferret, written from its own contract (`send-half.ts`, `delivery/service.ts`,
+ * `queue/service.ts`): a message that waits is a queue entry with NO send-ledger row; the queue's cancel takes back only an entry
+ * still waiting; the send cancel refuses a send the ledger has no row for; a cancelled id stays taken (a repeat of it is answered
+ * as that old send: `delivered`, fate `cancelled`) and nothing is ever typed under it again; `release()` is the deliverer typing
+ * whatever still waits when a hold lifts.
+ */
+function mailbox(behaviour: 'types' | 'waits' | 'handed-over' | 'unconfirmed' | 'throws' | 'refuses' = 'types') {
+  const entries = new Map<string, { state: string; text: string }>();
+  const rows = new Map<string, { fate: string; typed: boolean; text: string }>();
+  const typed: string[] = [];
+  const asked: string[] = [];
+  const send = async (_ferret: string, _caller: unknown, request: { sendId?: string; message: string }) => {
+    const sendId = request.sendId ?? 'unnamed';
+    asked.push(sendId);
+    const old = rows.get(sendId);
+    if (old !== undefined)
+      return { ok: true, value: { ferret: 'worker', disposition: 'delivered', sendId, fate: old.fate } };
+    if (entries.has(sendId))
+      return { ok: true, value: { ferret: 'worker', disposition: 'queued', sendId, fate: 'accepted' } };
+    if (behaviour === 'throws') throw new Error('port down');
+    if (behaviour === 'refuses') return { ok: false, error: { code: 'send_refused', message: 'no' } };
+    if (behaviour === 'types') {
+      typed.push(request.message);
+      rows.set(sendId, { fate: 'accepted', typed: true, text: request.message });
+      return { ok: true, value: { ferret: 'worker', disposition: 'sent', sendId, fate: 'accepted' } };
+    }
+    if (behaviour === 'unconfirmed') {
+      typed.push(request.message);
+      rows.set(sendId, { fate: 'unaccounted', typed: true, text: request.message });
+      return { ok: false, error: { code: 'send_unconfirmed', message: `not proven (send ${sendId})` } };
+    }
+    if (behaviour === 'handed-over') {
+      // The deliverer marked it typing and the send path kept an untyped row for a hold on the screen: nothing typed yet.
+      entries.set(sendId, { state: 'typing', text: request.message });
+      rows.set(sendId, { fate: 'accepted', typed: false, text: request.message });
+      return {
+        ok: true,
+        value: { ferret: 'worker', disposition: 'queued', sendId, fate: 'accepted', waitReason: 'typing' },
+      };
+    }
+    entries.set(sendId, { state: 'queued', text: request.message });
+    return {
+      ok: true,
+      value: { ferret: 'worker', disposition: 'queued', sendId, fate: 'accepted', waitReason: 'typing' },
+    };
+  };
+  const api = {
+    send,
+    queue: async () => ({ messages: [...entries].map(([id, entry]) => ({ id, state: entry.state })) }),
+    sendRecord: async (_ferret: string, sendId: string) => {
+      const row = rows.get(sendId);
+      return row === undefined ? undefined : { sendId, fate: row.fate };
+    },
+    cancelQueued: async (_ferret: string, sendId: string) => {
+      const entry = entries.get(sendId);
+      if (entry === undefined) return { ok: false, error: { code: 'not_found', message: 'no such message' } };
+      if (entry.state !== 'queued') return { ok: false, error: { code: 'not_waiting', message: entry.state } };
+      entries.set(sendId, { ...entry, state: 'cancelled' });
+      return { ok: true, value: { id: sendId, state: 'cancelled' } };
+    },
+    cancelSend: async (_ferret: string, sendId: string) => {
+      const row = rows.get(sendId);
+      if (row === undefined) return { ok: false, error: { code: 'send_refused', message: `has no send ${sendId}` } };
+      if (row.fate === 'delivered' || row.typed)
+        return { ok: false, error: { code: 'send_refused', message: 'already typed' } };
+      rows.set(sendId, { ...row, fate: 'cancelled' });
+      return { ok: true, value: { fate: 'cancelled', cancelEffect: 'not_in_pane' } };
+    },
+  };
+  return {
+    api: api as never as Parameters<typeof builderSender>[0],
+    raw: api,
+    typed,
+    asked,
+    /** The hold lifts: the deliverer types whatever still waits, the tracker whatever a row kept untyped. */
+    release: () => {
+      for (const [id, entry] of entries) {
+        const row = rows.get(id);
+        const kept = entry.state === 'typing' && row !== undefined && row.fate === 'accepted' && !row.typed;
+        if (entry.state !== 'queued' && !kept) continue;
+        typed.push(entry.text);
+        entries.set(id, { ...entry, state: 'delivered' });
+      }
+    },
+  };
+}
+
+describe('typing a builder to merge the base: only a notice that is still true when it is typed', () => {
+  const sender = (m: ReturnType<typeof mailbox>, held: string | undefined = undefined) =>
+    builderSender(m.api, async () => held);
+
+  it('should say sent for a notice typed now, take nothing back, and ask under an id of the episode', async () => {
+    const m = mailbox('types');
+    should(await sender(m)('worker', 'merge main', 'ep')).equal('sent');
+    should(m.typed).eql(['merge main']);
+    should(m.asked).eql(['ep-1']);
+  });
+
+  it('should send nothing while a person holds the ferret', async () => {
+    const m = mailbox('types');
+    should(await sender(m, 'a person holds it')('worker', 'merge', 'ep')).equal('held');
+    should(m.asked).eql([]);
+  });
+
+  it('should be refused only by an answer that says nothing was typed, and unsure by one that may have been', async () => {
+    should(await sender(mailbox('refuses'))('w', 'm', 'ep')).equal('refused');
+    // The port threw somewhere inside the send: nothing says no key went.
+    should(await sender(mailbox('throws'))('w', 'm', 'ep')).equal('unsure');
+  });
+
+  it('should keep a send_unconfirmed notice as one that may have landed, and send nothing more for the episode', async () => {
+    // A real Mailbox answers `send_unconfirmed` AFTER typing: it is no refusal, and the builder's copy may still land.
+    const m = mailbox('unconfirmed');
+    const port = sender(m);
+    should(await port('worker', 'merge main', 'ep')).equal('unsure');
+    should(m.typed).eql(['merge main']);
+    should(m.asked).eql(['ep-1']);
+  });
+
+  it('should treat a send that came back unaccounted or timed out as one that may have landed', async () => {
+    for (const fate of ['unaccounted', 'timed_out']) {
+      const port = builderSender(
+        {
+          queue: async () => ({ messages: [] }),
+          sendRecord: async () => undefined,
+          send: async () => ({ ok: true, value: { ferret: 'worker', disposition: 'delivered', sendId: 'x', fate } }),
+        } as never,
+        async () => undefined,
+      );
+      should(await port('worker', 'merge', 'ep')).equal('unsure');
+    }
+  });
+
+  it('should take back a notice a hold that came after the check left WAITING in the queue, so releasing the hold types nothing', async () => {
+    // The queue holds it with no ledger row: the send cancel refuses (no such send), the queue's cancel is the take-back.
+    const m = mailbox('waits');
+
+    const answer = await sender(m)('worker', 'merge main', 'ep');
+    m.release();
+
+    should(answer).equal('held');
+    should(m.typed).eql([]);
+  });
+
+  it('should take back a notice already handed over and kept untyped by the send path, so the tracker types nothing', async () => {
+    const m = mailbox('handed-over');
+
+    const answer = await sender(m)('worker', 'merge main', 'ep');
+    m.release();
+
+    should(answer).equal('held');
+    should(m.typed).eql([]);
+  });
+
+  it('should ask a taken-back episode again under a NEW id, which the Mailbox types (a cancelled id is never typed again)', async () => {
+    // First look: the hold is on the screen; second look: it is gone and the same episode is still true.
+    const m = mailbox('waits');
+    const port = sender(m);
+    should(await port('worker', 'merge main', 'ep')).equal('held');
+    const typing = mailbox('types');
+    const both = {
+      ...typing.raw,
+      // The ferret's one Mailbox: what the first look kept (a cancelled queue entry) is still there for the second.
+      queue: m.raw.queue,
+      sendRecord: async (f: string, id: string) =>
+        (await m.raw.sendRecord(f, id)) ?? (await typing.raw.sendRecord(f, id)),
+    };
+
+    const again = await builderSender(both as never, async () => undefined)('worker', 'merge main', 'ep');
+
+    should(again).equal('sent');
+    should(m.asked).eql(['ep-1']);
+    should(typing.asked).eql(['ep-2']);
+  });
+
+  it('should never call an echo of a taken-back send sent (the Mailbox answers one as delivered with fate cancelled)', async () => {
     const port = builderSender(
       {
-        send: async () => await send(),
-        cancelSend: async (ferret, sendId) => {
-          cancels.push(`${ferret}/${sendId}`);
-          return await cancelSend(ferret, sendId);
-        },
-      },
-      async () => held,
+        queue: async () => ({ messages: [] }),
+        sendRecord: async () => undefined,
+        send: async () => ({
+          ok: true,
+          value: { ferret: 'worker', disposition: 'delivered', sendId: 'x', fate: 'cancelled' },
+        }),
+      } as never,
+      async () => undefined,
     );
-    return { port, cancels };
-  };
-
-  it('should say sent for a notice typed now (or stored passively), and cancel nothing', async () => {
-    for (const disposition of ['sent', 'delivered']) {
-      const { port, cancels } = sender(async () => accepted(disposition, 's1'));
-      should(await port('worker', 'merge', 's1')).equal('sent');
-      should(cancels).eql([]);
-    }
+    should(await port('worker', 'merge', 'ep')).equal('refused');
   });
 
-  it('should send nothing while a person holds the ferret, and say a refusal or a throw is refused', async () => {
-    let sends = 0;
-    const held = sender(
-      async () => {
-        sends += 1;
-        return accepted('sent');
-      },
-      undefined,
-      'a person holds it',
+  it('should say unsure when a waiting notice cannot be taken back: already typed, left in the harness queue, or the answers fail', async () => {
+    const move = (cancelSend: () => Promise<unknown>, cancelQueued: () => Promise<unknown>) =>
+      builderSender(
+        {
+          queue: async () => ({ messages: [] }),
+          sendRecord: async () => undefined,
+          send: async () => ({
+            ok: true,
+            value: { ferret: 'worker', disposition: 'queued', sendId: 'x', fate: 'queued' },
+          }),
+          cancelSend,
+          cancelQueued,
+        } as never,
+        async () => undefined,
+      );
+    const refused = async () => ({ ok: false, error: { code: 'not_waiting', message: 'delivered' } });
+    const left = (cancelEffect: string | undefined) => async () => ({
+      ok: true,
+      value: { fate: 'cancelled', ...(cancelEffect === undefined ? {} : { cancelEffect }) },
+    });
+    for (const effect of ['left_in_queue', 'left_in_composer', 'stuck', undefined])
+      should(await move(left(effect), refused)('w', 'm', 'ep')).equal('unsure');
+    should(await move(async () => ({ ok: false, error: { code: 'x', message: 'n' } }), refused)('w', 'm', 'ep')).equal(
+      'unsure',
     );
-    should(await held.port('worker', 'merge', 's1')).equal('held');
-    should(sends).equal(0);
     should(
-      await sender(async () => ({ ok: false, error: { code: 'x', message: 'no' } }) as never).port('w', 'm', 's'),
-    ).equal('refused');
-    should(await sender(async () => Promise.reject(new Error('down'))).port('w', 'm', 's')).equal('refused');
-  });
-
-  it('should take back a notice the Mailbox keeps waiting, so it is never typed later when it may be stale', async () => {
-    for (const disposition of ['queued', 'queued-for-revive', 'revived']) {
-      for (const effect of ['cleared', 'not_in_pane']) {
-        const { port, cancels } = sender(
-          async () => accepted(disposition, 'minted'),
-          async () => cancelled(effect),
-        );
-        should(await port('worker', 'merge', 's1')).equal('held');
-        should(cancels).eql(['worker/minted']);
-      }
-    }
-    const unnamed = sender(async () => accepted('queued'));
-    await unnamed.port('worker', 'merge', 's1');
-    should(unnamed.cancels).eql(['worker/s1']);
-  });
-
-  it('should say unsure when a waiting notice cannot be taken back or was left where it may still be typed', async () => {
-    for (const effect of ['left_in_queue', 'left_in_composer', undefined])
-      should(
-        await sender(
-          async () => accepted('queued', 's1'),
-          async () => cancelled(effect),
-        ).port('w', 'm', 's1'),
-      ).equal('unsure');
-    should(
-      await sender(
-        async () => accepted('queued', 's1'),
-        async () => ({ ok: false, error: { code: 'x', message: 'n' } }) as never,
-      ).port('w', 'm', 's1'),
-    ).equal('unsure');
-    should(
-      await sender(
-        async () => accepted('queued', 's1'),
+      await move(
         () => Promise.reject(new Error('down')),
-      ).port('w', 'm', 's1'),
+        () => Promise.reject(new Error('down')),
+      )('w', 'm', 'ep'),
     ).equal('unsure');
+  });
+
+  it('should be held, sending nothing, once the Mailbox has seen every attempt of the episode (a cap on records, not a guess)', async () => {
+    const m = mailbox('types');
+    const full = {
+      ...m.api,
+      queue: async () => ({
+        messages: Array.from({ length: MAX_BUILDER_ATTEMPTS }, (_, n) => ({ id: `ep-${n + 1}` })),
+      }),
+    };
+    should(await builderSender(full as never, async () => undefined)('worker', 'merge', 'ep')).equal('held');
+    should(m.asked).eql([]);
+  });
+
+  it('should refuse, sending nothing, when the Mailbox cannot say which attempts it has seen', async () => {
+    const m = mailbox('types');
+    const blind = { ...m.api, queue: () => Promise.reject(new Error('down')) };
+    should(await builderSender(blind as never, async () => undefined)('worker', 'merge', 'ep')).equal('refused');
+    should(m.asked).eql([]);
+  });
+
+  it('should take back the ledger row a refused hand-over kept beside a waiting notice, and say unsure when that row cannot be cleared', async () => {
+    const beside = (cancelEffect: string) => {
+      let reads = 0;
+      return builderSender(
+        {
+          queue: async () => ({ messages: [] }),
+          // Fresh when the id is chosen; a row appears by the time the queue entry is cancelled.
+          sendRecord: async () => (reads++ === 0 ? undefined : { sendId: 'ep-1', fate: 'accepted' }),
+          send: async () => ({
+            ok: true,
+            value: { ferret: 'worker', disposition: 'queued', sendId: 'ep-1', fate: 'accepted' },
+          }),
+          cancelQueued: async () => ({ ok: true, value: { id: 'ep-1', state: 'cancelled' } }),
+          cancelSend: async () => ({ ok: true, value: { fate: 'cancelled', cancelEffect } }),
+        } as never,
+        async () => undefined,
+      );
+    };
+    should(await beside('cleared')('worker', 'm', 'ep')).equal('held');
+    should(await beside('left_in_composer')('worker', 'm', 'ep')).equal('unsure');
+  });
+
+  it('should say unsure when it cannot read whether a row sits beside the notice it took back and the row cannot be cleared', async () => {
+    let reads = 0;
+    const port = builderSender(
+      {
+        queue: async () => ({ messages: [] }),
+        sendRecord: async () => (reads++ === 0 ? undefined : Promise.reject(new Error('down'))),
+        send: async () => ({
+          ok: true,
+          value: { ferret: 'worker', disposition: 'queued', sendId: 'ep-1', fate: 'accepted' },
+        }),
+        cancelQueued: async () => ({ ok: true, value: { id: 'ep-1', state: 'cancelled' } }),
+        cancelSend: async () => ({ ok: false, error: { code: 'send_refused', message: 'has no send' } }),
+      } as never,
+      async () => undefined,
+    );
+    should(await port('worker', 'm', 'ep')).equal('unsure');
   });
 });

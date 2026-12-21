@@ -82,27 +82,91 @@ export const ciRunsOf =
       : await port.ciRuns(pull.project, pull.repo, target);
   };
 
+/** The most attempts one episode makes at a builder: each is a message of its own (see {@link freshSendId}); past it nothing more is sent. */
+export const MAX_BUILDER_ATTEMPTS = 12;
+
+/** Mailbox's answers that say a message may be in the ferret's box (or may yet be typed there): never a refusal that typed nothing. */
+const MAY_HAVE_TYPED: ReadonlySet<string> = new Set(['send_unconfirmed', 'session_send_failed']);
+
+/**
+ * A send id this ferret's Mailbox has never seen, of one episode's family. A send the Mailbox took back keeps its id for good (a
+ * cancelled queue entry or ledger row answers a repeat of that id as ITS OWN old send, never typing again), so each new attempt at
+ * the same episode asks under the next id. `exhausted` once {@link MAX_BUILDER_ATTEMPTS} are used; `undefined` when the Mailbox
+ * could not say (nothing is then proven fresh).
+ */
+async function freshSendId(
+  conversation: Pick<ConversationApi, 'queue' | 'sendRecord'>,
+  ferret: FerretId,
+  base: string,
+): Promise<string | 'exhausted' | undefined> {
+  try {
+    const known = new Set((await conversation.queue(ferret)).messages.map(message => message.id));
+    for (let attempt = 1; attempt <= MAX_BUILDER_ATTEMPTS; attempt += 1) {
+      const id = `${base}-${attempt}`;
+      if (!known.has(id) && (await conversation.sendRecord(ferret, id)) === undefined) return id;
+    }
+    return 'exhausted';
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Takes back a notice the Mailbox accepted and did not type (the answer was `queued`, `queued-for-revive` or `revived`). The
+ * Mailbox's own queue holds a waiting message with NO send-ledger row until the moment it is typed, so the queue's cancel (only
+ * a message still waiting, nothing of it ever typed) is the take-back; a message already handed over has a ledger row, which the
+ * send cancel takes back (its effect says whether anything is left on the screen). `held`: nothing is left to be typed.
+ * `unsure`: it may still be, or already was.
+ */
+async function takeBack(
+  conversation: Pick<ConversationApi, 'cancelQueued' | 'cancelSend' | 'sendRecord'>,
+  ferret: FerretId,
+  sendId: string,
+): Promise<'held' | 'unsure'> {
+  const queued = await conversation.cancelQueued(ferret, sendId).catch(() => undefined);
+  if (queued?.ok === true) {
+    // Nothing of it was typed. A ledger row beside it (a refused hand-over that kept one) is taken back too.
+    const row = await conversation.sendRecord(ferret, sendId).catch(() => 'unread' as const);
+    if (row === undefined) return 'held';
+  }
+  const back = await conversation.cancelSend(ferret, sendId).catch(() => undefined);
+  return back?.ok === true && (back.value.cancelEffect === 'cleared' || back.value.cancelEffect === 'not_in_pane')
+    ? 'held'
+    : 'unsure';
+}
+
 /**
  * The ferret holding a conflicting pull request is typed to merge the base, and ONLY when the Mailbox types it now. A send that
- * Mailbox accepts but keeps waiting (a hold on the screen, a busy pane, a revive) would be typed later, when the notice may no
- * longer be true (the base moved, the head changed), and nothing here would check it again: so it is taken back. `held` when it
- * was taken back with nothing left on the screen (tried again with a fresh read next look); `unsure` when it could not be, which
- * is settled and never sent again: the notice may still land, and a second one is worse. Never throws.
+ * Mailbox accepts but keeps waiting (a hold on the screen that came after the check, a busy pane, a revive) would be typed
+ * later, when the notice may no longer be true (the base moved, the head changed), and nothing here would check it again: so it
+ * is taken back ({@link takeBack}). `held` when nothing is left to be typed (tried again with a fresh read, under a NEW send id:
+ * a taken-back one is never reused); `unsure` when it may have been typed or may still be, which is settled and never sent again,
+ * to this ferret or another: the Mailbox's `send_unconfirmed` and an uncertain failure are that, not a refusal. `refused` only
+ * when the Mailbox said nothing was typed. Never throws.
  */
 export const builderSender =
   (
-    conversation: Pick<ConversationApi, 'send' | 'cancelSend'>,
+    conversation: Pick<ConversationApi, 'send' | 'cancelSend' | 'cancelQueued' | 'queue' | 'sendRecord'>,
     ladderHeld: (id: string) => Promise<string | undefined>,
   ): CiWaitsPorts['builder'] =>
-  async (id, message, sendId) => {
+  async (id, message, episodeId) => {
     if ((await ladderHeld(id)) !== undefined) return 'held';
-    const sent = await conversation
-      .send(id as FerretId, { kind: 'warden' }, { message, sendId, label: 'action' })
-      .catch(() => undefined);
-    if (sent?.ok !== true) return 'refused';
-    if (sent.value.disposition === 'sent' || sent.value.disposition === 'delivered') return 'sent';
-    const back = await conversation.cancelSend(id as FerretId, sent.value.sendId ?? sendId).catch(() => undefined);
-    return back?.ok === true && (back.value.cancelEffect === 'cleared' || back.value.cancelEffect === 'not_in_pane')
-      ? 'held'
-      : 'unsure';
+    const ferret = id as FerretId;
+    const fresh = await freshSendId(conversation, ferret, episodeId);
+    if (fresh === undefined) return 'refused';
+    if (fresh === 'exhausted') return 'held';
+    let sent: Awaited<ReturnType<typeof conversation.send>>;
+    try {
+      sent = await conversation.send(ferret, { kind: 'warden' }, { message, sendId: fresh, label: 'action' });
+    } catch {
+      // It threw somewhere inside the send: nothing says no key went.
+      return 'unsure';
+    }
+    if (!sent.ok) return MAY_HAVE_TYPED.has(sent.error.code) ? 'unsure' : 'refused';
+    const { fate, disposition } = sent.value;
+    if (fate === 'unaccounted' || fate === 'timed_out') return 'unsure';
+    // An echo of a send the Mailbox took back: nothing was typed by this attempt.
+    if (fate === 'cancelled') return 'refused';
+    if (disposition === 'sent' || disposition === 'delivered') return 'sent';
+    return await takeBack(conversation, ferret, sent.value.sendId ?? fresh);
   };

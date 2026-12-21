@@ -56,9 +56,10 @@ export interface CiWaitsPorts {
   ciRuns(pull: CiPull, target: CiRunsTarget): Promise<CiRunsRead>;
   readonly lead: TellLead;
   /**
-   * Type `message` to the ferret under a stable id: `sent` once it is stored for it, `held` while a person holds its screen
-   * (or that cannot be told), `refused` when the message was not taken, `unsure` when it may still land and cannot be taken
-   * back (settled, never sent again). Never throws.
+   * Type `message` to the ferret, under an id of the episode: `sent` once it was typed, `held` while a person holds its screen
+   * or when it was taken back untyped (a fresh read next look, under a new id), `refused` when the Mailbox said nothing was
+   * typed, `unsure` when it may have been typed or may still be (the Mailbox's unconfirmed send, a notice that cannot be taken
+   * back): settled, and never sent again to this ferret or its lead. Never throws.
    */
   builder(sessionId: string, message: string, sendId: string): Promise<'sent' | 'held' | 'refused' | 'unsure'>;
   readonly memory: MachineMembersStore;
