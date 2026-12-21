@@ -218,7 +218,7 @@ describe('renderBoard', () => {
   it('should show the counts the daemon sent', () => {
     // Act
     const text = renderBoard(
-      response({ counts: counts({ closedHidden: 7, stale: 1, orphaned: 2, active: 3 }) }),
+      response({ counts: counts({ privateHidden: 0, closedHidden: 7, stale: 1, orphaned: 2, active: 3 }) }),
       [project()],
       names,
       'Ferretry',

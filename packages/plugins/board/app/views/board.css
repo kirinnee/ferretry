@@ -1543,3 +1543,32 @@
 .fy-board-spec-gate .fy-work-approve {
   align-items: stretch;
 }
+
+.fy-board__private {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+/* Phone controls own their full hit area: no overlapping invisible pads between adjacent rows. */
+@media (max-width: 640px) {
+  .fy-board .fy-board__view,
+  .fy-board[data-phone] .fy-board__view,
+  .fy-board .fy-board-filters__toggle,
+  .fy-board .fy-board-count,
+  .fy-board .fy-board-counts__closed,
+  .fy-board .fy-board-phone__chip,
+  .fy-board .fy-board__retry {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .fy-board .fy-board__view::after,
+  .fy-board .fy-board-filters__toggle::after,
+  .fy-board .fy-board-count::after,
+  .fy-board .fy-board-counts__closed::after,
+  .fy-board .fy-board-phone__chip::after {
+    content: none;
+  }
+  .fy-board__phone-bar {
+    flex-wrap: wrap;
+  }
+}

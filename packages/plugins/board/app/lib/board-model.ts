@@ -528,6 +528,7 @@ export interface BoardModel {
 }
 
 const ZERO_COUNTS: BoardCounts = Object.freeze({
+  privateHidden: 0,
   closedHidden: 0,
   stale: 0,
   orphaned: 0,
@@ -535,6 +536,7 @@ const ZERO_COUNTS: BoardCounts = Object.freeze({
 });
 
 const addCounts = (left: BoardCounts, right: BoardCounts): BoardCounts => ({
+  privateHidden: left.privateHidden + right.privateHidden,
   closedHidden: left.closedHidden + right.closedHidden,
   stale: left.stale + right.stale,
   orphaned: left.orphaned + right.orphaned,
@@ -615,6 +617,11 @@ export const mergeBoard = (machines: readonly BoardMachineData[], filters: Board
       else members.push(boardTask);
     }
     if (data.counts !== null) counts = addCounts(counts, withoutTasks(data.counts, hidden));
+    // Counts name projects even when no public task was read. Keep their nine lane headers visible.
+    for (const project of data.laneCounts.keys()) {
+      if ((filters.project === null || filters.project === project) && !byProject.has(project))
+        byProject.set(project, []);
+    }
     for (const [projectId, members] of byProject) {
       const counts = data.laneCounts.get(projectId);
       groups.push({
@@ -648,7 +655,8 @@ export const mergeBoard = (machines: readonly BoardMachineData[], filters: Board
     counts,
     quarantined,
     multiMachine: kept.length > 1,
-    splitsAgents: kept.some(data => splitAvailable(data.cards) || data.cards.some(isSubTask)),
+    splitsAgents:
+      counts.privateHidden > 0 || kept.some(data => splitAvailable(data.cards) || data.cards.some(isSubTask)),
   };
 };
 

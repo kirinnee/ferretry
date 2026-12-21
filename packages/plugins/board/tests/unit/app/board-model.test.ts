@@ -48,6 +48,23 @@ const data = (machine: typeof laptop, name: string, tasks: ReturnType<typeof boa
   }) satisfies BoardMachineData;
 
 describe('mergeBoard', () => {
+  it('keeps empty projects and all nine lanes, with the server count of hidden tasks', () => {
+    const model = mergeBoard(
+      [
+        {
+          ...data(laptop, 'laptop', []),
+          counts: { ...COUNTS, privateHidden: 20 },
+          laneCounts: new Map([[PROJECT as never, new Map()]]),
+        },
+      ],
+      NO_BOARD_FILTERS,
+    );
+    expect(model.groups).toHaveLength(1);
+    expect(model.groups[0]?.lanes).toHaveLength(9);
+    expect(model.groups[0]?.lanes.every(lane => lane.total === 0)).toBe(true);
+    expect(model.counts.privateHidden).toBe(20);
+    expect(model.splitsAgents).toBe(true);
+  });
   it('keeps two machines’ same-numbered cards apart, keyed (daemonId, taskId)', () => {
     const model = mergeBoard(
       [

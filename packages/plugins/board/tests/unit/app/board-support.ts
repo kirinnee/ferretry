@@ -27,7 +27,7 @@ export const laptop = daemonConnection({ daemonId: 'daemon/laptop' });
 export const phone = daemonConnection({ daemonId: 'daemon/phone' });
 export const workstation = daemonConnection({ daemonId: 'daemon/workstation' });
 
-export const COUNTS = { closedHidden: 0, stale: 0, orphaned: 0, active: 0 };
+export const COUNTS = { privateHidden: 0, closedHidden: 0, stale: 0, orphaned: 0, active: 0 };
 
 /** A valid task as a daemon serves it; `extra` overrides any field. */
 export const boardTask = (id: string, extra: Record<string, unknown> = {}): TaskView =>

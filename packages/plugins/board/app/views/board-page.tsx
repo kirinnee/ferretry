@@ -425,6 +425,14 @@ export function BoardPage({
           />
         </>
       )}
+      {model.counts.privateHidden > 0 ? (
+        <p className="fy-board__private" role="status">
+          {model.counts.privateHidden} private tasks hidden ·{' '}
+          <button className="fy-board__retry" onClick={() => setFilters({ ...filters, agents: true })} type="button">
+            Show
+          </button>
+        </p>
+      ) : null}
       {board.machines
         .filter(machine => machine.status === 'error')
         .map(machine => {

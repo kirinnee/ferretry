@@ -1003,3 +1003,14 @@
   --pad-panel-want: var(--gap-sm);
   --pad-panel: max(var(--pad-panel-want), calc(var(--radius-panel-max) * 0.5));
 }
+
+/* Chat header controls stay compact on desktop and own a full thumb target on a phone. */
+@media (max-width: 640px) {
+  .fy-frame[data-chat-chrome] {
+    --chat-head-h: 44px;
+  }
+  .fy-slot[data-slot='ferret.toolbar'] button {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}

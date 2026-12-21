@@ -103,7 +103,10 @@ function KanbanBoard({
   readonly env: BoardTaskEnv;
   readonly hideClosed: boolean;
 }) {
-  const lanes = hideClosed ? group.lanes.filter(lane => lane.category !== 'closed') : group.lanes;
+  const lanes =
+    hideClosed && group.lanes.some(lane => lane.cards.length > 0)
+      ? group.lanes.filter(lane => lane.category !== 'closed')
+      : group.lanes;
   return (
     <div className="fy-board-kanban">
       {lanes.map(lane => (

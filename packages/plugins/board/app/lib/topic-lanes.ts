@@ -104,7 +104,7 @@ const LABEL: Readonly<Record<TopicHealthId, string>> = {
 };
 
 /** The waits that are the owner's to clear: a decision, an owner action, an approval. */
-const OWNER_WAITS: ReadonlySet<string> = new Set(['decision', 'owner-action', 'approval']);
+const OWNER_WAITS: ReadonlySet<string> = new Set(['decision', 'owner-action']);
 
 const needsOwner = (task: TopicTask): boolean => task.waits.some(wait => OWNER_WAITS.has(wait.kind));
 
@@ -115,7 +115,7 @@ export const topicHealth = (tasks: readonly TopicTask[]): TopicHealth | null => 
   const failed = tasks.filter(task => task.stage === 'failed').length;
   const stalled = open.filter(task => task.stage === 'stalled').length;
   const owner = open.filter(needsOwner).length;
-  const blocked = open.filter(task => task.waits.length > 0 && !needsOwner(task)).length;
+  const blocked = open.filter(task => task.waits.some(wait => wait.kind !== 'approval') && !needsOwner(task)).length;
   const parts = [
     { n: failed, words: 'failed' },
     { n: blocked, words: 'blocked' },

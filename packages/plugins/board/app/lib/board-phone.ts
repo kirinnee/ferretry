@@ -50,7 +50,7 @@ export interface PhoneLane {
 /** The strip's lanes for one board: its lanes in order, the closed one left out while closed is hidden. */
 export const phoneLanes = (group: BoardGroupOf, hideClosed: boolean): readonly PhoneLane[] => {
   return group.lanes
-    .filter(lane => !(hideClosed && lane.category === 'closed'))
+    .filter(lane => !(hideClosed && lane.category === 'closed' && group.lanes.some(other => other.cards.length > 0)))
     .map(lane => ({ id: lane.id, name: lane.name, count: lane.total }));
 };
 
