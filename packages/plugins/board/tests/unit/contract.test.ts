@@ -3,12 +3,10 @@ import { boardConformance, fakeBoard } from '../../contract/testing/index.ts';
 import {
   BoardConfigSchema,
   CardActionRequestSchema,
-  CardAskRefSchema,
   CardCreateRequestSchema,
   CardIdSchema,
   CardSchema,
   DEFAULT_WORK_CONFIG,
-  LaneSetActionRequestSchema,
   ProgressSchema,
 } from '../../contract/index.ts';
 
@@ -25,7 +23,7 @@ describe('board wire schemas', () => {
   });
   test('#1552 a card has no answer action and no answer field', () => {
     expect(CardActionRequestSchema.safeParse({ action: 'answer', text: 'yes' }).success).toBe(false);
-    expect(CardActionRequestSchema.safeParse({ action: 'move', to: 'done' }).success).toBe(true);
+    expect(CardActionRequestSchema.safeParse({ action: 'note', text: 'done' }).success).toBe(true);
     expect('answer' in CardSchema.shape).toBe(false);
   });
   test('a link names exactly one thing', () => {
@@ -34,21 +32,13 @@ describe('board wire schemas', () => {
     );
     expect(CardActionRequestSchema.safeParse({ action: 'link', pr: 'a', branch: 'b' }).success).toBe(false);
   });
-  test('the card ask obligation names a card, its lane and its gate entry', () => {
-    expect(CardAskRefSchema.safeParse({ card: 'F12', lane: 'verify', entry: 'e1' }).success).toBe(true);
-    expect(CardAskRefSchema.safeParse({ card: 'F12', answer: 'yes' }).success).toBe(false);
-  });
-  test('a create request defaults to the quick workflow and no parent; old fields are refused', () => {
+  test('a create request defaults to no parent; old fields are refused', () => {
     const parsed = CardCreateRequestSchema.parse({ kind: 'bug', title: 't', ask: { text: 'a', source: 's' } });
-    expect([parsed.workflow, parsed.parent, parsed.visibility]).toEqual(['quick', null, undefined]);
+    expect([parsed.parent, parsed.visibility]).toEqual([null, undefined]);
     expect(
       CardCreateRequestSchema.safeParse({ kind: 'bug', title: 't', ask: { text: 'a', source: 's' }, legacyRef: 'x:B1' })
         .success,
     ).toBe(false);
-  });
-  test('lane edits carry the version they read', () => {
-    expect(LaneSetActionRequestSchema.safeParse({ action: 'confirm', version: 2 }).success).toBe(true);
-    expect(LaneSetActionRequestSchema.safeParse({ action: 'confirm' }).success).toBe(false);
   });
   test('the config defaults the GitHub watch on', () => {
     expect(BoardConfigSchema.parse({})).toEqual({

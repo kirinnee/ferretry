@@ -18,14 +18,6 @@ import { NOW, boardTask } from '../../support/board.ts';
 import { TOPIC, workBlock, workTask } from '../../support/work.ts';
 import { clarity, triage } from './fixtures.ts';
 
-describe('a task with no work block (stored before it existed)', () => {
-  test('parses as it is, and gains no work block', () => {
-    const parsed = CardSchema.parse(boardTask());
-    expect(parsed.work).toBeUndefined();
-    expect('work' in parsed).toBe(false);
-  });
-});
-
 describe('the work block', () => {
   test('keeps every field it is given', () => {
     const work = workBlock({
@@ -96,21 +88,17 @@ describe('the work block', () => {
   });
 });
 
-describe('a stored Work block needs the old kind feature and an F id', () => {
+describe('a stored Work block on any kind, with the id prefix its kind names', () => {
   test.each([
     ['a bug', 'B1', 'bug'],
     ['an infra task', 'I1', 'infra'],
     ['a chore', 'C1', 'chore'],
-  ] as const)('refuses %s that carries a block', (_name, id, kind) => {
-    expect(CardSchema.safeParse(workTask({}, { id, kind })).success).toBe(false);
+    ['a feature', 'F1', 'feature'],
+  ] as const)('keeps %s that carries a block', (_name, id, kind) => {
+    expect(CardSchema.safeParse(workTask({}, { id, kind })).success).toBe(true);
   });
 
-  test('keeps a feature with an F id, and a legacy bug with no block', () => {
-    expect(CardSchema.safeParse(workTask({}, { id: 'F1', kind: 'feature' })).success).toBe(true);
-    expect(CardSchema.safeParse(boardTask({ id: 'B1', kind: 'bug' })).success).toBe(true);
-  });
-
-  test('refuses a feature kind under another prefix, as before', () => {
+  test('refuses a kind under another prefix, as before', () => {
     expect(CardSchema.safeParse(workTask({}, { id: 'B1', kind: 'feature' })).success).toBe(false);
   });
 });
@@ -233,20 +221,15 @@ describe('the view', () => {
     activity: 'idle',
     rollup: {
       children: 0,
-      byCategory: { backlog: 0, active: 0, review: 0, shipped: 0, verify: 0, closed: 0 },
+      byCategory: { backlog: 0, active: 0, shipped: 0, verify: 0, closed: 0 },
       active: 0,
       lastTouchedAt: null,
     },
-    suggestedLane: null,
     openAsks: [],
     blockedBy: [],
     blocks: [],
     shippedIn: null,
     ...extra,
-  });
-
-  test('reads without the Work facts (a daemon older than them)', () => {
-    expect(CardViewSchema.safeParse(view({})).success).toBe(true);
   });
 
   test('carries the lane, the badges and the topic', () => {

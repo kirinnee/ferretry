@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import { mergeGrantFacts } from '../../daemon/lib/merge-grant/facts.ts';
 
 const view = (extra: object = {}) => ({
+  work: { kind: 'make', stage: 'work' },
   id: 'F2',
   links: { prs: [{ url: 'https://github.com/acme/app/pull/1' }] },
   effectiveTopic: { ferret: 'lead-1', id: 'A4' },

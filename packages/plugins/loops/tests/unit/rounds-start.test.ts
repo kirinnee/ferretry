@@ -198,9 +198,6 @@ describe('what the runner reads of a task', () => {
     expect(read.reviewTags).toEqual(['security']);
     expect(read.deadlineMs).toBe(Date.parse('2026-12-20T00:00:00.000Z'));
     expect(read.performance).toEqual({ params: ['latency'], mode: 'felt' });
-    const legacy = factsOf({ ...view, work: undefined } as never);
-    expect(legacy.stage).toBeUndefined();
-    expect(legacy.specApproved).toBe(false);
   });
 });
 

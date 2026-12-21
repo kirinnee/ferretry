@@ -22,7 +22,7 @@ import { linkedUnder, prCoversSpec } from './work-lanes.ts';
 import type { WorkBlock } from './work-wire.ts';
 
 type WithLinks<Pr> = {
-  readonly work?: WorkBlock | undefined;
+  readonly work: WorkBlock;
   readonly links: { readonly prs: readonly Pr[] };
 };
 
@@ -94,7 +94,7 @@ export interface FreshPr {
  */
 export const reassociation = (
   task: {
-    readonly work?: WorkBlock | undefined;
+    readonly work: WorkBlock;
     readonly links: { readonly prs: readonly PrLink[]; readonly branch: string | null };
   },
   url: string,

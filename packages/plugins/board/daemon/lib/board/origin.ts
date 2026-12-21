@@ -19,7 +19,6 @@
  * as human, which errs toward showing the owner a task.
  */
 import type { Task, TaskAskedBy, TaskId, TaskOrigin, TaskRef } from '../../../contract/index.ts';
-import type { TaskAudience } from './authority.ts';
 import type { BoardIndex } from './graph.ts';
 
 /** An ask source that names the owner, in any of the ways ferrets write it down. */
@@ -145,20 +144,4 @@ export const decideAskedBy = async (
   if (task.createdBy.kind === 'daemon') return 'agent';
   const session = wordsFerretOf(task);
   return session !== undefined && ownerWordsMatch(task.ask.text, await said(session)) ? 'person' : 'agent';
-};
-
-/**
- * Who a task's gates ask: the ONE reading the gates use (docs/board.md § Tasks show progress), and the CONSERVATIVE
- * one, because it decides who may pass them. A task is INTERNAL — its owner ferret and leads pass its gates, and the
- * owner is never asked — only when it is positively a ferret's own errand: the daemon made it, or the session that
- * REALLY wrote it (`createdBy`, never the ask's source, which the ferret writes) was started by a ferret; AND no
- * person asked for it (`askedBy`). `startedByFerret` answers for `createdBy`'s session alone. Anything else — a
- * top-level ferret's task, whatever its ask says; a lineage that could not be read — is EXTERNAL: the owner decides.
- */
-export const taskAudience = (
-  task: Pick<Task, 'createdBy' | 'ask' | 'askedBy'>,
-  startedByFerret: boolean,
-): TaskAudience => {
-  const own = task.createdBy.kind === 'daemon' || (task.createdBy.kind === 'ferret' && startedByFerret);
-  return own && (task.askedBy ?? taskAskedBy(task)) !== 'person' ? 'internal' : 'external';
 };

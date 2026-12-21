@@ -370,14 +370,6 @@ describe('githubMoved', () => {
     // Act / Assert
     should((await moved(task)).task?.work?.stage).equal('built');
   });
-
-  it('should not move a task that has no work block', async () => {
-    // Arrange
-    const legacy = { ...makeTask(), work: undefined } as Task;
-
-    // Act / Assert
-    should((await moved(legacy)).task).equal(null);
-  });
 });
 
 describe('githubMoved: what the task still waits on', () => {
@@ -495,7 +487,6 @@ describe('mayBeBuiltByMerge', () => {
     should(mayBeBuiltByMerge(makeTask({}, [pr({ checksRevision: undefined })]))).equal(false);
     should(mayBeBuiltByMerge(makeTask({ stage: 'spec' }))).equal(false);
     should(mayBeBuiltByMerge(makeTask({ kind: 'act' }))).equal(false);
-    should(mayBeBuiltByMerge({ ...makeTask(), work: undefined } as Task)).equal(false);
   });
 });
 
@@ -515,7 +506,6 @@ describe('the watcher write', () => {
       },
     ],
     releases: [],
-    runningVersion: null,
   });
   const open = (): Task => makeTask({}, [pr({ state: 'open', checks: 'pending', mergedAt: null, mergeSha: null })]);
 
@@ -660,7 +650,7 @@ describe('a PR covers the spec version it was linked under', () => {
     it('should not call a built spec v2 released or merged on the strength of v1’s release alone', () => {
       const task = built2([pr({ specVersion: 1, releasedIn: RELEASE })]);
 
-      const facts = targetEvents(task, new Map());
+      const facts = targetEvents(task);
 
       should(facts.built).equal(true);
       should(facts.released).equal(false);
@@ -672,7 +662,7 @@ describe('a PR covers the spec version it was linked under', () => {
       const current = pr({ specVersion: 2, url: 'https://github.com/o/r/pull/2', number: 2, releasedIn: RELEASE });
       const task = built2([pr({ specVersion: 1 }), current]);
 
-      const facts = targetEvents(task, new Map());
+      const facts = targetEvents(task);
 
       should(facts.released).equal(true);
       should(facts.merged).equal(true);
@@ -705,7 +695,6 @@ describe('a revised spec is built by the kept branch’s PR, linked again for it
       },
     ],
     releases: [],
-    runningVersion: null,
   });
 
   it('should not build v2 from the merge of a PR that was never linked again for it', async () => {
@@ -778,7 +767,6 @@ describe('a re-linked PR counts only what happens after the link (r6)', () => {
       },
     ],
     releases: [],
-    runningVersion: null,
   });
 
   it('should never build v2 from a merge timestamped before the re-link (stale: open at 09:59 then merged), and say why', async () => {
@@ -856,7 +844,6 @@ describe('a re-linked PR counts only what happens after the link (r6)', () => {
         },
       ],
       releases: [],
-      runningVersion: null,
     });
 
     should(world.store.cards.get('F1' as TaskId)?.links.prs.map(each => each.specVersion)).deepEqual([1, 2]);

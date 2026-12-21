@@ -44,7 +44,6 @@ const rig = (setAutonomy?: (...args: unknown[]) => Promise<void>) => {
   const wiring = specWiring({
     ports: {
       store: world.store,
-      lanes: world.ports.lanes,
       clock: world.ports.clock,
       names: world.ports.names,
       machineId: world.ports.machineId,

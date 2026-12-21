@@ -204,6 +204,12 @@ export const WorkBlockSchema = z
      */
     topic: AskRefSchema.optional(),
     milestones: WorkMilestonesSchema.optional(),
+    /**
+     * When a quick task's helper signalled done while a pull request of it was still open. The Board records it so that done is
+     * not lost: the merge (or the close) of the LAST open PR then finishes the task (work/quick-path `quickDoneOwed`). Written only
+     * by the Board's own signal-done on a quick task; never by a person or a ferret.
+     */
+    doneSignalledAt: BoardInstantSchema.optional(),
     /** The live proof of a built task; absent while none runs (and on every task not yet built). */
     proof: WorkProofSchema.optional(),
     /** Successful hand-outs of the task to a ferret the scheduler chose (a helper launch or a lead taking it), the one count behind the replacement cap (a continuation, a refused or cancelled start adds none). */

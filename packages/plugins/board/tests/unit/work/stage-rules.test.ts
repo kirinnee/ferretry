@@ -22,7 +22,7 @@ import { APPROVED_SPEC, workTask } from '../../support/work.ts';
 import { clarity, triage } from './fixtures.ts';
 
 const NOW = '2026-12-16T12:00:00.000Z';
-const FREE: TriageFacts = { closedLane: false, hasChildren: false };
+const FREE: TriageFacts = { hasChildren: false };
 
 /** A partly clear record: discovery names one inquiry, and one assumption blocks. */
 const partly = (overrides: Partial<TriageRecord> = {}): TriageRecord =>
@@ -176,31 +176,6 @@ describe('triagedWork', () => {
     should(result.ok && result.value.work.discovery).deepEqual({ outcome: null, assumptions: [] });
   });
 
-  it('should refuse a task that is not a feature: a bug, infra or chore keeps its lanes', () => {
-    // Arrange
-    const bug = boardTask({ id: 'B1', kind: 'bug' });
-
-    // Act
-    const result = triagedWork(bug, triage(), FREE);
-
-    // Assert
-    should(result.ok).equal(false);
-    should(!result.ok && result.error.message).containEql('only an F task');
-  });
-
-  it('should refuse a dropped task and a task in a closed lane: a finished task is not triaged', () => {
-    // Arrange
-    const dropped = boardTask({ dropped: { reason: 'no', at: NOW } as never });
-
-    // Act
-    const one = triagedWork(dropped, triage(), FREE);
-    const two = triagedWork(boardTask(), triage(), { ...FREE, closedLane: true });
-
-    // Assert
-    should(one.ok).equal(false);
-    should(two.ok).equal(false);
-  });
-
   it('should refuse a task past triage: a change of mind is a new spec version', () => {
     // Arrange
     const task = triaged(triage(), 'spec');
@@ -262,16 +237,6 @@ describe('stagedWork: the moves go through part A', () => {
     // Assert
     should(!refused.ok && refused.error.message).containEql('discovery-required');
     should(allowed.ok && allowed.value.to).equal('discovery');
-  });
-
-  it('should refuse a task with no triage: no work block, or a block with no record', () => {
-    // Arrange / Act
-    const legacy = staged(boardTask(), 'spec');
-    const bare = staged(workTask({ stage: 'triage' }), 'spec');
-
-    // Assert
-    should(!legacy.ok && legacy.error.message).containEql('has not been triaged');
-    should(!bare.ok && bare.error.message).containEql('no triage record');
   });
 
   it('should refuse the stages that have their own owner: failed, superseded, dropped', () => {

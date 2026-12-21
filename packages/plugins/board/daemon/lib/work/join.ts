@@ -8,7 +8,7 @@ import type {
 } from '../../../contract/work-join.ts';
 import { claimsClash } from '../board/clash-queue.ts';
 import { BoardError } from '../board/errors.ts';
-import { type BoardIndex, type LaneSets } from '../board/graph.ts';
+import { type BoardIndex } from '../board/graph.ts';
 import { copyBoard, joinCycles, joinQueue, joinWaits, retarget } from './join-copy.ts';
 import { joinFinished, joinMembers, joinPlacement } from './join-shaping.ts';
 import { deriveUnits, unitTasksOf } from './units.ts';
@@ -16,7 +16,6 @@ import { occupancyOf } from './occupancy.ts';
 
 export interface JoinBoard {
   readonly index: BoardIndex;
-  readonly laneSets: LaneSets;
   readonly repoOrders: ReadonlyMap<string, readonly string[]>;
   /** Exact indexed W2 stage-read membership; referenced archived tasks remain graph facts, not planning members. */
   readonly unitIds: ReadonlySet<TaskId>;
@@ -65,7 +64,7 @@ export async function joinIntent(input: JoinInput, trains: JoinTrains): Promise<
     return { ...result, refused: board.unreadable.map(task => ({ task, reason: 'unreadable' })) };
   const root = board.index.get({ id: input.intent });
   if (root === undefined) return { ...result, refused: [{ task: input.intent, reason: 'missing' }] };
-  if (joinFinished(root, board)) return { ...result, refused: [{ task: root.id, reason: 'finished' }] };
+  if (joinFinished(root)) return { ...result, refused: [{ task: root.id, reason: 'finished' }] };
   const members = new Set(joinMembers(input.intent, board));
   const placement = new Map<TaskId, WorkBlock>();
   for (const id of members) {

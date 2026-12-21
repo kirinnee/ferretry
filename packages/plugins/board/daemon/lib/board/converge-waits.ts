@@ -3,10 +3,10 @@ import {
   isCardBlockEvent,
   isShipWait,
   isStoredUntil,
+  livePrs,
   type BoardDependency,
   type Task,
 } from '../../../contract/index.ts';
-import { livePrs } from '../../../contract/pr-selection.ts';
 import { freedEventOf } from '../work/open.ts';
 import { BoardError } from './errors.ts';
 
@@ -21,18 +21,11 @@ const OTHER_WORK_IMPLIES: Readonly<Record<string, readonly string[]>> = {
   done: ['approved'],
   released: ['merged'],
 };
-/** Legacy facts are lane facts (targetEvents + isBlockerDone), not PR facts: release never implies merge here. */
-const LANE_IMPLIES: Readonly<Record<string, readonly string[]>> = {
-  built: ['approved'],
-  proven: ['approved', 'built', 'released'],
-  done: ['approved', 'built', 'proven', 'released'],
-  released: ['approved', 'built'],
-};
 
 const conditionOf = (row: BoardDependency, target: Task | undefined): string => {
   if (row.freedBy === undefined && isStoredUntil(row.until)) {
     if (target === undefined) return `stored:${row.until}`;
-    if (target.work !== undefined && target.work.kind !== 'make') return 'done';
+    if (target.work.kind !== 'make') return 'done';
   }
   return freedEventOf(row.until, row.freedBy);
 };
@@ -67,13 +60,7 @@ export function convergeWaits(
   // Unknown/manual events free each row by hand, so matching labels alone do not imply matching holds.
   if (first === second && isCardBlockEvent(first)) return [both[0]!];
   const implies: Readonly<Record<string, readonly string[]>> =
-    target === undefined
-      ? {}
-      : target.work === undefined
-        ? LANE_IMPLIES
-        : target.work.kind === 'make'
-          ? MAKE_IMPLIES
-          : OTHER_WORK_IMPLIES;
+    target === undefined ? {} : target.work.kind === 'make' ? MAKE_IMPLIES : OTHER_WORK_IMPLIES;
   // The PRs of the spec that stands (E3' PR selection): an old version's PR does not make 'released' imply 'merged'.
   const hasPr = target !== undefined && livePrs(target).length > 0;
   if (Object.hasOwn(implies, first) && implies[first]!.includes(second) && (second !== 'merged' || hasPr)) return [a];

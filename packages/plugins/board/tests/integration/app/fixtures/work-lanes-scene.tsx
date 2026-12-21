@@ -1,7 +1,7 @@
 /**
  * The browser entry for "the Work lanes": the REAL `BoardPage` over a scripted daemon that serves tasks the way a Work
  * daemon does: each one says its `lane`, its `badges`, and (a Work task) a `work` block, and a Work task is stored under
- * its Work lane. Legacy tasks (no `work`) stand in New, Doing and Done, read from their old lanes.
+ * its Work lane. Plain tasks stand in New, Doing and Done.
  *
  *   ?style=<style>&palette=<palette>&mode=light|dark   ?search=<the page's own query string, e.g. state=all or at=ready>
  */
@@ -17,7 +17,6 @@ import {
   COUNTS,
   fakeEnvironment,
   fakePort,
-  laneSetFor,
   PROJECT,
   servedBoard,
 } from '../../../unit/app/board-support.ts';
@@ -72,24 +71,16 @@ const tasks = [
   work('F7', 'Settings page', 'built', 'make', 'built', { activity: 'idle' }),
   work('F8', 'Watch weekend errors', 'proving', 'watch', 'built', { activity: 'idle' }),
   work('F9', 'Retire inbox route', 'parked', 'make', 'parked', { activity: 'idle' }),
-  boardTask('F11', { title: 'Tidy scratch folder', owner: LEAD, laneId: 'todo', lane: 'new', badges: [] }),
-  // Legacy tasks: stored under an old lane (never marked, no `work`), the way every task is on a machine that wrote none.
-  boardTask('F13', { title: 'Port the old importer', owner: LEAD, laneId: 'implement', lane: 'doing', badges: [] }),
-  boardTask('F14', { title: 'Ship the changelog', owner: LEAD, laneId: 'closed', lane: 'done', badges: [] }),
-  // A SNOOZED legacy task: stored under its old lane (Doing's), read as parked by the daemon, counted apart in the lane counts.
-  boardTask('F15', {
-    title: 'Reprint the old manual',
-    owner: LEAD,
-    laneId: 'implement',
-    lane: 'parked',
-    badges: [],
-    snoozed: { until: '2099-01-01T00:00:00.000Z', laneId: 'implement' },
-  }),
+  work('F11', 'Tidy scratch folder', 'new', 'make', 'triage'),
+  work('F13', 'Port the old importer', 'doing', 'make', 'work', { assignee: LEAD }),
+  work('F14', 'Ship the changelog', 'done', 'make', 'done'),
+  // A second parked task beside the first.
+  work('F15', 'Reprint the old manual', 'parked', 'make', 'parked'),
 ];
 
 const env = fakeEnvironment();
-const served = servedBoard(async () => boardAnswer(tasks, { laneSet: null, projectId: null }));
-// The daemon's counts name each lane by the id its tasks are STORED under (an old lane for a legacy task).
+const served = servedBoard(async () => boardAnswer(tasks, { projectId: null }));
+// The daemon's counts name each lane by the id its tasks are STORED under .
 const stored: Record<string, number> = {};
 for (const task of tasks) stored[task.laneId] = (stored[task.laneId] ?? 0) + 1;
 const store = new DaemonBoardStore(
@@ -98,9 +89,8 @@ const store = new DaemonBoardStore(
     counts: async (daemon, query) => ({
       ...((await served.counts?.(daemon, query)) ?? { counts: COUNTS, version: 1, quarantined: [] }),
       lanes: { [PROJECT]: stored },
-      snoozed: { [PROJECT]: { implement: 1 } },
     }),
-    projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry', laneSet: laneSetFor() }] as never,
+    projects: async () => [{ id: PROJECT, name: 'ferretry', path: '/work/ferretry' }] as never,
   }),
   env,
 );

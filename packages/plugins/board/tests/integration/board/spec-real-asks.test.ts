@@ -103,7 +103,7 @@ const rigged = async (tasks: readonly { id: TaskId; askedBy: 'person' | 'agent' 
   const wiring = specWiring({
     ports: {
       store: world.store,
-      lanes: world.ports.lanes,
+      projects: world.ports.projects,
       clock: world.ports.clock,
       names: world.ports.names,
       machineId: world.ports.machineId,
@@ -143,7 +143,6 @@ const rigged = async (tasks: readonly { id: TaskId; askedBy: 'person' | 'agent' 
     async () => undefined,
     { warn: message => void hooked.push(message) },
     () => Date.now(),
-    async () => undefined,
   );
   const drain = async (): Promise<number> => await feed.drain();
   /** The owner's reply to an agenda, as the app sends it: by the etag it read, and once per request id. */
@@ -345,7 +344,6 @@ describe('a task made the normal way reaches the owner’s approval in the real 
     const wiring = specWiring({
       ports: {
         store: world.store,
-        lanes: world.ports.lanes,
         clock: world.ports.clock,
         names: world.ports.names,
         machineId: world.ports.machineId,
@@ -377,7 +375,6 @@ describe('a task made the normal way reaches the owner’s approval in the real 
       async () => undefined,
       { warn: () => undefined },
       () => Date.now(),
-      async () => undefined,
     );
     view.registerSource({
       apply: async (answer: ApplyingAnswer) => {

@@ -118,17 +118,7 @@ Agendas (every ferret's and the machine agenda) are **not carried**: Asks start 
 writes nothing, and every v4 agenda file stays in v4's home, which is kept untouched. `verify` says the same on its agenda and
 asks rows, and the CI boot check (`fixtures/boot-v5.ts`) asserts it from v5's side (the route answers, none of v4's items).
 
-Board tasks keep their ids exactly (`&F1792` names the same task); counters continue after the highest id; parent,
-dependency, PR and approval links are kept (an approval names the same per-ferret ask `A<n>`); dropped and closed tasks
-are ordinary tasks. Every task is parsed by v5's strict `CardSchema`: v5 kept v4's field names (`machineId`,
-`projectId`, `laneId`, the ask's `text` and `source`), so only `v` → `format`, `status` → `progress` and the approval's
-`sessionId` → `ferret` change. Every actor takes v5's strict actor shape (owner `{via?}` with v4's `…Via` folded in,
-ferret `{name, ferret}` named by its callsign, daemon). Every v4 history event type maps to the v5 type of the same
-name, except `migrated` (dropped by v5), which becomes a `note` naming the legacy ref; an unknown type fails the step by
-task and type. Lane sets and the switch become one `boards/<project>.json` each (a gate's `reopen-with-agenda` is
-`reopen-with-ask`), the sweep memory is carried whole, and each session's `focusTask`/`focusAnchor`/`boardSkip`
-becomes a `focus_rows` row in `state/board/board.sqlite`. `legacyRef`, the session an owner or the daemon acted from and the switch's
-`migratedAt` have no v5 field and are listed in `notCarried` (`src/steps/board.ts` has the full mapping).
+The Board (`src/steps/board.ts`) is NOT carried: 5.0 keeps no old rows and no old reader (owner rule !A702), every task is born with a Work block and filed by its stage, and a v4 task has none. Every v4 board file stays in v4's home, which is kept untouched, and the step says so in the report.
 
 Conversation (`src/steps/conversation.ts`) copies each ferret's `turns/` byte for byte to
 `state/ferrets/sessions/<ferret>/turns/`, Ferrets' internal `sessions` root, the one place 5.0 reads them (a test reads

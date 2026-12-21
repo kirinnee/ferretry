@@ -91,14 +91,14 @@ export function joinQueue(
   const clashes: WorkJoinImpact['clashes'] = [];
   const files = new Set<string>();
   for (const task of board.index.cards) {
-    if (joinFinished(task, copy)) continue;
+    if (joinFinished(task)) continue;
     const current = copy.index.get({ id: task.id }) as Task;
-    const plan = scanClashes(current, current.files, copy.index, copy.laneSets);
+    const plan = scanClashes(current, current.files, copy.index);
     const original = before.index.get({ id: task.id });
     const old =
       plan.unqueued.length === 0 || original === undefined
         ? []
-        : planClashes(original, original.files, before.index, before.laneSets).unqueued;
+        : planClashes(original, original.files, before.index).unqueued;
     const newRefusal = plan.unqueued.find(
       item => !old.some(prior => prior.card.id === item.card.id && prior.why === item.why),
     );
@@ -122,7 +122,7 @@ export function joinQueue(
     // A clash the queue's own wait already settles is a file wait too: only a wait the claims wrote is labelled so, never a person's.
     for (const item of plan.settled)
       if (factsOf(current).claimWaits.some(wait => wait.id === item.card.id)) files.add(`${task.id}:${item.card.id}`);
-    const queued = queueBehindClashes(current, current.files, { index: copy.index, laneSets: copy.laneSets, now });
+    const queued = queueBehindClashes(current, current.files, { index: copy.index, now });
     if (queued !== current)
       copy = copyBoard(
         copy,
@@ -152,7 +152,7 @@ export const joinWaits = (board: JoinBoard): ReadonlyMap<string, JoinWait> =>
   new Map(
     board.index.cards.flatMap(task => [
       ...task.dependsOn.flatMap(row => {
-        const status = dependencyStatus(row, board.index, board.laneSets);
+        const status = dependencyStatus(row, board.index);
         if (status === 'freed') return [];
         const remote = !board.index.isLocal(row.task);
         const wait: JoinWait = {
@@ -164,11 +164,11 @@ export const joinWaits = (board: JoinBoard): ReadonlyMap<string, JoinWait> =>
         };
         return [[`${task.id}:${wait.machineId ?? ''}:${row.task.id}:dependency`, wait] as const];
       }),
-      // The edge a closed legacy child keeps for the cycle rule is not a wait that still holds: only a child the lane-aware completion
+      // The edge a closed legacy child keeps for the cycle rule is not a wait that still holds: only a child the completion
       // (the one the pending hold uses) does not call finished is listed, and one that cannot be read is a dangling wait.
       ...recordedHolds(task, board.index).flatMap(held => {
         const child = board.index.get(held);
-        if (child !== undefined && joinFinished(child, board)) return [];
+        if (child !== undefined && joinFinished(child)) return [];
         const wait: JoinWait = { task: task.id, on: held.id, kind: 'hold', dangling: child === undefined };
         return [[`${task.id}::${held.id}:hold`, wait] as const];
       }),
