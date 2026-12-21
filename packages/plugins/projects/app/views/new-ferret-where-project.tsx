@@ -51,29 +51,43 @@ export function WhereProject({
   const linked = (selected?.accounts ?? []).length > 0;
   return (
     <div data-new-ferret-where-project="">
-      <button
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        className="kt-btn !h-14 min-h-[44px] max-w-full justify-start gap-sm py-1 text-left align-top"
-        data-where-project-chip={selected === undefined ? 'empty' : 'set'}
-        data-where-project-trigger=""
-        id={id}
-        onClick={() => setOpen(current => !current)}
-        type="button"
-      >
-        <FolderOpen aria-hidden="true" className="shrink-0 text-muted" size={16} />
-        <span className="grid min-w-0">
-          <span className={selected === undefined ? 'truncate text-muted' : 'truncate font-medium text-fg'}>
-            {selected?.name ?? 'Choose a project'}
-          </span>
-          {selected === undefined ? null : (
-            <span className="truncate text-meta font-normal text-muted" title={selected.path}>
-              {projectLine(selected)}
+      {/* One row: the link sits beside the chip, so choosing a project never makes the form taller. */}
+      <div className="flex items-center gap-sm">
+        <button
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          className="kt-btn !h-14 min-h-[44px] max-w-full min-w-0 justify-start gap-sm py-1 text-left align-top"
+          data-where-project-chip={selected === undefined ? 'empty' : 'set'}
+          data-where-project-trigger=""
+          id={id}
+          onClick={() => setOpen(current => !current)}
+          type="button"
+        >
+          <FolderOpen aria-hidden="true" className="shrink-0 text-muted" size={16} />
+          <span className="grid min-w-0">
+            <span className={selected === undefined ? 'truncate text-muted' : 'truncate font-medium text-fg'}>
+              {selected?.name ?? 'Choose a project'}
             </span>
-          )}
-        </span>
-        <ChevronDown aria-hidden="true" className="shrink-0 text-faint" size={16} />
-      </button>
+            {selected === undefined ? null : (
+              <span className="truncate text-meta font-normal text-muted" title={selected.path}>
+                {projectLine(selected)}
+              </span>
+            )}
+          </span>
+          <ChevronDown aria-hidden="true" className="shrink-0 text-faint" size={16} />
+        </button>
+        {selected === undefined ? null : (
+          <button
+            aria-expanded={linking}
+            className="min-h-[44px] shrink-0 whitespace-nowrap text-meta font-medium text-muted underline hover:text-fg sm:min-h-[28px]"
+            data-where-link-github={selected.id}
+            onClick={() => setLinking(current => !current)}
+            type="button"
+          >
+            {linked ? 'GitHub accounts' : 'Link GitHub'}
+          </button>
+        )}
+      </div>
       <ProjectSwitchSheet
         open={open}
         onClose={() => setOpen(false)}
@@ -92,33 +106,17 @@ export function WhereProject({
           if (picked !== undefined) onPick(picked.path);
         }}
       />
-      {/* The slot is there before a project is chosen, so choosing one never moves the controls below. */}
-      <div className="mt-1 min-h-[44px] sm:min-h-[28px]" data-where-link={selected?.id ?? ''}>
-        {selected === undefined ? null : (
-          <>
-            <button
-              aria-expanded={linking}
-              className="min-h-[44px] text-meta font-medium text-muted underline hover:text-fg sm:min-h-[28px]"
-              data-where-link-github={selected.id}
-              onClick={() => setLinking(current => !current)}
-              type="button"
-            >
-              {linked ? 'GitHub accounts' : 'Link GitHub'}
-            </button>
-            {linking ? (
-              <div className="mt-1" data-where-link-panel={selected.id}>
-                <ProjectAccountLinks
-                  client={client}
-                  connect={{ provided: connectAccount }}
-                  edit={{ projectId: selected.id, onSaved: () => void store.refresh().catch(() => {}) }}
-                  project={selected}
-                  startEditing={!linked}
-                />
-              </div>
-            ) : null}
-          </>
-        )}
-      </div>
+      {selected !== undefined && linking ? (
+        <div className="mt-1" data-where-link-panel={selected.id}>
+          <ProjectAccountLinks
+            client={client}
+            connect={{ provided: connectAccount }}
+            edit={{ projectId: selected.id, onSaved: () => void store.refresh().catch(() => {}) }}
+            project={selected}
+            startEditing={!linked}
+          />
+        </div>
+      ) : null}
     </div>
   );
 }
