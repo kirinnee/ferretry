@@ -163,6 +163,8 @@ function subject(
     readonly holdNow?: () => string | undefined;
     readonly jobs?: () => readonly AgentJob[];
     readonly stop?: () => StoppedAgentJobs;
+    /** Whether the wiring can stop jobs at all; left out, the port does not say (it can). */
+    readonly stopsJobs?: boolean;
     readonly move?: () => Promise<void> | void;
     /** What the Asks port answers a proposal with (default: it is raised). */
     readonly propose?: (
@@ -217,6 +219,7 @@ function subject(
     launchOf: options.launchOf ?? (async () => ({ model: 'exact-model' })),
     ownerHold: async () => options.holdNow?.() ?? options.hold,
     blockingJobs: async () => options.jobs?.() ?? [],
+    ...(options.stopsJobs === undefined ? {} : { stopsJobs: () => options.stopsJobs === true }),
     stopJobs: async sessionId => {
       recorded.stoppedFor.push(sessionId);
       return options.stop?.() ?? { stopped: [job], survivors: [] };
@@ -548,6 +551,37 @@ describe('WardenAutoMoveService.run', () => {
     should((outcome as { refused: string }).refused).match(
       /its background jobs are still running \(pid 4242 \(bun\)\)/,
     );
+  });
+
+  it('should hold for the jobs, naming them and stopping nothing, when force-stop is on but the wiring cannot stop jobs (GAP)', async () => {
+    // Arrange
+    const { recorded, sweep, approve } = subject({ jobs: () => [job], stopsJobs: false });
+    const settings = config({ forceStopBackground: true });
+    await sweep(NOW, settings);
+
+    // Act
+    const outcome = await approve(settings);
+
+    // Assert: held exactly as when stopping is not allowed.
+    should(recorded.stoppedFor).deepEqual([]);
+    should(recorded.moves).deepEqual([]);
+    should((outcome as { refused: string }).refused).match(
+      /its background jobs are still running \(pid 4242 \(bun\)\), and the Warden may not stop them/,
+    );
+  });
+
+  it('should stop the jobs when the wiring says it can, with force-stop on', async () => {
+    // Arrange
+    const { recorded, sweep, approve } = subject({ jobs: () => [job], stopsJobs: true });
+    const settings = config({ forceStopBackground: true });
+    await sweep(NOW, settings);
+
+    // Act
+    const outcome = await approve(settings);
+
+    // Assert
+    should(outcome).equal('moved');
+    should(recorded.stoppedFor).deepEqual(['s1']);
   });
 
   it('should stop the ferret’s own jobs itself when force-stop is on, then move it WITHOUT forcing the safety check', async () => {

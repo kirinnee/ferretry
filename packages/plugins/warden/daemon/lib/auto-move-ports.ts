@@ -41,6 +41,12 @@ export interface WardenAutoMovePorts {
   blockingJobs(sessionId: string): Promise<readonly AgentJob[]>;
   /** Stop the ferret's own jobs under its own pane, and nothing else. */
   stopJobs(sessionId: string): Promise<StoppedAgentJobs>;
+  /**
+   * Whether this wiring can stop the ferret's jobs at all; absent means it can. Answering `false` makes the owner's
+   * `forceStopBackground` inert: the move is held for the jobs exactly as when stopping is not allowed, and
+   * {@link stopJobs} is never called.
+   */
+  stopsJobs?(): boolean;
   /** Move the ferret — same session — to `agent`. `note` opens the turn it is handed. Throws when it did not move. */
   move(
     sessionId: string,

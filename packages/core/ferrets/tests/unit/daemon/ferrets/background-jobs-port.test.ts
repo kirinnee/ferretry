@@ -13,33 +13,31 @@ function bound() {
       asked.push(`blocking ${ferret}`);
       return [job];
     },
-    stop: async ferret => {
-      asked.push(`stop ${ferret}`);
-      return { stopped: [job], survivors: [] };
-    },
   };
   return { f, asked };
 }
 
-test('through the Warden’s port the agent’s jobs are read and stopped by the moves module', async () => {
+test('through the Warden’s port the agent’s jobs are read by the moves module', async () => {
   const { f, asked } = bound();
   const port = ferretsPort(f.service, 'warden');
   expect(await port.backgroundJobs!(f.id)).toEqual([job]);
-  expect(await port.stopBackgroundJobs!(f.id)).toEqual({ stopped: [job], survivors: [] });
-  expect(asked).toEqual([`blocking ${f.id}`, `stop ${f.id}`]);
+  expect(asked).toEqual([`blocking ${f.id}`]);
 });
 
-test('no other consumer reads or stops a ferret’s jobs, and nothing is asked of the moves', async () => {
+test('a forced stop of the agent’s jobs is not on the port: nothing here can stop a process', () => {
+  const { f } = bound();
+  expect('stopBackgroundJobs' in ferretsPort(f.service, 'warden')).toBe(false);
+});
+
+test('no other consumer reads a ferret’s jobs, and nothing is asked of the moves', async () => {
   const { f, asked } = bound();
   const port = ferretsPort(f.service, 'board');
   await expect(port.backgroundJobs!(f.id)).rejects.toMatchObject({ status: 403 });
-  await expect(port.stopBackgroundJobs!(f.id)).rejects.toMatchObject({ status: 403 });
   expect(asked).toEqual([]);
 });
 
-test('without the moves module the Warden’s read and stop answer plugin_unavailable, never an empty list', async () => {
+test('without the moves module the Warden’s read answers plugin_unavailable, never an empty list', async () => {
   const f = additivesFixture();
   const port = ferretsPort(f.service, 'warden');
-  for (const call of [() => port.backgroundJobs!(f.id), () => port.stopBackgroundJobs!(f.id)])
-    await expect(call()).rejects.toMatchObject({ status: 503, code: 'plugin_unavailable' });
+  await expect(port.backgroundJobs!(f.id)).rejects.toMatchObject({ status: 503, code: 'plugin_unavailable' });
 });

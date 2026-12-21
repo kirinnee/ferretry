@@ -119,3 +119,14 @@ function fnv1a(text: string): string {
   }
   return hash.toString(16).padStart(8, '0');
 }
+
+/**
+ * Why a report cannot say what the agent has running, or `undefined` when it can: a blind spot — a pane the runner could
+ * not identify, a process table that could not be read, a footer that could not be read, a session that reports work
+ * nothing in its pane accounts for — means "could not look", and an unreadable pane lists NO processes, which is not
+ * the same as listing none. A pane PROVED gone has no blind spot and is genuinely empty. Anyone who would act on the
+ * jobs of a report (hold a move for them, stop them) asks this first.
+ */
+export function unobservedJobsReason(report: InflightReport): string | undefined {
+  return report.blindSpots.length === 0 ? undefined : report.blindSpots.join('; ');
+}

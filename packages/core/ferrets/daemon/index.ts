@@ -930,10 +930,9 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         ...(options.movedBy === undefined ? {} : { movedBy: options.movedBy }),
         origin: options.origin,
       }),
-    // The agent's own background jobs and their stop: the moves module's, for the Warden's port alone.
+    // The agent's own background jobs, read from the moves module: for the Warden's port alone. Forced stop is a declared GAP.
     agentJobs: {
       blocking: async ferret => await lateOf(late.moves, 'moves').move.blockingJobs(ferret),
-      stop: async ferret => await lateOf(late.moves, 'moves').move.stopAgentJobs(ferret),
     },
     // What the pane is asking (`FerretsApi.prompt`, U4): the turn watch's record, masked again on the way out.
     promptState: async ferret => {

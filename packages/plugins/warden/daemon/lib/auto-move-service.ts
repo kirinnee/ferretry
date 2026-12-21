@@ -1189,7 +1189,8 @@ export class WardenAutoMoveService {
     }
     let stopped: readonly AgentJob[] = [];
     if (jobs.length > 0) {
-      if (!config.autoMove.forceStopBackground)
+      // A wiring that cannot stop jobs (`stopsJobs` false) is treated exactly as the owner not allowing it.
+      if (!config.autoMove.forceStopBackground || this.ports.stopsJobs?.() === false)
         return await heldCause(
           'jobs',
           `Not moved although ${because}: its background jobs are still running (${jobList(jobs)}), and the Warden may not stop them.`,

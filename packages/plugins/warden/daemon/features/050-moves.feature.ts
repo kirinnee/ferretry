@@ -125,10 +125,13 @@ function register({
       if (ferrets.backgroundJobs === undefined) throw new Error('Ferrets does not publish the background jobs');
       return await ferrets.backgroundJobs(sessionId as FerretId);
     },
-    // Only called once the owner turned on "stop background jobs" (the mover's own gate); Ferrets stops only those jobs.
-    stopJobs: async sessionId => {
-      if (ferrets.stopBackgroundJobs === undefined) throw new Error('Ferrets does not publish the background jobs');
-      return await ferrets.stopBackgroundJobs(sessionId as FerretId);
+    // GAP(warden): a forced stop of the agent's jobs needs a ferret-and-pane scoped signal adapter with a verified start
+    // identity, the force setting and the owner hold re-validated at the signal boundary, and affirmative background
+    // provenance for selection (PR 4135). Until then nothing stops a process: `stopsJobs` is false, so even with
+    // "stop background jobs" on the move is held for the jobs, named, and this is never called.
+    stopsJobs: () => false,
+    stopJobs: async () => {
+      throw new Error('Stopping a ferret\u2019s background jobs is not built (GAP(warden))');
     },
     move: async (sessionId, request) => {
       if (ferrets.move === undefined) throw new Error('Moving a ferret to another account is not available here.');

@@ -375,15 +375,8 @@ export interface LifecycleApi {
    * The Warden's alone (a refusal otherwise): the ferret's OWN background jobs — what its tool shell left running — that
    * keep a move from going ahead, read fresh from the move's own safety check. A job Ferretry keeps (`fy job`) rides the
    * move and is never listed. Empty when nothing of the agent's is in the way. Rejects when the pane cannot be read, so
-   * nothing is moved on a guess. Unbound (no moves module): absent.
+   * nothing is moved on a guess (a pane that could not be observed is a rejection, never an empty list; one PROVED gone is
+   * empty). Unbound (no moves module): absent. GAP: there is no forced stop of these jobs — see PR 4135.
    */
   backgroundJobs?(ferret: FerretId): Promise<readonly AgentJob[]>;
-  /**
-   * The Warden's alone: stops those jobs and nothing else under the pane (SIGTERM, then SIGKILL, only a process that is
-   * still the one that was seen), serialized with moves of the same ferret. `survivors` are the jobs still running after.
-   * The owner's `forceStopBackground` is the Warden's gate for calling it; this member does not decide that.
-   */
-  stopBackgroundJobs?(
-    ferret: FerretId,
-  ): Promise<{ readonly stopped: readonly AgentJob[]; readonly survivors: readonly AgentJob[] }>;
 }
