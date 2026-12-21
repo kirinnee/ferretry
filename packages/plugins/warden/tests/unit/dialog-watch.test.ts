@@ -1205,13 +1205,13 @@ describe('one wait is one Inbox item (the real Asks, Conversation’s ask beside
   const itemsOn = async (rig: Rig, ferret: string) => (await openOn(rig, ferret)).length;
   /** The watch over the real agenda; `state.fail` makes every read fail, `dialogs` is what the fleet shows, `forget` loses the memory. */
   const watchOver = (rig: Rig) => {
-    const state0 = { boardDown: false };
+    const state = { dialogs: [] as readonly WatchedDialog[], fail: false, boardDown: false };
     // A board search that fails (Conversation's ask cannot be read) while every read by key still works.
     const asks = new Proxy(rig.asks, {
       get: (target, property) => {
         if (property === 'find')
           return async (query: Parameters<AsksApiV2['find']>[0]) => {
-            if (state0.boardDown && query.in !== undefined) throw new Error('the board search is down');
+            if (state.boardDown && query.in !== undefined) throw new Error('the board search is down');
             return await target.find(query);
           };
         const value = Reflect.get(target, property) as unknown;
@@ -1219,7 +1219,6 @@ describe('one wait is one Inbox item (the real Asks, Conversation’s ask beside
       },
     }) as AsksApiV2;
     const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
-    const state = { dialogs: [] as readonly WatchedDialog[], fail: false, boardDown: false };
     const read = dialogWait(agenda);
     let memory: Record<string, readonly string[]> = {};
     const watch = new WardenDialogWatch({
@@ -1240,14 +1239,7 @@ describe('one wait is one Inbox item (the real Asks, Conversation’s ask beside
     });
     return {
       watch,
-      state: Object.assign(state, {
-        get boardDown() {
-          return state0.boardDown;
-        },
-        set boardDown(value: boolean) {
-          state0.boardDown = value;
-        },
-      }),
+      state,
       setMemory: (next: Record<string, readonly string[]>) => {
         memory = next;
       },
