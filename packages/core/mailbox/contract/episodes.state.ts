@@ -27,7 +27,8 @@ export const EpisodesFile = defineState({
   format: 1,
   schema: EpisodesDocumentSchema,
   mode: 0o600,
-  // MAX_EPISODE_CLAIMS claims of about 150 bytes each: the cap keeps the document under this.
-  maxBytes: 2 * 1024 * 1024,
+  // MAX_EPISODE_CLAIMS claims of at most about 300 bytes each (tests/unit/episodes.test.ts proves the full cap fits): the
+  // count cap, never this one, is what refuses a new claim.
+  maxBytes: 4 * 1024 * 1024,
   onDamaged: { narrower: 'a damaged episodes file refuses every Warden episode send; nothing else reads it' },
 });

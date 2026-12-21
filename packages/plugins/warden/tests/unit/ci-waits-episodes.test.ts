@@ -340,6 +340,25 @@ describe('one episode is told at most once, to anyone, by the Mailbox (4057 r6â€
     should(m.mailbox.committed.map(each => each.ferret)).eql(['boss']);
   });
 
+  it('r13: one pull request reached under two spellings of its repository is one episode: one notice', async () => {
+    const m = machine();
+    m.state.fleet = [
+      view('lead-a'),
+      view('lead-b'),
+      view('worker', 'lead-a', 'stopped'),
+      view('other', 'lead-b', 'stopped'),
+    ];
+    m.state.pulls = [
+      pull(7),
+      { ...pull(7, 'other'), repo: { owner: 'O', name: 'R' }, url: 'https://github.com/O/R/pull/7' },
+    ];
+
+    await m.look();
+
+    should(m.mailbox.committed).have.length(1);
+    should(m.mailbox.committed[0]?.episode).equal(ciEpisode(CONFLICT));
+  });
+
   it('a screen a person holds sends nothing and spends nothing: the next look tells the builder', async () => {
     const m = machine();
     m.state.held = true;

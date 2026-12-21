@@ -86,7 +86,8 @@ export const CI_MAX_PULLS = 30;
 
 const minutes = (ms: number): number => Math.max(1, Math.round(ms / 60_000));
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-const repoOf = (pull: CiPull): string => `${pull.repo.owner}/${pull.repo.name}`;
+/** A repository as an episode names it: GitHub's names ignore case, so one repository is one spelling (Board's `prIdentity`). */
+const repoOf = (pull: CiPull): string => `${pull.repo.owner}/${pull.repo.name}`.toLowerCase();
 
 /** A ferret that does a job by itself: the only holder whose pull request is watched. It may have ended: a lead hears of that. */
 const standing = (session: WardenSessionView | undefined): session is WardenSessionView =>

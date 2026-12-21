@@ -99,6 +99,23 @@ describe('the open pull requests the board links', () => {
     should(pulls?.pulls.map(each => each.number)).eql([7]);
   });
 
+  it('should read one pull request linked under two spellings of its repository once, in lower case (r13)', async () => {
+    const b = board([
+      {
+        cards: [
+          card('F1', [prLink(7, { url: 'https://github.com/O/R/pull/7', repo: 'O/R' })], { assignee: 'first' }),
+          card('F2', [prLink(7)], { assignee: 'second' }),
+        ],
+        nextCursor: null,
+      },
+    ]);
+
+    const pulls = await openPulls(b.api);
+
+    should(pulls?.pulls).have.length(1);
+    should(pulls?.pulls[0]).containDeep({ holder: 'first', repo: { owner: 'o', name: 'r' }, number: 7 });
+  });
+
   it('should read the next page, but only so many of them', async () => {
     const more = (n: number): TaskPage => ({ cards: [card(`F${n}`, [prLink(n)])], nextCursor: `c${n}` });
     const b = board([more(1), more(2), more(3), more(4), more(5)]);
