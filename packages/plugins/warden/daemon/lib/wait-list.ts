@@ -1,7 +1,13 @@
 import { leadOf } from './lead.ts';
 import type { WardenSessionView } from './types.ts';
 
-/** Board alone decides whether a dependency is open; Warden retains its original instant. */
+/**
+ * Board alone decides whether a dependency is open; Warden retains its original instant.
+ *
+ * DECLARED GAP (people case 4, a file freeze): Board records an external block as a reason and an instant only, and no
+ * freeze with an owner, so there is no freeze owner to tell and nothing here pretends to find one. A freeze that
+ * blocks a card as a card wait is told like any other wait on the card it waits for.
+ */
 export interface FerretWait {
   readonly key: string;
   readonly from: string;
@@ -63,7 +69,19 @@ export function waitLoops(waits: readonly FerretWait[]): readonly (readonly Ferr
   return groups;
 }
 
-/** Pure deadlines and loop routing. An absent live autonomous recipient means nobody is told. */
+/** One episode per ferret waited on: every open wait on it shares its steps, so it hears one message per step. */
+export const waitGroupKey = (to: string): string => JSON.stringify(['group', to]);
+
+const NUDGE_MS = 15 * 60_000;
+const LEAD_MS = 45 * 60_000;
+const TOP_MS = 60 * 60_000;
+
+/**
+ * Pure deadlines, batching and loop routing. An absent live autonomous recipient means nobody is told.
+ * Waits on one ferret are batched into ONE message per step: the ferret at 15 minutes, its nearest lead at 45 and, when a
+ * lead stands above that one, its top lead at 60. A wait that joins after a step was sent is named by the next step's
+ * message and not announced alone (declared gap: one message per lane, never one per wait).
+ */
 export function waitNotices(
   waits: readonly FerretWait[],
   sessions: readonly WardenSessionView[],
@@ -85,25 +103,51 @@ export function waitNotices(
   };
   const notices: WaitNotice[] = [];
   const words = (wait: FerretWait): string => `${wait.from} on &${wait.card} waits for ${wait.to} on &${wait.on}`;
-  for (const wait of waits.filter(sendable)) {
-    const target = fleet.get(wait.to)!;
-    const age = now - wait.since;
-    if (age >= 15 * 60_000 && target.config.mode === 'auto' && target.state.turnState === 'your-turn')
+  const open = waits.filter(sendable);
+  /** `recipient` is who hears it (`undefined`: nobody to tell, logged) or `null`: this step does not apply. */
+  const batch = (
+    step: 'nudge' | 'lead' | 'top',
+    minimum: number,
+    recipient: (to: string) => string | undefined | null,
+    close: (to: string) => string,
+  ): void => {
+    for (const to of [...new Set(open.map(wait => wait.to))]) {
+      const group = open.filter(wait => wait.to === to && now - wait.since >= minimum);
+      const target = recipient(to);
+      if (group.length === 0 || target === null) continue;
+      const lines = group.map(wait => `${words(wait)} (open ${Math.floor((now - wait.since) / 60_000)} minutes)`);
       notices.push({
-        key: wait.key,
-        step: 'nudge',
-        to: wait.to,
-        message: `Warden wait list: ${words(wait)} (open ${Math.floor(age / 60_000)} minutes). Please look at the wait.`,
+        key: waitGroupKey(to),
+        step,
+        to: target,
+        message: `Warden wait list: ${group.length} ${group.length === 1 ? 'wait' : 'waits'} on ${to}: ${lines.join('; ')}. ${close(to)}`,
       });
-    const lead = leads(wait.to, fleet)[0];
-    if (age >= 45 * 60_000)
-      notices.push({
-        key: wait.key,
-        step: 'lead',
-        to: lead,
-        message: `Warden wait list: ${words(wait)} (open ${Math.floor(age / 60_000)} minutes). You lead ${wait.to}; please look at the wait.`,
-      });
-  }
+    }
+  };
+  batch(
+    'nudge',
+    NUDGE_MS,
+    to => {
+      const target = fleet.get(to)!;
+      return target.config.mode === 'auto' && target.state.turnState === 'your-turn' ? to : null;
+    },
+    () => 'Please look at the waits.',
+  );
+  batch(
+    'lead',
+    LEAD_MS,
+    to => leads(to, fleet)[0],
+    to => `You lead ${to}; please look at the waits.`,
+  );
+  batch(
+    'top',
+    TOP_MS,
+    to => {
+      const chain = leads(to, fleet);
+      return chain.length > 1 ? chain.at(-1) : null;
+    },
+    to => `You are the top lead above ${to}; please look at the waits.`,
+  );
   // A loop is one episode over every open wait in it: it is told only while all of them can be, and under one key.
   for (const loop of waitLoops(waits).filter(members => members.every(sendable))) {
     const members = [...new Set(loop.map(wait => wait.from))].sort();

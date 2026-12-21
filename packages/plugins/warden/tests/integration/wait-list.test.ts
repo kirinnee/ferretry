@@ -178,6 +178,31 @@ describe('wait list in the armed Warden', () => {
     expect(await daemonNotices(w.asks)).toEqual([]);
     w.stop();
   });
+  it('batches four waits on one peer into one message to it and one to its lead, once across restart', async () => {
+    const w = subsystemWorld();
+    const lane = ['p1', 'p2', 'p3', 'p4'];
+    for (const id of lane)
+      w.ferrets.add({
+        id: ferretId(id),
+        mode: 'auto',
+        state: 'idle',
+        stateAt: SINCE as never,
+        parent: ferretId('top'),
+      });
+    const cards = lane.map((id, index) => card(`F${index + 10}`, id));
+    w.board.cardWaits = async () => cards.map(each => ({ card: each, target: card('F2', 'b') }));
+    await w.tick();
+    w.restart();
+    await w.tick();
+    for (const id of ['b', 'top']) {
+      const told = await w.sent(id);
+      expect(told).toHaveLength(1);
+      for (const each of lane) expect(JSON.stringify(told)).toContain(`${each} on &F`);
+    }
+    for (const id of lane) expect(await w.sent(id)).toEqual([]);
+    expect(await daemonNotices(w.asks)).toEqual([]);
+    w.stop();
+  });
   it('tells the shared lead about a ferret loop even though Board forbids card loops', async () => {
     const w = subsystemWorld();
     const first = card();

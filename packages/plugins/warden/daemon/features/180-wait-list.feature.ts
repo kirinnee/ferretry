@@ -8,7 +8,7 @@ import { WardenWaitList } from '../lib/wait-list-service.ts';
 import { scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
-/** People cases 1 and 5: passive Mailbox receipts only; never a remedy or an owner notice. */
+/** People cases 1, 3 and 5: passive Mailbox receipts only (one message per ferret waited on); never a remedy or an owner notice. */
 export default {
   id: 'wait-list',
   register: ({ host, kernel, fleetNow, boundedHold, ladderHeld, currentConfig, conversation, nowMs }) => {

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { waitLoops, waitNotices, type FerretWait } from './wait-list.ts';
+import { waitGroupKey, waitLoops, waitNotices, type FerretWait } from './wait-list.ts';
 import type { WardenSessionView } from './types.ts';
 
 /** Each episode has a durable token, pending step recipients, and confirmed step receipts. */
@@ -45,7 +45,7 @@ export class WardenWaitList {
     const memory = MemorySchema.parse(raw);
     // Deadlines or holds do not close an episode: only the disappearance of its open wait does.
     const keys = new Set([
-      ...snapshot.waits.map(wait => wait.key),
+      ...snapshot.waits.map(wait => waitGroupKey(wait.to)),
       ...waitLoops(snapshot.waits).map(loop => JSON.stringify(['cycle', loop.map(wait => wait.key).sort()])),
     ]);
     let current = Object.fromEntries(Object.entries(memory).filter(([key]) => keys.has(key)));

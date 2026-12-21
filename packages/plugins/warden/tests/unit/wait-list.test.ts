@@ -375,3 +375,158 @@ describe('durable wait episodes', () => {
     expect(w.sent).toHaveLength(2);
   });
 });
+
+describe('waits on one ferret are one message per step (people case 3, #peer)', () => {
+  const lane = ['p1', 'p2', 'p3', 'p4'].map(id => ferret(id, 'top'));
+  const waits = lane.map(
+    ({ config }, index): FerretWait => ({
+      key: `w${index}`,
+      from: config.id,
+      to: 'b',
+      card: `F${index}`,
+      on: 'F9',
+      since: 0,
+    }),
+  );
+  const fleet = [...lane, b, top];
+
+  it('batches four waits on one peer into ONE message to it, ONE to its lead', () => {
+    const notices = waitNotices(waits, fleet, 45 * 60_000);
+    expect(notices.map(notice => [notice.step, notice.to])).toEqual([
+      ['nudge', 'b'],
+      ['lead', 'top'],
+    ]);
+    for (const notice of notices) {
+      expect(notice.key).toBe(JSON.stringify(['group', 'b']));
+      for (const { config } of lane) expect(notice.message).toContain(`${config.id} on &F`);
+      expect(notice.message).toContain('4 waits on b');
+    }
+  });
+  it('batches per target: two peers are two messages, one each', () => {
+    const other = ferret('c', 'top');
+    const split = [waits[0]!, waits[1]!, { ...waits[2]!, to: 'c' }];
+    const notices = waitNotices(split, [...fleet, other], 15 * 60_000);
+    expect(notices.map(notice => [notice.step, notice.to])).toEqual([
+      ['nudge', 'b'],
+      ['nudge', 'c'],
+    ]);
+    expect(notices[0]!.message).toContain('2 waits on b');
+    expect(notices[1]!.message).toContain('1 wait on c');
+  });
+  it('names only the waits that are due, and nothing before fifteen minutes', () => {
+    const young = [waits[0]!, { ...waits[1]!, since: 10 * 60_000 }];
+    expect(waitNotices(young, fleet, 14 * 60_000 + 59_999)).toEqual([]);
+    const notices = waitNotices(young, fleet, 15 * 60_000);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]!.message).toContain('1 wait on b');
+    expect(notices[0]!.message).not.toContain('p2');
+  });
+  it('tells the top lead once after one hour, and only when a lead stands above the nearest one', () => {
+    const chain = [...lane, ferret('b', 'mid'), ferret('mid', 'top'), top];
+    expect(waitNotices(waits, chain, 3_599_999).map(notice => [notice.step, notice.to])).toEqual([
+      ['nudge', 'b'],
+      ['lead', 'mid'],
+    ]);
+    const hour = waitNotices(waits, chain, 3_600_000);
+    expect(hour.map(notice => [notice.step, notice.to])).toEqual([
+      ['nudge', 'b'],
+      ['lead', 'mid'],
+      ['top', 'top'],
+    ]);
+    expect(hour[2]!.message).toContain('top lead above b');
+    // One level of lead: the lead was already told at 45 minutes, so nobody is told twice.
+    expect(waitNotices(waits, fleet, 3_600_000).map(notice => notice.step)).toEqual(['nudge', 'lead']);
+    // No lead above a lone lead, no live lead, an interactive top: nothing is said, and nobody is invented.
+    for (const stale of [
+      [...lane, ferret('b', 'mid'), ferret('mid')],
+      [
+        ...lane,
+        ferret('b', 'mid'),
+        { ...ferret('mid', 'top'), hasLiveMonitor: false },
+        { ...top, hasLiveMonitor: false },
+      ],
+      [
+        ...lane,
+        ferret('b', 'mid'),
+        ferret('mid', 'top'),
+        { ...top, config: { ...top.config, mode: 'interactive' as const } },
+      ],
+    ])
+      expect(waitNotices(waits, stale, 3_600_000).filter(notice => notice.step === 'top')).toEqual([]);
+  });
+});
+
+describe('the batch is one durable episode', () => {
+  const lane = ['p1', 'p2', 'p3', 'p4'].map(id => ferret(id, 'top'));
+  const waits = lane.map(
+    ({ config }, index): FerretWait => ({
+      key: `w${index}`,
+      from: config.id,
+      to: 'b',
+      card: `F${index}`,
+      on: 'F9',
+      since: 0,
+    }),
+  );
+  const batchWorld = () => {
+    const w = world();
+    w.set({ waits, fleet: [...lane, b, top] });
+    return w;
+  };
+
+  it('sends four waits on one peer as one nudge and one lead notice, once across sweeps', async () => {
+    const w = batchWorld();
+    await w.look();
+    await w.look();
+    expect(w.sent.map(send => [send.to, send.id])).toEqual([
+      ['b', 'warden-wait-token-1-nudge'],
+      ['top', 'warden-wait-token-1-lead'],
+    ]);
+    expect(w.sent[0]!.message).toContain('4 waits on b');
+  });
+  it('keeps the episode while any wait on the peer is open and starts a new one when all have closed', async () => {
+    const w = batchWorld();
+    await w.look();
+    w.set({ waits: waits.slice(0, 1), fleet: [...lane, b, top] });
+    await w.look();
+    expect(Object.keys(w.memory())).toEqual([JSON.stringify(['group', 'b'])]);
+    expect(w.sent).toHaveLength(2);
+    w.set({ waits: [], fleet: [...lane, b, top] });
+    await w.look();
+    expect(w.memory()).toEqual({});
+    w.set({ waits, fleet: [...lane, b, top] });
+    await w.look();
+    expect(w.sent.map(send => send.id)).toEqual([
+      'warden-wait-token-1-nudge',
+      'warden-wait-token-1-lead',
+      'warden-wait-token-2-nudge',
+      'warden-wait-token-2-lead',
+    ]);
+  });
+  it('does not announce a wait that joins after the batch went out, alone', async () => {
+    const w = batchWorld();
+    await w.look();
+    const late = { ...waits[0]!, key: 'late', from: 'p5', card: 'F5' };
+    w.set({ waits: [...waits, late], fleet: [...lane, ferret('p5', 'top'), b, top] });
+    await w.look();
+    expect(w.sent).toHaveLength(2);
+  });
+  it('tells the top lead exactly once, in one message, however many sweeps pass', async () => {
+    const w = batchWorld();
+    w.ports.nowMs = () => 3_600_000;
+    w.set({ waits, fleet: [...lane, ferret('b', 'mid'), ferret('mid', 'top'), top] });
+    await w.look();
+    await w.look();
+    expect(w.sent.map(send => [send.to, send.id.replace(/token-\d+/u, 'token')])).toEqual([
+      ['b', 'warden-wait-token-nudge'],
+      ['mid', 'warden-wait-token-lead'],
+      ['top', 'warden-wait-token-top'],
+    ]);
+  });
+  it('stays quiet while the peer is held by a person', async () => {
+    const w = batchWorld();
+    w.ports.held = async id => (id === 'b' ? 'a person holds it' : undefined);
+    await w.look();
+    expect(w.sent.map(send => send.to)).toEqual(['top']);
+  });
+});
