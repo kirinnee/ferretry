@@ -56,25 +56,21 @@ export interface StrayLoginPorts {
 }
 type Rows = Map<string, string>;
 
-/** Only a known later sign-in supersedes an episode. A first unknown reading adopts the first known counter. */
-function episodeKey(rows: Rows, signal: StraySignal): string {
+/** Unknown readings never create or move an episode. Only a confirmed later sign-in can supersede one. */
+function episodeKey(rows: Rows, signal: StraySignal & { readonly signIn: number }): string {
   const prefix = `${signal.ferret}|${signal.login}|`;
   const old = [...rows.keys()].find(key => key.startsWith(prefix));
-  if (signal.signIn === undefined) return old ?? `${prefix}unknown`;
   const key = `${prefix}${String(signal.signIn)}`;
   if (old !== undefined) {
     const counter = old.slice(prefix.length);
-    if (counter !== 'unknown' && Number(counter) >= signal.signIn) return old;
-    const phase = rows.get(old) ?? 'done';
-    if (counter === 'unknown') {
-      rows.delete(old);
-      rows.set(key, phase);
-    }
+    if (Number(counter) >= signal.signIn) return old;
   }
   return key;
 }
 const sameEpisode = (target: StrayTarget, login: string, counter: string): boolean =>
-  target.login === login && (target.signIn === undefined || String(target.signIn) === counter);
+  target.login === login && knownCounter(target.signIn) && String(target.signIn) === counter;
+const knownCounter = (counter: number | undefined): counter is number =>
+  counter !== undefined && Number.isSafeInteger(counter) && counter >= 0;
 
 export class WardenStrayLogins {
   private whys: ReadonlyMap<string, StrayWhy> = new Map();
@@ -120,9 +116,11 @@ export class WardenStrayLogins {
   }
   /** Read enablement after the target lookup, and load last, so a gate change during that read prevents the effect. */
   private async target(ferret: string, nudge = false): Promise<StrayTarget | undefined> {
-    const target = await this.ports.current(ferret);
-    const allowed = await this.ports.allowed();
-    return !allowed.enabled || (nudge && !allowed.mayNudge) || this.ports.paused() ? undefined : target;
+    const target = await this.ports.current(ferret).catch(() => undefined);
+    const allowed = await this.ports.allowed().catch(() => undefined);
+    return allowed?.enabled !== true || (nudge && !allowed.mayNudge) || this.ports.paused() !== false
+      ? undefined
+      : target;
   }
   /** A counter learned only after persistence must wait for a new, correctly keyed attempt. */
   private async ready(key: string, nudge = false): Promise<boolean> {
@@ -130,11 +128,21 @@ export class WardenStrayLogins {
     const target = await this.target(ferret, nudge);
     return target !== undefined && sameEpisode(target, login, counter);
   }
-  private async boundedRenew(
+  /** One call-boundary gate. After its last read there is no await before invoking the renewer. */
+  private async gatedRenew(
     renew: (login: string, reporter: string) => Promise<string>,
-    login: string,
-    ferret: string,
-  ): Promise<string> {
+    key: string,
+  ): Promise<string | undefined> {
+    const [ferret = '', login = '', counter = ''] = key.split('|');
+    const target = await this.ports.current(ferret).catch(() => undefined);
+    const allowed = await this.ports.allowed().catch(() => undefined);
+    if (
+      target === undefined ||
+      !sameEpisode(target, login, counter) ||
+      allowed?.enabled !== true ||
+      this.ports.paused() !== false
+    )
+      return undefined;
     let cancel: (() => void) | undefined;
     const late = new Promise<string>(resolve => {
       cancel = this.ports.after(STRAY_RENEW_BOUND_MS, () => resolve('timed_out'));
@@ -157,36 +165,34 @@ export class WardenStrayLogins {
       if (
         target === undefined ||
         target.login !== signal.login ||
-        (signal.signIn !== undefined && target.signIn !== undefined && signal.signIn !== target.signIn)
+        !knownCounter(target.signIn) ||
+        (signal.signIn !== undefined && signal.signIn !== target.signIn)
       )
         continue;
       // Inventory can lack a counter that the fresh lookup already knows. Persist the counter we will actually renew.
-      const key = episodeKey(rows, { ...signal, ...(target.signIn === undefined ? {} : { signIn: target.signIn }) });
+      const key = episodeKey(rows, { ...signal, signIn: target.signIn });
       const prefix = `${signal.ferret}|${signal.login}|`;
       const older = [...rows].filter(([old]) => old !== key && old.startsWith(prefix));
       if (
         strayStep(rows.get(key)) !== 'renew' ||
-        rows.size - older.length >= STRAY_MAX_EPISODES ||
+        rows.size >= STRAY_MAX_EPISODES ||
         !sameEpisode(target, signal.login, key.split('|')[2] ?? '')
       )
         continue;
-      for (const [old] of older) rows.delete(old);
       rows.set(key, 'renewing');
       await this.save(rows);
-      // Persistence can wait too. A hold or target change while it waited must prevent the call.
-      if (!(await this.ready(key))) {
+      // Keep earlier deduplication until a known episode passes the gate and actually makes its attempt.
+      const outcome = await this.gatedRenew(renew, key);
+      if (outcome === undefined) {
         rows.delete(key);
-        for (const [old, phase] of older) rows.set(old, phase);
         await this.save(rows);
         continue;
       }
-      const outcome = await this.boundedRenew(renew, signal.login, signal.ferret);
+      for (const [old] of older) rows.delete(old);
       rows.set(key, strayPhaseOf(outcome));
       await this.save(rows);
       this.ports.record('warden.stray_login', { login: signal.login, ferret: signal.ferret, outcome });
     }
-    // Also persist an unknown episode adopting its known counter, without making a second call.
-    await this.save(rows);
   }
   private async tellOwed(rows: Rows): Promise<void> {
     const tell = this.ports.tell;

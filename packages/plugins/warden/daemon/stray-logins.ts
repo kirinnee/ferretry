@@ -23,14 +23,21 @@ interface TargetReads {
 export async function currentStrayTarget(deps: TargetReads, id: string): Promise<StrayTarget | undefined> {
   const logins = deps.logins();
   if (logins === undefined) return undefined;
-  const rows = (await logins.list()).logins as readonly FleetCredentialView[];
   const catalog = (await deps.runtimes()?.catalog()) ?? [];
   const ferret = await deps.ferrets.get(id as FerretId);
-  if (ferret === undefined || ferret.state === 'stopped') return undefined;
+  if (ferret?.id !== id || !['starting', 'working', 'idle'].includes(ferret.state)) return undefined;
+  const login = ferret.login ?? catalog.find(runtime => runtime.name === ferret.runtime)?.credential.id;
+  if (login === undefined) return undefined;
   const prompt = await deps.ferrets.prompt?.(id as FerretId).catch(() => undefined);
   const screen = WatchedDialogSchema.safeParse(prompt?.dialog);
   if (!screen.success || screen.data.kind !== 'login-ended') return undefined;
-  const login = ferret.login ?? catalog.find(runtime => runtime.name === ferret.runtime)?.credential.id;
+  // The prompt read can wait while the lifecycle, login or counter changes. Read facts again after it settles.
+  const rows = (await logins.list()).logins as readonly FleetCredentialView[];
+  const currentCatalog = (await deps.runtimes()?.catalog()) ?? [];
+  const current = await deps.ferrets.get(id as FerretId);
+  if (current?.id !== id || !['starting', 'working', 'idle'].includes(current.state)) return undefined;
+  const currentLogin = current.login ?? currentCatalog.find(runtime => runtime.name === current.runtime)?.credential.id;
+  if (currentLogin !== login) return undefined;
   const row = rows.find(candidate => candidate.id === login);
   return row === undefined
     ? undefined

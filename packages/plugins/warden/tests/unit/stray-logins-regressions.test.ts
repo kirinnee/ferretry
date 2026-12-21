@@ -137,18 +137,14 @@ describe('stray-login review regressions', () => {
     expect(w.memory()).toEqual({ 'f1|work|4': ['owed'] });
   });
 
-  test('a counter learned only after persistence cannot spend an unknown episode on a later sign-in', async () => {
+  test('an unknown counter cannot stage or spend an attempt before a later known reading', async () => {
     const w = rig();
     w.state.signals = [{ ferret: 'f1', login: 'work' }];
     w.state.current.set('f1', w.state.signals[0] ?? failure());
-    const save = w.ports.memory.write;
-    w.ports.memory.write = async rows => {
-      await save(rows);
-      if (rows['f1|work|unknown']?.[0] === 'renewing') w.state.current.set('f1', failure());
-    };
     await w.catcher.look();
     expect(w.calls).toEqual([]);
     expect(w.memory()).toEqual({});
+    w.state.current.set('f1', failure());
     await w.catcher.look();
     expect(w.calls).toEqual(['work:f1']);
     expect(Object.keys(w.memory())).toEqual(['f1|work|3']);
@@ -296,12 +292,13 @@ describe('stray-login persistence and refusal boundaries', () => {
     await w.catcher.look();
     expect(w.sent).toEqual(['f1']);
   });
-  test('unknown counters adopt the first known counter and older readings never reopen it', async () => {
+  test('unknown counters defer without a key and older readings never reopen a known attempt', async () => {
     const w = rig();
     w.state.signals = [{ ferret: 'f1', login: 'work' }];
     w.state.current.set('f1', w.state.signals[0] ?? failure());
     await w.catcher.look();
-    expect(Object.keys(w.memory())).toEqual(['f1|work|unknown']);
+    expect(w.calls).toEqual([]);
+    expect(w.memory()).toEqual({});
     w.state.signals = [failure()];
     w.state.current.set('f1', failure());
     await new WardenStrayLogins(w.ports).look();
@@ -313,6 +310,7 @@ describe('stray-login persistence and refusal boundaries', () => {
   test('refuses at capacity rather than evicting live deduplication when inventory is unknown', async () => {
     const w = rig();
     const rows = Object.fromEntries(Array.from({ length: 4096 }, (_, n) => [`f1|old${n}|1`, ['done']]));
+    await w.ports.memory.write(rows);
     w.ports.memory.read = async () => rows;
     w.ports.knownLogins = async () => undefined;
     await w.catcher.look();
