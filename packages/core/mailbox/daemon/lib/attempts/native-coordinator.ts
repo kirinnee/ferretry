@@ -499,7 +499,15 @@ export class NativeCoordinator implements TailRouting {
       if (row.owner !== 'tail' || !open(row) || (await graph.store.get(row.sendId)) !== undefined) continue;
       const channel = await this.admit(ferret, row, graph.view, graph.port);
       if (channel === undefined) await graph.ownership.returnMissing(row.sendId);
-      else await this.sendEntry(graph, row, channel);
+      else {
+        const full = graph.store.refusal?.(Buffer.byteLength(JSON.stringify(row), 'utf8'));
+        if (full !== undefined) {
+          // A concurrent send can fill the store after offer's preflight. Keep this row held, but recover older work.
+          this.deps.warn(full);
+          continue;
+        }
+        await this.sendEntry(graph, row, channel);
+      }
       await this.deps.clock.sleep(milliseconds(0));
     }
   }

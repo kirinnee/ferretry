@@ -8,9 +8,14 @@ import { wordKey } from '../../../daemon/lib/attempts/words.ts';
 import { isFinished, type SendEntry } from '../../../daemon/lib/attempts/rules.ts';
 import { MemoryStore, rig, flush } from './support.ts';
 
+const FULL_SENTENCE = 'invented attempt store is full; wait for unanswered messages';
+
 class Store extends MemoryStore {
+  full = false;
+  refusal = () => (this.full ? FULL_SENTENCE : undefined);
   changed = () => {};
   override async put(entry: SendEntry): Promise<void> {
+    if (this.full && !this.entries.has(entry.sendId)) throw new Error(FULL_SENTENCE);
     await super.put(isFinished(entry) ? { ...entry, projectionPending: true } : entry);
     this.changed();
   }
@@ -196,6 +201,39 @@ test('a remote ferret cannot enter ordinary Mailbox acceptance or resume a local
     await flush();
     expect(w.resumed).toEqual([]);
     expect(w.rows[0]?.untyped).toBe(true);
+  } finally {
+    c.dispose();
+  }
+});
+
+test('a capacity race holds its missing row without blocking older link-cycle recovery', async () => {
+  const w = world();
+  const c = w.create();
+  try {
+    await c.offer(w.id, w.row('invented-handed'));
+    w.linked(false);
+    c.changed(w.id);
+    await w.clock.advance(0);
+    await flush();
+    w.linked(true);
+    const put = w.store.put.bind(w.store);
+    w.store.put = async entry => {
+      if (entry.sendId === 'invented-full') w.store.full = true;
+      await put(entry);
+    };
+    expect(await c.offer(w.id, w.row('invented-full'))).toMatchObject({ disposition: 'queued' });
+    expect(await w.store.get('invented-full')).toBeUndefined();
+    await w.clock.advance(1000);
+    await flush();
+    expect((await w.store.get('invented-handed'))?.attempts.at(-1)?.phase).toBe('unconfirmed');
+    expect(w.warns).toContain(FULL_SENTENCE);
+    expect(w.rows.find(row => row.sendId === 'invented-full')?.owner).toBe('tail');
+    expect(w.requests).toHaveLength(1);
+    w.store.put = put;
+    w.store.full = false;
+    await w.clock.advance(1000);
+    await flush();
+    expect(w.requests.map(request => request.sendId)).toEqual(['invented-handed', 'invented-full']);
   } finally {
     c.dispose();
   }

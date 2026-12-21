@@ -5,6 +5,59 @@ import { flush, MemoryStore, rig, send } from './support.ts';
 const EIGHT_HOURS = 8 * 60 * 60 * 1000;
 const phaseOf = (store: MemoryStore, sendId: string) => store.entries.get(sendId)?.attempts.at(-1)?.phase;
 
+/** An append can commit before its following compaction fails. */
+class FailOnceAfterUnknown extends MemoryStore {
+  failed = false;
+  override async put(entry: SendEntry): Promise<void> {
+    await super.put(entry);
+    if (!this.failed && entry.attempts.at(-1)?.phase === 'unknown') {
+      this.failed = true;
+      throw new Error('invented compaction failure after the unknown append');
+    }
+  }
+}
+
+test('deadline recovery retries a committed unknown append after its compaction fails', async () => {
+  const store = new FailOnceAfterUnknown();
+  const r = rig({}, store);
+  try {
+    await send(r, 'invented-send', ['typed']);
+    await r.clock.advance(61_000);
+    await flush();
+    expect(store.failed).toBe(true);
+    expect(phaseOf(store, 'invented-send')).toBe('unknown');
+    for (let i = 0; i < 20; i += 1) {
+      await r.clock.advance(60_000);
+      await flush();
+    }
+    await r.clock.advance(EIGHT_HOURS);
+    await flush();
+    expect(phaseOf(store, 'invented-send')).toBe('unconfirmed');
+    expect(r.port.requests).toHaveLength(1);
+  } finally {
+    r.ledger.dispose();
+  }
+});
+
+test('link-cycle recovery retries a committed unknown append before the settlement deadline', async () => {
+  const store = new FailOnceAfterUnknown();
+  const r = rig({}, store);
+  try {
+    await send(r, 'invented-send', ['typed']);
+    r.open = false;
+    await r.ledger.release();
+    r.open = true;
+    await expect(r.ledger.release()).rejects.toThrow('invented compaction failure');
+    expect(store.failed).toBe(true);
+    expect(phaseOf(store, 'invented-send')).toBe('unknown');
+    await r.ledger.release();
+    expect(phaseOf(store, 'invented-send')).toBe('unconfirmed');
+    expect(r.port.requests).toHaveLength(1);
+  } finally {
+    r.ledger.dispose();
+  }
+});
+
 test('a handed send whose settlement is lost is recovered at its deadline, never retried blind', async () => {
   const r = rig();
   await send(r, 'invented-send', ['typed']);

@@ -261,8 +261,8 @@ export class AttemptLedger {
       // A host link that went away and came back cannot be trusted to still owe a settlement: recover like a restart.
       const open = this.deps.gate?.open() !== false;
       const cycled = open && this.gateWasDown;
-      this.gateWasDown = !open;
       if (cycled) await this.eachPending(entry => this.recoverHanded(entry));
+      this.gateWasDown = !open;
       await this.eachPending(async entry => {
         if (lastAttempt(entry)?.phase === 'prepared') await this.hand(entry);
       });
@@ -272,6 +272,8 @@ export class AttemptLedger {
   /** The same recovery an explicit `recover()` gives a handed attempt. A settlement that came meanwhile is left alone. */
   private async recoverHanded(entry: SendEntry): Promise<void> {
     const last = lastAttempt(entry);
+    // An unknown append may have committed before its compaction failed; finish that recovery on retry.
+    if (last?.phase === 'unknown') return await this.unknown(entry);
     if (last?.phase !== 'handed') return;
     await this.unknown(await this.move(entry, last.n, 'unknown', { reason: NO_SETTLEMENT }));
   }
