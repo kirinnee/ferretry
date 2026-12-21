@@ -105,7 +105,7 @@ describe('a remote check that carries a held sign-in', () => {
     const asked: { secret: string; placement: unknown; method: string }[] = [];
     const stub = {
       spawn: {},
-      clock: {},
+      clock: { sleep: async () => undefined },
       fetch: {
         request: async (url: string) => {
           plain.push(url);
@@ -138,7 +138,11 @@ describe('a remote check that carries a held sign-in', () => {
   });
 
   test('says in words, and sends nothing, when the Vault refuses to present the sign-in', async () => {
-    const stub = { spawn: {}, clock: {}, fetch: { request: async () => new Response('') } } as unknown as ProbePorts;
+    const stub = {
+      spawn: {},
+      clock: { sleep: async () => undefined },
+      fetch: { request: async () => new Response('') },
+    } as unknown as ProbePorts;
     const probe = new TransportMcpProbe(stub, {
       childEnvironment: async () => ok(HANDLE),
       fetchMinted: async () => ({ kind: 'refused' }),
@@ -151,7 +155,11 @@ describe('a remote check that carries a held sign-in', () => {
   });
 
   test('refuses to send a held sign-in at all when the Vault offers no way to present it', async () => {
-    const stub = { spawn: {}, clock: {}, fetch: { request: async () => new Response('') } } as unknown as ProbePorts;
+    const stub = {
+      spawn: {},
+      clock: { sleep: async () => undefined },
+      fetch: { request: async () => new Response('') },
+    } as unknown as ProbePorts;
     const probe = new TransportMcpProbe(stub, { childEnvironment: async () => ok(HANDLE) });
 
     const failure = await probe.probe(remote, AbortSignal.timeout(2000)).catch((e: unknown) => e);
@@ -171,7 +179,11 @@ describe('a remote check that carries a held sign-in', () => {
         },
       }),
     });
-    const stub = { spawn: {}, clock: {}, fetch: { request: async () => new Response('') } } as unknown as ProbePorts;
+    const stub = {
+      spawn: {},
+      clock: { sleep: async () => undefined },
+      fetch: { request: async () => new Response('') },
+    } as unknown as ProbePorts;
     const probe = new TransportMcpProbe(stub, {
       childEnvironment: async () => ok(HANDLE),
       fetchMinted: async (_secret, request) => {
@@ -192,7 +204,11 @@ describe('a remote check that carries a held sign-in', () => {
   });
 
   test('says in words that it could not check an answer the Vault kept back', async () => {
-    const stub = { spawn: {}, clock: {}, fetch: { request: async () => new Response('') } } as unknown as ProbePorts;
+    const stub = {
+      spawn: {},
+      clock: { sleep: async () => undefined },
+      fetch: { request: async () => new Response('') },
+    } as unknown as ProbePorts;
     const probe = new TransportMcpProbe(stub, {
       childEnvironment: async () => ok(HANDLE),
       fetchMinted: async () =>
@@ -213,7 +229,11 @@ describe('a remote check that carries a held sign-in, when the exchange goes wro
     headers: {},
     credential: { secret: 'MCP_X_0123456789ABCDEF_ACCESS', header: 'Authorization', scheme: 'Bearer' },
   } as Parameters<TransportMcpProbe['probe']>[0];
-  const stub = { spawn: {}, clock: {}, fetch: { request: async () => new Response('') } } as unknown as ProbePorts;
+  const stub = {
+    spawn: {},
+    clock: { sleep: async () => undefined },
+    fetch: { request: async () => new Response('') },
+  } as unknown as ProbePorts;
   const probing = (fetchMinted: NonNullable<ConstructorParameters<typeof TransportMcpProbe>[1]>['fetchMinted']) =>
     new TransportMcpProbe(stub, { childEnvironment: async () => ok(HANDLE), fetchMinted });
   const failureOf = async (probe: TransportMcpProbe): Promise<McpProbeFailure> => {
