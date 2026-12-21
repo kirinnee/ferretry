@@ -254,7 +254,7 @@ describe('signal done tells `ferret.done` once per launch', () => {
     const id = await started(h);
     expect((await say(h, id, { kind: 'done', message: 'built and tested' }, id)).status).toBe(200);
     await settle();
-    expect(heard).toEqual([{ ferret: id, message: 'built and tested' }]);
+    expect(heard).toEqual([{ ferret: ferretId(id), message: 'built and tested' }]);
     await h.stop();
   });
 
@@ -269,7 +269,7 @@ describe('signal done tells `ferret.done` once per launch', () => {
     expect(heard).toEqual([]);
     await say(h, id, { kind: 'done' }, id);
     await settle();
-    expect(heard).toEqual([{ ferret: id }]);
+    expect(heard).toEqual([{ ferret: ferretId(id) }]);
     await h.stop();
   });
 
@@ -280,7 +280,7 @@ describe('signal done tells `ferret.done` once per launch', () => {
     expect((await say(h, id, { kind: 'done', message: 'shipped' }, id)).status).toBe(200);
     expect((await say(h, id, { kind: 'done', message: 'shipped again' }, id)).status).toBe(200);
     await settle();
-    expect(heard).toEqual([{ ferret: id, message: 'shipped' }]);
+    expect(heard).toEqual([{ ferret: ferretId(id), message: 'shipped' }]);
     expect(history(h, id).filter(event => event.type === 'session.completed')).toHaveLength(1);
     expect(await h.provided(FerretsPort).summary(ferretId(id))).toBe('shipped\n');
     await h.stop();
@@ -296,7 +296,7 @@ describe('signal done tells `ferret.done` once per launch', () => {
     ]);
     expect(answers.map(answer => answer.status)).toEqual([200, 200]);
     await settle();
-    expect(heard).toEqual([{ ferret: id, message: 'built' }]);
+    expect(heard).toEqual([{ ferret: ferretId(id), message: 'built' }]);
     expect(history(h, id).filter(event => event.type === 'session.completed')).toHaveLength(1);
     await h.stop();
   });
@@ -311,8 +311,8 @@ describe('signal done tells `ferret.done` once per launch', () => {
     expect((await say(h, id, { kind: 'done', message: 'second' }, id)).status).toBe(200);
     await settle();
     expect(heard).toEqual([
-      { ferret: id, message: 'first' },
-      { ferret: id, message: 'second' },
+      { ferret: ferretId(id), message: 'first' },
+      { ferret: ferretId(id), message: 'second' },
     ]);
     await h.stop();
   });
