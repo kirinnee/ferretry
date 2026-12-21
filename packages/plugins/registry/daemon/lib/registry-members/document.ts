@@ -69,6 +69,8 @@ const StoredMemberSchema = z.strictObject({
   label: RegistryMemberLabelSchema,
   registryIds,
   createdAt: InstantSchema,
+  /** The sharing code this identity was made by (sharing mode); absent for a person the owner invited by name. */
+  viaShareId: RegistryShareIdSchema.optional(),
   keys: z.array(StoredMemberKeySchema).max(REGISTRY_MAX_KEYS_PER_MEMBER),
 });
 export type StoredMember = z.infer<typeof StoredMemberSchema>;
@@ -116,14 +118,19 @@ const StoredShareSchema = z.strictObject({
   shareId: RegistryShareIdSchema,
   /** Lowercase hex of the SHA-256 of the code's text. The code itself is never written anywhere. */
   codeSha256: z.string().regex(/^[0-9a-f]{64}$/u, 'a SHA-256 in lowercase hex'),
+  /**
+   * The person this share is for. For a SHARING code (`uses.kind === 'multi'`) it is only the code's own id in the form
+   * of a member id: no member ever has it, and every exchange makes a member of its own.
+   */
   memberId: RegistryMemberIdSchema,
-  /** The member's name at mint, for a share whose member does not exist yet or has since gone. */
+  /** The member's name at mint, for a share whose member does not exist yet or has since gone; a sharing code's own name. */
   memberLabel: RegistryMemberLabelSchema,
   /** `new`: the first join creates the member this share names. `existing`: the member was there at mint. */
   memberKind: z.enum(['new', 'existing']),
   registryIds,
   createdAt: InstantSchema,
-  expiresAt: InstantSchema,
+  /** Absent for a code with no time limit; it then has a cap on exchanges (or a single use). */
+  expiresAt: InstantSchema.optional(),
   uses: RegistryShareUsesSchema,
   /** How many uses are spent. A single-use share has 0 or 1. */
   used: z.number().int().min(0).max(1_000),

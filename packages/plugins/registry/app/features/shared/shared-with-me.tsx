@@ -57,11 +57,13 @@ import {
   type InstalledFromPublisher,
   type InstalledItem,
   itemNames,
+  registryCopies,
   useInstalledFromPublisher,
 } from './shared-installs.ts';
 import { InstalledControls } from './store-row-actions.tsx';
 import { PublisherPulls } from './publisher-pulls.tsx';
 import { useReportedWithdrawals } from './use-reported-withdrawals.ts';
+import { EndedAccessInstalls } from './ended-access-installs.tsx';
 import { WithdrawnInstalled } from './withdrawn-installed.tsx';
 import { offeredText } from './store-row-model.ts';
 import { Fingerprint, SharedPage } from './shared-parts.tsx';
@@ -448,7 +450,16 @@ function CardBody({
         </p>
       );
     case 'refused':
-      return <AccessRefused label={label} level={3} onTryAgain={onTryAgain} onForget={onForget} />;
+      return (
+        <>
+          <AccessRefused label={label} level={3} onTryAgain={onTryAgain} onForget={onForget} />
+          <EndedAccessInstalls
+            copies={registryCopies(installed.all)}
+            {...(installHost === undefined ? {} : { installHost })}
+            onRemoved={installed.refresh}
+          />
+        </>
+      );
     case 'locked':
       return (
         <div className="flex min-w-0 flex-col items-start gap-xs" data-shared-locked="">

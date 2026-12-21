@@ -12,6 +12,7 @@ export function memberView(member: StoredMember): RegistryMemberView {
     label: member.label,
     registryIds: [...member.registryIds],
     createdAt: member.createdAt,
+    ...(member.viaShareId === undefined ? {} : { viaShareId: member.viaShareId }),
     keys: member.keys.map(key => ({
       keyId: key.keyId,
       clientName: key.clientName,
@@ -30,7 +31,7 @@ export function shareView(share: StoredShare, now: number): RegistryShareView {
     memberLabel: share.memberLabel,
     registryIds: [...share.registryIds],
     createdAt: share.createdAt,
-    expiresAt: share.expiresAt,
+    ...(share.expiresAt === undefined ? {} : { expiresAt: share.expiresAt }),
     uses: share.uses,
     state: shareState(share, now),
     ...(share.newPasskey === true ? { newPasskey: true } : {}),

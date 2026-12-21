@@ -264,7 +264,7 @@ export default implementCli(manifest, {
         }),
         'registry share': verb(
           1,
-          'registry share <registry>... (--member <name> | --to <person>) --expires 15m|1h|3h|8h|1d [--multi [--cap <count>]] [--large] [--yes]',
+          'registry share <registry>... (--member <name> | --to <person>) [--expires 15m|1h|3h|8h|1d|7d|30d] [--multi [--cap <count>]] [--large] [--yes]',
           async (args, invocation) => {
             await sharing.share(
               args,

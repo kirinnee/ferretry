@@ -8,11 +8,18 @@
 import type { SharesDocument } from './document.ts';
 import { shareState } from './admission.ts';
 
+/** When a share stopped mattering: its expiry, or, with no time limit, the last time anybody used it (else its making). */
+function lastWord(share: SharesDocument['shares'][number]): number {
+  if (share.expiresAt !== undefined) return Date.parse(share.expiresAt);
+  const last = share.usedBy.at(-1)?.at ?? share.createdAt;
+  return Date.parse(last);
+}
+
 export const SHARE_KEEP_MS = 30 * 24 * 60 * 60 * 1_000;
 
 export function pruneShares(document: SharesDocument, now: number): SharesDocument {
   const kept = document.shares.filter(
-    share => shareState(share, now) === 'live' || Date.parse(share.expiresAt) > now - SHARE_KEEP_MS,
+    share => shareState(share, now) === 'live' || lastWord(share) > now - SHARE_KEEP_MS,
   );
   return kept.length === document.shares.length ? document : { ...document, shares: kept };
 }

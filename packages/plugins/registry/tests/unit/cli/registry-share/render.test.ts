@@ -69,9 +69,23 @@ describe('rendering the shares list', () => {
       ]),
       registries,
     );
-    should(text).containEql('2 of 5 uses taken');
+    should(text).containEql('2 of 5 people so far');
     should(text).containEql(`  used by Firefox on a Mac (${KEY_ID}) at ${AT}`);
     should(text).containEql(`  used by Safari (${OTHER_KEY_ID}) at ${LATER}`);
+  });
+
+  it('should say a sharing link has no time limit or no limit on people, when it has none', () => {
+    const { expiresAt: _none, ...noTime } = shareView({ uses: { kind: 'multi', cap: 5 } });
+    const timeless = renderShareList(shareList([noTime]), registries);
+    should(timeless).containEql('live, no time limit');
+    should(timeless).not.containEql('live until');
+    const uncapped = renderShareList(
+      shareList([
+        shareView({ uses: { kind: 'multi' }, usedBy: [{ clientName: 'Safari', keyId: OTHER_KEY_ID, at: AT }] }),
+      ]),
+      registries,
+    );
+    should(uncapped).containEql('1 person so far, no limit on people');
   });
 
   it('should separate shares by a blank line and say no registries for an empty set', () => {
@@ -86,6 +100,11 @@ describe('rendering the shares list', () => {
 });
 
 describe('rendering the members list', () => {
+  it('should name the sharing link that made a person', () => {
+    const text = renderMemberList(memberList([memberView({ viaShareId: SHARE_ID })]), registries);
+    should(text).containEql(`  made by sharing link ${SHARE_ID}`);
+  });
+
   it('should say how to start when nobody has joined', () => {
     should(renderMemberList(memberList([]), registries)).equal(
       'Nobody has joined yet. Share a registry with: fy registry share <registry> --member <name> --expires 1h',
@@ -234,7 +253,7 @@ describe('rendering the mint screen', () => {
       binaryName: 'ferretry',
       mint: mintResponse({ uses: { kind: 'multi', cap: 20 } }),
     });
-    should(text).containEql('0 of 20 uses taken');
+    should(text).containEql('0 of 20 people so far');
     should(text).containEql(`\`ferretry registry unshare ${SHARE_ID}\``);
   });
 });

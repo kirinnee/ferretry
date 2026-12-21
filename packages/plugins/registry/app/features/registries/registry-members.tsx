@@ -38,9 +38,14 @@ import {
   MEMBERS_EMPTY,
   MEMBERS_NOTE,
   MEMBERS_TITLE,
-  multiShareOf,
-  multiSummary,
+  codeIdentitiesRemovedNote,
+  ENDING_KEEPS_NOTE,
+  identitiesLine,
+  identitiesOf,
+  madeByCode,
+  madeByLine,
   orderedShares,
+  removeCodeIdentitiesConfirm,
   personFacts,
   removeBrowserConfirm,
   revokeConfirm,
@@ -105,6 +110,8 @@ export function RegistryMembersPanel({
   const [failure, setFailure] = useState<OwnerRefusal | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [taken, setTaken] = useState<string | null>(null);
+  /** The sharing code whose identities are about to be removed, once the owner has asked. */
+  const [removingAll, setRemovingAll] = useState<string | null>(null);
   const reload = useCallback(() => setTick(previous => previous + 1), []);
 
   useEffect(() => {
@@ -137,6 +144,7 @@ export function RegistryMembersPanel({
     } finally {
       setBusy(false);
       setConfirm(null);
+      setRemovingAll(null);
     }
   };
 
@@ -263,9 +271,24 @@ export function RegistryMembersPanel({
                   <ShareRowView
                     key={share.shareId}
                     share={share}
+                    made={identitiesOf(share, members)}
                     nowMs={nowMs}
                     timeZone={timeZone}
                     busy={busy}
+                    removingAll={removingAll === share.shareId}
+                    onAskRemoveAll={() => setRemovingAll(share.shareId)}
+                    onCancelRemoveAll={() => setRemovingAll(null)}
+                    onRemoveAll={() =>
+                      void act(async () => {
+                        const client = await createClient(connection);
+                        let removed = 0;
+                        for (const person of identitiesOf(share, members)) {
+                          await revokeMember(client, person.memberId);
+                          removed += 1;
+                        }
+                        return codeIdentitiesRemovedNote(share.memberLabel, removed);
+                      })
+                    }
                     onEnd={() =>
                       void act(async () => {
                         await endShare(await createClient(connection), share.shareId);
@@ -352,7 +375,7 @@ function MemberCard({
   readonly onRemoveBrowser: (keyId: string) => void;
   readonly onTakeAway: (registryId: string) => void;
 }) {
-  const multi = multiShareOf(member, shares);
+  const code = madeByCode(member, shares);
   const mine = confirm !== null && confirm.memberId === member.memberId ? confirm : null;
   const readable = takeAwayChoices(member, registries);
   const browsers = (
@@ -449,19 +472,12 @@ function MemberCard({
           onCancel={onCancel}
         />
       )}
-      {multi === null ? null : (
-        <span className="break-words text-meta text-muted" data-members-multi="">
-          {multiSummary(multi, nowMs, timeZone)}
+      {member.viaShareId === undefined ? null : (
+        <span className="break-words text-meta text-muted" data-members-via="">
+          {madeByLine(code)}
         </span>
       )}
-      {multi === null ? (
-        browsers
-      ) : (
-        <details className="text-meta text-muted" data-members-browsers-folded="">
-          <summary className="cursor-pointer select-none">{member.keys.length} browsers</summary>
-          {browsers}
-        </details>
-      )}
+      {browsers}
       {mine?.kind === 'revoke' ? (
         <ConfirmBox
           words={revokeConfirm(member, liveShareCount(member, shares, nowMs))}
@@ -480,7 +496,7 @@ function MemberCard({
             onClick={() => onAsk({ kind: 'revoke', memberId: member.memberId })}
             data-members-revoke={member.label}
           >
-            {revokeLabel(member, multi !== null)}
+            {revokeLabel(member)}
           </Button>
         </div>
       )}
@@ -548,18 +564,30 @@ function RenameForm({
 
 function ShareRowView({
   share,
+  made,
   nowMs,
   timeZone,
   busy,
+  removingAll,
+  onAskRemoveAll,
+  onCancelRemoveAll,
+  onRemoveAll,
   onEnd,
 }: {
   readonly share: RegistryShareView;
+  /** The identities this code made: only a sharing code makes any. */
+  readonly made: readonly RegistryMemberView[];
   readonly nowMs: number;
   readonly timeZone: string | undefined;
   readonly busy: boolean;
+  readonly removingAll: boolean;
+  readonly onAskRemoveAll: () => void;
+  readonly onCancelRemoveAll: () => void;
+  readonly onRemoveAll: () => void;
   readonly onEnd: () => void;
 }) {
   const row = shareRow(share, nowMs, timeZone);
+  const sharing = share.uses.kind === 'multi';
   return (
     <li
       className="flex min-w-0 flex-col gap-0.5 border-b border-border py-1 last:border-b-0"
@@ -578,6 +606,37 @@ function ShareRowView({
           Used by {row.usedBy.join(', ')}
         </span>
       )}
+      {sharing ? (
+        <div className="flex min-w-0 flex-col gap-0.5" data-members-code-identities="">
+          <span className="break-words text-meta text-muted">
+            {identitiesLine(made.length)}
+            {made.length === 0 ? '' : `: ${made.map(person => person.label).join(', ')}`}
+          </span>
+          {row.canEnd ? <span className="break-words text-meta text-muted">{ENDING_KEEPS_NOTE}</span> : null}
+          {made.length === 0 ? null : removingAll ? (
+            <ConfirmBox
+              words={removeCodeIdentitiesConfirm(share, made.length)}
+              busy={busy}
+              onYes={onRemoveAll}
+              onCancel={onCancelRemoveAll}
+            />
+          ) : (
+            <div>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="kt-btn--flush-start text-err"
+                disabled={busy}
+                onClick={onAskRemoveAll}
+                data-members-remove-all=""
+              >
+                Remove all {made.length}…
+              </Button>
+            </div>
+          )}
+        </div>
+      ) : null}
     </li>
   );
 }

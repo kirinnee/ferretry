@@ -68,24 +68,43 @@ describe('minting a share', () => {
     uses: { kind: 'single' },
   } as const;
 
-  it('takes the five expiries the owner chose, and nothing else', () => {
-    expect([...REGISTRY_SHARE_EXPIRIES]).toEqual(['15m', '1h', '3h', '8h', '1d']);
+  it('takes the seven expiries the owner chose, and nothing else', () => {
+    expect([...REGISTRY_SHARE_EXPIRIES]).toEqual(['15m', '1h', '3h', '8h', '1d', '7d', '30d']);
     expect(REGISTRY_SHARE_EXPIRY_SECONDS['1d']).toBe(86_400);
+    expect(REGISTRY_SHARE_EXPIRY_SECONDS['7d']).toBe(7 * 86_400);
+    expect(REGISTRY_SHARE_EXPIRY_SECONDS['30d']).toBe(30 * 86_400);
     for (const expiresIn of REGISTRY_SHARE_EXPIRIES) {
       expect(RegistryShareMintRequestSchema.safeParse({ ...request, expiresIn }).success).toBe(true);
     }
-    for (const expiresIn of ['2d', '30m', '1w', '']) {
+    for (const expiresIn of ['2d', '30m', '1w', '60d', '']) {
       expect(RegistryShareMintRequestSchema.safeParse({ ...request, expiresIn }).success).toBe(false);
     }
   });
 
-  it('makes a many-person code name a person by ID, whether or not they are already in', () => {
+  it('needs a time limit, a number of exchanges, or both, and takes either alone', () => {
+    const { expiresIn: _expiry, ...noExpiry } = request;
+    const sharing = { ...noExpiry, uses: { kind: 'multi' } };
+    expect(RegistryShareMintRequestSchema.safeParse({ ...sharing, expiresIn: '7d' }).success).toBe(true);
+    expect(RegistryShareMintRequestSchema.safeParse({ ...sharing, uses: { kind: 'multi', cap: 30 } }).success).toBe(
+      true,
+    );
+    expect(
+      RegistryShareMintRequestSchema.safeParse({ ...sharing, expiresIn: '30d', uses: { kind: 'multi', cap: 30 } })
+        .success,
+    ).toBe(true);
+    // Neither: it would live for ever and take anybody.
+    expect(RegistryShareMintRequestSchema.safeParse(sharing).success).toBe(false);
+    // A single-use code is itself a cap of one exchange, so it needs no time limit.
+    expect(RegistryShareMintRequestSchema.safeParse(noExpiry).success).toBe(true);
+  });
+
+  it('makes a sharing code name the CODE, never a member who is already here', () => {
     const multi = { ...request, uses: { kind: 'multi', cap: 50 } };
     expect(RegistryShareMintRequestSchema.safeParse(multi).success).toBe(true);
     expect(RegistryShareMintRequestSchema.safeParse({ ...multi, member: { name: 'Alice' } }).success).toBe(true);
     expect(
       RegistryShareMintRequestSchema.safeParse({ ...multi, member: { kind: 'existing', memberId: MEMBER } }).success,
-    ).toBe(true);
+    ).toBe(false);
     expect(
       RegistryShareMintRequestSchema.safeParse({ ...request, member: { kind: 'existing', memberId: MEMBER } }).success,
     ).toBe(true);

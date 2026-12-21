@@ -57,8 +57,11 @@ export const SHARE_LINK_PATH = '/join' as const;
 
 // ── Bounds (design §3.1, owner decisions Q3, Q4, Q13) ────────────────────────────────────────────
 
-/** The sharer picks one (owner decision 2026-10-31). Nothing longer: a lasting link is what public registries are for. */
-export const REGISTRY_SHARE_EXPIRIES = ['15m', '1h', '3h', '8h', '1d'] as const;
+/**
+ * The sharer picks one, or none when the code has a cap on exchanges (owner decision 2026-12-21: a sharing code may be
+ * limited by how many exchange it, by time, or both). 7 and 30 days are for a workshop or a course.
+ */
+export const REGISTRY_SHARE_EXPIRIES = ['15m', '1h', '3h', '8h', '1d', '7d', '30d'] as const;
 export const RegistryShareExpirySchema = z.enum(REGISTRY_SHARE_EXPIRIES);
 export type RegistryShareExpiry = z.infer<typeof RegistryShareExpirySchema>;
 export const REGISTRY_SHARE_EXPIRY_SECONDS: Readonly<Record<RegistryShareExpiry, number>> = {
@@ -67,9 +70,11 @@ export const REGISTRY_SHARE_EXPIRY_SECONDS: Readonly<Record<RegistryShareExpiry,
   '3h': 3 * 60 * 60,
   '8h': 8 * 60 * 60,
   '1d': 24 * 60 * 60,
+  '7d': 7 * 24 * 60 * 60,
+  '30d': 30 * 24 * 60 * 60,
 };
 
-/** A multi-use code's cap: how many browsers may join through it before it ends. */
+/** A sharing code's cap: how many browsers may exchange it for an identity before it ends. */
 export const REGISTRY_SHARE_MULTI_CAP_DEFAULT = 50;
 export const REGISTRY_SHARE_MULTI_CAP_MAX = 200;
 /** How many registries one share may grant. */
@@ -349,16 +354,18 @@ export const RegistryShareMemberSchema = z.union([
 export type RegistryShareMember = z.infer<typeof RegistryShareMemberSchema>;
 
 /**
- * Single use: the code burns on its first redemption. Multi use: it ends at its expiry, at its cap, or
- * when the owner ends it, and every browser joins the ONE member the share names (owner decision Q3). That
- * member is a NEW person: until a joiner proves they are the person (join-by-proof), a code for many people
- * is never allowed to reach someone who is already in (the daemon refuses it `member_exists`).
+ * Single use: the code burns on its first redemption and is for the one person it names. Multi use is SHARING MODE
+ * (owner decision 2026-12-21): any browser may exchange the code for its OWN permanent identity, a member of its own
+ * that the owner can remove alone, named after the code ("Workshop 1", "Workshop 2"). The code ends at its cap (how
+ * many exchange it), at its expiry, or when the owner ends it; a `cap` is optional when there is an expiry, and an
+ * identity that already holds what the code gives re-enters without using the cap. The `member` of such a request
+ * names the CODE, not a person, so it can never be an existing member.
  */
 export const RegistryShareUsesSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('single') }),
   z.strictObject({
     kind: z.literal('multi'),
-    cap: z.number().int().min(2).max(REGISTRY_SHARE_MULTI_CAP_MAX),
+    cap: z.number().int().min(2).max(REGISTRY_SHARE_MULTI_CAP_MAX).optional(),
   }),
 ]);
 export type RegistryShareUses = z.infer<typeof RegistryShareUsesSchema>;
@@ -373,17 +380,27 @@ const distinctRegistry = z
  * `POST /v1/registry-shares`: mint one share. A governed caller confirms with a passkey proved for this
  * act alone (`share-registry`), as minting a pairing code does: it adds access.
  */
-export const RegistryShareMintRequestSchema = z.strictObject({
-  registryIds: distinctRegistry,
-  member: RegistryShareMemberSchema,
-  expiresIn: RegistryShareExpirySchema,
-  uses: RegistryShareUsesSchema,
-  /**
-   * D8: the owner's own mark that this one invite is for a person who needs a NEW passkey (a lost device). Never set by
-   * the machine; refused on a multi-use code. Absent is "no": a person who already has a passkey proves it to join.
-   */
-  newPasskey: z.boolean().optional(),
-});
+export const RegistryShareMintRequestSchema = z
+  .strictObject({
+    registryIds: distinctRegistry,
+    member: RegistryShareMemberSchema,
+    /** Absent only when something else bounds the code: a single use, or a cap on exchanges. */
+    expiresIn: RegistryShareExpirySchema.optional(),
+    uses: RegistryShareUsesSchema,
+    /**
+     * D8: the owner's own mark that this one invite is for a person who needs a NEW passkey (a lost device). Never set by
+     * the machine; refused on a multi-use code. Absent is "no": a person who already has a passkey proves it to join.
+     */
+    newPasskey: z.boolean().optional(),
+  })
+  .refine(
+    request => request.expiresIn !== undefined || request.uses.kind === 'single' || request.uses.cap !== undefined,
+    'Give the code a time limit or a number of exchanges.',
+  )
+  .refine(
+    request => request.uses.kind === 'single' || !('kind' in request.member && request.member.kind === 'existing'),
+    'A sharing code makes a new identity for each person, so it cannot name a member who is already here.',
+  );
 export type RegistryShareMintRequest = z.infer<typeof RegistryShareMintRequestSchema>;
 
 export const RegistryShareStateSchema = z.enum(['live', 'spent', 'expired', 'ended']);
@@ -396,7 +413,8 @@ export const RegistryShareViewSchema = z.strictObject({
   memberLabel: RegistryMemberLabelSchema,
   registryIds: z.array(SharedRegistryIdSchema).max(REGISTRY_SHARE_MAX_REGISTRIES),
   createdAt: InstantSchema,
-  expiresAt: InstantSchema,
+  /** Absent for a code with no time limit (it has a cap on exchanges instead). */
+  expiresAt: InstantSchema.optional(),
   uses: RegistryShareUsesSchema,
   state: RegistryShareStateSchema,
   /** The owner marked this invite "They need a new passkey" (D8). Absent when they did not. */
@@ -452,6 +470,8 @@ export const RegistryMemberViewSchema = z.strictObject({
   label: RegistryMemberLabelSchema,
   registryIds: z.array(SharedRegistryIdSchema).max(REGISTRY_SHARE_MAX_REGISTRIES),
   createdAt: InstantSchema,
+  /** The sharing code this identity was made by; absent for a person the owner invited by name. */
+  viaShareId: RegistryShareIdSchema.optional(),
   keys: z.array(RegistryMemberKeyViewSchema).max(REGISTRY_MAX_MEMBER_KEYS),
 });
 export type RegistryMemberView = z.infer<typeof RegistryMemberViewSchema>;

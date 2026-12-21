@@ -76,7 +76,7 @@ import {
   type StoredMemberKey,
   type StoredShare,
 } from './document.ts';
-import { freeMemberName, type MemberRename } from './names.ts';
+import { exchangeName, freeMemberName, type MemberRename } from './names.ts';
 import type {
   RegistryDirectory,
   RegistryMembersStore,
@@ -278,7 +278,7 @@ export class RegistryMemberService {
     const now = this.deps.now();
     for (const share of shares.shares) {
       if (shareState(share, now) !== 'live') continue;
-      const deadline = Date.parse(share.expiresAt);
+      const deadline = share.expiresAt === undefined ? Number.POSITIVE_INFINITY : Date.parse(share.expiresAt);
       this.#window.open(share.shareId, Number.isFinite(deadline) ? deadline : Number.POSITIVE_INFINITY);
     }
   }
@@ -437,10 +437,13 @@ export class RegistryMemberService {
       };
       // A name is free by construction: it was reserved at mint. Only a share minted before names were IDs can
       // find it taken now, and that person is then given a free name rather than a second copy of someone's ID.
+      const sharing = share?.uses.kind === 'multi';
+      // A sharing code names the CODE: this exchange's person is "‹code› 3", the next free number, and the owner may rename them.
+      const wanted = sharing
+        ? exchangeName(reservation.memberLabel, (share?.usedBy.length ?? 0) + 1)
+        : reservation.memberLabel;
       const label =
-        existing === undefined
-          ? freeMemberName(reservation.memberLabel, this.#nameKeys(state.members))
-          : reservation.memberLabel;
+        existing === undefined ? freeMemberName(wanted, this.#nameKeys(state.members)) : reservation.memberLabel;
       const member: StoredMember =
         existing === undefined
           ? {
@@ -448,6 +451,7 @@ export class RegistryMemberService {
               label,
               registryIds,
               createdAt: instant(now),
+              ...(sharing ? { viaShareId: reservation.shareId } : {}),
               keys: [stored],
             }
           : {
@@ -475,7 +479,7 @@ export class RegistryMemberService {
         this.#revert(members, shares, state);
         throw error;
       }
-      if (existing === undefined && label !== reservation.memberLabel) {
+      if (existing === undefined && !sharing && label !== reservation.memberLabel) {
         const rename = { memberId: member.memberId, from: reservation.memberLabel, to: label };
         await this.#renamed(rename);
         this.deps.onRenamed?.([rename]);
@@ -588,7 +592,9 @@ export class RegistryMemberService {
         memberKind: who.kind,
         registryIds: [...request.registryIds],
         createdAt: instant(now),
-        expiresAt: instant(now + REGISTRY_SHARE_EXPIRY_SECONDS[request.expiresIn] * 1_000),
+        ...(request.expiresIn === undefined
+          ? {}
+          : { expiresAt: instant(now + REGISTRY_SHARE_EXPIRY_SECONDS[request.expiresIn] * 1_000) }),
         uses: request.uses,
         used: 0,
         state: 'live',
@@ -704,7 +710,9 @@ export class RegistryMemberService {
     const revoked = await this.#serially(async () => {
       const state = this.#loaded();
       const member = state.members.members.find(entry => entry.memberId === memberId);
-      const named = state.shares.shares.filter(share => share.memberId === memberId && share.state === 'live');
+      const named = state.shares.shares.filter(
+        share => share.uses.kind === 'single' && share.memberId === memberId && share.state === 'live',
+      );
       // Removal is final in memory at once, so a write that failed is finished by asking again, not by a restart.
       const unfinished = this.#unfinishedRemovals.has(memberId);
       if (member === undefined && named.length === 0 && !unfinished)
@@ -714,7 +722,7 @@ export class RegistryMemberService {
         ...state.members,
         members: state.members.members.filter(entry => entry.memberId !== memberId),
       };
-      const shares = this.#ended(state.shares, share => share.memberId === memberId);
+      const shares = this.#ended(state.shares, share => share.uses.kind === 'single' && share.memberId === memberId);
       this.#state = { members, shares };
       let failure: unknown;
       let removedKeys: readonly string[] = [];
@@ -928,6 +936,7 @@ export class RegistryMemberService {
     const joined = new Set(state.members.members.map(entry => entry.memberId));
     const waiting = state.shares.shares.find(
       share =>
+        share.uses.kind === 'single' &&
         share.memberId !== except &&
         !joined.has(share.memberId) &&
         shareState(share, now) === 'live' &&
@@ -938,6 +947,7 @@ export class RegistryMemberService {
       const reservation = held.reservation;
       if (
         reservation.kind === 'join' &&
+        reservation.sharing !== true &&
         reservation.memberId !== except &&
         !joined.has(reservation.memberId) &&
         memberNameKey(reservation.memberLabel) === key
@@ -952,14 +962,6 @@ export class RegistryMemberService {
       'member_exists',
       `Someone here already has the user ID ${name}. Pick another.`,
       memberId,
-    );
-  }
-
-  #reservedForOne(holder: { memberId: string; label: string }): RegistryMemberRefusal {
-    return new RegistryMemberRefusal(
-      'member_exists',
-      `${holder.label} has an invite that nobody has used yet. A code for many people can't name them; use a single-use code, or pick a name nobody holds.`,
-      holder.memberId,
     );
   }
 
@@ -979,6 +981,14 @@ export class RegistryMemberService {
     readonly existing: StoredMember | undefined;
   } {
     const state = this.#loaded();
+    if (uses.kind === 'multi') {
+      // SHARING MODE: the name is the CODE's, not a person's. Nobody holds or reserves it, and every exchange makes its own
+      // person named after it, so there is no one for the code to be "for" (the schema already refuses an existing member).
+      if ('kind' in member && member.kind === 'existing')
+        throw new RegistryMemberRefusal('share_refused', 'A sharing code makes a new identity for each person.');
+      const label = 'kind' in member ? member.label : member.name;
+      return { kind: 'new', memberId: `mbr_${randomText(this.deps.crypto)}`, label, existing: undefined };
+    }
     if ('kind' in member && member.kind === 'existing') {
       const found = state.members.members.find(entry => entry.memberId === member.memberId);
       if (found === undefined) throw new RegistryMemberRefusal('member_unknown', 'There is no such member.');
@@ -990,9 +1000,6 @@ export class RegistryMemberService {
       return { kind: 'new', memberId: `mbr_${randomText(this.deps.crypto)}`, label: name, existing: undefined };
     if ('kind' in member) throw this.#taken(name, holder.memberId);
     const found = state.members.members.find(entry => entry.memberId === holder.memberId);
-    // A reserved name IS the person (docs/registry.md § People): a code for many people would let every stranger who
-    // held it join as them before they have a passkey to prove, so only a name nobody holds or reserves gets one.
-    if (found === undefined && uses.kind === 'multi') throw this.#reservedForOne(holder);
     return { kind: found === undefined ? 'new' : 'existing', ...holder, existing: found };
   }
 

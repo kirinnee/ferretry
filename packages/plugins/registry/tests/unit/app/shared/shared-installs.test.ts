@@ -6,6 +6,7 @@ import {
   installKey,
   inRegistry,
   itemNames,
+  registryCopies,
 } from '../../../../app/features/shared/shared-installs.ts';
 import { installRecord } from '../support/registry-views.ts';
 
@@ -90,5 +91,24 @@ describe('everything one publisher gave this person', () => {
       'fy_daemon_a',
     );
     expect(all.map(entry => entry.install.provenance.source)).toEqual(['link', 'registry']);
+  });
+});
+
+describe('registryCopies', () => {
+  const base = installRecord('skill', 'pdf-tools');
+  const machine = (name: string) => ({ connection: {} as never, name });
+  const link = { ...base, provenance: { ...base.provenance, source: 'link' as const } };
+
+  it('lists each registry install on each machine, named from its own record, and skips a signed-link install', () => {
+    const copies = registryCopies([
+      { machine: machine('one'), install: base },
+      { machine: machine('two'), install: base },
+      { machine: machine('one'), install: link as never },
+    ]);
+    expect(copies.map(copy => [copy.machine.name, copy.name, copy.version])).toEqual([
+      ['one', 'pdf-tools', base.provenance.version],
+      ['two', 'pdf-tools', base.provenance.version],
+    ]);
+    expect(copies[0]?.registryId).toBe(base.provenance.registryId);
   });
 });

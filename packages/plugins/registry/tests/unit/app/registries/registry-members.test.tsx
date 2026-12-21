@@ -198,14 +198,77 @@ describe('RegistryMembersPanel', () => {
     await view.unmount();
   });
 
-  it('folds a many-people code into one count and one revoke', async () => {
-    const { view } = await open({
-      'GET /v1/registry-shares': () => ({ shares: [shareView({ uses: { kind: 'multi', cap: 50 } })] }),
+  describe('a sharing code', () => {
+    const code = (change: Record<string, unknown> = {}) =>
+      shareView({ memberId: MEMBER_A, memberLabel: 'workshop', uses: { kind: 'multi', cap: 50 }, ...change });
+    const one = memberView({ memberId: MEMBER_A, label: 'workshop 1', viaShareId: SHARE_1 });
+    const two = memberView({ memberId: MEMBER_B, label: 'workshop 2', viaShareId: SHARE_1 });
+
+    it('lists each identity it made as a person of its own, saying which code made them', async () => {
+      const { view } = await open({
+        'GET /v1/registry-members': () => ({
+          members: [one, two, memberView({ memberId: `mbr_${'c'.repeat(22)}`, label: 'Sam' })],
+        }),
+        'GET /v1/registry-shares': () => ({ shares: [code()] }),
+      });
+      expect(q('[data-members-person="workshop 1"] [data-members-via]')?.textContent).toBe(
+        'Made by sharing code “workshop”.',
+      );
+      expect(q('[data-members-person="Sam"] [data-members-via]')).toBeNull();
+      // One revoke per identity, with every browser showing: nothing is folded into a count.
+      expect(q('[data-members-revoke="workshop 2"]')?.textContent).toContain('Revoke workshop 2');
+      expect(q('[data-members-browsers-folded]')).toBeNull();
+      expect(q('[data-members-share]')?.textContent).toContain('sharing code “workshop”');
+      expect(q('[data-members-share]')?.textContent).toContain('0 of 50 people so far');
+      await view.unmount();
     });
-    expect(q('[data-members-multi]')?.textContent).toContain('0 of 50 used');
-    expect(q('[data-members-browsers-folded]')).not.toBeNull();
-    expect(q('[data-members-revoke="Alice"]')?.textContent).toContain('Revoke all 2');
-    await view.unmount();
+
+    it('says what ending the code keeps, and which identities it made', async () => {
+      const { view } = await open({
+        'GET /v1/registry-members': () => ({ members: [one, two] }),
+        'GET /v1/registry-shares': () => ({ shares: [code()] }),
+      });
+      const identities = q('[data-members-code-identities]')?.textContent ?? '';
+      expect(identities).toContain('2 identities made by this code: workshop 1, workshop 2');
+      expect(identities).toContain('Ending a code stops new people. Identities it already made stay.');
+      await view.unmount();
+    });
+
+    it('removes every identity one code made after asking, one by one, and leaves the code alone', async () => {
+      let listed = 0;
+      const { view, fake } = await open({
+        'GET /v1/registry-members': () => {
+          listed += 1;
+          return { members: listed === 1 ? [one, two] : [] };
+        },
+        'GET /v1/registry-shares': () => ({ shares: [code()] }),
+        [`DELETE /v1/registry-members/${MEMBER_A}`]: () => ({ memberId: MEMBER_A, keysRemoved: 2, sharesEnded: 0 }),
+        [`DELETE /v1/registry-members/${MEMBER_B}`]: () => ({ memberId: MEMBER_B, keysRemoved: 2, sharesEnded: 0 }),
+      });
+      await tap('[data-members-remove-all]');
+      expect(q('[data-members-confirm]')?.textContent).toContain('Remove all 2 identities made by “workshop”?');
+      expect(fake.calls.some(call => call.method === 'DELETE')).toBe(false);
+      await tap('[data-members-confirm-yes]');
+      const deleted = fake.calls.filter(call => call.method === 'DELETE').map(call => call.path);
+      expect(deleted).toEqual([`/v1/registry-members/${MEMBER_A}`, `/v1/registry-members/${MEMBER_B}`]);
+      expect(q('[data-members-note]')?.textContent).toContain('2 identities made by “workshop” removed.');
+      await view.unmount();
+    });
+
+    it('offers no removal for a code nobody used, and keeps asking possible to cancel', async () => {
+      const { view } = await open({
+        'GET /v1/registry-members': () => ({ members: [one] }),
+        'GET /v1/registry-shares': () => ({ shares: [code()] }),
+      });
+      await tap('[data-members-remove-all]');
+      await tap('[data-members-confirm-no]');
+      expect(q('[data-members-confirm]')).toBeNull();
+      await view.unmount();
+      const empty = await open({ 'GET /v1/registry-shares': () => ({ shares: [code()] }) });
+      expect(q('[data-members-remove-all]')).toBeNull();
+      expect(q('[data-members-code-identities]')?.textContent).toContain('Nobody has used this code yet.');
+      await empty.view.unmount();
+    });
   });
 
   it('offers Try again when the read fails, and explains Sharing off', async () => {

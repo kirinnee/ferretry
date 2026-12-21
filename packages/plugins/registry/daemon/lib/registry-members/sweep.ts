@@ -1,7 +1,7 @@
 /**
  * Which browsers of which members are removed because time passed (docs/relay-protocol.md § The passkey
  * window): a key that registered no passkey when its ten-minute window closed could never do anything, and a
- * key nobody used for 90 days is removed like an idle device. The member stays either way.
+ * key nobody used for 90 days is removed like an idle device. The member stays either way, except an identity a sharing code made that is left with no browser at all.
  *
  * Pure: the timer adapter only calls the service, which calls this with the instant.
  */
@@ -55,7 +55,17 @@ export function sweepMembers(document: MembersDocument, now: number): Swept {
       ? member
       : { ...member, keys };
   });
-  return { members: changed ? { ...document, members } : document, removed };
+  // An identity a SHARING code made that lost its only browser is nothing: nobody can ever be that person again, and it would
+  // hold one of the machine's 128 places for ever. A person the owner invited by name stays; the owner removes them.
+  const emptied = new Set(
+    members
+      .filter(member => member.viaShareId !== undefined && member.keys.length === 0)
+      .map(member => member.memberId),
+  );
+  const gone = new Set(removed.map(entry => entry.memberId));
+  const left = members.filter(member => !(emptied.has(member.memberId) && gone.has(member.memberId)));
+  if (left.length !== members.length) changed = true;
+  return { members: changed ? { ...document, members: left } : document, removed };
 }
 
 /** True when time has ended this key: the sweep removes it, and until it does nothing may use or revive it. */

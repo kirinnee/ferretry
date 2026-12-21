@@ -803,108 +803,6 @@ describe('admitRedeem: a single-use code (owner decision Q5)', () => {
   });
 });
 
-describe('admitRedeem: a multi-use code (owner decision Q5)', () => {
-  const holder = storedMember(1, { registryIds: [registryId(1)] });
-  const multi = (overrides: Partial<StoredShare> = {}) =>
-    storedShare(1, { uses: { kind: 'multi', cap: 3 }, registryIds: [registryId(1), registryId(2)], ...overrides });
-
-  it('should count a use when the redeem adds a registry', () => {
-    // Arrange
-    const probe = probeOf({ members: membersDoc(holder), shares: sharesDoc(multi()) });
-
-    // Act
-    const result = admitRedeem(probe, memberId(1));
-
-    // Assert
-    should(redeemOf(result).added).eql([registryId(2)]);
-    const after = shareOf(result.shares, 1);
-    should(after.used).equal(1);
-    should(after.state).equal('live');
-    should(after.successes).eql([T0]);
-  });
-
-  it('should spend the code when the use it counts reaches the cap', () => {
-    // Arrange
-    const probe = probeOf({ members: membersDoc(holder), shares: sharesDoc(multi({ used: 2 })) });
-
-    // Act
-    const result = admitRedeem(probe, memberId(1));
-
-    // Assert
-    should(shareOf(result.shares, 1).state).equal('spent');
-  });
-
-  it('should count nothing when the redeem adds no registry', () => {
-    // Arrange
-    const member = storedMember(1, { registryIds: [registryId(1), registryId(2)] });
-    const probe = probeOf({ members: membersDoc(member), shares: sharesDoc(multi()) });
-
-    // Act
-    const result = admitRedeem(probe, memberId(1));
-
-    // Assert
-    should(redeemOf(result).added).eql([]);
-    should(result.shares).equal(probe.shares);
-  });
-
-  it("should refuse a different member's browser without counting, for an existing-member share", () => {
-    // Arrange: the code names member 2; member 1's browser presents it
-    const share = multi({ memberId: memberId(2), memberKind: 'existing', newPasskey: true });
-    const probe = probeOf({ members: membersDoc(holder), shares: sharesDoc(share) });
-
-    // Act
-    const result = refusedOf(admitRedeem(probe, memberId(1)));
-
-    // Assert
-    should(result.refusal).equal('share_other_member');
-    should(result.reason).equal('other-member');
-    should(result.leftLive).be.true();
-    should(result.shares).equal(probe.shares);
-    should(result).not.have.property('crossMember');
-  });
-
-  it("should refuse a different member's browser without counting, for a new-member share", () => {
-    // Arrange
-    const share = multi({ memberId: memberId(2), memberKind: 'new' });
-    const probe = probeOf({ members: membersDoc(holder), shares: sharesDoc(share) });
-
-    // Act
-    const result = refusedOf(admitRedeem(probe, memberId(1)));
-
-    // Assert
-    should(result.refusal).equal('share_new_member');
-    should(result.reason).equal('new-member');
-    should(result.leftLive).be.true();
-    should(result.shares).equal(probe.shares);
-  });
-
-  it('should refuse for the registries limit and leave the code live', () => {
-    // Arrange
-    const member = storedMember(1, { registryIds: registryIds(1, 60) });
-    const share = multi({ registryIds: registryIds(61, 5) });
-    const probe = probeOf({ members: membersDoc(member), shares: sharesDoc(share) });
-
-    // Act
-    const result = refusedOf(admitRedeem(probe, memberId(1)));
-
-    // Assert
-    should(result.reason).equal('registries');
-    should(result.leftLive).be.true();
-  });
-
-  it('should refuse for the hourly count and leave the code live', () => {
-    // Arrange
-    const probe = probeOf({ members: membersDoc(holder), shares: sharesDoc(multi({ successes: recent(60) })) });
-
-    // Act
-    const result = refusedOf(admitRedeem(probe, memberId(1)));
-
-    // Assert
-    should(result.reason).equal('hourly');
-    should(result.leftLive).be.true();
-  });
-});
-
 describe('joinNeed', () => {
   const withPasskey = storedMember(1, { keys: keysOf(1, 2) });
   const withoutPasskey = storedMember(1, { keys: keysOf(1, 2).map(key => ({ ...key, passkeyCount: 0 })) });
@@ -987,14 +885,13 @@ describe('joinNeed', () => {
     should(joinNeed(share, withoutPasskey, T0)).equal('owner-approved');
   });
 
-  it('should let a group link keep joining strangers to the one name, though that name has a passkey now', () => {
+  it('should need nothing for a sharing code: every exchange is a new person', () => {
     // Arrange
-    const group = storedShare(1, { memberKind: 'new', uses: { kind: 'multi', cap: 50 } });
-    const multiForExisting = storedShare(1, { memberKind: 'existing', uses: { kind: 'multi', cap: 50 } });
+    const sharing = storedShare(1, { memberKind: 'new', uses: { kind: 'multi', cap: 50 } });
 
     // Act / Assert
-    should(joinNeed(group, withPasskey, T0)).equal('first-browser');
-    should(joinNeed(multiForExisting, withPasskey, T0)).equal('proof');
+    should(joinNeed(sharing, withPasskey, T0)).equal('first-browser');
+    should(joinNeed(sharing, undefined, T0)).equal('first-browser');
   });
 
   it('should keep a group link open after its person has no passkey and no passkey window left', () => {

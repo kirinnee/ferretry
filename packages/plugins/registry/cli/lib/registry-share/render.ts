@@ -24,12 +24,17 @@ function registryNames(ids: readonly string[], registries: readonly OwnedRegistr
 }
 
 function usesText(share: RegistryShareView): string {
-  return share.uses.kind === 'single' ? 'single use' : `${share.usedBy.length} of ${share.uses.cap} uses taken`;
+  if (share.uses.kind === 'single') return 'single use';
+  // Sharing mode: every use is one person who made their own identity with it.
+  return share.uses.cap === undefined
+    ? `${plural(share.usedBy.length, 'person')} so far, no limit on people`
+    : `${share.usedBy.length} of ${share.uses.cap} people so far`;
 }
 
 /** The sentence for a share that may still be used, or how it ended. */
 function stateText(share: RegistryShareView): string {
-  return share.state === 'live' ? `live until ${share.expiresAt}` : share.state;
+  if (share.state !== 'live') return share.state;
+  return share.expiresAt === undefined ? 'live, no time limit' : `live until ${share.expiresAt}`;
 }
 
 /** `fy registry shares`: every share and how it stands. It has no field for a code and never shows one. */
@@ -59,6 +64,7 @@ function renderMember(member: RegistryMemberView, registries: readonly OwnedRegi
         });
   return [
     `${member.label} (${member.memberId}) · since ${member.createdAt}`,
+    ...(member.viaShareId === undefined ? [] : [`${INDENT}made by sharing link ${member.viaShareId}`]),
     `${INDENT}reads: ${registryNames(member.registryIds, registries)}`,
     ...keys,
   ].join('\n');

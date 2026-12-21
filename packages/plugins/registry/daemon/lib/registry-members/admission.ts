@@ -89,6 +89,8 @@ export interface JoinReservation {
   readonly registryIds: readonly string[];
   /** How the join was let in, for the audit. */
   readonly entry: JoinEntry;
+  /** True for an exchange of a sharing code: its label is the CODE's name, not a person's, and it reserves nothing. */
+  readonly sharing?: true;
 }
 
 export interface RedeemReservation {
@@ -140,7 +142,7 @@ export interface Probe {
 /** A share's state at `now`: a stored `live` whose time has passed reads as `expired`. */
 export function shareState(share: StoredShare, now: number): RegistryShareState {
   if (share.state !== 'live') return share.state;
-  return Date.parse(share.expiresAt) <= now ? 'expired' : 'live';
+  return share.expiresAt !== undefined && Date.parse(share.expiresAt) <= now ? 'expired' : 'live';
 }
 
 /**
@@ -180,10 +182,7 @@ export type JoinNeed = 'first-browser' | 'owner-approved' | 'proof' | 'blocked';
  *
  * - No such person yet: nothing; this is their first browser.
  * - The owner marked the invite (D8): nothing; the new browser registers its own passkey.
- * - A group link (a multi-use code minted for a person who did not exist yet): nothing, whether or not the person has
- *   a passkey or an open window, because its whole point is that many strangers join the one name the owner chose. A
- *   multi-use code is `memberKind: 'new'` only when the mint found nobody holding or reserving the name (the mint
- *   refuses a multi-use code for a reserved name), so `new` plus multi means exactly "a group link".
+ * - A SHARING code (multi-use): nothing. Every exchange makes a new person of its own, so there is nobody to prove.
  * - The person has a passkey: a proof of one of them.
  * - The person has no passkey and the code was minted for them while they existed: BLOCKED until the owner marks the
  *   invite. Nothing is ever approved by the machine; a forwarded invite for a person with no passkey left is refused
@@ -194,9 +193,8 @@ export type JoinNeed = 'first-browser' | 'owner-approved' | 'proof' | 'blocked';
  *   owner marks the invite.
  */
 export function joinNeed(share: StoredShare, member: StoredMember | undefined, now: number): JoinNeed {
-  if (member === undefined) return 'first-browser';
+  if (share.uses.kind === 'multi' || member === undefined) return 'first-browser';
   if (share.newPasskey === true) return 'owner-approved';
-  if (share.uses.kind === 'multi' && share.memberKind === 'new') return 'first-browser';
   if (member.keys.some(key => key.passkeyCount > 0)) return 'proof';
   const inWindow = member.keys.some(
     key => key.passkeyWindowEndsAt !== undefined && Date.parse(key.passkeyWindowEndsAt) > now,
@@ -219,24 +217,28 @@ const mergedRegistry = (member: StoredMember | undefined, extra: readonly string
   new Set([...(member?.registryIds ?? []), ...extra]).size;
 
 /** The room a join needs, or the first thing it would overrun. */
-function roomProblem(probe: Probe, share: StoredShare, member: StoredMember | undefined): AdmissionReason | undefined {
+function roomProblem(
+  probe: Probe,
+  share: StoredShare,
+  member: StoredMember | undefined,
+  memberId: string,
+): AdmissionReason | undefined {
   const stored = new Set(probe.members.members.map(entry => entry.memberId));
   const members = new Set(probe.pending.map(entry => entry.memberId).filter(id => !stored.has(id)));
-  if (member === undefined) members.add(share.memberId);
+  if (member === undefined) members.add(memberId);
   if (stored.size + members.size > REGISTRY_MAX_MEMBERS) return 'members';
   const keys = probe.members.members.reduce((sum, entry) => sum + entry.keys.length, 0) + probe.pending.length + 1;
   if (keys > REGISTRY_MAX_MEMBER_KEYS) return 'keys';
-  const ownKeys =
-    (member?.keys.length ?? 0) + probe.pending.filter(entry => entry.memberId === share.memberId).length + 1;
+  const ownKeys = (member?.keys.length ?? 0) + probe.pending.filter(entry => entry.memberId === memberId).length + 1;
   if (ownKeys > REGISTRY_MAX_KEYS_PER_MEMBER) return 'member-keys';
   if (mergedRegistry(member, share.registryIds) > REGISTRY_SHARE_MAX_REGISTRIES) return 'registries';
   return undefined;
 }
 
-/** The share with one use spent: a single-use code is burned, a multi-use one counts toward its cap. */
+/** The share with one use spent: a single-use code is burned, a sharing one counts an exchange toward its cap, if it has one. */
 function spent(share: StoredShare, now: number, succeeded: boolean): StoredShare {
   const used = share.used + 1;
-  const done = share.uses.kind === 'single' || used >= share.uses.cap;
+  const done = share.uses.kind === 'single' || (share.uses.cap !== undefined && used >= share.uses.cap);
   return {
     ...share,
     used,
@@ -259,10 +261,13 @@ export function admitJoin(probe: Probe): JoinAdmission {
   // because ending the member ended their shares and this one only survives a failed write.
   if (member === undefined && share.memberKind === 'existing') return refused(probe, 'share_refused', 'member-gone');
   const need = joinNeed(share, member, probe.now);
+  // A sharing code makes a NEW person of its own for every exchange: the member id is made here, from the reservation's
+  // random id, so two joins in flight can never land on one member.
+  const memberId = share.uses.kind === 'multi' ? `mbr_${probe.reservationId}` : share.memberId;
   if (need === 'blocked') return refused(probe, 'share_refused', 'approval-required');
   if (need === 'proof' && (probe.proven?.shareId !== share.shareId || probe.proven.memberId !== share.memberId))
     return refused(probe, 'share_refused', 'proof-required');
-  const room = roomProblem(probe, share, member);
+  const room = roomProblem(probe, share, member, memberId);
   if (room !== undefined) return refused(probe, 'members_full', room);
   if (recentSuccesses(share, probe.now).length >= MEMBER_JOINS_PER_HOUR)
     return refused(probe, 'members_full', 'hourly');
@@ -273,10 +278,11 @@ export function admitJoin(probe: Probe): JoinAdmission {
       kind: 'join',
       reservationId: probe.reservationId,
       shareId: share.shareId,
-      memberId: share.memberId,
+      memberId,
       memberLabel: member?.label ?? share.memberLabel,
       registryIds: share.registryIds,
       entry: need === 'proof' ? 'proof' : need === 'owner-approved' ? 'owner-approved' : 'first-browser',
+      ...(share.uses.kind === 'multi' ? { sharing: true as const } : {}),
     },
   };
 }
@@ -300,9 +306,13 @@ export function admitRedeem(probe: Probe, memberId: string): RedeemAdmission {
   };
 
   if (share.uses.kind === 'multi') {
-    // A different member's browser is refused WITHOUT counting, and a redeem that adds nothing costs nothing.
-    if (mismatch) return { ...refused(probe, mismatchRefusal, mismatchReason), leftLive: true };
-    if (added.length === 0) return { ok: true, shares: probe.shares, reservation };
+    // SHARING MODE: a browser that already belongs here is RECOGNISED, not counted: an identity this very code made, or one
+    // that already holds everything the code gives. It is given nothing (the owner may have taken a registry from it on
+    // purpose) and spends nothing. Any other member lacking what the code gives is refused without counting, and nobody is
+    // told: the code is for new people, and an existing person's access is never widened by a code for strangers.
+    const recognised = member.viaShareId === share.shareId || added.length === 0;
+    if (!recognised) return { ...refused(probe, 'share_other_member', 'other-member'), leftLive: true };
+    return { ok: true, shares: probe.shares, reservation: { ...reservation, added: [] } };
   }
   if (!mismatch && mergedRegistry(member, share.registryIds) > REGISTRY_SHARE_MAX_REGISTRIES)
     return refused(probe, 'members_full', 'registries');
