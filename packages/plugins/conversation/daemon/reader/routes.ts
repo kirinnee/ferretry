@@ -39,7 +39,6 @@ const REFUSALS: Readonly<Record<TranscriptReadFailure, { readonly status: number
   selection_stale: { status: 409, code: 'selection_stale' },
   not_a_turn: { status: 400, code: 'not_a_turn' },
   // R266 (kept half): the offsets were fine, and the transcript under them is another one.
-  log_cursor_stale: { status: 409, code: 'log_cursor_stale' },
 };
 
 const IMAGE_REFUSALS: Readonly<Record<TranscriptImageFailure, number>> = {
@@ -118,25 +117,6 @@ export function readerRoutes({ reads, images, exists }: ReaderRoutes) {
       try {
         const body = await reads.logs(id, numberQuery(call, 'limit'), numberQuery(call, 'turn'));
         return conditional(textResponse(body), call);
-      } catch (error) {
-        return refuse(error);
-      }
-    }),
-
-    /** R266 (kept half): a page of the transcript, or the page `?before` a byte; a page of another file is `log_cursor_stale`. */
-    logPage: known(async (call, id) => {
-      const file = queryValue(call.request, 'file');
-      const before = numberQuery(call, 'before');
-      const from = numberQuery(call, 'from');
-      const limit = numberQuery(call, 'limit');
-      try {
-        const page = await reads.logPage(id, {
-          ...(before === undefined ? {} : { before }),
-          ...(from === undefined ? {} : { from }),
-          ...(limit === undefined ? {} : { limit }),
-          ...(file === undefined || file === '' ? {} : { file }),
-        });
-        return conditional(jsonResponse(page), call);
       } catch (error) {
         return refuse(error);
       }

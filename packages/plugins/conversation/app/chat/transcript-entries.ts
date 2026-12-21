@@ -49,12 +49,11 @@ export interface TranscriptEntry {
   readonly rest?: string;
   /**
    * The byte of the session's transcript the row's first record begins at, when the daemon said
-   * (`SessionLogPage.offsets`). A search hit names one; the chat finds its row by it.
+   * (the log row’s source.offset). A search hit names one; the chat finds its row by it.
    */
   readonly offset?: number;
   /**
-   * The other bytes this row stands for, in order: each record a tool run draws, and the untimed copies
-   * Claude wrote of a record (`session-workspace-model.ts`). A search hit on any of them is this row.
+   * The other bytes this row stands for, in order: each record a tool run draws. A search hit on any of them is this row.
    */
   readonly alsoAt?: readonly number[];
   /** `system` is Ferretry speaking INTO the session (a send that did not arrive), or — with `event` — the

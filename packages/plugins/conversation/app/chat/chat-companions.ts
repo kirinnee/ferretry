@@ -1,10 +1,9 @@
 /** The reads that still live beside the conversation log: session, send ledger and queue. */
-import type { ChatReadApi, ChatRefreshEnvironment } from './chat-refresh.ts';
 import type { ChatSession } from './chat-session.ts';
 import type { QueuedMessage } from '@ferretry/core-mailbox/contract';
 import { isGrantRefusal } from '@ferretry/kernel/manifest';
 
-export interface HeldCompanions {
+interface HeldCompanions {
   readonly savedAt: number;
   readonly sends?: readonly unknown[];
   readonly queue?: readonly QueuedMessage[];
@@ -19,11 +18,9 @@ export interface ChatCompanionControl {
   readonly stop: () => void;
 }
 interface CompanionInput {
-  readonly api: Pick<ChatReadApi, 'get' | 'sends' | 'queue'> & {
-    readonly held?: (id: string) => Promise<HeldCompanions | undefined>;
-  };
+  readonly api: ChatCompanionApi;
   readonly ferretId: string;
-  readonly environment: ChatRefreshEnvironment;
+  readonly environment: ChatCompanionEnvironment;
   readonly onSession: (session: ChatSession) => void;
   readonly onSends?: (rows: readonly unknown[]) => void;
   readonly onSendsFailed?: (reason: string) => void;
@@ -154,4 +151,23 @@ export function startChatCompanions(input: CompanionInput): ChatCompanionControl
       visibility();
     },
   };
+}
+
+export interface ChatCompanionEnvironment {
+  readonly visible: () => boolean;
+  readonly setInterval: (callback: () => void, milliseconds: number) => unknown;
+  readonly clearInterval: (handle: unknown) => void;
+  readonly onVisibility: (callback: () => void) => () => void;
+  /** The clock a relaxed poll measures its spacing on. Absent: the poll is never relaxed. */
+  readonly now?: () => number;
+  /** For {@link ChatCompanionControl.nudge}'s settle window. Absent: a nudge reads at once. */
+  readonly setTimeout?: (callback: () => void, milliseconds: number) => unknown;
+  readonly clearTimeout?: (handle: unknown) => void;
+}
+
+export interface ChatCompanionApi {
+  readonly get: (id: string) => Promise<ChatSession>;
+  readonly sends?: (id: string) => Promise<readonly unknown[]>;
+  readonly queue?: (id: string) => Promise<readonly QueuedMessage[]>;
+  readonly held?: (id: string) => Promise<HeldCompanions | undefined>;
 }

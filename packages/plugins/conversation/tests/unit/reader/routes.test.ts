@@ -103,23 +103,6 @@ describe('the transcript routes', () => {
     expect(second.status).toBe(200);
   });
 
-  test('R266 a page of another file than the earlier pages came from is a 409 log_cursor_stale', async () => {
-    const page = JSON.parse((await routes['GET /v1/ferrets/:ferretId/log-page'](call({ limit: '2' }))).body) as {
-      file: string;
-      start: number;
-    };
-    const next = await routes['GET /v1/ferrets/:ferretId/log-page'](
-      call({ before: String(page.start), file: page.file }),
-    );
-    expect(next.status).toBe(200);
-    const stale = await refusal(
-      Promise.resolve(
-        routes['GET /v1/ferrets/:ferretId/log-page'](call({ before: String(page.start), file: 'other' })),
-      ),
-    );
-    expect(stale).toMatchObject({ status: 409, code: 'log_cursor_stale' });
-  });
-
   test('G41 messages are bounded rows with a binding, and a cursor walks to the end without a row twice', async () => {
     const first = JSON.parse((await routes['GET /v1/ferrets/:ferretId/messages'](call({ limit: '2' }))).body) as {
       messages: { text: string; selectionBinding: string; point: string }[];

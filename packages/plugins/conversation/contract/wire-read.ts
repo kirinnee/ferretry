@@ -127,36 +127,6 @@ export interface OwnerWordsOptions {
   readonly strict?: boolean;
 }
 
-/**
- * The most bytes one log-page answer may weigh, JSON-encoded: 1 MiB.
- *
- * A page was bounded only by an event count, and 2,000 events with big tool results are many megabytes in one answer
- * that the daemon reads, scrubs and encodes on its one thread and a phone then has to download. The daemon cuts a page
- * by whole records once it would pass this (`start` moves to where the cut fell, so the next older read continues
- * there), and the app and a CI check read the same number from here rather than restating it.
- */
-export const LOG_PAGE_MAX_BYTES = 1_048_576;
-
-/**
- * Log pages are whole records meeting at `start`; a stale file token is `409 log_cursor_stale` (R266, kept half).
- *
- * `end` is the byte after the last WHOLE record the read went through (a record the harness is still writing is never
- * served, and `end` stops before it): the cursor a forward read (`?from=<end>&file=<file>`) resumes at, so it
- * neither serves a record twice nor skips one. v2 added it as a required field and kept no v1 spelling.
- */
-export const LogPageSchema = z.strictObject({
-  v: z.literal(2),
-  ferret: FerretIdSchema,
-  log: z.string(),
-  start: z.number().int().nonnegative(),
-  end: z.number().int().nonnegative(),
-  file: z.string().min(1),
-  offsets: z.array(z.number().int().nonnegative()).readonly().optional(),
-  /** Present (`true`) only when one record alone passed {@link LOG_PAGE_MAX_BYTES} and its long bodies were cut; the log says where. */
-  truncated: z.boolean().optional(),
-});
-export type LogPage = z.infer<typeof LogPageSchema>;
-
 export const LogSearchMatchSchema = z.strictObject({
   offset: z.number().int().nonnegative(),
   role: z.string().min(1),
@@ -180,12 +150,7 @@ export interface LogSearchOptions {
   readonly tools?: boolean;
   readonly limit?: number;
 }
-export interface LogPageOptions {
-  readonly before?: number;
-  readonly from?: number;
-  readonly limit?: number;
-  readonly file?: string;
-}
+
 export interface MessagesTailOptions {
   readonly through?: string;
   readonly limit?: number;

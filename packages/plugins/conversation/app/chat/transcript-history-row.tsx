@@ -1,5 +1,5 @@
 import { Loading, type ReadPress, readPress } from '@ferretry/app/ui';
-import type { TranscriptHistoryStatus } from './transcript-history.ts';
+export type TranscriptHistoryStatus = 'unavailable' | 'more' | 'loading' | 'start' | 'gone' | 'error';
 
 /** What the top of the transcript offers, and the one way to ask for more of it. */
 export interface TranscriptHistoryControl {
