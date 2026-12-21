@@ -3,7 +3,7 @@ import { UNIT_MS } from '../../../contract/index.ts';
 import { UplinkRate } from '../../../daemon/lib/stream/units.ts';
 
 /**
- * THE UPLINK ALLOWANCE IS A BACKLOG (PR 4015 round 1, blocker 5): 640 seeded bursty deliveries of an honest real-time phone are
+ * THE UPLINK ALLOWANCE IS ONE RULE (PR 4015 rounds 1 and 2): 640 seeded bursty deliveries of an honest real-time phone are
  * never closed, and the same stalls over a phone sending at twice real time always are, inside 15 s.
  */
 

@@ -717,23 +717,23 @@ describe('the voice stream: malformed is fatal', () => {
     expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
   });
 
-  test('with no stall the bound is the base: the 157th unit at once trips, however the time before it was spent', async () => {
+  test('with no stall the bound is the slack: the 126th unit at once trips, and real-time cadence before it earns only what time passed', async () => {
     const r = await rig();
     r.start(test_);
     const unit = uplink('clean');
-    for (let index = 0; index < 156; index += 1) r.stream.fromClient(unit);
+    for (let index = 0; index < 125; index += 1) r.stream.fromClient(unit);
     expect(r.closes).toEqual([]);
     r.stream.fromClient(unit);
     expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
 
-    // Real-time cadence neither spends nor adds to it: after a normal run of 40 ms units the backlog is the base less the unit just sent, so 155 at once pass and the 156th trips.
+    // 50 units at the real-time cadence earn 49 intervals: 49 + the 125 slack is 174 units in all, so 124 more at once pass and the 125th trips.
     const steady = await rig();
     steady.start(test_);
     for (let index = 0; index < 50; index += 1) {
       await steady.clock.advance(40);
       steady.stream.fromClient(unit);
     }
-    for (let index = 0; index < 155; index += 1) steady.stream.fromClient(unit);
+    for (let index = 0; index < 124; index += 1) steady.stream.fromClient(unit);
     expect(steady.closes).toEqual([]);
     steady.stream.fromClient(unit);
     expect(steady.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
@@ -789,31 +789,47 @@ describe('the voice stream: malformed is fatal', () => {
     expect(sentFor).toBeLessThanOrEqual(10_000);
   });
 
-  test('the backlog is spent by what it admits: after a stall, the catch-up burst leaves nothing for a second burst', async () => {
+  test('the rule is one line: units received never pass the units real time sent plus 5 s of slack (review 4015, round 2)', async () => {
     const unit = uplink('clean');
-    // A 4 s stall holds 100 units; they arrive at once (honest), and the full base is not available a second time at once.
-    const r = await rig();
-    r.start(test_);
-    r.stream.fromClient(unit);
-    await r.clock.advance(4_000);
-    for (let index = 0; index < 100; index += 1) r.stream.fromClient(unit);
-    expect(r.closes).toEqual([]);
-    // 100 more with no time passed is a sender ahead of real time: the base 156 is spent by now.
-    for (let index = 0; index < 100 && r.closes.length === 0; index += 1) r.stream.fromClient(unit);
-    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
-  });
+    // The reviewer's trickle: an honest 40 ms source delivered one packet per 440 ms, caught up at 7 s and again at 11.8 s. The longest
+    // gap is 4.8 s and the source never got ahead of real time, so it is admitted for ever.
+    const trickle = await rig();
+    trickle.start(test_);
+    // [when, how many units are delivered then]: one per 440 ms, then everything the phone has sent by then.
+    const plan: [number, number][] = [];
+    let delivered = 0;
+    const at = (when: number, upTo: number): void => {
+      plan.push([when, upTo - delivered]);
+      delivered = upTo;
+    };
+    at(0, 1);
+    for (let when = 440; when < 7_000; when += 440) at(when, delivered + 1);
+    at(7_000, Math.floor(7_000 / 40) + 1);
+    for (let when = 7_440; when < 11_800; when += 440) at(when, delivered + 1);
+    at(11_800, Math.floor(11_800 / 40) + 1);
+    let clock = 0;
+    for (const [when, count] of plan) {
+      await trickle.clock.advance(when - clock);
+      clock = when;
+      for (let index = 0; index < count; index += 1) trickle.stream.fromClient(unit);
+    }
+    expect(trickle.closes).toEqual([]);
 
-  test('a backlog never passes one window and does not outlive it: a long quiet stretch earns no more than the base', async () => {
-    const unit = uplink('clean');
-    const r = await rig();
-    r.start(test_);
-    r.stream.fromClient(unit);
-    await r.clock.advance(4_900);
-    // The base 156 is the most a window ever takes in one burst, however long the stall before it: the 157th at once trips.
-    for (let index = 0; index < 156; index += 1) r.stream.fromClient(unit);
-    expect(r.closes).toEqual([]);
-    r.stream.fromClient(unit);
-    expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
+    // A steady 1.2x source (a unit every 33.3 ms) runs out of slack in about 25 s; twice real time in about 5 s.
+    for (const [every, within] of [
+      [100 / 3, 30_000],
+      [20, 7_000],
+    ] as const) {
+      const r = await rig();
+      r.start(test_);
+      let elapsed = 0;
+      for (; elapsed < 120_000 && r.closes.length === 0; elapsed += every) {
+        await r.clock.advance(every);
+        r.stream.fromClient(unit);
+      }
+      expect(r.closes.at(-1)).toEqual(STREAM_CLOSES.tooFast);
+      expect(elapsed).toBeLessThanOrEqual(within);
+    }
   });
 
   test('a tunnel that delivers in bursts but averages real time is never closed (owner call 2026-12-20: 1008 twice in 3 min)', async () => {

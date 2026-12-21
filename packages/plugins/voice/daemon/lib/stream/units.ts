@@ -21,9 +21,8 @@ import type { KeptEntry, KeptOffer } from './kept.ts';
  * here knows about turns, ferrets or the engine.
  */
 
-/** The backlog an uplink may hold: the nominal 125 units of a 5 s window, with a quarter of headroom (design §3.1). */
-const RATE_HEADROOM = 1.25;
-const RATE_LIMIT = Math.floor((5_000 / UNIT_MS) * RATE_HEADROOM);
+/** The units an uplink may be ahead of real time: 5 s of them (design §3.1). */
+const SLACK_UNITS = 5_000 / UNIT_MS;
 const ISSUED_KEPT = 32;
 /** A backed-up socket (the browser stopped reading) ends the stream rather than growing without bound. */
 export const MAX_BUFFERED = 64 * 1024;
@@ -37,27 +36,21 @@ export const toInt16 = (samples: Float32Array): Int16Array => {
 };
 
 /**
- * How fast the uplink may arrive: a stream that sends faster than real time is closed. The allowance is a BACKLOG, never a
- * refilling pool. It starts at the base's rolling bound ({@link RATE_LIMIT}: one 5 s window of units plus a quarter of
- * headroom), and it is EARNED only by time that really passed: the units a gap missed (the phone sends one every 40 ms, so a
- * longer gap is this process not reading, a tunnel stalling, or the phone not sending) come back at the real-time rate, plus
- * the quarter of headroom. Every admitted unit CONSUMES one, so a sender that sends ahead of real time spends its backlog and
- * is closed, however its stalls are shaped (a 2.5 s stall delivered as a burst, over and over, is twice real time and runs dry
- * in about 8 s). It never exceeds one window plus the headroom, and credit that is not used is not kept past that: a stream
- * that averages real time is never closed for bursts, since the backlog a stall holds is never more than the stall (a gap
- * past `SILENT_PHONE_MS` closes the stream as a silent phone regardless).
+ * How fast the uplink may arrive: a stream that sends faster than real time is closed. ONE rule: the units received so far never pass
+ * the units real time could have sent since the first one (one every 40 ms) plus {@link SLACK_UNITS}, 5 s of units. A source that never
+ * gets ahead of real time is admitted for ever, however its delivery stalls and catches up (a tunnel that trickles and bursts: it
+ * can only deliver what the phone really sent); one that does gets ahead by its surplus a second and runs out of slack: twice real
+ * time in about 5 s, 1.2x in about 25 s. (A gap past `SILENT_PHONE_MS` closes the stream as a silent phone regardless.)
  */
 export class UplinkRate {
-  private backlog = RATE_LIMIT;
-  private last: number | undefined;
+  private first: number | undefined;
+  private received = 0;
 
   /** Records one arrival; `false` when the stream is past its allowance. */
   admit(now: number): boolean {
-    if (this.last !== undefined && now > this.last)
-      this.backlog = Math.min(RATE_LIMIT, this.backlog + ((now - this.last) / UNIT_MS) * RATE_HEADROOM);
-    this.last = now;
-    this.backlog -= 1;
-    return this.backlog >= 0;
+    this.first ??= now;
+    this.received += 1;
+    return this.received <= Math.max(0, now - this.first) / UNIT_MS + SLACK_UNITS;
   }
 }
 
