@@ -1068,6 +1068,10 @@ or the test always runs.
   on `import.meta.dir`) and would select the whole tier. **That is a declared GAP**, with the same two Quick has (a process a test
   spawns that loads code the test never imports; a path built from plain strings). The root run is the net until the result cache lands.
 - **Script tests always run** (3.7% of the suite): the repository's own tools read and spawn the whole tree.
+- **Who uses it.** `scripts/ci/node-proof.sh --base <ref>` is what a tree node proves on a test server: it reads the selection once,
+  then runs each tier's selected files (the unit and integration tiers one bun process per test group, SIT in process), checks that
+  bun ran every file it was handed, and reports every tier (fail-late). The One Folder, composition and size-churn rules stay in `node-proof-folder.sh`, run beside it. GitHub's Quick, the root runs and `task ci:prove` still use
+  `scope.ts` and the full sets.
 - **Measured** on the 51 node PRs of trains 14-17 against train 17's tree: the 37 PRs it can scope run a median 45% of the suite's seconds
   (mean 58%); the other 14 are `bun.lock` (11), `bunfig`, a `ports-pending` record and `nix/`, which stay FULL until the lockfile
   is keyed per package.
