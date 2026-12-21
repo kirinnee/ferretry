@@ -7,6 +7,7 @@ export interface SweepGrant {
   readonly grantedAt: number;
   readonly digest?: string;
   readonly launchId?: string;
+  readonly attempt?: string;
   readonly upstreamDigest?: string;
 }
 
@@ -21,6 +22,7 @@ export interface SweepInput {
    */
   readonly bound: ReadonlyMap<string, ReadonlySet<string>>;
   readonly launches?: ReadonlyMap<string, string>;
+  readonly attempts?: ReadonlyMap<string, string>;
   /** A failed resolution has no entry; an absent configured server has an explicit undefined entry. */
   readonly upstreams?: ReadonlyMap<string, string | undefined>;
 }
@@ -33,6 +35,8 @@ export interface SweepInput {
  */
 export function grantsToEnd(input: SweepInput): readonly SweepGrant[] {
   return input.grants.filter(grant => {
+    if (grant.launchId === undefined && grant.attempt !== undefined && input.attempts !== undefined)
+      return input.attempts.get(grant.ferret) !== grant.attempt;
     if (input.now - grant.grantedAt < MCP_WRAPPER_SWEEP_MS) return false;
     if (!input.running.has(grant.ferret)) return true;
     if (input.upstreams?.has(grant.server) && input.upstreams.get(grant.server) !== grant.upstreamDigest) return true;
