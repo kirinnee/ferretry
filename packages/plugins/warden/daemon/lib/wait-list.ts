@@ -28,6 +28,7 @@ export interface WaitNotice {
   readonly message: string;
 }
 
+// read-scoped: none — answers a yes or no about a ferret's state; it reads and shows no text
 export const waitLive = (ferret: WardenSessionView): boolean =>
   ferret.hasLiveMonitor && ferret.state.status === 'running' && ferret.state.finishedAt === undefined;
 
@@ -46,6 +47,7 @@ function leads(id: string, fleet: ReadonlyMap<string, WardenSessionView>): reado
 }
 
 /** A strongly connected group is one loop notice, naming every internal wait, even for overlapping cycles. */
+// read-scoped: none — groups wait ids; it reads and shows no text
 export function waitLoops(waits: readonly FerretWait[]): readonly (readonly FerretWait[])[] {
   const nodes = [...new Set(waits.map(wait => wait.from))].sort();
   const adjacency = new Map(nodes.map(id => [id, waits.filter(wait => wait.from === id).map(wait => wait.to)]));
@@ -108,7 +110,10 @@ export const peerGroupKey = (to: string): string => JSON.stringify(['peer', to])
  * A wait between ferrets where one leads the other (or whose lineage is not fully known) is told as before: the ferret
  * waited on at 15 minutes, its nearest lead at 45. A wait between PEERS is batched: every peer wait on one ferret is one
  * message to it at 15 minutes and one message to its top lead at 60, and the 45 minute step skips it.
+ *
+ * Its sentences name ferrets and tasks by id only, and the service masks every one before it is sent or logged.
  */
+// read-scoped: none — builds sentences from ids alone; WardenWaitList masks each through the redactor before delivery
 export function waitNotices(
   waits: readonly FerretWait[],
   sessions: readonly WardenSessionView[],
