@@ -166,5 +166,6 @@ export function buildSsh(
     release: async (account: string): Promise<void> => await endAccount(account, 'deleted'),
     archived: async (account: string): Promise<void> => await endAccount(account, 'archived'),
     switchChanged: async (account: string): Promise<void> => await endAccount(account, 'switch-changed'),
+    renamed: async (account: string): Promise<void> => await endAccount(account, 'renamed'),
   };
 }

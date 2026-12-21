@@ -281,6 +281,11 @@ export function buildAccounts(
       await ssh.archived(decodeURIComponent(call.params.get('id') ?? ''));
       return answer;
     },
+    'POST /v1/accounts/:id/rename': async (call: Parameters<typeof removeAccount>[0]) => {
+      const answer = await routes['POST /v1/accounts/:id/rename'](call);
+      if (answer.status < 400) await ssh.renamed(decodeURIComponent(call.params.get('id') ?? ''));
+      return answer;
+    },
     'PUT /v1/accounts/:id/switch': async (call: Parameters<typeof removeAccount>[0]) => {
       const answer = await routes['PUT /v1/accounts/:id/switch'](call);
       // Any explicit switch change ends existing SSH approvals. Ask first then requires a fresh SSH yes.
