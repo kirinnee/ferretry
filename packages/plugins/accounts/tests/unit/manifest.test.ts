@@ -15,7 +15,7 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
 
 describe('accounts manifest', () => {
   test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes, the archive and unarchive routes, the password generator and history routes, the health route and the four copy-save routes", () => {
-    expect(routes).toHaveLength(73);
+    expect(routes).toHaveLength(81);
   });
   test('no route suggests a standing rule (W1-12b)', () => {
     expect(routes.some(entry => entry.key.includes('suggestion'))).toBe(false);
@@ -32,9 +32,9 @@ describe('accounts manifest', () => {
     expect(routes.some(entry => entry.key.includes('/v1/secrets/logins'))).toBe(false);
     expect(manifest.actions.cli.some(entry => entry.verb.startsWith('secret'))).toBe(false);
   });
-  test('only the hint is a ferret route; every other account route is a person on the operator minimum', () => {
+  test('only the hint and the ssh plan are ferret routes; every other account route is a person on the operator minimum', () => {
     const ferretRoutes = routes.filter(entry => entry.caller === 'any').map(entry => entry.key);
-    expect(ferretRoutes).toEqual(['GET /v1/accounts/hint']);
+    expect(ferretRoutes).toEqual(['POST /v1/ssh-plan', 'GET /v1/accounts/hint']);
     for (const entry of routes) expect(entry.minimum).toBe('operator');
   });
   test('I178 login routes need secrets use to list and secrets configure to change, and each change is a kept secrets.changed', () => {
@@ -74,9 +74,9 @@ describe('accounts manifest', () => {
     ]);
     for (const entry of manifest.actions.agentTools) expect(entry.guard).not.toBe('secrets');
   });
-  test('needs the Vault, its sealed documents and Asks, and takes the phone-approval, secure-copy, saved-login and three step-up stage hooks (no ask source: v2 asks have none)', () => {
+  test('needs the Vault, its sealed documents and Asks, and takes the phone-approval, secure-copy, saved-login three step-up stage hooks and launch parts (no ask source: v2 asks have none)', () => {
     expect(Object.keys(manifest.needs ?? {}).sort()).toEqual(['asks', 'gate', 'sealed', 'vault']);
-    expect(manifest.hooks.takes.map(take => `${take.hook.name}:${take.key}`)).toEqual([
+    expect(manifest.hooks.takes.map(take => `${take.hook.name}:${'key' in take ? take.key : ''}`)).toEqual([
       'redaction.sources:source',
       'input.phone-approval:phone',
       'input.secure-copy:copy',
@@ -84,6 +84,7 @@ describe('accounts manifest', () => {
       'step-up.stages:add-2fa-key',
       'step-up.stages:approve-sign-in-rule',
       'step-up.stages:approve-paste-rule',
+      'launch.parts:',
     ]);
   });
 });

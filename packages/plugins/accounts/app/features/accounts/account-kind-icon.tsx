@@ -9,6 +9,7 @@ const ICONS = {
   authenticator: Timer,
   'recovery-codes': ListChecks,
   'secure-note': StickyNote,
+  'ssh-key': KeyRound,
 } as const;
 
 /** The mark in front of an account's name: one shape per kind, with the kind in words for a screen reader. */

@@ -11,15 +11,16 @@ function rig() {
   const asked: unknown[][] = [];
   const stages = stepUpStages({
     pasteRules: {
-      boundSubjectOf: (stage, kind, device) => (
-        asked.push(['paste', stage, kind, device]), stage === 'prs_1' && device === 'd1' ? `paste-${kind}` : undefined
-      ),
+      boundSubjectOf: (stage, kind, device) => {
+        asked.push(['paste', stage, kind, device]);
+        return stage === 'prs_1' && device === 'd1' ? `paste-${kind}` : undefined;
+      },
     },
     rules: {
-      challengeOf: (stage, device) => (
-        asked.push(['rule', stage, device]),
-        stage === 'srs_1' && device === 'd1' ? new Uint8Array([1, 2, 3]) : undefined
-      ),
+      challengeOf: (stage, device) => {
+        asked.push(['rule', stage, device]);
+        return stage === 'srs_1' && device === 'd1' ? new Uint8Array([1, 2, 3]) : undefined;
+      },
     },
   });
   return { asked, stages };
@@ -49,7 +50,9 @@ describe('step-up.stages providers', () => {
 describe('G83 S90 Accounts takes and provides every step-up stage Access offers', () => {
   it('G83 should take step-up.stages for all three staged acts, and nothing else of that hook', async () => {
     const { default: manifest } = await import('../../../manifest.ts');
-    const keys = manifest.hooks.takes.filter(take => take.hook.name === 'step-up.stages').map(take => take.key);
+    const keys = manifest.hooks.takes
+      .filter(take => take.hook.name === 'step-up.stages')
+      .map(take => ('key' in take ? take.key : undefined));
     should([...keys].sort()).eql(['add-2fa-key', 'approve-paste-rule', 'approve-sign-in-rule']);
   });
 

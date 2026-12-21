@@ -58,6 +58,7 @@ import { lateSeedCards, TwoFactorSeedStages } from './lib/two-factor-seeds.ts';
 import { accountHint, accountRoutes, type RecipeMasking } from './routes/accounts.ts';
 
 import { accountSecurity } from './adapters/access-security.ts';
+import { buildSsh } from './ssh.ts';
 
 /** The one sentence a steps proposal carries as its reason: fixed, so no page text can ride in it. */
 const STEPS_WHY = 'The machine read these steps while signing in (kinds and addresses only, no values).';
@@ -261,6 +262,22 @@ export function buildAccounts(
     ...(seeds === undefined ? {} : { seeds }),
   });
 
+  // SSH key accounts (W3-3b): the key service, a ferret's `ssh` plan, the Ask-first yes and the shim. Its routes join this half's.
+  const ssh = buildSsh(ctx, { logins, vault, defaults });
+  const removeAccount = routes['DELETE /v1/accounts/:id'];
+  const withRelease = {
+    ...routes,
+    ...ssh.routes,
+    // An account that held an SSH key takes its agent and files with it.
+    'DELETE /v1/accounts/:id': async (call: Parameters<typeof removeAccount>[0]) => {
+      const id = call.params.get('id') ?? '';
+      const held = (await accounts.sshAccounts().catch(() => [])).find(each => each.id === decodeURIComponent(id));
+      const answer = await removeAccount(call);
+      if (held !== undefined) await ssh.release(held.key).catch(() => undefined);
+      return answer;
+    },
+  };
+
   /** `account_hint`: the summary only, never a value (S13, I131). A page by name is read for its address (Browsers). */
   const accountHintTool: ToolHandler = async (call, input) => {
     const parsed = AccountHintInputSchema.safeParse(input ?? {});
@@ -383,7 +400,8 @@ export function buildAccounts(
     ...(vault === undefined ? {} : { vault }),
   };
   return {
-    routes,
+    routes: withRelease,
+    ssh,
     tools: { account_hint: accountHintTool },
     provides: { accounts: port },
     core,

@@ -5,7 +5,7 @@ import { accountDefaultsDifferences } from './contract/defaults-differences.ts';
 import { signInApprovalDifferences } from './contract/sign-in-strength.ts';
 import { AccessPort, DevicesChanged, StepUpStages } from '@ferretry/plugin-access/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
-import { FerretsChanged, FerretsPort } from '@ferretry/core-ferrets/contract';
+import { FerretsChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import {
@@ -244,6 +244,81 @@ export default definePlugin({
         audit: { record: AUDIT.secretsChanged },
         guard: GUARD_NONE,
         naturallyIdempotent: 'unarchiving an account that is not archived changes nothing',
+      }),
+      // SSH KEY ACCOUNTS (W3-3b): every write is the owner's; a host key is pinned only by the owner confirming its fingerprint.
+      route('POST /v1/accounts/:id/ssh-key', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'not repeatable: pasting the same key again changes nothing, and Make one makes a new key each time the owner asks',
+      }),
+      route('POST /v1/accounts/:id/ssh-servers', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'a server is added once; a repeat is refused as already there and adds nothing',
+      }),
+      route('DELETE /v1/accounts/:id/ssh-servers/:server', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: GONE,
+      }),
+      route('GET /v1/accounts/:id/ssh-servers/:server/host-key', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('PUT /v1/accounts/:id/ssh-servers/:server/pin', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: SET,
+      }),
+      route('GET /v1/ssh-grants', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/ssh-grants/:ask/answer', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.securityChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'an answered request is closed: a repeat finds it gone and grants nothing; a yes never extends an earlier one',
+      }),
+      // A ferret's `ssh` asks what to run. It answers a command to run (paths and options), never a key; the service records `accounts.ssh-used`.
+      route('POST /v1/ssh-plan', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: USE.secrets,
+        noStore: true,
+        audit: { skip: 'the service records accounts.ssh-used itself when a key is really used' },
+        guard: GUARD_NONE,
+        naturallyIdempotent:
+          'a repeated plan reads the current accounts and answers the same command; a second ask finds the standing request',
       }),
       route('POST /v1/accounts/:id/rename', {
         minimum: 'operator',
@@ -1128,6 +1203,12 @@ export default definePlugin({
           { flag: '--i-understand-totp', help: 'with --totp: skip the typed "yes" after the 2FA warning' },
         ],
       }),
+      verb('ssh-plan', {
+        summary:
+          "what Ferretry's ssh shim runs: asks the daemon about this ssh command and prints the program to run (the `ssh` on a ferret's PATH calls it)",
+        args: [{ name: 'args', help: "ssh's own arguments, after --", variadic: true }],
+        options: [],
+      }),
       verb('account factor rm', {
         summary: 'remove a 2FA key; for one whose seed Ferretry holds, the seed goes with it',
         args: [
@@ -1159,6 +1240,17 @@ export default definePlugin({
       // "Signed-in accounts" under each browser identity in Settings › Browser (Browsers' contract/slots.ts): the graph's edges.
       panel(BROWSER_IDENTITY_ACCOUNTS_SLOT, { id: 'identity-accounts', order: 10 }),
     ],
+  },
+
+  permissions: {
+    // `downloads`: the SSH key agents' sockets, public keys and one pinned `known_hosts` per server. `agent-homes`: the exact scope of the `ssh` shim.
+    roots: ['downloads', 'agent-homes'],
+    setMode: true,
+    // `ssh-agent` and `ssh-add` (the PRIVATE KEY on stdin), `ssh-keygen -y` (a pasted key's public half, on stdin), `ssh-keyscan` (the host keys a server shows, for the owner to confirm); `ps` lists processes once at boot (macOS).
+    spawn: ['ssh-agent', 'ssh-add', 'ssh-keygen', 'ssh-keyscan', 'ps'],
+    // The real programs are found outside the state home (never a shim of a ferret's).
+    hostFacts: true,
+    which: true,
   },
 
   /** Never reached by a ferret, through any root: the sealed login secrets and the account records (`PrivacyDecl`). */
@@ -1212,6 +1304,8 @@ export default definePlugin({
       { hook: StepUpStages, key: 'add-2fa-key' },
       { hook: StepUpStages, key: 'approve-sign-in-rule' },
       { hook: StepUpStages, key: 'approve-paste-rule' },
+      /** Every ferret's PATH starts with Ferretry's `ssh` (W3-3b). */
+      { hook: LaunchParts },
     ],
   },
 });

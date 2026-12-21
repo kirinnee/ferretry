@@ -21,6 +21,7 @@ export const KIND_OPTIONS: readonly { readonly kind: AccountKind; readonly label
   { kind: 'authenticator', label: 'Authenticator', for: 'A 2FA seed on its own' },
   { kind: 'recovery-codes', label: 'Recovery codes', for: 'Backup codes for a 2FA account' },
   { kind: 'secure-note', label: 'Secure note', for: 'Text only you need' },
+  { kind: 'ssh-key', label: 'SSH key', for: 'A key your machine signs with, for servers you pick' },
 ];
 
 export const kindWords = (kind: AccountKind): string => KIND_OPTIONS.find(each => each.kind === kind)?.label ?? kind;
@@ -47,6 +48,13 @@ export function kindLine(account: AccountSummary): readonly string[] {
       return [recoveryWords(account) ?? 'no codes saved'];
     case 'secure-note':
       return [account.note === undefined ? 'no note yet' : account.note.sealed ? 'private note' : 'note'];
+    case 'ssh-key': {
+      const servers = account.ssh?.servers.length ?? 0;
+      return [
+        account.ssh === undefined ? 'no key yet' : 'key held by this machine',
+        servers === 0 ? 'no servers' : `${String(servers)} server${servers === 1 ? '' : 's'}`,
+      ];
+    }
   }
 }
 
