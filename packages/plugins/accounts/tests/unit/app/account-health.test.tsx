@@ -17,6 +17,7 @@ const health: AccountsHealth = {
     GITHUB: { reused: ['GITHUB_WORK'], strength: 'weak', old: true, twoFactorAvailable: true },
     GITHUB_WORK: { reused: ['GITHUB'], strength: 'fair', old: false, twoFactorAvailable: false },
     GOOGLE: { reused: [], strength: 'good', old: false, twoFactorAvailable: false },
+    VERCEL: { reused: [], strength: 'unchecked', old: false, twoFactorAvailable: true },
   },
 };
 
@@ -41,7 +42,8 @@ it('loads owner health, filters flagged accounts, and names reused accounts in t
   await click(q('[data-accounts-health-filter]'));
   expect(q('[data-accounts-health-filter]')?.getAttribute('aria-pressed')).toBe('true');
   expect(q('[data-accounts-row="GOOGLE"]')).toBeNull();
-  expect(q('[data-accounts-row="VERCEL"]')).toBeNull();
+  expect(q('[data-accounts-row="VERCEL"]')?.textContent).toContain('2FA available');
+  expect(q('[data-accounts-row="VERCEL"]')?.textContent).not.toContain('Weak password');
   await click(q('[data-accounts-row="GITHUB"] button'));
   expect(q('[data-accounts-health]')?.textContent).toContain('Same password as 1 other account: GitHub (work).');
   expect(q('[data-accounts-health]')?.textContent).toContain('Breach checks are off');
@@ -53,6 +55,40 @@ it('loads owner health, filters flagged accounts, and names reused accounts in t
   expect(q('[data-accounts-health]')?.textContent).toContain('Password strength: good');
   await click(q('[data-accounts-back]'));
   expect(q('[data-accounts-row="GOOGLE"]')).not.toBeNull();
+});
+
+it('shows 2FA available for a passwordless account with its password checks unchecked', async () => {
+  const fake = fakeClient(call => {
+    if (call.route === 'GET /v1/accounts') return list();
+    if (call.route === 'GET /v1/accounts/health') return health;
+    if (call.route === 'GET /v1/accounts/look-alike') return { v: 1, groups: [] };
+    throw new Error('unavailable');
+  });
+  const view = await mount(<AccountsSurface client={fake.client} />);
+  mounted.push(view);
+  await settle();
+  await settle();
+  await click(view.container.querySelector<HTMLElement>('[data-accounts-row="VERCEL"] button'));
+  const text = view.container.querySelector('[data-accounts-health]')?.textContent ?? '';
+  expect(text).toContain('2FA available');
+  expect(text).toContain('password checks are not run');
+  expect(text).not.toContain('Password strength');
+});
+
+it('lists accounts while health is still being checked', async () => {
+  const fake = fakeClient(call => {
+    if (call.route === 'GET /v1/accounts') return list();
+    if (call.route === 'GET /v1/accounts/health') return new Promise(() => undefined);
+    if (call.route === 'GET /v1/accounts/look-alike') return { v: 1, groups: [] };
+    throw new Error('unavailable');
+  });
+  const view = await mount(<AccountsSurface client={fake.client} />);
+  mounted.push(view);
+  await settle();
+  await settle();
+  expect(view.container.querySelector('[data-accounts-row="GITHUB"]')).not.toBeNull();
+  expect(view.container.textContent).toContain('Checking health');
+  expect((view.container.querySelector('[data-accounts-health-filter]') as HTMLButtonElement).disabled).toBe(true);
 });
 
 it('keeps health failure visible and disables the filter rather than claiming healthy accounts', async () => {
@@ -76,7 +112,7 @@ it('shows no password as unchecked, and wraps several reused account names in th
     <AccountHealthSection account={account} accounts={list().accounts} health={{ v: 1, accounts: {} }} />,
   );
   mounted.push(view);
-  expect(view.container.textContent).toContain('No password saved');
+  expect(view.container.textContent).toContain('not in the health check yet');
   const multi = await mount(
     <AccountHealthSection
       account={account}

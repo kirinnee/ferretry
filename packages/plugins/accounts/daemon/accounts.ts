@@ -242,7 +242,6 @@ export function buildAccounts(
     health: narrowAccountHealth(
       index,
       store,
-      narrowed.seals,
       kernel.clock,
       lock,
       async () => await kernel.clock.sleep(milliseconds(0)),

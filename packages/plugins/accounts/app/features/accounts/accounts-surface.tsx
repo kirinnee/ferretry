@@ -43,7 +43,6 @@ import { AccountsScreen } from './accounts-screen.tsx';
 import type { AccountsHealth } from '../../../contract/routes/health.ts';
 
 interface Loaded {
-  readonly health: AccountsHealth | null;
   readonly list: AccountList;
   readonly lookAlike: readonly (readonly AccountId[])[];
   readonly defaults: DefaultsRead;
@@ -53,7 +52,7 @@ const message = (cause: unknown): string => (cause instanceof Error ? cause.mess
 
 async function readAll(client: AccountsClient, pressed = false): Promise<Loaded> {
   const list = await readAccounts(client, pressed ? { quiet: false } : {});
-  const [lookAlike, defaults, health] = await Promise.all([
+  const [lookAlike, defaults] = await Promise.all([
     readLookAlike(client).then(
       found => found.groups,
       () => [],
@@ -64,9 +63,8 @@ async function readAll(client: AccountsClient, pressed = false): Promise<Loaded>
         why: 'This daemon would not show accounts.yaml',
       }),
     ),
-    readHealth(client).catch(() => null),
   ]);
-  return { list, lookAlike, defaults, health };
+  return { list, lookAlike, defaults };
 }
 
 export function AccountsSurface({
@@ -86,6 +84,8 @@ export function AccountsSurface({
 }) {
   const [client, setClient] = useState<AccountsClient | null>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  /** undefined while health is being checked, null when it could not be: the list never waits for it. */
+  const [health, setHealth] = useState<AccountsHealth | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ readonly reason: string; readonly stepUp: boolean } | null>(null);
@@ -96,6 +96,7 @@ export function AccountsSurface({
     let current = true;
     setClient(null);
     setLoaded(null);
+    setHealth(undefined);
     setError(null);
     setFailure(null);
     void Promise.resolve(given)
@@ -112,6 +113,22 @@ export function AccountsSurface({
       current = false;
     };
   }, [given, reads]);
+
+  useEffect(() => {
+    if (client === null || loaded === null) return;
+    let current = true;
+    void readHealth(client).then(
+      found => {
+        if (current) setHealth(found);
+      },
+      () => {
+        if (current) setHealth(null);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, loaded]);
 
   const refresh = useCallback(async (): Promise<void> => {
     if (client === null) return;
@@ -193,7 +210,7 @@ export function AccountsSurface({
       defaults={loaded.defaults}
       error={error}
       list={loaded.list}
-      health={loaded.health}
+      health={health}
       lookAlike={loaded.lookAlike}
       onNavigate={() => setError(null)}
       onRefresh={() => void refresh()}

@@ -184,7 +184,11 @@ function ListView({
         >
           Health
         </button>
-        {health == null ? (
+        {health === undefined ? (
+          <span className="text-meta text-muted" role="status">
+            Checking health…
+          </span>
+        ) : health === null ? (
           <span className="text-meta text-muted">Health could not be checked.</span>
         ) : (
           <span className="text-meta text-muted">{healthOnly ? 'Accounts needing attention' : 'All accounts'}</span>

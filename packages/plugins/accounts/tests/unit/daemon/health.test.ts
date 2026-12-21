@@ -19,13 +19,19 @@ async function world() {
   let now = '2026-01-01T00:00:00.000Z';
   const clock = { now: () => now as Instant };
   let reads = 0;
-  let comparisons = 0;
+  let sealedReads = 0;
   let yields = 0;
   let generation = '';
   const health = narrowAccountHealth(
     index,
     {
-      sealed,
+      sealed: {
+        read: async () => {
+          sealedReads++;
+          return await sealed.read();
+        },
+        write: sealed.write.bind(sealed),
+      },
       cipher: {
         ...cipher,
         algorithm: cipher.algorithm,
@@ -36,12 +42,6 @@ async function world() {
         },
       },
       identity: async () => JSON.stringify(await sealed.read()) + generation,
-    },
-    {
-      sameValue: async (left, right) => {
-        comparisons++;
-        return await narrowAccountVault(vault).seals.sameValue(left, right);
-      },
     },
     clock,
     lock,
@@ -58,7 +58,7 @@ async function world() {
     sealed,
     directory,
     health,
-    stats: () => ({ reads, comparisons, yields }),
+    stats: () => ({ reads, sealedReads, yields }),
     time: (at: string) => {
       now = at;
     },
@@ -79,7 +79,6 @@ describe('owner account health holder', () => {
     expect(result.accounts.B?.reused).toEqual(['A']);
     expect(result.accounts.C?.reused).toEqual([]);
     expect(result.accounts.C?.strength).toBe('good');
-    expect(w.stats().comparisons).toBeGreaterThan(0);
     expect(Object.keys(w.health)).toEqual(['read']);
     expect(JSON.stringify(result)).not.toMatch(/password|Different!|username|password|hash|length|prefix|seal/u);
     expect(AccountHealthSchema.safeParse({ ...result.accounts.A, value: 'hidden' }).success).toBe(false);
@@ -103,7 +102,7 @@ describe('owner account health holder', () => {
     ).toEqual(['fair', 'fair', 'good', 'weak', 'weak']);
   });
 
-  it('reuses cached buckets and comparisons, invalidates on password changes, and drops deleted seals', async () => {
+  it('reuses cached buckets and groups, invalidates on password changes, and drops deleted seals', async () => {
     const w = await world();
     await w.directory.putAccount('A', { label: 'A', password: 'original-pass' });
     await w.directory.putAccount('B', { label: 'B', password: 'original-pass' });
@@ -122,7 +121,7 @@ describe('owner account health holder', () => {
     expect(w.stats().reads).toBe(before + 1);
   });
 
-  it('prunes caches even when the store identity stays the same and excludes accounts without passwords', async () => {
+  it('prunes caches even when the store identity stays the same and shows a passwordless account unchecked', async () => {
     const w = await world();
     expect(await w.health.read()).toEqual({ v: 1, accounts: {} });
     await w.directory.putAccount('A', { label: 'A', password: 'not-common-password' });
@@ -133,7 +132,7 @@ describe('owner account health holder', () => {
     expect(await w.health.read()).toEqual({ v: 1, accounts: {} });
     await w.index.write(original);
     const before = w.stats().reads;
-    expect(Object.keys((await w.health.read()).accounts)).toEqual(['A']);
+    expect(Object.keys((await w.health.read()).accounts).sort()).toEqual(['A', 'EMPTY']);
     expect(w.stats().reads).toBe(before + 1);
   });
 
@@ -173,6 +172,27 @@ describe('owner account health holder', () => {
     expect(Object.values(result.accounts).some(h => h.twoFactorAvailable)).toBe(false);
   });
 
+  it('offers 2FA to an eligible account whose password is kept elsewhere, with its password checks unchecked', async () => {
+    const w = await world();
+    await w.directory.putAccount('NOPASS', { label: 'No password here' });
+    await w.directory.addSignIn('NOPASS', { place: { kind: 'site', domains: ['github.com'], match: [] } });
+    await w.directory.putAccount('SEEDED', { label: 'Seeded' });
+    await w.directory.addSignIn('SEEDED', { place: { kind: 'site', domains: ['gitlab.com'], match: [] } });
+    await w.directory.addFactor('SEEDED', { kind: 'sms', label: 'Phone', endsWith: '0100' });
+    await w.directory.putAccount('UNLISTED', { label: 'Unlisted' });
+    await w.directory.addSignIn('UNLISTED', { place: { kind: 'site', domains: ['unknown.test'], match: [] } });
+    const result = AccountsHealthSchema.parse(await w.health.read());
+    expect(result.accounts.NOPASS).toEqual({ reused: [], strength: 'unchecked', old: false, twoFactorAvailable: true });
+    expect(result.accounts.SEEDED?.twoFactorAvailable).toBe(false);
+    expect(result.accounts.UNLISTED).toEqual({
+      reused: [],
+      strength: 'unchecked',
+      old: false,
+      twoFactorAvailable: false,
+    });
+    expect(w.stats().reads).toBe(0);
+  });
+
   it('refuses missing and unopenable seals instead of calling them healthy', async () => {
     const w = await world();
     await w.directory.putAccount('A', { label: 'A', password: 'test-only-password' });
@@ -186,7 +206,6 @@ describe('owner account health holder', () => {
         cipher: new FakeSecretCipher(),
         identity: async () => '',
       },
-      { sameValue: async () => false },
       { now: () => '2026-01-01T00:00:00Z' as Instant },
       new LoginStoreLock(),
       async () => undefined,
@@ -200,7 +219,6 @@ describe('owner account health holder', () => {
         cipher: { algorithm: 'fake', seal: async () => ({ iv: '', ciphertext: '' }), openAll: async () => new Map() },
         identity: async () => '',
       },
-      { sameValue: async () => false },
       { now: () => '2026-01-01T00:00:00Z' as Instant },
       new LoginStoreLock(),
       async () => undefined,
@@ -208,13 +226,21 @@ describe('owner account health holder', () => {
     await expect(broken.read()).rejects.toThrow('could not be opened');
   });
 
-  it('yields during pair comparisons even below 200 accounts', async () => {
+  it('reads the sealed document once and opens once for 256 distinct passwords, then none while unchanged', async () => {
     const w = await world();
-    for (let i = 0; i < 22; i++)
+    for (let i = 0; i < 256; i++)
       await w.directory.putAccount(`A${i}`, { label: 'Synthetic', password: `unique-fixture-${i}` });
+    const before = w.stats();
+    const result = await w.health.read();
+    const scan = w.stats();
+    expect(Object.keys(result.accounts)).toHaveLength(256);
+    expect(Object.values(result.accounts).every(each => each.reused.length === 0)).toBe(true);
+    expect(scan.reads - before.reads).toBe(1);
+    expect(scan.sealedReads - before.sealedReads).toBe(1);
+    expect(scan.yields).toBeGreaterThan(before.yields);
     await w.health.read();
-    expect(w.stats().comparisons).toBe(231);
-    expect(w.stats().yields).toBeGreaterThan(0);
+    expect(w.stats().reads).toBe(scan.reads);
+    expect(w.stats().sealedReads).toBe(scan.sealedReads);
   });
 
   it('yields throughout a large account walk and comparisons', async () => {
@@ -262,15 +288,59 @@ it('mounts owner health, refuses ferrets, and invalidates the production cache a
     const read = await h.request('GET', '/v1/accounts/health');
     expect(read.status).toBe(200);
     expect(AccountsHealthSchema.parse(read.json()).accounts.A?.reused).toEqual(['B']);
+    expect((await h.request('PUT', '/v1/accounts/N', { body: { label: 'Kept elsewhere' } })).status).toBe(200);
+    expect(
+      (
+        await h.request('POST', '/v1/accounts/N/sign-ins', {
+          body: { place: { kind: 'site', domains: ['github.com'], match: [] }, method: { kind: 'password' } },
+        })
+      ).status,
+    ).toBe(200);
+    const passwordless = AccountsHealthSchema.parse((await h.request('GET', '/v1/accounts/health')).json()).accounts.N;
+    expect(passwordless).toEqual({ reused: [], strength: 'unchecked', old: false, twoFactorAvailable: true });
     await h.request('PUT', '/v1/accounts/B', { body: { password: 'replacement-pass' } });
     expect(
       AccountsHealthSchema.parse((await h.request('GET', '/v1/accounts/health')).json()).accounts.A?.reused,
     ).toEqual([]);
-    for (let i = 0; i < 22; i++)
+    for (let i = 0; i < 100; i++)
       await h.request('PUT', `/v1/accounts/U${i}`, { body: { label: 'Synthetic', password: `unique-fixture-${i}` } });
     const large = await h.request('GET', '/v1/accounts/health');
     expect(large.status).toBe(200);
     expect(yields).toBeGreaterThan(0);
+  } finally {
+    await h.stop();
+  }
+});
+
+it('scans 256 distinct passwords through the production adapter in one sealed read, and the list stays usable', async () => {
+  const sealed = new NamedSealedDocuments();
+  const h = await testHost({
+    plugins: [accounts],
+    fakes: {
+      gate: { audit: async () => undefined },
+      vault: new FakeVault(),
+      asks: new StubAsksV2Store().view('accounts'),
+      sealed,
+    },
+  });
+  try {
+    for (let i = 0; i < 256; i++)
+      expect(
+        (await h.request('PUT', `/v1/accounts/D${i}`, { body: { label: `D${i}`, password: `distinct-fixture-${i}` } }))
+          .status,
+      ).toBe(200);
+    const start = sealed.calls.length;
+    const scan = h.request('GET', '/v1/accounts/health');
+    const list = await h.request('GET', '/v1/accounts');
+    expect(list.status).toBe(200);
+    const done = await scan;
+    expect(done.status).toBe(200);
+    const parsed = AccountsHealthSchema.parse(done.json());
+    expect(Object.keys(parsed.accounts)).toHaveLength(256);
+    expect(Object.values(parsed.accounts).every(each => each.reused.length === 0)).toBe(true);
+    const reads = sealed.calls.slice(start).filter(call => call.startsWith('get '));
+    expect(reads.length).toBeLessThanOrEqual(256 + 4); // each sealed entry once, not once per comparison
+    expect(JSON.stringify(parsed)).not.toContain('distinct-fixture');
   } finally {
     await h.stop();
   }

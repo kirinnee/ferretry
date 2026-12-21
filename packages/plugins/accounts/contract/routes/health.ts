@@ -4,7 +4,7 @@ import { AccountIdSchema } from './account-ids.ts';
 /** Derived owner-only facts. No value, digest, prefix or length is part of this wire. */
 export const AccountHealthSchema = z.strictObject({
   reused: z.array(AccountIdSchema),
-  strength: z.enum(['weak', 'fair', 'good']),
+  strength: z.enum(['weak', 'fair', 'good', 'unchecked']),
   old: z.boolean(),
   twoFactorAvailable: z.boolean(),
 });

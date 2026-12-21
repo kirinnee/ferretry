@@ -43,14 +43,24 @@ export function AccountHealthSection({
       data-accounts-health=""
     >
       <h4 className="m-0 text-cell font-semibold text-fg">Health</h4>
-      {health == null ? (
+      {health === undefined ? (
+        <p className="m-0 text-meta text-muted">Checking health…</p>
+      ) : health === null ? (
         <p className="m-0 text-meta text-muted">Health could not be checked. Try refreshing Accounts.</p>
       ) : found === undefined ? (
-        <p className="m-0 text-meta text-muted">No password saved; password health is not checked.</p>
+        <p className="m-0 text-meta text-muted">
+          This account is not in the health check yet. Try refreshing Accounts.
+        </p>
       ) : (
         <>
           <HealthBadges health={found} />
-          <p className="m-0 break-words text-meta text-muted">Password strength: {found.strength}.</p>
+          {found.strength === 'unchecked' ? (
+            <p className="m-0 text-meta text-muted">
+              No password saved here; password checks are not run. The 2FA check still is.
+            </p>
+          ) : (
+            <p className="m-0 break-words text-meta text-muted">Password strength: {found.strength}.</p>
+          )}
           {found.reused.length > 0 ? (
             <p className="m-0 break-words text-meta text-warn">
               Same password as {found.reused.length} other {found.reused.length === 1 ? 'account' : 'accounts'}:{' '}
