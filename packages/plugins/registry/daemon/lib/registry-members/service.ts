@@ -225,6 +225,12 @@ export class RegistryMemberService {
   /** The shares {@link RegistryMemberService.#open} opened and no committed write has shown to be over yet. */
   readonly #windowOpen = new Set<string>();
   readonly #unfinishedRemovals = new Set<string>();
+  /**
+   * People whose removal was asked for and has NOT reached the disk, though their record is back in memory so the owner still sees
+   * them and can retry. They are denied for as long as they are here: a failed write never gives access back. Set BEFORE the record
+   * is put back, so it also covers the sessions being closed; cleared only by the removal finishing.
+   */
+  readonly #removalPending = new Set<string>();
   /** A person whose removal was part of "remove all" for one code and has not reached the disk: asking again finishes it. */
   readonly #unfinishedOf = new Map<string, string>();
   readonly #compare: DigestComparison;
@@ -634,7 +640,12 @@ export class RegistryMemberService {
       };
       const before = state.shares;
       const shares: SharesDocument = { ...before, shares: [...before.shares, share] };
-      await this.#applyShares(shares, before);
+      try {
+        await this.#applyShares(shares, before);
+      } catch (error) {
+        this.#withdraw(share.shareId);
+        throw error;
+      }
       return {
         share: shareView(share, now),
         code,
@@ -813,10 +824,14 @@ export class RegistryMemberService {
           this.#wrote(shares);
         }
         this.#unfinishedRemovals.delete(memberId);
+        this.#removalPending.delete(memberId);
       } catch (error) {
         failure = error;
-        if (options.keepIfUnsaved === true && !membersSaved) this.#revert(members, shares, state);
-        else this.#unfinishedRemovals.add(memberId);
+        if (options.keepIfUnsaved === true && !membersSaved) {
+          // The record goes back so the owner sees it and can retry, but the person stays denied: the denial comes first.
+          this.#removalPending.add(memberId);
+          this.#revert(members, shares, state);
+        } else this.#unfinishedRemovals.add(memberId);
       }
       // Closing what is open does not wait on a write: the person's access is already gone in memory.
       await this.deps.sessions.closeMember(memberId);
@@ -905,6 +920,7 @@ export class RegistryMemberService {
     if (this.#state === undefined) return undefined;
     const now = this.deps.now();
     for (const member of this.#loaded().members.members) {
+      if (this.#removalPending.has(member.memberId)) continue;
       const key = member.keys.find(entry => entry.keyId === keyId);
       if (key !== undefined && keyExpired(key, now)) return undefined;
       if (key !== undefined)
@@ -1167,6 +1183,20 @@ export class RegistryMemberService {
       if (this.#state.members === next) this.#state = { ...this.#state, members: before };
       throw error;
     }
+  }
+
+  /**
+   * A mint whose write failed takes ITS share out of the document memory holds NOW, found by id. A write that overlapped it may
+   * already have swapped the document (an admission on an earlier share), and the next queued write saves whatever memory holds:
+   * the failed share must not be in it, and what else changed meanwhile must stay.
+   */
+  #withdraw(shareId: string): void {
+    const current = this.#loaded();
+    if (!current.shares.shares.some(entry => entry.shareId === shareId)) return;
+    this.#state = {
+      ...current,
+      shares: { ...current.shares, shares: current.shares.shares.filter(entry => entry.shareId !== shareId) },
+    };
   }
 
   async #applyShares(requested: SharesDocument, before: SharesDocument): Promise<void> {

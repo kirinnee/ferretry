@@ -26,6 +26,7 @@ import {
   rig,
   sharesDoc,
   singleFor,
+  singleNamed,
   storedShare,
 } from './support.ts';
 
@@ -258,5 +259,138 @@ describe('sol 5: Remove all keeps a member whose removal failed', () => {
 
     // Assert
     should((await r.service.listMembers()).members).have.length(0);
+  });
+});
+
+describe('sol 4 overlap: a failed mint is taken out by its id, whatever changed meanwhile', () => {
+  const noExpiry = (label: string) => {
+    const { expiresIn: _expiresIn, ...request } = multiFor(label, 5);
+    return request;
+  };
+
+  const overlap = async () => {
+    const r = await rig();
+    const earlier = await r.service.mint(singleNamed('Alice'));
+    await r.service.flushed();
+    const release = r.shares.hold();
+    r.shares.failNext = 1;
+    const minting = failure(() => r.service.mint(noExpiry('Failed')));
+    await settle();
+    // A valid admission on the earlier share changes the document while the mint's write is pending.
+    const reservation = joinOf(r.service.admitJoin(earlier.code, T0));
+    release();
+    await minting;
+    await r.service.flushed();
+    return { r, earlier, reservation };
+  };
+
+  it('should never let the failed share reach the disk when an admission overlaps it', async () => {
+    // Act
+    const { r, earlier } = await overlap();
+
+    // Assert
+    should(r.shares.history.some(written => written.includes('Failed'))).be.false();
+    should(r.shares.document.shares.map(share => share.shareId)).eql([earlier.share.shareId]);
+  });
+
+  it('should keep the admission that overlapped, so unrelated shares are left as they were', async () => {
+    // Act
+    const { r, earlier } = await overlap();
+
+    // Assert
+    const kept = r.shares.document.shares.find(share => share.shareId === earlier.share.shareId);
+    should(kept?.state).equal('spent');
+  });
+
+  it('should open no guard interval after a restart that reads the disk', async () => {
+    // Arrange
+    const { r } = await overlap();
+
+    // Act
+    const restarted = await rig({ shares: r.shares.document });
+    restarted.clock.now = T0 + 2 * HOUR;
+
+    // Assert
+    should(restarted.service.window.live()).be.false();
+    should(r.service.window.live()).be.false();
+  });
+});
+
+describe('bulk removal authorization: a removal that is not on disk yet is still a removal', () => {
+  const joined = async () => {
+    const r = await rig();
+    const minted = await r.service.mint(multiNamed('Workshop', 10));
+    const member = await r.service.commit(joinOf(r.service.admitJoin(minted.code, T0)), newKey(1));
+    return { r, minted, member };
+  };
+
+  it('should deny the member while the removal write is failing, yet keep them listed with a retry', async () => {
+    // Arrange
+    const { r, minted, member } = await joined();
+    r.members.failing = true;
+
+    // Act
+    const answer = await r.service.removeIdentitiesOf(minted.share.shareId);
+
+    // Assert
+    should(answer.failed).have.length(1);
+    should(r.service.accessNow(member.keyId)).be.undefined();
+    should(await r.service.access(member.keyId)).be.undefined();
+    should((await r.service.listMembers()).members.map(entry => entry.memberId)).eql([member.memberId]);
+  });
+
+  it('should already deny the member when the sessions are being closed', async () => {
+    // Arrange
+    const { r, minted, member } = await joined();
+    r.members.failing = true;
+    const seen: unknown[] = [];
+    const sessions = serviceDeps(r).sessions;
+    sessions.closeMember = async () => {
+      seen.push(r.service.accessNow(member.keyId));
+    };
+
+    // Act
+    await r.service.removeIdentitiesOf(minted.share.shareId);
+
+    // Assert
+    should(seen).eql([undefined]);
+  });
+
+  it('should not restore access on a second failed attempt, and finish the removal once the write works', async () => {
+    // Arrange
+    const { r, minted, member } = await joined();
+    r.members.failing = true;
+    await r.service.removeIdentitiesOf(minted.share.shareId);
+
+    // Act
+    const stillFailing = await r.service.removeIdentitiesOf(minted.share.shareId);
+    const deniedBetween = r.service.accessNow(member.keyId);
+    r.members.failing = false;
+    const finished = await r.service.removeIdentitiesOf(minted.share.shareId);
+
+    // Assert
+    should(stillFailing.failed).have.length(1);
+    should(deniedBetween).be.undefined();
+    should(finished).eql({ shareId: minted.share.shareId, removed: 1, failed: [] });
+    should(r.service.accessNow(member.keyId)).be.undefined();
+    should(r.members.document.members).have.length(0);
+    should((await r.service.listMembers()).members).have.length(0);
+  });
+
+  it('should deny the member whose removal failed and finish the other one', async () => {
+    // Arrange
+    const { r, minted, member } = await joined();
+    const second = await r.service.commit(joinOf(r.service.admitJoin(minted.code, T0)), newKey(2));
+    r.members.failNext = 1;
+
+    // Act
+    const answer = await r.service.removeIdentitiesOf(minted.share.shareId);
+
+    // Assert
+    should(answer.failed).have.length(1);
+    should(answer.removed).equal(1);
+    should(r.service.accessNow(member.keyId)).be.undefined();
+    should(r.service.accessNow(second.keyId)).be.undefined();
+    should((await r.service.listMembers()).members).have.length(1);
   });
 });
