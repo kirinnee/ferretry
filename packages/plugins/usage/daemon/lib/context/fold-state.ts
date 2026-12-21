@@ -10,11 +10,22 @@ import type { AddedItem, CacheMissReason } from '../../../contract/index.ts';
  */
 
 export const KEPT_TURNS = 300;
+/** The costliest turns that have fallen out of {@link KEPT_TURNS}: a pack of 12 000 turns still names its most expensive ones. */
+export const KEPT_COSTLY = 20;
 export const KEPT_POINTS = 600;
 export const KEPT_MISSES = 200;
 export const KEPT_COMPACTIONS = 50;
 export const KEPT_TOOLS = 80;
 export const KEPT_PENDING_CALLS = 256;
+/** MCP servers and skills whose calls are counted, and the call ids remembered so a repeated record counts once. */
+export const KEPT_USES = 80;
+export const KEPT_SEEN_CALLS = 512;
+/** File reads tracked for repeats, the large results tracked for "not touched again", and the turns one read names as evidence. */
+export const KEPT_READS = 200;
+export const KEPT_BIG_RESULTS = 40;
+export const KEPT_READ_TURNS = 8;
+/** A file read this large (estimated tokens) is worth asking whether anything touched the file again. */
+export const BIG_RESULT_TOKENS = 1_500;
 /** Candidate items one turn keeps while it is open; the row shows the largest few. */
 export const KEPT_ITEMS = 8;
 /** The tool name the overflow of a full tool table is counted under. */
@@ -117,9 +128,47 @@ interface Buckets {
 }
 
 /** What a tool call said about itself, kept until its result arrives. */
-interface PendingCall {
+export interface PendingCall {
   readonly tool: string;
   readonly label: string;
+  /** The keyed hash of what it acted on, and the turn it was made in. */
+  readonly key?: string;
+  /** The same place without the range, when the call named one (a later call on the file touches it whatever range it read). */
+  readonly file?: string;
+  /** Set when running it again is a repeated read: a URL fetch or a command that only reads. */
+  readonly access?: 'url' | 'command';
+  readonly turn: number;
+}
+
+/** One read repeated within one stretch of context (between compactions): how often, and the size of what each returned. */
+export interface ReadRow {
+  readonly key: string;
+  readonly label: string;
+  readonly kind: 'file' | 'url' | 'command';
+  readonly epoch: number;
+  count: number;
+  tokens: number;
+  /** The first {@link KEPT_READ_TURNS} successful reads: the turn each was made in and what it returned (estimated). */
+  reads: { turn: number; tokens: number }[];
+}
+
+/** The calls to one MCP server or skill: how many, and the first and last time (ms); a call with no time makes it `untimed`. */
+export interface UseRow {
+  calls: number;
+  firstAt: number | null;
+  lastAt: number | null;
+  untimed: boolean;
+}
+
+/** A large file read and whether any later call acted on the same file. */
+interface BigResult {
+  readonly key: string;
+  /** The place without its range: any later call on the file touches it. */
+  readonly file: string;
+  readonly label: string;
+  readonly tokens: number;
+  readonly turn: number;
+  touched: boolean;
 }
 
 export interface FerretFold {
@@ -155,6 +204,25 @@ export interface FerretFold {
   lastAt: number | undefined;
   totals: Totals;
   turns: TurnDraft[];
+  /** The costliest turns evicted from `turns`, costliest first. */
+  costly: TurnDraft[];
+  /** The context the first request of the ferret's own work stated: what it carried before it did anything (measured). */
+  firstContext: number | null;
+  /** Calls made to each MCP server (its name as `serverKey` spells it) and each skill the ferret loaded, by name. */
+  servers: Record<string, UseRow>;
+  skills: Record<string, UseRow>;
+  /** Whether every server or skill name found a row: a full table says "not tracked", never "never called". */
+  usesFull: boolean;
+  /** Compactions seen (a read after one starts over: the earlier result is gone from the context). */
+  epoch: number;
+  /** File reads by `epoch|key`, bounded: the smallest repeats are dropped first, and `readsDropped` counts them. */
+  reads: Record<string, ReadRow>;
+  readsDropped: number;
+  big: BigResult[];
+  /** The size of the first message a person (or a parent) wrote to it: the brief it was handed. */
+  firstUserBytes: number | null;
+  /** The newest call ids seen, so a record written twice counts once. */
+  seenCalls: string[];
   peak: { tokens: number; window: number | null; turn: number } | null;
   tools: Record<string, ToolTotals>;
   pending: Record<string, PendingCall>;
@@ -189,6 +257,15 @@ export type FoldSnapshot = Pick<
   | 'growth'
   | 'misses'
   | 'compactions'
+  | 'costly'
+  | 'reads'
+  | 'readsDropped'
+  | 'big'
+  | 'firstUserBytes'
+  | 'firstContext'
+  | 'servers'
+  | 'skills'
+  | 'usesFull'
 >;
 
 export const hasIncompleteUsage = (fold: FerretFold): boolean =>
@@ -210,6 +287,15 @@ export const snapshotFold = (fold: FerretFold): FoldSnapshot =>
     growth: fold.growth,
     misses: fold.misses,
     compactions: fold.compactions,
+    costly: fold.costly,
+    reads: fold.reads,
+    readsDropped: fold.readsDropped,
+    big: fold.big,
+    firstUserBytes: fold.firstUserBytes,
+    firstContext: fold.firstContext,
+    servers: fold.servers,
+    skills: fold.skills,
+    usesFull: fold.usesFull,
   });
 
 export const emptyFold = (): FerretFold => ({
@@ -250,6 +336,17 @@ export const emptyFold = (): FerretFold => ({
     priceReasons: {},
   },
   turns: [],
+  costly: [],
+  firstContext: null,
+  servers: {},
+  skills: {},
+  usesFull: false,
+  epoch: 0,
+  reads: {},
+  readsDropped: 0,
+  big: [],
+  firstUserBytes: null,
+  seenCalls: [],
   peak: null,
   tools: {},
   pending: {},

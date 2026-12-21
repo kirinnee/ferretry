@@ -5,11 +5,13 @@ import { ContextAnalysisSchema, type ContextMember } from '../../../contract/ind
 import {
   assembleContext,
   COMPACTIONS_SHOWN,
+  COSTLIEST_SHOWN,
   type Folded,
   GROWTH_SERIES_SHOWN,
   TURNS_SHOWN,
 } from '../../../daemon/lib/context/assemble.ts';
 import { emptyFold, KEPT_TURNS } from '../../../daemon/lib/context/fold-state.ts';
+import { fixedLoadOf } from '../../../daemon/lib/context/fixed-load.ts';
 import { foldEvents } from '../../../daemon/lib/context/turn-fold.ts';
 import { call, CATALOG, compaction, message, result, T0, turn, usage } from '../../support/context-fixtures.ts';
 
@@ -30,7 +32,23 @@ const folded = (name: string, events: readonly ContextEvent[]): Folded => {
 };
 
 const assemble = (members: readonly Folded[], partial: Parameters<typeof assembleContext>[0]['partial'] = null) =>
-  assembleContext({ ferret: id('lead'), scope: 'pack', now: T0 + 3_600_000, folded: members, partial });
+  assembleContext({
+    ferret: id('lead'),
+    scope: 'pack',
+    now: T0 + 3_600_000,
+    folded: members,
+    partial,
+    resultBytes: new Map(),
+    packs: [],
+    fixedLoad: fixedLoadOf({
+      ferret: id('lead'),
+      harness: 'claude-code',
+      fold: undefined,
+      status: 'read',
+      launch: undefined,
+      why: 'No launch record',
+    }),
+  });
 
 const lead = (): Folded =>
   folded('lead', [
@@ -308,5 +326,29 @@ describe('a pack of hundreds of ferrets', () => {
       ),
     );
     expect(many.growth.misses.length).toBe(200);
+  });
+});
+
+describe('the costliest turns of a scope', () => {
+  test('are the dearest of every ferret, costliest first, bounded, and name turns the newest rows no longer reach', () => {
+    const long = folded(
+      'lead',
+      Array.from({ length: KEPT_TURNS + 30 }, (_, n) => [
+        message(n * 4, 'user', 100),
+        usage(n * 4 + 1, { messageId: `u${String(n)}`, input: n === 2 ? 9_000_000 : 100 }),
+      ]).flat(),
+    );
+    const other = folded('kid', [message(0, 'user', 100), usage(1, { messageId: 'k1', input: 500_000 })]);
+    const answer = assemble([long, other]);
+    expect(answer.turns.length).toBeLessThanOrEqual(TURNS_SHOWN);
+    expect(answer.turns.some(row => row.ferret === 'lead' && row.n === 3)).toBe(false);
+    expect(answer.costliest.length).toBeLessThanOrEqual(COSTLIEST_SHOWN);
+    expect<unknown>(answer.costliest.slice(0, 2).map(row => [row.ferret, row.n])).toEqual([
+      ['lead', 3],
+      ['kid', 1],
+    ]);
+    const costs = answer.costliest.map(row => row.costUsdMicros ?? -1);
+    expect([...costs].sort((a, b) => b - a)).toEqual(costs);
+    expect(ContextAnalysisSchema.parse(answer)).toEqual(answer);
   });
 });

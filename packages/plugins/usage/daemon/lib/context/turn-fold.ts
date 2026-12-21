@@ -7,18 +7,28 @@ import { inheritedCall, inheritedEvent } from './call-ownership.ts';
 import {
   type FerretFold,
   KEPT_COMPACTIONS,
+  KEPT_COSTLY,
   KEPT_ITEMS,
   KEPT_MISSES,
   KEPT_PENDING_CALLS,
   KEPT_POINTS,
+  BIG_RESULT_TOKENS,
+  KEPT_BIG_RESULTS,
+  KEPT_READ_TURNS,
+  KEPT_READS,
+  KEPT_SEEN_CALLS,
+  KEPT_USES,
   KEPT_TOOLS,
   KEPT_TURNS,
   type LastCall,
+  type PendingCall,
   OTHER_TOOLS,
+  type ReadRow,
+  type UseRow,
   type ToolTotals,
   type TurnDraft,
 } from './fold-state.ts';
-import { estimatedTokens, isFileRead } from './tool-kind.ts';
+import { estimatedTokens, isFileRead, isSkillTool, serverKey, serverOf } from './tool-kind.ts';
 
 /** The longest an item's label is, in characters. */
 const LABEL_MAX = 96;
@@ -40,6 +50,14 @@ function thinned(points: [number, number][]): [number, number][] {
     merged.push(second === undefined ? first : [second[0], Math.max(first[1], second[1])]);
   }
   return merged;
+}
+
+/** A turn leaving the kept rows stays in the costly list when it is among the {@link KEPT_COSTLY} dearest seen. */
+function rememberCostly(fold: FerretFold, turn: TurnDraft): void {
+  if (turn.calls === 0) return;
+  fold.costly.push(turn);
+  fold.costly.sort((a, b) => b.costMicros - a.costMicros || a.n - b.n);
+  if (fold.costly.length > KEPT_COSTLY) fold.costly.length = KEPT_COSTLY;
 }
 
 function startTurn(fold: FerretFold, at: number): TurnDraft {
@@ -69,7 +87,7 @@ function startTurn(fold: FerretFold, at: number): TurnDraft {
     toolCalls: 0,
   };
   fold.turns.push(turn);
-  if (fold.turns.length > KEPT_TURNS) fold.turns.shift();
+  if (fold.turns.length > KEPT_TURNS) rememberCostly(fold, fold.turns.shift() as TurnDraft);
   return turn;
 }
 
@@ -335,6 +353,7 @@ function onUsage(fold: FerretFold, raw: Usage, catalog: readonly AnalyticsPricin
     fold.window = Math.max(fold.window ?? 0, event.contextWindow);
   }
   fold.ctx = context;
+  if (fold.firstContext === null && !history) fold.firstContext = context;
   if (fold.peak === null || context > fold.peak.tokens)
     fold.peak = { tokens: context, window: event.contextWindow ?? fold.window, turn: turn?.n ?? 0 };
   if (timestamp !== undefined) fold.growth.push([at, context]);
@@ -382,7 +401,99 @@ const toolKey = (fold: FerretFold, tool: string): string =>
     ? tool
     : OTHER_TOOLS;
 
-function onToolCall(fold: FerretFold, event: Extract<ContextEvent, { kind: 'tool-call' }>): void {
+/** Counts `name` in a bounded table; a full table leaves a name out and says so. */
+function bump(fold: FerretFold, table: Record<string, UseRow>, name: string, at: number | undefined): void {
+  let row = Object.hasOwn(table, name) ? table[name] : undefined;
+  if (row === undefined) {
+    if (Object.keys(table).length >= KEPT_USES || inherited(name)) {
+      fold.usesFull = true;
+      return;
+    }
+    row = { calls: 0, firstAt: null, lastAt: null, untimed: false };
+    table[name] = row;
+  }
+  row.calls += 1;
+  if (at === undefined) row.untimed = true;
+  else {
+    row.firstAt = row.firstAt === null ? at : Math.min(row.firstAt, at);
+    row.lastAt = row.lastAt === null ? at : Math.max(row.lastAt, at);
+  }
+}
+
+/**
+ * What the ferret itself loaded and called: MCP servers by call, skills by name. A call it inherited from the conversation it
+ * was forked from is not its own, and a record written twice counts once.
+ */
+function trackUse(fold: FerretFold, event: Extract<ContextEvent, { kind: 'tool-call' }>): boolean {
+  if (fold.seenCalls.includes(event.callId)) return false;
+  fold.seenCalls.push(event.callId);
+  if (fold.seenCalls.length > KEPT_SEEN_CALLS) fold.seenCalls.shift();
+  const server = serverOf(event.tool);
+  const when = atMs(event.at);
+  if (server !== null) bump(fold, fold.servers, serverKey(server), when);
+  else if (isSkillTool(event.tool) && event.target !== undefined)
+    bump(fold, fold.skills, serverKey(event.target), when);
+  // A later call on the same file (an edit, a read of another part) means the earlier large result was acted on.
+  const place = event.file ?? event.key;
+  if (place !== undefined) for (const big of fold.big) if (big.file === place) big.touched = true;
+  return true;
+}
+
+/** Counts one more read of `key` in this stretch of context; a full table drops its smallest row, never a larger one. */
+function noteRead(
+  fold: FerretFold,
+  call: PendingCall & { readonly key: string },
+  tokens: number,
+  kind: ReadRow['kind'],
+): void {
+  const at = `${String(fold.epoch)}|${call.key}`;
+  const row = Object.hasOwn(fold.reads, at) ? fold.reads[at] : undefined;
+  if (row !== undefined) {
+    row.count += 1;
+    row.tokens += tokens;
+    if (row.reads.length < KEPT_READ_TURNS) row.reads.push({ turn: call.turn, tokens });
+    return;
+  }
+  const rows = Object.entries(fold.reads);
+  if (rows.length >= KEPT_READS) {
+    const [smallest] = rows.sort(([, a], [, b]) => a.count - b.count || a.tokens - b.tokens);
+    if (smallest !== undefined) delete fold.reads[smallest[0]];
+    fold.readsDropped += 1;
+  }
+  fold.reads[at] = {
+    key: call.key,
+    label: call.label,
+    kind,
+    epoch: fold.epoch,
+    count: 1,
+    tokens,
+    reads: [{ turn: call.turn, tokens }],
+  };
+}
+
+/** Remembers a large file read until a later call touches the same file; the table keeps the largest. */
+function noteBig(fold: FerretFold, call: PendingCall & { readonly key: string }, tokens: number): void {
+  if (tokens < BIG_RESULT_TOKENS) return;
+  const found = fold.big.findIndex(big => big.key === call.key);
+  if (found >= 0) fold.big.splice(found, 1);
+  fold.big.push({
+    key: call.key,
+    file: call.file ?? call.key,
+    label: call.label,
+    tokens,
+    turn: call.turn,
+    touched: false,
+  });
+  if (fold.big.length > KEPT_BIG_RESULTS) {
+    fold.big.sort((a, b) => b.tokens - a.tokens);
+    fold.big.length = KEPT_BIG_RESULTS;
+  }
+}
+
+function onToolCall(fold: FerretFold, event: Extract<ContextEvent, { kind: 'tool-call' }>, history: boolean): void {
+  const fresh = !history && trackUse(fold, event);
+  // A call record written twice is one call: it adds nothing and never replaces what the first one said about itself.
+  if (!history && !fresh) return;
   const at = atMs(event.at);
   const turn = fold.open ? fold.turns.at(-1) : undefined;
   if (at !== undefined) touch(fold, turn, at);
@@ -393,14 +504,21 @@ function onToolCall(fold: FerretFold, event: Extract<ContextEvent, { kind: 'tool
   fold.buckets.messages += estimatedTokens(event.inputBytes);
   if (!inherited(event.callId)) {
     const label = `${event.tool}${event.target === undefined ? '' : ` ${event.target}`}`.slice(0, LABEL_MAX);
-    fold.pending[event.callId] = { tool: event.tool, label };
+    fold.pending[event.callId] = {
+      tool: event.tool,
+      label,
+      ...(fresh && event.key !== undefined ? { key: event.key } : {}),
+      ...(fresh && event.file !== undefined ? { file: event.file } : {}),
+      ...(fresh && event.access !== undefined ? { access: event.access } : {}),
+      turn: turn?.n ?? 0,
+    };
     const ids = Object.keys(fold.pending);
     if (ids.length > KEPT_PENDING_CALLS) delete fold.pending[ids[0] as string];
   }
   toolRow(fold, toolKey(fold, event.tool)).calls += 1;
 }
 
-function onToolResult(fold: FerretFold, event: Extract<ContextEvent, { kind: 'tool-result' }>): void {
+function onToolResult(fold: FerretFold, event: Extract<ContextEvent, { kind: 'tool-result' }>, history: boolean): void {
   const at = atMs(event.at);
   const turn = fold.open ? fold.turns.at(-1) : undefined;
   if (at !== undefined) touch(fold, turn, at);
@@ -411,6 +529,12 @@ function onToolResult(fold: FerretFold, event: Extract<ContextEvent, { kind: 'to
   if (event.isError) row.errors += 1;
   const tokens = estimatedTokens(event.bytes);
   const read = call !== undefined && isFileRead(call.tool);
+  // A failed read returned an error, not the content: a retry after it is not a repeat, and nothing of it is avoidable.
+  if (call?.key !== undefined && !history && !event.isError && (read || call.access !== undefined)) {
+    const keyed = call as PendingCall & { readonly key: string };
+    noteRead(fold, keyed, tokens, read ? 'file' : (call.access as 'url' | 'command'));
+    if (read) noteBig(fold, keyed, tokens);
+  }
   if (read) fold.buckets.fileReads += tokens;
   else fold.buckets.toolResults += tokens;
   if (turn !== undefined && tokens > 0)
@@ -423,6 +547,7 @@ function onToolResult(fold: FerretFold, event: Extract<ContextEvent, { kind: 'to
 
 function onMessage(fold: FerretFold, event: Extract<ContextEvent, { kind: 'message' }>): void {
   const at = atMs(event.at);
+  if (event.role === 'user' && !event.harness && fold.firstUserBytes === null) fold.firstUserBytes = event.bytes;
   const opens = event.role === 'user' && !event.harness && !fold.sawStarted;
   const turn = opens ? startTurn(fold, at ?? fold.lastAt ?? 0) : fold.open ? fold.turns.at(-1) : undefined;
   if (at !== undefined) touch(fold, turn, at);
@@ -436,6 +561,7 @@ function onCompaction(fold: FerretFold, event: Extract<ContextEvent, { kind: 'co
   touch(fold, turn, at);
   turn.compacted = true;
   fold.compactionBetween = true;
+  fold.epoch += 1;
   // The context after a compaction is its summary; every earlier part of it is gone.
   fold.buckets = { fileReads: 0, toolResults: 0, messages: event.tokensAfter === undefined ? 0 : event.tokensAfter };
   fold.compactions.push({
@@ -489,10 +615,10 @@ export function foldEvents(
         onUsage(fold, event, catalog);
         break;
       case 'tool-call':
-        onToolCall(fold, event);
+        onToolCall(fold, event, history);
         break;
       case 'tool-result':
-        onToolResult(fold, event);
+        onToolResult(fold, event, history);
         break;
       case 'message':
         onMessage(fold, history ? { ...event, harness: true } : event);
@@ -500,6 +626,7 @@ export function foldEvents(
       case 'compaction':
         if (history) {
           fold.compactionBetween = true;
+          fold.epoch += 1;
           fold.buckets = { fileReads: 0, toolResults: 0, messages: event.tokensAfter ?? 0 };
         } else onCompaction(fold, event);
         break;
