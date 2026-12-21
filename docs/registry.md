@@ -1230,7 +1230,8 @@ is only known from its first sealed record, so the direct and tunnel carriers ad
 always had (a per-address allowance of 30 a minute, 2 sockets per address that have not yet said who they are, and the
 carrier's total) and know nothing about guests there. Only when the first record says "guest" does the carrier apply
 guest bounds, and only to that guest: one **network** (see below) is admitted at most 10 guests a minute and
-holds at most 2 at once, and a guest past either has its own socket closed at that moment, which hands its slot back.
+holds at most 2 at once. A guest past the 10-a-minute limit has its own socket closed at that moment, which hands its slot
+back; a guest that arrives while the network already holds 2 is admitted and the **oldest** guest from that network is closed.
 Past that, the guest is refused before the kernel does any admission work or seats it, so a refused guest displaces no
 seated guest. An admitted guest stops counting as one of the address's 2 not-yet-identified sockets, but it **still counts in the
 carrier's total of 16 sockets that have not identified themselves**, so guests and unidentified sockets together never pass
@@ -1262,7 +1263,7 @@ allowance of one address (one network on the tunnel) existed before guests, and 
 fill it with garbage upgrades, so guests add no new lockout. **Who it affects:** only devices and members behind the
 flooding address (the same NAT, proxy or network); nobody on another address is touched. **What to do:** pair or connect
 over another network, or use the relay, which has its own allowance. This change does not narrow it: the guest bounds above
-only keep guests from being the larger part of it.
+limit only ADMITTED guest sessions, and refused guest upgrades can still use the ordinary 30-a-minute allowance in full.
 
 **Declared gap: the hosted relay cannot tell a guest from anyone else.** The relay worker assigns a slot and charges its
 arrival window before the daemon can see what kind of session it is, and it counts every byte against one daily
