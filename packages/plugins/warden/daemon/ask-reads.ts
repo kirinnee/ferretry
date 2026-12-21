@@ -30,7 +30,9 @@ export const QUESTION_TYPES = ['yesno', 'permission', 'choice', 'review', 'reply
 export const requestIdOf = (...parts: readonly string[]): string =>
   `w-${createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 40)}`;
 
-/** Whether one ask has any tab at all (a tab with only a title is a tab). Throws when the tabs cannot be read. */
-export async function hasAnyTab(asks: AsksApiV2, ask: string): Promise<boolean> {
-  return (await asks.child(ask as never, 'tabs', { limit: 1 })).rows.length > 0;
+/**
+ * Whether one ask has any tab (a tab with only a title is a tab) or any conversation message at all. Throws when that page cannot be read.
+ */
+export async function hasAnyChild(asks: AsksApiV2, ask: string, which: 'tabs' | 'messages'): Promise<boolean> {
+  return (await asks.child(ask as never, which, { limit: 1 })).rows.length > 0;
 }

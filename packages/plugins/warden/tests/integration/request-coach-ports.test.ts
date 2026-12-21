@@ -162,6 +162,43 @@ it('real owner asks wearing a news title are never coached: an instruction, a re
   }
 });
 
+it('an ask that already holds a raiser message is never coached, even with a closed title and a closed reason', async () => {
+  for (const [title, why] of [
+    ['Build passed', 'The build passed'],
+    ['Build passed', 'For the record.'],
+    ['Tests passed', 'FYI'],
+  ] as const) {
+    const f = fixture();
+    await f.raise(title, { why });
+    // The Asks stub keeps no message page, so the raiser's message is read through the same `child` the coach calls.
+    const child = f.asks.child.bind(f.asks) as (ref: string, which: string, query?: unknown) => Promise<unknown>;
+    (f.asks as { child: unknown }).child = async (ref: string, which: string, query?: unknown) =>
+      which === 'messages'
+        ? { rows: [{ seq: 1, who: FERRET, text: 'Which region should receive the rollout?', at: AT }], next: null }
+        : await child(ref, which, query);
+    await f.setup().look();
+    should([title, why, f.sent]).eql([title, why, []]);
+  }
+});
+
+it('the reviewers’ round-4 free-text reasons are never coached, and the exact restated reason is', async () => {
+  for (const why of [
+    'The build passed. Sign the attestation.',
+    'The completed build requires a signature.',
+    'The build is green, awaiting a signature.',
+  ]) {
+    const f = fixture();
+    await f.raise('Build passed', { why });
+    await f.setup().look();
+    should([why, f.sent]).eql([why, []]);
+  }
+  const f = fixture();
+  const news = await f.raise('Build passed', { why: 'The build passed' });
+  await f.setup().look();
+  should(f.sent).have.length(1);
+  should(f.sent[0]).containEql(`^${news}`);
+});
+
 it('raw work masked by fleet status, work at the claim, and an owner hold at the claim all prevent delivery', async () => {
   for (const change of ['already working', 'starts working', 'owner holds'] as const) {
     const f = fixture();

@@ -1,7 +1,7 @@
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import { findAll, hasAnyTab, QUESTION_TYPES } from './ask-reads.ts';
+import { findAll, hasAnyChild, QUESTION_TYPES } from './ask-reads.ts';
 import { hasOpenQuestion } from './fleet.ts';
 import { isNewsOnlyRequest, isNewsTitle } from './lib/request-coaching.ts';
 import type { CoachLastWords, NewsAsk, NudgeReceipt, RequestCoachPorts } from './lib/index.ts';
@@ -51,7 +51,7 @@ export async function sayNowOrTakeBack(
  * The ferret's own open Request that is VERIFIED to be only news, or `undefined`. Only an ask of the ferret's own is looked at, only rows not in
  * `skip` (asks already told), and only when exactly ONE of them is news: two news-looking asks are not told apart, so the ferret is left alone.
  * A row is a cheap first filter (kind and a closed news title); the FULL ask (`asks.show`: title, reason, recommendation, how to resolve, context,
- * options, and whether it has ANY tab) is judged by the closed allowlist of `isNewsOnlyRequest`, and one that cannot be read is not news. Throws when the ferret's asks cannot be listed.
+ * options, and whether it has ANY tab or message) is judged by the closed allowlist of `isNewsOnlyRequest`, and one that cannot be read is not news. Throws when the ferret's asks cannot be listed.
  */
 export async function ferretNewsOnlyRequest(
   asks: AsksApiV2,
@@ -66,12 +66,24 @@ export async function ferretNewsOnlyRequest(
   for (const row of rows) {
     const full = await asks.show(row.id).catch(() => undefined);
     if (full === undefined || full.id !== row.id || full.state !== 'open') continue;
-    // A news ask has no tab at all (a tab with only a title is a tab); tabs that cannot be read are not none.
-    const tabCount = await hasAnyTab(asks, row.id).then(
-      any => (any ? 1 : 0),
-      () => undefined,
+    // A news ask has no tab at all (a tab with only a title is a tab) and no conversation message (a raiser's own message can carry the
+    // real question); a page that cannot be read is not none.
+    const [tabCount, messageCount] = await Promise.all(
+      (['tabs', 'messages'] as const).map(
+        async which =>
+          await hasAnyChild(asks, row.id, which).then(
+            any => (any ? 1 : 0),
+            () => undefined,
+          ),
+      ),
     );
-    if (isNewsOnlyRequest({ ...full, ...(tabCount === undefined ? {} : { tabCount }) }))
+    if (
+      isNewsOnlyRequest({
+        ...full,
+        ...(tabCount === undefined ? {} : { tabCount }),
+        ...(messageCount === undefined ? {} : { messageCount }),
+      })
+    )
       verified.push({ id: row.id, ref: row.ref });
   }
   return verified.length === 1 ? verified[0] : undefined;

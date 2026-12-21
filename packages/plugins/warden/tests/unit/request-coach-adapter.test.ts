@@ -187,10 +187,16 @@ describe('ferretNewsOnlyRequest', () => {
     rows: readonly Record<string, unknown>[],
     shown: (id: string) => Record<string, unknown> | undefined | 'throws' = id => full({ id, ref: `^${id}` }),
     tabs: (id: string, cursor: string | undefined) => Page | 'throws' = () => ({ rows: [], next: null }),
+    messages: (id: string) => readonly { readonly seq: number; readonly text: string }[] | 'throws' = () => [],
   ) =>
     ({
       find: async () => ({ rows, next: null }),
       child: async (id: string, which: string, query?: { cursor?: string }) => {
+        if (which === 'messages') {
+          const said = messages(id);
+          if (said === 'throws') throw new Error('messages unreadable');
+          return { rows: said, next: null };
+        }
         should(which).equal('tabs');
         const page = tabs(id, query?.cursor);
         if (page === 'throws') throw new Error('tabs unreadable');
@@ -263,6 +269,23 @@ describe('ferretNewsOnlyRequest', () => {
         ryu,
       ),
     ).be.undefined();
+  });
+
+  it('should read the conversation MESSAGES of the ask too: an ask with any message, or messages that cannot be read, is not news', async () => {
+    const said = [{ seq: 1, text: 'Which region should receive the rollout?' }];
+    should(
+      await ferretNewsOnlyRequest(
+        asksOf([row({})], undefined, undefined, () => []),
+        ryu,
+      ),
+    ).eql({ id: 'A1', ref: '^A1' });
+    for (const messages of [said, [{ seq: 1, text: '' }], 'throws' as const])
+      should(
+        await ferretNewsOnlyRequest(
+          asksOf([row({})], undefined, undefined, () => messages),
+          ryu,
+        ),
+      ).be.undefined();
   });
 
   it('should be nothing, never news, when the full ask cannot be read, is gone, closed or another ask', async () => {

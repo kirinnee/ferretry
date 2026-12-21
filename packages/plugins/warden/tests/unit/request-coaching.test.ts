@@ -166,69 +166,122 @@ describe('coachMessage', () => {
 });
 
 describe('isNewsOnlyRequest', () => {
-  /** A whole ask as the coach reads it: no tab, a reason that is boilerplate, unless the case says otherwise. */
+  /** A whole ask as the coach reads it: no tab, no message, a reason that is boilerplate, unless the case says otherwise. */
   const ask = (type: string, title: string, over: Record<string, unknown> = {}) => ({
     type,
     title,
     why: 'For the record.',
     tabCount: 0,
+    messageCount: 0,
     ...over,
   });
+  const judged = (title: string, over: Record<string, unknown> = {}) => isNewsOnlyRequest(ask('reply', title, over));
 
-  it('should qualify six real news asks: a closed title over a closed reason, no tab, no option, nothing else', () => {
-    const news: readonly [string, string, string][] = [
-      ['yesno', 'Build passed', 'For the record.'],
-      ['reply', 'PR #123 merged', 'No action needed.'],
-      ['review', 'Tests passed', 'All 214 tests passed on CI.'],
-      ['reply', 'The PR has been merged', 'The change was merged into main.'],
-      ['yesno', 'Deployment completed', 'FYI'],
-      ['reply', 'All checks are green', 'Nothing is needed.'],
-      ['yesno', 'Done', 'It finished without errors.'],
-      ['reply', 'Migration is done', 'The build passed and every job is green.'],
+  it('should qualify every exact news title over every exact boilerplate reason, and the title restated with "The"', () => {
+    const titles = [
+      'Build passed',
+      'Tests passed',
+      'CI passed',
+      'PR merged',
+      'Merged',
+      'Done',
+      'Finished',
+      'Deployed',
+      'Released',
+      'PR 9 merged',
+      'PR #4112 merged',
+      'PR #123456 merged',
     ];
-    for (const [type, title, why] of news)
-      should([title, isNewsOnlyRequest(ask(type, title, { why }))]).eql([title, true]);
+    const reasons = [
+      'FYI',
+      'For the record',
+      'For your information',
+      'No action needed',
+      'No action required',
+      'Nothing needed',
+      'Nothing to do',
+    ];
+    for (const title of titles) {
+      for (const why of reasons) should([title, why, judged(title, { why })]).eql([title, why, true]);
+      const restated = `The ${title.toLowerCase()}`;
+      should([title, restated, judged(title, { why: restated })]).eql([title, restated, true]);
+    }
   });
 
-  it('should leave thirty real asks untouched, however news-like the title, reason or tab is', () => {
+  it('should qualify the case, whitespace and one-trailing-period variants of an exact form', () => {
+    const variants: readonly [string, string][] = [
+      ['BUILD PASSED', 'for the record'],
+      ['  build passed  ', '  FYI  '],
+      ['Build passed.', 'For the record.'],
+      ['\tTests Passed.\n', 'NO ACTION NEEDED.'],
+      ['pr #12 MERGED.', 'The PR #12 merged'],
+      ['Build passed', 'the BUILD PASSED.'],
+      ['Done.', 'Nothing to do.'],
+    ];
+    for (const [title, why] of variants) should([title, why, judged(title, { why })]).eql([title, why, true]);
+    should(judged('Build passed', { why: 'FYI', summary: 'For the record.' })).be.true();
+    should(judged('Build passed', { summary: '  ' })).be.true();
+    should(
+      judged('Build passed', { options: [], fields: [], recommendation: ' ', howToResolve: '', context: ' ' }),
+    ).be.true();
+  });
+
+  it('should leave the reviewers’ false positives untouched: a status word in a longer reason, and a raiser message', () => {
+    const bounced: readonly [string, Record<string, unknown>][] = [
+      // Round 4 (a): free text around a status word in the reason.
+      ['Build passed', { why: 'The build passed. Sign the attestation.' }],
+      ['Build passed', { why: 'The completed build requires a signature.' }],
+      ['Build passed', { why: 'The build is green, awaiting a signature.' }],
+      // Round 4 (b): a conversation message already on the ask.
+      ['Build passed', { messageCount: 1 }],
+      ['For the record.', { messageCount: 1, why: 'For the record.' }],
+      // Unreadable messages or tabs are not "none".
+      ['Build passed', { messageCount: undefined }],
+      ['Build passed', { tabCount: undefined }],
+    ];
+    for (const [title, over] of bounced)
+      should([title, JSON.stringify(over), judged(title, over)]).eql([title, JSON.stringify(over), false]);
+  });
+
+  it('should leave forty real-looking asks untouched, however news-like the title, reason or tab is', () => {
     const real: readonly [string, Record<string, unknown>][] = [
-      // The reviewers' reproducers, round by round.
+      // A closed title over any other reason.
       ['Build passed', { why: 'Restart Postgres.' }],
-      ['Build passed', { tabCount: 1 }],
       ['Build passed', { why: 'Deploy this build to production before noon.' }],
       ['Build passed', { why: 'Will you deploy it?' }],
-      ['Please review the merged PR', { why: 'Read the diff and send me feedback.' }],
-      ['PR 9 merged', { summary: 'Read the diff and send me feedback.' }],
-      // A request for action in the reason, in any phrasing: the reason must first be a closed news sentence.
-      ['Deploy finished', { why: 'Run the migration on staging before I continue.' }],
-      ['Tests passed', { why: 'Fix the lint errors in the report and send me the result.' }],
-      ['PR 9 merged', { why: 'Update the changelog and tag the release.' }],
-      ['Release done', { why: 'Confirm the version number is right.' }],
-      ['Build passed', { why: 'You must approve the rollout.' }],
-      ['Migration done', { why: 'Can you check the row counts?' }],
       ['Build passed', { why: 'The build passed. Restart Postgres.' }],
       ['Build passed', { why: 'The build passed, so deploy it.' }],
       ['Build passed', { why: 'All tests passed but the deploy needs your call.' }],
       ['Build passed', { why: 'It passed. Which region should get it?' }],
       ['Build passed', { why: 'Tests passed, tell me what to do next.' }],
       ['Build passed', { why: 'The tests passed, let me know.' }],
-      // The reason is missing, empty, too long, or only partly a report.
+      ['Build passed', { why: 'All 214 tests passed on CI.' }],
+      ['Build passed', { why: 'The change was merged into main.' }],
+      ['Build passed', { why: 'FYI, please confirm.' }],
+      ['Build passed', { why: 'For the record. Which login should carry on?' }],
+      ['Build passed', { why: 'No action needed, unless you disagree' }],
+      ['Build passed', { why: 'The build passed?' }],
+      ['Build passed', { why: 'The tests passed' }],
+      ['Build passed', { why: 'The build passed!' }],
+      ['Build passed', { why: 'The build passed..' }],
+      ['Build passed', { why: 'The  build passed' }],
+      ['Build passed', { why: 'Passed.' }],
+      ['Tests passed', { why: 'The build passed' }],
+      // The reason is missing or empty.
       ['Build passed', { why: undefined }],
       ['Build passed', { why: '   ' }],
-      ['Build passed', { why: `All tests passed ${'and '.repeat(40)}done.` }],
-      ['Build passed', { why: 'Restarted the database after the build passed.' }],
-      ['Build passed', { why: 'Postgres needs a restart.' }],
-      ['Build passed', { why: 'Passed.' }],
-      // Anything else an ask carries beyond a title and a reason is a real ask.
+      // Anything else an ask carries beyond a title and a reason.
       ['Build passed', { recommendation: 'Nothing.' }],
       ['Build passed', { howToResolve: 'Nothing.' }],
       ['Build passed', { context: 'Nothing.' }],
       ['Build passed', { options: [{ label: 'yes' }] }],
       ['Build passed', { fields: [{ id: 'x' }] }],
-      ['Build passed', { tabCount: undefined }],
+      ['Build passed', { tabCount: 1 }],
+      ['Build passed', { messageCount: 2 }],
       ['Build passed', { summary: 'Which login should carry on?' }],
       ['Build passed', { summary: 'Deploy it.' }],
-      // A title that is not one of the closed news forms.
+      ['Build passed', { summary: 'The build passed. Sign it.' }],
+      // A title that is not exactly one of the closed titles.
       ['Need your approval: PR merged', {}],
       ['PR merged, ship it?', {}],
       ['Merged; should I release?', {}],
@@ -237,14 +290,27 @@ describe('isNewsOnlyRequest', () => {
       ['Build passed?', {}],
       ['Build passed, restart Postgres', {}],
       ['Which region? Build passed', {}],
+      ['Build passed..', {}],
+      ['The build passed', {}],
+      ['All tests passed', {}],
+      ['Build  passed', {}],
+      ['PR 1234567 merged', {}],
+      ['PR #x merged', {}],
+      ['PR 9 merged!', {}],
+      ['PR 9 was merged', {}],
+      ['The PR has been merged', {}],
+      ['Please review the merged PR', {}],
     ];
-    should(real.length).be.aboveOrEqual(25);
+    should(real.length).be.aboveOrEqual(40);
     for (const [title, over] of real)
-      should([title, JSON.stringify(over), isNewsOnlyRequest(ask('reply', title, over))]).eql([
-        title,
-        JSON.stringify(over),
-        false,
-      ]);
+      should([title, JSON.stringify(over), judged(title, over)]).eql([title, JSON.stringify(over), false]);
+  });
+
+  it('should never take a reason that is not exactly a closed one, with the title only restated, not extended', () => {
+    should(judged('Build passed', { why: 'The build passed' })).be.true();
+    should(judged('Build passed', { why: 'The build passed and the deploy is done' })).be.false();
+    should(judged('PR 9 merged', { why: 'The PR 9 merged' })).be.true();
+    should(judged('PR 9 merged', { why: 'The PR 10 merged' })).be.false();
   });
 
   it('should be false for a kind that carries options, input or a permission, and for a notice', () => {
@@ -253,27 +319,20 @@ describe('isNewsOnlyRequest', () => {
     for (const type of ['yesno', 'review', 'reply']) should(isNewsOnlyRequest(ask(type, 'PR 9 merged'))).be.true();
   });
 
-  it('should take no options or fields, and accept empty ones, a blank summary and a closed one', () => {
-    should(isNewsOnlyRequest(ask('yesno', 'PR 9 merged', { options: [], fields: [], summary: '  ' }))).be.true();
-    should(isNewsOnlyRequest(ask('yesno', 'PR 9 merged', { summary: 'For the record.' }))).be.true();
-    should(
-      isNewsOnlyRequest(ask('yesno', 'PR 9 merged', { recommendation: ' ', howToResolve: '', context: ' ' })),
-    ).be.true();
-  });
-
-  it('should read the news titles as exactly three closed forms', () => {
+  it('should read the news titles as a closed set of exact strings and a PR number form', () => {
     for (const title of [
       'Build passed',
       'build PASSED.',
-      'PR #4112 was merged',
-      'PR 9 has been merged!',
-      'The PR is merged',
-      'Tests have been completed',
-      'Deployment deployed',
-      'All tests passed',
-      'All checks are green.',
-      'All done',
+      ' Tests passed ',
+      'CI passed',
+      'PR merged',
       'Merged',
+      'Done.',
+      'Finished',
+      'Deployed',
+      'Released',
+      'PR #4112 merged',
+      'pr 9 MERGED.',
     ])
       should([title, isNewsTitle(title)]).eql([title, true]);
     for (const title of [
@@ -284,6 +343,13 @@ describe('isNewsOnlyRequest', () => {
       'The build passed',
       'Done?',
       'All tests passed, deploy',
+      'All checks are green.',
+      'The PR is merged',
+      'PR #4112 was merged',
+      'Deployment deployed',
+      'Tests have been completed',
+      'Done!',
+      '',
     ])
       should([title, isNewsTitle(title)]).eql([title, false]);
   });

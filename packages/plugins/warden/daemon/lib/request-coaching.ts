@@ -143,46 +143,51 @@ export function coachMessage(): string {
 const NEWS_MASQUERADES: readonly string[] = ['yesno', 'review', 'reply'];
 
 /**
- * THE CLOSED NEWS TITLES. A title is news only when it FULLY matches one of these three forms (case-insensitive); anything else, however
- * newsy a word in it, is not. A deny-list of request words can never be complete, so this is a short allowlist and everything off it is a
- * real ask.
+ * THE CLOSED NEWS TITLES, EXACT MATCH ONLY. Free text cannot be judged safely: every earlier round found another phrasing of a real
+ * request that a word list let through. So a title is news only when it EQUALS one of these strings (after trim, lower-cased, one optional
+ * trailing period), or is "PR <number> merged". Nothing around a word, nothing after it: this is deliberately narrow.
  */
-const NEWS_TITLES: readonly RegExp[] = [
-  // "Build passed", "PR #12 was merged", "The PR has been merged", "Migration is done".
-  /^(?:PR #?\d+|The PR|Build|Tests?|CI|Deploy(?:ment)?|Release|Migration|Merge) (?:(?:is|was|has been|have been) )?(?:merged|passed|green|done|finished|completed|deployed|released)[.!]?$/iu,
-  // "All tests passed", "All checks are green".
-  /^All (?:tests?|checks?|jobs?|builds?) (?:passed|are green|are done|are finished|are complete|are completed)[.!]?$/iu,
-  // "Done", "All done", "Merged".
-  /^(?:All )?(?:done|finished|completed|merged|deployed|released|green)[.!]?$/iu,
-];
+const NEWS_TITLES: ReadonlySet<string> = new Set([
+  'build passed',
+  'tests passed',
+  'ci passed',
+  'pr merged',
+  'merged',
+  'done',
+  'finished',
+  'deployed',
+  'released',
+]);
+/** "PR 9 merged", "PR #4112 merged": a PR number is the one thing that varies in a title. */
+const NEWS_PR_TITLE = /^pr #?\d{1,6} merged$/u;
 
-/** A reason that only says there is nothing to do. */
-const NEWS_BOILERPLATE =
-  /^(?:FYI|For the record|For your information|No action (?:is )?(?:needed|required)|Nothing (?:is )?needed)[.!]?$/iu;
-/** A one-line report of something that happened: it starts on a subject and states a result, and nothing else. */
-const NEWS_SENTENCE =
-  /^(?:All|Every|The|This|It|Tests?|Build|CI|PR)\b[^?]*\b(?:passed|merged|green|done|finished|completed|deployed|released|succeeded)\b[^?]*[.!]?$/iu;
-/**
- * What a report of something that happened never contains: a modal, an imperative, a request, a question word, a deadline, a pointer to the
- * owner, or a thing still to do. A hit makes the reason a real ask. Applied ON TOP of the closed sentence form, never instead of it.
- */
-const NEWS_REFUSED =
-  /\b(?:need|needs|needed|must|should|shall|will|would|could|can|may|might|please|before|by|until|till|restart|run|rerun|deploy|ship|fix|update|send|review|approve|decide|choose|pick|confirm|ask|tell|let me know|reply|respond|answer|check|look|read|open|close|start|stop|apply|revert|retry|wait|go ahead|merge|release|which|what|whether|who|when|how|why|if|then|next|after|once|now|still|remaining|left|todo|to do|pending|failed|failing|blocked|you|your|yours|me|my|we|us|let's|noon|midnight|tonight|tomorrow|today|eod|cob)\b|[?\n]/iu;
+/** The closed boilerplate reasons: they say nothing at all except that nothing is needed. */
+const NEWS_REASONS: ReadonlySet<string> = new Set([
+  'fyi',
+  'for the record',
+  'for your information',
+  'no action needed',
+  'no action required',
+  'nothing needed',
+  'nothing to do',
+]);
 
-/** The longest reason a news ask carries: a report is a line. */
-const NEWS_WHY_MAX = 160;
-
-/** Whether a text is a closed news sentence, or the boilerplate "nothing is needed". */
-function isNewsReason(text: string): boolean {
-  const said = text.trim();
-  if (said === '' || said.length > NEWS_WHY_MAX) return false;
-  if (NEWS_BOILERPLATE.test(said)) return true;
-  return NEWS_SENTENCE.test(said) && !NEWS_REFUSED.test(said);
+/** A text as the exact-match sets read it: trimmed, lower-cased, with at most ONE trailing period removed. */
+function normalized(text: string): string {
+  const said = text.trim().toLowerCase();
+  return said.endsWith('.') ? said.slice(0, -1) : said;
 }
 
-/** Whether a title is one of the closed news forms. Cheap, so a list row can be filtered before the whole ask is read. */
+/** Whether a title is one of the closed news titles. Cheap, so a list row can be filtered before the whole ask is read. */
 export function isNewsTitle(title: string): boolean {
-  return NEWS_TITLES.some(form => form.test(title.trim()));
+  const said = normalized(title);
+  return NEWS_TITLES.has(said) || NEWS_PR_TITLE.test(said);
+}
+
+/** Whether a reason is closed boilerplate, or the title restated with a leading "The " ("The build passed"): nothing else, no second sentence. */
+function isNewsReason(text: string, title: string): boolean {
+  const said = normalized(text);
+  return NEWS_REASONS.has(said) || said === `the ${normalized(title)}`;
 }
 
 /** Every part of an ask the owner would read to decide what it wants. */
@@ -201,32 +206,36 @@ export interface NewsJudged {
    * still a tab. `undefined`: the tabs could not be read, and an ask whose tabs are unknown is not news.
    */
   readonly tabCount?: number;
+  /**
+   * How many conversation messages the ask has (the caller reads the messages page): a news ask has NONE, because a raiser's own message
+   * can carry the real question. `undefined`: the messages could not be read, and an ask whose messages are unknown is not news.
+   */
+  readonly messageCount?: number;
 }
 
 const blank = (text: string | undefined): boolean => text === undefined || text.trim() === '';
 
 /**
- * Whether an open ask a ferret raised is only news. A CLOSED, POSITIVE allowlist, the opposite of a deny-list (a list of request words never
- * ends, and every round found another phrasing): everything not named here is a real ask.
+ * Whether an open ask a ferret raised is only news. EXACT MATCH ONLY, never a judgment of free text (every round of a word list found
+ * another phrasing, so there is none): everything not named here is a real ask.
  *
- *   1. the whole ask is read, and it carries no option, no field, no recommendation, no how-to-resolve, no context and no tab at all (a news
- *      ask has none of them; a tab with only a title is still a tab; tabs that could not be read are not none);
- *   2. its kind is yes/no, review or reply;
- *   3. its title fully matches a closed news form ({@link NEWS_TITLES});
- *   4. its reason is at most {@link NEWS_WHY_MAX} characters and is either the boilerplate "nothing is needed" or a one-line report of a
- *      result with no modal, imperative, request, question or deadline in it. An absent reason is not news (the boilerplate is how a news
- *      ask says it). A summary, when there is one, is judged the same way.
+ *   1. its kind is yes/no, review or reply;
+ *   2. its title is one of the closed news titles ({@link isNewsTitle});
+ *   3. its reason is one closed boilerplate string, or the title restated with a leading "The"; an absent reason is not news. A summary,
+ *      when there is one, is held to the same rule;
+ *   4. it carries no option, field, recommendation, how-to-resolve, context, tab (a tab with only a title is a tab) and no conversation
+ *      message; tabs or messages that could not be read are not none.
  *
  * Every doubt says NO and leaves the ask alone.
  */
 export function isNewsOnlyRequest(ask: NewsJudged): boolean {
   if (!NEWS_MASQUERADES.includes(ask.type)) return false;
-  if (ask.tabCount !== 0) return false;
+  if (ask.tabCount !== 0 || ask.messageCount !== 0) return false;
   if ((ask.options?.length ?? 0) > 0 || (ask.fields?.length ?? 0) > 0) return false;
   if (!blank(ask.recommendation) || !blank(ask.howToResolve) || !blank(ask.context)) return false;
   if (!isNewsTitle(ask.title)) return false;
-  if (ask.why === undefined || !isNewsReason(ask.why)) return false;
-  return blank(ask.summary) || isNewsReason(ask.summary ?? '');
+  if (ask.why === undefined || !isNewsReason(ask.why, ask.title)) return false;
+  return blank(ask.summary) || isNewsReason(ask.summary ?? '', ask.title);
 }
 
 /**
