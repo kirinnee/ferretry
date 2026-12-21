@@ -76,12 +76,10 @@ export async function guestRouteSurfaceSweep(): Promise<void> {
     const [method, path] = route.key.split(' ');
     expect((await member.ask(method!, path!.replace(/:[^/]+/gu, id))).status).toBe(403);
   }
-  const visibility = fx.gate.audits.filter(event => event.event === 'registry.public.changed');
+  // The visibility change is recorded by the kernel from the route's own declaration (naming the caller), so the handler
+  // itself writes nothing; only the guest-opened event is the handler's, and it holds ids and a count.
+  expect(fx.gate.audits.filter(event => event.event === 'registry.public.changed')).toEqual([]);
   const opened = fx.gate.audits.filter(event => event.event === 'registry.guest.opened');
-  expect(visibility.map(event => event.detail)).toEqual([{ registryId: id, visibility: 'public' }]);
   expect(opened.map(event => event.detail)).toEqual([{ registryId: id, count: 1 }]);
-  for (const event of [...visibility, ...opened])
-    expect(Object.keys(event.detail ?? {}).sort()).toEqual(
-      event.event === 'registry.public.changed' ? ['registryId', 'visibility'] : ['count', 'registryId'],
-    );
+  for (const event of opened) expect(Object.keys(event.detail ?? {}).sort()).toEqual(['count', 'registryId']);
 }

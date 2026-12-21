@@ -1493,7 +1493,14 @@ export class SharedRegistryService {
    */
   async #document(): Promise<RegistryDocument> {
     const generation = this.#documentGeneration;
-    const document = (await this.deps.documents.read()) ?? EMPTY_REGISTRIES_DOCUMENT;
+    let document: RegistryDocument;
+    try {
+      document = (await this.deps.documents.read()) ?? EMPTY_REGISTRIES_DOCUMENT;
+    } catch (error) {
+      // A file that cannot be read is no standing to keep: nothing is public until it can be read again.
+      if (generation === this.#documentGeneration) this.#publicIds.clear();
+      throw error;
+    }
     if (generation === this.#documentGeneration) this.#rememberPublic(document);
     return document;
   }

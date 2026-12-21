@@ -105,9 +105,9 @@ export default definePlugin({
         naturallyIdempotent: 'sets visibility to the requested state; repeating it leaves the same public access',
         minimum: 'operator',
         caller: 'person',
-        capability: USE.sharing,
+        capability: CONFIGURE.sharing,
         noStore: true,
-        audit: SKIP_UNRECORDED,
+        audit: { record: AUDIT.registryPublicChanged },
         guard: GUARD_NONE,
       }),
       route('GET /v1/registries/:id/public-link', {

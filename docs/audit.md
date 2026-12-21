@@ -5,7 +5,8 @@ design (`docs/design/zero-trust.md` on `feat/zero-trust`). The wire contract is
 `packages/protocol/src/lib/audit.ts`.
 
 Public registry events contain names and ids only. `registry.public.changed` records
-`{ registryId, visibility }` after a successful visibility write. `registry.guest.opened` is a
+`{ visibility }` with the registry id as its subject after a successful visibility write, and its actor is the device
+or host that made it (never `anonymous`); a narrowing `PATCH` records `registry.changed` with the same `visibility`. `registry.guest.opened` is a
 general event with `{ registryId, count }`: the first opening is written immediately, further
 openings are folded into one entry when the minute ends. Neither event holds a link, code, key or IP address.
 

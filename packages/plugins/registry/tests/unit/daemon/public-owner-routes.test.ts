@@ -21,13 +21,12 @@ function rig() {
       daemonUrl: 'http://localhost:4900',
       daemonId: `fy_daemon_${'a'.repeat(43)}`,
     }),
-    audit: { record: async () => undefined },
   });
   return { routes, changes };
 }
 const status = (a: Awaited<ReturnType<typeof callRoute>>) =>
   a.error === undefined ? a.response.status : a.error.status;
-it('asks for a fresh publish-registry proof, spends it once, and asks nothing to turn off', async () => {
+it('asks for a fresh publish-registry proof for sharing.configure, spends it once, and asks nothing to turn off', async () => {
   const r = rig();
   const path = '/v1/registries/:id/visibility';
   const params = { id: ID };
@@ -39,11 +38,13 @@ it('asks for a fresh publish-registry proof, spends it once, and asks nothing to
     fresh = false;
     return had;
   };
-  expect(
-    status(
-      await callRoute(r.routes, 'PUT', path, { params, body: { visibility: 'public' }, governed: { fresh: false } }),
-    ),
-  ).toBe(403);
+  const asked = await callRoute(r.routes, 'PUT', path, {
+    params,
+    body: { visibility: 'public' },
+    governed: { fresh: false },
+  });
+  expect(status(asked)).toBe(403);
+  const demands = [(bodyOf(asked) as { demand: unknown }).demand];
   expect(
     status(
       await callRoute(r.routes, 'PUT', path, {
@@ -65,6 +66,7 @@ it('asks for a fresh publish-registry proof, spends it once, and asks nothing to
     ),
   ).toBe(403);
   expect(acts).toEqual(['publish-registry', 'publish-registry']);
+  expect(demands).toEqual([{ capability: 'sharing', axis: 'configure', act: 'publish-registry' }]);
   expect(
     status(
       await callRoute(r.routes, 'PUT', path, { params, body: { visibility: 'members' }, governed: { fresh: false } }),
@@ -117,14 +119,13 @@ it('keeps the share-link refusal when no carrier reaches the publisher', async (
   const routes = registryPublicRoutes({
     registries: { publicRegistry: async () => true, setVisibility: async () => ({}) },
     target: () => ({ kind: 'unavailable', reason: 'No carrier reaches this machine.' }),
-    audit: { record: async () => undefined },
   });
   const refused = await callRoute(routes, 'GET', '/v1/registries/:id/public-link', { params: { id: ID } });
   expect(refused.error?.code).toBe('share_link_unavailable');
   expect(status(refused)).toBe(503);
 });
 
-it('preserves domain refusals and keeps visibility changes when audit storage fails', async () => {
+it('preserves domain refusals', async () => {
   const { RegistryRefusal } = await import('../../../daemon/lib/shared-registries/refusal.ts');
   let missing = true;
   const routes = registryPublicRoutes({
@@ -136,11 +137,6 @@ it('preserves domain refusals and keeps visibility changes when audit storage fa
       },
     },
     target: () => ({ kind: 'unavailable', reason: 'No carrier.' }),
-    audit: {
-      record: async () => {
-        throw new Error('audit unavailable');
-      },
-    },
   });
   const call = { params: { id: ID }, body: { visibility: 'public' } };
   expect(status(await callRoute(routes, 'PUT', '/v1/registries/:id/visibility', call))).toBe(404);

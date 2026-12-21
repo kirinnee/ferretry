@@ -7,10 +7,12 @@ import {
 import { SharedRegistryIdSchema } from '../boundary.ts';
 import { parseBody } from '../body.ts';
 import { isAgentCaller, type ApiRoute, type RouteContext } from '../http.ts';
-import type { ShareLinkTarget, MemberAuditSink } from '../registry-members/ports.ts';
+import type { ShareLinkTarget } from '../registry-members/ports.ts';
 import { memberFailure } from '../registry-members/shared-routes.ts';
 
 const SHARING_USE = { capability: CAPABILITIES.sharing, axis: 'use' } as const;
+/** Making a registry public, or private again, is the owner's setting: `sharing.configure`, not only `sharing.use`. */
+const SHARING_CONFIGURE = { capability: CAPABILITIES.sharing, axis: 'configure' } as const;
 function idOf(context: RouteContext): string {
   const id = SharedRegistryIdSchema.safeParse(decodeParameter(context.params.get('id') ?? ''));
   if (!id.success) throw new ApiError(404, 'there is no such registry', 'registry_unknown');
@@ -22,7 +24,6 @@ export function registryPublicRoutes(deps: {
     setVisibility(id: string, visibility: 'public' | 'members'): Promise<unknown>;
   };
   target(): ShareLinkTarget;
-  audit: MemberAuditSink;
 }): readonly ApiRoute[] {
   return [
     {
@@ -30,7 +31,7 @@ export function registryPublicRoutes(deps: {
       path: '/v1/registries/:id/visibility',
       minimum: 'operator',
       caller: 'person',
-      capability: SHARING_USE,
+      capability: SHARING_CONFIGURE,
       noStore: true,
       handle: async context => {
         if (isAgentCaller(context)) throw new ApiError(403, 'The owner changes public sharing.', 'forbidden');
@@ -45,21 +46,13 @@ export function registryPublicRoutes(deps: {
             {
               error: 'Making a registry public needs a fresh passkey confirmation.',
               code: STEP_UP_REQUIRED_CODE,
-              demand: { ...SHARING_USE, act: STEP_UP_ACTS.publishRegistry },
+              demand: { ...SHARING_CONFIGURE, act: STEP_UP_ACTS.publishRegistry },
             },
             403,
           );
         try {
+          // The kernel records the change after this handler answers, naming the device or host that made it.
           const value = await deps.registries.setVisibility(registryId, visibility);
-          await deps.audit
-            .record({
-              event: 'registry.public.changed',
-              actor: { kind: 'anonymous' },
-              outcome: 'succeeded',
-              subject: registryId,
-              detail: { registryId, visibility },
-            })
-            .catch(() => undefined);
           return jsonResponse(value);
         } catch (error) {
           throw memberFailure(error);

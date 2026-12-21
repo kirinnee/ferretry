@@ -20,6 +20,14 @@ describe('registries manifest', () => {
     ]);
     expect(members).toHaveLength(14);
   });
+  test('making a registry public is sharing.configure and the kernel records who did it; copying its link is sharing.use', () => {
+    const visibility = routes.find(entry => entry.key === 'PUT /v1/registries/:id/visibility');
+    expect(visibility?.capability).toEqual({ capability: 'sharing', axis: 'configure' });
+    expect(visibility?.caller).toBe('person');
+    expect('record' in (visibility?.audit ?? {})).toBe(true);
+    const link = routes.find(entry => entry.key === 'GET /v1/registries/:id/public-link');
+    expect(link?.capability).toEqual({ capability: 'sharing', axis: 'use' });
+  });
   test("Projects' and Skills' routes, mounted from registries.ts today, are not declared here", () => {
     expect(routes.some(entry => /\/v1\/(projects|skills)\b/u.test(entry.key))).toBe(false);
     expect(routes.some(entry => /\/v1\/sessions\/:sessionId\/skills/u.test(entry.key))).toBe(false);

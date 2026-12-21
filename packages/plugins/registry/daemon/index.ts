@@ -279,6 +279,7 @@ export default implementDaemon(manifest, {
         at: Parameters<typeof member.credentials.standing>[1],
       ) =>
         holder.startsWith('guest:') ? guest.credentials.standing(holder, at) : member.credentials.standing(holder, at),
+      // Both counters only ever grow, so their sum changes whenever either does: a standing re-read is due.
       generation: () => member.credentials.generation() + guest.credentials.generation(),
     };
     const client = new HttpLinkStoreClient(crypto, identity, {
@@ -451,7 +452,6 @@ export default implementDaemon(manifest, {
       ...sharedRegistryRoutes({ registries }),
       ...registryPublicRoutes({
         registries,
-        audit,
         target: () => {
           const connection = facts();
           return shareLinkTarget(

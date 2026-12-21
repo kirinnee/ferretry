@@ -1195,7 +1195,9 @@ The owner makes a registry first, then turns on public sharing. `PUT /v1/registr
 accepts `{ visibility: 'public' | 'members' }`. A governed device needs a fresh passkey for
 `publish-registry`, claimed once. Turning public sharing off asks for no new passkey.
 Creating or patching a registry with `visibility: 'public'` is refused: use the visibility action.
-These owner routes need `sharing.use`; a ferret cannot change public access or copy its link.
+The visibility route needs `sharing.configure` (a device with only `sharing.use` is refused, public or private);
+copying the link needs `sharing.use`. A ferret cannot change public access or copy its link. The security log
+records each change as `registry.public.changed` naming the device (or the host) that made it.
 
 `GET /v1/registries/:id/public-link` returns `{ link, notice }` while public. The link is
 `https://<app>/registry#v1;url=…;fp=…;registry=<id>`. It uses the same reachable address and
@@ -1211,9 +1213,27 @@ A guest session belongs to one registry and reads only these three routes:
 - `GET /v1/shared/public/:registryId/items/:itemId/:version`
 
 A private registry and an unknown one give the same refusal. Guests cannot read a second registry,
-use member passkeys or reach the main API. Members cannot use guest routes. Each guest session allows
-30 requests a minute, then answers `429 guest_rate_limited`. Its 15-minute lease cannot renew.
-The manifest is signed again with code plugins removed, at the honest registry revision. Plugin,
+use member passkeys or reach the main API. Members cannot use guest routes.
+
+**A stranger cannot crowd out the owner or the members.** Guests have a pool of their own on each carrier: at most
+4 at once on the direct and tunnel carriers and 2 on the relay (of the 8 client sessions a relay carries for one
+daemon, so six always stay for devices and members). A newer guest ends the oldest. A guest is never reported as
+proved, so a direct socket stays evictable and counted against the per-address limit. A guest session ends after 30
+seconds with no request and after 2 minutes at most; it cannot renew, and the app opens a new one when it needs one.
+The relay's own limit of 30 client arrivals a minute per daemon is shared with everyone, so a stranger can use that
+window up for a minute at a time; that is a declared residual of the hosted relay, not something the daemon can lift.
+
+**The request budget follows the source, not the session.** Each source (a peer address on the direct and tunnel
+carriers; every relay session together, because the relay hides the peer) gets 30 requests a minute, and one registry
+gets 120 a minute across all sources, then `429 guest_rate_limited`. The budget is checked before the registry file is
+read, so an over-budget request costs a counter. The signed public manifest and version lists are made once and kept
+until the registry changes (or a minute passes), an unchanged manifest answers `304` from the revision without signing,
+and an answer over 4 MiB is refused `413 guest_response_too_large`.
+
+The link carries the machine's fingerprint, so everyone who holds it holds the fingerprint too. That is the same
+exposure as a pairing link and gives no way in without a registry made public.
+The manifest is signed again with code plugins removed, at the honest registry revision, and says `visibility: public`;
+a member's copy of the same registry says `members` and keeps its plugins. Plugin,
 withdrawn and retired item reads answer `404 item_unknown`.
 
 Turning public sharing off or deleting the registry ends its live guest sessions and stops new reads.

@@ -172,3 +172,19 @@ it('cuts each copy for its own audience: members get `members`, only the guest c
   expect((await r.service.signedManifest(made.id)).manifest.visibility).toBe('members');
   expect((await r.service.publicManifest(made.id)).manifest.visibility).toBe('public');
 });
+
+it('stops treating a registry as public once the registries file cannot be read', async () => {
+  const r = await rig();
+  const made = await r.service.create({ name: 'Unreadable' });
+  await r.service.setVisibility(made.id, 'public');
+  expect(r.service.publicRegistryNow(made.id)).toBe(true);
+  const read = r.documents.read.bind(r.documents);
+  r.documents.read = async () => {
+    throw new Error('disk gone');
+  };
+  await expect(r.service.publicRegistry(made.id)).rejects.toThrow('disk gone');
+  expect(r.service.publicRegistryNow(made.id)).toBe(false);
+  r.documents.read = read;
+  expect(await r.service.publicRegistry(made.id)).toBe(true);
+  expect(r.service.publicRegistryNow(made.id)).toBe(true);
+});

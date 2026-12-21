@@ -185,8 +185,10 @@ keys or add a device.
 
 Anyone with a public registry's link can read and install its non-code items, without a code or sign-in.
 A guest session reaches only that registry's guest routes. It cannot reach the machine's main routes,
-member passkeys or other registries. Private and unknown registries give the same refusal. The guest
-lease ends after fifteen minutes and cannot renew; opening again checks that the registry is still public.
+member passkeys or other registries. Private and unknown registries give the same refusal. Guests
+have their own small pool on every carrier (4 direct or tunnel, 2 relay), are never counted as proved, end after 30 seconds
+idle and 2 minutes at most, and share a request budget per source and per registry, so a stranger holding the link
+cannot crowd out a paired device or a member; opening again checks that the registry is still public.
 Turning public off closes live guest sessions. Copies already taken stay. The relay sees the same
 fingerprint, IP addresses, timing and sizes as for a pairing link, never what the guest reads.
 
