@@ -63,6 +63,11 @@ export const renderInstalls = (installs: readonly RegistryInstall[]): string => 
             ? `${install.installId}  ${provenance.name} v${provenance.version} (${provenance.kind}) ${linkOriginWords(provenance)}`
             : `${install.installId}  ${provenance.name} v${provenance.version} (${provenance.kind}) from ${provenance.registryName} by ${provenance.publisherName}`,
         `  in ${install.destination}${bound === '' ? '' : `; secrets: ${bound}`}`,
+        ...(install.withdrawn === true
+          ? [
+              '  withdrawn by the publisher: it keeps working but gets no updates. Remove it with `fy registry uninstall`.',
+            ]
+          : []),
       ].join('\n');
     })
     .join('\n');

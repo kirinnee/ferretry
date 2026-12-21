@@ -52,7 +52,7 @@ export function installedItems(
 }
 
 /** Every install of `publisher`, on every machine, each with the machine that holds it. Registry installs only. */
-export function allFromPublisher(
+function allFromPublisher(
   lists: readonly { readonly machine: InstallMachine; readonly installs: readonly RegistryInstall[] }[],
   publisher: string,
 ): readonly PulledInstall<InstallMachine>[] {

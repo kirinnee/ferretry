@@ -9,6 +9,7 @@ import {
   type RegistryPullsStore,
 } from '../../../daemon/lib/pulls/state.ts';
 import { RegistryInstallStateError } from '../../../daemon/lib/registry-installs/store.ts';
+import { RegistryPullsStateSchema } from '../../../daemon/lib/pulls/state.ts';
 import { REGISTRY_ID, crypto, newIdentity, publish, skillItem } from '../../support/registry-fixtures.ts';
 import { GOVERNANCE, request, rig } from './service-support.ts';
 
@@ -274,5 +275,19 @@ describe('blocking a publisher', () => {
     await expect(
       subject.service.preview('machine', await request(identity, pluginItem(), { scope: 'machine' })),
     ).rejects.toThrow('pulls.json is not JSON');
+  });
+});
+
+describe('the pulls record', () => {
+  const at = '2026-12-01T00:00:00.000Z';
+  const publisher = (index: number) => `fy_daemon_${String(index).padStart(43, 'A')}`;
+  const blockedOf = (count: number) =>
+    Object.fromEntries(Array.from({ length: count }, (_, index) => [publisher(index), { name: 'n', at }]));
+
+  test('reads what it writes, and holds at most 200 publishers', () => {
+    expect(RegistryPullsStateSchema.safeParse({ ...EMPTY_REGISTRY_PULLS, blocked: blockedOf(200) }).success).toBe(true);
+    expect(RegistryPullsStateSchema.safeParse({ ...EMPTY_REGISTRY_PULLS, blocked: blockedOf(201) }).success).toBe(
+      false,
+    );
   });
 });

@@ -34,7 +34,7 @@ export interface RegistryPullsDeps {
 }
 
 /** Whether this install came from an item its publisher withdrew. */
-export function isWithdrawn(state: RegistryPullsState, provenance: RegistryProvenance): boolean {
+function isWithdrawn(state: RegistryPullsState, provenance: RegistryProvenance): boolean {
   return (
     provenance.source === 'registry' &&
     state.withdrawn.some(
