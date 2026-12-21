@@ -1080,6 +1080,19 @@ describe('r2 GPT 4: the round stop is independent of the helper stop', () => {
     expect(world.seen.intents.get('work-stop:F2:1')?.outcome).toBe('gave-up');
   });
 
+  test('a helper stop that fails is said out loud: the failure is a warning, never swallowed', async () => {
+    const failing = child('F2', { kind: 'make', deadline: PAST }, { files: ['z.ts'], assignee: 'h-run' });
+    const world = buildWorld({
+      tasks: [top(), failing],
+      live: { lead: undefined, 'h-run': 'lead' },
+      caps: { project: 4, machine: 8 },
+    });
+    world.rounds.add('F2');
+    world.knobs.stopThrows = true;
+    await ticks(world, 1, 3);
+    expect(world.warnings.some(line => line.includes('the dispatch step stopFerret of &F2 failed'))).toBe(true);
+  });
+
   test('an order that throws never keeps the helper alive; the order is made on a later tick', async () => {
     const failing = child('F2', { kind: 'make', deadline: PAST }, { files: ['z.ts'], assignee: 'h-run' });
     const world = buildWorld({

@@ -95,6 +95,8 @@ export interface World {
   >;
   /** Orders a taker executed, by key (a taker is idempotent by key). */
   readonly executed: Map<string, number>;
+  /** What the dispatch said it could not do (the kernel's warnings). */
+  readonly warnings: string[];
   readonly clock: { now: string };
   readonly knobs: {
     on: boolean;
@@ -208,6 +210,7 @@ export const buildWorld = (options: WorldOptions): World => {
     ends: new Map(),
     ledger: new Map(),
     executed: new Map(),
+    warnings: [],
     clock: { now: START },
     knobs: {
       on: options.on ?? true,
@@ -546,7 +549,7 @@ export const buildWorld = (options: WorldOptions): World => {
 
   const needs = (): WorkPlannerNeeds => ({
     kernel: {
-      log: { warn: () => undefined },
+      log: { warn: (message: string) => void world.warnings.push(message) },
       clock: { now: () => world.clock.now, nowMs: () => Date.parse(world.clock.now) },
       events: { publish: () => undefined },
     } as never,
