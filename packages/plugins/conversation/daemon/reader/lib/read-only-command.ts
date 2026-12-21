@@ -74,12 +74,72 @@ const unquoted = (text: string): string => {
 
 const nameOf = (word: string): string => word.split('/').at(-1) ?? word;
 
+/**
+ * Whether `word` is a long option that getopt would resolve to `name`: the whole name, or any cut-short spelling of three
+ * or more characters (`--comp`), each with an optional `=value`. A cut-short spelling that fits several options is an
+ * error to the program, which writes nothing, so over-matching only fails closed.
+ */
+const spellsLong = (word: string, name: string): boolean => {
+  const head = word.split('=')[0] ?? word;
+  return head.length >= 3 && name.startsWith(head);
+};
+
 function gitReads(words: readonly string[]): boolean {
   let at = 1;
   // `git -C <dir> <subcommand>` names a folder first.
   while (words[at] === '-C' || words[at] === '--no-pager') at += words[at] === '-C' ? 2 : 1;
   const sub = words[at];
-  return sub !== undefined && GIT_READERS.has(sub) && !words.some(word => word.startsWith('--output'));
+  if (sub === undefined || !GIT_READERS.has(sub)) return false;
+  if (words.some(word => word.startsWith('--output') || spellsLong(word, '--output'))) return false;
+  // `git grep -O<cmd>` / `--open-files-in-pager` runs a program (bundled too: `-nOless`).
+  return sub !== 'grep' || !words.some(word => /^-[a-zA-Z]*O/u.test(word) || spellsLong(word, '--open-files-in-pager'));
+}
+
+/** Long sed options that cannot write or run anything (a cut-short spelling is read by `spellsLong`). */
+const SED_QUIET_LONG = ['--quiet', '--silent'] as const;
+const SED_PLAIN_LONG = [
+  '--regexp-extended',
+  '--separate',
+  '--null-data',
+  '--zero-terminated',
+  '--unbuffered',
+  '--debug',
+  '--posix',
+  '--sandbox',
+] as const;
+
+/**
+ * `sed` reads only when it is told to print (`-n`) and EVERY script it runs is a plain `Np` / `N,Mp` print: any other
+ * script can write (`w FILE`), run (`e`) or edit in place. Fails closed on an option it does not know (`-i`, `-f`, `--in-place=SUFFIX`).
+ */
+function sedReads(words: readonly string[]): boolean {
+  let quiet = false;
+  const scripts: string[] = [];
+  const rest = words.slice(1);
+  let at = 0;
+  /** The word after the current one (an option's value), stepping onto it. */
+  const next = (): string | undefined => rest[++at];
+  for (; at < rest.length; at += 1) {
+    const word = rest[at] ?? '';
+    if (word === '--') break;
+    if (word.startsWith('--')) {
+      if (spellsLong(word, '--expression')) {
+        const value = word.includes('=') ? word.slice(word.indexOf('=') + 1) : next();
+        if (value === undefined) return false;
+        scripts.push(value);
+      } else if (SED_QUIET_LONG.some(name => spellsLong(word, name))) quiet = true;
+      else if (!SED_PLAIN_LONG.some(name => spellsLong(word, name))) return false;
+    } else if (word.startsWith('-') && word.length > 1) {
+      if (!/^-[nsErzu]*e?$/u.test(word)) return false;
+      if (word.includes('n')) quiet = true;
+      if (word.endsWith('e')) {
+        const value = next();
+        if (value === undefined) return false;
+        scripts.push(value);
+      }
+    } else if (scripts.length === 0) scripts.push(word);
+  }
+  return quiet && scripts.length > 0 && scripts.every(script => SED_PRINT.test(script));
 }
 
 function segmentReads(segment: string): boolean {
@@ -88,21 +148,16 @@ function segmentReads(segment: string): boolean {
   if (first === undefined || first === '') return false;
   const command = nameOf(first);
   if (command === 'git') return gitReads(words);
-  if (command === 'sed')
-    return (
-      words.includes('-n') &&
-      !words.some(word => /^-[a-zA-Z]*i/u.test(word) || word === '--in-place') &&
-      words.slice(1).some(word => SED_PRINT.test(word))
-    );
+  if (command === 'sed') return sedReads(words);
   if (command === 'find') return !words.some(word => FIND_ACTIONS.has(word));
   if (command === 'sort')
     return !words.some(
-      word => /^-[a-zA-Z]*o/u.test(word) || word.startsWith('--output') || word.startsWith('--compress-program'),
+      word => /^-[a-zA-Z]*o/u.test(word) || spellsLong(word, '--output') || spellsLong(word, '--compress-program'),
     );
   if (command === 'rg') return !words.some(word => word.startsWith('--pre') || word.startsWith('--hostname-bin'));
   if (command === 'tree') return treeReads(words);
   if (command === 'uniq') return uniqReads(words);
-  if (command === 'file') return !words.some(word => word === '--compile' || /^-[a-zA-Z]*C/u.test(word));
+  if (command === 'file') return !words.some(word => spellsLong(word, '--compile') || /^-[a-zA-Z]*C/u.test(word));
   return SIMPLE_READERS.has(command);
 }
 
@@ -144,6 +199,30 @@ const NUMBER = /^\d+$/u;
 const PATTERN_FIRST = new Set(['grep', 'egrep', 'fgrep', 'rg', 'jq']);
 
 /**
+ * The operands of a pattern-first command split into the files its `-f FILE` / `--file FILE` / `--from-file FILE` options
+ * name (a pattern or program file the command READS, so a place) and the plain operands; `undefined` when a file option is
+ * spelled so its value cannot be told (`-fpats.txt`, a missing value). With a file option there is no pattern operand.
+ */
+function patternOperands(words: readonly string[]): { files: string[]; operands: string[] } | undefined {
+  const files: string[] = [];
+  const operands: string[] = [];
+  let at = 1;
+  const next = (): string | undefined => words[++at];
+  for (; at < words.length; at += 1) {
+    const word = words[at] ?? '';
+    const long = /^--(?:file|from-file)(?:=(.*))?$/u.exec(word);
+    if (long !== null || /^-[a-zA-Z]*f$/u.test(word)) {
+      const value = long?.[1] ?? next();
+      if (value === undefined) return undefined;
+      files.push(value);
+    } else if (/^-[a-zA-Z]*f./u.test(word) && !word.startsWith('--')) return undefined;
+    else if (!word.startsWith('-')) operands.push(word);
+  }
+  if (files.length === 0) operands.shift();
+  return { files, operands };
+}
+
+/**
  * Whether a read-only command names every place it reads by an ABSOLUTE path, so it reads the same thing wherever it runs
  * (`cat /p/a.txt`, `rg needle /p/src`, `git -C /p log`). Anything that leaves a place to the folder the command runs in
  * (`cat a.txt`, `ls`, `git status`) is NOT: two runs of it in different folders read different things. Fails closed: an
@@ -161,8 +240,12 @@ export function namesPlaceOutright(commandLine: string): boolean {
       absolute = true;
       continue;
     }
-    const operands = words.slice(1).filter(word => !word.startsWith('-'));
-    if (PATTERN_FIRST.has(command)) operands.shift();
+    let operands = words.slice(1).filter(word => !word.startsWith('-'));
+    if (PATTERN_FIRST.has(command)) {
+      const split = patternOperands(words);
+      if (split === undefined) return false;
+      operands = [...split.files, ...split.operands];
+    }
     for (const operand of operands) {
       if (ABSOLUTE.test(operand)) absolute = true;
       else if (!NUMBER.test(operand) && !SED_PRINT.test(operand)) return false;

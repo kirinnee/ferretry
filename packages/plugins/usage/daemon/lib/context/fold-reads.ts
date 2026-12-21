@@ -49,7 +49,11 @@ export interface Read {
   readonly stalled?: boolean;
 }
 
-type MutableRead = Omit<Read, 'fold'> & { readonly fold: FerretFold };
+type MutableRead = Omit<Read, 'fold'> & {
+  readonly fold: FerretFold;
+  /** This answer IS the pause already in force, served from a validation-only read. */
+  readonly existingPause?: true;
+};
 
 export const STALLED_RETRY_MS = 60_000;
 const paused = (
@@ -94,14 +98,16 @@ export class FoldReads {
     }
     const release = this.deps.store.pin?.(ferret);
     const work = this.#read(ferret, catalog, fresh, budget)
-      .then(read => {
+      .then(({ existingPause, ...read }) => {
         if (read.status === 'unreadable') this.forget(ferret);
         if (read.stalled) {
-          // A pause still inside its window keeps the ORIGINAL deadline: a validation-only poll that returns it must
-          // never extend it, or a record completed meanwhile would not be parsed while the tab keeps polling.
+          // A pause still in force keeps the ORIGINAL deadline: a validation-only poll that returns it must never extend
+          // it, or a record completed meanwhile would not be parsed while the tab keeps polling. That holds even when the
+          // poll STARTED inside the window and finished at or after it, so the answer says which pause it came from.
           const prior = this.#stalled.get(ferret);
           const now = this.deps.nowMs();
-          const at = prior !== undefined && now - prior.at < STALLED_RETRY_MS ? prior.at : now;
+          const at =
+            prior !== undefined && (existingPause === true || now - prior.at < STALLED_RETRY_MS) ? prior.at : now;
           this.#stalled.delete(ferret);
           this.#stalled.set(ferret, { at, note: read.note });
           if (this.#stalled.size > 2_000) this.#stalled.delete(this.#stalled.keys().next().value as string);
@@ -168,7 +174,7 @@ export class FoldReads {
         await this.deps.store.write(ferret, fold);
       }
       if (fold.accountingOverflow) return paused(fold, capacityNote);
-      if (backoff && !restarted) return paused(fold, stalledAt?.note);
+      if (backoff && !restarted) return { ...paused(fold, stalledAt?.note), existingPause: true };
       if (probe && exhausted())
         return {
           fold,
