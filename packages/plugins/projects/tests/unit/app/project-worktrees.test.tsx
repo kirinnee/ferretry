@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import { type ProjectInfo, ProjectInfoSchema } from '../../../contract/index.ts';
 import { ProjectDetailPage } from '../../../app/views/project-detail.tsx';
+import { AtTab } from './support/at-tab.tsx';
 import { type Call, clickEvent, emit, PROJECT, refusal, SWITCH_OFF, scripted } from './support/client.ts';
 import { answerFor, FILES, summaryOf } from './support/finder-fixtures.ts';
 import { ADOPT, ANSWERS, LIST, listAnswer, row } from './support/worktree-fixtures.ts';
@@ -26,9 +27,11 @@ const page = (extra: Record<string, unknown>, calls: Call[], project: ProjectInf
 
 const open = async (client: ReturnType<typeof scripted>): Promise<Mounted> => {
   const mounted = await mount(
-    <RouterProvider>
-      <ProjectDetailPage client={client} daemon="workstation" projectId={PROJECT.id} />
-    </RouterProvider>,
+    <AtTab project={PROJECT.id} tab="ferrets">
+      <RouterProvider>
+        <ProjectDetailPage client={client} daemon="workstation" projectId={PROJECT.id} />
+      </RouterProvider>
+    </AtTab>,
   );
   await settleUntil(
     () => mounted.container.querySelector('[data-project-worktrees]') !== null,
@@ -295,23 +298,25 @@ describe('the project page: Branches & worktrees (F-120, F-121)', () => {
     const calls: Call[] = [];
     const own = ProjectInfoSchema.parse({ ...PROJECT, git: { commonDirectory: '/work/ferretry/.git' } });
     const mounted = await mount(
-      <RouterProvider>
-        <ProjectDetailPage
-          client={page(
-            {
-              [LIST]: () =>
-                listAnswer('/work/ferretry/.git', [
-                  row('/work/ferretry', 'main', { main: true, tracked: 'none' }),
-                  row('/work/trees/nav', 'feat/nav'),
-                ]),
-            },
-            calls,
-            own,
-          )}
-          daemon="workstation"
-          projectId={PROJECT.id}
-        />
-      </RouterProvider>,
+      <AtTab project={PROJECT.id} tab="ferrets">
+        <RouterProvider>
+          <ProjectDetailPage
+            client={page(
+              {
+                [LIST]: () =>
+                  listAnswer('/work/ferretry/.git', [
+                    row('/work/ferretry', 'main', { main: true, tracked: 'none' }),
+                    row('/work/trees/nav', 'feat/nav'),
+                  ]),
+              },
+              calls,
+              own,
+            )}
+            daemon="workstation"
+            projectId={PROJECT.id}
+          />
+        </RouterProvider>
+      </AtTab>,
     );
     await settleUntil(
       () => mounted.container.querySelectorAll('[data-project-worktree]').length === 2,
@@ -332,25 +337,27 @@ describe('the project page: Branches & worktrees (F-120, F-121)', () => {
       repos: [{ path: '.' }],
     });
     const mounted = await mount(
-      <RouterProvider>
-        <ProjectDetailPage
-          client={page(
-            {
-              [LIST]: (call: Call) =>
-                call.query?.project === PROJECT.id
-                  ? listAnswer('/work/main/.git', [
-                      row('/work/main', 'main', { main: true, tracked: 'none' }),
-                      row('/work/ferretry', 'feat/this'),
-                    ])
-                  : refusal(422, 'not a git common directory.'),
-            },
-            calls,
-            linked,
-          )}
-          daemon="workstation"
-          projectId={PROJECT.id}
-        />
-      </RouterProvider>,
+      <AtTab project={PROJECT.id} tab="ferrets">
+        <RouterProvider>
+          <ProjectDetailPage
+            client={page(
+              {
+                [LIST]: (call: Call) =>
+                  call.query?.project === PROJECT.id
+                    ? listAnswer('/work/main/.git', [
+                        row('/work/main', 'main', { main: true, tracked: 'none' }),
+                        row('/work/ferretry', 'feat/this'),
+                      ])
+                    : refusal(422, 'not a git common directory.'),
+              },
+              calls,
+              linked,
+            )}
+            daemon="workstation"
+            projectId={PROJECT.id}
+          />
+        </RouterProvider>
+      </AtTab>,
     );
     await settleUntil(
       () => mounted.container.querySelectorAll('[data-project-worktree]').length === 2,

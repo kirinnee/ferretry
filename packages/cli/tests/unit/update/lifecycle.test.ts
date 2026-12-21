@@ -118,6 +118,9 @@ function harness(platform: 'linux' | 'darwin', options: HarnessOptions = {}) {
     versionOf: () => '5.0.1',
     executable: () => true,
     health: async () => current,
+    verifyIsolated: async (path, version, timeoutMs) => {
+      ran.push([path, version, String(timeoutMs)]);
+    },
   });
   return {
     layout,
@@ -139,6 +142,12 @@ function harness(platform: 'linux' | 'darwin', options: HarnessOptions = {}) {
     health: () => current,
   };
 }
+
+test('the lifecycle delegates isolated verification without touching a service', async () => {
+  const h = harness('linux');
+  await h.lifecycle.verifyIsolated('/new/fyd', '5.0.1', 1000);
+  expect(h.ran).toEqual([['/new/fyd', '5.0.1', '1000']]);
+});
 
 test('the copied systemd adapter rewrites the service for the installed binary and restarts it, under lifecycle claims', async () => {
   const h = harness('linux');

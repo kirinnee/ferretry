@@ -39,6 +39,12 @@ const mcpServersPanel = (client: PluginClient): AppComponent<PanelProps> =>
 
 const mcpSettings = (client: PluginClient): AppComponent<SettingsProps> =>
   function McpServersSettings(): ReactNode {
+    const canControl = useCanAdd();
+    const query = new URLSearchParams(globalThis.location?.search ?? '');
+    const ferretId = query.get('ferretId');
+    const server = query.get('server');
+    if (ferretId && server)
+      return <McpServersPanel client={client} ferretId={ferretId} focusServer={server} canControl={canControl} />;
     return <McpSettings client={client} />;
   };
 

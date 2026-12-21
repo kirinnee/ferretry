@@ -300,7 +300,10 @@ describe('the wrappers a launch puts on a ferret’s path', () => {
     await call(host, 'DELETE', '/v1/tools/installs/aws/work');
     await parts('/work/ferretry');
     expect(await readdir(folder)).toEqual(['jq']);
-    // A folder in no project gets nothing.
-    expect(await parts('/elsewhere')).toEqual([]);
+    // A folder in no project gets only the two shipped tool-making skills, with no installed-tool wrappers.
+    expect(await parts('/elsewhere')).toMatchObject([
+      { kind: 'skill', name: 'make-a-tool' },
+      { kind: 'skill', name: 'pack-my-tools' },
+    ]);
   }, 60_000);
 });

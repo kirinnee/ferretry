@@ -1,4 +1,5 @@
 import type { BusFrame, BusPeer, BusRequestId } from '@ferretry/kernel/contract/bus';
+import type { Cancel, Clock } from '@ferretry/kernel/contract';
 import {
   BusEngine,
   HELLO,
@@ -174,14 +175,49 @@ export function tailRig(
     proof?: (event: ProofEventWire) => void;
   } = {};
   /** Whether the newest host is running: `crash` cuts its files, so a host that was killed reads nothing more. */
-  let alive = { on: true };
+  let alive = { on: true, cancel: () => undefined as void };
   const build = (boot: string): TailHost => {
-    const mine = { on: true };
+    const timers = new Set<Cancel>();
+    const mine = {
+      on: true,
+      cancel: (): void => {
+        for (const cancel of timers) cancel();
+        timers.clear();
+      },
+    };
     alive = mine;
+    const timed = (schedule: (run: () => void) => Cancel, job: () => void, repeat = false): Cancel => {
+      if (!mine.on) return () => undefined;
+      let cancel: Cancel = () => undefined;
+      cancel = schedule(() => {
+        if (!repeat) timers.delete(cancel);
+        if (mine.on) job();
+      });
+      timers.add(cancel);
+      return () => {
+        timers.delete(cancel);
+        cancel();
+      };
+    };
+    const hostClock: Clock = {
+      ...time,
+      after: (delay, job) => timed(run => time.after(delay, run), job),
+      every: (delay, job) => timed(run => time.every(delay, run), job, true),
+    };
+    const hostWriter = createTailLogWriter({
+      db: {
+        mutate: mutation =>
+          mine.on
+            ? db.mutate(mutation)
+            : Promise.resolve(err({ kind: 'failed', message: 'the synthetic host is dead' })),
+      },
+      clock: hostClock,
+      limits: { events: 1, bytes: 1 << 30, delayMs: 100 },
+    });
     return createTailHost({
       boot,
-      clock: time,
-      writer,
+      clock: hostClock,
+      writer: hostWriter,
       reader,
       files: { ...files, read: (...args) => (mine.on ? files.read(...args) : Promise.resolve(err('unreadable'))) },
       translators: harness => (harness === 'fake' ? lineTranslator : undefined),
@@ -264,12 +300,15 @@ export function tailRig(
     /** A new Tail host over the same log and files, as after a crash: the old process is gone (its taps no longer read). */
     restart: async (boot: string): Promise<TailHost> => {
       await current.host.stop();
+      alive.on = false;
+      alive.cancel();
       current.host = build(boot);
       return current.host;
     },
     /** A host killed outright (kill -9): nothing is stopped or flushed, what it had not saved is gone, and a new one starts. */
     crash: (boot: string): TailHost => {
       alive.on = false;
+      alive.cancel();
       current.host = build(boot);
       return current.host;
     },

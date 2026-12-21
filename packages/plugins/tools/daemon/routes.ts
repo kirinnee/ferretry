@@ -19,6 +19,7 @@ import {
   ToolAddRequestSchema,
   ToolApprovalSchema,
   ToolNameSchema,
+  ToolPackageFilesSchema,
   ToolNeedAnswerSchema,
   ToolNeedRequestSchema,
   type ToolNeedRow,
@@ -125,6 +126,12 @@ export function toolRoutes(
     },
     'GET /v1/tools/needs': async () => jsonResponse(ToolNeedsAnswerSchema.parse({ needs: await waiting() })),
     'GET /v1/tools/sign-ins': async () => await answer(async () => ({ rows: await service.signInRows() })),
+    'GET /v1/tools/:tool/package': async (call: CallContext) =>
+      await answer(async () =>
+        ToolPackageFilesSchema.parse(
+          await service.packageFiles(named(call, 'tool', ToolNameSchema), projectQuery(call)),
+        ),
+      ),
     'GET /v1/tools/:tool': async (call: CallContext) =>
       await answer(async () => await service.show(named(call, 'tool', ToolNameSchema), projectQuery(call))),
     'POST /v1/tools/installs': async (call: CallContext) =>

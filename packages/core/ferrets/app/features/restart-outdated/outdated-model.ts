@@ -6,11 +6,11 @@
  * ones it launched with and the daemon could not live-patch them. The page never recomputes that; it counts the marks
  * and words the sections.
  */
-import type { FerretSummary, RestartRequest, RestartResult } from '../../../contract/index.ts';
+import type { ListedFerret, RestartRequest, RestartResult } from '../../../contract/index.ts';
 import { isStopped } from '../list/list-model.ts';
 
-/** The instruction sections a launch words (`FerretSummary.outdated.sections`). */
-type LaunchInstructionSectionId = NonNullable<FerretSummary['outdated']>['sections'][number];
+/** The instruction sections a launch words (`ListedFerret.outdated.sections`). */
+type LaunchInstructionSectionId = NonNullable<ListedFerret['outdated']>['sections'][number];
 
 const SECTION_WORDS: Readonly<Record<LaunchInstructionSectionId, string>> = {
   tools: 'tools',
@@ -36,25 +36,25 @@ const SECTION_WORDS: Readonly<Record<LaunchInstructionSectionId, string>> = {
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 /** A ferret that is still live and whose instructions are out of date: the ones a restart can fix. */
-export const isOutdated = (ferret: FerretSummary): boolean => ferret.outdated !== undefined && !isStopped(ferret);
+export const isOutdated = (ferret: ListedFerret): boolean => ferret.outdated !== undefined && !isStopped(ferret);
 
 /** The sections that changed, as a phrase: "Pack mode and agenda". */
-const outdatedSectionWords = (ferret: FerretSummary): string => {
+const outdatedSectionWords = (ferret: ListedFerret): string => {
   const words = (ferret.outdated?.sections ?? []).map(section => SECTION_WORDS[section]);
   return words.length < 2 ? (words[0] ?? '') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
 };
 
 /** The mark's tooltip and accessible name: what is stale and what fixes it. */
-export const outdatedLabel = (ferret: FerretSummary): string => {
+export const outdatedLabel = (ferret: ListedFerret): string => {
   const what = outdatedSectionWords(ferret);
   return `Outdated — restart to load new instructions${what === '' ? '' : ` (${what})`}`;
 };
 
 /** The ferrets "Restart outdated" would act on: outdated, and not already restarted or queued by the press the page remembers. */
 export const outdatedFerrets = (
-  ferrets: readonly FerretSummary[] | null,
+  ferrets: readonly ListedFerret[] | null,
   overlay?: { readonly restarted: ReadonlySet<string>; readonly queued: ReadonlySet<string> },
-): readonly FerretSummary[] =>
+): readonly ListedFerret[] =>
   (ferrets ?? []).filter(
     ferret =>
       isOutdated(ferret) && !(overlay?.restarted.has(ferret.id) ?? false) && !(overlay?.queued.has(ferret.id) ?? false),

@@ -39,6 +39,9 @@ export interface ProjectResolutionInput {
   readonly scratchRoots: readonly string[];
 }
 
+/** Folders whose contents belong to nobody on this machine: the OS temp directories. */
+export const SCRATCH_ROOTS: readonly string[] = ['/tmp', '/var/tmp', '/private/tmp'];
+
 /** Whether `folder` is one of the roots or inside one. */
 export const isUnderScratchRoot = (folder: string, scratchRoots: readonly string[]): boolean =>
   projectRootFor(folder, scratchRoots) !== undefined;

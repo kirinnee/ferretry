@@ -33,3 +33,27 @@ Plan: `SEARCH tasks USING INDEX tasks_lane (project=?) | USE TEMP B-TREE FOR GRO
 passes, but the range is the whole project (every live public card), each row is fetched from the table for `dropped = 0`
 (`tasks_lane` does not hold `dropped`), and the count grows with the live board, not with a page. The design gates the page and
 the card, so this bench reports it (`INFO`) and does not fail on it.
+
+## Reopen at 1.1M rows, cold and warm (B4)
+
+2026-12-20 07:35-08:03 PST, a test server (r7i.8xlarge, 32 vCPU, 256 GB), base `438cef72e7`. File 5.6 GB (100k live tasks +
+1M archived). One run of a probe that is not committed: it dropped the file from the page cache (`sync`, then
+`dd iflag=nocache`) before each cold read, and opened a new worker.
+
+| Read                                                     | Cold                | Warm                |
+| -------------------------------------------------------- | ------------------- | ------------------- |
+| "Closed, not shown" count, BEFORE (`tasks_archive`)      | 146,136 ms          | 683 ms              |
+| "Closed, not shown" count, AFTER (`tasks_closed_count`)  | 579 ms              | 2.9 ms              |
+| The bench's own `count(*)` of every row, no deadline cut | 103,299 ms          | 217 ms              |
+| The same on the default 2 s call deadline                | `timeout` (2001 ms) | `timeout` (2002 ms) |
+| First lane page                                          | 355 ms              | 4.4 ms              |
+
+(The warm `timeout` follows the cold one: the walk the first call left behind still holds the worker.)
+
+- **B4 "count failed"** is that `timeout`: the bench checked its seed with a whole-table walk on the call deadline. It now
+  passes 300 s to that check. No product read walks the whole table.
+- **The product cost it uncovered:** every board read asks for the "closed, not shown" number, and that fetched each live
+  closed row (39,789 here), far past the 2 s deadline on a cold cache. `tasks_closed_count` answers it from the index alone.
+  Gated by the bench (p90 1.3-2.0 ms, one project and the whole machine, budget 50 ms).
+- **One-time cost:** building that index over the 1.1M-row file took 97 s cold. The kernel builds an appended index outside
+  the open deadline (30 min limit) and answers `upgrading` meanwhile.

@@ -5,6 +5,7 @@ import { named, rig } from '../../support/work-plan-rig.ts';
 
 const report = (over: Partial<DispatchReport> = {}): DispatchReport => ({
   started: [],
+  continued: [],
   resumed: [],
   ordered: [],
   stopped: [],

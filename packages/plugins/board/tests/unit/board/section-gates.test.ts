@@ -1,7 +1,7 @@
 /**
- * A GATE FOLLOW-UP NEVER HOLDS THE DEPENDENCY SECTION. A write brings the task's gate ask in line, and that may MOVE the
- * task (nothing to try: it closes), which settles the clash queue, which takes the section. The section is not re-entrant,
- * so a write made inside it must not wait for that follow-up: it did, and the watcher's batch hung the whole board.
+ * A GATE FOLLOW-UP NEVER RUNS INSIDE THE DEPENDENCY SECTION. A write brings the task's gate ask in line, and that may MOVE
+ * the task (nothing to try: it closes), which settles the clash queue, which takes the section. The section is not
+ * re-entrant, so a follow-up run inside it hung the watcher's batch and the whole board: it runs once the section is let go.
  */
 import { describe, it } from 'bun:test';
 import should from 'should';
@@ -70,7 +70,7 @@ const outcomeOf = async (work: Promise<unknown>): Promise<'done' | 'hung'> =>
   await Promise.race([work.then(() => 'done' as const), Bun.sleep(500).then(() => 'hung' as const)]);
 
 describe('a gate follow-up of a write made inside the dependency section', () => {
-  it('should not be waited for by the settle that wrote the task', async () => {
+  it('should run after the settle that wrote the task has let the section go', async () => {
     const { service, followed } = rig();
 
     should(await outcomeOf(service.settleAfterWrite())).equal('done');
@@ -78,7 +78,7 @@ describe('a gate follow-up of a write made inside the dependency section', () =>
     should(followed).deepEqual(['F3']);
   });
 
-  it('should not be waited for by the watcher batch that wrote the task', async () => {
+  it('should run after the watcher batch that wrote the task, and be done when the batch is', async () => {
     const { service, followed } = rig();
     const update = { link: [], observed: [], releases: [], runningVersion: null };
 
@@ -87,7 +87,7 @@ describe('a gate follow-up of a write made inside the dependency section', () =>
         service.githubBatch(async batch => await batch.recordPullRequests('F1', update, undefined, true)),
       ),
     ).equal('done');
-    should(await outcomeOf(service.settleAfterWrite())).equal('done');
     should(followed.length).equal(1);
+    should(await outcomeOf(service.settleAfterWrite())).equal('done');
   });
 });

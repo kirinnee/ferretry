@@ -91,6 +91,7 @@ const WATCHED_WARNINGS: ReadonlySet<string> = new Set([
   'carries-scripts',
   'runs-on-its-own',
   'possible-secret',
+  'personal-path',
   'hidden-characters',
 ]);
 
@@ -133,7 +134,7 @@ export function placeholderName(text: string): string | undefined {
   return PLACEHOLDER.exec(text)?.[1];
 }
 
-const lineCount = (text: string): number => (text === '' ? 0 : text.split('\n').length);
+const lineCount = (text: string): number => (text === '' ? 0 : text.replace(/\n$/u, '').split('\n').length);
 
 /** Entries in the order the daemon gave them (SKILL.md first), each as a file or a line. */
 export function reviewRows(entries: readonly RegistryReviewEntry[]): readonly ReviewRow[] {
@@ -190,6 +191,7 @@ const WARNING_WORDS: Readonly<Record<RegistryInstallWarningCode, WarningWords>> 
   'older-version': { label: 'Older version', tone: 'danger', rank: 0 },
   'hidden-characters': { label: 'Hidden characters', tone: 'danger', rank: 1 },
   'possible-secret': { label: 'May hold a secret', tone: 'danger', rank: 2 },
+  'personal-path': { label: 'Names a personal folder', tone: 'caution', rank: 3 },
   'edited-locally': { label: 'Edited on this machine', tone: 'danger', rank: 3 },
   'runs-on-its-own': { label: 'Runs on its own', tone: 'caution', rank: 4 },
   'carries-scripts': { label: 'Carries scripts', tone: 'caution', rank: 5 },

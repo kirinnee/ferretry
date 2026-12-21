@@ -24,6 +24,12 @@ export type SourceInput<E> =
       readonly bytes: Uint8Array;
       readonly from: number;
       readonly file: string;
+      /** Short opaque generation from the same opened file as `bytes`; absent when not provable. */
+      readonly identity?: string;
+      /** A bounded omission reported by the tap. No raw line is handed to the translator for these inputs. */
+      readonly lost?:
+        | { readonly why: 'line-too-large'; readonly bytes: number }
+        | { readonly why: 'source-unreadable' };
     }
   | {
       readonly source: 'pane';
