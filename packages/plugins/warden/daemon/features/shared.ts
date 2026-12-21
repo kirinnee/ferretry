@@ -32,6 +32,7 @@ import type { WardenLeadTeller } from '../lib/lead-teller.ts';
 import type { WardenAgentInventory, WardenSweepService, WardenSpawner } from '../lib/sweep.ts';
 import type { WardenLivenessMonitor } from '../lib/liveness-monitor.ts';
 import type { OutageGate } from '../lib/connectivity.ts';
+import type { WardenDialogClear } from '../lib/dialog-clear.ts';
 import type { WardenReviveService } from '../lib/revive-service.ts';
 import type { WardenSweepLoop } from '../lib/runtime.ts';
 import type { StuckAskerPorts, WardenStuckAsker } from '../lib/stuck-asker.ts';
@@ -104,6 +105,11 @@ export interface WardenBindings {
   syncMachineReading: () => Promise<void>;
   /** The one question of every act, asked right before it acts: is the internet definitely down? (`190-offline.feature.ts`) */
   outage: OutageGate;
+  /**
+   * A NEW dialog clearer over the same rules and reads (`080-prompts.feature.ts`), remembering its attempts under its own `ref`.
+   * Each feature that leaves screens takes its own, so no two share an attempt memory.
+   */
+  newDialogClear: (ref: string) => WardenDialogClear;
 }
 
 export function createWardenShared(host: WardenHost) {
