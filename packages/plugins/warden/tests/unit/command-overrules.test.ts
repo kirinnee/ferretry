@@ -389,9 +389,11 @@ test('a Mailbox that throws is told:false, never a thrown error and never a seco
 test('a launch announced while the refusal is being written leaves it shown and never allowable', async () => {
   const f = fixture();
   const save = f.ports.store.write;
+  let dropped = false;
   f.ports.store.write = async rows => {
     await save(rows);
-    f.service.dropFerret('ferret-1');
+    if (!dropped) f.service.dropFerret('ferret-1');
+    dropped = true;
   };
   const id = (await f.remember())!;
   expect(f.rows()[id]!.state).toBe('refused');
