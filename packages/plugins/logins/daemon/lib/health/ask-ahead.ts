@@ -11,7 +11,7 @@
  *    prompt times out, reopens it silently. The owner opens Settings › Sign-ins, which picks the running flow up, and the code goes
  *    straight into it: no code, URL or answer ever passes through the Request or Asks (the Request carries names and times only).
  * 4. ONE Request for the whole list (`signin:renewals:machine`). When the list changes the old Request is ended and a new one made.
- *    The first notice is silent; one push is asked for ({@link ASK_BUZZ}) when an item has 10 minutes left, once per item and expiry.
+ *    The first notice is silent; one push is asked for ({@link ASK_BUZZ}) when an item has 10 minutes left, once per item on that Request.
  * 5. Nothing to ask: the Request ends (`resolved` if its sign-ins were renewed, `cleared` if one lapsed) and the flows it started
  *    that did not finish are cancelled.
  *
@@ -127,8 +127,14 @@ const GROUP_WORDS = { agent: 'Sign in again', tool: 'Sign in again from its own 
 export class AskAhead implements RenewalGroup {
   readonly id = 'ask-ahead' as const;
   /** The one open Request this group made, and the list it says. */
-  #open: { readonly ref: AskRef; readonly signature: string; readonly items: readonly AskItem[] } | undefined;
-  readonly #buzzed = new Set<string>();
+  #open:
+    | {
+        readonly ref: AskRef;
+        readonly signature: string;
+        readonly items: readonly AskItem[];
+        readonly buzzed: Set<string>;
+      }
+    | undefined;
   /** The sign-in flow kept ready for each Claude login. */
   readonly #flows = new Map<string, { readonly id: string; readonly owned: boolean }>();
   readonly #warned = new Set<string>();
@@ -150,7 +156,7 @@ export class AskAhead implements RenewalGroup {
     if (asks === undefined || signal.aborted) return;
     const now = this.ports.clock.nowMs();
     const items = [...(await this.#agentItems()), ...this.ports.tools()];
-    const plan = planAsk(items, now, this.#buzzed);
+    const plan = planAsk(items, now);
     if (!this.#reconciled) {
       try {
         for (const ref of await asks.pending())
@@ -168,9 +174,12 @@ export class AskAhead implements RenewalGroup {
     }
     if (this.#open?.signature !== plan.signature) await this.#replace(asks, plan, now);
     const open = this.#open;
-    if (open === undefined || plan.buzz.length === 0) return;
+    // A failed close leaves the old row alive; it must never receive a new list's reminder.
+    if (open === undefined || open.signature !== plan.signature) return;
+    const buzz = planAsk(plan.items, now, open.buzzed).buzz;
+    if (buzz.length === 0) return;
     // Marked first: a push that is held back is written on the Log by Asks, and is not asked for again every minute.
-    for (const item of plan.buzz) this.#buzzed.add(buzzKey(item));
+    for (const item of buzz) open.buzzed.add(buzzKey(item));
     await asks
       .requestPush(open.ref)
       .then(async verdict => {
@@ -235,7 +244,7 @@ export class AskAhead implements RenewalGroup {
         },
         this.#meta('raise', now),
       );
-      this.#open = { ref: raised.id, signature: plan.signature, items: plan.items };
+      this.#open = { ref: raised.id, signature: plan.signature, items: plan.items, buzzed: new Set() };
     } catch {
       this.#warnOnce('raise', 'the sign-in Request could not be raised; the next pass tries again');
     }
@@ -244,9 +253,7 @@ export class AskAhead implements RenewalGroup {
   async #end(asks: AskAheadAsks, now: number): Promise<void> {
     const open = this.#open;
     if (open === undefined) return;
-    if (!(await this.#endOpen(asks, open.items.some(item => item.expiresAt <= now) ? 'cleared' : 'resolved'))) return;
-    // What was buzzed for sign-ins that are gone is forgotten, so a new sign-in's expiry can buzz once more.
-    this.#buzzed.clear();
+    await this.#endOpen(asks, open.items.some(item => item.expiresAt <= now) ? 'cleared' : 'resolved');
   }
 
   async #endOpen(asks: AskAheadAsks, reason: EndReason): Promise<boolean> {
