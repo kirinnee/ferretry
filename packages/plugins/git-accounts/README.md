@@ -65,7 +65,7 @@ An org may also restrict classic tokens by policy; then only an org owner can al
     token expired or cannot see the repository), so that sentence says to reconnect the account; any other failure says to
     try again. Nothing is guessed (guessing main, master, trunk and develop left a repository with another default open).
     Fetches and a granted lead's pushes are not affected. Like the repository fence, this is the one
-    place the check can stand; it is not a defence against a ferret that runs ssh itself with the project's agent socket. The
+    place the check can stand; it does not stand in front of a process that reaches the project's real agent socket by other means (the ferret's own `SSH_AUTH_SOCK` is a signing-only proxy that refuses authentication). The
     repository's own branch protection is the second lock.
 
 ## Never

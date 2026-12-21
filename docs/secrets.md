@@ -2669,8 +2669,11 @@ may **use** it and can never **read** it. There is no key per account any more, 
   key is not a request of its own: the project change that causes it is the act, and each is recorded in the audit log as
   `git-account.project-key-made` / `git-account.project-key-removed` (account id, project id, never a key).
 
-**GAP — use is real.** Any process that can open a project key's agent socket (every process of a ferret that was given it,
-and any other process of the same OS user) can push and sign as that account while the agent runs, and a GitHub SSH key
+**GAP — use is real.** A ferret is NOT given the project key's agent socket: its `SSH_AUTH_SOCK` is a **signing-only** proxy
+(`git-accounts/daemon/adapters/signing-agent.ts`) that lists identities and answers a sign request only when the data is an SSH
+signature blob (it begins with `SSHSIG`), and refuses SSH authentication and every other message; a project with no signing
+key gives the ferret no agent socket at all. The real socket is named only to the managed SSH helper the push check runs. Any
+other process of the same OS user that can open the project key's agent socket can push and sign as that account while the agent runs, and a GitHub SSH key
 opens every repository the account can reach, **not just the project's**: GitHub cannot narrow a user key to a repository.
 That is the point of "use"; narrowing to the project's repositories is Ferretry's own check (the push check), not GitHub's.
 It cannot extract the key through the socket, but a process running as the owner that can read the daemon's memory or its
