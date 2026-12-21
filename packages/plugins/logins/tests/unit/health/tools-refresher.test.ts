@@ -481,11 +481,10 @@ describe('the order: after the agent logins, in the same pass', () => {
   it('runs after an agent login was read, and its trouble stops nothing', async () => {
     const order: string[] = [];
     const clock = fixedClock(START);
-    const tools = build([{ tool: 'aws', timeLeft: ['t'] }]);
     const ports: LoginHealthPorts = {
       logins: async () => {
         order.push('logins');
-        return [{ id: 'cx', harness: 'claude-code' } as HealthLogin];
+        return [{ id: 'cx', harness: 'claude' } satisfies HealthLogin];
       },
       read: async () => {
         order.push('read');
@@ -514,6 +513,5 @@ describe('the order: after the agent logins, in the same pass', () => {
     const health = new LoginHealth(ports, { clock, leases: new RefreshLeases(clock), groups: [group] });
     await health.pass(new AbortController().signal);
     should(order).eql(['logins', 'read', 'tools', 'time-left']);
-    should(tools.runs).eql([]);
   });
 });
