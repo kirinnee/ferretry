@@ -216,7 +216,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = context =
       sqlite,
       channel,
     );
-    const record = { ...settings, launchId: randomUUID(), omittedMcpNames: omittedMcpNames(spec.parts, items) };
+    const record = { ...settings, launchId: randomUUID(), omittedMcpNames: [...omittedMcpNames(spec.parts, items)] };
     try {
       await kernel.state.write(CODEX_LAUNCH_SETTINGS, record, spec.ferret);
     } catch {
