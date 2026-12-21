@@ -4,11 +4,13 @@ import {
   type ProjectId,
   type ProjectInfo,
   projectCommonDirectories,
-  projectOwningCommon,
+  decideFolder,
+  resolvedHome,
   projectOwningFolder,
   repoCommonDirectories,
   repoIsIncomplete,
 } from '../../contract/index.ts';
+import { OWNERSHIP_TABLE, TABLE_HOME } from '../../contract/testing/index.ts';
 
 const AT = '2026-12-19T09:00:00.000Z' as Instant;
 const make = (id: string, path: string, extra: Partial<ProjectInfo> = {}): ProjectInfo => ({
@@ -72,69 +74,77 @@ describe('the common directories a project owns', () => {
 });
 
 describe('which project a folder is in, the same way on every surface', () => {
-  test('a ferret in a repository from elsewhere is the project’s', () => {
+  test('a ferret in a repository from elsewhere, or in a work tree of one made anywhere, is the project’s', () => {
     expect(projectOwningFolder(projects, '/elsewhere/tool/src', null)).toBe(nitroso);
-  });
-
-  test('a work tree of a repository from elsewhere, made anywhere on the disk, is the project’s', () => {
     expect(projectOwningFolder(projects, '/home/owner/scratch/tool-fix', '/elsewhere/tool/.git')).toBe(nitroso);
   });
 
-  test('a second clone of a grouped repository, and a work tree of one, are the project’s', () => {
+  test('a second clone of a grouped repository, a work tree of one, and one whose main sits outside the folder are the project’s', () => {
     expect(projectOwningFolder(projects, '/home/owner/scratch/a2', '/work/nitroso/argon-2/.git')).toBe(nitroso);
     expect(projectOwningFolder(projects, '/home/owner/scratch/a2', '/work/nitroso/wt/argon-3/.git/')).toBe(nitroso);
-  });
-
-  test('a work tree whose main checkout sits outside the project folder is the project’s', () => {
     expect(projectOwningFolder(projects, '/home/owner/scratch/zinc-fix', '/main/zinc/.git')).toBe(nitroso);
   });
 
-  test('a folder the project holds is its own with no git at all, and the deepest holder wins', () => {
-    expect(projectOwningFolder(projects, '/work/nitroso/docs', undefined)).toBe(nitroso);
-    const inner = make('33333333-3333-4333-8333-333333333333', '/work/nitroso/argon');
-    expect(projectOwningFolder([nitroso, inner], '/work/nitroso/argon/src', undefined)).toBe(inner);
-  });
-
-  test('a folder nobody holds or owns is nobody’s', () => {
+  test('a folder nobody holds or names is nobody’s', () => {
     expect(projectOwningFolder(projects, '/home/owner/scratch/x', '/somewhere/else/.git')).toBeUndefined();
     expect(projectOwningFolder(projects, '/home/owner/scratch/x', null)).toBeUndefined();
-    expect(projectOwningFolder(projects, '/home/owner/scratch/x', undefined)).toBeUndefined();
-    expect(projectOwningCommon(projects, '')).toBeUndefined();
-    expect(projectOwningCommon([], '/work/nitroso/.git')).toBeUndefined();
+    expect(projectOwningFolder(projects, '/home/owner/scratch/x', '')).toBeUndefined();
+    expect(projectOwningFolder([], '/work/nitroso', '/work/nitroso/.git')).toBeUndefined();
   });
 });
 
-describe('one answer when a project encloses another', () => {
-  const home = make('44444444-4444-4444-8444-444444444444', '/home/k', {
-    repos: [{ path: 'Workspace/x' }],
-  });
-  const inner = make('55555555-5555-4555-8555-555555555555', '/home/k/Workspace/x', {
-    git: { commonDirectory: '/home/k/Workspace/x/.git' },
+describe('the ownership decision table: one row per line, each in both list orders', () => {
+  test('the table covers every line of the rule', () => {
+    const lines = new Set(OWNERSHIP_TABLE.map(row => row.line.split(' ')[0]));
+    expect([...lines].toSorted()).toEqual(['1', '1x', '2', '3', '4', '5', '6', '6c', '6t', '7', '8', '9']);
   });
 
-  test('the project whose own repository it is owns the common directory, whatever the list order', () => {
-    expect(projectOwningCommon([home, inner], '/home/k/Workspace/x/.git')).toBe(inner);
-    expect(projectOwningCommon([inner, home], '/home/k/Workspace/x/.git')).toBe(inner);
-  });
+  for (const row of OWNERSHIP_TABLE)
+    test(`line ${row.line}: ${row.name}`, () => {
+      for (const list of [row.projects, row.projects.toReversed()]) {
+        const decided = decideFolder({
+          projects: list,
+          folder: row.folder,
+          commonDirectory: row.commonDirectory,
+          home: TABLE_HOME,
+        });
+        expect(decided.project?.id).toBe(row.owner as never);
+        expect(decided.via).toBe(row.via);
+        const account =
+          decided.account.kind === 'unlisted'
+            ? { kind: 'unlisted', project: decided.account.project.id }
+            : decided.account;
+        expect(account as unknown).toEqual(row.account);
+        if (row.claimants !== undefined)
+          expect(decided.claimants.map(each => each.id).toSorted()).toEqual([...row.claimants].toSorted() as never);
+        // The project-only reader says the same.
+        expect(projectOwningFolder(list, row.folder, row.commonDirectory, TABLE_HOME)?.id).toBe(row.owner as never);
+      }
+    });
 
-  test('without an own repository the deepest folder owns it, and the first listed only breaks an exact tie', () => {
-    const shallow = make('66666666-6666-4666-8666-666666666666', '/home/k', { repos: [{ path: 'Workspace/y' }] });
-    const deeper = make('77777777-7777-4777-8777-777777777777', '/home/k/Workspace', { repos: [{ path: 'y' }] });
-    expect(projectOwningCommon([shallow, deeper], '/home/k/Workspace/y/.git')).toBe(deeper);
-    expect(projectOwningCommon([deeper, shallow], '/home/k/Workspace/y/.git')).toBe(deeper);
-    const twin = make('88888888-8888-4888-8888-888888888888', '/home/k', { repos: [{ path: 'Workspace/y' }] });
-    expect(projectOwningCommon([shallow, twin], '/home/k/Workspace/y/.git')).toBe(shallow);
+  test('without a home folder no project is the home project: its scan ranks as any other', () => {
+    const row = OWNERSHIP_TABLE.find(each => each.line === '4');
+    expect(row).toBeDefined();
+    if (row === undefined) return;
+    expect(
+      decideFolder({ projects: row.projects, folder: row.folder, commonDirectory: row.commonDirectory }).project?.id,
+    ).toBe('home' as never);
   });
+});
 
-  test('a folder in the inner project is the inner project’s, found by its folder or by its repository', () => {
-    expect(projectOwningFolder([home, inner], '/home/k/Workspace/x/src', '/home/k/Workspace/x/.git')).toBe(inner);
-    expect(projectOwningFolder([inner, home], '/srv/x-fix', '/home/k/Workspace/x/.git')).toBe(inner);
-  });
-
-  test('a work tree of B’s repository inside A’s folder is A’s: the folder that holds it answers first', () => {
-    const a = make('99999999-9999-4999-8999-999999999999', '/w/a');
-    const b = make('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '/w/b', { git: { commonDirectory: '/w/b/.git' } });
-    expect(projectOwningFolder([a, b], '/w/a/wt', '/w/b/.git')).toBe(a);
-    expect(projectOwningFolder([b, a], '/w/a/wt', '/w/b/.git')).toBe(a);
+describe('the home folder the table judges against', () => {
+  test('is resolved through its links, and stays as named when it cannot be checked', async () => {
+    const paths = (answer: 'ok' | 'refused' | 'throws') => ({
+      home: () => '/home/alex',
+      checkDirectory: async () => {
+        if (answer === 'throws') throw new Error('gone');
+        return answer === 'ok'
+          ? ({ ok: true, value: { realPath: '/var/home/alex' } } as never)
+          : ({ ok: false, error: { code: 'missing' } } as never);
+      },
+    });
+    expect(await resolvedHome(paths('ok'))).toBe('/var/home/alex');
+    expect(await resolvedHome(paths('refused'))).toBe('/home/alex');
+    expect(await resolvedHome(paths('throws'))).toBe('/home/alex');
   });
 });
