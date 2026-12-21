@@ -617,7 +617,7 @@ describe('the source generation is part of the object (N3)', () => {
     const source = r.client.source('/db', descriptor);
     const answered = source.poll(request, 'obj:/db');
     await posted();
-    expect(r.started[0]?.posted[0]?.generation).toBeUndefined();
+    expect(r.started[0]?.posted[0]).not.toHaveProperty('generation');
     r.started[0]?.reply(answer(r.started[0].posted[0]?.id ?? 0, { ok: true, rows: [], truncated: false, scan: {} }));
     const done = await answered;
     expect(done.ok && done.value.identity).toBe('obj:/db');

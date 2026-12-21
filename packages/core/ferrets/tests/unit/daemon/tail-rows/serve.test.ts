@@ -199,7 +199,14 @@ describe('the serving end, with a fake database', () => {
 
   test('a database recreated at the same path with the same device and inode (another generation) answers replaced once, then the new file', () => {
     const r = rig();
-    const asked = (id: number, generation: string): RowsRequest => ({ ...r.version(id, 'f', 'k'), generation });
+    const asked = (id: number, generation: string): RowsRequest => ({
+      id,
+      key: 'k',
+      op: 'version',
+      file: 'f',
+      identity: '1',
+      generation,
+    });
     expect(r.server.handle(asked(1, 'born-1')).ok).toBe(true);
     expect(r.server.handle(asked(2, 'born-1')).ok).toBe(true);
     expect(r.opened).toEqual(['f']);

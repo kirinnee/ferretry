@@ -87,7 +87,7 @@ test('a half with rows opens its database through the host’s source, found by 
       return {
         version: async () => ({ ok: false, error: 'missing' }),
         poll: async () => ({ ok: false, error: 'missing' }),
-        close: async () => undefined,
+        close: async () => true,
       };
     },
   });
