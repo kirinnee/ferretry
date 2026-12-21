@@ -11,6 +11,7 @@ import {
   type ToolCommand,
   type ToolCommandResult,
   type ToolPackage,
+  type ToolInstall,
   projectFlakes,
 } from '../../contract/index.ts';
 import type { EnvironmentOpened, InstallFiles, PackageFiles, ToolPrograms } from './ports.ts';
@@ -34,6 +35,13 @@ const refused = (sentence: string): ToolCommandResult => ({ ran: false, refused:
 /** A refusal that asking again shortly can clear (a build under way, an install that changed under the run). */
 const later = (sentence: string): ToolCommandResult => ({ ran: false, refused: sentence, transient: true });
 
+/** The discovery snapshot that chose a background command; pointers and metadata only. */
+export interface ExpectedToolInstall {
+  readonly install: string;
+  readonly record: ToolInstall;
+  readonly revision: string | undefined;
+}
+
 /**
  * THE SHARED PIECE (REG-W4b): runs a command of ONE install of a tool with that install's `${secret:}` slots in that child's
  * environment, and nowhere else. Callers: the wrapper on a ferret's path (through `fy tool run`) and the time-left runner.
@@ -49,6 +57,7 @@ export async function runToolCommand(
   deps: ToolRunDeps,
   command: ToolCommand,
   expectedPackage?: ToolPackage,
+  expectedInstall?: ExpectedToolInstall,
 ): Promise<ToolCommandResult> {
   const [program, ...args] = command.argv;
   const entry = deps.installs.all().get(command.project)?.tools[command.tool];
@@ -70,7 +79,11 @@ export async function runToolCommand(
   if (pkg === undefined) return refused(`no tool ${command.tool} is stored: remove ${label} and add it again`);
   if (
     !isDeepStrictEqual(snapshot, deps.installs.all().get(command.project)?.tools[command.tool]) ||
-    (expectedPackage !== undefined && !isDeepStrictEqual(expectedPackage, pkg))
+    (expectedPackage !== undefined && !isDeepStrictEqual(expectedPackage, pkg)) ||
+    (expectedInstall !== undefined &&
+      (expectedInstall.install !== found ||
+        expectedInstall.revision !== snapshot.packageRevision ||
+        !isDeepStrictEqual(expectedInstall.record, install)))
   )
     return later(`${label} changed while this run was prepared; run it again`);
 
@@ -80,6 +93,9 @@ export async function runToolCommand(
     return refused(`${label} waits for sign-in: sign in on the sign-in list, or install it again with --skip-sign-in`);
 
   const opened = await deps.environment(install.secrets);
+  const unchanged = (): boolean =>
+    isDeepStrictEqual(snapshot, deps.installs.all().get(command.project)?.tools[command.tool]);
+  if (!unchanged()) return later(`${label} changed while this run was prepared; run it again`);
   if (!opened.ok) {
     const missing = [...new Set(opened.unknown)];
     const unknown = missing.length === 0 ? 'a secret' : missing.join(', ');
@@ -112,6 +128,8 @@ export async function runToolCommand(
   const release = deps.permit(located.path);
   let result: Awaited<ReturnType<ToolRunDeps['spawn']['run']>>;
   try {
+    // No await between this live check and spawn, including after the permit was acquired.
+    if (!unchanged()) return later(`${label} changed while this run was prepared; run it again`);
     result = await deps.spawn.run(located.path, args, {
       env: opened.env,
       sealed: true,
@@ -122,12 +140,11 @@ export async function runToolCommand(
       ...(command.signal === undefined ? {} : { signal: command.signal }),
     });
   } catch {
-    // Its built path may be gone (a nix garbage collection): forget it, so the next run builds the flake again. A background run
-    // (the time-left check, every minute) never does: a package that names a program its flake lacks would otherwise throw its
-    // build away each minute and make a ferret's own run wait for a rebuild. A ferret's next run finds a lost path itself.
+    // A missing helper must not evict a valid output every minute. Only a missing output root is invalidated in quiet mode.
+    const forgotten = command.quiet === true ? (await deps.programs.forgetMissing?.(flake)) === true : true;
     if (command.quiet !== true) deps.programs.forget(flake);
     return refused(
-      `${label} could not be started: ${program ?? 'its program'} did not run from the tool's flake; it will be built again on the next run`,
+      `${label} could not be started: ${program ?? 'its program'} did not run from the tool's flake${forgotten ? '; it will be built again on the next run' : ''}`,
     );
   } finally {
     release();

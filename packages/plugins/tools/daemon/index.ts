@@ -21,7 +21,7 @@ import { toolLaunchSource } from './lib/launch-parts.ts';
 import { PackageSearch } from './lib/package-search.ts';
 import { ToolsRefused } from './lib/ports.ts';
 import { ProgramReach } from './lib/program-reach.ts';
-import { runToolCommand } from './lib/run-command.ts';
+import { type ExpectedToolInstall, runToolCommand } from './lib/run-command.ts';
 import { ToolRunService } from './lib/run-service.ts';
 import { ToolsService } from './lib/service.ts';
 import { TimeLeftWatch, timeLeftJob } from './lib/time-left.ts';
@@ -100,7 +100,11 @@ export default implementDaemon(manifest, {
     };
     ahead();
     kernel.lifecycle.onStop(installs.onChange(ahead));
-    const runCommand = async (command: Parameters<ToolsApi['runCommand']>[0], expectedPackage?: ToolPackage) => {
+    const runCommand = async (
+      command: Parameters<ToolsApi['runCommand']>[0],
+      expectedPackage?: ToolPackage,
+      expectedInstall?: ExpectedToolInstall,
+    ) => {
       await ready;
       return await runToolCommand(
         {
@@ -124,13 +128,15 @@ export default implementDaemon(manifest, {
         },
         command,
         expectedPackage,
+        expectedInstall,
       );
     };
     // The time-left runner: the same shared run path as a ferret's wrapper, asked in `quiet` mode, on the kernel's own clock and job.
     const watch = new TimeLeftWatch({
       installs,
       packages,
-      run: async (command, expectedPackage) => await runCommand(command, expectedPackage),
+      run: async (command, expectedPackage, expectedInstall) =>
+        await runCommand(command, expectedPackage, expectedInstall),
       nowMs: () => kernel.clock.nowMs(),
       log: line => kernel.log.info(line),
     });

@@ -200,7 +200,7 @@ describe('credentialTimeOf', () => {
 
 describe('the runner', () => {
   const signedIn = { skipSignIn: undefined };
-  /** An install whose package has nothing to sign in to starts `ok` and dated. */
+  /** An install whose package has nothing to sign in to starts `ok`, without a synthetic sign-in date. */
   const add = async (w: ReturnType<typeof world>, over: Parameters<typeof manifest>[0] = {}, as = 'work') =>
     await w.service.add(
       addRequest({
@@ -398,16 +398,42 @@ describe('the runner, round two', () => {
     for (let n = 0; n < 20; n += 1) await Promise.resolve();
   };
 
+  test('eligible first checks are pending until a completed reading, including while building', async () => {
+    const w = world();
+    await add(w);
+    await add(w, 'waiting', { name: 'waiting', setup: { kind: 'token' } });
+    await add(w, 'plain', { name: 'plain', timeLeft: undefined });
+    const expected = [{ id: `${ID_A}/aws/work`, name: 'aws · work', renewable: false, pending: true }];
+    expect(await w.watch.credentialTimes()).toEqual(expected);
+    w.script.run = async () => ({ ran: false, transient: true, refused: 'building' });
+    await w.watch.check();
+    expect(await w.watch.credentialTimes()).toEqual(expected);
+    w.script.run = async () => ran('bad');
+    await w.watch.check();
+    expect(await w.watch.credentialTimes()).toEqual([
+      { id: `${ID_A}/aws/work`, name: 'aws · work', renewable: false, unreadable: true },
+    ]);
+  });
+
   test('every run names the package its command was chosen from, so a replaced package never runs against another install’s secrets', async () => {
     const w = world();
     await add(w);
     const named: unknown[] = [];
-    w.script.run = async (_command, expected) => {
-      named.push(expected);
+    w.script.run = async (_command, expected, expectedInstall) => {
+      named.push({ expected, expectedInstall });
       return ran('60');
     };
     await w.watch.check();
-    expect(named).toEqual([manifest({ setup: { kind: 'none' } })]);
+    expect(named).toEqual([
+      {
+        expected: manifest({ setup: { kind: 'none' } }),
+        expectedInstall: {
+          install: 'work',
+          revision: undefined,
+          record: structuredClone(w.installs.all().get(ID_A)!.tools.aws!.installs.work!),
+        },
+      },
+    ]);
   });
 
   test('a result is dropped when the install was replaced while its script ran: the new install starts with none', async () => {

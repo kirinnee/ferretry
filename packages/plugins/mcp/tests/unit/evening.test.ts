@@ -55,6 +55,36 @@ function world(at = '2026-12-18T05:00:00Z', zone: string | undefined = 'America/
 }
 
 describe('the evening overnight sign-in job', () => {
+  it.each([false, true])(
+    'waits for first tool results before freezing an empty or MCP-only night (%s)',
+    async withMcp => {
+      const w = world();
+      if (!withMcp) w.credentials = [];
+      w.tools = [{ id: 'tool', name: 'tool', renewable: false, pending: true }];
+      const job = w.build();
+      await job.tick();
+      expect(w.state().nights).toEqual([]);
+      expect(w.asks).toEqual([]);
+      w.now += 60_000;
+      w.tools = [{ id: 'tool', name: 'tool', renewable: false, unreadable: true }];
+      await job.tick();
+      expect(w.asks).toHaveLength(1);
+      expect(w.state().nights[0]?.rows.map(row => row.id)).toContain('tool');
+    },
+  );
+
+  it('freezes at the two-minute cutoff even if a tool never settles', async () => {
+    const w = world();
+    w.tools = [{ id: 'tool', name: 'tool', renewable: false, pending: true }];
+    const job = w.build();
+    await job.tick();
+    w.now += 120_000;
+    await job.tick();
+    expect(w.asks).toHaveLength(1);
+    expect(w.state().nights[0]?.rows.map(row => row.id)).toEqual(['aws · work']);
+    await job.tick();
+    expect(w.asks).toHaveLength(1);
+  });
   it('asks once at 21:00, with one metadata row per unrenewable credential and next-morning cutoff', async () => {
     const w = world();
     w.credentials.push(

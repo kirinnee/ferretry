@@ -19,6 +19,7 @@ import {
   type ToolPackage,
 } from '../../contract/index.ts';
 import type { InstallFiles, PackageFiles } from './ports.ts';
+import type { ExpectedToolInstall } from './run-command.ts';
 
 export interface TimeLeftDeps {
   readonly installs: Pick<InstallFiles, 'all'>;
@@ -27,7 +28,11 @@ export interface TimeLeftDeps {
    * THE one way a tool starts with an install's secrets (`runToolCommand`); this runner only ever asks it, in `quiet` mode, and names
    * the package it chose the command from: the run refuses when that is no longer the install's package.
    */
-  readonly run: (command: ToolCommand, expectedPackage?: ToolPackage) => Promise<ToolCommandResult>;
+  readonly run: (
+    command: ToolCommand,
+    expectedPackage?: ToolPackage,
+    expectedInstall?: ExpectedToolInstall,
+  ) => Promise<ToolCommandResult>;
   /** The kernel's clock. */
   readonly nowMs: () => number;
   /** The daemon's log: names only. */
@@ -84,7 +89,8 @@ export class TimeLeftWatch {
   async installs(): Promise<readonly WatchedInstall[]> {
     const found: WatchedInstall[] = [];
     for (const [project, file] of [...this.deps.installs.all()].toSorted(([a], [b]) => a.localeCompare(b)))
-      for (const [tool, entry] of Object.entries(file.tools).toSorted(([a], [b]) => a.localeCompare(b))) {
+      for (const [tool, live] of Object.entries(file.tools).toSorted(([a], [b]) => a.localeCompare(b))) {
+        const entry = structuredClone(live);
         const pkg = (await this.deps.packages.read(tool, entry.packageRevision))?.package;
         if (pkg === undefined) continue;
         for (const [install, record] of Object.entries(entry.installs).toSorted(([a], [b]) => a.localeCompare(b)))
@@ -94,7 +100,7 @@ export class TimeLeftWatch {
             tool,
             install,
             label: installLabel(tool, install),
-            record,
+            record: structuredClone(record),
             revision: entry.packageRevision,
             pkg,
           });
@@ -180,6 +186,7 @@ export class TimeLeftWatch {
           ...(signal === undefined ? {} : { signal }),
         },
         entry.pkg,
+        { install: entry.install, record: entry.record, revision: entry.revision },
       );
     } catch {
       return { kind: 'failed' };
@@ -212,6 +219,14 @@ export class TimeLeftWatch {
   async credentialTimes(): Promise<readonly ToolCredentialTime[]> {
     const times: ToolCredentialTime[] = [];
     for (const entry of await this.installs()) {
+      if (
+        entry.pkg.timeLeft !== undefined &&
+        entry.record.signIn !== 'needed' &&
+        !this.#readings.has(readingKey(entry))
+      ) {
+        times.push({ id: entry.id, name: entry.label, renewable: false, pending: true });
+        continue;
+      }
       const time = credentialTimeOf(entry.id, entry.label, entry.pkg.selfMaintaining, this.timeLeft(entry));
       if (time !== undefined) times.push(time);
     }

@@ -96,6 +96,8 @@ export interface ToolPrograms {
   locate(flake: ToolFlake, name: string): ProgramLocated;
   /** Drops what is remembered of the flake (its built path is gone), so the next ask builds it again. */
   forget(flake: ToolFlake): void;
+  /** Quiet recovery: invalidate only if the whole built output disappeared, never for a missing helper. */
+  forgetMissing?(flake: ToolFlake): Promise<boolean>;
   /** Where the flake's build stands, without starting one. A failed build stays `failed` until one succeeds. */
   state(flake: ToolFlake): FlakeState;
 }

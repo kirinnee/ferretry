@@ -93,6 +93,24 @@ export class NixPrograms implements ToolPrograms {
     this.kept?.forgotten(flake);
   }
 
+  async forgetMissing(flake: ToolFlake): Promise<boolean> {
+    const slot = this.#slots.get(keyOf(flake));
+    if (slot?.result === undefined || !('out' in slot.result)) return false;
+    let missing: boolean;
+    try {
+      const checked = await this.spawn.run('test', ['!', '-e', slot.result.out], {
+        sealed: true,
+        timeout: milliseconds(10_000),
+      });
+      missing = checked.exitCode === 0;
+    } catch {
+      return false;
+    }
+    if (!missing || this.#slots.get(keyOf(flake)) !== slot) return false;
+    this.forget(flake);
+    return true;
+  }
+
   state(flake: ToolFlake): FlakeState {
     const slot = this.#slots.get(keyOf(flake));
     if (slot?.result !== undefined && 'out' in slot.result) return { state: 'ready' };

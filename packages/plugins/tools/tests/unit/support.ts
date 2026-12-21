@@ -1,11 +1,5 @@
 import type { Instant } from '@ferretry/std';
-import {
-  type ProjectToolsFile,
-  type SkillFile,
-  type ToolCommand,
-  type ToolCommandResult,
-  type ToolPackage,
-} from '../../contract/index.ts';
+import { type ProjectToolsFile, type SkillFile, type ToolPackage } from '../../contract/index.ts';
 import {
   type InstallFiles,
   type InstallWrite,
@@ -14,7 +8,7 @@ import {
   ToolsRefused,
 } from '../../daemon/lib/ports.ts';
 import { ToolsService } from '../../daemon/lib/service.ts';
-import { TimeLeftWatch } from '../../daemon/lib/time-left.ts';
+import { TimeLeftWatch, type TimeLeftDeps } from '../../daemon/lib/time-left.ts';
 import type { ToolMoves } from '../../daemon/lib/project-change.ts';
 import { installApproval } from '../../daemon/lib/need-install.ts';
 
@@ -192,7 +186,7 @@ export function world(projects: readonly KnownProject[] | 'off' = PROJECTS) {
   /** Set by a test that updates: `ToolUpdates` itself. */
   const moves: { current?: ToolMoves } = {};
   /** The time-left runner over the same files; `run` is what a test says a script printed (default: nothing could be run). */
-  const script: { run: (command: ToolCommand, expectedPackage?: ToolPackage) => Promise<ToolCommandResult> } = {
+  const script: { run: TimeLeftDeps['run'] } = {
     run: async () => ({ ran: false, refused: 'not run in this test' }),
   };
   /** The kernel's clock as the runner reads it; a test moves it. */
@@ -201,7 +195,8 @@ export function world(projects: readonly KnownProject[] | 'off' = PROJECTS) {
   const watch = new TimeLeftWatch({
     installs,
     packages,
-    run: async (command, expectedPackage) => await script.run(command, expectedPackage),
+    run: async (command, expectedPackage, expectedInstall) =>
+      await script.run(command, expectedPackage, expectedInstall),
     nowMs: () => clock.ms,
     log: line => logs.push(line),
   });

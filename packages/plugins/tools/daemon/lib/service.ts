@@ -647,7 +647,7 @@ export class ToolsService {
         secrets,
         signIn,
         addedAt,
-        ...(signedInAt === undefined ? {} : { signedInAt }),
+        ...(signedInAt === undefined || pkg.setup.kind === 'none' ? {} : { signedInAt }),
         ...((options.registry ?? keep.registry) === undefined ? {} : { registry: options.registry ?? keep.registry }),
       };
     }
@@ -657,7 +657,6 @@ export class ToolsService {
       signIn,
       ...(options.registry === undefined ? {} : { registry: options.registry }),
       addedAt: this.deps.now(),
-      ...(signIn === 'ok' ? { signedInAt: this.deps.now() } : {}),
     };
   }
 

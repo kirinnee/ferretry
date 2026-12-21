@@ -662,3 +662,67 @@ test('a command prepared from a replaced package is refused before its secrets a
   expect(p.asked).toEqual([]);
   expect(p.spawned).toEqual([]);
 });
+
+test('a discovered install and revision must still match before opening Vault', async () => {
+  for (const change of ['bindings', 'revision', 'alias'] as const) {
+    const p = probe();
+    const entry = p.deps.installs.all().get(ID_A)!.tools.aws!;
+    const expected = { install: 'work', record: structuredClone(entry.installs.work!), revision: undefined };
+    if (change === 'bindings') entry.installs.work!.secrets = { AWS_PROFILE: '${secret:REPLACEMENT}' };
+    if (change === 'revision') Object.assign(entry, { packageRevision: 'replacement' });
+    if (change === 'alias') expected.install = 'another';
+    const result = await runToolCommand(p.deps, command(), manifest(), expected);
+    expect(result).toMatchObject({ ran: false, transient: true });
+    expect(p.asked).toEqual([]);
+    expect(p.spawned).toEqual([]);
+  }
+});
+
+test.each(['Vault', 'locate', 'permit'] as const)('a change during %s prevents spawn', async where => {
+  const p = probe();
+  const change = () => {
+    delete p.deps.installs.all().get(ID_A)!.tools.aws;
+  };
+  const deps: ToolRunDeps = {
+    ...p.deps,
+    environment: async env => {
+      const result = await p.deps.environment(env);
+      if (where === 'Vault') change();
+      return result;
+    },
+    programs: {
+      ...p.deps.programs,
+      locate: (flake, name) => {
+        const result = p.deps.programs.locate(flake, name);
+        if (where === 'locate') change();
+        return result;
+      },
+    },
+    permit: program => {
+      const release = p.deps.permit(program);
+      if (where === 'permit') change();
+      return release;
+    },
+  };
+  expect(await runToolCommand(deps, command())).toMatchObject({ ran: false, transient: true });
+  expect(p.spawned).toEqual([]);
+  expect(p.released).toEqual(p.permitted);
+});
+
+test.each([false, true])('a quiet failed spawn invalidates only a missing output root (%s)', async missing => {
+  const p = probe({
+    spawn: async () => {
+      throw new Error('ENOENT');
+    },
+  });
+  let checked = 0;
+  p.deps.programs.forgetMissing = async flake => {
+    checked += 1;
+    if (missing) p.deps.programs.forget(flake);
+    return missing;
+  };
+  const result = await runToolCommand(p.deps, command({ quiet: true }));
+  expect(checked).toBe(1);
+  expect(p.forgotten).toHaveLength(missing ? 1 : 0);
+  expect(refusedWith(result).includes('built again on the next run')).toBe(missing);
+});

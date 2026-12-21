@@ -12,6 +12,8 @@ export interface OvernightCredential {
   readonly kind?: 'mcp' | 'tool';
   /** Its time left could not be read: listed with no time to name (or the last good one), self-maintaining or not. */
   readonly unreadable?: true;
+  /** An eligible tool is awaiting its first completed check. */
+  readonly pending?: true;
 }
 
 export const EveningRowSchema = z.strictObject({

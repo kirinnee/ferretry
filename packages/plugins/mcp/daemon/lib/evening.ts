@@ -40,8 +40,11 @@ export class EveningSignIns {
       // Calendar arithmetic: on a DST night this span is 11 or 13 hours, never an assumed 12 hours.
       const morning = now.toPlainDate().add({ days: 1 }).toZonedDateTime({ timeZone: zone, plainTime: '09:00' });
       const credentials = [...(await this.ports.credentials()), ...((await this.ports.tools?.()) ?? [])];
+      // The minute job retries before freezing. A fixed local cutoff also survives repeated daemon restarts.
+      if (credentials.some(credential => credential.pending === true) && now.minute < 2) return;
       const rows: EveningSnapshot['rows'] = [];
       for (const credential of credentials) {
+        if (credential.pending === true) continue;
         const expiry = InstantSchema.safeParse(credential.expiresAt);
         const kind = credential.kind === undefined ? {} : { kind: credential.kind };
         // A check that could not be read is listed whenever it is, self-maintaining or not: it has no time to name, or an old one.

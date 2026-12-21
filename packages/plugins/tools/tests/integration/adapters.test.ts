@@ -55,6 +55,50 @@ beforeEach(async () => {
 });
 afterEach(async () => await rm(store, { recursive: true, force: true }));
 
+describe('quiet recovery of a lost output root', () => {
+  test.each([false, true])('only an absent output root is forgotten (%s)', async missing => {
+    const subject = programsOf({
+      run: async () => {
+        throw new Error('no build expected');
+      },
+    });
+    const flake = manifest().flake;
+    const out = join(store, 'abc-aws');
+    subject.restore(flake, out);
+    // A helper missing from an otherwise present root leaves the ready build alone.
+    await rm(join(out, 'bin/aws-time-left'));
+    if (missing) await rm(out, { recursive: true });
+    expect(await subject.forgetMissing(flake)).toBe(missing);
+    expect(subject.state(flake).state).toBe(missing ? 'unknown' : 'ready');
+  });
+
+  test('an unknown or failed slot and an unreadable root are not invalidated', async () => {
+    const subject = new NixPrograms({
+      run: async () => {
+        throw new Error('unavailable');
+      },
+    });
+    const flake = manifest().flake;
+    expect(await subject.forgetMissing(flake)).toBe(false);
+    subject.restore(flake, join(store, 'abc-aws'));
+    expect(await subject.forgetMissing(flake)).toBe(false);
+    expect(subject.state(flake).state).toBe('ready');
+  });
+
+  test('a newer slot installed while the root is checked is never invalidated', async () => {
+    const flake = manifest().flake;
+    const subject = new NixPrograms({
+      run: async () => {
+        subject.restore(flake, join(store, 'new'));
+        return { exitCode: 0, signal: null, stdout: '', stderr: '' };
+      },
+    });
+    subject.restore(flake, join(store, 'old'));
+    expect(await subject.forgetMissing(flake)).toBe(false);
+    expect(subject.locate(flake, 'aws')).toEqual({ ok: true, path: join(store, 'new/bin/aws') });
+  });
+});
+
 const watchers: (() => void)[] = [];
 const configWith = (outcome: ConfigWriteOutcome) =>
   new ConfigInstallFiles({

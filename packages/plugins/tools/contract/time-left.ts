@@ -114,6 +114,8 @@ export function timeLeftOf(facts: TimeLeftFacts, nowMs: number): TimeLeft {
  * plugin's `OvernightCredential`, spelled here so this contract names no other plugin.
  */
 export interface ToolCredentialTime {
+  /** An eligible script has not completed a check yet; the evening job retries before freezing its snapshot. */
+  readonly pending?: true;
   /** `<project id>/<tool>/<install>`. */
   readonly id: string;
   /** `aws · work` */

@@ -3556,11 +3556,13 @@ flag. Tools reads them once a minute and publishes one answer per install.
 - **One path.** Every minute (a kernel job on the kernel's clock: the plugin has no timer of its own) each install whose package
   has a time-left command runs it through `runToolCommand`, the same function a ferret's wrapper uses, in `quiet` mode: that
   install's secrets only, in that child's environment only, a 10 s timeout, argv only, no ferret named in the daemon's log. The run
-  names the package its command came from and is refused (and the reading dropped) when the install or its package is no longer
+  names the discovered install snapshot and package revision as well as the package its command came from, and is refused
+  before Vault, after Vault and immediately before spawn (and the reading dropped) when the install or its package is no longer
   that one, so a command chosen for one package never runs with another install's secrets, and a reading never passes to a
-  replaced install. A sign-in that still waits (`needed`) is not run. The child leads its own process group and, being sealed, its
-  whole group is ended when it exits (a descendant it left running would hold the install's secrets); the job's abort signal ends
-  an active child and starts no more.
+  replaced install. A sign-in that still waits (`needed`) is not run. **A time-left script must finish its own children before
+  exiting; it must never daemonize or leave background helpers running.** It runs with a short timeout and its group is killed
+  on the kernel's existing timeout path; the job's abort signal ends an active child and starts no more. Ordinary sealed runs
+  retain their existing lifecycle.
 - **A bounded pass.** Scripts are read four at a time, and a pass starts none after 45 s, so one slow script holds one place, never
   the whole minute, and a pass ends inside it. An install a pass left out is read first the next time.
 - **A number or nothing.** The output must be a plain non-negative whole number of seconds (at most nine digits), counted from the
@@ -3573,17 +3575,24 @@ flag. Tools reads them once a minute and publishes one answer per install.
 - **No script.** The time left is the install's last real sign-in plus the expiry rule; a rule of `never` has none. An install whose
   package has nothing to sign in to (`setup: none`), a self-maintaining tool without a script, and an install with no sign-in date
   have nothing to count from: they are **unknown** and never listed.
+  Adding an install records no synthetic sign-in date. Bundle updates preserve a date only across the same authenticated setup
+  and secret bindings; a legacy date from `setup: none` is dropped when moving to an authenticated setup.
 - **Where it is read.** `GET /v1/tools/sign-ins` carries a `timeLeft` on every row (`left` with the seconds and the instant it ends,
   whether the script or the rule said so, and `unreadableSince` when the last check failed; `never`, `unreadable` or `unknown`).
   The evening list (9 to 10 PM) reads the same answer through the Tools port (`credentialTimes`): an install whose time left ends
   before 9 AM goes on tonight's list, and so does **every install whose check could not be read**, self-maintaining or not (the row
   says "could not read time left", with the last good time when there is one). A self-maintaining tool on time is only watched; one
   whose time ran out did not renew itself. A tool row opens Settings › Project tools, not the MCP-only Sign-ins view.
+  Eligible first checks are exposed as pending. The evening job retries each minute before freezing the snapshot, until the
+  checks settle or 9:02 PM local time; that fixed cutoff survives a daemon restart and cannot suppress MCP reminders indefinitely.
 - **Declared GAPs.** "Renew ahead when the tool can renew alone" is not built: a package declares no renew command today, so a
   tool that ends tonight is listed, never renewed. **Nothing on this base writes `signedInAt` after an install is added** (there is
   no tool sign-in flow yet), so rule-counted times exist only once a sign-in flow does; until then an install with no script has no
-  time left. A reading is up to a minute old. The evening scan can run before the first readings after a restart and record a night
-  without them. A tool whose built program is gone stays unreadable until a ferret's own run (or a restart) rebuilds it.
+  time left. **Normal-exit descendants are a GAP:** the Bun adapter reaps the leader before returning, so its numeric process-group
+  id can be reused. It cannot safely kill that group after normal exit; scripts that violate the no-background-helper rule can
+  leave descendants holding inherited secrets. A reading can be older than a minute when checks are deferred or builds are pending.
+  At the evening cutoff, tools still awaiting their first result are omitted from that night's frozen snapshot. A quiet failed
+  spawn checks the output root: a missing root is invalidated for rebuilding on the next run, while a missing helper keeps its build.
 
 ## Worker proxy sign-ins
 
