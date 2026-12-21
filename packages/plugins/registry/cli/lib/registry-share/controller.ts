@@ -56,15 +56,16 @@ export interface ShareDeps {
 
 const AFFIRMATIVE = /^y(?:es)?$/iu;
 
-function expiry(text: string | undefined): RegistryShareExpiry {
+function expiry(text: string | undefined): RegistryShareExpiry | undefined {
+  if (text === undefined) return undefined;
   const found = REGISTRY_SHARE_EXPIRIES.find(candidate => candidate === text);
   if (found === undefined)
     throw new Error(`say how long the link lives: --expires ${REGISTRY_SHARE_EXPIRIES.join('|')}`);
   return found;
 }
 
-function cap(options: ShareMintOptions): number {
-  if (options.cap === undefined) return REGISTRY_SHARE_MULTI_CAP_DEFAULT;
+function cap(options: ShareMintOptions): number | undefined {
+  if (options.cap === undefined) return undefined;
   const parsed = Number(options.cap);
   if (!Number.isInteger(parsed) || parsed < 2 || parsed > REGISTRY_SHARE_MULTI_CAP_MAX)
     throw new Error(`--cap is a whole number from 2 to ${REGISTRY_SHARE_MULTI_CAP_MAX}`);
@@ -89,16 +90,25 @@ export class ShareController {
       );
     if (options.multi !== true && options.cap !== undefined) throw new Error('--cap needs --multi');
     if (options.multi === true && options.member === undefined)
-      throw new Error('a link for many people makes its own member: name it with --member');
+      throw new Error('a sharing link makes a new member for each person who opens it: name the link with --member');
     const expiresIn = expiry(options.expires);
+    const limit = cap(options);
+    // One thing must end the link: a time, or a number of people (a single-use link is itself one person).
+    if (expiresIn === undefined && !(options.multi === true && limit !== undefined))
+      throw new Error(
+        `say how long the link lives: --expires ${REGISTRY_SHARE_EXPIRIES.join('|')}` +
+          (options.multi === true ? ', or how many people may use it: --cap <count>' : ''),
+      );
     const owned = (await this.deps.registries.list()).registries;
     const ids = [...new Set(registries.map(wanted => resolveRegistry(owned, wanted).id))];
     const member = await this.#recipient(options);
     const request: RegistryShareMintRequest = {
       registryIds: ids,
       member: member.target,
-      expiresIn,
-      uses: options.multi === true ? { kind: 'multi', cap: cap(options) } : { kind: 'single' },
+      ...(expiresIn === undefined ? {} : { expiresIn }),
+      // A sharing link is never silently unlimited: with no --cap it takes the usual 50.
+      uses:
+        options.multi === true ? { kind: 'multi', cap: limit ?? REGISTRY_SHARE_MULTI_CAP_DEFAULT } : { kind: 'single' },
     };
     // The warning comes BEFORE the link exists: once minted, the link is live and cannot be taken back unseen.
     if (member.warning !== undefined)

@@ -57,13 +57,16 @@ import {
   type InstalledFromPublisher,
   type InstalledItem,
   itemNames,
+  registryCopies,
   useInstalledFromPublisher,
 } from './shared-installs.ts';
 import { InstalledControls } from './store-row-actions.tsx';
 import { PublisherPulls } from './publisher-pulls.tsx';
 import { useReportedWithdrawals } from './use-reported-withdrawals.ts';
+import { EndedAccessInstalls } from './ended-access-installs.tsx';
 import { WithdrawnInstalled } from './withdrawn-installed.tsx';
 import { offeredText } from './store-row-model.ts';
+import { StoreOfferRow } from './store-offer-row.tsx';
 import { Fingerprint, SharedPage } from './shared-parts.tsx';
 import {
   type ChooseInstall,
@@ -89,6 +92,8 @@ interface SharedWithMeProps {
   readonly embedded?: boolean;
   /** With no machine listed, Install asks the person for one (the daemon-less /shared). */
   readonly chooseInstall?: ChooseInstall;
+  /** The containing page may also show public follows, so an empty invite list is not an empty subscriptions list. */
+  readonly emptyNote?: string;
 }
 
 export function SharedWithMe({
@@ -98,6 +103,7 @@ export function SharedWithMe({
   onHome,
   embedded = false,
   chooseInstall,
+  emptyNote = NOTHING_SHARED,
 }: SharedWithMeProps) {
   const [subs, setSubs] = useState<readonly MemberSubscription[] | null>(null);
   const [left, setLeft] = useState(false);
@@ -122,7 +128,7 @@ export function SharedWithMe({
           </p>
         ) : subs.length === 0 ? (
           <p className="m-0 text-cell text-muted" data-shared-empty="">
-            {NOTHING_SHARED}
+            {emptyNote}
           </p>
         ) : (
           <ul className="m-0 flex list-none flex-col gap-sm p-0" aria-label="Publishers">
@@ -448,7 +454,16 @@ function CardBody({
         </p>
       );
     case 'refused':
-      return <AccessRefused label={label} level={3} onTryAgain={onTryAgain} onForget={onForget} />;
+      return (
+        <>
+          <AccessRefused label={label} level={3} onTryAgain={onTryAgain} onForget={onForget} />
+          <EndedAccessInstalls
+            copies={registryCopies(installed.all)}
+            {...(installHost === undefined ? {} : { installHost })}
+            onRemoved={installed.refresh}
+          />
+        </>
+      );
     case 'locked':
       return (
         <div className="flex min-w-0 flex-col items-start gap-xs" data-shared-locked="">
@@ -667,24 +682,20 @@ function StoreItemRow({
   const { run: openIt, pending: opening, spinner: openSpinner, error: openError } = useBusyAction(open);
   return (
     <>
-      <div
-        className="kt-panel flex min-h-[44px] w-full min-w-0 flex-wrap items-center gap-x-xs gap-y-0.5 px-control-x py-1"
-        data-shared-item-row={entry.itemId}
-      >
-        <button
-          type="button"
-          className="flex min-h-[44px] min-w-[8rem] flex-1 flex-col items-start justify-center gap-0.5 rounded-control text-left focus-visible:outline-focus focus-visible:outline-offset-focus"
-          disabled={opening || needsPublisher}
-          aria-busy={opening ? true : undefined}
-          onClick={openIt}
-          data-shared-item={entry.itemId}
-        >
-          <span className="break-words text-cell font-semibold text-fg">{title}</span>
-          <span className="flex items-center gap-xs break-words text-meta text-muted">
+      <StoreOfferRow
+        marker={entry.itemId}
+        audience="member"
+        title={title}
+        summary={
+          <span className="flex items-center gap-xs">
             {openSpinner ? <Spinner size={14} /> : null}
             {opening ? OPENING_ITEM : needsPublisher ? `Needs ${publisherLine(sub).label}` : summary}
           </span>
-        </button>
+        }
+        disabled={opening || needsPublisher}
+        busy={opening}
+        onOpen={openIt}
+      >
         {installed !== undefined ? (
           <InstalledControls
             members={members}
@@ -718,7 +729,7 @@ function StoreItemRow({
             )}
           </>
         )}
-      </div>
+      </StoreOfferRow>
       {failure === null && openError === null ? null : <FailureLine sentence={failure ?? openError ?? ''} />}
       {shown === null ? null : (
         <SharedItemSheet

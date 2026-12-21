@@ -101,6 +101,23 @@ export default definePlugin({
 
   actions: {
     routes: [
+      route('PUT /v1/registries/:id/visibility', {
+        naturallyIdempotent: 'sets visibility to the requested state; repeating it leaves the same public access',
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.sharing,
+        noStore: true,
+        audit: { record: AUDIT.registryPublicChanged },
+        guard: GUARD_NONE,
+      }),
+      route('GET /v1/registries/:id/public-link', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.sharing,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
       ...githubRoutesDeclaration,
       ...publicInstallRoutesDeclaration,
       ...siteRoutesDeclaration,
@@ -454,6 +471,16 @@ export default definePlugin({
         audit: { record: AUDIT.registryShareEnded },
         guard: GUARD_NONE,
       }),
+      route('DELETE /v1/registry-shares/:shareId/members', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.sharing,
+        noStore: true,
+        naturallyIdempotent:
+          'removes the identities the code made; a repeat finds none left (or finishes the ones that failed) and changes nothing else',
+        audit: { record: AUDIT.registryMemberRevoked },
+        guard: GUARD_NONE,
+      }),
       route('DELETE /v1/registry-shares/:shareId/new-passkey', {
         minimum: 'operator',
         caller: 'person',
@@ -544,6 +571,30 @@ export default definePlugin({
       }),
     ],
     memberRoutes: [
+      memberRoute('GET /v1/shared/public/:registryId/manifest', {
+        response: SignedRegistryManifestSchema,
+        member: 'guest',
+        registry: 'path',
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      memberRoute('GET /v1/shared/public/:registryId/items/:itemId/versions', {
+        response: SignedRegistryItemVersionsSchema,
+        member: 'guest',
+        registry: 'path',
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      memberRoute('GET /v1/shared/public/:registryId/items/:itemId/:version', {
+        response: SharedRegistryItemSchema,
+        member: 'guest',
+        registry: 'path',
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
       memberRoute('GET /v1/shared/registries/:registryId/items/:itemId/:version', {
         response: SharedRegistryItemSchema,
         member: 'unlocked',
@@ -684,6 +735,20 @@ export default definePlugin({
           { flag: '-y, --yes', help: 'do not ask before removing' },
           { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
         ],
+      }),
+      verb('registry public', {
+        summary:
+          'stop public sharing ("off"); making a registry public ("on") needs a passkey, so it is done from the app',
+        args: [
+          { name: 'registry', help: 'the registry id or name' },
+          { name: 'state', help: 'off stops public sharing; on only says to use the app, where the passkey is asked' },
+        ],
+        options: [{ flag: '--json', help: 'print the response as JSON' }],
+      }),
+      verb('registry link', {
+        summary: 'copy the public link for a public registry',
+        args: [{ name: 'registry', help: 'the registry id or name' }],
+        options: [{ flag: '--json', help: 'print the response as JSON' }],
       }),
       verb('registry ls', {
         default: true,
@@ -910,6 +975,7 @@ export default definePlugin({
       // Reached from Skills' `skills.add` slot (the panel above); the ferret's place rides in the query.
       screen('add-skills', { path: 'ferrets/:ferret/add-skills' }),
       // Daemon-less on purpose: a share link lands here, and what is shared with this browser spans daemons.
+      screen('registry', { path: '/registry', daemonless: true }),
       screen('join', { path: '/join', daemonless: true }),
       screen('shared', { path: '/shared', daemonless: true }),
       screen('get', { path: '/get', daemonless: true }),
@@ -958,6 +1024,7 @@ export default definePlugin({
     takes: [
       { hook: Credentials, key: 'member' },
       { hook: SessionModes, key: 'member' },
+      { hook: SessionModes, key: 'guest' },
     ],
   },
 });

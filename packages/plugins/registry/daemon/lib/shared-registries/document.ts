@@ -114,7 +114,7 @@ const StoredRegistrySchema = z.strictObject({
   description: RegistryDescriptionSchema,
   /** What the signed manifest calls this machine. Kept here so two exports of one revision are the same bytes. */
   publisherName: RegistryLabelSchema,
-  visibility: z.literal('members'),
+  visibility: z.enum(['members', 'public']),
   revision: z.number().int().min(1),
   issuedAt: InstantSchema,
   createdAt: InstantSchema,
@@ -353,6 +353,7 @@ export function withoutRegistry(document: RegistryDocument, id: string): Registr
 }
 
 export interface RegistryPatch {
+  readonly visibility?: 'members' | 'public' | undefined;
   readonly name?: string | undefined;
   readonly description?: string | undefined;
   readonly publisherName?: string | undefined;
@@ -369,11 +370,17 @@ export function withRegistryPatch(
   const name = patch.name ?? registry.name;
   const description = patch.description ?? registry.description;
   const publisherName = patch.publisherName ?? registry.publisherName;
-  if (name === registry.name && description === registry.description && publisherName === registry.publisherName)
+  const visibility = patch.visibility ?? registry.visibility;
+  if (
+    name === registry.name &&
+    description === registry.description &&
+    publisherName === registry.publisherName &&
+    visibility === registry.visibility
+  )
     return document;
   if (name !== registry.name && document.registries.some(other => other.id !== id && other.name === name))
     throw new RegistryRefusal('name_taken', `You already have a registry called ${name}.`);
-  return replaceRegistry(document, bumped({ ...registry, name, description, publisherName }, now));
+  return replaceRegistry(document, bumped({ ...registry, name, description, publisherName, visibility }, now));
 }
 
 /** Whether a live item of this kind already has this name in the registry: the manifest would refuse two. */

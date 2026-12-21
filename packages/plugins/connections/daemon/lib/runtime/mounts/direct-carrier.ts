@@ -18,6 +18,18 @@
  *   to out-race honest arrivals, which prove themselves in milliseconds;
  * - **total:** {@link MAX_DIRECT_SESSIONS}, which also evicts the oldest unproven socket when it can.
  *
+ * A GUEST IS DECIDED AFTER THE UPGRADE, NEVER AT IT. The upgrade carries no mode, so every check above is blind to a
+ * public-registry guest and runs exactly as it did before guests existed: a guest budget can never refuse an upgrade. The
+ * mode is the first sealed record. When it says "guest" the kernel asks this carrier ({@link becomeGuest}) before it does
+ * any admission work, and only then are the guest bounds applied, to the GUEST: its address's guest window (an IPv6 /64
+ * is one address here) and at most {@link MAX_DIRECT_GUESTS_PER_PEER} held guests an address. A guest the carrier
+ * refuses has its socket closed on the spot, which hands its slot back, so refused guests never hold more than the
+ * per-address unproven sockets above. An admitted guest leaves its address's unproven count, so a device or member behind the same
+ * address is not held up by a guest that lives for minutes, but it STAYS in the global unproven count: the per-address guest
+ * bound sits INSIDE {@link MAX_DIRECT_UNPROVEN_SESSIONS}, so guests and unproven sockets together never pass it. A newcomer at
+ * that bound, or at the total, ends the oldest of either before it is refused.
+ * What a guest's arrival costs is what any anonymous arrival costs: one upgrade charged to its address's window above.
+ *
  * A SLOT IS TAKEN WHEN THE UPGRADE IS ADMITTED, not when the socket attaches. Counting at attach let a
  * burst of concurrent upgrades all pass the check before any of them was counted. A reserved slot whose
  * socket never attaches — the upgrade failed after the answer — is handed back after ten seconds, the
@@ -32,16 +44,19 @@
 import { ApiError } from '@ferretry/kernel/contract';
 import type { Arrival, CarrierKey, SocketRoute } from '@ferretry/kernel/contract';
 import {
+  DIRECT_GUESTS_PER_PEER,
   DIRECT_UPGRADE_WINDOW_MS,
   DIRECT_UPGRADES_PER_PEER,
   type DirectCarrierDependencies,
   DirectSession,
   EVICTED_REASON,
+  MAX_DIRECT_GUESTS_PER_PEER,
   MAX_DIRECT_SESSIONS,
   MAX_DIRECT_UNPROVEN_PER_PEER,
   MAX_DIRECT_UNPROVEN_SESSIONS,
 } from '../../relay/direct-carrier.ts';
 import { SESSION_CLOSE_CODES } from '@ferretry/kernel/wire';
+import { ipNetwork } from '@ferretry/std';
 
 /** What a direct arrival addressed to another daemon's fingerprint is told, in the close that ends it. */
 const NOT_THIS_DAEMON_REASON = 'this daemon does not answer for that fingerprint';
@@ -60,7 +75,11 @@ interface Reservation {
   readonly peer: string;
   /** Counted against the per-peer unproven bound: a remote address's socket, not yet proved. */
   readonly bounded: boolean;
+  /** What the guest bounds key by: the address's network, so an IPv6 /64 is one address. */
+  readonly network: string;
   proved: boolean;
+  /** Admitted by the kernel as a public-registry guest: held on the guest bounds, not the unproven ones. */
+  guest: boolean;
   released: boolean;
   /** Evicted before its socket attached: the attach answers with a close and nothing else. */
   evicted: boolean;
@@ -102,31 +121,44 @@ function boundedRoute(deps: DirectCarrierDependencies, carrier: CarrierKey): Soc
   let live = 0;
   let stopped = false;
   const reservations = new Set<Reservation>();
-  /** Unproven reservations, oldest first: the order eviction takes them in. */
+  /**
+   * Every socket that has proved nothing, oldest first: the order eviction takes them in. An admitted GUEST stays in this
+   * list (it proved nothing), so the global bound {@link MAX_DIRECT_UNPROVEN_SESSIONS} counts guests too; only the
+   * per-address count below lets it go.
+   */
   const unproven: Reservation[] = [];
   const unprovenByPeer = new Map<string, number>();
+  /** Admitted guests, oldest first, and how many each address's network holds. */
+  const guests: Reservation[] = [];
+  const guestsByNetwork = new Map<string, number>();
   const peers = new Map<string, PeerWindow>();
+  /** The guests each address's network was admitted in a window: decided at the claim, never at the upgrade. */
+  const guestWindows = new Map<string, PeerWindow>();
 
-  /** Whether this peer may make one more upgrade in its window. Asking spends nothing. */
-  const peerMayUpgrade = (peer: string, now: number): boolean => {
-    const window = peers.get(peer);
-    return (
-      window === undefined ||
-      now - window.startedAtMs >= DIRECT_UPGRADE_WINDOW_MS ||
-      window.upgrades < DIRECT_UPGRADES_PER_PEER
-    );
+  /** Whether this peer may make one more upgrade (or be admitted one more guest) in its window of `allowed`. Spends nothing. */
+  const mayUpgrade = (windows: Map<string, PeerWindow>, peer: string, now: number, allowed: number): boolean => {
+    const window = windows.get(peer);
+    return window === undefined || now - window.startedAtMs >= DIRECT_UPGRADE_WINDOW_MS || window.upgrades < allowed;
   };
 
-  /** Spends one of this peer's upgrades. Called only for an upgrade that was admitted. */
-  const spendPeer = (peer: string, now: number): void => {
-    const window = peers.get(peer);
+  /** Spends one of this peer's allowance. Called only for an upgrade (or guest) that was admitted. */
+  const spend = (windows: Map<string, PeerWindow>, peer: string, now: number): void => {
+    const window = windows.get(peer);
     if (window !== undefined && now - window.startedAtMs < DIRECT_UPGRADE_WINDOW_MS) {
       window.upgrades += 1;
       return;
     }
-    if (peers.size >= MAX_REMEMBERED_PEERS)
-      for (const [key, value] of peers) if (now - value.startedAtMs >= DIRECT_UPGRADE_WINDOW_MS) peers.delete(key);
-    peers.set(peer, { startedAtMs: now, upgrades: 1 });
+    if (windows.size >= MAX_REMEMBERED_PEERS)
+      for (const [key, value] of windows) if (now - value.startedAtMs >= DIRECT_UPGRADE_WINDOW_MS) windows.delete(key);
+    windows.set(peer, { startedAtMs: now, upgrades: 1 });
+  };
+
+  /** No longer counted against this address's unproven sockets (a guest has its own per-address bound). */
+  const uncountPeer = (reservation: Reservation): void => {
+    if (!reservation.bounded) return;
+    const held = (unprovenByPeer.get(reservation.peer) ?? 1) - 1;
+    if (held > 0) unprovenByPeer.set(reservation.peer, held);
+    else unprovenByPeer.delete(reservation.peer);
   };
 
   /** No longer unproven: proved, released or evicted. Idempotent. */
@@ -134,10 +166,18 @@ function boundedRoute(deps: DirectCarrierDependencies, carrier: CarrierKey): Soc
     const index = unproven.indexOf(reservation);
     if (index < 0) return;
     unproven.splice(index, 1);
+    if (!reservation.guest) uncountPeer(reservation);
+  };
+
+  /** No longer a held guest: released or evicted. Idempotent. */
+  const leaveGuests = (reservation: Reservation): void => {
+    const index = guests.indexOf(reservation);
+    if (index < 0) return;
+    guests.splice(index, 1);
     if (!reservation.bounded) return;
-    const held = (unprovenByPeer.get(reservation.peer) ?? 1) - 1;
-    if (held > 0) unprovenByPeer.set(reservation.peer, held);
-    else unprovenByPeer.delete(reservation.peer);
+    const held = (guestsByNetwork.get(reservation.network) ?? 1) - 1;
+    if (held > 0) guestsByNetwork.set(reservation.network, held);
+    else guestsByNetwork.delete(reservation.network);
   };
 
   const release = (reservation: Reservation): void => {
@@ -145,19 +185,53 @@ function boundedRoute(deps: DirectCarrierDependencies, carrier: CarrierKey): Soc
     reservation.released = true;
     reservations.delete(reservation);
     leaveUnproven(reservation);
+    leaveGuests(reservation);
     live -= 1;
+  };
+
+  /** Ends one reservation's socket, or hands back a slot whose socket never attached. */
+  const evict = (reservation: Reservation): void => {
+    if (reservation.session !== undefined) {
+      reservation.session.evict();
+      return;
+    }
+    reservation.evicted = true;
+    release(reservation);
   };
 
   /** Makes room by ending the oldest socket that has not proved a device. */
   const evictOldest = (): void => {
     const oldest = unproven[0];
-    if (oldest === undefined) return;
-    if (oldest.session !== undefined) {
-      oldest.session.evict();
-      return;
+    if (oldest !== undefined) evict(oldest);
+  };
+
+  /**
+   * A guest's claim arrived, BEFORE the kernel does any admission work or seats it. A guest its address's guest window
+   * has no room for is refused here: its socket ends, which hands its slot back, and nobody is seated. An allowed one
+   * leaves its address's unproven count (not the global one), spends the guest window, and a network holding more guests than it may has its oldest
+   * one ended. This never touches the upgrade window: only a guest is ever refused.
+   */
+  const becomeGuest = (reservation: Reservation): boolean => {
+    if (reservation.released) return false;
+    if (reservation.guest) return true;
+    const now = deps.clock.now();
+    if (reservation.bounded && !mayUpgrade(guestWindows, reservation.network, now, DIRECT_GUESTS_PER_PEER)) {
+      evict(reservation);
+      return false;
     }
-    oldest.evicted = true;
-    release(oldest);
+    // Off this address's unproven count, but NOT out of the global pending list: a guest proved nothing.
+    uncountPeer(reservation);
+    reservation.guest = true;
+    guests.push(reservation);
+    if (!reservation.bounded) return true;
+    guestsByNetwork.set(reservation.network, (guestsByNetwork.get(reservation.network) ?? 0) + 1);
+    spend(guestWindows, reservation.network, now);
+    while ((guestsByNetwork.get(reservation.network) ?? 0) > MAX_DIRECT_GUESTS_PER_PEER) {
+      const oldest = guests.find(held => held.bounded && held.network === reservation.network);
+      if (oldest === undefined || oldest === reservation) break;
+      evict(oldest);
+    }
+    return true;
   };
 
   return {
@@ -207,15 +281,18 @@ function boundedRoute(deps: DirectCarrierDependencies, carrier: CarrierKey): Soc
         throw new ApiError(429, 'this address already has sessions waiting to prove a device', 'rendezvous_busy');
       if (live >= MAX_DIRECT_SESSIONS && unproven.length === 0)
         throw new ApiError(429, 'this daemon is carrying as many direct sessions as it allows', 'rendezvous_busy');
-      if (!peerMayUpgrade(peer, now))
+      if (!mayUpgrade(peers, peer, now, DIRECT_UPGRADES_PER_PEER))
         throw new ApiError(429, 'too many direct sessions from this address; wait a minute', 'rendezvous_busy');
       // Admitted. Only now is the peer's budget spent and room made.
-      spendPeer(peer, now);
+      spend(peers, peer, now);
+      // A guest sits in the same list as every socket that proved nothing, so the oldest of them, guest or not, gives way.
       if (live >= MAX_DIRECT_SESSIONS || unproven.length >= MAX_DIRECT_UNPROVEN_SESSIONS) evictOldest();
       const reservation: Reservation = {
         peer,
         bounded,
+        network: ipNetwork(peer) ?? peer,
         proved: false,
+        guest: false,
         released: false,
         evicted: false,
         session: undefined,
@@ -251,6 +328,7 @@ function boundedRoute(deps: DirectCarrierDependencies, carrier: CarrierKey): Soc
           downstream,
           () => release(reservation),
           prove,
+          () => becomeGuest(reservation),
         );
         reservation.session = session;
         return session;

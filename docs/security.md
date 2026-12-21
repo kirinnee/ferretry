@@ -18,6 +18,7 @@ The detailed contracts live elsewhere. This page links to them and does not repl
 - **You unlock each machine once with your passkey** (Face ID, Touch ID or a PIN). Until you do, the
   machine refuses everything. After it, you have full access for **8 hours** by default.
 - **Adding a device always asks for your passkey again**, even while unlocked.
+- **A public registry can be read by anyone.** Making it public always asks for a fresh passkey — from a device that just proved it; the host's own admin token and a ferret are refused, so it is done from the app. Guests read only that registry, code plugins stay members only, and turning it off ends live guest sessions. Copies already taken stay.
 - **Loosening any security setting only works at the machine**, with the `fy` command.
 - **Each machine is separate.** A hacked machine can't sign in to your other machines.
 - **The 5.0 daemon keeps moved private files private across restarts.** Its whole-home fence checks every open;
@@ -180,6 +181,24 @@ full path-by-path check is [cross-daemon.md](cross-daemon.md).
 inside the app (a poisoned deploy, or a bug), it would have **full access on every machine you have
 unlocked**, until each unlock ends — even after you close and reopen the page. It still can't copy the
 keys or add a device.
+
+## Public registry guests
+
+Anyone with a public registry's link can read and install its non-code items, without a code or sign-in.
+A guest session reaches only that registry's guest routes. It cannot reach the machine's main routes,
+member passkeys or other registries. Private and unknown registries give the same refusal. Guests
+have their own small pool on every carrier (4 direct or tunnel, 2 relay), are never counted as proved, end after 30 seconds
+idle and 2 minutes at most, and share a request and byte budget per source and per registry, and a guest's cache miss never waits ahead of
+the owner's writes; opening again checks that the registry is still public. Guest limits are applied to the guest only, after
+its first record says it is one: they never refuse a connection, and a guest holds no more than 2 sockets and is admitted at
+most 10 times a minute per address. **Declared gaps:** (1) a guest's connection still spends its address's ordinary
+30-a-minute connection allowance like any caller's, so someone with the link who makes 30 connections a minute from the
+address a paired device or member also uses can keep that address waiting until the minute ends; it was true of any caller
+before guests and is unchanged ([registry](registry.md)). (2) The hosted relay cannot tell a guest from anyone else, so a
+stranger with the link can use up the relay's arrival window and daily byte allowance and keep the owner's devices off the
+hosted relay until it resets ([registry](registry.md)); direct and tunnel are not affected by that one.
+Turning public off closes live guest sessions. Copies already taken stay. The relay sees the same
+fingerprint, IP addresses, timing and sizes as for a pairing link, never what the guest reads.
 
 ## Plugins from a daemon
 
