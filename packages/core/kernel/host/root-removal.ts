@@ -213,6 +213,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     steps: FolderSteps,
     removal: FolderRemoval,
     leaf: string,
+    parentDevice: bigint,
     onlyIfEmpty: boolean,
     expectedIdentity?: RootIdentity,
     beforeDelete?: (relativePath?: string) => Promise<void>,
@@ -230,6 +231,8 @@ export function rootRemoval<S extends RemovalScope>(checks: {
       return result;
     }
     const bound = expectedIdentity !== undefined;
+    // A checkout that is itself a mount (its device is not its containing folder's) is never walked, before any unlink.
+    if (bound && identity.device !== parentDevice) refuse('cross_device');
     const walk = { device: identity.device, bound };
     // Inspect the entire tree first: a known mount must not cost even an earlier sibling's contents.
     if (bound)
@@ -289,6 +292,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
             steps,
             steps.removal,
             leaf,
+            folder.identity.device,
             onlyIfEmpty,
             expectedIdentity,
             beforeDelete,

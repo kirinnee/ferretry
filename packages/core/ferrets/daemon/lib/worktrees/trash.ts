@@ -1,7 +1,7 @@
 import type { TrashAuthorization, TrashWorktreeRequest, TrashedWorktree } from '../../../contract/worktree-trash.ts';
 import type { ManagedWorktreeRegistry } from './registry.ts';
 import type { WorktreeClock } from './ports.ts';
-import type { ManagedWorktree, WorktreeRemovalIdentity } from './types.ts';
+import type { ManagedWorktree, RecordRemovalIdentity } from './types.ts';
 import type { ManagedWorktreeOperations, WorktreeTerminalEvidence } from './service.ts';
 import { managedWorktreeRemovalContext } from './service.ts';
 import { isWithinDirectory } from './policy.ts';
@@ -18,7 +18,7 @@ interface TrashDisk {
   purge(
     entry: ManagedWorktree,
     check: () => Promise<void>,
-    record: (identity: WorktreeRemovalIdentity) => Promise<void>,
+    record: RecordRemovalIdentity,
     /** The last thing before each unlink and rmdir; throws when the caller no longer says yes. */
     permit: () => void,
     cooperate?: () => Promise<void>,
@@ -55,7 +55,8 @@ const view = (entry: ManagedWorktree): TrashedWorktree => ({
   path: entry.path,
   branch: entry.branch,
   trashedAt: entry.trash!.trashedAt,
-  phase: entry.trash!.phase,
+  // A purge that has not deleted anything yet is, to a reader, still a held checkout (it restores like one).
+  phase: entry.trash!.phase === 'purge-pending' ? 'held' : entry.trash!.phase,
   expiresAt: new Date(Date.parse(entry.trash!.trashedAt) + WORKTREE_TRASH_KEEP_MS).toISOString(),
 });
 
@@ -238,7 +239,8 @@ export class WorktreeTrash {
           if (!entry.trash) return;
           const elapsed = now - Date.parse(entry.trash.trashedAt);
           if (!Number.isFinite(elapsed) || elapsed < WORKTREE_TRASH_KEEP_MS) return;
-          if (entry.trash.phase !== 'held' && entry.trash.phase !== 'purging') return;
+          if (entry.trash.phase !== 'held' && entry.trash.phase !== 'purge-pending' && entry.trash.phase !== 'purging')
+            return;
           await this.needs.disk.purge(
             entry,
             // Every proof of a chunk (the first unlink of each reopened walk included) asks again.
@@ -246,8 +248,8 @@ export class WorktreeTrash {
               await allowed();
               await this.check(entry);
             },
-            async identity => {
-              await this.save(entry, { ...entry.trash!, phase: 'purging', identity });
+            async (identity, phase) => {
+              await this.save(entry, { ...entry.trash!, phase: phase ?? 'purging', identity });
               entry = await this.row(entry.path);
             },
             permit,

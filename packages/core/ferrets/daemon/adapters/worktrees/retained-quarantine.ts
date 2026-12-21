@@ -141,11 +141,19 @@ export class RetainedQuarantine {
     await this.verify(current, check);
     await this.noLocalRefs(current);
     if (expected.checkoutRemoved && (await this.files.type(quarantinePath(current))) !== 'missing') return refuse();
-    let recorded = current.trash!.phase === 'purging';
-    const save: RecordRemovalIdentity = async identity => {
-      await record(identity);
-      current = { ...current, trash: { ...current.trash!, phase: 'purging', identity } };
+    let recorded = current.trash!.phase === 'purging' || current.trash!.phase === 'purge-pending';
+    // Set when the permission was just given for a delete: from then on a delete may have run.
+    let armed = false;
+    const save: RecordRemovalIdentity = async (identity, phase) => {
+      await record(identity, phase);
+      current = { ...current, trash: { ...current.trash!, phase: phase ?? 'purging', identity } };
       recorded = true;
+    };
+    // The row says `purging` (no restore) only from the first delete that may have run; until then it stays `purge-pending`,
+    // which restores like a held checkout, so a permission revoked before the first delete (while the journal write is in
+    // flight included) leaves a checkout that is whole AND restorable.
+    const begun = async () => {
+      if (armed && current.trash!.phase === 'purge-pending') await save(current.trash!.identity);
     };
     const handoff = new Error('yield retained checkout purge');
     const guarded: WorktreeFileSystem = {
@@ -155,6 +163,11 @@ export class RetainedQuarantine {
         // The first walk inspects the whole tree (fence and device); a walk reopened after a handoff looks at every
         // remaining entry's device again, since a mount can arrive in the gap.
         let reopened = false;
+        // The kernel asks this immediately before each unlink and rmdir: after it returns, a delete may run.
+        const armedPermit = () => {
+          permit();
+          if (checkout) armed = true;
+        };
         for (;;) {
           try {
             return await lease(quarantinePath(current), async () => {
@@ -171,6 +184,7 @@ export class RetainedQuarantine {
                 identity,
                 async relative => {
                   inspected ??= this.monotonic.elapsedMs() - walkAt;
+                  if (checkout) await begun();
                   if (checkout && looked && cooperate !== undefined) {
                     const spent = this.monotonic.elapsedMs() - chunkAt;
                     // A chunk runs at least as long as the pass that opened it took: each pass looks at everything left,
@@ -207,7 +221,9 @@ export class RetainedQuarantine {
                     idleAt = this.monotonic.elapsedMs();
                     // Permission gone during the proofs: nothing is recorded, so the checkout stays restorable.
                     permit();
-                    if (!recorded) await save(expected);
+                    if (!recorded) await save(expected, 'purge-pending');
+                    // The journal write is asynchronous: ask again now that it has landed, before any delete.
+                    permit();
                     looked = true;
                     chunkAt = this.monotonic.elapsedMs();
                   } else if (checkout && (idleAt === undefined || this.monotonic.elapsedMs() - idleAt >= 1000)) {
@@ -216,11 +232,14 @@ export class RetainedQuarantine {
                   }
                 },
                 reopened ? true : undefined,
-                permit,
+                armedPermit,
               );
             });
           } catch (error) {
             if (error !== handoff) throw error;
+          } finally {
+            // Every way out of a walk that ran a delete (a refusal included) leaves the row `purging`.
+            if (checkout) await begun();
           }
           reopened = true;
           // Both the native descriptors and launch/terminal lease have closed. Reopen from the held root
@@ -231,7 +250,7 @@ export class RetainedQuarantine {
     };
     let completed = expected;
     if (!expected.checkoutRemoved) {
-      if (current.trash!.phase === 'purging' && (await this.files.type(quarantinePath(current))) === 'missing') {
+      if (current.trash!.phase !== 'held' && (await this.files.type(quarantinePath(current))) === 'missing') {
         completed = { ...expected, checkoutRemoved: true };
         await save(completed);
       } else completed = await removeQuarantinedCheckout(guarded, current, expected, save, trashLockReason(current));

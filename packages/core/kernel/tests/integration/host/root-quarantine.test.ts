@@ -348,3 +348,69 @@ for (const descriptorPath of [true, false]) {
     expect(await readFile(`${f.checkout}/z-mount/keep`, 'utf8')).toBe('mounted content');
   });
 }
+
+for (const descriptorPath of [true, false]) {
+  test(`a checkout that is itself a mount is refused before any unlink (descriptor path ${descriptorPath})`, async () => {
+    const fs = nodeFs(
+      () => crypto.randomUUID(),
+      descriptorPath
+        ? {}
+        : {
+            descriptorFolder: '/nonexistent-descriptor-folder',
+            descriptorCalls: loadDescriptorCalls,
+            bracket: loadProcessBracket,
+          },
+    );
+    const mounted = <T extends { readonly device: bigint }>(identity: T): T => ({
+      ...identity,
+      device: identity.device + 1n,
+    });
+    const wrap = (steps: FolderSteps, inMount: boolean): FolderSteps => {
+      const removal = steps.removal;
+      if (removal === undefined) return steps;
+      return {
+        ...steps,
+        removal: {
+          ...removal,
+          lstat: async name => {
+            const identity = await removal.lstat(name);
+            return (inMount || name === 'checkout') && identity !== undefined ? mounted(identity) : identity;
+          },
+          // The mount point itself cannot be removed, as the kernel answers.
+          rmdir: async name => {
+            if (name === 'checkout') throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+            return removal.rmdir(name);
+          },
+          openFolder: async name => {
+            const child = await removal.openFolder(name);
+            const inside = inMount || name === 'checkout';
+            return {
+              ...child,
+              identity: inside ? mounted(child.identity) : child.identity,
+              steps: wrap(child.steps, inside),
+            };
+          },
+        },
+      };
+    };
+    const f = await fresh({
+      ...fs,
+      identity: async target => {
+        const identity = await fs.identity(target);
+        return target.endsWith('/checkout') && identity !== undefined ? mounted(identity) : identity;
+      },
+      openDirectory: async target => {
+        const folder = await fs.openDirectory(target);
+        return {
+          ...folder,
+          identity: target.endsWith('/checkout') ? mounted(folder.identity) : folder.identity,
+          at: folder.at === undefined ? undefined : wrap(folder.at, target.endsWith('/checkout')),
+        };
+      },
+    });
+    await expect(f.root.remove(f.checkout, { expectedIdentity: f.identity })).rejects.toMatchObject({
+      refusal: 'cross_device',
+    });
+    expect(await readFile(`${f.checkout}/keep`, 'utf8')).toBe('verified');
+  });
+}

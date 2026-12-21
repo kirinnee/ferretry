@@ -73,7 +73,11 @@ export interface WorktreeListEntry {
  */
 export interface ManagedWorktree {
   readonly trash?: {
-    readonly phase: 'moving' | 'held' | 'restoring' | 'purging';
+    /**
+     * `purge-pending`: the purge has journalled its identity and is about to delete, but no delete has run yet, so the
+     * checkout is still whole and restorable. The first delete that actually runs flips it to `purging`.
+     */
+    readonly phase: 'moving' | 'held' | 'restoring' | 'purge-pending' | 'purging';
     readonly trashedAt: string;
     readonly head: string;
     readonly identity: WorktreeRemovalIdentity;
@@ -163,7 +167,8 @@ export interface WorktreeRemovalIdentity extends WorktreeAdoptionIdentity {
   readonly checkoutRemoved?: true;
   readonly metadataCleanupStarted?: true;
 }
-export type RecordRemovalIdentity = (identity: WorktreeRemovalIdentity) => Promise<void>;
+/** `phase` is only given by a purge journalling its identity before the first delete (`purge-pending`); it defaults to the caller's own phase. */
+export type RecordRemovalIdentity = (identity: WorktreeRemovalIdentity, phase?: 'purge-pending') => Promise<void>;
 
 /**
  * What currently occupies the path of a recorded checkout.

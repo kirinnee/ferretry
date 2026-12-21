@@ -860,6 +860,8 @@ test.each(['edited', 'staged', 'untracked', '--assume-unchanged', '--skip-worktr
     f.io.fileSystem.removeTree = async (...args) => {
       if (args[0] === held) {
         await args[2]?.();
+        // The kernel asks its permission immediately before every delete; this stand-in deletes, so it asks too.
+        args[4]?.();
         await unlink(path.join(held, '.git'));
         throw new Error('crash');
       }
@@ -1261,17 +1263,23 @@ test('a subtree moved outside during a handoff is never reached by the reopened 
   const outside = path.join(f.parent, 'moved-out-cache');
   let moved: Promise<unknown> | undefined,
     walks = 0;
-  f.io.fileSystem.removeTree = async (target, identity, veto) => {
+  f.io.fileSystem.removeTree = async (target, identity, veto, resumed, permit) => {
     if (target === held) walks += 1;
-    return await remove(target, identity, async relative => {
-      await veto?.(relative);
-      if (target === held && relative === path.join('node_modules', 'cache', 'a') && moved === undefined) {
-        moved = f.built.service.runExclusive(
-          async () => await rename(path.join(held, 'node_modules', 'cache'), outside),
-        );
-        elapsed = 250;
-      }
-    });
+    return await remove(
+      target,
+      identity,
+      async relative => {
+        await veto?.(relative);
+        if (target === held && relative === path.join('node_modules', 'cache', 'a') && moved === undefined) {
+          moved = f.built.service.runExclusive(
+            async () => await rename(path.join(held, 'node_modules', 'cache'), outside),
+          );
+          elapsed = 250;
+        }
+      },
+      resumed,
+      permit,
+    );
   };
   await f.built.trash!.purge(yes);
   await moved;
@@ -1370,3 +1378,100 @@ test('a chunk runs at least as long as the pass that opened its walk, so looking
   // A pass as slow as the whole tree's deletes: the one chunk takes them all.
   expect(await walks(10_000)).toBe(1);
 }, 120_000);
+
+test('probe: permission revoked while the purge journal write is in flight leaves the checkout restorable', async () => {
+  const f = await fixture();
+  await mkdir(path.join(f.target, 'node_modules'));
+  for (let n = 0; n < 5; n++) await Bun.write(path.join(f.target, 'node_modules', `f${n}`), 'x');
+  await f.trash();
+  f.clock.advance(7 * 24 * 60 * 60_000);
+  const held = quarantinePath(f.row());
+  const inside = (n: number) => path.join(held, 'node_modules', `f${n}`);
+  let allowed = true;
+  let journalWrites = 0;
+  const port = f.state.port([WorktreesFile]);
+  const wrapped = Object.create(port) as typeof port;
+  // Real Git, real files: the permission is revoked as the journal update ENTERS the state port, before it applies.
+  wrapped.update = (async (file: Parameters<typeof port.update>[0], change: (current: never) => unknown) =>
+    await port.update(file, ((current: never) => {
+      const next = change(current) as { worktrees: readonly ManagedWorktree[] };
+      const trash = next.worktrees[0]?.trash;
+      if (trash !== undefined && (trash.phase === 'purging' || trash.phase === 'purge-pending')) {
+        journalWrites += 1;
+        allowed = false;
+      }
+      return next;
+    }) as never)) as typeof port.update;
+  const service = buildWorktrees({
+    state: wrapped,
+    clock: f.clock,
+    io: f.io,
+    sessions: async () => [],
+    terminalRoots: async () => [],
+    trashKept: (_path, reason) => f.kept.push(reason),
+    stateHomeHolding: async () => undefined,
+    processInUse: async () => false,
+    newId: () => 'unused-token',
+    withFerretMove: async <T>(folder: string, move: () => Promise<T>) => await f.folders.move(folder, move),
+  });
+  await service.trash!.purge(saying(() => allowed));
+  expect(journalWrites).toBeGreaterThan(0);
+  expect(allowed).toBe(false);
+  // Nothing was deleted, and the checkout is restorable: the row never says it is being purged.
+  expect([0, 1, 2, 3, 4].filter(n => existsSync(inside(n))).length).toBe(5);
+  expect(f.row().trash?.phase).toBe('purge-pending');
+  // Seen from outside it is still a held checkout.
+  expect((await f.build().trash!.list())[0]!.phase).toBe('held');
+  await f.build().trash!.restore(f.target);
+  expect(existsSync(path.join(f.target, 'node_modules', 'f0'))).toBe(true);
+  expect(f.row().trash).toBeUndefined();
+});
+
+test('a purge that finds its journal still pending carries on, and flips to purging at its first delete', async () => {
+  const f = await fixture();
+  await mkdir(path.join(f.target, 'node_modules'));
+  for (let n = 0; n < 3; n++) await Bun.write(path.join(f.target, 'node_modules', `f${n}`), 'x');
+  await f.trash();
+  f.clock.advance(7 * 24 * 60 * 60_000);
+  // Revoked right after the journal landed: pending, nothing deleted.
+  let allowed = true;
+  const first = f.build();
+  const held = quarantinePath(f.row());
+  const remove = f.io.fileSystem.removeTree;
+  f.io.fileSystem.removeTree = async (...args) =>
+    args[0] === held
+      ? await remove(
+          args[0],
+          args[1],
+          async relative => {
+            await args[2]?.(relative);
+            if (f.row().trash?.phase === 'purge-pending') allowed = false;
+          },
+          args[3],
+          args[4],
+        )
+      : await remove(...args);
+  await first.trash!.purge(saying(() => allowed));
+  expect(f.row().trash?.phase).toBe('purge-pending');
+  f.io.fileSystem.removeTree = remove;
+  const seen: string[] = [];
+  f.io.fileSystem.removeTree = async (...args) => {
+    if (args[0] === held)
+      return await remove(
+        args[0],
+        args[1],
+        async relative => {
+          seen.push(f.row().trash?.phase ?? 'none');
+          await args[2]?.(relative);
+        },
+        args[3],
+        args[4],
+      );
+    return await remove(...args);
+  };
+  await f.build().trash!.purge(yes);
+  // The row said pending until the first delete had run, and purging for every later one.
+  expect(seen[0]).toBe('purge-pending');
+  expect(seen.at(-1)).toBe('purging');
+  expect(f.row().removedAt).toBeString();
+});
