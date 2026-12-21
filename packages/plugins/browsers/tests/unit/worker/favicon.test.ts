@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'bun:test';
+import { FAVICON_PROBE } from '../../../daemon/worker/adapters/favicon-probe.ts';
 import {
   FAVICON_MAX_BYTES,
   FAVICON_MAX_EDGE,
   FAVICON_MAX_URL_CHARS,
-  FAVICON_PROBE,
   checkFavicon,
   readingOf,
 } from '../../../daemon/worker/favicon.ts';
