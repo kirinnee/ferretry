@@ -298,6 +298,7 @@ describe('constrained npm account use', () => {
       const w = world(overrides);
       const answer = await w.service.run('f1', run());
       expect(JSON.stringify(answer)).not.toContain(TOKEN);
+      if (answer.status === 'ran') expect(answer.stderr).toContain('Try again if the failure was transient.');
       expect(w.closed()).toBe(1);
       expect(w.audits).toMatchObject([{ outcome: 'failed' }]);
     }

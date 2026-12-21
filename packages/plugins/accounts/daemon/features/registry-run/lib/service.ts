@@ -143,7 +143,9 @@ export class RegistryRunService {
         outcome: outcome.outcome,
         ...(outcome.exitCode === undefined ? {} : { exitCode: outcome.exitCode }),
         stdout: outcome.stdout,
-        stderr: outcome.stderr,
+        stderr: succeeded
+          ? outcome.stderr
+          : `${outcome.stderr}\nThis registry step does not retry network requests. Try again if the failure was transient.\n`,
         truncated: outcome.truncated,
         account: label,
       };

@@ -3255,6 +3255,8 @@ Node runtime as a plain Node match while dropping the fixed npm entry point.
 passes it as Node's own `--require` argument before the pinned npm entry point. Failure to load it stops Node before npm
 runs. It refuses every 300–399 response before npm can follow it, and every credential-phase request outside the exact
 approved HTTPS origin (scheme, host and port), with a clear refusal sentence. Use the final registry address directly.
+The isolated step sets `NPM_CONFIG_FETCH_RETRIES=0`: it fails fast instead of retrying a refused transport request.
+A transient network error also gets one attempt; the failure sentence tells the caller to try again if it was transient.
 
 **Revocation.** The approval is checked again after preparation, after Vault opens its mask source and after program
 lookup, immediately before spawn. A synchronous final check makes a revoke or ferret stop win over an asynchronous

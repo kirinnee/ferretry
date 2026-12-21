@@ -33,7 +33,9 @@ for (const [transport, protocol, defaultPort] of [[http, 'http:', 80], [https, '
     const emit = child.emit;
     child.emit = function(event, ...values) {
       if (event === 'response' && values[0].statusCode >= 300 && values[0].statusCode < 400) {
-        values[0].destroy();
+        // Keep the response alive until the request destroys its socket WITH the refusal. Destroying the response
+        // first closes that socket without the error, leaving npm's fetch promise waiting until its timeout.
+        values[0].on('error', () => {});
         this.destroy(refusal('Registry redirects are refused because the token is approved only for ' + origin + '.'));
         return false;
       }
