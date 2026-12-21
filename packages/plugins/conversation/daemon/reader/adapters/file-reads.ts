@@ -93,7 +93,7 @@ async function prefixCheckpoint(
   if (after === undefined || after.size < stat.size || (after.size === stat.size && stat.mtimeMs !== after.mtimeMs))
     return 'replaced';
   return {
-    value: revisionOf(generation, stat, Bun.hash(bytes).toString(16)),
+    value: revisionOf(generation, stat, Bun.hash(bytes).toString(16), after),
     tail: bytes,
     size: after.size,
   };

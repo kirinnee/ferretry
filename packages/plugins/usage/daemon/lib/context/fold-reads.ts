@@ -97,8 +97,13 @@ export class FoldReads {
       .then(read => {
         if (read.status === 'unreadable') this.forget(ferret);
         if (read.stalled) {
+          // A pause still inside its window keeps the ORIGINAL deadline: a validation-only poll that returns it must
+          // never extend it, or a record completed meanwhile would not be parsed while the tab keeps polling.
+          const prior = this.#stalled.get(ferret);
+          const now = this.deps.nowMs();
+          const at = prior !== undefined && now - prior.at < STALLED_RETRY_MS ? prior.at : now;
           this.#stalled.delete(ferret);
-          this.#stalled.set(ferret, { at: this.deps.nowMs(), note: read.note });
+          this.#stalled.set(ferret, { at, note: read.note });
           if (this.#stalled.size > 2_000) this.#stalled.delete(this.#stalled.keys().next().value as string);
         } else this.#stalled.delete(ferret);
         return { ...read, fold: snapshotFold(read.fold) };
@@ -153,6 +158,14 @@ export class FoldReads {
         this.deps.store.remove?.(ferret);
         fold = emptyFold();
         continue;
+      }
+      // A validation-only answer moves no parsed offset, but it saw the file's newest size and mtime. Keep them: a
+      // later same-size rewrite must be compared with what was OBSERVED, never with the older saved pair.
+      if (probe && fold.offset > 0) {
+        fold.file = read.file;
+        fold.checkpoint = read.checkpoint;
+        fold.size = read.size;
+        await this.deps.store.write(ferret, fold);
       }
       if (fold.accountingOverflow) return paused(fold, capacityNote);
       if (backoff && !restarted) return paused(fold, stalledAt?.note);
