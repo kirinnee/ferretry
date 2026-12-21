@@ -879,6 +879,25 @@ describe('one raiser per wait: planning from what was read', () => {
     should(later.raise).eql([]);
   });
 
+  it('should keep a dismissal, and an open notice, through looks whose ask could not be read, and count only when neither stands', () => {
+    // Act
+    const unread = (notice: 'open' | 'dismissed' | 'none') =>
+      new Map<string, WaitRead>([['f1', { asked: undefined, notice }]]);
+    const dismissed = plan({ f1: [A, '0'] }, unread('dismissed'));
+    const open = plan({ f1: [A, '0'] }, unread('open'));
+    const none = plan({ f1: [A, '0'] }, unread('none'));
+    const noneTwice = plan({ f1: [A, '0', '1'] }, unread('none'));
+
+    // Assert
+    should(dismissed.raise).eql([]);
+    should(dismissed.next).eql({ f1: [A, '0', '0', 'dismissed'] });
+    should(open.raise).eql([]);
+    should(open.next).eql({ f1: [A, '0'] });
+    should(none.raise).eql([]);
+    should(none.next).eql({ f1: [A, '0', '1'] });
+    should(noneTwice.raise.map(each => each.sessionId)).eql(['f1']);
+  });
+
   it('should count a look that read nothing, raise on the second in a row, and start again after a read', () => {
     // Act
     const first = plan({ f1: [A, '0'] });
@@ -1186,8 +1205,21 @@ describe('one wait is one Inbox item (the real Asks, Conversation’s ask beside
   const itemsOn = async (rig: Rig, ferret: string) => (await openOn(rig, ferret)).length;
   /** The watch over the real agenda; `state.fail` makes every read fail, `dialogs` is what the fleet shows, `forget` loses the memory. */
   const watchOver = (rig: Rig) => {
-    const agenda = new AsksWardenAgenda(rig.asks, new NoticeEntries());
-    const state = { dialogs: [] as readonly WatchedDialog[], fail: false };
+    const state0 = { boardDown: false };
+    // A board search that fails (Conversation's ask cannot be read) while every read by key still works.
+    const asks = new Proxy(rig.asks, {
+      get: (target, property) => {
+        if (property === 'find')
+          return async (query: Parameters<AsksApiV2['find']>[0]) => {
+            if (state0.boardDown && query.in !== undefined) throw new Error('the board search is down');
+            return await target.find(query);
+          };
+        const value = Reflect.get(target, property) as unknown;
+        return value instanceof Function ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      },
+    }) as AsksApiV2;
+    const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
+    const state = { dialogs: [] as readonly WatchedDialog[], fail: false, boardDown: false };
     const read = dialogWait(agenda);
     let memory: Record<string, readonly string[]> = {};
     const watch = new WardenDialogWatch({
@@ -1208,7 +1240,14 @@ describe('one wait is one Inbox item (the real Asks, Conversation’s ask beside
     });
     return {
       watch,
-      state,
+      state: Object.assign(state, {
+        get boardDown() {
+          return state0.boardDown;
+        },
+        set boardDown(value: boolean) {
+          state0.boardDown = value;
+        },
+      }),
       setMemory: (next: Record<string, readonly string[]>) => {
         memory = next;
       },
@@ -1314,6 +1353,29 @@ describe('one wait is one Inbox item (the real Asks, Conversation’s ask beside
     await restarted.watch.look(true);
 
     // Assert
+    should(await itemsOn(rig, 'f1')).equal(0);
+  });
+
+  it('should never raise again after raise -> dismiss -> two failed ask reads straight away, nor on the healthy looks after', async () => {
+    // Arrange
+    const rig = wardenAsks();
+    const { watch, state } = watchOver(rig);
+    state.dialogs = [watched('f1')];
+    await watch.look(true);
+    const [notice] = await openOn(rig, 'f1');
+    await rig.store.view('warden').close(notice?.id as never, { reason: 'dismissed' }, { requestId: 'owner-close' });
+
+    // Act: the board search is down for two looks, with no healthy look between the dismissal and them
+    state.boardDown = true;
+    await watch.look(true);
+    await watch.look(true);
+    const during = await itemsOn(rig, 'f1');
+    state.boardDown = false;
+    await watch.look(true);
+    await watch.look(true);
+
+    // Assert
+    should(during).equal(0);
     should(await itemsOn(rig, 'f1')).equal(0);
   });
 
@@ -1508,6 +1570,27 @@ describe('reading a dialog’s wait over the real Asks', () => {
     should(nameOf(await wait(watched('f1')))).equal('none');
   });
 
+  it('should still read the notice by its key when the ask cannot be read', async () => {
+    // Arrange
+    const rig = wardenAsks();
+    const asks = new Proxy(rig.asks, {
+      get: (target, property) =>
+        property === 'find'
+          ? async (query: Parameters<AsksApiV2['find']>[0]) => {
+              if (query.in !== undefined) throw new Error('the board search is down');
+              return await target.find(query);
+            }
+          : (Reflect.get(target, property) as unknown) instanceof Function
+            ? (Reflect.get(target, property) as (...args: unknown[]) => unknown).bind(target)
+            : Reflect.get(target, property),
+    }) as AsksApiV2;
+    const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
+    await agendaDialogNotices(agenda).raise(dialogNotice(watched('f1')));
+
+    // Assert
+    should(await dialogWait(agenda)(watched('f1'))).eql({ asked: undefined, notice: 'open' });
+  });
+
   it('should read an owner’s dismissal and an open ask as two facts', async () => {
     // Arrange
     const rig = wardenAsks();
@@ -1584,7 +1667,8 @@ describe('reading a dialog’s wait over the real Asks', () => {
     await agendaDialogNotices(agenda).clear('f2', notice.ref);
 
     // Assert
-    await should(dialogWait(blind)(watched('f1'))).be.rejectedWith('an open ask could not be read back');
+    await should(blind.conversationAskOpen('f1', 'dialog', A)).be.rejectedWith('an open ask could not be read back');
+    should((await dialogWait(blind)(watched('f1'))).asked).equal(undefined);
     await should(blind.noticeStanding('f2', notice.ref)).be.rejectedWith('a notice could not be read back');
     await agendaDialogNotices(agenda).raise(dialogNotice(watched('f4')));
     await should(blind.openDialogNotices()).be.rejectedWith('an open notice could not be read back');

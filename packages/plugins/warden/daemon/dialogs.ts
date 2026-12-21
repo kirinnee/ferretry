@@ -83,17 +83,18 @@ export function agendaDialogNotices(agenda: Pick<AsksWardenAgenda, 'noticeOutcom
 }
 
 /**
- * What one dialog's wait reads as over Asks: whether Conversation's ask for THIS dialog is open (the card Conversation draws for a
- * `permission` prompt is `permission`, every other screen is a `dialog`) AND the state of the Warden's own notice for it, as two facts: an
- * owner's dismissal is reported even while the ask is open, so it is remembered. It THROWS when Asks cannot be read, which the watch takes
- * as "unknown", never as an answer.
+ * What one dialog's wait reads as over Asks, as two facts read APART: the state of the Warden's own notice for it (by its key, which
+ * still answers when the board search does not), and whether Conversation's ask for THIS dialog is open (the card Conversation draws for a
+ * `permission` prompt is `permission`, every other screen is a `dialog`). A failed ask read leaves `asked` undefined and cannot hide an
+ * owner's dismissal. It THROWS only when the notice cannot be read, which the watch takes as "unknown", never as an answer.
  */
 export function dialogWait(
   agenda: Pick<AsksWardenAgenda, 'conversationAskOpen' | 'noticeStanding'>,
 ): (watched: WatchedDialog) => Promise<WaitRead> {
   return async watched => {
+    const notice = await agenda.noticeStanding(watched.sessionId, dialogNoticeRef(watched.dialog.id));
     const kind = watched.dialog.kind === 'permission' ? 'permission' : 'dialog';
-    const asked = await agenda.conversationAskOpen(watched.sessionId, kind, watched.dialog.id);
-    return { asked, notice: await agenda.noticeStanding(watched.sessionId, dialogNoticeRef(watched.dialog.id)) };
+    const asked = await agenda.conversationAskOpen(watched.sessionId, kind, watched.dialog.id).catch(() => undefined);
+    return { asked, notice };
   };
 }

@@ -184,11 +184,12 @@ const DISMISSED = 'dismissed';
 const hasCard = (entry: readonly string[]): boolean => entry[2] !== NO_CARD;
 
 /**
- * What one look READ of a dialog's wait, two independent facts: whether Conversation's ask for THIS dialog is open (`asked`), and what
- * the Warden's own notice for it is: `open`, `dismissed` (closed by the owner), or `none` (never raised, or closed by the Warden itself).
+ * What one look READ of a dialog's wait, two independent facts: what the Warden's own notice for it is (`notice`: `open`, `dismissed` by
+ * the owner, or `none`: never raised, or closed by the Warden itself), and whether Conversation's ask for THIS dialog is open (`asked`;
+ * `undefined`: that read failed). The notice is read by its own key, so a failed ask read cannot hide an owner's dismissal.
  */
 export interface WaitRead {
-  readonly asked: boolean;
+  readonly asked: boolean | undefined;
   readonly notice: 'open' | 'dismissed' | 'none';
 }
 
@@ -262,9 +263,10 @@ export function planDialogNotices(input: {
     const dismissed = entry?.[3] === DISMISSED || (read?.notice === 'dismissed' && entry !== undefined);
     if (read?.asked === true) resolve.push({ sessionId, dialogId: dialog.id });
     if (dismissed) next[sessionId] = [dialog.id, '0', '0', DISMISSED];
-    else if (read?.asked === true || read?.notice === 'open') next[sessionId] = [dialog.id, '0'];
-    else if (read === undefined) {
-      // Nothing was read: one look changes nothing, the second in a row (or a first with nothing remembered) never leaves the wait silent.
+    else if (read?.asked === true || read?.notice === 'open')
+      next[sessionId] = [dialog.id, '0']; // an item stands, whoever's
+    else if (read === undefined || read.asked === undefined) {
+      // The ask could not be read (and no notice of ours stands): one look changes nothing, the second in a row (or a first with nothing remembered) never leaves the wait silent.
       const unreadable = entry === undefined ? UNREADABLE_LOOKS : Number(entry[2] ?? '0') + 1;
       if (unreadable >= UNREADABLE_LOOKS) raise.push(watched);
       else next[sessionId] = [dialog.id, '0', String(unreadable)];
