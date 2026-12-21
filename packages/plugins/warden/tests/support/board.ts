@@ -2,7 +2,7 @@
 import { type Task, workLaneOfTask } from '@ferretry/plugin-board/contract';
 import type { Instant } from '@ferretry/std';
 
-const PROJECT = '11111111-1111-4111-8111-111111111111';
+export const PROJECT = '11111111-1111-4111-8111-111111111111';
 const NOW = '2026-07-31T12:00:00.000Z' as Instant;
 
 const ferret = (id: string) => ({ kind: 'ferret' as const, name: id, ferret: id });
