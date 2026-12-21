@@ -692,3 +692,33 @@ describe('every block is said once, as soon as it is final (review 4015, round 1
     expect(looked.lines).toEqual([]);
   });
 });
+
+describe('barge-in memory (review 4015, round 2)', () => {
+  test('a cut stays in force when the old block closes in the update that carries the next message: the cut block is never said', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    expect(reader.observe([person('u0'), ask, ferret('<voice>Part one.</voice>')], LIVE).lines).toEqual([
+      { id: 'a1#0', text: 'Part one.', kind: 'first' },
+    ]);
+    // The person talks over the voice: the rest of this turn is never said.
+    reader.cut();
+    const closed = ferret('<voice>Part one.</voice>\n\n<voice>The block the person cut off.</voice>');
+    const looked = reader.observe([person('u0'), ask, closed, person('u2')], LIVE);
+    expect(looked.lines).toEqual([]);
+    // The next turn starts clean: its own blocks are said.
+    const next = reader.observe(
+      [person('u0'), ask, closed, person('u2'), ferret('<voice>A new answer.</voice>', 'a2')],
+      LIVE,
+    );
+    expect(next.lines).toEqual([{ id: 'a2#0', text: 'A new answer.', kind: 'first' }]);
+  });
+
+  test('an unclosed finished reply seen in a cached copy is not said again when an identical authoritative copy arrives', () => {
+    const reader = createLiveReader();
+    const rows = [person('u0'), person('u1'), { ...ferret('<voice>Done, but never closed.'), landed: true as const }];
+    expect(reader.observe(rows, { live: false, visible: true }).lines).toEqual([]);
+    expect(reader.observe(rows, LIVE).lines).toEqual([]);
+    expect(reader.observe(rows, { ...LIVE, ended: true }).lines).toEqual([]);
+  });
+});

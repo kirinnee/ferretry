@@ -905,3 +905,38 @@ describe('Speak progress off never takes a closed block out of the real machine 
     expect(r.said.map(line => line.text)).toEqual(['Opener here.', 'The answer, never closed.']);
   });
 });
+
+describe('barge-in memory and the cache (review 4015, round 2)', () => {
+  const ask = person('u1');
+
+  test('the person cutting in: the block that closes in the update carrying his next message is never said', async () => {
+    const r = rig({ speakProgress: true });
+    mounted = await mount(r.tree(START));
+    await mounted.render(
+      r.tree({ rows: [person('u0'), ask, ferret('<voice>Part one.</voice>')], turn: 'working', at: 1_000 }),
+    );
+    expect(r.said.map(line => line.text)).toEqual(['Part one.']);
+    await interact(() => r.cut());
+    const closed = ferret('<voice>Part one.</voice>\n\n<voice>The block he cut off.</voice>');
+    await mounted.render(r.tree({ rows: [person('u0'), ask, closed, person('u2')], turn: 'working', at: 1_000 }));
+    expect(r.said.map(line => line.text)).toEqual(['Part one.']);
+    // His next turn is clean: its own block is said.
+    await mounted.render(
+      r.tree({
+        rows: [person('u0'), ask, closed, person('u2'), ferret('<voice>A new answer.</voice>', 'a2')],
+        turn: 'working',
+        at: 1_000,
+      }),
+    );
+    expect(r.said.map(line => line.text)).toEqual(['Part one.', 'A new answer.']);
+  });
+
+  test('an unclosed finished reply in the cached copy is not said when the identical authoritative copy arrives', async () => {
+    const r = rig({ speakProgress: true });
+    const rows = [person('u0'), ask, ferret('<voice>Done, but never closed.')];
+    mounted = await mount(r.tree({ rows, turn: 'your-turn', at: 10_000, live: false }));
+    await mounted.render(r.tree({ rows, turn: 'your-turn', at: 10_000, live: true }));
+    await settle();
+    expect(r.said).toEqual([]);
+  });
+});

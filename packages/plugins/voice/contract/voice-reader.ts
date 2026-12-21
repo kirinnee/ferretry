@@ -179,6 +179,9 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
       let newTurn = false;
       // Where the turn the reader was following began: what closed since is the turn before's, when the person's next message came with it.
       const before = turnKey === undefined || turnKey === key ? -1 : held.findIndex(row => row.id === turnKey);
+      // The person cut in on the turn this look finds the end of: what closed of it since is never said, even in the look that carries
+      // his next message (which starts the next turn clean).
+      const cutBefore = cutTurn;
       // A new turn is noticed on the daemon's word: a copy it has not confirmed waits, so what closed before it is still this turn's.
       if (key !== turnKey && (first || live)) {
         newTurn = !first && turnKey !== undefined;
@@ -210,7 +213,7 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
         // A row from before the person's last message is an earlier turn's: only what closed since the turn this reader was following
         // (in the same look as the person's next message) is its last words, and is said; anything older is never said now.
         const carried = index < lastPerson;
-        if (carried && (before < 0 || index <= before)) return;
+        if (carried && (before < 0 || index <= before || cutBefore)) return;
         lines.slice(from).forEach((text, offset) => {
           const id = lineId(followed, from + offset);
           // A line the end-of-turn reading already took (or the voice already has) is never offered again.
