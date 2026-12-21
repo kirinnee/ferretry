@@ -64,7 +64,7 @@ const record = (type: 'user' | 'assistant', n: number) => ({
 const owner = { type: 'session-owner', ...A, sessionId: SOURCE };
 
 /** The real harness over a real temp home, a conversation on login A in the shared pool, and the typed keys it was given. */
-async function harnessRig() {
+async function harnessRig(physical: string = FOLDER) {
   const fixture = await mkdtemp(join(tmpdir(), 'claude-account-move-send-'));
   const fyHome = join(fixture, 'fy-home');
   await mkdir(join(fyHome, 'state/claude-code/agent-homes'), { recursive: true });
@@ -126,7 +126,7 @@ async function harnessRig() {
       ...more,
     }) as unknown as LaunchSpec;
   await harness.prepareHome(spec());
-  const dir = join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER));
+  const dir = join(fyHome, 'state/claude-code/history-pool/projects', spelled(physical));
   await mkdir(dir, { recursive: true });
   const file = (id: string) => join(dir, `${id}.jsonl`);
   const records = [owner, record('user', 1), record('assistant', 1), owner, record('user', 2), record('assistant', 2)];
@@ -219,65 +219,79 @@ const settle = async (): Promise<void> => {
   for (let round = 0; round < 25; round += 1) await Bun.sleep(0);
 };
 
+/**
+ * `physical` is the folder Claude keyed the conversation by: the ferret's own folder, unless that is a link (`/work/app` to
+ * `/real/app`), when Claude spells the REAL path while Ferretry records the logical one.
+ */
+async function sendAfterMove(physical: string): Promise<void> {
+  const rig = await harnessRig(physical);
+  try {
+    // The ferret ran on the source: its transcript was read there a moment ago (the binding is remembered for 2 s).
+    await writeFile(
+      join(rig.spec().home as unknown as string, 'conversation.json'),
+      JSON.stringify({ format: 1, id: SOURCE, cwd: FOLDER }),
+    );
+    // (A linked folder's first launch recorded the logical spelling only, so its source was never read by Ferretry before the move.)
+    if (physical === FOLDER)
+      expect((await rig.harness.transcript.read(MOVER)).map(entry => entry.id)).toContain('user1');
+    // The move:the relaunch resumes a COPY owned by the target login.
+    const started = await rig.harness.resume(rig.spec({ account: B }), rig.runner, { names: [] } as never, SOURCE);
+    expect(started.ok && started.value.harnessConversation).toBe(NEW_ID);
+    expect(rig.resumed()).toBe(NEW_ID);
+
+    const ferrets = new MovedFerrets(rig);
+    ferrets.add({ id: MOVER, state: 'idle' });
+    ferrets.add({ id: SENDER, state: 'idle' });
+    const state = memoryStatePort(CONVERSATION_STATE);
+    const implementation = {
+      ...conversationDaemon,
+      build: (ctx: Parameters<NonNullable<typeof conversationDaemon.build>>[0]) => {
+        const build = conversationDaemon.build;
+        if (build === undefined) throw new Error('the conversation daemon half has no build');
+        return build({ ...ctx, kernel: { ...ctx.kernel, state } });
+      },
+    } as typeof conversationDaemon;
+    const clock = fixedClock(START);
+    const host = await testHost({
+      plugins: [mailboxDaemon, implementation, wardenStandIn],
+      fakes: { ferrets, asks: new StubAsksV2() },
+      clock,
+    });
+    await settle();
+    const text = 'Please confirm the move landed and tell me which login you are on.';
+    // A blocker goes at once, through the mailbox's first look.
+    const sent = await host
+      .provided(ConversationPort)
+      .send(MOVER, { kind: 'ferret', ferret: SENDER }, { message: text, sendId: 's-moved', label: 'blocker' });
+
+    // Typed into the pane ONCE, the transcript read found it in the COPY on that first look, and the send is delivered.
+    expect(ferrets.delivered).toHaveLength(1);
+    expect(rig.typed.filter(keys => keys.includes('Please confirm the move landed'))).toHaveLength(1);
+    expect(sent).toMatchObject({ ok: true });
+    // The mailbox's own look settles the send as DELIVERED on its first attempt, with no second typing.
+    // The look reads the transcript from disk, so each virtual step also waits a real moment for it to finish.
+    const ledger = new StateSendLedger(state, { now: () => START as Instant });
+    const rowOf = async () => (await ledger.list(parseSessionId(MOVER))).find(entry => entry.sendId === 's-moved');
+    for (let spent = 0; spent < 5 * 60_000 && (await rowOf())?.fate !== 'delivered'; spent += 10_000) {
+      await clock.advance(10_000);
+      await settle();
+      await Bun.sleep(20);
+    }
+    const row = await rowOf();
+    expect(row).toMatchObject({ fate: 'delivered' });
+    expect(ferrets.delivered).toHaveLength(1);
+    await host.stop();
+  } finally {
+    await rig.remove();
+  }
+}
+
 describe('a send to a ferret just moved onto another Claude login, through the real mailbox', () => {
   test('the first send is typed once, found in the copy on attempt 1 and delivered: nothing is typed again', async () => {
-    const rig = await harnessRig();
-    try {
-      // The ferret ran on the source: its transcript was read there a moment ago (the binding is remembered for 2 s).
-      await writeFile(
-        join(rig.spec().home as unknown as string, 'conversation.json'),
-        JSON.stringify({ format: 1, id: SOURCE, cwd: FOLDER }),
-      );
-      expect((await rig.harness.transcript.read(MOVER)).map(entry => entry.id)).toContain('user1');
-      // The move: the relaunch resumes a COPY owned by the target login.
-      const started = await rig.harness.resume(rig.spec({ account: B }), rig.runner, { names: [] } as never, SOURCE);
-      expect(started.ok && started.value.harnessConversation).toBe(NEW_ID);
-      expect(rig.resumed()).toBe(NEW_ID);
+    await sendAfterMove(FOLDER);
+  });
 
-      const ferrets = new MovedFerrets(rig);
-      ferrets.add({ id: MOVER, state: 'idle' });
-      ferrets.add({ id: SENDER, state: 'idle' });
-      const state = memoryStatePort(CONVERSATION_STATE);
-      const implementation = {
-        ...conversationDaemon,
-        build: (ctx: Parameters<NonNullable<typeof conversationDaemon.build>>[0]) => {
-          const build = conversationDaemon.build;
-          if (build === undefined) throw new Error('the conversation daemon half has no build');
-          return build({ ...ctx, kernel: { ...ctx.kernel, state } });
-        },
-      } as typeof conversationDaemon;
-      const clock = fixedClock(START);
-      const host = await testHost({
-        plugins: [mailboxDaemon, implementation, wardenStandIn],
-        fakes: { ferrets, asks: new StubAsksV2() },
-        clock,
-      });
-      await settle();
-      const text = 'Please confirm the move landed and tell me which login you are on.';
-      // A blocker goes at once, through the mailbox's first look.
-      const sent = await host
-        .provided(ConversationPort)
-        .send(MOVER, { kind: 'ferret', ferret: SENDER }, { message: text, sendId: 's-moved', label: 'blocker' });
-
-      // Typed into the pane ONCE, the transcript read found it in the COPY on that first look, and the send is delivered.
-      expect(ferrets.delivered).toHaveLength(1);
-      expect(rig.typed.filter(keys => keys.includes('Please confirm the move landed'))).toHaveLength(1);
-      expect(sent).toMatchObject({ ok: true });
-      // The mailbox's own look settles the send as DELIVERED on its first attempt, with no second typing.
-      // The look reads the transcript from disk, so each virtual step also waits a real moment for it to finish.
-      const ledger = new StateSendLedger(state, { now: () => START as Instant });
-      const rowOf = async () => (await ledger.list(parseSessionId(MOVER))).find(entry => entry.sendId === 's-moved');
-      for (let spent = 0; spent < 5 * 60_000 && (await rowOf())?.fate !== 'delivered'; spent += 10_000) {
-        await clock.advance(10_000);
-        await settle();
-        await Bun.sleep(20);
-      }
-      const row = await rowOf();
-      expect(row).toMatchObject({ fate: 'delivered' });
-      expect(ferrets.delivered).toHaveLength(1);
-      await host.stop();
-    } finally {
-      await rig.remove();
-    }
+  test('the same when Claude kept the conversation under the PHYSICAL folder spelling of a linked folder', async () => {
+    await sendAfterMove('/real/app');
   });
 });

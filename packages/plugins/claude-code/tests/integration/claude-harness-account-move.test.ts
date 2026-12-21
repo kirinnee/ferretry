@@ -253,6 +253,21 @@ describe('moving a Claude ferret onto another Claude login', () => {
     );
   });
 
+  test('a launch record written before this change (a runtime, no login) is the same login on a relaunch of that runtime', async () => {
+    await seed(owned);
+    const harness = build(new MemoryStateFolder().port([CLAUDE_CODE_LAUNCH_SETTINGS]));
+    // The earlier launch recorded the runtime only; now the runtime also names a login whose account file cannot be read.
+    await harness.resume(spec({ runtime: 'work', account: A }), runner(), { names: [] } as never, SOURCE);
+    const again = await harness.resume(
+      spec({ runtime: 'work', login: 'main' }),
+      runner(),
+      { names: [] } as never,
+      SOURCE,
+    );
+    expect(again.ok && again.value.harnessConversation).toBe(SOURCE);
+    expect(resumedId()).toBe(SOURCE);
+  });
+
   test('a second resume of the copy changes nothing, and the transcript read follows the copy', async () => {
     await seed(owned);
     const harness = build();
@@ -317,6 +332,12 @@ describe('moving a Claude ferret onto another Claude login', () => {
     const copy = await recordsOf(join(physical, `${NEW_ID}.jsonl`));
     expect(copy.filter(record => record.type === 'session-owner')).toEqual([owner(B, NEW_ID), owner(B, NEW_ID)]);
     expect(await readFile(join(physical, `${SOURCE}.jsonl`))).toEqual(before);
+    // Ferretry's own reader (the mailbox's proof of a send) reads the SAME file Claude resumes, not only the logical spelling.
+    expect((await harness.transcript.read('mover' as FerretId)).map(entry => entry.id)).toContain('user2');
+    // A later restart on the same account resumes the copy as it is, and the reader still follows it.
+    const again = await harness.resume(spec({ account: B }), runner(), { names: [] } as never, NEW_ID);
+    expect(again.ok && again.value.harnessConversation).toBe(NEW_ID);
+    expect((await harness.transcript.read('mover' as FerretId)).map(entry => entry.id)).toContain('user2');
     // A conversation found under neither spelling is said, not skipped: Claude would stop at its screen or find nothing.
     launched.command = undefined;
     await expect(
