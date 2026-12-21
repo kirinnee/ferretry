@@ -321,9 +321,35 @@ describe('an incomplete read is unknown', () => {
     expect(why(await ask(github))).toContain(`more than ${MAX_CI_CHECKS} checks`);
   });
 
+  test("the runs screen reads the LATEST run of each check (GitHub's default), never a superseded failure (r16 #4)", async () => {
+    const asked: string[] = [];
+    const failed = ghCheck({ id: 1, name: 'ext', conclusion: 'failure', start: 0, end: 60_000 });
+    const passed = ghCheck({ id: 2, name: 'ext', start: 120_000, end: 180_000 });
+    const github = {
+      get: async ({ path }: { path: string }) => {
+        asked.push(path);
+        if (path.startsWith(`${BASE}/actions/runs?`))
+          return ok({ body: { total_count: 0, workflow_runs: [] }, fromCache: false });
+        // GitHub's default answers the latest run per name; filter=all answers both.
+        const all = path.includes('filter=all');
+        return ok({
+          body: { total_count: all ? 2 : 1, check_runs: all ? [failed, passed] : [passed] },
+          fromCache: false,
+        });
+      },
+    } as unknown as Pick<GithubClient, 'get'>;
+    const scope = { project: PROJECT, account: FAKE_ACCOUNT, repo: { owner: 'octo', name: 'hello' } } as never;
+
+    const runs = await new CiReader(github, () => NOW_MS).runs(scope, SHA);
+
+    expect(runs.ok && runs.value.map(run => run.id)).toEqual([2]);
+    expect(asked.some(path => path.includes('check-runs?filter=all'))).toBe(false);
+  });
+
   test('the runs screen reader stays lenient: the same bodies are an empty list, not an error', async () => {
     const bodies = new Map<string, unknown>([
       [`${BASE}/actions/runs?head_sha=${SHA}&per_page=30`, {}],
+      [`${BASE}/commits/${SHA}/check-runs?per_page=100`, {}],
       [`${BASE}/commits/${SHA}/check-runs?filter=all&per_page=100`, {}],
     ]);
     const github = {

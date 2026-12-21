@@ -114,19 +114,30 @@ export class WardenCiWaits {
   constructor(private readonly ports: CiWaitsPorts) {}
 
   /**
-   * Whether `check` still fails widely: on enough of the pull requests that failed it, each still on the board's open cards and
-   * read again. One that left the board, went green or did not answer no longer counts.
+   * The pull requests on which `check` still fails widely, or `undefined` when it no longer does: each must still be on the
+   * board's open cards, still merge into `base` and still fail it, read again. One that left the board, was retargeted, went
+   * green or did not answer no longer counts.
    */
-  private async stillWidely(entries: readonly Failing[], check: string): Promise<boolean> {
+  private async stillWidely(
+    entries: readonly Failing[],
+    check: string,
+    base: string,
+  ): Promise<readonly CiPull[] | undefined> {
     const board = await this.ports.pulls();
-    if (board === undefined) return false;
+    if (board === undefined) return undefined;
     const fresh: ReadonlySet<string>[] = [];
+    const kept: CiPull[] = [];
     for (const { pull } of entries.filter(entry => entry.names.has(check))) {
-      if (!board.pulls.some(each => repoOf(each) === repoOf(pull) && each.number === pull.number)) continue;
-      const again = await this.ports.ciRuns(pull, { pr: pull.number });
-      if (again.kind === 'read') fresh.push(failedNames(again.checks));
+      // Still on the board's open cards, still merging into THIS base (the board's and GitHub's own word), still failing it.
+      const now = board.pulls.find(each => repoOf(each) === repoOf(pull) && each.number === pull.number);
+      if (now === undefined || now.base !== base) continue;
+      const again = await this.ports.ciRuns(now, { pr: now.number });
+      if (again.kind !== 'read' || (again.pull?.base !== undefined && again.pull.base !== base)) continue;
+      const names = failedNames(again.checks);
+      fresh.push(names);
+      if (names.has(check)) kept.push(now);
     }
-    return widelyFailing(fresh).includes(check);
+    return widelyFailing(fresh).includes(check) ? kept : undefined;
   }
 
   /**
@@ -282,8 +293,10 @@ export class WardenCiWaits {
           usualMin: minutes(wait.usualMs),
         },
       },
-      // Still the same head, the check still running, the pull request still open.
-      still: async () => {
+      // Still the same head, the check still running, its holder still running, the pull request still open.
+      still: async fleet => {
+        const holder = fleet.find(session => session.config.id === pull.holder);
+        if (holder === undefined || isTerminalStatus(holder.state.status)) return false;
         const again = await this.ports.ciRuns(pull, { pr: pull.number });
         return (
           again.kind === 'read' &&
@@ -374,10 +387,19 @@ export class WardenCiWaits {
       sessionId,
       episode: ciEpisode(key),
       cause: { kind: 'ci_wait', why: { code: 'base_broken', check, repo: repoOf(pull), base, since } },
-      // Still failing that check on enough of the pull requests the board links now (read again), and on the same base head.
-      still: async () =>
-        (await this.stillWidely(entries, check)) &&
-        failsOnBase(await this.ports.ciRuns(pull, { branch: base }), check, sha),
+      // Still failing that check on enough of the pull requests the board links now (read again), whose top lead is still the one
+      // this report goes to, and on the same base head.
+      still: async fleet => {
+        const kept = await this.stillWidely(entries, check, base);
+        if (kept === undefined) return false;
+        const fresh = new Map(fleet.map(session => [session.config.id, session]));
+        const nowTop = kept.flatMap(each => topLeadOf(each.holder, fresh)?.top ?? []).sort()[0];
+        return (
+          nowTop === top &&
+          leadOf(sessionId, fresh) === top &&
+          failsOnBase(await this.ports.ciRuns(pull, { branch: base }), check, sha)
+        );
+      },
     });
     if (sent === 'sent') this.ports.journal.record('fleet.warden_ci_told', facts);
     return sent;

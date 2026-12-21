@@ -453,3 +453,70 @@ describe('a lead report about a run, a base or a holder that changed during the 
     should(m.mailbox.count(ciEpisode(CONFLICT))).equal(0);
   });
 });
+
+describe('the last re-read also checks the base, the recipient and the holder (r16)', () => {
+  const failed = (sha: string, base?: string): CiRunsRead => ({
+    kind: 'read',
+    sha,
+    checks: [check('unit', 'failed')],
+    ...(base === undefined ? {} : { pull: { mergeState: 'clean' as const, base, seen: true } }),
+  });
+  const BASE_SHA = 'b'.repeat(40);
+
+  it('should not report a base broken after its failing pull requests were retargeted to another base during the look', async () => {
+    const m = machine();
+    m.state.pulls = [7, 8, 9].map(id => pull(id));
+    m.state.reads = { 'pr:7': failed(SHA), 'pr:8': failed(SHA), 'pr:9': failed(SHA), 'branch:main': failed(BASE_SHA) };
+    m.state.duringLook = () => {
+      m.state.pulls = [7, 8, 9].map(id => ({ ...pull(id), base: 'release/2' }));
+      m.state.reads = {
+        'pr:7': failed(SHA, 'release/2'),
+        'pr:8': failed(SHA, 'release/2'),
+        'pr:9': failed(SHA, 'release/2'),
+        'branch:main': failed(BASE_SHA),
+      };
+    };
+
+    await m.look();
+
+    should(m.mailbox.count(ciEpisode(`base|o/r|main|${BASE_SHA}|unit`))).equal(0);
+  });
+
+  it('should tell the top lead of the pull requests that still fail, never one whose only pull request left the board', async () => {
+    const m = machine();
+    m.state.fleet = [view('a-lead'), view('z-lead'), view('a-worker', 'a-lead'), view('z-worker', 'z-lead')];
+    m.state.pulls = [pull(6, 'a-worker'), pull(7, 'z-worker'), pull(8, 'z-worker'), pull(9, 'z-worker')];
+    m.state.reads = {
+      'pr:6': failed(SHA),
+      'pr:7': failed(SHA),
+      'pr:8': failed(SHA),
+      'pr:9': failed(SHA),
+      'branch:main': failed(BASE_SHA),
+    };
+    m.state.duringLook = () => {
+      m.state.pulls = [pull(7, 'z-worker'), pull(8, 'z-worker'), pull(9, 'z-worker')];
+    };
+
+    await m.look();
+    await m.look();
+
+    should(m.mailbox.committed.map(each => each.ferret)).eql(['z-lead']);
+  });
+
+  it('should not report a hung check after its holder stopped during the look', async () => {
+    const m = machine();
+    m.state.ciMemory = encodeCiMemory({ history: { 'h|o/r|integration': samples(10 * MIN) }, told: [] });
+    m.state.reads = {
+      'pr:7': {
+        kind: 'read',
+        sha: SHA,
+        checks: [check('integration', 'running', { start: clock(0).start, live: true }), clock(25 * MIN)],
+      },
+    };
+    m.state.duringLook = () => m.stop('worker');
+
+    await m.look();
+
+    should(m.mailbox.count(ciEpisode(HUNG_KEY))).equal(0);
+  });
+});
