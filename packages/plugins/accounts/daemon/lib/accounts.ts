@@ -1001,6 +1001,11 @@ export class AccountDirectory {
   ): Promise<SignInSummary> {
     return await this.transact(draft => {
       const account = this.accountIn(draft, accountId);
+      if (account.kind === 'ssh-key')
+        throw new LoginEntryError(
+          'invalid_change',
+          'An SSH key account has servers, not website sign-ins or automatic sign-in rules.',
+        );
       if (Object.keys(draft.signIns).length >= MAX_SIGN_INS)
         throw new SecretStoreError('full', `this daemon already keeps ${String(MAX_SIGN_INS)} sign-ins`);
       if (signInsOf(draft.signIns, account.key).length >= MAX_SIGN_INS_PER_ACCOUNT)
@@ -1037,6 +1042,11 @@ export class AccountDirectory {
       const current = this.signInIn(draft, id);
       const handle = handlesByKey(draft.accounts).get(current.account) as AccountId;
       const account = draft.accounts[handle] as AccountRecord;
+      if (account.kind === 'ssh-key')
+        throw new LoginEntryError(
+          'invalid_change',
+          'An SSH key account has servers, not website sign-ins or automatic sign-in rules.',
+        );
       const place = change.place ?? current.place;
       if (change.place !== undefined) assertPlaceFree(draft, account, place, id, handle);
       let next: SignInRecord = withRecipe(current, change.recipe, draft.at);

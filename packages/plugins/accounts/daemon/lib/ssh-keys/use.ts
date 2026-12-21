@@ -107,7 +107,7 @@ export class SshUse {
         kind: 'refused',
         message: `ssh to ${target} uses a Ferretry key, which does not allow ${forbidden}. Use plain \`ssh ${target} <command>\`.`,
       };
-    if (chosen.switch !== 'auto') {
+    {
       const verdict = await this.deps.grants.need({ ferret, account: account.id, server: server.id, target });
       if (verdict.kind === 'unavailable') return { kind: 'refused', message: verdict.message };
       if (verdict.kind === 'asked')
