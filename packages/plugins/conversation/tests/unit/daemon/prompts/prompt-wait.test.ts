@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  PROMPT_WHY,
   promptEntry,
   promptSubject,
   promptWait,
@@ -90,15 +91,26 @@ describe('what one look at a pane means for the card', () => {
 });
 
 describe('the card’s subject and the entry it is kept under on the Agenda', () => {
-  test('the subject is v4’s generic words by kind; the prompt’s own words are the context, not the subject', () => {
-    expect(promptSubject('f1', { kind: 'permission', prompt: 'a' })).toBe('f1 needs a permission answer');
-    expect(promptSubject('f1', { kind: 'dialog', prompt: 'a' })).toBe('f1 needs an answer to a dialog');
-    expect(promptSubject('f1', { kind: 'prompt', prompt: 'a' })).toBe('f1 needs an answer');
+  test('the subject is the ferret’s NAME and what it waits on, one short line; the prompt’s own words are the context', () => {
+    expect(promptSubject('zelda', { kind: 'permission', prompt: 'a' })).toBe('zelda is waiting on a permission prompt');
+    expect(promptSubject('zelda', { kind: 'dialog', prompt: 'a' })).toBe('zelda is waiting on a dialog');
+    expect(promptSubject('zelda', { kind: 'prompt', prompt: 'a' })).toBe('zelda is waiting on a prompt');
+  });
+
+  test('with no name to read the subject says "A ferret", never an id', () => {
+    expect(promptSubject(undefined, { kind: 'dialog', prompt: 'a' })).toBe('A ferret is waiting on a dialog');
+    expect(promptSubject('  ', { kind: 'dialog', prompt: 'a' })).toBe('A ferret is waiting on a dialog');
+  });
+
+  test('the why is one sentence of what to do and repeats neither the name nor the subject', () => {
+    expect(PROMPT_WHY).toBe('Answer it in its console; this closes by itself when the wait ends.');
+    expect(PROMPT_WHY).not.toContain('waiting');
+    expect(PROMPT_WHY.match(/[.;]/gu)).toHaveLength(2);
   });
 
   test('the entry is the same for the same prompt, occurrence and ferret, and another for any other', () => {
     const ref = { kind: 'permission', prompt: permission.id } as const;
-    expect(promptEntry('lead', ref, 1)).toMatch(/^p:[0-9a-f]{40}$/u);
+    expect(promptEntry('lead', ref, 1)).toMatch(/^p:permission:[0-9a-f]{40}$/u);
     expect(promptEntry('lead', ref, 1)).toBe(promptEntry('lead', ref, 1));
     expect(promptEntry('lead', ref, 2)).not.toBe(promptEntry('lead', ref, 1));
     expect(promptEntry('other', ref, 1)).not.toBe(promptEntry('lead', ref, 1));

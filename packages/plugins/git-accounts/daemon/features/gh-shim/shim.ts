@@ -7,7 +7,7 @@
  * The folder is `0700` and the
  * file `0755`: the same user (the ferret) runs it, nobody else can write it.
  */
-import type { RunFolder } from '../ssh-keys/agents.ts';
+import type { RunFolder } from '@ferretry/plugin-accounts/contract';
 import type { BoundProgram } from '@ferretry/kernel/contract';
 import { LaunchRefusal } from '@ferretry/core-ferrets/contract';
 

@@ -45,6 +45,8 @@ import { AutomaticCodesPanel } from '../two-factor/automatic-codes.tsx';
 import { type AccountOps, INPUT, Refusal, SelectField, Tabs, useSubmitAction } from './accounts-parts.tsx';
 import { AccountLivesIn } from './account-lives-in.tsx';
 import { AccountSwitchPanel } from './account-switch.tsx';
+import { AccountKeepPanel } from './account-keep-panel.tsx';
+import { AccountKindPanel } from './account-kind-panel.tsx';
 import { AccountRulesRevoke } from './account-rules.tsx';
 import { MethodFields } from './method-fields.tsx';
 import type { RulesBinding } from './use-sign-in-rules.ts';
@@ -212,7 +214,15 @@ function DetailsTab({ account, signIns, ops, busy, error, onClosed, rules, clien
           )}
         </div>
       </form>
-      <AccountSwitchPanel account={account.id} client={client} />
+      <AccountKindPanel account={account} busy={busy} ops={ops} />
+      <AccountKeepPanel account={account} busy={busy} ops={ops} />
+      {account.archived === true ? (
+        <p className="m-0 text-ui text-muted" data-accounts-archived-note="">
+          Archived: ferrets cannot see or use this account. Unarchive it to set what ferrets may do.
+        </p>
+      ) : (
+        <AccountSwitchPanel account={account.id} client={client} />
+      )}
       <AccountLivesIn account={account} client={client} signIns={signIns} />
       {rules === undefined ? null : <AccountRulesRevoke account={account} rules={rules} />}
     </div>

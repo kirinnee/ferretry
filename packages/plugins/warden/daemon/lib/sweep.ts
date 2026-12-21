@@ -254,6 +254,7 @@ import {
   unstickActs,
 } from './inbox-stuck.ts';
 import type { StuckInboxNotice } from './inbox-stuck-list.ts';
+import type { WardenInboxFix } from './inbox-fix.ts';
 import type { WardenReviveService } from './revive-service.ts';
 import { resolveReviveWatch } from './revive-watch.ts';
 import {
@@ -617,6 +618,8 @@ export interface WardenSweepPorts {
   readonly exchanges?: WardenExchangeReader;
   /** Ferrets stuck on an unsent message of ours. Absent: none is looked for. */
   readonly stuckInput?: WardenStuckInputPort;
+  /** The existing fix for the screen behind a stuck queue, tried once per episode (`inbox-fix.ts`). Absent: none. */
+  readonly inboxFix?: WardenInboxFix;
   /** Ferrets whose messages wait in Ferretry's queue far past due. Absent: none is looked for. */
   readonly stuckInbox?: WardenStuckInboxPort;
   /** Steps 3 and 4 of the stuck ladder (`stuck-ladder.ts`). Absent: a frozen ferret is only reported, as before. */
@@ -3110,6 +3113,14 @@ export class WardenSweepService {
       const flag = byId.get(step.sessionId);
       if (flag === undefined) continue;
       if (step.kind === 'unstick') {
+        // A usage-limit menu is fixed first, by the existing move; delivery stays the queue's. A forced run with the
+        // Warden off re-checks but moves nothing, like the dialog look.
+        const view = input.fleet.find(session => session.config.id === step.sessionId);
+        const fixed =
+          view === undefined || !input.config.enabled
+            ? undefined
+            : await this.ports.inboxFix?.fix(flag, view, input.config, this.ports.nowMs());
+        if (fixed !== undefined) state = this.recordAction(state, fixed);
         const outcomes = await this.runUnstick(step.sessionId, step.cause);
         memory[step.sessionId] = { messageId: step.messageId, cause: step.cause, unstuckAt: input.at };
         this.ports.journal.record('fleet.warden_inbox_rechecked', {

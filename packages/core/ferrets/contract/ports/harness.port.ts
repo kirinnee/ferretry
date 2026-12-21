@@ -162,6 +162,11 @@ export interface FerretHarness {
    */
   queue(text: string, options?: HarnessQueueOptions): Promise<Result<QueueOutcome, HarnessDeliveryFailure>>;
   /**
+   * Additive (burst send): whether this ferret's harness takes a message to a BUSY pane with a send-now chord (see
+   * `Harness.sendNow`), so the send path can plan for a flurry: a burst is held a moment and goes as one turn.
+   */
+  sendsNow?(): boolean;
+  /**
    * Stops the current turn with the HARNESS's stop key (its `turnStop.key`, today's `Escape`; never the runner's raw
    * `C-c`, which quits an idle Codex), pressed by the runner's `stopTurn` only under {@link shouldPressStopKey}: at a
    * pane that shows active work, or an interactive ferret whose harness's key is harmless when idle. Refused

@@ -67,7 +67,7 @@ export interface JustInTimeDeps {
   /** The strength in effect now, read each time so a change applies at once. */
   readonly strength: () => SignInApprovalStrength;
   /** What the owner set for an account (the account switch), read each time so a change applies at once. Total. */
-  readonly switchOf: (account: AccountId) => AccountSwitch;
+  readonly switchOf: (account: AccountId) => AccountSwitch | Promise<AccountSwitch>;
   readonly nowMs: () => number;
 }
 
@@ -205,10 +205,15 @@ export class JustInTimeGrants {
     if (!valid()) return { kind: 'unavailable', message: ENDED };
     const ask = chainAsk(chain);
     if (ask === undefined) return { kind: 'clear', because: 'signed-in' };
-    const switchOf = (id: SignInId): AccountSwitch => {
-      const node = chain.nodes.find(each => each.signIn === id);
-      return node === undefined ? 'ask-first' : this.deps.switchOf(node.account.id);
-    };
+    const switches = new Map<SignInId, AccountSwitch>(
+      await Promise.all(
+        ask.covers.map(async (id): Promise<readonly [SignInId, AccountSwitch]> => {
+          const node = chain.nodes.find(each => each.signIn === id);
+          return [id, node === undefined ? 'ask-first' : await this.deps.switchOf(node.account.id)];
+        }),
+      ),
+    );
+    const switchOf = (id: SignInId): AccountSwitch => switches.get(id) ?? 'ask-first';
     const never = ask.covers.find(id => switchOf(id) === 'never');
     if (never !== undefined)
       return {

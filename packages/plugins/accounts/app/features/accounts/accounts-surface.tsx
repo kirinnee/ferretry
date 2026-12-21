@@ -24,12 +24,14 @@ import {
   type AccountsClient,
   addSignIn,
   addTwoFactorKey,
+  archiveAccount,
+  unarchiveAccount,
   decideProposal,
   keepApart,
   mergeAccounts,
   putAccount,
   putAccountDefault,
-  readAccounts,
+  readAccountsWithArchived,
   putSignIn,
   readLookAlike,
   removeAccount,
@@ -48,7 +50,7 @@ interface Loaded {
 const message = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
 async function readAll(client: AccountsClient, pressed = false): Promise<Loaded> {
-  const list = await readAccounts(client, pressed ? { quiet: false } : {});
+  const list = await readAccountsWithArchived(client, pressed ? { quiet: false } : {});
   const [lookAlike, defaults] = await Promise.all([
     readLookAlike(client).then(
       found => found.groups,
@@ -141,6 +143,8 @@ export function AccountsSurface({
     () => ({
       putAccount: (id, body) => write(next => putAccount(next, id, body)),
       removeAccount: id => write(next => removeAccount(next, id)),
+      archive: id => write(next => archiveAccount(next, id)),
+      unarchive: id => write(next => unarchiveAccount(next, id)),
       addSignIn: (id, body) => write(next => addSignIn(next, id, body)),
       putSignIn: (id, body) => write(next => putSignIn(next, id, body)),
       removeSignIn: id => write(next => removeSignIn(next, id)),

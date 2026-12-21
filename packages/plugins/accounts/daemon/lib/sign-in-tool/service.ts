@@ -38,7 +38,7 @@ export interface SignInToolDeps {
   readonly links: { links(): Promise<readonly IdentityLink[]> };
   /** Who is asking, for the owner's project, folder and site lines (never a field the ferret sends). */
   readonly choice: SignInChoicePort;
-  readonly switchOf: (account: AccountId) => AccountSwitch;
+  readonly switchOf: (account: AccountId) => AccountSwitch | Promise<AccountSwitch>;
   /** The browser profile the ferret signs in from: its project's home profile, else the default. Total. */
   readonly profileOf: (ferret: string) => Promise<string>;
   /** The just-in-time grant's verdict for a chain (`JustInTimeGrants.need`). */
@@ -132,12 +132,20 @@ export class SignInTool {
         ? signIn.place.kind === 'terminal' && signIn.place.tool === call.tool
         : placeHosts(signIn.place).includes(host),
     );
+    // The switch is read once per account up front (an archived account reads Never): the pick itself stays pure.
+    const switches = new Map(
+      await Promise.all(
+        [...new Set(matched.map(each => each.account))].map(
+          async account => [account, await this.deps.switchOf(account)] as const,
+        ),
+      ),
+    );
     const picked = pickSignIn({
       key: host ?? soleKey(matched),
       matched,
       list,
       context,
-      switchOf: this.deps.switchOf,
+      switchOf: account => switches.get(account) ?? 'ask-first',
       words: call.words,
       place,
     });

@@ -28,7 +28,8 @@ interface ClaudeRunInput {
   readonly binary: string;
   readonly inputs: LaunchSettingsInputs & { readonly channels?: boolean; readonly dangerousRmWaiver: boolean };
   readonly tokenLogin: boolean;
-  readonly conversation: { readonly kind: 'new' | 'resume'; readonly id: string };
+  /** `project`: the project folder Claude keys a resumed copy by when it is not the spelling of the launch folder. */
+  readonly conversation: { readonly kind: 'new' | 'resume'; readonly id: string; readonly project?: string };
 }
 
 interface ClaudeRun {
@@ -70,7 +71,7 @@ export function claudeRun({ spec, env, binary, inputs, tokenLogin, conversation 
     },
     channels,
     conversationId: conversation.id,
-    record: `${JSON.stringify({ format: 1, id: conversation.id, cwd: spec.folder })}\n`,
+    record: `${JSON.stringify({ format: 1, id: conversation.id, cwd: spec.folder, ...(conversation.project === undefined ? {} : { project: conversation.project }) })}\n`,
   };
 }
 

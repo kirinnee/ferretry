@@ -11,18 +11,19 @@ import { z } from 'zod';
 import { ShaSchema } from './round/judge.ts';
 import { EvidenceKindSchema, FindingSchema, LensSchema, SeveritySchema } from './round/finding.ts';
 import { RulingSchema } from './round/ruling.ts';
+import { STEP_BACK_DECISIONS } from './round/step-back.ts';
 
 /** The task a round belongs to, as the path names it: `F12` (a leading `&` is the reference sigil and is dropped by the caller). */
 export const RoundTaskSchema = CardIdSchema;
 export type RoundTask = z.infer<typeof RoundTaskSchema>;
 
-/** Where a round is. The runner (E10) moves it; a reviewer's words are taken only while it is `reviewing`. */
-export const ROUND_STATES = ['building', 'reviewing', 'judging', 'closed'] as const;
+/** Where a round is. The runner (E10) moves it; a reviewer's words are taken only while it is `reviewing`, and the design reviewer's only while it is `designing`. */
+export const ROUND_STATES = ['building', 'reviewing', 'judging', 'designing', 'closed'] as const;
 export const RoundStateSchema = z.enum(ROUND_STATES);
 export type RoundState = z.infer<typeof RoundStateSchema>;
 
-/** The ferrets the engine starts in a round. Only a `reviewer` may submit findings and a verdict. */
-export const ROUND_ROLES = ['builder', 'fixer', 'reviewer', 'verifier'] as const;
+/** The ferrets the engine starts in a round. Only a `reviewer` may submit findings and a verdict; only the `design-reviewer` (step back, once a run) may send a design answer. */
+export const ROUND_ROLES = ['builder', 'fixer', 'reviewer', 'verifier', 'design-reviewer'] as const;
 export const RoundRoleSchema = z.enum(ROUND_ROLES);
 export type RoundRole = z.infer<typeof RoundRoleSchema>;
 
@@ -218,3 +219,23 @@ export const VerdictAnswerSchema = z.strictObject({
   verdict: VerdictRowSchema,
 });
 export type VerdictAnswer = z.infer<typeof VerdictAnswerSchema>;
+
+/**
+ * THE DESIGN REVIEWER'S ANSWER (step back after round 3, `round/step-back.ts`): `patch` keeps the approach, `redesign` rebuilds it,
+ * and `invariant` is the ONE rule the next fixer enforces and every later reviewer checks. It is read at this boundary, so an answer
+ * that does not parse is refused here and the round is missed by the runner when no other one comes.
+ */
+export const DesignRequestSchema = z.strictObject({
+  decision: z.enum(STEP_BACK_DECISIONS),
+  invariant: Words(500),
+  why: Words(MAX_TEXT),
+});
+export type DesignRequest = z.infer<typeof DesignRequestSchema>;
+
+export const DesignAnswerSchema = z.strictObject({
+  task: RoundTaskSchema,
+  round: z.number().int().min(1),
+  decision: z.enum(STEP_BACK_DECISIONS),
+  invariant: z.string().min(1),
+});
+export type DesignAnswer = z.infer<typeof DesignAnswerSchema>;

@@ -124,13 +124,6 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     subject: 'ruleId',
     detail: { action: 'removed' },
   },
-  {
-    method: 'POST',
-    path: '/v1/ferrets/:ferretId/copy-plans/:planId/approve',
-    event: 'security.changed',
-    subject: 'planId',
-    detail: { action: 'plan-answered' },
-  },
   { method: 'POST', path: '/v1/passkeys', event: 'passkey.registered' },
   {
     method: 'POST',
@@ -304,6 +297,15 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     // The Security log shows a record's detail, not its subject: the name is also here. Host and program names are not told.
     responseNames: 'name',
     detail: { action: 'limits' },
+  },
+  {
+    method: 'POST',
+    path: '/v1/secrets/:name/keep',
+    event: 'secrets.changed',
+    subject: 'name',
+    // Keeping a ferret's secret past the ferret's end: the name only, as a delete's. The route also notes its scope itself.
+    responseNames: 'name',
+    detail: { action: 'keep' },
   },
   // Accounts and sign-ins (docs/secrets.md) are the same store: every change is kept, by handle or sign-in id only.
   // The default account for a place: the subject is the file, never the place or the account (a place can be a folder).

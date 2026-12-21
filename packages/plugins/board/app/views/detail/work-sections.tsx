@@ -73,12 +73,18 @@ function TriageSection({ view }: { readonly view: TriageView }) {
 }
 
 /** The yes on a spec: pending, a refusal in the daemon's words, or done (the task then says approved). */
-function ApproveSpec({
+export function ApproveSpec({
   version,
   onApprove,
+  onRefusal,
 }: {
   readonly version: number;
   readonly onApprove: (version: number) => Promise<BoardResult<WorkSpecResponse, BoardWriteError>>;
+  /**
+   * Told the refusal's sentence (and `null` when a new press starts) INSTEAD of drawing it here: a host whose button can go away once the
+   * state is read again (the Decisions row) keeps the sentence itself, so the owner still reads why.
+   */
+  readonly onRefusal?: (sentence: string | null) => void;
 }) {
   const [state, setState] = useState<{ readonly pending: boolean; readonly refusal: string | null }>({
     pending: false,
@@ -86,9 +92,17 @@ function ApproveSpec({
   });
   const press = (): void => {
     setState({ pending: true, refusal: null });
+    onRefusal?.(null);
+    const refused = (sentence: string | null): void => {
+      if (onRefusal === undefined) setState({ pending: false, refusal: sentence });
+      else {
+        setState({ pending: false, refusal: null });
+        onRefusal(sentence);
+      }
+    };
     onApprove(version).then(
-      answer => setState({ pending: false, refusal: answer.ok ? null : specApprovalRefusal(answer.error) }),
-      () => setState({ pending: false, refusal: 'The yes was not saved: the machine did not answer.' }),
+      answer => refused(answer.ok ? null : specApprovalRefusal(answer.error)),
+      () => refused('The yes was not saved: the machine did not answer.'),
     );
   };
   return (

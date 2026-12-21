@@ -4,14 +4,17 @@ import type { PromptWaitRecord } from '../../../contract/wire-prompt.ts';
 import {
   promptEntry,
   promptKey,
+  PROMPT_WHY,
   promptRefOfKey,
   promptSubject,
   readPrompt,
   type PromptRead,
 } from '../lib/prompt-wait.ts';
 
+/** What every prompt card's raise key starts with (Asks' chat panel reads `conversation.prompt:p:<kind>:` to skip a card the chat already has). */
+const PROMPT_KEY_PREFIX = 'conversation.prompt:';
 /** A prompt card's raise key: one card per wait occurrence, for life (a wait that comes back is a new occurrence). */
-const promptKeyOf = (entry: string): string => `conversation.prompt:${entry}`;
+const promptKeyOf = (entry: string): string => `${PROMPT_KEY_PREFIX}${entry}`;
 /** A request id is the act it is: one close of one card is one request. */
 const closeRequest = (id: string): string => `p-close-${id}`;
 
@@ -37,6 +40,8 @@ export interface PromptRecords {
 /** One ferret as the sweep sees it: its lifecycle state (`idle` is the one a parked pane is in; `stopped` waits on nobody). */
 export interface PromptRoster {
   readonly id: string;
+  /** The ferret's name (its callsign), as Ferrets lists it: what the card says instead of the id. */
+  readonly name?: string | undefined;
   readonly state: 'starting' | 'working' | 'idle' | 'stopped';
 }
 
@@ -92,6 +97,7 @@ export class PromptAsks {
     const records = await this.#loaded();
     if (records === undefined) return;
     const live = new Map(roster.map(ferret => [ferret.id, ferret.state]));
+    const names = new Map(roster.map(ferret => [ferret.id, ferret.name]));
     const owed = [...records].filter(([, record]) => record.waiting || record.ask !== undefined).map(([id]) => id);
     const reported = [...this.#changed];
     this.#changed = new Set();
@@ -110,7 +116,7 @@ export class PromptAsks {
         const state = live.get(id);
         let known = true;
         if (state === undefined || state === 'stopped') await this.#ended(id, state === undefined);
-        else known = await this.#look(id);
+        else known = await this.#look(id, names.get(id));
         // An unknown reading (`{}`, no turn state) of a ferret that was reported changed or is already owed a retry is no
         // evidence: it stays eligible, one read per sweep, until a POSITIVE reading settles it. Unsaid: it is not a failure.
         if (known || !(reportedIds.has(id) || this.#failing.has(id))) this.#failing.delete(id);
@@ -145,7 +151,7 @@ export class PromptAsks {
   }
 
   /** Reads the pane once: `false` when the reading was unknown (no evidence), `true` when it settled the ferret. */
-  async #look(id: string): Promise<boolean> {
+  async #look(id: string, name: string | undefined): Promise<boolean> {
     const reading = readPrompt(await this.read(id));
     if (reading.kind === 'unknown') return false;
     if (reading.kind === 'ended') {
@@ -165,8 +171,8 @@ export class PromptAsks {
     const entry = promptEntry(id, ref, record.occurrence);
     const raise = {
       kind: 'task' as const,
-      title: promptSubject(id, ref),
-      why: `${id} is waiting on a prompt only you can answer.`,
+      title: promptSubject(name, ref),
+      why: PROMPT_WHY,
       howToResolve: 'Answer it in the ferret’s console; this ask closes by itself when the wait ends.',
       ...(words.trim() === '' ? {} : { context: words.slice(0, MAX_CONTEXT) }),
       urgency: 2,

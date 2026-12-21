@@ -5,6 +5,7 @@ import {
   secretReferencePattern,
 } from '@ferretry/std/secret-reference';
 import { z } from 'zod';
+import { parseScopedKey, ScopeIdSchema, SecretScopeSchema } from './secret-scopes.ts';
 
 /** The pointer grammar and the shortest value the store keeps: declared once in `@ferretry/std`, re-exported here. */
 export { MIN_SECRET_VALUE_LENGTH, SECRET_REFERENCE_SOURCE, secretReferencePattern };
@@ -35,6 +36,13 @@ export const SecretSummarySchema = z.strictObject({
   name: SecretNameSchema,
   createdAt: InstantSchema,
   updatedAt: InstantSchema,
+  /** Where it applies; absent means the machine. A project or ferret secret also names which one (`scopeId`). */
+  scope: SecretScopeSchema.optional(),
+  scopeId: ScopeIdSchema.optional(),
+  /** A ferret secret the owner tapped Keep on: it outlives the ferret. */
+  kept: z.literal(true).optional(),
+  /** The wider scopes whose same-named value this one hides ("Project value hides the machine value"). */
+  hides: z.array(SecretScopeSchema).readonly().optional(),
 });
 export type SecretSummary = z.infer<typeof SecretSummarySchema>;
 
@@ -69,7 +77,8 @@ export function malformedSecretReference(value: string): string | undefined {
 export const optionalSecretReference = (name: SecretName): string => `\${secret?:${name}}`;
 
 /** What a masked value reads as. */
-export const secretMask = (name: SecretName): string => `[redacted:${name}]`;
+/** A scoped value masks as its plain name: a mask never says which project or ferret a value belonged to. */
+export const secretMask = (name: SecretName): string => `[redacted:${parseScopedKey(name)?.name ?? name}]`;
 
 // ─── use ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 

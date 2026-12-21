@@ -753,6 +753,7 @@ export class TopicsService {
         action: row.action,
         urgency: row.urgency,
         at: row.raised_at,
+        ...(row.closed_at === null ? {} : { closedAt: row.closed_at }),
       }),
     );
     const own = old !== undefined && isExisting(old) ? [existingSummary(old, now)] : [];

@@ -2,9 +2,8 @@
  * THE CARD A LINK OPENS, from Agenda's device view (shell contract S3): the shell's real fragment taker strips the
  * `#agenda/…` link and hands it whole to this one view, which opens the ask on the machine that runs the session.
  *
- * The links are built exactly as `agendaDeepLinkFragment` (Accounts' contract, `routes/task-plan.ts`) builds them —
- * `#agenda/<id>` then `session` and `machine` as URL search parameters — because that builder lives in another
- * plugin's contract this suite does not depend on.
+ * The links are spelled as the shell's keyed fragment grammar spells them — `#agenda/<id>` then `session` and `machine` as
+ * URL search parameters — by a local helper, because no builder for them lives in a contract this suite depends on.
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
@@ -21,7 +20,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import half from '../../../app/index.ts';
 import { AGENDA_LINK_WAIT_MS, agendaDeepLinkView } from '../../../app/views/agenda-deep-link-view.tsx';
 
-/** `agendaDeepLinkFragment(id, sessionId, machine)`, as Accounts builds it. */
+/** An `#agenda/<id>` link with its `session` and `machine` search parameters. */
 const agendaLink = (id: string, sessionId?: string, machine?: string): string => {
   const query = new URLSearchParams();
   if (sessionId !== undefined) query.set('session', sessionId);

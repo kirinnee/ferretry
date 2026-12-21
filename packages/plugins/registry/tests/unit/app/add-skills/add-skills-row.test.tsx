@@ -103,6 +103,7 @@ describe('registries: Actions › Add skills… row', () => {
       'ferrets.actions-row/add-skills-row',
       'skills.row/skills-row',
       'mcp.row/mcp-row',
+      'plugin-host.row/plugin-row',
       'mcp.install/mcp-install',
     ]);
     const built = half.build?.({ manifest: half.manifest, client: { call: async () => ({}) } as never });
@@ -111,6 +112,7 @@ describe('registries: Actions › Add skills… row', () => {
       'add-skills-row',
       'skills-row',
       'mcp-row',
+      'plugin-row',
       'mcp-install',
     ]);
   });

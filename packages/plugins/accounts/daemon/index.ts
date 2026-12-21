@@ -1,18 +1,19 @@
 /**
  * Accounts' daemon half (§2.3): half a (accounts, sign-ins, saved logins, 2FA keys; `./accounts.ts`) and half b
- * (rules, plans, recipes, phone approval, secure copy; built in `./rules.ts`, keyed by accounts-b's `./half-b.ts`),
+ * (rules, recipes, phone approval, secure copy; built in `./rules.ts`, keyed by accounts-b's `./half-b.ts`),
  * composed here. Every declared route neither half answers yet is `503 plugin_unavailable` with the skeleton sentence, as a
  * skeleton half's would be; every declared agent tool is answered (a tool the half does not build is not declared).
 
- * Access's four `step-up.stages` acts are Accounts' (G83): half b's three (approve-task-plan, approve-sign-in-rule,
+ * Access's four `step-up.stages` acts are Accounts' (G83): half b's two (approve-sign-in-rule,
  * approve-paste-rule) and half a's `add-2fa-key` (`TwoFactorSeedStages.boundSubjectOf`) are provided below, so Access
  * issues a passkey challenge only for a stage that is waiting.
  */
 import type { StagedStepUp } from '@ferretry/plugin-access/contract';
 import { errorResponse, KERNEL_REFUSALS, skeletonSentence } from '@ferretry/kernel/contract';
-import { type DaemonHalf, implementDaemon, type ToolHandler } from '@ferretry/kernel/manifest';
+import { type DaemonHalf, implementDaemon, perNeeder, type ToolHandler } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { buildAccounts } from './accounts.ts';
+import { sshAgentsFor } from './lib/ssh-agents/api.ts';
 import type { TwoFactorStageId } from '../contract/routes/index.ts';
 import { AccountsSavedLogins } from './lib/saved-logins-hook.ts';
 import { buildRules } from './rules.ts';
@@ -38,11 +39,13 @@ export const addTwoFactorKeyStage = (
 export default implementDaemon(manifest, {
   build(ctx) {
     let rules: ReturnType<typeof buildRules> | undefined;
+    // Which borrower owns which agents folder: one answer for every loan of this daemon (`sshAgentsFor`).
+    const folderClaims = new Map<string, string>();
     const a = buildAccounts(ctx, { recipes: () => rules?.recipes });
     rules = buildRules(ctx, a.core);
     const b = rules;
     // The owner's answer to one of Accounts' asks reaches this plugin BEFORE Asks marks it answered: owner only, and it
-    // approves nothing (a plan, a suggestion, a recipe and a 2FA seed are decided on their own routes). One source.
+    // approves nothing (a suggestion, a recipe and a 2FA seed are decided on their own routes). One source.
     ctx.needs.asks.registerSource({ apply: a.core.relink.apply });
     const answered: Record<string, unknown> = { ...b.routes, ...a.routes };
     const tools: Record<string, ToolHandler> = { ...a.tools, ...b.tools };
@@ -53,7 +56,11 @@ export default implementDaemon(manifest, {
       tools: Object.fromEntries(
         manifest.actions.agentTools.map(tool => [tool.name, tools[tool.name] as ToolHandler]),
       ) as Tools,
-      provides: { accounts: { ...a.provides.accounts, ownerHold: b.ownerHold } },
+      provides: {
+        accounts: { ...a.provides.accounts, ownerHold: b.ownerHold },
+        // The machine's one ssh-agent supervisor, lent to the plugins that keep SSH keys (W3-3b).
+        sshAgents: perNeeder(needer => sshAgentsFor(needer.id, folderClaims)),
+      },
       subscribers: b.subscribers,
       hooks: {
         'input.phone-approval:phone': b.hooks['input.phone-approval:phone'],
@@ -68,7 +75,6 @@ export default implementDaemon(manifest, {
         }),
         'redaction.sources:source': a.masks,
         'step-up.stages:add-2fa-key': addTwoFactorKeyStage(a.seeds),
-        'step-up.stages:approve-task-plan': b.stepUpStages['approve-task-plan'],
         'step-up.stages:approve-sign-in-rule': b.stepUpStages['approve-sign-in-rule'],
         'step-up.stages:approve-paste-rule': b.stepUpStages['approve-paste-rule'],
       } as Half['hooks'],

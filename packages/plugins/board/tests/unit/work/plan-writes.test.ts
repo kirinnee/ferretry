@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test';
 import type { Task, WorkBlock } from '../../../contract/index.ts';
-import { resumeWrite, SCHEDULER_ACTOR, stallWrite } from '../../../daemon/lib/work/plan-writes.ts';
+import {
+  handBackWrite,
+  intentWrite,
+  resumeWrite,
+  SCHEDULER_ACTOR,
+  stallWrite,
+} from '../../../daemon/lib/work/plan-writes.ts';
 import type { WorkTask } from '../../../daemon/lib/work/to-scheduler.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
@@ -95,5 +101,75 @@ describe('a plan never moves a row that is past its deadline (the sweep fails it
     ).toEqual({
       kind: 'same',
     });
+  });
+});
+
+describe('the write of a dispatcher intent (E6h-v2)', () => {
+  const spec = { kind: 'start', config: 'cfg' } as const;
+  const stored2 = (result: ReturnType<typeof intentWrite>): Task => {
+    if (result.kind !== 'write') throw new Error(`expected a write, got ${result.kind}`);
+    return result.task;
+  };
+
+  test('stores ONE open intent with the next id, the key it spells and the config digest it read, and nothing else', () => {
+    const before = task();
+    const next = stored2(intentWrite(before, spec, LATER));
+    expect(next.work?.intent).toEqual({ id: 1, kind: 'start', key: 'work:F1:1', config: 'cfg', attempt: 0 });
+    expect({ ...next, work: { ...next.work, intent: undefined } }).toEqual({
+      ...before,
+      work: { ...before.work, intent: undefined },
+    });
+  });
+
+  test('names the carrier or the lead it is for, and never reuses an id after a closed intent', () => {
+    const closed = task({
+      intent: { id: 4, kind: 'start', key: 'work:F1:4', config: 'old', attempt: 2, outcome: { kind: 'done' } },
+    });
+    const next = stored2(intentWrite(closed, { kind: 'continue', ferret: 'h-9', config: 'cfg' }, LATER));
+    expect(next.work?.intent).toEqual({
+      id: 5,
+      kind: 'continue',
+      key: 'work-next:F1:5',
+      ferret: 'h-9',
+      config: 'cfg',
+      attempt: 0,
+    });
+  });
+
+  test('is refused, in words, for a task that is dropped, not at work, past its deadline, or already holding an open intent', () => {
+    expect(intentWrite({ ...task(), dropped: { at: LATER } } as never, spec, LATER)).toEqual({
+      kind: 'refused',
+      why: 'it was dropped',
+    });
+    expect(intentWrite(task({ stage: 'built' }), spec, LATER)).toEqual({
+      kind: 'refused',
+      why: 'it is at built now, not at work',
+    });
+    expect(
+      intentWrite(task({ intent: { id: 1, kind: 'start', key: 'work:F1:1', config: 'c', attempt: 0 } }), spec, LATER),
+    ).toEqual({
+      kind: 'refused',
+      why: 'it already holds an open intent',
+    });
+    expect(intentWrite(task({ deadline: '2026-10-30T10:00:00.000Z' }), spec, LATER).kind).toBe('refused');
+  });
+});
+
+describe('handing a task back to its lead', () => {
+  test('parks it, returning to the stage it left, with nobody holding it and the note saying why', () => {
+    const next = handBackWrite(task({ launches: 4 }), 'h-1 failed 4 times: handed back', LATER);
+    if (next.kind !== 'write') throw new Error('expected a write');
+    expect(next.task.assignee).toBeNull();
+    expect(next.task.work).toMatchObject({ stage: 'parked', resumeTo: 'work' });
+    expect(next.task.history.at(-1)).toMatchObject({
+      type: 'note',
+      text: 'h-1 failed 4 times: handed back',
+      actor: SCHEDULER_ACTOR,
+    });
+  });
+
+  test('is refused for a task past its deadline, or one that cannot be parked', () => {
+    expect(handBackWrite(task({ deadline: '2026-10-30T10:00:00.000Z' }), 'x', LATER).kind).toBe('refused');
+    expect(handBackWrite(task({ stage: 'done' }), 'x', LATER).kind).toBe('refused');
   });
 });

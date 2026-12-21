@@ -421,3 +421,35 @@ describe('a signed-in Codex login whose file the kernel shares', () => {
     expect(answer?.kind === 'file' ? answer.credential : undefined).toBe(shared as never);
   });
 });
+
+describe('the account ids a Claude sign-in names', () => {
+  const ids = { accountUuid: 'acct-1', organizationUuid: 'org-1' };
+  const withIds = loginKinds({
+    clock: { sleep: async () => undefined },
+    launchStore: async (): Promise<LaunchStore> => ({ kind: 'none' }),
+    accountIds: async id => (id === 'work' ? ids : undefined),
+    files: () => files,
+    view: async id => sampleLogin(id),
+    check: async id => sampleLogin(id),
+    startSignIn: async () => {
+      throw new Error('not used');
+    },
+    signInStatus: async () => {
+      throw new Error('not used');
+    },
+    credentialProblem: async () => undefined,
+    shareCredential: async () => undefined,
+  });
+
+  test('a Claude harness is told the two ids of its login, and a login with none says nothing', async () => {
+    expect(await withIds.anthropic.account?.('work', 'claude-code')).toEqual(ids);
+    expect(await withIds.anthropic.account?.('other', 'claude-code')).toBeUndefined();
+  });
+
+  test('only Claude compares them: Codex, and a machine wired without the reader, get nothing', async () => {
+    expect(await withIds.anthropic.account?.('work', 'codex')).toBeUndefined();
+    expect(await kinds.anthropic.account?.('work', 'claude-code')).toBeUndefined();
+    expect(withIds.openai.account).toBeUndefined();
+    expect(withIds.endpoint.account).toBeUndefined();
+  });
+});

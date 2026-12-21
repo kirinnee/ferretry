@@ -4,6 +4,7 @@
  * bit), the project-server subject, and the one refusal both MCP-add routes and the app run on a value that looks like
  * a raw key (G180). Pure and synchronous.
  */
+import { mcpServerAddress } from '@ferretry/std';
 import { looksLikeRawSecret } from './raw-secret.ts';
 import {
   MCP_OAUTH_CALLBACK_PATH,
@@ -81,17 +82,6 @@ export function sha256Hex(text: string): string {
   return [...hash].map(word => word.toString(16).padStart(8, '0')).join('');
 }
 
-/**
- * A server's canonical address (the MCP spec's "canonical server URI"): no fragment, and no trailing
- * slash on a path that has one. The one spelling a token's binding is computed from.
- */
-export function mcpOAuthServerKey(serverUrl: string): string {
-  const url = new URL(serverUrl);
-  url.hash = '';
-  const text = url.toString();
-  return url.search === '' && url.pathname !== '/' ? text.replace(/\/+$/u, '') : text;
-}
-
 /** The longest stem a component name contributes to a secret name. */
 const NAME_STEM_LENGTH = 16;
 
@@ -120,7 +110,7 @@ export function mcpOAuthSecretNames(component: string, serverUrl: string): McpOA
     .replace(/^_+|_+$/gu, '')
     .slice(0, NAME_STEM_LENGTH)
     .replace(/_+$/u, '');
-  const binding = sha256Hex(`${component}\n${mcpOAuthServerKey(serverUrl)}`)
+  const binding = sha256Hex(`${component}\n${mcpServerAddress(serverUrl)}`)
     .slice(0, 16)
     .toUpperCase();
   const base = `MCP_${stem === '' ? '' : `${stem}_`}${binding}`;
@@ -293,3 +283,13 @@ export function isLoopbackHost(host: string): boolean {
   if (groups === undefined) return false;
   return groups.every((group, index) => group === (index === IPV6_GROUP_COUNT - 1 ? 1 : 0));
 }
+
+/**
+ * The key each harness reads to ALWAYS load one server's tools (`pinned: true` on the item). A harness not listed has
+ * no such setting, so it is written nothing and offered no switch (docs/mcp-scopes.md).
+ */
+export const MCP_PIN_SETTING: Readonly<Record<string, Readonly<Record<string, true | readonly string[]>>>> = {
+  'claude-code': { alwaysLoad: true },
+  // Read by Codex 0.174.0: a server left out of the `deferred` surface has its tools in the first request.
+  codex: { omit_tools_from: ['deferred'] },
+};

@@ -10,7 +10,7 @@
  * head that moved (a new visit) is verified afresh, because the code it read is gone.
  */
 import type { Finding } from '../../../contract/index.ts';
-import type { StartIntent } from './ledger.ts';
+import type { StartSeat } from './ledger.ts';
 
 export const VERIFY_PREFIX = 'verify:';
 const PREFIX = VERIFY_PREFIX;
@@ -33,7 +33,7 @@ export interface VerifyQueue {
 /** `live` holds the ferrets of verifiers that are alive and within their time. */
 export const verifyQueue = (
   verify: readonly Finding[],
-  starts: readonly StartIntent[],
+  starts: readonly StartSeat[],
   visit: number,
   live: ReadonlySet<string>,
 ): VerifyQueue => {
