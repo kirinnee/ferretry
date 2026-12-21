@@ -161,6 +161,8 @@ export interface BoardServiceDependencies {
   readonly archived?: ArchivedBoards;
   /** Whether dispatch is on (`work.dispatch`): only then does the scheduler own the holder of a Work task at work. Absent: off. */
   readonly schedulerOwns?: () => boolean;
+  /** Whether the GitHub watch is on: with it off a just-linked PR (`unknown`) never resolves, so it holds no done. Absent: on. */
+  readonly githubWatching?: () => boolean;
   readonly stack?: StackReconciler;
 }
 
@@ -650,10 +652,11 @@ export class BoardService {
       const noted = applyAction(current, { action: 'note', text: doneNote(message) }, context).task as Task;
       // A quick task (a ferret started it without triage) has no spec to finish by: its helper's done builds and finishes it.
       let finished = noted;
+      const watching = this.ports.githubWatching?.() ?? true;
       // A done that arrives while a PR of it is still open is recorded, not lost: the merge or close of its last PR finishes it.
-      const recorded = quickRecordDone(noted, context.now);
+      const recorded = quickRecordDone(noted, context.now, watching);
       if (recorded !== null) finished = { ...finished, work: recorded };
-      for (const step of quickFinish(noted, context.now) ?? [])
+      for (const step of quickFinish(noted, context.now, watching) ?? [])
         finished = withEvent(
           { ...finished, work: step.work, laneId: step.lane },
           { type: 'staged', from: step.from, to: step.to, reason: step.reason, lane: step.lane },

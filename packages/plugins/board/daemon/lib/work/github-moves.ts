@@ -187,7 +187,7 @@ export const githubMoved = async (
   // whether its last PR merged or was closed unmerged.
   if (quickDoneOwed(current)) {
     let finished = current;
-    for (const step of quickFinish(current, context.now) ?? [])
+    for (const step of quickFinish(current, context.now, true) ?? [])
       finished = withEvent(
         { ...finished, work: step.work, laneId: step.lane },
         { type: 'staged', from: step.from, to: step.to, reason: step.reason, lane: step.lane },

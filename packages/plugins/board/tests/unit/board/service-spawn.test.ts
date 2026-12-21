@@ -144,11 +144,11 @@ describe('signal done on the card', () => {
     ).deepEqual(['note', 'staged']);
   });
 
-  it('should record a helper’s done while its PR is still open, and not lose it', async () => {
-    // Arrange: a quick card at Doing with its PR open
+  /** A quick card at Doing with one PR of the given state (`unknown` = linked, not polled yet). */
+  const quickWithPr = (state: 'open' | 'unknown'): Task => {
     const quick = quickStart(boardTask({ id: 'F2', owner: 'lead', assignee: 'child' }), NOW);
     const base = boardTask({ id: 'F2', owner: 'lead', assignee: 'child' });
-    const working: Task = {
+    return {
       ...base,
       work: quick?.work as Task['work'],
       links: {
@@ -158,26 +158,49 @@ describe('signal done on the card', () => {
             url: 'https://github.com/kirinnee/ferretry/pull/940',
             number: 940,
             repo: 'kirinnee/ferretry',
-            state: 'open',
+            state,
             draft: false,
-            checks: 'passing',
+            checks: state === 'open' ? 'passing' : 'none',
             checksRevision: 'a'.repeat(40),
             mergedAt: null,
             mergeSha: null,
             releasedIn: null,
-            polledAt: NOW,
+            polledAt: state === 'open' ? NOW : null,
           }),
         ],
       },
     };
-    const { ports, service } = serviceWith([working], { focus: focused('child', 'F2') });
+  };
 
-    // Act
+  it('should record a helper’s done while its PR is still open, and not lose it', async () => {
+    const { ports, service } = serviceWith([quickWithPr('open')], { focus: focused('child', 'F2') });
+
     const done = await service.signalDone('child', 'PR is up');
 
     // Assert: still at work (the PR holds it back) but the done is on the task
     should(done?.task.work.stage).equal('work');
     should(stored(ports, 'F2').work.doneSignalledAt).equal(NOW);
+  });
+
+  it('should hold the done for a PR just linked that GitHub has not answered for yet', async () => {
+    const { ports, service } = serviceWith([quickWithPr('unknown')], { focus: focused('child', 'F2') });
+
+    const done = await service.signalDone('child', 'PR is up');
+
+    should(done?.task.work.stage).equal('work');
+    should(stored(ports, 'F2').work.doneSignalledAt).equal(NOW);
+  });
+
+  it('should finish at once when the GitHub watch is off: nothing would ever resolve the just-linked PR', async () => {
+    const { ports, service } = serviceWith([quickWithPr('unknown')], {
+      focus: focused('child', 'F2'),
+      githubWatching: () => false,
+    });
+
+    const done = await service.signalDone('child', 'PR is up');
+
+    should(done?.task.work.stage).equal('done');
+    should(stored(ports, 'F2').work.doneSignalledAt).be.undefined();
   });
 
   it('should leave a triaged card where it is when its helper signals done: the spec path finishes it', async () => {
