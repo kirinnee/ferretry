@@ -1,4 +1,4 @@
-import { documentOrigin, originOfUrl } from '../target/lib/fields.ts';
+import { documentOrigin, originOfUrl } from '../target/lib/document-origin.ts';
 
 /** The page's DevTools session, as far as a frame-origin read needs it. */
 export interface FrameOriginCdp {

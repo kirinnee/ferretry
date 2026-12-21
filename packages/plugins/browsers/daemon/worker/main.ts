@@ -1,3 +1,4 @@
+import { cdpOf, pageSession } from './adapters/page-cdp.ts';
 import { ThrowawayContexts } from './throwaway-contexts.ts';
 import { inputLocatorOf } from './adapters/input-locator.ts';
 /**
@@ -54,9 +55,8 @@ import {
   SubresourceChallenges,
 } from '../challenges/recognise.ts';
 import { ContextClipboardHelper, readClipboardOf } from './clipboard-read.ts';
-import { copyHandleOf } from './adapters/copy-handle.ts';
-import { type CopyablePage, readCopyElement } from './copy-read.ts';
-import { trustedFrameOrigin } from './frame-origin.ts';
+import { copyPageOf } from './adapters/copy-page.ts';
+import { readCopyElement } from './copy-read.ts';
 import { DownloadStage } from './download-stage.ts';
 import {
   describeInputDocument,
@@ -152,7 +152,6 @@ let frameSerial = 0;
 const pageIds = new WeakMap<Page, string>();
 const pageStates = new WeakMap<Page, PageState>();
 const openers = new WeakMap<Page, string>();
-const sessions = new WeakMap<Page, Promise<CDPSession>>();
 const targets = new WeakMap<Page, Promise<string>>();
 /** Throwaway contexts (an incognito page's own; a secure ferret's one), each discarded with its last page (throwaway-contexts.ts). */
 const throwaway = new ThrowawayContexts<Page, BrowserContext>(
@@ -614,47 +613,6 @@ async function safeTitle(page: Page): Promise<string> {
   } catch {
     return known;
   }
-}
-
-/** The page's own long-lived CDP session: every input, screencast and history read goes through it. */
-async function pageSession(page: Page): Promise<CDPSession> {
-  let session = sessions.get(page);
-  if (session === undefined) {
-    session = page.context().newCDPSession(page);
-    sessions.set(page, session);
-  }
-  return await session;
-}
-
-/** The page, with the browser's own answer for a frame's security origin (never the page's `self.origin`, which a script can overwrite). */
-function withFrameOrigins(page: Page): CopyablePage {
-  const frameOrigin = async (): Promise<string> => await trustedFrameOrigin(await cdpOf(page));
-  return {
-    locator: selector => {
-      const raw = page.locator(selector).first();
-      const locator: ReturnType<CopyablePage['locator']> = {
-        first: () => locator,
-        count: async () => await raw.count(),
-        elementHandle: async options => {
-          const handle = await raw.elementHandle(options);
-          return handle === null ? null : copyHandleOf(handle, async () => await cdpOf(page));
-        },
-      };
-      return locator;
-    },
-    frameOrigin,
-  };
-}
-
-/** The page's CDP session, as the acts that need DevTools directly see it. */
-async function cdpOf(
-  page: Page,
-): Promise<{ send(method: string, params: Readonly<Record<string, unknown>>): Promise<unknown> }> {
-  const session = await pageSession(page);
-  return {
-    send: async (method, params) =>
-      await (session as { send(m: string, p: unknown): Promise<unknown> }).send(method, params),
-  };
 }
 
 async function targetId(page: Page): Promise<string> {
@@ -1206,7 +1164,7 @@ async function act(request: Request): Promise<Record<string, unknown>> {
       const attribute = typeof params.attribute === 'string' ? params.attribute : undefined;
       return {
         read: await readCopyElement(
-          withFrameOrigins(page),
+          copyPageOf(page, async () => await cdpOf(page)),
           async () => await describeInputDocument(inputSubject(page)),
           target,
           part,
@@ -1226,7 +1184,7 @@ async function act(request: Request): Promise<Record<string, unknown>> {
       const page = targetPage(params.pageId);
       return {
         read: await readClipboardOf(
-          withFrameOrigins(page),
+          copyPageOf(page, async () => await cdpOf(page)),
           async () => await describeInputDocument(inputSubject(page)),
           clipboard,
         ),

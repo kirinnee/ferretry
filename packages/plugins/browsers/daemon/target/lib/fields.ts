@@ -1,3 +1,5 @@
+import { originOfUrl } from './document-origin.ts';
+export { documentOrigin, originOfUrl } from './document-origin.ts';
 import { isCodeBox, type PageFieldFacts } from '@ferretry/core-vault/contract';
 import { recogniseBrowserChallenge } from '../../challenges/recognise.ts';
 import { codeBoxes } from './code-boxes.ts';
@@ -248,7 +250,6 @@ const FIELD_LIMITS = { type: 32, autocomplete: 64, name: 128, id: 128, inputmode
 const LABEL_LIMIT = 128;
 const ACTION_LIMIT = 256;
 const TAG_LIMIT = 32;
-const ORIGIN_LIMIT = 256;
 const FRAME_ID_LIMIT = 128;
 const NAVIGATION_ID_LIMIT = 128;
 
@@ -271,31 +272,6 @@ const REFUSALS = {
 
 /** The page differs from what the owner was shown; caught inside {@link typeInputFields} and never thrown out of it. */
 class Refusal extends Error {}
-
-/** The origin of an address; `null` for one that has none (a `data:` page, a blank one) or does not parse. */
-export function originOfUrl(url: string): string {
-  try {
-    const { origin } = new URL(url);
-    return (origin === '' ? 'null' : origin).slice(0, ORIGIN_LIMIT);
-  } catch {
-    return 'null';
-  }
-}
-
-/**
- * The browser's own security origin of a document (`self.origin`), exactly as it said it, or `null` when it cannot be used:
- * absent, opaque (a sandboxed document answers the string "null" whatever its address), not http(s), overlong or not a
- * whole origin. It is NEVER clipped, because a clipped origin can still parse as a different host.
- */
-export function documentOrigin(raw: unknown): string {
-  if (typeof raw !== 'string' || raw === '' || raw.length > ORIGIN_LIMIT) return 'null';
-  try {
-    const url = new URL(raw);
-    return (url.protocol === 'https:' || url.protocol === 'http:') && url.origin === raw ? raw : 'null';
-  } catch {
-    return 'null';
-  }
-}
 
 /** https, or a page on this machine: what is typed does not cross a network in the clear. */
 export function isSecureUrl(url: string): boolean {

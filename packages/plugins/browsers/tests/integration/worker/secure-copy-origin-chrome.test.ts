@@ -1,8 +1,8 @@
 import { SESSION as VAULT_SESSION } from '../../../../../core/vault/tests/unit/daemon/inputs/grant-fixtures.ts';
 import { chromium } from 'playwright-core';
 import { world as vaultWorld, OWNER, PASTE_RAISE } from '../../../../../core/vault/tests/unit/daemon/inputs/world.ts';
-import { copyHandleOf } from '../../../daemon/worker/adapters/copy-handle.ts';
-import { readCopyElement, type CopyablePage } from '../../../daemon/worker/copy-read.ts';
+import { copyPageOf } from '../../../daemon/worker/adapters/copy-page.ts';
+import { readCopyElement } from '../../../daemon/worker/copy-read.ts';
 import type { BrowserCopyRead } from '../../../daemon/pages/copy-contracts.ts';
 import { afterAll, beforeAll, describe, it } from 'bun:test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
@@ -201,21 +201,7 @@ it('should save an ordinary capture, and refuse a child that navigates between t
         return answer;
       },
     };
-    const subject: CopyablePage = {
-      frameOrigin: async () => base,
-      locator: selector => {
-        const raw = page.locator(selector).first();
-        const locator: ReturnType<CopyablePage['locator']> = {
-          first: () => locator,
-          count: async () => await raw.count(),
-          elementHandle: async options => {
-            const handle = await raw.elementHandle(options);
-            return handle === null ? null : copyHandleOf(handle, async () => cdp);
-          },
-        };
-        return locator;
-      },
-    };
+    const subject = copyPageOf(page, async () => cdp);
     const mainDocument = async () => ({ navigationId: 'unchanged-main-document' });
     const target = { kind: 'selector', selector: 'iframe >> internal:control=enter-frame >> #in' } as const;
     const ordinary = await readCopyElement(subject, mainDocument, target, 'text');

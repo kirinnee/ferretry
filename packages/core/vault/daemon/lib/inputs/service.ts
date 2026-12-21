@@ -1,3 +1,4 @@
+import type { FinishOptions } from './finish-options.ts';
 import { agentControlRefusal, ApiError } from '@ferretry/kernel/contract';
 import {
   type AccountId,
@@ -2779,26 +2780,7 @@ export class InputRequestService {
     state: 'delivered' | 'refused' | 'expired' | 'cancelled',
     reason: InputReason | undefined,
     by: InputActor | undefined,
-    options: {
-      closeCard: boolean;
-      tellAgent: boolean;
-      /** A held restoration after a copy ended; said in every ending. */
-      restoration?: string;
-      submitted?: boolean;
-      uncertain?: boolean;
-      /** The saved login the value was typed from. */
-      entry?: LoginEntryId;
-      /** Whether "Save as" kept the typed value. */
-      saved?: boolean;
-      /** The value was a secure copy, pasted. */
-      sealed?: boolean;
-      /** It ended because the target kept changing under the card, not because it became another target. */
-      unsettled?: boolean;
-      /** The 2FA key a code the daemon made and typed came from. */
-      factor?: TwoFactorId;
-      /** The sign-in a task-plan line filled. */
-      signIn?: SignInId;
-    },
+    options: FinishOptions,
   ): Promise<void> {
     // The request ends here: the ferret reads it as it is from now on.
     delete held.agentSees;

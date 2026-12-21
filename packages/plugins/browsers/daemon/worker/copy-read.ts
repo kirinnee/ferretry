@@ -1,4 +1,4 @@
-import { documentOrigin, originOfUrl } from '../target/lib/fields.ts';
+import { documentOrigin, originOfUrl } from '../target/lib/document-origin.ts';
 import { frameDocument, type FrameOriginCdp } from './frame-origin.ts';
 import type { BrowserElementTarget } from '../../contract/wire/target.ts';
 import { COPY_VALUE_MAX_BYTES, type CopyElementPart } from '../pages/copy-contracts.ts';

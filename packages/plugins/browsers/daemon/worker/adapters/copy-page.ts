@@ -1,7 +1,7 @@
-import type { ElementHandle } from 'playwright-core';
+import type { ElementHandle, Page } from 'playwright-core';
 import { playwrightNodeOf } from '../../target/lib/fields.ts';
-import type { CopyFrame, CopyHandle } from '../copy-read.ts';
-import type { FrameOriginCdp } from '../frame-origin.ts';
+import type { CopyFrame, CopyHandle, CopyablePage } from '../copy-read.ts';
+import { trustedFrameOrigin, type FrameOriginCdp } from '../frame-origin.ts';
 
 /** The pinned in-process Playwright frame identity; absent means refuse, never infer it from an address. */
 function frameIdOf(frame: CopyFrame): string | undefined {
@@ -11,7 +11,7 @@ function frameIdOf(frame: CopyFrame): string | undefined {
 }
 
 /** Secure-copy's handle: the existing pinned browser-node reach, plus the owning frame's browser id. */
-export function copyHandleOf(handle: ElementHandle, pageCdp: () => Promise<FrameOriginCdp>): CopyHandle {
+function copyHandleOf(handle: ElementHandle, pageCdp: () => Promise<FrameOriginCdp>): CopyHandle {
   return {
     ownerFrame: async () => await handle.ownerFrame(),
     declaredOrigin: async () => await handle.evaluate(element => element.ownerDocument?.defaultView?.origin),
@@ -31,5 +31,25 @@ export function copyHandleOf(handle: ElementHandle, pageCdp: () => Promise<Frame
       if (typeof held.targetId !== 'string' || held.targetId !== info.targetInfo?.targetId) return undefined;
       return { cdp, frameId, backendNodeId };
     },
+  };
+}
+
+/** The page, with the browser's own answer for a frame's security origin (never the page's `self.origin`, which a script can overwrite). */
+export function copyPageOf(page: Page, pageCdp: () => Promise<FrameOriginCdp>): CopyablePage {
+  const frameOrigin = async (): Promise<string> => await trustedFrameOrigin(await pageCdp());
+  return {
+    locator: selector => {
+      const raw = page.locator(selector).first();
+      const locator: ReturnType<CopyablePage['locator']> = {
+        first: () => locator,
+        count: async () => await raw.count(),
+        elementHandle: async options => {
+          const handle = await raw.elementHandle(options);
+          return handle === null ? null : copyHandleOf(handle, async () => await pageCdp());
+        },
+      };
+      return locator;
+    },
+    frameOrigin,
   };
 }
