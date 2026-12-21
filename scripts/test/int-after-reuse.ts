@@ -43,7 +43,15 @@ const trainStatus = (over: Record<string, unknown> = {}) =>
 const base = (): Fixture => ({
   pulls: [pull],
   statuses: [status({ id: 10, state: 'pending', description: 'full set not run on this commit' }), status()],
-  run: { path: '.github/workflows/ci.yaml', event: 'pull_request', head_sha: head, conclusion: 'success' },
+  run: {
+    path: '.github/workflows/ci.yaml',
+    event: 'pull_request',
+    head_sha: head,
+    head_branch: pull.head.ref,
+    head_repository: { full_name: repo },
+    pull_requests: [{ number: pull.number, head: { sha: head, ref: pull.head.ref }, base: { ref: baseRef } }],
+    conclusion: 'success',
+  },
   failing: [],
   tree,
   parents: ['c'.repeat(40), head],
@@ -191,7 +199,7 @@ try {
     mutate(f => {
       f.pulls = [{ ...pull, merge_commit_sha: realSha, head: { ...pull.head, sha: realHead } }];
       f.statuses = [status({ description: `passed; tree ${realTree}` })];
-      f.run = { ...(f.run as object), head_sha: realHead };
+      f.run = { ...(f.run as object), head_sha: realHead, pull_requests: [] };
       f.env = {
         GITHUB_SHA: realSha,
         FIXTURE_SHA: realSha,
@@ -480,6 +488,38 @@ try {
     );
   }
   // e. the status must point at a successful pull_request run of ci.yaml on that head.
+  // Another PR can share the train head and tested tree while the landed root's own Full CI is missing or red.
+  no(
+    'e same SHA and tree, different PR',
+    mutate(f => {
+      f.run = {
+        ...(f.run as object),
+        head_branch: 'feature/shared-head',
+        pull_requests: [{ number: 8, head: { sha: head, ref: 'feature/shared-head' }, base: { ref: baseRef } }],
+      };
+    }),
+    /does not belong to landed train PR #7/,
+  );
+  // GitHub clears pull_requests after landing (including the historical train 15 run). Its own repo and train ref remain.
+  assert.equal(decide(mutate(f => (f.run = { ...(f.run as object), pull_requests: [] }))).proved, 'true');
+  for (const [name, fields] of [
+    ['different train after merge', { head_branch: 'train/another', pull_requests: [] }],
+    ['missing train ref', { head_branch: null, pull_requests: [] }],
+    ['fork with the same train ref', { head_repository: { full_name: 'other/repo' }, pull_requests: [] }],
+    ['missing head repository', { head_repository: null, pull_requests: [] }],
+    ['different PR on the same ref', { pull_requests: [{ number: 8, head: pull.head, base: pull.base }] }],
+    ['different PR head SHA', { pull_requests: [{ ...pull, head: { ...pull.head, sha: 'c'.repeat(40) } }] }],
+    ['different PR head ref', { pull_requests: [{ ...pull, head: { ...pull.head, ref: 'train/another' } }] }],
+    ['different PR base', { pull_requests: [{ ...pull, base: { ref: 'main' } }] }],
+    ['missing PR associations', { pull_requests: null }],
+    ['malformed PR associations', { pull_requests: {} }],
+  ] as const) {
+    no(
+      `e ${name}`,
+      mutate(f => (f.run = { ...(f.run as object), ...fields })),
+      /does not belong to landed train PR #7/,
+    );
+  }
   no(
     'e other repository',
     mutate(
