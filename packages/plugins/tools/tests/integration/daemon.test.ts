@@ -67,7 +67,17 @@ async function boot(home: string): Promise<RunningHost> {
         }),
       }),
       implementDaemon(projects, {
-        build: () => ({ provides: { projects: { list: async () => [PROJECT] } as never } }),
+        build: () => ({
+          provides: {
+            projects: {
+              list: async () => [PROJECT],
+              ownershipOfFolder: async (folder: string) => ({
+                project: [PROJECT].find(each => folder === each.path || folder.startsWith(`${each.path}/`)),
+                commonDirectory: undefined,
+              }),
+            } as never,
+          },
+        }),
       }),
       vaultStandIn(new FakeVault(), new Map()),
       ferretsStandIn(PROJECT.path),
