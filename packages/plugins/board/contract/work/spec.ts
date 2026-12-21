@@ -12,6 +12,7 @@
  * `## Section` lines (outside code fences and comments), so it needs no Markdown library and cannot be fooled by
  * the template's own placeholder comments.
  */
+import { BOUND_HINT } from './bound-form.ts';
 import type { WorkKind } from './kinds.ts';
 import { depthAtLeast, type SpecDepth } from './triage.ts';
 
@@ -32,9 +33,9 @@ const SECTIONS: Readonly<Record<WorkKind, readonly SectionDef[]>> = {
     { name: 'Method', from: 'standard', hint: 'The inquiry kind and its steps.' },
     {
       name: 'Bound',
-      // Minimal too: without a stated bound a find-out is never "inside its bound", so it could not run without a yes.
+      // Minimal too: without a Bound in the strict `Time:` form a find-out is never "inside its bound", so it could not run without a yes.
       from: 'minimal',
-      hint: 'The most time, money and rounds it may use. Crossing it needs the owner.',
+      hint: BOUND_HINT,
     },
     {
       name: 'Answer looks like',

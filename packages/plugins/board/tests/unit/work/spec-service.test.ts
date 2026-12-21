@@ -336,7 +336,11 @@ describe('SpecService.write', () => {
     const bounded = workWorld([atSpec(record)]);
     const unbounded = workWorld([atSpec(record)]);
 
-    const free = await bounded.spec.write(F1, { markdown: spec(record, { Bound: '2 hours, 3 rounds' }) }, LEAD);
+    const free = await bounded.spec.write(
+      F1,
+      { markdown: spec(record, { Bound: 'Time: 2 hours\nMoney: none' }) },
+      LEAD,
+    );
     const asked = await unbounded.spec.write(F1, { markdown: spec(record, { Bound: 'none' }) }, LEAD);
 
     should(free.approval).containEql({ state: 'approved', approver: 'none' });
@@ -352,8 +356,8 @@ describe('SpecService.write', () => {
       },
     );
 
-    const first = await world.spec.write(F1, { markdown: spec(record, { Bound: '2 hours, 3 rounds' }) }, LEAD);
-    await world.spec.write(F2, { markdown: spec(record, { Bound: '2 hours, 3 rounds' }) }, LEAD);
+    const first = await world.spec.write(F1, { markdown: spec(record, { Bound: 'Time: 2 hours' }) }, LEAD);
+    await world.spec.write(F2, { markdown: spec(record, { Bound: 'Time: 2 hours' }) }, LEAD);
 
     should(first.approval).containEql({ state: 'approved', approver: 'none' });
     should(stored(world, F1).work?.stage).equal('work');
@@ -368,7 +372,7 @@ describe('SpecService.write', () => {
       autonomyFails: 'Asks is down',
     });
 
-    const written = await world.spec.write(F1, { markdown: spec(record, { Bound: '2 hours, 3 rounds' }) }, LEAD);
+    const written = await world.spec.write(F1, { markdown: spec(record, { Bound: 'Time: 2 hours' }) }, LEAD);
 
     should(written.approval).containEql({ state: 'approved', approver: 'none' });
     const note = stored(world, F1).history.at(-1);
