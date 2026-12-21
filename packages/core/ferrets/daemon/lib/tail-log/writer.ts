@@ -10,6 +10,7 @@
  * and a host that restarts rebuilds nothing before it can write (S4: the lazy hot window is what makes 300 tails restart
  * in 0.10 s instead of 2.6 s; the window itself, if one is kept, belongs to the reader of FT-7b).
  */
+import { isDeepStrictEqual } from 'node:util';
 import type { Clock } from '@ferretry/kernel/contract';
 import {
   type DbFailure,
@@ -303,7 +304,7 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
       const sent = RecordSentSchema.safeParse(original.sent);
       const { seenVia: _originalVia, ...originalBody } = original;
       const { seenVia: _offeredVia, ...offeredBody } = offered;
-      const changed = requestDigest(originalBody) !== requestDigest(offeredBody);
+      const changed = !isDeepStrictEqual(originalBody, offeredBody);
       const owns = replay && row.batch === batch;
       return ok({
         outcome: owns ? 'replayed' : 'duplicate',

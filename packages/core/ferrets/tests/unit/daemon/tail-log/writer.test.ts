@@ -509,3 +509,15 @@ describe('durable ownership of unfinished insertions', () => {
     });
   }
 });
+
+test('replaying clipped Unicode compares JSON values without requiring canonical Unicode', async () => {
+  const { db, writer } = rig({ ...BATCH_LIMITS, events: 1 });
+  const row = entry({ body: JSON.stringify({ text: '\ud83c…\udf32', seenVia: ['transcript'] }) });
+  try {
+    expect((await writer.append(row)).ok).toBe(true);
+    expect(await writer.append(row)).toEqual({ ok: true, value: { outcome: 'replayed', head: { epoch: 1, seq: 1 } } });
+    expect(logRows(db)).toHaveLength(1);
+  } finally {
+    db.raw.close();
+  }
+});
