@@ -1043,8 +1043,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
       request.only === undefined
         ? undefined
         : async (): Promise<void> => {
-            await confirmSendOnly(ferrets, kernel.clock, ferret, request.only!);
             await refuseWhileAsking(ferret);
+            await confirmSendOnly(ferrets, kernel.clock, ferret, request.only!);
           };
     await confirm?.();
     if (request.liveLead === true)

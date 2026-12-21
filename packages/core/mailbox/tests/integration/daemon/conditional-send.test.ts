@@ -32,6 +32,7 @@ function world() {
     stranded: false,
     question: false,
     before: async () => {},
+    questionRead: () => {},
     wait: false,
   };
   ferrets.harness = async () =>
@@ -96,7 +97,10 @@ function world() {
     queueStore: store,
     ledger,
     channel: {},
-    askedQuestion: async () => (faults.question ? { toolUseId: 'question' } : undefined),
+    askedQuestion: async () => {
+      faults.questionRead();
+      return faults.question ? { toolUseId: 'question' } : undefined;
+    },
   } as unknown as SendHalfDeps);
   const api = sendApi({ kernel, send, queue, ledger } as unknown as MailboxParts);
   const expiresAt = clock.nowMs() + 5_000;
@@ -122,6 +126,18 @@ function world() {
 }
 
 describe('conditional Warden delivery at the real Mailbox boundary', () => {
+  it('withholds a send when a person takes the screen during Mailbox’s final question read', async () => {
+    const w = world();
+    w.faults.before = async () => {
+      w.faults.questionRead = () => {
+        w.faults.held = true;
+      };
+    };
+    expect((await w.deliver()).ok).toBe(false);
+    expect(w.faults.held).toBe(true);
+    expect(w.typed).toEqual([]);
+    expect(w.queue()).toEqual([]);
+  });
   it('delivers once under the stable id, bypasses both queues, and persists its one-shot policy', async () => {
     const w = world();
     expect((await w.deliver()).ok).toBe(true);

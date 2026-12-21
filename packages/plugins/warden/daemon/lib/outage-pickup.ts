@@ -55,7 +55,7 @@ const same = (pickup: Pickup, reading: PickupReading): boolean =>
   pickup.ferret === reading.id && pickup.launch === reading.launch && pickup.endedAt === reading.endedAt;
 const records = (rows: readonly Outage[]): readonly Pickup[] => rows.flatMap(row => row.pickups ?? []);
 
-/** A pending/reserved turn belongs to pick-up, including an unknown mailbox outcome, across outage rows. */
+/** Pending turns belong to pick-up during the window; accepted identities persist across outage rows. */
 export const pickupOwnsTurn = (
   outages: readonly Outage[],
   id: string,
@@ -120,14 +120,20 @@ export class OutagePickup {
       const candidates = readings.filter(
         (r): r is PickupReading => cutTurn(outage, r) && !previous.some(p => same(p, r) && p.accepted === true),
       );
+      const unreadable = new Set<string>();
       // Reconcile even if the recipient is now working or has disappeared from the idle fleet.
       for (const pending of previous.filter(p => p.accepted !== true)) {
-        if (await this.ports.accepted(pending.ferret, pending.sendId)) {
-          await this.mark(pending, live);
+        try {
+          if (await this.ports.accepted(pending.ferret, pending.sendId)) await this.mark(pending, live);
+        } catch {
+          // An unknown receipt never authorizes a retry, but cannot hold independent later ferrets.
+          unreadable.add(pending.sendId);
         }
       }
       const current = records(await this.ports.outages.read());
-      const waiting = candidates.filter(r => !current.some(p => same(p, r) && p.accepted === true));
+      const waiting = candidates.filter(
+        r => !current.some(p => same(p, r) && (p.accepted === true || unreadable.has(p.sendId))),
+      );
       const attemptAt = (r: PickupReading): number => current.find(p => same(p, r))?.attemptedAt ?? -Infinity;
       const oldest = Math.min(...waiting.map(attemptAt));
       // Complete a round before retries, then retry the oldest attempted wave. Never starve a later refusal.

@@ -544,3 +544,21 @@ it('releases a merely reserved turn after the window; an accepted identity keeps
     ),
   ).be.true();
 });
+
+it('leaves an unreadable pending receipt alone and still releases a healthy later candidate', async () => {
+  const w = world();
+  for (const id of ['f2', 'f3', 'f4']) w.reads.set(id, ready(id));
+  w.ports.deliver = async () => {
+    throw new Error('refused');
+  };
+  await w.run().batch();
+  w.time(UNTIL + 10_000);
+  w.ports.accepted = async () => {
+    throw new Error('receipt read timed out');
+  };
+  w.ports.deliver = async r => {
+    w.calls.push(r.id);
+  };
+  should(await w.run().batch()).equal(1);
+  should(w.calls).eql(['f4']);
+});

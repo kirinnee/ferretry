@@ -425,3 +425,31 @@ it('checks the stable Mailbox receipt before a ladder nudge after the pickup win
   expect(w.sent).toEqual(['f1']);
   expect((await w.state()).recoveryNotes).not.toHaveProperty('f1');
 });
+
+it('bounds stalled pending receipts without retrying those turns or starving a healthy later ferret', async () => {
+  const w = world();
+  w.cut();
+  await w.pass(30);
+  for (const id of ['f1', 'f2', 'f3', 'f4']) {
+    w.ferrets.setState(ferretId(id), 'idle');
+    w.ferrets.setPrompt(ferretId(id), { turnState: 'your-turn', turnStateAt: String(w.kernel.clock.now()) });
+    w.idle.add(id);
+  }
+  const send = w.conversation.send;
+  const receipt = w.conversation.sendRecord;
+  const attempts: string[] = [];
+  w.conversation.send = async (id, caller, request) => {
+    if (request.message === 'continue' && id !== 'f4') {
+      attempts.push(id);
+      return { ok: false, error: { code: 'send_refused', message: 'refused before accepting' } };
+    }
+    return await send(id, caller, request);
+  };
+  w.conversation.sendRecord = async (id, sendId) =>
+    id === 'f4' ? await receipt(id, sendId) : await new Promise<never>(() => {});
+  w.restore();
+  await w.pass(120, 5_000);
+  w.disarm();
+  expect(attempts).toEqual(['f1', 'f2', 'f3']);
+  expect(await w.typedTo('f4')).toEqual(['continue']);
+});
