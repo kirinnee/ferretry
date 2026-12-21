@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
-import { MAX_LINE_BYTES, PROOF_BYTES, READ_CHUNK_BYTES } from '../../../tail/lib/taps.ts';
+import { PROOF_BYTES } from '../../../daemon/lib/tail/line-proof.ts';
+import { MAX_LINE_BYTES, READ_CHUNK_BYTES } from '../../../tail/lib/taps.ts';
 import { line, nextId, settle, tailRig } from './support.ts';
 
 test('an oversized line leaves one durable gap and reaches following complete lines', async () => {

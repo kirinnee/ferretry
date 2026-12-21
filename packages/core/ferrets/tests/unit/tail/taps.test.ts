@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { type Result, err, ok } from '@ferretry/std';
 import type { TranslatorInput } from '../../../contract/index.ts';
+import { type LineProof, lineProof } from '../../../daemon/lib/tail/line-proof.ts';
 import type { IngestFailure, Ingested, TailRuntime } from '../../../daemon/lib/tail/runtime.ts';
 import { MAX_LINE_BYTES, READ_CHUNK_BYTES, createTap } from '../../../tail/lib/taps.ts';
 import { line, memoryFiles } from './support.ts';
@@ -22,15 +23,17 @@ function fakeRuntime(script: (Result<Ingested, IngestFailure> | 'whole-lines' | 
   const state = {
     position: 0,
     at: '',
+    proof: undefined as LineProof | undefined,
     calls: [] as { from: number; length: number; file: string }[],
     gate: undefined as Promise<void> | undefined,
     selectFailure: undefined as IngestFailure | undefined,
   };
-  const runtime: Pick<TailRuntime<never>, 'ingest' | 'position' | 'skipping' | 'select'> = {
+  const runtime: Pick<TailRuntime<never>, 'ingest' | 'position' | 'proof' | 'skipping' | 'select'> = {
     select: async () => (state.selectFailure === undefined ? ok(undefined) : err(state.selectFailure)),
     skipping: () => false,
     // Progress is kept per file, as the real runtime keeps it: a file it never read starts at 0.
     position: file => (file === state.at ? state.position : 0),
+    proof: file => (file === state.at ? state.proof : undefined),
     ingest: async (input: TranslatorInput<never>) => {
       if (input.input.source !== 'transcript') throw new Error('transcript only');
       const { bytes, from, file } = input.input;
@@ -41,15 +44,20 @@ function fakeRuntime(script: (Result<Ingested, IngestFailure> | 'whole-lines' | 
       if (next === 'timeout-after-save') {
         // The deadline answered the caller, but the late save still moved the runtime on.
         state.position = from + bytes.lastIndexOf(10) + 1;
+        state.proof = lineProof(bytes.subarray(0, bytes.lastIndexOf(10) + 1));
         return err({ kind: 'timeout', lane: 'translate' });
       }
       if (next !== 'whole-lines') {
-        if (next.ok) state.position = next.value.offset;
+        if (next.ok) {
+          state.position = next.value.offset;
+          state.proof = lineProof(bytes.subarray(0, next.value.offset - from));
+        }
         return next;
       }
       const last = bytes.lastIndexOf(10);
       const offset = from + last + 1;
       state.position = offset;
+      if (last >= 0) state.proof = lineProof(bytes.subarray(0, last + 1));
       return ok(ingested(offset));
     },
   };
