@@ -190,9 +190,33 @@ describe('usage#0 Context panel (ferret.side)', () => {
   });
 
   it('shows a truncated list of turns with its count', async () => {
-    const { view } = await open(() => contextAnalysis('pack', { turnsTotal: 900 }));
+    const { view } = await open(() => contextAnalysis('pack', { turnsTotal: 400 }));
     try {
-      expect(text(view.container)).toContain('The newest 6 of 900 turns are shown; 894 older turns are left out.');
+      expect(text(view.container)).toContain('The newest 6 of 400 turns are shown; 394 older turns are left out.');
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('opens a pack of more than 500 turns on its costliest, and one of 500 on its newest', async () => {
+    const big = await open(() => contextAnalysis('pack', { turnsTotal: 501 }));
+    try {
+      expect(text(big.view.container)).toContain('The 6 costliest of 501 turns, costliest first.');
+    } finally {
+      big.view.unmount();
+    }
+    const edge = await open(() => contextAnalysis('pack', { turnsTotal: 500 }));
+    try {
+      expect(text(edge.view.container)).toContain('The newest 6 of 500 turns are shown');
+    } finally {
+      edge.view.unmount();
+    }
+  });
+
+  it('opens on the newest turns when a big pack has no costliest list to show', async () => {
+    const { view } = await open(() => contextAnalysis('pack', { turnsTotal: 900, costliest: [] }));
+    try {
+      expect(text(view.container)).toContain('The newest 6 of 900 turns are shown');
     } finally {
       view.unmount();
     }
@@ -289,8 +313,12 @@ describe('usage#0 Context panel · a pack of 340 ferrets', () => {
       expect(shown).toContain('6 curves drawn: the ferrets with the largest context.');
       expect(shown).toContain('334 more ferrets have a curve that is not drawn');
       expect(shown).toContain('The newest 6 of 90 compactions are marked; the older ones are left out.');
-      expect(shown).toContain('The newest 50 of 12000 turns are shown; 11950 older turns are left out.');
+      // A pack this big opens on its costliest turns; the Newest toggle gives the pages of the newest.
+      expect(shown).toContain('The 25 costliest of 12000 turns, costliest first.');
       const rows = () => view.container.querySelectorAll('[data-context-turns] tbody tr').length;
+      expect(rows()).toBe(25);
+      await interact(() => (view.container.querySelector('[data-segment="newest"]') as HTMLButtonElement).click());
+      expect(text(view.container)).toContain('The newest 50 of 12000 turns are shown; 11950 older turns are left out.');
       expect(rows()).toBe(50);
       const more = [...view.container.querySelectorAll<HTMLButtonElement>('button')].find(b =>
         text(b).startsWith('Show 50 older turns'),
@@ -724,6 +752,10 @@ describe('usage#0 Context panel · costliest turns first', () => {
     );
     try {
       const turns = view.container.querySelector('[data-context-turns]') as HTMLElement;
+      // 12 000 turns is a big pack: it opens on the costliest, not on a page of the newest.
+      expect(turns.querySelectorAll('tbody tr')).toHaveLength(25);
+      const newest = turns.querySelector('[data-segment="newest"]') as HTMLButtonElement;
+      await interact(() => newest.click());
       expect(turns.querySelectorAll('tbody tr')).toHaveLength(50);
       const costliest = turns.querySelector('[data-segment="costliest"]') as HTMLButtonElement;
       await interact(() => costliest.click());

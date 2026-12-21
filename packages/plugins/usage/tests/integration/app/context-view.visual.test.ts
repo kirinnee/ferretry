@@ -284,18 +284,18 @@ describe('the Context view in a browser', () => {
           expect(scope.buttons).toEqual(['Pack', 'This ferret']);
           expect(scope.picker).toBe(1);
           expect(scope.chips).toBeLessThan(6);
-          expect(scope.rows).toBe(50);
+          // A pack of 12 000 turns opens on its costliest (the daemon's list of 25), not on a page of the newest.
+          expect(scope.rows).toBe(25);
           expect(scope.curves).toBe(6);
           const text = (await tab.textContent('[data-context-panel]')) ?? '';
           expect(text).toContain('334 more ferrets have a curve that is not drawn');
-          expect(text).toContain('The newest 50 of 12000 turns are shown');
-          await shoot(tab, viewport.name, theme, 'big');
-          // Costliest first: the daemon's own list, not the newest rows re-sorted.
-          await tab.locator('[data-segment="costliest"]').click();
-          await tab.waitForFunction(() => document.querySelectorAll('[data-context-turns] tbody tr').length === 25);
-          expect(await problems(tab)).toEqual([]);
+          expect(text).toContain('The 25 costliest of 12000 turns, costliest first.');
           await shoot(tab, viewport.name, theme, 'big-costliest');
+          // The toggle: the newest page, 50 rows.
           await tab.locator('[data-segment="newest"]').click();
+          await tab.waitForFunction(() => document.querySelectorAll('[data-context-turns] tbody tr').length === 50);
+          expect(await problems(tab)).toEqual([]);
+          await shoot(tab, viewport.name, theme, 'big');
 
           // Search the picker and choose one ferret: the phone gets a centred dialog, a desktop a popover.
           await tab.click('[data-context-pick] [role="combobox"]');
