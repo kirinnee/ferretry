@@ -40,6 +40,18 @@ describe('registry install rendering', () => {
     should(text).not.containEql('Replaces');
   });
 
+  it('says how old the item is, and that a public item still waits', () => {
+    const now = Date.parse('2026-12-21T12:00:00.000Z');
+    const published = new Date(now - 86_400_000).toISOString();
+    const waits = new Date(now + 2 * 86_400_000).toISOString();
+    const text = renderPreview(previewOf({ publishedAt: published, waitsUntil: waits }), now);
+    should(text).containEql('Published 1 day ago');
+    should(text).containEql('This public item waits. Opens in 2 days.');
+    const settled = renderPreview(previewOf({ publishedAt: published, waitsUntil: published }), now);
+    should(settled).not.containEql('waits');
+    should(renderPreview(previewOf(), now)).not.containEql(' ago');
+  });
+
   it('should list no installs plainly', () => {
     should(renderInstalls([])).equal('No registry items are installed.');
     should(renderInstalls([installOf()])).not.containEql('secrets:');

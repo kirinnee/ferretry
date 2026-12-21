@@ -195,7 +195,7 @@ const refused = async (work: Promise<unknown>): Promise<RegistryInstallRefusalEr
   throw new Error('expected a refusal');
 };
 
-test('a public item under 3 days old is refused at apply until the person says install now anyway', async () => {
+test('a public item under 3 days old is refused at apply until the person chooses Download now', async () => {
   const r = rig({ publicReader: dated(new Date(Date.parse('2026-10-31T10:00:00.000Z') - DAY).toISOString()) });
   const preview = await r.service.previewPublic('project', { public: locator, target: projectTarget() });
   expect(preview.publishedAt).toBe('2026-10-30T10:00:00.000Z');

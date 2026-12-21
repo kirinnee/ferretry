@@ -60,7 +60,7 @@ export const stillWaiting = (opensAt: string | undefined, now: number): boolean 
 
 /** The warning sentence for an item under the wait. */
 export const brandNewWords = (publishedAt: string, now: number, waits: boolean): string =>
-  `${ageWords(publishedAt, now)}. New items have had little time for anyone to notice a problem.${waits ? ` Public items wait ${NEW_PUBLIC_ITEM_WAIT_DAYS} days before they install without an extra yes.` : ''}`;
+  `${ageWords(publishedAt, now)}. New items have had little time for anyone to notice a problem.${waits ? ` Public items wait ${NEW_PUBLIC_ITEM_WAIT_DAYS} days unless you choose Download now.` : ''}`;
 
 // ── Look-alike names ─────────────────────────────────────────────────────────────────────────────
 

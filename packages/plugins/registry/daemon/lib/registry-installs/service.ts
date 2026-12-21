@@ -637,7 +637,7 @@ export class RegistryInstallService {
       if (stillWaiting(held.waitsUntil, this.deps.now()) && request.installBeforeWait !== true)
         return refuse(
           'registry_waiting',
-          'This public item is under 3 days old, so it waits. Nothing was installed. Choose "Install now anyway" to install it before then.',
+          'This public item is under 3 days old, so it waits. Nothing was installed. Choose "Download now" to get it before then.',
         );
       if (held.target.scope !== scope)
         return refuse(

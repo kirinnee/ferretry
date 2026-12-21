@@ -78,7 +78,7 @@ describe('age and the wait', () => {
 
   it('words the brand-new warning, and mentions the wait only when there is one', () => {
     expect(brandNewWords(ago(DAY), NOW, true)).toBe(
-      'Published 1 day ago. New items have had little time for anyone to notice a problem. Public items wait 3 days before they install without an extra yes.',
+      'Published 1 day ago. New items have had little time for anyone to notice a problem. Public items wait 3 days unless you choose Download now.',
     );
     expect(brandNewWords(ago(DAY), NOW, false)).toBe(
       'Published 1 day ago. New items have had little time for anyone to notice a problem.',

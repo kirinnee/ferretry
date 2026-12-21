@@ -13,6 +13,10 @@ import {
   type RegistryInstallPreviewRequest,
   type RegistryInstallRequest,
   type RegistrySecretBindings,
+  ageWords,
+  isBrandNew,
+  opensWords,
+  stillWaiting,
   type InstallHarness,
   installHarnessFacts,
   installHarnessOfKey,
@@ -38,6 +42,9 @@ export const FIRST_INSTALL_NOTE = 'First install from this publisher. Check the 
 export const LEAVE_UNBOUND = 'Leave unbound';
 export const CHOOSE_PLACEHOLDER = 'Choose…';
 export const FILE_LIMIT_NOTE = 'Up to 32 MB.';
+export const DOWNLOAD_NOW_BUTTON = 'Download now';
+export const WAIT_NOTE =
+  'A public item under 3 days old waits. Download now skips the wait and asks the same confirm as an install.';
 export const EXPIRY_NOTE = 'This preview lasts 10 minutes. After that, preview it again.';
 
 // ── Opening a file ───────────────────────────────────────────────────────────────────────────────
@@ -282,13 +289,41 @@ export function installState(preview: RegistryInstallPreview | null, picks: Bind
   return { enabled: !busy, reason: null };
 }
 
-/** The apply request, or `null` while any placeholder lacks a choice. */
-export function installRequest(preview: RegistryInstallPreview, picks: BindingPicks): RegistryInstallRequest | null {
+/**
+ * The apply request, or `null` while any placeholder lacks a choice. `beforeWait` is the person pressing Download now
+ * on an item that still waits: it is only sent while the preview says the item waits.
+ */
+export function installRequest(
+  preview: RegistryInstallPreview,
+  picks: BindingPicks,
+  beforeWait = false,
+): RegistryInstallRequest | null {
   if (unchosenPlaceholders(preview, picks).length > 0) return null;
   const secretBindings: RegistrySecretBindings = Object.fromEntries(
     preview.secrets.map(secret => [secret.placeholder, picks[secret.placeholder] ?? null]),
   );
-  return { previewId: preview.previewId, secretBindings };
+  return {
+    previewId: preview.previewId,
+    secretBindings,
+    ...(beforeWait && preview.waitsUntil !== undefined ? { installBeforeWait: true as const } : {}),
+  };
+}
+
+/** "Published 2 days ago", and whether it is under 3 days (the line turns yellow). `null` when the source gave no date. */
+export function ageLine(
+  preview: RegistryInstallPreview,
+  now: number,
+): { readonly text: string; readonly fresh: boolean } | null {
+  return preview.publishedAt === undefined
+    ? null
+    : { text: ageWords(preview.publishedAt, now), fresh: isBrandNew(preview.publishedAt, now) };
+}
+
+/** What the install button says while a public item waits: when it opens. `null` when nothing waits. */
+export function waitLine(preview: RegistryInstallPreview, now: number): string | null {
+  return stillWaiting(preview.waitsUntil, now) && preview.waitsUntil !== undefined
+    ? opensWords(preview.waitsUntil, now)
+    : null;
 }
 
 // ── Refusals ─────────────────────────────────────────────────────────────────────────────────────
@@ -322,7 +357,7 @@ const INSTALL_REFUSALS: Readonly<Record<string, string>> = {
   registry_install_edited: 'This install was edited here, so it was not updated.',
   registry_install_unknown: 'That install is already gone.',
   registry_waiting:
-    'This public item is under 3 days old, so it waits. Nothing was installed. Choose Install now anyway to install it sooner.',
+    'This public item is under 3 days old, so it waits. Nothing was installed. Choose Download now to get it sooner.',
   grant_step_up_required:
     'Nothing was installed: the passkey wasn’t confirmed. Press Install and confirm again. Each install needs its own passkey.',
 };

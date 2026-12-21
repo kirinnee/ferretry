@@ -188,7 +188,7 @@ export type RegistryInstallPreview = z.infer<typeof RegistryInstallPreviewSchema
 export const RegistryInstallRequestSchema = z.strictObject({
   previewId: RegistryInstallPreviewIdSchema,
   secretBindings: RegistrySecretBindingsSchema,
-  /** The person chose "Install now anyway" on an item that still waits (RG-15). Without it a waiting item is refused. */
+  /** The person chose "Download now" on an item that still waits (RG-15). Without it a waiting item is refused. */
   installBeforeWait: z.literal(true).optional(),
 });
 export type RegistryInstallRequest = z.infer<typeof RegistryInstallRequestSchema>;

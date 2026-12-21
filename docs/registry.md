@@ -391,8 +391,35 @@ what gets written can never disagree:
     prefix, or a long value right after `token`, `key`, `password` and the like). A guess and a warning, not a
     refusal: a skill may show an example key. The publisher's freeze also leaves out credential files by
     name (see [What a freeze does](#what-a-freeze-does)).
-  - Only the installer can know `first-publisher`, `older-version` and `edited-locally`, so it adds those
-    itself.
+  - `tells-to-run` (RG-15): a skill's own text — every file that is not a script — asks a ferret to run
+    commands or reach the web. A word-based guess (a shell code block, a `$ ` prompt line, "run `npm test`",
+    `allowed-tools: Bash`, `curl`, "fetch https://…", a web tool by name), so a warning and never a verdict.
+    It is computed from the item alone, so it shows for every source: a registry, a public download and a link.
+  - Only the installer can know `first-publisher`, `older-version`, `edited-locally`, `brand-new` and
+    `looks-like-another`, so it adds those itself.
+
+### Safety signals (RG-15)
+
+Computed by this machine's daemon at preview, from pure functions in `contract/wire/safety-signals.ts`. No network.
+
+- **Age.** The preview carries `publishedAt` when the source says so: a registry's signed version line, a public list
+  or site's own date (the official MCP registry's `publishedAt`), a link's `issuedAt`. A GitHub folder or a bare
+  SKILL.md address has **no trustworthy date** (a committer date is whatever the committer wrote, and a header is the
+  host's word), so it shows none and never waits. Under 3 days old (`NEW_PUBLIC_ITEM_WAIT_DAYS`, one constant) the age
+  line is yellow and a `brand-new` warning is added.
+- **The wait.** Only a **public** item (a public list or site) under 3 days old waits: the preview carries
+  `waitsUntil`, the install button says when it opens, and **Download now** applies with `installBeforeWait: true`
+  and the same confirm and passkey as any install. An apply without it, before that time, is refused
+  `registry_waiting` (409), nothing is installed, and the held review stays.
+- **Look-alike names.** `looks-like-another`: "Looks like ‹name›, which you already have." for a near miss of
+  something of the same kind this daemon's install records hold; the same name from a different publisher; or a near
+  miss of a well-known name ("Looks like ‹name›, a well-known name."). A near miss is a different separator or case,
+  a digit or symbol for a letter, a swapped, doubled or dropped letter, or 1 edit from 4 letters / 2 edits from 7.
+  At most 3 flags. A skill or server put on disk by hand is not in the install records and is not compared.
+- **The will-install list.** Adding a marketplace site first reads its first page once (`POST /v1/registry-sites/offers`,
+  nothing kept) and shows each server and the line "This lists what it installs, not what it does." A source that
+  opens as several items lists each with its kind and the same line. Joining a registry by a share link has no list:
+  its items cannot be read until its publisher has admitted you.
 
 ## The publisher side
 
