@@ -14,7 +14,8 @@ export type FerretDonePayload = z.infer<typeof FerretDonePayloadSchema>;
 
 /**
  * A ferret said `signal done` and Ferrets finished retiring it: the summary is written, the pane stopped and the
- * completion recorded (observe; a taker never fails the signal, which is already recorded). Board records the done on
- * the ferret's task, and a quick task's done builds and finishes it. It carries only the words the ferret gave.
+ * completion recorded. ONCE PER LAUNCH: a repeat delivery tells nobody, and a new launch of the ferret can finish again.
+ * Observe: a taker never fails the signal, which is already recorded. Board records the done on the ferret's task, and a
+ * quick task's done builds and finishes it. It carries only the words the ferret gave.
  */
 export const FerretDone = defineHook('ferret.done', { mode: 'observe', payload: FerretDonePayloadSchema });

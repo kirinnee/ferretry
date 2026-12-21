@@ -335,7 +335,7 @@ good, the Board gives it a **quick path**:
    on a merge whatever the checks say (a merge with no done recorded builds the task only when green).
    **Watch-off trade-off:** when the Board's GitHub watch is OFF (`github.watch: false`), nothing will ever resolve a PR that
    was just linked and never polled, so such a PR holds no done: `fy signal done` finishes the quick task at once, as before.
-   The done reaches the Board through Ferrets' `ferret.done` hook (observe), which the daemon tells once `signal done` has retired the ferret; with the Board off nothing hears it.
+   The done reaches the Board through Ferrets' `ferret.done` hook (observe), which Ferrets tells once per launch, when `signal done` newly retires the ferret (a repeat delivery is a replay and tells nobody; a new launch can finish again); with the Board off nothing hears it.
    A PR already polled `open` still holds it.
 
 A task someone triaged (`fy task triage`) keeps its spec: it needs the spec, the owner's or lead's yes, and its own Built check.
