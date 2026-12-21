@@ -40,7 +40,6 @@ import {
   peerMessageKind,
   peerPreamble,
   queuedPayloadInstruction,
-  routeSend,
   type SendTarget,
   type SendTerminal,
   type SendTurnStore,
