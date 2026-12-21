@@ -273,3 +273,27 @@ export const matchingRows = (rows: readonly QueueRow[], query: string): readonly
   if (term === '') return rows;
   return rows.filter(row => [row.text, row.sender ?? '', row.ferret].some(field => field.toLowerCase().includes(term)));
 };
+
+/**
+ * THE QUEUE TAB'S TWO SECTIONS, and nothing else (owner, 5.0 preview: "the queue tab should really show the browser outbox
+ * and the ferret inbox -- that's all. all send stuff should not be shown").
+ *
+ * - **Outbox**: what THIS browser has written down and not yet handed to the daemon (the `saved` rows), oldest first.
+ * - **Inbox**: what waits on the machine for this ferret and has not been typed yet (the `queued` rows), in the order the
+ *   ferret will meet them.
+ *
+ * Everything past that (being typed, typed, read, unconfirmed, failed, cancelled) is a send's history: it is in the chat,
+ * not here. Display only: the rows and their order are the ones `ferretRows` already decided.
+ */
+export interface QueueSections {
+  readonly outbox: readonly QueueRow[];
+  readonly inbox: readonly QueueRow[];
+}
+
+export const queueSections = (rows: readonly QueueRow[], now: number = Date.now()): QueueSections => {
+  const ordered = orderedRows(rows, now);
+  return {
+    outbox: ordered.filter(row => row.state === 'saved'),
+    inbox: ordered.filter(row => row.state === 'queued'),
+  };
+};
