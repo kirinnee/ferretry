@@ -1,3 +1,4 @@
+import type { RegistrySignedProvenance, RegistryProvenance } from '../../../contract/wire/index.ts';
 import type { ItemRuntime } from '../../../daemon/lib/item-runtime.ts';
 type FleetAccountChange = Parameters<ItemRuntime['propose']>[0];
 type FleetAccountChangeView = Awaited<ReturnType<ItemRuntime['propose']>>;
@@ -10,6 +11,7 @@ import type {
   RegistryInstall,
   RegistryInstallPrefsRequest,
   RegistryInstallPreviewRequest,
+  RegistryPublicInstallPreviewRequest,
   RegistryInstallRequest,
   RegistryInstallScope,
   RegistryInstallTarget,
@@ -62,8 +64,25 @@ class AsCaller {
     readonly caller: RegistryCaller,
   ) {}
 
-  preview(scope: RegistryInstallScope, request: RegistryInstallPreviewRequest): Promise<RegistryInstallPreview> {
-    return this.inner.preview(scope, request, this.caller);
+  async preview(
+    scope: RegistryInstallScope,
+    request: RegistryInstallPreviewRequest,
+  ): Promise<
+    RegistryInstallPreview & {
+      provenance: RegistrySignedProvenance;
+      publisher: NonNullable<RegistryInstallPreview['publisher']>;
+    }
+  > {
+    const preview = await this.inner.preview(scope, request, this.caller);
+    if (preview.provenance.source !== 'registry' || preview.publisher === undefined)
+      throw new Error('expected a verified registry preview');
+    return { ...preview, provenance: preview.provenance, publisher: preview.publisher };
+  }
+  previewPublic(
+    scope: RegistryInstallScope,
+    request: RegistryPublicInstallPreviewRequest,
+  ): Promise<RegistryInstallPreview> {
+    return this.inner.previewPublic(scope, request, this.caller);
   }
 
   apply(
@@ -246,6 +265,7 @@ class FakeFleet {
   constructor(private readonly assets: FakeFolders) {}
 
   readonly api: RegistryInstallServiceDeps['fleet'] = {
+    mcpUse: async () => ({ everywhere: false, profiles: [] }),
     runtimes: async () =>
       ({
         format: 'version-2',
@@ -326,6 +346,7 @@ export function rig(
     maxKept?: number;
     fleet?: RegistryInstallServiceDeps['fleet'];
     parts?: RegistryInstallServiceDeps['parts'];
+    publicReader?: RegistryInstallServiceDeps['publicReader'];
   } = {},
 ): Rig {
   const store = new MemoryStore();
@@ -363,6 +384,7 @@ export function rig(
       runtimeSkills: new FakeRuntimeSkills(folders),
       fleet: options.fleet ?? fleet.api,
       ...(options.parts === undefined ? {} : { parts: options.parts }),
+      ...(options.publicReader === undefined ? {} : { publicReader: options.publicReader }),
       ...(options.parts === undefined
         ? {}
         : {
@@ -422,4 +444,13 @@ export async function request(
     ...(options.replaceEdited === true ? { replaceEdited: true as const } : {}),
     ...(options.signedVersions === undefined ? {} : { signedVersions: options.signedVersions }),
   };
+}
+
+/** A signed-version assertion belongs only in tests of the signed installer. */
+export function signedVersion(origin: RegistryProvenance): number;
+export function signedVersion(origin: RegistryProvenance | undefined): number | undefined;
+export function signedVersion(origin: RegistryProvenance | undefined): number | undefined {
+  if (origin === undefined) return undefined;
+  if (origin.source !== 'registry') throw new Error('expected a registry origin');
+  return origin.version;
 }

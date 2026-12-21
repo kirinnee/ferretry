@@ -37,6 +37,7 @@ import {
 import type { BoardCaller } from './authority.ts';
 import { mergeTargetBrief, type StackedOn } from '../work/stack.ts';
 import { BoardError } from './errors.ts';
+import { prHistory } from '../../../contract/pr-selection.ts';
 
 /** What a new ferret on a task is started with: all of it the daemon's decision, none of it the client's. */
 export interface NewFerretOnTask {
@@ -141,7 +142,7 @@ const focusTaskBrief = (task: TaskView, laneSet: LaneSet | null): string => {
   for (const clarification of task.clarifications)
     lines.push('', `Clarified, verbatim (${clarification.source}):`, clarification.text);
   const links = [
-    ...task.links.prs.map(prLine),
+    ...prHistory(task).map(prLine),
     ...(task.links.branch === null ? [] : [`branch ${task.links.branch}`]),
     ...task.links.commits.map(commit => `commit ${commit}`),
     ...task.links.docs.map(doc => `doc ${doc}`),

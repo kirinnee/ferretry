@@ -1,5 +1,6 @@
 import type { AttemptPhase, AttemptRecord, ChannelKind } from '@ferretry/core-ferrets/contract';
 import { type Instant, type Result, err, ok } from '@ferretry/std';
+import type { ProcessFence } from './process-proof.ts';
 
 /**
  * The attempt ledger's rules (S-1, S-2, S-3, S-4, S-5), pure: no clock, no I/O. A Send is a list of Attempts, one per
@@ -9,19 +10,28 @@ import { type Instant, type Result, err, ok } from '@ferretry/std';
 
 /** One attempt as the ledger keeps it: the contract's row plus the sentence that explains a doubtful end. */
 export interface StoredAttempt extends AttemptRecord {
+  /** Committed before the physical executor runs; an unanswered start is never permission to run again. */
+  readonly execution?: { readonly started: true };
   readonly reason?: string;
   /** The one transcript record consumed by this attempt, retained after its words are dropped. */
   readonly recordId?: string;
   readonly handedOrder?: number;
   readonly ackedOrder?: number;
   readonly processId?: string;
+  readonly processIdentity?: string;
+  readonly handedAt?: Instant;
+  readonly idleFences?: readonly ProcessFence[];
+  readonly sourceDrained?: true;
+  readonly sourceClosedAfter?: number;
   readonly orderedTyped?: boolean;
 }
 
-/** One send and every try of it. `text` is kept only while a try may still need it, and dropped at the end. */
+/** One send and every try of it. A word claim keeps its actual outbound text for the positive own-words probe. */
 export interface SendEntry {
   readonly sendId: string;
   readonly text?: string;
+  /** The original masked match survives a refused channel; raw outbound text is never used to replace it. */
+  readonly matchWords?: string;
   /** The channels this send may use, in order (S-8). Attempt n uses `order[n - 1]`. */
   readonly order: readonly ChannelKind[];
   readonly attempts: readonly StoredAttempt[];
@@ -104,6 +114,8 @@ export interface Move {
   readonly handedOrder?: number;
   readonly ackedOrder?: number;
   readonly processId?: string;
+  readonly processIdentity?: string;
+  readonly handedAt?: Instant;
   readonly orderedTyped?: boolean;
   readonly words?: string | null;
 }
@@ -129,6 +141,8 @@ export function moveAttempt(
     ...(move.handedOrder === undefined ? {} : { handedOrder: move.handedOrder }),
     ...(move.ackedOrder === undefined ? {} : { ackedOrder: move.ackedOrder }),
     ...(move.processId === undefined ? {} : { processId: move.processId }),
+    ...(move.processIdentity === undefined ? {} : { processIdentity: move.processIdentity }),
+    ...(move.handedAt === undefined ? {} : { handedAt: move.handedAt }),
     ...(move.orderedTyped === undefined ? {} : { orderedTyped: move.orderedTyped }),
   };
   const next = { ...entry, attempts: [...entry.attempts.slice(0, -1), moved] };
@@ -140,4 +154,8 @@ export function moveAttempt(
   return ok(isFinished(next) ? withoutText(next) : next);
 }
 
-const withoutText = ({ text: _text, ...rest }: SendEntry): SendEntry => rest;
+const withoutText = (entry: SendEntry): SendEntry => {
+  if (entry.words !== undefined) return entry;
+  const { text: _text, matchWords: _matchWords, ...rest } = entry;
+  return rest;
+};

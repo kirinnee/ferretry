@@ -27,19 +27,3 @@ export async function maskedRecords<T extends Words>(
     return masked;
   });
 }
-
-/** The first record whose `matchText`, masked, is `masked` (what the tracker holds), or `undefined`. */
-export async function recordMaskedAs<T extends Words>(
-  redaction: Pick<Redaction, 'read'>,
-  records: readonly T[],
-  masked: string,
-): Promise<T | undefined> {
-  return await redaction.read(async scope => {
-    const text = pacedMask(scope);
-    for (const record of records) {
-      if (record.matchText === undefined) continue;
-      if ((await text(record.matchText)) === masked) return record;
-    }
-    return undefined;
-  });
-}

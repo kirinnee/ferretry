@@ -326,7 +326,7 @@ describe('componentCatalog', () => {
       version: 1,
       digest: DIGEST,
     };
-    const today = { ...same, registryId: 'cat', registryName: 'Team' };
+    const today = { ...same, source: 'registry', registryId: 'cat', registryName: 'Team' };
     const before = { ...same, catalogId: 'cat', catalogName: 'Team' };
     // Act
     const read = (installedFrom: object) =>

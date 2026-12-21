@@ -7,7 +7,10 @@
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import type { Task, TaskId, WorkBlock } from '../../../contract/index.ts';
-import { NOW } from '../../support/board.ts';
+import { WorkUnitsRead } from '../../../daemon/lib/work/units-read.ts';
+import { WorkTrainsRead } from '../../../daemon/lib/work/trains-read.ts';
+import { FakeLanes, MACHINE, NOW } from '../../support/board.ts';
+import { HandOverSender } from '../../../daemon/adapters/hand-over-send.ts';
 import { workPlanner } from '../../../daemon/work-wiring.ts';
 import { child, clock, disposeRigs, roster, stored, top, world } from '../../support/work-dispatch-world.ts';
 
@@ -465,3 +468,157 @@ describe('one agent per unit, on board.sqlite (W1)', () => {
     should((await stored(rig, 'F3'))?.assignee).equal('h-1');
   });
 });
+
+describe('the units of the plan are W2’s own, on board.sqlite (E6h, W1 r1 4)', () => {
+  it('should treat a proven file-only bridge (stored in the closed lane) as joining its two neighbours: ONE agent, not two', async () => {
+    // Arrange: F2 is proven and claims a and b; F3 claims a, F4 claims b; the open board does not show F2
+    const { planner, ferrets } = await world(
+      [
+        top(),
+        child('F2', { stage: 'proven' }, { files: ['a', 'b'] }),
+        child('F3', {}, { files: ['a'] }),
+        child('F4', {}, { files: ['b'] }),
+      ],
+      { capacity: { defaultProject: { maxRunning: 8 }, machine: { maxRunning: 12 } } },
+    );
+
+    // Act
+    const out = await planner.tick();
+
+    // Assert: one agent for the one unit
+    should(out.dispatch?.started.map(each => each.task)).deepEqual(['F3']);
+    should(ferrets.calls.starts).deepEqual(['work:F3:0']);
+  });
+
+  it('should hand the next step to the agent of a finished predecessor (work -> done leaves its unit)', async () => {
+    // Arrange: h-9 finished F2 (done) and is alive; F3 waits for F2 (freed) and is ready
+    const ferrets = roster(['lead', 'h-9']);
+    const { rig, planner } = await world(
+      [
+        top(),
+        child('F2', { stage: 'done' }, { assignee: 'h-9', files: ['a'] }),
+        child('F3', {}, { files: ['a'], dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] as never }),
+      ],
+      { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 12 } } },
+      ferrets,
+    );
+
+    // Act
+    const out = await planner.tick();
+
+    // Assert
+    should(out.dispatch?.continued).deepEqual([{ task: 'F3', ferret: 'h-9' }]);
+    should(ferrets.calls.starts).deepEqual([]);
+    should((await stored(rig, 'F3'))?.assignee).equal('h-9');
+  });
+});
+
+it('should retain file-only continuity after completion without a dependency and leave W2 eligibility alone', async () => {
+  // Arrange: completed F2 no longer appears in W2; its live helper is idle in this project.
+  const ferrets = roster(['lead', 'h-9']);
+  const { rig, planner } = await world(
+    [top(), child('F2', { stage: 'done' }, { assignee: 'h-9', files: ['a.ts'] }), child('F3', {}, { files: ['a.ts'] })],
+    { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 12 } } },
+    ferrets,
+  );
+
+  // Act
+  const out = await planner.tick();
+
+  // Assert
+  should(out.dispatch?.continued).deepEqual([{ task: 'F3', ferret: 'h-9' }]);
+  should(ferrets.calls.starts).deepEqual([]);
+  should((await stored(rig, 'F3'))?.assignee).equal('h-9');
+});
+
+it('should reconcile a failed make task with live round roles even when another task represents the helper’s held capacity', async () => {
+  // Arrange: the failed task is closed, and a lower-id built task is the live helper's capacity representative.
+  const ferrets = roster(['lead', 'h-9']);
+  const { needs, dispatch, sources, takers } = await world(
+    [top(), child('F2', { stage: 'built' }, { assignee: 'h-9' }), child('F3', { kind: 'make', stage: 'failed' })],
+    {},
+    ferrets,
+  );
+  sources.push({ liveRoles: async () => [{ task: 'F3', ferret: 'h-9', project: top().projectId }] });
+  let orders = 0;
+  takers.push({
+    dispatch: async () => {
+      orders++;
+      return { taken: true };
+    },
+  });
+  const planner = workPlanner(needs(), dispatch);
+
+  // Act: it was failed before this tick, so only reconciliation can find it.
+  await planner.tick();
+
+  // Assert
+  should(orders).equal(1);
+});
+
+it('should replace an unreachable idle carrier after four durable retries even with one project slot', async () => {
+  // Arrange: Conversation stays off; the pending intent must survive ticks and release the old helper's slot.
+  const ferrets = roster(['lead', 'h-9']);
+  const { rig, needs, dispatch } = await world(
+    [top(), child('F2', { stage: 'done' }, { assignee: 'h-9', files: ['a.ts'] }), child('F3', {}, { files: ['a.ts'] })],
+    { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 12 } } },
+    ferrets,
+  );
+  const sender = new HandOverSender(
+    () => undefined,
+    () => Date.parse(clock.now),
+    { warn: () => undefined },
+  );
+  const job = workPlanner(needs(), { ...dispatch, handOver: sender });
+  await job.tick();
+
+  // Act: retry at one, two, four and eight minutes; the next tick reconciles exhaustion.
+  for (const minutes of [1, 2, 4, 8]) {
+    clock.now = new Date(Date.parse(clock.now) + minutes * 60_000).toISOString();
+    await job.tick();
+  }
+  const replaced = await job.tick();
+
+  // Assert: one real launch replaces the unreachable carrier through the ordinary planner and its caps.
+  should(ferrets.calls.stops).deepEqual(['h-9']);
+  should(replaced.dispatch?.started).deepEqual([{ task: 'F3', ferret: 'h-1' }]);
+  should((await stored(rig, 'F3'))?.work?.launches).equal(1);
+});
+
+it.each(['off', 'on'] as const)(
+  'should keep units and trains readable with quarantine notices while dispatch is %s, and require whole data only for dispatch',
+  async mode => {
+    // Arrange: a quarantined proven bridge is invisible to the open board, but belongs to W2.
+    const w = await world(
+      [
+        top(),
+        child('F2', { stage: 'proven' }, { files: ['a.ts', 'b.ts'] }),
+        child('F3', {}, { files: ['a.ts'] }),
+        child('F4', {}, { files: ['b.ts'] }),
+      ],
+      { dispatch: mode },
+    );
+    await w.rig.db.mutate({
+      request: { caller: 'self', requestId: 'quarantine-bridge', digest: 'quarantine-bridge', result: 'null' },
+      statements: [{ sql: "UPDATE tasks SET body = '{}' WHERE id = 'F2'" }],
+    });
+
+    // Act: both owner reads answer instead of throwing; only the dispatcher refuses incomplete data.
+    const units = await new WorkUnitsRead({ store: w.rig.store, now: () => clock.now }).read();
+    const trains = await new WorkTrainsRead({
+      store: w.rig.store,
+      lanes: new FakeLanes(),
+      machineId: () => MACHINE,
+      now: () => clock.now,
+    }).read();
+    const tick = await w.planner.tick();
+
+    // Assert
+    should(units.unreadable).deepEqual(['F2']);
+    should(units.units.map(unit => unit.tasks)).deepEqual([['F3'], ['F4']]);
+    should(trains.unreadable).deepEqual(['F2']);
+    should(w.ferrets.calls.starts).deepEqual([]);
+    if (mode === 'on') should(tick.plan).equal(null);
+    else should(tick.dispatch?.held).equal('dispatch off');
+  },
+);

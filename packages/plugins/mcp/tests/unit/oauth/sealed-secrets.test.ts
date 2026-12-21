@@ -1,6 +1,6 @@
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
-import type { StatePort } from '@ferretry/kernel/contract';
+import { NO_HOSTED_PORT, type StatePort } from '@ferretry/kernel/contract';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
 import { state } from '@ferretry/kernel/host';
 import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
@@ -184,6 +184,7 @@ describe('MCP sign-in secrets: the use path', () => {
       },
       hooks: {} as never,
       kernel: {
+        hosted: NO_HOSTED_PORT,
         jobs: { add: () => undefined },
         state: own,
         // U7: the launch's headersHelper names the product's client binary, read when the half is built.

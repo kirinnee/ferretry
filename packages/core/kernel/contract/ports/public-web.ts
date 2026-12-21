@@ -10,6 +10,8 @@ export interface PublicWebLimits {
   readonly timeoutMs: number;
   /** The only caller-controlled request header. */
   readonly accept?: string;
+  /** Optional exact DNS hosts for the first request and every redirect. Empty refuses all; at most 16 names. */
+  readonly allowedHosts?: readonly string[];
 }
 
 export interface PublicWebResponse {

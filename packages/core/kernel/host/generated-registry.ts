@@ -1,5 +1,5 @@
 import type { HostedProgramFactory } from '../contract/bus/index.ts';
-import type { LinkRelayDirectoryFactory } from '../contract/host-link.ts';
+import type { LinkedLaunchHalf, LinkedPanesFactory, LinkRelayDirectoryFactory } from '../contract/host-link.ts';
 import type { TailImplementation } from '../contract/kernel.ts';
 import type { DaemonImplementation } from '../manifest/implement.ts';
 
@@ -22,6 +22,9 @@ export interface GeneratedHosted {
   readonly tailHalves: readonly TailImplementation[];
   /** Readers of the hosted relay directory, for a Tail host linking from another machine (at most one is used). */
   readonly linkRelayDirectories?: readonly LinkRelayDirectoryFactory[];
+  /** How each harness builds a launch on a linked machine, and what runs it there (at most one is used). */
+  readonly linkedLaunches?: readonly LinkedLaunchHalf[];
+  readonly linkedPanes?: readonly LinkedPanesFactory[];
 }
 
 /** The registry's per-package answers, as the host asks for them by id (`bootHost`'s options). */

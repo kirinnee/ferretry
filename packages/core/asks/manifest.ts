@@ -2,7 +2,14 @@ import { GatePort } from '@ferretry/core-gate/contract';
 import { SyncObjects } from '@ferretry/kernel/contract';
 import { definePlugin, route } from '@ferretry/kernel/manifest';
 import { AgendaContext, AskDeliveries } from './contract/index.ts';
-import { AskAnsweredV2, AskArchivedV2, AsksChangedV2, AsksDbFile, AsksPortV2 } from './contract/v2/index.ts';
+import {
+  AskAnsweredV2,
+  AskArchivedV2,
+  AsksChangedV2,
+  AsksDbFile,
+  AsksPortV2,
+  TopicActivity,
+} from './contract/v2/index.ts';
 import generated, { ui } from './manifest/generated/actions.ts';
 
 /**
@@ -42,7 +49,8 @@ export default definePlugin({
     publishes: [AskAnsweredV2, AskArchivedV2, AsksChangedV2],
   },
   hooks: {
-    offers: [{ hook: AskDeliveries }, { hook: AgendaContext }],
+    // `topic.activity`: what still runs on a topic, provided by Board (open tasks; Loops joins with its watches); read when a topic is pruned.
+    offers: [{ hook: AskDeliveries }, { hook: AgendaContext }, { hook: TopicActivity }],
     takes: [{ hook: SyncObjects }],
   },
   actions: {
@@ -79,6 +87,45 @@ export default definePlugin({
         ...read,
         caller: 'person',
         idempotent: { via: 'kernel', reconcile: 'GET /v1/ferrets/:ferretId/agenda' },
+      }),
+      // The two objects (Work wiring E7a): a topic and an agenda are written WHOLE (PUT with the etag read); no append route exists.
+      route('POST /v1/topics', {
+        ...read,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics' },
+      }),
+      route('GET /v1/topics', read),
+      route('GET /v1/topics/:id', read),
+      // The version a topic's last whole write replaced (E20b): the same read, the same grants.
+      route('GET /v1/topics/:id/previous', read),
+      route('PUT /v1/topics/:id', {
+        ...read,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/topics/:id' },
+      }),
+      route('POST /v1/agendas', {
+        ...read,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas' },
+      }),
+      route('GET /v1/agendas', read),
+      route('GET /v1/agendas/:id', read),
+      route('GET /v1/agendas/:id/previous', read),
+      route('PUT /v1/agendas/:id', {
+        ...read,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
+      }),
+      // The owner's (or a lead's) reply to the current round: the asks service's exactly-once answer, after the check that it fits the round.
+      route('POST /v1/agendas/:id/answer', {
+        ...read,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
+      }),
+      // Requests (Work wiring E24): the stack (the owner's), a lead's one-time promotion of a ferret's raise, and the end of a Request whose cause ended.
+      route('GET /v1/requests', read),
+      route('POST /v1/agendas/:id/promote', {
+        ...read,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
+      }),
+      route('POST /v1/requests/:id/end', {
+        ...read,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
       }),
       ...generated.routes,
     ],

@@ -8,8 +8,10 @@ interface Row {
 }
 const rowsOf = (count: number): readonly Row[] =>
   Array.from({ length: count }, (_, at) => ({ idk: String(at + 1).padStart(4, '0') }));
-const join: WorkAtPort<Row>['join'] = async rows =>
-  rows.map(row => workTask({}, { id: `F${String(Number(row.idk))}` }));
+const join: WorkAtPort<Row>['join'] = async rows => ({
+  tasks: rows.map(row => workTask({}, { id: `F${String(Number(row.idk))}` })),
+  unreadable: [],
+});
 
 /** A store of `all` rows that answers `after`/`limit` like the SQL does, and says `too-large` for a page over `most` rows. */
 const store = (all: readonly Row[], most = Infinity): { port: WorkAtPort<Row>; limits: number[] } => {
@@ -43,4 +45,31 @@ describe('readWorkAt: the pages of the tasks at these stages', () => {
   test('a single row too large to read refuses the whole read, never a partial answer', async () => {
     await expect(readWorkAt(store(rowsOf(2), 0).port)).rejects.toThrow(BoardUnavailableError);
   });
+});
+
+test('a quarantined row omitted by the join refuses the entire W2 read, including earlier healthy rows', async () => {
+  const { port } = store(rowsOf(27));
+  await expect(
+    readWorkAt(
+      { ...port, join: async rows => await join(rows.filter(row => row.idk !== '0027')) },
+      { requireWhole: true },
+    ),
+  ).rejects.toMatchObject({ name: 'BoardUnavailableError', detail: 'a Work row could not be read whole' });
+});
+
+test('read surfaces keep healthy rows and receive quarantines by default', async () => {
+  const { port } = store(rowsOf(3));
+  const notices: string[] = [];
+  const tasks = await readWorkAt(
+    {
+      ...port,
+      join: async rows => ({
+        ...(await join(rows.filter(row => row.idk !== '0002'))),
+        unreadable: [{ id: 'F2' }],
+      }),
+    },
+    { onQuarantined: ids => notices.push(...ids) },
+  );
+  expect(tasks.map(task => task.id)).toEqual(['F1', 'F3']);
+  expect(notices).toEqual(['F2']);
 });

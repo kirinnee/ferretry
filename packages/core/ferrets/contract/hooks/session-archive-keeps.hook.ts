@@ -36,18 +36,27 @@ export const ArchiveCardStandingsSchema = z.array(
 /**
  * A fact another plugin owns that keeps a finished ferret in the live set. Ferrets imports no plugin, so each owner
  * contributes its half: Board says which ferrets own or hold a task still in flight, Agenda says whether a ferret's own
- * board holds an item still open. A source that throws, or that nobody contributes, keeps every ferret live.
+ * board holds an item still open. A missing or broken Board/Agenda answer keeps every ferret live. Unfinished-work
+ * owners guard deletion only; each purge pass asks them afresh with a bound and never latches a failed answer.
  */
 export type ArchiveKeepSource =
   | { readonly kind: 'board'; cards(): Promise<readonly ArchiveTaskStanding[]> }
-  | { readonly kind: 'agenda'; hasOpenItem(ferret: FerretId): Promise<boolean> };
+  | { readonly kind: 'agenda'; hasOpenItem(ferret: FerretId): Promise<boolean> }
+  /** An owner of work that can still move: asked afresh before an archived ferret is purged. */
+  | { readonly kind: 'unfinished'; inUse(ferret: FerretId): Promise<string | undefined> };
 
 /** Whether a contributed item is a keep source at all: a known kind with its answering function. */
 const isArchiveKeepSource = (value: unknown): value is ArchiveKeepSource => {
   if (typeof value !== 'object' || value === null) return false;
-  const item = value as { readonly kind?: unknown; readonly cards?: unknown; readonly hasOpenItem?: unknown };
+  const item = value as {
+    readonly kind?: unknown;
+    readonly cards?: unknown;
+    readonly hasOpenItem?: unknown;
+    readonly inUse?: unknown;
+  };
   if (item.kind === 'board') return typeof item.cards === 'function';
   if (item.kind === 'agenda') return typeof item.hasOpenItem === 'function';
+  if (item.kind === 'unfinished') return typeof item.inUse === 'function';
   return false;
 };
 
@@ -61,6 +70,6 @@ export const ArchiveKeeps = defineHook('session.archive-keeps', {
   mode: 'contribute',
   item: z.custom<ArchiveKeepSource>(
     isArchiveKeepSource,
-    'a keep source is a board that lists its tasks or an agenda with hasOpenItem()',
+    'a keep source is a board, an agenda, or an unfinished-work owner with inUse()',
   ),
 });

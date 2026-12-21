@@ -63,6 +63,51 @@ const noSleep = async (): Promise<void> => undefined;
 const failure = (value: HarnessDeliveryFailure) => Promise.resolve(err(value));
 
 describe('the tail send over the channel the daemon already has', () => {
+  test('a sender whose immutable policy requires typing never pushes through the channel', async () => {
+    const { claude, pushed } = channel({ claimAfter: 0 });
+    const delivery = createTailDelivery({
+      ferrets: terminal(() => failure({ refused: 'no_pane' })).ferrets,
+      claude,
+      sleep: noSleep,
+      context: async () => ({ sender: 'human', channel: false }),
+    });
+    expect((await delivery.deliver(request('mcp-channel'))).result).toBe('refused');
+    expect(pushed).toHaveLength(0);
+  });
+
+  test('the immutable send context supplies the channel sender name', async () => {
+    const { claude, pushed } = channel({ claimAfter: 0 });
+    const delivery = createTailDelivery({
+      ferrets: terminal(() => failure({ refused: 'no_pane' })).ferrets,
+      claude,
+      sleep: noSleep,
+      context: async (ferret, sendId) => {
+        expect([ferret, sendId]).toEqual([FERRET, 's1']);
+        return { sender: 'agent', from: 'Invented Sender' };
+      },
+    });
+    expect(await delivery.deliver(request('mcp-channel'))).toEqual({ result: 'acked' });
+    expect(pushed[0]?.message.from).toBe('Invented Sender');
+  });
+
+  for (const sender of ['human', 'agent', 'daemon'] as const)
+    test(`typing holds use the immutable sender identity: ${sender}`, async () => {
+      let typed = 0;
+      const ferrets = {
+        harness: async () => ({
+          observe: async () => ok({ alive: true, dead: false, promptReady: true, activeWork: false, typing: true }),
+          deliver: async ({ beforeWrite }: { beforeWrite?: () => Promise<void> }) => {
+            await beforeWrite?.();
+            typed += 1;
+            return ok('submitted');
+          },
+        }),
+      } as unknown as Pick<FerretsApi, 'harness' | 'exclusive'>;
+      const delivery = createTailDelivery({ ferrets, sleep: noSleep, context: async () => ({ sender }) });
+      expect((await delivery.deliver(request('typed'))).result).toBe(sender === 'human' ? 'acked' : 'refused');
+      expect(typed).toBe(sender === 'human' ? 1 : 0);
+    });
+
   test('a push the server claims is acked, and is never taken back', async () => {
     const { claude, pushed, withdrawn } = channel({ claimAfter: 2 });
     const delivery = createTailDelivery({

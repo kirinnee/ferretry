@@ -8,6 +8,8 @@ import { daemonConnection } from '../../../../app/lib/machine.ts';
 import { click, settle, typeInto } from '../support/dom-form.ts';
 import { findClient, item, itemId, list, page } from '../support/find-fake.ts';
 import { type AddressChange, AddressedFind } from '../support/find-addressed.tsx';
+import { fakeClient } from '../support/registry-client.ts';
+import { installPreview } from '../support/registry-views.ts';
 import type { FindFilter } from '../../../../app/features/find/find-model.ts';
 
 beforeEach(() => {
@@ -227,6 +229,35 @@ describe('with nothing to show', () => {
 });
 
 describe('Download', () => {
+  it('opens the public review at the opened exact version, without a runtime or profile query', async () => {
+    const source = { id: 'mcp', name: 'MCP Registry', type: 'public' as const };
+    const searched = item(1, { kind: 'mcp', signed: false, version: '1.0.0', list: source });
+    const current = { ...searched, version: '2.0.0' };
+    const api = fakeClient({
+      'POST /v1/registry-installs/machine/public-preview': () =>
+        installPreview({ target: { scope: 'machine' }, secrets: [] }),
+    });
+    const { view } = await open(
+      () => page([searched]),
+      { installHost: { createClient: api.factory } },
+      () => ({ item: current, open: { sheet: 'public-item', list: 'mcp', key: 'io.example/weather' } }),
+    );
+    await click(q('[data-find-download]'));
+    await settle();
+    expect(q('[data-registry-confirm]')).not.toBeNull();
+    expect(q('[data-registry-target]')).toBeNull();
+    expect(api.calls).toEqual([
+      {
+        method: 'POST',
+        path: '/v1/registry-installs/machine/public-preview',
+        body: {
+          public: { type: 'list', list: 'mcp', key: 'io.example/weather', version: '2.0.0' },
+          target: { scope: 'machine' },
+        },
+      },
+    ]);
+    await view.unmount();
+  });
   it('says it cannot be reviewed from here when the machine names no sheet, and installs nothing', async () => {
     await open(
       () => page([item(1)]),
@@ -238,7 +269,7 @@ describe('Download', () => {
     expect(q('[data-find-sentence]')?.textContent).toBe(CANNOT_REVIEW);
   });
 
-  it('says the same for a row of a public list, which this screen does not open', async () => {
+  it('asks for a fresh list when a public opening has no exact version', async () => {
     await open(
       () => page([item(1)]),
       {},
@@ -246,7 +277,9 @@ describe('Download', () => {
     );
     await click(q('[data-find-download]'));
     await settle();
-    expect(q('[data-find-sentence]')?.textContent).toBe(CANNOT_REVIEW);
+    expect(q('[data-find-sentence]')?.textContent).toBe(
+      'This listing has no exact version to review. Read the list again.',
+    );
   });
 
   it('says the same when the machine has no such route yet', async () => {
