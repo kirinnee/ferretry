@@ -32,6 +32,14 @@ export const MAX_DIRECT_SESSIONS = 64;
 export const MAX_DIRECT_UNPROVEN_SESSIONS = 16;
 export const DIRECT_UPGRADES_PER_PEER = 30;
 export const MAX_DIRECT_UNPROVEN_PER_PEER = 2;
+/** Admitted public-registry guests one remote address (an IPv6 /64 is one) may hold at once; a newer guest ends its oldest. */
+export const MAX_DIRECT_GUESTS_PER_PEER = 2;
+/**
+ * Public-registry guests one address (an IPv6 /64 is one) may be admitted in a window, decided at the guest's first sealed
+ * record and never at the upgrade. Below {@link DIRECT_UPGRADES_PER_PEER} on purpose: a guest is also an upgrade, which
+ * spends that allowance as any arrival does, so the guest window is full before a device behind the same address is short.
+ */
+export const DIRECT_GUESTS_PER_PEER = 10;
 export const EVICTED_REASON = 'too many sessions are awaiting a credential';
 export const DIRECT_UPGRADE_WINDOW_MS = 60_000;
 export interface DirectCarrierDependencies {
@@ -56,6 +64,7 @@ function frameBytes(frame: SocketFrame): Uint8Array | null {
 export class DirectSession implements SocketHandler {
   readonly #sessionId: SessionId;
   readonly #onProved: () => void;
+  readonly #onGuest: () => boolean;
   #link: CarrierLink | undefined;
   #stop: (() => void) | undefined;
   #ended = false;
@@ -77,6 +86,7 @@ export class DirectSession implements SocketHandler {
     private readonly downstream: SocketDownstream,
     private readonly release: () => void,
     onProved: () => void = () => undefined,
+    onGuest: () => boolean = () => true,
   ) {
     const id = sessionIdFromBytes(deps.randomBytes(SESSION_ID_BYTES));
     if (id === null) throw new Error('the session identifier generator produced an unusable identifier');
@@ -88,6 +98,7 @@ export class DirectSession implements SocketHandler {
       this.#proved = true;
       onProved();
     };
+    this.#onGuest = onGuest;
   }
   get sessionId(): SessionId {
     return this.#sessionId;
@@ -108,6 +119,7 @@ export class DirectSession implements SocketHandler {
       this.carrier,
       this.peer === undefined ? {} : { address: this.peer },
       this.#onProved,
+      this.#onGuest,
     );
     this.#stop = this.#link.outbound.onReady(() => this.#drain());
     this.#drain();

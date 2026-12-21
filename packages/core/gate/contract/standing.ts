@@ -227,7 +227,7 @@ declare module '@ferretry/kernel/contract' {
   }
   /** Gate's standing on every admitted member call (today's `SharedRouteContext` fields). */
   interface MemberStanding {
-    readonly principal: SessionPrincipal & { readonly kind: 'member' };
+    readonly principal: SessionPrincipal & { readonly kind: 'member' | 'guest' };
     /** The member as its provider answers for it NOW (today's `access`). */
     readonly member: MemberHolderStanding;
     /** Today's `sessionId`: the session carrying the call, which a route may ask to have spared. */

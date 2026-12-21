@@ -20,7 +20,7 @@ export interface StreamDispatch {
 }
 
 /** The session modes the layer may ask, read live: a mode that is off answers `undefined`. */
-export type ModeLookup = (mode: 'device' | 'pair' | 'member') => SessionMode | undefined;
+export type ModeLookup = (mode: 'device' | 'pair' | 'member' | 'guest') => SessionMode | undefined;
 
 /**
  * What the session layer needs. Nothing here is a global: the clock and its timers, crypto and the identity
@@ -72,7 +72,7 @@ export interface SessionLayerReport {
 export interface SessionLayerHost extends SessionLayer {
   report(): SessionLayerReport;
   /** A mode went away (turned off, failed): every session it verified ends with the one refusal (§4.13). */
-  endMode(mode: 'device' | 'pair' | 'member' | 'link'): void;
+  endMode(mode: 'device' | 'pair' | 'member' | 'guest' | 'link'): void;
   /** Release every session, sealing the shutdown verdict before carrier teardown. */
   close(): Promise<void>;
 }
