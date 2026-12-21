@@ -94,6 +94,12 @@ export function weeklyReadings(rows: readonly Pick<FleetCredentialView, 'id' | '
   });
 }
 
+/** A share said as it is: whole when whole, else one decimal cut off (never more than it is: 80.4 is not 81, and is not 80 either). */
+const share = (percent: number): string => {
+  const cut = Math.floor(percent * 10) / 10;
+  return Number.isInteger(cut) ? String(cut) : cut.toFixed(1);
+};
+
 /** The logins to name: a fresh weekly reading above the line, the fullest first, each login once. */
 function weeklyHigh(readings: readonly WeeklyReading[], nowMs: number): readonly WeeklyReading[] {
   const named = new Map<string, WeeklyReading>();
@@ -152,7 +158,7 @@ export function dailyLine(facts: DayFacts): MachineRaise | undefined {
     down === 0 ? undefined : `The internet was down for ${capped ? 'at least ' : ''}${shortSpan(down, capped)}.`,
     high.length === 0
       ? undefined
-      : `Above ${WEEKLY_NAMED_ABOVE_PERCENT} % of the week used: ${high.map(r => `${r.login} ${Math.floor(r.usedPercent ?? 0)} %`).join(', ')}.`,
+      : `Above ${WEEKLY_NAMED_ABOVE_PERCENT} % of the week used: ${high.map(r => `${r.login} ${share(r.usedPercent ?? 0)} %`).join(', ')}.`,
   ].filter(part => part !== undefined);
   const when = WORDS.format(new Date(facts.start));
   return {

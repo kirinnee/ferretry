@@ -108,6 +108,36 @@ describe('the daily line service', () => {
 });
 
 describe('the daily line service and the weekly readings', () => {
+  it('should judge a reading by the clock after the reads: one that ages past two hours while Logins is read is not said', async () => {
+    const stamp = NOW - 2 * 3_600_000 + 1_000;
+    weekly.rows = [{ login: 'codex-1', usedPercent: 91, readAtMs: stamp }];
+    const w1 = world([]);
+    const make = w1.make();
+    const slow = { ...w };
+    weekly.fail = false;
+    const original = w.weekly;
+    w.weekly = async () => {
+      w1.state.now = NOW + 2_000;
+      return await original();
+    };
+    should(await make.say()).equal('nothing');
+    w.weekly = slow.weekly;
+    weekly.rows = [];
+  });
+
+  it('should say a reading taken during the look instead of rejecting it as future', async () => {
+    const w1 = world([]);
+    const original = w.weekly;
+    w.weekly = async () => {
+      w1.state.now = NOW + 5_000;
+      weekly.rows = [{ login: 'codex-1', usedPercent: 91, readAtMs: NOW + 4_000 }];
+      return await original();
+    };
+    should(await w1.make().say()).equal('said');
+    w.weekly = original;
+    weekly.rows = [];
+  });
+
   const NOW_MS = NOW;
   it('should say a day with only a login above 80 %, and still say the line when Logins cannot be read', async () => {
     weekly.rows = [{ login: 'codex-1', usedPercent: 91, readAtMs: NOW_MS - 60_000 }];
