@@ -127,3 +127,67 @@ describe('public registry browser model', () => {
     expect(rig.closed()).toBe(1);
   });
 });
+
+it('keeps public visibility and signed bytes in the ordinary own-machine preview request', async () => {
+  const { controller, seed, signed, item } = await setup();
+  const view = await controller.browse(seed);
+  if (view.kind !== 'ok') throw new Error('no public view');
+  const result = await controller.openItem(seed, view.value, signed.manifest.items[0]!);
+  if (result.kind !== 'ok') throw new Error('no public item');
+  const { previewRequest } = await import('../../../../app/features/registries/registry-install-model.ts');
+  const request = previewRequest(
+    result.value.opened,
+    item.itemId,
+    { scope: 'project', projectRoot: '/work/app', harness: 'claude' },
+    false,
+  );
+  expect(request?.signedManifest).toEqual(signed);
+  expect(request?.signedManifest.manifest.visibility).toBe('public');
+  expect(request?.item).toEqual(item);
+  expect(request).not.toHaveProperty('installBeforeWait');
+});
+
+it('refuses a signed members-only or code-plugin manifest through the public path', async () => {
+  const rig = await setup();
+  for (const manifest of [
+    { ...rig.signed.manifest, visibility: 'members' as const },
+    { ...rig.signed.manifest, items: rig.signed.manifest.items.map(entry => ({ ...entry, kind: 'plugin' as const })) },
+  ]) {
+    const signed = await signRegistryManifest(crypto, rig.identity, manifest);
+    if (!signed.ok) throw new Error(signed.reason);
+    rig.answers.set(`/v1/shared/public/${rig.seed.registryId}/manifest`, signed.value);
+    expect((await rig.controller.browse(rig.seed)).kind).toBe('failed');
+  }
+});
+
+it('refuses a list of versions signed for a different registry revision', async () => {
+  const rig = await setup();
+  const view = await rig.controller.browse(rig.seed);
+  if (view.kind !== 'ok') throw new Error('no public view');
+  const signed = await signedVersionsOf(rig.identity, { ...rig.signed.manifest, revision: 2 }, [rig.item], 1);
+  rig.answers.set(`/v1/shared/public/${rig.seed.registryId}/items/${rig.item.itemId}/versions`, signed);
+  expect((await rig.controller.versions(rig.seed, view.value, rig.item.itemId)).kind).toBe('failed');
+  expect((await rig.controller.versions(rig.seed, view.value, 'not-listed')).kind).toBe('failed');
+});
+
+it('reopens a followed guest record without mistaking its storage fields for link fields', async () => {
+  const rig = await setup();
+  const view = await rig.controller.browse(rig.seed);
+  if (view.kind !== 'ok') throw new Error('no public view');
+  await rig.controller.follow(rig.seed, view.value);
+  const [guest] = await rig.controller.list();
+  if (guest === undefined) throw new Error('not followed');
+  expect((await rig.controller.browse(guest)).kind).toBe('ok');
+});
+
+it('refuses a malformed link before opening a session and closes a failed item read', async () => {
+  const rig = await setup();
+  expect((await rig.controller.browse({ ...rig.seed, daemonUrl: 'file:///etc/hosts' })).kind).toBe('failed');
+  expect(rig.closed()).toBe(0);
+  const view = await rig.controller.browse(rig.seed);
+  if (view.kind !== 'ok') throw new Error('no public view');
+  expect(
+    (await rig.controller.openItem(rig.seed, { ...view.value, signed: undefined }, rig.signed.manifest.items[0]!)).kind,
+  ).toBe('failed');
+  expect(rig.closed()).toBe(2);
+});

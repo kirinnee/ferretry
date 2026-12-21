@@ -71,3 +71,36 @@ it('keeps a failed publish in the sheet and never offers a link', async () => {
   expect(document.querySelector('[data-public-link]')).toBeNull();
   await view.unmount();
 });
+
+it('does not publish again if reading the link fails, and reports clipboard failure', async () => {
+  const registry = ownedRegistry();
+  let reads = 0;
+  const fake = fakeClient({
+    [`PUT /v1/registries/${registry.id}/visibility`]: () => ({ ...registry, visibility: 'public' }),
+    [`GET /v1/registries/${registry.id}/public-link`]: () => {
+      if (++reads === 1) throw new Error('This machine is not reachable.');
+      return { link: 'https://app.example.test/registry#v1', notice: 'The relay passes sealed messages.' };
+    },
+  });
+  const view = await mount(
+    <PublicRegistrySheet
+      registry={registry}
+      connection={daemonConnection({ daemonId: 'alpha' })}
+      createClient={fake.factory}
+      onClose={() => {}}
+      copyText={async () => {
+        throw new Error('clipboard unavailable');
+      }}
+    />,
+  );
+  await click(document.querySelector('[data-public-confirm]'));
+  await settle();
+  expect(document.body.textContent).toContain('not reachable');
+  await click(document.querySelector('[data-public-confirm]'));
+  await settle();
+  expect(fake.calls.filter(call => call.method === 'PUT')).toHaveLength(1);
+  await click(document.querySelector('[data-public-copy]'));
+  await settle();
+  expect(document.body.textContent).toContain('The link could not be copied.');
+  await view.unmount();
+});

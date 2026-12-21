@@ -36,3 +36,76 @@ it('opens a keyless guest session pinned to one registry and retries a failed di
   expect(seen).toEqual([{ kind: 'guest', guest: { registryId: seed.registryId, appSession: expect.any(String) } }]);
   client.close();
 });
+
+it('a guest refusal is final and a closed client cannot open another session', async () => {
+  const { RelaySessionError } = await import('@ferretry/app');
+  const dials: string[] = [];
+  const seed = {
+    daemonId: `fy_daemon_${'a'.repeat(43)}`,
+    daemonUrl: 'https://publisher.example.test',
+    registryId: 'public-one',
+  };
+  const carriers: MemberCarriers = {
+    rendezvous: async () => 'wss://relay.example.test',
+    dial: kind => {
+      dials.push(kind);
+      return { close: () => {} } as unknown as MemberSocket;
+    },
+    drive: async options => await options.settled,
+  };
+  const client = guestClientOver(
+    carriers,
+    new WebCryptoRelayCrypto(),
+    seed,
+    () =>
+      ({
+        ready: async () => {
+          throw new RelaySessionError('refused', 4403);
+        },
+        close: () => {},
+      }) as unknown as RelayClientSession,
+  );
+  await expect(client.request('/v1/shared/public/public-one/manifest', z.unknown())).rejects.toThrow();
+  expect(dials).toEqual(['direct']);
+  client.close();
+  await expect(client.request('/v1/shared/public/public-one/manifest', z.unknown())).rejects.toThrow();
+  expect(dials).toEqual(['direct']);
+});
+
+it('reopens a guest lease once for a GET without creating or signing a browser key', async () => {
+  const { RelaySessionError } = await import('@ferretry/app');
+  let builds = 0;
+  const seed = {
+    daemonId: `fy_daemon_${'a'.repeat(43)}`,
+    daemonUrl: 'https://publisher.example.test',
+    registryId: 'public-one',
+  };
+  const carriers: MemberCarriers = {
+    rendezvous: async () => undefined,
+    dial: () => ({ close: () => {} }) as unknown as MemberSocket,
+    drive: async options => await options.settled,
+  };
+  const client = guestClientOver(carriers, new WebCryptoRelayCrypto(), seed, () => {
+    const number = ++builds;
+    let live = true;
+    return {
+      ready: async () => {},
+      live: () => live,
+      request: async () => {
+        if (number === 1) {
+          live = false;
+          throw new RelaySessionError('lease ended', 4441);
+        }
+        return { kind: 'response', status: 200, headers: {}, body: '{"ok":true}' };
+      },
+      close: () => {
+        live = false;
+      },
+    } as unknown as RelayClientSession;
+  });
+  expect(await client.request('/v1/shared/public/public-one/manifest', z.object({ ok: z.boolean() }))).toEqual({
+    ok: true,
+  });
+  expect(builds).toBe(2);
+  client.close();
+});

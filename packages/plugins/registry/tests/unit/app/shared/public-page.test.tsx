@@ -82,3 +82,41 @@ it('says the same thing for private and missing registries, with a retry', async
   expect(document.querySelector('[data-public-again]')).not.toBeNull();
   await view.unmount();
 });
+
+it('keeps a follow visible when removing it fails and says why', async () => {
+  const { PublicSubscriptions } = await import('../../../../app/features/public/public-page.tsx');
+  const { sharedItemFixture } = await import('../support/shared-screens.ts');
+  const fixture = await sharedItemFixture();
+  const sub = {
+    kind: 'guest' as const,
+    daemonId: fixture.identity.daemonId,
+    daemonUrl: 'https://publisher.example.test',
+    registryId: fixture.view.registryId,
+    ownLabel: 'Public skills',
+    followedAt: '2026-12-21T16:00:00Z',
+  };
+  const view = await mount(
+    <PublicSubscriptions
+      registries={{
+        list: async () => [sub],
+        browse: async () => ({ kind: 'ok', value: fixture.view }),
+        follow: async () => {},
+        openItem: async () => ({
+          kind: 'ok',
+          value: { item: fixture.skill, opened: fixture.opened, entry: fixture.entries[0]! },
+        }),
+        forget: async () => {
+          throw new Error('browser storage is unavailable');
+        },
+      }}
+      machines={[]}
+    />,
+  );
+  await settle();
+  const button = [...document.querySelectorAll('button')].find(button => button.textContent === 'Stop following');
+  await click(button ?? null);
+  await settle();
+  expect(document.body.textContent).toContain('This registry could not be removed. Try again.');
+  expect(document.querySelector('[data-public-store]')).not.toBeNull();
+  await view.unmount();
+});

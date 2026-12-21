@@ -219,9 +219,24 @@ export function PublicSubscriptions({
   readonly installHost?: InstallHost;
 }) {
   const [subs, setSubs] = useState<readonly GuestSubscription[]>([]);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<GuestSubscription | null>(null);
   useEffect(() => {
     void registries.list().then(setSubs, () => undefined);
   }, [registries]);
+  const forget = async (sub: GuestSubscription): Promise<void> => {
+    if (removing !== null) return;
+    setRemoving(sub);
+    setFailure(null);
+    try {
+      await registries.forget(sub);
+      setSubs(current => current.filter(held => held !== sub));
+    } catch {
+      setFailure('This registry could not be removed. Try again.');
+    } finally {
+      setRemoving(null);
+    }
+  };
   return (
     <>
       {subs.map(sub => (
@@ -237,14 +252,16 @@ export function PublicSubscriptions({
             type="button"
             size="sm"
             className="min-h-[44px] self-start"
-            onClick={() =>
-              void registries.forget(sub).then(() => setSubs(current => current.filter(held => held !== sub)))
-            }
+            busy={removing === sub}
+            busyLabel="Removing…"
+            disabled={removing !== null}
+            onClick={() => void forget(sub)}
           >
             Stop following
           </Button>
         </section>
       ))}
+      {failure === null ? null : <FailureLine sentence={failure} />}
     </>
   );
 }

@@ -66,7 +66,10 @@ afterAll(async () => {
 async function capture(tab: Page, name: string): Promise<void> {
   await tab.evaluate(async () => {
     await document.fonts.ready;
-    for (const animation of document.getAnimations()) animation.finish();
+    for (const animation of document.getAnimations()) {
+      if (animation.effect?.getComputedTiming().endTime === Infinity) animation.pause();
+      else animation.finish();
+    }
   });
   expect(
     await tab.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
