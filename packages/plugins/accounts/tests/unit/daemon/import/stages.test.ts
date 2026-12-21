@@ -303,7 +303,7 @@ describe('the commit', () => {
   });
 
   it('should reject a reviewed replacement when the handle now names a different immutable account', async () => {
-    const { imports, directory, index, vault } = world();
+    const { imports, directory, index } = world();
     await directory.putAccount('GITHUB', { label: 'GitHub', username: 'octo', password: 'pw-old-password' });
     await directory.addSignIn('GITHUB', { place: { kind: 'site', domains: ['github.com'], match: [] } });
     const preview = await imports.stage(FILE);
