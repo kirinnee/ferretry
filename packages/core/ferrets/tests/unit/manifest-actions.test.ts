@@ -42,7 +42,7 @@ test('the fixture is not empty, so the comparison has something to say', () => {
   expect(dump.routes.length).toBeGreaterThan(30);
   expect(dump.cli.length).toBeGreaterThan(40);
   expect(dump.sockets.length).toBe(1);
-  expect(dump.agentTools.length).toBe(1);
+  expect(dump.agentTools.length).toBe(2);
 });
 
 test('the comparison fails when a route, a verb or a field goes missing', () => {

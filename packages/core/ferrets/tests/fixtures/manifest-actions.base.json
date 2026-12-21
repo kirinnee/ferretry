@@ -19,6 +19,45 @@
       "minimum": "authenticated",
       "name": "instructions",
       "summary": "Which Ferretry sections your prompt launched with (hypermedia, Pack mode, agenda mode, lessons) and how to turn each on. Check before saying one is missing."
+    },
+    {
+      "audit": {
+        "record": "fleet.configured:ferret-settings"
+      },
+      "caller": "any",
+      "guard": {
+        "none": "the ferret id, a model name, an effort level and a fast switch; no pane text"
+      },
+      "input": {
+        "zod": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "type": "object",
+          "properties": {
+            "model": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "effort": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 60
+            },
+            "fast": {
+              "type": "boolean"
+            },
+            "ferret": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "minimum": "authenticated",
+      "name": "ferret_settings",
+      "summary": "Change your own model, thinking effort or fast mode (or a helper’s, with ferret). Mid-turn it is queued and applies when your turn ends."
     }
   ],
   "cli": [
@@ -996,6 +1035,70 @@
     {
       "args": [
         {
+          "help": "a model id its harness lists",
+          "name": "model"
+        }
+      ],
+      "options": [
+        {
+          "flag": "--effort <level>",
+          "help": "the reasoning effort to run it at, in the same change"
+        },
+        {
+          "flag": "--ferret <id>",
+          "help": "another ferret (a lead may change its helpers; a ferret never its lead); defaults to the ferret this runs inside"
+        },
+        {
+          "flag": "--json",
+          "help": "print the receipt as JSON"
+        }
+      ],
+      "summary": "change the model a ferret runs on (queued until its turn ends when it is mid-turn)",
+      "verb": "ferret model <model>"
+    },
+    {
+      "args": [
+        {
+          "help": "a level the model takes, e.g. low, medium, high",
+          "name": "level"
+        }
+      ],
+      "options": [
+        {
+          "flag": "--ferret <id>",
+          "help": "another ferret (a lead may change its helpers; a ferret never its lead); defaults to the ferret this runs inside"
+        },
+        {
+          "flag": "--json",
+          "help": "print the receipt as JSON"
+        }
+      ],
+      "summary": "change how hard a ferret thinks (its reasoning effort); queued until its turn ends when it is mid-turn",
+      "verb": "ferret effort <level>"
+    },
+    {
+      "args": [
+        {
+          "help": "on or off",
+          "name": "state"
+        }
+      ],
+      "options": [
+        {
+          "flag": "--ferret <id>",
+          "help": "another ferret (a lead may change its helpers; a ferret never its lead); defaults to the ferret this runs inside"
+        },
+        {
+          "flag": "--json",
+          "help": "print the receipt as JSON"
+        }
+      ],
+      "summary": "turn a ferret’s fast mode on or off; queued until its turn ends when it is mid-turn",
+      "verb": "ferret fast <state>"
+    },
+    {
+      "args": [
+        {
           "help": "done, help, waiting, or working",
           "name": "kind"
         },
@@ -1884,6 +1987,25 @@
       "minimum": "operator",
       "noStore": true,
       "path": "/v1/ferrets/:ferretId/fs"
+    },
+    {
+      "audit": {
+        "record": "fleet.configured:ferret-settings"
+      },
+      "caller": "any",
+      "capability": {
+        "axis": "configure",
+        "capability": "fleet"
+      },
+      "guard": {
+        "none": "the ferret id, a model name, an effort level and a fast switch; no pane text"
+      },
+      "key": "POST /v1/ferrets/:ferretId/settings",
+      "method": "POST",
+      "minimum": "operator",
+      "naturallyIdempotent": "the change is applied through the runtime control, whose effect ledger answers a repeated x-fy-request-id with the first outcome and never types it twice; a queued change folds into the one already queued",
+      "noStore": true,
+      "path": "/v1/ferrets/:ferretId/settings"
     },
     {
       "audit": {

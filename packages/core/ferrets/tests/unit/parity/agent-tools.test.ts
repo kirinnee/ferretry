@@ -5,7 +5,7 @@ import manifest from '../../../manifest.ts';
 
 describe('the agent tools Ferrets owns', () => {
   test('T-0036 instructions is declared with v4’s name and words, takes no arguments, and is open to any authenticated caller', () => {
-    expect(manifest.actions.agentTools?.map(tool => tool.name)).toEqual(['instructions']);
+    expect(manifest.actions.agentTools?.map(tool => tool.name)).toEqual(['instructions', 'ferret_settings']);
     const declared = manifest.actions.agentTools?.find(tool => tool.name === 'instructions');
     expect(declared?.summary).toBe(
       'Which Ferretry sections your prompt launched with (hypermedia, Pack mode, agenda mode, lessons) and how to turn each on. Check before saying one is missing.',

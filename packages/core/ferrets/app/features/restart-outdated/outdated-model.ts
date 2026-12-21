@@ -31,6 +31,7 @@ const SECTION_WORDS: Readonly<Record<LaunchInstructionSectionId, string>> = {
   worktrees: 'worktree rules',
   'turn-file': 'turn-file rule',
   'reaching-owner': 'how to reach you',
+  'ferret-settings': 'settings rule',
 };
 
 const plural = (count: number, word: string): string => `${count} ${word}${count === 1 ? '' : 's'}`;

@@ -1,6 +1,9 @@
 {
   "handlers": [
     "events <id>",
+    "ferret effort <level>",
+    "ferret fast <state>",
+    "ferret model <model>",
     "ferret move <id>",
     "fs",
     "fs cat <id> <path>",
@@ -48,6 +51,9 @@
   ],
   "declared": [
     "ferret move <id>",
+    "ferret model <model>",
+    "ferret effort <level>",
+    "ferret fast <state>",
     "history",
     "history claim [words...]",
     "ps",
