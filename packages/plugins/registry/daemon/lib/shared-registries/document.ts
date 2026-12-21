@@ -114,7 +114,7 @@ const StoredRegistrySchema = z.strictObject({
   description: RegistryDescriptionSchema,
   /** What the signed manifest calls this machine. Kept here so two exports of one revision are the same bytes. */
   publisherName: RegistryLabelSchema,
-  visibility: z.literal('members'),
+  visibility: z.enum(['members', 'public']),
   revision: z.number().int().min(1),
   issuedAt: InstantSchema,
   createdAt: InstantSchema,

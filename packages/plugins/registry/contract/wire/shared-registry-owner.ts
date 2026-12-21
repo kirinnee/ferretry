@@ -58,8 +58,7 @@ export const REGISTRIES_MAX_PER_PUBLISHER = 256;
 export const SHARED_ITEMS_MAX = 4_096;
 
 /** The sentence a request for a public registry is refused with. */
-export const REGISTRY_PUBLIC_UNAVAILABLE =
-  'A public registry is not available yet. Registries are shared with the people you add as members, and until members exist, as a file.';
+export const REGISTRY_PUBLIC_UNAVAILABLE = 'Make the registry first, then publish it with the public sharing action.';
 
 /** Where the source of a skill is: the SKILL.md path the skills inventory lists, or the skill's name. */
 const RegistrySourceSkillSchema = z.strictObject({
