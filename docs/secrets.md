@@ -3693,3 +3693,64 @@ needs leave its Linux piped-core-dump limitation open.
 as with “In every terminal”. End-to-end transport and crash-dump guards do not protect a compromised worker user.
 
 Worker proxy approvals are authenticated with Vault’s existing per-plugin sealed documents; a same-user process that can use the vault key, or restore an older sealed file, can restore consent here too (it can already read the store).
+
+## npm: the account's token in the authenticated step (W3-3a: `accounts`)
+
+**What works.** Run `fy account run npm -- whoami`, `ping`, or
+`fy account run npm -- publish /absolute/prepared.tgz`. The token is the password of an **API key** account whose
+credential-destination domain exactly matches the registry host (default `registry.npmjs.org`). Site-association metadata never authorizes sending a token. Name another host with `--registry <host>`
+on `fy account run`. The result contains the program's masked output, never a credential.
+
+**Prepare first, without the token.** Run package preparation, lifecycle hooks and `npm pack` in the normal working
+folder before this command. The authenticated phase accepts only an absolute prepared `.tgz`, never a directory,
+workspace, URL or package script. The daemon reads a regular gzip file of at most 64 MiB (128 MiB unpacked) through the kernel fence and snapshots it in the private run folder before opening the token; swapping the original path afterward changes nothing. It always passes `--ignore-scripts=true`, pins the HTTPS registry, and runs in a private
+empty folder. The npmrc contains a reference (`${NPM_TOKEN_0}`); only that child's environment holds its value.
+Before token access, the daemon rejects any package.json `publishConfig` (npm lets it change transport/configuration), duplicate paths, links and PAX/GNU extensions. Only ordinary ustar files/directories with an unambiguous `package/package.json` are supported, with at most 10,000 entries. Remove `publishConfig` and run `npm pack` again when refused.
+Supported publish options are `--tag <tag>`, `--access public|restricted`, `--json` and `--dry-run`.
+Queries accept only `--json`. Every other command, option, alias or abbreviated spelling is refused.
+
+**Who decides, at use.** Never refuses without opening a token. Ask first raises a just-in-time request for the calling
+ferret and registry sign-in. Its card names only the exact registry host receiving the token, and both its grant and
+the final spawn lease carry that host. A yes for one host cannot authorize another host on the same saved sign-in.
+Use automatically also requires the approved rule to cover that exact registry and the
+ferret's **stamped project**, with its current revision, proof, account pins and lifetime still valid. A folder or a
+caller-supplied project never grants that scope. An automatic rule outside that scope refuses; the owner can approve
+the right scope or choose Ask first. Vault's existing use executor opens the masking lease, mints the opaque child
+environment, and captures bounded output. This constrained child gets no daemon environment or configured recipes.
+For a standard Node/npm installation (`bin/npm` links to `lib/node_modules/npm/bin/npm-cli.js`), the kernel binds both
+the canonical script and the same installation's Node runtime. Vault preserves that executable identity through spawn;
+the script's `/usr/bin/env` shebang never selects another Node from PATH. Other script layouts fail closed.
+This bundled-script binding is opt-in for the registry runner. A general program-limited Vault use never accepts its
+Node runtime as a plain Node match while dropping the fixed npm entry point.
+
+**Transport.** Before reading the token, the daemon writes a `0600` transport preload in the isolated run folder and
+passes it as Node's own `--require` argument before the pinned npm entry point. Failure to load it stops Node before npm
+runs. It refuses every 300–399 response before npm can follow it, and every credential-phase request outside the exact
+approved HTTPS origin (scheme, host and port), with a clear refusal sentence. Use the final registry address directly.
+The isolated step sets `NPM_CONFIG_FETCH_RETRIES=0`: it fails fast instead of retrying a refused transport request.
+A transient network error also gets one attempt; the failure sentence tells the caller to try again if it was transient.
+
+**Revocation.** The approval is checked again after preparation, after Vault opens its mask source and after program
+lookup, immediately before spawn. A synchronous final check makes a revoke or ferret stop win over an asynchronous
+check already in flight. A new approval does not revive that old use. Revocation prevents a pending authenticated
+step from starting; it cannot undo a request already sent or remove a token from an already running npm process.
+The current run finishes or times out; rotate the registry token to invalidate a credential already delivered.
+There is no outstanding Docker helper authority: Docker runs never start.
+
+**Docker is not supported yet.** Every `fy account run docker` request refuses before account selection, token access
+or spawn. Use your own signed-in Docker client in an owner terminal. No registry credential route, retrieval verb,
+nonce or credential-helper script is installed. This also refuses every Engine/context/config override spelling.
+
+**Audit.** One `agent.tool` record per attempted authenticated run: ferret, account id, tool, registry and outcome.
+No token, child environment or internal exception is included.
+
+**Declared gaps.**
+
+- The preload guards the Node `http`/`https` request layer used by the installed npm transport. If npm moves to another
+  transport, that new layer needs its own enforced boundary and installed-CLI proof before credential use is supported.
+- **docker credential helper: needs a peer-attested helper channel**. A readable environment nonce and a live Docker PID
+  do not authenticate its helper. Before enabling Docker, bind delivery to the exact helper process on a daemon-owned
+  private channel; pin an owner-approved local Engine with a command/option allowlist; check scope and revocation again
+  before delivery; prove the installed helper, Docker Hub's canonical key and saved credential types with a real client.
+- A same-user process can inspect the running npm child's environment, as the general use boundary already declares.
+  Masking does not protect against transformed output or an approved program deliberately exfiltrating a credential.

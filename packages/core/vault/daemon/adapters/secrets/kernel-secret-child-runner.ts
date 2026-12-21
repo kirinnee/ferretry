@@ -45,19 +45,29 @@ export class KernelSecretChildRunner implements SecretChildRunner {
     if (program === undefined) return { outcome: 'spawn_failed', stdout: '', stderr: '', truncated: false };
     let ran: { readonly program?: string; readonly replaceable?: true };
     try {
-      const found = await this.locator.locate(program, spec.cwd, spec.path);
+      if (spec.boundary?.program !== undefined && spec.boundary.program !== program)
+        return { outcome: 'spawn_failed', stdout: '', stderr: '', truncated: false };
+      const found =
+        spec.boundary?.program === undefined
+          ? await this.locator.locate(program, spec.cwd, spec.path)
+          : { program: spec.boundary.program };
       ran = found === undefined ? {} : { program: found.program, ...(found.replaceable ? { replaceable: true } : {}) };
     } catch {
       return { outcome: 'spawn_failed', stdout: '', stderr: '', truncated: false };
     }
     let child: ReturnType<SpawnPort['start']>;
     try {
+      if (spec.boundary !== undefined && !(await spec.boundary.verify()))
+        return { outcome: 'spawn_failed', stdout: '', stderr: '', truncated: false };
+      if (spec.boundary !== undefined && !spec.boundary.holds())
+        return { outcome: 'spawn_failed', stdout: '', stderr: '', truncated: false };
       // The route already refused a relative directory (`invalid_cwd`); the use runs where the caller named, as
       // today. The kernel's fence types it; this is the one place a use's own directory becomes that type.
       child = this.spawn.start(ran.program ?? program, rest, {
         cwd: spec.cwd as FencedPath,
         env: spec.env,
         ...(this.sealed ? { sealed: true as const } : {}),
+        ...(spec.boundary === undefined ? {} : { sealed: true as const, inheritEnv: false as const }),
         // Never an open stdin: every use is non-interactive, and an open stdin with nothing written can only hang
         // the daemon on a prompt nobody will answer. An empty write closes it.
         stdin: '',

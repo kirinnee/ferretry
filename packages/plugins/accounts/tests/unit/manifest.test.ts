@@ -15,8 +15,8 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
   allowed.some(each => JSON.stringify(each) === JSON.stringify(given));
 
 describe('accounts manifest', () => {
-  test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes, the archive and unarchive routes, the password generator and history routes, the health route, the four copy-save routes, the owner reveal and export routes and the four import routes", () => {
-    expect(routes).toHaveLength(79);
+  test("declares today's account, rule, secure-copy and phone-approval routes, the two just-in-time grant routes, the two stopped-sign-in routes, the archive and unarchive routes, the password generator and history routes, the health route, the four copy-save routes, the owner reveal and export routes, the four import routes and the registry-run route", () => {
+    expect(routes).toHaveLength(80);
   });
   test('owner reveal and export are person-only no-store reads under fleet configure, audited by their holders', () => {
     for (const key of ['POST /v1/accounts/:id/reveal', 'POST /v1/accounts/export']) {
@@ -45,9 +45,9 @@ describe('accounts manifest', () => {
     expect(routes.some(entry => entry.key.includes('/v1/secrets/logins'))).toBe(false);
     expect(manifest.actions.cli.some(entry => entry.verb.startsWith('secret'))).toBe(false);
   });
-  test('only the hint is a ferret route; every other account route is a person on the operator minimum', () => {
+  test('only the hint and the registry-run route (W3-3a) are ferret routes; every other account route is a person on the operator minimum', () => {
     const ferretRoutes = routes.filter(entry => entry.caller === 'any').map(entry => entry.key);
-    expect(ferretRoutes).toEqual(['GET /v1/accounts/hint']);
+    expect(ferretRoutes).toEqual(['GET /v1/accounts/hint', 'POST /v1/account-run']);
     for (const entry of routes) expect(entry.minimum).toBe('operator');
   });
   test('I178 login routes need secrets use to list and secrets configure to change, and each change is a kept secrets.changed', () => {

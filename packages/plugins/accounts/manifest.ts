@@ -629,6 +629,16 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
+      // Constrained npm uses return only Vault-masked output; Docker is refused until its helper channel is attested.
+      route('POST /v1/account-run', {
+        minimum: 'operator',
+        caller: 'any',
+        consultsGrants: true,
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_BY_SERVICE,
+        guard: GUARD_NONE,
+      }),
       route('POST /v1/sign-in-grants/:ask/answer', {
         minimum: 'operator',
         caller: 'person',
@@ -972,6 +982,19 @@ export default definePlugin({
           { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
         ],
       }),
+      verb('account run', {
+        summary: 'use an API-key account for npm queries or publish /absolute/prepared.tgz (docker unavailable)',
+        args: [
+          { name: 'tool', help: 'npm or docker' },
+          { name: 'args', help: "the program's own arguments, after --", variadic: true },
+        ],
+        options: [
+          {
+            flag: '--registry <host>',
+            help: "the registry host, one of the account's sites (default: the tool's own)",
+          },
+        ],
+      }),
       verb('account ls', {
         default: true,
         summary: 'list the accounts, with their 2FA keys and sign-ins',
@@ -1218,6 +1241,16 @@ export default definePlugin({
       // "Signed-in accounts" under each browser identity in Settings › Browser (Browsers' contract/slots.ts): the graph's edges.
       panel(BROWSER_IDENTITY_ACCOUNTS_SLOT, { id: 'identity-accounts', order: 10 }),
     ],
+  },
+
+  // Only the constrained npm phase runs; tarballs are snapshotted through the fenced read-only imports root.
+  permissions: {
+    spawn: ['npm', 'node'],
+    roots: ['imports'],
+    hostFacts: true,
+    which: true,
+    checkDirectory: true,
+    cliEnvReads: ['PWD'],
   },
 
   /** Never reached by a ferret, through any root: the sealed login secrets and the account records (`PrivacyDecl`). */
