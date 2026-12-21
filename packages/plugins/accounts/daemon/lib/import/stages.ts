@@ -158,19 +158,26 @@ function duplicateOf(known: readonly Known[], row: ImportRow): Known | undefined
 /** What the store's one-line text cannot hold: control and format characters. */
 const UNREPRESENTABLE = /[\p{Cc}\p{Cf}]/u;
 
+/** What a username cannot hold as written: also a line or paragraph separator and an unpaired surrogate (not well-formed text). */
+const UNUSABLE_USERNAME = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+/** A spelling the store would change or cannot keep: flagged, never saved altered. */
+const usernameUnusable = (username: string | undefined): boolean =>
+  username !== undefined &&
+  (UNUSABLE_USERNAME.test(username) || !username.isWellFormed() || username.trim() !== username);
+
 function problemOf(row: ImportRow): ImportPreviewRow['problem'] {
+  // First, so another unusable field of the same row never hides it: the owner would fix that field and meet this one only on retry.
+  if (usernameUnusable(row.username)) return 'username_unusable';
   if (row.problem !== undefined) return row.problem;
   if (row.name === '') return 'name_missing';
   if (row.name.length > LOGIN_LABEL_MAX_LENGTH) return 'name_too_long';
   // The store keeps one plain line: a joining or other hidden format character (a joined emoji) cannot be saved or shown.
-  if (UNREPRESENTABLE.test(row.name)) return 'name_unusable';
+  if (UNREPRESENTABLE.test(row.name) || !row.name.isWellFormed()) return 'name_unusable';
   if ((row.note?.length ?? 0) > 4_000) return 'note_too_long';
   if (row.totp !== undefined && !seedUsable(row)) return 'seed_unusable';
   if (row.password !== undefined && !LoginPasswordSchema.safeParse(row.password).success) return 'password_unusable';
   if ((row.username?.length ?? 0) > LOGIN_USERNAME_MAX_LENGTH) return 'username_too_long';
-  // The store trims a username and keeps one plain line: any spelling it would change (edge or only whitespace, a control or format character) is flagged, never saved altered.
-  if (row.username !== undefined && (UNREPRESENTABLE.test(row.username) || row.username.trim() !== row.username))
-    return 'username_unusable';
   return undefined;
 }
 
@@ -205,7 +212,8 @@ export class AccountImports {
     const file = this.#read(text);
     const held: Held = {
       id: this.ports.importId?.() ?? (`ims_${randomBytes(12).toString('hex')}` as ImportId),
-      bytes: Buffer.from(text, 'utf8'),
+      // UTF-16, so an unpaired surrogate reads back exactly as supplied: UTF-8 would turn it into U+FFFD and change a username silently.
+      bytes: Buffer.from(text, 'utf16le'),
       expiresAtMs: this.ports.clock.now() + IMPORT_TTL_MS,
     };
     let preview: ImportPreview;
@@ -380,7 +388,7 @@ export class AccountImports {
   }
 
   #file(held: Held): ImportFile {
-    return this.#read(held.bytes.toString('utf8'));
+    return this.#read(held.bytes.toString('utf16le'));
   }
 
   #own(id: ImportId): Held {
@@ -415,7 +423,7 @@ export class AccountImports {
       return {
         row: at,
         // Hidden format characters are left out of the DISPLAY of a name (the row is flagged), so the answer always passes its schema.
-        name: oneLineOf(row.name.replaceAll(/\p{Cf}/gu, ''), LOGIN_LABEL_MAX_LENGTH) || 'Untitled',
+        name: oneLineOf(row.name.replaceAll(/\p{Cf}/gu, '').toWellFormed(), LOGIN_LABEL_MAX_LENGTH) || 'Untitled',
         ...(row.host === undefined ? {} : { host: row.host }),
         // As supplied; a character a terminal could act on (or an edge space) shows as a visible escape, and a long one is cut (both flagged).
         ...(row.username === undefined ? {} : { username: visibleText(row.username, LOGIN_USERNAME_MAX_LENGTH) }),

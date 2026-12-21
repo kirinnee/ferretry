@@ -176,7 +176,7 @@ describe('the preview', () => {
   });
 
   it('should flag an unpaired surrogate in a username at the first preview, in every later one and at commit, saving nothing', async () => {
-    const { imports, index } = world();
+    const { imports, directory } = world();
     for (const cell of ['oc\uD800to', 'octo\uDC00', '\uDBFFoctо']) {
       const preview = await imports.stage([HEADER, `Mail,mail.example,"${cell}",pw-long-enough,,0,0,,`].join('\n'));
       should([cell, preview.rows[0]?.problem]).eql([cell, 'username_unusable']);
@@ -191,7 +191,7 @@ describe('the preview', () => {
       ).equal('invalid_import_selection');
       imports.cancel(preview.id);
     }
-    should(Object.keys(index.accounts.accounts)).eql([]);
+    should((await directory.list()).accounts).eql([]);
   });
 
   it('should carry username_unusable even when another field of the same row is also unusable', async () => {
@@ -599,7 +599,7 @@ describe('what is held', () => {
     } finally {
       Buffer.prototype.fill = original;
     }
-    should(zeroed).eql([Buffer.byteLength(FILE)]);
+    should(zeroed).eql([Buffer.byteLength(FILE, 'utf16le')]);
     should(await imports.list()).eql([]);
   });
   it('should drop a staged import at its time to live and when cancelled', async () => {
@@ -629,7 +629,7 @@ describe('what is held', () => {
     } finally {
       Buffer.prototype.fill = original;
     }
-    should(zeroed).eql([Buffer.byteLength(FILE)]);
+    should(zeroed).eql([Buffer.byteLength(FILE, 'utf16le')]);
     should((await refusalOf(imports.view(id)))?.code).equal('unknown_import');
   });
 });

@@ -58,12 +58,12 @@ const ImportRowProblemSchema = z.enum([
 ]);
 export type ImportRowProblem = z.infer<typeof ImportRowProblemSchema>;
 
-/** What a terminal or a one-line field can act on rather than show: control and format characters. */
-const UNSAFE_TO_SHOW = /[\p{Cc}\p{Cf}]/u;
+/** What a terminal or a one-line field can act on rather than show: control and format characters, line and paragraph separators, unpaired surrogates. */
+const UNSAFE_TO_SHOW = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u;
 
 /**
- * A file's text as the owner may be shown it, never as the file wrote it: every control or format character, and every
- * space at either edge (the part a store would trim), becomes a visible `\u{HEX}` escape, so a terminal or a one-line
+ * A file's text as the owner may be shown it, never as the file wrote it: every control or format character, every line or
+ * paragraph separator and unpaired surrogate (anywhere in the text), and every space at either edge (the part a store would trim), becomes a visible `\u{HEX}` escape, so a terminal or a one-line
  * field cannot be steered by a cell. Text without those is returned as it is; the result is at most `max` characters.
  */
 export function visibleText(text: string, max: number): string {
