@@ -253,6 +253,38 @@ test('a missing attempt on another machine never falls back locally', async () =
   }
 });
 
+for (const unavailable of ['host-down', 'damaged-store'] as const)
+  test(`a new remote send stays Tail-owned when ${unavailable}; declining it would enter the old path`, async () => {
+    const w = world();
+    w.remote();
+    if (unavailable === 'host-down') w.linked(false);
+    else w.broken();
+    const c = w.create();
+    try {
+      expect(await c.offer(w.id, w.row('invented-remote'))).toMatchObject({ disposition: 'queued' });
+      expect(w.rows[0]?.owner).toBe('tail');
+      expect(w.requests).toEqual([]);
+      expect(w.resumed).toEqual([]);
+    } finally {
+      c.dispose();
+    }
+  });
+
+test('an older Mailbox row holds a new remote Tail send without assigning it to the old path', async () => {
+  const w = world();
+  w.remote();
+  w.rows.push(w.row('invented-older', { owner: 'mailbox', untyped: true }));
+  const c = w.create();
+  try {
+    expect(await c.offer(w.id, w.row('invented-remote'))).toMatchObject({ disposition: 'queued' });
+    expect(w.rows[1]).toMatchObject({ owner: 'tail', sendId: 'invented-remote' });
+    expect(w.requests).toEqual([]);
+    expect(w.resumed).toEqual([]);
+  } finally {
+    c.dispose();
+  }
+});
+
 test('a damaged store does not infer absence or disable ordinary acceptance, and defers behind its unknown Tail row', async () => {
   const w = world();
   w.broken();
