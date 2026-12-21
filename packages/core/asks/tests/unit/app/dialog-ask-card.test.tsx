@@ -22,7 +22,7 @@ const settle = async (): Promise<void> => {
   });
 };
 
-const WHY = 'Answer it in its console; this card closes when the wait ends.';
+const WHY = 'Answer it in its console; this closes by itself when the wait ends.';
 const hash = 'a'.repeat(40);
 
 /** What Conversation raises for a ferret parked on a wait (`prompt-asks.ts`), by the wait's kind. */

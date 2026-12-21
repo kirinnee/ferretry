@@ -97,8 +97,8 @@ const UNNAMED = 'A ferret';
 export const promptSubject = (name: string | undefined, ref: PromptAskRef): string =>
   `${name?.trim() || UNNAMED} is waiting on ${SUBJECT_KIND[ref.kind]}`;
 
-/** The card's one line of what to do: the subject already says who and on what, so this only says where and when it ends. */
-export const PROMPT_WHY = 'Answer it in its console; this card closes when the wait ends.';
+/** The ask's one line of what to do: the subject already says who and on what, so this only says where and when it ends. */
+export const PROMPT_WHY = 'Answer it in its console; this closes by itself when the wait ends.';
 
 /**
  * The card's entry id: the ferret, the prompt and which OCCURRENCE of waiting it is. The same prompt of the same ferret

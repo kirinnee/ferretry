@@ -103,7 +103,7 @@ describe('the card’s subject and the entry it is kept under on the Agenda', ()
   });
 
   test('the why is one sentence of what to do and repeats neither the name nor the subject', () => {
-    expect(PROMPT_WHY).toBe('Answer it in its console; this card closes when the wait ends.');
+    expect(PROMPT_WHY).toBe('Answer it in its console; this closes by itself when the wait ends.');
     expect(PROMPT_WHY).not.toContain('waiting');
     expect(PROMPT_WHY.match(/[.;]/gu)).toHaveLength(2);
   });
