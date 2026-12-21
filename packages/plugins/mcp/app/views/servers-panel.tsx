@@ -20,7 +20,7 @@ import {
   useContextRead,
 } from '@ferretry/app/ui';
 import { Plus } from 'lucide-react';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   MCP_INSTALL_SLOT,
   MCP_ROW_SLOT,
@@ -44,6 +44,7 @@ import { AddMcpDialog } from './add-mcp-dialog.tsx';
 import { useRuntimeNames } from '../lib/runtime-names.ts';
 import { RepoFilesBanner } from './repo-files-banner.tsx';
 import { McpServerDetails } from './server-details.tsx';
+import { McpScreensPanel } from '../mcp-apps/review.tsx';
 import { McpServerRow, useMcpServerActions } from './server-row.tsx';
 
 /** The machine's own name, for a failure said in words: a half talks to ONE daemon and does not know its label. */
@@ -57,6 +58,8 @@ export interface McpServersPanelProps {
   readonly canControl?: boolean;
   readonly now?: () => number;
   readonly searchDebounceMs?: number;
+  /** A chat's Review link opens exactly its harness-visible server, including repository prefixes. */
+  readonly focusServer?: string;
 }
 
 export function McpServersPanel({
@@ -65,6 +68,7 @@ export function McpServersPanel({
   canControl = true,
   now = Date.now,
   searchDebounceMs,
+  focusServer,
 }: McpServersPanelProps) {
   const loader = useCallback(
     async (_signal: AbortSignal, press: ReadPress) => await readFerretMcpServers(client, ferretId, press),
@@ -78,6 +82,12 @@ export function McpServersPanel({
   const [chip, setChip] = useState<McpChip>('all');
   const [adding, setAdding] = useState(false);
   const [shown, setShown] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    if (focusServer === undefined || load.kind !== 'ready') return;
+    const server = load.value.servers.find(server => server.name === focusServer);
+    if (server !== undefined)
+      setShown(previous => (previous.has(server.id) ? previous : new Set([...previous, server.id])));
+  }, [load, focusServer]);
   // "Seen by" names runtimes in words: read their names once a details block is first opened.
   const runtimeNames = useRuntimeNames(client, shown.size > 0);
   const toggleDetails = (id: string): void =>
@@ -121,7 +131,9 @@ export function McpServersPanel({
   const inventory = load.value;
   const servers = sortedMcpServers(inventory.servers);
   const chips = mcpChips(servers, query, actions.checks, nowMs);
-  const visible = visibleMcpServers(servers, query, chip, actions.checks, nowMs);
+  const visible = visibleMcpServers(servers, query, chip, actions.checks, nowMs).filter(
+    server => focusServer === undefined || server.name === focusServer,
+  );
   const total = visibleMcpServers(servers, '', chip, actions.checks, nowMs).length;
   const chipLabel = chip === 'all' ? 'All' : 'Needs attention';
 
@@ -207,6 +219,7 @@ export function McpServersPanel({
                 {shown.has(server.id) ? 'Hide details' : `Show details · ${MCP_TRANSPORT_LABEL[server.transport]}`}
               </button>
               {shown.has(server.id) ? <McpServerDetails server={server} names={runtimeNames} /> : null}
+              {shown.has(server.id) ? <McpScreensPanel client={client} id={server.id} ferretId={ferretId} /> : null}
             </li>
           ))}
         </ul>

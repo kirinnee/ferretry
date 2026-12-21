@@ -23,7 +23,7 @@ import {
   useInputModality,
 } from '@ferretry/app/ui';
 import { Copy, Ellipsis, GitFork } from 'lucide-react';
-import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRowSlotPlace } from '../chat/row-slots.tsx';
 import { LazyForkDialog, prefetchForkDialog, useForkControl } from './fork-control.ts';
 
@@ -66,6 +66,18 @@ export function MessageMenu({
     message.addEventListener('contextmenu', onContext);
     return () => message.removeEventListener('contextmenu', onContext);
   }, []);
+
+  // A menu entry that opens something keeps focus for itself (the menu does not hand it back), so by the time the lazy form
+  // draws, focus is already on the page and the form would "return" it to nowhere. When the form closes, the "⋯" that opened
+  // it is where the reader was.
+  const formWasOpen = useRef(false);
+  useEffect(() => {
+    if (opened !== null) formWasOpen.current = true;
+    else if (formWasOpen.current) {
+      formWasOpen.current = false;
+      trigger.current?.focus();
+    }
+  }, [opened]);
 
   // The menu is open: Fork may be next, so the dialog starts loading now and is there by the time it is picked.
   useEffect(() => {
@@ -133,14 +145,12 @@ export function MessageMenu({
         triggerRef={trigger}
       />
       {opened === null ? null : (
-        <Suspense fallback={null}>
-          <LazyForkDialog
-            at={opened.at}
-            identity={opened.identity}
-            ferret={place.ferret}
-            onClose={() => setOpened(null)}
-          />
-        </Suspense>
+        <LazyForkDialog
+          at={opened.at}
+          identity={opened.identity}
+          ferret={place.ferret}
+          onClose={() => setOpened(null)}
+        />
       )}
     </>
   );

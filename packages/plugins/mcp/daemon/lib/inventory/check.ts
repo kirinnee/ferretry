@@ -10,8 +10,8 @@
  * the harness asks before it runs a repository's code. A web address is reached whatever its approval
  * — reaching it runs nothing here — and the result says the approval too.
  *
- * NO SECRET LEAVES. The environment and headers are filled as the harness fills them from the runtime's launch
- * environment, handed to the probe, and dropped. A held sign-in's access token is NEVER held here: the probe is told the
+ * NO SECRET LEAVES. Riding repository commands use the catalog's neutral folder and environment. Other commands and
+ * headers use the runtime's launch environment as the harness does. A held sign-in's access token is NEVER held here: the probe is told the
  * NAME of the secret this plugin minted and the Vault places it on the request. EVERY string a server supplies (its name,
  * its tool names, its error text, a command's last stderr line) is scrubbed against the secrets this check used BEFORE it
  * is clipped, because a server's words are the one thing here nobody controls and a clipped half-token is still a token's
@@ -28,6 +28,16 @@ interface TextRedactor {
   redact(text: string): Promise<string>;
 }
 import type { ChildEnvironment } from '@ferretry/kernel/contract';
+import { LaunchPartsRefusal } from '@ferretry/core-ferrets/contract';
+import type { ScreenSource } from '../../features/screens/exchange.ts';
+import type { ScreenServer } from '../../features/screens/service.ts';
+import { definitionDigest } from '../catalog/digest.ts';
+import { declarationOf } from '../catalog/service.ts';
+import type { McpItem } from '../../../contract/index.ts';
+import { machineScreenBinding, repoScreenBinding, screenServerId } from '../../features/screens/identity.ts';
+import { repoEntry, type NeutralMachine } from '../catalog/neutral-entry.ts';
+import { isPlaceOnly } from '../catalog/repo-files.ts';
+import { z } from 'zod';
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { expandVariables } from './json-rpc.ts';
 import {
@@ -41,7 +51,7 @@ import {
 class McpScrubFailed extends Error {}
 
 /** How a probe reaches a server: the exact process or request the harness would make. */
-export type McpProbeSpec =
+export type McpProbeSpec = (
   | {
       readonly transport: 'stdio';
       readonly command: string;
@@ -56,11 +66,13 @@ export type McpProbeSpec =
       readonly headers: Readonly<Record<string, string>>;
       /** A secret this plugin minted, by NAME, and where the Vault places it on every request. Never a value. */
       readonly credential?: { readonly secret: string; readonly header: string; readonly scheme?: string };
-    };
+    }
+) & { readonly purpose?: 'screens' };
 
 export interface McpProbeAnswer {
   readonly serverName?: string;
   readonly tools: readonly string[];
+  readonly screens?: readonly ScreenSource[];
 }
 
 export type McpProbeFailureKind = 'unauthorized' | 'timeout' | 'unreachable' | 'protocol';
@@ -84,6 +96,10 @@ export interface McpProbe {
 export interface McpCheckDeps {
   readonly inventory: Pick<McpInventoryService, 'resolve'>;
   readonly probe: McpProbe;
+  readonly neutral?: NeutralMachine;
+  screenItem?(name: string): McpItem | undefined;
+  screenRepository?(root: string): Promise<string>;
+  screenPlaces?(root: string): Promise<readonly string[]>;
   /**
    * What a runtime's harness is launched with, resolved — its profile's secrets included — so a
    * component's `${VAR}` fills as it does in the agent. Never answered to anybody.
@@ -146,6 +162,139 @@ class SecretsNotAvailable extends Error {}
 export class McpCheckService {
   constructor(private readonly deps: McpCheckDeps) {}
 
+  /** Reuse a check's exact reach, secrets and deadline; never call a tool while reading screen resources. */
+  async screenServer(id: string, ferretId?: string, requireTrust = true): Promise<ScreenServer> {
+    return this.#screenServer(await this.#screenResolved(id, ferretId), id, requireTrust);
+  }
+
+  async #screenResolved(id: string, ferretId?: string): Promise<ResolvedMcpServer> {
+    const server = await this.deps.inventory.resolve(id, ferretId);
+    if (server.scope !== 'component' || this.deps.screenItem === undefined) return server;
+    const name = server.declaration?.name ?? '';
+    const item = this.deps.screenItem(name);
+    if (item === undefined)
+      throw new McpInventoryRefusal(409, 'mcp_screens_untrusted', 'This server is no longer configured.');
+    const { signIn: _previousSignIn, ...entry } = server;
+    return {
+      ...entry,
+      declaration: declarationOf(name, item),
+      screenIdentity: machineScreenBinding(name, item),
+      ...(item.auth === 'oauth' ? { signIn: { subject: name, required: true } } : {}),
+    };
+  }
+
+  async #screenServer(server: ResolvedMcpServer, id: string, requireTrust: boolean): Promise<ScreenServer> {
+    if (server.declaration === null)
+      throw new McpInventoryRefusal(409, 'mcp_screens_untrusted', 'This server has no screens to review.');
+    const trusted =
+      blockedBy(server) === undefined &&
+      server.shadowedBy === undefined &&
+      server.catalog?.enabled !== false &&
+      server.declaration.disabled !== true;
+    if (requireTrust && !trusted)
+      throw new McpInventoryRefusal(
+        409,
+        'mcp_screens_untrusted',
+        'Approve and turn on this server before reviewing its screens.',
+      );
+    let identity = server.screenIdentity;
+    if (identity === undefined && server.scope === 'project') {
+      const root = server.project?.root;
+      const repository = root === undefined ? undefined : await this.deps.screenRepository?.(root);
+      if (repository === undefined)
+        throw new McpInventoryRefusal(409, 'mcp_screens_untrusted', 'This repository identity could not be checked.');
+      identity = repoScreenBinding(repository, server.declaration.name, definitionDigest(server.declaration));
+    }
+    identity ??= {
+      serverId: screenServerId(
+        server.scope === 'component' ? 'machine' : `${server.scope}:${server.source ?? ''}`,
+        server.declaration.name,
+      ),
+      definition: definitionDigest({
+        declaration: server.declaration,
+        auth: server.signIn?.required ? 'oauth' : 'plain',
+      }),
+    };
+    return {
+      id,
+      serverId: identity.serverId,
+      name: server.catalog?.name ?? server.declaration.name,
+      source: server.source ?? 'This machine',
+      digest: identity.definition,
+      trusted,
+    };
+  }
+
+  async readScreens(
+    id: string,
+    ferretId?: string,
+  ): Promise<{ readonly server: ScreenServer; readonly screens: readonly ScreenSource[] }> {
+    const resolved = await this.#screenResolved(id, ferretId);
+    const server = await this.#screenServer(resolved, id, true);
+    const used = new Set<string>();
+    const spec = await this.#launchSpec(resolved, new Set(), used);
+    const release = spec.transport === 'stdio' ? this.deps.allowCommand?.(spec.command) : undefined;
+    try {
+      const answer = await this.deps.probe.probe(
+        { ...spec, purpose: 'screens' },
+        AbortSignal.timeout(MCP_CHECK_TIMEOUT_MS),
+      );
+      const screens = answer.screens;
+      if (screens === undefined) throw new Error('screens unavailable');
+      for (const screen of screens) {
+        for (const text of [screen.html, screen.name, screen.uri, ...screen.tools]) {
+          if ((await this.deps.redactor.redact(text)) !== text || [...used].some(value => text.includes(value)))
+            throw new McpInventoryRefusal(
+              409,
+              'mcp_screens_secret',
+              'A screen contains a credential. None of its text is shown.',
+            );
+        }
+      }
+      return { server, screens };
+    } catch (error) {
+      if (error instanceof McpInventoryRefusal) throw error;
+      throw new McpInventoryRefusal(
+        409,
+        'mcp_screens_unavailable',
+        'Could not read this server’s screens within the review limits (16 screens, 2 MiB, 10 seconds). The text answer stays available.',
+      );
+    } finally {
+      release?.();
+    }
+  }
+
+  async #launchSpec(server: ResolvedMcpServer, missing: Set<string>, used: Set<string>): Promise<McpProbeSpec> {
+    const declaration = server.declaration;
+    if (server.scope !== 'project' || declaration?.transport !== 'stdio') return this.#spec(server, missing, used);
+    const root = server.project?.root;
+    if (root === undefined)
+      throw new McpInventoryRefusal(409, 'mcp_screens_untrusted', 'This repository server has no launch origin.');
+    const places = server.screenRepo?.places ?? (await this.deps.screenPlaces?.(root)) ?? [root];
+    const entry = server.screenRepo ?? {
+      name: declaration.name,
+      server: {
+        repo: { root, name: server.project?.name ?? 'Repository' },
+        file: server.source ?? '',
+        format: 'json' as const,
+        declaration,
+        digest: definitionDigest(declaration),
+      },
+      neutral: !isPlaceOnly(declaration, places),
+      places,
+    };
+    if (!entry.neutral) return this.#spec(server, missing, used);
+    const config = z
+      .object({
+        command: z.string(),
+        args: z.array(z.string()),
+        env: z.record(z.string(), z.string()),
+        cwd: z.string(),
+      })
+      .parse(await repoEntry(entry, 'toml', this.deps.neutral));
+    return { transport: 'stdio', ...config };
+  }
+
   async check(id: string, sessionId?: string): Promise<McpCheckResult> {
     const server = await this.deps.inventory.resolve(id, sessionId);
     const declaration = server.declaration;
@@ -173,9 +322,14 @@ export class McpCheckService {
     const opaque = new Set(await this.deps.opaqueVariables?.(server.runtimes[0]?.runtime));
     let spec: McpProbeSpec;
     try {
-      spec = await this.#spec(server, missing, used);
+      spec = await this.#launchSpec(server, missing, used);
     } catch (error) {
-      if (!(error instanceof SecretsNotAvailable)) throw error;
+      if (
+        !(error instanceof SecretsNotAvailable) &&
+        !(error instanceof LaunchPartsRefusal) &&
+        !(error instanceof McpInventoryRefusal)
+      )
+        throw error;
       return finish({ outcome: 'error', message: clip(error.message) });
     }
     const deadline = AbortSignal.timeout(MCP_CHECK_TIMEOUT_MS);

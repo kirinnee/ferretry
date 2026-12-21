@@ -11,6 +11,7 @@ import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import { ToolGroup } from '../../../../app/chat/tool-group.tsx';
 import { conversationEntries, type ChatLogRow } from '../../../../app/chat/conversation-rows.ts';
+import type { McpScreensChange } from '@ferretry/plugin-mcp/contract';
 import { useMcpAppScope } from '../../../../app/chat/mcp-app-scope.ts';
 import { McpAppMountScope, type McpAppMountContext } from '../../../../app/render/mcp-app-mount.tsx';
 
@@ -18,9 +19,10 @@ interface Config {
   /** Current, typed conversation log rows. */
   readonly log: readonly ChatLogRow[];
   /** What `conversation.yaml` says. */
-  readonly config: string;
+  readonly screensOn: boolean;
   /** The state the kernel reports for that file (`ok`; `pending` while an edit of it is held). */
-  readonly state?: string;
+  readonly unavailable?: boolean;
+  readonly unreviewed?: boolean;
   /** What `GET …/apps/:sha256` serves. */
   readonly html: string;
   readonly status?: string;
@@ -43,6 +45,8 @@ declare global {
       sent: number;
       show(config: Config): void;
       setStatus(status: string): void;
+      changeScreens(on: boolean, removePin?: boolean, unreadable?: boolean): void;
+      notifyChange(change: McpScreensChange): void;
       scope(): McpAppMountContext | undefined;
     };
   }
@@ -52,23 +56,52 @@ const calls: Recorded[] = [];
 let root: Root | null = null;
 let current: Config | null = null;
 let latest: McpAppMountContext | undefined;
+let refuseScreen = false;
+let screenRevision = 0;
+let otherRevision = 0;
+let otherScreensOff = false;
+const listeners = new Set<(change: McpScreensChange) => void>();
 
 const client = {
+  subscribe: (_event: unknown, receive: (payload: never) => void) => {
+    const notify = (change: McpScreensChange) => receive(change as never);
+    listeners.add(notify);
+    return () => {
+      listeners.delete(notify);
+    };
+  },
   call: (async (key: string, init?: { params?: unknown; body?: unknown }) => {
     calls.push({
       key,
       ...(init?.params === undefined ? {} : { params: init.params }),
       ...(init?.body === undefined ? {} : { body: init.body }),
     });
-    if (key === 'GET /v1/config/file')
+    if (key === 'GET /v1/mcp/screens/status') {
+      if (current?.unavailable) throw new Error('screen state unavailable');
       return {
-        etag: 'e1',
-        exists: true,
-        path: 'conversation.yaml',
-        state: current?.state ?? 'ok',
-        text: current?.config ?? '',
+        servers: [
+          {
+            server: 'chart',
+            serverId: '1'.repeat(64),
+            revision: screenRevision.toString(16).padStart(16, '0'),
+            on: current?.screensOn === true,
+            approved: current?.unreviewed !== true,
+          },
+          {
+            server: 'other',
+            serverId: '2'.repeat(64),
+            revision: otherRevision.toString(16).padStart(16, '0'),
+            on: current?.screensOn === true && !otherScreensOff,
+            approved: true,
+          },
+        ],
       };
-    if (key === 'GET /v1/ferrets/:ferretId/apps/:sha256') return { html: current?.html ?? '' };
+    }
+    if (key === 'GET /v1/ferrets/:ferretId/apps/:sha256') {
+      if (refuseScreen)
+        throw Object.assign(new Error('This screen is not the one you approved.'), { code: 'mcp_screen_refused' });
+      return { html: current?.html ?? '' };
+    }
     if (key === 'POST /v1/ferrets/:ferretId/apps/:sha256/call')
       return { result: { content: [{ text: 'called', type: 'text' }] }, tool: 'refresh' };
     throw new Error(`no route ${key}`);
@@ -134,6 +167,19 @@ window.__mount = {
   note: null,
   scope: () => latest,
   sent: 0,
+  changeScreens(on, removePin = false, unreadable = false) {
+    if (current !== null) current = { ...current, screensOn: on, unavailable: unreadable };
+    refuseScreen = removePin;
+    screenRevision++;
+    for (const notify of listeners) notify({ serverId: '1'.repeat(64) });
+  },
+  notifyChange(change) {
+    if ('serverId' in change && change.serverId === '2'.repeat(64)) {
+      otherScreensOff = true;
+      otherRevision++;
+    }
+    for (const notify of listeners) notify(change);
+  },
   setStatus(next) {
     status = next;
     render();
@@ -144,6 +190,10 @@ window.__mount = {
     root?.unmount();
     root = createRoot(element);
     current = config;
+    refuseScreen = false;
+    screenRevision = 0;
+    otherRevision = 0;
+    otherScreensOff = false;
     status = config.status ?? 'running';
     render();
   },

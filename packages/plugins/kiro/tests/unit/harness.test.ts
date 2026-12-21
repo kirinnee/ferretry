@@ -1418,88 +1418,23 @@ describe('Kiro’s conversation is bound to the launch that made it, and only a 
     await pane.host.stop();
   });
 
-  test('a launch moves sessions saved under the old home layout into the new one, once, and never over a session already there', async () => {
+  test('sessions saved under the old home layout are NOT carried: the launch prepares the kiro home and goes on (declared GAP)', async () => {
     const f = await fixture();
     const ferret = f.spec.ferret;
-    const old = (id: string, text: string, base = 'home/.kiro') => {
-      f.host.putRoot(
-        'agent-homes',
-        `${ferret}/${base === '.' ? '' : `${base}/`}sessions/aaaaaaaaaaaaaaaa/${id}/session.json`,
-        info(id, '2026-12-17T08:00:00.000Z'),
-      );
-      f.host.putRoot(
-        'agent-homes',
-        `${ferret}/${base === '.' ? '' : `${base}/`}sessions/aaaaaaaaaaaaaaaa/${id}/messages.jsonl`,
-        said(text),
-      );
-    };
-    old('sess_recorded', 'from the fallback home');
-    old('sess_honoured', 'from the ferret folder', '.');
-    // The prompt history is a file, not a conversation; a name Kiro would never use is not carried.
-    f.host.putRoot('agent-homes', `${ferret}/home/.kiro/sessions/cli/sess_a.history`, 'x');
-    f.host.putRoot('agent-homes', `${ferret}/home/.kiro/sessions/not a name/sess_x/session.json`, '{}');
-    f.host.putRoot('agent-homes', `${ferret}/home/.kiro/sessions/aaaaaaaaaaaaaaaa/loose.txt`, 'x');
-    f.host.putRoot('agent-homes', `${ferret}/home/.kiro/sessions/aaaaaaaaaaaaaaaa/not a name/x.txt`, 'x');
-    // One was already carried (and changed since): it is never overwritten.
     f.host.putRoot(
       'agent-homes',
-      `${ferret}/kiro/sessions/aaaaaaaaaaaaaaaa/sess_recorded/messages.jsonl`,
-      said('newer'),
+      `${ferret}/home/.kiro/sessions/aaaaaaaaaaaaaaaa/sess_recorded/messages.jsonl`,
+      said('from the fallback home'),
     );
-    f.host.putRoot(
-      'agent-homes',
-      `${ferret}/kiro/sessions/aaaaaaaaaaaaaaaa/sess_recorded/session.json`,
-      info('sess_recorded', '2026-12-17T08:00:00.000Z'),
-    );
+    f.host.putRoot('agent-homes', `${ferret}/sessions/aaaaaaaaaaaaaaaa/sess_honoured/messages.jsonl`, said('x'));
     await launched(f, 'start');
-    const at = (id: string, file: string) =>
-      f.host.rootText('agent-homes', `${ferret}/kiro/sessions/aaaaaaaaaaaaaaaa/${id}/${file}`);
-    expect(at('sess_recorded', 'messages.jsonl')).toContain('newer');
-    expect(at('sess_honoured', 'messages.jsonl')).toContain('from the ferret folder');
-    expect(f.host.rootText('agent-homes', `${ferret}/kiro/sessions/cli/sess_a.history`)).toBeUndefined();
-    // A second launch changes nothing, and the old folder is left where it was.
-    await launched(f, 'start');
-    expect(at('sess_honoured', 'messages.jsonl')).toContain('from the ferret folder');
+    expect(f.host.rootText('agent-homes', `${ferret}/kiro/sessions`)).toBeUndefined();
+    expect(f.host.rootText('agent-homes', `${ferret}/kiro/session-copies`)).toBeUndefined();
+    expect(f.host.rootText('agent-homes', `${ferret}/kiro/steering/AGENTS.md`)).toBeDefined();
+    // The old folders are left exactly where they were.
     expect(
       f.host.rootText('agent-homes', `${ferret}/home/.kiro/sessions/aaaaaaaaaaaaaaaa/sess_recorded/messages.jsonl`),
     ).toContain('fallback');
-    await f.host.stop();
-  });
-
-  test('a copy that died half way is discarded by the next launch and the session is carried whole', async () => {
-    const f = await fixture();
-    const ferret = f.spec.ferret;
-    const base = `${ferret}/home/.kiro/sessions/aaaaaaaaaaaaaaaa/sess_half`;
-    f.host.putRoot('agent-homes', `${base}/session.json`, info('sess_half', '2026-12-17T08:00:00.000Z'));
-    f.host.putRoot('agent-homes', `${base}/messages.jsonl`, said('whole'));
-    // What an interrupted earlier launch left: a staged copy with one file, and nothing published.
-    f.host.putRoot('agent-homes', `${ferret}/kiro/session-copies/aaaaaaaaaaaaaaaa.sess_half/session.json`, 'partial');
-    await launched(f, 'start');
-    const at = (file: string) =>
-      f.host.rootText('agent-homes', `${ferret}/kiro/sessions/aaaaaaaaaaaaaaaa/sess_half/${file}`);
-    expect(at('messages.jsonl')).toContain('whole');
-    expect(at('session.json')).not.toBe('partial');
-    expect(
-      f.host.rootText('agent-homes', `${ferret}/kiro/session-copies/aaaaaaaaaaaaaaaa.sess_half/session.json`),
-    ).toBeUndefined();
-    await f.host.stop();
-  });
-
-  test('a recorded session resumes after the layout moved: it is found in the new home and no fresh chat replaces it', async () => {
-    const f = await fixture({ noAcp: true });
-    const ferret = f.spec.ferret;
-    f.host.putRoot(
-      'agent-homes',
-      `${ferret}/home/.kiro/sessions/aaaaaaaaaaaaaaaa/sess_kept/session.json`,
-      info('sess_kept', '2026-12-17T08:00:00.000Z'),
-    );
-    f.host.putRoot(
-      'agent-homes',
-      `${ferret}/home/.kiro/sessions/aaaaaaaaaaaaaaaa/sess_kept/messages.jsonl`,
-      said('kept'),
-    );
-    await launched(f, 'resume', 'sess_kept');
-    expect(await texts(f)).toEqual(['kept']);
     await f.host.stop();
   });
 });

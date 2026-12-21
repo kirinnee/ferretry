@@ -254,3 +254,35 @@ describe("Asks' link to cards", () => {
     should((await reading.asksFor(tasks)).get('F1')?.asking).eql([{ ferret: 'lead', id: 'A1' }]);
   });
 });
+
+describe('the tasks an ask belongs to', () => {
+  it('should answer, for the asks named, the tasks that carry each: a gate ask and one raised about a task', async () => {
+    // Arrange
+    const asks = new FakeAsks([ask('lead', 'A1', 'F2')], false, [ask('child', 'A2', 'F1'), ask('child', 'A2', 'F2')]);
+
+    // Act
+    const found = await links(asks).tasksOf([
+      { ferret: 'lead', id: 'A1' },
+      { ferret: 'child', id: 'A2' },
+      { ferret: 'child', id: 'A9' },
+    ] as never);
+
+    // Assert
+    should(found).not.equal(undefined);
+    should([...(found ?? [])]).eql([
+      ['lead/A1', ['F2']],
+      ['child/A2', ['F1', 'F2']],
+    ]);
+  });
+
+  it('should answer nothing at all, never a partial link, when either read of Asks failed', async () => {
+    // Arrange: the gate asks cannot be read, the mentions can
+    const asks = new FakeAsks([], true, [ask('child', 'A2', 'F1')]);
+
+    // Act
+    const found = await links(asks, []).tasksOf([{ ferret: 'child', id: 'A2' }] as never);
+
+    // Assert
+    should(found).equal(undefined);
+  });
+});

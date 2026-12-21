@@ -219,6 +219,15 @@
   margin-top: 0;
 }
 
+/* The app's one "Changed by notes" line under a message a plugin changed: small, muted, not part of the prose. */
+.fy-hm .fy-plugin-changed-by {
+  margin: 0.4em 0 0;
+  color: var(--muted);
+  font-size: 0.8em;
+  line-height: 1.4;
+  user-select: none;
+}
+
 .fy-hm .dh-doc > :last-child {
   margin-bottom: 0;
 }

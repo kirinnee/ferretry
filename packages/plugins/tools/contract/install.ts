@@ -21,6 +21,14 @@ export const SecretReferenceSchema = z
   .regex(SECRET_REFERENCE, 'a pointer such as ${secret:NAME}, never a value');
 export const secretReferenceTo = (name: string): string => `\${secret:${name}}`;
 
+/** Registry's published identity spelling, copied here to keep plugin contracts independent. */
+const RegistryOwnershipSchema = z.strictObject({
+  publisher: z.string().regex(/^fy_daemon_[A-Za-z0-9_-]{43}$/u),
+  registryId: z.string().regex(/^cat_[A-Za-z0-9_-]{22}$/u),
+  itemId: z.string().regex(/^itm_[A-Za-z0-9_-]{22}$/u),
+  digest: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
+});
+
 export const ToolInstallSchema = z.strictObject({
   /** The tool's secret slots (its variable names) → where this install's value lives in the secret store. */
   secrets: z.record(SecretNameSchema, SecretReferenceSchema),
@@ -28,6 +36,8 @@ export const ToolInstallSchema = z.strictObject({
   signIn: SignInStateSchema,
   addedAt: InstantSchema,
   signedInAt: InstantSchema.optional(),
+  /** Absent on a person’s install. Only the named registry item may replace or remove its own install. */
+  registry: RegistryOwnershipSchema.optional(),
 });
 export type ToolInstall = z.infer<typeof ToolInstallSchema>;
 
@@ -50,6 +60,11 @@ export const ToolPreviousSchema = z.strictObject({
 export type ToolPrevious = z.infer<typeof ToolPreviousSchema>;
 
 export const ToolInstallsSchema = z.strictObject({
+  /** Complete immutable package bytes selected by this project's atomic write. */
+  packageRevision: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/u)
+    .optional(),
   /** The install a ferret of this project uses when it names none (`fy tool use`). */
   default: InstallNameSchema.optional(),
   installs: z.record(InstallNameSchema, ToolInstallSchema),

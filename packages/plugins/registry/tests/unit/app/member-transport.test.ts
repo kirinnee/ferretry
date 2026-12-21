@@ -317,7 +317,7 @@ describe('S1 a member session reads a refused key, replays only a read, and does
       throw new RelaySessionError('refused', RELAY_CLOSE_CODES.authRejected);
     });
     const client = await transport.openClient(SUBSCRIPTION);
-    await expect(client.request('/v1/shared/me', z.unknown())).rejects.toBeInstanceOf(MemberRefusedError);
+    await expect(client.request('/v1/shared/me', z.unknown())).rejects.toMatchObject({ proved: false });
     expect(dials).toHaveLength(1);
   });
 
@@ -327,7 +327,7 @@ describe('S1 a member session reads a refused key, replays only a read, and does
       return session;
     });
     const client = await transport.openClient(SUBSCRIPTION);
-    await expect(client.request('/v1/shared/me', z.unknown())).rejects.toBeInstanceOf(MemberRefusedError);
+    await expect(client.request('/v1/shared/me', z.unknown())).rejects.toMatchObject({ proved: true });
   });
 
   it('keeps a publisher’s other refusal as its own error', async () => {
@@ -721,7 +721,7 @@ describe('R2-S2 which 401 and which close mean the key is refused', () => {
       return session;
     });
     const client = await transport.openClient(SUBSCRIPTION);
-    await expect(client.request('/v1/shared/me', z.unknown())).rejects.toBeInstanceOf(MemberRefusedError);
+    await expect(client.request('/v1/shared/me', z.unknown())).rejects.toMatchObject({ proved: false });
   });
 });
 

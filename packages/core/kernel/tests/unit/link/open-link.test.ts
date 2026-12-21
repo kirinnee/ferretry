@@ -224,3 +224,58 @@ describe('openHostLink', () => {
     expect(outcome.link.write(Uint8Array.from([1]))).toBe(0);
   });
 });
+
+describe('a link the daemon ends as revoked', () => {
+  test.each([
+    ['revoked', SESSION_CLOSE_CODES.linkRevoked, 1],
+    ['refused', SESSION_CLOSE_CODES.authRejected, 0],
+  ])('tells the host only when its sealed end says %s', async (_how, code, told) => {
+    // Arrange
+    const client = new StubClient();
+    let revoked = 0;
+    void openHostLink(client, signer(), 'app', () => (revoked += 1));
+    await settle();
+
+    // Act
+    client.say(enc({ t: 'session-end', protocol: SESSION_PROTOCOL_ID, code, reason: 'unknown device credential' }));
+
+    // Assert
+    expect(client.closes).toEqual([{ code, reason: 'unknown device credential' }]);
+    expect(revoked).toBe(told);
+  });
+
+  test('a carrier that only closes with the code is not the daemon saying it', async () => {
+    const client = new StubClient();
+    let revoked = 0;
+    const pending = openHostLink(client, signer(), 'app', () => (revoked += 1));
+    await settle();
+    client.end();
+    await pending;
+    expect(revoked).toBe(0);
+  });
+});
+
+describe('a listener that was taken back', () => {
+  test('hears no more bytes, wake-ups or closes', async () => {
+    // Arrange
+    const client = new StubClient();
+    const pending = openHostLink(client, signer(), 'app');
+    await settle();
+    client.say(enc(OPENED));
+    const opened = await pending;
+    if (!opened.ok) throw new Error('not opened');
+    const heard: string[] = [];
+
+    // Act
+    opened.link.onData(() => heard.push('data'))();
+    opened.link.onWritable(() => heard.push('writable'))();
+    opened.link.onClose(() => heard.push('closed'))();
+    client.say(enc({ t: 'data', bytes: 'aGk' }));
+    client.end();
+    opened.link.onClose(() => heard.push('late'))();
+    await settle();
+
+    // Assert
+    expect(heard).toEqual(['late']);
+  });
+});

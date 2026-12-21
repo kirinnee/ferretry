@@ -6,7 +6,7 @@
  */
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
-import type { TaskId } from '../../../contract/index.ts';
+import type { Task, TaskId, WorkBlock } from '../../../contract/index.ts';
 import { NOW } from '../../support/board.ts';
 import { workPlanner } from '../../../daemon/work-wiring.ts';
 import { child, clock, disposeRigs, roster, stored, top, world } from '../../support/work-dispatch-world.ts';
@@ -395,5 +395,73 @@ describe('the planning tick that acts, on board.sqlite', () => {
     should([...ferrets.live].sort()).deepEqual(['h-9', 'lead']);
     // the plan still says what WOULD start (a plain reading, as before dispatch existed)
     should(ticks[1]?.plan?.assign.map(each => each.card)).containEql('F3');
+  });
+});
+
+describe('one agent per unit, on board.sqlite (W1)', () => {
+  const room = (running: number) => ({
+    capacity: { defaultProject: { maxRunning: running }, machine: { maxRunning: 12 } },
+  });
+  const claims = (id: string, files: string[], work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task =>
+    child(id, work, { files, ...over });
+
+  it('should start an agent on every ready unit up to the cap, and one per unit however many steps are ready', async () => {
+    // Arrange: three units (F2+F3 share a file, F4, F5), two places
+    const { rig, planner, ferrets } = await world(
+      [top(), claims('F2', ['a']), claims('F3', ['a']), claims('F4', ['b']), claims('F5', ['c'])],
+      room(2),
+    );
+
+    // Act
+    const first = await planner.tick();
+    const second = await planner.tick();
+
+    // Assert: F2 (unit a) and F4 (unit b) start; F3 waits behind F2, F5 waits for a place; the next tick starts nothing more
+    should(first.dispatch?.started.map(each => each.task)).deepEqual(['F2', 'F4']);
+    should(second.dispatch?.started).deepEqual([]);
+    should(ferrets.calls.starts).deepEqual(['work:F2:0', 'work:F4:0']);
+    should((await stored(rig, 'F3'))?.assignee).equal(null);
+    should((await stored(rig, 'F3'))?.work?.stage).equal('stalled');
+  });
+
+  it('should hand a unit’s next step to the SAME agent: no new ferret, even with one place in all', async () => {
+    // Arrange: h-9 built F2 and is idle but alive; F3 (same unit) is ready; F4 is another unit; one place, and h-9 holds it
+    const ferrets = roster(['lead', 'h-9']);
+    const { rig, planner, told } = await world(
+      [top(), claims('F2', ['a'], { stage: 'built' }, { assignee: 'h-9' }), claims('F3', ['a']), claims('F4', ['z'])],
+      room(1),
+      ferrets,
+    );
+
+    // Act
+    const out = await planner.tick();
+
+    // Assert: F3 is h-9's, nothing was started, h-9 was told; F4 waits for a place
+    should(out.dispatch?.continued).deepEqual([{ task: 'F3', ferret: 'h-9' }]);
+    should(out.dispatch?.started).deepEqual([]);
+    should(ferrets.calls.starts).deepEqual([]);
+    const f3 = await stored(rig, 'F3');
+    should(f3?.assignee).equal('h-9');
+    should(f3?.work?.starts).equal(1);
+    should(told.some(each => each.ferret === 'h-9' && each.message.includes('next step of your unit'))).equal(true);
+    should((await stored(rig, 'F4'))?.work?.stage).equal('stalled');
+  });
+
+  it('should start a NEW agent for the next step when the unit’s agent is gone', async () => {
+    // Arrange: h-9 ended after building F2
+    const { rig, planner, ferrets } = await world(
+      [top(), claims('F2', ['a'], { stage: 'built' }, { assignee: 'h-9' }), claims('F3', ['a'])],
+      room(2),
+      roster(['lead']),
+    );
+
+    // Act
+    const out = await planner.tick();
+
+    // Assert
+    should(out.dispatch?.continued).deepEqual([]);
+    should(out.dispatch?.started).deepEqual([{ task: 'F3', ferret: 'h-1' }]);
+    should(ferrets.calls.starts).deepEqual(['work:F3:0']);
+    should((await stored(rig, 'F3'))?.assignee).equal('h-1');
   });
 });
