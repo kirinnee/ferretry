@@ -151,28 +151,16 @@ export function failedOnto(
   }));
 }
 
-/** Whether the owner already heard, this episode, that no login is left (by either failure path; a login that ended: it was listed). */
-export const exhaustedTold = (memory: AutoMoveMemory, subject: AutoMoveSubject): boolean =>
-  episodeOf(memory, subject)?.told === true;
-
 /**
- * Remember, in a ledger write, that this episode exists, or that its owner was told. The episode's key (and, with no
- * reset time, its first instant) is fixed by the first write that holds it.
+ * Remember, in a ledger write, that this episode exists. The episode's key (and, with no reset time, its first instant)
+ * is fixed by the first write that holds it. Nothing here remembers who was told: the owner's notice is one keyed raise.
  */
-export function markExhausted(
-  memory: AutoMoveMemory,
-  subject: AutoMoveSubject,
-  told: boolean,
-  nowMs: number,
-): AutoMoveMemory {
+export function recordEpisode(memory: AutoMoveMemory, subject: AutoMoveSubject, nowMs: number): AutoMoveMemory {
   const same = episodeOf(memory, subject);
   const key = keyOf(memory, subject, nowMs);
   return withSession(memory, subject.id, entry => ({
     ...entry,
-    failedMoves: withReset(
-      { ...(same ?? { key, logins: [], count: 0 }), ...(told ? { told: true as const } : {}) },
-      subject,
-    ),
+    failedMoves: withReset(same ?? { key, logins: [], count: 0 }, subject),
   }));
 }
 

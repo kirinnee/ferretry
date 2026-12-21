@@ -55,14 +55,13 @@ import { causeDetail, type LeadCause } from './lead-report.ts';
 import {
   anotherLoginMayTakeIt,
   episodeKeyOf,
-  exhaustedTold,
   failedOnto,
   failedTargets,
   hasEpisode,
   hasFailed,
   learnReset,
-  markExhausted,
   readMoveLaunch,
+  recordEpisode,
   retryableMoveRefusal,
   retryLater,
   retryPending,
@@ -1339,17 +1338,18 @@ export class WardenAutoMoveService {
   /**
    * No login can take the ferret, and this is the ONE place that says so, whichever path found it: the carry-out's
    * catch, a sweep that finds nothing left to try, an ended login with no target. Per episode (the key the ledger holds,
-   * never one computed now) it does three things, each once and each stamped only once it truly happened:
-   *   (a) the owner's notice — except for `login_ended`, whose end is ONE Logins item for the whole login — stamped `told`
-   *       only after the notice call succeeded (a refusal leaves it unstamped, so the next sweep tries again);
-   *   (b) the list of ferrets the Warden could not move (for `login_ended`, which has no notice here, this is what stamps `told`);
+   * never one computed now) it does three things, on every sweep that finds the episode exhausted, remembering none of them:
+   *   (a) the owner's notice — except for `login_ended`, whose end is ONE Logins item for the whole login — as ONE keyed raise
+   *       (the episode's key: the raise is once per key even after the owner dismissed it, and a refusal is simply
+   *       asked again next sweep);
+   *   (b) the list of ferrets the Warden could not move (one line per ferret: the same list again is no change);
    *   (c) the lead's report, for the lead ALONE (the owner has (a), or Logins' item). It is handed over on EVERY sweep that
    *       finds the episode exhausted, under the episode's one key, and the lead-teller's own per-key dedupe makes that one
    *       report: nothing here marks it delivered, because 'pending' and 'already' do not mean it was (a report the outbox
    *       gave up on after its six tries answers 'already' until its receipt expires). DECLARED GAP: such a given-up
    *       report is re-sent only once the lead-teller's receipt for it expires (a day) and it requeues; a new reset or a
    *       new sign-in is a new key.
-   * The episode's record is written BEFORE any of them, so a restart finds the same key and tells nothing twice.
+   * The episode's record is written BEFORE any of them, so a restart finds the same key and the raises are the same ones.
    */
   private async reportExhausted(
     subject: AutoMoveSubject,
@@ -1360,22 +1360,19 @@ export class WardenAutoMoveService {
     cause: LeadCause,
   ): Promise<AutoMoveMemory> {
     let next = memory;
-    const persist = async (write: AutoMoveMemory): Promise<void> => {
-      next = write;
+    // The episode is saved when first found exhausted (its key is fixed by that write; its reset time is learned by
+    // `learnReset` before any guard): `recordEpisode` leaves everything else as it was.
+    const known = recordEpisode(next, subject, nowMs);
+    if (!hasEpisode(next, subject) || !sameMemory(known, next)) {
+      next = known;
       await this.ports.ledger.write(next);
-    };
-    // The episode is saved when first found exhausted, and again when it LEARNS its reset time with no target ready (the
-    // reset it stands on is what tells a later, different limit apart): `markExhausted` leaves everything else as it was.
-    const known = markExhausted(next, subject, false, nowMs);
-    if (!hasEpisode(next, subject) || !sameMemory(known, next)) await persist(known);
-    // Listed once an episode (until the owner heard), and only when a move really failed.
-    if (!exhaustedTold(next, subject)) {
-      if (failedTargets(next, subject).length > 0) await this.listFailed(subject.id, detail);
-      if (subject.trigger === 'login_ended') await persist(markExhausted(next, subject, true, nowMs));
-      else if (await this.tell(subject, title, detail)) await persist(markExhausted(next, subject, true, nowMs));
     }
     const episode = episodeKeyOf(next, subject);
-    if (this.ports.lead === undefined || episode === undefined) return next;
+    if (episode === undefined) return next;
+    // Listed only when a move really failed.
+    if (failedTargets(next, subject).length > 0) await this.listFailed(subject.id, detail);
+    if (subject.trigger !== 'login_ended') await this.tell(subject, title, detail, `exhausted|${episode}`);
+    if (this.ports.lead === undefined) return next;
     await this.ports
       .lead({ sessionId: subject.id, causeKey: `exhausted|${episode}`, cause, ownerFallback: false, leadOnly: true })
       .catch(() => undefined);
@@ -1579,7 +1576,7 @@ export class WardenAutoMoveService {
   }
 
   /** Tell the owner; `true` only when the notice call succeeded (a refusal or a failure is `false`, never thrown). */
-  private async tell(subject: AutoMoveSubject, title: string, detail: string): Promise<boolean> {
+  private async tell(subject: AutoMoveSubject, title: string, detail: string, key?: string): Promise<boolean> {
     const safeDetail = this.ports.mask === undefined ? detail : await this.ports.mask(detail).catch(() => undefined);
     if (safeDetail === undefined) return false;
     return await this.ports
@@ -1587,6 +1584,7 @@ export class WardenAutoMoveService {
         sessionId: subject.id,
         trigger: subject.trigger,
         title,
+        ...(key === undefined ? {} : { key }),
         ...fitOwnerNotice({
           subject: safeDetail,
           // Only a quota trigger is told per ferret: a `login_ended` ferret is parked and listed (P5), never told here.

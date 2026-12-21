@@ -118,7 +118,7 @@ interface Recorded {
   /** The turn each resume handed the ferret. */
   readonly resumeNotes: string[];
   readonly stoppedFor: string[];
-  readonly notices: { sessionId: string; title: string; subject: string }[];
+  readonly notices: { sessionId: string; title: string; subject: string; key?: string }[];
   readonly events: { sessionId: string; type: string; data: Readonly<Record<string, unknown>> }[];
   readonly journal: string[];
   /** The ledger as the mover last wrote it. */
@@ -167,6 +167,7 @@ function subject(
   } = {},
 ) {
   let agentReads = 0;
+  const raisedKeys = new Set<string>();
   let asked = '';
   const { approvals } = options;
   const raised: NonNullable<AutoMoveSessionMemory['proposed']>[] = [];
@@ -239,7 +240,17 @@ function subject(
     },
     notifyOwner: async notice => {
       await options.notify?.();
-      recorded.notices.push({ sessionId: notice.sessionId, title: notice.title, subject: notice.subject });
+      // A keyed notice is ONE raise per key, as Asks' keyed raise makes it (even a dismissed one is not raised again).
+      if (notice.key !== undefined) {
+        if (raisedKeys.has(notice.key)) return;
+        raisedKeys.add(notice.key);
+      }
+      recorded.notices.push({
+        sessionId: notice.sessionId,
+        title: notice.title,
+        subject: notice.subject,
+        ...(notice.key === undefined ? {} : { key: notice.key }),
+      });
     },
     emit: async (sessionId, type, data) => {
       recorded.events.push({ sessionId, type, data });
@@ -2715,7 +2726,8 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     let target = '';
     const it_ = subject({
       facts: async () => three(),
-      failed: (_session, detail) => void listed.push(detail),
+      // The machine list holds one line a ferret (its latest): the same line again is no change.
+      failed: (_session, detail) => void listed.splice(0, listed.length, detail),
       propose: proposal => {
         target = proposal.to;
         return 'raised';
@@ -2991,7 +3003,9 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     await after.sweep(NOW + 6 * HOUR);
     await after.sweep(NOW + 12 * HOUR);
     should(after.recorded.leads.every(request => request.causeKey === before.recorded.leads[0]?.causeKey)).equal(true);
-    should(after.recorded.notices).be.empty();
+    // The restart asks for the SAME keyed raise, which Asks answers once: no second notice.
+    should(before.recorded.notices[0]?.key).be.a.String();
+    should(after.recorded.notices.every(notice => notice.key === before.recorded.notices[0]?.key)).equal(true);
   });
 
   it('hands the lead the same report every sweep, so an outbox that could not take it (or gave up and recovered) is asked again, and never marks it reported', async () => {
@@ -3107,6 +3121,23 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     should(new Set(it_.recorded.leads.map(request => request.causeKey)).size).equal(2);
   });
 
+  it('does not lose the owner notice to an owner input card: the held sweeps say nothing, and the notice comes once no login is left', async () => {
+    let open = true;
+    const it_ = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']), {
+      holdNow: () => (open ? 'it has an input card open' : undefined),
+    });
+    await it_.sweep();
+    await it_.sweep(NOW + 20 * MINUTE);
+    should(it_.attempted).be.empty();
+    should(it_.recorded.notices.filter(notice => notice.key !== undefined)).be.empty();
+
+    open = false;
+    for (let hour = 1; hour <= 4; hour++) await it_.sweep(NOW + hour * HOUR);
+    const exhausted = it_.recorded.notices.filter(notice => notice.key !== undefined);
+    should(exhausted).have.length(1);
+    should(exhausted[0]?.key).startWith('exhausted|rate_limited|claude-a-wrapper|');
+  });
+
   it('reports a failed try to the lead only once no login is left, one report an episode', async () => {
     const it_ = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']));
     await it_.sweep();
@@ -3194,7 +3225,7 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     should(it_.attempted[1]).equal('claude-c-wrapper');
   });
 
-  it('keeps the owner notice unstamped when Asks refuses it, and tries again on the next sweep', async () => {
+  it('asks for the owner notice again on the next sweep when Asks refuses it', async () => {
     let refuse = true;
     const it_ = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']), {
       notify: () => {
@@ -3204,13 +3235,11 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     await it_.sweep();
     await it_.sweep(NOW + 20 * MINUTE);
     should(it_.recorded.notices).be.empty();
-    should(it_.ledger().sessions.s1?.failedMoves?.told).be.undefined();
 
     refuse = false;
     await it_.sweep(NOW + 3 * HOUR);
 
     should(it_.recorded.notices).have.length(1);
-    should(it_.ledger().sessions.s1?.failedMoves?.told).equal(true);
     await it_.sweep(NOW + 9 * HOUR);
     should(it_.recorded.notices).have.length(1);
   });

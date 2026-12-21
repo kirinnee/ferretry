@@ -13,8 +13,6 @@ export const FailedMovesSchema = z.object({
   count: z.number(),
   /** The limit's reset time once it was known: a key made before it was known (`since:`) stays this episode when it appears. */
   reset: z.number().optional(),
-  /** The owner was told that no login is left to try (for a login that ended: listed): said once an episode. */
-  told: z.literal(true).optional(),
 });
 export const LaunchReadHoldSchema = z.object({
   key: z.string(),

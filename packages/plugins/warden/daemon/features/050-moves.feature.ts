@@ -163,8 +163,12 @@ function register({
     },
     notifyOwner: async notice => {
       // A refusal (Asks said no: a full board) is thrown, so the Warden knows the owner was NOT told and tries again.
+      // A keyed notice (an episode with no login left to try) is ONE raise per key: it is not raised again while it stands,
+      // nor after the owner dismissed it. A different episode is a different key, so it is its own item.
+      const sourceRef = notice.key === undefined ? 'warden-auto-move' : `warden-auto-move:${notice.key}`;
+      if (notice.key !== undefined && (await agenda.noticeStanding(notice.sessionId, sourceRef)) !== 'none') return;
       const outcome = await agenda.noticeOutcome(notice.sessionId, {
-        sourceRef: 'warden-auto-move',
+        sourceRef,
         subject: `${notice.title}: ${notice.subject}`,
         why: notice.why,
         context:
