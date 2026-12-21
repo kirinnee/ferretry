@@ -481,6 +481,7 @@ describe('AskAhead: trouble never stops a pass', () => {
     const raised: Raised[] = [];
     const g = new AskAhead({
       asks: () => ({
+        pending: async () => [],
         raiseRequest: async input => {
           raised.push(input);
           return { id: 'A9' as never, etag: 'e', joined: true, covered: false };
@@ -509,6 +510,8 @@ describe('askAheadAsks', () => {
     should(askAheadAsks({} as AsksApiV2)).be.undefined();
     const seen: string[] = [];
     const api = {
+      find: async () => ({ rows: [], next: null }),
+      readAgenda: async () => undefined,
       raiseRequest: async () => {
         seen.push('raise');
         return { id: 'A1', etag: 'e', joined: false, covered: false };

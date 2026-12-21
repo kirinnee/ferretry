@@ -40,6 +40,8 @@ export const ASK_AHEAD_PROBLEM = signInProblemKey('renewals', 'machine');
 
 /** The members of Asks this group uses (a build without Requests has none and nothing is asked). */
 export interface AskAheadAsks {
+  /** Durable, unended Requests for our problem key, including rows from an earlier daemon. */
+  pending(): Promise<readonly AskRef[]>;
   readonly raiseRequest: NonNullable<AsksApiV2['raiseRequest']>;
   readonly endRequest: NonNullable<AsksApiV2['endRequest']>;
   /** The one push at 10 minutes left: Asks answers whether it may go now (its own cap) and writes a held one on the Log. */
@@ -48,9 +50,34 @@ export interface AskAheadAsks {
 
 /** Asks' Request members, or `undefined` while this build has none. */
 export function askAheadAsks(api: AsksApiV2 | undefined): AskAheadAsks | undefined {
-  if (api?.raiseRequest === undefined || api.endRequest === undefined || api.requestPush === undefined)
+  if (
+    api?.raiseRequest === undefined ||
+    api.endRequest === undefined ||
+    api.requestPush === undefined ||
+    api.readAgenda === undefined
+  )
     return undefined;
   return {
+    pending: async () => {
+      const refs: AskRef[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await api.find({
+          type: ['agenda'],
+          state: ['open', 'answered'],
+          limit: 200,
+          ...(cursor === undefined ? {} : { cursor }),
+        });
+        for (const row of page.rows) {
+          if (row.raiser !== 'logins') continue;
+          const agenda = await api.readAgenda?.(row.id);
+          if (agenda?.request?.problemKey === ASK_AHEAD_PROBLEM && agenda.request.ended === undefined)
+            refs.push(row.id);
+        }
+        cursor = page.next ?? undefined;
+      } while (cursor !== undefined);
+      return refs;
+    },
     raiseRequest: (input, meta) => (api.raiseRequest as NonNullable<AsksApiV2['raiseRequest']>)(input, meta),
     endRequest: (ref, reason, meta) => (api.endRequest as NonNullable<AsksApiV2['endRequest']>)(ref, reason, meta),
     requestPush: ref => (api.requestPush as NonNullable<AsksApiV2['requestPush']>)(ref),
@@ -104,6 +131,7 @@ export class AskAhead implements RenewalGroup {
   readonly #flows = new Map<string, { readonly id: string; readonly owned: boolean }>();
   readonly #warned = new Set<string>();
   #sequence = 0;
+  #reconciled = false;
   readonly #startedAt: number;
 
   constructor(private readonly ports: AskAheadPorts) {
@@ -121,6 +149,16 @@ export class AskAhead implements RenewalGroup {
     const now = this.ports.clock.nowMs();
     const items = [...(await this.#agentItems()), ...this.ports.tools()];
     const plan = planAsk(items, now, this.#buzzed);
+    if (!this.#reconciled) {
+      try {
+        for (const ref of await asks.pending())
+          await asks.endRequest(ref, plan.items.length === 0 ? 'resolved' : 'cleared', this.#meta('reconcile', now));
+        this.#reconciled = true;
+      } catch {
+        this.#warnOnce('reconcile', 'the sign-in Requests could not be reconciled; the next pass tries again');
+        return;
+      }
+    }
     await this.#keepReady(plan.items);
     if (plan.items.length === 0) {
       await this.#end(asks, now);
