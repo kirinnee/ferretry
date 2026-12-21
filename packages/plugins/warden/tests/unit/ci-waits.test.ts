@@ -5,8 +5,6 @@ import {
   decodeCiMemory,
   encodeCiMemory,
   failedNames,
-  failsOnBase,
-  greenOnBase,
   githubNow,
   MAX_SAMPLES,
   MAX_TOLD,
@@ -166,23 +164,6 @@ describe('the time of GitHub in a read', () => {
     should(githubNow([check('a', 'running', { createdAt: 'x' })])).be.undefined();
     should(githubNow([])).be.undefined();
   });
-
-  it('should say a base still fails a check only on a complete read that names it failed', () => {
-    const read = { kind: 'read', sha: SHA, checks: [check('unit', 'failed'), check('lint', 'passed')] } as const;
-    should(failsOnBase(read, 'unit', SHA)).be.true();
-    should(failsOnBase(read, 'lint', SHA)).be.false();
-    should(failsOnBase(read, 'unit', 'c'.repeat(40))).be.false();
-    should(failsOnBase({ kind: 'unknown', why: 'paused' }, 'unit', SHA)).be.false();
-  });
-
-  it('should say a base is green for a check only when that check PASSED: failing, running, queued or missing is not green', () => {
-    const read = {
-      kind: 'read',
-      sha: SHA,
-      checks: [check('a', 'passed'), check('b', 'failed'), check('c', 'running'), check('d', 'queued')],
-    } as const;
-    should(['a', 'b', 'c', 'd', 'e'].map(name => greenOnBase(read, name))).eql([true, false, false, false, false]);
-  });
 });
 
 describe('what the Warden reads of a head (a PR with a skipped copy of a green check reads as green)', () => {
@@ -240,7 +221,7 @@ describe('a check that fails widely', () => {
 });
 
 describe('the memory', () => {
-  it('should round-trip, drop what does not read, and keep EVERY told episode: a count never evicts one', () => {
+  it('should round-trip, drop what does not read, and keep the told cache as written (the look trims it)', () => {
     // Arrange
     const told = Array.from({ length: MAX_TOLD + 2 }, (_, i) => `hung|o/r#${i}|${SHA}|x`);
     const stored = encodeCiMemory({ history: { 'h|o/r|x': samples(1, 2, 3) }, told });
@@ -294,11 +275,7 @@ describe('a check name with more than one run on the head is never claimed faile
   it('should not read a failed check with another run of its name as failing, on a pull request or on a base', () => {
     // Arrange: the earlier Actions job failed, a later external check of the same name passed; Pulls picks one of them.
     const checks = [check('unit', 'failed', { runs: 2 }), check('lint', 'failed', { runs: 1 })];
-    const read = { kind: 'read', sha: SHA, checks } as const;
-
     // Act + Assert
     should([...failedNames(checks)]).eql(['lint']);
-    should(failsOnBase(read, 'unit', SHA)).be.false();
-    should(failsOnBase(read, 'lint', SHA)).be.true();
   });
 });

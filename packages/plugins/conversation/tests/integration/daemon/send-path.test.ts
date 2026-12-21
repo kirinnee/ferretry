@@ -438,6 +438,126 @@ describe('Warden lead notices use the real Mailbox without reviving', () => {
   });
 });
 
+describe('a Warden episode is committed once, to any ferret, by the real Mailbox', () => {
+  const EPISODE = 'warden-ci:conflict|o/r#7|abc';
+
+  test('a second message of an episode to another ferret is refused episode_told, with nothing written for it', async () => {
+    const w = await conversation();
+    try {
+      const first = await w
+        .warden()
+        .send(F1, { kind: 'warden', delivery: 'live-lead', episode: EPISODE }, { message: 'report', sendId: 'ep-a' });
+      const second = await w
+        .warden()
+        .send(F2, { kind: 'warden', delivery: 'live-lead', episode: EPISODE }, { message: 'report', sendId: 'ep-b' });
+
+      expect(first).toMatchObject({ ok: true, value: { fate: 'delivered' } });
+      expect(second).toMatchObject({ ok: false, error: { code: 'episode_told' } });
+      expect(await w.stored('ep-a')).toMatchObject({ passive: true });
+      expect(await w.stored('ep-b', 'f2')).toBeUndefined();
+      expect(w.ferrets.typed).toEqual([]);
+    } finally {
+      await w.host.stop();
+    }
+  });
+
+  test('a builder typed under an episode spends it for every lead: the live-lead receipt is refused', async () => {
+    const w = await conversation();
+    try {
+      const typed = await w
+        .warden()
+        .send(F1, { kind: 'warden', episode: EPISODE }, { message: 'merge the base', sendId: 'ep-builder' });
+      const lead = await w
+        .warden()
+        .send(
+          F2,
+          { kind: 'warden', delivery: 'live-lead', episode: EPISODE },
+          { message: 'report', sendId: 'ep-lead' },
+        );
+
+      expect(typed.ok).toBe(true);
+      expect(lead).toMatchObject({ ok: false, error: { code: 'episode_told' } });
+      expect(await w.stored('ep-lead', 'f2')).toBeUndefined();
+    } finally {
+      await w.host.stop();
+    }
+  });
+
+  test('a repeat of the same ferret and send id answers the first send, and another episode is free', async () => {
+    const w = await conversation();
+    try {
+      const request = { message: 'report', sendId: 'ep-same' };
+      await w.warden().send(F1, { kind: 'warden', delivery: 'live-lead', episode: EPISODE }, request);
+
+      expect(
+        await w.warden().send(F1, { kind: 'warden', delivery: 'live-lead', episode: EPISODE }, request),
+      ).toMatchObject({ ok: true, value: { fate: 'delivered' } });
+      expect(
+        await w
+          .warden()
+          .send(
+            F2,
+            { kind: 'warden', delivery: 'live-lead', episode: `${EPISODE}-other` },
+            { message: 'r', sendId: 'x' },
+          ),
+      ).toMatchObject({ ok: true });
+    } finally {
+      await w.host.stop();
+    }
+  });
+
+  test('a send refused before anything was committed gives the episode back: the next ferret gets it, once', async () => {
+    const w = await conversation();
+    try {
+      await w.ferrets.stop(F1, 'polite', 'done');
+      const refused = await w
+        .warden()
+        .send(F1, { kind: 'warden', delivery: 'live-lead', episode: EPISODE }, { message: 'report', sendId: 'ep-1' });
+      const next = await w
+        .warden()
+        .send(F2, { kind: 'warden', delivery: 'live-lead', episode: EPISODE }, { message: 'report', sendId: 'ep-2' });
+      const third = await w
+        .warden()
+        .send(F1, { kind: 'warden', delivery: 'live-lead', episode: EPISODE }, { message: 'report', sendId: 'ep-3' });
+
+      expect(refused.ok).toBe(false);
+      expect(refused.ok ? undefined : refused.error.code).not.toBe('episode_told');
+      expect(next).toMatchObject({ ok: true, value: { fate: 'delivered' } });
+      expect(third).toMatchObject({ ok: false, error: { code: 'episode_told' } });
+    } finally {
+      await w.host.stop();
+    }
+  });
+
+  test('a send that may have typed keeps the episode: an unconfirmed typing is never followed by a second message', async () => {
+    const w = await conversation(f => {
+      f.busy = true;
+    });
+    try {
+      const real = w.ferrets.harness.bind(w.ferrets);
+      // The text stays in the composer after the queue key: typed, not proven (BG-053's setup).
+      w.ferrets.harness = async ferret => {
+        const harness = await real(ferret);
+        return harness === undefined
+          ? undefined
+          : { ...harness, queue: async () => ok('typed' as const), heldAt: async () => ok('composer' as const) };
+      };
+      const sent = await w
+        .warden()
+        .send(F1, { kind: 'warden', episode: EPISODE }, { message: long(1_500), sendId: 'ep-unsure' });
+      const lead = await w
+        .warden()
+        .send(F2, { kind: 'warden', delivery: 'live-lead', episode: EPISODE }, { message: 'report', sendId: 'ep-l' });
+
+      expect(sent).toMatchObject({ ok: false, error: { code: 'send_unconfirmed' } });
+      expect(lead).toMatchObject({ ok: false, error: { code: 'episode_told' } });
+      expect(await w.stored('ep-l', 'f2')).toBeUndefined();
+    } finally {
+      await w.host.stop();
+    }
+  });
+});
+
 describe('BG-051 a direct send that today goes as a turn file writes the file and types its pointer', () => {
   test('BG-051 a 600-character send to a non-interactive ferret writes one turn document and types only the pointer', async () => {
     const { host, ferrets, api, row } = await conversation();

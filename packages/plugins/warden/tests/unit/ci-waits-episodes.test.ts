@@ -1,227 +1,353 @@
+/**
+ * ONE EPISODE, AT MOST ONE NOTICE — every reproduction of 4057's review rounds r6–r12, end to end through the REAL CI look
+ * (`WardenCiWaits`), the REAL lead teller (`WardenLeadTeller.tellEpisode`) and the REAL builder sender, over a Mailbox that
+ * keeps its episode contract (`MailboxCaller`'s `episode`: claimed before anything is committed, refused to ANY ferret after).
+ *
+ * Each scenario counts the messages the Mailbox committed per episode, across every ferret. With the claim switched off
+ * (`new Mailbox(false)`, the Mailbox before this change) each of the duplicate scenarios tells twice: that is the red run.
+ */
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { CiRunsRead } from '@ferretry/plugin-pulls/contract';
-import { MAX_TOLD } from '../../daemon/lib/ci-waits.ts';
+import { builderSender } from '../../daemon/ci-waits.ts';
+import { ciEpisode, encodeCiMemory, MAX_TOLD, type Sample } from '../../daemon/lib/ci-waits.ts';
 import { WardenCiWaits, type CiPull } from '../../daemon/lib/ci-waits-service.ts';
-import { WardenLeadTeller, parseLeadToldMemory, receiptOf, type LeadToldMemory } from '../../daemon/lib/lead-teller.ts';
+import { parseLeadToldMemory, WardenLeadTeller, type LeadToldMemory } from '../../daemon/lib/lead-teller.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
+import { check, clock } from '../support/ci.ts';
 import { session } from './sweep-harness.ts';
 
-/**
- * A told episode lives exactly as long as the episode: the REAL service and the REAL teller over one fake Mailbox ledger (a row per
- * recipient and send id), nothing else faked. Nothing here is a crash or a lost write: every write succeeds.
- */
-
-const NOW = Date.parse('2026-12-21T18:00:00.000Z');
-const HOUR = 60 * 60_000;
+const MIN = 60_000;
 const SHA = 'a'.repeat(40);
+const CONFLICT = `conflict|o/r#7|${SHA}`;
+const HUNG_KEY = `hung|o/r#7|${SHA}|integration`;
 
-type Status = 'running' | 'stopped';
+/** What the Mailbox does with the NEXT send it accepts for an episode (then it goes back to `commit`). */
+type Fate =
+  | 'commit' // committed and answered
+  | 'queue' // committed as a waiting queue entry (a hold on the screen), answered `queued`
+  | 'commit-error' // committed, then answered with an error (r10 #2)
+  | 'claim-crash' // the claim is written, then the daemon dies before the send commits (a lost notice)
+  | 'unconfirmed' // typed, not proven: an uncertain refusal, the claim stays
+  | 'refuse-proven'; // refused before anything was committed, nothing of it held: the claim is given back
 
-const conflicting: CiRunsRead = {
-  kind: 'read',
-  sha: SHA,
-  checks: [],
-  pull: { mergeState: 'dirty', base: 'main', seen: false },
-};
+/** The Mailbox's own contract, as far as an episode goes (`packages/core/mailbox/daemon/mailbox-api.ts`). */
+class Mailbox {
+  /** Every message committed: to whom, under which id and episode. */
+  readonly committed: { ferret: string; sendId: string; episode?: string; queued: boolean }[] = [];
+  readonly claims = new Map<string, string>();
+  readonly cancels: string[] = [];
+  next: Fate = 'commit';
 
-function world(options: { readonly mayNudge?: boolean } = {}) {
-  let now = NOW;
-  const status: Record<string, Status> = { chief: 'running', boss: 'running', worker: 'running', solo: 'running' };
-  const parent: Record<string, string | undefined> = { boss: 'chief', worker: 'boss' };
-  const views = (): WardenSessionView[] =>
-    Object.keys(status).map(id => {
-      const base = session({ id, mode: 'auto', status: status[id] ?? 'running' });
-      const lead = parent[id];
-      return { ...base, config: { ...base.config, ...(lead === undefined ? {} : { parent: lead }) } };
-    });
-  /** The Mailbox: one row per recipient and send id, exactly as its ledger keeps them. */
-  const ledger = new Set<string>();
-  const typed: { to: string; sendId: string }[] = [];
-  let pulls: readonly CiPull[] = [];
-  let ciMemory: Readonly<Record<string, readonly string[]>> = {};
-  let leadMemory: unknown;
-  const journal: string[] = [];
-  const teller = new WardenLeadTeller({
-    fleet: async () => views(),
-    nudge: async (lead, _message, sendId) => {
-      ledger.add(`${lead}|${sendId}`);
-      typed.push({ to: lead, sendId: sendId ?? '' });
+  /** `claims: false` is the Mailbox before the episode claim: each ferret's ledger is its only dedupe. */
+  constructor(private readonly claiming = true) {}
+
+  count(episode: string): number {
+    return this.committed.filter(each => each.episode === episode).length;
+  }
+
+  readonly port = {
+    send: async (
+      ferret: string,
+      caller: { readonly kind: string; readonly episode?: string },
+      request: { readonly message: string; readonly sendId?: string },
+    ) => {
+      const sendId = request.sendId ?? 'minted';
+      // A repeat of the same ferret and send id answers the first send.
+      if (this.committed.some(each => each.ferret === ferret && each.sendId === sendId))
+        return { ok: true as const, value: { ferret, disposition: 'delivered', sendId, fate: 'delivered' } };
+      const episode = caller.episode;
+      if (this.claiming && episode !== undefined) {
+        if (this.claims.has(episode)) return { ok: false as const, error: { code: 'episode_told', message: 'told' } };
+        this.claims.set(episode, ferret);
+      }
+      const fate = this.next;
+      this.next = 'commit';
+      if (fate === 'claim-crash') throw new Error('the daemon died');
+      if (fate === 'refuse-proven') {
+        if (episode !== undefined) this.claims.delete(episode);
+        return { ok: false as const, error: { code: 'send_refused', message: 'not now' } };
+      }
+      this.committed.push({ ferret, sendId, queued: fate === 'queue', ...(episode === undefined ? {} : { episode }) });
+      if (fate === 'commit-error') return { ok: false as const, error: { code: 'session_send_failed', message: 'x' } };
+      if (fate === 'unconfirmed') return { ok: false as const, error: { code: 'send_unconfirmed', message: 'x' } };
+      return {
+        ok: true as const,
+        value: { ferret, disposition: fate === 'queue' ? 'queued' : 'delivered', sendId, fate: 'accepted' },
+      };
     },
-    stillTrue: async still => still.kind === 'conflict' && status[still.holder] === 'stopped',
-    received: async (lead, sendId) => receiptOf(ledger.has(`${lead}|${sendId}`) ? { fate: 'delivered' } : undefined),
-    mask: async text => text,
-    noteOwner: async () => 'created',
-    memory: {
-      read: async () => leadMemory,
-      write: async (memory: LeadToldMemory) => {
-        leadMemory = memory;
-      },
-    },
-    journal: { record: type => journal.push(type) },
-    nowMs: () => now,
-  });
-  const waits = new WardenCiWaits({
-    config: async () => ({ enabled: true, mayNudge: options.mayNudge ?? true }),
-    fresh: async () => views(),
-    pulls: async () => ({ pulls, complete: true }),
-    ciRuns: async () => conflicting,
-    lead: async request => await teller.tell(request),
-    reopen: async (sessionId, causeKey) => await teller.reopen(sessionId, 'ci_wait', causeKey),
-    builder: async (id, _message, sendId) => {
-      if (ledger.has(`${id}|${sendId}-1`)) return 'unsure';
-      ledger.add(`${id}|${sendId}-1`);
-      typed.push({ to: id, sendId });
-      return 'sent';
-    },
-    builderTold: async (id, sendId) => ledger.has(`${id}|${sendId}-1`),
-    leadTold: async (lead, sendId) => await teller.holds(lead, sendId),
-    end: async causeKey => await teller.end('ci_wait', causeKey),
-    memory: {
-      read: async () => ciMemory,
-      write: async next => {
-        ciMemory = next;
-      },
-    },
-    journal: { record: type => journal.push(type) },
-  });
-  const pull = (number: number, holder: string): CiPull => ({
-    holder,
-    project: 'p',
-    repo: { owner: 'o', name: 'r' },
-    number,
-    url: `https://github.com/o/r/pull/${number}`,
-    base: 'main',
-  });
-  return {
-    pull,
-    status,
-    typed,
-    journal,
-    setPulls: (next: readonly CiPull[]) => {
-      pulls = next;
-    },
-    look: async () => {
-      await waits.look();
-      await teller.reconcile();
-    },
-    advance: (ms: number) => {
-      now += ms;
-    },
-    told: () => ciMemory.told ?? [],
-    /** What the teller still holds, whatever its age. */
-    rows: () => Object.keys(parseLeadToldMemory(leadMemory)),
-    /** Everything typed to `who`, builder or lead. */
-    to: (who: string) => typed.filter(entry => entry.to === who),
-    /** The daemon restarts and the Warden's CI memory is gone (a wiped state, an older file): the Mailbox keeps its ledger. */
-    loseCiMemory: () => {
-      ciMemory = {};
+    cancelQueued: async (_ferret: string, id: string) => {
+      this.cancels.push(id);
+      return { ok: false as const, error: { code: 'not_found', message: 'x' } };
     },
   };
 }
 
-/** The pull requests that fill the told list: each held by a ferret that works alone, so each is one conflict episode of its own. */
-const others = (w: ReturnType<typeof world>, count: number): CiPull[] =>
-  Array.from({ length: count }, (_, i) => w.pull(1000 + i, 'solo'));
+const view = (id: string, parent?: string, status: 'running' | 'stopped' = 'running'): WardenSessionView => {
+  const base = session({ id, status });
+  return { ...base, config: { ...base.config, ...(parent === undefined ? {} : { parent }) } };
+};
 
-/** One look per window of the list, so every pull request is read once (a look reads at most 30). */
-async function lookAtAll(w: ReturnType<typeof world>, first: CiPull, rest: readonly CiPull[]): Promise<void> {
-  for (let from = 0; from < rest.length; from += 29) {
-    w.setPulls([first, ...rest.slice(from), ...rest.slice(0, from)]);
-    await w.look();
-  }
+const samples = (run: number): readonly Sample[] =>
+  [1, 2, 3, 4, 5].map(i => ({ id: `${i}.1`, run, queued: run, ended: i * 1000 }));
+
+const pull = (number: number, holder = 'worker'): CiPull => ({
+  holder,
+  project: 'p',
+  repo: { owner: 'o', name: 'r' },
+  number,
+  url: `https://github.com/o/r/pull/${number}`,
+  base: 'main',
+});
+
+const dirty = (base = 'main'): CiRunsRead => ({
+  kind: 'read',
+  sha: SHA,
+  checks: [],
+  pull: { mergeState: 'dirty', base, seen: false },
+});
+
+/**
+ * One machine: a fleet, a board, GitHub's answers, the Warden's two memories (each of which can be lost) and the Mailbox. `look`
+ * builds the Warden afresh each time, as a restart does.
+ */
+function machine(mailbox = new Mailbox()) {
+  const state = {
+    fleet: [view('chief'), view('boss', 'chief'), view('worker', 'boss')],
+    pulls: [pull(7)],
+    reads: { 'pr:7': dirty() } as Record<string, CiRunsRead>,
+    ciMemory: {} as Readonly<Record<string, readonly string[]>>,
+    leadMemory: undefined as unknown,
+    nowMs: Date.parse('2026-12-21T18:00:00.000Z'),
+    held: false,
+  };
+  const teller = () =>
+    new WardenLeadTeller({
+      fleet: async () => state.fleet,
+      nudge: async () => {
+        throw new Error('no CI notice goes through the outbox');
+      },
+      episodeNudge: async (lead, message, sendId, episode) => {
+        const sent = await mailbox.port
+          .send(lead, { kind: 'warden', episode }, { message, sendId })
+          .catch(() => undefined);
+        if (sent === undefined) return 'later';
+        if (sent.ok) return 'sent';
+        return sent.error.code === 'episode_told' ? 'told' : 'later';
+      },
+      mask: async text => text,
+      noteOwner: async () => {
+        throw new Error('a CI notice never reaches the owner');
+      },
+      memory: {
+        read: async () => state.leadMemory,
+        write: async (memory: LeadToldMemory) => {
+          state.leadMemory = memory;
+        },
+      },
+      journal: { record: () => undefined },
+      nowMs: () => state.nowMs,
+    });
+  const look = async (): Promise<void> => {
+    const lead = teller();
+    await new WardenCiWaits({
+      config: async () => ({ enabled: true, mayNudge: true }),
+      fresh: async () => state.fleet,
+      pulls: async () => ({ pulls: state.pulls, complete: true }),
+      ciRuns: async (_pull, target) =>
+        state.reads['pr' in target ? `pr:${target.pr}` : 'branch' in target ? `branch:${target.branch}` : 'sha'] ?? {
+          kind: 'unknown',
+          why: 'x',
+        },
+      lead: async request => await lead.tellEpisode(request),
+      builder: builderSender(mailbox.port as never, async () => (state.held ? 'a person' : undefined)),
+      memory: {
+        read: async () => state.ciMemory,
+        write: async next => {
+          state.ciMemory = next;
+        },
+      },
+      journal: { record: () => undefined },
+    }).look();
+    // Whatever drain runs between looks delivers nothing of a CI episode.
+    await lead.reconcile();
+  };
+  const set = (id: string, status: 'running' | 'stopped'): void => {
+    state.fleet = state.fleet.map(each =>
+      each.config.id === id ? { ...each, state: { ...each.state, status } } : each,
+    ) as WardenSessionView[];
+  };
+  return {
+    mailbox,
+    state,
+    look,
+    stop: (id: string) => set(id, 'stopped'),
+    resume: (id: string) => set(id, 'running'),
+    /** A restart that lost the Warden's own memories, or a look that evicted them: nothing of correctness lives there. */
+    loseMemory: () => {
+      state.ciMemory = {};
+      state.leadMemory = undefined;
+    },
+  };
 }
 
-describe('a told conflict lives as long as its episode (r11)', () => {
-  it('should not type the resumed builder an episode its lead was told, however many other episodes were told since', async () => {
-    const w = world();
-    const first = w.pull(7, 'worker');
-    w.status.worker = 'stopped';
-    w.setPulls([first]);
-    await w.look();
-    should(w.to('boss')).have.length(1);
+describe('one episode is told at most once, to anyone, by the Mailbox (4057 r6–r12)', () => {
+  it('r9, r10 #1: a builder typed, the Warden loses its memory, the builder stops: its lead is not told', async () => {
+    const m = machine();
+    await m.look();
+    m.loseMemory();
+    m.stop('worker');
 
-    await lookAtAll(w, first, others(w, MAX_TOLD + 10));
-    w.status.worker = 'running';
-    w.setPulls([first]);
-    await w.look();
+    await m.look();
+    await m.look();
 
-    should(w.to('worker')).eql([]);
-    should(w.to('boss')).have.length(1);
-    should(w.told()).containEql(`conflict|o/r#7|${SHA}`);
+    should(m.mailbox.committed.map(each => each.ferret)).eql(['worker']);
+    should(m.mailbox.count(ciEpisode(CONFLICT))).equal(1);
   });
 
-  it('should refuse a NEW notice when there are too many open episodes to remember, and say so, rather than forget an old one', async () => {
-    const w = world();
-    const all = others(w, MAX_TOLD + 10);
+  it('r6 #3, r10 #2: a send that committed and then answered an error spends the episode: no other recipient is told', async () => {
+    for (const fate of ['commit-error', 'unconfirmed'] as const) {
+      const m = machine();
+      m.mailbox.next = fate;
+      await m.look();
+      m.stop('worker');
+      await m.look();
+      m.stop('boss');
+      await m.look();
 
-    await lookAtAll(w, all[0] as CiPull, all.slice(1));
-
-    should(w.told()).have.length(MAX_TOLD);
-    should(w.told()).containEql(`conflict|o/r#1000|${SHA}`);
-    should(w.to('solo')).have.length(MAX_TOLD);
-    should(w.journal).containEql('fleet.warden_ci_refused');
+      should(m.mailbox.count(ciEpisode(CONFLICT))).equal(1);
+    }
   });
 
-  it('should not tell the ancestor a second time when the lead that was told stops and the settled row is a day old', async () => {
-    const w = world();
-    const first = w.pull(7, 'worker');
-    w.status.worker = 'stopped';
-    w.setPulls([first]);
-    await w.look();
-    await lookAtAll(w, first, others(w, MAX_TOLD + 10));
+  it('r10 #2: a lead report that committed and answered an error is never told to the next lead when that lead stops', async () => {
+    const m = machine();
+    m.stop('worker');
+    m.mailbox.next = 'commit-error';
+    await m.look();
+    m.stop('boss');
+    m.loseMemory();
 
-    w.advance(25 * HOUR);
-    w.status.boss = 'stopped';
-    w.setPulls([first]);
-    await w.look();
+    await m.look();
 
-    should(w.to('boss')).have.length(1);
-    should(w.to('chief')).eql([]);
+    should(m.mailbox.committed.map(each => each.ferret)).eql(['boss']);
   });
 
-  it('should probe EVERY lead the episode was sent to, not only the next one, when its memory is gone', async () => {
-    const w = world();
-    const first = w.pull(7, 'worker');
-    w.status.worker = 'stopped';
-    w.setPulls([first]);
-    await w.look();
-    w.advance(25 * HOUR);
-    w.status.boss = 'stopped';
-    w.loseCiMemory();
+  it('r10 #3, r11 #1: the lead is told, 200 other episodes evict the cache, the builder resumes: it is not typed', async () => {
+    const m = machine();
+    m.stop('worker');
+    await m.look();
+    m.state.ciMemory = encodeCiMemory({
+      history: {},
+      told: Array.from({ length: MAX_TOLD }, (_, i) => `queued|o/r#${1000 + i}|${SHA}|x`),
+    });
+    m.resume('worker');
 
-    await w.look();
+    await m.look();
 
-    should(w.to('chief')).eql([]);
-    should(w.to('worker')).eql([]);
-    should(w.told()).containEql(`conflict|o/r#7|${SHA}`);
+    should(m.mailbox.committed.map(each => each.ferret)).eql(['boss']);
   });
 
-  it('should not type the resumed builder an episode a lead was told, when the told list is gone', async () => {
-    const w = world();
-    const first = w.pull(7, 'worker');
-    w.status.worker = 'stopped';
-    w.setPulls([first]);
-    await w.look();
-    w.loseCiMemory();
-    w.status.worker = 'running';
+  it('r11 #2: a day later, the told lead stops and its ancestor is live: the ancestor is not told', async () => {
+    const m = machine();
+    m.stop('worker');
+    await m.look();
+    m.state.nowMs += 25 * 60 * MIN;
+    m.stop('boss');
+    m.loseMemory();
 
-    await w.look();
+    await m.look();
 
-    should(w.to('worker')).eql([]);
+    should(m.mailbox.committed.map(each => each.ferret)).eql(['boss']);
   });
 
-  it('should forget an episode only when it ends, and then forget the lead row too so a new episode is told', async () => {
-    const w = world();
-    const first = w.pull(7, 'worker');
-    w.status.worker = 'stopped';
-    w.setPulls([first]);
-    await w.look();
+  it('r12 #1: a hung check told, the median moves, the same run hangs again after the lead stopped: the ancestor is not told', async () => {
+    const m = machine();
+    const running = check('integration', 'running', { createdAt: clock(0).start, start: clock(0).start, live: true });
+    m.state.reads = { 'pr:7': { kind: 'read', sha: SHA, checks: [running, clock(30 * MIN)] } };
+    m.state.ciMemory = encodeCiMemory({ history: { 'h|o/r|integration': samples(10 * MIN) }, told: [] });
+    await m.look();
+    // The median rises to an hour: no verdict at 30 minutes, and nothing "ends" the episode.
+    m.state.ciMemory = encodeCiMemory({ history: { 'h|o/r|integration': samples(60 * MIN) }, told: [] });
+    await m.look();
+    m.stop('boss');
+    m.state.reads = { 'pr:7': { kind: 'read', sha: SHA, checks: [running, clock(125 * MIN)] } };
 
-    w.setPulls([]);
-    await w.look();
+    await m.look();
 
-    should(w.told()).eql([]);
-    should(w.rows()).eql([]);
+    should(m.mailbox.committed.map(each => each.ferret)).eql(['boss']);
+    should(m.mailbox.count(ciEpisode(HUNG_KEY))).equal(1);
+  });
+
+  it('r12 #2: a pull request that left the board is never reported later: nothing waits in an outbox', async () => {
+    const m = machine();
+    m.stop('worker');
+    m.state.leadMemory = undefined;
+    m.state.pulls = [];
+
+    await m.look();
+    await m.look();
+
+    should(m.mailbox.committed).eql([]);
+    should(Object.keys(parseLeadToldMemory(m.state.leadMemory))).eql([]);
+  });
+
+  it('r6 #2, r7: a builder notice that waits behind a hold is never taken back, and never sent again', async () => {
+    const m = machine();
+    m.mailbox.next = 'queue';
+    await m.look();
+
+    await m.look();
+    m.loseMemory();
+    await m.look();
+
+    should(m.mailbox.committed).have.length(1);
+    should(m.mailbox.committed[0]?.queued).be.true();
+    should(m.mailbox.cancels).eql([]);
+  });
+
+  it('r8 #1: a retarget of the same head after the lead was told tells nothing more', async () => {
+    const m = machine();
+    m.stop('worker');
+    await m.look();
+    m.state.reads = { 'pr:7': dirty('release/2') };
+    m.loseMemory();
+
+    await m.look();
+
+    should(m.mailbox.committed).have.length(1);
+  });
+
+  it('a crash between the claim and the commit loses the notice, and never doubles it (declared)', async () => {
+    const m = machine();
+    m.mailbox.next = 'claim-crash';
+    await m.look();
+    m.stop('worker');
+
+    await m.look();
+
+    should(m.mailbox.committed).eql([]);
+  });
+
+  it('a refusal the Mailbox proves committed nothing gives the episode back: the next recipient is told, once', async () => {
+    const m = machine();
+    m.mailbox.next = 'refuse-proven';
+    await m.look();
+    m.stop('worker');
+
+    await m.look();
+    await m.look();
+
+    should(m.mailbox.committed.map(each => each.ferret)).eql(['boss']);
+  });
+
+  it('a screen a person holds sends nothing and spends nothing: the next look tells the builder', async () => {
+    const m = machine();
+    m.state.held = true;
+    await m.look();
+    m.state.held = false;
+
+    await m.look();
+
+    should(m.mailbox.committed.map(each => each.ferret)).eql(['worker']);
   });
 });

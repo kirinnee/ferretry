@@ -38,10 +38,10 @@ const HUNG_FACTOR = 2;
 /** Open pull requests that fail one check, on top of the base failing it, before the base is called broken. */
 const BROKEN_PULLS = 3;
 /**
- * The most OPEN told episodes remembered. A told episode lives exactly as long as its episode (same pull request, same head, still
- * conflicting; same check), never shorter: past this many, a NEW notice is refused (said in the journal) and no old one is forgotten.
+ * The most episodes the look's cache keeps (those the Mailbox took or already held, and journal-only notes). It is a CACHE: the
+ * Mailbox's episode claim is what keeps a notice from doubling, so an evicted entry costs one Mailbox call, never a notice.
  */
-export const MAX_TOLD = 200;
+export const MAX_TOLD = 400;
 
 /** One past successful run of a check: its id (so a run is counted once), its running time, its wait for a runner, and when it ended. */
 export interface Sample {
@@ -52,7 +52,7 @@ export interface Sample {
   readonly ended: number;
 }
 
-/** What is kept between looks: past samples per `<repo>` and check, and the episodes already told. */
+/** What is kept between looks: past samples per `<repo>` and check, and the episode cache (see {@link MAX_TOLD}). */
 export interface CiMemory {
   readonly history: Readonly<Record<string, readonly Sample[]>>;
   readonly told: readonly string[];
@@ -187,14 +187,6 @@ export function waitsOf(
   return waits;
 }
 
-/** Whether `check` fails on THAT head of a base, as one complete read of it says; another head, or any other answer, is no. */
-export const failsOnBase = (read: CiRunsRead, check: string, sha: string): boolean =>
-  read.kind === 'read' && read.sha === sha && failedNames(read.checks).has(check);
-
-/** Whether one complete read of a base says `check` is green; a check that is failing, running, queued or not there is not. */
-export const greenOnBase = (read: Extract<CiRunsRead, { kind: 'read' }>, check: string): boolean =>
-  read.checks.some(each => each.name === check && each.status === 'passed');
-
 /**
  * Whether a read says the head of a pull request conflicts with its base and has no CI run at all. Pulls says both: mergeability
  * is dirty (a clean or unknown one is not a conflict), and the complete read found no run in ANY state on the head (a queued one is seen).
@@ -212,13 +204,6 @@ export function conflictKey(
 }
 
 /**
- * Whether a read says THAT head of the pull request still conflicts with CI not begun, against the base the episode was told with (a lead's report; the builder's notice names none);
- * another head, another base, or any other answer, is no.
- */
-export const conflictStands = (read: CiRunsRead, sha: string, base: string | undefined): boolean =>
-  read.kind === 'read' && read.sha === sha && read.pull?.base === base && conflicting(read);
-
-/**
  * What the ferret holding a conflicting pull request is typed. It states NO fact that can go stale (no base branch, no head): a
  * notice can be typed late, after the base was retargeted or the builder already fixed it, and a copy that names a base would
  * send the builder to merge the wrong one. So it says what to do with what the pull request says NOW: read its current base,
@@ -232,6 +217,12 @@ export const conflictNotice = (url: string): string =>
 
 /** The id a Warden message is stored under for one episode: a restart or a retry finds the same one, never a second. */
 export const ciSendId = (key: string): string => `warden-ci-${createHash('sha256').update(key).digest('hex')}`;
+
+/**
+ * The Mailbox EPISODE of one CI episode key: the Mailbox commits at most one message under it, to any ferret, ever. The key is
+ * the episode's stable identity (pull request and head, or base and base head, and the check), never a median or a recipient.
+ */
+export const ciEpisode = (key: string): string => `warden-ci:${key}`;
 
 /**
  * The names of the checks that failed: skipped, cancelled, queued and running ones are never a failure, and neither is a name

@@ -1,6 +1,7 @@
 import { definePlugin, route } from '@ferretry/kernel/manifest';
 import { ArchiveKeeps, FERRET_WAKE_KEY, FerretChanged, FerretWake, FerretsPort } from '@ferretry/core-ferrets/contract';
 import { AttemptsFile } from './contract/attempts.state.ts';
+import { EpisodesFile } from './contract/episodes.state.ts';
 import { DeliveryWays, MailboxHosts, MailboxPort, QueueChanged } from './contract/index.ts';
 import {
   cap,
@@ -47,7 +48,8 @@ export default definePlugin({
   ],
   needs: { ferrets: FerretsPort },
   provides: { mailbox: MailboxPort },
-  data: { publishes: [QueueChanged] },
+  // The episode claims are the host's to keep (`data.state`): one claim per Warden episode, any ferret (`MailboxCaller`).
+  data: { publishes: [QueueChanged], state: [EpisodesFile] },
   state: [AttemptsFile],
   // The Mailbox offers the delivery-way slot and contributes the first way itself (the ferret's terminal, through Ferrets).
   hooks: {

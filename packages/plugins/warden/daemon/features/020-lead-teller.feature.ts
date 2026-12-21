@@ -1,9 +1,9 @@
 import { RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
+import { EPISODE_TOLD } from '@ferretry/plugin-conversation/contract';
 import { StateLeadTold } from '../adapters/index.ts';
-import { stillTrueOf } from '../ci-waits.ts';
 import { maskedRedactor } from '../lib/masked-redactor.ts';
-import { receiptOf, WardenLeadTeller } from '../lib/lead-teller.ts';
+import { WardenLeadTeller } from '../lib/lead-teller.ts';
 import { type WardenContext, scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -34,12 +34,21 @@ function register({
       if (!sent.ok || sent.value.fate !== 'delivered')
         throw new Error('lead notice has no confirmed passive inbox receipt');
     },
-    // A CI report about the world is read again here and dropped unless it is still true (`ci-waits.ts`).
-    stillTrue: stillTrueOf(() => host.pulls?.()),
+    // An episode (a CI wait): one passive receipt the Mailbox commits at most once, to any ferret, ever. Held surfaces are `later`.
+    episodeNudge: async (lead, message, sendId, episode) => {
+      if (host.accounts?.()?.ownerHold?.(lead) !== false) return 'later';
+      const sent = await conversation
+        .send(
+          lead as FerretId,
+          { kind: 'warden', delivery: 'live-lead', episode },
+          { message, sendId, label: 'action' },
+        )
+        .catch(() => undefined);
+      if (sent === undefined) return 'later';
+      if (sent.ok) return 'sent';
+      return sent.error.code === EPISODE_TOLD ? 'told' : 'later';
+    },
     passiveRead: async (lead, sendId) => (await conversation.passiveRead?.(lead as FerretId, sendId)) ?? 'absent',
-    // Mailbox's own record of the report for this lead; one that cannot be read is unknown.
-    received: async (lead, sendId) =>
-      await conversation.sendRecord(lead as FerretId, sendId).then(receiptOf, (): 'unknown' => 'unknown'),
     mask: async text => await maskedRedactor(kernel.redaction).batch(async scrub => await scrub.text(text)),
     noteOwner: async notice =>
       (

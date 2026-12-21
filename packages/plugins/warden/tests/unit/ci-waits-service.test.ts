@@ -1,9 +1,15 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { CiCheckTiming, CiRunsRead, CiRunsTarget } from '@ferretry/plugin-pulls/contract';
-import { MAX_TOLD, ciSendId, encodeCiMemory, type Sample } from '../../daemon/lib/ci-waits.ts';
-import { CI_MAX_PULLS, WardenCiWaits, type CiPull, type CiWaitsPorts } from '../../daemon/lib/ci-waits-service.ts';
-import type { LeadOutcome, LeadRequest } from '../../daemon/lib/lead-teller.ts';
+import { MAX_TOLD, ciEpisode, ciSendId, encodeCiMemory, type Sample } from '../../daemon/lib/ci-waits.ts';
+import {
+  CI_MAX_PULLS,
+  WardenCiWaits,
+  type CiPull,
+  type CiWaitsPorts,
+  type EpisodeSent,
+} from '../../daemon/lib/ci-waits-service.ts';
+import type { EpisodeOutcome, EpisodeRequest } from '../../daemon/lib/lead-teller.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { session } from './sweep-harness.ts';
 import { at, check, clock } from '../support/ci.ts';
@@ -57,40 +63,39 @@ const UNKNOWN: CiRunsRead = { kind: 'unknown', why: 'paused' };
 interface Options {
   readonly fleet?: readonly WardenSessionView[] | undefined;
   readonly pulls?: readonly CiPull[] | undefined;
-  /** The board was only part read: a pull request missing from it is not over. */
+  /** The board was only part read. */
   readonly partial?: boolean;
   readonly reads?: Readonly<Record<string, CiRunsRead | 'throws'>>;
   readonly memory?: Readonly<Record<string, readonly string[]>>;
   readonly enabled?: boolean;
-  readonly outcome?: LeadOutcome;
+  /** What a lead send comes to, instead of the fake Mailbox's own answer. */
+  readonly outcome?: EpisodeOutcome;
   readonly mayNudge?: boolean;
-  readonly typing?: 'sent' | 'held' | 'refused' | 'unsure';
-  /** What the builder's Mailbox says of an earlier send of the episode: true / 'throws', or false; absent: the port is not wired. */
-  readonly builderTold?: boolean | 'throws';
-  /** What the Mailbox of the leads above the builder says of an earlier send of the episode: by lead id (true / 'throws'), or false; absent: the port is not wired. */
-  readonly leadTold?: Readonly<Record<string, boolean | 'throws'>>;
-  /** The teller could not take an ended episode's rows out (one is still being delivered). */
-  readonly endFails?: boolean | 'throws';
+  /** What a builder send comes to, instead of the fake Mailbox's own answer. */
+  readonly typing?: EpisodeSent;
   readonly readFails?: boolean;
   readonly writeFails?: boolean;
+  /** The Mailbox's claims, shared between worlds (a restart keeps them). */
+  readonly mailbox?: Set<string>;
 }
 
-/** A look over fakes for every port. `reads` is keyed `pr:<n>` and `branch:<name>`. */
+/**
+ * A look over fakes for every port. `reads` is keyed `pr:<n>` and `branch:<name>`. The Mailbox is FAITHFUL to its episode
+ * contract: a second send of one episode, to any ferret, is `told` and reaches nobody.
+ */
 function world(options: Options = {}) {
   let stored: Readonly<Record<string, readonly string[]>> = options.memory ?? {};
-  const told: LeadRequest[] = [];
+  const told: EpisodeRequest[] = [];
   const journal: { type: string; data: Readonly<Record<string, unknown>> }[] = [];
   const asked: string[] = [];
-  /** The episodes the teller was told are over. */
-  const ended: string[] = [];
-  /** The leads whose Mailbox was asked, in order. */
-  const leadAsked: string[] = [];
-  /** The cause keys of lead reports the teller dropped at delivery. */
-  const dropped = new Set<string>();
+  const claims = options.mailbox ?? new Set<string>();
   let replaced: Readonly<Record<string, CiRunsRead | 'throws'>> | undefined;
-  const typed: { id: string; message: string; sendId: string }[] = [];
-  /** What the memory held at the instant a notice was handed to a recipient, builder or lead. */
-  const storedWhenSent: (readonly string[])[] = [];
+  const typed: { id: string; message: string; sendId: string; episode: string }[] = [];
+  const mailbox = (episode: string): 'sent' | 'told' => {
+    if (claims.has(episode)) return 'told';
+    claims.add(episode);
+    return 'sent';
+  };
   const ports: CiWaitsPorts = {
     config: async () => ({ enabled: options.enabled ?? true, mayNudge: options.mayNudge ?? true }),
     fresh: async () => ('fleet' in options ? options.fleet : [view('boss'), view('worker', { parent: 'boss' })]),
@@ -106,39 +111,23 @@ function world(options: Options = {}) {
       return answer;
     },
     lead: async request => {
-      told.push(request);
-      storedWhenSent.push(stored.told ?? []);
-      return options.outcome ?? 'pending';
+      if (options.outcome !== undefined) {
+        if (options.outcome === 'sent') told.push(request);
+        return options.outcome;
+      }
+      const answer = mailbox(request.episode);
+      if (answer === 'sent') told.push(request);
+      return answer;
     },
-    reopen: async (_sessionId, causeKey) => dropped.delete(causeKey),
-    end: async causeKey => {
-      ended.push(causeKey);
-      if (options.endFails === 'throws') throw new Error('unreadable');
-      return options.endFails !== true;
+    builder: async (id, message, sendId, episode) => {
+      if (options.typing !== undefined) {
+        if (options.typing === 'sent') typed.push({ id, message, sendId, episode });
+        return options.typing;
+      }
+      const answer = mailbox(episode);
+      if (answer === 'sent') typed.push({ id, message, sendId, episode });
+      return answer;
     },
-    builder: async (id, message, sendId) => {
-      typed.push({ id, message, sendId });
-      storedWhenSent.push(stored.told ?? []);
-      return options.typing ?? 'sent';
-    },
-    ...(options.builderTold === undefined
-      ? {}
-      : {
-          builderTold: async () => {
-            if (options.builderTold === 'throws') throw new Error('unreadable');
-            return options.builderTold === true;
-          },
-        }),
-    ...(options.leadTold === undefined
-      ? {}
-      : {
-          leadTold: async (lead: string) => {
-            leadAsked.push(lead);
-            const answer = options.leadTold?.[lead] ?? false;
-            if (answer === 'throws') throw new Error('unreadable');
-            return answer;
-          },
-        }),
     memory: {
       read: async () => {
         if (options.readFails === true) throw new Error('damaged');
@@ -155,13 +144,14 @@ function world(options: Options = {}) {
     look: async () => await new WardenCiWaits(ports).look(),
     told,
     typed,
-    drop: (causeKey: string) => dropped.add(causeKey),
+    claims,
     setReads: (reads: Readonly<Record<string, CiRunsRead | 'throws'>>) => {
       replaced = reads;
     },
-    storedWhenSent,
-    ended,
-    leadAsked,
+    /** Forget the Warden's memory (a restart that lost it, a cache evicted). */
+    forget: () => {
+      stored = {};
+    },
     journal,
     asked,
     stored: () => stored,
@@ -185,7 +175,7 @@ describe('a check that hung', () => {
     should(w.told).have.length(1);
     should(w.told[0]).eql({
       sessionId: 'worker',
-      causeKey: `hung|o/r#7|${SHA}|integration`,
+      episode: ciEpisode(`hung|o/r#7|${SHA}|integration`),
       cause: {
         kind: 'ci_wait',
         why: { code: 'hung', check: 'integration', pr: 'https://github.com/o/r/pull/7', runMin: 25, usualMin: 10 },
@@ -226,36 +216,48 @@ describe('a check that hung', () => {
     await w.look();
     const other = world({
       memory: w.stored(),
+      mailbox: w.claims,
       reads: { 'pr:7': read([running(), clock(25 * MIN)], 'c'.repeat(40)) },
     });
 
     await other.look();
 
     should(other.told).have.length(1);
-    should(other.told[0]?.causeKey).containEql('c'.repeat(40));
-    should(other.stored().told).eql([`hung|o/r#7|${'c'.repeat(40)}|integration`]);
+    should(other.told[0]?.episode).containEql('c'.repeat(40));
+    should(other.stored().told).containEql(`hung|o/r#7|${'c'.repeat(40)}|integration`);
   });
 
-  it('should forget an episode that is over, and tell it again if the head hangs again', async () => {
+  it('should never tell one head and check hung twice, even once its median moved and the cache was lost (r12 #1)', async () => {
     const first = world({ memory: encodeCiMemory({ history: USUAL, told: [] }), reads: HUNG });
     await first.look();
-    const done = world({
-      memory: first.stored(),
-      reads: { 'pr:7': read([running(), clock(MIN)]) },
+    // The median rises to an hour: at 30 minutes the run is no longer hung, and the episode is not "ended" anywhere.
+    const slower = { 'h|o/r|integration': samples(60 * MIN, 60 * MIN, 60 * MIN, 60 * MIN, 60 * MIN) };
+    const calm = world({
+      memory: encodeCiMemory({ history: slower, told: [] }),
+      mailbox: first.claims,
+      reads: { 'pr:7': read([running(), clock(30 * MIN)]) },
     });
-    await done.look();
-    const again = world({ memory: done.stored(), reads: HUNG });
+    await calm.look();
+    // The same run reaches twice the NEW median: the same episode, refused by the Mailbox, whoever leads now.
+    const later = world({
+      fleet: [view('chief'), view('boss', { parent: 'chief', status: 'stopped' }), view('worker', { parent: 'boss' })],
+      memory: encodeCiMemory({ history: slower, told: [] }),
+      mailbox: first.claims,
+      reads: { 'pr:7': read([running(), clock(125 * MIN)]) },
+    });
 
-    await again.look();
+    await later.look();
 
-    should(done.stored().told).eql([]);
-    should(again.told).have.length(1);
+    should(first.told).have.length(1);
+    should(calm.told).eql([]);
+    should(later.told).eql([]);
+    should(later.stored().told).eql([`hung|o/r#7|${SHA}|integration`]);
   });
 
-  it('should write a word down only after it was recorded: a telling that was not recorded is tried again', async () => {
-    const refused = world({ memory: encodeCiMemory({ history: USUAL, told: [] }), reads: HUNG, outcome: 'unsent' });
+  it('should try again next look when nothing was sent (no receipt, a refusal), remembering nothing of it', async () => {
+    const refused = world({ memory: encodeCiMemory({ history: USUAL, told: [] }), reads: HUNG, outcome: 'later' });
     await refused.look();
-    const retry = world({ memory: refused.stored(), reads: HUNG, outcome: 'pending' });
+    const retry = world({ memory: refused.stored(), reads: HUNG });
 
     await retry.look();
 
@@ -359,17 +361,10 @@ describe('a broken base', () => {
     // Assert
     should(w.told).have.length(1);
     should(w.told[0]?.sessionId).equal('lead');
+    should(w.told[0]?.episode).equal(ciEpisode(`base|o/r|main|${BASE_SHA}|unit`));
     should(w.told[0]?.cause).eql({
       kind: 'ci_wait',
       why: { code: 'base_broken', check: 'unit', repo: 'o/r', base: 'main', since: at(5 * MIN) },
-    });
-    should(w.told[0]?.still).eql({
-      kind: 'base',
-      project: 'p',
-      repo: { owner: 'o', name: 'r' },
-      base: 'main',
-      sha: BASE_SHA,
-      check: 'unit',
     });
     should(w.stored().told).eql([`base|o/r|main|${BASE_SHA}|unit`]);
   });
@@ -452,27 +447,17 @@ describe('a broken base', () => {
     should(w.asked).containEql('branch:main');
   });
 
-  it('should skip a pull request whose base the board does not know, and forget the episode once the base is green', async () => {
+  it('should skip a pull request whose base the board does not know', async () => {
     const unknownBase = world({
       fleet,
       pulls: pulls.map(each => ({ ...each, base: undefined })) as unknown as CiPull[],
       reads: reads(read([check('unit', 'failed')], BASE_SHA)),
     });
-    const broken = world({ fleet, pulls, reads: reads(read([check('unit', 'failed')], BASE_SHA)) });
-    await broken.look();
-    const fixed = world({
-      fleet,
-      pulls,
-      memory: broken.stored(),
-      reads: reads(read([check('unit', 'passed')], BASE_SHA)),
-    });
 
     await unknownBase.look();
-    await fixed.look();
 
     should(unknownBase.told).eql([]);
-    should(fixed.told).eql([]);
-    should(fixed.stored().told).eql([]);
+    should(unknownBase.asked).not.containEql('branch:main');
   });
 
   it('should say a base with no lead above its pull requests in Activity once, and tell no one', async () => {
@@ -544,106 +529,72 @@ describe('a broken base', () => {
     should(w.told.map(each => each.sessionId)).eql(['a1']);
   });
 
-  it('should end an episode only when that check is GREEN on a complete read: unread, failing, running, missing or on a newer head all keep it', async () => {
+  it('should never tell one base head and check twice, whatever comes between; a new base head is a new episode', async () => {
     const broken = world({ fleet, pulls, reads: reads(read([check('unit', 'failed')], BASE_SHA)) });
     await broken.look();
-    const key = `base|o/r|main|${BASE_SHA}|unit`;
-    const quiet = Object.fromEntries(five.map(n => [`pr:${n}`, read([check('lint', 'passed')])]));
-    const silent = world({ fleet, pulls, memory: broken.stored(), reads: { ...quiet, 'branch:main': UNKNOWN } });
-    await silent.look();
-    const stillRed = world({
-      fleet,
-      pulls,
-      memory: silent.stored(),
-      reads: { ...quiet, 'branch:main': read([check('unit', 'failed')], BASE_SHA) },
-    });
-    await stillRed.look();
-    const moved = world({
-      fleet,
-      pulls,
-      memory: stillRed.stored(),
-      reads: { ...quiet, 'branch:main': read([check('unit', 'failed')], 'c'.repeat(40)) },
-    });
-    await moved.look();
-    const again = world({
-      fleet,
-      pulls,
-      memory: broken.stored(),
-      reads: { ...quiet, 'branch:main': read([check('unit', 'running'), check('lint', 'passed')], BASE_SHA) },
-    });
-    await again.look();
-    const missing = world({
-      fleet,
-      pulls,
-      memory: broken.stored(),
-      reads: { ...quiet, 'branch:main': read([check('lint', 'passed')], BASE_SHA) },
-    });
-    await missing.look();
-    const fixed = world({
-      fleet,
-      pulls,
-      memory: broken.stored(),
-      reads: { ...quiet, 'branch:main': read([check('unit', 'passed')], 'c'.repeat(40)) },
-    });
-    await fixed.look();
     const green = world({
       fleet,
       pulls,
-      memory: broken.stored(),
-      reads: { ...quiet, 'branch:main': read([check('unit', 'passed')], BASE_SHA) },
-    });
-    await green.look();
-
-    should(silent.stored().told).eql([key]);
-    should(stillRed.stored().told).eql([key]);
-    should(moved.stored().told).eql([key]);
-    should(again.stored().told).eql([key]);
-    should(missing.stored().told).eql([key]);
-    should(fixed.stored().told).eql([]);
-    should(green.stored().told).eql([]);
-    should(green.told).eql([]);
-  });
-
-  it('should keep the episode of a base whose pull requests are not read this look', async () => {
-    const key = `base|o/r|elsewhere|${BASE_SHA}|unit`;
-    const w = world({
-      fleet,
-      pulls,
-      memory: encodeCiMemory({ history: {}, told: [key] }),
+      mailbox: broken.claims,
       reads: reads(read([check('unit', 'passed')], BASE_SHA)),
     });
+    await green.look();
+    // Red again on the same base head, with the cache lost: the Mailbox refuses the episode.
+    const again = world({
+      fleet,
+      pulls,
+      mailbox: broken.claims,
+      reads: reads(read([check('unit', 'failed')], BASE_SHA)),
+    });
+    await again.look();
+    const moved = world({
+      fleet,
+      pulls,
+      mailbox: broken.claims,
+      reads: reads(read([check('unit', 'failed')], 'c'.repeat(40))),
+    });
+    await moved.look();
 
-    await w.look();
-
-    should(w.stored().told).eql([key]);
+    should(broken.told).have.length(1);
+    should(green.told).eql([]);
+    should(again.told).eql([]);
+    should(again.stored().told).eql([`base|o/r|main|${BASE_SHA}|unit`]);
+    should(moved.told).have.length(1);
   });
 
-  it('should try again when the telling was not recorded', async () => {
-    const refused = world({ fleet, pulls, reads: reads(read([check('unit', 'failed')], BASE_SHA)), outcome: 'unsent' });
-
+  it('should try again when nothing was sent', async () => {
+    const refused = world({ fleet, pulls, reads: reads(read([check('unit', 'failed')], BASE_SHA)), outcome: 'later' });
     await refused.look();
+    const retry = world({
+      fleet,
+      pulls,
+      memory: refused.stored(),
+      reads: reads(read([check('unit', 'failed')], BASE_SHA)),
+    });
 
-    should(refused.told).have.length(1);
+    await retry.look();
+
     should(refused.stored().told ?? []).eql([]);
+    should(retry.told).have.length(1);
   });
 });
 
 describe('what is not read is not judged', () => {
   const memory = encodeCiMemory({ history: USUAL, told: [] });
 
-  it('should do nothing while the Warden is off, the roster is incomplete, the board or the memory cannot be read', async () => {
+  it('should do nothing while the Warden is off, the roster is incomplete or the board cannot be read; an unreadable memory is an empty cache', async () => {
     const worlds = [
       world({ memory, reads: HUNG, enabled: false }),
       world({ memory, reads: HUNG, fleet: undefined }),
       world({ memory, reads: HUNG, pulls: undefined }),
-      world({ memory, reads: HUNG, readFails: true }),
     ];
+    const blind = world({ memory, reads: { 'pr:7': read([]) }, readFails: true });
 
-    for (const each of worlds) await each.look();
+    for (const each of [...worlds, blind]) await each.look();
 
     for (const each of worlds) should(each.told).eql([]);
-    should(worlds[3]?.types()).eql(['fleet.warden_ci_wait_failed']);
-    should(worlds[3]?.asked).eql([]);
+    should(blind.asked).eql(['pr:7']);
+    should(blind.types()).eql([]);
   });
 
   it('should skip a pull request whose checks did not answer, or whose read threw, and keep its told episode', async () => {
@@ -658,36 +609,6 @@ describe('what is not read is not judged', () => {
 
     should(w.told).eql([]);
     should(w.stored().told).eql([kept]);
-  });
-
-  it('should keep an episode of a pull request it did not look at this time, and end one that left the board', async () => {
-    const elsewhere = `hung|o/r#99|${SHA}|integration`;
-    const memory = encodeCiMemory({ history: USUAL, told: [elsewhere] });
-    const cut = world({ memory, pulls: [pull(7, 'worker'), pull(99, 'someone')], reads: { 'pr:7': read([]) } });
-    const partial = world({ memory, partial: true, reads: { 'pr:7': read([]) } });
-    const gone = world({ memory, reads: { 'pr:7': read([]) } });
-
-    for (const each of [cut, partial, gone]) await each.look();
-
-    should(cut.stored().told).eql([elsewhere]);
-    should(partial.stored().told).eql([elsewhere]);
-    should(gone.stored().told).eql([]);
-    should(gone.ended).eql([elsewhere]);
-    should(cut.ended).eql([]);
-  });
-
-  it('should keep an ended episode until the teller has taken its rows out, and ask again next look', async () => {
-    const elsewhere = `hung|o/r#99|${SHA}|integration`;
-    const memory = encodeCiMemory({ history: USUAL, told: [elsewhere] });
-    const stuck = world({ memory, reads: { 'pr:7': read([]) }, endFails: true });
-    const broken = world({ memory, reads: { 'pr:7': read([]) }, endFails: 'throws' });
-
-    await stuck.look();
-    await broken.look();
-
-    should(stuck.stored().told).eql([elsewhere]);
-    should(stuck.ended).eql([elsewhere]);
-    should(broken.stored().told).eql([elsewhere]);
   });
 
   it('should say a failure to write down, and not throw', async () => {
@@ -814,16 +735,15 @@ describe('a conflict that stops CI', () => {
   });
 
   it('should try again, and write nothing down, while a person holds the ferret or the message is refused', async () => {
-    const held = world({ reads: conflicting(), typing: 'held' });
-    const refused = world({ reads: conflicting(), typing: 'refused' });
-
+    const held = world({ reads: conflicting(), typing: 'later' });
     await held.look();
-    await held.look();
-    await refused.look();
+    const retry = world({ reads: conflicting(), memory: held.stored() });
 
-    should(held.typed).have.length(2);
+    await retry.look();
+
+    should(held.typed).eql([]);
     should(held.stored().told ?? []).eql([]);
-    should(refused.stored().told ?? []).eql([]);
+    should(retry.typed).have.length(1);
   });
 
   it('should type nothing when the owner does not let the Warden nudge alone', async () => {
@@ -835,26 +755,17 @@ describe('a conflict that stops CI', () => {
     should(w.told).eql([]);
   });
 
-  it('should write the episode down BEFORE it is typed or told, so a restart never tells a second recipient', async () => {
-    const builder = world({ reads: conflicting() });
-    const lead = world({ fleet: stopped, reads: conflicting() });
-
-    await builder.look();
-    await lead.look();
-
-    should(builder.storedWhenSent).eql([[KEY]]);
-    should(lead.storedWhenSent).eql([[KEY]]);
-  });
-
-  it('should send nothing when the episode cannot be written down, to the builder or to its lead', async () => {
+  it('should tell once even when nothing can be written down: the Mailbox keeps the second notice out, not the memory', async () => {
     const builder = world({ reads: conflicting(), writeFails: true });
     const lead = world({ fleet: stopped, reads: conflicting(), writeFails: true });
 
-    await builder.look();
-    await lead.look();
+    for (const each of [builder, lead]) {
+      await each.look();
+      await each.look();
+    }
 
-    should(builder.typed).eql([]);
-    should(lead.told).eql([]);
+    should(builder.typed).have.length(1);
+    should(lead.told).have.length(1);
     should(builder.types()).containEql('fleet.warden_ci_wait_failed');
   });
 
@@ -870,52 +781,24 @@ describe('a conflict that stops CI', () => {
     should(afterRestart.typed).eql([]);
   });
 
-  it('should not tell the lead of a conflict the builder was typed when the told list forgot it (r10: evicted), nor when Mailbox cannot be read', async () => {
-    for (const builderTold of [true, 'throws'] as const) {
-      const w = world({ fleet: stopped, reads: conflicting(), memory: {}, builderTold });
+  it('should not tell the lead of a conflict the builder was typed when the cache forgot it (r10 #3)', async () => {
+    const builder = world({ reads: conflicting() });
+    await builder.look();
+    const w = world({ fleet: stopped, reads: conflicting(), memory: {}, mailbox: builder.claims });
 
-      await w.look();
+    await w.look();
 
-      should(w.told).eql([]);
-      should(w.typed).eql([]);
-      should(w.types()).containEql('fleet.warden_ci_unconfirmed');
-      should(w.stored().told).eql([KEY]);
-    }
+    should(w.told).eql([]);
+    should(w.typed).eql([]);
+    should(w.stored().told).eql([KEY]);
   });
 
-  it('should tell the lead of a stopped builder once Mailbox proves the builder was never typed this episode', async () => {
-    const w = world({ fleet: stopped, reads: conflicting(), builderTold: false });
+  it('should tell the lead of a stopped builder that was never typed this episode', async () => {
+    const w = world({ fleet: stopped, reads: conflicting() });
 
     await w.look();
 
     should(w.told).have.length(1);
-  });
-
-  it('should not type a builder again when its notice may still land and could not be taken back, and say so', async () => {
-    const w = world({ reads: conflicting(), typing: 'unsure' });
-
-    await w.look();
-    await w.look();
-
-    should(w.typed).have.length(1);
-    should(w.stored().told).eql([KEY]);
-    should(w.types()).eql(['fleet.warden_ci_unconfirmed']);
-  });
-
-  it('should end an episode only when GitHub says it is clean or CI began: an answer that is unknown keeps it', async () => {
-    const memory = encodeCiMemory({ history: {}, told: [KEY] });
-    const after = async (reads: Record<string, CiRunsRead>) => {
-      const w = world({ memory, reads });
-      await w.look();
-      return w.stored().told;
-    };
-
-    should(await after(conflicting({ mergeState: 'unknown' }))).eql([KEY]);
-    should(await after({ 'pr:7': read([]) })).eql([KEY]);
-    should(await after(conflicting({ mergeState: 'unknown' }, [], 'c'.repeat(40)))).eql([KEY]);
-    should(await after(conflicting({ mergeState: 'clean' }))).eql([]);
-    should(await after(conflicting({ seen: true }))).eql([]);
-    should(await after(conflicting({}, [], 'c'.repeat(40)))).eql([`conflict|o/r#7|${'c'.repeat(40)}`]);
   });
 
   it('should keep an episode while the pull request is not read, and when GitHub did not answer', async () => {
@@ -927,7 +810,7 @@ describe('a conflict that stops CI', () => {
     should(silent.stored().told).eql([KEY]);
   });
 
-  it('should tell the lead, and type nobody, when the builder has stopped, with what must still be true when it is delivered', async () => {
+  it('should tell the lead, and type nobody, when the builder has stopped', async () => {
     const w = world({ fleet: stopped, reads: conflicting() });
 
     await w.look();
@@ -937,59 +820,35 @@ describe('a conflict that stops CI', () => {
     should(w.told).have.length(1);
     should(w.told[0]).eql({
       sessionId: 'worker',
-      causeKey: KEY,
-      still: {
-        kind: 'conflict',
-        project: 'p',
-        repo: { owner: 'o', name: 'r' },
-        pr: 7,
-        sha: SHA,
-        holder: 'worker',
-        base: 'main',
-      },
-      sendId: ciSendId(KEY),
+      episode: ciEpisode(KEY),
       cause: { kind: 'ci_wait', why: { code: 'conflict', pr: 'https://github.com/o/r/pull/7', base: 'main' } },
     });
   });
 
-  it('should tell the lead again, of the CURRENT conflict, when its report was dropped at delivery: told means delivered', async () => {
-    // Retargeted to a second conflicting base on the same head before the drain.
-    const retargeted = world({ fleet: stopped, reads: conflicting() });
-    await retargeted.look();
-    retargeted.drop(KEY);
-    retargeted.setReads(conflicting({ base: 'develop' }));
-    await retargeted.look();
-    await retargeted.look();
-
-    should(retargeted.told.map(request => request.still)).containDeep([{ base: 'main' }, { base: 'develop' }]);
-    should(retargeted.told).have.length(2);
-    should(retargeted.stored().told).eql([KEY]);
-  });
-
-  it('should tell the lead again when the drop was an unknown read at delivery, even after a restart', async () => {
-    const first = world({ fleet: stopped, reads: conflicting() });
-    await first.look();
-    first.drop(KEY);
-    const afterRestart = world({ fleet: stopped, reads: conflicting(), memory: first.stored() });
-    afterRestart.drop(KEY);
-
-    await afterRestart.look();
-
-    should(afterRestart.told).have.length(1);
-  });
-
-  it('should type the builder that resumed before the drain, instead of the lead whose report was dropped', async () => {
+  it('should tell a head once, in the look that read it: a retarget of the same head tells nothing more (r8 #1)', async () => {
     const w = world({ fleet: stopped, reads: conflicting() });
     await w.look();
-    w.drop(KEY);
-    const resumed = world({ reads: conflicting(), memory: w.stored() });
-    resumed.drop(KEY);
+    w.setReads(conflicting({ base: 'develop' }));
+    const lost = world({ fleet: stopped, reads: conflicting({ base: 'develop' }), mailbox: w.claims });
+
+    await w.look();
+    await lost.look();
+
+    should(w.told).have.length(1);
+    should(lost.told).eql([]);
+  });
+
+  it('should not type a builder that resumed an episode its lead was told, whatever the Warden remembers (r9, r11 #1)', async () => {
+    const w = world({ fleet: stopped, reads: conflicting() });
+    await w.look();
+    const resumed = world({ reads: conflicting(), memory: {}, mailbox: w.claims });
 
     await resumed.look();
     await resumed.look();
 
+    should(w.told).have.length(1);
     should(resumed.told).eql([]);
-    should(resumed.typed).have.length(1);
+    should(resumed.typed).eql([]);
   });
 
   it('should keep an episode told while its report waits or was delivered: only a dropped report is told again', async () => {
@@ -1002,7 +861,7 @@ describe('a conflict that stops CI', () => {
     should(w.told).have.length(1);
   });
 
-  it('should tell one episode under ONE id, whichever route tells it: the builder typed, or the lead after the builder stopped', async () => {
+  it('should tell one episode under ONE Mailbox episode, whichever route tells it: the builder typed, or the lead after the builder stopped', async () => {
     const typedOne = world({ reads: conflicting() });
     const toldOne = world({ fleet: stopped, reads: conflicting() });
 
@@ -1010,24 +869,23 @@ describe('a conflict that stops CI', () => {
     await toldOne.look();
 
     should(typedOne.typed[0]?.sendId).equal(ciSendId(KEY));
-    should(toldOne.told[0]?.sendId).equal(ciSendId(KEY));
-    // Another head is another episode, so another id.
+    should(typedOne.typed[0]?.episode).equal(ciEpisode(KEY));
+    should(toldOne.told[0]?.episode).equal(ciEpisode(KEY));
+    // Another head is another episode.
     const moved = world({ fleet: stopped, reads: conflicting({}, [], 'b'.repeat(40)) });
     await moved.look();
-    should(moved.told[0]?.sendId).not.equal(ciSendId(KEY));
+    should(moved.told[0]?.episode).not.equal(ciEpisode(KEY));
   });
 
-  it("should word a stopped builder's conflict without a base the answer does not name, and retry a telling that was not recorded", async () => {
+  it("should word a stopped builder's conflict without a base the answer does not name", async () => {
     const w = world({
       fleet: stopped,
       reads: { 'pr:7': answer({ mergeState: 'dirty', seen: false }) },
-      outcome: 'unsent',
     });
 
     await w.look();
 
     should(w.told[0]?.cause).eql({ kind: 'ci_wait', why: { code: 'conflict', pr: 'https://github.com/o/r/pull/7' } });
-    should(w.stored().told ?? []).eql([]);
   });
 
   it('should say a stopped builder with no lead in Activity once, and tell nobody', async () => {
@@ -1055,177 +913,51 @@ describe('a conflict that stops CI', () => {
   });
 });
 
-describe('a told episode lives as long as its episode (r11)', () => {
-  const full = (count = MAX_TOLD): string[] => Array.from({ length: count }, (_, i) => `hung|o/r#${1000 + i}|${SHA}|x`);
-  /** Pull requests of a ferret nobody watches: their episodes are open, and never read, so never over. */
-  const unwatched = (count = MAX_TOLD): CiPull[] => Array.from({ length: count }, (_, i) => pull(1000 + i, 'nobody'));
-  const conflicting = (sha = SHA): CiRunsRead => ({
+describe('the told list is a cache, never what keeps a notice from doubling (r10 #3, r11)', () => {
+  const others = (count: number): string[] =>
+    Array.from({ length: count }, (_, i) => `queued|o/r#${1000 + i}|${SHA}|x`);
+  const conflicting: CiRunsRead = {
     kind: 'read',
-    sha,
+    sha: SHA,
     checks: [],
     pull: { mergeState: 'dirty', base: 'main', seen: false },
-  });
-  const stopped = [view('boss'), view('worker', { parent: 'boss', status: 'stopped' })];
+  };
 
-  it('should refuse a NEW conflict when the open episodes fill the memory, say so once a look, and forget none', async () => {
+  it('should keep at most MAX_TOLD entries, the newest last', async () => {
     const w = world({
-      pulls: [pull(7, 'worker'), pull(8, 'worker'), ...unwatched()],
-      memory: encodeCiMemory({ history: {}, told: full() }),
-      reads: { 'pr:7': conflicting(), 'pr:8': conflicting() },
+      memory: encodeCiMemory({ history: {}, told: others(MAX_TOLD) }),
+      reads: { 'pr:7': conflicting },
     });
 
     await w.look();
 
-    should(w.typed).eql([]);
-    should(w.told).eql([]);
-    should(w.stored().told).eql(full());
-    should(w.journal.filter(entry => entry.type === 'fleet.warden_ci_refused')).have.length(1);
-    should(w.journal[0]?.data).eql({ kind: 'conflict', open: MAX_TOLD });
+    should(w.typed).have.length(1);
+    should(w.stored().told).have.length(MAX_TOLD);
+    should(w.stored().told?.at(-1)).equal(`conflict|o/r#7|${SHA}`);
   });
 
-  it('should refuse a NEW hung check, and a NEW broken base, the same way', async () => {
-    const hungWorld = world({
-      pulls: [pull(7, 'worker'), ...unwatched()],
-      memory: encodeCiMemory({ history: USUAL, told: full() }),
-      reads: { 'pr:7': read([running(), clock(25 * MIN)]) },
-    });
-    const five = [7, 8, 9, 10, 11];
-    const baseWorld = world({
-      fleet: [view('top'), view('lead', { parent: 'top' }), view('builder', { parent: 'lead' })],
-      pulls: [...five.map(number => pull(number, 'builder')), ...unwatched()],
-      memory: encodeCiMemory({ history: {}, told: full() }),
-      reads: {
-        ...Object.fromEntries(five.map(number => [`pr:${number}`, read([check('unit', 'failed')])])),
-        'branch:main': read([check('unit', 'failed')], BASE_SHA),
-      },
+  it('should tell nobody again an episode the cache evicted: the Mailbox answers told, to the builder and to every lead', async () => {
+    const first = world({ reads: { 'pr:7': conflicting } });
+    await first.look();
+    const flooded = encodeCiMemory({ history: {}, told: others(MAX_TOLD) });
+    const builder = world({ memory: flooded, mailbox: first.claims, reads: { 'pr:7': conflicting } });
+    const ancestor = world({
+      fleet: [
+        view('chief'),
+        view('boss', { parent: 'chief', status: 'stopped' }),
+        view('worker', { parent: 'boss', status: 'stopped' }),
+      ],
+      memory: flooded,
+      mailbox: first.claims,
+      reads: { 'pr:7': conflicting },
     });
 
-    await hungWorld.look();
-    await baseWorld.look();
+    await builder.look();
+    await ancestor.look();
 
-    should(hungWorld.told).eql([]);
-    should(baseWorld.told).eql([]);
-    should(hungWorld.journal.map(entry => entry.data.kind)).eql(['hung']);
-    should(baseWorld.journal.map(entry => entry.data.kind)).eql(['base_broken']);
-    should(hungWorld.stored().told).eql(full());
-    should(baseWorld.stored().told).eql(full());
-  });
-
-  it('should tell a new episode once one has ended, and never before', async () => {
-    const memory = encodeCiMemory({ history: {}, told: full(MAX_TOLD - 1) });
-    const room = world({
-      pulls: [pull(7, 'worker'), ...unwatched(MAX_TOLD - 1)],
-      memory,
-      reads: { 'pr:7': conflicting() },
-    });
-
-    await room.look();
-
-    should(room.typed).have.length(1);
-    should(room.stored().told).have.length(MAX_TOLD);
-  });
-
-  it('should keep a hung check told while its ferret is stopped, and read nothing of its checks', async () => {
-    const key = `hung|o/r#7|${SHA}|integration`;
-    const w = world({
-      fleet: stopped,
-      memory: encodeCiMemory({ history: USUAL, told: [key, `queued|o/r#7|${SHA}|lint`] }),
-      reads: { 'pr:7': read([]) },
-    });
-
-    await w.look();
-
-    should(w.stored().told).eql([key, `queued|o/r#7|${SHA}|lint`]);
-    should(w.ended).eql([]);
-  });
-
-  it('should end a queued wait without asking the teller: nothing was told to a lead', async () => {
-    const key = `queued|o/r#7|${SHA}|lint`;
-    const w = world({ memory: encodeCiMemory({ history: USUAL, told: [key] }), reads: { 'pr:7': read([]) } });
-
-    await w.look();
-
-    should(w.stored().told).eql([]);
-    should(w.ended).eql([]);
-  });
-
-  it('should end an episode of a base through any pull request of its repository once the check is green there', async () => {
-    const key = `base|o/r|main|${BASE_SHA}|unit`;
-    const memory = encodeCiMemory({ history: {}, told: [key] });
-    const green = world({
-      memory,
-      reads: { 'pr:7': read([]), 'branch:main': read([check('unit', 'passed')], 'c'.repeat(40)) },
-    });
-    const red = world({
-      memory,
-      reads: { 'pr:7': read([]), 'branch:main': read([check('unit', 'failed')], BASE_SHA) },
-    });
-    const silent = world({ memory, reads: { 'pr:7': read([]), 'branch:main': UNKNOWN } });
-    const nobody = world({
-      memory,
-      pulls: [pull(7, 'worker', { repo: { owner: 'x', name: 'y' } })],
-      reads: { 'pr:7': read([]) },
-    });
-
-    for (const each of [green, red, silent, nobody]) await each.look();
-
-    should(green.stored().told).eql([]);
-    should(green.ended).eql([key]);
-    should(red.stored().told).eql([key]);
-    should(silent.stored().told).eql([key]);
-    should(nobody.stored().told).eql([key]);
-    should(nobody.asked).eql(['pr:7']);
-  });
-
-  it('should not type a builder that resumed an episode any lead above it may hold, and ask every one of them', async () => {
-    const fleet = [view('chief'), view('boss', { parent: 'chief' }), view('worker', { parent: 'boss' })];
-    const told = world({ fleet, reads: { 'pr:7': conflicting() }, leadTold: { chief: true } });
-    const unreadable = world({ fleet, reads: { 'pr:7': conflicting() }, leadTold: { boss: 'throws' } });
-    const never = world({ fleet, reads: { 'pr:7': conflicting() }, leadTold: {} });
-
-    for (const each of [told, unreadable, never]) await each.look();
-
-    should(told.typed).eql([]);
-    should(told.leadAsked).eql(['boss', 'chief']);
-    should(told.types()).eql(['fleet.warden_ci_unconfirmed']);
-    should(told.stored().told).eql([`conflict|o/r#7|${SHA}`]);
-    should(unreadable.typed).eql([]);
-    should(never.typed).have.length(1);
-    should(never.leadAsked).eql(['boss', 'chief']);
-  });
-
-  it('should not tell the next lead an episode ANY lead above the stopped builder may hold', async () => {
-    const fleet = [
-      view('chief'),
-      view('boss', { parent: 'chief', status: 'stopped' }),
-      view('worker', { parent: 'boss', status: 'stopped' }),
-    ];
-    const held = world({ fleet, reads: { 'pr:7': conflicting() }, leadTold: { boss: true } });
-    const open = world({ fleet, reads: { 'pr:7': conflicting() }, leadTold: {} });
-
-    await held.look();
-    await open.look();
-
-    should(held.told).eql([]);
-    should(held.types()).eql(['fleet.warden_ci_unconfirmed']);
-    should(open.told).have.length(1);
-    should(open.told[0]?.sessionId).equal('worker');
-  });
-
-  it('should walk a line with a loop or a very long line only so far', async () => {
-    const loop = [view('a', { parent: 'b' }), view('b', { parent: 'a' }), view('worker', { parent: 'a' })];
-    const ids = Array.from({ length: 30 }, (_, i) => `l${i}`);
-    const long = [
-      ...ids.map((id, i) => view(id, i === ids.length - 1 ? {} : { parent: ids[i + 1] as string })),
-      view('worker', { parent: 'l0' }),
-    ];
-    const looping = world({ fleet: loop, reads: { 'pr:7': conflicting() }, leadTold: {} });
-    const tall = world({ fleet: long, reads: { 'pr:7': conflicting() }, leadTold: {} });
-
-    await looping.look();
-    await tall.look();
-
-    should(looping.leadAsked).eql(['a', 'b']);
-    should(tall.leadAsked).have.length(16);
+    should(first.typed).have.length(1);
+    should(builder.typed).eql([]);
+    should(ancestor.told).eql([]);
+    should(builder.stored().told?.at(-1)).equal(`conflict|o/r#7|${SHA}`);
   });
 });

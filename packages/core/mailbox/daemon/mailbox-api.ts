@@ -20,6 +20,8 @@ import { lapSince, type SendLaps, SLOW_SEND_MS, timeInto } from './send-timing.t
 import { type buildSendHalf, type UnwiredSend } from './send-half.ts';
 import { actRefusal, refusalCode, sendActRefusal } from './lib/send-refusals.ts';
 import { passiveState } from './lib/passive-lead.ts';
+import { EpisodeClaims } from './lib/episodes.ts';
+import { EPISODE_TOLD, EPISODE_UNAVAILABLE } from '../contract/index.ts';
 
 /** What the send half hands over, and the queue it and the routes read: everything the port and the routes need. */
 export interface MailboxParts {
@@ -40,6 +42,9 @@ const originOfCaller = (caller: MailboxCaller): LaunchOrigin =>
       ? { kind: 'agent', ferret: caller.ferret }
       : AGENT_ORIGIN;
 
+/** The send path's refusals that come before anything of a send is committed (the claim of an episode may be given back). */
+const PRE_COMMIT: ReadonlySet<string> = new Set(['invalid', 'not_found', 'refused', 'pending']);
+
 /** The send half of the Mailbox's port: every act on a message that is not the queue's own. */
 export function sendApi({
   kernel,
@@ -50,6 +55,26 @@ export function sendApi({
   const { prepared, sendActs, interruptOutcome, mayGo, deliverAttachments, submit, keptSend, records, lookFirst } =
     send;
   const { deliverer } = send;
+  const episodes = new EpisodeClaims({
+    state: kernel.state,
+    now: () => kernel.clock.now(),
+    nowMs: () => kernel.clock.nowMs(),
+  });
+  /**
+   * Whether the Mailbox holds no trace of a send: no ledger row that was not withdrawn (a withdrawn row typed nothing), and no
+   * queue entry that was not taken back. A read that fails is a trace.
+   */
+  const traceless = async (ferret: Parameters<MailboxApi['send']>[0], sendId: string): Promise<boolean> => {
+    try {
+      const [rows, queued] = await Promise.all([ledger.list(ferret), queue.list(ferret)]);
+      return (
+        !rows.some(row => row.sendId === sendId && row.fate !== 'withdrawn') &&
+        !queued.some(message => message.id === sendId && message.state !== 'cancelled')
+      );
+    } catch {
+      return false;
+    }
+  };
   return {
     send: async (ferret, caller, request) => {
       // LOG-ONLY: where a slow send's time went, in whole ms (see `send.timing` below). Nothing here changes what a send does.
@@ -59,6 +84,8 @@ export function sendApi({
       const timed = async <T>(step: string, run: () => Promise<T>): Promise<T> =>
         await timeInto(kernel.clock, laps, step, run);
       let counted: string | undefined;
+      /** The episode this send claimed, given back only on a proven refusal that left nothing (see `MailboxCaller`). */
+      let claimed: { readonly episode: string; readonly sendId: string } | undefined;
       try {
         const kept = await timed(
           'keptSendMs',
@@ -74,6 +101,16 @@ export function sendApi({
         );
         const sendId = request.sendId ?? String(kernel.ids.mint('send'));
         counted = sendId;
+        // ONE MESSAGE PER EPISODE: claimed BEFORE anything of the send is written, for any ferret it could ever go to.
+        const episode = caller.kind === 'warden' ? caller.episode : undefined;
+        if (episode !== undefined) {
+          const claim = await episodes.claim(episode, ferret, sendId);
+          if (claim === 'taken')
+            return err({ code: EPISODE_TOLD, message: 'the Mailbox already holds a message of this episode' });
+          if (claim === 'unavailable')
+            return err({ code: EPISODE_UNAVAILABLE, message: 'the episode could not be claimed: nothing was sent' });
+          claimed = { episode, sendId };
+        }
         return ok(
           await submit(ferret, {
             sendId,
@@ -100,6 +137,15 @@ export function sendApi({
           }),
         );
       } catch (error) {
+        // A claim is given back only when the send path itself refused before committing (never an uncertain answer or an
+        // unknown throw) AND nothing of the send is held: otherwise it may have been typed, or may yet be, and stays told.
+        if (
+          claimed !== undefined &&
+          error instanceof SessionSendError &&
+          PRE_COMMIT.has(error.failure) &&
+          (await traceless(ferret, claimed.sendId))
+        )
+          await episodes.release(claimed.episode, ferret, claimed.sendId);
         // An unconfirmed send names its id in the words: the refusal has no field for it, and a caller that let the id
         // be minted could not otherwise ask about, or avoid repeating, exactly that send.
         const unconfirmed =

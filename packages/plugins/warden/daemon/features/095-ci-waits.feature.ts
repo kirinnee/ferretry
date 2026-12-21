@@ -1,6 +1,6 @@
 import { milliseconds } from '@ferretry/std';
 import { StateMachineMembers } from '../adapters/index.ts';
-import { builderSender, ciRunsOf, episodeTold, openPulls } from '../ci-waits.ts';
+import { builderSender, ciRunsOf, openPulls } from '../ci-waits.ts';
 import { doneFresh } from '../done-check.ts';
 import { CI_WAITS_REF } from '../lib/ci-waits.ts';
 import { WardenCiWaits } from '../lib/ci-waits-service.ts';
@@ -23,7 +23,7 @@ function register({
   readonly late: Pick<WardenBindings, 'leadTeller'>;
 }) {
   // ── CI waits (piece 33): a check hung at twice its usual time, or a base broken, said to the lead (`ci-waits.ts`) ────
-  // Not a sweep step: its own tick, one look at a time, and a telling the teller records before it is delivered.
+  // Not a sweep step: its own tick, one look at a time. Every notice goes under its Mailbox episode: told once, to anyone, ever.
   const ciWaits = new WardenCiWaits({
     config: async () => {
       const config = await currentConfig();
@@ -32,14 +32,9 @@ function register({
     fresh: doneFresh({ rosterComplete: async () => (await ferrets.rosterComplete?.()) === true, fleet: fleetNow }),
     pulls: async () => (host.pulls?.() === undefined ? undefined : await openPulls(host.board())),
     ciRuns: ciRunsOf(() => host.pulls?.()),
-    lead: async request => await late.leadTeller.tell(request),
-    reopen: async (sessionId, causeKey) => await late.leadTeller.reopen(sessionId, 'ci_wait', causeKey),
-    // The ferret holding a conflicting pull request is typed to merge the base: never into a screen a person holds, never kept waiting.
+    lead: async request => await late.leadTeller.tellEpisode(request),
+    // The ferret holding a conflicting pull request is typed to merge the base: never into a screen a person holds.
     builder: builderSender(conversation, ladderHeld),
-    builderTold: episodeTold(conversation),
-    // Every lead above the builder is asked of Mailbox itself before an episode is told to anyone.
-    leadTold: async (lead, sendId) => await late.leadTeller.holds(lead, sendId),
-    end: async causeKey => await late.leadTeller.end('ci_wait', causeKey),
     memory: new StateMachineMembers(kernel.state, CI_WAITS_REF),
     journal: { record: (type, data) => kernel.log.info(type, data) },
   });

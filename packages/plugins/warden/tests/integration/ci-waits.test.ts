@@ -293,12 +293,12 @@ describe('a broken base', () => {
     should(await w.owner()).eql([]);
   });
 
-  it('should be dropped, and told to no one, when the base is green again by the time it would be delivered', async () => {
+  it('should be told in the look that read the base, and never again once the base is green: nothing waits to be delivered', async () => {
     const w = world({ answers, prs, baseGreenAfter: 1 });
 
     await w.pass(40 * 60);
 
-    should(await notices(w, 'boss')).eql([]);
+    should(await notices(w, 'boss')).have.length(1);
     should(await w.owner()).eql([]);
   });
 });
@@ -348,17 +348,17 @@ describe('a conflict that stops CI', () => {
     should(await mine(w, 'boss')).have.length(1);
   });
 
-  it('should drop the lead notice, and tell nobody, when the conflict is gone by the time it would be delivered', async () => {
+  it('should tell the lead in the look that read the conflict, and nothing more once it is gone', async () => {
     const w = world({ answers, ended: true, prCleanAfter: 1 });
 
     await w.pass(30 * 60);
 
     should(await mine(w, 'worker')).eql([]);
-    should(await mine(w, 'boss')).eql([]);
+    should(await mine(w, 'boss')).have.length(1);
     should(await w.owner()).eql([]);
   });
 
-  it('should tell the lead again when its first report was dropped at delivery by a read that did not answer', async () => {
+  it('should tell the lead once, across a restart, when a later read does not answer', async () => {
     const w = world({ answers, ended: true, prUnknownAt: 2 });
 
     await w.pass(30 * 60);
@@ -370,7 +370,7 @@ describe('a conflict that stops CI', () => {
     should(await w.owner()).eql([]);
   });
 
-  it('should not type a builder that resumed, nor call the report undelivered, when Mailbox holds the receipt the Warden lost', async () => {
+  it('should not type a builder that resumed when the Warden lost its write after the lead was told (r9)', async () => {
     const w = world({ answers, ended: true, loseReceiptWrite: true, prUnknownAt: 3 });
 
     await w.pass(3 * 60);
@@ -383,7 +383,7 @@ describe('a conflict that stops CI', () => {
     should(await w.owner()).eql([]);
   });
 
-  it('should send the next lead nothing, when the first lead holds the receipt the Warden lost and the next read does not answer', async () => {
+  it('should send the next lead nothing when the Warden lost its write after the first lead was told (r9, r10 #1)', async () => {
     const w = world({ answers, ended: true, loseReceiptWrite: true, chief: true, prUnknownAt: 3 });
 
     await w.pass(3 * 60);
@@ -422,7 +422,7 @@ describe('a conflict that stops CI', () => {
     should(await w.owner()).eql([]);
   });
 
-  it('should end the episode when the pull request leaves the board, and say nothing more of it', async () => {
+  it('should say nothing more of a pull request that left the board (r12 #2)', async () => {
     const w = world({ answers, ended: true });
 
     await w.pass(3 * 60);
