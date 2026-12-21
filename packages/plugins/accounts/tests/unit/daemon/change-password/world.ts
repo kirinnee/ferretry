@@ -60,6 +60,9 @@ export function world(
     change?: (values: BrowserChangeValues, url: string) => Promise<BrowserChangeAnswer>;
     verify?: (password: string | undefined) => Promise<BrowserVerifyAnswer>;
     cap?: boolean;
+    listThrows?: boolean;
+    noBrowsers?: boolean;
+    beginThrows?: boolean;
     now?: { ms: number };
   } = {},
 ): World {
@@ -86,8 +89,12 @@ export function world(
     },
     notifier: { tell: async (_ferret, _id, message) => void told.push(message) },
     accounts: {
-      listing: async () => over.list ?? listing(),
+      listing: async () => {
+        if (over.listThrows === true) throw new Error('unreadable');
+        return over.list ?? listing();
+      },
       beginPending: async (_id, host, value) => {
+        if (over.beginThrows === true) throw new Error('sealed store is closed');
         pending.push({ host, value });
         state.pending = value;
       },
@@ -105,24 +112,31 @@ export function world(
       username: async () => 'octo',
     },
     probe: over.probe ?? (async () => 'https://github.com/settings/password'),
-    browsers: () => ({
-      change: async ask => {
-        calls.change.push({ url: ask.url });
-        if (over.change !== undefined) return await over.change(ask.values, ask.url);
-        const current = await ask.values.current();
-        const next = await ask.values.next({ minLength: 12, maxLength: 20, classes: ['lower', 'upper', 'digit'] });
-        state.typed.push(`${current ?? ''}|${next ?? ''}`);
-        return { status: 'submitted' };
-      },
-      verify: async ask => {
-        calls.verify.push({ url: ask.url });
-        const password = await ask.password();
-        if (over.verify !== undefined) return await over.verify(password);
-        return password === state.pending
-          ? { status: 'verified' }
-          : { status: 'stopped', step: 'password', why: 'wrong', typed: true };
-      },
-    }),
+    browsers: () =>
+      over.noBrowsers === true
+        ? undefined
+        : {
+            change: async ask => {
+              calls.change.push({ url: ask.url });
+              if (over.change !== undefined) return await over.change(ask.values, ask.url);
+              const current = await ask.values.current();
+              const next = await ask.values.next({
+                minLength: 12,
+                maxLength: 20,
+                classes: ['lower', 'upper', 'digit'],
+              });
+              state.typed.push(`${current ?? ''}|${next ?? ''}`);
+              return { status: 'submitted' };
+            },
+            verify: async ask => {
+              calls.verify.push({ url: ask.url });
+              const password = await ask.password();
+              if (over.verify !== undefined) return await over.verify(password);
+              return password === state.pending
+                ? { status: 'verified' }
+                : { status: 'stopped', step: 'password', why: 'wrong', typed: true };
+            },
+          },
     profileOf: async () => 'work',
     stopped: async ask => {
       stops.push(ask);

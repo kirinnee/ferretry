@@ -1,7 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { meetsRules, parsePasswordRules } from '../../../../daemon/lib/generator.ts';
-import { changePasswordToolHandler } from '../../../../daemon/lib/change-password/tool.ts';
+import { changePasswordToolHandler, changePasswordWords } from '../../../../daemon/lib/change-password/tool.ts';
 import { account, everything, GITHUB, listing, OLD, settle, world } from './world.ts';
 
 describe('a ferret asks', () => {
@@ -337,5 +337,50 @@ describe('the tool', () => {
     });
     should(answer.isError).be.true();
     should(answer.text).containEql('[masked]');
+  });
+});
+
+describe('what the service does when something under it breaks', () => {
+  it("should stop a ferret's ask, saying so, when the account list cannot be read", async () => {
+    const w = world({ listThrows: true });
+    const answer = await w.service.ask('ferret-1', 'GitHub work');
+    should(answer.status).equal('stopped');
+    should(w.service.cards()).have.length(0);
+  });
+
+  it("should stop the owner's own ask the same way", async () => {
+    const w = world({ listThrows: true });
+    should((await w.service.start('ferret-1', 'GitHub work')).status).equal('stopped');
+  });
+
+  it('should stop with its words when no browser can change a password, typing nothing', async () => {
+    const w = world({ noBrowsers: true });
+    await w.service.start('ferret-1', 'GitHub work');
+    await settle(() => w.audited.length > 0);
+    should(w.state.promoted).equal(0);
+    should(w.state.typed).eql([]);
+  });
+
+  it('should type no new password when it cannot be sealed, and promote nothing', async () => {
+    const w = world({ beginThrows: true });
+    await w.service.start('ferret-1', 'GitHub work');
+    await settle(() => w.audited.length > 0);
+    should(w.state.promoted).equal(0);
+    should(w.pending).eql([]);
+    should(w.state.typed).eql([`${OLD}|`]);
+  });
+});
+
+describe('the words a ferret reads', () => {
+  it('should say each outcome, none of them holding a value', () => {
+    const account = { id: GITHUB, label: 'GitHub work' };
+    should(changePasswordWords({ status: 'started', account, host: 'github.com' })).match(
+      /Started for GitHub work on github.com/u,
+    );
+    should(changePasswordWords({ status: 'changed', account, host: 'github.com' })).match(
+      /fresh sign-in with it worked/u,
+    );
+    should(changePasswordWords({ status: 'stopped', why: 'No.' })).equal('Stopped: No.');
+    should(changePasswordWords({ status: 'waiting', request: 'A7' })).match(/request A7/u);
   });
 });

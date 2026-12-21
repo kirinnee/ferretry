@@ -53,3 +53,10 @@ describe('the site change page', () => {
     should(calls).eql([]);
   });
 });
+
+describe('a redirect that is not an address', () => {
+  it('should treat an unreadable Location as not found', async () => {
+    const bad = site({ '/.well-known/change-password': { status: 302, location: 'https://[' } });
+    should(await bad('github.com')).be.undefined();
+  });
+});

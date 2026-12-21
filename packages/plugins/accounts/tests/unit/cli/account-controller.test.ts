@@ -494,3 +494,19 @@ describe('AccountController change password (W4-1b)', () => {
     should(declined.gateway.calls).eql([]);
   });
 });
+
+describe('AccountController change password, the other answers (W4-1b)', () => {
+  it('should say a request is waiting for the owner, naming it', async () => {
+    const r = rig();
+    r.gateway.changePassword = (async () => ({ status: 'waiting', request: 'A7' })) as never;
+    await r.controller.changePassword('GITHUB_WORK', { ferret: 'lizzette', yes: true });
+    should(r.said).eql(['Waiting: request A7 is open.']);
+  });
+
+  it('should keep the pending password when the forget is declined', async () => {
+    const r = rig({ typed: ['no'] });
+    await r.controller.discardPending('GITHUB_WORK', {});
+    should(r.said).eql(['Kept the pending password of GITHUB_WORK.']);
+    should(r.gateway.calls).eql([]);
+  });
+});

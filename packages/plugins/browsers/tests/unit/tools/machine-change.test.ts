@@ -389,3 +389,13 @@ describe('the page seam (changePageOf)', () => {
     ).equal('refused');
   });
 });
+
+describe('a window that breaks under the machine', () => {
+  it("should stop with the machine's own words, closing nothing it did not open", async () => {
+    const w = site([[FORM]]);
+    const broken: MachineChangePorts = { ...w.ports, open: async () => Promise.reject(new Error('no browser')) };
+    const answer = await machineChange(broken, ask(values()));
+    should(answer.status).equal('stopped');
+    should(w.typed).eql([]);
+  });
+});
