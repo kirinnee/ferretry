@@ -42,6 +42,7 @@ import { joinOutbox, joinQueue, queueActions } from '../queue/send-queue.ts';
 import { useSendView } from '../queue/use-send-view.ts';
 import { pendingQuestionOf, type PendingQuestion } from '../questions/question-form.tsx';
 import { logSearchOf, type ChatSearchPort } from '../search/chat-search.tsx';
+import { browserChatRefreshEnvironment } from './browser-refresh-environment.ts';
 import { chatReadApi, readQuestion } from './chat-reads.ts';
 import { ChatTurnContext } from './chat-turn-context.ts';
 import { useLiveFerretStream } from './live-ferret-stream.ts';
@@ -51,7 +52,6 @@ import { readSendAnchors, writeSendAnchors } from './send-anchors.ts';
 import { type ChatSession, unreadChatSession } from './chat-session.ts';
 import {
   type ChatRefreshControl,
-  type ChatRefreshEnvironment,
   type HeldPaint,
   queueWatcher,
   sendCanceller,
@@ -67,21 +67,6 @@ import type { SendDismiss, SendExpand } from './settled-send-note.tsx';
 import type { TranscriptEntry } from './transcript-entries.ts';
 import type { TranscriptHistoryStatus } from './transcript-history.ts';
 import type { TranscriptHistoryControl } from './transcript-history-row.tsx';
-
-/** The browser's clock, timers and visibility, for the refresh (today's `browserWorkspaceRefreshEnvironment`). */
-const browserChatRefreshEnvironment: ChatRefreshEnvironment = {
-  visible: () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
-  setInterval: (callback, milliseconds) => globalThis.setInterval(callback, milliseconds),
-  clearInterval: handle => globalThis.clearInterval(handle as ReturnType<typeof globalThis.setInterval>),
-  onVisibility: callback => {
-    if (typeof document === 'undefined') return () => undefined;
-    document.addEventListener('visibilitychange', callback);
-    return () => document.removeEventListener('visibilitychange', callback);
-  },
-  now: () => Date.now(),
-  setTimeout: (callback, milliseconds) => globalThis.setTimeout(callback, milliseconds),
-  clearTimeout: handle => globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>),
-};
 
 type ChatState = 'opening' | 'connected' | 'failed';
 

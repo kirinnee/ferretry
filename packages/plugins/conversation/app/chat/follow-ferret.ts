@@ -1,0 +1,133 @@
+/**
+ * ONE FERRET'S CHAT, FOLLOWED WITH NO PAGE (`conversation.follow-ferret`): the same reads and live stream the chat screen
+ * keeps itself fresh with, reduced to what `conversation.above-composer` is handed (rows, turn, what the ferret waits on).
+ * Voice mode is the caller: a call goes on while the owner is on another page, and its replies are still read from here.
+ *
+ * Nothing is heard until the transcript has been read once: a reader takes its first look as history, so an empty first
+ * look would make the whole conversation new. Sends and the queue are not read (the send ledger's words are not offered
+ * to a follower), and nothing is sent or marked for the ferret.
+ */
+import { createLiveActivityHub, isCarrierOutage, TERMINAL_STATUSES } from '@ferretry/app';
+import { type FerretLiveActivity, FerretsChanged } from '@ferretry/core-ferrets/contract';
+import type { PluginClient } from '@ferretry/kernel/manifest';
+import {
+  type ConversationAboveComposerProps,
+  MessageSent,
+  QuestionAnswered,
+  QuestionAsked,
+} from '../../contract/index.ts';
+import { pendingQuestionOf, type PendingQuestion } from '../questions/question-form.tsx';
+import { aboveComposerProps } from './above-composer-props.ts';
+import { browserChatRefreshEnvironment } from './browser-refresh-environment.ts';
+import { chatReadApi, readQuestion } from './chat-reads.ts';
+import { type ChatRefreshEnvironment, startChatRefresh } from './chat-refresh.ts';
+import type { ChatSession } from './chat-session.ts';
+import { drawConversation, emptyDrawMemory } from './conversation-draw.ts';
+import { openLiveFerretStream } from './live-ferret-stream.ts';
+import type { HeldDraft } from './reply-draft.ts';
+import type { TranscriptEntry } from './transcript-entries.ts';
+
+/** The poll under the live stream: the stream's nudges bring the reads at once, so this only covers a missed one. */
+export const FOLLOW_POLL_MS = 10_000;
+
+export function followFerret(
+  client: PluginClient,
+  ferretId: string,
+  listener: (chat: ConversationAboveComposerProps) => void,
+  environment: ChatRefreshEnvironment = browserChatRefreshEnvironment,
+): () => void {
+  let stopped = false;
+  let session: ChatSession | null = null;
+  let entries: readonly TranscriptEntry[] | null = null;
+  let draft: HeldDraft | null = null;
+  let failed = false;
+  let question: PendingQuestion | null = null;
+  let questionStatus: string | undefined;
+  let memory = emptyDrawMemory();
+
+  const publish = (): void => {
+    if (stopped || session === null || entries === null) return;
+    const drawn = drawConversation(entries, [], draft, memory, Date.now());
+    memory = drawn.memory;
+    const ended = TERMINAL_STATUSES.has(session.state.status);
+    listener(
+      aboveComposerProps({
+        session,
+        entries: drawn.entries,
+        sends: [],
+        question: ended ? null : question,
+        ended,
+        live: !failed,
+      }),
+    );
+  };
+
+  /** The question is its own read, made when the ferret's status moves (as the chat screen does). */
+  const readAsked = (): void => {
+    void readQuestion(client, ferretId).then(
+      asked => {
+        question = asked === null ? null : pendingQuestionOf(asked);
+        publish();
+      },
+      () => {
+        // The last answer stays; the next change of status or question wake-up reads again.
+        questionStatus = undefined;
+      },
+    );
+  };
+
+  const api = chatReadApi(client);
+  const control = startChatRefresh({
+    api: { get: api.get, logPage: api.logPage },
+    ferretId,
+    environment,
+    intervalMs: FOLLOW_POLL_MS,
+    quiet: isCarrierOutage,
+    onTranscript: rows => {
+      entries = rows;
+      publish();
+    },
+    onSession: next => {
+      session = next;
+      if (next.state.status !== questionStatus) {
+        questionStatus = next.state.status;
+        readAsked();
+      }
+      publish();
+    },
+    onError: error => {
+      failed = error !== null;
+      publish();
+    },
+  });
+
+  const closeStream = openLiveFerretStream(client, ferretId, createLiveActivityHub<FerretLiveActivity>(), {
+    transcript: () => control.nudge(),
+    draft: next => {
+      draft = next;
+      publish();
+    },
+  });
+
+  const mine = (payload: { readonly ferret: string }): void => {
+    if (payload.ferret === ferretId) control.nudge();
+  };
+  const asked = (payload: { readonly ferret: string }): void => {
+    if (payload.ferret !== ferretId) return;
+    readAsked();
+    control.nudge();
+  };
+  const cancels = [
+    client.subscribe(MessageSent, mine),
+    client.subscribe(FerretsChanged, mine),
+    client.subscribe(QuestionAsked, asked),
+    client.subscribe(QuestionAnswered, asked),
+  ];
+
+  return () => {
+    stopped = true;
+    control.stop();
+    closeStream();
+    for (const cancel of cancels) cancel();
+  };
+}
