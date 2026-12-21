@@ -4,6 +4,7 @@ import {
   DONE_ASK_MESSAGE,
   DONE_IDLE_MS,
   DONE_PR_READ_MS,
+  DONE_REPORT_MS,
   DONE_REPLY_MS,
   DONE_STOP_ATTEMPTS,
   buildLeadReport,
@@ -16,6 +17,7 @@ import {
   idleLongEnough,
   leadMessage,
   leadOwnerNotice,
+  reportedLastTurn,
   type DoneEpisode,
   type DoneFerret,
   type DoneMay,
@@ -59,13 +61,20 @@ const ferret = (overrides: Partial<DoneFerret> = {}): DoneFerret => ({
 const HEAD = 'a'.repeat(40);
 const MOVED = 'b'.repeat(40);
 
-/** A builder whose one PR is open, ready and green at HEAD (read a minute ago), its checkout on HEAD, pushed; its task in Review. */
+const LIVE_PULL = { number: 12, state: 'open', headSha: HEAD, ci: 'passing' } as const;
+
+/**
+ * A builder whose one PR is open and ready (Board read it a minute ago), GitHub says now it is open and green at HEAD, its
+ * checkout on HEAD, pushed, its task in Review, and it reported to its lead two minutes before its turn ended.
+ */
 const waiting = (overrides: Partial<DoneFerret> = {}, pr: Partial<DoneTask['prs'][number]> = {}): DoneFerret =>
   ferret({
     work: 'pushed',
     workHead: HEAD,
+    pull: LIVE_PULL,
+    reportedAtMs: Date.parse(IDLE_SINCE) - 2 * 60_000,
     task: task({
-      prs: [{ number: 12, state: 'open', draft: false, checkedHead: HEAD, polledAtMs: NOW - 60_000, ...pr }],
+      prs: [{ number: 12, state: 'open', draft: false, polledAtMs: NOW - 60_000, ...pr }],
     }),
     ...overrides,
   });
@@ -73,6 +82,8 @@ const waiting = (overrides: Partial<DoneFerret> = {}, pr: Partial<DoneTask['prs'
 const reviewer = (overrides: Partial<DoneFerret> = {}): DoneFerret =>
   ferret({
     reviewer: true,
+    // Its verdict, delivered to its lead two minutes before its turn ended.
+    reportedAtMs: Date.parse(IDLE_SINCE) - 2 * 60_000,
     task: task({ id: 'F2', prs: [{ number: 13, state: 'open' }], docLinked: true }),
     ...overrides,
   });
@@ -137,6 +148,23 @@ describe('doneVerdict: the task evidence', () => {
       should(doneVerdict(reviewer({ work }), NOW)).have.property('suspect');
   });
 
+  it('should refuse a reviewer that reported nothing to its lead in its last turn: a document alone shows no finished review', () => {
+    // Arrange
+    const idle = Date.parse(IDLE_SINCE);
+
+    // Assert
+    for (const reportedAtMs of [undefined, idle - DONE_REPORT_MS - 1, idle + 61_000])
+      should(doneVerdict(reviewer({ reportedAtMs }), NOW)).have.property('refuse');
+    for (const reportedAtMs of [idle - DONE_REPORT_MS, idle - 1, idle + 60_000])
+      should(doneVerdict(reviewer({ reportedAtMs }), NOW)).have.property('suspect');
+  });
+
+  it('should say a report counts only against a known idle turn', () => {
+    // Assert
+    should(reportedLastTurn({ idleSince: undefined, reportedAtMs: NOW })).be.false();
+    should(reportedLastTurn({ idleSince: IDLE_SINCE, reportedAtMs: undefined })).be.false();
+  });
+
   it('should refuse a reviewer whose PR is unknown, closed or merged, absent, or one of several that is not open', () => {
     // Assert
     const withPrs = (prs: DoneTask['prs']) => reviewer({ task: task({ id: 'F2', docLinked: true, prs }) });
@@ -170,7 +198,7 @@ describe('doneVerdict: the task evidence', () => {
     should(doneVerdict(waiting({}, { polledAtMs: NOW - DONE_PR_READ_MS }), NOW)).have.property('suspect');
   });
 
-  const readyPr = { number: 12, state: 'open', draft: false, checkedHead: HEAD, polledAtMs: NOW - 60_000 } as const;
+  const readyPr = { number: 12, state: 'open', draft: false, polledAtMs: NOW - 60_000 } as const;
   const refused: readonly (readonly [string, DoneFerret])[] = [
     ['a ready PR with a checkout that has nothing of its own', waiting({ work: 'none', workHead: undefined })],
     [
@@ -179,14 +207,21 @@ describe('doneVerdict: the task evidence', () => {
     ],
     ['a ready PR whose checkout is on another commit than the checks passed at', waiting({ workHead: MOVED })],
     ['a ready PR whose checkout names no commit', waiting({ workHead: undefined })],
+    ['a ready PR GitHub was not asked about, or did not answer for', waiting({ pull: undefined })],
+    ['a ready PR whose head moved on GitHub since the checkout', waiting({ pull: { ...LIVE_PULL, headSha: MOVED } })],
+    ['a PR GitHub says is another PR', waiting({ pull: { ...LIVE_PULL, number: 13 } })],
+    ['a PR GitHub says is closed', waiting({ pull: { ...LIVE_PULL, state: 'closed' } })],
+    ['a PR GitHub says is merged', waiting({ pull: { ...LIVE_PULL, state: 'merged' } })],
+    ['a PR whose checks GitHub does not say pass', waiting({ pull: { ...LIVE_PULL, ci: 'running' } })],
+    ['a PR whose checks GitHub did not name', waiting({ pull: { ...LIVE_PULL, ci: undefined } })],
+    ['a builder that reported nothing to its lead in its last turn', waiting({ reportedAtMs: undefined })],
     [
-      'a ready PR with no head the checks passed at, whatever the checkout names',
-      waiting({ workHead: undefined }, { checkedHead: undefined }),
+      'a builder whose last report was sent before its last turn',
+      waiting({ reportedAtMs: Date.parse(IDLE_SINCE) - DONE_REPORT_MS - 1 }),
     ],
     ['a checkout that names the head but is not proved pushed', waiting({ work: 'unproven' })],
     ['a draft PR', waiting({}, { draft: true })],
     ['a PR whose draft state is not known', waiting({}, { draft: undefined })],
-    ['a PR whose checks pass at no head commit Board could name', waiting({}, { checkedHead: undefined })],
     ['a PR Board never read', waiting({}, { polledAtMs: undefined })],
     ['a PR Board read too long ago', waiting({}, { polledAtMs: NOW - DONE_PR_READ_MS - 1 })],
     ['a ready PR on a task that is not in Review', waiting({ task: task({ category: 'active', prs: [readyPr] }) })],
@@ -338,7 +373,9 @@ describe('decideDone: no episode', () => {
 
     // Assert
     should(decideDone(waiting(), asked, NOW, MAY)).containDeep({ do: 'stop' });
-    should(decideDone(waiting({ workHead: MOVED }, { checkedHead: MOVED }), asked, NOW, MAY)).eql({ do: 'none' });
+    should(decideDone(waiting({ workHead: MOVED, pull: { ...LIVE_PULL, headSha: MOVED } }), asked, NOW, MAY)).eql({
+      do: 'none',
+    });
     should(decideDone(waiting({ work: 'unproven', workHead: undefined }), asked, NOW, MAY)).eql({ do: 'none' });
   });
 

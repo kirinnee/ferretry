@@ -1,7 +1,10 @@
+import { join } from 'node:path';
 import type { FerretId, FerretPrompt, FerretsApi, WorktreeLiveState } from '@ferretry/core-ferrets/contract';
 import { applyEvent, NO_FACTS } from '@ferretry/plugin-board/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { DoneCheckPorts, DoneFerret, DoneTask, WardenFocusTask, WardenSessionView } from './lib/index.ts';
+import { reportedLastTurn } from './lib/done-check.ts';
 import { instantMs } from './lib/time.ts';
 import { isTerminalStatus } from './lib/types.ts';
 import { readSends } from './stuck-ports.ts';
@@ -17,6 +20,8 @@ export interface DoneFactsDeps {
   focusTask(sessionId: string): Promise<WardenFocusTask | undefined>;
   /** Why a person's hands are on it, or `undefined` (the stuck ladder's own check: a check that cannot be made answers a reason). */
   held(sessionId: string): Promise<string | undefined>;
+  /** Pulls, when it is on: GitHub's own answer for a PR's branch, asked afresh. Off: no waiting builder is ever stopped. */
+  readonly pulls?: () => Pick<PullsApi, 'branchPulls'> | undefined;
 }
 
 /**
@@ -55,8 +60,9 @@ export async function workOf(
     if (managedWorktrees === undefined) return unproven;
     const folder = (await deps.ferrets.workFolder(id))?.folder;
     if (folder === undefined) return unproven;
+    // The ferret may stand BELOW its checkout's root (the fork keeps where it was taken from): Ferrets matches it the same way.
     const owned = (await managedWorktrees.call(deps.ferrets)).filter(
-      row => row.path === folder && row.removedAt === undefined,
+      row => (row.path === folder || join(row.path, row.relativeCwd) === folder) && row.removedAt === undefined,
     );
     const [own] = owned;
     if (own === undefined) return { work: 'none' };
@@ -100,6 +106,53 @@ export async function composerEmptyOf(deps: Pick<DoneFactsDeps, 'ferrets'>, id: 
   }
 }
 
+/**
+ * When the ferret last sent its lead a message Mailbox delivered (ms): read from the LEAD's own ledger (a send names its sender
+ * session), whole. A ferret with no lead, a ledger that cannot be read in full, or none sent is `undefined`.
+ */
+export async function reportedAtOf(
+  conversation: DoneFactsDeps['conversation'],
+  id: string,
+  lead: string | undefined,
+): Promise<number | undefined> {
+  if (lead === undefined) return undefined;
+  try {
+    const sends = await readSends(conversation as ConversationApi, lead as FerretId, true);
+    const times = sends
+      .filter(send => send.from === id && send.senderKind === 'agent' && send.fate === 'delivered')
+      .map(send => instantMs(send.acceptedAt))
+      .filter((at): at is number => at !== undefined);
+    return times.length === 0 ? undefined : Math.max(...times);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Its one open PR as GitHub says it right now, asked of Pulls for the PR's own branch (Pulls reads through its one client, with
+ * its budget): the latest PR of that branch must be this very PR. A task with other than one open PR, a missing project,
+ * repository or branch, Pulls off, a refusal, `unknown`, `none` or another PR is `undefined`: unknown is never "open and green".
+ */
+export async function pullOf(pulls: DoneFactsDeps['pulls'], task: DoneTask): Promise<DoneFerret['pull']> {
+  const open = task.prs.filter(pr => pr.state === 'open');
+  const [pr] = open;
+  if (open.length !== 1 || pr === undefined || task.projectId === undefined) return undefined;
+  const [owner, name, ...rest] = (pr.repo ?? '').split('/');
+  if (owner === undefined || owner === '' || name === undefined || name === '' || rest.length > 0) return undefined;
+  if (pr.branch === undefined) return undefined;
+  try {
+    const api = pulls?.();
+    if (api === undefined) return undefined;
+    const answers = await api.branchPulls(task.projectId, { owner, name }, [pr.branch]);
+    const [answer] = answers;
+    if (answers.length !== 1 || answer?.outcome !== 'pull' || answer.branch !== pr.branch) return undefined;
+    const { pull } = answer;
+    return { number: pull.number, state: pull.state, headSha: pull.headSha, ci: pull.ci };
+  } catch {
+    return undefined;
+  }
+}
+
 /** Live ferrets started under `id`, however deep (a loop in the records ends the walk). */
 export function liveHelpersOf(id: string, fleet: readonly WardenSessionView[]): number {
   const seen = new Set<string>([id]);
@@ -137,10 +190,12 @@ export function doneTaskOf(focus: WardenFocusTask): DoneTask {
       state: pr.state,
       mergedAtMs: instantMs(pr.mergedAt ?? undefined),
       draft: pr.draft,
-      checkedHead: pr.checks === 'passing' ? pr.checksRevision : undefined,
+      repo: pr.repo,
+      branch: pr.headRefName,
       polledAtMs: instantMs(pr.polledAt ?? undefined),
     })),
     sentBackAtMs: sentBack,
+    projectId: task.projectId,
     docLinked: task.links.docs.length > 0,
     complete: category !== undefined && opensAtCreation,
   };
@@ -225,12 +280,19 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
     if (found === undefined || asked === undefined || handle === undefined) return undefined;
     const idleSince =
       found.state === 'idle' && session.state.turnState === 'your-turn' ? idleSinceOf(asked) : undefined;
-    const [pending, held, focus, where] = await Promise.all([
+    const [pending, held, focus, where, reportedAtMs] = await Promise.all([
       pendingOf(deps.conversation, id as FerretId),
       deps.held(id).catch(() => 'whether a person holds it could not be read'),
       deps.focusTask(id).catch(() => undefined),
       workOf(deps, id as FerretId),
+      reportedAtOf(deps.conversation, id, session.config.parent),
     ]);
+    const task = focus === undefined ? undefined : doneTaskOf(focus);
+    // Asked of GitHub only for a builder that is otherwise a candidate: idle, and it reported in its last turn.
+    const pull =
+      task === undefined || found.purpose === 'review' || !reportedLastTurn({ idleSince, reportedAtMs })
+        ? undefined
+        : await pullOf(deps.pulls, task);
     return {
       sessionId: id,
       name: session.config.teammate ?? id,
@@ -244,11 +306,13 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
       ...(found.working === undefined ? {} : { workingUntil: found.working.until }),
       finished: found.finishedAt !== undefined,
       ...where,
+      reportedAtMs,
       ...(idleSince === undefined ? {} : { idleSince }),
       liveHelpers: liveHelpersOf(id, fleet),
       pending,
       held,
-      task: focus === undefined ? undefined : doneTaskOf(focus),
+      ...(pull === undefined ? {} : { pull }),
+      task,
     };
   };
 }

@@ -25,13 +25,20 @@ const CREATED = { seq: 1, type: 'created', laneId: 'review', at: '2026-12-19T10:
 
 interface Options {
   readonly pr?: 'merged' | 'open' | 'none' | 'ready';
-  /** With a ready PR: its checkout is on another commit than the checks passed at, or Board stopped reading the PR. */
-  readonly drift?: 'checkout-moved' | 'stale-read';
+  /**
+   * With a ready PR: its checkout is on another commit than GitHub's head, Board stopped reading the PR, somebody else
+   * advanced the PR on GitHub (Board's snapshot and the checkout still at the old head), or GitHub cannot be asked / says its checks fail.
+   */
+  readonly drift?: 'checkout-moved' | 'stale-read' | 'github-moved' | 'github-down' | 'github-red';
   readonly reviewer?: boolean;
   /** What its composer holds: nothing (the default), or words somebody typed and did not send. */
   readonly composer?: 'empty' | 'typed';
   /** Its own managed checkout: clean and level with its upstream, or a commit ahead. */
   readonly work?: 'clean' | 'ahead';
+  /** The ferret stands in a subfolder of its checkout (the fork was taken from there), not at its root. */
+  readonly nested?: boolean;
+  /** A reviewer's verdict, delivered to its lead before its turn ended: sent (default) or never sent. */
+  readonly report?: 'sent' | 'none';
   readonly mode?: 'auto' | 'interactive';
   readonly held?: boolean;
   readonly helper?: boolean;
@@ -52,6 +59,7 @@ function world(options: Options = {}) {
     state: 'idle' as const,
     stateAt: stateAt as never,
     parent: ferretId('boss'),
+    ...(options.nested === true ? { folder: '/work/project/packages/app' } : {}),
     ...(options.reviewer === true ? { purpose: 'review' as const } : {}),
     ...(options.working === undefined ? {} : { working: options.working as never }),
   });
@@ -87,7 +95,7 @@ function world(options: Options = {}) {
         branch: 'work',
         repositoryRoot: '/repo',
         commonDirectory: '/repo/.git',
-        relativeCwd: '',
+        relativeCwd: options.nested === true ? 'packages/app' : '',
         createdAt: START,
         initialHead: 'c'.repeat(40),
         branchPreexisted: false,
@@ -131,6 +139,35 @@ function world(options: Options = {}) {
   if (options.helper === true)
     ferrets.add({ id: ferretId('h1'), mode: 'auto', state: 'working', parent: ferretId('f1') });
   const conversation = fakeConversation({ now: () => new Date(fake.clock.nowMs()).toISOString() as never });
+  if (options.report !== 'none') {
+    // Mailbox's ledger of the lead holds the reviewer's own message to it (the fake records no sender, so it is added here).
+    const sends = conversation.sends.bind(conversation);
+    Object.assign(conversation, {
+      sends: async (ferret: string, cursor?: string) => {
+        const listed = await sends(ferret as never, cursor as never);
+        return ferret === 'boss'
+          ? {
+              ...listed,
+              sends: [
+                ...listed.sends,
+                {
+                  v: 1,
+                  sendId: 'verdict',
+                  from: 'f1',
+                  senderKind: 'agent',
+                  fate: 'delivered',
+                  acceptedAt: '2026-12-20T19:48:00.000Z',
+                  acceptedTurn: 0,
+                  path: 'direct',
+                  message: '4060: ready',
+                  attachmentIds: [],
+                },
+              ],
+            }
+          : listed;
+      },
+    });
+  }
   const passive = { answer: 'absent' as 'absent' | 'read' | 'unread' };
   Object.assign(conversation, { passiveRead: async () => passive.answer });
   /** Board's links as it would read them NOW: a ready PR is read again every few minutes unless the watcher stopped. */
@@ -145,6 +182,8 @@ function world(options: Options = {}) {
                 draft: false,
                 checks: 'passing',
                 checksRevision: 'b'.repeat(40),
+                repo: 'org/repo',
+                headRefName: 'work/x',
                 polledAt:
                   options.drift === 'stale-read'
                     ? new Date(Date.parse(START) - 20 * 60_000).toISOString()
@@ -173,6 +212,7 @@ function world(options: Options = {}) {
     focusOf: async () => ({
       card: {
         id: 'F11',
+        projectId: 'proj-1',
         laneId: options.sentBack === true ? 'plan' : 'review',
         history,
         links: { prs: prsNow(), docs: options.reviewer === true ? ['https://example.test/review.md'] : [] },
@@ -198,6 +238,26 @@ function world(options: Options = {}) {
       asks,
       usage: () => undefined,
       board: () => board as never,
+      // GitHub as Pulls reads it now: the PR is open at the head the checkout is on, unless the case says otherwise.
+      pulls: () =>
+        options.drift === 'github-down'
+          ? undefined
+          : {
+              branchPulls: async () => [
+                {
+                  branch: 'work/x',
+                  outcome: 'pull' as const,
+                  pull: {
+                    number: 77,
+                    state: 'open' as const,
+                    createdAt: START,
+                    headSha: (options.drift === 'github-moved' ? 'e' : 'b').repeat(40),
+                    ci: options.drift === 'github-red' ? ('failing' as const) : ('passing' as const),
+                    url: 'https://github.com/org/repo/pull/77',
+                  },
+                },
+              ],
+            },
       runtimes: () => fakeRuntimes(),
       terminals: () => fakeTerminals([], {}),
       monotonicMs: () => fake.kernel.clock.nowMs(),
@@ -236,7 +296,11 @@ function world(options: Options = {}) {
         turnState: 'your-turn',
         turnStateAt: new Date(fake.clock.nowMs() - 60_000).toISOString(),
       }),
-    typedTo: async (ferret: string) => (await conversation.sends(ferretId(ferret))).sends.map(send => send.message),
+    // What the Warden typed: the reviewer's own verdict (put in the lead's ledger above) is not its words.
+    typedTo: async (ferret: string) =>
+      (await conversation.sends(ferretId(ferret))).sends
+        .filter(send => send.sendId !== 'verdict')
+        .map(send => send.message),
     state: async () => {
       const read = await fake.kernel.state.read(WARDEN_STATE);
       return (read as { value?: Record<string, unknown> }).value ?? {};
@@ -356,6 +420,10 @@ describe('a builder that waits for its merge', () => {
     ['no checkout of its own to prove pushed', {}],
     ['its checkout on another commit than the checks passed at', { work: 'clean', drift: 'checkout-moved' }],
     ['Board no longer reading its PR', { work: 'clean', drift: 'stale-read' }],
+    ['somebody else advancing the PR on GitHub', { work: 'clean', drift: 'github-moved' }],
+    ['GitHub that cannot be asked', { work: 'clean', drift: 'github-down' }],
+    ['GitHub saying its checks fail', { work: 'clean', drift: 'github-red' }],
+    ['no report to its lead: it may be finishing a test', { work: 'clean', report: 'none' }],
     ['words typed in its composer and not sent', { work: 'clean', composer: 'typed' }],
     ['a held screen', { work: 'clean', held: true }],
   ];
@@ -409,7 +477,21 @@ describe('a reviewer that never stops', () => {
     should(w.ferrets.stops).have.length(1);
   });
 
+  it('should be stopped from a subfolder of its checkout, because the live Git read still covers it', async () => {
+    // Arrange
+    const w = world({ reviewer: true, pr: 'open', work: 'clean', nested: true });
+    await w.attach();
+
+    // Act
+    await w.pass(60 * 60);
+
+    // Assert
+    should(w.ferrets.stops).have.length(1);
+  });
+
   const left: readonly (readonly [string, Parameters<typeof world>[0]])[] = [
+    ['a checkout with a commit not pushed, the ferret standing in a subfolder of it', { work: 'ahead', nested: true }],
+    ['no report sent to its lead: nothing shows its review is in', { report: 'none' }],
     ['no PR to review', { pr: 'none' }],
     ['a PR that is already merged', { pr: 'merged' }],
     ['a checkout with a commit not pushed', { work: 'ahead' }],

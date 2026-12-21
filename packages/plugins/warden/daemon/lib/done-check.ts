@@ -18,20 +18,25 @@
  * spent; a PR that is open, of unknown state or closed unmerged (a cached closed state cannot be proved still current)
  * refuses; a task whose lane or history cannot be read in full refuses.
  *
- * A BUILDER that waits for its merge (case 2, "Done, waiting for merge") takes the same ask-once, ten-minute path: its one open PR
- * is not a draft, its checks pass at the head commit Board read (recently), its checkout is on that very commit with nothing
- * unpushed (read live), and its task is in Review. The head is part of the episode's key. GAPS (declared): "ready" is a
- * non-draft PR with passing checks (no review state); the PR's head is Board's cached reading, not a fresh call to GitHub, and
- * is cross-checked against the checkout's own HEAD.
+ * A BUILDER that waits for its merge (case 2, "Done, waiting for merge") takes the same ask-once, ten-minute path, once it has
+ * REPORTED to its lead (the same evidence as a reviewer's verdict: silence shows nothing finished, whatever it may still be
+ * testing), and: its one open PR is not a draft, GitHub says NOW (a fresh read through Pulls, made again at the stop) that the PR is
+ * open with passing checks at its head, its checkout is on that very commit with nothing unpushed (read live), and its task is in
+ * Review. The head GitHub names is part of the episode's key, so a push by anybody after the question is another fact. GAPS
+ * (declared): "ready" is a non-draft PR with passing checks (no review state); whether the PR is a draft is Board's last reading
+ * (at most 15 minutes old), because Pulls' branch read does not carry it; a test started after the report is not seen.
  *
  * A REVIEWER (case 6) is finished when its task is in Review with a document linked AND the PR it reviews is still open (an
  * unknown, closed or merged PR, or none, refuses) AND its own checkout, when it has one, is clean with nothing ahead of its
  * upstream (read live; unknown refuses). It then takes the same ask-once, ten-minute path. A reviewer that ran `signal done` is
  * not this check's: Ferrets' own `signal done` already stops its pane.
  *
- * GAP (declared): Board records WHO linked a document and WHEN only as events in a history WINDOW, and it names no review
- * result, so "a document linked" may be one the lead linked; the ask-once path (any activity after the question is a reply)
- * is what keeps such a reviewer safe.
+ * It is a suspect only once it has REPORTED: Mailbox delivered a message from it to its lead within {@link DONE_REPORT_MS} before
+ * its idle turn began (its verdict). An idle reviewer with an external test still pending, no declared wait and no reply has
+ * shown nothing finished, so a document alone (which may be the lead's own link) is not enough: it is left alone. GAP
+ * (declared): the report's words are not read, so a progress message to the lead in that window also counts, and a test
+ * started after a report within the window is not seen; both leave the ask-once path (any activity after the question is a
+ * reply) as the last guard.
  *
  * ═══ WHEN IT DOES NOTHING (every one is a test) ═══
  *
@@ -62,6 +67,12 @@ export const DONE_IDLE_MS = 5 * 60_000;
  */
 export const DONE_PR_READ_MS = 15 * 60_000;
 
+/**
+ * How long before a ferret's idle turn began its report to its lead may have been delivered and still be the report of THAT
+ * turn: a report from an earlier turn proves nothing of what the ferret did after it.
+ */
+export const DONE_REPORT_MS = 15 * 60_000;
+
 /** How long a ferret has to answer "are you done?" before it is stopped. */
 export const DONE_REPLY_MS = 10 * 60_000;
 
@@ -88,13 +99,16 @@ export interface DoneTask {
     readonly mergedAtMs?: number | undefined;
     /** It is a draft; `undefined` when that is not known (an unknown is not "ready"). */
     readonly draft?: boolean | undefined;
-    /** The PR's head commit its checks PASS at (Board's `checksRevision`, named only when GitHub's rollup was of the head); `undefined` otherwise. */
-    readonly checkedHead?: string | undefined;
+    /** The repository (`owner/name`) and the branch the PR was opened from, as Board last read them: where GitHub is asked afresh. */
+    readonly repo?: string | undefined;
+    readonly branch?: string | undefined;
     /** When Board last read the PR from GitHub (ms); `undefined` when never or unreadable. */
     readonly polledAtMs?: number | undefined;
   }[];
   /** When a person or a ferret last sent the task back (ms); `undefined` when never. */
   readonly sentBackAtMs?: number | undefined;
+  /** The project (board) the task is on: where a fresh read of its PR is made; `undefined` when not known. */
+  readonly projectId?: string | undefined;
   /** A document is linked on the task. */
   readonly docLinked: boolean;
   /** Whether the lane and the history were read in full: an incomplete reading refuses. */
@@ -126,6 +140,24 @@ export interface DoneFerret {
   readonly work: 'pushed' | 'none' | 'unproven';
   /** The commit its checkout is on, read live with `work`; only a `pushed` checkout names one. */
   readonly workHead?: string | undefined;
+  /**
+   * Its one open PR as GitHub says it NOW (a fresh read through Pulls, made with the facts and so again at the stop): the PR's
+   * number, state, head commit and CI word; `undefined` when the task has not exactly one open PR, GitHub could not be asked
+   * or did not name that PR.
+   */
+  readonly pull?:
+    | {
+        readonly number: number;
+        readonly state: 'open' | 'closed' | 'merged';
+        readonly headSha: string;
+        readonly ci: string | undefined;
+      }
+    | undefined;
+  /**
+   * When it last sent its lead a message that Mailbox delivered (ms), read from the lead's own ledger; `undefined` when it has
+   * no lead, sent none, or the ledger could not be read in full. Its own report is the only evidence that it finished.
+   */
+  readonly reportedAtMs?: number | undefined;
   /** When its turn ended and it sat at a POSITIVELY idle prompt (`your-turn`); `undefined` when it is not provably there. */
   readonly idleSince?: string;
   /** Live ferrets started under it, however deep. */
@@ -156,8 +188,25 @@ export const idleLongEnough = (idleSince: string | undefined, nowMs: number): bo
   return since !== undefined && nowMs - since >= DONE_IDLE_MS;
 };
 
-/** A reviewer in Review with a document linked: its PR is open, and its own checkout (if any) holds nothing unpushed. */
-function reviewVerdict(task: DoneTask, work: DoneFerret['work']): DoneVerdict {
+/**
+ * Whether the ferret reported to its lead in the turn that just ended: a delivered message from it to its lead, accepted within
+ * {@link DONE_REPORT_MS} before its idle turn began (a minute's clock skew allowed after). Silence is not a finished review: an
+ * idle ferret with a test still pending, no declared wait and no reply has shown nothing.
+ */
+export function reportedLastTurn(ferret: Pick<DoneFerret, 'idleSince' | 'reportedAtMs'>): boolean {
+  const idle = ferret.idleSince === undefined ? undefined : instantMs(ferret.idleSince);
+  const sent = ferret.reportedAtMs;
+  return idle !== undefined && sent !== undefined && sent <= idle + 60_000 && idle - sent <= DONE_REPORT_MS;
+}
+
+/**
+ * A reviewer in Review with a document linked AND its report to its lead sent in its last turn (its verdict): its PR is open,
+ * and its own checkout (if any) holds nothing unpushed.
+ */
+function reviewVerdict(task: DoneTask, ferret: Pick<DoneFerret, 'work' | 'idleSince' | 'reportedAtMs'>): DoneVerdict {
+  const { work } = ferret;
+  if (!reportedLastTurn(ferret))
+    return refuse('nothing shows its review is in: it sent its lead no report in its last turn');
   if (task.prs.length === 0 || task.prs.some(pr => pr.state !== 'open'))
     return refuse('the PR it reviews is not provably open');
   if (work === 'unproven') return refuse('its own work is not pushed, or could not be read');
@@ -166,28 +215,38 @@ function reviewVerdict(task: DoneTask, work: DoneFerret['work']): DoneVerdict {
   };
 }
 
+/** Whether a checkout's HEAD and a PR's head are the same commit (either may be an abbreviation of at least seven digits). */
+const sameCommit = (a: string | undefined, b: string): boolean =>
+  a !== undefined && a.length >= 7 && b.length >= 7 && (a.startsWith(b) || b.startsWith(a));
+
 /**
- * A builder that waits for its PR to be merged (Case 2): its one open PR is not a draft, its checks pass at a head commit
- * that Board read recently, its checkout is on that very commit with nothing unpushed, and its task is in Review. The head is
- * in the key, so a push after the question is another fact and no stop follows the old one. A reviewer's open PR is the one it
- * reviews: never its own work.
+ * A builder that waits for its PR to be merged (Case 2): it REPORTED to its lead in its last turn; its one open PR is not a
+ * draft (as Board last read it), GitHub says NOW that the PR is that one, open, with passing checks at its head, its checkout
+ * is on that very commit with nothing unpushed, and its task is in Review. The head GitHub names is in the key, and the facts are
+ * read again at the stop, so a push by anybody after the question is another fact and no stop follows the old one. A reviewer's
+ * open PR is the one it reviews: never its own work.
  */
 function waitingVerdict(
   task: DoneTask,
   open: DoneTask['prs'],
-  ferret: Pick<DoneFerret, 'reviewer' | 'work' | 'workHead'>,
+  ferret: Pick<DoneFerret, 'reviewer' | 'work' | 'workHead' | 'pull' | 'idleSince' | 'reportedAtMs'>,
   nowMs: number,
 ): DoneVerdict {
   const [pr] = open;
   if (ferret.reviewer || pr === undefined || open.length !== 1) return refuse('its task has an open PR');
   if (task.category !== 'review') return refuse('its task is not in Review');
+  if (!reportedLastTurn(ferret))
+    return refuse('nothing shows its work is finished: it sent its lead no report in its last turn');
   if (pr.draft !== false) return refuse('its PR is a draft, or whether it is one is not known');
-  const head = pr.checkedHead;
-  if (head === undefined) return refuse('its PR’s checks do not pass at a head commit Board could name');
   if (pr.polledAtMs === undefined || nowMs - pr.polledAtMs > DONE_PR_READ_MS)
     return refuse('Board’s reading of its PR is not recent');
-  if (ferret.work !== 'pushed' || ferret.workHead !== head)
-    return refuse('its work is not pushed, or its checkout is not on the commit the PR’s checks passed at');
+  const { pull } = ferret;
+  if (pull === undefined || pull.number !== pr.number || pull.state !== 'open')
+    return refuse('GitHub did not say, just now, that its PR is open');
+  if (pull.ci !== 'passing') return refuse('GitHub does not say its PR’s checks pass at its head');
+  const head = pull.headSha;
+  if (ferret.work !== 'pushed' || !sameCommit(ferret.workHead, head))
+    return refuse('its work is not pushed, or its checkout is not on the commit GitHub names as its PR’s head');
   return {
     suspect: {
       key: `${task.id}:ready:${pr.number}:${head}`,
@@ -199,14 +258,14 @@ function waitingVerdict(
 /** What the task shows, as a suspect, or why it shows nothing. */
 function taskVerdict(
   task: DoneTask,
-  ferret: Pick<DoneFerret, 'reviewer' | 'work' | 'workHead'>,
+  ferret: Pick<DoneFerret, 'reviewer' | 'work' | 'workHead' | 'pull' | 'idleSince' | 'reportedAtMs'>,
   nowMs: number,
 ): DoneVerdict {
-  const { reviewer, work } = ferret;
+  const { reviewer } = ferret;
   if (!task.complete || task.category === undefined)
     return refuse('its task’s lane or history could not be read in full');
   // A reviewer's review is linked while the PR it reviews is still open: that PR is not its own work.
-  if (reviewer && task.category === 'review' && task.docLinked) return reviewVerdict(task, work);
+  if (reviewer && task.category === 'review' && task.docLinked) return reviewVerdict(task, ferret);
   // A PR of unknown state, or a closed one whose state cannot be proved current.
   if (task.prs.some(pr => pr.state === 'unknown')) return refuse('a PR of its task is of unknown state');
   if (task.prs.some(pr => pr.state === 'closed'))

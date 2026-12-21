@@ -32,6 +32,8 @@ const done = (id = 'f1', overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   waiting: false,
   finished: false,
   work: 'pushed',
+  // A report to its lead delivered two minutes before its turn ended (a reviewer's verdict).
+  reportedAtMs: IDLE_AT - 2 * MIN,
   idleSince: isoFromMs(IDLE_AT),
   liveHelpers: 0,
   pending: 'none',
@@ -979,13 +981,15 @@ const READY_PR = (at: number) => ({
   number: 31,
   state: 'open' as const,
   draft: false,
-  checkedHead: HEAD,
   polledAtMs: at,
 });
+/** GitHub's own answer, read with the facts: this PR, open, green at HEAD. */
+const LIVE = { number: 31, state: 'open', headSha: HEAD, ci: 'passing' } as const;
 const ready = (overrides: Partial<DoneFerret> = {}, at = START): DoneFerret =>
   done('f1', {
     work: 'pushed',
     workHead: HEAD,
+    pull: LIVE,
     task: { id: 'T9', category: 'review', prs: [READY_PR(at)], docLinked: false, complete: true },
     ...overrides,
   });
@@ -1019,16 +1023,7 @@ describe('the done check: a builder that waits for its merge', () => {
     w.state.facts.f1 = ready();
     await w.look();
     w.advance(DONE_REPLY_MS);
-    w.state.facts.f1 = ready({
-      workHead: MOVED,
-      task: {
-        id: 'T9',
-        category: 'review',
-        prs: [{ ...READY_PR(w.state.now - MIN), checkedHead: MOVED }],
-        docLinked: false,
-        complete: true,
-      },
-    });
+    w.state.facts.f1 = ready({ workHead: MOVED, pull: { ...LIVE, headSha: MOVED } }, w.state.now - MIN);
 
     // Act
     await w.look();
@@ -1058,6 +1053,43 @@ describe('the done check: a builder that waits for its merge', () => {
     should(w.stopCalls).have.length(1);
     should(w.stopped).eql([]);
     should(w.told).eql([]);
+  });
+
+  it('should not stop it when somebody else advanced the PR on GitHub after the question, the checkout and Board’s snapshot still at the old head', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+
+    // Act: the stop's own read of GitHub names a newer head
+    w.state.facts.f1 = ready({ pull: { ...LIVE, headSha: MOVED } }, w.state.now - MIN);
+    await w.look();
+
+    // Assert
+    should(w.stopCalls).eql([]);
+    should(w.told).eql([]);
+  });
+
+  it('should not stop it when GitHub moves the PR inside the stop’s last read', async () => {
+    // Arrange
+    const w = world();
+    w.state.facts.f1 = ready();
+    await w.look();
+    w.advance(DONE_REPLY_MS);
+    w.state.facts.f1 = ready({}, w.state.now - MIN);
+    let reads = 0;
+    w.state.beforeFacts = () => {
+      if (++reads !== 2) return;
+      w.state.facts.f1 = ready({ pull: { ...LIVE, headSha: MOVED } }, w.state.now - MIN);
+    };
+
+    // Act
+    await w.look();
+
+    // Assert
+    should(w.stopCalls).have.length(1);
+    should(w.stopped).eql([]);
   });
 
   it('should not stop it when its work turns unpushed inside the stop’s last read', async () => {
@@ -1233,18 +1265,8 @@ describe('what the done check never touches', () => {
         },
       }),
     ],
-    [
-      'a PR whose checks are not at a head Board could name',
-      ready({
-        task: {
-          id: 'T9',
-          category: 'review',
-          prs: [{ ...READY_PR(START), checkedHead: undefined }],
-          docLinked: false,
-          complete: true,
-        },
-      }),
-    ],
+    ['a PR GitHub was not asked about, or did not answer for', ready({ pull: undefined })],
+    ['a builder that reported nothing to its lead', ready({ reportedAtMs: undefined })],
     [
       'a reviewer whose screen a person holds',
       done('f1', { reviewer: true, held: 'someone has a terminal of it open', task: REVIEW }),
@@ -1264,6 +1286,7 @@ describe('what the done check never touches', () => {
       'a reviewer whose PR is closed',
       done('f1', { reviewer: true, task: { ...REVIEW, prs: [{ number: 40, state: 'closed' }] } }),
     ],
+    ['a reviewer that sent its lead no report', done('f1', { reviewer: true, reportedAtMs: undefined, task: REVIEW })],
     ['a reviewer with no PR to review', done('f1', { reviewer: true, task: { ...REVIEW, prs: [] } })],
     [
       'a reviewer without a document linked',

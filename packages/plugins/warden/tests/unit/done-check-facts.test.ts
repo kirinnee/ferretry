@@ -8,6 +8,8 @@ import {
   doneTaskOf,
   liveHelpersOf,
   livePushed,
+  pullOf,
+  reportedAtOf,
   workOf,
   type DoneFactsDeps,
 } from '../../daemon/done-check.ts';
@@ -75,54 +77,56 @@ describe('doneTaskOf', () => {
           state: 'merged',
           mergedAtMs: Date.parse('2026-12-20T10:00:00.000Z'),
           draft: undefined,
-          checkedHead: undefined,
+          repo: undefined,
+          branch: undefined,
           polledAtMs: undefined,
         },
       ],
+      projectId: undefined,
       sentBackAtMs: undefined,
       docLinked: true,
       complete: true,
     });
   });
 
-  it('should read a PR as checked only at the head its checks passed at, and when Board last read it', () => {
+  it('should read a PR with its draft state, when Board last read it, and where GitHub is asked about it', () => {
     // Arrange
-    const sha = 'a'.repeat(40);
     const withPrs = (prs: unknown[]) => {
       const base = focus();
       (base.task.links as { prs: unknown[] }).prs = prs;
-      return doneTaskOf(base).prs;
+      (base.task as unknown as { projectId: string }).projectId = 'proj-1';
+      return doneTaskOf(base);
     };
 
     // Assert
-    should(
-      withPrs([
-        {
-          number: 1,
-          state: 'open',
-          draft: false,
-          checks: 'passing',
-          checksRevision: sha,
-          polledAt: '2026-12-20T19:50:00.000Z',
-        },
-      ]),
-    ).eql([
+    const read = withPrs([
+      {
+        number: 1,
+        state: 'open',
+        draft: false,
+        repo: 'org/repo',
+        headRefName: 'work/x',
+        checks: 'passing',
+        checksRevision: 'a'.repeat(40),
+        polledAt: '2026-12-20T19:50:00.000Z',
+      },
+    ]);
+    should(read.projectId).equal('proj-1');
+    should(read.prs).eql([
       {
         number: 1,
         state: 'open',
         mergedAtMs: undefined,
         draft: false,
-        checkedHead: sha,
+        repo: 'org/repo',
+        branch: 'work/x',
         polledAtMs: Date.parse('2026-12-20T19:50:00.000Z'),
       },
     ]);
-    should(withPrs([{ number: 1, state: 'open', draft: false, checks: 'passing' }])[0]?.checkedHead).be.undefined();
-    should(
-      withPrs([{ number: 1, state: 'open', draft: false, checks: 'failing', checksRevision: sha }])[0]?.checkedHead,
-    ).be.undefined();
-    should(
-      withPrs([{ number: 1, state: 'open', draft: true, checks: 'passing', checksRevision: sha, polledAt: null }])[0],
-    ).containDeep({ draft: true, polledAtMs: undefined });
+    should(withPrs([{ number: 1, state: 'open', draft: true, checks: 'passing', polledAt: null }]).prs[0]).containDeep({
+      draft: true,
+      polledAtMs: undefined,
+    });
   });
 
   it('should fold when Board last sent the task back from the history window with Board’s own rule', () => {
@@ -222,7 +226,7 @@ describe('livePushed', () => {
 });
 
 describe('workOf', () => {
-  const managed = { path: '/w/f1', commonDirectory: '/repo/.git' };
+  const managed = { path: '/w/f1', commonDirectory: '/repo/.git', relativeCwd: '' };
   const listing = (rows: unknown[], truncated = false) => ({
     commonDirectory: '/repo/.git',
     worktrees: rows,
@@ -247,6 +251,19 @@ describe('workOf', () => {
   it('should say pushed when its own managed checkout lists it, clean and level with its upstream', async () => {
     // Assert
     should(await ask(base())).eql({ work: 'pushed', workHead: 'a'.repeat(40) });
+  });
+
+  it('should find the checkout of a ferret standing below its root, and read Git for it', async () => {
+    // Assert
+    const nested = { workFolder: async () => ({ folder: '/w/f1/packages/app' }) };
+    const below = { managedWorktrees: async () => [{ ...managed, relativeCwd: 'packages/app' }] };
+    should(await ask(base({ ...nested, ...below }))).containDeep({ work: 'pushed' });
+    should(
+      await ask(
+        base({ ...nested, ...below, repoWorktrees: async () => listing([row({ live: { ...LIVE, ahead: 1 } })]) }),
+      ),
+    ).eql({ work: 'unproven' });
+    should(await ask(base({ ...nested }))).eql({ work: 'none' });
   });
 
   it('should say it has no checkout of its own when the registry holds none for its folder, or only a removed one', async () => {
@@ -393,6 +410,7 @@ describe('doneFacts', () => {
       readonly handle?: string | undefined;
       readonly queue?: () => Promise<{ messages: unknown[] }>;
       readonly sends?: () => Promise<{ sends: Record<string, unknown>[]; nextCursor: string | null }>;
+      readonly lead?: Record<string, unknown>[];
       readonly passiveRead?: ((ferret: string, sendId: string) => Promise<string>) | null;
       readonly held?: () => Promise<string | undefined>;
       readonly focus?: () => Promise<WardenFocusTask | undefined>;
@@ -409,7 +427,11 @@ describe('doneFacts', () => {
       },
       conversation: {
         queue: overrides.queue ?? (async () => ({ messages: [] })),
-        sends: overrides.sends ?? (async () => ({ sends: [], nextCursor: null })),
+        // The lead's own ledger is another read (the ferret's report to it); `overrides.sends` counts the ferret's alone.
+        sends: async (ferret: string) =>
+          ferret === 'lead'
+            ? { sends: overrides.lead ?? [], nextCursor: null }
+            : await (overrides.sends ?? (async () => ({ sends: [], nextCursor: null })))(),
         ...(overrides.passiveRead === null ? {} : { passiveRead: overrides.passiveRead ?? (async () => 'absent') }),
       },
       focusTask: overrides.focus ?? (async () => focus()),
@@ -448,6 +470,67 @@ describe('doneFacts', () => {
       task: { id: 'F7', category: 'review', complete: true },
     });
     should(facts?.held).be.undefined();
+  });
+
+  it('should read GitHub afresh only for a builder that is idle and reported to its lead, and carry the answer', async () => {
+    // Arrange
+    const asked: unknown[][] = [];
+    const open = () => {
+      const base = focus();
+      (base.task.links as { prs: unknown[] }).prs = [
+        { number: 12, state: 'open', draft: false, repo: 'org/repo', headRefName: 'work/x' },
+      ];
+      (base.task as unknown as { projectId: string }).projectId = 'proj-1';
+      return base;
+    };
+    const report = {
+      sendId: 'v',
+      from: 'f1',
+      senderKind: 'agent',
+      fate: 'delivered',
+      acceptedAt: '2026-12-20T19:30:00.000Z',
+    };
+    const reading = async (over: Record<string, unknown>, lead: Record<string, unknown>[] = [report]) => {
+      const d = deps({ found: { state: 'idle', mode: 'auto', ...over }, focus: async () => open(), lead });
+      Object.assign(d, {
+        pulls: () => ({
+          branchPulls: async (...args: unknown[]) => {
+            asked.push(args);
+            return [
+              {
+                branch: 'work/x',
+                outcome: 'pull',
+                pull: { number: 12, state: 'open', headSha: 'c'.repeat(40), ci: 'passing' },
+              },
+            ];
+          },
+        }),
+      });
+      const v = view('f1', 'lead');
+      return await doneFacts(d)(v, [v, view('lead')]);
+    };
+
+    // Assert
+    should((await reading({}))?.pull).eql({ number: 12, state: 'open', headSha: 'c'.repeat(40), ci: 'passing' });
+    should(asked).have.length(1);
+    should((await reading({ purpose: 'review' }))?.pull).be.undefined();
+    should((await reading({}, []))?.pull).be.undefined();
+    should((await reading({ state: 'working' }))?.pull).be.undefined();
+    should(asked).have.length(1);
+  });
+
+  it('should carry when it last reported to its lead, read from the lead’s ledger', async () => {
+    // Act
+    const reported = await read({
+      lead: [
+        { sendId: 'v', from: 'f1', senderKind: 'agent', fate: 'delivered', acceptedAt: '2026-12-20T19:30:00.000Z' },
+      ],
+    });
+    const silent = await read();
+
+    // Assert
+    should(reported?.reportedAtMs).equal(Date.parse('2026-12-20T19:30:00.000Z'));
+    should(silent?.reportedAtMs).be.undefined();
   });
 
   it('should carry where its own work stands, read live from Ferrets', async () => {
@@ -683,5 +766,127 @@ describe('doneFresh', () => {
     should(
       await doneFresh({ rosterComplete: async () => Promise.reject(new Error('down')), fleet: async () => fleet })(),
     ).be.undefined();
+  });
+});
+
+describe('reportedAtOf', () => {
+  const send = (overrides: Record<string, unknown> = {}) => ({
+    sendId: 's1',
+    from: 'f1',
+    senderKind: 'agent',
+    fate: 'delivered',
+    acceptedAt: '2026-12-20T19:40:00.000Z',
+    ...overrides,
+  });
+  const lead = (pages: readonly (readonly unknown[])[], seen: string[] = []) => ({
+    sends: async (ferret: string, cursor?: string) => {
+      seen.push(ferret);
+      const at = cursor === undefined ? 0 : Number(cursor);
+      return { sends: pages[at] ?? [], nextCursor: at + 1 < pages.length ? String(at + 1) : undefined };
+    },
+  });
+  const ask = async (conversation: unknown, lead: string | null = 'boss') =>
+    await reportedAtOf(conversation as DoneFactsDeps['conversation'], 'f1', lead ?? undefined);
+
+  it('should name the latest delivered message from the ferret in its lead’s ledger, over every page', async () => {
+    // Arrange
+    const seen: string[] = [];
+    const pages = [[send()], [send({ sendId: 's2', acceptedAt: '2026-12-20T19:50:00.000Z' })]];
+
+    // Assert
+    should(await ask(lead(pages, seen))).equal(Date.parse('2026-12-20T19:50:00.000Z'));
+    should(seen).eql(['boss', 'boss']);
+  });
+
+  it('should name nothing for a ferret with no lead, no report, another sender, an undelivered or non-agent send', async () => {
+    // Assert
+    should(await ask(lead([[send()]]), null)).be.undefined();
+    should(await ask(lead([[]]))).be.undefined();
+    should(await ask(lead([[send({ from: 'other' })]]))).be.undefined();
+    should(await ask(lead([[send({ fate: 'queued' })]]))).be.undefined();
+    should(await ask(lead([[send({ senderKind: 'daemon' })]]))).be.undefined();
+    should(await ask(lead([[send({ acceptedAt: 'not a time' })]]))).be.undefined();
+  });
+
+  it('should name nothing when the ledger cannot be read in full', async () => {
+    // Assert
+    should(
+      await ask({
+        sends: async () => {
+          throw new Error('boom');
+        },
+      }),
+    ).be.undefined();
+    should(await ask({ sends: async () => ({ sends: [send()], nextCursor: 'more' }) })).be.undefined();
+  });
+});
+
+describe('pullOf', () => {
+  const pr = { number: 12, state: 'open' as const, repo: 'org/repo', branch: 'work/x' };
+  const task = (over: Record<string, unknown> = {}) =>
+    ({ id: 'F7', projectId: 'proj-1', prs: [pr], ...over }) as unknown as Parameters<typeof pullOf>[1];
+  const pulls = (answers: unknown, asked: unknown[][] = []) =>
+    (() => ({
+      branchPulls: async (...args: unknown[]) => {
+        asked.push(args);
+        return answers;
+      },
+    })) as unknown as Parameters<typeof pullOf>[0];
+  const found = (over: Record<string, unknown> = {}) => ({
+    branch: 'work/x',
+    outcome: 'pull',
+    pull: { number: 12, state: 'open', headSha: 'c'.repeat(40), ci: 'passing', createdAt: 'x', url: 'x', ...over },
+  });
+
+  it('should ask Pulls for the PR’s own branch and carry the answer, number, state, head and CI word', async () => {
+    // Arrange
+    const asked: unknown[][] = [];
+
+    // Assert
+    should(await pullOf(pulls([found()], asked), task())).eql({
+      number: 12,
+      state: 'open',
+      headSha: 'c'.repeat(40),
+      ci: 'passing',
+    });
+    should(asked).eql([['proj-1', { owner: 'org', name: 'repo' }, ['work/x']]]);
+  });
+
+  it('should name nothing unless the task has exactly one open PR with a project, repository and branch', async () => {
+    // Arrange
+    const ok = pulls([found()]);
+
+    // Assert
+    should(await pullOf(ok, task({ prs: [] }))).be.undefined();
+    should(await pullOf(ok, task({ prs: [pr, { ...pr, number: 13 }] }))).be.undefined();
+    should(await pullOf(ok, task({ prs: [{ ...pr, state: 'merged' }] }))).be.undefined();
+    should(await pullOf(ok, task({ projectId: undefined }))).be.undefined();
+    should(await pullOf(ok, task({ prs: [{ ...pr, repo: undefined }] }))).be.undefined();
+    should(await pullOf(ok, task({ prs: [{ ...pr, repo: 'org' }] }))).be.undefined();
+    should(await pullOf(ok, task({ prs: [{ ...pr, repo: 'a/b/c' }] }))).be.undefined();
+    should(await pullOf(ok, task({ prs: [{ ...pr, repo: '/repo' }] }))).be.undefined();
+    should(await pullOf(ok, task({ prs: [{ ...pr, repo: 'org/' }] }))).be.undefined();
+    should(await pullOf(ok, task({ prs: [{ ...pr, branch: undefined }] }))).be.undefined();
+  });
+
+  it('should name nothing when Pulls is off, throws, or answers anything but this branch’s PR', async () => {
+    // Assert
+    should(await pullOf(undefined, task())).be.undefined();
+    should(await pullOf(() => undefined, task())).be.undefined();
+    should(
+      await pullOf(
+        (() => ({
+          branchPulls: async () => {
+            throw new Error('boom');
+          },
+        })) as unknown as Parameters<typeof pullOf>[0],
+        task(),
+      ),
+    ).be.undefined();
+    should(await pullOf(pulls([]), task())).be.undefined();
+    should(await pullOf(pulls([found(), found()]), task())).be.undefined();
+    should(await pullOf(pulls([{ branch: 'work/x', outcome: 'none' }]), task())).be.undefined();
+    should(await pullOf(pulls([{ branch: 'work/x', outcome: 'unknown', code: 'paused' }]), task())).be.undefined();
+    should(await pullOf(pulls([{ ...found(), branch: 'other' }]), task())).be.undefined();
   });
 });
