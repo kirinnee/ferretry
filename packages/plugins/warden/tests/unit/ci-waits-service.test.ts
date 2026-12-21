@@ -70,7 +70,7 @@ interface Options {
   /** What the Mailbox of the leads above the builder says of an earlier send of the episode: by lead id (true / 'throws'), or false; absent: the port is not wired. */
   readonly leadTold?: Readonly<Record<string, boolean | 'throws'>>;
   /** The teller could not take an ended episode's rows out (one is still being delivered). */
-  readonly endFails?: boolean;
+  readonly endFails?: boolean | 'throws';
   readonly readFails?: boolean;
   readonly writeFails?: boolean;
 }
@@ -113,6 +113,7 @@ function world(options: Options = {}) {
     reopen: async (_sessionId, causeKey) => dropped.delete(causeKey),
     end: async causeKey => {
       ended.push(causeKey);
+      if (options.endFails === 'throws') throw new Error('unreadable');
       return options.endFails !== true;
     },
     builder: async (id, message, sendId) => {
@@ -679,11 +680,14 @@ describe('what is not read is not judged', () => {
     const elsewhere = `hung|o/r#99|${SHA}|integration`;
     const memory = encodeCiMemory({ history: USUAL, told: [elsewhere] });
     const stuck = world({ memory, reads: { 'pr:7': read([]) }, endFails: true });
+    const broken = world({ memory, reads: { 'pr:7': read([]) }, endFails: 'throws' });
 
     await stuck.look();
+    await broken.look();
 
     should(stuck.stored().told).eql([elsewhere]);
     should(stuck.ended).eql([elsewhere]);
+    should(broken.stored().told).eql([elsewhere]);
   });
 
   it('should say a failure to write down, and not throw', async () => {
