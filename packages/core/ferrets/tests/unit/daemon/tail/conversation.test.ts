@@ -29,6 +29,8 @@ describe('masking', () => {
       server: 'srv',
       tool: 'show',
       resourceUri: 'ui://page',
+      sha256: 'a'.repeat(64),
+      bytes: 10,
       csp: { resourceDomains: ['cdn-sk-secret.test'] },
     };
     const masked = maskRecord(masker, record('app', { kind: 'tool-result', app }), correlate);
