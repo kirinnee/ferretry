@@ -1141,6 +1141,7 @@ export class FerretsService
             // A start's own compaction trigger is judged by the taker that knows the model's window; a relaunch asks none.
             ...(request.options?.compactAt === undefined ? {} : { compactAt: request.options.compactAt }),
             ...(request.options?.allowScratch === undefined ? {} : { allowScratch: request.options.allowScratch }),
+            ...(request.options?.card === undefined ? {} : { card: request.options.card }),
           },
           request,
         );

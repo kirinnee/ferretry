@@ -355,6 +355,12 @@ export class FerretTasks {
     const { cards: tasks } = await this.ports.board.snapshotOf([id]);
     const task = tasks.find(each => each.id === id);
     if (task === undefined) return { refusal: `there is no task ${formatTaskRef({ id })} on this machine`, notes: [] };
+    try {
+      await this.ports.board.requireHandOver(id); // the one dependency admission, as a ferret's start takes
+    } catch (error) {
+      if (error instanceof BoardError) return { refusal: error.message, notes: [] };
+      throw error;
+    }
     return { delegation: ownerDelegation(task), notes: [] };
   }
 

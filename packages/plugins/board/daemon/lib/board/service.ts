@@ -548,10 +548,9 @@ export class BoardService {
   }
 
   /**
-   * Whether the lead may hand an EXISTING task to a helper (`fy new --task`): the task is here, not dropped,
-   * and the lead may reassign it. Throws the refusal otherwise; changes nothing.
+   * May the lead (none: the owner) hand an EXISTING task to a new session (`new/start --task`)? Throws the refusal, writes nothing.
    */
-  async requireHandOver(id: TaskId, lead: string): Promise<Task> {
+  async requireHandOver(id: TaskId, lead?: string): Promise<Task> {
     this.requireMachine();
     const task = await this.ports.store.get(id);
     if (task === undefined)
@@ -564,9 +563,10 @@ export class BoardService {
       );
     }
     // The assignee may hand it down; the child does not exist yet, and `handOver` proves it is the lead's own.
-    const standing = await this.standing({ kind: 'ferret', ferret: lead }, task);
+    const caller: BoardCaller = lead === undefined ? { kind: 'owner' } : { kind: 'ferret', ferret: lead };
+    const standing = await this.standing(caller, task);
     if (standing !== 'assignee') requireStanding('assign', standing, task);
-    admitQuickStart(task, await this.context(task, { kind: 'ferret', ferret: lead }));
+    admitQuickStart(task, await this.context(task, caller));
     return task;
   }
 

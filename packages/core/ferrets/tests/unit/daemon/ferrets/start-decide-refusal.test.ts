@@ -193,3 +193,30 @@ describe('a start.decide refusal carrying a code', () => {
     }
   });
 });
+
+describe('a start that names a task asks its taker first (start.decide carries the card)', () => {
+  const refuseTask = (input: StartDecideInput): unknown =>
+    input.card === 'F2' ? { allow: false, reason: 'F2 is blocked by F1' } : { allow: true };
+
+  test('a start naming F2 is refused before any write or launch, and the taker saw the card', async () => {
+    const runner = new FakeRunner();
+    const seen: StartDecideInput[] = [];
+    const h = await host([], { harness: new FakeHarness(), runner, plugins: [taker(refuseTask, seen)] });
+    const before = written(h);
+    const refused = await start(h, { name: 'wren', task: 'F2' });
+    expect(refused.status).toBeGreaterThanOrEqual(400);
+    expect(refused.body).toContain('F2 is blocked by F1');
+    expect(seen.map(input => input.card)).toEqual(['F2']);
+    expect(written(h).filter(file => file !== 'names.json')).toEqual(before);
+    expect((await h.request('GET', '/v1/ferrets')).json<unknown[]>()).toEqual([]);
+    expect(runner.starts).toBe(0);
+  });
+
+  test('a start naming another task, and one naming none, still start; the second carries no card', async () => {
+    const seen: StartDecideInput[] = [];
+    const h = await fresh(refuseTask, seen);
+    expect((await start(h, { name: 'wren', task: 'F1' })).status).toBe(201);
+    expect((await start(h, { name: 'tern' })).status).toBe(201);
+    expect(seen.map(input => input.card)).toEqual(['F1', undefined]);
+  });
+});

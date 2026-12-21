@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { PrLinkSchema, requiredSections, triageDepth, workSpecOf } from '../../../contract/index.ts';
 import { FerretTasks } from '../../../daemon/lib/board/ferret-tasks.ts';
+import { admitNamedTask } from '../../../daemon/lib/board/start-hooks.ts';
 import { BoardService } from '../../../daemon/lib/board/service.ts';
 import { waitingOn } from '../../../daemon/lib/work/dependencies.ts';
 import { boardTask, NOW, PROJECT } from '../../support/board.ts';
@@ -31,21 +32,20 @@ async function startRig() {
   return { ...rig, tasks, exactReason: (direct as Error).message };
 }
 
-test('fy start --task refuses a blocked quick start before assigning or anchoring', async () => {
+test('fy start --task refuses a blocked quick start in the early judgement, before any launch', async () => {
   const { tasks, store, ports, exactReason } = await startRig();
   const preflight = await tasks.startOn(undefined, 'F2');
-  const stopped: string[] = [];
-  const attempt =
-    preflight.delegation === undefined
-      ? preflight
-      : await tasks.takeOver(preflight.delegation, 'child', async message => void stopped.push(message));
-  const stored = await store.get('F2');
-  expect({ refusal: attempt.refusal, assignee: stored?.assignee, focus: await ports.focus.focusOf('child') }).toEqual({
-    refusal: expect.stringContaining(exactReason),
-    assignee: null,
-    focus: null,
-  });
-  expect(stopped).toHaveLength(1);
+  expect({
+    refusal: preflight.refusal,
+    delegation: preflight.delegation,
+    assignee: (await store.get('F2'))?.assignee,
+    focus: await ports.focus.focusOf('child'),
+  }).toEqual({ refusal: expect.stringContaining(exactReason), delegation: undefined, assignee: null, focus: null });
+});
+
+test("the owner's start of a task nobody waits on still gets its delegation", async () => {
+  const { tasks } = await startRig();
+  expect((await tasks.startOn(undefined, 'F1')).delegation).toMatchObject({ id: 'F1', byOwner: true });
 });
 
 test('fy start --task of a lead refuses a blocked quick start the same way', async () => {
@@ -137,3 +137,38 @@ test.each([
     expect((await store.get('F2'))?.work.stage).toBe(expected);
   },
 );
+
+/** The awaited `start.decide` taker: both verbs, the reviewer's exact input (F2 waits on F1, build-after), refused before any launch. */
+test.each([
+  ['fy start --card F2', undefined],
+  ['fy new --card F2', 'lead'],
+] as const)(
+  '%s is refused by the start.decide taker with the stage rules sentence, and F2 is unchanged',
+  async (_verb, parent) => {
+    const { tasks, store, exactReason } = await startRig();
+    const before = await store.get('F2');
+    const decision = await admitNamedTask(tasks, {
+      card: 'F2',
+      by: 'owner',
+      ...(parent === undefined ? {} : { parent }),
+    });
+    expect(decision).toEqual({ allow: false, reason: expect.stringContaining(exactReason) });
+    expect(await store.get('F2')).toEqual(before);
+  },
+);
+
+test("the start.decide taker admits an unblocked task, a start naming no task, Board's own start and a relaunch", async () => {
+  const { tasks } = await startRig();
+  expect(await admitNamedTask(tasks, { card: 'F1', by: 'owner' })).toEqual({ allow: true });
+  expect(await admitNamedTask(tasks, { by: 'owner' })).toEqual({ allow: true });
+  expect(await admitNamedTask(tasks, { card: 'F2', by: 'board' })).toEqual({ allow: true });
+  expect(await admitNamedTask(tasks, { card: 'F2', by: 'resume' })).toEqual({ allow: true });
+});
+
+test('the start.decide taker names the task when the early judgement gives no sentence', async () => {
+  const bare = { startOn: async () => ({ notes: [] }) };
+  expect(await admitNamedTask(bare, { card: 'F2', by: 'owner' })).toEqual({
+    allow: false,
+    reason: 'task F2 cannot be handed over',
+  });
+});
