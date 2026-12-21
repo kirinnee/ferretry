@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { FerretsApi, TailEvent, TailRecord } from '@ferretry/core-ferrets/contract';
+import { SEND_TEXT_MAX_BYTES, type FerretsApi, type TailEvent, type TailRecord } from '@ferretry/core-ferrets/contract';
 import { fixedClock } from '@ferretry/kernel/testing';
 import { parseSessionId, type LedgerRecord, type SendLedger, type SendSettlement } from '../../../contract/index.ts';
 import { NativeCoordinator } from '../../../daemon/lib/attempts/native-coordinator.ts';
@@ -171,6 +171,56 @@ test('a native admission accepts one durable Tail owner and repeated offers neve
     expect(w.rows[0]?.owner).toBe('tail');
     expect(w.requests).toHaveLength(1);
     expect(w.requests[0]?.text).toBe('Invented words.');
+  } finally {
+    c.dispose();
+  }
+});
+
+for (const remote of [false, true])
+  for (const offset of [-1, 1])
+    test(`the complete native row at limit ${offset > 0 ? '+' : ''}${offset} bytes, remote=${remote}, is decided before acceptance`, async () => {
+      const w = world();
+      if (remote) w.remote();
+      const target = SEND_TEXT_MAX_BYTES + offset;
+      let row = w.row('invented-size', { message: '', matchText: '' });
+      let available = target - Buffer.byteLength(JSON.stringify({ ...row, owner: 'tail' }));
+      if (available % 2 !== 0) {
+        row = { ...row, sendId: `${row.sendId}-` };
+        available -= 1;
+      }
+      const text = 'x'.repeat(available / 2);
+      row = { ...row, message: text, matchText: text };
+      expect(Buffer.byteLength(JSON.stringify({ ...row, owner: 'tail' }))).toBe(target);
+      const c = w.create();
+      try {
+        if (offset < 0) {
+          expect(await c.offer(w.id, row)).toMatchObject({ disposition: 'sent' });
+          expect(w.rows[0]).toMatchObject({ owner: 'tail', message: text, matchText: text });
+          expect(w.requests).toHaveLength(1);
+        } else {
+          if (remote)
+            await expect(c.offer(w.id, row)).rejects.toThrow(
+              'too long to send to invented-other-host: 513 KB, limit 512 KB',
+            );
+          else expect(await c.offer(w.id, row)).toBeUndefined();
+          expect(w.rows).toEqual([]);
+          expect(w.requests).toEqual([]);
+          expect(w.resumed).toEqual([]);
+        }
+      } finally {
+        c.dispose();
+      }
+    });
+
+test('escaped prose is bounded by the encoded Main row, not its much smaller raw byte count', async () => {
+  const w = world();
+  const text = '\u0000'.repeat(50_000);
+  expect(Buffer.byteLength(text)).toBeLessThan(SEND_TEXT_MAX_BYTES);
+  const c = w.create();
+  try {
+    expect(await c.offer(w.id, w.row('invented-escaped', { message: text, matchText: text }))).toBeUndefined();
+    expect(w.rows).toEqual([]);
+    expect(w.requests).toEqual([]);
   } finally {
     c.dispose();
   }

@@ -1,4 +1,10 @@
-import type { FerretsApi, FerretTailView, TailSendAccess, SendProof } from '@ferretry/core-ferrets/contract';
+import {
+  SEND_TEXT_MAX_BYTES,
+  type FerretsApi,
+  type FerretTailView,
+  type TailSendAccess,
+  type SendProof,
+} from '@ferretry/core-ferrets/contract';
 import type { Clock, Cancel } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import {
@@ -81,6 +87,16 @@ export class NativeCoordinator implements TailRouting {
   ) {}
 
   async offer(ferret: SessionId, row: LedgerRecord): Promise<SendResult | undefined> {
+    // Main holds both the prose and its match text. Bound the whole encoded owner row before either durable writer
+    // can shorten it; the carrier's existing budget also leaves room for the attempt's proof metadata.
+    const bytes = Buffer.byteLength(JSON.stringify({ ...row, owner: 'tail' }), 'utf8');
+    if (bytes > SEND_TEXT_MAX_BYTES) {
+      const current = await attemptRead(async () => await this.deps.ferrets.get(ferret), this.deps.clock);
+      if (current !== undefined && current.machine === undefined) return undefined;
+      throw new SendRefused(
+        `too long to send to ${current?.machine ?? 'the remote machine'}: ${Math.ceil(bytes / 1024)} KB, limit ${SEND_TEXT_MAX_BYTES / 1024} KB`,
+      );
+    }
     const view = this.deps.ferrets.tailView?.(ferret);
     const port = this.deps.ferrets.tailSend?.(ferret);
     const channel = await this.admit(ferret, row, view, port);
