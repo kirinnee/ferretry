@@ -8,6 +8,7 @@ import { ScreenHrefProvider } from '@ferretry/app';
 import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
 import { TopicPage } from '../../../../app/features/agenda/topic-page.tsx';
 import { agendaLogEntry, topicLogLines } from '../../../../app/features/agenda/topic-log.tsx';
+import { pacificMoment } from '../../../../app/lib/ask-time.ts';
 import type { LogEntry } from '../../../../app/lib/places-log.ts';
 import { taskEntry } from '../../../../app/lib/task-history.ts';
 import { click, mountShell, spin } from '../../../support/app/agenda-mount.tsx';
@@ -140,7 +141,9 @@ describe('how an ended agenda reads', () => {
     const row = root.querySelector('[data-agenda="A2"]')?.textContent ?? '';
     expect(row).toContain('approved · ');
     expect(row).not.toContain('dismissed');
-    expect(row).toContain('11:00');
+    // The time shown is when it ENDED (11:00 UTC), not when it was raised (09:00 UTC).
+    expect(row).toContain(pacificMoment('2026-12-19T11:00:00.000Z'));
+    expect(row).not.toContain(pacificMoment('2026-12-19T09:00:00.000Z'));
     expect(root.querySelector('[data-agenda="A3"]')?.textContent).toContain('refused · ');
   });
 });
