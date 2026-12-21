@@ -1,4 +1,6 @@
 import { describe, expect, test } from 'bun:test';
+import { existsSync, realpathSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { SecretServiceKeySource } from '../../../../daemon/adapters/secrets/secret-service-key-source.ts';
 import type { KeyCommand } from '../../../../daemon/lib/secrets/key-source.ts';
 
@@ -6,12 +8,18 @@ import type { KeyCommand } from '../../../../daemon/lib/secrets/key-source.ts';
 // with gjs supplied by the test server's nix shell; a missing tool is reported as skipped, never credited as proof.
 const gjs = Bun.which('gjs');
 const dbus = Bun.which('dbus-daemon');
+// A dbus-daemon from a nix shell looks for /etc/dbus-1/session.conf, which a test server need not have: use the
+// session configuration shipped beside the binary when there is one, else the system's.
+const sessionConfig =
+  dbus === null ? undefined : join(dirname(dirname(realpathSync(dbus))), 'share', 'dbus-1', 'session.conf');
+const busConfig =
+  sessionConfig !== undefined && existsSync(sessionConfig) ? `--config-file=${sessionConfig}` : '--session';
 const KEY = Buffer.alloc(32, 7).toString('base64');
 const fixture = new URL('../../../support/secret-service-fixture.js', import.meta.url).pathname;
 
 describe.skipIf(gjs === null || dbus === null)('real gjs/Gio on a private session bus', () => {
   async function world(mode: string) {
-    const bus = Bun.spawn([dbus as string, '--session', '--nofork', '--print-address=1'], {
+    const bus = Bun.spawn([dbus as string, busConfig, '--nofork', '--print-address=1'], {
       stdout: 'pipe',
       stderr: 'pipe',
     });
