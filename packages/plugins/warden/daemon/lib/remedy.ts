@@ -87,7 +87,10 @@ export interface WardenRemedyPort {
    * the key was REALLY pressed (`pressed: false`: the harness withheld it), and presses nothing at a pane that shows a
    * blocking prompt or a startup wait. Throws when it was refused.
    */
-  interrupt(sessionId: string): Promise<InterruptResult>;
+  interrupt(
+    sessionId: string,
+    only: { readonly launch: string; readonly confirm: () => Promise<boolean> },
+  ): Promise<InterruptResult>;
   /**
    * Close the browsers a ferret launched that still run under its pane — the ferret itself untouched.
    * The process tree is read again at the moment of closing, and each browser re-proved just before its signal;

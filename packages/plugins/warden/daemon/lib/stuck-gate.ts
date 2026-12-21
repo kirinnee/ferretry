@@ -99,5 +99,6 @@ export async function liveGate(
   if (fresh !== undefined) return fresh;
   const lastHold = act === 'nudge' ? undefined : await ports.ownerHold(sessionId);
   if (lastHold !== undefined) return lastHold;
+  if ((await ports.launch(sessionId)) !== launch) return 'it was launched again during the fresh look';
   return notReadyReason({ compacting: physical && ports.compacting(sessionId) });
 }

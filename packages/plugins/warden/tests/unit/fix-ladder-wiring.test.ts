@@ -59,7 +59,10 @@ test.each(['clear', 'held', 'launched', 'config', 'unknown'] as const)(
         get: async () => ({ state: stops > 0 ? 'stopped' : 'working', mode: 'auto' }),
         causes: async () => ({
           kind: 'read',
-          causes: [{ at: new Date(NOW).toISOString(), act: 'stop', actor: { kind: 'warden' }, bootId: 'test' }],
+          causes:
+            stops === 0
+              ? []
+              : [{ at: new Date(NOW).toISOString(), act: 'stop', actor: { kind: 'warden' }, bootId: 'test' }],
         }),
         prompt: async () => ({ turnState: 'working' }),
         handle: async () => {

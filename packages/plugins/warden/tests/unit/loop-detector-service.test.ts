@@ -1,815 +1,233 @@
-import type { Instant } from '@ferretry/std';
 import { expect, test } from 'bun:test';
 import type { TranscriptEvent } from '@ferretry/plugin-conversation/contract';
-import { DEFAULT_WARDEN_CONFIG } from '../../contract/wire.ts';
-import { WardenLoopDetector, type LoopTarget, type LoopDetectorPorts } from '../../daemon/lib/loop-detector-service.ts';
+import { WardenLoopDetector } from '../../daemon/lib/loop-detector-service.ts';
 import { inspectToolLoop } from '../../daemon/lib/loop-detector.ts';
-import { WardenStuckLadder, type StuckLadderPorts } from '../../daemon/lib/stuck-ladder.ts';
-import { parseWardenRuntimeState, type WardenRuntimeState } from '../../daemon/lib/state.ts';
-const NOW = Date.parse('2026-12-20T01:00:00Z');
-const iso = (n: number) => new Date(n).toISOString() as Instant;
-function world() {
+import type { WardenRuntimeState } from '../../daemon/lib/state.ts';
+import { DEFAULT_WARDEN_CONFIG } from '../../contract/wire.ts';
+import { failures, LOOP_NOW, loopIso } from '../support/loop-events.ts';
+function world(n = 1) {
   const w = {
-    now: NOW,
-    mono: NOW,
-    state: { launches: { f: 1 } } as WardenRuntimeState,
-    target: {
-      id: 'f',
+    state: { launches: Object.fromEntries(Array.from({ length: n }, (_, i) => [`f${i}`, 1])) } as WardenRuntimeState,
+    events: failures(),
+    targets: Array.from({ length: n }, (_, i) => ({
+      id: `f${i}`,
       status: 'running',
       mode: 'auto',
       waiting: false,
       turn: 1,
       turnState: 'working',
-      turnStartedAt: iso(NOW - 1000),
-    } as LoopTarget,
-    events: [] as TranscriptEvent[],
-    serial: 0,
-    acts: [] as string[],
-    told: [] as unknown[],
-    proofs: new Map<string, string>(),
+      turnStartedAt: loopIso(LOOP_NOW - 60000),
+      turnId: 'stable-turn',
+      harness: 'claude',
+      launch: 'ram-identity',
+    })),
+    writes: 0,
+    reads: 0,
+    attempts: 0,
+    physical: 0,
+    notices: [] as any[],
     held: false,
-    holdThrows: false,
+    stable: true,
     unknown: false,
-    proof: true,
-    queued: false,
-    key: true,
-    gate: undefined as string | undefined,
-    launch: 1,
-    live: true,
-    statusThrows: false,
-    config: structuredClone(DEFAULT_WARDEN_CONFIG),
-    maskFail: false,
-    masks: 0,
+    unsent: false,
     writeFail: false,
-    readFail: false,
-    present: true,
+    enabled: true,
   };
-  const write = async (s: WardenRuntimeState) => {
-    if (w.writeFail) throw Error('disk');
-    w.state = structuredClone(s);
-  };
-  const remedies: StuckLadderPorts['remedies'] = {
-    nudgeStatus: async (_id, key) => {
-      if (w.statusThrows) throw Error('mailbox');
-      const provenAt = w.proofs.get(key);
-      return { state: w.queued ? 'pending' : 'delivered', ...(provenAt === undefined ? {} : { provenAt }) };
+  const accepted = new Set<string>();
+  const ports = {
+    state: {
+      read: async () => structuredClone(w.state),
+      write: async (next: WardenRuntimeState) => {
+        w.writes++;
+        if (w.writeFail) throw Error('disk');
+        w.state = structuredClone(next);
+      },
     },
-    nudgeReceipt: async (_id, _message, key) => {
-      const sendId = key ?? `resume-${w.serial}`;
-      w.acts.push(key ? 'nudge' : 'words');
-      if (w.proof) w.proofs.set(sendId, iso(w.now));
-      return { delivered: !w.queued, sendId };
+    config: async () => ({ ...DEFAULT_WARDEN_CONFIG, enabled: w.enabled }),
+    targets: async () => w.targets,
+    protected: async () => w.held,
+    same: async () => w.stable,
+    read: async (_target: unknown, previous: unknown) => {
+      w.reads++;
+      return w.unknown ? { kind: 'unknown' } : inspectToolLoop(w.events, LOOP_NOW - 60000, LOOP_NOW, previous as never);
     },
-    interrupt: async () => {
-      w.acts.push('interrupt');
-      return { pressed: w.key };
-    },
-    stop: async () => {
-      w.acts.push('stop');
-    },
-  };
-  const ladder = new WardenStuckLadder({
-    remedies,
-    gate: async () => w.gate,
-    launch: async () => '%' + w.launch,
-    present: async () => true,
-    stop: async (_id, _reason, _row, act) => {
-      w.acts.push(act === 'restart' ? 'restart-stop' : 'stop');
-      w.live = false;
-      return true;
-    },
-    startCheck: async () => undefined,
-    stopped: async () => (w.live ? { state: 'live' } : { state: 'stopped', cause: 'own-stop' }),
-    start: async () => {
-      w.acts.push('restart');
-      w.launch++;
-      w.live = true;
-      w.target = { ...w.target, turn: w.target.turn + 1, turnStartedAt: iso(w.now) };
-      return { kind: 'started' };
-    },
-    lead: async r => {
-      w.told.push(r);
+    lead: async (request: any) => {
+      w.attempts++;
+      if (w.unsent) return 'unsent';
+      const key = request.sessionId + request.causeKey;
+      if (!accepted.has(key)) {
+        accepted.add(key);
+        w.notices.push(request);
+      }
       return 'pending';
     },
-    journal: { record: () => {} },
-    nowMs: () => w.now,
-    monotonicMs: () => w.mono,
-  });
-  const ports: LoopDetectorPorts = {
-    state: { read: async () => w.state, write },
-    ladder,
-    config: async () => w.config,
-    targets: async () => (w.present ? [{ ...w.target, launch: '%' + w.launch }] : []),
-    protected: async () => {
-      if (w.holdThrows) throw Error('hold');
-      return w.held;
-    },
-    read: async (t, after, expected) => {
-      if (w.readFail) throw Error('read');
-      return w.unknown
-        ? { kind: 'unknown' }
-        : inspectToolLoop(w.events, Date.parse(t.turnStartedAt!), w.now, after, expected);
-    },
-    mask: async text => {
-      w.masks++;
-      if (w.maskFail) throw Error('mask');
-      return text.replace('secret', 'MASKED');
-    },
-    nowMs: () => w.now,
-    monotonicMs: () => w.mono,
-  };
-  let detector = new WardenLoopDetector(ports);
-  const tick = () => detector.tick();
-  const advance = (ms = 30000) => {
-    w.now += ms;
-    w.mono += ms;
-  };
-  const add = (n = 5, kind: 'same' | 'success' | 'other' | 'error' = 'same') => {
-    for (let i = 0; i < n; i++) {
-      const id = `c${w.serial++}`;
-      w.events.push(
-        {
-          kind: 'tool-call',
-          role: 'assistant',
-          timestamp: iso(w.now - 2),
-          call: { id, name: 'Bash', input: { command: kind === 'other' ? 'other' : 'secret' } },
-        },
-        {
-          kind: 'tool-result',
-          role: 'tool',
-          timestamp: iso(w.now - 1),
-          result: {
-            callId: id,
-            isError: kind !== 'success',
-            text: kind === 'error' ? 'other' : 'exit 1',
-            content: 'exit 1',
-          },
-        },
-      );
-    }
-  };
-  const nudge = async () => {
-    const before = [...w.acts];
-    add();
-    await tick();
-    expect(w.acts).toEqual([...before, 'nudge']);
-    expect(w.state.toolLoops?.f?.cursor).toBeDefined();
-  };
-  const resumeRung = async () => {
-    const before = [...w.acts];
-    await nudge();
-    advance(1000);
-    add();
-    await tick();
-    advance(10000);
-    add(1);
-    await tick();
-    expect(w.acts).toEqual([...before, 'nudge', 'interrupt', 'words']);
-  };
-  const window = async () => {
-    for (let i = 0; i < 11; i++) {
-      advance();
-      add(1);
-      await tick();
-    }
-  };
-  return {
-    w,
-    ports,
-    tick,
-    advance,
-    add,
-    nudge,
-    resumeRung,
-    window,
-    rearmDetector: () => {
-      detector = new WardenLoopDetector(ports);
-    },
-  };
-}
-
-test('a loop nudges first with masked command and error, proves the note, then waits for five NEW failures and ten seconds', async () => {
-  const { w, tick, advance, add, nudge } = world();
-  await nudge();
-  expect(w.state.toolLoops?.f?.message).toContain('MASKED');
-  expect(w.state.toolLoops?.f?.message).not.toContain('secret');
-  await tick();
-  expect(w.acts).toEqual(['nudge']);
-  advance(1000);
-  add(4);
-  await tick();
-  advance(10000);
-  await tick();
-  expect(w.acts).toEqual(['nudge']);
-  add(1);
-  await tick();
-  expect(w.acts).toEqual(['nudge', 'interrupt', 'words']);
-  expect(w.state.recoveryEpisodes?.f?.cause).toBe('loop');
-  expect(w.state.recoveryEpisodes?.f?.lastActAt).toBeDefined();
-});
-test('five failures before transcript proof do not count toward Escape', async () => {
-  const { w, nudge, add, advance, tick } = world();
-  w.proof = false;
-  await nudge();
-  advance(1000);
-  add();
-  await tick();
-  advance(1000);
-  w.proofs.set(w.state.recoveryNotes!.f!.sendId, iso(w.now));
-  await tick();
-  advance(10000);
-  add(4);
-  await tick();
-  expect(w.acts).toEqual(['nudge']);
-  advance(2);
-  add(1);
-  await tick();
-  expect(w.acts).toEqual(['nudge', 'interrupt', 'words']);
-});
-test('an unproven loop note rests after its wait and one lead word, even if proof arrives late', async () => {
-  const t = world();
-  t.w.proof = false;
-  await t.nudge();
-  t.advance(11000);
-  t.add();
-  await t.tick();
-  expect(t.w.told).toHaveLength(1);
-  t.w.proofs.set(t.w.state.recoveryNotes!.f!.sendId, iso(t.w.now));
-  t.advance(10000);
-  t.add();
-  await t.tick();
-  expect(t.w.acts).toEqual(['nudge']);
-  expect(t.w.told).toHaveLength(1);
-  t.advance(10);
-  t.add(1, 'success');
-  await t.tick();
-  expect(t.w.state.toolLoops?.f).toBeUndefined();
-  t.w.proof = true;
-  t.advance(10);
-  t.add();
-  await t.tick();
-  expect(t.w.acts).toEqual(['nudge', 'nudge']);
-});
-test('queued words need transcript proof, not an accepted send, and proof-read failure is no opinion', async () => {
-  const { w, nudge, advance, add, tick } = world();
-  w.queued = true;
-  w.proof = false;
-  await nudge();
-  advance(1000);
-  add();
-  await tick();
-  advance(10000);
-  await tick();
-  expect(w.acts).toEqual(['nudge']);
-  w.statusThrows = true;
-  await tick();
-  expect(w.acts).toEqual(['nudge']);
-});
-test.each(['success', 'other', 'error', 'turn'] as const)(
-  '%s ends every rung immediately and the next loop begins at nudge, retaining global budgets',
-  async kind => {
-    for (const rung of ['nudge', 'interrupt', 'restart', 'stopped'] as const) {
-      const t = world();
-      if (rung === 'nudge') await t.nudge();
-      else await t.resumeRung();
-      if (rung === 'restart')
-        t.w.state = {
-          ...t.w.state,
-          recoveryEpisodes: { f: { ...t.w.state.recoveryEpisodes!.f!, phase: 'restarting', restartAt: iso(t.w.now) } },
-        };
-      if (rung === 'stopped')
-        t.w.state = {
-          ...t.w.state,
-          recoveryEpisodes: { f: { ...t.w.state.recoveryEpisodes!.f!, phase: 'stopped', told: true } },
-        };
-      t.w.state = { ...t.w.state, recoveryRestarts: { f: [iso(t.w.now), iso(t.w.now)] } };
-      t.advance(10);
-      if (kind === 'turn') t.w.target = { ...t.w.target, turn: 2, turnStartedAt: iso(t.w.now) };
-      else {
-        t.add(1, kind);
-        t.add();
-      }
-      const before = t.w.acts.length;
-      await t.tick();
-      expect(t.w.state.toolLoops?.f).toBeUndefined();
-      expect(t.w.state.recoveryEpisodes?.f).toBeUndefined();
-      expect(t.w.state.recoveryNotes?.f).toBeUndefined();
-      expect(t.w.state.recoveryRestarts?.f).toHaveLength(2);
-      expect(t.w.acts).toHaveLength(before);
-      t.advance(10);
-      t.add();
-      await t.tick();
-      expect(t.w.acts.at(-1)).toBe('nudge');
-    }
-  },
-);
-test.each(['held', 'hold-unknown', 'wait', 'working', 'unreadable'] as const)(
-  '%s freezes the failure count, ignores hidden failures, and restarts the observation window',
-  async kind => {
-    const { w, nudge, advance, add, tick } = world();
-    await nudge();
-    advance(1000);
-    add(3);
-    await tick();
-    if (kind === 'held') w.held = true;
-    if (kind === 'hold-unknown') w.holdThrows = true;
-    if (kind === 'wait') w.target = { ...w.target, waiting: true };
-    if (kind === 'working') w.target = { ...w.target, workingUntil: iso(w.now + 600000) };
-    if (kind === 'unreadable') w.unknown = true;
-    advance(10000);
-    add();
-    await tick();
-    w.held = w.holdThrows = w.unknown = false;
-    w.target = { ...w.target, waiting: false, workingUntil: undefined };
-    advance(10000);
-    await tick();
-    expect(w.acts).toEqual(['nudge']);
-    advance(1000);
-    add(1);
-    await tick();
-    advance(10000);
-    await tick();
-    expect(w.acts).toEqual(['nudge']);
-    add(1);
-    await tick();
-    expect(w.acts).toEqual(['nudge', 'interrupt', 'words']);
-  },
-);
-test('fresh loop episodes each begin at nudge, share three restarts, then use the existing final stop and one lead word', async () => {
-  const t = world();
-  for (let rung = 0; rung < 4; rung++) {
-    t.advance(10);
-    await t.resumeRung();
-    const before = t.w.acts.length;
-    for (let i = 0; i < 10; i++) {
-      t.advance();
-      t.add(1);
-      await t.tick();
-    }
-    expect(t.w.acts).toHaveLength(before);
-    t.advance();
-    t.add(1);
-    await t.tick();
-    expect(t.w.acts.at(-1)).toBe(rung === 3 ? 'stop' : 'restart');
-    if (rung < 3) {
-      expect(t.w.state.toolLoops?.f).toBeUndefined();
-      expect(t.w.state.recoveryEpisodes?.f).toBeUndefined();
-    }
-  }
-  expect(t.w.state.recoveryRestarts?.f).toHaveLength(3);
-  expect(t.w.told).toHaveLength(1);
-  await t.tick();
-  expect(t.w.told).toHaveLength(1);
-});
-test.each(['held', 'unknown', 'late', 'clock', 'mono'] as const)(
-  '%s cannot supply the final stop observation time',
-  async kind => {
-    const t = world();
-    await t.resumeRung();
-    t.w.config = { ...t.w.config, mayActAlone: { ...t.w.config.mayActAlone, restart: false } };
-    t.advance();
-    t.add();
-    await t.tick();
-    for (let i = 0; i < 8; i++) {
-      t.advance();
-      t.add(1);
-      await t.tick();
-    }
-    if (kind === 'held') t.w.held = true;
-    if (kind === 'unknown') t.w.unknown = true;
-    t.advance(kind === 'late' ? 60000 : 30000);
-    if (kind === 'clock') t.w.now += 30000;
-    if (kind === 'mono') t.w.mono = NaN;
-    t.add(1);
-    await t.tick();
-    t.w.held = t.w.unknown = false;
-    t.w.mono = t.w.now;
-    t.advance();
-    t.add(1);
-    await t.tick();
-    expect(t.w.acts).not.toContain('stop');
-  },
-);
-test.each([
-  'interactive',
-  'waiting',
-  'idle',
-  'status',
-  'timestamp',
-  'declared-invalid',
-  'declared-long',
-  'off',
-  'nudge-off',
-] as const)('%s refuses a new loop', async kind => {
-  const t = world();
-  if (kind === 'interactive') t.w.target = { ...t.w.target, mode: 'interactive' };
-  if (kind === 'waiting') t.w.target = { ...t.w.target, waiting: true };
-  if (kind === 'idle') t.w.target = { ...t.w.target, turnState: 'idle' as never };
-  if (kind === 'status') t.w.target = { ...t.w.target, status: 'stopped' };
-  if (kind === 'timestamp') t.w.target = { ...t.w.target, turnStartedAt: 'bad' };
-  if (kind === 'declared-invalid') t.w.target = { ...t.w.target, workingUntil: 'bad' };
-  if (kind === 'declared-long') t.w.target = { ...t.w.target, workingUntil: iso(t.w.now + 600000) };
-  if (kind === 'off') t.w.config = { ...t.w.config, enabled: false };
-  if (kind === 'nudge-off') t.w.config = { ...t.w.config, mayActAlone: { ...t.w.config.mayActAlone, nudge: false } };
-  t.add();
-  await t.tick();
-  expect(t.w.acts).toEqual([]);
-  expect(t.w.state.toolLoops).toBeUndefined();
-});
-test('rearming the detector cannot recount old evidence or repeat a sent nudge', async () => {
-  const t = world();
-  await t.nudge();
-  t.rearmDetector();
-  await t.tick();
-  expect(t.w.acts).toEqual(['nudge']);
-  t.advance(1000);
-  t.add();
-  await t.tick();
-  t.advance(10000);
-  t.add(1);
-  await t.tick();
-  expect(t.w.acts).toEqual(['nudge', 'interrupt', 'words']);
-});
-test('an unfinished repeat cannot lend its command time to Escape when it finally fails', async () => {
-  const t = world();
-  await t.nudge();
-  t.advance(1000);
-  t.add(4);
-  await t.tick();
-  t.advance(1000);
-  const id = `c${t.w.serial++}`;
-  t.w.events.push({
-    kind: 'tool-call',
-    role: 'assistant',
-    timestamp: iso(t.w.now - 2),
-    call: { id, name: 'Bash', input: { command: 'secret' } },
-  });
-  await t.tick();
-  t.advance();
-  await t.tick();
-  expect(t.w.acts).toEqual(['nudge']);
-  t.w.events.push({
-    kind: 'tool-result',
-    role: 'tool',
-    timestamp: iso(t.w.now - 1),
-    result: { callId: id, isError: true, text: 'exit 1', content: 'exit 1' },
-  });
-  await t.tick();
-  expect(t.w.acts).toEqual(['nudge']);
-  t.advance(10000);
-  t.add(1);
-  await t.tick();
-  expect(t.w.acts).toEqual(['nudge', 'interrupt', 'words']);
-});
-test('the same daemon resumes its interrupted stopped step once, records its act, and never nudges its stale snapshot', async () => {
-  const t = world();
-  await t.resumeRung();
-  t.w.live = false;
-  t.w.state = {
-    ...t.w.state,
-    recoveryEpisodes: { f: { ...t.w.state.recoveryEpisodes!.f!, phase: 'restarting', restartAt: iso(t.w.now) } },
-    recoveryRestarts: { f: [iso(t.w.now)] },
-  };
-  t.rearmDetector();
-  await t.tick();
-  expect(t.w.acts).toEqual(['nudge', 'interrupt', 'words', 'restart']);
-  expect(t.w.state.toolLoops?.f).toBeUndefined();
-  expect(t.w.state.recoveryEpisodes?.f).toBeUndefined();
-  expect(t.w.state.recoveryRestarts?.f).toHaveLength(1);
-  expect(t.w.state.actions?.filter(act => act.action === 'restart' && act.outcome === 'done')).toHaveLength(1);
-});
-test('a truncated transcript cannot bridge an unobserved recovery', async () => {
-  const t = world();
-  await t.nudge();
-  t.w.events = [];
-  t.advance(1000);
-  t.add();
-  await t.tick();
-  t.advance(10000);
-  t.add();
-  await t.tick();
-  expect(t.w.acts).toEqual(['nudge']);
-});
-test('ordinary success and fewer than five failures write no episode', async () => {
-  const t = world();
-  t.add(1, 'success');
-  await t.tick();
-  expect(t.w.state.toolLoops).toBeUndefined();
-  expect(t.w.acts).toEqual([]);
-  t.advance();
-  t.add(4);
-  await t.tick();
-  expect(t.w.state.toolLoops).toBeUndefined();
-});
-test('current loop metadata is strict while an unknown broken earlier field cannot damage other current state', async () => {
-  const t = world();
-  await t.nudge();
-  const state = parseWardenRuntimeState({
-    ...t.w.state,
-    looping: { f: 'broken' },
-    recoveryRestarts: { f: [iso(t.w.now)] },
-  });
-  expect(state.toolLoops?.f?.cursor).toBeDefined();
-  expect(state.recoveryRestarts?.f).toHaveLength(1);
-  expect('looping' in state).toBe(false);
-  expect(() => parseWardenRuntimeState({ ...state, toolLoops: { f: { at: 'broken' } } })).toThrow('toolLoops');
-});
-test('a gone ferret loses detection metadata without deleting the shared note, lead debt or restart budget', async () => {
-  const t = world();
-  await t.nudge();
-  t.advance(1000);
-  t.add();
-  await t.tick();
-  t.w.state = {
-    ...t.w.state,
-    recoveryNotes: { f: { ...t.w.state.recoveryNotes!.f!, leadOwed: true } },
-    recoveryRestarts: { f: [iso(t.w.now)] },
-  };
-  t.w.present = false;
-  await t.tick();
-  expect(t.w.state.toolLoops?.f).toBeUndefined();
-  expect(t.w.state.recoveryNotes?.f?.leadOwed).toBe(true);
-  expect(t.w.state.recoveryRestarts?.f).toHaveLength(1);
-  expect(t.w.acts).toEqual(['nudge']);
-});
-test.each(['mask', 'write', 'read'] as const)(
-  '%s failure blocks an action and propagates for the feature log',
-  async kind => {
-    const t = world();
-    t.add();
-    if (kind === 'mask') t.w.maskFail = true;
-    if (kind === 'write') t.w.writeFail = true;
-    if (kind === 'read') t.w.readFail = true;
-    await expect(t.tick()).rejects.toThrow(kind === 'write' ? 'disk' : kind);
-    expect(t.w.acts).toEqual([]);
-    if (kind === 'write') expect(t.w.masks).toBe(1);
-  },
-);
-test('the loop detector leaves an existing silence episode alone', async () => {
-  const t = world();
-  t.w.state = {
-    ...t.w.state,
-    recoveryNotes: {
-      f: {
-        at: iso(t.w.now),
-        lastAt: iso(t.w.now),
-        launch: '%1',
-        tries: 1,
-        phase: 'sent',
-        sendId: 'quiet',
-        delivered: true,
-        delivery: 'delivered',
+    nowMs: () => LOOP_NOW,
+    monotonicMs: () => LOOP_NOW,
+    mask: async (s: string) => s,
+    ladder: {
+      run: async () => {
+        w.physical++;
+        throw Error('physical ladder forbidden');
+      },
+      nudge: async () => {
+        w.physical++;
+        throw Error('typing forbidden');
       },
     },
   };
-  t.add();
-  await t.tick();
-  expect(t.w.acts).toEqual([]);
-});
-test('an external launch clears the old loop nudge but preserves rolling restarts', async () => {
-  const t = world();
-  await t.nudge();
-  t.w.state = { ...t.w.state, launches: { f: 2 }, recoveryRestarts: { f: [iso(t.w.now)] } };
-  t.w.launch = 2;
-  await t.tick();
-  expect(t.w.state.toolLoops?.f).toBeUndefined();
-  expect(t.w.state.recoveryRestarts?.f).toHaveLength(1);
-});
-
-test('a new turn while held clears the episode immediately without erasing shared budgets', async () => {
-  const t = world();
-  await t.resumeRung();
-  t.w.held = true;
-  t.w.target = { ...t.w.target, turn: 2 };
-  await t.tick();
-  expect(t.w.state.toolLoops?.f).toBeUndefined();
-  expect(t.w.state.recoveryEpisodes?.f).toBeUndefined();
-  expect(t.w.acts).toEqual(['nudge', 'interrupt', 'words']);
-});
-test.each(['success', 'other', 'error'] as const)(
-  'a readable %s ends a held episode immediately while keeping shared budgets',
-  async kind => {
-    const t = world();
-    await t.resumeRung();
-    t.w.state = { ...t.w.state, recoveryRestarts: { f: [iso(t.w.now)] } };
-    t.w.held = true;
-    t.advance(10);
-    t.add(1, kind);
-    await t.tick();
-    expect(t.w.state.toolLoops?.f).toBeUndefined();
-    expect(t.w.state.recoveryEpisodes?.f).toBeUndefined();
-    expect(t.w.state.recoveryRestarts?.f).toHaveLength(1);
-    expect(t.w.acts).toEqual(['nudge', 'interrupt', 'words']);
-  },
-);
-test('a crash with an ambiguous Escape intent tells the lead once, even if the next transcript shows recovery', async () => {
-  const t = world();
-  await t.nudge();
-  const episode = t.w.state.toolLoops!.f!;
-  t.w.state = {
-    ...t.w.state,
-    recoveryEpisodes: { f: { at: iso(t.w.now), launch: '%1', phase: 'intended', cause: 'loop', episode: episode.at } },
+  let detector = new WardenLoopDetector(ports as never);
+  return {
+    w,
+    ports,
+    tick: () => detector.tick(),
+    rearm: () => {
+      detector = new WardenLoopDetector(ports as never);
+    },
   };
-  t.advance(10);
-  t.add(1, 'success');
+}
+test('N: one word describes the loop, preserves a saved restart, and performs no physical or ladder action', async () => {
+  const t = world();
+  const intent = {
+    at: loopIso(LOOP_NOW),
+    episode: loopIso(LOOP_NOW),
+    phase: 'restarting',
+    restartAt: loopIso(LOOP_NOW),
+    launch: 'older-daemon',
+  } as const;
+  t.w.state = { ...t.w.state, recoveryEpisodes: { f0: intent } };
   await t.tick();
-  expect(t.w.told).toHaveLength(1);
-  expect(t.w.state.toolLoops?.f).toBeUndefined();
-  expect(t.w.acts).toEqual(['nudge']);
-  await t.tick();
-  expect(t.w.told).toHaveLength(1);
+  expect(t.w.notices).toHaveLength(1);
+  expect(t.w.notices[0].cause).toMatchObject({ kind: 'tool_loop', count: 5, since: loopIso(LOOP_NOW - 1000) });
+  expect(t.w.physical).toBe(0);
+  expect(t.w.state.recoveryEpisodes?.f0).toEqual(intent);
 });
-test.each(['success', 'turn'] as const)(
-  'a %s closes a saved stopped restart before any ordinary resume and keeps its lead debt',
+test('N: Codex outputs are never read or reported as Claude failures', async () => {
+  const t = world();
+  t.w.targets[0]!.harness = 'codex';
+  await t.tick();
+  expect(t.w.reads).toBe(0);
+  expect(t.w.notices).toEqual([]);
+});
+test('N: a daemon rearm in the same stable turn never tells twice, even when its in-memory ordinal changes', async () => {
+  const t = world();
+  await t.tick();
+  const key = t.w.notices[0].causeKey;
+  t.rearm();
+  t.w.targets[0]!.turn = 900;
+  await t.tick();
+  expect(t.w.notices).toHaveLength(1);
+  expect(t.w.attempts).toBe(1);
+  expect(t.w.notices[0].causeKey).toBe(key);
+  expect(t.w.writes).toBe(1);
+});
+test('N: 50 active notes store bounded evidence, settle each row once and write nothing unchanged', async () => {
+  const t = world(50);
+  t.w.events = failures(5, 'large', 'false', 'e'.repeat(30000));
+  await t.tick();
+  expect(t.w.notices).toHaveLength(50);
+  expect(t.w.attempts).toBe(50);
+  expect(t.w.writes).toBe(1);
+  const encoded = JSON.stringify(t.w.state.loopNotes);
+  expect(encoded.includes('e'.repeat(100))).toBe(false);
+  const bytes = Buffer.byteLength(encoded);
+  await t.tick();
+  expect(t.w.writes).toBe(1);
+  expect(t.w.attempts).toBe(50);
+  console.log(`LOOP50 notes=50 bytes=${bytes} new_tick_writes=1 unchanged_tick_writes=0 settlements=50`);
+});
+test('N: duplicate targets cannot settle a row twice in one tick', async () => {
+  const t = world();
+  t.w.targets.push(t.w.targets[0]!);
+  await t.tick();
+  expect(t.w.attempts).toBe(1);
+  expect(t.w.reads).toBe(1);
+  expect(t.w.writes).toBe(1);
+});
+test.each(['unknown', 'held', 'moved', 'off', 'waiting', 'working', 'no-turn', 'no-launch'] as const)(
+  'N: %s provides no loop verdict and no writes',
   async kind => {
     const t = world();
-    await t.resumeRung();
-    t.w.live = false;
-    t.w.state = {
-      ...t.w.state,
-      recoveryEpisodes: { f: { ...t.w.state.recoveryEpisodes!.f!, phase: 'restarting', restartAt: iso(t.w.now) } },
-      recoveryRestarts: { f: [iso(t.w.now)] },
-    };
-    t.advance(10);
-    if (kind === 'turn') t.w.target = { ...t.w.target, turn: 2, turnStartedAt: iso(t.w.now) };
-    else t.add(1, 'success');
+    if (kind === 'unknown') t.w.unknown = true;
+    if (kind === 'held') t.w.held = true;
+    if (kind === 'moved') t.w.stable = false;
+    if (kind === 'off') t.w.enabled = false;
+    if (kind === 'waiting') t.w.targets[0]!.waiting = true;
+    if (kind === 'working') Object.assign(t.w.targets[0]!, { workingUntil: loopIso(LOOP_NOW + 10000) });
+    if (kind === 'no-turn') t.w.targets[0]!.turnId = undefined as never;
+    if (kind === 'no-launch') t.w.state = {};
     await t.tick();
-    expect(t.w.acts).toEqual(['nudge', 'interrupt', 'words']);
-    expect(t.w.state.toolLoops?.f).toBeUndefined();
-    expect(t.w.state.recoveryRestarts?.f).toHaveLength(1);
-    expect(t.w.told).toHaveLength(1);
+    expect(t.w.notices).toEqual([]);
+    expect(t.w.writes).toBe(0);
+    expect(t.w.physical).toBe(0);
   },
 );
-test('a refused nudge remains owed and resumes through the same ladder budget after its wait', async () => {
+test('N: an unsent word is retried once per tick, and then stops after durable outbox acceptance', async () => {
   const t = world();
-  t.w.gate = 'owner took it';
-  t.add();
+  t.w.unsent = true;
   await t.tick();
-  expect(t.w.acts).toEqual([]);
-  expect(t.w.state.recoveryNotes?.f?.tries).toBe(0);
-  t.w.gate = undefined;
-  t.advance(10000);
-  t.add();
+  expect(t.w.attempts).toBe(1);
+  t.w.unsent = false;
   await t.tick();
-  expect(t.w.acts).toEqual(['nudge']);
-  expect(t.w.state.recoveryNotes?.f?.tries).toBe(1);
+  await t.tick();
+  expect(t.w.attempts).toBe(2);
+  expect(t.w.notices).toHaveLength(1);
 });
-test('turning supervision off freezes an existing loop window', async () => {
+test('N: an accepted outbox word is not duplicated when saving the note fails', async () => {
   const t = world();
-  await t.nudge();
-  t.advance(1000);
-  t.add(3);
+  t.w.writeFail = true;
+  await expect(t.tick()).rejects.toThrow('disk');
+  expect(t.w.state.loopNotes).toBeUndefined();
+  t.w.writeFail = false;
+  t.rearm();
   await t.tick();
-  t.w.config = { ...t.w.config, enabled: false };
-  t.advance(10000);
-  t.add();
-  await t.tick();
-  t.w.config = { ...t.w.config, enabled: true };
-  await t.tick();
-  expect(t.w.acts).toEqual(['nudge']);
-  t.advance(1000);
-  t.add(1);
-  await t.tick();
-  t.advance(10000);
-  t.add(1);
-  await t.tick();
-  expect(t.w.acts).toEqual(['nudge', 'interrupt', 'words']);
+  expect(t.w.notices).toHaveLength(1);
 });
-test('a recovered monotonic clock earns a complete new window instead of retaining an invalid sample', async () => {
-  const t = world();
-  await t.resumeRung();
-  t.w.config = { ...t.w.config, mayActAlone: { ...t.w.config.mayActAlone, restart: false } };
-  t.advance();
-  t.add();
-  await t.tick();
-  t.advance();
-  t.w.mono = NaN;
-  t.add();
-  await t.tick();
-  t.w.mono = t.w.now;
-  t.advance();
-  t.add();
-  await t.tick();
-  for (let i = 0; i < 9; i++) {
-    t.advance();
-    t.add(1);
-    await t.tick();
-  }
-  expect(t.w.acts).not.toContain('stop');
-  t.advance();
-  t.add(1);
-  await t.tick();
-  expect(t.w.acts.at(-1)).toBe('stop');
-  expect(t.w.told).toHaveLength(1);
-});
-
-test.each(['hold', 'unknown'] as const)(
-  'a refused final rung cannot bypass the five-minute window after a later %s',
+test.each(['success', 'other', 'turn', 'generation'] as const)(
+  'N: %s ends an episode and a fresh loop can tell again',
   async kind => {
     const t = world();
-    await t.resumeRung();
-    t.w.config = { ...t.w.config, mayActAlone: { ...t.w.config.mayActAlone, restart: false } };
-    t.advance();
-    t.add();
     await t.tick();
-    for (let i = 0; i < 9; i++) {
-      t.advance();
-      t.add(1);
-      await t.tick();
-    }
-    t.w.gate = 'owner took it at the final gate';
-    t.advance();
-    t.add(1);
-    await t.tick();
-    expect(t.w.state.recoveryEpisodes?.f?.phase).toBe('pressed');
-    expect(t.w.acts).not.toContain('stop');
-    if (kind === 'hold') t.w.held = true;
-    else t.w.unknown = true;
-    t.advance();
-    t.add(1);
-    await t.tick();
-    t.w.held = t.w.unknown = false;
-    t.w.gate = undefined;
-    t.advance();
-    t.add(1);
-    await t.tick();
-    expect(t.w.acts).not.toContain('stop');
-    for (let i = 0; i < 9; i++) {
-      t.advance();
-      t.add(1);
-      await t.tick();
-    }
-    expect(t.w.acts).not.toContain('stop');
-    t.advance();
-    t.add(1);
-    await t.tick();
-    expect(t.w.acts.at(-1)).toBe('stop');
-    expect(t.w.told).toHaveLength(1);
-  },
-);
-test('a refused Escape also earns its window again after a hold, without counting held failures', async () => {
-  const t = world();
-  await t.nudge();
-  t.advance(1000);
-  t.add();
-  await t.tick();
-  t.w.gate = 'owner took it';
-  t.advance(10000);
-  t.add(1);
-  await t.tick();
-  expect(t.w.state.recoveryEpisodes?.f).toBeUndefined();
-  t.w.held = true;
-  t.advance(10000);
-  t.add();
-  await t.tick();
-  t.w.held = false;
-  t.w.gate = undefined;
-  t.advance(10000);
-  t.add(1);
-  await t.tick();
-  expect(t.w.acts).toEqual(['nudge']);
-  t.advance(10000);
-  t.add(1);
-  await t.tick();
-  expect(t.w.acts).toEqual(['nudge', 'interrupt', 'words']);
-});
-
-test('an unreadable launch judgment freezes a loop without typing its first note', async () => {
-  const t = world();
-  t.add();
-  t.ports.targets = async () => [{ ...t.w.target, launch: undefined }];
-  await t.tick();
-  expect(t.w.acts).toEqual([]);
-});
-test('a relaunch during the transcript read cannot borrow the new launch for its judged note', async () => {
-  const t = world();
-  t.add();
-  const read = t.ports.read;
-  t.ports.read = async (...args) => {
-    const reading = await read(...args);
-    t.w.launch++;
-    return reading;
-  };
-  await t.tick();
-  expect(t.w.acts).toEqual([]);
-});
-
-test.each(['turn', 'success'] as const)(
-  'an obsolete loop context cannot close a newer quiet episode on %s',
-  async kind => {
-    const t = world();
-    await t.resumeRung();
-    const { cause: _episodeCause, ...quietEpisode } = t.w.state.recoveryEpisodes!.f!;
-    const { cause: _noteCause, ...quietNote } = t.w.state.recoveryNotes!.f!;
-    t.w.state = { ...t.w.state, recoveryEpisodes: { f: quietEpisode }, recoveryNotes: { f: quietNote } };
-    if (kind === 'turn') t.w.target = { ...t.w.target, turn: 2 };
+    if (kind === 'turn') t.w.targets[0]!.turnId = 'next-turn';
+    else if (kind === 'generation') t.w.state = { ...t.w.state, launches: { f0: 2 } };
     else {
-      t.advance(1);
-      t.add(1, 'success');
+      const b = failures(1, 'break', kind === 'other' ? 'other' : 'false');
+      if (kind === 'success')
+        b[1] = { ...b[1]!, result: { callId: 'break0', isError: false, text: 'ok', content: 'ok' } } as TranscriptEvent;
+      t.w.events.push(...b);
     }
+    if (kind === 'turn' || kind === 'generation') t.w.events = [];
     await t.tick();
-    expect(t.w.state.toolLoops?.f).toBeUndefined();
-    expect(t.w.state.recoveryEpisodes?.f).toEqual(quietEpisode);
-    expect(t.w.state.recoveryNotes?.f).toEqual(quietNote);
+    t.w.events = failures(5, 'fresh');
+    await t.tick();
+    expect(t.w.notices).toHaveLength(2);
+    expect(t.w.physical).toBe(0);
   },
 );
+test('N: a longer uninterrupted run keeps the original episode id and notices once', async () => {
+  const t = world();
+  await t.tick();
+  const key = t.w.notices[0].causeKey;
+  t.w.events.push(...failures(5, 'more'));
+  await t.tick();
+  expect(t.w.notices).toHaveLength(1);
+  expect(t.w.state.loopNotes?.f0?.key).toBe(key.replace('tool-loop:', ''));
+  expect(t.w.state.loopNotes?.f0?.count).toBe(10);
+});
+test('N: a missing cursor freezes a told episode rather than inventing a new beginning', async () => {
+  const t = world();
+  await t.tick();
+  const before = structuredClone(t.w.state);
+  t.w.events = failures(5, 'unseen');
+  await t.tick();
+  expect(t.w.notices).toHaveLength(1);
+  expect(t.w.state).toEqual(before);
+});
+test('N: gone ferrets lose only loop notes and preserve unrelated state', async () => {
+  const t = world();
+  await t.tick();
+  t.w.state = { ...t.w.state, recoveryRestarts: { kept: [loopIso(LOOP_NOW)] } };
+  t.w.targets = [];
+  await t.tick();
+  expect(t.w.state.loopNotes).toEqual({});
+  expect(t.w.state.recoveryRestarts?.kept).toHaveLength(1);
+});

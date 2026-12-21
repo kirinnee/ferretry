@@ -11,6 +11,7 @@ test('F: a thirty-minute forward wall jump cannot grant a fourth restart inside 
     state: WardenRuntimeState = {};
   const calls: string[] = [];
   const ports: StuckLadderPorts = {
+    stopBaseline: async () => ({ count: 0, last: 'null' }),
     remedies: {
       interrupt: async () => ({ pressed: true }),
       nudgeReceipt: async () => ({ delivered: true }),

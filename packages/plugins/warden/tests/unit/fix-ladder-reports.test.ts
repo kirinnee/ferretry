@@ -100,3 +100,34 @@ test.each(['gone', 'finished'] as const)(
     expect(s.remedies).toEqual([]);
   },
 );
+
+test.each([
+  'Refused resume: login unavailable',
+  'Unknown restart outcome: acknowledgement lost',
+  'Failed resume: launch failed',
+  'unavailable',
+])('R3: an investigation preserves the actual restart disposition %s for Activity', async detail => {
+  const s = reviewed();
+  const outcome = detail.startsWith('Refused') || detail === 'unavailable' ? ('held' as const) : ('failed' as const);
+  s.ports.ladder!.restartReviewed = async (_id, _launch, _message, state) => ({
+    state,
+    ...(detail === 'unavailable'
+      ? {}
+      : {
+          act: {
+            at: at(0),
+            sessionId: 's1',
+            action: 'restart' as const,
+            outcome,
+            by: 'warden' as const,
+            actor: 'auto' as const,
+            detail,
+          },
+        }),
+  });
+  await s.service.run({ force: false });
+  const action = s.state().actions?.find(row => row.action === 'restart');
+  expect(action?.outcome).toBe(outcome);
+  if (detail === 'unavailable') expect(action?.detail.startsWith('Refused restart:')).toBe(true);
+  else expect(action?.detail).toBe(detail);
+});

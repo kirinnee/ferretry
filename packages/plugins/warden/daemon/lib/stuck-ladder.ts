@@ -21,7 +21,14 @@ export interface StuckLadderPorts {
   launch(id: string): Promise<string | undefined>;
   present(id: string): Promise<boolean>;
   /** True requires our confirmed stop cause; false is refusal; a thrown result is unknown. */
-  readonly stop: (id: string, reason: string, episode: InterruptEpisode, act: 'restart' | 'stop') => Promise<boolean>;
+  readonly stop: (
+    id: string,
+    reason: string,
+    episode: InterruptEpisode,
+    act: 'restart' | 'stop',
+  ) => Promise<boolean | 'moved'>;
+  /** Read before persisting the stop intent; an unreadable cause ledger cannot authorize a stop. */
+  stopBaseline(id: string): Promise<InterruptEpisode['stopBefore']>;
   /** Cheap current start prerequisites, before stopping and immediately before starting. */
   startCheck(id: string): Promise<string | undefined>;
   /** Current state plus the latest structured cause, only on a fully readable cause ledger. */
@@ -307,7 +314,14 @@ export class WardenStuckLadder {
       );
     }
     try {
-      if (!(await this.ports.remedies.interrupt(id)).pressed)
+      if (
+        !(
+          await this.ports.remedies.interrupt(id, {
+            launch: intent.launch,
+            confirm: async () => (await this.guard(id, 'interrupt', intent)) === undefined,
+          })
+        ).pressed
+      )
         return await this.failed(recorded, id, 'interrupt', 'Escape was not confirmed pressed.', write);
     } catch (error) {
       return await this.failed(recorded, id, 'interrupt', `The interrupt is unconfirmed: ${reasonOf(error)}.`, write);
@@ -362,12 +376,24 @@ export class WardenStuckLadder {
       return { state: await this.tell(state, id, row, 'kept', write) };
     const early = await this.guard(id, 'stop', row);
     if (early !== undefined) return await this.refused(state, id, 'stop', `Refused stop: ${early}.`, write);
-    const requested = await this.put(state, id, { ...row, phase: 'stop-requested' }, write);
+    const stopBefore = await this.ports.stopBaseline(id).catch(() => undefined);
+    if (stopBefore === undefined)
+      return await this.refused(
+        state,
+        id,
+        'stop',
+        'Refused stop: its previous lifecycle cause could not be read.',
+        write,
+      );
+    const intent: InterruptEpisode = { ...row, phase: 'stop-requested', stopBefore };
+    const requested = await this.put(state, id, intent, write);
     const late = await this.guard(id, 'stop', row);
     if (late !== undefined)
       return await this.refused(await this.put(requested, id, row, write), id, 'stop', `Refused stop: ${late}.`, write);
     try {
-      if (!(await this.ports.stop(id, LADDER_STOP_REASON, row, 'stop')))
+      const result = await this.ports.stop(id, LADDER_STOP_REASON, intent, 'stop');
+      if (result === 'moved') return { state: await this.close(requested, id, write, true) };
+      if (!result)
         return await this.refused(
           await this.put(requested, id, { ...row, stopAttempts: (row.stopAttempts ?? 0) + 1 }, write),
           id,
@@ -376,7 +402,7 @@ export class WardenStuckLadder {
           write,
         );
     } catch (error) {
-      const uncertain = { ...row, phase: 'stop-requested' as const, stopResult: reasonOf(error) };
+      const uncertain = { ...intent, phase: 'stop-requested' as const, stopResult: reasonOf(error) };
       const saved = await this.put(requested, id, uncertain, write);
       return {
         state: await this.tell(saved, id, uncertain, 'stop-unknown', write),
@@ -443,18 +469,29 @@ export class WardenStuckLadder {
       return { state: await this.tell(state, id, { ...row, restartWhy: preflight }, 'restart-refused', write) };
     const early = await this.guard(id, 'restart', row);
     if (early !== undefined) return await this.refused(state, id, 'restart', `Refused restart: ${early}.`, write);
+    const stopBefore = await this.ports.stopBaseline(id).catch(() => undefined);
+    if (stopBefore === undefined)
+      return {
+        state: await this.tell(
+          state,
+          id,
+          { ...row, restartWhy: 'its previous lifecycle cause could not be read' },
+          'restart-refused',
+          write,
+        ),
+      };
     const at = isoFromMs(this.ports.nowMs()),
       oldCounts = state.recoveryRestarts;
-    const intent: InterruptEpisode = { ...row, phase: 'restarting', restartAt: at, lastActAt: at };
+    const intent: InterruptEpisode = { ...row, phase: 'restarting', restartAt: at, lastActAt: at, stopBefore };
     this.timer.rememberRestart(id, at);
     const stamps = [...withRestart(oldCounts?.[id], this.timer.now)];
     stamps[stamps.length - 1] = at;
     this.timer.rememberCount(id, stamps.length - 1, at);
     const recorded = await this.put({ ...state, recoveryRestarts: { ...oldCounts, [id]: stamps } }, id, intent, write);
     const late = await this.guard(id, 'restart', row);
-    let stopped: boolean;
+    let stopped: boolean | 'moved';
     try {
-      stopped = late === undefined && (await this.ports.stop(id, LADDER_STOP_REASON, row, 'restart'));
+      stopped = late === undefined && (await this.ports.stop(id, LADDER_STOP_REASON, intent, 'restart'));
     } catch (error) {
       return {
         state: await this.tell(recorded, id, { ...intent, restartWhy: reasonOf(error) }, 'restart-unknown', write),
@@ -466,6 +503,7 @@ export class WardenStuckLadder {
         ),
       };
     }
+    if (stopped === 'moved') return { state: await this.close(recorded, id, write, true) };
     if (!stopped) {
       const { [id]: _intent, ...rest } = recorded.recoveryEpisodes ?? {};
       const rollback = {

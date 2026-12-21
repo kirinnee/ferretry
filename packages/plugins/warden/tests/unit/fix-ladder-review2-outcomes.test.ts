@@ -59,6 +59,7 @@ test('E: a stopped state without Warden own-cause proof cannot be called Warden 
     reads = 0;
   const told: unknown[] = [];
   const ports: StuckLadderPorts = {
+    stopBaseline: async () => ({ count: 0, last: 'null' }),
     remedies: {
       interrupt: async () => ({ pressed: true }),
       nudgeReceipt: async () => ({ delivered: true }),
@@ -107,6 +108,7 @@ test.each([
   let stops = 0;
   const told: unknown[] = [];
   const ports: StuckLadderPorts = {
+    stopBaseline: async () => ({ count: 0, last: 'null' }),
     remedies: {
       interrupt: async () => ({ pressed: true }),
       nudgeReceipt: async () => ({ delivered: true }),
