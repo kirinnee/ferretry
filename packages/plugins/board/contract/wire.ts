@@ -11,6 +11,7 @@
  *   read time from ferret liveness, Asks and other cards, and is never stored.
  * - **History is append-only and gap-free**, and a move back or a reopen always says why.
  */
+import { BoardCountsSchema } from './board-counts.ts';
 import { askReference } from '@ferretry/core-asks/contract/v2';
 import { z } from 'zod';
 import {
@@ -746,16 +747,7 @@ export const BoardQuerySchema = z.strictObject({
 export type BoardQuery = z.infer<typeof BoardQuerySchema>;
 export type BoardQueryInput = z.input<typeof BoardQuerySchema>;
 
-/** The header's counts, over the whole board the query scoped (not just this page). */
-export const BoardCountsSchema = z.strictObject({
-  /** Tasks in the same scope hidden by the public-only view, over the whole result, never one page. */
-  privateHidden: NonNegativeIntegerSchema,
-  closedHidden: NonNegativeIntegerSchema,
-  stale: NonNegativeIntegerSchema,
-  orphaned: NonNegativeIntegerSchema,
-  active: NonNegativeIntegerSchema,
-});
-export type BoardCounts = z.infer<typeof BoardCountsSchema>;
+export { BoardCountsSchema, type BoardCounts } from './board-counts.ts';
 
 /**
  * A task the daemon could not read. It is set aside and reported, never fatal to the board read: `id` is
