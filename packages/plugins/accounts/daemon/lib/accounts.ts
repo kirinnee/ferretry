@@ -55,6 +55,7 @@ import {
   type TwoFactorKeySummary,
   foldObservation,
   historySummaryOf,
+  pendingChangeOf,
   type GeneratedPassword,
   type GeneratePasswordRequest,
   type AccountHistoryView,
@@ -334,6 +335,8 @@ function accountSummary(
     label: account.label,
     ...kindPartsOf(account),
     ...(historySummaryOf(account.history) === undefined ? {} : { history: historySummaryOf(account.history) }),
+    ...(account.pendingPassword === undefined ? {} : { pendingChange: pendingChangeOf(account.pendingPassword) }),
+    ...(account.changeUrl === undefined ? {} : { changeUrl: account.changeUrl }),
     ...organisingOf(account),
     ...(account.username === undefined ? {} : { username: account.username }),
     fields: { password: account.seals.password !== undefined },
@@ -678,6 +681,60 @@ export class AccountDirectory {
         ruleApplied: made.ruleApplied,
         keptOld: account.seals.password !== undefined,
       };
+    });
+  }
+
+  /**
+   * Seals a NEW password beside the current one as PENDING (W4-1b): the account's current password and every sign-in are
+   * untouched, and a pending one from an earlier try is replaced (its seal is swept). The value is never returned.
+   */
+  async beginPending(id: AccountId, host: string, value: string): Promise<void> {
+    await this.transact(async draft => {
+      const account = this.accountIn(draft, id);
+      refuseArchived(account);
+      const seal = await this.seal(draft, account.key, 'password', value, account.pendingPassword?.seal);
+      draft.accounts[id] = { ...account, pendingPassword: { seal, startedAt: draft.at, host }, updatedAt: draft.at };
+    });
+  }
+
+  /**
+   * The pending password becomes the current one, in one change: the old one goes to history and is never deleted by this. The
+   * pending seal IS the new current seal, so nothing is copied. `false`: there was no pending password.
+   */
+  async promotePending(id: AccountId): Promise<boolean> {
+    return await this.transact(async draft => {
+      const account = this.accountIn(draft, id);
+      const { pendingPassword, ...rest } = account;
+      if (pendingPassword === undefined) return false;
+      const previous = account.seals.password;
+      const history = previous === undefined ? account.history : withReplaced(account.history, previous, draft.at);
+      draft.accounts[id] = {
+        ...rest,
+        ...(history === undefined ? {} : { history }),
+        seals: { ...account.seals, password: pendingPassword.seal },
+        updatedAt: draft.at,
+      };
+      return true;
+    });
+  }
+
+  /** Forgets the pending password (its seal is swept); the current one is untouched. `false`: there was none. */
+  async discardPending(id: AccountId): Promise<boolean> {
+    return await this.transact(async draft => {
+      const account = this.accountIn(draft, id);
+      const { pendingPassword: _pending, ...rest } = account;
+      if (_pending === undefined) return false;
+      draft.accounts[id] = { ...rest, updatedAt: draft.at };
+      return true;
+    });
+  }
+
+  /** Records (or, with `null`, forgets) where the site changes a password. */
+  async setChangeUrl(id: AccountId, changeUrl: string | null): Promise<void> {
+    await this.transact(async draft => {
+      const account = this.accountIn(draft, id);
+      const { changeUrl: _old, ...rest } = account;
+      draft.accounts[id] = { ...rest, ...(changeUrl === null ? {} : { changeUrl }), updatedAt: draft.at };
     });
   }
 

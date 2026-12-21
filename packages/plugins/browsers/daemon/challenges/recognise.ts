@@ -1,6 +1,7 @@
 import type { PageFacts } from '@ferretry/core-vault/contract';
 import type { BrowserLoginFacts } from '../../contract/port.ts';
 import type { BrowserStepEvidence, BrowserStepInput } from '../../contract/step.ts';
+import { readChange } from './change-reader.ts';
 import { CONSENT_LINE_MAX, CONSENT_LINES_MAX, readStep } from './step-reader.ts';
 import { getDomain } from 'tldts';
 
@@ -362,6 +363,8 @@ export function recogniseLogin(read: unknown): BrowserLoginFacts | undefined {
         ...(Array.isArray(each.mentions) ? { mentions: each.mentions.filter(Number.isSafeInteger).slice(0, 8) } : {}),
       });
   const verify = typeof read.text === 'string' && VERIFY_WORDING.test(read.text);
+  const inputs = stepInputs(read.inputs);
+  const change = readChange({ inputs, verify });
   const chooser =
     loginAddress(address.href) ||
     (typeof read.text === 'string' && /\b(?:choose|select) an account\b/i.test(read.text));
@@ -369,7 +372,7 @@ export function recogniseLogin(read: unknown): BrowserLoginFacts | undefined {
     url: address.href,
     host: read.host.toLowerCase(),
     step: readStep({
-      inputs: stepInputs(read.inputs),
+      inputs,
       buttons,
       chooser,
       verify,
@@ -383,6 +386,7 @@ export function recogniseLogin(read: unknown): BrowserLoginFacts | undefined {
     login:
       fields.some(field => field.role === 'password') || buttons.some(button => SIGN_IN_WORDING.test(button.label)),
     chooser,
+    ...(change.kind === 'form' ? { change } : {}),
   };
 }
 

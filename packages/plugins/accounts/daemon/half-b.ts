@@ -56,7 +56,7 @@ export interface HalfBServices {
     readonly account_propose: ToolHandler;
   };
   /** The agent's `sign_in` tool (W1-13): a site or a tool and a few words in; signed in, waiting or stopped out. */
-  readonly signInTools: { readonly sign_in: ToolHandler };
+  readonly signInTools: { readonly sign_in: ToolHandler; readonly change_password: ToolHandler };
   /** A ferret ended: whatever it held (copies, page records) is let go. */
   readonly sessionEnded: (ferret: string) => void;
   readonly pasteRules: PasteRuleService;

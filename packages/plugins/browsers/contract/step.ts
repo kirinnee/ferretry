@@ -80,3 +80,22 @@ export type BrowserStepReading =
   /** A consent screen: its asks, and the one allow button (absent when none could be told: then the machine stops). */
   | { readonly kind: 'consent'; readonly asks: readonly string[]; readonly allow?: string }
   | { readonly kind: 'unknown'; readonly why: BrowserStepUnknown };
+
+/**
+ * WHAT A CHANGE-PASSWORD PAGE ASKS (W4-1b): read by what each box is FOR (`autocomplete=current-password` / `new-password`), never
+ * by its label. A box with no stated purpose, a third password box or a page that asks for a person's step is `unknown`: the
+ * machine then stops, and nothing is typed. A reading carries selectors and the site's own limits, never a value.
+ */
+export type BrowserChangeReading =
+  | {
+      readonly kind: 'form';
+      /** The box for the password now in force; absent when the page does not ask for it. */
+      readonly current?: string;
+      /** The new-password box (the first one when the page asks twice). */
+      readonly next: string;
+      /** The second new-password box, when the page asks to type it again. */
+      readonly confirm?: string;
+      /** The site's own limits on the new password: the generator starts from them. */
+      readonly limits?: BrowserPasswordLimits;
+    }
+  | { readonly kind: 'unknown'; readonly why: 'verify' | 'no-form' | 'unclear-box' };

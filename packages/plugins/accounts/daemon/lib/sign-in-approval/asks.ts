@@ -23,7 +23,12 @@ import {
   sweepRequests,
 } from '@ferretry/core-asks/contract/v2';
 import { signInApprovalKey } from '../../../contract/index.ts';
-import { LoginRecipeProposalIdSchema, PhoneApprovalIdSchema, SignInIdSchema } from '../../../contract/routes/index.ts';
+import {
+  LoginRecipeProposalIdSchema,
+  type PasswordChangeId,
+  PhoneApprovalIdSchema,
+  SignInIdSchema,
+} from '../../../contract/routes/index.ts';
 import { DeviceCodeIdSchema } from '../../../contract/wire.ts';
 import type { JustInTimeAsksPort, JustInTimeCard } from '../just-in-time/service.ts';
 import type { PhoneApprovalAsksPort, PhoneApprovalCard, PhoneApprovalClose } from '../phone-approval/ports.ts';
@@ -444,6 +449,59 @@ export class DeviceCodeAsksAdapter {
       for (const row of page.rows) {
         const full = await this.asks.show(row.id);
         if (full?.raiseKey?.startsWith(DEVICE_CODE_KEY_PREFIX) === true) found.push({ id: full.id });
+      }
+      if (page.next === null) break;
+      cursor = page.next;
+    }
+    return found;
+  }
+}
+
+/** Where the password-change asks raised under this plugin's key namespace are found again. */
+const CHANGE_KEY_PREFIX = 'accounts.password-change:';
+
+/** A password change's ask (W4-1b): one task per request; the daemon's own words, never a value. */
+export class PasswordChangeAsksAdapter {
+  constructor(
+    private readonly asks: SignInApprovalAsks,
+    private readonly reads: Pick<AsksApiV2, 'find' | 'show'>,
+  ) {}
+
+  async raise(
+    ferret: string,
+    card: {
+      readonly id: PasswordChangeId;
+      readonly subject: string;
+      readonly context: string;
+      readonly howToResolve: string;
+    },
+  ): Promise<Raised> {
+    return await this.asks.raise(ferret, {
+      key: signInApprovalKey({ kind: 'password-change', change: card.id }),
+      kind: 'task',
+      subject: card.subject,
+      context: card.context,
+      howToResolve: card.howToResolve,
+    });
+  }
+
+  async close(id: string, reason: CloseReason, note: string): Promise<void> {
+    await this.asks.close(id, reason, note);
+  }
+
+  async openChanges(): Promise<readonly { readonly id: string }[]> {
+    const found: { id: string }[] = [];
+    let cursor: string | undefined;
+    for (let pages = 0; pages < MAX_OPEN_NOTICE_PAGES; pages += 1) {
+      const page = await this.reads.find({
+        type: ['task'],
+        state: ['open'],
+        limit: 200,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      for (const row of page.rows) {
+        const full = await this.reads.show(row.id);
+        if (full?.raiseKey?.startsWith(CHANGE_KEY_PREFIX) === true) found.push({ id: full.id });
       }
       if (page.next === null) break;
       cursor = page.next;
