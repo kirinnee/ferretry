@@ -293,12 +293,12 @@ describe('a broken base', () => {
     should(await w.owner()).eql([]);
   });
 
-  it('should be told in the look that read the base, and never again once the base is green: nothing waits to be delivered', async () => {
+  it('should be dropped, and told to no one, when the base is green again by the time it would be sent (r14)', async () => {
     const w = world({ answers, prs, baseGreenAfter: 1 });
 
     await w.pass(40 * 60);
 
-    should(await notices(w, 'boss')).have.length(1);
+    should(await notices(w, 'boss')).eql([]);
     should(await w.owner()).eql([]);
   });
 });
@@ -348,13 +348,13 @@ describe('a conflict that stops CI', () => {
     should(await mine(w, 'boss')).have.length(1);
   });
 
-  it('should tell the lead in the look that read the conflict, and nothing more once it is gone', async () => {
+  it('should drop the lead notice, and tell nobody, when the conflict is gone by the time it would be sent (r14)', async () => {
     const w = world({ answers, ended: true, prCleanAfter: 1 });
 
     await w.pass(30 * 60);
 
     should(await mine(w, 'worker')).eql([]);
-    should(await mine(w, 'boss')).have.length(1);
+    should(await mine(w, 'boss')).eql([]);
     should(await w.owner()).eql([]);
   });
 

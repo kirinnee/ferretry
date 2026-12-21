@@ -184,6 +184,26 @@ describe('a CI notice is an episode, told once, now, to the lead only', () => {
     should(t.sent[0]?.message).not.containEql('secret');
   });
 
+  it('should send nothing, and spend nothing, when what it says is no longer true as the last step before the send (r14)', async () => {
+    for (const still of [async () => false, async () => Promise.reject(new Error('unread'))]) {
+      const t = teller(line);
+      should(await t.episode({ still })).equal('later');
+      should(t.sent).eql([]);
+      should(t.journal).eql(['fleet.warden_lead_dropped']);
+    }
+    const seen: string[][] = [];
+    const t = teller(line);
+    should(
+      await t.episode({
+        still: async fleet => {
+          seen.push(fleet.map(each => each.config.id));
+          return true;
+        },
+      }),
+    ).equal('sent');
+    should(seen).eql([['lead', 'child']]);
+  });
+
   it('should be told, and say nothing, when the Mailbox already holds a message of the episode', async () => {
     const t = teller(line, ['told']);
 

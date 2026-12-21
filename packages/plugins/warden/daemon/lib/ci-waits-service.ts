@@ -13,8 +13,9 @@
  * Every notice is sent with that identity as its Mailbox EPISODE: the Mailbox claims it durably before it commits anything, and
  * refuses any later message of it to ANY ferret (`told`). So nothing this service remembers keeps a notice from doubling: its
  * `told` list is a cache that saves a Mailbox call (evicting it costs a call, never a notice) and keeps the journal quiet. A notice
- * is sent in the same look that read the board and GitHub, never from an outbox drained later: there is nothing to deliver once
- * the pull request has left the board. A missed notice is accepted (a crash between the claim and the send, a builder notice that
+ * is sent in the same look that read the board and GitHub, and a lead report is read AGAIN (GitHub, the board, the fleet) as
+ * the last step before the send, never from an outbox drained later: nothing stale is reported, and nothing once the pull
+ * request has left the board. A missed notice is accepted (a crash between the claim and the send, a builder notice that
  * waits and then its builder stops); a second one is not.
  *
  * Pure but for its ports.
@@ -102,11 +103,22 @@ interface Failing {
   readonly names: ReadonlySet<string>;
 }
 
+/** Whether `check` fails on THAT head of a base, as one complete read of it says. */
+const failsOnBase = (read: CiRunsRead, check: string, sha: string): boolean =>
+  read.kind === 'read' && read.sha === sha && failedNames(read.checks).has(check);
+
 /** The journal-only note of an episode nobody could be told (no lead): said once, never a reason not to tell it later. */
 const quiet = (key: string): string => `quiet|${key}`;
 
 export class WardenCiWaits {
   constructor(private readonly ports: CiWaitsPorts) {}
+
+  /** Whether the board's open cards still link this pull request (read afresh; one that cannot be read is no). */
+  private async onBoard(pull: CiPull): Promise<boolean> {
+    const board = await this.ports.pulls();
+    const same = (each: CiPull): boolean => repoOf(each) === repoOf(pull) && each.number === pull.number;
+    return board !== undefined && board.pulls.some(same);
+  }
 
   /** One look. Total. */
   async look(): Promise<void> {
@@ -197,6 +209,18 @@ export class WardenCiWaits {
       sessionId: pull.holder,
       episode: ciEpisode(key),
       cause: { kind: 'ci_wait', why: { code: 'conflict', pr: pull.url, ...(base === undefined ? {} : { base }) } },
+      // Still the same head, conflicting with the SAME base and no CI begun, the builder still stopped, the pull request still open.
+      still: async fleet => {
+        const holder = fleet.find(session => session.config.id === pull.holder);
+        if (holder !== undefined && !isTerminalStatus(holder.state.status)) return false;
+        const again = await this.ports.ciRuns(pull, { pr: pull.number });
+        return (
+          again.kind === 'read' &&
+          conflictKey(repoOf(pull), pull.number, again) === key &&
+          again.pull?.base === base &&
+          (await this.onBoard(pull))
+        );
+      },
     });
     if (sent === 'sent') this.ports.journal.record('fleet.warden_ci_told', facts);
     return sent;
@@ -238,6 +262,16 @@ export class WardenCiWaits {
           usualMin: minutes(wait.usualMs),
         },
       },
+      // Still the same head, the check still running, the pull request still open.
+      still: async () => {
+        const again = await this.ports.ciRuns(pull, { pr: pull.number });
+        return (
+          again.kind === 'read' &&
+          again.sha === wait.key.split('|')[2] &&
+          again.checks.some(each => each.name === wait.check && each.status === 'running') &&
+          (await this.onBoard(pull))
+        );
+      },
     });
     if (sent === 'sent') this.ports.journal.record('fleet.warden_ci_told', facts);
     return sent;
@@ -274,7 +308,7 @@ export class WardenCiWaits {
         if (told.has(key)) continue;
         const failed = answer.checks.find(each => each.name === check && each.status === 'failed');
         const since = failed?.end ?? failed?.start ?? failed?.createdAt ?? '';
-        const sent = await this.tellBase(reader, base, check, since, key, entries, byId, told);
+        const sent = await this.tellBase(reader, base, check, since, answer.sha, key, entries, byId, told);
         if (sent === 'sent' || sent === 'told') note(key);
         if (sent === 'no_lead') note(quiet(key));
       }
@@ -291,6 +325,7 @@ export class WardenCiWaits {
     base: string,
     check: string,
     since: string,
+    sha: string,
     key: string,
     entries: readonly Failing[],
     byId: ReadonlyMap<string, WardenSessionView>,
@@ -311,6 +346,8 @@ export class WardenCiWaits {
       sessionId,
       episode: ciEpisode(key),
       cause: { kind: 'ci_wait', why: { code: 'base_broken', check, repo: repoOf(pull), base, since } },
+      // Still the same base head, still failing that check.
+      still: async () => failsOnBase(await this.ports.ciRuns(pull, { branch: base }), check, sha),
     });
     if (sent === 'sent') this.ports.journal.record('fleet.warden_ci_told', facts);
     return sent;

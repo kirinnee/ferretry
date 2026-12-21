@@ -77,6 +77,10 @@ interface Options {
   readonly writeFails?: boolean;
   /** The Mailbox's claims, shared between worlds (a restart keeps them). */
   readonly mailbox?: Set<string>;
+  /** What GitHub answers from the SECOND read of a key on (the re-read just before a lead report is sent), by key. */
+  readonly readsThen?: Readonly<Record<string, CiRunsRead>>;
+  /** What the board links from its second read on (the re-read just before a lead report is sent). */
+  readonly pullsThen?: readonly CiPull[];
 }
 
 /**
@@ -90,6 +94,8 @@ function world(options: Options = {}) {
   const asked: string[] = [];
   const claims = options.mailbox ?? new Set<string>();
   let replaced: Readonly<Record<string, CiRunsRead | 'throws'>> | undefined;
+  let boardReads = 0;
+  const readCount = new Map<string, number>();
   const typed: { id: string; message: string; sendId: string; episode: string }[] = [];
   const mailbox = (episode: string): 'sent' | 'told' => {
     if (claims.has(episode)) return 'told';
@@ -100,17 +106,26 @@ function world(options: Options = {}) {
     config: async () => ({ enabled: options.enabled ?? true, mayNudge: options.mayNudge ?? true }),
     fresh: async () => ('fleet' in options ? options.fleet : [view('boss'), view('worker', { parent: 'boss' })]),
     pulls: async () => {
-      const listed = 'pulls' in options ? options.pulls : [pull(7, 'worker')];
+      boardReads += 1;
+      const first = 'pulls' in options ? options.pulls : [pull(7, 'worker')];
+      const listed = boardReads > 1 && options.pullsThen !== undefined ? options.pullsThen : first;
       return listed === undefined ? undefined : { pulls: listed, complete: options.partial !== true };
     },
     ciRuns: async (_pull: CiPull, target: CiRunsTarget) => {
       const key = 'pr' in target ? `pr:${target.pr}` : `branch:${'branch' in target ? target.branch : ''}`;
       asked.push(key);
-      const answer = (replaced ?? options.reads)?.[key] ?? UNKNOWN;
+      const seen = (readCount.get(key) ?? 0) + 1;
+      readCount.set(key, seen);
+      const later = seen > 1 ? options.readsThen?.[key] : undefined;
+      const answer = later ?? (replaced ?? options.reads)?.[key] ?? UNKNOWN;
       if (answer === 'throws') throw new Error('network');
       return answer;
     },
-    lead: async request => {
+    lead: async full => {
+      const { still: _still, ...request } = full;
+      // As the teller does: the report is read again as the last step before it is sent.
+      const fleetNow = 'fleet' in options ? (options.fleet ?? []) : [view('boss'), view('worker', { parent: 'boss' })];
+      if (full.still !== undefined && !(await full.still(fleetNow).catch(() => false))) return 'later';
       if (options.outcome !== undefined) {
         if (options.outcome === 'sent') told.push(request);
         return options.outcome;
@@ -959,5 +974,90 @@ describe('the told list is a cache, never what keeps a notice from doubling (r10
     should(builder.typed).eql([]);
     should(ancestor.told).eql([]);
     should(builder.stored().told?.at(-1)).equal(`conflict|o/r#7|${SHA}`);
+  });
+});
+
+describe('a lead report is read again as the last step before it is sent (r14)', () => {
+  const dirty: CiRunsRead = {
+    kind: 'read',
+    sha: SHA,
+    checks: [],
+    pull: { mergeState: 'dirty', base: 'main', seen: false },
+  };
+  const stopped = [view('boss'), view('worker', { parent: 'boss', status: 'stopped' })];
+
+  it('should send nothing of a conflict fixed, retargeted, moved on or unread during the look, and tell it once it stands again', async () => {
+    const gone: CiRunsRead[] = [
+      { kind: 'read', sha: SHA, checks: [], pull: { mergeState: 'clean', base: 'main', seen: false } },
+      { kind: 'read', sha: SHA, checks: [], pull: { mergeState: 'dirty', base: 'release/2', seen: false } },
+      { kind: 'read', sha: 'c'.repeat(40), checks: [], pull: { mergeState: 'dirty', base: 'main', seen: false } },
+      UNKNOWN,
+    ];
+    for (const then of gone) {
+      const w = world({ fleet: stopped, reads: { 'pr:7': dirty }, readsThen: { 'pr:7': then } });
+      await w.look();
+      should(w.told).eql([]);
+      should(w.claims.size).equal(0);
+      should(w.stored().told ?? []).eql([]);
+    }
+    const stands = world({ fleet: stopped, reads: { 'pr:7': dirty }, readsThen: { 'pr:7': dirty } });
+    await stands.look();
+    should(stands.told).have.length(1);
+  });
+
+  it('should send nothing of a pull request that left the board during the look (r12 #2 within one look)', async () => {
+    const w = world({ fleet: stopped, reads: { 'pr:7': dirty }, pullsThen: [] });
+
+    await w.look();
+
+    should(w.told).eql([]);
+  });
+
+  it('should send nothing of a hung check that ended or moved on during the look', async () => {
+    const memory = encodeCiMemory({ history: USUAL, told: [] });
+    const ended = world({
+      memory,
+      reads: HUNG,
+      readsThen: { 'pr:7': read([check('integration', 'passed'), clock(26 * MIN)]) },
+    });
+    const moved = world({
+      memory,
+      reads: HUNG,
+      readsThen: { 'pr:7': read([running(), clock(26 * MIN)], 'c'.repeat(40)) },
+    });
+
+    await ended.look();
+    await moved.look();
+
+    should(ended.told).eql([]);
+    should(moved.told).eql([]);
+  });
+
+  it('should send nothing of a broken base that went green or moved on during the look', async () => {
+    const five = [7, 8, 9, 10, 11];
+    const fleet = [view('top'), view('lead', { parent: 'top' }), view('builder', { parent: 'lead' })];
+    const pulls = five.map(number => pull(number, 'builder'));
+    const reads = {
+      ...Object.fromEntries(five.map(number => [`pr:${number}`, read([check('unit', 'failed')])])),
+      'branch:main': read([check('unit', 'failed')], BASE_SHA),
+    };
+    const green = world({
+      fleet,
+      pulls,
+      reads,
+      readsThen: { 'branch:main': read([check('unit', 'passed')], BASE_SHA) },
+    });
+    const moved = world({
+      fleet,
+      pulls,
+      reads,
+      readsThen: { 'branch:main': read([check('unit', 'failed')], 'c'.repeat(40)) },
+    });
+
+    await green.look();
+    await moved.look();
+
+    should(green.told).eql([]);
+    should(moved.told).eql([]);
   });
 });

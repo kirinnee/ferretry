@@ -161,6 +161,12 @@ export interface EpisodeRequest {
   readonly cause: LeadCause;
   /** The Mailbox episode: a stable name of the finding, never anything that moves between looks. */
   readonly episode: string;
+  /**
+   * Whether what the report says is STILL true, read afresh (GitHub, the board, the fleet just read), asked as the very last step
+   * before the send. `false`, or a throw, sends nothing and spends nothing (`later`): a stale report is never sent, and the
+   * episode stays the Mailbox's to tell once if it is still true at a later look.
+   */
+  readonly still?: (fleet: readonly WardenSessionView[]) => Promise<boolean>;
 }
 
 /**
@@ -392,7 +398,8 @@ export class WardenLeadTeller {
     try {
       const nudge = this.ports.episodeNudge;
       if (nudge === undefined) return 'later';
-      const byId = new Map((await this.ports.fleet()).map(session => [session.config.id, session]));
+      const fleet = await this.ports.fleet();
+      const byId = new Map(fleet.map(session => [session.config.id, session]));
       const lead = leadOf(request.sessionId, byId);
       if (lead === undefined) return 'later';
       const report = buildLeadReport(
@@ -400,6 +407,12 @@ export class WardenLeadTeller {
         (await this.maskFields(request.cause)) as unknown as LeadCause,
       );
       const message = await this.ports.mask(leadMessage(report));
+      // Read again as the LAST step before the send: what changed during this look (a fixed conflict, a green base, a pull
+      // request off the board) is never reported.
+      if (request.still !== undefined && !(await request.still(fleet).catch(() => false))) {
+        this.ports.journal.record('fleet.warden_lead_dropped', { sessionId: request.sessionId, anomalyKind });
+        return 'later';
+      }
       const sent = await nudge(lead, message, episodeSendId(request.episode), request.episode).catch(
         (): EpisodeOutcome => 'later',
       );

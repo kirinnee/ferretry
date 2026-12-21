@@ -120,6 +120,8 @@ function machine(mailbox = new Mailbox()) {
     leadMemory: undefined as unknown,
     nowMs: Date.parse('2026-12-21T18:00:00.000Z'),
     held: false,
+    /** Runs once, right after the first GitHub read of a look: the world changes while the look is under way. */
+    duringLook: undefined as (() => void) | undefined,
   };
   const teller = () =>
     new WardenLeadTeller({
@@ -154,11 +156,15 @@ function machine(mailbox = new Mailbox()) {
       config: async () => ({ enabled: true, mayNudge: true }),
       fresh: async () => state.fleet,
       pulls: async () => ({ pulls: state.pulls, complete: true }),
-      ciRuns: async (_pull, target) =>
-        state.reads['pr' in target ? `pr:${target.pr}` : 'branch' in target ? `branch:${target.branch}` : 'sha'] ?? {
-          kind: 'unknown',
-          why: 'x',
-        },
+      ciRuns: async (_pull, target) => {
+        const answer = state.reads[
+          'pr' in target ? `pr:${target.pr}` : 'branch' in target ? `branch:${target.branch}` : 'sha'
+        ] ?? { kind: 'unknown', why: 'x' };
+        const change = state.duringLook;
+        state.duringLook = undefined;
+        change?.();
+        return answer;
+      },
       lead: async request => await lead.tellEpisode(request),
       builder: builderSender(mailbox.port as never, async () => (state.held ? 'a person' : undefined)),
       memory: {
@@ -357,6 +363,38 @@ describe('one episode is told at most once, to anyone, by the Mailbox (4057 r6â€
 
     should(m.mailbox.committed).have.length(1);
     should(m.mailbox.committed[0]?.episode).equal(ciEpisode(CONFLICT));
+  });
+
+  it('r14: a conflict fixed while the look runs is never reported, and spends nothing', async () => {
+    const m = machine();
+    m.stop('worker');
+    m.state.duringLook = () => {
+      m.state.reads = {
+        'pr:7': {
+          kind: 'read',
+          sha: 'c'.repeat(40),
+          checks: [],
+          pull: { mergeState: 'clean', base: 'main', seen: false },
+        },
+      };
+    };
+
+    await m.look();
+
+    should(m.mailbox.committed).eql([]);
+    should(m.mailbox.claims.size).equal(0);
+  });
+
+  it('r14: a pull request taken off the board while the look runs is never reported', async () => {
+    const m = machine();
+    m.stop('worker');
+    m.state.duringLook = () => {
+      m.state.pulls = [];
+    };
+
+    await m.look();
+
+    should(m.mailbox.committed).eql([]);
   });
 
   it('a screen a person holds sends nothing and spends nothing: the next look tells the builder', async () => {
