@@ -49,9 +49,9 @@ describe('the planning tick that acts, on board.sqlite', () => {
     await planner.tick();
 
     // Assert: the closed intent no longer puts the task in the read; the record of a live helper does
-    should(held?.work?.helpers).deepEqual(['h-1']);
+    should(held?.work?.helpers).deepEqual([{ key: 'work:F2:1', ferret: 'h-1' }]);
     should(read).containEql('F2');
-    should((await stored(rig, 'F2'))?.work?.helpers).deepEqual(['h-2']);
+    should((await stored(rig, 'F2'))?.work?.helpers).deepEqual([{ key: 'work:F2:2', ferret: 'h-2' }]);
   });
 
   /** A store whose `n`-th write to F2 (from 1) dies: the daemon was killed in the middle of the tick. */

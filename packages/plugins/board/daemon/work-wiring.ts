@@ -265,13 +265,13 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
     told: dispatch.tell,
     focus: dispatch.focus,
     // Whether a ferret holds nothing but finished steps, and no live round role: only then may an unreachable carrier be released.
+    // The roster and the roles are read FIRST and the tasks the ferret holds LAST, so a task given to it while the roles were read is seen.
     idleEverywhere: async (ferret, except) => {
+      if ((await readRoles(await liveRoster())).some(role => role.ferret === ferret)) return false;
       const held = await needs.store.ferretPage([ferret], { limit: 100 });
-      if (
-        held.cards.some(task => task.assignee === ferret && task.id !== except && isWorkTask(task) && !idleHolder(task))
-      )
-        return false;
-      return !(await readRoles(await liveRoster())).some(role => role.ferret === ferret);
+      return !held.cards.some(
+        task => task.assignee === ferret && task.id !== except && isWorkTask(task) && !idleHolder(task),
+      );
     },
     assigned: async ferrets => new Set((await needs.store.workHeldBy(ferrets)).flatMap(task => task.assignee ?? [])),
     write: async (id, decide) => await needs.store.write(id, decide),

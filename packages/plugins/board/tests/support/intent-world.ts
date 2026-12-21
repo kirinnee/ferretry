@@ -481,6 +481,12 @@ export const buildWorld = (options: WorldOptions): World => {
             if (stored !== undefined) noteStored(stored);
             return result;
           });
+      // the carrier's held-tasks read is a point the world can change at (no fault of its own: the model's seeds stay as they were)
+      if (property === 'ferretPage')
+        return (...args: unknown[]) => {
+          world.knobs.perturb?.('store.ferretPage', world.counter);
+          return (value as (...a: unknown[]) => unknown).apply(target, args);
+        };
       return (value as (...args: unknown[]) => unknown).bind(target);
     },
   }) as unknown as MemoryBoardStore;
