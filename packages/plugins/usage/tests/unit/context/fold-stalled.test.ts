@@ -35,3 +35,37 @@ test('Context demand shares the stalled backoff; Recompute can explicitly retry'
   await read();
   expect(calls).toBe(5);
 });
+
+test('validation-only polls keep the ORIGINAL retry deadline, so a completed record is parsed at it', async () => {
+  // Arrange: the first read hits an incomplete trailing record, then an append completes it.
+  let now = 0;
+  let complete = false;
+  const parsedAt: number[] = [];
+  const subject = new FoldReads({
+    events: async (_ferret, options) => {
+      if (options.validateOnly === true) return ok({ v: 1, file: 'invented', from: 0, end: 0, size: 100, events: [] });
+      parsedAt.push(now);
+      return complete
+        ? ok({ v: 1, file: 'invented', from: 0, end: 100, size: 100, events: [] })
+        : ok({ v: 1, file: 'invented', from: 0, end: 0, size: 100, events: [] });
+    },
+    store: { read: async () => undefined, write: async () => undefined },
+    nowMs: () => now,
+    yieldToLoop: async () => undefined,
+    pageBytes: 100,
+  });
+  const read = () => subject.read('invented' as FerretId, CATALOG, false, { bytes: 100, deadline: now + 1 });
+  expect(await read()).toMatchObject({ status: 'partial', stalled: true });
+  complete = true;
+
+  // Act: the open Context tab polls every five seconds through the whole pause.
+  const answers = [];
+  for (now = 5_000; now < STALLED_RETRY_MS; now += 5_000) answers.push(await read());
+
+  // Assert: the pause never moved, so nothing parsed early and every answer is still the pause.
+  expect(parsedAt).toEqual([0]);
+  expect(answers.every(answer => answer.stalled === true)).toBe(true);
+  now = STALLED_RETRY_MS;
+  expect(await read()).toMatchObject({ status: 'read' });
+  expect(parsedAt).toEqual([0, STALLED_RETRY_MS]);
+});
