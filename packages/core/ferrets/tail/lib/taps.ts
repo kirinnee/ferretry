@@ -305,8 +305,8 @@ export function createTap(deps: TapDeps): Tap {
   const retire = async (unsettled = false): Promise<boolean> => {
     const drained = await drain();
     if (drained.state === 'refused' || stopped) return false;
-    // A file that was named and never had a byte loses nothing.
-    if (drained.missing === true && deps.runtime.position(file) === 0) return true;
+    // A file that was named and never had a byte loses nothing, unless its producer was not said to be done: it may write after this.
+    if (drained.missing === true && deps.runtime.position(file) === 0 && !unsettled) return true;
     // A producer that was not said to be done may write after this read: that is said, never silence.
     if (drained.state === 'complete' && !unsettled) return true;
     return await giveUp();
@@ -323,7 +323,9 @@ export function createTap(deps: TapDeps): Tap {
       // Only a switch abandons an unread suffix. Detach preserves the cursor to resume that same file later.
       // A file that was read and is gone took its unread rest with it: the same gap. One never read lost nothing.
       const lost =
-        drained.missing === true ? deps.runtime.position(file) > 0 : drained.state === 'incomplete' || unsettled;
+        drained.missing === true
+          ? deps.runtime.position(file) > 0 || unsettled
+          : drained.state === 'incomplete' || unsettled;
       if (lost && !(await giveUp())) return false;
       if (!(await deps.runtime.select(next)).ok) return false;
       unwatch();

@@ -216,3 +216,45 @@ describe('an old file the producer was not said to have finished is said, never 
     expect(await w.texts()).toEqual([...read(FORMAT, 'a', 'last'), ...read(HARNESS, 'f')]);
   });
 });
+
+describe('an unsettled switch is said after a host restart too, and even when the old file never appeared (F1)', () => {
+  for (const [name, before, after] of [
+    ['to another translator', HARNESS, FORMAT],
+    ['back to the harness’s own', FORMAT, HARNESS],
+    ['to another file of the same translator', FORMAT, FORMAT],
+  ] as const) {
+    test(`the host restarted before the timed-out attach, ${name}: the old rest, one gap row, then the new file`, async () => {
+      const w = await world();
+      w.rig.files.append(OLD, lines('a', 'b'));
+      await w.attach(OLD, before);
+      await w.crash();
+      w.rig.files.append(OLD, lines('c'));
+      w.rig.files.append(NEW, lines('f'));
+      await w.attach(NEW, after, { unsettled: true });
+      expect(await w.texts()).toEqual([...read(before, 'a', 'b', 'c'), GAP, ...read(after, 'f')]);
+    });
+  }
+
+  for (const [name, restart] of [
+    ['without a restart', false],
+    ['after a restart', true],
+  ] as const) {
+    test(`an old file that never appeared, switched away from unsettled, ${name}: one gap row, then the new file`, async () => {
+      const w = await world();
+      // Named, and no byte ever written: its producer may still write after the switch, so that is said.
+      await w.attach(OLD, FORMAT);
+      if (restart) await w.crash();
+      w.rig.files.append(NEW, lines('f'));
+      await w.attach(NEW, FORMAT, { unsettled: true });
+      expect(await w.texts()).toEqual([GAP, ...read(FORMAT, 'f')]);
+    });
+  }
+
+  test('an old file that never appeared and was said finished: no gap', async () => {
+    const w = await world();
+    await w.attach(OLD, FORMAT);
+    w.rig.files.append(NEW, lines('f'));
+    await w.attach(NEW, FORMAT);
+    expect(await w.texts()).toEqual([...read(FORMAT, 'f')]);
+  });
+});

@@ -195,7 +195,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       const head = await sync.head(ferret);
       return head.ok ? { ok: true, value: recordHead(head.value) } : refused('log-unreadable');
     }
-    return await open(ferret, asked, file, true);
+    return await open(ferret, asked, file, true, unsettled);
   };
 
   /** Ends a tail whose translator is changing, once all it can read of its file (or the gap for the rest) is in the log. */
@@ -215,6 +215,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     asked: Route,
     file: string,
     dealWithOld: boolean,
+    unsettled = false,
   ): Promise<BusResult<HeadWire | null>> => {
     const { harness, format } = asked;
     const reads = readsOf(asked);
@@ -293,7 +294,8 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     if (old !== undefined) {
       const earlier = await open(ferret, old, restoredFile as string, true);
       if (!earlier.ok) return earlier;
-      if (!(await letGo(ferret, tails.get(ferret) as Tail))) return refused('transcript-unreadable');
+      // The old file's producer may not have been said to be done (the attach that timed out is this one): that is a gap, never silence.
+      if (!(await letGo(ferret, tails.get(ferret) as Tail, unsettled))) return refused('transcript-unreadable');
       return await open(ferret, asked, file, false);
     }
     sync.attach(ferret, recordHead(head.value?.version) ?? undefined);
@@ -324,7 +326,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     if (said) void sync.refresh(ferret);
     if (previousFile === file) tail.tap.poke();
     else {
-      if (!(await tail.tap.follow(file))) return refused('transcript-unreadable');
+      if (!(await tail.tap.follow(file, unsettled))) return refused('transcript-unreadable');
       tail.file = file;
     }
     return { ok: true, value: recordHead(head.value?.version) };
