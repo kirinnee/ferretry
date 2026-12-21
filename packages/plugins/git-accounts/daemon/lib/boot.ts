@@ -10,7 +10,10 @@ export interface BootPorts {
   readonly warmKeys: () => Promise<void>;
   /** Brings each account GPG key's signing socket back; calls `failed` with the account it could not. */
   readonly warmGpg: (ids: readonly GitAccountId[], failed: (id: GitAccountId) => void) => Promise<void>;
-  readonly warn: (message: string, context?: Record<string, unknown>) => void;
+  readonly warn: (
+    message: string,
+    context?: Readonly<Record<string, string | number | boolean | null | undefined>>,
+  ) => void;
 }
 
 /**
