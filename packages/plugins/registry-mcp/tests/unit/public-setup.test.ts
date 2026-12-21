@@ -153,6 +153,13 @@ describe('public MCP exact-version interpretation', () => {
     expect(result.kind).toBe('cannot-express');
     if (result.kind !== 'setup') expect(result.sentence).toMatch(/\.$/u);
   });
+  test('a version that is not an exact one is refused before any setup is read', () => {
+    const result = read({ version: 'latest', packages: [pkg()] });
+    expect(result).toEqual({
+      kind: 'cannot-express',
+      sentence: 'Choose a named server at an exact version before opening its review.',
+    });
+  });
   test('malformed JSON, UTF-8 and oversized bytes refuse plainly', () => {
     for (const bytes of [new TextEncoder().encode('{'), new Uint8Array([255]), new Uint8Array(2 * 1024 * 1024 + 1)])
       expect(parseMcpRegistrySetup(bytes).kind).toBe('cannot-express');

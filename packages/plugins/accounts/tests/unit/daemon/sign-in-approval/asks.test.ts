@@ -7,7 +7,6 @@ import {
   PhoneApprovalAsksAdapter,
   RecipeAsksAdapter,
   SignInApprovalAsks,
-  TaskPlanAsksAdapter,
 } from '../../../../daemon/lib/sign-in-approval/asks.ts';
 
 /**
@@ -15,7 +14,6 @@ import {
  * one key namespace, names an id only, and approves nothing.
  */
 
-const PLAN = 'a'.repeat(32);
 const SUGGESTION = `srg_${'b'.repeat(16)}`;
 const SIGN_IN = `si_${'c'.repeat(16)}`;
 const PROPOSAL = `rp_${'d'.repeat(16)}`;
@@ -44,7 +42,7 @@ const card = {
   context: 'The ferret says: deploy',
   howToResolve: 'Open it',
 };
-const plan = { planId: PLAN, pastes: false, expiresAt: '2026-11-01T14:00:00.000Z', ...card };
+const recipe = { sourceRef: PROPOSAL, signIn: SIGN_IN, ...card, subject: card.ask };
 const approvalCard = (approvalId: string) => ({
   approvalId,
   title: 't',
@@ -57,8 +55,6 @@ const approvalCard = (approvalId: string) => ({
 describe('the accounts ask keys', () => {
   it('should read back every ref it names and refuse a key that is not a whole one of this plugin’s', () => {
     for (const ref of [
-      { kind: 'task-plan', planId: PLAN },
-      { kind: 'copy-plan', planId: PLAN },
       { kind: 'rule-suggestion', suggestion: SUGGESTION },
       { kind: 'rule-suspended', rule: `sr_${'e'.repeat(24)}` },
       { kind: 'phone-approval', id: APPROVAL },
@@ -74,7 +70,6 @@ describe('the accounts ask keys', () => {
     for (const key of [
       undefined,
       'board.gate:A1',
-      'accounts.task-plan:nope',
       'accounts.phone-approval:pa_1',
       `accounts.recipe-proposal:${SIGN_IN}`,
       'accounts.account:GITHUB_WORK',
@@ -86,31 +81,30 @@ describe('the accounts ask keys', () => {
 describe('the accounts asks', () => {
   it('I206 should be raised by the daemon alone, under its own key namespace, about the ferret', async () => {
     const { store, asks } = world();
-    await new TaskPlanAsksAdapter(new SignInApprovalAsks(asks)).raise('s1', plan);
-    // the plan's ask, and its one-off request (the stub keeps no topics: the one ask is both of its ids)
-    should(store.asks.size).equal(2);
+    await new RecipeAsksAdapter(new SignInApprovalAsks(asks)).raise('s1', recipe);
+    should(store.asks.size).equal(1);
     const [held] = [...store.asks.values()];
     should(held?.raiser).equal('accounts');
     should(held?.full).match({
-      raiseKey: `accounts.task-plan:${PLAN}`,
+      raiseKey: `accounts.recipe-proposal:${SIGN_IN}:${PROPOSAL}`,
       raisedBy: 'daemon',
       from: 's1',
       about: { kind: 'ferret', ref: 's1' },
-      type: 'permission',
+      type: 'task',
       title: card.ask,
     });
   });
 
-  it('I206 should raise one ask per key: the same plan raised again, even reworded, is the first ask', async () => {
+  it('I206 should raise one ask per key: the same recipe proposal raised again, even reworded, is the first ask', async () => {
     const { store, asks } = world();
-    const adapter = new TaskPlanAsksAdapter(new SignInApprovalAsks(asks));
-    const first = await adapter.raise('s1', plan);
-    const again = await adapter.raise('s1', plan);
-    const reworded = await adapter.raise('s1', { ...plan, ask: 'A different sentence?' });
+    const adapter = new RecipeAsksAdapter(new SignInApprovalAsks(asks));
+    const first = await adapter.raise('s1', recipe);
+    const again = await adapter.raise('s1', recipe);
+    const reworded = await adapter.raise('s1', { ...recipe, subject: 'A different sentence?' });
     if (!first.ok || !again.ok || !reworded.ok) throw new Error('not raised');
     should(again.id).equal(first.id);
     should(reworded.id).equal(first.id);
-    should(store.asks.size).equal(2);
+    should(store.asks.size).equal(1);
   });
 
   it('I140 should raise a recipe proposal naming the sign-in and the proposal only, and close it with its words', async () => {
@@ -140,19 +134,6 @@ describe('the accounts asks', () => {
     });
     should(raised).match({ ok: false });
     should(store.asks.size).equal(0);
-  });
-
-  it('should close a task plan’s ask as expired when its time ran out, and as withdrawn for any other reason', async () => {
-    const { asks, closed } = world();
-    const adapter = new TaskPlanAsksAdapter(new SignInApprovalAsks(asks));
-    const raised = await adapter.raise('s1', plan);
-    if (!raised.ok) throw new Error('not raised');
-
-    await adapter.close('s1', raised.id, 'The sign-in plan expired.');
-    await adapter.close('s1', raised.id, 'The ferret took the plan back.');
-
-    // the plan's ask and its one-off request close together; a plan already closed closes nothing more
-    should(closed.map(each => each.reason)).eql(['expired', 'expired', 'withdrawn']);
   });
 
   it('should raise an approve-on-phone card as a daemon notice naming the approval id only', async () => {
@@ -422,7 +403,7 @@ describe('the accounts asks', () => {
     });
 
     const raised = await asks.raise('s1', {
-      key: `accounts.task-plan:${PLAN}`,
+      key: `accounts.phone-approval:${APPROVAL}`,
       kind: 'permission',
       subject: 's',
       context: 'c',
@@ -439,7 +420,7 @@ describe('the accounts asks', () => {
       show: async () => undefined,
       close: async () => undefined,
     };
-    const raised = await new TaskPlanAsksAdapter(new SignInApprovalAsks(refusing)).raise('s1', plan);
+    const raised = await new RecipeAsksAdapter(new SignInApprovalAsks(refusing)).raise('s1', recipe);
     should(raised).eql({ ok: false, message: 'Asks is paused' });
   });
 });

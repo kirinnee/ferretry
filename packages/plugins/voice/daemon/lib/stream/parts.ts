@@ -1,6 +1,7 @@
 import type { TailFeed } from '@ferretry/core-ferrets/contract';
 import type { Clock, SocketDownstream } from '@ferretry/kernel/contract';
 import type { ReplySpeakerApi, SpeakerEmbedder, VoiceEngineApi } from '../../../contract/index.ts';
+import type { PrintKeep } from '../speaker/keep.ts';
 import type { AnnouncedPart } from './announce.ts';
 import type { ContextPart } from './correct.ts';
 import type { SendMessage } from './send-now.ts';
@@ -43,6 +44,8 @@ export interface StreamParts extends ContextPart {
   readonly tail?: TailFeed | undefined;
   /** The machine's speaker embedder (speaker lock); absent in a suite and on a machine without one. */
   readonly speaker?: SpeakerEmbedder;
+  /** The speaker print kept across reopens of one voice-mode session (this device's); absent in a suite. */
+  readonly prints?: PrintKeep;
   /** Opens this stream's keyword spotter (`undefined`: off, or this machine has none). Absent in a suite. */
   readonly spotter?: () => Promise<KeywordPort | undefined>;
   /** Called once when the stream is over, whatever ended it. */

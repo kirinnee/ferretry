@@ -33,6 +33,20 @@ describe('what a runner is handed to start Claude', () => {
     expect(run.conversationId).toBe('conv-1');
   });
 
+  test('keeps the project folder Claude keys a resumed copy by, only when there is one', () => {
+    const resumed = (project?: string) =>
+      claudeRun({
+        spec,
+        env: env(),
+        binary: '/opt/bin/claude',
+        inputs,
+        tokenLogin: false,
+        conversation: { kind: 'resume', id: 'copy-1', ...(project === undefined ? {} : { project }) },
+      }).record;
+    expect(resumed('-real-app')).toBe('{"format":1,"id":"copy-1","cwd":"/work","project":"-real-app"}\n');
+    expect(resumed()).toBe('{"format":1,"id":"copy-1","cwd":"/work"}\n');
+  });
+
   test('takes the token name out of the session once the pane exists', () => {
     expect(built(true).start.sessionScrub).toEqual([CLAUDE_TOKEN_HANDOFF_ENV]);
   });

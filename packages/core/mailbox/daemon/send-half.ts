@@ -16,7 +16,7 @@ import {
 import { milliseconds } from '@ferretry/std';
 import {
   PEER_MESSAGE_LABELS,
-  combinedDelivery,
+  deliveryText,
   peerSender,
   type PeerMessageLabel,
   type QueuedMessage,
@@ -593,8 +593,10 @@ export function buildSendHalf(deps: SendHalfDeps) {
         return id === undefined ? undefined : await ferrets.get(id).catch(() => undefined);
       }),
     );
-    const text = combinedDelivery(
+    // An owner's part (no sender reference) carries no banner; a burst with one is joined plain, as ONE turn (`deliveryText`).
+    const text = deliveryText(
       parts.map((part, at) => {
+        if (part.senderReference === '') return { body: payloadOf(part.text) };
         // A sender that can no longer be found is still named by the reference it sent under.
         const from = { id: (senders[at]?.id ?? part.senderReference) as SessionId, teammate: senders[at]?.name };
         const kind = peerMessageKind(recipient, from.id, part.replyExpected);
@@ -602,7 +604,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
       }),
       defaultSessionSendSettings.clientName,
     );
-    const first = senders[0]?.name;
+    const first = senders.find(sender => sender !== undefined)?.name;
     return { text, ...(first === undefined ? {} : { fromName: first }) };
   };
   const typedText = async (ferret: SessionId, request: TypedTextRequest): Promise<RenderedWords> => {
@@ -825,6 +827,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
    */
   const channelled = (ferret: SessionId, target: SendTarget, request: TypedSend): boolean =>
     request.warden !== true &&
+    // Never a turn that holds the owner's own words (a mixed burst): they are not another ferret's to carry.
+    request.parts?.some(part => part.senderReference === '') !== true &&
     request.now !== true &&
     hasClaudeChannel(target.harness) &&
     (request.senderSessionId !== undefined ||

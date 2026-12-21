@@ -70,6 +70,11 @@ export interface SpeakableReading {
 export interface SpeakableOptions {
   /** The most characters one reading speaks before "There's more on screen." */
   readonly maxCharacters?: number;
+  /**
+   * Voice mode: ONLY a `<voice>` block is said, so a reply with none says nothing at all (owner 2026-12-20: "only <voice> block should
+   * be spoken"). Absent: a reply with no block is read whole, as a person's own Read aloud does.
+   */
+  readonly voiceOnly?: boolean;
 }
 
 /** About one minute of speech at normal speed. */
@@ -764,6 +769,8 @@ export function speakableSegments(markdown: string, options: SpeakableOptions = 
           sourceRange: { start: line.contentStart, end: line.end },
         }));
       });
+    } else if (options.voiceOnly === true) {
+      all = [];
     } else {
       let root = parse(tamed);
       // A window that ends before the reply does can end inside a code span: stop before it, never read it raw.

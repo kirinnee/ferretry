@@ -43,6 +43,7 @@ const NAMES = [
   'unlock',
   'redeem',
   'browse',
+  'savedBrowse',
   'openItem',
   'versions',
   'openVersion',

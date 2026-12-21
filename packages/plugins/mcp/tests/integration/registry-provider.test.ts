@@ -86,6 +86,7 @@ describe('the .mcp.json of a project, as a registry install reads and replaces i
 // ── the runtime half ───────────────────────────────────────────────────────────────────────────────────────────────
 
 const PROVENANCE = {
+  source: 'registry' as const,
   publisher: 'daemon-1',
   publisherName: 'laptop',
   registryId: 'cat_x',

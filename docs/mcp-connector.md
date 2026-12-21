@@ -525,7 +525,7 @@ Hides one open agenda item until a time and lists it again afterwards — the da
 - **A voice never answers what needs the owner's passkey.** `answer_attention` closes only PLAIN asks — an
   open question, a choice, a yes/no, a permission, an answer review, a to-do or a note — and refuses, with "That
   one needs your passkey in the Ferretry app.", any item that carries a held configuration change (`confirms`), a
-  task gate or task ask, a task or paste plan, a phone approval, a 2FA seed, a sign-in rule, a form or a typed
+  task gate or task ask, a phone approval, a 2FA seed, a sign-in rule, a form or a typed
   input. It is an allow-list of kinds plus a list of owner-only fields, so a kind added later is refused until
   someone decides a voice may answer it; `list_attention` still lists such an item and says only the app can
   answer it. This is the second defence: the daemon's boundary refuses these acts first, because tool requests

@@ -1,5 +1,7 @@
 import {
+  keyOfRow,
   MAX_SECRET_VALUE_LENGTH,
+  scopedKey,
   MIN_SECRET_VALUE_LENGTH,
   SECRET_USE_DEFAULT_TIMEOUT_MS,
   type PutSecretLimitsBody,
@@ -7,6 +9,8 @@ import {
   type SecretList,
   SecretNameSchema,
   type SecretSummary,
+  SecretTargetSchema,
+  type SecretTarget,
   type SecretUseRequest,
   type SecretUseResult,
 } from '../../contract/index.ts';
@@ -24,9 +28,10 @@ export interface SecretValueSource {
  */
 export interface SecretGateway {
   list(): Promise<SecretList>;
-  put(name: string, value: string): Promise<SecretSummary>;
-  remove(name: string): Promise<void>;
-  setLimits(name: string, body: PutSecretLimitsBody): Promise<SecretLimitsResult>;
+  put(name: string, value: string, target?: SecretTarget): Promise<SecretSummary>;
+  remove(name: string, target?: SecretTarget): Promise<void>;
+  keep(name: string, ferret: string): Promise<void>;
+  setLimits(name: string, body: PutSecretLimitsBody, target?: SecretTarget): Promise<SecretLimitsResult>;
   use(request: SecretUseRequest): Promise<SecretUseResult>;
 }
 
@@ -58,6 +63,8 @@ export interface SecretLimitsOptions {
   readonly anyHost?: boolean;
   readonly anyProgram?: boolean;
   readonly json?: boolean;
+  /** Whose limits: a project's or a ferret's own secret; absent means the machine's. */
+  readonly scope?: SecretTarget;
 }
 
 export interface SecretListOptions {
@@ -76,6 +83,17 @@ function secretName(value: string): string {
     throw new Error(`"${value}" is not a usable secret name — use uppercase letters, digits and underscores`);
   return parsed.data;
 }
+
+/** A scope as typed, parsed: an id that could not be a project's or a ferret's is refused here, before any call. */
+function scopeTarget(scope: SecretTarget): SecretTarget {
+  const parsed = SecretTargetSchema.safeParse(scope);
+  if (!parsed.success) throw new Error(`"${'id' in scope ? scope.id : ''}" is not a usable project or ferret id`);
+  return parsed.data;
+}
+
+/** " (project <id>)" for a narrower scope, nothing for the machine. */
+const describeScope = (target: SecretTarget | undefined): string =>
+  target === undefined || target.scope === 'machine' ? '' : ` (${target.scope} ${target.id})`;
 
 function milliseconds(value: string | undefined): number {
   if (value === undefined) return SECRET_USE_DEFAULT_TIMEOUT_MS;
@@ -123,7 +141,8 @@ export class SecretController {
    * this store exists to stop — so that spelling does not exist (S1, S33). The value comes in on stdin through
    * {@link SecretValueSource}, and nothing printed here echoes it: the answer is the name and an instant.
    */
-  async set(name: string): Promise<void> {
+  async set(name: string, scope?: SecretTarget): Promise<void> {
+    const target = scope === undefined ? undefined : scopeTarget(scope);
     const parsed = secretName(name);
     const value = await this.values.read(parsed);
     if (value.length < MIN_SECRET_VALUE_LENGTH)
@@ -132,8 +151,8 @@ export class SecretController {
       );
     if (value.length > MAX_SECRET_VALUE_LENGTH)
       throw new Error(`a secret must be at most ${MAX_SECRET_VALUE_LENGTH} characters`);
-    const summary = await this.gateway.put(parsed, value);
-    this.out.success(`${summary.name} stored (${summary.updatedAt})`);
+    const summary = await this.gateway.put(parsed, value, target);
+    this.out.success(`${summary.name}${describeScope(target)} stored (${summary.updatedAt})`);
   }
 
   /**
@@ -142,25 +161,40 @@ export class SecretController {
    */
   async limits(name: string, options: SecretLimitsOptions): Promise<void> {
     const parsed = secretName(name);
+    const target = options.scope === undefined ? undefined : scopeTarget(options.scope);
+    const key = target === undefined ? parsed : scopedKey(target, parsed);
     const hosts = options.anyHost === true ? [] : options.host;
     const programs = options.anyProgram === true ? [] : options.program;
     if (hosts === undefined && programs === undefined) {
-      const shown = (await this.gateway.list()).limits?.find(entry => entry.name === parsed);
-      if (shown === undefined) throw new Error(`no secret named ${parsed}`);
+      const shown = (await this.gateway.list()).limits?.find(entry => keyOfRow(entry) === key);
+      if (shown === undefined) throw new Error(`no secret named ${parsed}${describeScope(target)}`);
       this.out.success(options.json === true ? JSON.stringify(shown, null, 2) : renderSecretLimits(shown));
       return;
     }
-    const result = await this.gateway.setLimits(parsed, {
-      ...(hosts === undefined ? {} : { hosts: [...hosts] }),
-      ...(programs === undefined ? {} : { programs: [...programs] }),
-    });
+    const result = await this.gateway.setLimits(
+      parsed,
+      {
+        ...(hosts === undefined ? {} : { hosts: [...hosts] }),
+        ...(programs === undefined ? {} : { programs: [...programs] }),
+      },
+      target,
+    );
     this.out.success(options.json === true ? JSON.stringify(result, null, 2) : renderLimitsResult(result));
   }
 
-  async remove(name: string): Promise<void> {
+  async remove(name: string, scope?: SecretTarget): Promise<void> {
     const parsed = secretName(name);
-    await this.gateway.remove(parsed);
-    this.out.success(`${parsed} removed`);
+    const target = scope === undefined ? undefined : scopeTarget(scope);
+    await this.gateway.remove(parsed, target);
+    this.out.success(`${parsed}${describeScope(target)} removed`);
+  }
+
+  /** Keeps a ferret's secret past the ferret's end. Nothing is read: the owner's word about the entry. */
+  async keep(name: string, ferret: string): Promise<void> {
+    const parsed = secretName(name);
+    const target = scopeTarget({ scope: 'ferret', id: ferret });
+    await this.gateway.keep(parsed, ferret);
+    this.out.success(`${parsed}${describeScope(target)} kept`);
   }
 
   /**

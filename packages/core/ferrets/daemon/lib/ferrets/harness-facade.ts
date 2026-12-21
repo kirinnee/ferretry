@@ -29,6 +29,7 @@ import {
   type RunnerLook,
   type RunnerPaneObservation,
   type RunnerReplyPane,
+  type SendNowChord,
   type RunnerRequestAnswer,
   type RunnerRequestOutcome,
   type TranscriptReader,
@@ -155,6 +156,11 @@ export async function openHarness(
       throw new ApiError(503, 'the harness that wrote this conversation is off', 'plugin_unavailable');
     return harness.transcript;
   };
+  /** The send-now chord this ferret's harness names, read from the harness itself on every ask (never a list of names). */
+  const chord = (): SendNowChord | undefined => {
+    const record = registry.get(ferret);
+    return record === undefined ? undefined : ports.harness(record.harness)?.sendNow;
+  };
   /**
    * Whether this ferret's harness takes messages through its own protocol (codex-protocol-send), for this text. A
    * native slash command (`/compact`) is the TUI's to parse, so it is always typed.
@@ -254,6 +260,7 @@ export async function openHarness(
       if (delivered.ok) ports.delivered?.(ferret);
       return delivered;
     },
+    sendsNow: (): boolean => chord() !== undefined,
     queue: async (
       text: string,
       options?: HarnessQueueOptions,
@@ -295,7 +302,11 @@ export async function openHarness(
         typed = queuedMessageInstruction(file);
       }
       // As `deliver`: the runner acts on this pane for each write it makes, so it is NOT wrapped in a second act here.
-      const queued = await written(async () => await queue(handle, typed, ferret));
+      // A harness that names a send-now chord is sent to with it, once, in place of Enter; one that names none gets no options.
+      const sendNow = chord();
+      const queued = await written(async () =>
+        sendNow === undefined ? await queue(handle, typed, ferret) : await queue(handle, typed, ferret, { sendNow }),
+      );
       if (queued.ok) ports.delivered?.(ferret);
       return queued;
     },

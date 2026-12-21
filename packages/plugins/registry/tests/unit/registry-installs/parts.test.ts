@@ -276,3 +276,30 @@ describe('atomic package parts', () => {
     ]);
   });
 });
+
+test('the held part review forwards the owner’s replace-edits choice at preview and apply only when chosen', async () => {
+  for (const choice of [undefined, true] as const) {
+    const seen: unknown[] = [];
+    const provider: RegistryPartProvider = {
+      kind: 'test.choice',
+      prepare: async input => {
+        seen.push(input.replaceEdited);
+        return {
+          view: { destination: 'choice', fingerprint: 'one', review: [], warnings: [], placeholders: [] },
+          apply: async () => ({}),
+          rollback: async () => {},
+        };
+      },
+      prepareRemove: async () => ({ apply: async () => {}, rollback: async () => {} }),
+    };
+    const service = new RegistryPartInstalls(() => provider);
+    const plan = await service.preview(
+      [{ id: 'choice', kind: provider.kind, name: 'Choice', payload: {} }],
+      target,
+      [],
+      choice,
+    );
+    await service.install(plan, {}, provenance, undefined, async () => {});
+    expect(seen).toEqual([choice, choice]);
+  }
+});

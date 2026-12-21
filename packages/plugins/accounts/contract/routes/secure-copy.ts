@@ -9,6 +9,8 @@ import {
   INPUT_PROMPT_MAX_LENGTH,
   InputSubmitModeSchema,
   SecretNameSchema,
+  ScopeIdSchema,
+  SecretScopeSchema,
   SurfaceKeySchema,
 } from '@ferretry/core-vault/contract';
 
@@ -213,13 +215,6 @@ export const copyMask = (name: CopyName): string => `[sealed:${name}]`;
 const COPY_RULE_MAX_LIFETIME_SECONDS = 30 * 24 * 3_600;
 const COPY_RULE_MAX_COUNT = 100;
 export const COPY_MAX_RULES = 50;
-/** A plan card: at most this many planned pastes, each said in at most this many characters, waiting this long. */
-export const COPY_PLAN_MAX_ITEMS = 10;
-export const COPY_PLAN_WHY_MAX_CHARS = 140;
-export const COPY_PLAN_DEFAULT_LIFETIME_SECONDS = 7_200;
-/** The longest an agent may ask a plan's rules to last; a longer route is the owner's to add as a rule. */
-export const COPY_PLAN_MAX_LIFETIME_SECONDS = 86_400;
-
 /** A program as the daemon names it: a base name, no path. tmux reports at most 15 characters of it on Linux. */
 const ProgramSchema = z
   .string()
@@ -233,7 +228,7 @@ const OriginSchema = z
   .regex(/^https?:\/\/[A-Za-z0-9.-]+(?::[0-9]{1,5})?$/u, 'an origin, like https://github.com');
 const SecretStoreNameSchema = z.string().regex(/^[A-Z][A-Z0-9_]{0,63}$/u, 'a secret name, like VERCEL_TOKEN');
 
-/** Where a paste's value comes FROM, as a rule or a plan names it: a program, or a page's origin. */
+/** Where a paste's value comes FROM, as a rule names it: a program, or a page's origin. */
 export const CopyRouteFromSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('command'), program: ProgramSchema }),
   z.strictObject({ kind: z.literal('browser'), origin: OriginSchema }),
@@ -248,18 +243,31 @@ export type CopyRouteFrom = z.infer<typeof CopyRouteFromSchema>;
 export const CopyRouteToSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('terminal'), program: ProgramSchema }),
   z.strictObject({ kind: z.literal('browser'), origin: OriginSchema }),
-  z.strictObject({ kind: z.literal('secret'), name: SecretStoreNameSchema }),
+  z
+    .strictObject({
+      kind: z.literal('secret'),
+      name: SecretStoreNameSchema,
+      /** Absent is the MACHINE: a rule never covers a place it does not name (a project or one ferret, with its id). */
+      scope: z.enum(['project', 'ferret']).optional(),
+      scopeId: ScopeIdSchema.optional(),
+    })
+    .superRefine((to, context) => {
+      if ((to.scope === undefined) !== (to.scopeId === undefined))
+        context.addIssue({
+          code: 'custom',
+          message: 'a project or ferret rule names its id; a machine rule names neither',
+        });
+    }),
 ]);
 export type CopyRouteTo = z.infer<typeof CopyRouteToSchema>;
 
-/** Who approved a rule or answered a plan: the owner at the machine, or a paired device. */
-export const RuleOwnerSchema = z.discriminatedUnion('kind', [
+/** Who approved a rule: the owner at the machine, or a paired device. */
+const RuleOwnerSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('host') }),
   z.strictObject({ kind: z.literal('device'), deviceId: boundedLine(128) }),
 ]);
 
 const RuleIdSchema = z.string().regex(/^[0-9a-f]{32}$/u, 'a 128-bit hex id');
-export const CopyPlanIdSchema = z.string().regex(/^[0-9a-f]{32}$/u, 'a 128-bit hex id');
 
 /**
  * A PRE-APPROVAL RULE: the owner allowed, in advance, pastes from this source to this destination. Matched on
@@ -278,8 +286,6 @@ export const PasteRuleSchema = z.strictObject({
   used: NonNegativeIntegerSchema,
   createdAt: InstantSchema,
   createdBy: RuleOwnerSchema,
-  /** The plan card it came from, when the ferret asked first. */
-  plan: CopyPlanIdSchema.optional(),
 });
 export type PasteRule = z.infer<typeof PasteRuleSchema>;
 
@@ -411,7 +417,7 @@ export const pasteToWords = (to: CopyRouteTo): string =>
     ? `${to.program} in a terminal`
     : to.kind === 'browser'
       ? `a field on ${to.origin}`
-      : `the secret ${to.name}`;
+      : `the secret ${to.name}${to.scope === undefined ? '' : to.scope === 'project' ? ` in project ${to.scopeId ?? ''}` : ` for ferret ${to.scopeId ?? ''}`}`;
 
 /** Who a paste rule covers: any ferret, or one session. */
 const pasteWhoWords = (sessionId: string | undefined): string =>
@@ -605,63 +611,6 @@ export const PASTE_RULE_REFUSAL_WORDS = {
   paste_rule_stages_full: 'Too many paste rules waiting; approve or drop one first.',
 } as const satisfies Record<(typeof PASTE_RULE_ERROR_CODES)[keyof typeof PASTE_RULE_ERROR_CODES], string>;
 
-/** One paste a ferret plans, said before it starts. `why` is the agent's own words, shown as such. */
-export const CopyPlanItemSchema = z.strictObject({
-  from: CopyRouteFromSchema,
-  to: CopyRouteToSchema,
-  why: z
-    .string()
-    .trim()
-    .min(1)
-    .max(COPY_PLAN_WHY_MAX_CHARS)
-    .regex(/^[^\p{Cc}\p{Cf}]*$/u),
-});
-
-const CopyPlanStateSchema = z.enum(['pending', 'approved', 'declined', 'expired']);
-
-/**
- * A FERRET'S PLAN of pastes, on one card: the owner ticks the ones it allows, and each becomes a rule for THIS
- * session that allows one paste, until the plan's expiry. Nothing in it is a value.
- */
-export const CopyPlanSchema = z.strictObject({
-  id: CopyPlanIdSchema,
-  sessionId: boundedLine(128),
-  agendaItemId: boundedLine(16),
-  items: z.array(CopyPlanItemSchema).min(1).max(COPY_PLAN_MAX_ITEMS),
-  state: CopyPlanStateSchema,
-  raisedAt: InstantSchema,
-  expiresAt: InstantSchema,
-  /** The items the owner allowed, by index. */
-  approved: z
-    .array(
-      z
-        .number()
-        .int()
-        .min(0)
-        .max(COPY_PLAN_MAX_ITEMS - 1),
-    )
-    .max(COPY_PLAN_MAX_ITEMS)
-    .optional(),
-});
-export type CopyPlan = z.infer<typeof CopyPlanSchema>;
-
-/** `GET /v1/copy-plans`: the plans still waiting. */
-const CopyPlanListSchema = z.strictObject({ plans: z.array(CopyPlanSchema).max(100) });
-export type CopyPlanList = z.infer<typeof CopyPlanListSchema>;
-
-/** `POST /v1/sessions/:sessionId/copy-plans/:planId/approve`: which items, by index. An empty list declines. */
-export const CopyPlanApproveSchema = z.strictObject({
-  items: z
-    .array(
-      z
-        .number()
-        .int()
-        .min(0)
-        .max(COPY_PLAN_MAX_ITEMS - 1),
-    )
-    .max(COPY_PLAN_MAX_ITEMS),
-});
-
 // ─── the agent's tool calls (`secure_copy`, `secure_list`, `secure_discard`, `secure_paste`) ──────────────────────────
 
 /** `secure_discard`: let go of a copy now. */
@@ -690,7 +639,13 @@ export const SecurePasteInputSchema = z.strictObject({
         if ((to.ref === undefined) === (to.selector === undefined))
           context.addIssue({ code: 'custom', message: 'name the field by ref or by selector, exactly one' });
       }),
-    z.strictObject({ kind: z.literal('secret'), name: SecretNameSchema }),
+    z.strictObject({
+      kind: z.literal('secret'),
+      /** Absent: the name suggested from where the copy came from (`suggestedSecretName`); a command copy has none. */
+      name: SecretNameSchema.optional(),
+      /** Absent: the ferret's project if it has one, else the machine. Which project is never the ferret's word. */
+      scope: SecretScopeSchema.optional(),
+    }),
   ]),
   /** What the paste is for, shown to the owner as the agent's words. */
   prompt: z.string().trim().min(1).max(INPUT_PROMPT_MAX_LENGTH),

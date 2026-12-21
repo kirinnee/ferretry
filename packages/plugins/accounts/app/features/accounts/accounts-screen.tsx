@@ -14,19 +14,20 @@ import {
   type SignInSummary,
   type TwoFactorStageId,
 } from '../../../contract/routes/index.ts';
-import { ArrowLeft, Check, ChevronRight, Plus } from '../../shell.tsx';
+import { ArrowLeft, Check, ChevronRight, Plus, Star } from '../../shell.tsx';
 import { type ReactNode, useId, useState } from 'react';
 import {
   accountsBySite,
   accountTitle,
   type DefaultsRead,
-  factorsWords,
-  fieldsWords,
   lookAlikeGroups,
   pairsOf,
   signInMethodWords,
 } from '../../lib/accounts-screen.ts';
+import { type ListFilter, kindLine, visibleList } from '../../lib/account-organise.ts';
 import type { AccountsClient as InputClient } from './accounts-api.ts';
+import { KindIcon } from './account-kind-icon.tsx';
+import { AccountsToolbar } from './accounts-toolbar.tsx';
 import { handleFromLabel, parseDomains, passwordLengthProblem } from '../../lib/login-form.ts';
 import { SettingGroup } from '@ferretry/app';
 import { ActionButton, Button, SecretInput, SelectBox, useSecretField } from '@ferretry/app/ui';
@@ -153,9 +154,12 @@ function ListView({
   error,
   onOpen,
 }: AccountsScreenProps & { readonly onOpen: (view: AccountsView) => void }): ReactNode {
-  const { groups, unplaced } = accountsBySite(list);
-  const similar = lookAlikeGroups(lookAlike, list);
+  const [filter, setFilter] = useState<ListFilter>({ view: 'all', query: '' });
+  const shown = visibleList(list, filter);
+  const { groups, unplaced } = accountsBySite(shown);
+  const similar = lookAlikeGroups(lookAlike, visibleList(list, { view: 'all', query: '' }));
   const damaged = list.health === 'damaged';
+  const narrowed = filter.view !== 'all' || filter.tag !== undefined || filter.query.trim() !== '';
 
   return (
     <div className="flex min-w-0 max-w-[48rem] flex-col gap-3" data-accounts-screen="">
@@ -168,9 +172,15 @@ function ListView({
       {similar.map(group => (
         <LookAlikeBanner key={group.map(each => each.id).join('|')} accounts={group} busy={busy} ops={ops} />
       ))}
+      {list.accounts.length === 0 ? null : <AccountsToolbar filter={filter} list={list} onChange={setFilter} />}
       {list.accounts.length === 0 && !damaged ? (
         <p className="m-0 text-ui text-faint" data-accounts-empty="">
           No accounts saved on this machine yet.
+        </p>
+      ) : null}
+      {list.accounts.length > 0 && shown.accounts.length === 0 && narrowed ? (
+        <p className="m-0 text-ui text-faint" data-accounts-none-match="">
+          {filter.view === 'archived' ? 'Nothing is archived.' : 'No account matches.'}
         </p>
       ) : null}
       {groups.map(group => (
@@ -230,14 +240,37 @@ function AccountLine({
   readonly method: string | undefined;
 }): ReactNode {
   return (
-    <span className="min-w-0 flex-1 py-1">
-      <span className="block break-words text-ui font-medium">{accountTitle(account)}</span>
-      <span className="block break-words text-meta text-muted">
-        {[method, fieldsWords(account), factorsWords(account)]
-          .filter(part => part !== undefined && part !== '')
-          .join(' · ')}
+    <>
+      <KindIcon kind={account.kind} />
+      <span className="min-w-0 flex-1 py-1">
+        <span className="flex min-w-0 items-center gap-1 break-words text-ui font-medium">
+          {accountTitle(account)}
+          {account.favourite === true ? (
+            <span
+              aria-label="Favourite"
+              className="inline-flex shrink-0 text-warn [&_svg]:fill-current"
+              data-accounts-star=""
+              role="img"
+            >
+              <Star aria-hidden="true" size={12} />
+            </span>
+          ) : null}
+          {account.archived === true ? <span className="kt-badge">Archived</span> : null}
+        </span>
+        <span className="block break-words text-meta text-muted">
+          {[method, ...kindLine(account)].filter(part => part !== undefined && part !== '').join(' · ')}
+        </span>
+        {(account.tags ?? []).length === 0 ? null : (
+          <span className="mt-0.5 flex min-w-0 flex-wrap gap-1" data-accounts-row-tags="">
+            {(account.tags ?? []).map(tag => (
+              <span className="kt-badge" key={tag}>
+                {tag}
+              </span>
+            ))}
+          </span>
+        )}
       </span>
-    </span>
+    </>
   );
 }
 

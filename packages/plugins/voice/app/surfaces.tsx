@@ -232,10 +232,6 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
       turnAt: turn.at,
       sink: () => voiceMode.live(subject),
       onCut: listener => voiceMode.onCut(subject, listener),
-      onNewTurn: () => {
-        voiceMode.live(subject)?.quiet();
-        handle.stop();
-      },
     });
     const handle = useAutoRead({
       scope: subject,

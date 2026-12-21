@@ -45,6 +45,27 @@ test('one new combined send keeps both original member IDs and senders for later
   expect(row.batch).not.toBe(parts);
 });
 
+test('a mixed owner-and-ferret burst keeps delivery notices only for the ferret member', () => {
+  const parts = [
+    { queueId: 'invented-owner-part', senderReference: '', text: 'Invented owner words.', replyExpected: false },
+    {
+      queueId: 'invented-ferret-part',
+      senderReference: 'invented-ferret',
+      text: 'Invented ferret words.',
+      replyExpected: false,
+    },
+  ];
+  const row = sendAcceptance(
+    { origin: AGENT_ORIGIN, sendId: 'invented-mixed-burst', message: 'Invented combined words.', parts },
+    'Invented combined words.',
+    undefined,
+    { path: 'native-inline' },
+    fixedClock().now(),
+  );
+  expect(row.batch).toEqual([{ queueId: 'invented-ferret-part', from: 'invented-ferret' }]);
+  expect(parts[0]?.senderReference).toBe('');
+});
+
 test('new-id Retry keeps the original batch attribution and copies its mutable containers', () => {
   const at = fixedClock().now();
   const source: LedgerRecord = {

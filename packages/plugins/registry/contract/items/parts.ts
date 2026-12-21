@@ -65,15 +65,28 @@ export interface RegistryPreparedRemoval {
 /** A new part kind plugs in here, without adding a branch to the registry transaction. */
 export interface RegistryPartProvider {
   readonly kind: string;
+  /** A locally approved source owned by this provider. It reads only; Registry owns review, signing and publication. */
+  source?(id: string): Promise<{
+    readonly part: RegistryPart;
+    readonly summary: string;
+    readonly publishedAt: string;
+    readonly review: readonly z.infer<typeof RegistryReviewEntrySchema>[];
+    readonly warnings: readonly z.infer<typeof RegistryInstallWarningSchema>[];
+    readonly problems: readonly { readonly subject: string; readonly reason: string }[];
+  }>;
   /** The registry wires a live reader of only this provider's committed kind, once per provider instance. */
   approvedReader?(read: () => Promise<readonly RegistryApprovedPart[]>): void;
   /** Validate portable publisher bytes using the same parser as prepare, without a destination, writes or builds. */
   check?(part: RegistryPart): Promise<void>;
+  /** A receipt may outlive removal through its owning plugin's settings. It remains forgettable, not a live install. */
+  status?(receipt: RegistryPartReceipt): Promise<'removed' | undefined>;
   /** Parse your own payload. Preparation reads only: no writes, downloads, processes or secret use. */
   prepare(input: {
     readonly part: RegistryPart;
     readonly target: RegistryInstallTarget;
     readonly previous: RegistryPartReceipt | undefined;
+    /** The owner's held review chose to replace local edits. Tools and ACP may ignore this choice. */
+    readonly replaceEdited?: true;
   }): Promise<RegistryPreparedPart>;
   prepareRemove(receipt: RegistryPartReceipt): Promise<RegistryPreparedRemoval>;
 }

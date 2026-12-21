@@ -25,6 +25,9 @@ const loadViews = (): Promise<Record<string, unknown>> => import('./views/regist
 
 const loadAddSkills = (): Promise<Record<string, unknown>> => import('./views/add-skills-views.tsx');
 
+const pluginRowPanel = (client: PluginClient): AppComponent<PanelProps> =>
+  lazyComponent<PanelProps>(async () => (await import('./views/plugin-row.tsx')).createPluginRowPanel(client));
+
 const addSkillsScreen = (client: PluginClient): AppComponent<ScreenProps> =>
   lazyComponent<ScreenProps>(async () =>
     ((await loadAddSkills()).createAddSkillsScreen as (client: PluginClient) => AppComponent<ScreenProps>)(client),
@@ -110,6 +113,7 @@ export default provideToShell(
         'add-skills-row': addSkillsRowPanel(client),
         'skills-row': skillsRowPanel(client),
         'mcp-row': mcpRowPanel(client),
+        'plugin-row': pluginRowPanel(client),
         'mcp-install': mcpInstallPanel(client),
       },
       settings: {},

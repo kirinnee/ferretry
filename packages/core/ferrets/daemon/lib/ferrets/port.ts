@@ -220,6 +220,14 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
     },
     reserve: async (requestId, digest) =>
       gate === undefined ? err(RESERVATIONS_OFF) : await gate.reserve(principal, requestId, digest),
+    reservationOf: async requestId => {
+      if (gate === undefined) throw new Error(RESERVATIONS_OFF.reason);
+      return await gate.reservationOf(principal, requestId);
+    },
+    reservationsWith: async prefix => {
+      if (gate === undefined) throw new Error(RESERVATIONS_OFF.reason);
+      return await gate.reservationsWith(principal, prefix);
+    },
     // Who stops is the consumer's own id, never what it claims: only a person's stop is the owner's, so a plugin's never
     // sticks as one.
     stop: async (ferret, how, reason, only) => {

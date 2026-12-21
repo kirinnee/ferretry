@@ -1,4 +1,4 @@
-import type { LedgerPath, LedgerRecord } from '../../../contract/index.ts';
+import { ledgerBatchOf, type LedgerPath, type LedgerRecord } from '../../../contract/index.ts';
 import type { TypedSend } from '../../send-request.ts';
 import { carriedFields } from '../passive-lead.ts';
 import { ferretryAuthor } from '../ferretry-author.ts';
@@ -41,9 +41,7 @@ export function sendAcceptance(
           ? 'human'
           : 'agent',
     ...(by === undefined ? {} : { by }),
-    ...(request.parts === undefined || request.parts.length < 2
-      ? {}
-      : { batch: request.parts.map(part => ({ queueId: part.queueId, from: part.senderReference })) }),
+    ...ledgerBatchOf(request.parts),
     ...(request.senderSessionId === undefined ? {} : { from: request.senderSessionId }),
     ...(fromName === undefined ? {} : { fromName }),
   };

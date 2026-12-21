@@ -8,8 +8,16 @@
  * where the honest sentence about what the store can and cannot promise has to be true.
  */
 
-import { SECRET_SCHEMA_VERSION, type SecretList, type SecretReferenceView } from '../../../contract/index.ts';
+import {
+  keyOfRow,
+  SECRET_SCHEMA_VERSION,
+  type SecretList,
+  type SecretReferenceView,
+  type SecretScope,
+  type SecretSummary,
+} from '../../../contract/index.ts';
 import { NO_LIMITS, type SecretLimitsSource } from './limits.ts';
+import { reachesScope, type SecretCaller } from './resolve.ts';
 import { SecretStoreError, type SecretReferenceSource } from './types.ts';
 import type { SecretDirectory } from './vault.ts';
 
@@ -38,6 +46,34 @@ export function combinedReferences(...sources: readonly SecretReferenceSource[])
   };
 }
 
+/**
+ * Each row says which wider values it hides, so the screen can say "Project value hides the machine value". A ferret
+ * row hides its project's value only when the ferret's project (asked of Ferrets) holds one of that name.
+ */
+async function withHides(
+  rows: readonly SecretSummary[],
+  projectOf: (ferret: string) => Promise<string | undefined>,
+): Promise<readonly SecretSummary[]> {
+  const has = (scope: SecretScope | undefined, id: string | undefined, name: string): boolean =>
+    rows.some(row => row.name === name && row.scope === scope && row.scopeId === id);
+  return await Promise.all(
+    rows.map(async row => {
+      if (row.scope === undefined) return row;
+      const project =
+        row.scope === 'ferret' && row.scopeId !== undefined
+          ? await projectOf(row.scopeId).catch(() => undefined)
+          : undefined;
+      const hides: SecretScope[] = [
+        ...(has(undefined, undefined, row.name) ? (['machine'] as const) : []),
+        ...(row.scope === 'ferret' && project !== undefined && has('project', project, row.name)
+          ? (['project'] as const)
+          : []),
+      ];
+      return hides.length === 0 ? row : { ...row, hides };
+    }),
+  );
+}
+
 /** Why the store cannot answer, in terms an operator can act on. */
 function diagnose(error: SecretStoreError): string {
   switch (error.failure) {
@@ -62,17 +98,28 @@ function diagnose(error: SecretStoreError): string {
 export async function secretListView(
   directory: SecretDirectory,
   references: SecretReferenceSource,
+  projectOf: (ferret: string) => Promise<string | undefined> = async () => undefined,
   limits: SecretLimitsSource = NO_LIMITS,
+  viewer?: SecretCaller,
 ): Promise<SecretList> {
   const configured = await references.references();
   try {
-    const secrets = await directory.list();
-    const held = new Set(secrets.map(secret => secret.name));
+    // A FERRET is shown only what it can reach (the machine's, its own project's, its own ferret's: the resolver's reach);
+    // the owner and devices (no viewer) see every scope. The "hides" notes are worked out over everything, then trimmed.
+    // The viewer's reach is the resolver's (`reachesScope`), applied BEFORE the notes are worked out, so a note, a limit and a row
+    // all describe only rows the ferret can resolve.
+    const all = await directory.listAll();
+    const secrets = await withHides(
+      viewer === undefined ? all : all.filter(row => reachesScope(viewer, row.scope, row.scopeId)),
+      projectOf,
+    );
+    // A configured reference resolves against the machine's secrets: configuration has no ferret or project.
+    const held = new Set(secrets.filter(secret => secret.scope === undefined).map(secret => secret.name));
     return {
       v: SECRET_SCHEMA_VERSION,
       health: 'ready',
       secrets,
-      limits: limits.view(secrets.map(secret => secret.name)),
+      limits: limits.view(secrets.map(keyOfRow)),
       references: configured.map(
         (reference): SecretReferenceView => ({ ...reference, resolved: held.has(reference.name) }),
       ),

@@ -357,7 +357,7 @@ describe('G162 a ferret’s transcript through the real Ferrets and the real Con
     const w = await boot();
     w.harness.bytes.set(ferretId(w.id), conversation());
     const logs = await get(w, 'logs');
-    const handle = /\[fy-image ([0-9.]+) /u.exec(logs.body)?.[1];
+    const handle = /\[fy-image ([0-9a-f]{16}@[0-9.]+) /u.exec(logs.body)?.[1];
     expect(handle).toBeDefined();
 
     // Act
