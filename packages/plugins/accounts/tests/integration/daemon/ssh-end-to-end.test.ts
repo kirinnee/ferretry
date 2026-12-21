@@ -5,13 +5,24 @@
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
 import { bunSpawn } from '@ferretry/kernel/host';
 import { tmpdir, userInfo } from 'node:os';
-import { AgentSupervisor } from '../../../daemon/lib/ssh-agents/agents.ts';
+import { GrantAgents } from '../../../daemon/lib/ssh-keys/grant-agents.ts';
+import { SshGrants } from '../../../daemon/lib/ssh-keys/grants.ts';
+import { createGrantFolder, loadGrantKey } from '../../../daemon/adapters/ssh-grant-agent.ts';
 import { sshKeyTools } from '../../../daemon/adapters/ssh-tools.ts';
-import { SshKeyService, sshAgentKey } from '../../../daemon/lib/ssh-keys/service.ts';
+import { SshKeyService } from '../../../daemon/lib/ssh-keys/service.ts';
 import { SshUse } from '../../../daemon/lib/ssh-keys/use.ts';
 import { tmpRunFolder } from '../../support/run-folder.ts';
 import { AccountDirectory, AccountVault, LoginStoreLock } from '../../unit/daemon/lib.ts';
@@ -97,21 +108,48 @@ async function world() {
   const lock = new LoginStoreLock();
   const directory = new AccountDirectory(index, sealed, cipher, CLOCK, { lock });
   const vault = new AccountVault(index, sealed, cipher, { lock, clock: CLOCK });
-  const agents = new AgentSupervisor(
-    kernelSpawn,
-    folder,
-    {
-      after: () => () => undefined,
-      sleep: async (ms: number) => await new Promise(resolve => setTimeout(resolve, Number(ms))),
-    } as never,
-    { warn: () => undefined },
-    async name => programs[name] as string,
-    {
-      label: 'e2e',
-      knownHosts: () => '',
-      unavailable: () => new Error('agent unavailable') as never,
+  let offset = 0;
+  const clock = {
+    nowMs: () => Date.now() + offset,
+    after: (ms: number, callback: () => void) => {
+      const timer = setTimeout(callback, ms);
+      return () => clearTimeout(timer);
     },
-  );
+    sleep: async (ms: number) => await new Promise<void>(resolve => setTimeout(resolve, ms)),
+  };
+  const open = new Map<string, number>();
+  let next = 0;
+  const grants = new SshGrants({
+    nowMs: clock.nowMs,
+    asks: {
+      raise: async () => {
+        const id = `ask-${String(next++)}`;
+        open.set(id, 1);
+        return { ok: true, id };
+      },
+      read: async id => (open.has(id) ? { revision: 1, raisedAt: 'now' } : undefined),
+      close: async id => {
+        open.delete(id);
+      },
+      closeIfRevision: async (id, revision) => {
+        if (open.get(id) !== revision) return false;
+        open.delete(id);
+        return true;
+      },
+    },
+  });
+  const audits: unknown[] = [];
+  const agents = new GrantAgents({
+    spawn: kernelSpawn,
+    clock: clock as never,
+    program: async () => programs['ssh-agent'] as string,
+    createFolder: async () => await createGrantFolder(folder.path),
+    load: loadGrantKey,
+    isLive: lease => grants.isLive(lease),
+    audit: async event => {
+      audits.push(event);
+    },
+  });
   cleanup.push(() => {
     void agents.stopAll();
     folder.destroy();
@@ -123,7 +161,10 @@ async function world() {
       keygen: async () => ({ program: programs['ssh-keygen'] as string }),
       keyscan: async () => ({ program: programs['ssh-keyscan'] as string }),
     }),
-    keyChanged: key => agents.stop(sshAgentKey(key)),
+    keyChanged: async () => {
+      await grants.accountEnded('DEPLOY');
+      await agents.accountEnded('DEPLOY', 'key-changed');
+    },
     nowIso: () => '2026-12-21T09:00:00.000Z',
   });
   const use = new SshUse({
@@ -131,15 +172,33 @@ async function world() {
     switchOf: async () => 'auto',
     agents,
     privateKey: async id => await vault.sshPrivateKey(id),
-    ssh: async () => programs['ssh'] as string,
-    grants: { need: async () => ({ kind: 'clear' }) },
-    publish: async (name, text) => {
-      await folder.publish(name, text, 0o600);
-      return `${folder.path}/${name}`;
-    },
+    ssh: async () => programs.ssh as string,
+    grants,
     audit: async () => undefined,
   });
-  return { dir, folder, directory, keys, use, index, sealed };
+  const approve = async (ferret: string, argv: readonly string[]) => {
+    await use.plan(ferret, argv);
+    const card = (await grants.cards()).find(card => card.ferret === ferret);
+    if (card === undefined) throw new Error('No SSH approval card');
+    expect(await grants.answer(card.ask, card.revision, true)).toBe('granted');
+  };
+  return {
+    dir,
+    folder,
+    directory,
+    keys,
+    use,
+    index,
+    sealed,
+    vault,
+    agents,
+    grants,
+    audits,
+    approve,
+    expire: () => {
+      offset += 8 * 3_600_000 + 1;
+    },
+  };
 }
 
 /**
@@ -176,6 +235,7 @@ describe.skipIf(!runnable)('a ferret’s ssh to a real server, with a key it can
     expect(ed).toBeDefined();
     await w.keys.pinHostKey('DEPLOY', server, ed?.fingerprint as string);
 
+    await w.approve('ferret-a', ['-p', String(port), `${user}@127.0.0.1`]);
     const plan = await w.use.plan('ferret-a', ['-p', String(port), `${user}@127.0.0.1`, 'echo', 'hello-from-the-box']);
     expect(plan.kind).toBe('run');
     if (plan.kind !== 'run') return;
@@ -185,12 +245,12 @@ describe.skipIf(!runnable)('a ferret’s ssh to a real server, with a key it can
     expect(ran.status).toBe(0);
 
     // The private key, opened here only to know what to look for, is in no file the machine wrote and in no word the ferret ran.
-    const privateKey = (await w.use['deps'].privateKey('DEPLOY')) as string;
+    const privateKey = (await w.vault.sshPrivateKey('DEPLOY')) as string;
     const body = privateKey.split('\n').filter(line => line.length > 30)[1] as string;
     expect(JSON.stringify(plan)).not.toContain(body);
-    for (const name of readdirSync(w.folder.path)) {
+    for (const name of readdirSync(w.folder.path, { recursive: true }) as string[]) {
       const path = `${w.folder.path}/${name}`;
-      if (!name.endsWith('.sock')) expect(readFileSync(path, 'utf8')).not.toContain(body);
+      if (statSync(path).isFile()) expect(readFileSync(path, 'utf8')).not.toContain(body);
     }
     expect(JSON.stringify(w.index.document)).not.toContain(body);
     expect(JSON.stringify(made)).not.toContain(body);
@@ -240,6 +300,7 @@ describe.skipIf(!runnable)('a ferret’s ssh to a real server, with a key it can
     );
     // An impostor now answers on the same address, with a host key of its own.
     state.current = 'impostor';
+    await w.approve('ferret-a', ['-p', String(port), `${user}@127.0.0.1`]);
     const plan = await w.use.plan('ferret-a', ['-p', String(port), `${user}@127.0.0.1`, 'echo', 'owned']);
     expect(plan.kind).toBe('run');
     if (plan.kind !== 'run') return;

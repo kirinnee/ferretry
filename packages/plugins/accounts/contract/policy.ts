@@ -48,7 +48,10 @@ export const AUDIT = {
   /** A sign-in recovery pressed a provider's button or an account on its chooser (W-124 U7): ids and hosts, never a value. */
   signInRecovered: auditKind('accounts.sign-in-recovered'),
   /** A ferret's ssh used an SSH key account's key at a pinned server (W3-3b): the ferret, the account and the server id, never the key. */
-  sshUsed: auditKind('accounts.ssh-used'),
+  sshPlanIssued: auditKind('accounts.ssh-plan-issued'),
+  sshAgentStarted: auditKind('accounts.ssh-agent-started'),
+  sshAgentEnded: auditKind('accounts.ssh-agent-ended'),
+  sshAgentRefused: auditKind('accounts.ssh-agent-refused'),
 } as const;
 
 export const SKIP_READ = { skip: 'a read: it changes nothing' } as const satisfies AuditDeclaration;

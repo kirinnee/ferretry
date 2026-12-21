@@ -309,6 +309,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
     },
     {
       pkg: 'accounts',
+      folder: 'daemon/adapters/ssh-grant-agent.ts',
+      reason:
+        'the daemon creates 0700 per-grant agent folders and authenticates its own spawned agent with Linux SO_PEERCRED or Darwin LOCAL_PEERPID on the same descriptor used to load a destination-constrained key; no kernel port exposes peer credentials (W3-3b security round, lead decision)',
+    },
+    {
+      pkg: 'accounts',
       folder: 'daemon/adapters/agent-processes.ts',
       reason:
         "the boot sweep of the SSH key agents reads this user's process table WITHOUT running a program found on PATH (a planted `ps` could name any same-user pid): /proc/<pid>/cmdline and /proc/<pid>/status on Linux, and the host platform name to choose between that and the absolute system ps; the same file Git accounts keeps, for its own `pk-` agents (W3-3b part 2: Accounts' agents are `ak-`); kernel.processes answers about a folder of its own roots only, not an ssh-agent socket path",

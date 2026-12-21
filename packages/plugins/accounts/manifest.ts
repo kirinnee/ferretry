@@ -309,13 +309,15 @@ export default definePlugin({
         naturallyIdempotent:
           'an answered request is closed: a repeat finds it gone and grants nothing; a yes never extends an earlier one',
       }),
-      // A ferret's `ssh` asks what to run. It answers a command to run (paths and options), never a key; the service records `accounts.ssh-used`.
+      // A plan is only a plan: the grant agent records its load and teardown separately, never an SSH-success claim.
       route('POST /v1/ssh-plan', {
         minimum: 'operator',
         caller: 'any',
         capability: USE.secrets,
         noStore: true,
-        audit: { skip: 'the service records accounts.ssh-used itself when a key is really used' },
+        audit: {
+          skip: 'the service records accounts.ssh-plan-issued; the agent records started/ended and signature count',
+        },
         guard: GUARD_NONE,
         naturallyIdempotent:
           'a repeated plan reads the current accounts and answers the same command; a second ask finds the standing request',

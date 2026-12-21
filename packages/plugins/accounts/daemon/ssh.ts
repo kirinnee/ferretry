@@ -5,9 +5,7 @@
  * loader (`ssh-add -` on stdin), and nothing built here returns it.
  */
 import type { LaunchPartSource } from '@ferretry/core-ferrets/contract';
-import { ApiError } from '@ferretry/kernel/contract';
 import { AUDIT } from '../contract/policy.ts';
-import type { SshAgentPolicy, SshAgentPrograms } from '../contract/ssh-agents.ts';
 import type { AccountsContext } from './accounts.ts';
 import { psAgentProcesses } from './adapters/agent-processes.ts';
 import { rootRunFolder, rootSshShimFolder } from './adapters/run-folder.ts';
@@ -17,21 +15,15 @@ import type { AccountVault } from './lib/account-vault.ts';
 import type { LoginDirectory } from './lib/logins.ts';
 import { programLocator } from './lib/program-locator.ts';
 import { SignInApprovalAsks } from './lib/sign-in-approval/asks.ts';
-import { AgentSupervisor } from './lib/ssh-agents/agents.ts';
+import { GrantAgents } from './lib/ssh-keys/grant-agents.ts';
+import { createGrantFolder, loadGrantKey } from './adapters/ssh-grant-agent.ts';
 import { sweepLeftoverAgents } from './lib/ssh-agents/sweep.ts';
 import { SshGrantAsksAdapter } from './lib/ssh-keys/asks.ts';
 import { SshGrants } from './lib/ssh-keys/grants.ts';
-import { SshKeyService, sshAgentKey } from './lib/ssh-keys/service.ts';
+import { SshKeyService } from './lib/ssh-keys/service.ts';
 import { installSshShim, sshShimLaunchParts } from './lib/ssh-keys/shim.ts';
 import { SshUse } from './lib/ssh-keys/use.ts';
 import { sshKeyRoutes } from './routes/ssh-keys.ts';
-
-const POLICY: SshAgentPolicy = {
-  label: 'accounts',
-  // No host is pinned for the whole folder: each server has its own `known_hosts`, written when the server is used.
-  knownHosts: () => '',
-  unavailable: () => new ApiError(503, 'the ssh-agent for this SSH key could not be started', 'ssh_key_unavailable'),
-};
 
 export function buildSsh(
   ctx: AccountsContext,
@@ -50,10 +42,6 @@ export function buildSsh(
   const found = { ssh: locate('ssh'), 'ssh-agent': locate('ssh-agent'), 'ssh-add': locate('ssh-add') };
   const keygen = locate('ssh-keygen');
   const keyscan = locate('ssh-keyscan');
-  const programs: SshAgentPrograms = async name => (await found[name]()).program;
-  const agents = new AgentSupervisor(kernel.spawn, folder, kernel.clock, kernel.log, programs, POLICY);
-  kernel.lifecycle.onStop(() => agents.stopAll());
-
   // An agent a daemon that died uncleanly left behind is ended once, before the first one starts.
   const processes = psAgentProcesses(kernel.spawn);
   let swept: Promise<unknown> | undefined;
@@ -73,43 +61,73 @@ export function buildSsh(
 
   const tools = sshKeyTools(kernel.spawn, { keygen, keyscan });
 
-  const keys = new SshKeyService({
-    accounts: parts.logins.accounts,
-    tools,
-    keyChanged: accountKey => agents.stop(sshAgentKey(accountKey)),
-    nowIso: () => kernel.clock.now() as string,
-  });
-
   const asks = new SignInApprovalAsks(ctx.needs.asks);
   const grants = new SshGrants({
     asks: new SshGrantAsksAdapter(asks, ctx.needs.asks),
     nowMs: () => kernel.clock.nowMs(),
   });
 
+  let markerKnown: Promise<boolean> | undefined;
+  const agents = new GrantAgents({
+    spawn: kernel.spawn,
+    program: async () => (await found['ssh-agent']()).program,
+    createFolder: async () => {
+      await sweepLeftovers();
+      return await createGrantFolder(folder.path);
+    },
+    load: loadGrantKey,
+    clock: kernel.clock,
+    isLive: lease => grants.isLive(lease),
+    markerKnown: () =>
+      (markerKnown ??= found['ssh-agent']()
+        .then(async located => {
+          const result = await kernel.spawn.run(located.program, ['-V'], { sealed: true });
+          return (
+            result.exitCode === 0 &&
+            /^OpenSSH_(?:8\.9|9\.[0-9]+|10\.[0-9]+)(?:p[0-9]+)?(?:,|\s)/u.test(result.stdout + result.stderr)
+          );
+        })
+        .catch(() => false)),
+    audit: async event => {
+      const { kind, ferret, account, server, ...detail } = event;
+      await ctx.needs.gate.audit({
+        event:
+          kind === 'started' ? AUDIT.sshAgentStarted : kind === 'ended' ? AUDIT.sshAgentEnded : AUDIT.sshAgentRefused,
+        actor: { kind: 'host' },
+        outcome: kind === 'refused' ? 'refused' : 'succeeded',
+        subject: ferret,
+        detail: { account, server, ferret, ...detail },
+      });
+    },
+  });
+  kernel.lifecycle.onStop(() => agents.stopAll());
+  const endAccount = async (id: string, reason: string) => {
+    await grants.accountEnded(id);
+    await agents.accountEnded(id, reason);
+  };
+  const keys = new SshKeyService({
+    accounts: parts.logins.accounts,
+    tools,
+    keyChanged: async key => {
+      const account = (await parts.logins.accounts.sshAccounts()).find(each => each.key === key);
+      if (account !== undefined) await endAccount(account.id, 'key-changed');
+    },
+    nowIso: () => kernel.clock.now() as string,
+  });
   const use = new SshUse({
     accounts: parts.logins.accounts,
     switchOf: async id => await parts.defaults.switchOf(id),
-    agents: {
-      socketFor: async (id, privateKey) => {
-        await sweepLeftovers();
-        return await agents.socketFor(id, privateKey);
-      },
-      publicKeyFile: (id, publicKey) => agents.publicKeyFile(id, publicKey),
-    },
+    agents,
     privateKey: async id => await parts.vault.sshPrivateKey(id),
     ssh: async () => (await found.ssh()).program,
     grants,
-    publish: async (name, text) => {
-      await folder.publish(name, text, 0o600);
-      return `${folder.path}/${name}`;
-    },
     audit: async ({ ferret, account, server }) =>
       void (await ctx.needs.gate.audit({
-        event: AUDIT.sshUsed,
+        event: AUDIT.sshPlanIssued,
         actor: { kind: 'host' },
         outcome: 'succeeded',
         subject: ferret,
-        detail: { account, server },
+        detail: { account, server, ferret },
       })),
   });
 
@@ -142,8 +160,12 @@ export function buildSsh(
     routes: sshKeyRoutes({ keys, use, grants }),
     launchParts,
     /** A ferret stopped or is gone: its yeses end and its cards close. */
-    ferretEnded: async (ferret: string): Promise<void> => await grants.ferretEnded(ferret),
+    ferretEnded: async (ferret: string): Promise<void> => {
+      await grants.ferretEnded(ferret);
+      await agents.ferretEnded(ferret);
+    },
     /** An account (and its key) is gone for good: its agent ends and its files go. */
-    release: async (accountKey: string): Promise<void> => await agents.release(sshAgentKey(accountKey)),
+    release: async (account: string): Promise<void> => await endAccount(account, 'deleted'),
+    archived: async (account: string): Promise<void> => await endAccount(account, 'archived'),
   };
 }

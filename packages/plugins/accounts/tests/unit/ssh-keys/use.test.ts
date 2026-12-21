@@ -1,10 +1,17 @@
 import { describe, expect, test } from 'bun:test';
 import type { AccountSwitch } from '../../../contract/wire.ts';
-import type { SshGrantVerdict } from '../../../daemon/lib/ssh-keys/grants.ts';
+import { knownHostsOf } from '../../../contract/routes/index.ts';
+import { sshAgentKey } from '../../../daemon/lib/ssh-keys/service.ts';
+import type { SshGrantNeed, SshGrantVerdict } from '../../../daemon/lib/ssh-keys/grants.ts';
 import { SshUse, type SshPlan } from '../../../daemon/lib/ssh-keys/use.ts';
 import { aHostKey, pasteable, sshWorld } from './world.ts';
 
 const HOSTKEY = aHostKey();
+const lease = (need: SshGrantNeed) => ({
+  ...need,
+  id: JSON.stringify([need.ferret, need.account, need.server]),
+  expiresAt: 100_000,
+});
 const REAL_SSH = '/usr/bin/ssh';
 
 /** A fully set-up account: key, one pinned server (deploy@box.example) and the plan's collaborators faked. */
@@ -36,28 +43,25 @@ async function setup(
     accounts: world.directory,
     switchOf: async id => options.switchOf?.[id] ?? 'ask-first',
     agents: {
-      socketFor: async (agent, privateKey) => {
+      forGrant: async (grant, server, publicKey, privateKey) => {
         if (options.failAgent === true) throw new Error('no agent');
+        const agent = sshAgentKey(grant.account);
         started.push(agent);
         expect(await privateKey()).toContain('FAKE-PRIVATE');
-        return `/run/${agent}.sock`;
-      },
-      publicKeyFile: async (agent, publicKey) => {
         expect(publicKey.startsWith('ssh-ed25519 ')).toBe(true);
-        return `/run/${agent}.pub`;
+        const knownHosts = `/run/${agent}-${server.id}.known_hosts`;
+        published.set(knownHosts, knownHostsOf(server));
+        return { socket: `/run/${agent}.sock`, publicKeyFile: `/run/${agent}.pub`, knownHosts };
       },
     },
     privateKey: async id => await world.vault.sshPrivateKey(id as never),
     ssh: async () => REAL_SSH,
     grants: {
+      lease,
       need: async request => {
         needs.push(request);
         return options.verdict ?? { kind: 'clear' };
       },
-    },
-    publish: async (name, text) => {
-      published.set(name, text);
-      return `/run/${name}`;
     },
     audit: async use => void audits.push(use),
   });
@@ -152,13 +156,12 @@ describe('everything that is not a server the owner added', () => {
     const bare = new SshUse({
       accounts: t.world.directory,
       switchOf: async () => 'ask-first',
-      agents: { socketFor: async () => '/x', publicKeyFile: async () => '/y' },
+      agents: { forGrant: async () => ({ socket: '/x', publicKeyFile: '/y', knownHosts: '/z' }) },
       privateKey: async () => undefined,
       ssh: async () => {
         throw new Error('none');
       },
-      grants: { need: async () => ({ kind: 'clear' }) },
-      publish: async () => '/z',
+      grants: { lease, need: async () => ({ kind: 'clear' }) },
       audit: async () => undefined,
     });
     expect(await bare.plan('ferret-a', ['deploy@box.example'])).toEqual({
@@ -237,11 +240,14 @@ describe('what stops a use before the key is touched', () => {
     const quiet = new SshUse({
       accounts: none.world.directory,
       switchOf: async () => 'ask-first',
-      agents: { socketFor: async () => undefined, publicKeyFile: async () => '/y' },
+      agents: {
+        forGrant: async () => {
+          throw new Error('unavailable');
+        },
+      },
       privateKey: async () => undefined,
       ssh: async () => REAL_SSH,
-      grants: { need: async () => ({ kind: 'clear' }) },
-      publish: async () => '/z',
+      grants: { lease, need: async () => ({ kind: 'clear' }) },
       audit: async () => undefined,
     });
     expect(await quiet.plan('ferret-a', ['deploy@box.example'])).toMatchObject({ kind: 'refused' });
@@ -252,11 +258,10 @@ describe('what stops a use before the key is touched', () => {
     const loud = new SshUse({
       accounts: t.world.directory,
       switchOf: async () => 'ask-first',
-      agents: { socketFor: async () => '/s', publicKeyFile: async () => '/p' },
+      agents: { forGrant: async () => ({ socket: '/s', publicKeyFile: '/p', knownHosts: '/z' }) },
       privateKey: async () => undefined,
       ssh: async () => REAL_SSH,
-      grants: { need: async () => ({ kind: 'clear' }) },
-      publish: async () => '/z',
+      grants: { lease, need: async () => ({ kind: 'clear' }) },
       audit: async () => {
         throw new Error('gate is down');
       },

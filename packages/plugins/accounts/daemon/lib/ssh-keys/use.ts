@@ -1,25 +1,9 @@
-/**
- * A FERRET'S `ssh` (W3-3b): what the shim on its `PATH` runs. The shim asks {@link SshUse.plan} what to do with the arguments and
- * does exactly that, so a ferret can `ssh deploy@box` and it works while the private key stays in the machine's agent.
- *
- * - A destination that is NOT one of an SSH key account's servers is left to plain ssh, untouched and with NO Ferretry identity.
- * - One that is: the account switch is read now (Never, and an archived account, refuse in words; Ask first needs the owner's one
- *   yes, {@link SshGrants}); the server's host key must be pinned by the owner; and only a short list of harmless options may ride along.
- * - Then the real ssh runs with the account's agent as its `IdentityAgent`, the account's PUBLIC key as the one `IdentityFile`
- *   (`IdentitiesOnly=yes`), and `StrictHostKeyChecking=yes` against a `known_hosts` holding exactly that server's pinned keys. The
- *   identity is therefore offered ONLY to the pinned server: a ferret that points a server's name at its own box gets a host-key
- *   failure from ssh, never a signature.
- *
- * GAP (the same as Git accounts' helper): the agent socket is a file of the owner's user, and a ferret runs as that user. It
- * is never named in the ferret's environment, but a ferret that finds the folder could ask the agent to sign for ANY host. Closing
- * it needs the daemon to run ssh itself with the agent answering only that child, or ferrets under another user.
- */
+/** A ferret receives only its live grant’s destination-constrained agent and owner-pinned SSH arguments. */
 import type { AccountSwitch } from '../../../contract/wire.ts';
-import { knownHostsOf, type SshKeyRecord, type SshServerRecord, targetOf } from '../../../contract/routes/index.ts';
-import type { SshAgentSupervisor } from '../../../contract/ssh-agents.ts';
+import { type SshServerRecord, targetOf } from '../../../contract/routes/index.ts';
+import type { GrantAgents, GrantAgentKit } from './grant-agents.ts';
 import type { SshAccountView } from '../accounts.ts';
 import { destinationOf, forbiddenOption, readSshArgv, safeOptionArgs } from './argv.ts';
-import { sshAgentKey } from './service.ts';
 import type { SshGrants } from './grants.ts';
 
 export type SshPlan =
@@ -33,14 +17,12 @@ export interface SshUseDeps {
   readonly accounts: { sshAccounts(): Promise<readonly SshAccountView[]> };
   /** What the owner set for an account: an archived account reads Never. Total. */
   readonly switchOf: (id: string) => Promise<AccountSwitch>;
-  readonly agents: Pick<SshAgentSupervisor, 'socketFor' | 'publicKeyFile'>;
+  readonly agents: Pick<GrantAgents, 'forGrant'>;
   /** The private key, opened for the agent loader only (`ssh-add -` on stdin). */
   readonly privateKey: (id: string) => Promise<string | undefined>;
   /** The REAL ssh, by absolute path (never the shim, never a file in the state home). Throws when none is trusted. */
   readonly ssh: () => Promise<string>;
-  readonly grants: Pick<SshGrants, 'need'>;
-  /** Writes one file beside the sockets (mode 0600) and answers its path. */
-  readonly publish: (name: string, text: string) => Promise<string>;
+  readonly grants: Pick<SshGrants, 'need' | 'lease'>;
   /** One record per use: the ferret, the account and the server, never a key. Best effort. */
   readonly audit: (use: {
     readonly ferret: string;
@@ -116,18 +98,19 @@ export class SshUse {
           message: `I asked the owner whether you may use an SSH key for ${target}. Run the same ssh again after they answer.`,
         };
     }
-    const agent = sshAgentKey(account.key);
-    let socket: string | undefined;
-    let publicKeyFile: string;
-    let knownHosts: string;
+    const lease = this.deps.grants.lease({ ferret, account: account.id, server: server.id, target });
+    if (lease === undefined) return { kind: 'refused', message: UNAVAILABLE };
+    let kit: GrantAgentKit;
     try {
-      socket = await this.deps.agents.socketFor(agent, () => this.deps.privateKey(account.id));
-      publicKeyFile = await this.deps.agents.publicKeyFile(agent, (account.ssh as SshKeyRecord).publicKey);
-      knownHosts = await this.deps.publish(`${agent}-${server.id}.known_hosts`, knownHostsOf(server));
-    } catch {
-      return { kind: 'refused', message: UNAVAILABLE };
+      kit = await this.deps.agents.forGrant(lease, server, account.ssh.publicKey, () =>
+        this.deps.privateKey(account.id),
+      );
+    } catch (error) {
+      return {
+        kind: 'refused',
+        message: error instanceof Error && error.message.includes('OpenSSH 8.9') ? error.message : UNAVAILABLE,
+      };
     }
-    if (socket === undefined) return { kind: 'refused', message: UNAVAILABLE };
     await this.deps.audit({ ferret, account: account.id, server: server.id }).catch(() => undefined);
     return {
       kind: 'run',
@@ -138,13 +121,13 @@ export class SshUse {
         '-o',
         'IdentitiesOnly=yes',
         '-o',
-        `IdentityAgent=${socket}`,
+        `IdentityAgent=${kit.socket}`,
         '-o',
-        `IdentityFile=${publicKeyFile}`,
+        `IdentityFile=${kit.publicKeyFile}`,
         '-o',
         'StrictHostKeyChecking=yes',
         '-o',
-        `UserKnownHostsFile=${knownHosts}`,
+        `UserKnownHostsFile=${kit.knownHosts}`,
         '-o',
         'GlobalKnownHostsFile=none',
         '-o',

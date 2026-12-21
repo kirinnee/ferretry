@@ -43,7 +43,7 @@ export interface SshKeyServiceDeps {
   readonly accounts: Pick<AccountDirectory, 'changeSsh' | 'sshAccounts'>;
   readonly tools: SshKeyTools;
   /** A key left or changed: its agent must stop (the old key leaves memory with it). */
-  readonly keyChanged: (accountKey: string) => void;
+  readonly keyChanged: (accountKey: string) => void | Promise<void>;
   readonly newServerId?: () => SshServerId;
   readonly nowIso: () => string;
 }
@@ -87,7 +87,7 @@ export class SshKeyService {
       } satisfies SshKeyRecord;
     });
     // A key that was loaded in the account's agent is the old one now: the agent ends and the next use loads the new one.
-    this.deps.keyChanged(accountKey);
+    await this.deps.keyChanged(accountKey);
     return summary;
   }
 

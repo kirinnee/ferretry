@@ -273,7 +273,18 @@ export function buildAccounts(
       const id = call.params.get('id') ?? '';
       const held = (await accounts.sshAccounts().catch(() => [])).find(each => each.id === decodeURIComponent(id));
       const answer = await removeAccount(call);
-      if (held !== undefined) await ssh.release(held.key).catch(() => undefined);
+      if (held !== undefined) await ssh.release(held.id);
+      return answer;
+    },
+    'POST /v1/accounts/:id/archive': async (call: Parameters<typeof removeAccount>[0]) => {
+      const answer = await routes['POST /v1/accounts/:id/archive'](call);
+      await ssh.archived(decodeURIComponent(call.params.get('id') ?? ''));
+      return answer;
+    },
+    'PUT /v1/accounts/:id/switch': async (call: Parameters<typeof removeAccount>[0]) => {
+      const answer = await routes['PUT /v1/accounts/:id/switch'](call);
+      // Any explicit switch change ends existing SSH approvals. Ask first then requires a fresh SSH yes.
+      if (answer.status < 400) await ssh.release(decodeURIComponent(call.params.get('id') ?? ''));
       return answer;
     },
   };

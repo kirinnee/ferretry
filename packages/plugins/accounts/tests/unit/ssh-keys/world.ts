@@ -45,7 +45,9 @@ export function sshWorld(
   const keys = new SshKeyService({
     accounts: directory,
     tools,
-    keyChanged: key => changed.push(key),
+    keyChanged: key => {
+      changed.push(key);
+    },
     newServerId: () => (options.sameId === true ? 'ss_00000000' : `ss_${(next++).toString(16).padStart(8, '0')}`),
     nowIso: () => '2026-12-21T09:00:00.000Z',
   });
