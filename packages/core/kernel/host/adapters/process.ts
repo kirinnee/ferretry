@@ -222,7 +222,8 @@ const TOOL_PROGRAMS: ReadonlySet<string> = new Set(['git', 'gh']);
  * the user manager ("Failed to connect to bus: No medium found"), so every limited ferret, agent terminal and agent job
  * exited 1 at once while the daemon's own probe, run as `systemd-run` with these names, said the scope worked.
  */
-const MANAGER_PROGRAMS: ReadonlySet<string> = new Set(['systemctl', 'systemd-run', 'tmux']);
+/** Verified keychain helpers (gjs/security) get the same two non-secret session names. */
+const MANAGER_PROGRAMS: ReadonlySet<string> = new Set(['systemctl', 'systemd-run', 'tmux', 'gjs', 'security']);
 
 /** A daemon worker inherits only these names from the kernel's base, never caller values or tool overlays. */
 const DAEMON_CHILD_ENVIRONMENT_NAMES = ['PATH', 'HOME'] as const;

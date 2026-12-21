@@ -8,7 +8,12 @@
  * where the honest sentence about what the store can and cannot promise has to be true.
  */
 
-import { SECRET_SCHEMA_VERSION, type SecretList, type SecretReferenceView } from '../../../contract/index.ts';
+import {
+  SECRET_SCHEMA_VERSION,
+  type SecretList,
+  type SecretName,
+  type SecretReferenceView,
+} from '../../../contract/index.ts';
 import { NO_LIMITS, type SecretLimitsSource } from './limits.ts';
 import { SecretStoreError, type SecretReferenceSource } from './types.ts';
 import type { SecretDirectory } from './vault.ts';
@@ -38,6 +43,10 @@ export function combinedReferences(...sources: readonly SecretReferenceSource[])
   };
 }
 
+/** What the listing says when the marks file cannot be read: every secret is still listed, none is shown as marked. */
+const MARKS_UNREADABLE =
+  'The "In every terminal" marks could not be read, so none is shown. New terminals and jobs are refused until they can be. Turn the marks off here, or remove state/vault/every-terminal.json.';
+
 /** Why the store cannot answer, in terms an operator can act on. */
 function diagnose(error: SecretStoreError): string {
   switch (error.failure) {
@@ -62,15 +71,36 @@ function diagnose(error: SecretStoreError): string {
 export async function secretListView(
   directory: SecretDirectory,
   references: SecretReferenceSource,
+  /** The names marked "In every terminal" (a mark of a name the store no longer holds is not shown). None by default. */
+  marked: () => Promise<ReadonlySet<string>> = async () => new Set(),
   limits: SecretLimitsSource = NO_LIMITS,
+  /** Whether a marked secret is paused (it has limits): shown beside the mark. Nothing is paused by default. */
+  paused: (name: SecretName) => boolean = () => false,
 ): Promise<SecretList> {
   const configured = await references.references();
   try {
-    const secrets = await directory.list();
+    // The marks are their own file: one that cannot be read is "unknown" and never takes the listing down with it (S141).
+    let everyTerminal: ReadonlySet<string> = new Set();
+    let marksProblem: string | undefined;
+    try {
+      everyTerminal = await marked();
+    } catch {
+      marksProblem = MARKS_UNREADABLE;
+    }
+    const secrets = (await directory.list()).map(secret =>
+      everyTerminal.has(secret.name)
+        ? {
+            ...secret,
+            everyTerminal: true as const,
+            ...(paused(secret.name) ? { everyTerminalPaused: true as const } : {}),
+          }
+        : secret,
+    );
     const held = new Set(secrets.map(secret => secret.name));
     return {
       v: SECRET_SCHEMA_VERSION,
       health: 'ready',
+      ...(marksProblem === undefined ? {} : { marksProblem }),
       secrets,
       limits: limits.view(secrets.map(secret => secret.name)),
       references: configured.map(

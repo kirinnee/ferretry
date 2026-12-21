@@ -1,11 +1,15 @@
 import { ApiError, type ApiResponse, type CallContext, decodeParameter, jsonResponse } from '@ferretry/kernel/contract';
 import {
   isFerretCall,
+  openLooseningAct,
   STEP_UP_ACTS,
   STEP_UP_REQUIRED_CODE,
   type StepUpRequiredBody,
 } from '@ferretry/core-gate/contract';
 import {
+  everyTerminalLimitedSentence,
+  everyTerminalNameProblem,
+  type EveryTerminalAnswer,
   type SecretName,
   SecretNameSchema,
   type SecretSummary,
@@ -13,6 +17,7 @@ import {
 } from '../../../../contract/index.ts';
 import { parseBody } from '../../api/body.ts';
 import { SecretCloneError, type SecretExportService, type SecretImportService } from '../../secrets/clone.ts';
+import type { EveryTerminalMarks } from '../../secrets/every-terminal.ts';
 import type { SecretLimitsAdmin, SecretLimitsSource } from '../../secrets/limits.ts';
 import { SecretStoreError, type SecretReferenceSource, UnknownSecretError } from '../../secrets/types.ts';
 import { SecretUseError, type SecretUseService } from '../../secrets/use.ts';
@@ -137,6 +142,8 @@ export interface SecretSubsystem {
   readonly imports: SecretImportService;
   /** The SOURCE's half: holds the vault, answers only ciphertext sealed to another machine. */
   readonly exports: SecretExportService;
+  /** Which secrets are marked "In every terminal": names only, in their own file. */
+  readonly everyTerminal: EveryTerminalMarks;
   /** Each secret's own host and program limits: read for the listing, written only through the config service. */
   readonly limits: SecretLimitsSource & SecretLimitsAdmin;
   /** Called after a change to the set of names (the `vault.secrets-changed` wake-up). */
@@ -180,12 +187,20 @@ async function exportSecrets(exports: SecretExportService, call: CallContext): P
  * set, delete and the three copy routes on `configure`.
  */
 export function secretRouteHandlers(subsystem: SecretSubsystem) {
-  const { directory, references, uses, imports, exports, limits, changed } = subsystem;
+  const { directory, references, uses, imports, exports, everyTerminal, limits, changed } = subsystem;
   return {
     // Deliberately NOT wrapped in `reraise`: a damaged store is part of this answer (S141), reported as
     // `health: 'damaged'` with a diagnosis. A person shown an empty list would recreate every secret on top of it.
     'GET /v1/secrets': async (): Promise<ApiResponse> =>
-      jsonResponse(await secretListView(directory, references, limits)),
+      jsonResponse(
+        await secretListView(
+          directory,
+          references,
+          async () => await everyTerminal.names(),
+          limits,
+          name => everyTerminal.hasLimits(name),
+        ),
+      ),
 
     'POST /v1/secrets/use': async (call: CallContext): Promise<ApiResponse> => {
       const request = await parseBody(call.request, SecretUseRequestSchema);
@@ -228,12 +243,49 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
       ownerOnly(call, 'delete a secret');
       const name = pathSecretName(call);
       try {
+        // The mark goes first: a removal that then fails leaves a secret without its mark (tighter), never a mark without its secret.
+        await everyTerminal.forget(name);
         if (!(await directory.remove(name))) throw new ApiError(404, `no secret named ${name}`, 'unknown_secret');
         changed();
         return jsonResponse({ name, removed: true });
       } catch (error) {
         return reraise(error);
       }
+    },
+
+    // "IN EVERY TERMINAL" (docs/secrets.md). Turning it ON loosens (every ferret can read it), so a governed device proves a
+    // passkey FOR THIS ACT, claimed before anything is written, and the owner at the machine is asked nothing; turning it OFF
+    // tightens and is free. Neither answers a value.
+    'PUT /v1/secrets/:name/every-terminal': async (call: CallContext): Promise<ApiResponse> => {
+      ownerOnly(call, 'put a secret in every terminal');
+      const name = pathSecretName(call);
+      const problem = everyTerminalNameProblem(name);
+      if (problem !== undefined) throw new ApiError(400, problem, 'every_terminal_name_refused');
+      try {
+        if (!(await directory.list()).some(secret => secret.name === name))
+          throw new ApiError(404, `no secret named ${name}`, 'unknown_secret');
+      } catch (error) {
+        return reraise(error);
+      }
+      // Before the passkey is asked for (and so before a proof is spent): a terminal is an unrestricted shell, so a secret
+      // with any host or program limit never goes in every terminal.
+      if (everyTerminal.hasLimits(name))
+        throw new ApiError(409, everyTerminalLimitedSentence(name), 'every_terminal_limited');
+      const act = openLooseningAct(call, 'put a secret in every terminal');
+      if ('refused' in act) return act.refused;
+      try {
+        if (await everyTerminal.mark(name, true)) changed();
+        return jsonResponse({ name, everyTerminal: true } satisfies EveryTerminalAnswer);
+      } finally {
+        act.end();
+      }
+    },
+
+    'DELETE /v1/secrets/:name/every-terminal': async (call: CallContext): Promise<ApiResponse> => {
+      ownerOnly(call, 'take a secret out of every terminal');
+      const name = pathSecretName(call);
+      if (await everyTerminal.unmark(name)) changed();
+      return jsonResponse({ name, everyTerminal: false } satisfies EveryTerminalAnswer);
     },
 
     // COPYING TO ANOTHER MACHINE (docs/secrets.md). Three routes over two daemons, all `configure`: the target opens

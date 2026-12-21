@@ -1,4 +1,4 @@
-import { RECIPE_STEPS_MAX, type RecipeStep, type RecipeStepKind } from './login-recipes.ts';
+import { RECIPE_STEPS_MAX, type RecipeLimits, type RecipeStep, type RecipeStepKind } from './login-recipes.ts';
 
 /**
  * THE ORDER A RECIPE HAS SEEN ITS STEPS IN (W1-16, docs/input-requests.md "The recipe reads each step"). The schemas live with
@@ -10,6 +10,7 @@ export interface SeenStep {
   readonly origin: string;
   readonly kind: RecipeStepKind;
   readonly asks?: readonly string[];
+  readonly limits?: RecipeLimits;
 }
 
 /** The asked-for lines a consent screen shows that the recipe has NOT recorded; none means it asks for nothing new. */
@@ -33,10 +34,20 @@ export function proposedOrder(
   for (const step of seen) {
     const at = next.findIndex(each => each.origin === step.origin && each.kind === step.kind);
     const asks = step.kind === 'consent' ? [...new Set(step.asks ?? [])] : undefined;
+    const limits = step.kind === 'password' || step.kind === 'login' ? step.limits : undefined;
     if (at === -1) {
-      next = [...next, { origin: step.origin, kind: step.kind, ...(asks === undefined ? {} : { asks }) }].slice(
-        -RECIPE_STEPS_MAX,
-      );
+      next = [
+        ...next,
+        {
+          origin: step.origin,
+          kind: step.kind,
+          ...(asks === undefined ? {} : { asks }),
+          ...(limits === undefined ? {} : { limits }),
+        },
+      ].slice(-RECIPE_STEPS_MAX);
+      changed = true;
+    } else if (limits !== undefined && JSON.stringify(limits) !== JSON.stringify(next[at]?.limits)) {
+      next = next.map((each, index) => (index === at ? { ...each, limits } : each));
       changed = true;
     } else if (asks !== undefined && consentExceeds(next[at]?.asks, asks).length > 0) {
       const merged = [...new Set([...(next[at]?.asks ?? []), ...asks])];

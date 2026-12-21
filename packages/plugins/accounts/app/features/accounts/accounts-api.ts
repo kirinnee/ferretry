@@ -7,7 +7,11 @@
  * today's `request(path, schema)` did.
  */
 import { z } from 'zod';
+
+const DroppedCodesSchema = z.strictObject({ account: z.string(), codes: z.literal(false) });
 import {
+  type AccountHistoryView,
+  AccountHistoryViewSchema,
   type AccountId,
   type AccountList,
   AccountListSchema,
@@ -18,6 +22,10 @@ import {
   AccountSummarySchema,
   type AddSignInRequest,
   AddSignInRequestSchema,
+  type GeneratedPassword,
+  GeneratedPasswordSchema,
+  type GeneratePasswordRequest,
+  GeneratePasswordRequestSchema,
   ForgottenIdentityLinkSchema,
   type IdentityLinksView,
   IdentityLinksViewSchema,
@@ -226,6 +234,11 @@ export async function readAccountSwitches(client: AccountsClient): Promise<Accou
   return await ask(client, 'GET /v1/accounts/switches', AccountSwitchesViewSchema);
 }
 
+/** Turns "codes made here" off for an account on Use automatically: it only takes away, so no passkey (W1-19). */
+export async function dropAccountCodes(client: AccountsClient, id: AccountId): Promise<void> {
+  await ask(client, 'DELETE /v1/accounts/:id/switch/codes', DroppedCodesSchema, { params: { id } });
+}
+
 /** Sets what ferrets may do with one account. Use automatically takes the owner's passkey; the others never do. */
 export async function putAccountSwitch(
   client: AccountsClient,
@@ -236,6 +249,23 @@ export async function putAccountSwitch(
     params: { id },
     body: PutAccountSwitchRequestSchema.parse({ switch: value }),
   });
+}
+
+/** The daemon makes a password and keeps it as the current one; the answer is its length, never the value. */
+export async function generatePassword(
+  client: AccountsClient,
+  id: AccountId,
+  body: GeneratePasswordRequest,
+): Promise<GeneratedPassword> {
+  return await ask(client, 'POST /v1/accounts/:id/password/generate', GeneratedPasswordSchema, {
+    params: { id },
+    body: GeneratePasswordRequestSchema.parse(body),
+  });
+}
+
+/** When each old password was replaced and who used the account: names and times. */
+export async function readAccountHistory(client: AccountsClient, id: AccountId): Promise<AccountHistoryView> {
+  return await ask(client, 'GET /v1/accounts/:id/history', AccountHistoryViewSchema, { params: { id } });
 }
 
 /** Seals a pasted key in the daemon's memory until a passkey commits it (S89); the value goes in once, never back. */

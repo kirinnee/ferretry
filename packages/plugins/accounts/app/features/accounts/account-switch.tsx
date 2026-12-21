@@ -8,8 +8,13 @@
  */
 import { ChoiceList } from '@ferretry/app';
 import { type ReactNode, useEffect, useState } from 'react';
+import { ONE_FACTOR_WARNING } from '../../../contract/account-switch.ts';
 import type { AccountId, AccountSwitch } from '../../../contract/wire.ts';
 import {
+  CODES_HERE_AFTER_NOTE,
+  CODES_HERE_BEFORE_NOTE,
+  CODES_HERE_TITLE,
+  CODES_HERE_VALUE,
   SWITCH_OPTIONS,
   SWITCH_PASSKEY_NOTE,
   SWITCH_SAVED_NOTE,
@@ -17,15 +22,28 @@ import {
 } from '../../lib/account-switch.ts';
 import { runSwitchApproval } from '../../lib/sign-in-rules.ts';
 import { useAccountsPasskeys } from '../../passkeys.ts';
-import { type AccountsClient, putAccountSwitch, readAccountSwitches } from './accounts-api.ts';
+import { type AccountsClient, dropAccountCodes, putAccountSwitch, readAccountSwitches } from './accounts-api.ts';
 
 export interface AccountSwitchPanelProps {
   readonly account: AccountId;
   readonly client: AccountsClient;
+  /** How many code seeds this account keeps: "codes made here" is offered only beside one. */
+  readonly seeds?: number;
 }
 
-export function AccountSwitchPanel({ account, client }: AccountSwitchPanelProps): ReactNode {
+/** The red line on an account card whenever the machine holds both its password and a code seed (W1-19): one factor. */
+export function OneFactorLine(): ReactNode {
+  return (
+    <p className="m-0 text-cell font-medium text-err" data-accounts-one-factor="" role="note">
+      {ONE_FACTOR_WARNING}
+    </p>
+  );
+}
+
+export function AccountSwitchPanel({ account, client, seeds = 0 }: AccountSwitchPanelProps): ReactNode {
   const [current, setCurrent] = useState<AccountSwitch | null>(null);
+  // Before Use automatically: the choice to carry into its one passkey. After: what the rule in force does.
+  const [codes, setCodes] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -39,6 +57,7 @@ export function AccountSwitchPanel({ account, client }: AccountSwitchPanelProps)
       .then(view => {
         if (!live) return;
         setCurrent(view.switches[account] ?? 'ask-first');
+        setCodes(view.codes?.[account] === true);
         setPaused(view.paused?.[account] ?? null);
       })
       .catch((cause: unknown) => {
@@ -60,17 +79,39 @@ export function AccountSwitchPanel({ account, client }: AccountSwitchPanelProps)
     try {
       if (next === 'auto') {
         // Use automatically is the account's rule and its one passkey (W1-12); the daemon builds the rule itself.
-        const outcome = await runSwitchApproval({ client, askPasskey: passkeys?.signInRule }, account);
+        const outcome = await runSwitchApproval({ client, askPasskey: passkeys?.signInRule }, account, codes);
         if (outcome.kind === 'failed') setFailure(outcome.words);
         if (outcome.kind !== 'settled') return;
         const view = await readAccountSwitches(client);
         setCurrent(view.switches[account] ?? 'ask-first');
+        setCodes(view.codes?.[account] === true);
         setPaused(view.paused?.[account] ?? null);
         return;
       }
       const view = await putAccountSwitch(client, account, next);
       setCurrent(view.switches[account] ?? next);
+      setCodes(false);
       setPaused(view.paused?.[account] ?? null);
+    } catch (cause) {
+      setFailure(switchFailureWords(cause));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const chooseCodes = async (on: boolean): Promise<void> => {
+    if (saving) return;
+    if (current !== 'auto') {
+      setCodes(on);
+      return;
+    }
+    // Only a narrowing is possible while the rule is in force; adding codes back is a new stage with its passkey.
+    if (on) return;
+    setSaving(true);
+    setFailure(null);
+    try {
+      await dropAccountCodes(client, account);
+      setCodes(false);
     } catch (cause) {
       setFailure(switchFailureWords(cause));
     } finally {
@@ -100,6 +141,25 @@ export function AccountSwitchPanel({ account, client }: AccountSwitchPanelProps)
         state={loading ? 'loading' : 'ready'}
         value={current}
       />
+      {seeds === 0 ? null : (
+        <label className="flex min-h-[44px] items-start gap-2 text-cell text-fg" data-accounts-codes-here="">
+          <input
+            checked={codes}
+            className="mt-1"
+            data-accounts-codes-here-box=""
+            disabled={saving || current === null || (current === 'auto' && !codes)}
+            onChange={event => void chooseCodes(event.target.checked)}
+            type="checkbox"
+          />
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="font-medium">{CODES_HERE_TITLE}</span>
+            <span className="text-meta text-muted">{CODES_HERE_VALUE}</span>
+            <span className="text-meta text-muted" data-accounts-codes-here-note="">
+              {current === 'auto' ? CODES_HERE_AFTER_NOTE : CODES_HERE_BEFORE_NOTE}
+            </span>
+          </span>
+        </label>
+      )}
       <p className="m-0 text-meta text-muted" data-accounts-switch-note="">
         {SWITCH_PASSKEY_NOTE} {SWITCH_SAVED_NOTE}
       </p>

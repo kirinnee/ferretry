@@ -48,10 +48,11 @@ simply be false, and only redaction would keep the transcript clean.
 resolves it and spawns a child with the value in _that child's_ environment; only the child's output
 comes back, scrubbed. There is nothing in the agent's own process to echo into its conversation.
 
-**There is no route, command or API that returns a secret value** (two named, narrow exceptions, both a running ferret getting its OWN renewed token, and one bus command that carries a token without returning it: [a running ferret gets its own renewed MCP token](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token), [the token a wrapper is handed](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host)). Not to an agent, not to `fy`, not
+**There is no route, command or API that returns a secret value** (two named, narrow exceptions, both a running ferret getting its OWN renewed token, and one bus command that carries a token without returning it: [a running ferret gets its own renewed MCP token](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token), [the token a wrapper is handed](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host); and, by the owner's own mark, [In every terminal](#in-every-terminal-a-secret-you-mark-is-in-every-terminal-and-job), a port member handed to Terminals alone). Not to an agent, not to `fy`, not
 to the browser, not to a debug endpoint. This is enforced by the types rather than by a check: the
 route table is handed a `SecretDirectory`, which has no method that opens ciphertext. Only six
-things hold a `SecretVault` — the redactor, the use executor, the fleet launch environment that
+things hold a `SecretVault` (plus the [every-terminal opener](#in-every-terminal-a-secret-you-mark-is-in-every-terminal-and-job),
+which opens one entry per marked name for Terminals alone) — the redactor, the use executor, the fleet launch environment that
 resolves a runtime's credential and profile into the pane being started, the [MCP sign-in](mcp-oauth.md)
 service, which opens an access token only to revoke it at sign-out (and alone holds a second vault over
 its own sealed document of refresh tokens and client secrets), the
@@ -320,11 +321,62 @@ token, by the rule above. Shape is a floor, not a guarantee: the store is the on
   one that reads the admin token off the disk and leaves its session out.
 - **A credential in shell history or in `/proc`.** `fy secret set` takes no value argument, so it
   cannot be typed onto a command line.
-- **One file travelling without the other.** The vault at `<FY_HOME>/state/secrets.json` is
-  AES-256-GCM ciphertext; the key is in `<FY_HOME>/state/secrets.key`. Both are `0600`. The most
+- **One file travelling without the other.** The vault at `<FY_HOME>/state/vault/vault.json` is
+  AES-256-GCM ciphertext; the key is in `<FY_HOME>/state/vault/vault.key` — **or, where the machine has a system
+  keychain, in the keychain** ([Where the key rests](#where-the-key-rests)). Both files are `0600`. The most
   common way a secret escapes a machine is one file moving somewhere it should not — a backup, a
   tarball for a bug report, a synced directory, a paste into a chat — and every one of those fails
-  safe now.
+  safe now. With the key in a keychain, a copy of the **whole** state folder fails safe too.
+
+### Where the key rests
+
+The vault key also seals Accounts' `login-secrets.json`, git-accounts documents and MCP sign-in tokens.
+A new key is born in the system keychain when it is usable, or in `state/vault/vault.key` when discovery confirms
+there is no backing service. There is no master password, migration, marker or placement setting.
+
+| Where                                   | Verified program                                                         | Key transport and creation                                                                                |
+| --------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| macOS Keychain                          | `/usr/bin/security`                                                      | `security -i` receives `add-generic-password` on stdin, without `-U`: an existing item is never updated.  |
+| Secret Service (GNOME Keyring, KWallet) | `/usr/bin/gjs`, `/run/current-system/sw/bin/gjs` or `/usr/local/bin/gjs` | A bundled Gio/D-Bus script receives the key on stdin; `CreateItem(replace=false)` never replaces an item. |
+| File                                    | none                                                                     | `state/vault/vault.key`, mode `0600`, beside `state/vault/vault.json`.                                    |
+
+Linux's keychain integration needs **gjs** (GObject JavaScript / Gio), installed in one of those system locations.
+The helper is bound by the kernel and verified before every run. The child receives only the ordinary base environment
+and the two session-bus names, `DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR`; no inherited tokens or loader options.
+The key never goes in an argument, environment variable, log or route response.
+
+**Linux never asks to unlock.** `SearchItems` reports locked matches separately. The helper never calls `Unlock`,
+`CreateCollection` or `Prompt`; a locked item, locked default collection or returned prompt path refuses the operation.
+No prompt is shown and a dismissal cannot become an empty lookup. On macOS, `security` may still invoke the login
+keychain's access UI; its timeout bounds waiting, not whether that UI appears. Unattended use requires the keychain to
+be unlocked and to permit the helper's access already.
+
+**Three discovery results.** A usable service may hold an item or answer that none exists. An unavailable service
+(locked, unreachable, timed out, malformed or an unprovable helper) refuses with “can't open”, and is never cached as
+absence. A positively absent service permits a file key. On Linux, neither session-bus variable in the daemon's
+environment also means no session bus for this integration. A bus present without gjs permits file birth only while
+there are no existing sealed documents; `fy doctor` says “key: file beside the store - install gjs to use the Secret Service”.
+A reachable bus whose installed service fails to answer is unavailable, never absent.
+
+**Where a key is born is where it stays.** An existing file key keeps working if a keychain appears later. A keychain
+key is never moved into a file. All Vault and plugin document writes share one in-process first-use lock, and backing
+keychain creation is create-only. The stored key must read back before any document is sealed.
+
+**Damaged is not empty.** Before minting a key, placement checks the Vault and every registered plugin sealed document,
+including an Accounts-only installation with no `vault.json`. Existing ciphertext with no key refuses with:
+“can't open: the store is here but its key is not where it was put. Nothing was changed. Move the state folder aside
+and set this machine up again”. An unavailable keychain also refuses; it never authorizes file fallback or a new key.
+
+**Doctor and proof scope.** `fy doctor` reports the key's location and birth rule. A file includes the exact warning
+“key: file beside the store — protects against a stray copy of the store file only”. `fyd --check` is stateless and
+does not read the state home. Keys are read on use, not retained between calls. A same-user process may still ask an
+unlocked keychain for its key.
+
+Unit tests cover placement rules; integration tests cover production child-environment wiring, overlapping first
+writes to distinct documents, restarts and Accounts-only damage. The real Linux adapter test uses gjs/Gio against a
+private D-Bus protocol fixture (locked matches, a prompt-required/dismissed creation, and create-only readback).
+It is skipped when gjs or dbus-daemon is missing and is proved separately on the test server with those tools installed.
+This is **not** proof against a real GNOME Keyring/KWallet or macOS login keychain; those platform checks remain a gap.
 
 ### What this does NOT protect against
 
@@ -333,10 +385,13 @@ token, by the rule above. Shape is a floor, not a guarantee: the store is the on
   of those share a substring with the secret, and nothing can recognise an encoding it was not told
   about. **This is the same boundary `sudo` has.** It stops accidents and casual reading; it is not
   a sandbox.
-- **Anyone who can read both files.** The key sits beside the ciphertext, so any process running as
-  your user — or a backup that took the whole directory — has everything. This is encryption at rest
-  against _accidents_, not against local access. A passphrase-derived key or an OS keychain would be
-  a stronger claim; this is not that.
+- **Anyone who can read both files, where the key is still in its file.** The key sits beside the ciphertext, so any
+  process running as your user — or a backup that took the whole directory — has everything. This is encryption at
+  rest against _accidents_, not against local access. **Where the key is in a keychain the claim is stronger, and
+  only there:** a copy of the state folder alone opens nothing. What a keychain does NOT stop: a process of the
+  same user can still ask the keychain for the key on most Linux setups (an unlocked Secret Service answers any
+  program on the session bus), and on macOS the first ask by a new program may show a prompt or may not,
+  depending on the item's access list — so a ferret running as the owner is not stopped by it. See below.
 - **Anyone who already has your user account on that machine.**
 - **A ferret that drops its identity, or reads the vault directly.** The refusal above is an
   **honest-client guard**, like the other owner-only rules (updating the daemon, confirming a configuration
@@ -1049,9 +1104,51 @@ its body is read, exactly as for the vault (honest-client until a ferret has its
 | `PUT` / `DELETE /v1/accounts/sign-ins/:si`                | change or remove one sign-in                                                |
 | `POST /v1/accounts/sign-ins/:si/recipe/proposals/:pid`    | the owner approves or declines a ferret's recipe; `{decision, pin?}`        |
 | `POST /v1/accounts/:id/merge {from}`, `…/apart {from}`    | "these look like one account": merge, or keep apart                         |
+| `POST /v1/accounts/:id/password/generate`                 | owner only: make a password in the daemon as the current one (below)        |
+| `GET /v1/accounts/:id/history`                            | owner only: when old passwords were replaced, and the uses (below)          |
 | `PUT /v1/accounts/defaults`                               | owner only: the default account for a place (below)                         |
 
 2FA keys have routes of their own: see [2FA keys](#2fa-keys).
+
+### The password generator and history
+
+The generator runs **inside the daemon** (`daemon/lib/generator.ts`, pure, its only chance an injected `Rng`; the default
+is `node:crypto` `randomInt`, which rejection-samples, and nothing takes a remainder of a random number). Three styles:
+random (24 characters with a lower, an upper, a digit and a symbol each), words (four words from the EFF short wordlist #1,
+CC BY 3.0 US, with a separator) and an 8 digit PIN (a saved value under 8 characters cannot be masked out of output, so none is made). A recipe step that saw the field's `maxlength` or a `passwordrules`
+attribute passes them in (`maxlength`, `rules`; the sheet has a field for each); the Apple/WHATWG grammar is read (`required`, `allowed`, `minlength`,
+`maxlength`, `max-consecutive`; the comma-separated classes of ONE `required` clause are ONE requirement that any of them
+meets, as in Apple's grammar), a rule it cannot read is skipped, and rules that cannot all be met are refused (409
+`invalid_change`) with a sentence that names no value. **The floor:** a generated value goes through the same minimum as
+any saved password (8 characters, `LOGIN_PASSWORD_MIN_LENGTH`), so the redaction can always hide it; a site whose field
+takes fewer than 8 is refused before anything is replaced, and the old password stays. Words falls back to random when the rules need a kind it cannot make.
+
+**`POST /v1/accounts/:id/password/generate` seals the made value straight in as the account's current password.** The
+answer is the style, the length, whether a site rule shaped it and whether an old password was kept: **never the value**
+(the schema has no field for one). `fy account password generate <account> [--words|--pin] [--length N] [--separator S]
+[--maxlength N] [--rules TEXT] [--yes]` asks first when a password exists. It is the owner's: a ferret is refused before the
+body is read. **Its grant is `secrets.configure` with `promptsAsUse`** (`CONFIGURE_PROMPTS_AS_USE`; the rule is
+`decideCapability` in `packages/core/gate/contract/capability-rule.ts`, the same one that lets a device start a ferret): the
+grant, the daemon-wide one and the device's own, must hold, and a passkey is asked only where a plain `use` would be. A
+paired owner device that is unlocked with per-act confirmation off is therefore not refused after the owner's own amber
+"Replace the current password?"; with it on, the passkey is asked as for any use. Seeing one is a later piece.
+
+**History.** Any replacement of a password (an edit, the generator, a saved-login "Update") moves the old seal into the
+account's `history` (sealed, oldest first, **at most 10**); the 11th drops the oldest, whose seal is no longer named by the
+index, so the next sweep deletes it (`sealedNamesOf` lists history seals, so a sweep keeps the kept ones and a test fails
+if a kept one is swept). A history value is masked under a **generic** name (`login:history:<12 hex of a digest>`), never the
+account handle or its position, so the marker an agent reads names neither. The same value typed again, a first password and a removed password add nothing. The owner's list
+says `history: { kept, lastChangedAt }`; `GET /v1/accounts/:id/history` says when each old password was replaced.
+An account written before history reads as having none; no upgrade step. **A merge keeps the source's history and uses**: the
+newest 10 old passwords of both are kept (the source's resealed under the destination's key, the rest swept), the uses are
+interleaved by time and the newest 200 kept; a daemon that cannot move sealed values refuses the merge with a sentence.
+
+**Uses.** The last **200** times the machine typed the account's password: who (`you` for the owner's tap or the machine's
+admin token, otherwise the ferret session), where (a host, or `tool@host`) and when. **Names and times only**, no value and
+no page text. They are written where a password typing is already recorded (the Vault's login observer sets `by` once per
+typing; `AccountDirectory.observeSignIn` appends it), do not change `updatedAt`, and are owner-only like the rest. A password the owner picks by hand at a place with no
+matching sign-in is still one use, by account and observed destination (`usedPassword`); no sign-in fact (steering, echo
+looks) is kept for it.
 
 **The default account per place** is `config/account-defaults.yaml`, not a part of the account store: its lines hold
 **handles only**, never a value, and every change to it is held for the owner when anyone else makes it, a ferret's removal included; the OWNER's own write
@@ -1475,6 +1572,7 @@ Every route is `caller: 'person'` ([grants.md](grants.md)).
 | `GET /v1/sign-in-rules[?signIn=]`                     | every rule (or one sign-in's), machine stages waiting, the health       | `secrets.use`                       |
 | `GET /v1/sign-in-rules/eligibility?signIn=`           | whether a rule can be made, and why not (a website: `use-switch`)       | `secrets.use`                       |
 | `POST /v1/accounts/:id/switch/stage`                  | stage the account switch's rule (built by the daemon)                   | `secrets.configure` + `browser.use` |
+| `DELETE /v1/accounts/:id/switch/codes`                | turn "codes made here" off for the switch's rule (no passkey)           | `secrets.configure`                 |
 | `POST /v1/sign-in-rules/stages`                       | stage a sudo, su or doas rule (a website sign-in: `409 use_the_switch`) | `secrets.configure` + `browser.use` |
 | `GET` / `DELETE /v1/sign-in-rules/stages/:stage`      | where a stage stands; drop it                                           | `secrets.use`                       |
 | `POST /v1/sign-in-rules/stages/:stage/confirm-in-app` | show a machine stage in the app                                         | `secrets.configure` + `browser.use` |
@@ -2090,6 +2188,75 @@ wrapper (the operating system writes it, not Ferretry) can hold it too. "Never i
 writes itself. A host on another machine is refused today, and runs no wrapper at all (a linked host builds no plugin service); the owner's yes to send a token there is a later change, not built. Tests:
 `packages/plugins/mcp/tests/unit/tail-wrapper-host.test.ts`, `packages/plugins/mcp/tests/unit/tail-link-wrapper.test.ts` and
 `packages/plugins/mcp/tests/integration/tail-wrapper-child.test.ts`.
+
+## In every terminal: a secret you mark is in every terminal and job
+
+Design: Secrets › Scopes › Three ways in, #3 (the owner's words: "all terminals and process should contain it"). This is the
+**least safe** of the three ways a secret reaches a program, and it is **off for every secret**.
+
+- **What it is.** The owner marks one secret **In every terminal** (Settings › Secrets, a switch beside each secret; `PUT` and
+  `DELETE /v1/secrets/:name/every-terminal`). Every terminal and every job Terminals opens **afterwards** (the owner's and a
+  ferret's alike) carries that secret in its environment under its own name, like a line in a shell profile.
+- **Say it plainly, on screen, beside the switch, on or off: "Every ferret can read these. They share your user."** Any
+  process of the user can read another's environment (measured on this machine), and every ferret can type into or read any
+  terminal. A marked secret is **not hidden from a ferret**; "use by name, never read" does not hold for it. Output that
+  shows the value is still masked in a ferret's reads, as for any secret.
+- **Who may turn it on.** Only the owner (`caller: person`; a ferret is refused 403). Turning it **on** loosens, so a governed
+  device proves a passkey **for that act** (`loosen-config`, claimed before anything is written, one proof per act: `403
+grant_step_up_required` otherwise) and the owner at the machine is asked nothing. Turning it **off** tightens and is free.
+  Both are recorded as `secrets.changed` (the name, never a value).
+- **What is kept.** The marked **names**, in `state/vault/every-terminal.json` (`0600`). Never a value, never inside the sealed
+  store, never in `config/terminals.yaml` or any other file. Removing a secret removes its mark first. `terminals.yaml`'s own
+  `environment` still refuses `${secret:…}` ("a secret reaches a command only through the secret store").
+- **How a value reaches a shell.** At each terminal or job open the Vault opens the marked secrets **for that one open** and
+  answers `NAME → value` to **Terminals alone** (`VaultApi.everyTerminalEnvironment`, handed only to `EVERY_TERMINAL_READER`;
+  every other plugin and every core piece has no such member). Terminals puts them in that new tmux session's environment as
+  `new-session -e NAME=value`, which the tmux adapter sends on stdin (`lib/tmux/script.ts`), so a value is in no process's argv.
+  Nothing is cached. The security log gets one `secrets.used` record per secret given in an open (`action: every-terminal`,
+  subject and `name` the secret's name, never a value).
+- **Running terminals keep what they started with.** Turning a mark on or off, or changing the secret's value, reaches only
+  the NEXT open; a terminal already running keeps the value it started with and is never rewritten.
+- **A secret with limits never goes in every terminal.** A terminal is an unrestricted shell and it passes its environment to
+  every program it runs, so a program limit cannot be kept once a value is in it, and a host limit is kept only for what the
+  Vault itself sends. So a secret with **any** host or program limit (see [Per-secret limits](#per-secret-limits)), or whose limits
+  file cannot be read, is never handed to a terminal. (a) Turning the mark **on** for such a secret is refused `409
+every_terminal_limited` — "STRIPE_KEY has limits on which programs or sites may use it, so it can't go in every terminal; remove
+  its limits first" — before the passkey is asked for, so no proof is spent. (b) A limit added to an **already marked** secret
+  **pauses** the mark: limits are read afresh at every open, that open **skips** the secret (the terminal or job still opens, with
+  the others), and the skip is said once by name in the security log: **one record per name** (`secrets.used`, subject the
+  name, `action: every-terminal-paused`, `why: has limits`; never a value), so long names never overflow a field and no two
+  names fold into one. It is said again only after the secret was last in effect. Settings shows the mark as "Paused: has
+  limits"; turning the mark off still works as before. Removing the limits resumes the mark at the next open.
+  **The limits are read again as the very last step** before the Vault hands the environment to Terminals (after the Vault read;
+  nothing is awaited after it, and the success record `secrets.used` is written only for the names that final check delivered, so a
+  withheld name has only its pause record for that open), and Terminals takes that snapshot as the last thing it waits on before asking tmux, so a
+  limit saved while an open is in flight drops its secret. **GAP:** the instant between that answer and tmux creating the
+  session (the tmux server's own setup can sit inside it) is not ordered against a limit write: if the owner saves a limit in that
+  instant, the new shell can still start with the value. The next open honours the limit; running terminals never change.
+- **A marked secret that cannot be had refuses the open.** If a marked secret is no longer held, the store or the marks file
+  cannot be read, the name is one no shell may carry (`PATH`, `HOME`, `SHELL`, `FY_*`, `LD_*`, `DYLD_*`) or the value holds a
+  NUL, the terminal or job is **not opened** and the sentence names the secret and never a value ("The secret X is marked "In
+  every terminal" but the Vault no longer holds it, so this terminal was not opened. The owner can set it again or turn it off
+  in Settings › Secrets."). It reaches an agent as a tool error and the app as `upstream_failed` (a job: 502). A marked secret
+  wins a name `terminals.yaml`'s environment also sets; the machine proxy's environment (an agent's open) is added after both.
+- **A damaged marks file never blocks the way back.** The refusal above stays (no terminal or job opens), and its sentence
+  says what the owner can do: turn the marks off in Settings › Secrets, or remove `state/vault/every-terminal.json`. The
+  listing still shows every secret (none marked, with a `marksProblem` note); deleting a secret does not read the marks
+  (its mark is dropped best effort, and one left behind refuses by name); turning a mark off over an unreadable file
+  writes a fresh empty one (clearing marks only tightens, so no passkey). `SecretsChanged` carries a generation number only.
+- **Scope: the machine's.** A marked secret reaches every terminal and job of every project and ferret on the machine. The
+  per-project and per-ferret scopes of the Scopes design are a separate piece (the scope seam, `secrets/w2-1-scope-seam`); until
+  it lands there is one flat list and this mark is a machine-wide one. **GAP:** a marked secret cannot yet be limited to one
+  project or ferret.
+- **GAP: this is the third place a secret value leaves the Vault** (after the two [renewed-token exceptions](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token)):
+  deliberately, to one plugin, only for what the owner marked, through a port member and never a route. It exists because the
+  owner asked for exactly this and a shell cannot be handed a value any other way; the safer ways (use by name, through the
+  machine) remain the default.
+
+Tests: `packages/core/vault/tests/unit/daemon/every-terminal.test.ts` (who may mark, the passkey, the file holds names, Terminals
+alone is handed it, a removed secret loses its mark, a secret with limits is refused and a limit added later pauses the mark), `packages/plugins/terminals/tests/unit/daemon/every-terminal-environment.test.ts`
+(marked present in a new terminal and job, unmarked absent, a refused open, nothing written to a file) and
+`packages/core/vault/tests/unit/app/secrets-surface.test.tsx` (the switch and its warning).
 
 ## Device-held speed-up keys
 

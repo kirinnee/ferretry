@@ -72,7 +72,7 @@ describe('a leftover hand-made page rule', () => {
 
     const rules = (await again.service.list(HOST_OWNER)).rules;
     should(rules.map(rule => rule.signIn).sort()).eql([GITHUB, SUDO].sort());
-    should(again.service.switchState(ACCOUNT)).eql({ kind: 'auto' });
+    should(again.service.switchState(ACCOUNT)).eql({ kind: 'auto', codes: false });
     should(actions(again)).eql(['sign-in-rule-revoked']);
     should(again.warnings).have.length(1);
   });
