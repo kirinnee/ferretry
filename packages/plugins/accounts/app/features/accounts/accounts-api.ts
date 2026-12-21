@@ -412,6 +412,6 @@ export async function declineCopySave(client: AccountsClient, id: string): Promi
 }
 
 /** The Git accounts Ferretry holds, as public facts (W4-5): `available: false` when Git accounts is off. */
-export async function readGitAccounts(client: AccountsClient): Promise<GitAccountsView> {
-  return await ask(client, 'GET /v1/accounts/git-accounts', GitAccountsViewSchema);
+export async function readGitAccounts(client: AccountsClient, read: ReadMode = {}): Promise<GitAccountsView> {
+  return await ask(client, 'GET /v1/accounts/git-accounts', GitAccountsViewSchema, quietInit(read));
 }

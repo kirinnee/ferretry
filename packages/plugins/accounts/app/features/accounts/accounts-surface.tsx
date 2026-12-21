@@ -69,7 +69,7 @@ async function readAll(client: AccountsClient, pressed = false): Promise<Loaded>
         why: 'This daemon would not show accounts.yaml',
       }),
     ),
-    readGitAccounts(client).then(
+    readGitAccounts(client, pressed ? { quiet: false } : {}).then(
       found => (found.available ? found : undefined),
       () => undefined,
     ),

@@ -357,7 +357,7 @@ export default definePlugin({
       route('GET /v1/accounts/git-accounts', {
         minimum: 'operator',
         caller: 'person',
-        capability: CONFIGURE.secrets,
+        capability: USE.secrets,
         noStore: true,
         audit: SKIP_READ,
         guard: GUARD_NONE,

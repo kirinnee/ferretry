@@ -2974,7 +2974,7 @@ Moving the seals would add no protection and would put the push path at risk.
 
 - **The seam is a read-only hook.** Accounts OFFERS `accounts.git-view` (key `git`, `takers: ['git-accounts']`); Git accounts is the one
   plugin that answers it, with the facts `GET /v1/git-accounts` and `GET /v1/git-accounts/project-keys` already answer. Accounts
-  reads it through `GET /v1/accounts/git-accounts` (the owner's view: `secrets.configure`, person only; a ferret is refused) and parses
+  reads it through `GET /v1/accounts/git-accounts` (the owner's view: `secrets.use`, person only; a ferret is refused) and parses
   the answer with a **strict schema** (`accounts/contract/git-view.ts`): fixed field names, and every text field refuses what a token
   (`ghp_…`, `github_pat_…`) or a private key (`-----BEGIN … PRIVATE KEY`) looks like. A provider that answers anything else is
   refused, not passed on. Git accounts builds the answer into a new object, so a field added to its record later is never carried across by accident.
