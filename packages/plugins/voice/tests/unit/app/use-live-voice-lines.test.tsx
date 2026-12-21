@@ -38,6 +38,8 @@ interface Page {
   readonly at: number;
   readonly active?: boolean;
   readonly visible?: boolean;
+  /** The rows are the daemon's live word (absent: yes). `false` is the transcript reconnecting. */
+  readonly live?: boolean;
 }
 
 /** The machine voice, for real: the panel's own queue over a fake stream that records what it was asked to speak and to take back. */
@@ -100,7 +102,7 @@ function rig(
     const lines = useLiveVoiceLines({
       active: page.active ?? true,
       rows: page.rows,
-      live: true,
+      live: page.live ?? true,
       visible: page.visible ?? true,
       ...(options.speakProgress === undefined
         ? {}
@@ -443,7 +445,7 @@ describe('live voice lines on the page', () => {
       await mounted.render(r.tree({ rows: [person('u0'), ask, ferret(text)], turn: 'your-turn', at: 10_000 }));
       await settle();
       expect(r.synth.spoken).toHaveLength(0);
-      r.machine.heard(0, 'failed', 'reply_voice_absent');
+      await interact(() => r.machine.heard(0, 'failed', 'reply_voice_absent'));
       await settle();
       expect(r.synth.spoken.map(each => each.text).join(' ')).toContain('release is blocked');
     });
@@ -571,7 +573,7 @@ describe('Speak progress off (the default in the app): the opener and the answer
     expect(r.synth.spoken).toHaveLength(0);
   });
 
-  test('a progress line between the opener and the answer is held, then dropped once a tool follows it: still at most the opener and the answer', async () => {
+  test('a progress line between the opener and the answer is held, and a tool after it never drops it: it is said, in order, when the turn ends (review 4015, round 1)', async () => {
     const r = rig({ speakProgress: false });
     mounted = await mount(r.tree(START));
     const opener = ferret(OPENER);
@@ -586,10 +588,10 @@ describe('Speak progress off (the default in the app): the opener and the answer
     await mounted.render(
       r.tree({ rows: [person('u0'), ask, opener, step, tool(), answer], turn: 'your-turn', at: 10_000 }),
     );
-    expect(r.said.map(line => line.text)).toEqual([OPENER_TEXT, 'Found the cause.']);
+    expect(r.said.map(line => line.text)).toEqual([OPENER_TEXT, 'Reading the logs.', 'Found the cause.']);
   });
 
-  test('narration and the tool call after it arriving in ONE update is progress: never said, the answer still is', async () => {
+  test('narration and the tool call after it arriving in ONE update are held, not dropped: said in order with the answer when the turn ends (review 4015, round 1)', async () => {
     const r = rig({ speakProgress: false });
     mounted = await mount(r.tree(START));
     const opener = ferret(OPENER);
@@ -602,8 +604,8 @@ describe('Speak progress off (the default in the app): the opener and the answer
     expect(r.said.map(line => line.text)).toEqual([OPENER_TEXT]);
     await mounted.render(r.tree({ rows, turn: 'your-turn', at: 10_000 }));
     await settle();
-    expect(r.said.map(line => line.text)).toEqual([OPENER_TEXT, 'Found the cause.']);
-    // The end-of-turn reading does not pick the dropped narration up either.
+    expect(r.said.map(line => line.text)).toEqual([OPENER_TEXT, 'Reading the logs.', 'Found the cause.']);
+    // Nothing was left for the end-of-turn reading.
     expect(r.synth.spoken).toHaveLength(0);
   });
 
@@ -613,7 +615,7 @@ describe('Speak progress off (the default in the app): the opener and the answer
     const answer = ferret('<voice>Found the cause.</voice>', 'a3');
 
     for (const before of ['working', 'your-turn'] as const) {
-      test(`narration arriving with its tool call at your-turn (the view before was ${before}) is never queued: opener, then the answer`, async () => {
+      test(`narration arriving with its tool call at your-turn (the view before was ${before}) is held, never dropped: opener, then the narration and the answer at the end`, async () => {
         const r = rig({ sink: 'real', speakProgress: false });
         mounted = await mount(r.tree(START));
         const opener = ferret(OPENER);
@@ -623,10 +625,10 @@ describe('Speak progress off (the default in the app): the opener and the answer
         const rows = [person('u0'), ask, opener, tool(), step, tool('t2')];
         await mounted.render(r.tree({ rows, turn: 'your-turn', at: 10_000 }));
         await settle();
-        expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
+        expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Reading the logs.']);
         await mounted.render(r.tree({ rows: [...rows, answer], turn: 'your-turn', at: 10_000 }));
         await settle();
-        expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
+        expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Reading the logs.', 'Found the cause.']);
       });
     }
   });
@@ -636,7 +638,7 @@ describe('Speak progress off (the default in the app): the opener and the answer
     const step = ferret('<voice>Reading the logs.</voice>', 'a2');
     const answer = ferret('<voice>Found the cause.</voice>', 'a3');
 
-    test("the previous turn's your-turn (dated before this message) never lets the narration start: opener, then the answer", async () => {
+    test("the previous turn's your-turn (dated before this message) never lets the narration start: it is held, then said with the answer at the end", async () => {
       const r = rig({ sink: 'real', speakProgress: false });
       mounted = await mount(r.tree(START));
       // The previous turn ended at -1_000; the person's message of this turn is at AT, and chat has not moved the state yet.
@@ -656,7 +658,7 @@ describe('Speak progress off (the default in the app): the opener and the answer
       expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
       await mounted.render(r.tree({ rows: more, turn: 'your-turn', at: 10_000 }));
       await settle();
-      expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Reading the logs.', 'Found the cause.']);
     });
 
     test('a fast turn that ends between polls (chat never showed working) still says its answer once the state is dated after the message', async () => {
@@ -714,7 +716,7 @@ describe('Speak progress off (the default in the app): the opener and the answer
       expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'It is on line forty.']);
     });
 
-    test('narration followed by its tool within the wait is still never said; the answer after it is', async () => {
+    test('narration followed by its tool within the wait is still held, never dropped; it is said with the answer after it', async () => {
       const r = rig({ sink: 'real', speakProgress: false, settleMs: SETTLE_MS });
       mounted = await mount(r.tree(START));
       const step = ferret('<voice>Reading the logs.</voice>', 'a2');
@@ -723,7 +725,7 @@ describe('Speak progress off (the default in the app): the opener and the answer
       await settle(SETTLE_MS / 3);
       await mounted.render(r.tree({ rows: [...rows, tool('t2'), answer], ...stale }));
       await settle(SETTLE_MS * 2);
-      expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Reading the logs.', 'Found the cause.']);
     });
 
     test('the chat republishing EQUAL rows (a fresh array every poll) does not restart the wait: the answer is said after it', async () => {
@@ -739,7 +741,7 @@ describe('Speak progress off (the default in the app): the opener and the answer
       expect(SPOKEN(r)).toEqual(['Found the cause.']);
     });
 
-    test('a real new row during equal-rows polling still restarts the wait and drops the narration before its tool', async () => {
+    test('a real new row during equal-rows polling still restarts the wait; the narration before its tool is held, not dropped', async () => {
       const r = rig({ sink: 'real', speakProgress: false, settleMs: SETTLE_MS });
       mounted = await mount(r.tree(START));
       const step = ferret('<voice>Reading the logs.</voice>', 'a2');
@@ -751,7 +753,7 @@ describe('Speak progress off (the default in the app): the opener and the answer
       await mounted.render(r.tree({ rows: [...rows, tool('t2'), answer], ...stale }));
       expect(SPOKEN(r)).toEqual([OPENER_TEXT]);
       await settle(SETTLE_MS * 2);
-      expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Found the cause.']);
+      expect(SPOKEN(r)).toEqual([OPENER_TEXT, 'Reading the logs.', 'Found the cause.']);
     });
 
     test('a state that is working holds the lines past the wait: only the dated end releases them', async () => {
@@ -772,13 +774,13 @@ describe('Speak progress off (the default in the app): the opener and the answer
     const status = ferret('<voice>Still reading the logs.</voice>', 'a2');
     await mounted.render(r.tree({ rows: [person('u0'), ask, tool(), status], turn: 'working', at: 1_000 }));
     expect(r.said).toEqual([]);
-    // A tool after it proves it progress; the answer that follows is said when the turn ends.
+    // A tool after it drops nothing; the answer that follows is said with it when the turn ends.
     const answer = ferret('<voice>Found the cause.</voice>', 'a3');
     const rows = [person('u0'), ask, tool(), status, tool('t2'), answer];
     await mounted.render(r.tree({ rows, turn: 'working', at: 1_000 }));
     expect(r.said).toEqual([]);
     await mounted.render(r.tree({ rows, turn: 'your-turn', at: 10_000 }));
-    expect(r.said.map(line => line.text)).toEqual(['Found the cause.']);
+    expect(r.said.map(line => line.text)).toEqual(['Still reading the logs.', 'Found the cause.']);
   });
 
   test('Speak progress ON still says that first line after a tool as it closes', async () => {
@@ -824,5 +826,44 @@ describe('Speak progress off (the default in the app): the opener and the answer
     mounted = await mount(r.tree(START));
     await mounted.render(r.tree(turnOf('<voice>Looking.</voice>', 'working')));
     expect(r.said.map(line => line.text)).toEqual(['Looking.']);
+  });
+});
+
+describe('every block is said once, as soon as it is final (review 4015, round 1)', () => {
+  const ask = person('u1');
+
+  test('an unclosed block of a transcript row that never was a draft is said the moment the turn ends, not left to the reading after it', async () => {
+    const r = rig({ speakProgress: true });
+    mounted = await mount(r.tree(START));
+    const rows = [person('u0'), ask, ferret('<voice>The answer, never closed.')];
+    await mounted.render(r.tree({ rows, turn: 'working', at: 1_000 }));
+    expect(r.said).toEqual([]);
+    await mounted.render(r.tree({ rows, turn: 'your-turn', at: 10_000 }));
+    expect(r.said.map(line => line.text)).toEqual(['The answer, never closed.']);
+    await settle();
+    // Said live, so the reading at the end of the turn has nothing left: once.
+    expect(r.synth.spoken).toHaveLength(0);
+  });
+
+  test('voice mode turned on during a transcript reconnect: the block that closes after the switch-on is said when the daemon answers', async () => {
+    const r = rig({ speakProgress: true });
+    const old = [person('u0'), ferret('<voice>Old news.</voice>', 'a0')];
+    mounted = await mount(r.tree({ rows: old, turn: 'your-turn', at: -1_000, live: false }));
+    const rows = [...old, ask, ferret('<voice>Brand new.</voice>')];
+    await mounted.render(r.tree({ rows, turn: 'working', at: 1_000, live: false }));
+    expect(r.said).toEqual([]);
+    await mounted.render(r.tree({ rows, turn: 'working', at: 1_000, live: true }));
+    expect(r.said.map(line => line.text)).toEqual(['Brand new.']);
+  });
+
+  test("the turn before's last block, closing in the same update as his next message, is said at once even while progress is held", async () => {
+    const r = rig({ speakProgress: false });
+    mounted = await mount(r.tree(START));
+    const half = ferret('<voice>Opener here.</voice>\n\n<voice>Final bit');
+    await mounted.render(r.tree({ rows: [person('u0'), ask, half], turn: 'working', at: 1_000 }));
+    expect(r.said.map(line => line.text)).toEqual(['Opener here.']);
+    const closed = ferret('<voice>Opener here.</voice>\n\n<voice>Final bit.</voice>');
+    await mounted.render(r.tree({ rows: [person('u0'), ask, closed, person('u2')], turn: 'working', at: 1_000 }));
+    expect(r.said.map(line => line.text)).toEqual(['Opener here.', 'Final bit.']);
   });
 });

@@ -273,8 +273,12 @@ Backchannel and stop lists are English; another language has no entry, so every 
   tool after it (a turn's result is never followed by one; the turn's state is no evidence, because the last line of a result is
   read before the turn says it ended), nobody has heard any of it, and a newer line is waiting behind it. **When unsure, a line is
   kept**: the first line of the turn, any line the ferret has not worked past (so every part of a result, even a result of several
-  lines, and a result that finishes just before the next turn begins) and a line already being heard are never dropped. History, a
-  cached copy of the rows and a hidden tab are never said. **The reading at the end of the turn says exactly what was not played**:
+  lines, and a result that finishes just before the next turn begins) and a line already being heard are never dropped. History (what the
+  FIRST look found, taken once at the switch-on and never again on a reconnect) and a hidden tab are never said; a look at a copy the daemon has not
+  confirmed hands on nothing and consumes nothing, so a block that closed meanwhile is said when the daemon answers. A block the row left unclosed is
+  said when its row is final: the transcript message that covered a draft, or the turn's end. A block that closes in the same look as the person's next
+  message is the turn before's last words and is said at once. **Voice mode speaks nothing that is not inside a `<voice>` block**: a reply with none says
+  nothing at the end of the turn, and no reading it starts says plain text (`speakableSegments` `voiceOnly`). **The reading at the end of the turn says exactly what was not played**:
   each line is followed through playback (its sound has finished AND the player has none left), a line that failed to be made,
   that the person talked over or whose stream went away is read, a line dropped on purpose is never read, and a line still being
   said is not said twice. A machine without its reply voice takes no live line, so that reading says the reply on the device's voice
@@ -486,9 +490,9 @@ The owner's words: "dont make it immediately reply \"ok\", that's kinda annoying
   anything visual.
 - **Speak progress** (Settings › Voice › Voice mode, this device, **off by default**; `speakProgress` in the live-voice settings). Off:
   while the ferret is `working` the FIRST line of the turn (its opener, or the clarifying question it stops on) is said as it closes, the lines
-  after it are held, one the ferret used a tool after is progress and is never said, and what is still held when the turn ends (the answer) is
-  said then. On: every line is said as it closes, as before (`app/hooks/use-live-voice-lines.ts`). The cost of off is that the answer starts
-  when the turn ends, not when its line closes.
+  after it are held, a tool the ferret uses after one **drops nothing** (owner rule: every `<voice>` block is spoken, once), and what is held when the turn
+  ends (the narration and the answer, in order) is said then. On: every line is said as it closes, as before (`app/hooks/use-live-voice-lines.ts`). The cost of off is that
+  the lines after the opener start when the turn ends, not when they close.
 
 The gate table below is the **earlier** wording ("first output must be …"), kept as the record of that measurement. **The new wording is
 not measured** on a real ferret yet: a gap, to run with the next gate.

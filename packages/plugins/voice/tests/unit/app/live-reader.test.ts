@@ -619,3 +619,76 @@ describe('voice mode speaks only the `<voice>` blocks that arrive after it was t
     expect(reader.unsaid(pickOf(fresh))).toBe(fresh.text);
   });
 });
+
+describe('every block is said once, as soon as it is final (review 4015, round 1)', () => {
+  test('a block the transcript row left unclosed is said when the turn ends: its row is final then, with nothing after it', () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const rows = [person('u0'), person('u1'), ferret('<voice>The answer, never closed.')];
+    expect(reader.observe(rows, LIVE).lines).toEqual([]);
+    const ended = reader.observe(rows, { ...LIVE, ended: true });
+    expect(ended.lines).toEqual([{ id: 'a1#0', text: 'The answer, never closed.', kind: 'first' }]);
+    reader.accepted('a1#0')('played');
+    expect(reader.observe(rows, { ...LIVE, ended: true }).lines).toEqual([]);
+    expect(reader.unsaid({ markdown: rows[2]?.text ?? '', rows: [{ id: 'a1', text: rows[2]?.text ?? '' }] })).toBe('');
+  });
+
+  test('voice mode turned on while the transcript reconnects: a block that closes after the switch-on is said when the daemon answers, never taken for history', () => {
+    const reader = createLiveReader();
+    const unconfirmed = { live: false, visible: true } as const;
+    const old = [person('u0'), ferret('<voice>Old.</voice>', 'a0')];
+    // The first look, whatever copy it is, is the history mark.
+    expect(reader.observe(old, unconfirmed).lines).toEqual([]);
+    const rows = [...old, person('u1'), ferret('<voice>New block.</voice>', 'a1')];
+    expect(reader.observe(rows, unconfirmed).lines).toEqual([]);
+    expect(reader.observe(rows, unconfirmed).lines).toEqual([]);
+    expect(reader.observe(rows, LIVE).lines).toEqual([{ id: 'a1#0', text: 'New block.', kind: 'first' }]);
+    // The old reply stays history: the end-of-turn reading owes nothing of it, and of the new one only what was not said.
+    reader.accepted('a1#0')('played');
+    expect(reader.unsaid({ markdown: 'x', rows: [{ id: 'a1', text: '<voice>New block.</voice>' }] })).toBe('');
+    expect(reader.unsaid({ markdown: 'x', rows: [{ id: 'a0', text: '<voice>Old.</voice>' }] })).toBe('');
+  });
+
+  test("a block that closes in the same look as the person's next message is the turn before's last words: said, in order, and reported as earlier", () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    expect(
+      reader.observe([person('u0'), ask, ferret('<voice>Part one.</voice>\n\n<voice>Final bit')], LIVE).lines,
+    ).toEqual([{ id: 'a1#0', text: 'Part one.', kind: 'first' }]);
+    const closed = ferret('<voice>Part one.</voice>\n\n<voice>Final bit.</voice>');
+    const looked = reader.observe([person('u0'), ask, closed, person('u2')], LIVE);
+    expect(looked.lines).toEqual([{ id: 'a1#1', text: 'Final bit.', kind: 'line' }]);
+    expect(looked.earlier).toEqual(['a1#1']);
+    expect(looked.newTurn).toBe(true);
+
+    // A whole reply that arrives together with the next message is said too, and the new turn's first line is first again.
+    const fresh = createLiveReader();
+    fresh.observe([person('u0')], LIVE);
+    const both = fresh.observe(
+      [person('u0'), ask, ferret('<voice>All of it.</voice>'), person('u2'), ferret('<voice>Next.</voice>', 'a2')],
+      LIVE,
+    );
+    expect(both.lines).toEqual([
+      { id: 'a1#0', text: 'All of it.', kind: 'line' },
+      { id: 'a2#0', text: 'Next.', kind: 'first' },
+    ]);
+  });
+
+  test("a reply the person's bare stop began is never said, and what closed with it is not said either", () => {
+    const reader = createLiveReader();
+    reader.observe([person('u0')], LIVE);
+    const ask = person('u1');
+    reader.observe([person('u0'), ask, ferret('<voice>Part one.</voice>\n\n<voice>Final bit')], LIVE);
+    const looked = reader.observe(
+      [
+        person('u0'),
+        ask,
+        ferret('<voice>Part one.</voice>\n\n<voice>Final bit.</voice>'),
+        person('u2', formatCutOnlyTurn('[cut after: "Almost"]')),
+      ],
+      LIVE,
+    );
+    expect(looked.lines).toEqual([]);
+  });
+});

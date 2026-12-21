@@ -86,29 +86,27 @@ export function useLiveVoiceLines(input: LiveVoiceLinesInput): {
       return;
     }
     const sink = latest.current.sink();
-    const looked = current.observe(rows.map(landedRow), { live, visible });
+    const looked = current.observe(rows.map(landedRow), { live, visible, ended: live && ended });
     // The person typed or spoke a new message. The voice of the turn before it is NOT stopped (only the person cutting in stops it:
-    // `onCut`, a stop or the tab going away): what that turn still said is spoken, and this turn's lines follow it, in order.
+    // `onCut`, a stop or the tab going away): what that turn still said is spoken, and this turn's lines follow it, in order. The
+    // last words of that turn that closed in the same look as the message are said with them, at once.
+    const carried = new Set(looked.earlier);
     const before = looked.newTurn === true ? held.current.splice(0) : [];
-    // Progress is known only AFTER the fact (a tool followed): a held line that proves to be progress is never said. A line that
-    // arrives in the same update as the tool call after it is progress too, so it is judged here as well (the opener never is).
-    const gone = new Set(looked.progress);
-    if (gone.size > 0) {
-      for (const line of held.current) if (gone.has(line.id)) current.accepted(line.id)('dropped');
-      held.current = held.current.filter(line => !gone.has(line.id));
-    }
-    const sameUpdate = (line: { id: string; kind: LineKind }): boolean => line.kind !== 'first' && gone.has(line.id);
-    // This holds in ANY turn state: the transcript can be drawn before the turn state moves, so `your-turn` is no proof it is the answer.
-    const progressNow = (line: { id: string; kind: LineKind }): boolean => quiet && sameUpdate(line);
-    for (const line of looked.lines) if (progressNow(line)) current.accepted(line.id)('dropped');
+    // A tool call never drops a block: Speak progress off only HOLDS what is not the opener until the turn ends, and a held line is
+    // said then, in order, whether or not the ferret used a tool after it (owner 2026-12-20: every `<voice>` block is spoken, once).
     // The turn is over (or progress is spoken): whatever was held is the reply, and is said now, oldest first.
-    const due = [...before, ...(holding ? [] : held.current.splice(0))];
+    const due = [
+      ...before,
+      ...looked.lines.filter(line => carried.has(line.id)),
+      ...(holding ? [] : held.current.splice(0)),
+    ];
     // The opener is never held: it is what tells the person the ferret has started, before any tool runs.
-    const said = looked.lines.filter(line => !progressNow(line) && (!holding || line.kind === 'first'));
+    const now = looked.lines.filter(line => !carried.has(line.id));
+    const said = now.filter(line => !holding || line.kind === 'first');
     say(current, sink, due, said, visible);
-    if (holding) held.current.push(...looked.lines.filter(line => line.kind !== 'first' && !gone.has(line.id)));
+    if (holding) held.current.push(...now.filter(line => line.kind !== 'first'));
     if (looked.progress.length > 0) sink?.outdate(looked.progress);
-  }, [active, rows, live, visible, quiet, holding]);
+  }, [active, rows, live, visible, holding, ended]);
 
   // No proof either way: once the transcript stays still for the settle, what is held is the reply of a turn the daemon missed. The
   // wait restarts only when the transcript CHANGES (a new row, a row that grew), never on a new array of equal rows: the chat
