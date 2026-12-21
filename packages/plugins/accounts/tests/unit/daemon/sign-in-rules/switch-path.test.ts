@@ -221,8 +221,8 @@ describe('the switch turns on ONE page rule, built by the daemon, with ONE passk
     delete document.rules[0]?.narrowed;
     w.store.document = document;
     const restarted = await world({ store: w.store, listing: w.state.listing });
-    should(restarted.service.switchState(ACCOUNT)).eql({ kind: 'paused', because: 'codes-edited' });
-    should(restarted.store.document?.rules[0]?.suspended?.because).equal('codes-edited');
+    should(restarted.service.switchState(ACCOUNT)).eql({ kind: 'paused', because: 'proof-invalid' });
+    should(restarted.store.document?.rules[0]?.suspended?.because).equal('proof-invalid');
     // Resuming is a new approval (revision 2), and the old off decision is gone with the old revision.
     await codesOn(restarted);
     should(restarted.service.switchState(ACCOUNT)).eql({ kind: 'auto', codes: true });

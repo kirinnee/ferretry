@@ -322,7 +322,7 @@ export class SignInRuleService {
         edited.includes(each) ? { ...each, narrowed: { ...each.narrowed, dropTotp: true as const } } : each,
       );
       await this.#suspendAll(
-        edited.map(each => ({ id: each.body.id, because: 'codes-edited' as const, revision: each.body.revision })),
+        edited.map(each => ({ id: each.body.id, because: 'proof-invalid' as const, revision: each.body.revision })),
       );
       await this.#settle();
       this.#health = 'ok';

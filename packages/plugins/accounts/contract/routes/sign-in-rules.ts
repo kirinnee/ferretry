@@ -422,7 +422,6 @@ export const SIGN_IN_RULE_SUSPENSIONS = [
   'passkey-removed',
   'store-write-failed',
   'unused',
-  'codes-edited',
 ] as const;
 export const SignInRuleSuspensionSchema = z.enum(SIGN_IN_RULE_SUSPENSIONS);
 export type SignInRuleSuspension = z.infer<typeof SignInRuleSuspensionSchema>;
@@ -437,15 +436,11 @@ const SUSPENSION_ONLY_WORDS = {
   'passkey-removed': 'the passkey or device that approved it was removed',
   'store-write-failed': "Ferretry couldn't save the rule's state, so it suspended the rule",
   unused: `it was not used for ${String(SIGN_IN_SWITCH_UNUSED_DAYS)} days`,
-  'codes-edited': 'its file was changed to make codes again after you turned them off here: approve it again to resume',
 } as const satisfies Partial<Record<SignInRuleSuspension, string>>;
 
 /** The owner's sentence for a suspension: Settings, Accounts and the suspension's audit read it. */
 export const signInRuleSuspensionWords = (because: SignInRuleSuspension): string =>
-  because === 'passkey-removed' ||
-  because === 'store-write-failed' ||
-  because === 'unused' ||
-  because === 'codes-edited'
+  because === 'passkey-removed' || because === 'store-write-failed' || because === 'unused'
     ? SUSPENSION_ONLY_WORDS[because]
     : (grantMissWords(because) ?? because);
 
