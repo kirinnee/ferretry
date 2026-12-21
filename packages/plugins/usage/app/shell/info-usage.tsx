@@ -12,7 +12,7 @@ import { useFerretWorkspace, useOptionalRouter } from '@ferretry/app';
 import { Loading, RouteLink } from '@ferretry/app/ui';
 import { type FerretLiveRead, FerretLiveReadSchema } from '@ferretry/core-ferrets/contract';
 import { useEffect, useState } from 'react';
-import { type AnalyticsRawSession, figureKind, sessionsMissing } from '../../contract/index.ts';
+import { type AnalyticsRawSession, type CostFigure, figureKind, sessionsMissing } from '../../contract/index.ts';
 import { fetchSessionAnalytics } from '../features/analytics/analytics-api.ts';
 import { costGapReason } from '../features/analytics/analytics-cost-gaps.ts';
 import { formatTokens, formatUsd } from '../features/analytics/analytics-overview.ts';
@@ -159,6 +159,16 @@ function tokensText(row: AnalyticsRawSession): string {
   return parts.length === 0 ? 'unknown' : parts.join(' · ');
 }
 
+/** A figure in words; calls with no price at all get the long sentence, since a card has the room for it. */
+const figureText = (figure: CostFigure): string => spendText(figure, undefined, figureKind(figure) === 'unpriced');
+
+/** How much of a floor was priced ("3 of 12 priced"), so a `*` is never a bare asterisk; nothing for a figure that is whole or absent. */
+function PricedPart({ figure }: { readonly figure: CostFigure }) {
+  return figureKind(figure) === 'floor' ? (
+    <Muted>{`${String(figure.calls - figure.unpricedCalls)} of ${String(figure.calls)} priced`}</Muted>
+  ) : null;
+}
+
 /**
  * What this ferret is spending as it runs: the last hour, day and week, and the run so far, each marked `~` as an
  * API-equivalent estimate. A ferret not read yet says so, and a daemon that cannot answer says that: neither is a $0.
@@ -207,12 +217,14 @@ function SpendNow({ spend }: { readonly spend: LiveSpend }) {
         ] as const
       ).map(([label, key]) => (
         <Row key={key} label={label} hint={floor}>
-          <span className="mono tabular-nums">{spendText(own.windows[key], undefined, true)}</span>
+          <span className="mono tabular-nums">{figureText(own.windows[key])}</span>
+          <PricedPart figure={own.windows[key]} />
         </Row>
       ))}
       {own.total === null ? null : (
         <Row label="Run so far" hint={floor}>
-          <span className="mono tabular-nums">{spendText(own.total, undefined, true)}</span>
+          <span className="mono tabular-nums">{figureText(own.total)}</span>
+          <PricedPart figure={own.total} />
         </Row>
       )}
       {pack === null ? null : (

@@ -1,11 +1,11 @@
 /**
  * The browser entry for the ferret's Info › Usage card over INVENTED data and the REAL panel:
  *
- *   ?scene=pack | pending | unavailable     what the fake daemon answers for GET /v1/usage/cost
+ *   ?scene=pack | pending | unpriced | unavailable     what the fake daemon answers for GET /v1/usage/cost
  *   &theme=<family>-<mode>
  *
  * `pack`: a lead with two helpers, some calls unpriced (the `*` floor). `pending`: its transcript is not read yet.
- * `unavailable`: the daemon cannot answer the route. The rest of the card (context, turns, tokens, quota) is the same in all.
+ * `unpriced`: calls ran and none had a price (no figure, never $0). `unavailable`: the daemon cannot answer the route. The rest of the card (context, turns, tokens, quota) is the same in all.
  */
 import { createRoot } from 'react-dom/client';
 import type { LiveCost } from '../../../../contract/index.ts';
@@ -63,6 +63,11 @@ const cost = (sessions: LiveCost['sessions'], total: LiveCost['windows'], why?: 
 });
 
 const answerFor = (kind: string): LiveCost => {
+  if (kind === 'unpriced') {
+    const none = { usdMicros: 0, calls: 7, unpricedCalls: 7 };
+    const all = { '1h': none, '24h': none, '7d': none };
+    return cost([session('f1', 'wren', { windows: all, total: none })], all);
+  }
   if (kind === 'pending')
     return cost(
       [

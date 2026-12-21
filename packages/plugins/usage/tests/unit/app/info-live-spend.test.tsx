@@ -79,7 +79,8 @@ describe('Info › Usage: what this ferret is spending as it runs', () => {
 
   it('marks a figure with unpriced calls as a floor', async () => {
     const { text } = await shown(cost([own({ windows: windows(120_000, 1_500_000, 9_000_000, 2) })]));
-    expect(text).toContain('~$0.12* (2 of 4 calls priced)');
+    expect(text).toContain('~$0.12*');
+    expect(text).toContain('2 of 4 priced');
     expect(text).toContain('* a floor: some calls had no price, or some sessions are not counted yet.');
   });
 

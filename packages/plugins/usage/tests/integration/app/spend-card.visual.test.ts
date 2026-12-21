@@ -167,7 +167,8 @@ describe('the Info › Usage spend block in a browser', () => {
           expect(figures.length).toBeGreaterThan(0);
           for (const figure of figures) expect(figure).toMatch(/^~\$/u);
           expect(text).toContain('~$18.45*');
-          expect(text).toContain('* some calls had no price, so that figure is a floor.');
+          expect(text).toContain('* a floor: some calls had no price, or some sessions are not counted yet.');
+          expect(text).toContain('9 of 12 priced');
           await shoot(tab, viewport.name, theme, 'pack');
         } finally {
           await context.close();
@@ -182,6 +183,20 @@ describe('the Info › Usage spend block in a browser', () => {
           expect(text).toContain('Not read yet');
           expect(text).not.toContain('Last hour');
           await shoot(tab, viewport.name, theme, 'pending');
+        } finally {
+          await context.close();
+        }
+      });
+
+      it(`says there is no figure, with how many calls, when none could be priced (${viewport.name}, ${theme})`, async () => {
+        const { context, tab } = await open('unpriced', viewport, theme);
+        try {
+          expect(await problems(tab)).toEqual([]);
+          const text = (await tab.textContent('[data-info-usage]')) ?? '';
+          expect(text).toContain('no price for these 7 calls');
+          expect(text).toContain('Unpriced: calls ran and none had a price in the catalog');
+          expect(text).not.toContain('~$0');
+          await shoot(tab, viewport.name, theme, 'unpriced');
         } finally {
           await context.close();
         }
