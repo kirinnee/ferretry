@@ -610,7 +610,8 @@ describe('r1 GPT 1: an effect re-checks what it stands on, after the last await 
     });
     // the person takes it at the moment of the commit's own write
     world.knobs.perturb = name => {
-      if (name !== 'write' || world.calls.every(call => call.op !== 'start')) return;
+      // the first write after the launch was recorded is the commit's own
+      if (name !== 'write' || (world.store.cards.get('F2')?.work?.helpers?.length ?? 0) === 0) return;
       const row = world.store.cards.get('F2') as Task;
       if (row.assignee === null) world.store.cards.set('F2', { ...row, assignee: 'human-1' });
     };
