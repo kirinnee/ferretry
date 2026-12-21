@@ -142,6 +142,22 @@ describe('the token', () => {
 });
 
 describe('supervision: crash, restart, park', () => {
+  test('an exit after ready from an incomplete replay consumes the normal crash budget', async () => {
+    const { lane, launcher, clock } = rig();
+    await lane.endpoint('f1');
+    for (let crash = 0; crash < MCP_WRAPPER_CRASH_LIMIT.crashes; crash++) {
+      const worker = launcher.processes.at(-1)!;
+      // The parent startup timer was cancelled at ready; the worker owns the replay deadline and exits with 1.
+      await clock.advance(10_000);
+      expect(worker.killed).toBe(0);
+      worker.crash(1);
+      await settle();
+      await clock.advance(WRAPPER_RESTART_DELAY_MS);
+    }
+    expect(lane.status().state).toBe('parked');
+    expect(launcher.processes).toHaveLength(MCP_WRAPPER_CRASH_LIMIT.crashes);
+  });
+
   test('a crashed wrapper is started again on the SAME port, with its credentials and token', async () => {
     const { lane, clock, launcher } = rig();
     const url = await lane.endpoint('f1');
