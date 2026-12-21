@@ -120,11 +120,11 @@ export class RoundOutcomeService {
     const parsed = RoundTripSchema.safeParse(told);
     if (!parsed.success) throw invalid(`the trip is not one the board reads: ${parsed.error.message.slice(0, 200)}`);
     const trip = parsed.data;
-    if (!trip.ask.startsWith(`loops.trip:${id}:`)) throw invalid('the trip question names another task');
     const moved = await this.host.write<{ readonly answer: RoundMoved; readonly written: Task | null }>(
       id,
       async current => {
         const held = this.requireTask(current, id);
+        if (!trip.ask.startsWith(`loops.trip:${id}:`)) throw invalid('the trip question names another task');
         const work = held.work;
         if (trip.stage === 'failed') {
           if (work.stage === 'failed')
