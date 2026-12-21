@@ -112,50 +112,73 @@ describe('the Warden stops a ferret', () => {
 });
 
 describe('the Warden interrupts a ferret', () => {
-  it('should press the harness stop key through Conversation and say it was done', async () => {
-    // Arrange
-    const { remedies, conversation, acted } = subject();
-    const pressed: string[] = [];
-    const asked: unknown[] = [];
-    (conversation as { interrupt: ConversationApi['interrupt'] }).interrupt = async (ferret, request) => {
-      pressed.push(ferret);
-      asked.push(request);
+  it('presses only the captured launch through keyOnly, with a final confirmation', async () => {
+    const { ferrets, remedies, conversation, acted } = subject();
+    let keys = 0,
+      confirmed = 0,
+      ordinary = 0;
+    conversation.interrupt = async () => {
+      ordinary++;
       return ok({ pressed: true });
     };
-
-    // Act
-    const result = await remedies.interrupt('f1');
-
-    // Assert: confirmed pressed, and asked the unattended way (nothing is pressed at a prompt)
-    should(pressed).eql(['f1']);
-    should(asked).eql([{ refuseOverPrompt: true }]);
-    should(result).eql({ pressed: true });
+    Object.assign(ferrets, {
+      harness: async () => ({
+        form: {
+          keyOnly: async (key: string, only: { launch: string; confirm: () => Promise<boolean> }) => {
+            should(key).equal('Escape');
+            should(only.launch).equal('%old');
+            should(await only.confirm()).equal(true);
+            keys++;
+            return ok(undefined);
+          },
+        },
+      }),
+    });
+    should(
+      await remedies.interrupt('f1', {
+        launch: '%old',
+        confirm: async () => {
+          confirmed++;
+          return true;
+        },
+      }),
+    ).eql({ pressed: true });
+    should(keys).equal(1);
+    should(confirmed).equal(1);
+    should(ordinary).equal(0);
     should(acted).eql(['f1 interrupt done']);
   });
-
-  it('should say the key was NOT pressed when Mailbox says ok and the harness withheld it', async () => {
-    // Arrange
-    const { remedies, conversation } = subject();
-    (conversation as { interrupt: ConversationApi['interrupt'] }).interrupt = async () => ok({ pressed: false });
-
-    // Act
-    const result = await remedies.interrupt('f1');
-
-    // Assert
-    should(result).eql({ pressed: false });
+  it('withholds Escape when keyOnly is absent or declines, without ordinary fallback', async () => {
+    for (const mode of ['absent', 'declined']) {
+      const { ferrets, remedies, conversation, acted } = subject();
+      let ordinary = 0;
+      conversation.interrupt = async () => {
+        ordinary++;
+        return ok({ pressed: true });
+      };
+      if (mode === 'declined')
+        Object.assign(ferrets, {
+          harness: async () => ({ form: { keyOnly: async () => err({ refused: 'launch_changed', reason: 'moved' }) } }),
+        });
+      should(await remedies.interrupt('f1', { launch: '%old', confirm: async () => true })).eql({ pressed: false });
+      should(ordinary).equal(0);
+      should(acted).eql([]);
+    }
   });
-
-  it('should throw, and say it failed, when Mailbox refuses the interrupt', async () => {
-    // Arrange
-    const { remedies, conversation, acted } = subject();
-    (conversation as { interrupt: ConversationApi['interrupt'] }).interrupt = async () =>
-      err({ code: 'unavailable', message: 'a question is open' } as never);
-
-    // Act
-    const refused = remedies.interrupt('f1');
-
-    // Assert
-    await should(refused).be.rejectedWith(/the interrupt was refused/u);
+  it('records an uncertain keyOnly exception without falling back', async () => {
+    const { ferrets, remedies, acted } = subject();
+    Object.assign(ferrets, {
+      harness: async () => ({
+        form: {
+          keyOnly: async () => {
+            throw Error('key receipt lost');
+          },
+        },
+      }),
+    });
+    await should(remedies.interrupt('f1', { launch: '%old', confirm: async () => true })).be.rejectedWith(
+      /key receipt lost/u,
+    );
     should(acted).eql(['f1 interrupt failed']);
   });
 });

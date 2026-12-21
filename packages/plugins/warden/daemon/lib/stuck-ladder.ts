@@ -307,7 +307,14 @@ export class WardenStuckLadder {
       );
     }
     try {
-      if (!(await this.ports.remedies.interrupt(id)).pressed)
+      if (
+        !(
+          await this.ports.remedies.interrupt(id, {
+            launch: intent.launch,
+            confirm: async () => (await this.guard(id, 'interrupt', intent)) === undefined,
+          })
+        ).pressed
+      )
         return await this.failed(recorded, id, 'interrupt', 'Escape was not confirmed pressed.', write);
     } catch (error) {
       return await this.failed(recorded, id, 'interrupt', `The interrupt is unconfirmed: ${reasonOf(error)}.`, write);
@@ -388,7 +395,7 @@ export class WardenStuckLadder {
           write,
         );
     } catch (error) {
-      const uncertain = { ...row, phase: 'stop-requested' as const, stopResult: reasonOf(error) };
+      const uncertain = { ...intent, phase: 'stop-requested' as const, stopResult: reasonOf(error) };
       const saved = await this.put(requested, id, uncertain, write);
       return {
         state: await this.tell(saved, id, uncertain, 'stop-unknown', write),

@@ -92,7 +92,17 @@ export default {
       );
     };
     const stuckLadder = new WardenStuckLadder({
-      remedies,
+      remedies: {
+        ...remedies,
+        interrupt: async (id, only) => {
+          const pane = launches.pane(only.launch);
+          if (pane === undefined || !launches.same(id, only.launch)) return { pressed: false };
+          return await remedies.interrupt(id, {
+            launch: pane,
+            confirm: async () => launches.same(id, only.launch) && (await only.confirm()),
+          });
+        },
+      },
       gate,
       launch: launchKey,
       present: async id => (await ferrets.get(id as FerretId)) !== undefined,

@@ -200,16 +200,19 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
       }),
     stop: async (ferret, reason) =>
       await act(ferret, 'stop', async () => await ferrets.stop(ferret as FerretId, 'polite', reason)),
-    // The stuck ladder's third step: Mailbox's own interrupt (the harness's stop key, under its own rule for when it may be pressed).
-    interrupt: async ferret => {
-      let pressed = false;
-      await act(ferret, 'interrupt', async () => {
-        // `refuseOverPrompt`: nothing is pressed at a pane that shows a permission prompt or a dialog, read at the press itself.
-        const stopped = await conversation.interrupt(ferret as FerretId, { refuseOverPrompt: true });
-        if (!stopped.ok) throw new Error(`the interrupt was refused: ${JSON.stringify(stopped.error)}`);
-        pressed = stopped.value.pressed;
-      });
-      return { pressed };
+    // The automatic Escape is bound to the judged runner and confirmed inside its lifecycle queue.
+    interrupt: async (ferret, only) => {
+      try {
+        const form = (await ferrets.harness?.(ferret as FerretId))?.form;
+        if (form?.keyOnly === undefined) return { pressed: false };
+        const pressed = await form.keyOnly('Escape', only);
+        if (!pressed.ok) return { pressed: false };
+        acted(ferret, 'interrupt', 'done');
+        return { pressed: true };
+      } catch (error) {
+        acted(ferret, 'interrupt', 'failed');
+        throw error;
+      }
     },
     // Today's remedy, through Browsers: the pane's tree is read again at this moment (through Terminals), nothing is
     // closed while a tool command runs, and only a top-level browser under THAT pane that Terminals re-proves just

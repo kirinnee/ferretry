@@ -26,11 +26,25 @@ function world() {
     skipCause: false,
     looks: 0,
     moveOnLook: 0,
+    keyOnlyCalls: 0,
   };
   const ferrets = new FakeFerrets();
   ferrets.add({ id: ferretId('f'), mode: 'auto', state: 'working', runtime: 'rt' });
   ferrets.handle = async () => '%0' as never;
   ferrets.setPrompt(ferretId('f'), { turnState: 'working' });
+  Object.assign(ferrets, {
+    harness: async () => ({
+      form: {
+        keyOnly: async (_key: string, only: { launch: string; confirm: () => Promise<boolean> }) => {
+          w.keyOnlyCalls++;
+          if (only.launch !== '%0' || !(await only.confirm()))
+            return { ok: false, error: { refused: 'confirmation_declined', reason: 'moved' } };
+          w.calls.push('Escape');
+          return { ok: true, value: undefined };
+        },
+      },
+    }),
+  });
   const proof = () => JSON.stringify([w.run, w.generation, '%0']);
   const launches = {
     pane: (key: string) => {
@@ -358,4 +372,5 @@ test('R3 key: a relaunch during the final evidence await receives no Escape', as
     write,
   );
   expect(w.calls.filter(call => call === 'Escape')).toEqual([]);
+  expect(w.keyOnlyCalls).toBe(0);
 });
