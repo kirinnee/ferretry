@@ -67,12 +67,13 @@ export async function bindProgram(
   };
   try {
     // npm's standard Node installation is a bin/npm symlink to this entry point, not a native executable.
-    // Bind both files under the same immutable install prefix; never let /usr/bin/env choose Node from PATH.
+    // Bind the entry and the named installation's sibling Node (Nix splits them across store outputs).
+    // Never let /usr/bin/env choose Node from PATH.
     const resolved = await fs.realpath(path);
     const npmEntry = '/lib/node_modules/npm/bin/npm-cli.js';
     if (basename(path) === 'npm' && resolved.endsWith(npmEntry)) {
       const script = await bindProgram(fs, resolved);
-      const runtime = await bindProgram(fs, `${resolved.slice(0, -npmEntry.length)}/bin/node`);
+      const runtime = await bindProgram(fs, `${dirname(path)}/node`);
       if (script === undefined || runtime === undefined || basename(runtime.program) !== 'node') return undefined;
       const shell = (argv: readonly string[]) => argv.map(word => `'${word.replaceAll("'", "'\\''")}'`).join(' ');
       return {

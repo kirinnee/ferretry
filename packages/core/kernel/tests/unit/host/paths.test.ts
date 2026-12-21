@@ -73,7 +73,10 @@ describe('bindProgram installed-client trust', () => {
       files.set(name, { ...model, kind: 'directory' });
     files.set(script, { ...model, inode: 40n });
     files.set(node, { ...model, inode: 41n });
-    const ports = { ...fs, realpath: async (p: string) => (p === '/profile/bin/npm' ? script : p) };
+    const ports = {
+      ...fs,
+      realpath: async (p: string) => (p === '/profile/bin/npm' ? script : p === '/profile/bin/node' ? node : p),
+    };
     const bound = await bindProgram(ports, '/profile/bin/npm');
     expect(bound).toMatchObject({ program: node, args: [script] });
     expect(await bound?.verify()).toBe(true);
