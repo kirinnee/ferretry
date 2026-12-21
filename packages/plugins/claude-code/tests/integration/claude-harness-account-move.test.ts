@@ -198,7 +198,7 @@ describe('moving a Claude ferret onto another Claude login', () => {
     const started = await harness.resume(spec({ account: A }), runner(), { names: [] } as never, SOURCE);
     expect(started.ok && started.value.harnessConversation).toBe(SOURCE);
     expect(resumedId()).toBe(SOURCE);
-    expect(await readdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)))).toEqual([
+    expect((await readdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)))).sort()).toEqual([
       `${SOURCE}.jsonl`,
     ]);
   });
@@ -235,7 +235,7 @@ describe('moving a Claude ferret onto another Claude login', () => {
       /start a new conversation on this login/u,
     );
     expect(launched.command).toBeUndefined();
-    expect(await readdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)))).toEqual([
+    expect((await readdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)))).sort()).toEqual([
       `${SOURCE}.jsonl`,
     ]);
   });
@@ -276,7 +276,7 @@ describe('moving a Claude ferret onto another Claude login', () => {
     const second = await harness.resume(spec({ account: B }), runner(), { names: [] } as never, NEW_ID);
     expect(second.ok && second.value.harnessConversation).toBe(NEW_ID);
     expect(resumedId()).toBe(NEW_ID);
-    expect(await readdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)))).toEqual(
+    expect((await readdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)))).sort()).toEqual(
       [`${NEW_ID}.jsonl`, `${SOURCE}.jsonl`].sort(),
     );
   });
@@ -297,7 +297,7 @@ describe('moving a Claude ferret onto another Claude login', () => {
       /too large to copy/u,
     );
     expect(launched.command).toBeUndefined();
-    expect(await readdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)))).toEqual([
+    expect((await readdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)))).sort()).toEqual([
       `${SOURCE}.jsonl`,
     ]);
   });
@@ -362,7 +362,7 @@ describe('moving a Claude ferret onto another Claude login', () => {
     expect(restarted.ok && restarted.value.harnessConversation).toBe(NEW_ID);
     expect(resumedId()).toBe(NEW_ID);
     expect((await harness.transcript.read(ferret)).map(entry => entry.text)).toContain('sent after the move');
-    expect(await readdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)))).toEqual(
+    expect((await readdir(join(fyHome, 'state/claude-code/history-pool/projects', spelled(FOLDER)))).sort()).toEqual(
       [`${NEW_ID}.jsonl`, `${SOURCE}.jsonl`].sort(),
     );
   });
