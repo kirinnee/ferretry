@@ -283,8 +283,8 @@ describe('the icon reader in a real Chrome', () => {
     seen.length = 0;
     const found = await reading('/', `http://127.0.0.1:${hop.server.port}`);
     expect(found).toEqual({ faviconWhy: 'unavailable' });
-    // The target of the redirect was never asked, by the lookup or anyone: the main server saw nothing at all.
-    expect(seen).toEqual([]);
+    // The target of the redirect was never asked by the lookup. (Chrome's own load of the page's icon may still have been.)
+    expect(lookups('/icons/a.png')).toEqual([]);
     hop.mode = 'same';
     expect((await reading('/', `http://127.0.0.1:${hop.server.port}`)).favicon).toStartWith('data:image/png;base64,');
   });
@@ -342,10 +342,11 @@ describe('the icon reader in a real Chrome', () => {
 
 describe('the icon reader behind the browser’s proxy', () => {
   it('asks through the proxy the whole Chrome was started with, and never reaches the target itself', async () => {
-    const asked: { url: string; dest: string | undefined }[] = [];
+    const asked: { url: string; navigation: boolean }[] = [];
     const proxy = createServer((request, response) => {
       const url = request.url ?? '';
-      asked.push({ url, dest: request.headers['sec-fetch-dest'] as string | undefined });
+      // Sec-Fetch-* is sent to trustworthy origins only, and http://proxied.test is not one; a navigation says so itself.
+      asked.push({ url, navigation: request.headers['upgrade-insecure-requests'] === '1' });
       if (url === 'http://proxied.test/') {
         response.setHeader('content-type', 'text/html');
         response.end('<!doctype html><html><head></head><body>via proxy</body></html>');
@@ -369,7 +370,7 @@ describe('the icon reader behind the browser’s proxy', () => {
       // proxied.test resolves nowhere: only a request that goes through the proxy can be answered.
       const found = await readIn(proxied, own, 'http://proxied.test/');
       expect(found.favicon).toStartWith('data:image/png;base64,');
-      expect(asked.some(item => item.url === 'http://proxied.test/favicon.ico' && item.dest === 'document')).toBe(true);
+      expect(asked.some(item => item.url === 'http://proxied.test/favicon.ico' && item.navigation)).toBe(true);
       await own.close();
     } finally {
       await proxied.close();
