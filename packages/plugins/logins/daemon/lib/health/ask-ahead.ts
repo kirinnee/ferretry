@@ -198,7 +198,7 @@ export class AskAhead implements RenewalGroup {
 
   /** Makes the one Request say the plan: the old one (another list) ends first, so the owner never holds two. */
   async #replace(asks: AskAheadAsks, plan: ReturnType<typeof planAsk>, now: number): Promise<void> {
-    if (this.#open !== undefined) await this.#endOpen(asks, 'cleared');
+    if (this.#open !== undefined && !(await this.#endOpen(asks, 'cleared'))) return;
     const words = askWords(plan.items);
     const machine = encodeURIComponent(this.ports.daemonId);
     const lines = plan.items.map(item => {
@@ -244,18 +244,22 @@ export class AskAhead implements RenewalGroup {
   async #end(asks: AskAheadAsks, now: number): Promise<void> {
     const open = this.#open;
     if (open === undefined) return;
-    await this.#endOpen(asks, open.items.some(item => item.expiresAt <= now) ? 'cleared' : 'resolved');
+    if (!(await this.#endOpen(asks, open.items.some(item => item.expiresAt <= now) ? 'cleared' : 'resolved'))) return;
     // What was buzzed for sign-ins that are gone is forgotten, so a new sign-in's expiry can buzz once more.
     this.#buzzed.clear();
   }
 
-  async #endOpen(asks: AskAheadAsks, reason: EndReason): Promise<void> {
+  async #endOpen(asks: AskAheadAsks, reason: EndReason): Promise<boolean> {
     const open = this.#open;
-    if (open === undefined) return;
-    this.#open = undefined;
-    await asks.endRequest(open.ref, reason, this.#meta('end', this.ports.clock.nowMs())).catch(() => {
+    if (open === undefined) return true;
+    try {
+      await asks.endRequest(open.ref, reason, this.#meta('end', this.ports.clock.nowMs()));
+      this.#open = undefined;
+      return true;
+    } catch {
       this.#warnOnce('end', 'the sign-in Request could not be ended; Asks ends it at its own expiry');
-    });
+      return false;
+    }
   }
 
   /** The Claude logins in the list each keep their own sign-in ready; the ones that left it have theirs cancelled. */
