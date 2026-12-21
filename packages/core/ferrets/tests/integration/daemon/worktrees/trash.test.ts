@@ -1126,6 +1126,26 @@ test.each(['entries', 'elapsed'] as const)(
   },
 );
 
+test('only the first walk of a long purge inspects the whole tree; every reopened walk continues it', async () => {
+  const f = await fixture();
+  await mkdir(path.join(f.target, 'node_modules'));
+  for (let at = 0; at < 600; at++) await Bun.write(path.join(f.target, 'node_modules', `m${at}`), 'x');
+  await f.trash();
+  f.clock.advance(7 * 86400000);
+  const held = quarantinePath(f.row()),
+    remove = f.io.fileSystem.removeTree,
+    resumed: (true | undefined)[] = [];
+  f.io.fileSystem.removeTree = async (...args) => {
+    if (args[0] === held) resumed.push(args[3]);
+    return await remove(...args);
+  };
+  await f.built.trash!.purge();
+  expect(f.row().removedAt).toBeDefined();
+  expect(resumed.length).toBeGreaterThan(2);
+  expect(resumed[0]).toBeUndefined();
+  expect(resumed.slice(1).every(value => value === true)).toBe(true);
+});
+
 test('after a purge queue handoff the registry is rechecked before the next unlink', async () => {
   let elapsed = 0;
   const f = await fixture({ elapsedMs: () => elapsed });

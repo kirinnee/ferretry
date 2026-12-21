@@ -63,6 +63,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
   onlyIfEmpty: boolean,
   expectedIdentity?: RootIdentity,
   beforeDelete?: (relativePath?: string) => Promise<void>,
+  resumed?: true,
 ) => Promise<void | 'deleted' | 'already_missing'> {
   const { parentScope, openCheckedFolder, folderProblem, heldMember, refuseHeldName, refuse, removed } = checks;
   const errnoOf = (error: unknown): string | undefined => (error as { code?: string }).code;
@@ -184,6 +185,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     onlyIfEmpty: boolean,
     expectedIdentity?: RootIdentity,
     beforeDelete?: (relativePath?: string) => Promise<void>,
+    resumed?: true,
   ): Promise<'deleted' | 'already_missing'> {
     const identity = await removal.lstat(leaf).catch(error => heldFailure(error));
     if (identity === undefined) return 'already_missing';
@@ -196,7 +198,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
       return result;
     }
     // Inspect the entire tree first: a known mount must not cost even an earlier sibling's contents.
-    if (expectedIdentity !== undefined)
+    if (expectedIdentity !== undefined && resumed !== true)
       await removeWithinHeld(scope, steps, removal, leaf, identity, identity.device, true);
     await removeWithinHeld(scope, steps, removal, leaf, identity, identity.device, false, beforeDelete);
     if (expectedIdentity !== undefined && (await removal.lstat(leaf).catch(error => heldFailure(error))) !== undefined)
@@ -228,6 +230,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     onlyIfEmpty: boolean,
     expectedIdentity?: RootIdentity,
     beforeDelete?: (relativePath?: string) => Promise<void>,
+    resumed?: true,
   ): Promise<void | 'deleted' | 'already_missing'> {
     const leaf = basename(full);
     const parent = dirname(full);
@@ -251,6 +254,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
             onlyIfEmpty,
             expectedIdentity,
             beforeDelete,
+            resumed,
           );
           if (expectedIdentity !== undefined) await folder.sync();
           return result;
@@ -282,7 +286,8 @@ export function rootRemoval<S extends RemovalScope>(checks: {
         if (result === 'deleted') await removed(scope, identity);
         return result;
       }
-      if (expectedIdentity !== undefined) await removeWithin(scope, through, identity, identity.device, true);
+      if (expectedIdentity !== undefined && resumed !== true)
+        await removeWithin(scope, through, identity, identity.device, true);
       await removeWithin(scope, through, identity, identity.device, false, beforeDelete);
       if (expectedIdentity !== undefined && (await scope.fs.identity(through)) !== undefined) refuse('changed');
       if (expectedIdentity !== undefined) await folder.sync();

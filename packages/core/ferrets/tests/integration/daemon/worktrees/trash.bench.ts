@@ -35,7 +35,7 @@ import { cleanupTempDirectories, setupGit, tempRemote } from '../support/reposit
 
 const files = Number(process.argv[2] ?? 20_000),
   archived = Number(process.argv[3] ?? 2_000);
-assert(Number.isSafeInteger(files) && files > 0 && files <= 50_000);
+assert(Number.isSafeInteger(files) && files > 0 && files <= 150_000);
 assert(Number.isSafeInteger(archived) && archived > 0 && archived <= 10_000);
 const world = await composeWorktreeWorld('trash-throughput');
 const sandbox = path.join(world.parent, 'workers');

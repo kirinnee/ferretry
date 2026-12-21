@@ -151,6 +151,9 @@ export class RetainedQuarantine {
       ...this.files,
       removeTree: async (target, identity, veto) => {
         const checkout = target === quarantinePath(current);
+        // The first walk inspects the whole tree once; a walk reopened after a handoff only continues it (the cost of
+        // inspecting everything left, repeated every chunk, grows with the square of the tree).
+        let reopened = false;
         for (;;) {
           try {
             return await lease(quarantinePath(current), async () => {
@@ -159,54 +162,60 @@ export class RetainedQuarantine {
                 proofEntries = 0;
               let chunkAt = this.monotonic.elapsedMs();
               let idleAt: number | undefined, proofAt: number | undefined;
-              return await this.files.removeTree(target, identity, async relative => {
-                if (
-                  checkout &&
-                  looked &&
-                  cooperate !== undefined &&
-                  (++entries >= 256 || this.monotonic.elapsedMs() - chunkAt >= 250)
-                )
-                  throw handoff;
-                if (
-                  checkout &&
-                  looked &&
-                  relative !== undefined &&
-                  relative !== '' &&
-                  path.basename(relative) !== '.git' &&
-                  ++proofEntries < 256 &&
-                  proofAt !== undefined &&
-                  this.monotonic.elapsedMs() - proofAt < 1000
-                )
-                  return;
-                proofAt = this.monotonic.elapsedMs();
-                proofEntries = 0;
-                await check();
-                if ((await this.files.type(current.path)) !== 'missing') return refuse();
-                await veto?.();
-                await this.noLocalRefs(current);
-                if (
-                  checkout &&
-                  (await this.files.readText(path.join(current.gitDir, 'worktree-owner'))) !== current.ownershipToken
-                )
-                  return refuse();
-                if (checkout && !looked) {
-                  if ((await this.processInUse(target)) !== false) return refuse();
-                  await this.unchanged(current);
-                  // Every refusal above and this complete occupancy proof precedes the irreversible journal phase.
-                  await this.idle(current);
-                  idleAt = this.monotonic.elapsedMs();
-                  if (!recorded) await save(expected);
-                  looked = true;
-                  chunkAt = this.monotonic.elapsedMs();
-                } else if (checkout && (idleAt === undefined || this.monotonic.elapsedMs() - idleAt >= 1000)) {
-                  await this.idle(current);
-                  idleAt = this.monotonic.elapsedMs();
-                }
-              });
+              return await this.files.removeTree(
+                target,
+                identity,
+                async relative => {
+                  if (
+                    checkout &&
+                    looked &&
+                    cooperate !== undefined &&
+                    (++entries >= 256 || this.monotonic.elapsedMs() - chunkAt >= 250)
+                  )
+                    throw handoff;
+                  if (
+                    checkout &&
+                    looked &&
+                    relative !== undefined &&
+                    relative !== '' &&
+                    path.basename(relative) !== '.git' &&
+                    ++proofEntries < 256 &&
+                    proofAt !== undefined &&
+                    this.monotonic.elapsedMs() - proofAt < 1000
+                  )
+                    return;
+                  proofAt = this.monotonic.elapsedMs();
+                  proofEntries = 0;
+                  await check();
+                  if ((await this.files.type(current.path)) !== 'missing') return refuse();
+                  await veto?.();
+                  await this.noLocalRefs(current);
+                  if (
+                    checkout &&
+                    (await this.files.readText(path.join(current.gitDir, 'worktree-owner'))) !== current.ownershipToken
+                  )
+                    return refuse();
+                  if (checkout && !looked) {
+                    if ((await this.processInUse(target)) !== false) return refuse();
+                    await this.unchanged(current);
+                    // Every refusal above and this complete occupancy proof precedes the irreversible journal phase.
+                    await this.idle(current);
+                    idleAt = this.monotonic.elapsedMs();
+                    if (!recorded) await save(expected);
+                    looked = true;
+                    chunkAt = this.monotonic.elapsedMs();
+                  } else if (checkout && (idleAt === undefined || this.monotonic.elapsedMs() - idleAt >= 1000)) {
+                    await this.idle(current);
+                    idleAt = this.monotonic.elapsedMs();
+                  }
+                },
+                reopened ? true : undefined,
+              );
             });
           } catch (error) {
             if (error !== handoff) throw error;
           }
+          reopened = true;
           // Both the native descriptors and launch/terminal lease have closed. Reopen from the held root
           // only after the worktree queue is reacquired, so a subtree moved out in the gap is never reached.
           await cooperate?.();

@@ -484,6 +484,13 @@ export interface RootHandle {
       readonly expectedIdentity?: RootIdentity;
       /** Veto before each unlink/rmdir. Name relative to the removed tree, '' for its root; omitted only by partial test doubles. Throwing preserves remaining entries. */
       readonly beforeDelete?: (relativePath?: string) => Promise<void>;
+      /**
+       * Identity-bound removal that CONTINUES one whose whole tree was already inspected (a long purge that gave way to the
+       * queue and reopens from the root): the up-front inspection of everything left is skipped, because repeating it every
+       * chunk costs the square of the tree. Each folder is still proven the same device and each entry still judged as it
+       * is reached, and `beforeDelete` still vetoes every unlink.
+       */
+      readonly resumed?: true;
     },
   ): Promise<void | 'deleted' | 'already_missing'>;
   /**
