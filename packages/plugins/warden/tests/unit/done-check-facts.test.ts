@@ -9,7 +9,8 @@ import {
   liveHelpersOf,
   livePushed,
   pullOf,
-  reportedAtOf,
+  reportsOf,
+  turnStartOf,
   workOf,
   type DoneFactsDeps,
 } from '../../daemon/done-check.ts';
@@ -18,8 +19,18 @@ import { session } from './sweep-harness.ts';
 
 const view = (id: string, parent?: string, status: 'running' | 'stopped' = 'running'): WardenSessionView => {
   const base = session({ id, status, state: { turnState: 'your-turn', turnStateAt: '2026-12-20T19:40:00.000Z' } });
-  return { ...base, config: { ...base.config, teammate: `name-${id}`, ...(parent === undefined ? {} : { parent }) } };
+  return {
+    ...base,
+    config: {
+      ...base.config,
+      createdAt: '2026-12-20T18:00:00.000Z',
+      teammate: `name-${id}`,
+      ...(parent === undefined ? {} : { parent }),
+    },
+  };
 };
+
+const CREATED_AT = '2026-12-20T18:00:00.000Z';
 
 const created = { seq: 1, type: 'created', laneId: 'review', at: '2026-12-19T10:00:00.000Z' };
 
@@ -76,56 +87,14 @@ describe('doneTaskOf', () => {
           number: 12,
           state: 'merged',
           mergedAtMs: Date.parse('2026-12-20T10:00:00.000Z'),
-          draft: undefined,
           repo: undefined,
           branch: undefined,
-          polledAtMs: undefined,
         },
       ],
-      projectId: undefined,
       sentBackAtMs: undefined,
+      projectId: undefined,
       docLinked: true,
       complete: true,
-    });
-  });
-
-  it('should read a PR with its draft state, when Board last read it, and where GitHub is asked about it', () => {
-    // Arrange
-    const withPrs = (prs: unknown[]) => {
-      const base = focus();
-      (base.task.links as { prs: unknown[] }).prs = prs;
-      (base.task as unknown as { projectId: string }).projectId = 'proj-1';
-      return doneTaskOf(base);
-    };
-
-    // Assert
-    const read = withPrs([
-      {
-        number: 1,
-        state: 'open',
-        draft: false,
-        repo: 'org/repo',
-        headRefName: 'work/x',
-        checks: 'passing',
-        checksRevision: 'a'.repeat(40),
-        polledAt: '2026-12-20T19:50:00.000Z',
-      },
-    ]);
-    should(read.projectId).equal('proj-1');
-    should(read.prs).eql([
-      {
-        number: 1,
-        state: 'open',
-        mergedAtMs: undefined,
-        draft: false,
-        repo: 'org/repo',
-        branch: 'work/x',
-        polledAtMs: Date.parse('2026-12-20T19:50:00.000Z'),
-      },
-    ]);
-    should(withPrs([{ number: 1, state: 'open', draft: true, checks: 'passing', polledAt: null }]).prs[0]).containDeep({
-      draft: true,
-      polledAtMs: undefined,
     });
   });
 
@@ -472,65 +441,107 @@ describe('doneFacts', () => {
     should(facts?.held).be.undefined();
   });
 
-  it('should read GitHub afresh only for a builder that is idle and reported to its lead, and carry the answer', async () => {
+  it('should carry what it sent its lead that was delivered, and when its turn began', async () => {
+    // Act
+    const reported = await read({
+      lead: [
+        {
+          sendId: 'v',
+          from: 'f1',
+          senderKind: 'agent',
+          fate: 'delivered',
+          message: '13: READY @d43ab89434',
+          acceptedAt: '2026-12-20T19:30:00.000Z',
+          evidence: { originatedAt: '2026-12-20T19:30:05.000Z', observedAt: '2026-12-20T19:30:09.000Z' },
+        },
+      ],
+    });
+    const silent = await read();
+
+    // Assert
+    should(reported?.reports).eql([
+      {
+        text: '13: READY @d43ab89434',
+        acceptedAtMs: Date.parse('2026-12-20T19:30:00.000Z'),
+        deliveredAtMs: Date.parse('2026-12-20T19:30:05.000Z'),
+      },
+    ]);
+    should(silent?.reports).eql([]);
+    should(reported?.turnStartMs).equal(Date.parse(CREATED_AT));
+  });
+
+  it('should ask GitHub for a PR only for a ferret in Review that sent its lead something (a reviewer: with its review linked)', async () => {
     // Arrange
     const asked: unknown[][] = [];
-    const open = () => {
-      const base = focus();
-      (base.task.links as { prs: unknown[] }).prs = [
-        { number: 12, state: 'open', draft: false, repo: 'org/repo', headRefName: 'work/x' },
-      ];
-      (base.task as unknown as { projectId: string }).projectId = 'proj-1';
-      return base;
-    };
-    const report = {
-      sendId: 'v',
-      from: 'f1',
-      senderKind: 'agent',
-      fate: 'delivered',
-      acceptedAt: '2026-12-20T19:30:00.000Z',
-    };
-    const reading = async (over: Record<string, unknown>, lead: Record<string, unknown>[] = [report]) => {
-      const d = deps({ found: { state: 'idle', mode: 'auto', ...over }, focus: async () => open(), lead });
-      Object.assign(d, {
-        pulls: () => ({
+    const sentOne = [
+      {
+        sendId: 'v',
+        from: 'f1',
+        senderKind: 'agent',
+        fate: 'delivered',
+        message: 'x',
+        acceptedAt: '2026-12-20T19:30:00.000Z',
+        evidence: { originatedAt: '2026-12-20T19:30:05.000Z' },
+      },
+    ];
+    const withPr = (docs = ['https://example.test/review.md'], laneId = 'review') =>
+      ({
+        ...focus(),
+        task: {
+          ...focus().task,
+          laneId,
+          projectId: 'proj-1',
+          links: {
+            docs,
+            prs: [{ number: 12, state: 'open', repo: 'org/repo', headRefName: 'work/x' }],
+          },
+        },
+      }) as unknown as WardenFocusTask;
+    const d = (over: Parameters<typeof deps>[0] = {}) => ({
+      ...deps({ focus: async () => withPr(), ...over }),
+      pulls: () =>
+        ({
           branchPulls: async (...args: unknown[]) => {
             asked.push(args);
             return [
               {
                 branch: 'work/x',
                 outcome: 'pull',
-                pull: { number: 12, state: 'open', headSha: 'c'.repeat(40), ci: 'passing' },
+                pull: { number: 12, state: 'open', headSha: 'c'.repeat(40), draft: false, ci: 'passing' },
               },
             ];
           },
-        }),
-      });
-      const v = view('f1', 'lead');
-      return await doneFacts(d)(v, [v, view('lead')]);
-    };
-
-    // Assert
-    should((await reading({}))?.pull).eql({ number: 12, state: 'open', headSha: 'c'.repeat(40), ci: 'passing' });
-    should(asked).have.length(1);
-    should((await reading({ purpose: 'review' }))?.pull).be.undefined();
-    should((await reading({}, []))?.pull).be.undefined();
-    should((await reading({ state: 'working' }))?.pull).be.undefined();
-    should(asked).have.length(1);
-  });
-
-  it('should carry when it last reported to its lead, read from the lead’s ledger', async () => {
-    // Act
-    const reported = await read({
-      lead: [
-        { sendId: 'v', from: 'f1', senderKind: 'agent', fate: 'delivered', acceptedAt: '2026-12-20T19:30:00.000Z' },
-      ],
+        }) as never,
     });
-    const silent = await read();
+    const s = view('f1', 'lead');
+
+    // Act
+    const silent = await doneFacts(d())(s, [s, view('lead')]);
+    const reported = await doneFacts(d({ lead: sentOne }))(s, [s, view('lead')]);
+    const builder = await doneFacts(
+      d({ lead: sentOne, found: { ...found, purpose: undefined }, focus: async () => withPr([]) }),
+    )(s, [s, view('lead')]);
+    const reviewerUnlinked = await doneFacts(d({ lead: sentOne, focus: async () => withPr([]) }))(s, [s, view('lead')]);
+    const notInReview = await doneFacts(
+      d({
+        lead: sentOne,
+        found: { ...found, purpose: undefined },
+        focus: async () =>
+          ({
+            ...withPr([], 'plan'),
+            laneSet: { lanes: [{ id: 'plan', category: 'active' }] },
+          }) as unknown as WardenFocusTask,
+      }),
+    )(s, [s, view('lead')]);
 
     // Assert
-    should(reported?.reportedAtMs).equal(Date.parse('2026-12-20T19:30:00.000Z'));
-    should(silent?.reportedAtMs).be.undefined();
+    const live = { number: 12, state: 'open', headSha: 'c'.repeat(40), draft: false, ci: 'passing' };
+    should(silent?.pull).be.undefined();
+    should(reported?.pull).eql(live);
+    should(builder?.pull).eql(live);
+    should(reviewerUnlinked?.pull).be.undefined();
+    should(notInReview?.pull).be.undefined();
+    should(asked).have.length(2);
   });
 
   it('should carry where its own work stands, read live from Ferrets', async () => {
@@ -769,13 +780,15 @@ describe('doneFresh', () => {
   });
 });
 
-describe('reportedAtOf', () => {
+describe('reportsOf', () => {
   const send = (overrides: Record<string, unknown> = {}) => ({
     sendId: 's1',
     from: 'f1',
     senderKind: 'agent',
     fate: 'delivered',
+    message: '13: READY @d43ab89434',
     acceptedAt: '2026-12-20T19:40:00.000Z',
+    evidence: { observedAt: '2026-12-20T19:41:00.000Z' },
     ...overrides,
   });
   const lead = (pages: readonly (readonly unknown[])[], seen: string[] = []) => ({
@@ -786,30 +799,53 @@ describe('reportedAtOf', () => {
     },
   });
   const ask = async (conversation: unknown, lead: string | null = 'boss') =>
-    await reportedAtOf(conversation as DoneFactsDeps['conversation'], 'f1', lead ?? undefined);
+    await reportsOf(conversation as DoneFactsDeps['conversation'], 'f1', lead ?? undefined);
 
-  it('should name the latest delivered message from the ferret in its lead’s ledger, over every page', async () => {
+  it('should carry the words, acceptance and DELIVERY instant of every delivered message from the ferret in its lead’s ledger, over every page', async () => {
     // Arrange
     const seen: string[] = [];
-    const pages = [[send()], [send({ sendId: 's2', acceptedAt: '2026-12-20T19:50:00.000Z' })]];
+    const pages = [
+      [send()],
+      [
+        send({
+          sendId: 's2',
+          message: 'later',
+          acceptedAt: '2026-12-20T19:50:00.000Z',
+          evidence: { originatedAt: '2026-12-20T19:55:00.000Z', observedAt: '2026-12-20T19:56:00.000Z' },
+        }),
+      ],
+    ];
 
     // Assert
-    should(await ask(lead(pages, seen))).equal(Date.parse('2026-12-20T19:50:00.000Z'));
+    should(await ask(lead(pages, seen))).eql([
+      {
+        text: '13: READY @d43ab89434',
+        acceptedAtMs: Date.parse('2026-12-20T19:40:00.000Z'),
+        deliveredAtMs: Date.parse('2026-12-20T19:41:00.000Z'),
+      },
+      {
+        text: 'later',
+        acceptedAtMs: Date.parse('2026-12-20T19:50:00.000Z'),
+        deliveredAtMs: Date.parse('2026-12-20T19:55:00.000Z'),
+      },
+    ]);
     should(seen).eql(['boss', 'boss']);
   });
 
-  it('should name nothing for a ferret with no lead, no report, another sender, an undelivered or non-agent send', async () => {
+  it('should carry nothing for another sender, an undelivered or non-agent send, and read none for a ferret with no lead', async () => {
     // Assert
     should(await ask(lead([[send()]]), null)).be.undefined();
-    should(await ask(lead([[]]))).be.undefined();
-    should(await ask(lead([[send({ from: 'other' })]]))).be.undefined();
-    should(await ask(lead([[send({ fate: 'queued' })]]))).be.undefined();
-    should(await ask(lead([[send({ senderKind: 'daemon' })]]))).be.undefined();
-    should(await ask(lead([[send({ acceptedAt: 'not a time' })]]))).be.undefined();
+    should(await ask(lead([[]]))).eql([]);
+    should(await ask(lead([[send({ from: 'other' })]]))).eql([]);
+    should(await ask(lead([[send({ fate: 'queued' })]]))).eql([]);
+    should(await ask(lead([[send({ senderKind: 'daemon' })]]))).eql([]);
   });
 
-  it('should name nothing when the ledger cannot be read in full', async () => {
+  it('should read nothing when a delivered message cites no delivery instant or an unreadable one, or the ledger cannot be read in full', async () => {
     // Assert
+    should(await ask(lead([[send({ evidence: undefined })]]))).be.undefined();
+    should(await ask(lead([[send({ evidence: { observedAt: 'not a time' } })]]))).be.undefined();
+    should(await ask(lead([[send({ acceptedAt: 'not a time' })]]))).be.undefined();
     should(
       await ask({
         sends: async () => {
@@ -818,6 +854,42 @@ describe('reportedAtOf', () => {
       }),
     ).be.undefined();
     should(await ask({ sends: async () => ({ sends: [send()], nextCursor: 'more' }) })).be.undefined();
+  });
+});
+
+describe('turnStartOf', () => {
+  const launched = '2026-12-20T18:00:00.000Z';
+  const inbound = (overrides: Record<string, unknown> = {}) => ({
+    sendId: 'i1',
+    senderKind: 'agent',
+    fate: 'delivered',
+    acceptedAt: '2026-12-20T19:00:00.000Z',
+    evidence: { originatedAt: '2026-12-20T19:00:03.000Z' },
+    ...overrides,
+  });
+  const ask = (sends: unknown[] | undefined, at: string | undefined = launched) =>
+    turnStartOf(sends as Parameters<typeof turnStartOf>[0], at);
+
+  it('should be the later of its launch and the last message a person or a ferret had delivered to it', () => {
+    // Assert
+    should(ask([])).equal(Date.parse(launched));
+    should(ask([inbound()])).equal(Date.parse('2026-12-20T19:00:03.000Z'));
+    should(
+      ask([inbound(), inbound({ senderKind: 'human', evidence: { observedAt: '2026-12-20T19:20:00.000Z' } })]),
+    ).equal(Date.parse('2026-12-20T19:20:00.000Z'));
+  });
+
+  it('should not count the Warden’s own notices, an undelivered message or one that cites no instant', () => {
+    // Assert
+    should(ask([inbound({ senderKind: 'daemon' }), inbound({ senderKind: undefined })])).equal(Date.parse(launched));
+    should(ask([inbound({ fate: 'queued' }), inbound({ evidence: undefined })])).equal(Date.parse(launched));
+  });
+
+  it('should read nothing when its launch is not known or its ledger could not be read in full', () => {
+    // Assert
+    should(ask([], '')).be.undefined();
+    should(ask([], 'not a time')).be.undefined();
+    should(ask(undefined)).be.undefined();
   });
 });
 
@@ -835,10 +907,19 @@ describe('pullOf', () => {
   const found = (over: Record<string, unknown> = {}) => ({
     branch: 'work/x',
     outcome: 'pull',
-    pull: { number: 12, state: 'open', headSha: 'c'.repeat(40), ci: 'passing', createdAt: 'x', url: 'x', ...over },
+    pull: {
+      number: 12,
+      state: 'open',
+      headSha: 'c'.repeat(40),
+      draft: false,
+      ci: 'passing',
+      createdAt: 'x',
+      url: 'x',
+      ...over,
+    },
   });
 
-  it('should ask Pulls for the PR’s own branch and carry the answer, number, state, head and CI word', async () => {
+  it('should ask Pulls for the PR’s own branch and carry the answer: number, state, head, draft flag and CI word', async () => {
     // Arrange
     const asked: unknown[][] = [];
 
@@ -847,9 +928,21 @@ describe('pullOf', () => {
       number: 12,
       state: 'open',
       headSha: 'c'.repeat(40),
+      draft: false,
       ci: 'passing',
     });
     should(asked).eql([['proj-1', { owner: 'org', name: 'repo' }, ['work/x']]]);
+  });
+
+  it('should carry what GitHub did not say as unknown: no draft flag, no CI word', async () => {
+    // Assert
+    should(await pullOf(pulls([found({ draft: undefined, ci: undefined })]), task())).eql({
+      number: 12,
+      state: 'open',
+      headSha: 'c'.repeat(40),
+      draft: undefined,
+      ci: undefined,
+    });
   });
 
   it('should name nothing unless the task has exactly one open PR with a project, repository and branch', async () => {

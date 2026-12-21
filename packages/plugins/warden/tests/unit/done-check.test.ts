@@ -3,7 +3,6 @@ import should from 'should';
 import {
   DONE_ASK_MESSAGE,
   DONE_IDLE_MS,
-  DONE_PR_READ_MS,
   DONE_REPORT_MS,
   DONE_REPLY_MS,
   DONE_STOP_ATTEMPTS,
@@ -17,7 +16,8 @@ import {
   idleLongEnough,
   leadMessage,
   leadOwnerNotice,
-  reportedLastTurn,
+  verdictOf,
+  type DoneReport,
   type DoneEpisode,
   type DoneFerret,
   type DoneMay,
@@ -58,32 +58,42 @@ const ferret = (overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   ...overrides,
 });
 
-const HEAD = 'a'.repeat(40);
 const MOVED = 'b'.repeat(40);
-
-const LIVE_PULL = { number: 12, state: 'open', headSha: HEAD, ci: 'passing' } as const;
+const READY_HEAD = 'a'.repeat(40);
+const LIVE_PULL = { number: 12, state: 'open', headSha: READY_HEAD, draft: false, ci: 'passing' } as const;
 
 /**
- * A builder whose one PR is open and ready (Board read it a minute ago), GitHub says now it is open and green at HEAD, its
- * checkout on HEAD, pushed, its task in Review, and it reported to its lead two minutes before its turn ended.
+ * A builder whose one PR is open, GitHub says now that it is open, NOT a draft and green at READY_HEAD, its checkout on READY_HEAD,
+ * pushed, its task in Review, and which delivered a READY verdict for PR 12 at that head two minutes before its turn ended.
  */
 const waiting = (overrides: Partial<DoneFerret> = {}, pr: Partial<DoneTask['prs'][number]> = {}): DoneFerret =>
   ferret({
     work: 'pushed',
-    workHead: HEAD,
+    workHead: READY_HEAD,
     pull: LIVE_PULL,
-    reportedAtMs: Date.parse(IDLE_SINCE) - 2 * 60_000,
-    task: task({
-      prs: [{ number: 12, state: 'open', draft: false, polledAtMs: NOW - 60_000, ...pr }],
-    }),
+    reports: [sent('12 r1: READY @aaaaaaaaaa')],
+    turnStartMs: IDLE - 60 * 60_000,
+    task: task({ prs: [{ number: 12, state: 'open', ...pr }] }),
     ...overrides,
   });
+
+/** GitHub's head of the reviewed PR, and the verdict line for it that the fleet's convention writes. */
+const HEAD = 'd43ab8943405d590fd7b2f618f77a28ddb559392';
+const IDLE = Date.parse(IDLE_SINCE);
+const sent = (text: string, deliveredAtMs = IDLE - 2 * 60_000): DoneReport => ({
+  text,
+  acceptedAtMs: deliveredAtMs - 1000,
+  deliveredAtMs,
+});
 
 const reviewer = (overrides: Partial<DoneFerret> = {}): DoneFerret =>
   ferret({
     reviewer: true,
-    // Its verdict, delivered to its lead two minutes before its turn ended.
-    reportedAtMs: Date.parse(IDLE_SINCE) - 2 * 60_000,
+    // Its verdict for PR 13 at the head GitHub names, delivered to its lead two minutes before its turn ended, in a turn that
+    // began an hour earlier.
+    reports: [sent('13 r1: READY @d43ab89434\nhttps://github.com/o/r/pull/13')],
+    turnStartMs: IDLE - 60 * 60_000,
+    pull: { number: 13, state: 'open', headSha: HEAD },
     task: task({ id: 'F2', prs: [{ number: 13, state: 'open' }], docLinked: true }),
     ...overrides,
   });
@@ -136,8 +146,8 @@ describe('doneVerdict: the task evidence', () => {
     // Assert
     should(doneVerdict(reviewer(), NOW)).eql({
       suspect: {
-        key: 'F2:review',
-        text: 'its review is in: its task is in Review with a document linked',
+        key: `F2:review:13:${HEAD}`,
+        text: 'its review of PR #13 is in: its task is in Review with a document linked',
       },
     });
   });
@@ -148,21 +158,213 @@ describe('doneVerdict: the task evidence', () => {
       should(doneVerdict(reviewer({ work }), NOW)).have.property('suspect');
   });
 
-  it('should refuse a reviewer that reported nothing to its lead in its last turn: a document alone shows no finished review', () => {
-    // Arrange
-    const idle = Date.parse(IDLE_SINCE);
-
+  it('should refuse a reviewer that sent its lead nothing, or only a progress update: a document alone shows no finished review', () => {
     // Assert
-    for (const reportedAtMs of [undefined, idle - DONE_REPORT_MS - 1, idle + 61_000])
-      should(doneVerdict(reviewer({ reportedAtMs }), NOW)).have.property('refuse');
-    for (const reportedAtMs of [idle - DONE_REPORT_MS, idle - 1, idle + 60_000])
-      should(doneVerdict(reviewer({ reportedAtMs }), NOW)).have.property('suspect');
+    for (const reports of [
+      undefined,
+      [],
+      [sent('Still running external tests. No verdict yet.')],
+      [sent('13 r1: still running tests, no verdict yet')],
+      [sent('verdict follows: READY @d43ab89434')],
+      [sent('13: READY')],
+    ])
+      should(doneVerdict(reviewer({ reports }), NOW)).have.property('refuse');
   });
 
-  it('should say a report counts only against a known idle turn', () => {
+  it('should find a reviewer that delivered a verdict line for its PR at the current head, READY or NOT READY, in any of the fleet’s spellings', () => {
     // Assert
-    should(reportedLastTurn({ idleSince: undefined, reportedAtMs: NOW })).be.false();
-    should(reportedLastTurn({ idleSince: IDLE_SINCE, reportedAtMs: undefined })).be.false();
+    for (const text of [
+      '13 r4: NOT READY @d43ab89434',
+      '13: READY @d43ab89434',
+      'PR 13 round 2: READY @D43AB89434.',
+      '#13 r4: NOT READY @d43ab8943405d590fd7b2f618f77a28ddb559392',
+      'Findings below.\n\n1. a bug\n13 r4: NOT READY @d43ab89434\nhttps://github.com/o/r/pull/13',
+    ])
+      should(doneVerdict(reviewer({ reports: [sent(text)] }), NOW)).have.property('suspect');
+  });
+
+  it('should refuse a verdict for another PR, another head or no head: only THIS PR at its CURRENT head is a verdict', () => {
+    // Assert
+    for (const text of [
+      '14 r4: READY @d43ab89434',
+      '130: READY @d43ab89434',
+      '13 r4: READY @dff3977b80',
+      '13 r4: READY @d43ab8',
+      '13 r4: READY @',
+      '13 r4: READY d43ab89434',
+    ])
+      should(doneVerdict(reviewer({ reports: [sent(text)] }), NOW)).have.property('refuse');
+  });
+
+  it('should judge the LAST verdict for the PR: a verdict at an older head, sent after the current one, leaves it unfinished', () => {
+    // Assert
+    should(
+      doneVerdict(
+        reviewer({
+          reports: [sent('13: READY @d43ab89434', IDLE - 5 * 60_000), sent('13: READY @dff3977b80', IDLE - 2 * 60_000)],
+        }),
+        NOW,
+      ),
+    ).have.property('refuse');
+    should(
+      doneVerdict(
+        reviewer({
+          reports: [sent('13: READY @dff3977b80', IDLE - 5 * 60_000), sent('13: READY @d43ab89434', IDLE - 2 * 60_000)],
+        }),
+        NOW,
+      ),
+    ).have.property('suspect');
+  });
+
+  it('should count a verdict only when it was DELIVERED, after the turn began, no later than the idle turn and within the window', () => {
+    // Assert
+    const start = IDLE - 60 * 60_000;
+    const text = '13: READY @d43ab89434';
+    const at = (deliveredAtMs: number, acceptedAtMs = deliveredAtMs - 1000): DoneReport => ({
+      text,
+      acceptedAtMs,
+      deliveredAtMs,
+    });
+    // Accepted before it went idle, DELIVERED after: what Mailbox had not yet put in the lead's transcript proves nothing.
+    for (const report of [
+      at(IDLE + 61_000, IDLE - 60_000),
+      at(IDLE - DONE_REPORT_MS - 1),
+      at(start - 1),
+      at(start + 5_000, start - 1),
+    ])
+      should(doneVerdict(reviewer({ reports: [report], turnStartMs: start }), NOW)).have.property('refuse');
+    for (const report of [at(IDLE + 60_000), at(IDLE - DONE_REPORT_MS), at(IDLE - 1)])
+      should(doneVerdict(reviewer({ reports: [report], turnStartMs: start }), NOW)).have.property('suspect');
+    // The turn began a minute before it went idle: a verdict delivered at that very instant is of this turn.
+    should(
+      doneVerdict(reviewer({ reports: [at(IDLE - 60_000, IDLE - 60_000)], turnStartMs: IDLE - 60_000 }), NOW),
+    ).have.property('suspect');
+  });
+
+  it('should refuse a verdict of an earlier turn, and a reviewer whose turn start or idle instant is not known', () => {
+    // Assert
+    should(doneVerdict(reviewer({ turnStartMs: IDLE - 60_000 }), NOW)).have.property('refuse');
+    should(doneVerdict(reviewer({ turnStartMs: undefined }), NOW)).have.property('refuse');
+    should(
+      verdictOf({ idleSince: undefined, reports: [sent('13: READY @d43ab89434')], turnStartMs: 0 }, 13, HEAD),
+    ).be.undefined();
+  });
+
+  it('should refuse a reviewer when GitHub did not say, just now, that its one PR is open at a head', () => {
+    // Assert
+    for (const pull of [
+      undefined,
+      { number: 14, state: 'open' as const, headSha: HEAD },
+      { number: 13, state: 'closed' as const, headSha: HEAD },
+      { number: 13, state: 'merged' as const, headSha: HEAD },
+    ])
+      should(doneVerdict(reviewer({ pull }), NOW)).have.property('refuse');
+  });
+
+  it('should name the head in the key: a push after the verdict is another fact', () => {
+    // Act
+    const key = (headSha: string) => {
+      const verdict = doneVerdict(reviewer({ pull: { number: 13, state: 'open', headSha } }), NOW);
+      return 'suspect' in verdict ? verdict.suspect.key : undefined;
+    };
+
+    // Assert
+    should(key(HEAD)).equal(`F2:review:13:${HEAD}`);
+    should(key('dff3977b80e766cae03b4ee0c44127c737505b20')).be.undefined();
+  });
+
+  it('should find a builder whose one open PR is ready, green at its head and pushed, with its task in Review and a READY verdict delivered', () => {
+    // Assert: the head it passed at is in the key
+    should(doneVerdict(waiting(), NOW)).eql({
+      suspect: { key: `F1:ready:12:${READY_HEAD}`, text: 'its PR #12 is ready and waits for its merge' },
+    });
+  });
+
+  const readyPr = { number: 12, state: 'open' } as const;
+  const refusedWaiting: readonly (readonly [string, DoneFerret])[] = [
+    ['a ready PR with a checkout that has nothing of its own', waiting({ work: 'none', workHead: undefined })],
+    [
+      'a ready PR with work that is not pushed or could not be read',
+      waiting({ work: 'unproven', workHead: undefined }),
+    ],
+    ['a ready PR whose checkout is on another commit than GitHub names', waiting({ workHead: MOVED })],
+    ['a ready PR whose checkout names no commit', waiting({ workHead: undefined })],
+    ['a ready PR GitHub was not asked about, or did not answer for', waiting({ pull: undefined })],
+    ['a ready PR whose head moved on GitHub since the verdict', waiting({ pull: { ...LIVE_PULL, headSha: MOVED } })],
+    ['a PR GitHub says is another PR', waiting({ pull: { ...LIVE_PULL, number: 13 } })],
+    ['a PR GitHub says is closed', waiting({ pull: { ...LIVE_PULL, state: 'closed' } })],
+    ['a PR GitHub says is merged', waiting({ pull: { ...LIVE_PULL, state: 'merged' } })],
+    ['a PR GitHub says is a draft, just now', waiting({ pull: { ...LIVE_PULL, draft: true } })],
+    ['a PR whose draft state GitHub did not say', waiting({ pull: { ...LIVE_PULL, draft: undefined } })],
+    ['a PR whose checks GitHub does not say pass', waiting({ pull: { ...LIVE_PULL, ci: 'running' } })],
+    [
+      'a PR whose checks GitHub did not name (a page could not be read)',
+      waiting({ pull: { ...LIVE_PULL, ci: undefined } }),
+    ],
+    ['a builder that sent its lead nothing', waiting({ reports: [] })],
+    ['a builder whose lead’s ledger could not be read', waiting({ reports: undefined })],
+    [
+      'a builder that only sent a progress update',
+      waiting({ reports: [sent('Still running external tests. No verdict yet.')] }),
+    ],
+    [
+      'a builder that says NOT READY: it is not waiting for a merge',
+      waiting({ reports: [sent('12 r2: NOT READY @aaaaaaaaaa')] }),
+    ],
+    ['a builder whose verdict names an older head', waiting({ reports: [sent('12: READY @bbbbbbbbbb')] })],
+    ['a builder whose verdict names another PR', waiting({ reports: [sent('13: READY @aaaaaaaaaa')] })],
+    [
+      'a builder whose verdict was accepted before it went idle and delivered after',
+      waiting({
+        reports: [{ text: '12: READY @aaaaaaaaaa', acceptedAtMs: IDLE - 60_000, deliveredAtMs: IDLE + 5 * 60_000 }],
+      }),
+    ],
+    ['a builder whose verdict is of an earlier turn', waiting({ turnStartMs: IDLE - 60_000 })],
+    ['a ready PR on a task that is not in Review', waiting({ task: task({ category: 'active', prs: [readyPr] }) })],
+    ['two open PRs', waiting({ task: task({ prs: [readyPr, { number: 13, state: 'open' }] }) })],
+    ['a ready PR beside a closed one', waiting({ task: task({ prs: [readyPr, { number: 9, state: 'closed' }] }) })],
+    [
+      'a ready PR beside one of unknown state',
+      waiting({ task: task({ prs: [readyPr, { number: 9, state: 'unknown' }] }) }),
+    ],
+    [
+      'a ready PR on a task whose history was not read in full',
+      waiting({ task: task({ complete: false, prs: [readyPr] }) }),
+    ],
+    [
+      'a reviewer whose task links a ready PR and no review',
+      reviewer({ workHead: READY_HEAD, task: task({ id: 'F2', docLinked: false, prs: [readyPr] }) }),
+    ],
+  ];
+  for (const [name, facts] of refusedWaiting)
+    it(`should refuse ${name}`, () => {
+      // Assert
+      should(doneVerdict(facts, NOW)).have.property('refuse');
+    });
+
+  it('should say a push after the question is another fact: the head is in the key', () => {
+    // Arrange
+    const asked = episode({ key: `F1:ready:12:${READY_HEAD}` });
+
+    // Assert
+    should(decideDone(waiting(), asked, NOW, MAY)).containDeep({ do: 'stop' });
+    should(
+      decideDone(
+        waiting({ workHead: MOVED, pull: { ...LIVE_PULL, headSha: MOVED }, reports: [sent('12: READY @bbbbbbbbbb')] }),
+        asked,
+        NOW,
+        MAY,
+      ),
+    ).eql({ do: 'none' });
+  });
+
+  it('should ask a builder that waits for its merge, once, the same way, and nothing when its work is not pushed', () => {
+    // Assert
+    should(decideDone(waiting(), undefined, NOW, MAY)).containDeep({
+      do: 'ask',
+      episode: { phase: 'asking', key: `F1:ready:12:${READY_HEAD}` },
+    });
+    should(decideDone(waiting({ work: 'unproven', workHead: undefined }), undefined, NOW, MAY)).eql({ do: 'none' });
   });
 
   it('should refuse a reviewer whose PR is unknown, closed or merged, absent, or one of several that is not open', () => {
@@ -177,6 +379,10 @@ describe('doneVerdict: the task evidence', () => {
         { number: 13, state: 'open' },
         { number: 9, state: 'closed' },
       ],
+      [
+        { number: 13, state: 'open' },
+        { number: 14, state: 'open' },
+      ],
     ] as const)
       should(doneVerdict(withPrs(prs), NOW)).have.property('refuse');
   });
@@ -186,59 +392,7 @@ describe('doneVerdict: the task evidence', () => {
     should(doneVerdict(reviewer({ work: 'unproven' }), NOW)).have.property('refuse');
   });
 
-  it('should find a builder whose one open PR is ready, green at its head and pushed, with its task in Review', () => {
-    // Assert: the head it passed at is in the key
-    should(doneVerdict(waiting(), NOW)).eql({
-      suspect: { key: `F1:ready:12:${HEAD}`, text: 'its PR #12 is ready and waits for its merge' },
-    });
-  });
-
-  it('should find a ready PR at the very edge of how old Board’s reading may be', () => {
-    // Assert
-    should(doneVerdict(waiting({}, { polledAtMs: NOW - DONE_PR_READ_MS }), NOW)).have.property('suspect');
-  });
-
-  const readyPr = { number: 12, state: 'open', draft: false, polledAtMs: NOW - 60_000 } as const;
   const refused: readonly (readonly [string, DoneFerret])[] = [
-    ['a ready PR with a checkout that has nothing of its own', waiting({ work: 'none', workHead: undefined })],
-    [
-      'a ready PR with work that is not pushed, or could not be read',
-      waiting({ work: 'unproven', workHead: undefined }),
-    ],
-    ['a ready PR whose checkout is on another commit than the checks passed at', waiting({ workHead: MOVED })],
-    ['a ready PR whose checkout names no commit', waiting({ workHead: undefined })],
-    ['a ready PR GitHub was not asked about, or did not answer for', waiting({ pull: undefined })],
-    ['a ready PR whose head moved on GitHub since the checkout', waiting({ pull: { ...LIVE_PULL, headSha: MOVED } })],
-    ['a PR GitHub says is another PR', waiting({ pull: { ...LIVE_PULL, number: 13 } })],
-    ['a PR GitHub says is closed', waiting({ pull: { ...LIVE_PULL, state: 'closed' } })],
-    ['a PR GitHub says is merged', waiting({ pull: { ...LIVE_PULL, state: 'merged' } })],
-    ['a PR whose checks GitHub does not say pass', waiting({ pull: { ...LIVE_PULL, ci: 'running' } })],
-    ['a PR whose checks GitHub did not name', waiting({ pull: { ...LIVE_PULL, ci: undefined } })],
-    ['a builder that reported nothing to its lead in its last turn', waiting({ reportedAtMs: undefined })],
-    [
-      'a builder whose last report was sent before its last turn',
-      waiting({ reportedAtMs: Date.parse(IDLE_SINCE) - DONE_REPORT_MS - 1 }),
-    ],
-    ['a checkout that names the head but is not proved pushed', waiting({ work: 'unproven' })],
-    ['a draft PR', waiting({}, { draft: true })],
-    ['a PR whose draft state is not known', waiting({}, { draft: undefined })],
-    ['a PR Board never read', waiting({}, { polledAtMs: undefined })],
-    ['a PR Board read too long ago', waiting({}, { polledAtMs: NOW - DONE_PR_READ_MS - 1 })],
-    ['a ready PR on a task that is not in Review', waiting({ task: task({ category: 'active', prs: [readyPr] }) })],
-    ['two open PRs', waiting({ task: task({ prs: [readyPr, { ...readyPr, number: 13 }] }) })],
-    ['a ready PR beside a closed one', waiting({ task: task({ prs: [readyPr, { number: 9, state: 'closed' }] }) })],
-    [
-      'a ready PR beside one of unknown state',
-      waiting({ task: task({ prs: [readyPr, { number: 9, state: 'unknown' }] }) }),
-    ],
-    [
-      'a ready PR on a task whose history was not read in full',
-      waiting({ task: task({ complete: false, prs: [readyPr] }) }),
-    ],
-    [
-      'a reviewer whose task links a ready PR and no review',
-      reviewer({ workHead: HEAD, task: task({ id: 'F2', docLinked: false, prs: [readyPr] }) }),
-    ],
     [
       'a merge from before the task was last sent back',
       ferret({ task: task({ sentBackAtMs: NOW - 30 * 60_000, category: 'active' }) }),
@@ -354,34 +508,12 @@ describe('decideDone: no episode', () => {
     });
   });
 
-  it('should ask a builder that waits for its merge, once, the same way', () => {
-    // Assert
-    should(decideDone(waiting(), undefined, NOW, MAY)).containDeep({
-      do: 'ask',
-      episode: { phase: 'asking', key: `F1:ready:12:${HEAD}` },
-    });
-  });
-
-  it('should ask a builder nothing when its work is not pushed', () => {
-    // Assert
-    should(decideDone(waiting({ work: 'unproven', workHead: undefined }), undefined, NOW, MAY)).eql({ do: 'none' });
-  });
-
-  it('should stop a builder asked about one head only while it is still on that head, never after a push', () => {
-    // Arrange
-    const asked = episode({ key: `F1:ready:12:${HEAD}` });
-
-    // Assert
-    should(decideDone(waiting(), asked, NOW, MAY)).containDeep({ do: 'stop' });
-    should(decideDone(waiting({ workHead: MOVED, pull: { ...LIVE_PULL, headSha: MOVED } }), asked, NOW, MAY)).eql({
-      do: 'none',
-    });
-    should(decideDone(waiting({ work: 'unproven', workHead: undefined }), asked, NOW, MAY)).eql({ do: 'none' });
-  });
-
   it('should ask a reviewer in Review with a document linked the same way', () => {
     // Assert
-    should(decideDone(reviewer(), undefined, NOW, MAY)).containDeep({ do: 'ask', episode: { key: 'F2:review' } });
+    should(decideDone(reviewer(), undefined, NOW, MAY)).containDeep({
+      do: 'ask',
+      episode: { key: `F2:review:13:${HEAD}` },
+    });
   });
 
   it('should do nothing for a ferret that does not look done, and for one that is gone', () => {
