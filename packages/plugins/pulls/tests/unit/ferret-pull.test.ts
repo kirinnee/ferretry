@@ -275,6 +275,7 @@ async function boot(
   /** The folder's own Git common directory, as Projects reads it from the disk. */
   common?: string,
 ) {
+  const projects: readonly ProjectInfo[] = project === null ? [] : 'id' in project ? [project] : project;
   return await testHost({
     plugins: [daemon],
     ...(asOwner ? { gate: new StandInAdmission(() => ownerStanding()) } : {}),
@@ -286,9 +287,8 @@ async function boot(
         recordKeys: async () => undefined,
       },
       projects: {
-        list: async () => (project === null ? [] : Array.isArray(project) ? project : [project]),
-        find: async (id: string) =>
-          project === null || Array.isArray(project) ? undefined : project.id === id ? project : undefined,
+        list: async () => projects,
+        find: async (id: string) => projects.find(p => p.id === id),
         ownershipOfFolder: async () => ({ project: undefined, commonDirectory: common }),
       },
     },
