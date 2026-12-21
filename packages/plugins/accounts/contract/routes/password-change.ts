@@ -20,7 +20,7 @@ export type PasswordChangeId = z.infer<typeof PasswordChangeIdSchema>;
 const FerretIdSchema = z.string().regex(/^[a-z0-9][a-z0-9-]{0,63}$/u);
 
 /** Who asked: a ferret, or the owner at a terminal (`fy account password change`). */
-export const ChangeAskedBySchema = z.discriminatedUnion('kind', [
+const ChangeAskedBySchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('ferret'), ferret: FerretIdSchema }),
   z.strictObject({ kind: z.literal('owner') }),
 ]);
@@ -47,7 +47,7 @@ export const PasswordChangeListSchema = z.strictObject({
 export type PasswordChangeList = z.infer<typeof PasswordChangeListSchema>;
 
 /** The owner's ONE answer: change it, or not. */
-export const PASSWORD_CHANGE_CHOICES = ['yes', 'no'] as const;
+const PASSWORD_CHANGE_CHOICES = ['yes', 'no'] as const;
 export const AnswerPasswordChangeRequestSchema = z.strictObject({ choice: z.enum(PASSWORD_CHANGE_CHOICES) });
 
 export const PasswordChangeAnswerSchema = z.discriminatedUnion('kind', [
@@ -81,7 +81,7 @@ export type PasswordChangeResult = z.infer<typeof PasswordChangeResultSchema>;
 
 /** `PUT /v1/accounts/:id/change-url`: where the site's change page is, or `null` to forget it. */
 export const SetChangeUrlRequestSchema = z.strictObject({ changeUrl: ChangeUrlSchema.nullable() });
-export type SetChangeUrlRequest = z.infer<typeof SetChangeUrlRequestSchema>;
+type SetChangeUrlRequest = z.infer<typeof SetChangeUrlRequestSchema>;
 
 /** What `POST …/password/pending/promote|discard` says: whether there was a pending password to act on. */
 export const PendingActedSchema = z.strictObject({ acted: z.boolean() });

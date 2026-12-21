@@ -100,7 +100,7 @@ export type GeneratedPassword = z.infer<typeof GeneratedPasswordSchema>;
  * and no fragment. It is only ever opened on the account's own site (the machine refuses any other host), so this is a
  * hint of WHERE on that site, never of which site.
  */
-export const CHANGE_URL_MAX_LENGTH = 512;
+const CHANGE_URL_MAX_LENGTH = 512;
 export const ChangeUrlSchema = z
   .string()
   .max(CHANGE_URL_MAX_LENGTH)

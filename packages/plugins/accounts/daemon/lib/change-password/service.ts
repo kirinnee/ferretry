@@ -39,7 +39,7 @@ import { hostOf, locate, noPageWords, requestOf, stoppedWords } from './plan.ts'
  *   here are fixed sentences, an account's label and a host.
  */
 
-export interface ChangeAsksPort {
+interface ChangeAsksPort {
   raise(
     ferret: string,
     card: {
@@ -96,7 +96,7 @@ interface Held {
 type Outcome = Extract<PasswordChangeResult, { status: 'changed' | 'stopped' }>;
 
 /** How long a request waits for the owner before it is closed and the ferret told. */
-export const CHANGE_WAIT_MS = 30 * 60_000;
+const CHANGE_WAIT_MS = 30 * 60_000;
 
 const SUBJECT = 'A password change needs your yes';
 const HOW_TO = 'Open the request and choose Change it or Not now. Nothing changes until you do.';

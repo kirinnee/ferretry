@@ -9,7 +9,7 @@ import type { PasswordChanges } from './service.ts';
  * account has several; it can only RAISE the owner's one request. The answer is the request to wait for, or how the change ended: a
  * label, a host or a fixed sentence, never a username, a password or any part of one. The redactor is the second wall.
  */
-export const ChangePasswordCallSchema = z.strictObject({
+const ChangePasswordCallSchema = z.strictObject({
   account: z.string().trim().min(1).max(128),
   site: z.string().trim().min(1).max(253).optional(),
 });

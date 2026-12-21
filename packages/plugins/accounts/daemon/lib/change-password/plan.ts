@@ -8,7 +8,7 @@ import type { GenerateRequest } from '../generator.ts';
  */
 
 /** The W3C well-known address a site publishes for "where to change a password". */
-export const WELL_KNOWN_CHANGE = '/.well-known/change-password';
+const WELL_KNOWN_CHANGE = '/.well-known/change-password';
 
 /** A site host the daemon may fetch and the machine may open: a dotted name, never an address or a local name. */
 export const isSiteHost = (host: string): boolean =>
