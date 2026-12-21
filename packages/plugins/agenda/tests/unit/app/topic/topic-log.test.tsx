@@ -320,6 +320,48 @@ describe('the closed agendas stay whole and in order while the live first page m
     expect(ids(root)).toEqual(range(47, 2));
   });
 
+  it('never reorders what is shown when agendas of different id widths ended at one instant (Earlier pages by the id NUMBER)', async () => {
+    // The reviewer's probe: A2..A23 all closed at the same instant. Asks sends A23..A4 first; A3 and A2 must come after, never between.
+    const sameInstant = endedAtOf(5);
+    const { world } = daemon([]);
+    const state = {
+      rows: Array.from({ length: 22 }, (_, at) => ended(at + 2, { at: sameInstant, closedAt: sameInstant })),
+    };
+    world.closedFn = closedServer(() => state.rows);
+    world.topic = liveClosed(state.rows);
+    const root = await draw(world);
+    expect(ids(root)).toEqual(range(23, 4));
+    await click(root, { text: 'Earlier' });
+    expect(ids(root)).toEqual(range(23, 2));
+    // A refresh that moves nothing reads the interval again and still shows it in the same order.
+    await interact(() => world.changed());
+    await spin();
+    expect(ids(root)).toEqual(range(23, 2));
+  });
+
+  it('shows how an agenda below the first page ended when only its outcome changed (the first page does not move)', async () => {
+    // The reviewer's probe: A23..A4 on the first page, Earlier read A3..A2; A2 was answered, then its outcome "not now" was written.
+    const { world, state, refresh } = daemon(Array.from({ length: 22 }, (_, at) => at + 2));
+    const root = await draw(world);
+    await click(root, { text: 'Earlier' });
+    const row = () => root.querySelector('[data-log] [data-agenda="A2"]')?.textContent ?? '';
+    expect(row()).toContain('answered');
+    state.rows = state.rows.map(each => (each.id === 'A2' ? { ...each, closeReason: 'not-now' } : each));
+    await refresh();
+    expect(row()).toContain('not now');
+    expect(row()).not.toContain('answered');
+    expect(ids(root)).toEqual(range(23, 2));
+  });
+
+  it('drops an agenda below the first page that was brought back, though the first page does not move', async () => {
+    const { world, state, refresh } = daemon(Array.from({ length: 22 }, (_, at) => at + 2));
+    const root = await draw(world);
+    await click(root, { text: 'Earlier' });
+    state.rows = state.rows.filter(each => each.id !== 'A2');
+    await refresh();
+    expect(ids(root)).toEqual(range(23, 3));
+  });
+
   it('has no Earlier and reads nothing when the daemon holds no more than the first page', async () => {
     const { world } = daemon([2, 3]);
     const root = await draw(world);
