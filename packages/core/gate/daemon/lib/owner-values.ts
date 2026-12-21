@@ -63,10 +63,14 @@ export class OwnerValueStages implements OwnerValues {
       throw new ApiError(409, 'That reveal expired or was already used. Start it again.', 'reveal_stage_gone');
     this.stages.delete(subject);
     const now = this.deps.now();
-    if (stage.act === STEP_UP_ACTS.revealValue && !(await this.deps.takeReveal(device, now)))
+    // An export hands over every selected account at once, so it spends a slot of the SAME ledger a reveal does,
+    // before anything is opened, and a full or unreadable ledger refuses it exactly as it refuses a reveal.
+    if (!(await this.deps.takeReveal(device, now)))
       throw new ApiError(
         429,
-        'Ten reveal attempts have already been made this hour. Try again after an hour.',
+        stage.act === STEP_UP_ACTS.exportAccounts
+          ? 'Ten reveals and exports have already been made this hour. Try again after an hour.'
+          : 'Ten reveal attempts have already been made this hour. Try again after an hour.',
         'reveal_rate_limited',
       );
   }

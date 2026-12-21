@@ -1020,5 +1020,6 @@ only device ids and instants, survives a restart and refuses disclosure if it ca
 
 The `export-accounts` stage binds the export selection digest, including both optional secret-part
 ticks, and a fresh nonce. Export uses a separate CSV holder and carries plaintext only in the
-response to the governed device. The machine/device ten-per-hour cap applies to reveals;
-exports still require their own passkey every time.
+response to the governed device. The machine/device ten-per-hour cap is ONE ledger that reveals and exports both
+spend: an export hands over every selected account at once, so it reserves one slot before the holder opens anything and
+is refused, nothing exported, when the ledger is full or unreadable. Exports also require their own passkey every time.

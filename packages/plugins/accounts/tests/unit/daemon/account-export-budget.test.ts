@@ -80,7 +80,7 @@ async function world(seed?: { readonly broken?: true; readonly reveals?: readonl
 test('a full shared ledger refuses the export and nothing is exported', async () => {
   const full = Array.from({ length: 10 }, (_, index) => stamp(`other-${index}`));
   const w = await world({ reveals: full });
-  await expect(w.exportWithProof()).rejects.toThrow('Ten reveal attempts');
+  await expect(w.exportWithProof()).rejects.toThrow('Ten reveals and exports');
   expect(w.opened()).toBe(0);
   expect(await w.slots()).toEqual(full);
 });
@@ -104,7 +104,7 @@ test('reveals and exports draw on the same cap of ten', async () => {
   const nine = Array.from({ length: 9 }, (_, index) => stamp(`other-${index}`));
   const w = await world({ reveals: nine });
   expect((await w.exportWithProof()).status).toBe(200);
-  await expect(w.exportWithProof()).rejects.toThrow('Ten reveal attempts');
+  await expect(w.exportWithProof()).rejects.toThrow('Ten reveals and exports');
   const target: OwnerValueTarget = { kind: 'account', account: 'WORK', field: 'password' };
   await expect(w.stages.consume(w.stages.stage('phone', target), 'phone')).rejects.toThrow('Ten reveal attempts');
   expect(await w.slots()).toHaveLength(10);
