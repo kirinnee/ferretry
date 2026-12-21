@@ -112,7 +112,7 @@ export interface SpecView {
   /** Where approval stands, AS THE DAEMON SAYS IT NOW, never worked out from the history; `unread` until it answered for this version. */
   readonly state: SpecApprovalState;
   readonly stateText: string;
-  readonly reasons: readonly { readonly code: string; readonly text: string }[];
+  readonly reasons: WorkSpecState['reasons'];
   /** Whether the owner's button is offered: the daemon says this caller's yes would be taken for THIS version. */
   readonly canApprove: boolean;
   /** The current version first, then older ones, newest first (from the history window: a record, not a gate). */
