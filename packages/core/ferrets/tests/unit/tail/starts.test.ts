@@ -214,7 +214,7 @@ describe('a start and a stop are bound to the ledger and the launch the daemon m
   test('a stop for another ledger or another launch stops nothing', async () => {
     const { starts, running } = machine();
     await starts.start(request({ launch: 2 }));
-    const refused = (reason: string) => ({ answer: 'refused', reason });
+    const refused = (reason: string) => ({ answer: 'refused' as const, reason });
     expect(await starts.stop({ ferretId: 'f1', how: 'now', ledger: 'ledger-0', launch: 2 })).toEqual(
       refused('this machine’s records are not the ones the daemon last read (they were replaced): nothing was stopped'),
     );

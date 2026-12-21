@@ -37,7 +37,7 @@ const STOPPED = auditKind('ferret.linked-stop');
 
 /** What every ferret on a linked machine is told: it has none of what this daemon would offer it. */
 /** Every ferret on a linked machine has one launch: a resume or restart there is not built. */
-export const LINKED_LAUNCH = 1;
+const LINKED_LAUNCH = 1;
 
 export const LINKED_INSTRUCTIONS =
   "You are running on a linked machine: another computer of your owner's, not the one the Ferretry daemon runs on. " +

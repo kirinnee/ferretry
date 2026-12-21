@@ -15,7 +15,7 @@ import type { RemoteFerrets } from './remote.ts';
 export type BoundRemote = RemoteFerrets & Pick<MachineFerrets, 'start' | 'end'>;
 
 /** The sentence for a start on another machine that no admitted person made. */
-export const NOT_A_PERSONS_START =
+const NOT_A_PERSONS_START =
   'only a person can start a ferret on another machine, and not through a plugin; nothing was started';
 
 /** Resuming a ferret on another machine is not built (FT-24 parks it). */

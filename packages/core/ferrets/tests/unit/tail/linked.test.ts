@@ -167,6 +167,7 @@ describe('what a linked machine’s Tail host serves beside its own', () => {
 describe("the runner made of the kernel's ferrets", () => {
   const request = {
     ferretId: 'f1',
+    ledger: 'L1',
     launch: 2,
     harness: 'claude-code',
     login: 'host' as const,

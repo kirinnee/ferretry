@@ -51,7 +51,7 @@ interface RemoteDeps {
 }
 
 /** The launch ledger and launch number a ferret was started on, put on every act aimed at it. */
-export interface LaunchBinding {
+interface LaunchBinding {
   readonly ledger: string;
   readonly launch: number;
 }

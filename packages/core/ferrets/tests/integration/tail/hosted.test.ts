@@ -134,7 +134,7 @@ describe('the Tail host program', () => {
     });
     if ('refused' in built) throw new Error(built.refused);
     const call = async (method: string, body: unknown) => await built.handlers[method]?.(body as never, {} as never);
-    const held = (await call('tails.resume', {})) as { value: { ledger: string } };
+    const held = (await call('tails.resume', {})) as unknown as { value: { ledger: string } };
     const start = {
       ferretId: 'oak',
       ledger: held.value.ledger,
@@ -187,7 +187,7 @@ describe('the Tail host program', () => {
     });
     if ('refused' in built) throw new Error(built.refused);
     const call = async (method: string, body: unknown) => await built.handlers[method]?.(body as never, {} as never);
-    const held = (await call('tails.resume', {})) as { value: { ledger: string } };
+    const held = (await call('tails.resume', {})) as unknown as { value: { ledger: string } };
     const start = {
       ferretId: 'oak',
       ledger: held.value.ledger,
