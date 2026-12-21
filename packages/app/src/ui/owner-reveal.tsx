@@ -134,11 +134,16 @@ export function OwnerReveal({
                       clear();
                       return;
                     }
+                    const copiedGeneration = generation.current;
                     if (box.current !== null)
                       void navigator.clipboard
                         .writeText(box.current.value)
-                        .then(() => setCopied(true))
-                        .catch(() => setError('The clipboard is unavailable.'));
+                        .then(() => {
+                          if (generation.current === copiedGeneration) setCopied(true);
+                        })
+                        .catch(() => {
+                          if (generation.current === copiedGeneration) setError('The clipboard is unavailable.');
+                        });
                   }}
                 >
                   {copied ? 'Copied' : 'Copy'}
