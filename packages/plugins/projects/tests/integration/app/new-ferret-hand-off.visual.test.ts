@@ -61,7 +61,7 @@ afterAll(async () => {
 });
 
 const VIEWPORTS = [
-  { name: '1440', width: 1_440, height: 900, phone: false },
+  { name: '1280', width: 1_280, height: 800, phone: false },
   { name: '390', width: 390, height: 844, phone: true },
 ] as const;
 type Viewport = (typeof VIEWPORTS)[number];
