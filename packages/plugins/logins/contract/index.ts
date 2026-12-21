@@ -355,7 +355,8 @@ export const LOGINS_PASSIVE_ASSIGNMENTS = defineState({
 
 /**
  * What the login health job last found for each login (`state/logins/health.json`): its sign-in COUNTER, whether it was last
- * read alive, and the ended level while it holds. Ids, counters, words and instants only — no token, digest or path.
+ * read alive, the ended level while it holds, and the last renew-now admission. Ids, counters, words and instants only —
+ * no token, digest or path.
  */
 export const LoginHealthStateSchema = z.strictObject({
   format: z.literal(1),
@@ -364,6 +365,8 @@ export const LoginHealthStateSchema = z.strictObject({
     z.strictObject({
       signIn: z.number().int().nonnegative(),
       alive: z.boolean(),
+      /** Epoch milliseconds of the last admitted renew-now skip; survives daemon restarts. */
+      renewNowAt: z.number().int().nonnegative().optional(),
       ended: z
         .strictObject({
           signIn: z.number().int().nonnegative(),

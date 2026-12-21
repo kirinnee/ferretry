@@ -27,7 +27,7 @@ const LOGINS = {
     alive: false,
     ended: { signIn: 2, reason: 'time_limit' as const, since: 1_786_000_000_000 },
   },
-  'claude-2': { signIn: 0, alive: true },
+  'claude-2': { signIn: 0, alive: true, renewNowAt: 1_786_000_000_000 },
 };
 
 describe('the login health, held in state', () => {

@@ -1040,6 +1040,8 @@ describe('CredentialStatusService', () => {
       const service = new CredentialStatusService(world.ports);
       const first = service.checkNow(subject(CODEX));
       const joined = service.renewCodex(subject(CODEX));
+      // A health-owned deadline refuses to adopt an unrelated, uncancellable Check now child.
+      should(await service.renewCodex(subject(CODEX), new AbortController().signal)).equal('unavailable');
       release();
       await first;
       should(await joined).equal('unchanged');

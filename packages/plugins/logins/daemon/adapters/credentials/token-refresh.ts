@@ -45,7 +45,7 @@ async function scanRefreshStream(
 
 export function codexTokenRefresh(spawn: SpawnPort, clock: Clock): FleetTokenRefreshPort {
   return {
-    refresh: async (target, settled) => {
+    refresh: async (target, settled, signal) => {
       if (!isKind(target.kind, 'codex'))
         return {
           outcome: 'unavailable',
@@ -54,6 +54,7 @@ export function codexTokenRefresh(spawn: SpawnPort, clock: Clock): FleetTokenRef
             : unsupportedHarnessSentence(target.kind),
         };
       try {
+        signal?.throwIfAborted();
         // File storage is forced, as the sign-in forces it (credentials-service): a refresh must never move the credential into a
         // keyring, where no link in a ferret's home could reach it.
         const child = spawn.start(
@@ -65,27 +66,44 @@ export function codexTokenRefresh(spawn: SpawnPort, clock: Clock): FleetTokenRef
         );
         let evidence = NO_CODEX_REFRESH_EVIDENCE;
         let exited = false;
+        let stop: () => void = () => undefined;
+        const stopped = new Promise<void>(resolve => {
+          stop = resolve;
+        });
+        const kill = (): void => {
+          stop();
+          try {
+            child.kill('SIGKILL');
+          } catch {
+            /* A failed kill still needs exit confirmation. */
+          }
+        };
         void child.exited.then(() => {
           exited = true;
+          stop();
         });
         const record = (found: CodexRefreshEvidence): void => {
           evidence = mergeCodexRefreshEvidence(evidence, found);
         };
         void scanRefreshStream(child.stdout, record);
         void scanRefreshStream(child.stderr, record);
-        const cancel = clock.after(milliseconds(TIMEOUT_MS), () => child.kill('SIGKILL'));
+        const cancel = clock.after(milliseconds(TIMEOUT_MS), kill);
+        signal?.addEventListener('abort', kill, { once: true });
         try {
+          signal?.throwIfAborted();
           child.write(`${REFRESH_REQUESTS.map(request => JSON.stringify(request)).join('\n')}\n`);
           for (let poll = 0; poll < TIMEOUT_MS / POLL_MS; poll += 1) {
-            if (await settled()) break;
+            // A stalled file read cannot keep the child alive past its deadline.
+            if (await Promise.race([settled(), stopped.then(() => true)])) break;
             if (exited || evidence.codes.length > 0) break;
-            await clock.sleep(milliseconds(POLL_MS));
+            await Promise.race([clock.sleep(milliseconds(POLL_MS)), stopped]);
           }
-          child.kill('SIGKILL');
-          await child.exited;
         } finally {
           cancel();
-          child.kill('SIGKILL');
+          signal?.removeEventListener('abort', kill);
+          kill();
+          // Requesting a kill is not confirmation, including when a write/read threw.
+          await child.exited;
         }
         return { outcome: 'ran', evidence };
       } catch {

@@ -1,3 +1,5 @@
+import { refreshStep } from './refresh-step.ts';
+
 /**
  * The account model's credentials, as this daemon serves them (docs/design/account-model.md §3.2, §7,
  * §8.1.2, §8.2.2, §9.4): every login on this machine with its status, its usage, the runtimes that use
@@ -119,7 +121,7 @@ interface CredentialStatusReader {
   view(subject: CredentialSubject, options?: CredentialViewOptions): Promise<CredentialStatusView>;
   observe(subject: CredentialSubject): Promise<CredentialStatusView>;
   checkNow(subject: CredentialSubject): Promise<CredentialStatusView>;
-  renewCodex(subject: CredentialSubject): Promise<RenewOutcome>;
+  renewCodex(subject: CredentialSubject, signal?: AbortSignal): Promise<RenewOutcome>;
 }
 
 /** Where a credential's display email is recorded. A file the harness writes, or its Codex store. */
@@ -852,11 +854,11 @@ export class FleetCredentialsService {
    * lock as Check now, and nothing else (no usage read). The closed word it came to; a login that cannot be renewed this way
    * is `unavailable`, and nothing here throws for it.
    */
-  async renewAhead(id: string): Promise<RenewOutcome> {
-    const { entries } = await this.deps.catalog.entries();
+  async renewAhead(id: string, signal?: AbortSignal): Promise<RenewOutcome> {
+    const { entries } = await refreshStep(signal, () => this.deps.catalog.entries());
     const entry = entries.find(candidate => candidate.id === id);
     if (entry === undefined || !checkAct(entry).available) return 'unavailable';
-    return await this.deps.status.renewCodex(subjectOf(entry)).finally(() => this.#forgetLists());
+    return await this.deps.status.renewCodex(subjectOf(entry), signal).finally(() => this.#forgetLists());
   }
 
   /**

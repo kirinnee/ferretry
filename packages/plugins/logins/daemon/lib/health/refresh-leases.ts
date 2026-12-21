@@ -14,8 +14,8 @@ import type { Clock } from '@ferretry/kernel/contract';
 
 /**
  * How long a start waits for a refresh that is already running on its login. Strictly longer than the whole refresh bound:
- * the lease is taken before the pre-spawn work (catalog read, status flight, file read), and the child itself is killed 30 s
- * after the spawn (`token-refresh.ts` `TIMEOUT_MS`), so 30 s was not enough to outlast it. READ, not measured.
+ * a renew-now floor save gets 5 s, then the entire refresh (catalog, status flight, store work and child) gets 30 s via the
+ * health Clock. The lease still waits for a started child's confirmed exit before releasing. READ, not measured.
  */
 export const LAUNCH_WAIT_MS = 40_000;
 
@@ -32,6 +32,12 @@ export class LaunchWaitTimeout extends Error {
 export class RefreshLeases {
   readonly #refreshing = new Map<string, Promise<void>>();
   readonly #launches = new Map<string, number>();
+  readonly #launchVersion = new Map<string, number>();
+
+  /** Monotonic launch admission count: detects even a launch that completed during a roster read. */
+  launchVersion(login: string): number {
+    return this.#launchVersion.get(login) ?? 0;
+  }
 
   constructor(private readonly clock: Pick<Clock, 'after'>) {}
 
@@ -70,6 +76,7 @@ export class RefreshLeases {
    * beside a live renewal would spend the same single-use refresh token twice.
    */
   async holdLaunch(login: string, timeoutMs: number = LAUNCH_WAIT_MS): Promise<() => void> {
+    this.#launchVersion.set(login, this.launchVersion(login) + 1);
     const running = this.#refreshing.get(login);
     if (running !== undefined) {
       let cancel: () => void = () => undefined;

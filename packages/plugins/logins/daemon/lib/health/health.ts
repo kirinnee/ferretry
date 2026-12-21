@@ -91,9 +91,10 @@ export interface LoginHealthPorts {
   find(id: string): Promise<(HealthLogin & { readonly owned: boolean }) | undefined>;
   /**
    * Runs the harness's own renewal for the login to its end (callers never await it inside the job) and says what it came to,
-   * as one closed word. No token, no output crosses this port.
+   * as one closed word. No token, no output crosses this port. Abort prevents a late spawn, and a started child must be
+   * confirmed stopped before this resolves.
    */
-  refresh(id: string): Promise<RenewOutcome>;
+  refresh(id: string, signal: AbortSignal): Promise<RenewOutcome>;
   /** Ferrets' marks. Absent where Ferrets is not there or cannot do it. They may throw: that is counted, never fatal. */
   readonly marks?: {
     ended?(loginId: string, signIn: number, reason: string): Promise<void>;
@@ -110,7 +111,7 @@ export interface LoginHealthPorts {
 
 export interface LoginHealthOptions {
   readonly clock: Pick<Clock, 'nowMs' | 'after'>;
-  readonly leases: Pick<RefreshLeases, 'tryHoldRefresh' | 'launching'>;
+  readonly leases: Pick<RefreshLeases, 'tryHoldRefresh' | 'launching' | 'launchVersion'>;
   /** The groups after the agent logins, in order (none today: tools and MCP servers are later pieces). */
   readonly groups?: readonly RenewalGroup[];
   /**
@@ -152,8 +153,6 @@ export class LoginHealth {
     string,
     { readonly expiresAt: number; readonly seenAt: number; readonly exact: boolean }
   >();
-  /** When the renew-now door last skipped the due time and back-off for each login: the floor is measured from it. */
-  readonly #renewNowAt = new Map<string, number>();
   /** The held document was PRESENT but could not be read: it is never written over (the first warning is the only one). */
   #unreadable = false;
 
@@ -325,6 +324,8 @@ export class LoginHealth {
     const step = signedInStep(this.#held?.[id]);
     await this.#apply(id, step.entry, step.changed, step.effect);
     this.#lastRead.delete(id);
+    this.#record(id, { failures: 0 });
+    this.#tokens.delete(id);
   }
 
   /**
@@ -353,6 +354,7 @@ export class LoginHealth {
     const prev = this.#held?.[login.id];
     const step = observe(prev, reading?.observation ?? { kind: 'unknown' }, this.options.clock.nowMs());
     await this.#apply(login.id, step.entry, step.changed, step.effect);
+    if (reading?.observation.kind === 'alive') this.#schedule(login, reading, this.options.clock.nowMs());
     if (!mayRefresh || reading === undefined || reading.observation.kind !== 'alive')
       return { started: false, reading };
     return { started: await this.#renewAhead(login, reading, generation), reading };
@@ -366,7 +368,8 @@ export class LoginHealth {
 
   async #apply(id: string, entry: LoginHealthEntry, changed: boolean, effect: Effect | undefined): Promise<void> {
     if (this.#held === undefined) return;
-    this.#held[id] = entry;
+    const renewNowAt = this.#held[id]?.renewNowAt;
+    this.#held[id] = { ...entry, ...(renewNowAt === undefined ? {} : { renewNowAt }) };
     if (changed) {
       this.#persist();
       this.ports.changed(id);
@@ -414,14 +417,18 @@ export class LoginHealth {
     }
   }
 
-  #persist(): void {
-    if (this.#unreadable) return;
+  #persist(): Promise<boolean> {
+    if (this.#unreadable) return Promise.resolve(false);
     const snapshot = { ...this.#held };
-    this.#saving = this.#saving
+    const saved = this.#saving
       .then(() => this.ports.store.save(snapshot))
+      .then(() => true)
       .catch(() => {
         this.ports.warn('the login health state could not be saved');
+        return false;
       });
+    this.#saving = saved.then(() => undefined);
+    return saved;
   }
 
   /** Resolves once every save started so far has finished (tests, and a clean stop). */
@@ -463,7 +470,11 @@ export class LoginHealth {
     });
     const known = this.#renewals.get(login.id) ?? { failures: 0 };
     // A new expiry (signed back in) retires the `needs_you` said for the old one: the next due time says it afresh.
-    const stale = known.forExpiry !== undefined && known.forExpiry !== reading.expiresAt;
+    const stale =
+      known.last?.result === 'needs_you' &&
+      reading.expiresAt !== undefined &&
+      known.forExpiry !== reading.expiresAt &&
+      (known.forExpiry !== undefined || reading.expiresAt > now);
     const held: RenewalRecord = stale ? { ...known, last: undefined, forExpiry: undefined } : known;
     const nextAt = dueAt === undefined ? undefined : Math.max(dueAt, held.notBefore ?? 0);
     this.#record(login.id, { ...held, ...(nextAt === undefined ? { nextAt: undefined } : { nextAt }) });
@@ -523,7 +534,18 @@ export class LoginHealth {
    * and reads it once more for its new expiry. The loop starts it and returns; the renew-now door awaits it. Never throws.
    */
   async #refreshToEnd(login: HealthLogin, reading: HealthReading, release: () => void): Promise<RenewOutcome> {
-    const outcome = await this.ports.refresh(login.id).catch((): RenewOutcome => 'unavailable');
+    // This deadline includes the catalog, status flight, store reads/writes and child. Cancellation is cooperative:
+    // the port returns only after a late spawn is prevented or an existing child is confirmed stopped.
+    const controller = new AbortController();
+    const cancel = this.options.clock.after(milliseconds(30_000), () => controller.abort());
+    let outcome: RenewOutcome;
+    try {
+      outcome = await this.ports.refresh(login.id, controller.signal);
+    } catch {
+      outcome = 'unavailable';
+    } finally {
+      cancel();
+    }
     try {
       try {
         // Record the result and the back-off FIRST, then let the login go: no await between the two.
@@ -604,21 +626,36 @@ export class LoginHealth {
     out: { release?: () => void },
   ): Promise<RenewNowAnswer | undefined> {
     const refused = (why: RenewNowWhy): RenewNowAnswer => ({ outcome: 'refused', why });
-    const last = this.#renewNowAt.get(login.id);
+    const last = this.#held?.[login.id]?.renewNowAt;
     if (last !== undefined && this.options.clock.nowMs() - last < RENEW_NOW_FLOOR_MS) return refused('floor');
     if (this.#blocked(login.id, generation, true)) return refused('busy');
+    const launchVersion = this.options.leases.launchVersion(login.id);
     const asked = await this.#within(() => this.ports.liveFerrets(login.id, reporter), PORT_DEADLINE_MS).catch(
       () => undefined,
     );
     if (asked === undefined || asked.timedOut || asked.value !== 0) return refused('others_live');
     // Re-check after the await: another login's start may have taken the cap, or a start may have begun on this one.
-    if (this.#blocked(login.id, generation, true)) return refused('busy');
+    if (this.#blocked(login.id, generation, true) || this.options.leases.launchVersion(login.id) !== launchVersion)
+      return refused('busy');
     const release = this.options.leases.tryHoldRefresh(login.id);
     if (release === undefined) return refused('busy');
     this.#refreshing.add(login.id);
-    this.#renewNowAt.set(login.id, this.options.clock.nowMs());
-    out.release = release;
-    return undefined;
+    try {
+      const held = this.#held;
+      const entry = held?.[login.id];
+      if (held === undefined || entry === undefined) return refused('busy');
+      held[login.id] = { ...entry, renewNowAt: this.options.clock.nowMs() };
+      // Never spend a floor skip that a restart could forget. A slow or failed save refuses without spawning.
+      const saved = await this.#within(() => this.#persist(), PORT_DEADLINE_MS);
+      if (saved.timedOut || !saved.value) return refused('busy');
+      out.release = release;
+      return undefined;
+    } finally {
+      if (out.release !== release) {
+        this.#refreshing.delete(login.id);
+        release();
+      }
+    }
   }
 
   /** The renew-now door's refresh, awaited: what it came to, in the door's closed words. */

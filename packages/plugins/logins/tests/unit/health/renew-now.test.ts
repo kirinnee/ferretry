@@ -486,3 +486,103 @@ describe('renewNow: no token anywhere', () => {
     should(h.warns.length).be.above(0);
   });
 });
+
+describe('renewNow review regressions', () => {
+  it('refuses a launch that begins and ends while the roster is being read', async () => {
+    const h = build(CX, {
+      override: {
+        liveFerrets: async () => {
+          const done = await h.leases.holdLaunch('cx');
+          done();
+          return 0;
+        },
+      },
+    });
+    h.readings.set('cx', h.codex(DAY, 7 * DAY));
+    let result: unknown;
+    const answer = h.health.renewNow('cx', 'f1').then(value => {
+      result = value;
+    });
+    await tick();
+    should(result).eql({ outcome: 'refused', why: 'busy' });
+    should(h.refreshes).eql([]);
+    await answer;
+  });
+
+  it('keeps the ten-minute floor across daemon restarts, sign-in and removal', async () => {
+    let saved = {};
+    const store = {
+      load: async () => saved,
+      save: async (next: typeof saved) => {
+        saved = structuredClone(next);
+      },
+    };
+    const h = build(CX, { refresh: async () => 'unchanged', override: { store } });
+    h.readings.set('cx', h.codex(DAY, 7 * DAY));
+    should(await h.health.renewNow('cx', 'f1')).eql({ outcome: 'no_change' });
+    await h.health.onSignedIn('cx');
+    await h.health.onRemoved('cx');
+    await h.health.settled();
+    const rebooted = build(CX, { refresh: async () => 'unchanged', override: { store } });
+    rebooted.readings.set('cx', rebooted.codex(DAY, 7 * DAY));
+    should(await rebooted.health.renewNow('cx', 'f1')).eql({ outcome: 'refused', why: 'floor' });
+    await rebooted.clock.advance(RENEW_NOW_FLOOR_MS);
+    should(await rebooted.health.renewNow('cx', 'f1')).eql({ outcome: 'no_change' });
+  });
+
+  it('clears unknown-expiry needs_you on confirmed sign-in', async () => {
+    const h = build(CL);
+    h.readings.set('cl', { observation: { kind: 'alive' } });
+    await h.health.renewNow('cl', 'f1');
+    await h.health.onSignedIn('cl');
+    should(h.health.peek('cl')?.renewal?.last).be.undefined();
+  });
+
+  it('clears unknown-expiry needs_you when a healthy expiry is read', async () => {
+    const h = build(CL);
+    h.readings.set('cl', { observation: { kind: 'alive' } });
+    await h.health.renewNow('cl', 'f1');
+    h.readings.set('cl', { observation: { kind: 'alive' }, expiresAt: h.clock.nowMs() + DAY });
+    await h.pass();
+    should(h.health.peek('cl')?.renewal?.last).be.undefined();
+  });
+
+  it('also clears unknown-expiry needs_you on a healthy hint read', async () => {
+    const h = build(CL);
+    h.readings.set('cl', { observation: { kind: 'alive' } });
+    await h.health.renewNow('cl', 'f1');
+    await h.clock.advance(MIN);
+    h.readings.set('cl', { observation: { kind: 'alive' }, expiresAt: h.clock.nowMs() + DAY });
+    h.health.hint('cl');
+    await tick();
+    should(h.health.peek('cl')?.renewal?.last).be.undefined();
+  });
+});
+
+describe('renew-now floor persistence failures', () => {
+  for (const failure of ['load', 'save', 'stall'] as const)
+    it(`fails closed and releases both holds on ${failure}`, async () => {
+      const h = build(CX, {
+        override: {
+          store: {
+            load: async () => {
+              if (failure === 'load') throw new Error('unreadable');
+              return {};
+            },
+            save: async () => {
+              if (failure === 'save') throw new Error('disk');
+              if (failure === 'stall') await new Promise(() => undefined);
+            },
+          },
+        },
+      });
+      h.readings.set('cx', h.codex(DAY, 7 * DAY));
+      const answer = h.health.renewNow('cx', 'f1');
+      await tick();
+      if (failure === 'stall') await h.clock.advance(PORT_DEADLINE_MS);
+      should(await answer).eql({ outcome: 'refused', why: 'busy' });
+      should(h.refreshes).eql([]);
+      should(h.leases.refreshing('cx')).be.false();
+      should(h.health.refreshing.size).equal(0);
+    });
+});
