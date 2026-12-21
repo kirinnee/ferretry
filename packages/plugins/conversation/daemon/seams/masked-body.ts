@@ -51,3 +51,7 @@ export function maskedBody(
       return { ...response, body: JSON.stringify(await masked(JSON.parse(response.body), pacedMask(scope), verbatim)) };
     });
 }
+
+/** Every string of `value` masked (bytes and digests left as they are), for a handler that must mask BEFORE it measures or cuts. */
+export const maskedValue = (value: unknown, text: (s: string) => Promise<string>): Promise<unknown> =>
+  masked(value, text, VERBATIM);

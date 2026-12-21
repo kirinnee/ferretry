@@ -1,20 +1,30 @@
 /**
  * SCROLL BACK, the two read-only routes: the rows before a place, and one whole record. They read the Tail's log through
- * Ferrets' port and answer in the chat's own rows. Pure over what is injected, so the composition's guard and read-time mask
- * (every `guard: 'secrets'` route is served inside one `Redaction.read` and masked then: a secret added AFTER a row was
- * stored is masked too) wrap them as they wrap every other conversation read.
+ * Ferrets' port and answer in the chat's own rows. Pure over what is injected. Each read runs inside ONE `Redaction.read` and masks
+ * the stored words ITSELF, before it clips and counts them (a secret added AFTER a row was stored is masked too); the answer is
+ * therefore not masked again by the composition (the feature names these routes in `scrubsItsOwnBody`).
  *
  * The ferret must exist BEFORE the host is asked (an unknown or removed one is a 404 and no call is made); who may read it is
  * the route's own descriptor (`fleet.use`, any caller kind), asked by the kernel before the handler runs.
  */
-import { ApiError, decodeParameter, jsonResponse, queryValue, type RouteHandler } from '@ferretry/kernel/contract';
+import {
+  ApiError,
+  decodeParameter,
+  jsonResponse,
+  queryValue,
+  type Redaction,
+  type RouteHandler,
+} from '@ferretry/kernel/contract';
 import type { TailOlderWhy } from '@ferretry/core-ferrets/contract';
-import { afterOf, aroundOf, olderOf, type OlderDeps, wholeOf } from './older.ts';
+import { pacedMask } from '../../seams/paced-mask.ts';
+import { afterOf, aroundOf, olderOf, type OlderDeps, type StoredMasks, wholeOf } from './older.ts';
 
 type Call = Parameters<RouteHandler>[0];
 
 export interface OlderRoutesDeps {
   readonly reads: OlderDeps;
+  /** The secret mask: every answer is built inside one read of it, and a mask that cannot open fails the route closed. */
+  readonly redaction: Pick<Redaction, 'read'>;
   /** Whether a ferret exists, asked before any read of its log. */
   readonly exists: (ferret: string) => Promise<boolean>;
 }
@@ -65,7 +75,7 @@ function idQuery(call: Call, name: string): string | undefined {
   return id;
 }
 
-export function olderRoutes({ reads, exists }: OlderRoutesDeps): {
+export function olderRoutes({ reads, redaction, exists }: OlderRoutesDeps): {
   readonly rows: RouteHandler;
   readonly row: RouteHandler;
   readonly around: RouteHandler;
@@ -77,6 +87,14 @@ export function olderRoutes({ reads, exists }: OlderRoutesDeps): {
     if (!(await exists(decoded).catch(() => false))) throw new ApiError(404, `no ferret ${decoded}`, 'not-found');
     return decoded;
   };
+  /** Runs `work` inside one read of the redaction, with the mask of that read. */
+  const masking = <T>(work: (masks: StoredMasks) => Promise<T>): Promise<T> =>
+    redaction.read(async scope =>
+      work({
+        text: pacedMask(scope),
+        ...(scope.heldBack === undefined ? {} : { heldBack: (text: string) => scope.heldBack?.(text) ?? text.length }),
+      }),
+    );
   const failed = (answer: { readonly why: keyof typeof STATUS; readonly sentence: string }): ApiError =>
     new ApiError(STATUS[answer.why], answer.sentence, answer.why);
   return {
@@ -96,19 +114,25 @@ export function olderRoutes({ reads, exists }: OlderRoutesDeps): {
       const ferret = await known(call);
       // Reading DOWN (`after`, `afterId`) is the mirror image of reading up: the same log and budget, the far side cut.
       if (down !== undefined || afterId !== undefined) {
-        const read = await afterOf(reads, ferret, {
-          max,
-          ...(down === undefined ? {} : { after: down }),
-          ...(afterId === undefined ? {} : { afterId }),
-        });
+        const read = await masking(masks =>
+          afterOf(
+            reads,
+            ferret,
+            { max, ...(down === undefined ? {} : { after: down }), ...(afterId === undefined ? {} : { afterId }) },
+            masks,
+          ),
+        );
         if (!read.ok) throw failed(read);
         return jsonResponse(read.value);
       }
-      const answer = await olderOf(reads, ferret, {
-        max,
-        ...(up === undefined ? {} : { before: up }),
-        ...(beforeId === undefined ? {} : { beforeId }),
-      });
+      const answer = await masking(masks =>
+        olderOf(
+          reads,
+          ferret,
+          { max, ...(up === undefined ? {} : { before: up }), ...(beforeId === undefined ? {} : { beforeId }) },
+          masks,
+        ),
+      );
       if (!answer.ok) throw failed(answer);
       return jsonResponse(answer.value);
     },
@@ -122,7 +146,7 @@ export function olderRoutes({ reads, exists }: OlderRoutesDeps): {
       const before = wholeQuery(call, 'before', 1, MAX_AROUND, 10);
       const after = wholeQuery(call, 'after', 0, MAX_AROUND, 10);
       const ferret = await known(call);
-      const answer = await aroundOf(reads, ferret, { identity, offset, before, after });
+      const answer = await masking(masks => aroundOf(reads, ferret, { identity, offset, before, after }, masks));
       if (!answer.ok) throw failed(answer);
       return jsonResponse(answer.value);
     },
@@ -131,7 +155,7 @@ export function olderRoutes({ reads, exists }: OlderRoutesDeps): {
       const recordId = decodeParameter(call.params.get('recordId') ?? '');
       if (recordId === undefined || recordId === '' || recordId.length > MAX_ID)
         throw new ApiError(400, 'the record id in the path is not usable', 'invalid_record_id');
-      const answer = await wholeOf(reads, ferret, recordId);
+      const answer = await masking(masks => wholeOf(reads, ferret, recordId, masks));
       if (!answer.ok) throw failed(answer);
       return jsonResponse(answer.value);
     },
