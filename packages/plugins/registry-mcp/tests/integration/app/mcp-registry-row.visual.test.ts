@@ -56,8 +56,8 @@ afterAll(async () => {
 
 const ROUNDING = { default: 'studio', highest: 'neumorphism' } as const;
 const SIZES = [
-  { name: '390', width: 390, height: 360, scale: 2 },
-  { name: '1280', width: 1_280, height: 360, scale: 1 },
+  { name: '390', width: 390, height: 640, scale: 2 },
+  { name: '1280', width: 1_280, height: 520, scale: 1 },
 ] as const;
 const CASES = ['off', 'reading', 'on', 'failed'] as const;
 
@@ -97,6 +97,13 @@ describe('the MCP Registry row', () => {
               const action = tab.locator(kind === 'off' ? '[data-add-list-add]' : '[data-add-list-remove]');
               const box = await action.boundingBox();
               expect(box?.height ?? 0).toBeGreaterThanOrEqual(width < 600 ? 32 : 24);
+              if (kind === 'off') {
+                // The will-install list and the Add button are both on screen, whole, before the person says yes.
+                const line = await tab.locator('[data-will-install-line]').boundingBox();
+                expect(await tab.locator('[data-will-install]').count()).toBe(1);
+                expect(line !== null && line.y + line.height <= height).toBe(true);
+                expect(box !== null && box.y + box.height <= height).toBe(true);
+              } else expect(await tab.locator('[data-will-install]').count()).toBe(0);
             } finally {
               await context.close();
             }

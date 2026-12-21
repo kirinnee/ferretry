@@ -402,24 +402,37 @@ what gets written can never disagree:
 
 Computed by this machine's daemon at preview, from pure functions in `contract/wire/safety-signals.ts`. No network.
 
-- **Age.** The preview carries `publishedAt` when the source says so: a registry's signed version line, a public list
-  or site's own date (the official MCP registry's `publishedAt`), a link's `issuedAt`. A GitHub folder or a bare
-  SKILL.md address has **no trustworthy date** (a committer date is whatever the committer wrote, and a header is the
-  host's word), so it shows none and never waits. Under 3 days old (`NEW_PUBLIC_ITEM_WAIT_DAYS`, one constant) the age
-  line is yellow and a `brand-new` warning is added.
-- **The wait.** Only a **public** item (a public list or site) under 3 days old waits: the preview carries
-  `waitsUntil`, the install button says when it opens, and **Download now** applies with `installBeforeWait: true`
-  and the same confirm and passkey as any install. An apply without it, before that time, is refused
-  `registry_waiting` (409), nothing is installed, and the held review stays.
+- **Age.** The preview carries `publishedAt` only when a source the machine trusts to date its own entries says so:
+  the **official MCP Registry's own `publishedAt`** (the compiled-in list), a joined registry's signed version line,
+  a link's `issuedAt`. **Nothing else dates an item.** A marketplace site (including one Ferretry's own site maker
+  wrote, which has no dates), a signed export reached through the public door, a GitHub folder and a bare SKILL.md
+  address have no trustworthy date (a site, a signer, a committer or a host says whatever it likes), so the age reads
+  **"Age unknown"** and a missing date is **never** treated as old. Under 3 days old (`NEW_PUBLIC_ITEM_WAIT_DAYS`, one
+  constant) the age line is yellow and a `brand-new` warning is added.
+- **The wait.** The **intake door** decides, not the signature: an item reached through the public door as a public
+  list, a marketplace site or a signed public export waits when it is under 3 days old **or its age is unknown** (an
+  unknown age is treated as just published). The preview carries `waitsUntil`, the install button says when it
+  opens, and **Download now** applies with `installBeforeWait: true` and the same confirm and passkey as any install.
+  An apply without it, before that time, is refused `registry_waiting` (409), nothing is installed, and the held review
+  stays. Joined registries and private download links never wait. A direct one-item address (a GitHub folder, a bare
+  SKILL.md) shows "Age unknown" and stays outside the wait (the brief scopes the hold to lists and sites).
 - **Look-alike names.** `looks-like-another`: "Looks like ‹name›, which you already have." for a near miss of
-  something of the same kind this daemon's install records hold; the same name from a different publisher; or a near
-  miss of a well-known name ("Looks like ‹name›, a well-known name."). A near miss is a different separator or case,
-  a digit or symbol for a letter, a swapped, doubled or dropped letter, or 1 edit from 4 letters / 2 edits from 7.
-  At most 3 flags. A skill or server put on disk by hand is not in the install records and is not compared.
-- **The will-install list.** Adding a marketplace site first reads its first page once (`POST /v1/registry-sites/offers`,
-  nothing kept) and shows each server and the line "This lists what it installs, not what it does." A source that
-  opens as several items lists each with its kind and the same line. Joining a registry by a share link has no list:
-  its items cannot be read until its publisher has admitted you.
+  anything of the same kind this machine has: this daemon's install records AND the whole inventory (every skill and
+  MCP setup the Skills and MCP inventories declare, from any path); the same name from a different publisher (a public
+  origin is identified by the list or site it came through, so the official registry and a custom site are two
+  publishers even for one namespace); or a near miss of a well-known name ("Looks like ‹name›, a well-known name.").
+  A near miss is a different separator or case, a digit or symbol for a letter, a swapped, doubled or dropped letter,
+  or 1 edit from 4 letters / 2 edits from 7. A name that only adds or drops a common ending (`postgres` /
+  `postgresql`, `-mcp`, `-server`) is not a near miss. At most 3 flags.
+- **Tells a ferret to run things.** The scan covers every skill file, including the skills carried inside a tool
+  bundle (read in the bundle preview), and counts `fy` among the commands. A negated mention ("never use curl") is not
+  an ask.
+- **The will-install list.** Shown wherever a list is added: the built-in MCP Registry's row (its kind and the line,
+  before Add), a marketplace site (its first page read once through `POST /v1/registry-sites/offers`, nothing kept,
+  labelled "A first look at what this site lists today; it can change." because adding reads the site again), a source
+  that opens as one or several items (each with its kind), and a registry joined by a share link: its catalog is
+  private before admission, so the join page says "The list appears after you join" and the list follows right after
+  admission, from the publisher's verified manifest. Every list ends with "This lists what it installs, not what it does."
 
 ## The publisher side
 
