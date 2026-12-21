@@ -31,17 +31,11 @@ const card = (id = 'F1', owner = 'a'): TaskView =>
 function boardWorld() {
   let cards = [card()];
   let target: TaskView | undefined = { ...card('F2', 'b'), dependsOn: [], blockedBy: [] };
-  let pages = 0;
   const board = {
-    cardsPage: async () => {
-      pages++;
-      return { cards, nextCursor: null };
-    },
-    card: async () => target,
+    cardWaits: async () => (target === undefined ? [] : cards.map(card => ({ card, target }))),
   } as unknown as BoardApi;
   return {
     board,
-    pages: () => pages,
     set: (next: TaskView[]) => {
       cards = next;
     },
@@ -51,22 +45,18 @@ function boardWorld() {
   };
 }
 
-describe('board wait reader through its existing port', () => {
-  it('reads all pages and follows the board-derived blockedBy, preserving the wait instant', async () => {
+describe('board wait reader through its snapshot port', () => {
+  it('follows the board-derived blockedBy, preserving the wait instant and snapshot targets', async () => {
     const w = boardWorld();
-    w.board.cardsPage = async query =>
-      query.cursor === undefined ? { cards: [], nextCursor: 'second' } : { cards: [card()], nextCursor: null };
     const found = await readWaitList(w.board, fleet);
     expect(found!.waits).toHaveLength(1);
     expect(found!.waits[0]).toMatchObject({ from: 'a', to: 'b', card: 'F1', on: 'F2', since: Date.parse(SINCE) });
     expect(found!.fleet).toBe(fleet);
   });
-  it('refuses an unavailable board or broken pagination', async () => {
+  it('refuses an unavailable or unreadable board', async () => {
     expect(await readWaitList(undefined, fleet)).toBeUndefined();
     const w = boardWorld();
-    w.board.cardsPage = async () => ({ cards: [], nextCursor: 'again' });
-    expect(await readWaitList(w.board, fleet)).toBeUndefined();
-    w.board.cardsPage = async () => {
+    w.board.cardWaits = async () => {
       throw new Error('unreadable');
     };
     await expect(readWaitList(w.board, fleet)).rejects.toThrow('unreadable');
@@ -101,6 +91,7 @@ describe('board wait reader through its existing port', () => {
       undefined,
       card('F2', 'a'),
       card('F2', 'owner'),
+      card('F3', 'b'),
       { ...card('F2', 'b'), machineId: 'remote' },
     ]) {
       w.target(target);
@@ -119,7 +110,7 @@ describe('board wait reader through its existing port', () => {
     ]);
     expect((await readWaitList(w.board, fleet))!.waits).toHaveLength(1);
     expect((await readWaitList(w.board, []))!.waits).toEqual([]);
-    w.board.card = async () => {
+    w.board.cardWaits = async () => {
       throw new Error('target unreadable');
     };
     await expect(readWaitList(w.board, fleet)).rejects.toThrow('target unreadable');
@@ -200,7 +191,10 @@ describe('wait list in the armed Warden', () => {
       blockedBy: [{ id: 'F4' }],
     } as TaskView;
     w.set([first, second]);
-    w.board.card = async id => (id === 'F2' ? card('F2', 'b') : card('F4', 'a'));
+    w.board.cardWaits = async () => [
+      { card: first, target: card('F2', 'b') },
+      { card: second, target: card('F4', 'a') },
+    ];
     await w.tick();
     w.restart();
     await w.tick();
@@ -237,14 +231,13 @@ describe('wait list in the armed Warden', () => {
     });
     await w.tick();
     Object.assign(w.k.kernel, { loop: undefined });
-    const page = w.board.cardsPage;
-    w.board.cardsPage = async () => {
+    const read = w.board.cardWaits;
+    w.board.cardWaits = async () => {
       throw new Error('board unavailable');
     };
     await w.tick();
-    w.board.cardsPage = page;
-    const get = w.ferrets.get.bind(w.ferrets);
-    w.ferrets.get = async id => (id === 'b' ? undefined : await get(id));
+    w.board.cardWaits = read;
+    w.ferrets.setState(ferretId('b'), 'stopped');
     await w.tick();
     expect(await w.sent('b')).toEqual([]);
     expect(await w.sent('top')).toEqual([]);

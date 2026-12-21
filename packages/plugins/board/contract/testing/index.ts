@@ -61,6 +61,8 @@ export function fakeBoard(): BoardApi {
       cards: [...tasks.values()].map(view).filter(each => each.activity === 'orphaned'),
       laneSets: [],
     }),
+    // The fake derives no blockedBy edges.
+    cardWaits: async () => [],
     focusOf: async ferret => {
       const id = focus.get(ferret);
       const task = id === undefined ? undefined : tasks.get(id);

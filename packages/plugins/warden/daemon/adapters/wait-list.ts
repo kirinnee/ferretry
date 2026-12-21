@@ -1,5 +1,4 @@
-import type { BoardApi, TaskView } from '@ferretry/plugin-board/contract';
-import { BoardQuerySchema, MAX_BOARD_PAGE } from '@ferretry/plugin-board/contract';
+import type { BoardApi } from '@ferretry/plugin-board/contract';
 import { waitLive, type FerretWait } from '../lib/wait-list.ts';
 import type { WardenSessionView } from '../lib/types.ts';
 import type { WaitListSnapshot } from '../lib/wait-list-service.ts';
@@ -30,19 +29,8 @@ export async function readWaitList(
 ): Promise<WaitListSnapshot | undefined> {
   if (board === undefined) return undefined;
   const live = new Set(fleet.filter(waitLive).map(ferret => ferret.config.id));
-  const cards: TaskView[] = [];
-  const seen = new Set<string>();
-  let cursor: string | undefined;
-  do {
-    const page = await board.cardsPage(BoardQuerySchema.parse({ state: 'open', limit: MAX_BOARD_PAGE, cursor }));
-    cards.push(...page.cards);
-    if (page.nextCursor === null) break;
-    if (seen.has(page.nextCursor)) return undefined;
-    seen.add(page.nextCursor);
-    cursor = page.nextCursor;
-  } while (cursor !== undefined);
   const waits: FerretWait[] = [];
-  for (const card of cards) {
+  for (const { card, target } of await board.cardWaits()) {
     if (!live.has(card.owner)) continue;
     for (const dependency of card.dependsOn) {
       const on = dependency.task;
@@ -51,9 +39,8 @@ export async function readWaitList(
         continue;
       if (!card.blockedBy.some(block => block.id === on.id && (block.machineId ?? card.machineId) === card.machineId))
         continue;
-      const target = await board.card(on.id);
       if (
-        target === undefined ||
+        target.id !== on.id ||
         target.machineId !== card.machineId ||
         !live.has(target.owner) ||
         target.owner === card.owner
