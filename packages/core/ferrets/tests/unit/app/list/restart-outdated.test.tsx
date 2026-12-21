@@ -125,7 +125,7 @@ describe('S-0320 Restart outdated (N) in the list ⋯ menu', () => {
         title: `Many ${at}`,
         mode: 'auto',
         state: 'idle',
-        outdated: { sections: ['tools'] },
+        outdated: { reasons: [{ kind: 'model', words: 'model changed to sonnet' }] },
       }),
     );
     const root = await draw(undefined, [], many);
