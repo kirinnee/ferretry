@@ -343,6 +343,14 @@ export default definePlugin({
         naturallyIdempotent:
           'links a forgotten edge back; a repeat finds it no longer forgotten, is refused as stale and changes nothing',
       }),
+      route('GET /v1/accounts/health', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
       route('GET /v1/accounts/look-alike', {
         minimum: 'operator',
         caller: 'person',
