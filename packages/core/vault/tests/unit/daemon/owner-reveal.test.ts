@@ -108,7 +108,7 @@ test('the route refuses the host before body, fails closed without authority, an
   expect(reads).toBe(0);
   await expect(route(c)).rejects.toThrow('unavailable');
   const subject = 'rv_000000000000000000000001' as OwnerValueSubject;
-  const values = { stage: () => subject } as unknown as OwnerValues;
+  const values = { stage: () => subject, record: async () => {} } as unknown as OwnerValues;
   const refused = await secretRevealRoute({ ownerValues: values } as GateApi, holder)(c);
   expect(refused.status).toBe(403);
   expect(JSON.parse(refused.body).demand).toMatchObject({ capability: 'secrets', act: 'reveal-value', subject });

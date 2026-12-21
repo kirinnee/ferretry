@@ -39,7 +39,10 @@ export const secretRevealRoute = (gate: GateApi, holder: SecretOwnerReveal) => a
   };
   try {
     const refused = await claimOwnerValue(call, values, device, target, 'secrets');
-    if (refused !== undefined) return refused;
+    if (refused !== undefined) {
+      await values.record(device, target, 'refused');
+      return refused;
+    }
     const value = await holder.reveal(name, scope);
     await values.record(device, target, 'succeeded');
     const response = jsonResponse({ value }, 200, { 'Cache-Control': 'no-store' });

@@ -44,7 +44,11 @@ export function OwnerReveal({ title, reveal }: { readonly title: string; readonl
       if (left === 0) clear();
     };
     const timer = window.setInterval(tick, 200);
-    return () => window.clearInterval(timer);
+    const timeout = window.setTimeout(clear, Math.max(0, deadline.current - Date.now()));
+    return () => {
+      window.clearInterval(timer);
+      window.clearTimeout(timeout);
+    };
   }, [visible, clear]);
   const confirm = async () => {
     const attempt = ++generation.current;
@@ -57,8 +61,13 @@ export function OwnerReveal({ title, reveal }: { readonly title: string; readonl
       deadline.current = Date.now() + 30_000;
       setSeconds(30);
       setVisible(true);
-    } catch {
-      if (generation.current === attempt) setError('Nothing was revealed. Confirm again to retry.');
+    } catch (cause) {
+      if (generation.current === attempt)
+        setError(
+          typeof cause === 'object' && cause !== null && 'code' in cause && cause.code === 'reveal_rate_limited'
+            ? 'Ten values have already been revealed this hour. Try again after an hour.'
+            : 'Nothing was revealed. Confirm again to retry.',
+        );
     } finally {
       if (generation.current === attempt) setBusy(false);
     }
@@ -102,6 +111,10 @@ export function OwnerReveal({ title, reveal }: { readonly title: string; readonl
                   type="button"
                   className="min-h-[44px]"
                   onClick={() => {
+                    if (Date.now() >= deadline.current) {
+                      clear();
+                      return;
+                    }
                     if (box.current !== null)
                       void navigator.clipboard
                         .writeText(box.current.value)

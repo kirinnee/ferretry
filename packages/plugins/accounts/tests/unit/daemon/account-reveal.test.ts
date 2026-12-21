@@ -170,7 +170,10 @@ test('the route requires a subject-bound proof; successful response is no-store,
   expect(response.late?.().status).toBe(200);
   values.revoke('phone');
   expect(response.late?.().status).toBe(403);
-  expect(records).toEqual([['phone', { kind: 'account', account: 'WORK', field: 'password' }, 'succeeded']]);
+  expect(records).toEqual([
+    ['phone', { kind: 'account', account: 'WORK', field: 'password' }, 'refused'],
+    ['phone', { kind: 'account', account: 'WORK', field: 'password' }, 'succeeded'],
+  ]);
   expect(JSON.stringify(records)).not.toContain('private-password');
   await expect(route({ ...proved, params: new Map([['id', '!']]) })).rejects.toThrow('not usable');
   await expect(
