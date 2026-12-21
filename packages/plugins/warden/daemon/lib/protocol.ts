@@ -20,6 +20,7 @@ import {
   WardenGuardConfigSchema,
   WardenJevActsSchema,
   WardenLadderStepSchema,
+  WardenSelfWatchSchema,
   WardenLayerStatusSchema,
   WardenLayersSchema,
   WardenLeaveDurationSchema,
@@ -511,6 +512,7 @@ export const WardenStatusViewSchema = z.object({
   reviveTotals: WardenReviveResultsSchema.optional(),
   ladder: z.array(WardenLadderStepSchema).optional(),
   jevChecks: z.array(WardenJevCheckSchema).optional(),
+  selfWatch: WardenSelfWatchSchema.optional(),
 });
 export type WardenStatusView = z.infer<typeof WardenStatusViewSchema>;
 const WardenRunViewSchema = z.object({

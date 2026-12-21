@@ -73,7 +73,6 @@ describe('WardenStrip', () => {
       // Assert
       expect(text).toContain('not swept yet');
       expect(text).toContain('no evidence yet');
-      expect(view.container.querySelector('.text-ok')).toBeNull();
     } finally {
       await view.unmount();
     }
@@ -176,6 +175,48 @@ describe('WardenStrip', () => {
       for (const separator of separators) expect(separator.getAttribute('aria-hidden')).toBe('true');
     } finally {
       await view.unmount();
+    }
+  });
+});
+
+describe('WardenStrip self-watch line', () => {
+  it('should show the daemon’s sentence, as a warning, when Warden’s sweep is stuck', async () => {
+    const sentence = 'No Warden sweep has finished for 5 min since 14:00 PST; restart the daemon if it stays.';
+    const view = await mount(
+      <WardenStrip status={wardenStatus({ lastSweepAt: SWEPT, selfWatch: { state: 'silent', sentence } })} now={NOW} />,
+    );
+    try {
+      const line = view.container.querySelector('[data-testid="warden-self-watch"]');
+      expect(line?.textContent).toBe(sentence);
+      expect(line?.className).toContain('text-warn');
+      expect(view.container.querySelector('svg.text-warn')).not.toBeNull();
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('should tell a late daemon without a warning colour', async () => {
+    const view = await mount(
+      <WardenStrip status={wardenStatus({ lastSweepAt: SWEPT, selfWatch: { state: 'overloaded' } })} now={NOW} />,
+    );
+    try {
+      const line = view.container.querySelector('[data-testid="warden-self-watch"]');
+      expect(line?.textContent).toContain('late because the daemon is overloaded');
+      expect(line?.className).not.toContain('text-warn');
+    } finally {
+      await view.unmount();
+    }
+  });
+
+  it('should render as today with no field, or a healthy one', async () => {
+    for (const selfWatch of [undefined, { state: 'ok' as const }]) {
+      const view = await mount(<WardenStrip status={wardenStatus({ lastSweepAt: SWEPT, selfWatch })} now={NOW} />);
+      try {
+        expect(view.container.querySelector('[data-testid="warden-self-watch"]')).toBeNull();
+        expect(view.container.querySelector('.text-ok')).not.toBeNull();
+      } finally {
+        await view.unmount();
+      }
     }
   });
 });

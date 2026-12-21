@@ -12,6 +12,7 @@ import { kernelSecretSender } from './adapters/index.ts';
 import { CallBudget, WardenDecisions } from './lib/decisions.ts';
 import { maskedRedactor } from './lib/masked-redactor.ts';
 import { createWardenSubsystem, stopwatch } from './subsystem.ts';
+import { selfWatchFinding } from './lib/self-watch-finding.ts';
 
 /**
  * Warden (§2.3): the sweep that watches ferrets, flags trouble and applies the remedies the owner allowed.
@@ -103,6 +104,10 @@ export default implementDaemon(manifest, {
     });
 
     return {
+      doctor: {
+        // Warden watching its own sweep: nothing before the sweep loop is armed, then one row.
+        'warden-self-watch': async () => selfWatchFinding(await subsystem.selfWatch()),
+      },
       routes: wardenRoutes(subsystem, ferrets, subsystem.dialogs),
       provides: {
         decisions,

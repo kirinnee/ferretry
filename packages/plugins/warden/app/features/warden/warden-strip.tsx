@@ -24,6 +24,7 @@ import {
   wardenExhaustionLabel,
   wardenNeedsLabel,
   wardenNeedsYouCount,
+  wardenSelfWatchLine,
   wardenTriageLabel,
 } from './warden-status-model.ts';
 
@@ -51,11 +52,12 @@ export function WardenStrip({ status, now = Date.now() }: WardenStripProps) {
   const healthy = reporting && needs === 0;
   const exhaustion = wardenExhaustionLabel(status.failover);
   const accounts = status.failover?.accounts ?? [];
+  const selfWatch = wardenSelfWatchLine(status);
 
   return (
     <div className="mb-4 flex min-w-0 max-w-full flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-border-strong bg-surface-2 px-3 py-2 text-meta">
       <span className="inline-flex items-center gap-1.5 font-medium text-fg-soft">
-        {healthy ? (
+        {healthy && selfWatch?.alarming !== true ? (
           <ShieldCheck size={14} className="text-ok" aria-hidden="true" />
         ) : (
           <ShieldAlert size={14} className="text-warn" aria-hidden="true" />
@@ -107,6 +109,18 @@ export function WardenStrip({ status, now = Date.now() }: WardenStripProps) {
         </>
       )}
       {exhaustion !== undefined && <span className="font-medium text-warn">{exhaustion}</span>}
+      {selfWatch !== undefined && (
+        <span
+          role="status"
+          data-testid="warden-self-watch"
+          className={cn(
+            'min-w-0 max-w-full basis-full break-words',
+            selfWatch.alarming ? 'font-medium text-warn' : 'text-muted',
+          )}
+        >
+          {selfWatch.sentence}
+        </span>
+      )}
     </div>
   );
 }
