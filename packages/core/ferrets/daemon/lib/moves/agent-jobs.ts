@@ -72,18 +72,16 @@ export function blockingAgentJobs(report: InflightReport): readonly AgentJob[] {
 }
 
 /**
- * What the Warden's READ names before it holds a move: the jobs {@link blockingAgentJobs} selects, plus the background
- * jobs the process table positively marked as ones Ferretry is not keeping (`unkeptJob`: a Codex app-server's command,
- * an ordinary program with no tool shell above it). ADVISORY and for NAMING only — nothing selects this list to stop a
- * process, and a job that is not positively identified here is simply not named: the move's own gate still decides.
+ * What the Warden's READ may NAME before it holds a move: ONLY jobs the preflight POSITIVELY marked as background work
+ * Ferretry is not keeping (`unkeptJob`) — a Codex app-server's command, or a Claude tool shell that
+ * `withUnkeptJobs` proved outlived its call (every open call identified and none its own, or no turn running).
+ * `toolShell` alone is NOT evidence: it proves which tool launched a process, not that it outlived the call, so a
+ * foreground or uncertain tool shell (`agentCommand`, or no mark) is left out and reaches the move's own unforced gate,
+ * the final authority. ADVISORY and for NAMING only — nothing selects this list to stop anything.
  */
 export function visibleAgentJobs(report: InflightReport): readonly AgentJob[] {
   return report.processes
-    .filter(
-      entry =>
-        verdictBlocksMove(entry.verdict) &&
-        (entry.toolShell !== undefined || (entry.unkeptJob === true && entry.known === undefined)),
-    )
+    .filter(entry => verdictBlocksMove(entry.verdict) && entry.unkeptJob === true && entry.known === undefined)
     .map(toJob);
 }
 

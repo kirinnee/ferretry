@@ -89,7 +89,7 @@ describe('investigation refusal wording', () => {
     }
   });
 
-  it('should hold, stop nothing and move nothing when the jobs cannot be read, and tell the lead why', async () => {
+  it('should stop nothing and go on to the move when the jobs cannot be read: the read is advisory, nothing is held or told', async () => {
     const { service, recorded } = subject({
       approvals: () => ({
         open: 1,
@@ -111,12 +111,12 @@ describe('investigation refusal wording', () => {
       NOW,
       'A1',
     );
-    should(answer).not.equal('moved');
+    should(answer).equal('moved');
     should(recorded.stoppedFor).eql([]);
-    should(recorded.moves).have.length(0);
-    should(JSON.stringify(recorded.leads)).containEql('the pane could not be read');
-    should((answer as { refused: string }).refused).containEql('Approve it again once that is fixed.');
-    should((answer as { refused: string }).refused).not.containEql('will check again');
+    should(recorded.moves).have.length(1);
+    should(recorded.leads).eql([]);
+    should(recorded.notices).eql([]);
+    should(recorded.journal).containEql('fleet.warden_auto_move_jobs_unread');
   });
 
   it('should distinguish a refused proposal raise from an approved move that failed', async () => {
@@ -551,6 +551,25 @@ describe('WardenAutoMoveService.run', () => {
     should((outcome as { refused: string }).refused).match(
       /its background jobs are still running \(pid 4242 \(bun\)\)/,
     );
+  });
+
+  it('should journal an unreadable job read and carry on to the move: nothing held, nobody told', async () => {
+    // Arrange
+    const { recorded, sweep, approve } = subject({
+      jobs: () => {
+        throw new Error('pane gone');
+      },
+    });
+    await sweep();
+
+    // Act
+    const outcome = await approve();
+
+    // Assert: the advisory read left a diagnostic, and the move's own gate (the move port) was reached.
+    should(recorded.journal).containEql('fleet.warden_auto_move_jobs_unread');
+    should(recorded.moves).have.length(1);
+    should(recorded.stoppedFor).deepEqual([]);
+    should(outcome).not.have.property('refused');
   });
 
   it('should hold for the jobs, naming them and stopping nothing, when force-stop is on but the wiring cannot stop jobs (GAP)', async () => {

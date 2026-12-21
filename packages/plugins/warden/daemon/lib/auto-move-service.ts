@@ -1167,26 +1167,17 @@ export class WardenAutoMoveService {
         await this.tell(subject, subject.id + ' could not be moved', detail);
       return { ...held, failure: cause };
     };
-    let jobs: readonly AgentJob[];
+    // The job read is ADVISORY: it only names jobs it can positively see. When it cannot answer (the port is absent, the read
+    // throws) the diagnostic is kept in the journal and the move goes on to Ferrets' own UNFORCED safety check, which stays the
+    // final authority — no owner notice, no hold, no failure record is made of a read that did not happen.
+    let jobs: readonly AgentJob[] = [];
     try {
       jobs = await this.ports.blockingJobs(subject.id);
     } catch (error) {
-      // Whether it has background jobs is not known: nothing is stopped or moved on a guess, and it is tried again.
-      const reason = `its background jobs could not be read (${failureMessage(error)})`;
-      return await heldCause(
-        'jobs',
-        // An approval stays open and needs a new click; only a scheduled move is looked at again by itself.
-        `Not moved although ${because}: ${reason}. ${approved ? 'Approve it again once that is fixed.' : 'The Warden will check again.'}`,
-        {
-          kind: 'move_rejected',
-          from: subject.agent,
-          to: target.wrapper,
-          because,
-          why: { code: 'jobs_unread', reason: failureMessage(error), ...(approved ? { approved: true as const } : {}) },
-          ...resetFacts(subject, config, nowMs),
-        },
-        false,
-      );
+      this.ports.journal.record('fleet.warden_auto_move_jobs_unread', {
+        sessionId: subject.id,
+        reason: `its background jobs could not be read (${failureMessage(error)}); the move's own check decides`,
+      });
     }
     let stopped: readonly AgentJob[] = [];
     if (jobs.length > 0) {

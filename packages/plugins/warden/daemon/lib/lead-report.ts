@@ -51,7 +51,6 @@ type MoveRejectedWhy =
   | { readonly code: 'cap'; readonly moves: number; readonly max: number }
   /** `approved`: the owner's approval was being carried out (it stays open and needs a new click), not a scheduled move. */
   | { readonly code: 'jobs'; readonly jobs: string; readonly approved?: true }
-  | { readonly code: 'jobs_unread'; readonly reason: string; readonly approved?: true }
   | { readonly code: 'survivors'; readonly jobs: string }
   | { readonly code: 'refused'; readonly reason: string; readonly approved?: true }
   | { readonly code: 'proposal_refused'; readonly reason: string };
@@ -337,10 +336,6 @@ const moveRejectedWhy = (cause: Extract<LeadCause, { kind: 'move_rejected' }>): 
       return why.approved === true
         ? `Its background jobs are still running (${why.jobs}). The Warden does not stop a ferret's background jobs yet, so approving it did not move it: the owner must approve again once they have ended.`
         : `Its background jobs are still running (${why.jobs}). The Warden does not stop a ferret's background jobs yet, so it left it where it is and will check again.`;
-    case 'jobs_unread':
-      return why.approved === true
-        ? `Its background jobs could not be read (${why.reason}), so approving it did not move it: the owner must approve again once that is fixed.`
-        : `Its background jobs could not be read (${why.reason}), so the Warden did not move it and will check again.`;
     case 'survivors':
       return `These background jobs were still running after the Warden stopped them: ${why.jobs}.`;
     case 'proposal_refused':

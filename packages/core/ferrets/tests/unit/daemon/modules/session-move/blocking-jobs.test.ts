@@ -12,8 +12,8 @@ import { sessionMoveNeedsForTest } from './fixture.ts';
  * the move's own gate (the final authority) refuses it, exactly as it does without the Warden.
  */
 
-/** A background job the agent's tool shell left running: a `bash -c` child of the harness CLI. */
-const jobRows: ProcessObservation = {
+/** A tool shell the agent launched (a `bash -c` child of the harness CLI). It proves WHO started it, not that it outlived its call. */
+const toolShellRows: ProcessObservation = {
   kind: 'observed',
   processes: [
     {
@@ -27,8 +27,24 @@ const jobRows: ProcessObservation = {
   ],
 };
 
-function blocking(observation: ProcessObservation) {
-  const view = sessionView('wren', {}, { status: 'rate_limited', turnState: 'your-turn' });
+/** The same shell as a Claude tool shell writing to `tasks/<id>.output`: background only if the preflight proves it outlived its call. */
+const claudeShellRows: ProcessObservation = {
+  kind: 'observed',
+  processes: [
+    {
+      pid: 210,
+      ppid: 100,
+      argv: 'bash -c bun run dev',
+      startedSecondsAgo: 120,
+      verdict: 'unknown',
+      toolShell: 210,
+      claudeTaskId: 'task1',
+    },
+  ],
+};
+
+function blocking(observation: ProcessObservation, state: Readonly<Record<string, unknown>> = {}) {
+  const view = sessionView('wren', {}, { status: 'rate_limited', turnState: 'your-turn', ...state });
   const inventory: ProcessInventoryPort = { collect: async () => observation };
   const needs = sessionMoveNeedsForTest({
     storage: {
@@ -44,9 +60,33 @@ function blocking(observation: ProcessObservation) {
 }
 
 describe('blockingJobs', () => {
-  test('lists the agent’s own job when the pane was read', async () => {
-    const jobs = await blocking(jobRows);
-    expect(jobs.map(job => job.pid)).toEqual([200]);
+  test('does NOT name a bare tool shell: it proves who launched it, not that it outlived its call', async () => {
+    expect(await blocking(toolShellRows)).toEqual([]);
+  });
+
+  test('names a Claude tool shell the preflight proved outlived its call (no turn running, at the prompt)', async () => {
+    const jobs = await blocking(claudeShellRows);
+    expect(jobs.map(job => job.pid)).toEqual([210]);
+  });
+
+  test('names a Claude tool shell when every open call is identified and none is this shell', async () => {
+    const jobs = await blocking(claudeShellRows, { turnState: 'working', status: 'tool_running', openTools: [] });
+    expect(jobs.map(job => job.pid)).toEqual([210]);
+  });
+
+  test('does NOT name a working turn’s tool shell while an open call is unidentified: the gate decides', async () => {
+    // The open call's id is in no transcript tail, so it cannot be ruled in or out: foreground work is not a background job.
+    const jobs = await blocking(claudeShellRows, {
+      turnState: 'working',
+      status: 'tool_running',
+      openTools: ['toolu_unknown'],
+    });
+    expect(jobs).toEqual([]);
+  });
+
+  test('does NOT name a working turn’s tool shell when the session records no open calls at all', async () => {
+    const jobs = await blocking(claudeShellRows, { turnState: 'working', status: 'tool_running' });
+    expect(jobs).toEqual([]);
   });
 
   test('answers empty for a pane PROVED gone: there is nothing to block', async () => {

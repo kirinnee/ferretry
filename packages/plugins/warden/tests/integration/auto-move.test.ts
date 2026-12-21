@@ -549,25 +549,35 @@ describe('the warden moving a ferret whose login hit its limit', () => {
       should('stopBackgroundJobs' in w.ferrets).be.false();
     });
 
-    it('should not stop or move anything when its jobs cannot be read', async () => {
+    it("should reach the move's own gate when the job read is rejected: its decision (here: go) controls the result", async () => {
       const w = worldWithJobs(true);
       w.ferrets.unreadableJobs = new Error('the pane could not be read');
 
       const refusal = await approveFirst(w);
 
-      should(refusal?.message).containEql('its background jobs could not be read');
-      should(refusal?.message).containEql('Approve it again once that is fixed.');
-      should(w.ferrets.moves).eql([]);
+      should(refusal).be.undefined();
+      should(w.ferrets.moves).have.length(1);
     });
 
-    it('should hold a move when Ferrets publishes no job read at all, and stop nothing', async () => {
+    it("should reach the move's own gate when the job read is rejected: its refusal (here: no) controls the result", async () => {
+      const w = worldWithJobs(true);
+      w.ferrets.unreadableJobs = new Error('the pane could not be read');
+      w.ferrets.refusal = 'its safety check refused: a tool call is still running';
+
+      const refusal = await approveFirst(w);
+
+      should(refusal?.message).containEql('a tool call is still running');
+      should(refusal?.message).not.containEql('could not be read');
+    });
+
+    it("should reach the move's own gate when Ferrets publishes no job read at all", async () => {
       const w = worldWithJobs(true);
       (w.ferrets as { backgroundJobs?: unknown }).backgroundJobs = undefined;
 
       const refusal = await approveFirst(w);
 
-      should(refusal?.message).containEql('does not publish the background jobs');
-      should(w.ferrets.moves).eql([]);
+      should(refusal).be.undefined();
+      should(w.ferrets.moves).have.length(1);
     });
 
     it('should move a ferret with no jobs exactly as before', async () => {

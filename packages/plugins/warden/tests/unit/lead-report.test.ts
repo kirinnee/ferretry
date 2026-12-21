@@ -217,21 +217,6 @@ describe('what a lead is told about a move that was refused', () => {
     should(report.why).equal('The Warden did not move it: claude-b cannot take it now.');
   });
 
-  it('should say what a job read that failed did, by path', () => {
-    // Act
-    const scheduled = buildLeadReport(WREN, { ...base, why: { code: 'jobs_unread', reason: 'pane gone' } });
-    const approved = buildLeadReport(WREN, {
-      ...base,
-      why: { code: 'jobs_unread', reason: 'pane gone', approved: true },
-    });
-
-    // Assert
-    should(scheduled.why).equal(
-      'Its background jobs could not be read (pane gone), so the Warden did not move it and will check again.',
-    );
-    should(approved.why).containEql('so approving it did not move it: the owner must approve again once that is fixed');
-  });
-
   it('should identify a proposal-raise refusal without implying approval was given', () => {
     const report = buildLeadReport(WREN, { ...base, why: { code: 'proposal_refused', reason: 'Asks is unavailable' } });
     should(report.why).containEql('could not ask the owner');

@@ -118,9 +118,9 @@ function register({
     facts: async () => await facts.facts(),
     // The full ladderHeld, failing closed. A Browsers port that is undefined means the plugin is off (no page to hold); a read that fails is held.
     ownerHold: async sessionId => await ladderHeld(sessionId),
-    // The agent's own background jobs, from the move's own safety check (a job Ferretry keeps rides the move and is not
-    // listed). A port that is absent or a pane that cannot be read throws: the mover then holds the move, so nothing is
-    // moved or stopped on a guess.
+    // The agent's own background jobs the move's safety check POSITIVELY identifies as background work (a job Ferretry
+    // keeps rides the move and is not listed). ADVISORY: a port that is absent or a read that fails throws, and the mover
+    // then journals it and goes on to the move, whose own unforced gate stays the final authority.
     blockingJobs: async sessionId => {
       if (ferrets.backgroundJobs === undefined) throw new Error('Ferrets does not publish the background jobs');
       return await ferrets.backgroundJobs(sessionId as FerretId);

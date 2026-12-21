@@ -486,7 +486,7 @@ describe('a ferret that cannot be moved: the lead hears why', () => {
     should(approved.told[0]?.cause).containEql({ why: { code: 'jobs', jobs: 'pid 4242 (bun)', approved: true } });
   });
 
-  it('should name an unreadable job read by path: scheduled is checked again, approved needs a new click', async () => {
+  it("should carry on to the move when the job read fails: the move's own gate decides, nobody is told", async () => {
     // Arrange
     const scheduled = rig({ jobsError: new Error('pane gone') });
     const approved = rig({ approved: true, jobsError: new Error('pane gone') });
@@ -495,13 +495,30 @@ describe('a ferret that cannot be moved: the lead hears why', () => {
     const sweep = await scheduled.run([limited()]);
     const answer = await approved.service.approve(approvedProposal, config(), NOW, 'A1');
 
-    // Assert
-    should(sweep.actions[0]?.detail).containEql(
-      'its background jobs could not be read (pane gone). The Warden will check again.',
-    );
-    should(why(scheduled.told[0])).eql({ code: 'jobs_unread', reason: 'pane gone' });
-    should(why(approved.told[0])).eql({ code: 'jobs_unread', reason: 'pane gone', approved: true });
-    should((answer as { refused: string }).refused).containEql('Approve it again once that is fixed.');
+    // Assert: the read was advisory, so both reached ports.move and it went through; no hold, no lead report, no refusal.
+    should(scheduled.agents.get('s1')).equal('claude-b-wrapper');
+    should(approved.agents.get('s1')).equal('claude-b-wrapper');
+    should(scheduled.told).eql([]);
+    should(approved.told).eql([]);
+    should(sweep.actions[0]?.detail ?? '').not.containEql('could not be read');
+    should(answer).not.have.property('refused');
+  });
+
+  it("should let the move's own refusal decide when the job read fails", async () => {
+    // Arrange
+    const r = rig({
+      jobsError: new Error('pane gone'),
+      move: async () => {
+        throw new Error('its safety check refused: a tool call is still running');
+      },
+    });
+
+    // Act
+    await r.run([limited()]);
+
+    // Assert: it was the gate's refusal that was reported, not the unreadable read.
+    should(why(r.told[0])).containEql({ code: 'move_refused' });
+    should(r.agents.get('s1')).equal('claude-a-wrapper');
   });
 
   it('should hear that jobs survived the Warden stopping them', async () => {
