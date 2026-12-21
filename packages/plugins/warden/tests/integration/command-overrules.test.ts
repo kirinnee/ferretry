@@ -4,6 +4,7 @@ import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { RunnerHandle } from '@ferretry/core-ferrets/contract';
 import { commandOverrules } from '../../daemon/adapters/command-overrules.ts';
 import type { CommandOverrules } from '../../daemon/lib/command-overrules.ts';
+import { sendRecordFor } from '../../../../core/mailbox/contract/index.ts';
 import { commandOverruleRoutes } from '../../daemon/adapters/command-overrule-routes.ts';
 import { StateMachineMembers } from '../../daemon/adapters/state-store.ts';
 import { fakeKernel } from '../support/kernel.ts';
@@ -34,7 +35,7 @@ function fixture() {
       sent.push({ ferret, caller, request });
       return { ok: true, value: { ferret, disposition: 'queued' } };
     },
-    sendRecord: async (_ferret, sendId) => mailboxRecord(sendId),
+    sendRecord: async (_ferret, sendId) => sendRecordFor([row(sendId)], [], sendId),
   };
   const ferrets = { handle: async () => 'launch-1' as RunnerHandle };
   const service = commandOverrules(kernel, () => performance.now(), ferrets, conversation);
@@ -195,42 +196,63 @@ test('text the production scrub already marked, and an unscrubbed secret, are bo
   await expect(f.service.allow(leaked)).rejects.toThrow('gone');
 });
 
-/** A record of the Mailbox's own contract (`sendRecord`), by default this send's own, accepted. */
-type MailboxRecord = NonNullable<Awaited<ReturnType<ConversationApi['sendRecord']>>>;
-const mailboxRecord = (sendId: string, over: Partial<MailboxRecord> = {}): MailboxRecord => ({
-  v: 1,
+/**
+ * What the REAL Mailbox view answers for a send id (`sendRecordFor` over its ledger rows and queued messages), by default this
+ * send's own row, accepted: a member of a combined delivery is answered with the turn's row under the id asked about.
+ */
+type Ledger = Parameters<typeof sendRecordFor>[0][number];
+const row = (sendId: string, over: Partial<Ledger> = {}): Ledger => ({
   sendId,
-  acceptedAt: '2026-12-20T00:00:00.000Z' as unknown as MailboxRecord['acceptedAt'],
+  acceptedAt: '2026-12-20T00:00:00.000Z',
   acceptedTurn: 1,
   path: 'channel',
   message: 'note',
-  attachmentIds: [],
   fate: 'accepted',
   ...over,
 });
 
-test("only this send's own accepted, undeleted record is told; anything else is told:false and the allowance still runs", async () => {
-  const cases: readonly [string, (sendId: string) => MailboxRecord | undefined, boolean][] = [
-    ['accepted', sendId => mailboxRecord(sendId), true],
-    ['queued', sendId => mailboxRecord(sendId, { fate: 'queued' }), true],
-    ['delivered', sendId => mailboxRecord(sendId, { fate: 'delivered' }), true],
-    ['withdrawn', sendId => mailboxRecord(sendId, { withdrawn: true }), false],
-    ['timed out', sendId => mailboxRecord(sendId, { fate: 'timed_out' }), false],
-    ['unaccounted', sendId => mailboxRecord(sendId, { fate: 'unaccounted' }), false],
-    ['cancelled', sendId => mailboxRecord(sendId, { fate: 'cancelled' }), false],
+test('what the real Mailbox view answers decides told: accepted, queued and delivered, own or as a combined delivery member', async () => {
+  const cases: readonly [string, (sendId: string) => ReturnType<typeof sendRecordFor>, boolean][] = [
+    ['accepted', sendId => sendRecordFor([row(sendId)], [], sendId), true],
+    ['queued', sendId => sendRecordFor([row(sendId, { fate: 'queued' })], [], sendId), true],
+    ['delivered', sendId => sendRecordFor([row(sendId, { fate: 'delivered' })], [], sendId), true],
     [
-      "a combined delivery's row under another id",
-      () => mailboxRecord('combined-send-1', { fate: 'delivered' }),
+      'a member of a combined delivery',
+      sendId =>
+        sendRecordFor([row('lead-send', { fate: 'delivered' })], [{ id: sendId, deliveredAs: 'lead-send' }], sendId),
+      true,
+    ],
+    ['withdrawn', sendId => sendRecordFor([row(sendId, { fate: 'withdrawn' })], [], sendId), false],
+    ['timed out', sendId => sendRecordFor([row(sendId, { fate: 'timed_out' })], [], sendId), false],
+    ['unaccounted', sendId => sendRecordFor([row(sendId, { fate: 'unaccounted' })], [], sendId), false],
+    ['cancelled', sendId => sendRecordFor([row(sendId, { fate: 'cancelled' })], [], sendId), false],
+    [
+      'a member whose lead row is gone',
+      sendId => sendRecordFor([], [{ id: sendId, deliveredAs: 'lead-send' }], sendId),
       false,
     ],
-    ['no record at all', () => undefined, false],
+    ['no record at all', sendId => sendRecordFor([], [], sendId), false],
   ];
-  for (const [label, record, told] of cases) {
+  for (const [label, view, told] of cases) {
     const f = fixture();
     const id = (await remember(f.service, 'ferret-1', 'launch-1', 'git push origin'))!;
-    f.conversation.sendRecord = async (_ferret, sendId) => record(sendId);
+    f.conversation.sendRecord = async (_ferret, sendId) => view(sendId);
     const answer = await f.service.allow(id);
     expect([label, answer.told]).toEqual([label, told]);
     expect(await f.service.matching('ferret-1', 'launch-1', 'git push origin')).toBe(id);
   }
+});
+
+test('the owner route says the ferret was relaunched, never that the allowance still runs, when a launch took the grant meanwhile', async () => {
+  const f = fixture();
+  const id = (await remember(f.service, 'ferret-1', 'launch-1', 'git push origin'))!;
+  f.conversation.sendRecord = async (_ferret, sendId) => {
+    f.service.dropFerret('ferret-1');
+    return sendRecordFor([row(sendId)], [], sendId);
+  };
+  const post = commandOverruleRoutes(f.service)['POST /v1/warden/command-overrule']!;
+  await expect(post(call(owner, { refusal: id }))).rejects.toMatchObject({
+    status: 409,
+    message: expect.stringContaining('relaunched'),
+  });
 });

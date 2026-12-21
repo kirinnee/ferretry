@@ -54,12 +54,11 @@ export function commandOverrules(
       const to = ferret as FerretId;
       const sent = await conversation.send(to, { kind: 'warden' }, { message, sendId, label: 'action' });
       if (!sent.ok) return false;
-      // The Mailbox's real record: told only when it is THIS send's own (not a combined delivery's row under another id),
-      // accepted, queued or delivered, and not withdrawn.
+      // The Mailbox's real record of this send (a member of a combined delivery is answered with the turn's row under its own id):
+      // told when it is accepted, queued or delivered, and not withdrawn.
       const record = await conversation.sendRecord(to, sendId);
       return (
         record !== undefined &&
-        record.sendId === sendId &&
         record.withdrawn !== true &&
         (record.fate === 'accepted' || record.fate === 'queued' || record.fate === 'delivered')
       );

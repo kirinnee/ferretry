@@ -305,7 +305,7 @@ test('the Mailbox outcome is reported once: a note that failed keeps the grant t
     return false;
   };
   const answer = await f.service.allow(id);
-  expect(answer).toEqual({ told: false, until: 1_800_000_900_000 });
+  expect(answer).toEqual({ told: false, until: 1_800_000_900_000, live: true });
   expect(await f.service.matching('ferret-1', 'launch-1', 'git push origin')).toBe(id);
   await expect(f.service.allow(id)).rejects.toThrow('gone');
   expect(sends).toEqual([id]);
@@ -452,13 +452,32 @@ test('a relaunch announced BEFORE the queued remember starts drops the refusal, 
   }
 });
 
-test('a ferret that left the live roster forgets its launch count, its refusals and its grants', async () => {
+test('incarnation ids only go up; a forgotten ferret takes none back, and an observation of it can never insert', async () => {
   const f = fixture();
   const id = (await f.remember())!;
   await f.service.allow(id);
+  const first = f.service.generation('ferret-1');
   f.service.dropFerret('ferret-1');
-  expect(f.service.generation('ferret-1')).toBe(1);
+  const second = f.service.generation('ferret-1');
+  expect(second).toBeGreaterThan(first);
   f.service.forget('ferret-1');
-  expect(f.service.generation('ferret-1')).toBe(0);
   expect((await f.service.list())[0]?.state).toBe('expired');
+  // An observation made before it left finds no entry, so it matches nothing: no default, no zero.
+  expect(await f.service.remember('ferret-1', 'launch-1', 'git push origin', false, second)).toBeUndefined();
+  expect(await f.service.remember('ferret-1', 'launch-1', 'git push origin', false, 0)).toBeUndefined();
+  // A ferret restored later is a new incarnation with a new id, whatever it was before.
+  const restored = f.service.generation('ferret-1');
+  expect(restored).toBeGreaterThan(second);
+  expect(f.service.generation('ferret-2')).toBeGreaterThan(restored);
+});
+
+test('a launch announced while the Mailbox settles takes the grant, and the answer says so', async () => {
+  const f = fixture();
+  const id = (await f.remember())!;
+  f.ports.tell = async () => {
+    f.service.dropFerret('ferret-1');
+    return true;
+  };
+  expect(await f.service.allow(id)).toMatchObject({ told: true, live: false });
+  expect(await f.service.matching('ferret-1', 'launch-1', 'git push origin')).toBeUndefined();
 });

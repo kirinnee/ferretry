@@ -26,7 +26,7 @@ export function commandOverruleRoutes(
     'POST /v1/warden/command-overrule': async call => {
       person(call);
       const { refusal } = await parseBody(call.request, CommandOverruleRequestSchema, { maxBytes: 256 });
-      let answer: { readonly told: boolean; readonly until: number };
+      let answer: { readonly told: boolean; readonly until: number; readonly live: boolean };
       try {
         answer = await service.allow(refusal);
       } catch {
@@ -36,6 +36,7 @@ export function commandOverruleRoutes(
           'overrule_refused',
         );
       }
+      if (!answer.live) throw new ApiError(409, 'Not allowed: the ferret was relaunched.', 'overrule_refused');
       // The instant, not a clock text: the app shows it in the owner's own time.
       return jsonResponse({ refusal, state: 'allowed', told: answer.told, until: answer.until });
     },

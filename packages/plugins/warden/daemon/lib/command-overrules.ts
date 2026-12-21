@@ -62,7 +62,11 @@ export class CommandOverrules {
   private readonly queue = new SerialQueue();
   private readonly eligible = new Map<string, Eligible>();
   private readonly grants = new Map<string, Eligible>();
-  /** How many launches have been announced for each ferret since this daemon started. */
+  /**
+   * One counter for the whole process that only goes up. A ferret's entry is its CURRENT incarnation's id: taken on first sight and on
+   * every launch announcement, deleted when it leaves the roster. An absent entry matches nothing.
+   */
+  private counter = 0;
   private readonly launches = new Map<string, number>();
   constructor(private readonly ports: CommandOverrulePorts) {}
 
@@ -71,14 +75,17 @@ export class CommandOverrules {
     const entry = map.get(id);
     if (entry === undefined) return undefined;
     const now = this.ports.monotonicMs();
-    if (Number.isFinite(now) && now < entry.until && entry.generation === this.generation(entry.ferret)) return entry;
+    if (Number.isFinite(now) && now < entry.until && entry.generation === this.launches.get(entry.ferret)) return entry;
     map.delete(id);
     return undefined;
   }
 
-  /** How many launches have been announced for a ferret: read when a prompt is first observed, handed back to {@link remember}. */
+  /** The ferret's incarnation id: read when a prompt is first observed (a first sight takes a new one), handed back to {@link remember}. */
   generation(ferret: string): number {
-    return this.launches.get(ferret) ?? 0;
+    const known = this.launches.get(ferret);
+    if (known !== undefined) return known;
+    this.launches.set(ferret, ++this.counter);
+    return this.counter;
   }
 
   /** A refusal the owner may allow once; a masked one is kept with its reason and never offered. `undefined`: nothing kept. */
@@ -94,7 +101,7 @@ export class CommandOverrules {
     generation: number,
   ): Promise<string | undefined> {
     return this.queue.run(async () => {
-      const current = (): boolean => generation === this.generation(ferret);
+      const current = (): boolean => generation === this.launches.get(ferret);
       if (!current() || (await this.ports.launch(ferret)) !== launch || !current()) return undefined;
       const digest = await this.ports.digest(command);
       const shown = await this.ports.mask(command);
@@ -157,7 +164,7 @@ export class CommandOverrules {
    * Grants once, then tells the ferret ONCE, and answers with the Mailbox's real outcome and the grant's end: a note that could not
    * be sent leaves the grant running until then. Allowing a refusal again is refused: there is no second grant and no resend.
    */
-  allow(id: string): Promise<{ readonly told: boolean; readonly until: number }> {
+  allow(id: string): Promise<{ readonly told: boolean; readonly until: number; readonly live: boolean }> {
     return this.queue.run(async () => {
       const rows = await this.ports.store.read();
       const row = rows[id];
@@ -174,7 +181,9 @@ export class CommandOverrules {
       this.grants.set(id, { ...kept, until: this.ports.monotonicMs() + ALLOWED_MS });
       const expiry = new Date(until).toISOString().slice(0, 16) + 'Z';
       const text = `The owner allowed this command once: ${row.masked}\nRun exactly this again, once, before ${expiry}. This holds only until then and only for this run of you; if you were restarted, ask again.`;
-      return { told: await this.ports.tell(row.ferret, text, id).catch(() => false), until };
+      const told = await this.ports.tell(row.ferret, text, id).catch(() => false);
+      // Read AFTER the Mailbox settled: a launch announced meanwhile took the grant, and the answer must not say it still runs.
+      return { told, until, live: this.live(this.grants, id) !== undefined };
     });
   }
 
@@ -233,7 +242,7 @@ export class CommandOverrules {
 
   /** A launch was announced for this ferret: no open refusal or grant of it is honoured any more. Synchronous: no write is awaited. */
   dropFerret(ferret: string): void {
-    this.launches.set(ferret, this.generation(ferret) + 1);
+    this.launches.set(ferret, ++this.counter);
     for (const map of [this.eligible, this.grants])
       for (const [id, entry] of map) if (entry.ferret === ferret) map.delete(id);
   }
