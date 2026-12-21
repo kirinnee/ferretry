@@ -20,7 +20,7 @@ import { type AgendaSummaryRead, readClosedAgendas } from '../lib/topic-read.ts'
 const RECONCILE_PAGE = 50;
 
 /** What Earlier has read below the first page: the rows, and where the next page goes on from (none: nothing older). */
-export interface ClosedPaged {
+interface ClosedPaged {
   readonly rows: readonly AgendaSummaryRead[];
   readonly next: ClosedCursor | undefined;
 }

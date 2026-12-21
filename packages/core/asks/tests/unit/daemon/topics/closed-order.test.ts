@@ -73,7 +73,7 @@ interface Page {
 const closedPage = async (topic: string, query = ''): Promise<Page> => {
   const read = await send('GET', `/v1/agendas?topic=${topic}&state=closed${query}`, human);
   expect(read.status).toBe(200);
-  return jsonBody(read) as Page;
+  return jsonBody(read) as unknown as Page;
 };
 const readTopic = async (id: string) =>
   jsonBody(await send('GET', `/v1/topics/${id}`, human)) as { agendas: { id: string }[]; moreClosed?: string };
@@ -95,7 +95,7 @@ describe('the closed list is paged in the order the Log shows it', () => {
     expect(read.agendas.map(each => each.id)).toEqual([low.id, ...rest.slice(1).reverse()]);
     expect(read.moreClosed).toBeDefined();
     const next = await closedPage(topic, `&before=${encodeURIComponent(read.moreClosed as string)}`);
-    expect(next.agendas.map(each => each.id)).toEqual([rest[0]]);
+    expect(next.agendas.map(each => each.id)).toEqual([rest[0] as string]);
     expect(next.next).toBeUndefined();
   });
 
