@@ -55,7 +55,7 @@ export function settingsMcpNames(items: ReadonlyMap<string, SettingsItem>): Read
     const key = assignment.slice(0, Math.max(0, assignment.indexOf('='))).trim();
     if (!key.replace(/["'\s]/gu, '').startsWith('mcp_servers.')) continue;
     // Only the key is parsed: no setting value or credential crosses this seam.
-    const table = Bun.TOML.parse(`${key} = {}`).mcp_servers;
+    const table = (Bun.TOML.parse(`${key} = {}`) as Record<string, unknown>).mcp_servers;
     if (isPlainObject(table)) for (const name of Object.keys(table)) names.add(name);
   }
   return names;

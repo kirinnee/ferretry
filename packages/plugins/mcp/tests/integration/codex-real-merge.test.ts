@@ -262,7 +262,7 @@ describe.skipIf(CODEX === null)('the real Codex, launched the way the catalog wr
       ]),
     });
     expect(ok).toBe(true);
-    expect(running(listed).sort()).toEqual(['grafana-wrapped', 'grafana-wrapped-wrapped-wrapped']);
+    expect([...running(listed)].sort()).toEqual(['grafana-wrapped', 'grafana-wrapped-wrapped-wrapped']);
     expect(listed.find(server => server.name === 'grafana-wrapped')?.transport).toMatchObject({
       type: 'stdio',
       command: '/usr/bin/true',

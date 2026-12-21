@@ -278,7 +278,7 @@ async function setup(
     manifest,
     needs: { asks: new StubAsksV2(), ferrets, vault, sealed },
     uses: { claudeCode: handle(undefined), projects: handle(uses.projects), runtimes: handle(undefined) },
-    hooks: {} as never,
+    hooks: { contributions: () => [] },
     kernel: {
       hosted: NO_HOSTED_PORT,
       jobs: { add: () => undefined },
