@@ -1708,6 +1708,7 @@ for that feature to be built before merging."_ (&I38; the design is
 shipped)`, or `merge AtomiCloud/zinc#12 first`) when it does; 2 when it cannot tell — the daemon is down or predates the gate, a task on the machine is
   unreadable (it might link the PR), or the URL is not a PR. The merger treats 2 as "do not merge". A task inside the
   unit, or one linking the same PR, never holds it; nor does a unit that shipped or was dropped.
+  **A ferret's governed `gh pr merge` reads this same gate** (Pulls' one merge-order reader, `readMergeOrder`): it refuses while ANY of `waits` (a stack, a dependency, a clash) or `repoWaits` holds, saying which, before consent is asked for. The gate is read again at the dispatch boundary, before the owner's yes is spent, so a stack made while consent was being asked for still holds. The owner's Merge bar reads the same waits and may go on anyway.
 - **To jump the queue**, the task's lead removes the wait on purpose: `fy task undepend <id> <other> --reason
 "<why>"` (when the gate names a wait the board has no depends-on for, `fy task depend` it first). The owner may
   override a SHIP wait instead (that is a waiver too: the gate honours it). An owner override of any other kind (`legal-review`,
