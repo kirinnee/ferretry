@@ -56,7 +56,7 @@ describe('reading the clipboard in the worker’s own context', () => {
   });
 
   it('should answer the null origin for a page whose security origin is opaque, absent or overlong, never clipped', async () => {
-    for (const origin of ['null', undefined, 'https://' + 'a'.repeat(300) + '.example']) {
+    for (const origin of ['null', null, 'https://' + 'a'.repeat(300) + '.example']) {
       const read = await readClipboardOf(
         page('https://keys.example.test/', origin),
         document('loader-1'),
