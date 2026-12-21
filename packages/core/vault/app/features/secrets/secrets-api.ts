@@ -1,9 +1,10 @@
 /**
  * The app's half of the secret store.
  *
- * THERE IS NO READ HERE, and there is nothing to add: the daemon serves no route that returns a value, so a browser
- * cannot obtain one however it asks. What this module can do is list what exists, replace one, and delete one —
- * write-only in, masked forever after (the listing and every ordinary call; the owner's per-value Reveal is the one exception).
+ * THERE IS NO READ HERE, and there is nothing to add: no ORDINARY route returns a value, so a browser cannot obtain one
+ * by listing however it asks. What this module can do is list what exists, replace one, and delete one — write-only in,
+ * masked forever after. The one exception is the owner's per-value Reveal: a separate, passkey-bound call made by the
+ * shared reveal sheet (`@ferretry/app` `OwnerReveal`), never by this module.
  *
  * Every call goes through the machine's plugin client. A secret belongs to a MACHINE, so nothing here is cached at
  * module scope and every function takes the client it speaks through.

@@ -59,7 +59,9 @@ export function ownerValueDevice(call: CallContext, capability: 'fleet' | 'secre
     throw new ApiError(403, 'Only a governed paired device can reveal a value.', 'owner_device_only');
   if (
     call.presentation?.deviceGrants?.[capability].configure !== true ||
-    call.governance.decide(cap(capability, 'configure')).allowed !== true
+    // The SAME demand the route descriptor declares: the subject-bound passkey is the handler's own claim, so the live
+    // grant check asks no unnamed generic step-up before the reveal is staged.
+    call.governance.decide(cap(capability, 'configure', { boundProof: true })).allowed !== true
   )
     throw new ApiError(403, `This device needs ${capability}.configure to reveal a value.`, 'owner_value_not_granted');
   return credential.principal.holder;
