@@ -47,6 +47,7 @@ async function world() {
     },
   });
   undo.push(() => h.stop());
+  await h.runJob('accounts.sign-in-rules');
   expect(
     (await h.request('PUT', '/v1/accounts/DEPLOY', { as: owner(), body: { label: 'Deploy', kind: 'ssh-key' } })).status,
   ).toBe(200);

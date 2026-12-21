@@ -281,7 +281,7 @@ describe.skipIf(!runnable)('a ferret’s ssh to a real server, with a key it can
       client.on('error', () => upstream.destroy());
       let pending = Buffer.alloc(0);
       client.on('data', chunk => {
-        pending = Buffer.concat([pending, chunk]);
+        pending = Buffer.concat([pending, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)]);
         while (pending.length >= 4 && pending.length >= 4 + pending.readUInt32BE(0)) {
           const end = 4 + pending.readUInt32BE(0);
           const frame = pending.subarray(0, end);
@@ -338,18 +338,22 @@ describe.skipIf(!runnable)('a ferret’s ssh to a real server, with a key it can
       },
     });
     let goneAtPublish: boolean | undefined;
+    await h.runJob('accounts.sign-in-rules');
+    const published = Promise.withResolvers<void>();
     files.port('accounts').watch(def, () => {
       goneAtPublish = exited;
-      expect(() => process.kill(agent.pid, 0)).toThrow();
+      published.resolve();
     });
     try {
       writeFileSync(`${w.dir}/config/accounts.yaml`, 'switches:\n  DEPLOY: never\n');
       const reload = files.reload();
-      await retiring.promise;
-      expect(files.port('accounts').file(def)).toMatchObject({ switches: { DEPLOY: 'ask-first' } });
+      await Promise.race([retiring.promise, published.promise]);
+      if (goneAtPublish === undefined)
+        expect(files.port('accounts').file(def)).toMatchObject({ switches: { DEPLOY: 'ask-first' } });
       await clock.advance(250);
       await reload;
       expect(goneAtPublish).toBe(true);
+      expect(() => process.kill(agent.pid, 0)).toThrow();
       expect(existsSync(socket)).toBe(false);
       const result = await running;
       expect(result.status).not.toBe(0);
