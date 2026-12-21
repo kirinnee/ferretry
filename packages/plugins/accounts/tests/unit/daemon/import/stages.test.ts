@@ -75,6 +75,15 @@ const refusalOf = async (work: Promise<unknown>): Promise<ImportRefused | undefi
   )) as ImportRefused | undefined;
 
 describe('the preview', () => {
+  it('should retain nothing if expiry cannot be scheduled', async () => {
+    const { imports } = world({
+      schedule: () => {
+        throw new Error('the clock is stopped');
+      },
+    });
+    await should(imports.stage(FILE)).be.rejectedWith('the clock is stopped');
+    should(await imports.list()).eql([]);
+  });
   it('should enforce the byte cap even for a direct service caller', async () => {
     const { imports } = world();
     should((await refusalOf(imports.stage('x'.repeat(IMPORT_MAX_BYTES + 1))))?.status).equal(413);
@@ -165,6 +174,36 @@ describe('the preview', () => {
 });
 
 describe('the commit', () => {
+  it('should refuse a commit that expires while waiting for the directory lock', async () => {
+    const { imports, directory, advance } = world();
+    const preview = await imports.stage(FILE);
+    let release = () => {};
+    const barrier = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let entered = () => {};
+    const locked = new Promise<void>(resolve => {
+      entered = resolve;
+    });
+    const first = directory.transact(async () => {
+      entered();
+      await barrier;
+    });
+    await locked;
+    let claims = 0;
+    const pending = refusalOf(
+      imports.commit(preview.id, { items: [{ row: 0 }], seeds: false }, () => {
+        claims += 1;
+        return true;
+      }),
+    );
+    await advance(IMPORT_TTL_MS);
+    release();
+    await first;
+    should((await pending)?.code).equal('unknown_import');
+    should(claims).equal(0);
+    should((await directory.list()).accounts).eql([]);
+  });
   it('should count only seeds actually saved, excluding password-only replacements and later duplicates in a file', async () => {
     const { imports, directory } = world();
     await directory.putAccount('GITHUB', { label: 'GitHub', username: 'octo', password: 'pw-old-password' });

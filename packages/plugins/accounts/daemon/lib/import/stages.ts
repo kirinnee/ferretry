@@ -189,8 +189,8 @@ export class AccountImports {
     };
     this.#held.set(held.id, held);
     const expire = () => this.#drop(held);
-    this.#expiry.set(held.id, this.ports.schedule(expire, IMPORT_TTL_MS));
     try {
+      this.#expiry.set(held.id, this.ports.schedule(expire, IMPORT_TTL_MS));
       return await this.#preview(held, file);
     } catch (error) {
       this.#drop(held);
@@ -243,6 +243,8 @@ export class AccountImports {
     const file = this.#file(held);
     const directory = this.ports.directory;
     const result = await directory.transact(async draft => {
+      // A commit may have waited for the store lock while its import expired or was cancelled.
+      this.#own(id);
       // Recheck the REVIEWED immutable identity under the directory lock, before consuming the proof or sealing anything.
       const initial = knownFromDraft(draft);
       const selection = this.#selection(file, request, initial);
