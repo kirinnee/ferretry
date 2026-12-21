@@ -80,7 +80,15 @@ interface Spawned {
   folderModes: Record<string, number | undefined>;
 }
 
-function world(options: { switches?: Record<string, AccountSwitch>; outcome?: ChildOutcome; verify?: boolean } = {}) {
+function world(
+  options: {
+    switches?: Record<string, AccountSwitch>;
+    outcome?: ChildOutcome;
+    verify?: boolean;
+    noProgram?: true;
+    noClient?: true;
+  } = {},
+) {
   const store = new StubAsksV2Store();
   const view = store.view('accounts');
   const switches = options.switches ?? {};
@@ -118,12 +126,15 @@ function world(options: { switches?: Record<string, AccountSwitch>; outcome?: Ch
       tokenReads.push(id);
       return TOKEN;
     },
-    program: async tool => ({
-      path: `/usr/bin/${tool}`,
-      searchPath: '/usr/bin:/bin',
-      verify: async () => options.verify ?? true,
-    }),
-    client: async () => '/usr/bin/fy',
+    program: async tool =>
+      options.noProgram === true
+        ? undefined
+        : {
+            path: `/usr/bin/${tool}`,
+            searchPath: '/usr/bin:/bin',
+            verify: async () => options.verify ?? true,
+          },
+    client: async () => (options.noClient === true ? undefined : '/usr/bin/fy'),
     folder: async (): Promise<RunFolder> => {
       const files: Record<string, string> = {};
       const modes: Record<string, number | undefined> = {};
@@ -233,6 +244,15 @@ describe('registry run: the account switch decides', () => {
     should(await changed.service.run('f1', run('npm'))).match({ status: 'refused' });
     should(changed.spawned).have.length(0);
     should(changed.closed).eql(['closed']);
+  });
+
+  it('should refuse, running nothing, when the program or the client cannot be proven', async () => {
+    const none = world({ switches: { NPM: 'auto' }, noProgram: true });
+    should(await none.service.run('f1', run('npm'))).match({ status: 'refused' });
+    const noClient = world({ switches: { GHCR: 'auto' }, noClient: true });
+    should(await noClient.service.run('f1', run('docker', 'ghcr.io', ['pull', 'x']))).match({ status: 'refused' });
+    should(noClient.spawned).have.length(0);
+    should(noClient.tokenReads).have.length(0);
   });
 
   it('should say a failed run in the audit and report a timeout as not exited', async () => {
@@ -370,6 +390,22 @@ describe('registry run: adapters', () => {
     );
     should(told).eql([42]);
     should(outcome).eql({ outcome: 'exited', exitCode: 3, stdout: 'out', stderr: 'err', truncated: false });
+  });
+
+  it('should keep draining a stream that goes on past the cap, in several chunks', async () => {
+    const chunks = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(1_048_576));
+        controller.enqueue(new Uint8Array(5));
+        controller.close();
+      },
+    });
+    const outcome = await collect(
+      () => ({ pid: 1, stdout: chunks, stderr: stream(''), exited: Promise.resolve(0) }) as never,
+      () => undefined,
+    );
+    should(outcome.truncated).be.true();
+    should(outcome.stdout).have.length(1_048_576);
   });
 
   it('should say timeout for a signalled child, spawn_failed for a start that threw, and cut a huge stream', async () => {
