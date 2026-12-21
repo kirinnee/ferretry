@@ -1,5 +1,10 @@
 import { describe, it } from 'bun:test';
-import { type AccountId, type AccountKey, SIGN_IN_SWITCH_LIFETIME_SECONDS } from '../../../../contract/routes/index.ts';
+import {
+  type AccountId,
+  type AccountKey,
+  SIGN_IN_SWITCH_LIFETIME_SECONDS,
+  signInRuleEffective,
+} from '../../../../contract/routes/index.ts';
 import should from 'should';
 import { type GrantSighting, matchSignInGrant } from '../../../../daemon/lib/sign-in-grants/matcher.ts';
 import { SignInGrantLedger } from '../../../../daemon/lib/sign-in-grants/ledger.ts';
@@ -188,6 +193,57 @@ describe('the switch turns on ONE page rule, built by the daemon, with ONE passk
     const narrowed = await w.service.dropSwitchCodes(deviceOwner(), ACCOUNT);
     should(narrowed.totp).be.false();
     should(w.service.switchState(ACCOUNT)).eql({ kind: 'auto', codes: false });
+  });
+
+  const codesOn = async (w: World) => {
+    const staged = await w.service.stageForAccount(deviceOwner(), ACCOUNT, undefined, true);
+    const challenge = w.service.challengeOf(staged.stage, DEVICE);
+    if (challenge === undefined) throw new Error('no challenge');
+    await w.service.commit(deviceOwner(), staged.stage, () => evidenceFor(challenge));
+  };
+
+  it('should keep codes off after a restart: the off decision is durable state beside the rule, not only an overlay', async () => {
+    const w = await seeded();
+    await codesOn(w);
+    await w.service.dropSwitchCodes(deviceOwner(), ACCOUNT);
+    should(w.store.document?.codesOff).eql([{ id: w.store.document?.rules[0]?.body.id, revision: 1 }]);
+    const restarted = await world({ store: w.store, listing: w.state.listing });
+    should(restarted.service.switchState(ACCOUNT)).eql({ kind: 'auto', codes: false });
+  });
+
+  it('should hold a rule whose off decision was edited away, keep codes off, and resume only on a fresh approval', async () => {
+    const w = await seeded();
+    await codesOn(w);
+    await w.service.dropSwitchCodes(deviceOwner(), ACCOUNT);
+    // A hand edit clears the overlay so the signed rule would type the code again.
+    const document = structuredClone(w.store.document);
+    if (document === undefined) throw new Error('no document');
+    delete document.rules[0]?.narrowed;
+    w.store.document = document;
+    const restarted = await world({ store: w.store, listing: w.state.listing });
+    should(restarted.service.switchState(ACCOUNT)).eql({ kind: 'paused', because: 'codes-edited' });
+    should(restarted.store.document?.rules[0]?.suspended?.because).equal('codes-edited');
+    // Resuming is a new approval (revision 2), and the old off decision is gone with the old revision.
+    await codesOn(restarted);
+    should(restarted.service.switchState(ACCOUNT)).eql({ kind: 'auto', codes: true });
+    should(restarted.store.document?.codesOff).be.undefined();
+    should(restarted.store.document?.rules[0]?.body.revision).equal(2);
+  });
+
+  it('should read a stored rule without the explicit codes opt-in as codes off, whatever field list it was signed with', async () => {
+    const w = await seeded();
+    await codesOn(w);
+    const document = structuredClone(w.store.document);
+    if (document === undefined) throw new Error('no document');
+    // An earlier rule: signed with the code in its fields but no `codes` choice. Re-sign it as the old bytes would be.
+    const record = document.rules[0];
+    if (record === undefined) throw new Error('no rule');
+    delete record.body.codes;
+    w.store.document = document;
+    const restarted = await world({ store: w.store, listing: w.state.listing });
+    // The changed bytes no longer match the proof, so it is held; the reading is codes off either way (no hold machinery needed).
+    should(signInRuleEffective(record, NOW).fields).eql(['username', 'password']);
+    should(restarted.service.switchState(ACCOUNT)).not.match({ codes: true });
   });
 
   it('should say there is nothing to narrow when Use automatically is not on', async () => {

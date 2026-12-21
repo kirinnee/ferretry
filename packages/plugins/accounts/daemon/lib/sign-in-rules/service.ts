@@ -245,6 +245,8 @@ interface Suspending {
 
 export class SignInRuleService {
   #records: readonly SignInRuleRecord[] = [];
+  /** Rules (id and revision) whose owner turned the codes off: durable, so the off decision never rests on the unsigned overlay alone. */
+  #codesOff: NonNullable<SignInRulesDocument['codesOff']> = [];
   #health: 'loading' | 'ok' | 'damaged' = 'loading';
   readonly #stages = new Map<SignInRuleStageId, Stage>();
   /** Records whose proof checked out against the registry as it stood at the last look, by `id:revision`. */
@@ -309,7 +311,19 @@ export class SignInRuleService {
       // even for the moment its removal is being written.
       const all = document?.rules ?? [];
       const handMade = all.filter(isHandMadePageRule);
-      this.#records = all.filter(each => !isHandMadePageRule(each));
+      const kept = all.filter(each => !isHandMadePageRule(each));
+      this.#codesOff = document?.codesOff ?? [];
+      // An off decision the rule's own file no longer shows was edited away: codes stay off and the rule is held until the
+      // owner approves it again (a fresh revision), never quietly resumed.
+      const edited = kept.filter(
+        each => this.#isCodesOff(each) && each.narrowed?.dropTotp !== true && each.body.fields.includes('totp'),
+      );
+      this.#records = kept.map(each =>
+        edited.includes(each) ? { ...each, narrowed: { ...each.narrowed, dropTotp: true as const } } : each,
+      );
+      await this.#suspendAll(
+        edited.map(each => ({ id: each.body.id, because: 'codes-edited' as const, revision: each.body.revision })),
+      );
       await this.#settle();
       this.#health = 'ok';
       if (handMade.length > 0) await this.#retireHandMade(handMade);
@@ -334,6 +348,10 @@ export class SignInRuleService {
         `a standing rule for ${auditText(record.body.pins.account)} was removed; turn on Use automatically to keep signing in`,
       );
     }
+  }
+
+  #isCodesOff(record: Pick<SignInRuleRecord, 'body'>): boolean {
+    return this.#codesOff.some(each => each.id === record.body.id && each.revision === record.body.revision);
   }
 
   /** The surface of one rule the file holds, or nothing: the routes refuse a page rule's edit (the switch owns it). */
@@ -536,6 +554,8 @@ export class SignInRuleService {
       signIn: ask.signIn,
       surface,
       fields,
+      // The owner's explicit choice to make the code here is signed with the rule: without it the code never fills.
+      ...(totp ? { codes: true as const } : {}),
       pins: snap.pins,
       scope: ask.scope ?? { kind: 'any' },
       createdAt: new Date(now).toISOString(),
@@ -931,6 +951,9 @@ export class SignInRuleService {
       const narrowed = signInRuleNarrowed(record, checked.data, this.ports.clock.now());
       if (!narrowed.ok) throw new SignInRuleError(400, 'bad_request', narrowed.reason);
       const next = SignInRuleRecordSchema.parse({ ...record, narrowed: narrowed.narrowed });
+      // Dropping the code is recorded apart from the record too, so editing the overlay away cannot resume it.
+      if (checked.data.dropTotp === true && !this.#isCodesOff(record))
+        this.#codesOff = [...this.#codesOff, { id: record.body.id, revision: record.body.revision }];
       await this.#write(this.#records.map(each => (each.body.id === id ? next : each))).catch(this.#unsaved);
       await this.#auditRule(
         next,
@@ -1332,7 +1355,15 @@ export class SignInRuleService {
   async #write(records: readonly SignInRuleRecord[]): Promise<void> {
     if (this.#health === 'damaged')
       await this.ports.store.setAside(new Date(this.ports.clock.now()).toISOString().replaceAll(/[:.]/gu, '-'));
-    await this.ports.store.write({ v: 1, rules: [...records] });
+    const codesOff = this.#codesOff.filter(each =>
+      records.some(record => record.body.id === each.id && record.body.revision === each.revision),
+    );
+    await this.ports.store.write({
+      v: 1,
+      rules: [...records],
+      ...(codesOff.length === 0 ? {} : { codesOff }),
+    });
+    this.#codesOff = codesOff;
     this.#records = records;
     this.#dirty = false;
     if (this.#health === 'damaged') this.#health = 'ok';

@@ -9,11 +9,15 @@ import { AccountSwitchIsNever } from '../../../../daemon/lib/account-defaults.ts
 import {
   approved,
   DEVICE,
+  deviceOwner,
   evidenceFor,
   GITHUB,
   listing,
   DRAFT as PAGE_DRAFT,
   SUDO,
+  account,
+  T,
+  totpKey,
   UNTAPPED,
   world as rulesWorld,
 } from '../sign-in-rules/support.ts';
@@ -396,6 +400,69 @@ describe('turning the switch on: POST /v1/accounts/:id/switch/stage (W1-12)', ()
       body: { codes: false },
     });
     should(off).match({ status: 201, body: { fields: ['username', 'password'] } });
+  });
+
+  it('W1-19b refuses a stage body that cannot be read (400 unreadable_body) and one that is not JSON (400 invalid_request)', async () => {
+    const base = listing();
+    const w = await rulesWorld({
+      listing: { ...base, signIns: base.signIns.filter(each => each.id === GITHUB || each.id === SUDO) },
+    });
+    const stageRoute = signInRuleRoutes(w.service, async () => undefined).find(
+      each => each.path === '/v1/accounts/:id/switch/stage',
+    );
+    if (stageRoute === undefined) throw new Error('no stage route');
+    const unreadable = driverOf([
+      {
+        ...stageRoute,
+        handle: async context =>
+          await stageRoute.handle({
+            ...context,
+            request: {
+              ...context.request,
+              text: async () => {
+                throw new Error('the socket closed');
+              },
+            },
+          } as typeof context),
+      },
+    ]);
+    const call = driverOf([stageRoute]);
+    should(
+      await unreadable('POST', '/v1/accounts/:id/switch/stage', { params: { id: 'GITHUB_WORK' }, standing: phone() }),
+    ).match({ status: 400, code: 'unreadable_body' });
+    should(
+      await call('POST', '/v1/accounts/:id/switch/stage', {
+        params: { id: 'GITHUB_WORK' },
+        standing: phone(),
+        raw: '{not json',
+      }),
+    ).match({ status: 400, code: 'invalid_request' });
+  });
+
+  it('W1-19b answers a successful "turn codes off" with the account and codes: false', async () => {
+    const base = listing();
+    const w = await rulesWorld({
+      listing: {
+        ...base,
+        accounts: [account({ factors: [totpKey('tf_000000000001', T)] }), ...base.accounts.slice(1)],
+        signIns: base.signIns.filter(each => each.id === GITHUB || each.id === SUDO),
+      },
+    });
+    const call = driverOf(signInRuleRoutes(w.service, async () => undefined));
+    const staged = await call('POST', '/v1/accounts/:id/switch/stage', {
+      params: { id: 'GITHUB_WORK' },
+      standing: phone(),
+      body: { codes: true },
+    });
+    const stage = (staged.body as { stage: string }).stage;
+    const challenge = w.service.challengeOf(stage as never, DEVICE);
+    if (challenge === undefined) throw new Error('no challenge');
+    await w.service.commit(deviceOwner(), stage as never, () => evidenceFor(challenge));
+    const off = await call('DELETE', '/v1/accounts/:id/switch/codes', {
+      params: { id: 'GITHUB_WORK' },
+      standing: phone(),
+    });
+    should(off).match({ status: 200, body: { account: 'GITHUB_WORK', codes: false } });
   });
 
   it('W1-19b answers "turn codes off" with no rule as a plain 409, and needs the owner', async () => {

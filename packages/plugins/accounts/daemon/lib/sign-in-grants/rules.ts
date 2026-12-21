@@ -163,6 +163,7 @@ export class RuleSignInGrants implements SignInGrantSource {
       case 'suspended':
       case 'store-write-failed':
       case 'unused':
+      case 'codes-edited':
         return { ok: false, reason: 'suspended' };
       case 'passkey-removed':
         return { ok: false, reason: 'proof-invalid' };
