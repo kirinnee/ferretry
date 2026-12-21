@@ -39,6 +39,7 @@ export interface McpWrapperRequest {
   /** The NAME of the secret that holds the server's access token (never its value). */
   readonly access: string;
   readonly ferret: string;
+  readonly attempt?: string;
 }
 
 /** A wrapper the daemon remembered from before it restarted: its server, where it listened and the launches that held it. */
@@ -50,11 +51,14 @@ export interface McpWrapperRestore {
   readonly grants: readonly LaneGrant[];
 }
 
-/** One grant, by whom and for what. Digests are not here: nobody outside the lane needs them. */
+/** One grant and its inspected version: the sweep can end that digest without touching a replacement. */
 export interface McpWrapperGrantView {
   readonly server: string;
   readonly ferret: string;
   readonly grantedAt: number;
+  readonly digest: string;
+  readonly launchId?: string;
+  readonly upstreamDigest: string;
 }
 
 /**
@@ -74,7 +78,7 @@ export class McpWrappers {
       lane = undefined;
     }
     if (lane === undefined) lane = this.open(request.server, request.url, request.access);
-    return await lane.endpoint(request.ferret);
+    return await lane.endpoint(request.ferret, request.attempt);
   }
 
   /**
@@ -90,9 +94,12 @@ export class McpWrappers {
     lane.warm();
   }
 
-  /** A launch finished: this ferret holds a grant only on the servers it was just given, so its grant on any other ends now. */
-  launched(ferret: string, servers: ReadonlySet<string>): void {
-    for (const [server, lane] of this.lanes) if (!servers.has(server)) lane.revoke(ferret);
+  /** The launch really committed: only that attempt's grants survive, including servers omitted by the new launch. */
+  commit(ferret: string, attempt: string, launchId: string, servers?: ReadonlySet<string>): void {
+    for (const [server, lane] of this.lanes) {
+      if (servers !== undefined && !servers.has(server)) lane.revoke(ferret);
+      else lane.commit(ferret, attempt, launchId);
+    }
   }
 
   /** A ferret ended: none of its credentials open anything. */
@@ -101,23 +108,56 @@ export class McpWrappers {
   }
 
   /** One launch's grant on one server ends. */
-  revokeGrant(server: string, ferret: string): void {
-    this.lanes.get(server)?.revoke(ferret);
+  revokeGrant(server: string, ferret: string, digest?: string): void {
+    this.lanes.get(server)?.revoke(ferret, digest);
   }
 
   /** Every grant that is live now. */
   grants(): readonly McpWrapperGrantView[] {
     return [...this.lanes].flatMap(([server, lane]) =>
-      lane.grantList().map(grant => ({ server, ferret: grant.ferret, grantedAt: grant.grantedAt })),
+      lane
+        .grantList()
+        .filter(grant => !grant.moved)
+        .map(grant => ({
+          server,
+          ferret: grant.ferret,
+          grantedAt: grant.grantedAt,
+          digest: grant.digest,
+          upstreamDigest: upstreamDigest(lane.upstream),
+          ...(grant.launchId === undefined ? {} : { launchId: grant.launchId }),
+        })),
     );
   }
 
   /** The ferrets that hold a grant on the server, and whether each can no longer reach its wrapper. */
-  holders(server: string): ReadonlyMap<string, { readonly moved: boolean }> {
-    const held = new Map<string, { readonly moved: boolean }>();
-    for (const grant of this.lanes.get(server)?.grantList() ?? [])
-      held.set(grant.ferret, { moved: grant.moved === true });
+  holders(
+    server: string,
+    launches?: ReadonlyMap<string, string>,
+  ): ReadonlyMap<string, { readonly moved: boolean; readonly refused?: boolean }> {
+    const held = new Map<string, { readonly moved: boolean; readonly refused?: boolean }>();
+    for (const grant of this.lanes.get(server)?.grantList() ?? []) {
+      if (grant.launchId === undefined || (launches !== undefined && launches.get(grant.ferret) !== grant.launchId))
+        continue;
+      const previous = held.get(grant.ferret);
+      held.set(grant.ferret, {
+        moved: previous?.moved === true || grant.moved === true,
+        ...(grant.refused === true || previous?.refused === true ? { refused: true } : {}),
+      });
+    }
     return held;
+  }
+
+  /** Evidence is retained across token handover; publication acknowledges only the digests it inspected. */
+  behindGrants(server: string): ReadonlySet<string> {
+    return new Set(
+      (this.lanes.get(server)?.grantList() ?? [])
+        .filter(grant => grant.moved || grant.refused)
+        .map(grant => grant.digest),
+    );
+  }
+
+  acknowledged(server: string, digests: ReadonlySet<string>, ferrets: ReadonlySet<string>): void {
+    this.lanes.get(server)?.acknowledged(digests, ferrets);
   }
 
   /** The sign-in was refused since a token was last handed over, so a harness may have dropped the server. */
@@ -147,14 +187,17 @@ export class McpWrappers {
     for (const [server, lane] of this.lanes) {
       if (lane.listening !== undefined) ports[server] = lane.listening;
       for (const grant of lane.grantList())
-        grants.push({
-          server,
-          upstreamDigest: upstreamDigest(lane.upstream),
-          ferret: grant.ferret,
-          grantDigest: grant.digest,
-          grantedAt: grant.grantedAt,
-          ...(grant.moved === true ? { moved: true } : {}),
-        });
+        if (grant.launchId !== undefined)
+          grants.push({
+            server,
+            upstreamDigest: upstreamDigest(lane.upstream),
+            ferret: grant.ferret,
+            launchId: grant.launchId,
+            grantDigest: grant.digest,
+            grantedAt: grant.grantedAt,
+            ...(grant.moved === true ? { moved: true } : {}),
+            ...(grant.refused === true ? { refused: true } : {}),
+          });
     }
     return grants.length === 0 && Object.keys(ports).length === 0
       ? EMPTY_MCP_WRAPPER_GRANTS

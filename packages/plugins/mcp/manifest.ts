@@ -33,6 +33,7 @@ import {
   MCP_WRAPPER_CONFIG,
   MCP_WORDS,
   MCP_SIGN_IN_ASKS_STATE,
+  MCP_TOKEN_BINDINGS_STATE,
   MCP_WRAPPER_GRANTS_STATE,
   McpFerretsBehind,
   McpHarnessTrust,
@@ -482,6 +483,10 @@ export default definePlugin({
     private: ['oauth-secrets.json'],
     public: [
       {
+        path: 'token-bindings.json',
+        reason: 'Committed launch receipts and secret names only; no token, grant credential or secret value.',
+      },
+      {
         path: 'oauth.json',
         reason:
           'Sign-in facts that are not secret: issuer, endpoints, client id and expiry, never a token; the refresh tokens are sealed in oauth-secrets.json.',
@@ -498,6 +503,7 @@ export default definePlugin({
       MCP_EVENING_STATE,
       MCP_WRAPPER_GRANTS_STATE,
       MCP_SIGN_IN_ASKS_STATE,
+      MCP_TOKEN_BINDINGS_STATE,
     ],
     config: [MCP_CONFIG, MCP_TRUST_CONFIG, MCP_WRAPPER_CONFIG],
     readModels: MCP_READ_MODELS,

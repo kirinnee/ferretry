@@ -1,5 +1,5 @@
 import { ScreenLaunchBindings } from './features/screens/launch.ts';
-import type { ConfigCollectionDef, FencedPath, FerretId } from '@ferretry/kernel/contract';
+import type { ConfigCollectionDef, FerretId } from '@ferretry/kernel/contract';
 import { hasLocalFolder, isRecordedHarnessKey } from '@ferretry/core-ferrets/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { maskedText } from './masked-text.ts';
@@ -62,7 +62,9 @@ import type { McpWrappers } from './lib/wrapper/directory.ts';
 import { MCP_WRAPPER_URL } from './adapters/wrapper-process.ts';
 import { signInAsksFeature } from './features/sign-in-asks/index.ts';
 import { wrappersFeature } from './features/wrappers/index.ts';
+import { runningWrapperLaunches } from './adapters/wrapper-launches.ts';
 import { FerretMcpTokens } from './features/token/service.ts';
+import { tokenBindingsFeature } from './features/token/launch.ts';
 import { tokenRoutes } from './features/token/routes.ts';
 import { hostImportPut, kernelConfigWrite } from './features/host-import/index.ts';
 import { mcpComponentSource } from './lib/profile-component-source.ts';
@@ -224,6 +226,7 @@ export default implementDaemon(manifest, {
     const oauth = new McpOAuthService({
       onRefreshed: component => void wrappersOf?.signInChanged(component).catch(() => undefined),
       onNeedsSignIn: component => signInAsks.refused(component),
+      onSignedIn: component => signInAsks.signedIn(component),
       servers,
       http: new FetchMcpOAuthHttp(kernel.fetch),
       crypto: webCryptoMcpOAuth,
@@ -239,7 +242,9 @@ export default implementDaemon(manifest, {
     // The gateway's off switch (`enabled` in config/mcp-wrappers.yaml, default on), read at each launch and sweep.
     const gatewayOn = (): boolean => kernel.config.file(MCP_WRAPPER_CONFIG)?.enabled !== false;
     // ── the wrappers (features/wrappers): one child per signed-in remote server, holding its token ─────────────────────
+    const tokenBindings = tokenBindingsFeature(kernel.state, ferrets, kernel.log);
     const wrapping = wrappersFeature({
+      onCommitted: tokenBindings.commit,
       kernel,
       oauth,
       vault,
@@ -311,6 +316,7 @@ export default implementDaemon(manifest, {
         ),
     });
     const launch = new McpLaunchParts({
+      tokenBindings,
       bindScreens: (ferret, bindings) => screenBindings.record(ferret, bindings),
       catalog: {
         live: async subject => {
@@ -328,7 +334,7 @@ export default implementDaemon(manifest, {
       layered: async runtime => await layeredMcp(runtimes.current(), runtime),
       neutral: neutralMachine(kernel),
       client: kernel.identity.binaries.client,
-      wrappers,
+      wrappers: wrapping.launch,
       wrappersEnabled: gatewayOn,
       signIn: signInAsks,
       log: kernel.log,
@@ -336,22 +342,7 @@ export default implementDaemon(manifest, {
 
     // What the grants are checked against: who runs, what a launch would carry now, and what each server is configured as.
     wrapping.keep({
-      running: async () =>
-        (await ferrets.list())
-          .filter(ferret => ferret.state !== 'stopped')
-          .map(ferret => ({
-            id: String(ferret.id),
-            ...(hasLocalFolder(ferret)
-              ? {
-                  subject: {
-                    ferret: ferret.id,
-                    harness: ferret.harness,
-                    folder: ferret.folder as FencedPath,
-                    ...(ferret.runtime === undefined ? {} : { runtime: ferret.runtime }),
-                  },
-                }
-              : {}),
-          })),
+      running: async () => await runningWrapperLaunches(ferrets),
       wrappedBy: async subject => await launch.wrappedServers(subject),
       resolve: async server => {
         const found = (await servers.list()).find(
@@ -552,7 +543,9 @@ export default implementDaemon(manifest, {
       bindings: async subject => await launch.bindings(subject),
       signInRequired: async name => await oauth.signInRequired(name),
       value: async name => await mintedValueOf(vault)?.mintedValue(name),
-      renew: async name => await oauth.refreshForLaunch([name]),
+      renew: async name => {
+        await oauth.refreshForLaunch([name]);
+      },
       now: () => kernel.clock.nowMs(),
     });
 
@@ -587,6 +580,14 @@ export default implementDaemon(manifest, {
       asks,
     });
     kernel.jobs.add({
+      id: 'mcp-sign-in-requests',
+      schedule: { every: milliseconds(30_000) },
+      run: async () => {
+        await oauth.reconcileSignInNotifications();
+        await signInAsks.retry();
+      },
+    });
+    kernel.jobs.add({
       id: 'evening-sign-ins',
       schedule: { every: milliseconds(60_000) },
       run: async () => evening.tick(),
@@ -619,7 +620,6 @@ export default implementDaemon(manifest, {
           complete: async (flow, request) => {
             const done = await oauth.complete(flow, request);
             wrapping.signInFinished(done.component);
-            void signInAsks.signedIn(done.component);
             return done;
           },
           cancel: async flow => oauth.cancel(flow),
@@ -658,6 +658,8 @@ export default implementDaemon(manifest, {
       },
       provides: { mcp: api },
       beforeListen: async () => {
+        await oauth.reconcileSignInNotifications();
+        await signInAsks.retry();
         // The wrappers the running ferrets still hold come back on their ports before anything else is asked of them.
         await wrapping.boot();
         await screenBindings.prune(new Set((await ferrets.list()).map(ferret => String(ferret.id))));
@@ -672,6 +674,7 @@ export default implementDaemon(manifest, {
       hooks: {
         'ferret.changed': async ({ ferret, change }) => {
           if (change === 'removed' || change === 'archived') await screenBindings.forget(ferret);
+          else await wrapping.committed(ferret);
         },
         // Registry shares and installs MCP servers through this one provider (its `registry.items` hook, key `mcp`).
         'registry.items:mcp': catalogItems,

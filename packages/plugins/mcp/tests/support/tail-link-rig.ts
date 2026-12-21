@@ -68,6 +68,7 @@ export function linkRig(
   const events: McpWrapperEvent[] = [];
   const start = () => launcher.start(event => events.push(event));
   return {
+    link,
     launcher,
     start,
     calls,

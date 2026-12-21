@@ -29,6 +29,7 @@ export * from './oauth-state.ts';
 export * from './repo-files.ts';
 export * from './rules.ts';
 export * from './sign-in-asks.ts';
+export * from './token-bindings.ts';
 export * from './slots.ts';
 export * from './screens.ts';
 export * from './tail-wrapper.ts';

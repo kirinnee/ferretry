@@ -7,6 +7,9 @@ export interface ReconcileInput {
   readonly file: McpWrapperGrantsFile;
   /** The ferrets that are running now. */
   readonly running: ReadonlySet<string>;
+  /** Confirmed current launch identities and the server bindings read for them. Missing proof restores nothing. */
+  readonly launches: ReadonlyMap<string, string>;
+  readonly bound: ReadonlyMap<string, ReadonlySet<string>>;
   /** The server as configured now (its address and the name of its access secret), or `undefined` when it is no longer one. */
   readonly resolve: (server: string) => { readonly url: string; readonly access: string } | undefined;
 }
@@ -20,6 +23,12 @@ export function reconcile(input: ReconcileInput): readonly McpWrapperRestore[] {
   const servers = new Map<string, McpWrapperRestore>();
   for (const grant of input.file.grants) {
     if (!input.running.has(grant.ferret)) continue;
+    if (
+      grant.launchId === undefined ||
+      input.launches.get(grant.ferret) !== grant.launchId ||
+      input.bound.get(grant.ferret)?.has(grant.server) !== true
+    )
+      continue;
     const server = input.resolve(grant.server);
     if (server === undefined || upstreamDigest(server.url) !== grant.upstreamDigest) continue;
     const held = servers.get(grant.server);
@@ -27,7 +36,9 @@ export function reconcile(input: ReconcileInput): readonly McpWrapperRestore[] {
       ferret: grant.ferret,
       digest: grant.grantDigest,
       grantedAt: grant.grantedAt,
+      launchId: grant.launchId,
       ...(grant.moved === true ? { moved: true } : {}),
+      ...(grant.refused === true ? { refused: true } : {}),
     };
     const port = input.file.ports[grant.server];
     servers.set(grant.server, {
