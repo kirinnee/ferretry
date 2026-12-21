@@ -57,7 +57,6 @@ describe('the port’s messages, log page and log search (G162, served by the sa
     const host = await boot();
     const port = host.provided(ConversationPort);
     expect(await port.transcript(F1, { limit: 5 })).toMatchObject({ ok: false, error: { code: 'not_found' } });
-    expect(await port.logPage(F1, { limit: 5 })).toMatchObject({ ok: false, error: { code: 'not_found' } });
     expect(await port.logSearch(F1, 'deploy')).toMatchObject({ ok: false, error: { code: 'not_found' } });
     await host.stop();
   });
@@ -67,7 +66,6 @@ describe('the port’s messages, log page and log search (G162, served by the sa
     const port = host.provided(ConversationPort);
     const ghost = ferretId('ghost');
     expect(await port.transcript(ghost)).toMatchObject({ ok: false, error: { code: 'not_found' } });
-    expect(await port.logPage(ghost)).toMatchObject({ ok: false, error: { code: 'not_found' } });
     expect(await port.logSearch(ghost, 'x')).toMatchObject({ ok: false, error: { code: 'not_found' } });
     await host.stop();
   });

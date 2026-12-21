@@ -36,10 +36,16 @@ function parkedOnApproval(lines: readonly string[]): boolean {
  * neither an approval nor a compaction while it is waiting or running): Codex is parked on an approval, or it is
  * compacting. Any other look says nothing: the rollout decides, and its next line replaces what a look set. Pure.
  */
-export function paneRegisters(look: string, at: Instant): readonly RegisterOp[] {
-  const lines = look.replaceAll('\r\n', '\n').split('\n').slice(-LIVE_LINES);
+const liveLines = (look: string): string[] => look.replaceAll('\r\n', '\n').split('\n').slice(-LIVE_LINES);
+
+/** Whether an already-masked look shows Codex parked on an approval. */
+export const paneAsking = (look: string): boolean => parkedOnApproval(liveLines(look));
+
+export function paneRegisters(look: string, at: Instant, wasAsking = false): readonly RegisterOp[] {
+  const lines = liveLines(look);
   if (parkedOnApproval(lines)) return [{ register: 'turn', value: { state: 'waiting_approval', since: at } }];
   if (lines.some(line => COMPACTING.test(line)))
     return [{ register: 'turn', value: { state: 'compacting', since: at } }];
-  return [];
+  // A look that no longer shows the approval, after one that did, says the turn went on: the rollout stays silent for minutes after an approved long command.
+  return wasAsking ? [{ register: 'turn', value: { state: 'working', since: at } }] : [];
 }

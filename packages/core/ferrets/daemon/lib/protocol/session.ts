@@ -23,7 +23,6 @@ export {
   FerretViewSchema as SessionViewSchema,
   InteractionModeSchema,
   type LaunchInstructionSection,
-  type LaunchInstructionSectionId,
   LaunchInstructionSectionIdSchema,
   LaunchInstructionSectionSchema,
   type PendingQuestion,

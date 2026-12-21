@@ -30,10 +30,17 @@ interface Reading {
 export interface Tap {
   poke(): void;
   /** Drains a snapshot of the old EOF before switching. A failed durable write retains the old file for retry. */
-  follow(file: string): Promise<boolean>;
+  follow(file: string, unsettled?: boolean): Promise<boolean>;
   /** Reads the current EOF through the same bounded drain; true only when no bytes remain unread. */
   drain(): Promise<boolean>;
+  /**
+   * This tail's translator is being changed: the file is drained and, when it cannot be read to its end, the same gap a switch
+   * of file writes is written. `false`: the log did not take it, so the tail is kept and asked again.
+   */
+  retire(unsettled?: boolean): Promise<boolean>;
   state(): TapState;
+  /** True when a source this tap read could not be confirmed let go (a database connection that may still be held); the file tap holds nothing. */
+  unreleased?(): boolean;
   settled(): Promise<void>;
   stop(): void;
 }
@@ -282,7 +289,31 @@ export function createTap(deps: TapDeps): Tap {
     });
     return draining;
   };
-  const follow = async (next: string): Promise<boolean> => {
+  /** The unread suffix of the file is given up, out loud. */
+  const giveUp = async (): Promise<boolean> => {
+    const result = await deps.runtime.ingest({
+      input: {
+        source: 'transcript',
+        file,
+        from: deps.runtime.position(file),
+        bytes: new Uint8Array(),
+        lost: { why: 'source-unreadable' },
+        ...(seen === undefined ? {} : { identity: seen }),
+      },
+    });
+    deps.onIngest();
+    return result.ok;
+  };
+  const retire = async (unsettled = false): Promise<boolean> => {
+    const drained = await drain();
+    if (drained.state === 'refused' || stopped) return false;
+    // A file that was named and never had a byte loses nothing, unless its producer was not said to be done: it may write after this.
+    if (drained.missing === true && deps.runtime.position(file) === 0 && !unsettled) return true;
+    // A producer that was not said to be done may write after this read: that is said, never silence.
+    if (drained.state === 'complete' && !unsettled) return true;
+    return await giveUp();
+  };
+  const follow = async (next: string, unsettled = false): Promise<boolean> => {
     // No switch queue: the host serializes attaches. A concurrent retry joins only the same requested switch.
     if (changing !== undefined) return next === nextFile ? changing : false;
     if (next === file) return true;
@@ -292,20 +323,12 @@ export function createTap(deps: TapDeps): Tap {
       const drained = await drain();
       if (drained.state === 'refused' || stopped) return false;
       // Only a switch abandons an unread suffix. Detach preserves the cursor to resume that same file later.
-      if (drained.state === 'incomplete' && drained.missing !== true) {
-        const result = await deps.runtime.ingest({
-          input: {
-            source: 'transcript',
-            file,
-            from: deps.runtime.position(file),
-            bytes: new Uint8Array(),
-            lost: { why: 'source-unreadable' },
-            ...(seen === undefined ? {} : { identity: seen }),
-          },
-        });
-        deps.onIngest();
-        if (!result.ok) return false;
-      }
+      // A file that was read and is gone took its unread rest with it: the same gap. One never read lost nothing.
+      const lost =
+        drained.missing === true
+          ? deps.runtime.position(file) > 0 || unsettled
+          : drained.state === 'incomplete' || unsettled;
+      if (lost && !(await giveUp())) return false;
       if (!(await deps.runtime.select(next)).ok) return false;
       unwatch();
       file = next;
@@ -330,6 +353,7 @@ export function createTap(deps: TapDeps): Tap {
     poke,
     follow,
     drain: async () => (await drain()).state === 'complete',
+    retire,
     state: () => state,
     settled: async () => {
       await changing;

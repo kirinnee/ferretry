@@ -106,13 +106,14 @@ describe('the ferret list as a column', () => {
     expect(open.querySelector('.fy-sbar__name')?.textContent).toBe('Fix the stuck sign-in');
     expect(open.querySelector('[data-sbar-ferret]')).toBeNull();
     expect(open.textContent).not.toContain('Hadi');
-    expect(open.querySelector('[data-sbar-dir]')?.textContent).toBe('/work/ferretry');
+    // The group heading already says the project: a row in the group's own folder repeats nothing.
+    expect(open.querySelector('[data-sbar-dir]')).toBeNull();
     // A ferret with no task of its own is titled by its folder.
     const nameless = must(root.querySelector('[data-sbar-session="nameless"]'), 'the task-less ferret');
     expect(nameless.querySelector('.fy-sbar__name')?.textContent).toBe('home-manager');
     expect(nameless.querySelector('[data-sbar-ferret]')).toBeNull();
     expect(nameless.textContent).not.toContain('Nem');
-    expect(nameless.querySelector('[data-sbar-dir]')?.textContent).toBe('/work/home-manager');
+    expect(nameless.querySelector('[data-sbar-dir]')).toBeNull();
   });
 
   it('S-0405 titles a row by its task, else its folder, with no callsign line', async () => {

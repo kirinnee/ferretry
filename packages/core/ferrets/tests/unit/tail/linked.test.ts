@@ -38,7 +38,8 @@ function linked() {
       did.push('reconcile');
       await ledger(undefined);
     },
-    launches: async () => await ledger([{ ferretId: 'f1', launch: 1, state: 'running' }] as never),
+    held: async () =>
+      await ledger({ ledger: 'L1', launches: [{ ferretId: 'f1', launch: 1, state: 'running' }] } as never),
   };
   const served = withStarts(
     {
@@ -94,14 +95,14 @@ describe('what a linked machine’s Tail host serves beside its own', () => {
     expect(await call('tails.stop', {})).toEqual(refused);
     expect(said).toHaveLength(2);
     // Not an empty list: that would say nothing runs here.
-    expect(await call('tails.resume', null)).toEqual({ ok: true, value: { taps: [], launches: null } });
+    expect(await call('tails.resume', null)).toEqual({ ok: true, value: { taps: [], ledger: null, launches: null } });
   });
 
   test('`tails.resume` also lists what this machine was asked to start', async () => {
     const { call, state } = linked();
     expect(await call('tails.resume', null)).toEqual({
       ok: true,
-      value: { taps: [], launches: [{ ferretId: 'f1', launch: 1, state: 'running' }] },
+      value: { taps: [], ledger: 'L1', launches: [{ ferretId: 'f1', launch: 1, state: 'running' }] },
     });
     state.resumeFails = true;
     expect(await call('tails.resume', null)).toMatchObject({ ok: false });
@@ -166,6 +167,7 @@ describe('what a linked machine’s Tail host serves beside its own', () => {
 describe("the runner made of the kernel's ferrets", () => {
   const request = {
     ferretId: 'f1',
+    ledger: 'L1',
     launch: 2,
     harness: 'claude-code',
     login: 'host' as const,

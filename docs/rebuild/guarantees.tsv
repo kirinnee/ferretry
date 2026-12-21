@@ -168,7 +168,7 @@ G159	kept	gate	-	behaviour as written	grants	G159
 G160	kept	gate	-	`GET /v1/grants/audit`, `fy daemon config history`	grants	G160
 G161	kept	ferrets	gate	`GET /v1/events` socket descriptor (`operator` minimum) + `FleetEventStreamService` live sampling and frame schema	grants	G161
 G162	kept	conversation	claude-code,codex	behaviour as written	grants	G162
-G163	kept	conversation	kernel,vault	`readerRoutes.logPage` (`plugins/conversation/daemon/reader/routes.ts`)	grants	G163
+G163	kept	conversation	kernel,vault	`olderRoutes` (`plugins/conversation/daemon/lib/tail/older-routes.ts`), masked current log-row, forward, around and whole-record reads	grants	G163
 G164	kept	conversation	kernel,vault	behaviour as written	grants	G164
 G165	kept	access	gate	behaviour as written	grants	G165
 G166	kept	access	-	behaviour as written	grants	G166

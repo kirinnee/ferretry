@@ -17,7 +17,8 @@ const FerretRowSchema = z.looseObject({
   id: z.string().min(1),
   name: z.string(),
   harness: z.string(),
-  folder: z.string(),
+  /** Absent for a ferret on a linked machine: it is in no project here. */
+  folder: z.string().optional(),
   state: z.enum(FERRET_STATES),
   stateAt: z.string(),
 });
@@ -38,7 +39,7 @@ export const projectFerrets = (
   ferrets: readonly FerretRow[],
 ): readonly FerretRow[] =>
   ferrets
-    .filter(ferret => projectHoldingFolder(projects, ferret.folder)?.id === project.id)
+    .filter(ferret => ferret.folder !== undefined && projectHoldingFolder(projects, ferret.folder)?.id === project.id)
     .toSorted((left, right) => (Date.parse(right.stateAt) || 0) - (Date.parse(left.stateAt) || 0));
 
 /** A ferret that can show a project file: the ferret, and the file's path relative to ITS folder (what `?file=` names). */
@@ -64,6 +65,7 @@ export const ferretOpening = (
 ): FerretOpening | undefined => {
   const file = `${trimmed(projectFolder)}/${relativePath}`;
   for (const ferret of ferrets) {
+    if (ferret.folder === undefined) continue;
     const root = trimmed(ferret.folder);
     if (root !== '' && file.startsWith(`${root}/`) && file.length > root.length + 1)
       return { ferret, path: file.slice(root.length + 1) };

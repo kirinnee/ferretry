@@ -39,7 +39,6 @@ const REFUSALS: Readonly<Record<TranscriptReadFailure, { readonly status: number
   selection_stale: { status: 409, code: 'selection_stale' },
   not_a_turn: { status: 400, code: 'not_a_turn' },
   // R266 (kept half): the offsets were fine, and the transcript under them is another one.
-  log_cursor_stale: { status: 409, code: 'log_cursor_stale' },
 };
 
 const IMAGE_REFUSALS: Readonly<Record<TranscriptImageFailure, number>> = {
@@ -47,6 +46,7 @@ const IMAGE_REFUSALS: Readonly<Record<TranscriptImageFailure, number>> = {
   no_transcript: 409,
   transcript_unreadable: 409,
   image_not_found: 404,
+  image_source_changed: 409,
   unsupported_image: 415,
 };
 
@@ -122,25 +122,6 @@ export function readerRoutes({ reads, images, exists }: ReaderRoutes) {
       }
     }),
 
-    /** R266 (kept half): a page of the transcript, or the page `?before` a byte; a page of another file is `log_cursor_stale`. */
-    logPage: known(async (call, id) => {
-      const file = queryValue(call.request, 'file');
-      const before = numberQuery(call, 'before');
-      const from = numberQuery(call, 'from');
-      const limit = numberQuery(call, 'limit');
-      try {
-        const page = await reads.logPage(id, {
-          ...(before === undefined ? {} : { before }),
-          ...(from === undefined ? {} : { from }),
-          ...(limit === undefined ? {} : { limit }),
-          ...(file === undefined || file === '' ? {} : { file }),
-        });
-        return conditional(jsonResponse(page), call);
-      } catch (error) {
-        return refuse(error);
-      }
-    }),
-
     logSearch: known(async (call, id) => {
       const who = queryValue(call.request, 'who');
       const tools = queryValue(call.request, 'tools');
@@ -170,9 +151,14 @@ export function readerRoutes({ reads, images, exists }: ReaderRoutes) {
           throw new TranscriptReadError('invalid_query', 'tail and through name two different ends; send one');
         const backward: MessageBackwardRead | undefined =
           tail || through !== undefined ? { ...(through === undefined ? {} : { through }) } : undefined;
-        return jsonResponse(
-          await reads.messages(id, queryValue(call.request, 'cursor'), numberQuery(call, 'limit'), backward),
-        );
+        const page = await reads.messages(id, queryValue(call.request, 'cursor'), numberQuery(call, 'limit'), backward);
+        const identity = queryValue(call.request, 'identity');
+        if (identity !== undefined && page.identity !== identity)
+          throw new TranscriptReadError(
+            'message_cursor_stale',
+            'That message is in an earlier file of this conversation.',
+          );
+        return jsonResponse(page);
       } catch (error) {
         return refuse(error);
       }

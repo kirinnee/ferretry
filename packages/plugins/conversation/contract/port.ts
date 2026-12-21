@@ -15,8 +15,6 @@ import type {
 import type { DraftEdit, DraftEditResult, DraftSlot, DraftSnapshot } from './wire-draft.ts';
 import type { KeepRequest, KeepResult, LinkListing, LinkPreview, LinkQuery } from './wire-link.ts';
 import type {
-  LogPage,
-  LogPageOptions,
   LogSearch,
   LogSearchOptions,
   MessagesTailOptions,
@@ -86,7 +84,7 @@ export interface ConversationApi extends MailboxApi {
    * record cannot be read (`unreadable`), where the default answers with what it could.
    */
   ownerWords(ferret: FerretId, options?: OwnerWordsOptions): Promise<Result<OwnerWords, ConversationRefusal>>;
-  logPage(ferret: FerretId, options?: LogPageOptions): Promise<Result<LogPage, ConversationRefusal>>;
+
   logSearch(
     ferret: FerretId,
     query: string,

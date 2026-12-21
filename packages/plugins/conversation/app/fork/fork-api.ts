@@ -70,14 +70,21 @@ export const readForkChoices = async (
   client: Pick<PluginClient, 'call'>,
   ferretId: string,
   at?: readonly number[],
+  identity?: string,
 ): Promise<ForkChoices> => {
-  const first = await readPage(client, ferretId, { tail: '1', limit: String(FORK_PICKER_MESSAGES) });
+  if (at !== undefined && identity === undefined)
+    throw new Error('That message has no proved source file, so it cannot be forked from.');
+  const source: Record<string, string> = identity === undefined ? {} : { identity };
+  const earlier = 'That message is in an earlier file of this conversation, so it cannot be forked from here.';
+  const first = await readPage(client, ferretId, { tail: '1', limit: String(FORK_PICKER_MESSAGES), ...source });
+  if (identity !== undefined && first.identity !== identity) throw new Error(earlier);
   let messages: readonly TranscriptMessage[] = first.messages;
   let back = first.previousCursor ?? null;
   const clicked = (rows: readonly TranscriptMessage[]) =>
     at === undefined ? undefined : rows.find(row => said(row) && at.some(offset => offset === offsetOf(row.point)));
   while (at !== undefined && clicked(messages) === undefined && back !== null) {
-    const older = await readPage(client, ferretId, { through: back, limit: String(FORK_BACK_MESSAGES) });
+    const older = await readPage(client, ferretId, { through: back, limit: String(FORK_BACK_MESSAGES), ...source });
+    if (identity !== undefined && older.identity !== identity) throw new Error(earlier);
     messages = [...older.messages, ...messages];
     back = older.previousCursor ?? null;
   }

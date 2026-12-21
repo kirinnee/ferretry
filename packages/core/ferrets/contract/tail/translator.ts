@@ -41,6 +41,28 @@ export type SourceInput<E> =
       readonly source: 'protocol';
       /** Already zod-parsed by the plugin; unknown fields tolerated. */
       readonly events: readonly E[];
+      /**
+       * The source cannot be read (a database that is not one, or lacks the tables the plugin names): the runtime writes ONE gap row
+       * and keeps the cursor, so the next input that reads goes on from there. Said once per incident, never for a busy file.
+       */
+      readonly lost?: { readonly why: 'source-unreadable' };
+      /**
+       * What the tap that reads this source keeps between its looks (a database's scan positions): saved in the same checkpoint as
+       * the translator's cursor and handed back by `runtime.reader('protocol')`, but never given to the translator. Absent keeps the
+       * one already saved. Ids and times only: it is checked against the masks like a cursor.
+       */
+      readonly reader?: string;
+      /**
+       * Which incident of this source a `lost` marker reports: the tap raises it for every new incident and the gap row's id carries
+       * it, so a second incident is a second row and not the first one's id again (a log keeps the first content of an id).
+       */
+      readonly incident?: number;
+      /**
+       * This input's progress must be in the log's checkpoint before the ingest answers, even when it has no row to carry it (an
+       * incident that ends with an empty read: a restart before the coalesced save would bring the old marker back). The ingest
+       * fails when the checkpoint is refused, so the tap reads again.
+       */
+      readonly durable?: true;
     };
 
 export interface TranslatorInput<E> {
@@ -62,5 +84,7 @@ export interface TranslatorOutput {
 export interface Translator<E = never> {
   /** The harness this translates (`claude-code`, `codex`, …), as its plugin names it. */
   readonly harness: string;
+  /** Only a trusted translator's code may declare that its producer already keyed tool ids before masking. Never a record field. */
+  readonly toolIds?: 'opaque';
   translate(input: TranslatorInput<E>): TranslatorOutput;
 }

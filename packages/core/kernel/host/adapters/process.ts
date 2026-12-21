@@ -514,6 +514,12 @@ export function globalFetch(): FetchPort {
   return { request: async (url, init) => await fetch(url, init) };
 }
 
+/**
+ * How long `terminate()` waits for the thread to end. A statement inside native code cannot be interrupted, so a thread can outlive
+ * the request to end it: past this the call answers anyway (a caller that must know waits for the exit it observes itself).
+ */
+const WORKER_END_WAIT_MS = 5_000;
+
 export function bunWorkers(): WorkersPort {
   return {
     start: (moduleUrl, options): WorkerHandle => {
@@ -529,6 +535,8 @@ export function bunWorkers(): WorkersPort {
         ...(data === undefined ? {} : { workerData: data }),
         ...(given?.transferList === undefined ? {} : { transferList: [...given.transferList] }),
       } as WorkerOptions);
+      // The thread's end, whichever way it came: a terminate that answers before it would tell a caller that what the thread held is let go.
+      const ended = new Promise<void>(resolve => worker.addEventListener('close', () => resolve(), { once: true }));
       return {
         post: (message, transfer) => worker.postMessage(message, [...(transfer ?? [])]),
         onMessage: listener => {
@@ -559,6 +567,12 @@ export function bunWorkers(): WorkersPort {
         },
         terminate: async () => {
           worker.terminate();
+          let timer: ReturnType<typeof setTimeout> | undefined;
+          const bound = new Promise<void>(resolve => {
+            timer = setTimeout(resolve, WORKER_END_WAIT_MS);
+          });
+          await Promise.race([ended, bound]);
+          clearTimeout(timer);
         },
       };
     },

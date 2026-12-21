@@ -10,7 +10,7 @@ test('a ferret in long stamp backoff cannot delay publication of a healthy newco
     nowMs: time.nowMs,
     after: time.after,
     live: () => live,
-    transcript: async id => (id === 'oak' ? await new Promise<string | undefined>(() => {}) : '/h/elm'),
+    transcript: async id => (id === 'oak' ? await new Promise<undefined>(() => {}) : { file: '/h/elm' }),
   });
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const looking = roster.tick();
@@ -36,6 +36,8 @@ function rig() {
     live: [] as { ferretId: string; harness: string | undefined }[],
     files: new Map<string, string | undefined>(),
     failing: new Set<string>(),
+    formats: new Map<string, string>(),
+    sessions: new Map<string, string>(),
   };
   const source: RosterSource = {
     nowMs: () => 0,
@@ -43,7 +45,12 @@ function rig() {
     live: () => state.live,
     transcript: async ferret => {
       if (state.failing.has(ferret)) throw new Error('stat failed');
-      return state.files.get(ferret);
+      const file = state.files.get(ferret);
+      const format = state.formats.get(ferret);
+      const session = state.sessions.get(ferret);
+      return file === undefined
+        ? undefined
+        : { file, ...(format === undefined ? {} : { format }), ...(session === undefined ? {} : { session }) };
     },
   };
   const roster = createTailRoster(source);
@@ -68,6 +75,17 @@ describe('the roster of tails', () => {
     state.files.set('ash', '/h/ash.jsonl');
     await roster.refresh();
     expect(roster.list().map(item => item.ferretId)).toEqual(['oak', 'ash']);
+    expect(changes()).toBe(2);
+  });
+
+  test('a file that says what it is keeps its format; the same path as another format is a change', async () => {
+    const { state, roster, changes } = rig();
+    state.live = [{ ferretId: 'oak', harness: 'kiro' }];
+    state.files.set('oak', '/h/a.jsonl');
+    await roster.refresh();
+    state.formats.set('oak', 'acp-v1');
+    await roster.refresh();
+    expect(roster.list()).toEqual([{ ferretId: 'oak', harness: 'kiro', file: '/h/a.jsonl', format: 'acp-v1' }]);
     expect(changes()).toBe(2);
   });
 
@@ -136,7 +154,8 @@ describe('the roster looks at what changed, not at everything (review of part 2)
       live: () => state.live,
       transcript: async ferret => {
         state.looked.push(ferret);
-        return state.files.get(ferret);
+        const file = state.files.get(ferret);
+        return file === undefined ? undefined : { file };
       },
     };
     const roster = createTailRoster(source);
@@ -226,7 +245,7 @@ describe('the roster looks at what changed, not at everything (review of part 2)
 });
 
 test('periodic ticks coalesce to one pending pass while a stamp is slow', async () => {
-  const gate = Promise.withResolvers<string | undefined>();
+  const gate = Promise.withResolvers<{ file: string } | undefined>();
   let calls = 0;
   const roster = createTailRoster({
     nowMs: () => 0,
@@ -240,14 +259,14 @@ test('periodic ticks coalesce to one pending pass while a stamp is slow', async 
   const first = roster.tick();
   await Promise.resolve();
   const ticks = Array.from({ length: 100 }, () => roster.tick());
-  gate.resolve('/h/oak');
+  gate.resolve({ file: '/h/oak' });
   await Promise.all([first, ...ticks]);
   expect(calls).toBe(2);
 });
 
 test('expired stamps retire between bounded fresh attempts and stops clear their state', async () => {
   const time = fixedClock();
-  const gate = Promise.withResolvers<string | undefined>();
+  const gate = Promise.withResolvers<{ file: string } | undefined>();
   let live = [{ ferretId: 'oak', harness: 'fake' }];
   let calls = 0;
   const roster = createTailRoster({
@@ -267,7 +286,7 @@ test('expired stamps retire between bounded fresh attempts and stops clear their
     expect(time.pending()).toBe(0);
   }
   expect(calls).toBe(10);
-  gate.resolve('/h/oak');
+  gate.resolve({ file: '/h/oak' });
   await Promise.resolve();
   await roster.refresh();
   expect(roster.list()).toHaveLength(1);
@@ -282,12 +301,12 @@ test('a timed-out transcript stamp does not permanently prevent a later successf
   const { fixedClock } = await import('@ferretry/kernel/testing');
   const time = fixedClock();
   let calls = 0;
-  const stalled = Promise.withResolvers<string | undefined>();
+  const stalled = Promise.withResolvers<{ file: string } | undefined>();
   const roster = createTailRoster({
     live: () => [{ ferretId: 'oak', harness: 'fake' }],
     nowMs: () => time.nowMs(),
     after: time.after,
-    transcript: async () => (++calls === 1 ? stalled.promise : '/demo/new.jsonl'),
+    transcript: async () => (++calls === 1 ? stalled.promise : { file: '/demo/new.jsonl' }),
   });
   const first = roster.refresh();
   await settle();
@@ -304,13 +323,13 @@ test('a timed-out transcript stamp does not permanently prevent a later successf
 
 test('a retired stamp generation cannot overwrite a newer successful answer', async () => {
   const time = fixedClock();
-  const old = Promise.withResolvers<string | undefined>();
+  const old = Promise.withResolvers<{ file: string } | undefined>();
   let calls = 0;
   const roster = createTailRoster({
     live: () => [{ ferretId: 'oak', harness: 'fake' }],
     nowMs: time.nowMs,
     after: time.after,
-    transcript: async () => (++calls === 1 ? old.promise : '/h/new'),
+    transcript: async () => (++calls === 1 ? old.promise : { file: '/h/new' }),
   });
   const first = roster.refresh();
   await settle();
@@ -323,7 +342,7 @@ test('a retired stamp generation cannot overwrite a newer successful answer', as
   await second;
   await roster.tick();
   expect(calls).toBe(2);
-  old.resolve('/h/obsolete');
+  old.resolve({ file: '/h/obsolete' });
   await settle();
   expect(roster.list()).toEqual([{ ferretId: 'oak', harness: 'fake', file: '/h/new' }]);
   expect(time.pending()).toBe(0);
@@ -338,7 +357,7 @@ test('fresh retries back off to one a minute when every stamp is lost', async ()
     after: time.after,
     transcript: async () => {
       started.push(time.nowMs());
-      return await new Promise<string | undefined>(() => {});
+      return await new Promise<undefined>(() => {});
     },
   });
   let pause = 0;
@@ -374,7 +393,7 @@ test('a stop prunes backoff without creating a waiting generation', async () => 
     after: time.after,
     transcript: async () => {
       calls += 1;
-      return await new Promise<string | undefined>(() => {});
+      return await new Promise<undefined>(() => {});
     },
   });
   const first = roster.refresh();
@@ -397,4 +416,22 @@ test('a stop prunes backoff without creating a waiting generation', async () => 
   live = [];
   await roster.refreshFerret('oak');
   await restarted;
+});
+
+describe('the roster and a database', () => {
+  test('a file that is a database keeps its session; another session of it is a change', async () => {
+    const { state, roster, changes } = rig();
+    state.live = [{ ferretId: 'oak', harness: 'opencode' }];
+    state.files.set('oak', '/h/opencode.db');
+    state.formats.set('oak', 'opencode-db');
+    state.sessions.set('oak', 'ses_1');
+    await roster.refresh();
+    expect(roster.list()).toEqual([
+      { ferretId: 'oak', harness: 'opencode', file: '/h/opencode.db', format: 'opencode-db', session: 'ses_1' },
+    ]);
+    state.sessions.set('oak', 'ses_2');
+    await roster.refresh();
+    expect(roster.list()[0]?.session).toBe('ses_2');
+    expect(changes()).toBe(2);
+  });
 });
