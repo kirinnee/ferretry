@@ -1198,3 +1198,81 @@ describe('FerretSettingsService: review round 8 (one drain at a time; an id is s
     expect(other.status).toBe('fulfilled');
   });
 });
+
+describe('FerretSettingsService: review round 9 (one request at a time; the id is the request’s)', () => {
+  const USED = (id: string): string => `request id ${id} was already used; use a new id`;
+  const WAITING = 'a settings change is already waiting for this ferret; try again when it is applied';
+  let rig: Rig;
+  let service: FerretSettingsService;
+  beforeEach(() => {
+    rig = new Rig();
+    service = new FerretSettingsService(rig.ports());
+  });
+
+  it('a fast-on-only request with a spent id is refused: no owner notice, no history row', async () => {
+    await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+    const spent = await settles(service.change(SELF, 'f1', { fast: true }, 'r1'));
+    expect(spent.status).toBe('rejected');
+    expect(messageOf(spent)).toBe(USED('r1'));
+    expect(rig.held).toEqual([]);
+    expect(rig.journal.filter(row => row.event === 'control.settings_requested')).toHaveLength(1);
+  });
+
+  it('a second request while one waits is refused at once, and the first applies whole at the turn end', async () => {
+    rig.busy = true;
+    const first = await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
+    expect(first.outcome).toBe('queued');
+    const second = await settles(service.change(SELF, 'f1', { model: 'sonnet' }, 'r2'));
+    expect(second.status).toBe('rejected');
+    expect(messageOf(second)).toBe(WAITING);
+    expect(rig.checked).toEqual([{ action: 'model', model: 'haiku', effort: 'low' }]);
+    rig.busy = false;
+    await service.turnEnded(SELF);
+    expect(rig.controlled.map(c => [c.request, c.requestId])).toEqual([
+      [{ action: 'model', model: 'haiku', effort: 'low' }, 'r1:0'],
+    ]);
+  });
+
+  it('a request asked while another is being applied is refused too, and the one applying finishes whole', async () => {
+    rig.combine = false;
+    let second: Promise<PromiseSettledResult<unknown>> | undefined;
+    rig.onBusy = async () => {
+      rig.onBusy = undefined;
+      second = settles(service.change(undefined, 'f1', { effort: 'high' }, 'r2'));
+      await new Promise<void>(resolve => setTimeout(resolve, 5));
+    };
+    rig.busyFor = 1;
+    const first = await settles(service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1'));
+    expect(first.status).toBe('fulfilled');
+    expect(messageOf((await second) ?? { status: 'fulfilled', value: undefined })).toBe(WAITING);
+    expect(rig.controlled.map(c => c.request)).toEqual([
+      { action: 'model', model: 'haiku' },
+      { action: 'effort', effort: 'low' },
+    ]);
+  });
+
+  it('a split request whose model fails fails its effort too, with the model’s reason, and types neither', async () => {
+    rig.combine = false;
+    rig.busy = true;
+    await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
+    rig.busy = false;
+    rig.applyRefuse.set('model', new RuntimeControlError('failed', 'the picker did not take it'));
+    await service.turnEnded(SELF);
+    expect(rig.controlled).toEqual([]);
+    expect(rig.rows()).toEqual([
+      {
+        ferret: SELF,
+        event: 'control.settings_failed',
+        data: {
+          queued: true,
+          change: { model: 'haiku', effort: 'low' },
+          by: 'f1',
+          reason: 'the picker did not take it',
+        },
+      },
+    ]);
+    // The request is over: the ferret takes a new one.
+    rig.applyRefuse.clear();
+    expect((await service.change(SELF, 'f1', { effort: 'high' }, 'r2')).outcome).toBe('applied');
+  });
+});
