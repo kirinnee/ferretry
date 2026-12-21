@@ -25,6 +25,27 @@ import {
   TONE_OF,
 } from '../lib/words.ts';
 
+/** A server name that, when the column is narrow, breaks after a `/`, `.` or `-` before it breaks inside a word. */
+const BREAKABLE = /(?<=[/.-])/u;
+function Name({ text }: { readonly text: string }) {
+  let start = 0;
+  return (
+    <>
+      {text.split(BREAKABLE).map(part => {
+        // A part's place in the name is its key: stable, and never the same for two parts.
+        const key = start;
+        start += part.length;
+        return (
+          <span key={key}>
+            {part}
+            <wbr />
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
 export function McpRegistryRow({
   client,
   pollMs,
@@ -102,7 +123,9 @@ export function McpRegistryRow({
               <ul className="kt-groupcard m-0 list-none p-0" aria-label="Offered items">
                 {offers.offers.map(offer => (
                   <li key={offer.name} className="kt-grouprow min-w-0" data-will-install-item={offer.name}>
-                    <span className="min-w-0 flex-1 break-all text-cell text-fg">{offer.name}</span>
+                    <span className="min-w-0 flex-1 break-words text-cell text-fg">
+                      <Name text={offer.name} />
+                    </span>
                     <span className="text-meta text-muted">
                       {OFFERS_KIND}
                       {offer.version === undefined ? '' : ` · ${offer.version}`}
