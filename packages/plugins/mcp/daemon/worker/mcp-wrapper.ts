@@ -23,6 +23,8 @@ declare const self: {
 
 /** Bun closes an idle connection after this many seconds unless told otherwise; an MCP stream can be quiet for longer (its maximum). */
 const IDLE_SECONDS = 255;
+/** Listening without a completed replay is a failed start, retried through the lane's normal crash budget. */
+const REPLAY_TIMEOUT_MS = 10_000;
 
 if (!isMainThread) {
   self.onmessage = () => self.postMessage({ probe: true, ok: true });
@@ -37,6 +39,7 @@ function emit(event: McpWrapperEvent): void {
 async function run(): Promise<void> {
   let proxy: WrapperProxy | undefined;
   let granted = false;
+  let replayDeadline: ReturnType<typeof setTimeout> | undefined;
   const handle = async (line: string): Promise<void> => {
     let parsed: unknown;
     try {
@@ -91,14 +94,17 @@ async function run(): Promise<void> {
         process.stdout.write(taken ? `${JSON.stringify(event)}\n` : '', () => process.exit(1));
         return;
       }
+      replayDeadline = setTimeout(() => process.exit(1), REPLAY_TIMEOUT_MS);
       emit({ type: 'ready', port: server.port as number });
       return;
     }
     if (proxy === undefined) return;
     if (message.type === 'grant') proxy.grant(message.digest);
     else if (message.type === 'revoke') proxy.revoke(message.digest);
-    else if (message.type === 'granted') granted = true;
-    else if (message.type === 'token') proxy.setToken(message.token, message.expiresAt);
+    else if (message.type === 'granted') {
+      granted = true;
+      clearTimeout(replayDeadline);
+    } else if (message.type === 'token') proxy.setToken(message.token, message.expiresAt);
     else proxy.unavailable(message.reason);
   };
 

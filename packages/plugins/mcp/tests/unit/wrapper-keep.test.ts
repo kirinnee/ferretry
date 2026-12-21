@@ -19,7 +19,7 @@ const hex = (c: string): string => c.repeat(64);
 describe('which grants end', () => {
   const old = 1_000_000;
   const now = old + 10 * MCP_WRAPPER_SWEEP_MS;
-  const grant = (server: string, ferret: string, grantedAt = old) => ({ server, ferret, grantedAt });
+  const grant = (server: string, ferret: string, grantedAt = old) => ({ server, ferret, grantedAt, version: 1 });
 
   test('a ferret that is not running loses every grant, however long ago the event that said so was dropped', () => {
     const ended = grantsToEnd({

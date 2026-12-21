@@ -2,6 +2,7 @@ import { MCP_WRAPPER_SWEEP_MS } from '../../../contract/index.ts';
 
 /** One live grant, as the directory names it. */
 export interface SweepGrant {
+  readonly version: number;
   readonly server: string;
   readonly ferret: string;
   readonly grantedAt: number;

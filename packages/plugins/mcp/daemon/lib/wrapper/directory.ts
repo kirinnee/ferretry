@@ -48,11 +48,12 @@ export interface McpWrapperRestore {
   readonly url: string;
   readonly access: string;
   readonly port?: number;
-  readonly grants: readonly LaneGrant[];
+  readonly grants: readonly Omit<LaneGrant, 'version'>[];
 }
 
 /** One grant and its inspected version: the sweep can end that digest without touching a replacement. */
 export interface McpWrapperGrantView {
+  readonly version: number;
   readonly server: string;
   readonly ferret: string;
   readonly grantedAt: number;
@@ -74,7 +75,7 @@ export class McpWrappers {
   /** The address the ferret calls the server at, or `undefined` when its wrapper is parked or cannot start. */
   async endpoint(request: McpWrapperRequest): Promise<string | undefined> {
     let lane = this.lanes.get(request.server);
-    if (lane !== undefined && lane.upstream !== request.url) {
+    if (lane !== undefined && (lane.upstream !== request.url || lane.retired)) {
       if (!(await lane.retire())) return undefined;
       // Another caller may have completed this same retirement while we waited.
       if (this.lanes.get(request.server) !== lane) return await this.endpoint(request);
@@ -111,7 +112,7 @@ export class McpWrappers {
   }
 
   /** One launch's grant on one server ends. */
-  revokeGrant(server: string, ferret: string, digest?: string, version?: Pick<LaneGrant, 'launchId'>): void {
+  revokeGrant(server: string, ferret: string, digest?: string, version?: Pick<LaneGrant, 'version'>): void {
     this.lanes.get(server)?.revoke(ferret, digest, version);
   }
 
@@ -122,6 +123,7 @@ export class McpWrappers {
         .grantList()
         .filter(grant => !grant.moved)
         .map(grant => ({
+          version: grant.version,
           server,
           ferret: grant.ferret,
           grantedAt: grant.grantedAt,
@@ -225,7 +227,7 @@ export class McpWrappers {
     server: string,
     url: string,
     access: string,
-    restored?: { readonly port?: number; readonly grants: readonly LaneGrant[] },
+    restored?: { readonly port?: number; readonly grants: readonly Omit<LaneGrant, 'version'>[] },
   ): WrapperLane {
     const lane = new WrapperLane({
       upstream: url,
