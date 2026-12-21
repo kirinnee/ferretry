@@ -3024,6 +3024,57 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
     should(it_.listed).have.length(1);
   });
 
+  it('compares a failed login with each runtime’s own login, never with a wrapper that happens to be spelled the same', async () => {
+    // C's wrapper is spelled exactly like B's login id: ids and wrapper names share one grammar.
+    const clash = facts({
+      runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c', { wrapper: 'claude-b-login' })],
+      credentials: ['claude-a-login', 'claude-b-login', 'claude-c-login'].map((id, index) =>
+        credential(id, { allowAutoMove: true, usage: { fiveHour: { usedPercent: 10 * index }, weekly: {} } }),
+      ),
+      tools: [tool('claude', true)],
+    });
+    const it_ = failingOn(new Set(['claude-b-wrapper']), { facts: async () => clash });
+    const first = await it_.sweep();
+    should(first.actions[0]?.detail).containEql('The Warden will try another login.');
+    should(it_.recorded.notices).be.empty();
+    should(it_.recorded.leads).be.empty();
+
+    await it_.sweep(NOW + 20 * MINUTE);
+
+    should(it_.attempted).deepEqual(['claude-b-wrapper', 'claude-b-login']);
+    should(it_.recorded.notices).be.empty();
+  });
+
+  it('keeps an exhausted episode’s first learned reset, so a DIFFERENT later reset is a new episode told afresh', async () => {
+    let alone = false;
+    const lonely = facts({
+      runtimes: [runtime('claude-a')],
+      credentials: [credential('claude-a-login', { allowAutoMove: true })],
+      tools: [tool('claude', true)],
+    });
+    const it_ = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']), {
+      facts: async () => (alone ? lonely : three()),
+    });
+    // The limit gave no reset time: both targets fail and the owner hears of it once.
+    await it_.sweepAt(undefined);
+    await it_.sweepAt(undefined, NOW + 20 * MINUTE);
+    should(it_.recorded.notices).have.length(1);
+    alone = true;
+
+    // No target is ready while its reset time first becomes known: the episode learns it, and says nothing again.
+    await it_.sweepAt(NOW + 5 * HOUR, NOW + 3 * HOUR);
+    should(it_.recorded.notices).have.length(1);
+    should(it_.ledger().sessions.s1?.failedMoves?.reset).equal(NOW + 5 * HOUR);
+    should(new Set(it_.recorded.leads.map(request => request.causeKey)).size).equal(1);
+
+    // A DIFFERENT known reset is a different limit: its own owner notice and its own lead report.
+    await it_.sweepAt(NOW + 9 * HOUR, NOW + 6 * HOUR);
+    should(it_.recorded.notices).have.length(2);
+    should(new Set(it_.recorded.leads.map(request => request.causeKey)).size).equal(2);
+    await it_.sweepAt(NOW + 9 * HOUR, NOW + 8 * HOUR);
+    should(it_.recorded.notices).have.length(2);
+  });
+
   it('reports a failed try to the lead only once no login is left, one report an episode', async () => {
     const it_ = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']));
     await it_.sweep();

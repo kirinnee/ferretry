@@ -1199,7 +1199,7 @@ describe('a login_ended move that fails', () => {
     const fleet = [ferret('f0', 'claude-4-wrapper')];
     await r.service.run({ fleet, config: config(), nowMs: NOW });
     should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['parked']);
-    const failed = (r.ledger as AutoMoveMemory).sessions.f0?.failedMoves?.to;
+    const failed = (r.ledger as AutoMoveMemory).sessions.f0?.failedMoves?.logins;
     should(failed).have.length(1);
 
     // Act

@@ -1343,8 +1343,9 @@ export class WardenAutoMoveService {
    *   (c) the lead's report, for the lead ALONE (the owner has (a), or Logins' item). It is handed over on EVERY sweep that
    *       finds the episode exhausted, under the episode's one key, and the lead-teller's own per-key dedupe makes that one
    *       report: nothing here marks it delivered, because 'pending' and 'already' do not mean it was (a report the outbox
-   *       gave up on after its six tries answers 'already' forever). DECLARED GAP: such a given-up report is not re-sent
-   *       while the episode stands; a new reset or a new sign-in is a new key.
+   *       gave up on after its six tries answers 'already' until its receipt expires). DECLARED GAP: such a given-up
+   *       report is re-sent only once the lead-teller's receipt for it expires (a day) and it requeues; a new reset or a
+   *       new sign-in is a new key.
    * The episode's record is written BEFORE any of them, so a restart finds the same key and tells nothing twice.
    */
   private async reportExhausted(
@@ -1360,7 +1361,10 @@ export class WardenAutoMoveService {
       next = write;
       await this.ports.ledger.write(next);
     };
-    if (!hasEpisode(next, subject)) await persist(markExhausted(next, subject, false, nowMs));
+    // The episode is saved when first found exhausted, and again when it LEARNS its reset time with no target ready (the
+    // reset it stands on is what tells a later, different limit apart): `markExhausted` leaves everything else as it was.
+    const known = markExhausted(next, subject, false, nowMs);
+    if (!hasEpisode(next, subject) || !sameMemory(known, next)) await persist(known);
     // Listed once an episode (until the owner heard), and only when a move really failed.
     if (!exhaustedTold(next, subject)) {
       if (failedTargets(next, subject).length > 0) await this.listFailed(subject.id, detail);

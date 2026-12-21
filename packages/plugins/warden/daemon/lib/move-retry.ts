@@ -84,14 +84,14 @@ export const hasEpisode = (memory: AutoMoveMemory, subject: AutoMoveSubject): bo
 
 /** The logins (their credential ids) a move off this login failed onto in this episode, the oldest failure first. */
 export function failedTargets(memory: AutoMoveMemory, subject: AutoMoveSubject): readonly string[] {
-  return episodeOf(memory, subject)?.to ?? [];
+  return episodeOf(memory, subject)?.logins ?? [];
 }
 
 type Login = { readonly wrapper: string; readonly credential: { readonly id: string } };
 
-/** Where this login stands in the failures: its place, or -1 for one that has not failed. A stored wrapper (an older ledger) counts too. */
+/** Where this login stands in the failures: its place, or -1 for one that has not failed. Only its own credential id counts: a wrapper spelled like another login's id is not that login. */
 const failedAt = (failed: readonly string[], runtime: Login): number =>
-  failed.findIndex(tried => tried === runtime.credential.id || tried === runtime.wrapper);
+  failed.findIndex(tried => tried === runtime.credential.id);
 
 /** Whether a move onto this runtime already failed this episode: by its LOGIN, however many wrappers reach it. */
 export const hasFailed = (failed: readonly string[], runtime: Login): boolean => failedAt(failed, runtime) >= 0;
@@ -129,7 +129,7 @@ export function failedOnto(
       {
         ...same,
         key,
-        to: [...(same?.to.filter(tried => tried !== login && tried !== target.wrapper) ?? []), login],
+        logins: [...(same?.logins.filter(tried => tried !== login) ?? []), login],
         count,
       },
       subject,
@@ -157,7 +157,7 @@ export function markExhausted(
   return withSession(memory, subject.id, entry => ({
     ...entry,
     failedMoves: withReset(
-      { ...(same ?? { key, to: [], count: 0 }), ...(told ? { told: true as const } : {}) },
+      { ...(same ?? { key, logins: [], count: 0 }), ...(told ? { told: true as const } : {}) },
       subject,
     ),
   }));
