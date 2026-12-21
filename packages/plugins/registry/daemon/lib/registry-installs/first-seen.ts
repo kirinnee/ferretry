@@ -13,7 +13,7 @@
  */
 import { z } from 'zod';
 
-export const FIRST_SEEN_SCHEMA_VERSION = 1 as const;
+const FIRST_SEEN_SCHEMA_VERSION = 1 as const;
 /** At most this many observations are kept; the oldest are dropped first. */
 export const FIRST_SEEN_MOST = 2_000;
 /** An observation older than this is dropped: 90 days is far past the 3-day wait. */
