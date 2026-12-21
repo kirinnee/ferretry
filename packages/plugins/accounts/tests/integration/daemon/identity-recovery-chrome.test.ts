@@ -894,16 +894,26 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     should((await pages.status(SESSION)).pages.length).equal(pagesBefore);
   }, 120_000);
 
-  it('should carry a real password box through recovery and the approved recipe into one-tap generation, refusing an impossible minimum before any write', async () => {
+  it('should carry HTML bounds and late passwordrules through a real browser and approved recipe into generation, preserving the seal on refusal', async () => {
     const click = async (element: Element | null) =>
       await interact(() => (must(element, 'generator button') as HTMLElement).click());
-    for (const minimum of [10, 10000]) {
+    for (const { minimum, rulesOnly } of [
+      { minimum: 10, rulesOnly: false },
+      { minimum: 10000, rulesOnly: false },
+      { minimum: 10, rulesOnly: true },
+      { minimum: 10000, rulesOnly: true },
+    ]) {
+      // The site's effective length and alphabet clauses follow more than 128 characters of valid rules.
+      const rules = rulesOnly
+        ? `${'required: digit; '.repeat(12)}minlength: ${String(minimum)}; maxlength: 12; allowed: digit`
+        : 'allowed: lower, upper, digit';
+      const bounds = rulesOnly ? '' : `minlength="${String(minimum)}" ${minimum === 10 ? 'maxlength="12"' : ''}`;
       const server = Bun.serve({
         hostname: '127.0.0.1',
         port: 0,
         fetch: () =>
           new Response(
-            `<form><label>Password<input type="password" autocomplete="current-password" minlength="${String(minimum)}" ${minimum === 10 ? 'maxlength="12"' : ''} passwordrules="allowed: lower, upper, digit"></label></form>`,
+            `<form><label>Password<input type="password" autocomplete="current-password" ${bounds} passwordrules="${rules}"></label></form>`,
             { headers: { 'content-type': 'text/html' } },
           ),
       });
@@ -925,7 +935,8 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
         seen: async ask => {
           const steps = RecipeStepsSchema.parse(proposedOrder(undefined, ask.steps));
           should(steps[0]?.limits?.minLength).equal(minimum);
-          should(steps[0]?.limits?.classes).eql(['upper', 'lower', 'digit']);
+          should(steps[0]?.limits?.classes).eql(rulesOnly ? ['digit'] : ['upper', 'lower', 'digit']);
+          if (rulesOnly || minimum === 10) should(steps[0]?.limits?.maxLength).equal(12);
           await w.directory.proposeSignIn(signIn.id, {
             id: 'rp_0000000000000001',
             recipe: stepsRecipe(steps),
@@ -984,7 +995,7 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
         if (minimum === 10) {
           const password = await w.vault.fill('LIMITED', 'password', 0);
           should(password.length).be.within(10, 12);
-          should(password).match(/^[A-Za-z0-9]+$/u);
+          should(password).match(rulesOnly ? /^\d+$/u : /^[A-Za-z0-9]+$/u);
           should(view.container.textContent).containEql('12 characters');
         } else {
           should(view.container.textContent).containEql('more than 1024 characters');

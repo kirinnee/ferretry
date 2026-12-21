@@ -359,14 +359,14 @@ function consentOf(read: readonly unknown[], said: boolean): Pick<BrowserStepEvi
 
 const STEP_INPUTS_MAX = 12;
 
-/** The boxes the page read answered: each attribute a bounded string, anything else dropped (a box with no selector is no box). */
+/** The boxes the page read answered: text is bounded; password rules stay whole until readStep normalises their limits. */
 function stepInputs(read: unknown): BrowserStepInput[] {
   const word = (value: unknown): string | undefined =>
     typeof value === 'string' && value !== '' ? value.slice(0, 128) : undefined;
   const boxes: BrowserStepInput[] = [];
   for (const each of Array.isArray(read) ? read.slice(0, STEP_INPUTS_MAX) : []) {
     if (!isRecord(each) || !nonEmpty(each.selector, 512)) continue;
-    const [type, autocomplete, label, name, id, inputmode, maxlength, minlength, passwordrules, formAction, role] = [
+    const [type, autocomplete, label, name, id, inputmode, maxlength, minlength, formAction, role] = [
       'type',
       'autocomplete',
       'label',
@@ -375,10 +375,10 @@ function stepInputs(read: unknown): BrowserStepInput[] {
       'inputmode',
       'maxlength',
       'minlength',
-      'passwordrules',
       'formAction',
       'role',
     ].map(key => word(each[key]));
+    const passwordrules = typeof each.passwordrules === 'string' ? each.passwordrules : undefined;
     boxes.push({
       selector: each.selector,
       ...(role === undefined ? {} : { role }),

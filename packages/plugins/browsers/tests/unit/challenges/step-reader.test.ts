@@ -338,6 +338,28 @@ describe('readStep: a redraw mid-step', () => {
 });
 
 describe('what the page answered (recogniseLogin)', () => {
+  it('should normalise complete passwordrules, including limits and classes beyond the text bound', () => {
+    for (const padding of [128, 4096]) {
+      for (const minimum of [10, 10000]) {
+        const facts = recogniseLogin({
+          url: 'https://example.com/login',
+          host: 'example.com',
+          inputs: [
+            {
+              ...PASSWORD,
+              passwordrules: `${' '.repeat(padding)}minlength: ${String(minimum)}; maxlength: 12; allowed: digit`,
+            },
+          ],
+        });
+        should(facts?.step).eql({
+          kind: 'password',
+          fields: [{ selector: PASSWORD.selector, role: 'password' }],
+          limits: { minLength: minimum, maxLength: 12, classes: ['digit'] },
+        });
+      }
+    }
+  });
+
   const read = (more: Record<string, unknown>) =>
     recogniseLogin({
       host: 'idp.example',
