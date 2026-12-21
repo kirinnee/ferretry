@@ -74,9 +74,8 @@ function identity(privateKey: string): Buffer {
   }
   const jwk = createPrivateKey(privateKey).export({ format: 'jwk' });
   const part = (name: 'n' | 'e' | 'd' | 'qi' | 'p' | 'q' | 'x' | 'y'): Buffer => {
-    const text = jwk[name];
-    if (typeof text !== 'string') throw new Error('Invalid private key');
-    return Buffer.from(text, 'base64url');
+    // The crypto library guarantees these private JWK fields for the recognized key types below.
+    return Buffer.from(jwk[name] as string, 'base64url');
   };
   if (jwk.kty === 'RSA')
     return Buffer.concat([
@@ -109,7 +108,8 @@ function identity(privateKey: string): Buffer {
 
 /** A failed extension is never retried without constraints. OpenSSH <8.9 therefore receives no usable identity. */
 export function constrainedIdentity(privateKey: string, restriction: AgentRestriction): Buffer {
-  if (restriction.hostKeys.length === 0 || restriction.lifetimeSeconds < 1 || restriction.lifetimeSeconds > 28_800)
+  const lifetime = restriction.lifetimeSeconds;
+  if (restriction.hostKeys.length === 0 || !Number.isInteger(lifetime) || lifetime < 1 || lifetime > 28_800)
     throw new Error('The SSH grant is not live or has no pinned host key');
   const from = wireString(Buffer.concat([wireString(''), wireString(''), wireString('')]));
   const to = wireString(
@@ -126,7 +126,7 @@ export function constrainedIdentity(privateKey: string, restriction: AgentRestri
     identity(privateKey),
     wireString('ferretry-grant'),
     Buffer.from([1]),
-    uint32(restriction.lifetimeSeconds),
+    uint32(lifetime),
     Buffer.from([255]),
     wireString('restrict-destination-v00@openssh.com'),
     destinations,

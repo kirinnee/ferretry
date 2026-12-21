@@ -183,6 +183,26 @@ describe('servers and their host keys', () => {
 });
 
 describe('the store’s own rules', () => {
+  test('an inherited website sign-in on an SSH key cannot be edited into a rule', async () => {
+    const { world } = await withKey();
+    const document = world.index.accounts;
+    const account = document.accounts.DEPLOY;
+    if (account === undefined) throw new Error('missing fixture account');
+    const id = 'si_0000000000000001';
+    world.index.document = {
+      ...document,
+      signIns: {
+        [id]: {
+          account: account.key,
+          place: { kind: 'site', domains: ['box.example'], match: [] },
+          createdAt: account.createdAt,
+          updatedAt: account.updatedAt,
+        },
+      },
+    };
+    expect(await refusal(world.directory.putSignIn(id, { recipe: 'sign in' }))).toBe('invalid_change');
+  });
+
   test('an SSH key account cannot receive a website sign-in or its automatic rule', async () => {
     const { world } = await withKey();
     expect(

@@ -18,12 +18,12 @@ export interface SshUseDeps {
   /** What the owner set for an account: an archived account reads Never. Total. */
   readonly switchOf: (id: string) => Promise<AccountSwitch>;
   readonly agents: Pick<GrantAgents, 'forGrant'>;
-  /** The private key, opened for the agent loader only (`ssh-add -` on stdin). */
+  /** The private key, opened only after the loader authenticates its connected agent peer. */
   readonly privateKey: (id: string) => Promise<string | undefined>;
   /** The REAL ssh, by absolute path (never the shim, never a file in the state home). Throws when none is trusted. */
   readonly ssh: () => Promise<string>;
   readonly grants: Pick<SshGrants, 'need' | 'lease'>;
-  /** One record per use: the ferret, the account and the server, never a key. Best effort. */
+  /** Plan issuance only: the ferret, account and server; never an SSH success claim or a key. Best effort. */
   readonly audit: (use: {
     readonly ferret: string;
     readonly account: string;

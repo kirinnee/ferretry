@@ -474,7 +474,7 @@ export class SignInRuleService {
     const rule = this.#records.find(record => record.body.signIn === signIn)?.body.id;
     const because =
       (ruleSurfaceOf(found) === 'terminal' && !this.#terminalRules() ? 'terminal-off' : undefined) ??
-      ineligibleBecause(found) ??
+      ineligibleBecause(found, listing.accounts.find(each => each.id === found.account)?.kind) ??
       ((await this.#passkeyFor(owner)) ? undefined : 'no-passkey');
     return because === undefined
       ? { signIn, eligible: true, history: tappedCount(found), ...(rule === undefined ? {} : { rule }) }

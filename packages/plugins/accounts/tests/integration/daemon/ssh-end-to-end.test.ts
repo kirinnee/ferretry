@@ -109,11 +109,16 @@ async function world() {
   const directory = new AccountDirectory(index, sealed, cipher, CLOCK, { lock });
   const vault = new AccountVault(index, sealed, cipher, { lock, clock: CLOCK });
   let offset = 0;
+  const deadlines = new Set<() => void>();
   const clock = {
     nowMs: () => Date.now() + offset,
     after: (ms: number, callback: () => void) => {
+      deadlines.add(callback);
       const timer = setTimeout(callback, ms);
-      return () => clearTimeout(timer);
+      return () => {
+        deadlines.delete(callback);
+        clearTimeout(timer);
+      };
     },
     sleep: async (ms: number) => await new Promise<void>(resolve => setTimeout(resolve, ms)),
   };
@@ -207,6 +212,7 @@ async function world() {
     approve,
     expire: () => {
       offset += 8 * 3_600_000 + 1;
+      for (const deadline of [...deadlines]) deadline();
     },
   };
 }
@@ -288,6 +294,40 @@ describe.skipIf(!runnable)('a ferret’s ssh to a real server, with a key it can
     const outsideGrant = await exec(plan.program, otherArgv);
     expect(outsideGrant.status).not.toBe(0);
     expect(outsideGrant.stdout).toBe('');
+    // A second ferret must have its own approval and receives a different constrained agent.
+    const args = ['-p', String(port), `${user}@127.0.0.1`, 'echo', 'second-ferret'];
+    expect(await w.use.plan('ferret-b', args)).toMatchObject({ kind: 'refused' });
+    await w.approve('ferret-b', args);
+    const second = await w.use.plan('ferret-b', args);
+    expect(second.kind).toBe('run');
+    if (second.kind !== 'run') return;
+    expect(second.argv.find(word => word.startsWith('IdentityAgent='))).not.toBe(`IdentityAgent=${socket}`);
+    expect((await exec(second.program, second.argv)).status).toBe(0);
+    await w.grants.ferretEnded('ferret-a');
+    await w.agents.ferretEnded('ferret-a');
+    expect((await exec(plan.program, plan.argv)).status).not.toBe(0);
+    expect((await exec(second.program, second.argv)).status).toBe(0);
+    // This pins the successful-signature marker against the actual installed OpenSSH agent.
+    expect(w.audits).toContainEqual({
+      kind: 'ended',
+      account: 'DEPLOY',
+      server,
+      ferret: 'ferret-a',
+      reason: 'ferret-stopped',
+      signatures: 1,
+    });
+    await w.directory.archive('DEPLOY');
+    await w.grants.accountEnded('DEPLOY');
+    await w.agents.accountEnded('DEPLOY', 'archived');
+    expect((await exec(second.program, second.argv)).status).not.toBe(0);
+    expect(w.audits).toContainEqual({
+      kind: 'ended',
+      account: 'DEPLOY',
+      server,
+      ferret: 'ferret-b',
+      reason: 'archived',
+      signatures: 2,
+    });
     chmodSync(w.dir, 0o700);
   }, 60_000);
 
@@ -320,5 +360,37 @@ describe.skipIf(!runnable)('a ferret’s ssh to a real server, with a key it can
     expect(ran.status).not.toBe(0);
     expect(ran.stdout).toBe('');
     expect(ran.stderr).toMatch(/host key verification failed|REMOTE HOST IDENTIFICATION HAS CHANGED/iu);
+  }, 60_000);
+
+  test('expiry tears down the real agent and a previously issued plan can no longer authenticate', async () => {
+    const w = await world();
+    await w.directory.putAccount('DEPLOY', { label: 'Deploy', kind: 'ssh-key' });
+    const made = await w.keys.putKey('DEPLOY', { make: true });
+    const { port } = await sshServer(w.dir, made.ssh?.publicKey as string);
+    const user = userInfo().username;
+    const server = (await w.keys.addServer('DEPLOY', `${user}@127.0.0.1:${String(port)}`)).ssh?.servers[0]?.id as never;
+    const seen = await w.keys.lookAtHostKeys('DEPLOY', server);
+    await w.keys.pinHostKey(
+      'DEPLOY',
+      server,
+      (seen.seen.find(key => key.type === 'ssh-ed25519') as { fingerprint: string }).fingerprint,
+    );
+    const args = ['-p', String(port), `${user}@127.0.0.1`, 'echo', 'before-expiry'];
+    await w.approve('ferret-a', args);
+    const plan = await w.use.plan('ferret-a', args);
+    expect(plan.kind).toBe('run');
+    if (plan.kind !== 'run') return;
+    expect((await exec(plan.program, plan.argv)).status).toBe(0);
+    w.expire();
+    expect((await exec(plan.program, plan.argv)).status).not.toBe(0);
+    expect(await w.use.plan('ferret-a', args)).toMatchObject({ kind: 'refused' });
+    expect(w.audits).toContainEqual({
+      kind: 'ended',
+      account: 'DEPLOY',
+      server,
+      ferret: 'ferret-a',
+      reason: 'expired',
+      signatures: 1,
+    });
   }, 60_000);
 });

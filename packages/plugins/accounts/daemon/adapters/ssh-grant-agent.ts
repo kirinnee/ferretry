@@ -8,10 +8,10 @@ import type { AgentRestriction } from '../lib/ssh-keys/agent-wire.ts';
 import { constrainedIdentity } from '../lib/ssh-keys/agent-wire.ts';
 import type { GrantFolder } from '../lib/ssh-keys/grant-agents.ts';
 
-export class AgentNotReady extends Error {
+class AgentNotReady extends Error {
   readonly retry = true;
 }
-export class AgentPeerMismatch extends Error {
+class AgentPeerMismatch extends Error {
   constructor() {
     super('The SSH agent peer is not the daemon’s spawned agent; the key was not opened.');
   }
@@ -34,6 +34,8 @@ function authenticated(path: string, expectedPid: number): number {
   if (fd < 0) throw new AgentNotReady('SSH agent socket unavailable');
   try {
     if (libc.fcntl(fd, 2, 1) < 0) throw new AgentPeerMismatch(); // FD_CLOEXEC
+    const flags = libc.fcntl(fd, 3, 0); // F_GETFL: connect must never block behind a replaced socket's backlog.
+    if (flags < 0 || libc.fcntl(fd, 4, flags | (darwin ? 4 : 0x800)) < 0) throw new AgentPeerMismatch();
     const address = Buffer.alloc(darwin ? 106 : 110);
     if (darwin) {
       address[0] = address.length;
@@ -50,6 +52,7 @@ function authenticated(path: string, expectedPid: number): number {
       credentials[0] !== expectedPid
     )
       throw new AgentPeerMismatch();
+    if (libc.fcntl(fd, 4, flags) < 0) throw new AgentPeerMismatch();
     const timeout = new BigInt64Array([5n, 0n]);
     if (
       libc.setsockopt(fd, darwin ? 0xffff : 1, darwin ? 0x1006 : 20, ptr(timeout), timeout.byteLength) !== 0 ||

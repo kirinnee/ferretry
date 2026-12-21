@@ -29,6 +29,8 @@ export interface AccountSwitchPanelProps {
   readonly client: AccountsClient;
   /** How many code seeds this account keeps: "codes made here" is offered only beside one. */
   readonly seeds?: number;
+  /** SSH keys always require their own per-ferret/server approval, even with an inherited website rule. */
+  readonly sshKey?: boolean | undefined;
 }
 
 /** The red line on an account card whenever the machine holds both its password and a code seed (W1-19): one factor. */
@@ -40,7 +42,7 @@ export function OneFactorLine(): ReactNode {
   );
 }
 
-export function AccountSwitchPanel({ account, client, seeds = 0 }: AccountSwitchPanelProps): ReactNode {
+export function AccountSwitchPanel({ account, client, seeds = 0, sshKey = false }: AccountSwitchPanelProps): ReactNode {
   const [current, setCurrent] = useState<AccountSwitch | null>(null);
   // Before Use automatically: the choice to carry into its one passkey. After: what the rule in force does.
   const [codes, setCodes] = useState(false);
@@ -56,7 +58,8 @@ export function AccountSwitchPanel({ account, client, seeds = 0 }: AccountSwitch
     readAccountSwitches(client)
       .then(view => {
         if (!live) return;
-        setCurrent(view.switches[account] ?? 'ask-first');
+        const value = view.switches[account] ?? 'ask-first';
+        setCurrent(sshKey && value === 'auto' ? 'ask-first' : value);
         setCodes(view.codes?.[account] === true);
         setPaused(view.paused?.[account] ?? null);
       })
@@ -69,11 +72,11 @@ export function AccountSwitchPanel({ account, client, seeds = 0 }: AccountSwitch
     return () => {
       live = false;
     };
-  }, [client, account]);
+  }, [client, account, sshKey]);
 
   const choose = async (id: string): Promise<void> => {
     const next = SWITCH_OPTIONS.find(option => option.id === id)?.id;
-    if (next === undefined || saving) return;
+    if (next === undefined || saving || (sshKey && next === 'auto')) return;
     setSaving(true);
     setFailure(null);
     try {
@@ -132,7 +135,11 @@ export function AccountSwitchPanel({ account, client, seeds = 0 }: AccountSwitch
           {
             id: 'switch',
             label: 'Ferrets',
-            options: SWITCH_OPTIONS.map(({ id, title, value }) => ({ id, title, value })),
+            options: SWITCH_OPTIONS.filter(option => !sshKey || option.id !== 'auto').map(({ id, title, value }) => ({
+              id,
+              title,
+              value,
+            })),
           },
         ]}
         label="What ferrets may do with this account"
@@ -161,9 +168,11 @@ export function AccountSwitchPanel({ account, client, seeds = 0 }: AccountSwitch
         </label>
       )}
       <p className="m-0 text-meta text-muted" data-accounts-switch-note="">
-        {SWITCH_PASSKEY_NOTE} {SWITCH_SAVED_NOTE}
+        {sshKey
+          ? 'An SSH key needs your yes for each ferret and server. Never stops existing approvals.'
+          : `${SWITCH_PASSKEY_NOTE} ${SWITCH_SAVED_NOTE}`}
       </p>
-      {paused === null || current !== 'ask-first' ? null : (
+      {sshKey || paused === null || current !== 'ask-first' ? null : (
         <p className="m-0 text-meta text-muted" data-accounts-switch-paused="" role="status">
           {paused}. Choose Use automatically to turn it back on.
         </p>

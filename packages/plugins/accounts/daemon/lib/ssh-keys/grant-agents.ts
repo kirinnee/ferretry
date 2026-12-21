@@ -17,7 +17,7 @@ export interface GrantAgentKit {
   readonly publicKeyFile: string;
   readonly knownHosts: string;
 }
-export type GrantAgentEvent = Pick<SshGrantLease, 'ferret' | 'account' | 'server'> &
+type GrantAgentEvent = Pick<SshGrantLease, 'ferret' | 'account' | 'server'> &
   (
     | { readonly kind: 'started' }
     | { readonly kind: 'ended'; readonly reason: string; readonly signatures: number | 'unknown' }
@@ -176,6 +176,7 @@ export class GrantAgents {
       () => this.#end(entry, 'agent-exited'),
       () => this.#end(entry, 'agent-exited'),
     );
+    const thisClock = this.deps.clock;
     for (let attempt = 0; ; attempt++) {
       this.#live(entry);
       const seconds = Math.floor((entry.lease.expiresAt - this.deps.clock.nowMs()) / 1_000);
@@ -190,7 +191,14 @@ export class GrantAgents {
             this.#live(entry);
             return key;
           },
-          { user: server.user, host: server.host, hostKeys: server.hostKeys ?? [], lifetimeSeconds: seconds },
+          {
+            user: server.user,
+            host: server.host,
+            hostKeys: server.hostKeys ?? [],
+            get lifetimeSeconds() {
+              return Math.floor((entry.lease.expiresAt - thisClock.nowMs()) / 1_000);
+            },
+          },
         );
         break;
       } catch (error) {

@@ -47,7 +47,7 @@ test('the authenticated descriptor is also the channel that receives one constra
   let completed = false;
   const server = createServer(socket =>
     socket.on('data', chunk => {
-      body = Buffer.concat([body, chunk]);
+      body = Buffer.concat([body, typeof chunk === 'string' ? Buffer.from(chunk) : chunk]);
       if (body.length >= 4 && body.length === body.readUInt32BE(0) + 4) {
         completed = true;
         expect(body[4]).toBe(25);

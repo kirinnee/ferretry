@@ -77,7 +77,7 @@ export type PinsSnapshot =
 export function snapshotPins(listing: RuleListing, signInId: SignInId, totp: boolean): PinsSnapshot {
   const at = found(listing, signInId);
   if (at === undefined) return { ok: false, because: 'not-found' };
-  const because = ineligibleBecause(at.signIn);
+  const because = ineligibleBecause(at.signIn, at.account.kind);
   if (because !== undefined) return { ok: false, because };
   const factor = totp ? pinnedFactor(at.account.factors) : undefined;
   if (totp && factor === undefined) return { ok: false, because: 'no-code-key' };

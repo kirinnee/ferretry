@@ -7,7 +7,7 @@
  * server AGAIN: it pins the key that has exactly that fingerprint and nothing else. A server that now shows another key pins
  * nothing and says so. A ferret has no route here, so a host key is never trusted on first use by one.
  */
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import type { GeneratedKey } from '../../../contract/ssh-agents.ts';
 import {
   type AccountId,
@@ -25,10 +25,6 @@ import {
 } from '../../../contract/routes/index.ts';
 import { type AccountDirectory, LoginEntryError } from '../accounts.ts';
 import { fingerprintOfPublicKey } from './fingerprint.ts';
-
-/** What names one SSH key account's agent: `ak-` and 16 hex characters of the account's immutable key (short: a unix socket path is). */
-export const sshAgentKey = (accountKey: string): string =>
-  `ak-${createHash('sha256').update(accountKey).digest('hex').slice(0, 16)}`;
 
 /** The programs and facts the service needs from outside: a public key from a private one, a look at a server, a fresh key. */
 export interface SshKeyTools {

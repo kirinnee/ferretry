@@ -2,7 +2,7 @@
  * THE SSH KEY HALF OF ACCOUNTS' DAEMON (W3-3b part 2): builds the agent supervisor over Accounts' own `downloads` folder, the
  * owner's key service, a ferret's `ssh` plan, the Ask-first grant and the `ssh` shim a ferret's `PATH` starts with, and answers
  * the `/v1/accounts/…ssh…` routes. The private key is opened in exactly one place, {@link AccountVault.sshPrivateKey}, for the agent
- * loader (`ssh-add -` on stdin), and nothing built here returns it.
+ * loader (the verified agent descriptor), and nothing built here returns it.
  */
 import type { LaunchPartSource } from '@ferretry/core-ferrets/contract';
 import { AUDIT } from '../contract/policy.ts';

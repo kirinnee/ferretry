@@ -3085,8 +3085,9 @@ that would join one with a note, recovery codes or another key is refused in wor
 - **The key.** Pasted into a write-only box (an unencrypted OpenSSH or PEM private key) or **made here** (ed25519, made in the
   daemon). It is **sealed** with the account's other secrets (`ssh.seal`, role `SSH`, a masked-output role like any other). The
   public key and its fingerprint are shown and copyable; there is no route, command or log that returns the private half. It reaches
-  exactly two places: `ssh-keygen -y -f /dev/stdin` (to derive the public half of a pasted key) and `ssh-add -` (the agent), both on
-  **stdin**, never a file, an argument, an environment variable or a log line.
+  exactly two places: `ssh-keygen -y -f /dev/stdin` (to derive a pasted public key, on stdin) and the daemon's own
+  agent, over a connected descriptor authenticated against the exact spawned pid (Linux `SO_PEERCRED`, Darwin `LOCAL_PEERPID`).
+  Replacing the pathname cannot redirect that established channel. Never a file, argument, environment variable or log line.
 - **Servers.** `user@host[:port]` (a DNS name or an IPv4 address; port 22 is written as none) and the server's **pinned host key**.
   The owner presses "Look at its host key" (the daemon runs `ssh-keyscan` and shows each type with its fingerprint), compares a
   fingerprint with one they trust, and presses the one that matches: the daemon scans again and pins **only the key with that
@@ -3095,7 +3096,7 @@ that would join one with a note, recovery codes or another key is refused in wor
 - **Delivery, "through the machine".** A ferret's launch gets an `ssh` shim first on its `PATH` (the `gh` shim's pattern: a static
   `sh` script that runs `fy ssh-plan -- "$@"` and then the real `ssh` with the plan's words). The daemon decides from the ferret's
   own credential. For a destination that is a **pinned server of an account the ferret may use**, the real `ssh` runs as
-  `ssh -F none -o IdentitiesOnly=yes -o IdentityAgent=<that account's socket> -o IdentityFile=<public key file> -o
+  `ssh -F none -o IdentitiesOnly=yes -o IdentityAgent=<that grant's socket> -o IdentityFile=<public key file> -o
 StrictHostKeyChecking=yes -o UserKnownHostsFile=<the server's pinned file> -o GlobalKnownHostsFile=none -o PasswordAuthentication=no
 -o ForwardAgent=no -l <user> [-p <port>] …`. Any **other** host runs plain `ssh` with the ferret's own arguments and **no Ferretry
   identity**, so a password prompt keeps today's proved-prompt request. A pinned-server connection accepts only a small set of options
@@ -3108,21 +3109,25 @@ StrictHostKeyChecking=yes -o UserKnownHostsFile=<the server's pinned file> -o Gl
   nothing. **Never** and **archived** refuse in words **without asking**. No passkey is needed to use (the key is already sealed in
   the machine's agent). Owner routes: `GET /v1/ssh-grants`, `POST /v1/ssh-grants/:ask/answer`; the plan is `POST /v1/ssh-plan`
   (a ferret's, outside `/v1/accounts` because every write there is a person's).
-- **Agents.** One `ssh-agent` per SSH-key account, started and fed by the Accounts supervisor over its own folder (`downloads`),
-  its name `ak-<16 hex of the account key>`, ended when the key is replaced, the account removed or archived, and at the next boot's
-  sweep. Git accounts' agents and this one share the supervisor's code and never a folder.
-- **Audit.** `accounts.ssh-used` by account, server and ferret, never key material ([audit.md](audit.md)).
+- **Agents.** One foreground OpenSSH agent per owner-approved (ferret, account, server) grant, in a fresh daemon-created
+  `0700` directory. Only the daemon chooses the path. The daemon sends the standard ADD_ID_CONSTRAINED message with
+  the pinned host keys, one user and destination, and a lifetime no longer than the grant. OpenSSH 8.9 or newer is required;
+  an agent that rejects the destination extension fails closed, with no unconstrained fallback. The exact child is killed
+  at expiry, ferret stop, archive, deletion, key replacement, explicit switch change and daemon stop.
+- **Consent.** SSH keys are Ask first / Never only. A website's automatic permission never skips the SSH grant. Website
+  sign-ins cannot be added to SSH-key accounts; even an inherited automatic website rule still requires an SSH yes.
+- **Audit.** `accounts.ssh-plan-issued` records a plan, never a successful SSH connection. The agent records
+  `accounts.ssh-agent-started` after constrained loading and `accounts.ssh-agent-ended` at teardown, with account,
+  server, ferret, reason and the number of successful signatures (zero means never signed; `unknown` when the installed
+  agent's debug marker cannot establish the count). Raw debug output is drained in memory, never written, logged or audited.
+  A peer mismatch refuses before the Vault opens and records `accounts.ssh-agent-refused` with names only.
 
-**GAP — `Use automatically` is not built for SSH keys.** The existing `auto` switch reads only a page sign-in rule
-(`AccountDefaults.switchOf`; setting `auto` without a rule refuses), and an SSH key has none, so an SSH-key account reads only
-**Ask first**, **Never** or archived (= Never). The use code already treats `auto` as "no ask" for the day the switch can be read;
-the brief's "Adding a server to a Use-automatically account widens and pauses the switch" therefore has nothing to pause yet.
+**GAP — same UID.** while a grant lives, a same-user process can reach that grant's agent socket and get signatures for the ONE approved destination only; it cannot extract the key or sign for another host.
 
-**GAP — a same-user ferret can reach the agent.** The agent's socket is a file of the owner's user, and a ferret runs as that user: a
-ferret that finds the folder can ask the agent to sign for ANY host while the agent runs, exactly as the Git account agent's GAP above.
-What this section guarantees is that the **shim and the daemon never offer the identity anywhere but the pinned server**, and that the
-key is in no file, argument, environment or log; it does not make the socket unreachable to a process of the same user. The fixes
-are the same (the daemon running ssh itself, or ferrets outside the owner's account).
+The owner-only directory prevents access by other UIDs; it does not isolate a ferret running as the daemon's UID.
+The OpenSSH restriction binds the server's pinned host key and user, rather than an independently proved DNS name or TCP port:
+servers intentionally sharing that host key cannot be distinguished by the agent alone. The shim still pins the configured host/port.
+Interactive SSH is preserved: the ferret runs the real ssh, and the audit never claims the remote command succeeded.
 
 **GAP — the host-key look can be intercepted.** `ssh-keyscan` runs from this machine; an attacker on the path between the machine and
 the server shows the attacker's key to the daemon too. The owner's defence is to compare the fingerprint with one from a trusted

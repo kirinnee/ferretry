@@ -253,6 +253,7 @@ function DetailsTab({
           account={account.id}
           client={client}
           seeds={account.factors.filter(key => key.automatic).length}
+          sshKey={account.kind === 'ssh-key'}
         />
       )}
       <AccountLivesIn account={account} client={client} signIns={signIns} />

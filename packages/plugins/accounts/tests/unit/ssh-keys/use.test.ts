@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { AccountSwitch } from '../../../contract/wire.ts';
 import { knownHostsOf } from '../../../contract/routes/index.ts';
-import { sshAgentKey } from '../../../daemon/lib/ssh-keys/service.ts';
 import type { SshGrantNeed, SshGrantVerdict } from '../../../daemon/lib/ssh-keys/grants.ts';
 import { SshUse, type SshPlan } from '../../../daemon/lib/ssh-keys/use.ts';
 import { aHostKey, pasteable, sshWorld } from './world.ts';
@@ -45,7 +44,7 @@ async function setup(
     agents: {
       forGrant: async (grant, server, publicKey, privateKey) => {
         if (options.failAgent === true) throw new Error('no agent');
-        const agent = sshAgentKey(grant.account);
+        const agent = `grant-${grant.ferret}-${grant.account}`;
         started.push(agent);
         expect(await privateKey()).toContain('FAKE-PRIVATE');
         expect(publicKey.startsWith('ssh-ed25519 ')).toBe(true);
@@ -82,10 +81,10 @@ describe('a ferret’s ssh to a server the owner added', () => {
     const argv = plan.argv.join(' ');
     expect(plan.argv.slice(0, 2)).toEqual(['-F', 'none']);
     expect(argv).toContain('-o IdentitiesOnly=yes');
-    expect(argv).toMatch(/-o IdentityAgent=\/run\/ak-[0-9a-f]{16}\.sock/u);
-    expect(argv).toMatch(/-o IdentityFile=\/run\/ak-[0-9a-f]{16}\.pub/u);
+    expect(argv).toMatch(/-o IdentityAgent=\/run\/grant-ferret-a-DEPLOY\.sock/u);
+    expect(argv).toMatch(/-o IdentityFile=\/run\/grant-ferret-a-DEPLOY\.pub/u);
     expect(argv).toContain('-o StrictHostKeyChecking=yes');
-    expect(argv).toMatch(/-o UserKnownHostsFile=\/run\/ak-[0-9a-f]{16}-ss_[0-9a-f]{8}\.known_hosts/u);
+    expect(argv).toMatch(/-o UserKnownHostsFile=\/run\/grant-ferret-a-DEPLOY-ss_[0-9a-f]{8}\.known_hosts/u);
     expect(argv).toContain('-o GlobalKnownHostsFile=none');
     expect(argv).toContain('-o PasswordAuthentication=no');
     expect(argv).toContain('-o ForwardAgent=no');
