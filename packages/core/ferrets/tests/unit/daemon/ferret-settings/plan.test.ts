@@ -109,12 +109,12 @@ describe('foldControl', () => {
       ]);
     });
     it('a model that carries its effort (Codex) replaces a pending effort: it must not win over the newer one', () => {
-      const [together] = controlsOf({ model: 'haiku', effort: 'low' }, 'n', BY);
-      expect(foldControl([effort, fast], together!)).toEqual([together, fast]);
+      const together = controlsOf({ model: 'haiku', effort: 'low' }, 'n', BY)[0]!;
+      expect(foldControl([effort, fast], together)).toEqual([together, fast]);
     });
     it('a model that carries its effort replaces a queued model in place and drops a pending effort behind it', () => {
-      const [together] = controlsOf({ model: 'sonnet', effort: 'low' }, 'n', BY);
-      expect(foldControl([haiku, effort], together!)).toEqual([together]);
+      const together = controlsOf({ model: 'sonnet', effort: 'low' }, 'n', BY)[0]!;
+      expect(foldControl([haiku, effort], together)).toEqual([together]);
     });
   });
 });
