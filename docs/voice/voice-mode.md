@@ -83,13 +83,13 @@ phone's own send, the "Keep audio on this phone" setting and the one-line phone 
 
 **A call opens in one class and stays in it (V-2; owner call 2026-12-20: "the voice keeps changing").** A class change reopens the
 stream, and the reply's sound in class A (16 kbps) is a different-sounding voice from clean (32 kbps), so the runner opens the machine
-stream **clean** (only the person's own always-on slow-link mode opens it in A: the detector's reading at that instant is a flap, not a
-verdict) and keeps it there (`app/lib/voice-mode/link-switch.ts`; the thresholds are Connections', read through `currentLinkClass`, never copied here).
+stream **clean** (the detector's reading at that instant is a flap, not a verdict, and its "saver" is the detector's own call, never a choice of the
+person's: Connections has no switch that forces it, so no call opens in A today) and keeps it there (`app/lib/voice-mode/link-switch.ts`; the thresholds are Connections', read through `currentLinkClass`, never copied here).
 It re-asks on a **fixed 10 s timer** and steps down to A **once**, only when the link has **failed to carry the stream for 60 s without a
-break** (every boundary in that time the detector read worse than clean, or the backlog trigger said the stream was not being carried; one
-good boundary starts the wait over, and the 2 s backlog alone is never enough). It **never steps back up** during the call, and when it
-has stepped down the Talk button's status line says "Slow connection: lower sound quality." for the rest of the call. A turn in flight
-waits for the next boundary, and the step itself drains first: the old stream is closed only once the machine has looked at every unit
+break** (EVERY boundary in that time the detector read worse than clean, or the backlog trigger said the stream was not being carried; one
+good boundary starts the wait over, and so does one where the stream is not ready yet or a turn, the reading or a live line is active,
+so two bad samples a minute apart across a busy stretch never add up; the count starts at the first boundary of a ready stream; the 2 s backlog alone is never enough). It **never steps back up** during the call, and when it
+has stepped down the Talk button's status line says "Slow connection: lower sound quality." for the rest of the call. The step itself drains first: the old stream is closed only once the machine has looked at every unit
 already sent and **no line of its voice is playing, waiting or reading** (never mid-reply; bounded by `SWITCH_WAIT_MS`, 30 s; past the bound it is given up, never forced, and the
 60 s wait starts over). The stream is reopened under the same session, so the ferret is not told again. The backlog trigger is more than
 2 s of audio sent and not yet looked at for 5 s, while the machine is idle. Talk to test and the reply voice's "Hear it" open in the class the link reads as (B opens as A).
