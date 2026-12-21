@@ -180,7 +180,15 @@ describe('credentialTimeOf', () => {
       renewable: false,
       unreadable: true,
     });
-    expect(credentialTimeOf('p/argo/a', 'argo · a', true, { ...left(3600), unreadableSince: NOW })).toEqual({
+    expect(
+      credentialTimeOf('p/argo/a', 'argo · a', true, {
+        kind: 'left',
+        via: 'script',
+        secondsLeft: 3600,
+        endsAt: new Date(T0 + HOUR).toISOString() as Instant,
+        unreadableSince: NOW,
+      }),
+    ).toEqual({
       id: 'p/argo/a',
       name: 'argo · a',
       expiresAt: new Date(T0 + HOUR).toISOString(),
