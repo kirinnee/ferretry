@@ -25,7 +25,7 @@ const RESULT_ROW = /^\s*⎿/u;
  * `Kill Shell`: capitalised words, at most four, the paren right after the last (`See (1)` and `Read the docs(` are prose).
  */
 const TOOL_NAME = '[A-Z][A-Za-z0-9_]*(?: [A-Z][A-Za-z0-9_]*){0,3}';
-/** The first row of a call's heading: the name and its opening parenthesis, `Web Search("query`, `server - tool (MCP)(x`. */
+/** The first row of a call's heading: the name and its opening parenthesis, `Web Search("query`, `server - tool (MCP)(x`; the rows after it are the heading's own. */
 const TOOL_OPENING = new RegExp(`^(?:${TOOL_NAME}\\(|.*\\(MCP\\)\\()`, 'u');
 /** The hint on a collapsed or live tool group (`Searched for 2 patterns, read 3 files (ctrl+o to expand)`, `Calling deploy… (ctrl+o to expand)`). */
 const EXPAND_HINT = /\(ctrl\+o to expand\)/u;
@@ -40,9 +40,9 @@ const COLLAPSED_GROUP = new RegExp(
   `^(?:Searched for|Read|Ran|Listed|Fetched|Wrote|Edited|Updated) ${COUNTED}(?:, (?:searched for|read|ran|listed|fetched|wrote|edited|updated) ${COUNTED})*(?: · .+)?$`,
   'u',
 );
-/** A live group (`Searching for 2 patterns, reading 1 file · 2s…`, `Reading 2 files…`): the measured clauses and a tail. */
+/** A live group (`Searching for 2 patterns, reading 1 file · 2s…`, `Reading 2 files…`, `Searching for 2 patterns… · 2s…`): the measured clauses and a tail. */
 const LIVE_GROUP = new RegExp(
-  `^(?:Searching for|Reading|Running|Fetching|Listing|Writing|Updating) ${COUNTED}(?:, (?:searching for|reading|running|fetching|listing|writing|updating) ${COUNTED})*(?:…|\\.\\.\\.| · (?:\\d+[hms] ?)+…?)$`,
+  `^(?:Searching for|Reading|Running|Fetching|Listing|Writing|Updating) ${COUNTED}(?:, (?:searching for|reading|running|fetching|listing|writing|updating) ${COUNTED})*(?:(?:…|\\.\\.\\.)(?: · (?:\\d+[hms] ?)+…?)?| · (?:\\d+[hms] ?)+…?)$`,
   'u',
 );
 /** The two other measured one-row statuses: `Waiting · 7s` and `Calling deploy…`. */
@@ -77,50 +77,24 @@ function paragraphsOf(rows: readonly string[]): readonly (readonly string[])[] {
   return paragraphs;
 }
 
-/**
- * The last row of the call heading that opens at `rows[from]`, or `-1` when none does. A heading is a call-shaped first row
- * and then, on rows that wrap (the continuation is indented under the arguments), everything up to the row that closes its
- * parenthesis; it ends the paragraph or is followed by its `⎿` result row. A heading cut before it closes runs to the
- * end of the paragraph. `Foo(bar) returns the value` closes but is a sentence, so it is not one. A parenthesis inside a
- * double-quoted argument (`Web Search("What does ) mean`) is text: quotes are tracked across the wrapped rows.
- */
-function headingEnd(rows: readonly string[], from: number): number {
-  if (!TOOL_OPENING.test(rows[from] as string)) return -1;
-  let depth = 0;
-  let quoted = false;
-  for (let index = from; index < rows.length; index += 1) {
-    const row = rows[index] as string;
-    for (const char of row) {
-      if (char === '"') quoted = !quoted;
-      else if (!quoted && char === '(') depth += 1;
-      else if (!quoted && char === ')') depth -= 1;
-    }
-    if (depth > 0 || quoted) continue;
-    const next = rows[index + 1];
-    return row.endsWith(')') && (next === undefined || RESULT_ROW.test(next)) ? index : -1;
-  }
-  return rows.length - 1;
-}
-
 /** A one-row status of work in progress, a live or collapsed group, or the expand hint: dropped alone, the rows around it stay. */
 const isStatusRow = (row: string): boolean =>
   EXPAND_HINT.test(row) || STATUS_ROW.test(row) || LIVE_GROUP.test(row) || COLLAPSED_GROUP.test(row);
 
 /**
- * The rows of a paragraph that are the assistant's words, and whether a tool's own rows ended it. Claude blinks the `●` of a
- * running call, so a heading can be drawn as an indented row right under the words above it, in the same paragraph. A
- * status row (a live group, a collapsed group, an expand hint) is dropped alone and the words after it stay. A call heading
- * (one row shaped like a call, or one whose arguments wrapped or were cut) or a result row begins the tool's own output:
- * the heading's rows are dropped, and so is everything after a result row in the block.
+ * The rows of a paragraph that are the assistant's words, and whether a tool's own rows ended it. THE BLOCK RULE: a row that
+ * opens like a call (`Web Search(`, `Bash(`, `server - tool (MCP)(`) begins a tool's heading, and a `⎿` row its result; from
+ * that row on nothing of the block is words, however the heading wraps and whatever quotes or parentheses it holds. Claude
+ * blinks the `●` of a running call, so a heading can be drawn as an indented row right under the words above it, in the same
+ * block: the words above stay. A status row (a live group, a collapsed group, an expand hint) is dropped alone and the words
+ * after it stay. Unsure means no draft: the final reply still lands from the transcript.
  */
 function splitToolRows(paragraph: readonly string[]): { readonly words: readonly string[]; readonly tool: boolean } {
-  const rows = paragraph.map(row => row.trim());
   const words: string[] = [];
-  for (let index = 0; index < paragraph.length; index += 1) {
-    const row = rows[index] as string;
-    if (RESULT_ROW.test(row)) return { words, tool: true };
-    if (headingEnd(rows, index) >= 0) return { words, tool: true };
-    if (!isStatusRow(row)) words.push(paragraph[index] as string);
+  for (const line of paragraph) {
+    const row = line.trim();
+    if (RESULT_ROW.test(row) || TOOL_OPENING.test(row)) return { words, tool: true };
+    if (!isStatusRow(row)) words.push(line);
   }
   return { words, tool: false };
 }

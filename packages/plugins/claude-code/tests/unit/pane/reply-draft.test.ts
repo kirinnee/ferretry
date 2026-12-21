@@ -115,10 +115,7 @@ describe('the reply Claude Code is painting', () => {
     expect(of('  ferretry - agenda_add (MCP)(title: a very long title that', '  wraps)')).toBe('Words first.');
     expect(of('  Waiting · 4s')).toBe('Words first.');
     expect(of('  Reading 2 files…')).toBe('Words first.');
-    // Words are kept: a call-like name inside a sentence, a closed one-line mention, a status verb in a sentence.
-    expect(of('  Foo(bar) returns the value of the call', '  (see the docs).')).toBe(
-      'Words first.\n\nFoo(bar) returns the value of the call\n(see the docs).',
-    );
+    // Words are kept: a status verb in a sentence (a row that BEGINS like a call is a tool row, tested below).
     expect(of('  Reading the logs showed the cause.')).toBe('Words first.\n\nReading the logs showed the cause.');
   });
 });
@@ -250,8 +247,8 @@ describe('a block that opens like a tool call is a tool block, however it wraps 
   it('a block that begins like a call (prose or not) shows no draft; one that only contains a call stays words', () => {
     expect(of('● String(value) handles a literal " correctly.')).toBeUndefined();
     expect(of('● Words first.', '', '● String(value) handles a literal " correctly.')).toBeUndefined();
-    expect(of('● Use String(value), which handles a literal " correctly.')).toBe(
-      'Use String(value), which handles a literal " correctly.',
+    expect(of('● It uses String(value), which handles a literal " correctly.')).toBe(
+      'It uses String(value), which handles a literal " correctly.',
     );
   });
 
@@ -264,7 +261,7 @@ describe('a block that opens like a tool call is a tool block, however it wraps 
   it('a live group row with its timer after the ellipsis is a status row, not words', () => {
     expect(of('● Searching for 2 patterns… · 2s…')).toBeUndefined();
     expect(of('● Words first.', '', '  Searching for 2 patterns, reading 1 file… · 12s…', '  And the answer.')).toBe(
-      'Words first.\nAnd the answer.',
+      'Words first.\n\nAnd the answer.',
     );
   });
 });
