@@ -93,6 +93,37 @@ describe('answering the "Switch model?" confirm, through the same guarded bindin
     expect(world.guards).toHaveLength(1);
     expect(world.guards[0]?.[4]).toContain('#{C:Switch model}');
     expect(world.guards[0]?.[4]).toContain('#{C:❯ 1. Yes}');
+    // The WHOLE row, read off the frame: the write itself finds the model's own line, not just a "1. Yes".
+    expect(world.guards[0]?.[4]).toContain('#{C/r:^[[:space:]│|]*❯ 1\\. Yes#, switch to Sonnet 5\\.5[[:space:]│|]*$}');
+  });
+
+  it('sends no key when ANOTHER model replaces the confirm between the frame that named the requested one and the write (finding 2)', async () => {
+    const world = subject();
+    world.server.modalReplacesComposer = true;
+    const confirm = await dialog('claude-2.1.353-model-switch.txt');
+    world.server.modal = confirm;
+    world.beforeGuard(() => {
+      world.server.modal = confirm.replace('Sonnet 5.5', 'Opus 5.5');
+    });
+
+    expect(await world.runner.answerModelSwitch(world.handle, 'claude-sonnet-5-5')).toBe('absent');
+
+    expect(enters(world)).toBe(0);
+    expect(world.server.modal).toContain('Opus 5.5');
+  });
+
+  it('sends no key when a model whose name merely EXTENDS the requested one replaces it in that window', async () => {
+    const world = subject();
+    world.server.modalReplacesComposer = true;
+    const confirm = await dialog('claude-2.1.353-model-switch.txt');
+    world.server.modal = confirm;
+    world.beforeGuard(() => {
+      world.server.modal = confirm.replace('Sonnet 5.5', 'Sonnet 5.5 Pro');
+    });
+
+    expect(await world.runner.answerModelSwitch(world.handle, 'claude-sonnet-5-5')).toBe('absent');
+
+    expect(enters(world)).toBe(0);
   });
 
   it('sends no key when another dialog replaces it between the frame that recognised it and the write', async () => {

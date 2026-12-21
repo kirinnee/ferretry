@@ -620,7 +620,7 @@ describe('performing the plan', () => {
       should(settled).have.length(1);
     });
 
-    it('should settle a command whose typing failed, and still report that failure', async () => {
+    it("should NOT settle a command whose typing failed: no Submit of ours went, so a person's own confirm is never answered", async () => {
       const settled: unknown[] = [];
       const repository = new FakeRuntimeRepository({ views: [CLAUDE_VIEW()] });
       const injector = new FakeRuntimeInjector();
@@ -630,7 +630,18 @@ describe('performing the plan', () => {
       const { subject } = subjectWith({ repository, injector, harness: asking(settled) });
 
       should(await refusal(subject.control('s1', MODEL, 'req-1'))).match({ failure: 'failed' });
-      should(settled).have.length(1);
+      should(settled).have.length(0);
+    });
+
+    it('should NOT settle a command the harness read as a model turn: it is refused and nothing is answered', async () => {
+      const settled: unknown[] = [];
+      const repository = new FakeRuntimeRepository({ views: [CLAUDE_VIEW()] });
+      const injector = new FakeRuntimeInjector();
+      injector.deliver = async () => 'turn-started';
+      const { subject } = subjectWith({ repository, injector, harness: asking(settled) });
+
+      should(await refusal(subject.control('s1', MODEL, 'req-1'))).match({ failure: 'failed' });
+      should(settled).have.length(0);
     });
   });
 

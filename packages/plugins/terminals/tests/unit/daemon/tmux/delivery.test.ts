@@ -1196,7 +1196,12 @@ describe('claude "Switch model?" screen, answered only for the model Ferretry as
 
   it('should answer Yes (Enter on the highlighted row) when the model on screen is the one requested, by id or by name', () => {
     for (const requested of ['claude-sonnet-5-5', 'sonnet-5-5', 'Sonnet 5.5', 'claude-sonnet-5-5[1m]'])
-      should(modelSwitchAction(screen(), requested)).deepEqual({ kind: 'model-switch', keys: ['Enter'] });
+      should(modelSwitchAction(screen(), requested)).deepEqual({
+        kind: 'model-switch',
+        keys: ['Enter'],
+        // The EXACT row the answer was read from: the write itself must find this whole line on screen (finding 2).
+        rows: ['❯ 1. Yes, switch to Sonnet 5.5'],
+      });
   });
 
   it('should answer nothing when the model on screen is NOT the one requested', () => {
@@ -1226,5 +1231,20 @@ describe('claude "Switch model?" screen, answered only for the model Ferretry as
 
   it('should never be answered by the generic startup answer: only a Ferretry-sent switch names the model', () => {
     should(startupDialogAction(screen())).equal(undefined);
+  });
+
+  it('should read the confirm a typed /model raised as a command the TUI consumed, not as a started turn (finding 3)', () => {
+    const frame: DeliveryFrame = { alive: true, dead: false, promptReady: false, visible: `> /model\n${screen()}` };
+    should(classifySubmit(frame, '/model claude-sonnet-5-5', 'chars')).deepEqual({
+      kind: 'delivered',
+      outcome: 'handled-local',
+    });
+    // Only a /model can have raised it: any other text with that screen up is whatever it was before.
+    should(classifySubmit(frame, 'say hello', 'chars')).deepEqual({ kind: 'delivered', outcome: 'turn-started' });
+    // And a /model that was merely QUOTED in a sentence is not a command.
+    should(classifySubmit(frame, 'please run /model later', 'chars')).deepEqual({
+      kind: 'delivered',
+      outcome: 'turn-started',
+    });
   });
 });
