@@ -12,10 +12,15 @@
  *   the gap row of an incident has an id of its own because the number is in it.
  * - `open`: the target (session and file) whose latest incident has been said in the log and which no read has worked on since, so a look
  *   that fails again on THAT target says nothing more. Another target's incident never stands in for it: its own gap is its own.
+ *   It is saved as an OPAQUE id (the target's sha256, 64 hex): never a database path, and never longer than any target is.
+ * - A saved string this reader cannot read (another shape, too long, corrupt) is NOT an empty state: it is `unrecognised`, and the tap
+ *   answers it with a rotation (one gap row, a read from the source's first row), never a reader that reads on silently.
  */
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import type { Scan } from '../../daemon/lib/tail-rows/read.ts';
 
+const SESSION_MAX = 400;
 const key = z
   .array(z.union([z.string().max(400), z.number().finite()]))
   .min(1)
@@ -25,9 +30,12 @@ const schema = z.strictObject({
   m: key.optional(),
   p: key.optional(),
   i: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).default(0),
-  o: z.string().max(1024).optional(),
+  o: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
   d: z.string().max(128).optional(),
-  s: z.string().max(400).optional(),
+  s: z.string().max(SESSION_MAX).optional(),
 });
 
 export interface ReaderState {
@@ -37,9 +45,18 @@ export interface ReaderState {
   /** The object the position was taken on; `undefined` before the first read of a database. */
   readonly db?: string;
   readonly session?: string;
+  /** Set by {@link decodeReader} only: a saved string that was not this reader's. Never encoded. */
+  readonly unrecognised?: true;
 }
 
+/** An opaque, bounded id of a text (a target): its sha256, hex. Equal texts have equal ids; the text itself is never saved. */
+export const opaque = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex');
+
+/** A session as it is saved: itself while it fits, else its opaque id, so what is saved is always a state that can be read back. */
+export const savedSession = (session: string): string => (session.length <= SESSION_MAX ? session : opaque(session));
+
 export const EMPTY_READER: ReaderState = { scan: {}, incident: 0 };
+const UNRECOGNISED: ReaderState = { scan: {}, incident: 0, unrecognised: true };
 
 export const encodeReader = (state: ReaderState): string =>
   JSON.stringify({
@@ -52,12 +69,12 @@ export const encodeReader = (state: ReaderState): string =>
     ...(state.session === undefined ? {} : { s: state.session }),
   });
 
-/** The state a string holds, or an empty one for none or one this reader did not write (the read then starts from the first row). */
+/** The state a string holds: an empty one for none (a first read), an `unrecognised` one for a string this reader did not write. */
 export function decodeReader(text: string | undefined): ReaderState {
   if (text === undefined) return EMPTY_READER;
   try {
     const parsed = schema.safeParse(JSON.parse(text));
-    if (!parsed.success) return EMPTY_READER;
+    if (!parsed.success) return UNRECOGNISED;
     const { m, p, i, o, d, s } = parsed.data;
     return {
       scan: { ...(m === undefined ? {} : { messages: m }), ...(p === undefined ? {} : { parts: p }) },
@@ -67,6 +84,6 @@ export function decodeReader(text: string | undefined): ReaderState {
       ...(s === undefined ? {} : { session: s }),
     };
   } catch {
-    return EMPTY_READER;
+    return UNRECOGNISED;
   }
 }

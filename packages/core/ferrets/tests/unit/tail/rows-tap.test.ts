@@ -17,13 +17,13 @@ import {
 } from '../../../tail/lib/rows-tap.ts';
 import type { PollRead, PollRequest, Scan } from '../../../daemon/lib/tail-rows/read.ts';
 import type { RowsFailure } from '../../../daemon/lib/tail-rows/serve.ts';
-import { decodeReader, encodeReader } from '../../../tail/lib/rows-state.ts';
+import { decodeReader, encodeReader, opaque } from '../../../tail/lib/rows-state.ts';
 
 const LOST_ONE = {
   events: [],
   lost: { why: 'source-unreadable' },
   incident: 1,
-  reader: encodeReader({ scan: {}, incident: 1, open: rowsTarget('db', 'ses_a') }),
+  reader: encodeReader({ scan: {}, incident: 1, open: opaque(rowsTarget('db', 'ses_a')) }),
 };
 type Polled = Extract<PollRead, { ok: true }>;
 const row = (id: string): RawRow => ({ table: 'message', columns: { id } });
@@ -79,7 +79,12 @@ function source(name: string, log: string[]) {
 }
 
 function rig(
-  options: { open?: readonly string[]; ingest?: () => Result<unknown, IngestFailure>; saved?: string } = {},
+  options: {
+    open?: readonly string[];
+    ingest?: () => Result<unknown, IngestFailure>;
+    saved?: string;
+    file?: string;
+  } = {},
 ) {
   let saved: string | undefined = options.saved;
   const log: string[] = [];
@@ -98,7 +103,7 @@ function rig(
   const planned: (string | undefined)[] = [];
   let ingested = 0;
   const tap = createRowsTap({
-    target: rowsTarget('db', 'ses_a'),
+    target: rowsTarget(options.file ?? 'db', 'ses_a'),
     open: target => {
       log.push(`open ${target}`);
       const made = source(target, log);
@@ -161,7 +166,8 @@ function rig(
     }
     await tap.settled();
   };
-  const first = (): ReturnType<typeof source> => sources.get(rowsTarget('db', 'ses_a')) as ReturnType<typeof source>;
+  const first = (): ReturnType<typeof source> =>
+    sources.get(rowsTarget(options.file ?? 'db', 'ses_a')) as ReturnType<typeof source>;
   return { tap, log, sources, first, advance, ingests, planned, ingested: () => ingested };
 }
 
@@ -410,12 +416,12 @@ describe('every incident has a number of its own', () => {
     await r.advance(LOOK_MS);
     expect(incidents(r)).toEqual([1, 2]);
     expect(r.ingests.at(-1)?.reader).toBe(
-      encodeReader({ scan: {}, incident: 2, open: rowsTarget('db', 'ses_a'), db: 'obj:1', session: 'ses_a' }),
+      encodeReader({ scan: {}, incident: 2, open: opaque(rowsTarget('db', 'ses_a')), db: 'obj:1', session: 'ses_a' }),
     );
   });
 
   test('the same incident is said once, and the number is kept in the saved state, not in memory', async () => {
-    const r = rig({ saved: encodeReader({ scan: {}, incident: 7, open: rowsTarget('db', 'ses_a') }) });
+    const r = rig({ saved: encodeReader({ scan: {}, incident: 7, open: opaque(rowsTarget('db', 'ses_a')) }) });
     r.first().state.failure = 'unreadable';
     r.tap.poke();
     await r.tap.settled();
@@ -880,7 +886,7 @@ describe('an open incident belongs to its own target (N4)', () => {
     if (b !== undefined) b.state.failure = 'unreadable';
     for (let look = 0; look < 4; look += 1) await r.advance(LOOK_MS);
     expect(lostOf(r)).toHaveLength(2);
-    expect(decodeReader(lostOf(r)[1]?.reader).open).toBe(at('ses_b'));
+    expect(decodeReader(lostOf(r)[1]?.reader).open).toBe(opaque(at('ses_b')));
   });
 
   test('a read that works clears the incident of its own target', async () => {
@@ -888,7 +894,7 @@ describe('an open incident belongs to its own target (N4)', () => {
     r.first().state.failure = 'unreadable';
     r.tap.poke();
     await r.tap.settled();
-    expect(decodeReader(lostOf(r)[0]?.reader).open).toBe(at('ses_a'));
+    expect(decodeReader(lostOf(r)[0]?.reader).open).toBe(opaque(at('ses_a')));
     r.first().state.failure = undefined;
     await r.advance(LOOK_MS);
     expect(decodeReader(r.ingests.at(-1)?.reader).open).toBeUndefined();
@@ -933,5 +939,126 @@ describe('the recovery from an open incident is checkpointed before it is acknow
     await r.advance(LOOK_MS);
     expect(r.ingests.filter(ingest => ingest.durable === true)).toHaveLength(2);
     expect(r.tap.state()).toBe('idle');
+  });
+});
+
+describe('a checkpoint the reader does not recognise is a rotation, never an empty reader (N3/N8, round 3)', () => {
+  const lostOf = (r: ReturnType<typeof rig>) => r.ingests.filter(ingest => ingest.lost !== undefined);
+
+  test.each([
+    ['not json', 'not json'],
+    ['an earlier shape', JSON.stringify({ v: 1, o: 'ses_a\ndb', i: 2, m: [1, 'm1'] })],
+    ['a field too long', JSON.stringify({ v: 1, i: 1, s: 'x'.repeat(5_000) })],
+  ])(
+    '%s: one gap row (source-rotated), the cursor cleared, and the source read from its first row',
+    async (_name, saved) => {
+      const r = rig({ saved });
+      r.first().state.rows = [row('m1')];
+      r.tap.poke();
+      await r.tap.settled();
+      expect(lostOf(r)).toHaveLength(1);
+      expect(lostOf(r)[0]).toMatchObject({ events: [], lost: { why: 'source-unreadable' }, cursor: '', incident: 1 });
+      expect(r.first().polls.map(poll => poll.scan)).toEqual([{}]);
+      // What it saved after is a state it reads back: no second rotation at the next change.
+      expect(decodeReader(r.ingests.at(-1)?.reader).unrecognised).toBeUndefined();
+      r.first().state.version = 2;
+      await r.advance(LOOK_MS);
+      expect(lostOf(r)).toHaveLength(1);
+    },
+  );
+
+  test('a log that does not take the rotation keeps reading nothing: the checkpoint is still unrecognised, so the next look says it again', async () => {
+    let down = true;
+    const r = rig({ saved: 'not json', ingest: () => (down ? err({ kind: 'masks-unavailable' }) : ok({})) });
+    r.tap.poke();
+    await r.tap.settled();
+    expect(r.ingests.filter(ingest => ingest.lost === undefined)).toEqual([]);
+    expect(r.first().polls).toEqual([]);
+    down = false;
+    await r.advance(LOOK_MS);
+    expect(lostOf(r)).toHaveLength(2);
+    expect(r.first().polls).toHaveLength(1);
+  });
+
+  test('no checkpoint at all is a first read and says nothing', async () => {
+    const r = rig();
+    r.tap.poke();
+    await r.tap.settled();
+    expect(lostOf(r)).toEqual([]);
+  });
+});
+
+describe('the incident marker is an opaque, bounded id of its target (N4/N9, round 3)', () => {
+  const lostOf = (r: ReturnType<typeof rig>) => r.ingests.filter(ingest => ingest.lost !== undefined);
+
+  test('the saved state holds the sha256 of the target, never the database path, even when the proof was refused', async () => {
+    const file = '/home/someone/.local/state/opencode/agent-homes/x/opencode.db';
+    for (const failure of ['unreadable', 'replaced'] as const) {
+      const r = rig({ file, saved: encodeReader({ scan: {}, incident: 0, db: 'obj:0', session: 'ses_a' }) });
+      r.first().state.failure = failure;
+      r.tap.poke();
+      await r.tap.settled();
+      expect(r.ingests.length).toBeGreaterThan(0);
+      for (const ingest of r.ingests) {
+        expect(ingest.reader ?? '').not.toContain('someone');
+        expect(ingest.reader ?? '').not.toContain('opencode.db');
+      }
+      if (failure === 'unreadable') {
+        expect(decodeReader(lostOf(r)[0]?.reader).open).toBe(opaque(rowsTarget(file, 'ses_a')));
+      }
+    }
+  });
+
+  test('a long accepted target (> 1,024 chars) keeps its scan and its incident, and its incident is said once', async () => {
+    const file = `/${'long-folder/'.repeat(120)}opencode.db`;
+    expect(rowsTarget(file, 'ses_a').length).toBeGreaterThan(1_024);
+    const saved = encodeReader({ scan: { messages: [9000, 'm9'] }, incident: 4, db: 'obj:1', session: 'ses_a' });
+    const r = rig({ file, saved });
+    r.first().state.failure = 'unreadable';
+    for (let look = 0; look < 3; look += 1) await r.advance(LOOK_MS);
+    r.tap.poke();
+    await r.tap.settled();
+    expect(lostOf(r)).toHaveLength(1);
+    const state = decodeReader(lostOf(r)[0]?.reader);
+    expect(state.unrecognised).toBeUndefined();
+    expect(state).toMatchObject({ scan: { messages: [9000, 'm9'] }, incident: 5, db: 'obj:1', session: 'ses_a' });
+    // It recovers: the read goes on from the same position.
+    r.first().state.failure = undefined;
+    await r.advance(LOOK_MS);
+    expect(r.first().polls.at(-1)?.scan).toEqual({ messages: [9000, 'm9'] });
+  });
+});
+
+describe('the marker is cleared durably whenever the saved state held one (N6/N11, round 3)', () => {
+  const at = (name: string) => rowsTarget('db', name);
+
+  test('after a switch the new target’s first good read clears the old target’s marker durably', async () => {
+    const r = rig();
+    r.first().state.failure = 'unreadable';
+    r.tap.poke();
+    await r.tap.settled();
+    expect(decodeReader(r.ingests.at(-1)?.reader).open).toBe(opaque(at('ses_a')));
+    expect(await r.tap.follow(at('ses_b'))).toBe(true);
+    await r.tap.settled();
+    const recovery = r.ingests.at(-1);
+    expect(recovery?.lost).toBeUndefined();
+    expect(decodeReader(recovery?.reader).open).toBeUndefined();
+    expect(recovery?.durable).toBe(true);
+  });
+
+  test('a target that failed (not good) before its first read after the switch still clears it durably at the first good one', async () => {
+    const r = rig();
+    r.first().state.failure = 'unreadable';
+    r.tap.poke();
+    await r.tap.settled();
+    expect(await r.tap.follow(at('ses_b'))).toBe(true);
+    const b = r.sources.get(at('ses_b'));
+    if (b !== undefined) b.state.failure = 'busy' as never;
+    await r.advance(LOOK_MS);
+    if (b !== undefined) b.state.failure = undefined;
+    await r.advance(LOOK_MS);
+    const reads = r.ingests.filter(ingest => ingest.lost === undefined);
+    expect(reads.at(-1)?.durable).toBe(true);
+    expect(decodeReader(reads.at(-1)?.reader).open).toBeUndefined();
   });
 });

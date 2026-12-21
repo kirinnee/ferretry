@@ -25,7 +25,7 @@ import type { TailRuntime } from '../../daemon/lib/tail/runtime.ts';
 import type { RowsHalf } from '../../contract/index.ts';
 import type { PollRead, PollRequest } from '../../daemon/lib/tail-rows/read.ts';
 import type { RowsFailure } from '../../daemon/lib/tail-rows/serve.ts';
-import { EMPTY_READER, decodeReader, encodeReader } from './rows-state.ts';
+import { EMPTY_READER, decodeReader, encodeReader, opaque, savedSession } from './rows-state.ts';
 import type { Tap } from './taps.ts';
 
 /** One ferret's database, as the tap sees it. The worker behind it owns the connection, the deadline and the reopening. */
@@ -124,8 +124,10 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
 
   /** A database that cannot be read for good is said in the log, once per incident (a busy one is not an incident). */
   const reportLost = async (): Promise<void> => {
-    if (decodeReader(deps.runtime.reader('protocol')).open === target) return;
-    await sayLost(target);
+    // The marker is the opaque id of the target: a path is never saved, and any length of target fits.
+    const mine = opaque(target);
+    if (decodeReader(deps.runtime.reader('protocol')).open === mine) return;
+    await sayLost(mine);
   };
 
   /**
@@ -142,7 +144,7 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
         events: [],
         lost: { why: 'source-unreadable' },
         incident,
-        reader: encodeReader({ scan: {}, incident, session: deps.session(target) }),
+        reader: encodeReader({ scan: {}, incident, session: savedSession(deps.session(target)) }),
       },
       cursor: '',
     });
@@ -167,8 +169,12 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
     // A fresh read starts from the first row, but the number of incidents only goes up.
     const reader = fresh ? { ...EMPTY_READER, incident: held.incident } : held;
     const session = deps.session(target);
-    // A position that belongs to another session is no position of this one.
-    if (!fresh && held.session !== undefined && held.session !== session) {
+    // A saved state this reader cannot read is no empty one: it is a rotation (one gap row, a read from the source's first row), and a
+    // position that belongs to another session is no position of this one.
+    if (
+      !fresh &&
+      (held.unrecognised === true || (held.session !== undefined && held.session !== savedSession(session)))
+    ) {
       if (await rotate()) return 'rotated';
       state = 'waiting';
       return 'failed';
@@ -195,13 +201,15 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
         events: events as readonly never[],
         // The read that ends an incident is saved before it is acknowledged: a restart must not bring the marker back, or the
         // next failure would be taken for the old one and say nothing.
-        ...(reader.open === undefined ? {} : { durable: true as const }),
+        // It is decided by what was SAVED, not by what this read starts from: a fresh read after a switch starts from nothing and still
+        // clears the marker the old target left.
+        ...(held.open === undefined ? {} : { durable: true as const }),
         reader: encodeReader({
           ...reader,
           scan: polled.value.scan,
           open: undefined,
           db: polled.value.identity,
-          session,
+          session: savedSession(session),
         }),
       },
       ...(fresh ? { cursor: '' } : {}),
@@ -304,7 +312,11 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
         // source already reported unreadable has said so): a log that does not answer keeps the old source, and the switch is refused.
         await running;
         const drained = await drain();
-        if (!drained && decodeReader(deps.runtime.reader('protocol')).open !== target && !(await sayLost(undefined))) {
+        if (
+          !drained &&
+          decodeReader(deps.runtime.reader('protocol')).open !== opaque(target) &&
+          !(await sayLost(undefined))
+        ) {
           state = 'waiting';
           return false;
         }
