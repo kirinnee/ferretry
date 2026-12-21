@@ -1,4 +1,4 @@
-/** The small task vocabulary every board schema shares: a task's kind, title, workflow and the owner's words. */
+/** The small task vocabulary every board schema shares: a task's kind, title and the owner's words. */
 import { z } from 'zod';
 
 export const MAX_TASK_TITLE_LENGTH = 200;
@@ -19,10 +19,6 @@ export const CardTitleSchema = z
   .max(MAX_TASK_TITLE_LENGTH)
   .refine(value => value.split(/\s+/u).length <= 5, 'title must contain at most five words');
 export type TaskTitle = z.infer<typeof CardTitleSchema>;
-
-/** Selects the lane variant. Immutable after create. */
-export const WorkflowSchema = z.enum(['quick', 'design-first', 'research-first', 'investigate']);
-export type Workflow = z.infer<typeof WorkflowSchema>;
 
 /** The owner's words, verbatim, and where they were said. Never paraphrased. */
 export const CardMessageSchema = z.object({
