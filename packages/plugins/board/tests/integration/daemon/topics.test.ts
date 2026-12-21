@@ -9,6 +9,7 @@ import { SPLIT_YES, type NonCardBlock, type Task, type TaskId, splitAgendaTitle 
 import { boardTask, NOW } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 import { as, boot } from './harness.ts';
+import { withSpecDecision } from '../../../daemon/lib/work/spec-rules.ts';
 
 const A1 = { ferret: 'lead', id: 'A1' };
 const topic = (id: string, title: string, over: Partial<TopicRead> = {}): TopicRead =>
@@ -105,6 +106,21 @@ const world = async (options: { topics?: boolean } = {}) => {
 };
 
 describe('GET /v1/board/topics/:ask', () => {
+  test('reads the spec approval as an approval wait while a separate decision stays a decision', async () => {
+    const w = await world();
+    await w.put(withSpecDecision(work('F1', {}, { topic: A1 }), 1, NOW));
+    await w.put(work('F2', { worldBlocks: [decision] }, { topic: A1 }));
+    const read = await w.get('/v1/board/topics/A1');
+    expect(read.status).toBe(200);
+    expect(
+      read
+        .json<{ tasks: { id: string; waits: { kind: string }[] }[] }>()
+        .tasks.map(task => [task.id, task.waits.map(wait => wait.kind)]),
+    ).toEqual([
+      ['F1', ['approval']],
+      ['F2', ['decision']],
+    ]);
+  });
   test('draws a topic’s tree from the real store: top tasks, their children, lanes, counts and the live to-do list', async () => {
     const w = await world();
     await w.put(work('F1', { title: 'Parent' }, { topic: A1 }));
