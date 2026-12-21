@@ -11,8 +11,8 @@ import {
 import type { StatePort } from '@ferretry/kernel/contract';
 import { fixedClock, MemoryStateFolder } from '@ferretry/kernel/testing';
 import { err, ok } from '@ferretry/std';
-import mailboxManifest from '@ferretry/core-mailbox/manifest';
 import { foldQueue, KeyedSerialExecutor, parseSessionId, type QueueEvent } from '@ferretry/core-mailbox/contract';
+import { AttemptsFile } from '../../../../core/mailbox/contract/attempts.state.ts';
 import { AttemptStores } from '../../../../core/mailbox/daemon/adapters/attempt-stores.ts';
 import { buildNativeSendHalf } from '../../../../core/mailbox/daemon/native-wiring.ts';
 import { buildSendHalf, type SendHalfDeps } from '../../../../core/mailbox/daemon/send-half.ts';
@@ -43,7 +43,7 @@ export function tailDeliveryWorld(
   const clock = fixedClock();
   const mainFolder = new MemoryStateFolder();
   const attemptFolder = new MemoryStateFolder();
-  const state = options.attemptState ?? attemptFolder.port(mailboxManifest.state);
+  const state = options.attemptState ?? attemptFolder.port([AttemptsFile]);
   const ledger = new StateSendLedger(options.mainState ?? mainFolder.port([SENDS_STATE]), clock);
   const latencies = new Map<string, { accepted: number; handed?: number; typed?: number }>();
   const accept = ledger.accept.bind(ledger);

@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, open, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { loadavg, tmpdir } from 'node:os';
 import { state as kernelState } from '@ferretry/kernel/host';
-import mailboxManifest from '@ferretry/core-mailbox/manifest';
+import { AttemptsFile } from '../../../../../core/mailbox/contract/attempts.state.ts';
 import { SENDS_STATE } from '../../../contract/index.ts';
 import { tailDeliveryWorld } from '../../support/tail-delivery-world.ts';
 
@@ -15,7 +15,7 @@ const percentile = (values: readonly number[], fraction: number): number => {
 async function profile(home: string, throughTail: boolean) {
   const fs = kernelState.createNodeHostFs();
   const mainState = kernelState.createStatePort({ home, pluginId: 'conversation', files: [SENDS_STATE], fs });
-  const attemptState = kernelState.createStatePort({ home, pluginId: 'mailbox', files: mailboxManifest.state, fs });
+  const attemptState = kernelState.createStatePort({ home, pluginId: 'mailbox', files: [AttemptsFile], fs });
   const w = tailDeliveryWorld({ throughTail, remote: false, mainState, attemptState });
   try {
     for (let index = 0; index < 120; index += 1) {

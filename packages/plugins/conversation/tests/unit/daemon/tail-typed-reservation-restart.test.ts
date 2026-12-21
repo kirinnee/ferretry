@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import type { StatePort } from '@ferretry/kernel/contract';
-import mailboxManifest from '@ferretry/core-mailbox/manifest';
+import { AttemptsFile } from '../../../../../core/mailbox/contract/attempts.state.ts';
 import { tailDeliveryWorld } from '../../support/tail-delivery-world.ts';
 
 test('a failed handed append after Main reserves a pointer reopens with that exact pointer and delivers once', async () => {
-  const base = new MemoryStateFolder().port(mailboxManifest.state);
+  const base = new MemoryStateFolder().port([AttemptsFile]);
   let blockHanded = true;
   const attempts: StatePort = {
     ...base,
