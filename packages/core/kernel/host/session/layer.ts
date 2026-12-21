@@ -733,6 +733,12 @@ class SealedSession implements CarrierLink {
     this.#phase = 'proving';
     const transcript = this.#transcript;
     if (transcript === undefined) return;
+    // The carrier's own guest budget is decided FIRST: past it, no admission work is done and nobody is seated, so a
+    // newcomer that is turned away cannot push a seated guest out of the carrier's pool.
+    if (this.peer?.guest?.() === false) {
+      this.#endSession(SESSION_CLOSE_CODES.rendezvousBusy, 'too many guests are reading from this address');
+      return;
+    }
     const admitted = await admitGuest({
       claim,
       transcript,
@@ -774,8 +780,6 @@ class SealedSession implements CarrierLink {
       protocol: SESSION_PROTOCOL_ID,
       accessExpiresAt: instant(this.#leaseExpiresAtMs),
     });
-    // Last, so a carrier that ends this very session to keep its per-peer bound finds it fully seated and releasable.
-    this.peer?.guest?.();
   }
 
   /**

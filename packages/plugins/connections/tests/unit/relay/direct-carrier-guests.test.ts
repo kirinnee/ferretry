@@ -20,7 +20,7 @@ class Socket {
   closed: { code: number; reason: string } | undefined;
   handler: SocketHandler | undefined;
   /** What the kernel would call once it has admitted this socket as a guest. */
-  becomeGuest: (() => void) | undefined;
+  becomeGuest: (() => boolean) | undefined;
   readonly downstream: SocketDownstream = {
     send: () => 0,
     close: (code, reason) => {
@@ -120,6 +120,31 @@ describe('guests on the direct and tunnel carriers', () => {
       route.stop();
     });
   }
+
+  test('the guest budget is decided before admission: an over-budget guest is refused, charged, and displaces nobody', async () => {
+    const { route, arrive, guestFrom } = await rig();
+    const nat = '203.0.113.9';
+    for (let index = 0; index < DIRECT_UPGRADES_PER_PEER; index += 1)
+      expect((await arrive(nat)).becomeGuest?.()).toBe(true);
+    // A guest from elsewhere is seated; the over-budget newcomer must not end it.
+    const seated = await guestFrom('198.51.100.7');
+    const over = await arrive(nat);
+    expect(over.becomeGuest?.()).toBe(false);
+    expect(over.closed).toEqual({ code: 4429, reason: EVICTED_REASON });
+    expect(seated.closed).toBeUndefined();
+    route.stop();
+  });
+
+  test('a refused guest keeps the shared arrival charge, so refused handshakes stay bounded', async () => {
+    const { route, arrive } = await rig();
+    const nat = '203.0.113.9';
+    for (let index = 0; index < DIRECT_UPGRADES_PER_PEER; index += 1) (await arrive(nat)).becomeGuest?.();
+    // Each of these is refused as a guest, and none gives its arrival charge back.
+    for (let index = 0; index < DIRECT_UPGRADES_PER_PEER; index += 1)
+      expect((await arrive(nat)).becomeGuest?.()).toBe(false);
+    await expect(arrive(nat)).rejects.toMatchObject({ status: 429 });
+    route.stop();
+  });
 
   test('one IPv6 /64 is one address for every per-address bound', async () => {
     const { route, arrive } = await rig();

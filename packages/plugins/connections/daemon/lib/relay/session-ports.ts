@@ -22,6 +22,6 @@ export type OpenCarrierSession = (
   carrier: CarrierKey,
   peer: CarrierPeer,
   proved: () => void,
-  /** Called once when the kernel has admitted this socket as a public-registry guest (never as proved). */
-  guest?: () => void,
+  /** Called once, before any guest admission work, when a keyless public-registry guest asks; `false` refuses it. */
+  guest?: () => boolean,
 ) => CarrierLink;

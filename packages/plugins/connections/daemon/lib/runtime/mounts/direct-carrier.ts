@@ -198,29 +198,33 @@ function boundedRoute(deps: DirectCarrierDependencies, carrier: CarrierKey): Soc
   };
 
   /**
-   * The kernel admitted this socket as a guest: it leaves the unproven count, its upgrade moves off the shared budget,
-   * and a peer holding more guests than it may has its oldest one ended — this one when the guest budget is spent.
+   * A guest's claim arrived, BEFORE the kernel does any guest admission work or seats it. A peer whose guest budget is
+   * spent is refused here — its socket ended, its arrival charge KEPT (a refused guest earns no refund, so refused
+   * handshakes stay bounded by the shared budget) and nobody seated. An allowed one leaves the unproven count, its
+   * upgrade moves off the shared budget onto the guest budget, and a peer holding more guests than it may has its
+   * oldest one ended.
    */
-  const becomeGuest = (reservation: Reservation): void => {
-    if (reservation.released || reservation.guest) return;
+  const becomeGuest = (reservation: Reservation): boolean => {
+    if (reservation.released) return false;
+    if (reservation.guest) return true;
+    const now = deps.clock.now();
+    if (reservation.bounded && !mayUpgrade(guestPeers, reservation.peer, now)) {
+      evict(reservation);
+      return false;
+    }
     leaveUnproven(reservation);
     reservation.guest = true;
     if (reservation.charged !== undefined && reservation.charged.upgrades > 0) reservation.charged.upgrades -= 1;
     guests.push(reservation);
-    if (!reservation.bounded) return;
+    if (!reservation.bounded) return true;
     guestsByPeer.set(reservation.peer, (guestsByPeer.get(reservation.peer) ?? 0) + 1);
-    const now = deps.clock.now();
-    const withinBudget = mayUpgrade(guestPeers, reservation.peer, now);
     spend(guestPeers, reservation.peer, now);
-    if (!withinBudget) {
-      evict(reservation);
-      return;
-    }
     while ((guestsByPeer.get(reservation.peer) ?? 0) > MAX_DIRECT_GUESTS_PER_PEER) {
       const oldest = guests.find(held => held.bounded && held.peer === reservation.peer);
       if (oldest === undefined || oldest === reservation) break;
       evict(oldest);
     }
+    return true;
   };
 
   return {

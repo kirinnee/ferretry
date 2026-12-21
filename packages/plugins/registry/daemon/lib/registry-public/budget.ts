@@ -13,7 +13,7 @@ export interface GuestBudgetLimits {
   readonly maxSources: number;
   /**
    * The most ENCODED bytes (UTF-8, not UTF-16 units) one source, and one registry across all sources, may be sent in a
-   * window. Absent: {@link DEFAULT_BYTE_LIMITS}. Requests are counted too, but one request can be 4 MiB.
+   * window. Absent: {@link DEFAULT_BYTE_LIMITS}. Requests are counted too, but one request can be 4 MiB, so the answer itself is held to it (see {@link GuestBudget.debit}).
    */
   readonly bytesPerSource?: number;
   readonly bytesPerRegistry?: number;
@@ -44,7 +44,8 @@ export class GuestBudget {
 
   /**
    * Spends one request from the source's window and the registry's. Nothing is spent when either is used up — requests
-   * or bytes already sent (see {@link charge}).
+   * or bytes already sent. This is only the CHEAP start check; the answer's own size is held to the allowance by
+   * {@link debit}.
    */
   take(registryId: string, source: string, now: number): boolean {
     const bySource = this.#window(this.#sources, source, now, true);
@@ -57,10 +58,20 @@ export class GuestBudget {
     return true;
   }
 
-  /** Counts the encoded bytes of an answer that was sent, against the source's window and the registry's. */
-  charge(registryId: string, source: string, bytes: number, now: number): void {
-    this.#window(this.#sources, source, now, true).bytes += bytes;
-    this.#window(this.#registries, registryId, now, false).bytes += bytes;
+  /**
+   * Spends the encoded bytes of an answer from the source's window AND the registry's, only if BOTH can bear them: one
+   * synchronous check-and-debit, so reads accepted together by the start check cannot all cross the allowance. An
+   * answer that would exceed either spends nothing and is refused (`false`).
+   */
+  debit(registryId: string, source: string, bytes: number, now: number): boolean {
+    const bySource = this.#window(this.#sources, source, now, true);
+    const byRegistry = this.#window(this.#registries, registryId, now, false);
+    if (bySource.bytes + bytes > (this.#limits.bytesPerSource ?? DEFAULT_BYTE_LIMITS.bytesPerSource)) return false;
+    if (byRegistry.bytes + bytes > (this.#limits.bytesPerRegistry ?? DEFAULT_BYTE_LIMITS.bytesPerRegistry))
+      return false;
+    bySource.bytes += bytes;
+    byRegistry.bytes += bytes;
+    return true;
   }
 
   #window(map: Map<string, Window>, key: string, now: number, bounded: boolean): Window {

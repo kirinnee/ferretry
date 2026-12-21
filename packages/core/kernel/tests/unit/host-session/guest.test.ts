@@ -224,7 +224,7 @@ test('a guest sends no request body or multipart body', async () => {
 async function guestOn(
   fx: Awaited<ReturnType<typeof fixture>>,
   carrier: string,
-  peer?: { proved?: () => void; guest?: () => void },
+  peer?: { proved?: () => void; guest?: () => boolean },
 ) {
   const client = TestClient.open(fx, carrier, peer);
   await client.handshake(fx.daemonId);
@@ -305,17 +305,55 @@ test('a guest lives at most the guest lease however busy it is, and never the fi
   expect(GUEST_LEASE_MS).toBeLessThan(15 * 60_000);
 });
 
-test('a guest is reported to its carrier as a guest, once, only after it is seated; a refused one is not', async () => {
+test('a guest is reported to its carrier once, BEFORE admission, so even a guest the registry then refuses was asked', async () => {
   const fx = await fixture({ guest: mode().guest });
   let guests = 0;
-  const client = await guestOn(fx, 'direct', { guest: () => (guests += 1) });
+  const client = await guestOn(fx, 'direct', {
+    guest: () => {
+      guests += 1;
+      return true;
+    },
+  });
   expect(client.last('authenticated')).toBeDefined();
   expect(guests).toBe(1);
   const refused = await fixture({ guest: mode().guest });
-  let none = 0;
-  const other = TestClient.open(refused, 'direct', { guest: () => (none += 1) });
+  let asked = 0;
+  const other = TestClient.open(refused, 'direct', {
+    guest: () => {
+      asked += 1;
+      return true;
+    },
+  });
   await other.handshake(refused.daemonId);
   await other.send(claim('private'));
   await other.pump();
-  expect(none).toBe(0);
+  expect(asked).toBe(1);
+  expect(other.last('authenticated')).toBeUndefined();
+});
+
+test('a carrier that refuses a guest is asked BEFORE admission: no admit, no seat, no seated guest displaced', async () => {
+  const m = mode();
+  const fx = await fixture({ guest: m.guest });
+  const seated = [];
+  for (let index = 0; index < GUEST_SESSION_CAPS.relay; index += 1) seated.push(await guestOn(fx, 'relay'));
+  const refused = await guestOn(fx, 'relay', { guest: () => false });
+  await refused.pump();
+  expect(refused.last('authenticated')).toBeUndefined();
+  expect(refused.end?.code).toBe(4429);
+  // The guest mode never ran for the newcomer, and no seated guest was ended to make room for it.
+  expect(m.proofs).toHaveLength(GUEST_SESSION_CAPS.relay);
+  for (const live of seated) expect(live.end).toBeUndefined();
+});
+
+test('a carrier that allows a guest is asked once, before it is seated', async () => {
+  const fx = await fixture({ guest: mode().guest });
+  let asked = 0;
+  const client = await guestOn(fx, 'direct', {
+    guest: () => {
+      asked += 1;
+      return true;
+    },
+  });
+  expect(client.last('authenticated')).toBeDefined();
+  expect(asked).toBe(1);
 });

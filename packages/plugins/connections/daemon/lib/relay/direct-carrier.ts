@@ -58,7 +58,7 @@ function frameBytes(frame: SocketFrame): Uint8Array | null {
 export class DirectSession implements SocketHandler {
   readonly #sessionId: SessionId;
   readonly #onProved: () => void;
-  readonly #onGuest: () => void;
+  readonly #onGuest: () => boolean;
   #link: CarrierLink | undefined;
   #stop: (() => void) | undefined;
   #ended = false;
@@ -80,7 +80,7 @@ export class DirectSession implements SocketHandler {
     private readonly downstream: SocketDownstream,
     private readonly release: () => void,
     onProved: () => void = () => undefined,
-    onGuest: () => void = () => undefined,
+    onGuest: () => boolean = () => true,
   ) {
     const id = sessionIdFromBytes(deps.randomBytes(SESSION_ID_BYTES));
     if (id === null) throw new Error('the session identifier generator produced an unusable identifier');

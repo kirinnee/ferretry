@@ -203,11 +203,41 @@ it('counts a guest answer in encoded bytes, not UTF-16 units, and refuses a sour
   });
   const routes = publicGuestRoutes({ budget, now: () => 0, registries: small });
   expect((await routes[0]!.handle(guestContext(id, 's') as never)).status).toBe(200);
-  expect((await routes[0]!.handle(guestContext(id, 's') as never)).status).toBe(200);
+  // The second 3 MB would take the source past its 5 MB: refused, with the same reply, before it is returned.
   await expect(routes[0]!.handle(guestContext(id, 's') as never)).rejects.toMatchObject({
     status: 429,
     code: 'guest_rate_limited',
   });
+});
+
+it('lets concurrent reads past the start check only as far as the byte allowance reaches', async () => {
+  const r = await rig();
+  const { id } = await r.service.create({ name: 'Public' });
+  await r.service.setVisibility(id, 'public');
+  const registries = {
+    publicRegistry: r.service.publicRegistry.bind(r.service),
+    publicManifestRevision: r.service.publicManifestRevision.bind(r.service),
+    publicVersionsRevision: r.service.publicVersionsRevision.bind(r.service),
+    publicVersions: r.service.publicVersions.bind(r.service),
+    publicItem: r.service.publicItem.bind(r.service),
+    publicManifest: async () => ({ manifest: { revision: 1 }, p: 'x'.repeat(1_000_000) }) as never,
+  };
+  const budget = new GuestBudget({
+    perSource: 1_000,
+    perRegistry: 1_000,
+    windowMs: 60_000,
+    maxSources: 16,
+    bytesPerSource: 3_500_000,
+  });
+  const manifest = publicGuestRoutes({ budget, now: () => 0, registries })[0]!;
+  // Eight reads all start before any is charged, so the start check lets every one in.
+  const answers = await Promise.allSettled(
+    Array.from({ length: 8 }, () => manifest.handle(guestContext(id, 's') as never)),
+  );
+  expect(answers.filter(answer => answer.status === 'fulfilled')).toHaveLength(3);
+  const refused = answers.filter(answer => answer.status === 'rejected');
+  expect(refused).toHaveLength(5);
+  for (const answer of refused) expect(answer).toMatchObject({ reason: { status: 429, code: 'guest_rate_limited' } });
 });
 
 it('tells a guest to retry when the registry is too busy to compute its answer', async () => {

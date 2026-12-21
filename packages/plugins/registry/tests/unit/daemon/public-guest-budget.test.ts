@@ -62,14 +62,36 @@ it('holds a source and a registry to their encoded bytes, however few requests c
     bytesPerRegistry: 150,
   });
   expect(budget.take('r', 'a', 0)).toBe(true);
-  budget.charge('r', 'a', 100, 0);
+  expect(budget.debit('r', 'a', 100, 0)).toBe(true);
   // One source has had its bytes; another source of the same registry has not.
   expect(budget.take('r', 'a', 1)).toBe(false);
   expect(budget.take('r', 'b', 1)).toBe(true);
-  budget.charge('r', 'b', 60, 1);
+  expect(budget.debit('r', 'b', 50, 1)).toBe(true);
   // The registry as a whole is now past its own.
   expect(budget.take('r', 'c', 2)).toBe(false);
   expect(budget.take('other', 'c', 2)).toBe(true);
   // A window that ended forgets its bytes.
   expect(budget.take('r', 'a', 60_000)).toBe(true);
+});
+
+it('refuses an answer that would cross either allowance, spends nothing for it, and cannot be raced past', () => {
+  const budget = new GuestBudget({
+    perSource: 1_000,
+    perRegistry: 1_000,
+    windowMs: 60_000,
+    maxSources: 16,
+    bytesPerSource: 100,
+    bytesPerRegistry: 150,
+  });
+  // Ten reads all pass the cheap start check before any answer is sized.
+  for (let n = 0; n < 10; n += 1) expect(budget.take('r', 'a', 0)).toBe(true);
+  // ... but the answers are checked and debited one by one: only what fits is let out.
+  const sent = Array.from({ length: 10 }, () => budget.debit('r', 'a', 40, 0));
+  expect(sent.filter(Boolean)).toHaveLength(2);
+  // A refused answer spent nothing: 20 bytes still fit the source, and the registry's 150 caps another source.
+  expect(budget.debit('r', 'a', 20, 0)).toBe(true);
+  expect(budget.debit('r', 'b', 50, 0)).toBe(true);
+  expect(budget.debit('r', 'b', 1, 0)).toBe(false);
+  // A new window forgets all of it.
+  expect(budget.debit('r', 'a', 100, 60_000)).toBe(true);
 });

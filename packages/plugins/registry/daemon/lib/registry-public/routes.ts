@@ -72,7 +72,10 @@ export function publicGuestRoutes(deps: {
         const sent = new TextEncoder().encode(response.body).byteLength + (response.bytes?.byteLength ?? 0);
         if (sent > MAX_GUEST_RESPONSE_BYTES)
           throw new ApiError(413, 'That answer is larger than a public guest may be sent.', 'guest_response_too_large');
-        deps.budget.charge(registryId, source, sent, deps.now());
+        // Checked and spent in one step once the size is known, BEFORE the payload leaves: an answer that would take the
+        // source or the registry past its byte allowance is refused with the same over-budget reply.
+        if (!deps.budget.debit(registryId, source, sent, deps.now()))
+          throw new ApiError(429, 'Too many requests from here. Try again in a minute.', 'guest_rate_limited');
         return response;
       } catch (error) {
         if (error instanceof PublicReadBusy) throw new ApiError(503, error.message, 'guest_busy');
