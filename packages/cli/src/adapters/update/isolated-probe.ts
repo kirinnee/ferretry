@@ -6,7 +6,7 @@ import { RunRecordDaemonHealth } from '../daemon/health.ts';
 import { readDaemonRunDocument } from '../daemon/run-file.ts';
 
 /** Every probe home starts with this, so the next update can tell a leftover from anything else in the temporary folder. */
-export const PROBE_HOME_PREFIX = 'fy-update-probe-';
+const PROBE_HOME_PREFIX = 'fy-update-probe-';
 /** A probe lasts seconds; a home older than this belongs to an update that died. */
 const LEFTOVER_AFTER_MS = 10 * 60_000;
 
