@@ -78,6 +78,7 @@ export function buildSsh(
     load: loadGrantKey,
     clock: kernel.clock,
     isLive: lease => grants.isLive(lease),
+    invalidate: lease => grants.invalidate(lease),
     markerKnown: () =>
       (markerKnown ??= found['ssh-agent']()
         .then(async located => {

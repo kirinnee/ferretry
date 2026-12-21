@@ -38,6 +38,7 @@ interface Deps {
   /** Only true for an installed agent version whose successful-signature marker is known. Otherwise zero is unknown. */
   readonly markerKnown?: () => Promise<boolean>;
   readonly isLive?: (lease: SshGrantLease) => boolean;
+  readonly invalidate?: (lease: SshGrantLease) => void;
 }
 interface Entry {
   readonly lease: SshGrantLease;
@@ -221,6 +222,7 @@ export class GrantAgents {
     if (entry.ending !== undefined) return entry.ending;
     entry.reason = reason;
     this.#revoked.add(entry.lease.id);
+    this.deps.invalidate?.(entry.lease);
     entry.cancel?.();
     this.#entries.delete(entry.lease.id);
     entry.ending = (async () => {

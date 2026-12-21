@@ -195,6 +195,12 @@ export class SshGrants {
     return this.lease({ ...lease, target: '' }) === lease;
   }
 
+  /** A failed or ended agent spends only its own generation, never a newer approval for the same target. */
+  invalidate(lease: SshGrantLease): void {
+    const key = keyOf(lease);
+    if (this.#granted.get(key) === lease) this.#granted.delete(key);
+  }
+
   /** The ferret stopped or is gone: its yeses end and its cards close. */
   async ferretEnded(ferret: string): Promise<void> {
     this.#epoch.set(ferret, (this.#epoch.get(ferret) ?? 0) + 1);
