@@ -59,3 +59,14 @@ test('an export proof takes only its staged selection once, even unlocked, and s
   stages.revoke('phone');
   expect(stages.subjectOf(pending, 'phone', STEP_UP_ACTS.exportAccounts)).toBeUndefined();
 });
+
+test('a full shared ledger refuses an export in words that name exports, and spends no stage twice', async () => {
+  const stages = new OwnerValueStages({
+    now: () => 0,
+    newSubject: selected => ownerValueSubject(selected, '1'.repeat(24)),
+    takeReveal: async () => false,
+    record: async () => {},
+  });
+  await expect(stages.consume(stages.stage('phone', target), 'phone')).rejects.toThrow('Ten reveals and exports');
+  await expect(stages.consume(stages.stage('phone', target), 'phone')).rejects.toThrow('Ten reveals and exports');
+});
