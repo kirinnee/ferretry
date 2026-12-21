@@ -72,7 +72,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     trashKept: (path, reason) => kernel.log.info('worktree.trash_kept', { path, reason }),
     trashSessions: async (owners, ownersOnly) => {
       await ready();
-      if (!(await f.service.rosterComplete())) return undefined;
+      if (!(await f.service.rosterComplete()) || !(await f.lineageFlush())) return undefined;
       const all = registry.list().filter(row => !registry.lineage.isPurged(row.id));
       for (const row of registry.lineage.archivedRows()) {
         const ended = row.state === 'stopped' && Number.isFinite(row.endedAtMs);
