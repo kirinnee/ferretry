@@ -2,6 +2,7 @@ import { WARDEN_BOOT_RECOVERY } from './contract/boot-recovery.ts';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
 import { ConversationPort, TurnEnded } from '@ferretry/plugin-conversation/contract';
+import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
 import { TerminalsPort } from '@ferretry/plugin-terminals/contract';
 import { VoicePort } from '@ferretry/plugin-voice/contract';
@@ -86,6 +87,8 @@ export default definePlugin({
     logins: LoginsPort,
     accounts: AccountsPort,
     board: BoardPort,
+    // The done check asks GitHub afresh (through Pulls' one client) before it stops a reviewer (and, in the stacked change, a builder that waits for its merge).
+    pulls: PullsPort,
     terminals: TerminalsPort,
     browsers: BrowsersPort,
     runtimes: RuntimesPort,

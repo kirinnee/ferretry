@@ -21,6 +21,7 @@ import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 const TICK = 60_000;
 const START = '2026-12-20T20:00:00.000Z';
 const IDLE_SINCE = '2026-12-20T19:50:00.000Z';
+const HEAD = 'd43ab8943405d590fd7b2f618f77a28ddb559392';
 const CREATED = { seq: 1, type: 'created', laneId: 'review', at: '2026-12-19T10:00:00.000Z', actor: { kind: 'owner' } };
 
 interface Options {
@@ -32,8 +33,11 @@ interface Options {
   readonly work?: 'clean' | 'ahead';
   /** The ferret stands in a subfolder of its checkout (the fork was taken from there), not at its root. */
   readonly nested?: boolean;
-  /** A reviewer's verdict, delivered to its lead before its turn ended: sent (default) or never sent. */
-  readonly report?: 'sent' | 'none';
+  /**
+   * What a reviewer sent its lead before its turn ended: its verdict at GitHub's head (default), a progress update only, a verdict
+   * for an older head, a verdict that was accepted before it went idle and delivered after, or nothing.
+   */
+  readonly report?: 'sent' | 'none' | 'progress' | 'old-head' | 'after-idle';
   readonly mode?: 'auto' | 'interactive';
   readonly held?: boolean;
   readonly helper?: boolean;
@@ -50,6 +54,7 @@ function world(options: Options = {}) {
   Object.assign(ferrets, { rosterComplete: async () => roster.complete });
   const summary = (stateAt: string) => ({
     id: ferretId('f1'),
+    createdAt: '2026-12-20T18:00:00.000Z' as never,
     mode: options.mode ?? 'auto',
     state: 'idle' as const,
     stateAt: stateAt as never,
@@ -134,6 +139,12 @@ function world(options: Options = {}) {
     ferrets.add({ id: ferretId('h1'), mode: 'auto', state: 'working', parent: ferretId('f1') });
   const conversation = fakeConversation({ now: () => new Date(fake.clock.nowMs()).toISOString() as never });
   if (options.report !== 'none') {
+    const words: Record<string, string> = {
+      progress: 'Still running external tests. No verdict yet.',
+      'old-head': '77 r1: READY @dff3977b80',
+    };
+    const message = words[options.report ?? 'sent'] ?? '77 r1: READY @d43ab89434';
+    const late = options.report === 'after-idle';
     // Mailbox's ledger of the lead holds the reviewer's own message to it (the fake records no sender, so it is added here).
     const sends = conversation.sends.bind(conversation);
     Object.assign(conversation, {
@@ -153,8 +164,18 @@ function world(options: Options = {}) {
                   acceptedAt: '2026-12-20T19:48:00.000Z',
                   acceptedTurn: 0,
                   path: 'direct',
-                  message: '4060: ready',
+                  message,
                   attachmentIds: [],
+                  evidence: {
+                    key: 'k',
+                    harness: 'claude-code',
+                    kind: 'chat.user',
+                    proof: 'normal-user-record',
+                    observedAt: late ? '2026-12-20T19:56:00.000Z' : '2026-12-20T19:48:05.000Z',
+                    shapeVersion: 1,
+                    matchedTurn: 1,
+                    tier: 'exact-text',
+                  },
                 },
               ],
             }
@@ -169,7 +190,7 @@ function world(options: Options = {}) {
       ? []
       : [
           options.pr === 'open'
-            ? { number: 77, state: 'open' }
+            ? { number: 77, state: 'open', repo: 'o/r', headRefName: 'work/x' }
             : { number: 77, state: 'merged', mergedAt: '2026-12-20T10:00:00.000Z' },
         ];
   const history =
@@ -191,6 +212,7 @@ function world(options: Options = {}) {
     focusOf: async () => ({
       card: {
         id: 'F11',
+        projectId: 'proj-1',
         laneId: options.sentBack === true ? 'plan' : 'review',
         history,
         links: { prs, docs: options.reviewer === true ? ['https://example.test/review.md'] : [] },
@@ -203,6 +225,7 @@ function world(options: Options = {}) {
       },
     }),
   };
+  const github = { head: HEAD as string, answers: true };
   const { asks } = wardenAsks();
   const hold = { held: options.held ?? false };
   let disarm: (() => void) | undefined;
@@ -216,6 +239,24 @@ function world(options: Options = {}) {
       asks,
       usage: () => undefined,
       board: () => board as never,
+      pulls: () => ({
+        branchPulls: async () =>
+          github.answers
+            ? [
+                {
+                  branch: 'work/x',
+                  outcome: 'pull' as const,
+                  pull: {
+                    number: 77,
+                    state: 'open' as const,
+                    createdAt: '2026-12-20T09:00:00.000Z',
+                    headSha: github.head,
+                    url: 'https://github.com/o/r/pull/77',
+                  },
+                },
+              ]
+            : [{ branch: 'work/x', outcome: 'unknown' as const, code: 'github' as never }],
+      }),
       runtimes: () => fakeRuntimes(),
       terminals: () => fakeTerminals([], {}),
       monotonicMs: () => fake.kernel.clock.nowMs(),
@@ -231,6 +272,7 @@ function world(options: Options = {}) {
     ...fake,
     ferrets,
     hold,
+    github,
     roster,
     passive,
     /** The ferret is on a runner handle (needed for every stop). */
@@ -388,6 +430,9 @@ describe('a reviewer that never stops', () => {
   const left: readonly (readonly [string, Parameters<typeof world>[0]])[] = [
     ['a checkout with a commit not pushed, the ferret standing in a subfolder of it', { work: 'ahead', nested: true }],
     ['no report sent to its lead: nothing shows its review is in', { report: 'none' }],
+    ['a progress update only to its lead: "no verdict yet" is not a finished review', { report: 'progress' }],
+    ['a verdict for an older head of its PR', { report: 'old-head' }],
+    ['a verdict accepted before it went idle and delivered after', { report: 'after-idle' }],
     ['no PR to review', { pr: 'none' }],
     ['a PR that is already merged', { pr: 'merged' }],
     ['a checkout with a commit not pushed', { work: 'ahead' }],
@@ -510,6 +555,30 @@ describe('the races between the question and the stop', () => {
     should(stoppedOnTheOldQuestion).eql([]);
     should(asked).have.length(2);
     should(w.ferrets.stops).have.length(1);
+  });
+
+  it('should not stop a reviewer whose PR got a push after the question: the verdict names the old head', async () => {
+    // Arrange
+    const w = await askedWorld({ reviewer: true, pr: 'open' });
+
+    // Act
+    w.github.head = 'dff3977b80e766cae03b4ee0c44127c737505b20';
+    await w.pass(40 * 60);
+
+    // Assert
+    should(w.ferrets.stops).eql([]);
+  });
+
+  it('should not stop a reviewer when GitHub cannot be asked at the stop', async () => {
+    // Arrange
+    const w = await askedWorld({ reviewer: true, pr: 'open' });
+
+    // Act
+    w.github.answers = false;
+    await w.pass(40 * 60);
+
+    // Assert
+    should(w.ferrets.stops).eql([]);
   });
 
   it('should not stop a lead that started a helper', async () => {

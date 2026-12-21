@@ -16,7 +16,8 @@ import {
   idleLongEnough,
   leadMessage,
   leadOwnerNotice,
-  reportedLastTurn,
+  verdictOf,
+  type DoneReport,
   type DoneEpisode,
   type DoneFerret,
   type DoneMay,
@@ -57,11 +58,23 @@ const ferret = (overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   ...overrides,
 });
 
+/** GitHub's head of the reviewed PR, and the verdict line for it that the fleet's convention writes. */
+const HEAD = 'd43ab8943405d590fd7b2f618f77a28ddb559392';
+const IDLE = Date.parse(IDLE_SINCE);
+const sent = (text: string, deliveredAtMs = IDLE - 2 * 60_000): DoneReport => ({
+  text,
+  acceptedAtMs: deliveredAtMs - 1000,
+  deliveredAtMs,
+});
+
 const reviewer = (overrides: Partial<DoneFerret> = {}): DoneFerret =>
   ferret({
     reviewer: true,
-    // Its verdict, delivered to its lead two minutes before its turn ended.
-    reportedAtMs: Date.parse(IDLE_SINCE) - 2 * 60_000,
+    // Its verdict for PR 13 at the head GitHub names, delivered to its lead two minutes before its turn ended, in a turn that
+    // began an hour earlier.
+    reports: [sent('13 r1: READY @d43ab89434\nhttps://github.com/o/r/pull/13')],
+    turnStartMs: IDLE - 60 * 60_000,
+    pull: { number: 13, state: 'open', headSha: HEAD },
     task: task({ id: 'F2', prs: [{ number: 13, state: 'open' }], docLinked: true }),
     ...overrides,
   });
@@ -114,8 +127,8 @@ describe('doneVerdict: the task evidence', () => {
     // Assert
     should(doneVerdict(reviewer(), NOW)).eql({
       suspect: {
-        key: 'F2:review',
-        text: 'its review is in: its task is in Review with a document linked',
+        key: `F2:review:13:${HEAD}`,
+        text: 'its review of PR #13 is in: its task is in Review with a document linked',
       },
     });
   });
@@ -126,21 +139,119 @@ describe('doneVerdict: the task evidence', () => {
       should(doneVerdict(reviewer({ work }), NOW)).have.property('suspect');
   });
 
-  it('should refuse a reviewer that reported nothing to its lead in its last turn: a document alone shows no finished review', () => {
-    // Arrange
-    const idle = Date.parse(IDLE_SINCE);
-
+  it('should refuse a reviewer that sent its lead nothing, or only a progress update: a document alone shows no finished review', () => {
     // Assert
-    for (const reportedAtMs of [undefined, idle - DONE_REPORT_MS - 1, idle + 61_000])
-      should(doneVerdict(reviewer({ reportedAtMs }), NOW)).have.property('refuse');
-    for (const reportedAtMs of [idle - DONE_REPORT_MS, idle - 1, idle + 60_000])
-      should(doneVerdict(reviewer({ reportedAtMs }), NOW)).have.property('suspect');
+    for (const reports of [
+      undefined,
+      [],
+      [sent('Still running external tests. No verdict yet.')],
+      [sent('13 r1: still running tests, no verdict yet')],
+      [sent('verdict follows: READY @d43ab89434')],
+      [sent('13: READY')],
+    ])
+      should(doneVerdict(reviewer({ reports }), NOW)).have.property('refuse');
   });
 
-  it('should say a report counts only against a known idle turn', () => {
+  it('should find a reviewer that delivered a verdict line for its PR at the current head, READY or NOT READY, in any of the fleet’s spellings', () => {
     // Assert
-    should(reportedLastTurn({ idleSince: undefined, reportedAtMs: NOW })).be.false();
-    should(reportedLastTurn({ idleSince: IDLE_SINCE, reportedAtMs: undefined })).be.false();
+    for (const text of [
+      '13 r4: NOT READY @d43ab89434',
+      '13: READY @d43ab89434',
+      'PR 13 round 2: READY @D43AB89434.',
+      '#13 r4: NOT READY @d43ab8943405d590fd7b2f618f77a28ddb559392',
+      'Findings below.\n\n1. a bug\n13 r4: NOT READY @d43ab89434\nhttps://github.com/o/r/pull/13',
+    ])
+      should(doneVerdict(reviewer({ reports: [sent(text)] }), NOW)).have.property('suspect');
+  });
+
+  it('should refuse a verdict for another PR, another head or no head: only THIS PR at its CURRENT head is a verdict', () => {
+    // Assert
+    for (const text of [
+      '14 r4: READY @d43ab89434',
+      '130: READY @d43ab89434',
+      '13 r4: READY @dff3977b80',
+      '13 r4: READY @d43ab8',
+      '13 r4: READY @',
+      '13 r4: READY d43ab89434',
+    ])
+      should(doneVerdict(reviewer({ reports: [sent(text)] }), NOW)).have.property('refuse');
+  });
+
+  it('should judge the LAST verdict for the PR: a verdict at an older head, sent after the current one, leaves it unfinished', () => {
+    // Assert
+    should(
+      doneVerdict(
+        reviewer({
+          reports: [sent('13: READY @d43ab89434', IDLE - 5 * 60_000), sent('13: READY @dff3977b80', IDLE - 2 * 60_000)],
+        }),
+        NOW,
+      ),
+    ).have.property('refuse');
+    should(
+      doneVerdict(
+        reviewer({
+          reports: [sent('13: READY @dff3977b80', IDLE - 5 * 60_000), sent('13: READY @d43ab89434', IDLE - 2 * 60_000)],
+        }),
+        NOW,
+      ),
+    ).have.property('suspect');
+  });
+
+  it('should count a verdict only when it was DELIVERED, after the turn began, no later than the idle turn and within the window', () => {
+    // Assert
+    const start = IDLE - 60 * 60_000;
+    const text = '13: READY @d43ab89434';
+    const at = (deliveredAtMs: number, acceptedAtMs = deliveredAtMs - 1000): DoneReport => ({
+      text,
+      acceptedAtMs,
+      deliveredAtMs,
+    });
+    // Accepted before it went idle, DELIVERED after: what Mailbox had not yet put in the lead's transcript proves nothing.
+    for (const report of [
+      at(IDLE + 61_000, IDLE - 60_000),
+      at(IDLE - DONE_REPORT_MS - 1),
+      at(start - 1),
+      at(start + 5_000, start - 1),
+    ])
+      should(doneVerdict(reviewer({ reports: [report], turnStartMs: start }), NOW)).have.property('refuse');
+    for (const report of [at(IDLE + 60_000), at(IDLE - DONE_REPORT_MS), at(IDLE - 1)])
+      should(doneVerdict(reviewer({ reports: [report], turnStartMs: start }), NOW)).have.property('suspect');
+    // The turn began a minute before it went idle: a verdict delivered at that very instant is of this turn.
+    should(
+      doneVerdict(reviewer({ reports: [at(IDLE - 60_000, IDLE - 60_000)], turnStartMs: IDLE - 60_000 }), NOW),
+    ).have.property('suspect');
+  });
+
+  it('should refuse a verdict of an earlier turn, and a reviewer whose turn start or idle instant is not known', () => {
+    // Assert
+    should(doneVerdict(reviewer({ turnStartMs: IDLE - 60_000 }), NOW)).have.property('refuse');
+    should(doneVerdict(reviewer({ turnStartMs: undefined }), NOW)).have.property('refuse');
+    should(
+      verdictOf({ idleSince: undefined, reports: [sent('13: READY @d43ab89434')], turnStartMs: 0 }, 13, HEAD),
+    ).be.undefined();
+  });
+
+  it('should refuse a reviewer when GitHub did not say, just now, that its one PR is open at a head', () => {
+    // Assert
+    for (const pull of [
+      undefined,
+      { number: 14, state: 'open' as const, headSha: HEAD },
+      { number: 13, state: 'closed' as const, headSha: HEAD },
+      { number: 13, state: 'merged' as const, headSha: HEAD },
+    ])
+      should(doneVerdict(reviewer({ pull }), NOW)).have.property('refuse');
+  });
+
+  it('should name the head in the key: a push after the verdict is another fact', () => {
+    // Act
+    const key = (headSha: string) => {
+      const verdict = doneVerdict(reviewer({ pull: { number: 13, state: 'open', headSha } }), NOW);
+      return 'suspect' in verdict ? verdict.suspect.key : undefined;
+    };
+
+    // Assert
+    should(key(HEAD)).equal(`F2:review:13:${HEAD}`);
+    should(key('dff3977b80e766cae03b4ee0c44127c737505b20')).be.undefined();
   });
 
   it('should refuse a reviewer whose PR is unknown, closed or merged, absent, or one of several that is not open', () => {
@@ -154,6 +265,10 @@ describe('doneVerdict: the task evidence', () => {
       [
         { number: 13, state: 'open' },
         { number: 9, state: 'closed' },
+      ],
+      [
+        { number: 13, state: 'open' },
+        { number: 14, state: 'open' },
       ],
     ] as const)
       should(doneVerdict(withPrs(prs), NOW)).have.property('refuse');
@@ -282,7 +397,10 @@ describe('decideDone: no episode', () => {
 
   it('should ask a reviewer in Review with a document linked the same way', () => {
     // Assert
-    should(decideDone(reviewer(), undefined, NOW, MAY)).containDeep({ do: 'ask', episode: { key: 'F2:review' } });
+    should(decideDone(reviewer(), undefined, NOW, MAY)).containDeep({
+      do: 'ask',
+      episode: { key: `F2:review:13:${HEAD}` },
+    });
   });
 
   it('should do nothing for a ferret that does not look done, and for one that is gone', () => {

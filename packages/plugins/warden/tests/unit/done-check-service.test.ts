@@ -20,6 +20,7 @@ import { session } from './sweep-harness.ts';
 const START = Date.parse('2026-12-20T20:00:00.000Z');
 const MIN = 60_000;
 const IDLE_AT = START - 15 * MIN;
+const HEAD = 'a'.repeat(40);
 
 const done = (id = 'f1', overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   sessionId: id,
@@ -32,8 +33,13 @@ const done = (id = 'f1', overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   waiting: false,
   finished: false,
   work: 'pushed',
-  // A report to its lead delivered two minutes before its turn ended (a reviewer's verdict).
-  reportedAtMs: IDLE_AT - 2 * MIN,
+  // Its verdict on PR 40 at the head GitHub names, delivered to its lead two minutes before its turn ended, in a turn that began
+  // an hour earlier (a reviewer's report).
+  reports: [
+    { text: '40 r1: READY @aaaaaaaaaa', acceptedAtMs: IDLE_AT - 2 * MIN - 1000, deliveredAtMs: IDLE_AT - 2 * MIN },
+  ],
+  turnStartMs: IDLE_AT - 60 * MIN,
+  pull: { number: 40, state: 'open', headSha: HEAD },
   idleSince: isoFromMs(IDLE_AT),
   liveHelpers: 0,
   pending: 'none',
@@ -233,7 +239,10 @@ describe('the done check: a ferret that finished and never said so', () => {
     should(w.asked).have.length(1);
     should(w.stopped).eql(['f1']);
     should(w.told[0]).containDeep({
-      cause: { kind: 'finished', fact: 'its review is in: its task is in Review with a document linked' },
+      cause: {
+        kind: 'finished',
+        fact: 'its review of PR #40 is in: its task is in Review with a document linked',
+      },
     });
   });
 
@@ -255,6 +264,38 @@ describe('the done check: a ferret that finished and never said so', () => {
     should(w.asked).have.length(1);
     should(w.stopped).eql(['f1']);
   });
+
+  for (const [name, change] of [
+    [
+      'a push to its PR after the question (GitHub names another head)',
+      { pull: { number: 40, state: 'open', headSha: 'c'.repeat(40) } },
+    ],
+    ['GitHub no longer naming its PR', { pull: undefined }],
+    ['its PR closed', { pull: { number: 40, state: 'closed', headSha: HEAD } }],
+    ['its verdict no longer being in this turn', { turnStartMs: IDLE_AT - MIN }],
+  ] as const)
+    it(`should not stop a reviewer asked once its verdict stopped holding: ${name}`, async () => {
+      // Arrange
+      const w = world();
+      w.state.facts.f1 = done('f1', {
+        reviewer: true,
+        task: { id: 'T2', category: 'review', prs: [{ number: 40, state: 'open' }], docLinked: true, complete: true },
+      });
+      await w.look();
+
+      // Act
+      w.state.facts.f1 = done('f1', {
+        reviewer: true,
+        task: { id: 'T2', category: 'review', prs: [{ number: 40, state: 'open' }], docLinked: true, complete: true },
+        ...change,
+      });
+      w.advance(DONE_REPLY_MS);
+      await w.look();
+
+      // Assert
+      should(w.asked).have.length(1);
+      should(w.stopped).eql([]);
+    });
 
   it('should never stop a builder waiting on a server run that answers "still working", whatever it does after', async () => {
     // Arrange: asked; it replies (a new turn ends later), and sits idle again for hours
@@ -1117,7 +1158,42 @@ describe('what the done check never touches', () => {
       'a reviewer whose PR is closed',
       done('f1', { reviewer: true, task: { ...REVIEW, prs: [{ number: 40, state: 'closed' }] } }),
     ],
-    ['a reviewer that sent its lead no report', done('f1', { reviewer: true, reportedAtMs: undefined, task: REVIEW })],
+    ['a reviewer that sent its lead no report', done('f1', { reviewer: true, reports: [], task: REVIEW })],
+    [
+      'a reviewer whose lead’s ledger could not be read',
+      done('f1', { reviewer: true, reports: undefined, task: REVIEW }),
+    ],
+    [
+      'a reviewer that only sent its lead a progress update',
+      done('f1', {
+        reviewer: true,
+        reports: [
+          {
+            text: 'Still running external tests. No verdict yet.',
+            acceptedAtMs: IDLE_AT - 3 * MIN,
+            deliveredAtMs: IDLE_AT - 2 * MIN,
+          },
+        ],
+        task: REVIEW,
+      }),
+    ],
+    [
+      'a reviewer whose verdict was accepted before it went idle and delivered after',
+      done('f1', {
+        reviewer: true,
+        reports: [{ text: '40: READY @aaaaaaaaaa', acceptedAtMs: IDLE_AT - MIN, deliveredAtMs: IDLE_AT + 5 * MIN }],
+        task: REVIEW,
+      }),
+    ],
+    [
+      'a reviewer whose verdict names an older head',
+      done('f1', {
+        reviewer: true,
+        reports: [{ text: '40: READY @bbbbbbbbbb', acceptedAtMs: IDLE_AT - 3 * MIN, deliveredAtMs: IDLE_AT - 2 * MIN }],
+        task: REVIEW,
+      }),
+    ],
+    ['a reviewer whose PR GitHub did not name just now', done('f1', { reviewer: true, pull: undefined, task: REVIEW })],
     ['a reviewer with no PR to review', done('f1', { reviewer: true, task: { ...REVIEW, prs: [] } })],
     [
       'a reviewer without a document linked',

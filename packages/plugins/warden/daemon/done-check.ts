@@ -2,7 +2,15 @@ import { join } from 'node:path';
 import type { FerretId, FerretPrompt, FerretsApi, WorktreeLiveState } from '@ferretry/core-ferrets/contract';
 import { applyEvent, NO_FACTS } from '@ferretry/plugin-board/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import type { DoneCheckPorts, DoneFerret, DoneTask, WardenFocusTask, WardenSessionView } from './lib/index.ts';
+import type { PullsApi } from '@ferretry/plugin-pulls/contract';
+import type {
+  DoneCheckPorts,
+  DoneFerret,
+  DoneReport,
+  DoneTask,
+  WardenFocusTask,
+  WardenSessionView,
+} from './lib/index.ts';
 import { instantMs } from './lib/time.ts';
 import { isTerminalStatus } from './lib/types.ts';
 import { readSends } from './stuck-ports.ts';
@@ -18,6 +26,8 @@ export interface DoneFactsDeps {
   focusTask(sessionId: string): Promise<WardenFocusTask | undefined>;
   /** Why a person's hands are on it, or `undefined` (the stuck ladder's own check: a check that cannot be made answers a reason). */
   held(sessionId: string): Promise<string | undefined>;
+  /** Pulls, when it is on: GitHub's own answer for a PR's branch, asked afresh. Off: no reviewer is ever stopped. */
+  readonly pulls?: () => Pick<PullsApi, 'branchPulls'> | undefined;
 }
 
 /**
@@ -99,22 +109,78 @@ export async function composerEmptyOf(deps: Pick<DoneFactsDeps, 'ferrets'>, id: 
 }
 
 /**
- * When the ferret last sent its lead a message Mailbox delivered (ms): read from the LEAD's own ledger (a send names its sender
- * session), whole. A ferret with no lead, a ledger that cannot be read in full, or none sent is `undefined`.
+ * The instant Mailbox DELIVERED a send (ms): the transcript record that proves it, as the ledger cites it (the record's own
+ * instant, else the one it was observed). Never the acceptance, and never the instant the fate was written. `undefined` when
+ * the send is not delivered or cites no instant.
  */
-export async function reportedAtOf(
+const deliveredAtOf = (send: Awaited<ReturnType<typeof readSends>>[number]): number | undefined =>
+  send.fate !== 'delivered' ? undefined : instantMs(send.evidence?.originatedAt ?? send.evidence?.observedAt);
+
+/**
+ * What the ferret sent its lead that Mailbox delivered, read from the LEAD's own ledger (a send names its sender session),
+ * whole: its words and when each was accepted and delivered. A ferret with no lead, a ledger that cannot be read in full, or a
+ * delivered message that cites no delivery instant is `undefined`.
+ */
+export async function reportsOf(
   conversation: DoneFactsDeps['conversation'],
   id: string,
   lead: string | undefined,
-): Promise<number | undefined> {
+): Promise<readonly DoneReport[] | undefined> {
   if (lead === undefined) return undefined;
   try {
     const sends = await readSends(conversation as ConversationApi, lead as FerretId, true);
-    const times = sends
-      .filter(send => send.from === id && send.senderKind === 'agent' && send.fate === 'delivered')
-      .map(send => instantMs(send.acceptedAt))
-      .filter((at): at is number => at !== undefined);
-    return times.length === 0 ? undefined : Math.max(...times);
+    const reports: DoneReport[] = [];
+    for (const send of sends) {
+      if (send.from !== id || send.senderKind !== 'agent' || send.fate !== 'delivered') continue;
+      const acceptedAtMs = instantMs(send.acceptedAt);
+      const deliveredAtMs = deliveredAtOf(send);
+      if (acceptedAtMs === undefined || deliveredAtMs === undefined) return undefined;
+      reports.push({ text: send.message, acceptedAtMs, deliveredAtMs });
+    }
+    return reports;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Every send the ferret was sent, whole; `undefined` when its ledger could not be read in full. */
+type Ledger = Awaited<ReturnType<typeof readSends>> | undefined;
+
+/**
+ * When the ferret's current turn began (ms), as far as its ledger shows: the later of its launch and the last message a person
+ * or a ferret had DELIVERED to it (the Warden's own notices start no turn of theirs and do not count). A turn a person starts
+ * by typing in its pane leaves no send and is not seen. `undefined` when its launch or its ledger could not be read in full.
+ */
+export function turnStartOf(sends: Ledger, launchedAt: string | undefined): number | undefined {
+  const launched = instantMs(launchedAt);
+  if (launched === undefined || sends === undefined) return undefined;
+  const delivered = sends
+    .filter(send => send.senderKind === 'agent' || send.senderKind === 'human')
+    .map(deliveredAtOf)
+    .filter((at): at is number => at !== undefined);
+  return Math.max(launched, ...delivered);
+}
+
+/**
+ * Its one open PR as GitHub says it right now, asked of Pulls for the PR's own branch (Pulls reads through its one client, with
+ * its budget): the latest PR of that branch must be this very PR. A task with other than one open PR, a missing project,
+ * repository or branch, Pulls off, a refusal, `unknown`, `none` or another PR is `undefined`: unknown is never "open".
+ */
+export async function pullOf(pulls: DoneFactsDeps['pulls'], task: DoneTask): Promise<DoneFerret['pull']> {
+  const open = task.prs.filter(pr => pr.state === 'open');
+  const [pr] = open;
+  if (open.length !== 1 || pr === undefined || task.projectId === undefined) return undefined;
+  const [owner, name, ...rest] = (pr.repo ?? '').split('/');
+  if (owner === undefined || owner === '' || name === undefined || name === '' || rest.length > 0) return undefined;
+  if (pr.branch === undefined) return undefined;
+  try {
+    const api = pulls?.();
+    if (api === undefined) return undefined;
+    const answers = await api.branchPulls(task.projectId, { owner, name }, [pr.branch]);
+    const [answer] = answers;
+    if (answers.length !== 1 || answer?.outcome !== 'pull' || answer.branch !== pr.branch) return undefined;
+    const { pull } = answer;
+    return { number: pull.number, state: pull.state, headSha: pull.headSha };
   } catch {
     return undefined;
   }
@@ -156,8 +222,11 @@ export function doneTaskOf(focus: WardenFocusTask): DoneTask {
       number: pr.number,
       state: pr.state,
       mergedAtMs: instantMs(pr.mergedAt ?? undefined),
+      repo: pr.repo,
+      branch: pr.headRefName,
     })),
     sentBackAtMs: sentBack,
+    projectId: task.projectId,
     docLinked: task.links.docs.length > 0,
     complete: category !== undefined && opensAtCreation,
   };
@@ -175,12 +244,11 @@ const MAX_PASSIVE_PROBES = 100;
 async function pendingOf(
   conversation: DoneFactsDeps['conversation'],
   id: FerretId,
+  ledger: Promise<Ledger>,
 ): Promise<'none' | 'some' | 'unknown'> {
   try {
-    const [queue, sends] = await Promise.all([
-      conversation.queue(id),
-      readSends(conversation as ConversationApi, id, true),
-    ]);
+    const [queue, sends] = await Promise.all([conversation.queue(id), ledger]);
+    if (sends === undefined) return 'unknown';
     if (queue.messages.length > 0) return 'some';
     if (
       sends.some(
@@ -242,13 +310,27 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
     if (found === undefined || asked === undefined || handle === undefined) return undefined;
     const idleSince =
       found.state === 'idle' && session.state.turnState === 'your-turn' ? idleSinceOf(asked) : undefined;
-    const [pending, held, focus, work, reportedAtMs] = await Promise.all([
-      pendingOf(deps.conversation, id as FerretId),
+    // Its own ledger, read once: the pending look and the turn's start both read it.
+    const ledger: Promise<Ledger> = readSends(deps.conversation as ConversationApi, id as FerretId, true).catch(
+      () => undefined,
+    );
+    const [pending, held, focus, work, reports, sends] = await Promise.all([
+      pendingOf(deps.conversation, id as FerretId, ledger),
       deps.held(id).catch(() => 'whether a person holds it could not be read'),
       deps.focusTask(id).catch(() => undefined),
       workOf(deps, id as FerretId),
-      reportedAtOf(deps.conversation, id, session.config.parent),
+      reportsOf(deps.conversation, id, session.config.parent),
+      ledger,
     ]);
+    const turnStartMs = turnStartOf(sends, session.config.createdAt);
+    const task = focus === undefined ? undefined : doneTaskOf(focus);
+    // Asked of GitHub only for a reviewer that is otherwise a candidate: its review linked, and something sent to its lead.
+    const pull =
+      task === undefined || found.purpose !== 'review' || task.category !== 'review' || !task.docLinked
+        ? undefined
+        : reports === undefined || reports.length === 0
+          ? undefined
+          : await pullOf(deps.pulls, task);
     return {
       sessionId: id,
       name: session.config.teammate ?? id,
@@ -262,12 +344,14 @@ export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
       ...(found.working === undefined ? {} : { workingUntil: found.working.until }),
       finished: found.finishedAt !== undefined,
       work,
-      reportedAtMs,
+      reports,
+      turnStartMs,
+      ...(pull === undefined ? {} : { pull }),
       ...(idleSince === undefined ? {} : { idleSince }),
       liveHelpers: liveHelpersOf(id, fleet),
       pending,
       held,
-      task: focus === undefined ? undefined : doneTaskOf(focus),
+      task,
     };
   };
 }
