@@ -7,9 +7,9 @@ import { RunRecordDaemonHealth } from '../daemon/health.ts';
 import { readDaemonRunDocument } from '../daemon/run-file.ts';
 
 /** Every probe home starts with this. */
-const PROBE_HOME_PREFIX = 'fy-update-probe-';
+const PROBE_HOME_PREFIX = 'fy-probe-';
 /** The folder (inside the temporary one) that only the updater makes probe homes in, and the only one it ever sweeps. */
-const PROBE_DIRECTORY_PREFIX = 'fy-update-probes-';
+const PROBE_DIRECTORY_PREFIX = 'fy-p-';
 /** What a probe home says about who uses it. */
 const MARKER_FILE = 'probe.json';
 /** A probe home with no marker predates spawning; give an interrupted start this long. */
@@ -128,15 +128,19 @@ export async function sweepProbeHomes(directory: string, nowMs: number = Date.no
 /** EOF belongs to this child even after PID reuse. A probe that cannot answer keeps its home and refuses the update. */
 async function stopProbe(child: Bun.Subprocess<'pipe', 'ignore', 'ignore'>, root: string): Promise<void> {
   await child.stdin.end();
-  const deadline = Date.now() + STOP_GRACE_MS;
-  while (child.exitCode === null && Date.now() < deadline) await Bun.sleep(25);
-  if (child.exitCode === null) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stopped = await Promise.race([
+    child.exited.then(() => true),
+    new Promise<boolean>(resolve => {
+      timer = setTimeout(() => resolve(false), STOP_GRACE_MS);
+    }),
+  ]).finally(() => clearTimeout(timer));
+  if (!stopped) {
     child.unref();
     throw new Error(
       `the isolated daemon did not stop; its private home was kept at ${root}. Let the probe exit, then retry the update`,
     );
   }
-  await child.exited;
 }
 
 /**
@@ -157,11 +161,12 @@ export async function verifyIsolatedDaemon(
   const directory = await probeDirectory(base);
   if (directory.sweepable) await sweepProbeHomes(directory.path);
   const root = directory.root;
-  const home = join(root, 'state');
+  const home = join(root, 's');
   let child: Bun.Subprocess<'pipe', 'ignore', 'ignore'> | undefined;
+  let exited = false;
   try {
     await writeMarker(root, { updater: process.pid, probe: null });
-    child = Bun.spawn([path, '--host', '127.0.0.1', '--port', '0'], {
+    child = Bun.spawn([path, '--host', '127.0.0.1'], {
       cwd: root,
       env: {
         PATH: searchPath,
@@ -171,6 +176,7 @@ export async function verifyIsolatedDaemon(
         XDG_STATE_HOME: join(root, 'data'),
         XDG_RUNTIME_DIR: join(root, 'run'),
         FY_HOME: home,
+        FY_PORT: '0',
         FY_MODEL_CATALOG: 'off',
         FY_LOCAL_MODELS: 'off',
         FY_RELAY_DIRECTORY_ORIGIN: 'off',
@@ -181,6 +187,9 @@ export async function verifyIsolatedDaemon(
       stdout: 'ignore',
       stderr: 'ignore',
     });
+    void child.exited.then(() => {
+      exited = true;
+    });
     const pid = child.pid;
     await writeMarker(root, { updater: process.pid, probe: pid });
     const health = new RunRecordDaemonHealth(async () => {
@@ -190,7 +199,7 @@ export async function verifyIsolatedDaemon(
       return `http://127.0.0.1:${String(run.port)}`;
     });
     const deadline = Date.now() + timeoutMs;
-    while (child.exitCode === null) {
+    while (!exited) {
       const answer = await health.probe();
       if (answer?.version === version && answer.pid === pid) return;
       if (Date.now() >= deadline) break;

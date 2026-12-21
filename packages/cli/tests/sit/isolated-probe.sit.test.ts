@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, readFileSync } from 'node:fs';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { verifyIsolatedDaemon } from '../../src/adapters/update/isolated-probe.ts';
@@ -39,8 +39,11 @@ afterAll(async () => {
 describe.skipIf(binary === undefined && !inCi)('the updater with the real compiled daemon (SIT)', () => {
   test('proves the daemon serves, then ends it before the updater continues', async () => {
     expect(binary, `no compiled ${daemonName} for this host: CI must compile before SIT`).toBeDefined();
-    const base = await mkdtemp(join(tmpdir(), 'fyp-'));
-    scratch.push(base);
+    const parent = await mkdtemp(join(process.platform === 'darwin' ? '/tmp' : tmpdir(), 'fyp-'));
+    scratch.push(parent);
+    // Model a normal macOS TMPDIR without adding that long path twice on macOS itself.
+    const base = join(parent, 'x'.repeat(Math.max(1, 50 - Buffer.byteLength(parent) - 1)));
+    await mkdir(base);
     const pidFile = join(base, 'probe-pid');
     const wrapper = join(base, 'probe');
     const quote = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
@@ -54,7 +57,7 @@ describe.skipIf(binary === undefined && !inCi)('the updater with the real compil
     const pid = Number(await readFile(pidFile, 'utf8'));
     expect(pid).toBeGreaterThan(0);
     expect(() => process.kill(pid, 0)).toThrow();
-    const directory = (await readdir(base)).find(name => name.startsWith('fy-update-probes-'));
+    const directory = (await readdir(base)).find(name => name.startsWith('fy-p-'));
     expect(directory).toBeDefined();
     expect(await readdir(join(base, directory ?? ''))).toEqual([]);
   }, 60_000);
