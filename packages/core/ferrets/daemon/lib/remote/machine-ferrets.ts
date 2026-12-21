@@ -94,7 +94,8 @@ export interface MachineFerretsDeps {
 }
 
 export interface MachineFerrets {
-  start(request: StartRequest, origin: LaunchOrigin): Promise<Result<FerretId, StartFailure>>;
+  /** `reserved`: the id the start gate reserved for this request id; the ferret is made under it, so a retry finds it. */
+  start(request: StartRequest, origin: LaunchOrigin, reserved?: FerretId): Promise<Result<FerretId, StartFailure>>;
   /** Stops it there. `done` also when the same ledger shows that nothing of it runs. */
   end(record: FerretRecord, how: 'polite' | 'now'): Promise<RemoteOutcome>;
   /** Brings the records of this machine up to what it holds. */
@@ -178,8 +179,14 @@ export function createMachineFerrets(deps: MachineFerretsDeps): MachineFerrets {
     });
   };
 
-  const place = async (request: StartRequest, host: TailHostId, held: HostHeld & { ledger: string }) => {
-    const id = seat.ports.newId();
+  const place = async (
+    request: StartRequest,
+    host: TailHostId,
+    held: HostHeld & { ledger: string },
+    reserved: FerretId | undefined,
+  ) => {
+    const id = reserved ?? seat.ports.newId();
+    if (deps.records.get(id) !== undefined) return refused('that start was already made; nothing was started again');
     const conversation = deps.conversationId();
     const { model, effort, mode = 'auto' } = request.options ?? {};
     // Built and parsed BEFORE anything is written: what that machine would not take is refused here.
@@ -246,7 +253,7 @@ export function createMachineFerrets(deps: MachineFerretsDeps): MachineFerrets {
     return await sent.catch(() => ({ answer: 'unknown' as const }));
   };
 
-  const start: MachineFerrets['start'] = async (request, origin) => {
+  const start: MachineFerrets['start'] = async (request, origin, reserved) => {
     if (request.by !== 'owner' || origin.kind !== 'person')
       return refused('only a person can start a ferret on another machine');
     const not = cannotTake(request);
@@ -256,7 +263,7 @@ export function createMachineFerrets(deps: MachineFerretsDeps): MachineFerrets {
     const held = await deps.bus.held(host);
     if (held?.ledger === undefined || held.ledger === null)
       return refused('that machine cannot say what it already runs; nothing was started');
-    const placed = await place(request, host, { ...held, ledger: held.ledger });
+    const placed = await place(request, host, { ...held, ledger: held.ledger }, reserved);
     if (!placed.ok) return placed;
     const { born, wire } = placed.value;
     inFlight.add(born.id);

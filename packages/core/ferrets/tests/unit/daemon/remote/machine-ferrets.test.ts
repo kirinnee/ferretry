@@ -135,6 +135,26 @@ function held(world: ReturnType<typeof rig>) {
 const settled = async () => await new Promise<void>(resolve => setTimeout(resolve, 5));
 
 describe('a start on a linked machine', () => {
+  test('is made under the id the start gate reserved, in the record and in the host request, so a retry finds it', async () => {
+    const world = rig();
+    const reserved = 'mw7bp88g-reserved1' as never;
+    expect(await world.f.service.start(world.wanted, PERSON_ORIGIN, { ...ADMITTED, ferret: reserved })).toEqual({
+      ok: true,
+      value: reserved,
+    });
+    expect(world.sent.map(request => request.ferretId)).toEqual([reserved]);
+    expect(world.f.registry.get(reserved)?.machine).toBe('h1');
+    expect(world.f.registry.get(world.id)).toBeUndefined();
+  });
+
+  test('never takes the id of a ferret that already exists: nothing is sent', async () => {
+    const world = rig();
+    const taken = world.f.registry.get(world.f.id) ? world.f.id : ('none' as never);
+    const result = await world.f.service.start(world.wanted, PERSON_ORIGIN, { ...ADMITTED, ferret: taken });
+    expect(result.ok).toBe(false);
+    expect(world.sent).toEqual([]);
+  });
+
   test('writes a ferret with no folder here, sends named choices only, and records it working', async () => {
     const world = rig();
     expect(await world.start()).toEqual({ ok: true, value: world.id });
