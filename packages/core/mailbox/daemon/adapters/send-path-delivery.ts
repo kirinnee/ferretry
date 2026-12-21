@@ -127,7 +127,8 @@ function refusalOf(error: unknown): HandOver {
 /** Who a revive this delivery causes is FOR: a person's own words, a ferret's, or Ferretry's. */
 function originOf(delivery: QueueDelivery): LaunchOrigin {
   const [first] = delivery.members;
-  if (first?.sender === 'human') return PERSON_ORIGIN;
+  // A turn that holds the owner's words is the owner's, whoever's message leads it.
+  if (delivery.members.some(member => member.sender === 'human')) return PERSON_ORIGIN;
   const from = first?.sender === 'agent' && first.from !== undefined ? tryParseSessionId(first.from) : undefined;
   return from === undefined ? AGENT_ORIGIN : { kind: 'agent', ferret: from };
 }
@@ -198,7 +199,9 @@ export function requestOf(delivery: QueueDelivery): Omit<SendMessageRequest, 'id
     // Any member parked its sender on an answer: the ledger row says so.
     ...(members.some(member => member.replyExpected === true) ? { replyExpected: true } : {}),
     ...(members.some(member => member.interrupt === true) ? { now: true } : {}),
-    senderReference: parts[0]?.senderReference ?? '',
+    // A turn that holds the owner's words names NO ferret as its sender: a ferret's channel must never carry them, and the
+    // parts say who said what. An all-ferret turn is its first ferret's.
+    senderReference: members.some(member => member.sender === 'human') ? '' : (parts[0]?.senderReference ?? ''),
     ...(attachmentIds.length === 0 ? {} : { attachmentIds }),
   };
 }

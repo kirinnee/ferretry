@@ -900,6 +900,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
    */
   const channelled = (ferret: SessionId, target: SendTarget, request: TypedSend): boolean =>
     request.warden !== true &&
+    // Never a turn that holds the owner's own words (a mixed burst): they are not another ferret's to carry.
+    request.parts?.some(part => part.senderReference === '') !== true &&
     request.now !== true &&
     hasClaudeChannel(target.harness) &&
     (request.senderSessionId !== undefined ||
