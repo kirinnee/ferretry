@@ -14,6 +14,7 @@ const UNTIL = SINCE + 600_000;
 const outage: Outage = { since: SINCE, until: UNTIL };
 const ready = (id = 'f1'): PickupReading => ({
   id,
+  launch: 'launch-1',
   mode: 'auto',
   state: 'idle',
   endedAt: SINCE + 100,
@@ -35,23 +36,29 @@ function world() {
   const reads = new Map<string, PickupReading | undefined>([['f1', ready()]]);
   const sends = new Set<string>();
   const calls: string[] = [];
+  let serial = 0;
   const ports: PickupPorts = {
     outages: {
       read: async () => rows,
       update: async change => {
-        if (failMark) throw new Error('restart after send');
-        rows = change(rows);
+        const next = change(rows);
+        if (failMark && next.some(row => row.pickedUp !== undefined)) throw new Error('restart after send');
+        rows = next;
         return rows;
       },
     },
     fleet: async () => [...reads.keys()],
     read: async id => reads.get(id),
     settings: async () => ({ enabled, waveSize: 3, waveGapMs: 10_000 }),
-    deliver: async (id, sendId) => {
-      calls.push(id);
+    deliver: async (reading, sendId, confirm) => {
+      if (!(await confirm())) throw new Error('declined');
+      calls.push(reading.id);
       sends.add(sendId);
     },
-    offlineNow: async () => offline,
+    onlineNow: async () => !offline,
+    accepted: async (_id, sendId) => sends.has(sendId),
+    sendId: () => `send-${++serial}`,
+    exclusive: async work => await work(() => true),
     armed: () => armed,
     nowMs: () => now,
   };
@@ -109,7 +116,7 @@ describe('the outage cut only a proved idle autonomous turn', () => {
       w.reads.set('f1', { ...ready(), ...patch });
       should(await w.run().batch()).equal(0);
       should(w.calls).eql([]);
-      should(w.rows()).eql([outage]);
+      should(w.rows()[0]?.pickedUp).be.undefined();
     });
   }
   it('should require a readable ferret and closed outage, including the 60 s boundary', () => {
@@ -121,11 +128,11 @@ describe('the outage cut only a proved idle autonomous turn', () => {
 });
 
 describe('bounded pick-up waves', () => {
-  it('should send one continue per outage through stable ids, then write atomic marks', async () => {
+  it('should send one continue per launch and ended turn through stable ids, then write atomic marks', async () => {
     const w = world();
     should(await w.run().batch()).equal(1);
-    should([...w.sends]).eql([`outage-${SINCE}-f1`]);
-    should(w.rows()).eql([{ ...outage, pickedUp: ['f1'], pickupAt: UNTIL }]);
+    should([...w.sends]).eql(['send-1']);
+    should(w.rows()[0]).containEql({ ...outage, pickedUp: ['f1'], pickupAt: UNTIL, waveAt: UNTIL });
     should(await w.run().batch()).equal(0);
     should(w.calls).eql(['f1']);
   });
@@ -189,7 +196,8 @@ describe('bounded pick-up waves', () => {
   it('should stop mid-wave on another outage and change nothing for the unsent ferrets', async () => {
     const w = world();
     w.reads.set('f2', ready('f2'));
-    w.ports.deliver = async id => {
+    w.ports.deliver = async reading => {
+      const id = reading.id;
       w.calls.push(id);
       w.offline();
     };
@@ -210,7 +218,7 @@ describe('bounded pick-up waves', () => {
       w.ports.read = async () => (++n === 1 ? ready() : { ...ready(), ...patch });
       should(await w.run().batch()).equal(0);
       should(w.calls).eql([]);
-      should(w.rows()).eql([outage]);
+      should(w.rows()[0]?.pickedUp).be.undefined();
     }
   });
   it('should refuse a final ferret read that becomes unreadable after planning', async () => {
@@ -227,10 +235,11 @@ describe('bounded pick-up waves', () => {
     const w = world();
     w.failMark();
     should(await w.run().batch()).equal(0);
-    should(w.rows()).eql([outage]);
+    should(w.rows()[0]?.pickedUp).be.undefined();
     w.failMark(false);
-    should(await w.run().batch()).equal(1);
-    should(w.calls).eql(['f1', 'f1']);
+    w.time(UNTIL + 10_000);
+    should(await w.run().batch()).equal(0);
+    should(w.calls).eql(['f1']);
     should(w.sends.size).equal(1);
   });
   it('should never overlap a wave, and release its lock after an unreadable fleet', async () => {
@@ -255,37 +264,38 @@ describe('bounded pick-up waves', () => {
     should(await pickup.batch()).equal(1);
   });
   it('should fail closed on unreadable individual ferrets, final offline checks and sends', async () => {
-    for (const fail of ['read', 'offlineNow', 'deliver'] as const) {
+    for (const fail of ['read', 'onlineNow', 'deliver'] as const) {
       const w = world();
       w.ports[fail] = async () => {
         throw new Error('unreadable');
       };
       should(await w.run().batch()).equal(0);
       should(w.calls).eql([]);
-      should(w.rows()).eql([outage]);
+      should(w.rows()[0]?.pickedUp).be.undefined();
     }
   });
   it('should recheck the owner switch, lifecycle and retry window during a wave', async () => {
     for (const change of ['off', 'disarm', 'expire'] as const) {
       const w = world();
       w.reads.set('f2', ready('f2'));
-      w.ports.deliver = async id => {
+      w.ports.deliver = async reading => {
+        const id = reading.id;
         w.calls.push(id);
         if (change === 'off') w.enabled();
         else if (change === 'disarm') w.disarm();
         else w.time(UNTIL + 600_001);
       };
-      should(await w.run().batch()).equal(1);
+      should(await w.run().batch()).equal(change === 'disarm' ? 0 : 1);
       should(w.calls).eql(['f1']);
     }
   });
   it('should stop before the send if disarmed or expired during the final network check', async () => {
     for (const expire of [true, false]) {
       const w = world();
-      w.ports.offlineNow = async () => {
+      w.ports.onlineNow = async () => {
         if (expire) w.time(UNTIL + 600_001);
         else w.disarm();
-        return false;
+        return true;
       };
       should(await w.run().batch()).equal(0);
       should(w.calls).eql([]);
@@ -293,9 +303,9 @@ describe('bounded pick-up waves', () => {
   });
   it('should not send after the ferret resumes while a connectivity probe is in flight', async () => {
     const w = world();
-    w.ports.offlineNow = async () => {
+    w.ports.onlineNow = async () => {
       w.reads.set('f1', { ...ready(), state: 'working' });
-      return false;
+      return true;
     };
     should(await w.run().batch()).equal(0);
     should(w.calls).eql([]);
@@ -309,12 +319,13 @@ describe('bounded pick-up waves', () => {
     };
     should(await w.run().batch()).equal(0);
     should(w.calls).eql([]);
-    should(w.rows()).eql([outage]);
+    should(w.rows()[0]?.pickedUp).be.undefined();
   });
   it('should leave a refused send for a later tick while the rest of its wave goes', async () => {
     const w = world();
     w.reads.set('f2', ready('f2'));
-    w.ports.deliver = async id => {
+    w.ports.deliver = async reading => {
+      const id = reading.id;
       if (id === 'f1') throw new Error('send refused');
       w.calls.push(id);
     };
@@ -335,4 +346,201 @@ describe('the ladder yields to this pick-up', () => {
     should(pickupOwnsTurn(done, 'f1', undefined, UNTIL)).be.false();
     should(pickupOwnsTurn([{ since: SINCE }], 'f1', SINCE, UNTIL)).be.false();
   });
+});
+
+describe('durable turn identity, reservation and fair retries', () => {
+  it('fences a mark when the generation retires in flight, even if a new arm reports live', async () => {
+    const w = world();
+    const pickup = w.run();
+    w.ports.deliver = async () => pickup.retire();
+    should(await pickup.batch()).equal(0);
+    should(w.rows()[0]?.pickedUp).be.undefined();
+    should(w.rows()[0]?.waveAt).equal(UNTIL);
+  });
+  it('never calls transport if a wave reservation cannot be persisted', async () => {
+    const w = world();
+    w.ports.outages.update = async () => {
+      throw new Error('disk unavailable');
+    };
+    should(await w.run().batch()).equal(0);
+    should(w.calls).eql([]);
+  });
+  it('reconciles an accepted stable id across overlapping rows without typing or shortening the reserved gap', async () => {
+    const w = world();
+    w.failMark();
+    await w.run().batch();
+    const prior = w.rows()[0]!;
+    w.setRows([prior, { since: SINCE + 200, until: UNTIL + 1 }]);
+    w.failMark(false);
+    w.time(UNTIL + 10_000);
+    should(await w.run().batch()).equal(0);
+    should(w.calls).eql(['f1']);
+    should(w.rows()[0]?.pickups?.[0]?.accepted).equal(true);
+    should(pickupOwnsTurn(w.rows(), 'f1', SINCE + 100, UNTIL + 900_000, 'launch-1')).be.true();
+    should(pickupOwnsTurn(w.rows(), 'f1', SINCE + 100, UNTIL + 900_000, 'another-launch')).be.false();
+    should(pickupOwnsTurn(w.rows(), 'f1', SINCE + 101, UNTIL + 900_000, 'launch-1')).be.false();
+  });
+  it('advances after a refused full wave, then retries under the same ids and durable gap', async () => {
+    const w = world();
+    for (const id of ['f2', 'f3', 'f4']) w.reads.set(id, ready(id));
+    const ids = new Map<string, string>();
+    w.ports.deliver = async (r, sendId) => {
+      const previous = ids.get(r.id);
+      if (previous !== undefined) should(sendId).equal(previous);
+      ids.set(r.id, sendId);
+      w.calls.push(r.id);
+      if (r.id !== 'f4') throw new Error('refused');
+    };
+    const pickup = w.run();
+    should(await pickup.batch()).equal(0);
+    should(w.calls).eql(['f1', 'f2', 'f3']);
+    should(await pickup.batch()).equal(0);
+    w.time(UNTIL + 10_000);
+    should(await pickup.batch()).equal(1);
+    should(w.calls).eql(['f1', 'f2', 'f3', 'f4']);
+    w.time(UNTIL + 20_000);
+    should(await pickup.batch()).equal(0);
+    should(w.calls).eql(['f1', 'f2', 'f3', 'f4', 'f1', 'f2', 'f3']);
+  });
+  it('reserves no second wave if a concurrent writer reserved the gap while planning', async () => {
+    const w = world();
+    w.ports.onlineNow = async () => {
+      w.setRows([{ ...outage, waveAt: UNTIL }]);
+      return true;
+    };
+    should(await w.run().batch()).equal(0);
+    should(w.calls).eql([]);
+  });
+  it('refuses a concurrent acceptance or new outage before reservation', async () => {
+    for (const kind of ['accepted', 'outage'] as const) {
+      const w = world();
+      w.ports.onlineNow = async () => {
+        w.setRows(
+          kind === 'outage'
+            ? [outage, { since: UNTIL }]
+            : [
+                {
+                  ...outage,
+                  pickups: [
+                    {
+                      ferret: 'f1',
+                      launch: 'launch-1',
+                      endedAt: SINCE + 100,
+                      sendId: 'other',
+                      attemptedAt: UNTIL,
+                      accepted: true,
+                    },
+                  ],
+                },
+              ],
+        );
+        return true;
+      };
+      should(await w.run().batch()).equal(0);
+      should(w.calls).eql([]);
+    }
+  });
+  it('refuses a changed launch or turn after the fresh positive connectivity test', async () => {
+    for (const patch of [{ launch: 'other' }, { endedAt: SINCE + 101 }]) {
+      const w = world();
+      w.ports.onlineNow = async () => {
+        w.reads.set('f1', { ...ready(), ...patch });
+        return true;
+      };
+      should(await w.run().batch()).equal(0);
+      should(w.calls).eql([]);
+    }
+  });
+  it('withholds a late delivery if the lane was held until the ferret resumed', async () => {
+    const w = world();
+    w.ports.exclusive = async work => {
+      w.reads.set('f1', { ...ready(), state: 'working' });
+      return await work(() => true);
+    };
+    should(await w.run().batch()).equal(0);
+    should(w.calls).eql([]);
+  });
+  it('retries a refused parent before its refused child in separate waves', async () => {
+    const w = world();
+    w.reads.set('f1', { ...ready('f1'), parent: 'f2' });
+    w.reads.set('f2', ready('f2'));
+    w.ports.deliver = async r => {
+      w.calls.push(r.id);
+      throw new Error('refused');
+    };
+    const pickup = w.run();
+    await pickup.batch();
+    w.time(UNTIL + 10_000);
+    await pickup.batch();
+    w.time(UNTIL + 20_000);
+    await pickup.batch();
+    should(w.calls).eql(['f2', 'f1', 'f2']);
+  });
+});
+
+it('rotates retries through every refused independent wave instead of repeatedly selecting the oldest three ids', async () => {
+  const w = world();
+  for (const id of ['f2', 'f3', 'f4', 'f5', 'f6']) w.reads.set(id, ready(id));
+  w.ports.deliver = async r => {
+    w.calls.push(r.id);
+    throw new Error('refused');
+  };
+  const pickup = w.run();
+  for (let wave = 0; wave < 4; wave += 1) {
+    w.time(UNTIL + wave * 10_000);
+    await pickup.batch();
+  }
+  should(w.calls).eql(['f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6']);
+});
+
+it('requires a positive fresh probe after waiting for the sweep lane, and stops the wave on unknown', async () => {
+  const w = world();
+  w.reads.set('f2', ready('f2'));
+  let probes = 0;
+  w.ports.onlineNow = async () => ++probes === 1;
+  should(await w.run().batch()).equal(0);
+  should(w.calls).eql([]);
+  should(probes).equal(2);
+});
+
+it('cannot send after the bounded sweep lane lease expires during its final reads', async () => {
+  const w = world();
+  let active = true;
+  let release!: (reading: PickupReading) => void;
+  w.ports.exclusive = async work => {
+    w.ports.read = async () =>
+      await new Promise<PickupReading>(resolve => {
+        release = resolve;
+      });
+    const pending = work(() => active);
+    while (release === undefined) await Promise.resolve();
+    active = false;
+    release(ready());
+    return await pending;
+  };
+  should(await w.run().batch()).equal(0);
+  should(w.calls).eql([]);
+});
+
+it('refuses a sweep lane lease that already expired before the guarded work started', async () => {
+  const w = world();
+  w.ports.exclusive = async work => await work(() => false);
+  should(await w.run().batch()).equal(0);
+  should(w.calls).eql([]);
+});
+
+it('releases a merely reserved turn after the window; an accepted identity keeps owning that exact launch and turn', () => {
+  const pending = { ferret: 'f1', launch: 'launch-1', endedAt: SINCE + 100, sendId: 'pickup', attemptedAt: UNTIL };
+  const rows = [{ ...outage, pickups: [pending] }];
+  should(pickupOwnsTurn(rows, 'f1', pending.endedAt, UNTIL, pending.launch)).be.true();
+  should(pickupOwnsTurn(rows, 'f1', pending.endedAt, UNTIL + 600_001, pending.launch)).be.false();
+  should(
+    pickupOwnsTurn(
+      [{ ...outage, pickups: [{ ...pending, accepted: true }] }],
+      'f1',
+      pending.endedAt,
+      UNTIL + 600_001,
+      pending.launch,
+    ),
+  ).be.true();
 });

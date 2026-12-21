@@ -5,6 +5,7 @@ import { fleetWaves } from './fleet-waves.ts';
 
 const PICKUP_WINDOW_MS = 10 * 60_000;
 const TURN_MARGIN_MS = 60_000;
+type Pickup = NonNullable<Outage['pickups']>[number];
 
 /** The ladder's optional companion to connectivity: a pick-up owns this ended turn's one nudge. */
 export interface PickupGate {
@@ -14,6 +15,7 @@ export interface PickupGate {
 /** The live reading, including the owner's surfaces and the harness's own idle proof. Undefined facts refuse. */
 export interface PickupReading {
   readonly id: string;
+  readonly launch?: string;
   readonly parent?: string;
   readonly mode?: string;
   readonly state: string;
@@ -36,6 +38,7 @@ const cutAt = (outage: Outage, at: number | undefined): boolean =>
 /** A turn ended near the outage, and both the lifecycle and the live harness still prove it idle. */
 export const cutTurn = (outage: Outage, reading: PickupReading | undefined): reading is PickupReading =>
   reading !== undefined &&
+  reading.launch !== undefined &&
   reading.mode === 'auto' &&
   reading.state === 'idle' &&
   !reading.finished &&
@@ -48,87 +51,165 @@ export const cutTurn = (outage: Outage, reading: PickupReading | undefined): rea
 
 const inWindow = (outage: Outage, now: number): boolean =>
   outage.until !== undefined && now >= outage.until && now - outage.until <= PICKUP_WINDOW_MS;
+const same = (pickup: Pickup, reading: PickupReading): boolean =>
+  pickup.ferret === reading.id && pickup.launch === reading.launch && pickup.endedAt === reading.endedAt;
+const records = (rows: readonly Outage[]): readonly Pickup[] => rows.flatMap(row => row.pickups ?? []);
 
-/** The ladder yields while the pick-up is pending, and for the same ended turn after it was accepted. A new turn releases it. */
+/** A pending/reserved turn belongs to pick-up, including an unknown mailbox outcome, across outage rows. */
 export const pickupOwnsTurn = (
   outages: readonly Outage[],
   id: string,
   endedAt: number | undefined,
   now: number,
+  launch?: string,
 ): boolean =>
-  outages.some(outage => cutAt(outage, endedAt) && (inWindow(outage, now) || outage.pickedUp?.includes(id) === true));
+  records(outages).some(
+    row => row.accepted === true && row.ferret === id && row.launch === launch && row.endedAt === endedAt,
+  ) ||
+  outages.some(
+    outage =>
+      cutAt(outage, endedAt) &&
+      (inWindow(outage, now) || (outage.pickups === undefined && outage.pickedUp?.includes(id) === true)),
+  );
 
 export interface PickupPorts {
   readonly outages: OutageStore;
   fleet(): Promise<readonly string[]>;
   read(id: string): Promise<PickupReading | undefined>;
   settings(): Promise<{ readonly enabled: boolean; readonly waveSize: number; readonly waveGapMs: number }>;
-  /** The ordinary Warden say path, with Mailbox's durable idempotency key; a refusal throws. */
-  deliver(id: string, sendId: string): Promise<void>;
-  offlineNow(): Promise<boolean>;
+  /** Conditional, immediate-only delivery. confirm is rechecked at the actual write; nothing may be deferred. */
+  deliver(reading: PickupReading, sendId: string, confirm: () => Promise<boolean>): Promise<void>;
+  /** A new probe, never a cached verdict: unknown and offline both withhold the wave. */
+  onlineNow(): Promise<boolean>;
+  /** No typing: reconcile a prior acceptance using its stable mailbox id. */
+  accepted(id: string, sendId: string): Promise<boolean>;
+  sendId(): string;
+  /** Planning and network probes stay outside this lane; only bounded guarded delivery takes it. */
+  exclusive<T>(work: (current: () => boolean) => Promise<T>): Promise<T>;
   armed(): boolean;
   nowMs(): number;
 }
 
 export class OutagePickup {
   private running = false;
-
+  private generation = 0;
   constructor(private readonly ports: PickupPorts) {}
 
-  /** One wave per tick, serialized with the ordinary ladder by the caller. A failed read/send leaves that ferret unmarked. */
+  retire(): void {
+    this.generation += 1;
+  }
+
+  /** One reserved wave per tick. Attempt age advances past refusals, while ancestry still orders every retry. */
   async batch(): Promise<number> {
     if (this.running) return 0;
     this.running = true;
+    const generation = this.generation;
+    const live = (): boolean => generation === this.generation && this.ports.armed();
     let sent = 0;
     try {
       const rows = await this.ports.outages.read();
       const outage = rows.at(-1);
-      if (outage === undefined || !inWindow(outage, this.ports.nowMs()) || !this.ports.armed()) return 0;
+      if (outage === undefined || !inWindow(outage, this.ports.nowMs()) || !live()) return 0;
       const settings = await this.ports.settings();
-      if (
-        !settings.enabled ||
-        (outage.pickupAt !== undefined && this.ports.nowMs() - outage.pickupAt < settings.waveGapMs)
-      )
-        return 0;
+      const waveAt = Math.max(...rows.map(row => row.waveAt ?? row.pickupAt ?? 0));
+      if (!settings.enabled || this.ports.nowMs() - waveAt < settings.waveGapMs) return 0;
       const readings = await Promise.all(
         (await this.ports.fleet()).map(async id => await this.ports.read(id).catch(() => undefined)),
       );
+      const previous = records(rows);
       const candidates = readings.filter(
-        (r): r is PickupReading => cutTurn(outage, r) && !outage.pickedUp?.includes(r.id),
+        (r): r is PickupReading => cutTurn(outage, r) && !previous.some(p => same(p, r) && p.accepted === true),
       );
+      // Reconcile even if the recipient is now working or has disappeared from the idle fleet.
+      for (const pending of previous.filter(p => p.accepted !== true)) {
+        if (await this.ports.accepted(pending.ferret, pending.sendId)) {
+          await this.mark(pending, live);
+        }
+      }
+      const current = records(await this.ports.outages.read());
+      const waiting = candidates.filter(r => !current.some(p => same(p, r) && p.accepted === true));
+      const attemptAt = (r: PickupReading): number => current.find(p => same(p, r))?.attemptedAt ?? -Infinity;
+      const oldest = Math.min(...waiting.map(attemptAt));
+      // Complete a round before retries, then retry the oldest attempted wave. Never starve a later refusal.
+      const round = waiting.filter(r => attemptAt(r) === oldest);
       const wave =
         fleetWaves(
-          candidates.map(r => ({ ...r, at: r.endedAt })),
+          round.map(r => ({ ...r, at: r.endedAt })),
           Math.min(3, settings.waveSize),
         )[0] ?? [];
+      let reserved = false;
       for (const candidate of wave) {
-        if (!this.ports.armed() || !inWindow(outage, this.ports.nowMs())) break;
-        // The probe may take seconds: read the live state AFTER it, never type on a pre-probe reading.
-        if (await this.ports.offlineNow()) break;
+        if (!live() || !inWindow(outage, this.ports.nowMs())) break;
+        if (!(await this.ports.onlineNow())) break;
         const reading = await this.ports.read(candidate.id).catch(() => undefined);
-        if (!cutTurn(outage, reading) || reading?.endedAt !== candidate.endedAt) continue;
-        const allowed = await this.ports.settings();
-        if (!allowed.enabled) break;
-        if (!this.ports.armed() || !inWindow(outage, this.ports.nowMs())) break;
-        try {
-          await this.ports.deliver(candidate.id, `outage-${outage.since}-${candidate.id}`);
-        } catch {
-          // A refused or unknown send is tried under the SAME id later; it does not hold the rest of this wave.
+        if (!cutTurn(outage, reading) || reading.endedAt !== candidate.endedAt || reading.launch !== candidate.launch)
           continue;
-        }
-        // AFTER the send, in one ledger transaction. Repeating this id after a crash returns the same mailbox message.
-        await this.ports.outages.update(current =>
-          current.map(row =>
+        if (!(await this.ports.settings()).enabled || !live()) break;
+        const old = current.find(p => same(p, candidate));
+        const intent: Pickup = old ?? {
+          ferret: candidate.id,
+          launch: candidate.launch!,
+          endedAt: candidate.endedAt!,
+          sendId: this.ports.sendId(),
+          attemptedAt: this.ports.nowMs(),
+        };
+        // Commit the gap and identity BEFORE any call which might type. A failed reservation sends nothing.
+        let admitted = false;
+        await this.ports.outages.update(all => {
+          if (
+            !live() ||
+            !inWindow(outage, this.ports.nowMs()) ||
+            all.at(-1)?.since !== outage.since ||
+            records(all).some(p => same(p, candidate) && p.accepted === true)
+          )
+            return all;
+          const lastWave = Math.max(...all.map(row => row.waveAt ?? row.pickupAt ?? 0));
+          if (!reserved && this.ports.nowMs() - lastWave < settings.waveGapMs) return all;
+          admitted = true;
+          return all.map(row =>
             row.since !== outage.since
               ? row
               : {
                   ...row,
-                  pickedUp: [...new Set([...(row.pickedUp ?? []), candidate.id])],
-                  pickupAt: this.ports.nowMs(),
+                  waveAt: this.ports.nowMs(),
+                  pickups: [
+                    ...(row.pickups ?? []).filter(p => !same(p, candidate)),
+                    { ...intent, attemptedAt: this.ports.nowMs() },
+                  ],
                 },
-          ),
-        );
-        sent += 1;
+          );
+        });
+        if (!admitted) break;
+        reserved = true;
+        const confirm = async (): Promise<boolean> => {
+          const latest = await this.ports.read(candidate.id).catch(() => undefined);
+          return (
+            cutTurn(outage, latest) &&
+            latest.launch === candidate.launch &&
+            latest.endedAt === candidate.endedAt &&
+            (await this.ports.settings()).enabled &&
+            live() &&
+            inWindow(outage, this.ports.nowMs())
+          );
+        };
+        let waveStopped = false;
+        try {
+          await this.ports.exclusive(async current => {
+            // A sweep may have held the lane since planning. Prove connectivity again once it is ours.
+            if (!current() || !(await this.ports.onlineNow())) {
+              waveStopped = true;
+              return;
+            }
+            const authorized = async (): Promise<boolean> => current() && (await confirm()) && current();
+            if (!(await authorized())) return;
+            await this.ports.deliver(candidate, intent.sendId, authorized);
+            await this.mark(intent, () => current() && live());
+            if (current() && live()) sent += 1;
+          });
+        } catch {
+          /* Unknown sends retain their stable id; refused candidates do not starve a later wave. */
+        }
+        if (waveStopped) break;
       }
       return sent;
     } catch {
@@ -136,5 +217,21 @@ export class OutagePickup {
     } finally {
       this.running = false;
     }
+  }
+
+  private async mark(intent: Pickup, live: () => boolean): Promise<void> {
+    await this.ports.outages.update(rows => {
+      if (!live()) return rows;
+      return rows.map(row =>
+        row.pickups?.some(p => p.sendId === intent.sendId) !== true
+          ? row
+          : {
+              ...row,
+              pickups: row.pickups.map(p => (p.sendId === intent.sendId ? { ...p, accepted: true } : p)),
+              pickedUp: [...new Set([...(row.pickedUp ?? []), intent.ferret])],
+              pickupAt: this.ports.nowMs(),
+            },
+      );
+    });
   }
 }

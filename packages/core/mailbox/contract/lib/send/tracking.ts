@@ -195,6 +195,7 @@ export function judgeWatchedSends(
 
 /** The attempts the daemon makes for this sender before settling the send. */
 export function attemptsAllowed(record: SendRecord, settings: SendTrackerSettings): number {
+  if (record.oneShot === true) return 1;
   return Math.min(1 + DELIVERY_RESENDS, settings.deadlinesMs[record.senderKind ?? 'human'].length);
 }
 

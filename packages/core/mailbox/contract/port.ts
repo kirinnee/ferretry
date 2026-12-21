@@ -19,6 +19,15 @@ export interface MailboxRefusal {
   readonly message: string;
 }
 
+/** In-process Warden delivery only: checked under the lifecycle lock and at the runner's write boundary. */
+export interface WardenSendOnly {
+  readonly launch: string;
+  readonly endedAt: number;
+  readonly expiresAt: number;
+  /** Read-only and bounded by Mailbox. An unknown answer refuses without queueing or deferring. */
+  readonly confirm: () => Promise<boolean>;
+}
+
 /**
  * Who is calling a write: the owner, a ferret (named), or the Warden. Gate stamps the caller of a ROUTE; a caller of
  * THIS port is bound by the kernel instead: the provider binds each consumer from its own manifest id, and `warden` is accepted only from the Warden's plugin (`agenda`, only from Agenda's; `loops`, only from the loops plugin's). Any
@@ -41,7 +50,7 @@ export interface MailboxRefusal {
 export type MailboxCaller =
   | { readonly kind: 'owner' }
   | { readonly kind: 'ferret'; readonly ferret: FerretId }
-  | { readonly kind: 'warden'; readonly delivery?: 'live-lead' }
+  | { readonly kind: 'warden'; readonly delivery?: 'live-lead'; readonly only?: WardenSendOnly }
   | { readonly kind: 'agenda' }
   | { readonly kind: 'loops' }
   | { readonly kind: 'terminals' };

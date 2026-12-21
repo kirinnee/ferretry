@@ -2,15 +2,15 @@ import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { PROVIDER_HOSTS } from '../../contract/outages.ts';
 import { ProviderProbe, StateOutageStore } from '../adapters/index.ts';
-import { Connectivity, type OutageGate } from '../lib/connectivity.ts';
+import { Connectivity, type OutageGate, type OutageStore } from '../lib/connectivity.ts';
 import { hasOpenQuestion } from '../fleet.ts';
 import { OutagePickup, pickupOwnsTurn, type PickupGate, type PickupReading } from '../lib/outage-pickup.ts';
 import { instantMs } from '../lib/time.ts';
 import { scalars, type WardenContext } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
-/** Re-test an open outage and release at most one pick-up wave each tick. */
 const OUTAGE_TICK_SECONDS = 30;
+const READ_BOUND_MS = 5_000;
 
 function register({
   kernel,
@@ -19,25 +19,33 @@ function register({
   conversation,
   asks,
   ladderHeld,
-  boundedHold,
   currentConfig,
-  remedies,
   late,
 }: Pick<
   WardenContext,
-  | 'kernel'
-  | 'nowMs'
-  | 'ferrets'
-  | 'conversation'
-  | 'asks'
-  | 'ladderHeld'
-  | 'boundedHold'
-  | 'currentConfig'
-  | 'remedies'
-  | 'late'
+  'kernel' | 'nowMs' | 'ferrets' | 'conversation' | 'asks' | 'ladderHeld' | 'currentConfig' | 'late'
 >) {
   let stopped: () => boolean = () => true;
-  const store = new StateOutageStore(kernel.state);
+  /** Every external pick-up read is bounded; a late answer grants no authority to act. */
+  const bounded = async <T>(work: () => Promise<T>, ms = READ_BOUND_MS): Promise<T> => {
+    let cancel = (): void => {};
+    const timeout = new Promise<never>((_resolve, reject) => {
+      cancel = kernel.clock.after(milliseconds(ms), () => reject(new Error('pick-up read timed out')));
+    });
+    try {
+      return await Promise.race([work(), timeout]);
+    } finally {
+      cancel();
+    }
+  };
+  const rawStore = new StateOutageStore(kernel.state);
+  const store: OutageStore = {
+    read: async () => await bounded(() => rawStore.read()),
+    update: async change => {
+      const expiresAt = nowMs() + READ_BOUND_MS;
+      return await bounded(() => rawStore.update(rows => (stopped() || nowMs() >= expiresAt ? rows : change(rows))));
+    },
+  };
   const probe = new ProviderProbe(kernel.fetch, kernel.clock);
   const connectivity = new Connectivity({
     probe: async (host, signal) => await probe.reaches(host, signal),
@@ -48,107 +56,141 @@ function register({
     journal: (type, data) => kernel.log.info(type, scalars(data)),
     armed: () => !stopped(),
   });
-  // THE ONE QUESTION of every act (the ladder, the stop check, the done check, the moves, the revives, the sweep's investigators and
-  // remedies, the report-overdue nudge): asked inside the act's own serialized section, right before it acts. The ledger is history.
   const outage: OutageGate & PickupGate = {
     offlineNow: async () => await connectivity.offlineNow(),
     silenceFloor: async () => await connectivity.silenceFloor(),
     pickupOwns: async ferret => {
       try {
-        const prompt = await ferrets.prompt?.(ferret as FerretId);
-        const endedAt = prompt?.turnState === 'your-turn' ? instantMs(prompt.turnStateAt) : undefined;
-        return pickupOwnsTurn(await store.read(), ferret, endedAt, nowMs());
+        return await bounded(async () => {
+          const id = ferret as FerretId;
+          const prompt = await ferrets.prompt?.(id);
+          const launch = await ferrets.handle(id);
+          const endedAt = prompt?.turnState === 'your-turn' ? instantMs(prompt.turnStateAt) : undefined;
+          const rows = await store.read();
+          if (pickupOwnsTurn(rows, ferret, endedAt, nowMs(), launch)) return true;
+          // Past the pickup window, reconcile an unmarked receipt BEFORE allowing the ordinary ladder.
+          for (const pending of rows.flatMap(row => row.pickups ?? [])) {
+            if (pending.ferret !== ferret || pending.launch !== launch || pending.endedAt !== endedAt) continue;
+            const receipt = await conversation.sendRecord(id, pending.sendId);
+            if (receipt !== undefined && receipt.withdrawn !== true) return true;
+          }
+          return false;
+        });
       } catch {
-        // Unknown is never permission for a second word.
         return true;
       }
     },
   };
 
-  const read = async (id: string): Promise<PickupReading | undefined> => {
-    const ferret = id as FerretId;
-    // Slow surface reads come first; lifecycle, prompt and live harness are read again afterwards.
-    const held = await boundedHold(ladderHeld(id));
-    const question = (await hasOpenQuestion(asks, ferret)) || (await conversation.question(ferret)) !== undefined;
-    const harness = await ferrets.harness?.(ferret);
-    const seen = await harness?.observe?.();
-    const lastHold = await boundedHold(ladderHeld(id));
-    const found = await ferrets.get(ferret);
-    if (found === undefined) return undefined;
-    const prompt = await ferrets.prompt?.(ferret);
-    return {
-      id,
-      ...(found.parent === undefined ? {} : { parent: found.parent }),
-      mode: found.mode,
-      state: found.state,
-      endedAt: prompt?.turnState === 'your-turn' ? instantMs(prompt.turnStateAt) : undefined,
-      held: held !== undefined || lastHold !== undefined,
-      question,
-      waiting: found.waiting !== undefined || prompt?.permissionRequest !== undefined || prompt?.dialog !== undefined,
-      working: found.working !== undefined && (instantMs(found.working.until) ?? Infinity) > nowMs(),
-      finished: found.finishedAt !== undefined,
-      idle:
-        seen?.ok === true &&
-        seen.value.alive &&
-        !seen.value.dead &&
-        seen.value.activeWork === false &&
-        seen.value.promptReady === true &&
-        seen.value.blockingPrompt === undefined &&
-        seen.value.startupParked !== true &&
-        seen.value.compacting !== true &&
-        seen.value.typing !== true &&
-        seen.value.draft === undefined,
-    };
-  };
+  const read = async (id: string): Promise<PickupReading | undefined> =>
+    await bounded(async () => {
+      const ferret = id as FerretId;
+      const held = await ladderHeld(id);
+      const question = (await hasOpenQuestion(asks, ferret)) || (await conversation.question(ferret)) !== undefined;
+      const harness = await ferrets.harness?.(ferret);
+      const seen = await harness?.observe?.();
+      const found = await ferrets.get(ferret);
+      if (found === undefined) return undefined;
+      const prompt = await ferrets.prompt?.(ferret);
+      const launch = await ferrets.handle(ferret);
+      // Surface ownership is read AFTER the prompt, including during Mailbox's final beforeWrite confirmation.
+      const lastHold = await ladderHeld(id);
+      return {
+        id,
+        launch,
+        ...(found.parent === undefined ? {} : { parent: found.parent }),
+        mode: found.mode,
+        state: found.state,
+        endedAt: prompt?.turnState === 'your-turn' ? instantMs(prompt.turnStateAt) : undefined,
+        held: held !== undefined || lastHold !== undefined,
+        question,
+        waiting: found.waiting !== undefined || prompt?.permissionRequest !== undefined || prompt?.dialog !== undefined,
+        working: found.working !== undefined && (instantMs(found.working.until) ?? Infinity) > nowMs(),
+        finished: found.finishedAt !== undefined,
+        idle:
+          seen?.ok === true &&
+          seen.value.alive &&
+          !seen.value.dead &&
+          seen.value.activeWork === false &&
+          seen.value.promptReady === true &&
+          seen.value.blockingPrompt === undefined &&
+          seen.value.startupParked !== true &&
+          seen.value.compacting !== true &&
+          seen.value.typing !== true &&
+          seen.value.draft === undefined,
+      };
+    });
   const pickup = new OutagePickup({
     outages: store,
     fleet: async () =>
-      (await ferrets.list())
-        .filter(f => f.mode === 'auto' && f.state === 'idle' && f.finishedAt === undefined)
-        .map(f => f.id),
-    read: async id => {
-      let reading: PickupReading | undefined;
-      const late = await boundedHold(
-        (async () => {
-          reading = await read(id);
-          return undefined;
-        })(),
-      );
-      return late === undefined ? reading : undefined;
+      await bounded(async () =>
+        (await ferrets.list())
+          .filter(f => f.mode === 'auto' && f.state === 'idle' && f.finishedAt === undefined)
+          .map(f => f.id),
+      ),
+    read,
+    settings: async () =>
+      await bounded(async () => {
+        const config = await currentConfig();
+        return {
+          enabled: config.enabled && config.mayActAlone.nudge,
+          waveSize: config.revive.waveSize,
+          waveGapMs: config.revive.waveGapSeconds * 1000,
+        };
+      }),
+    sendId: () => `outage-${crypto.randomUUID()}`,
+    accepted: async (id, sendId) =>
+      await bounded(async () => {
+        const record = await conversation.sendRecord(id as FerretId, sendId);
+        return record !== undefined && record.withdrawn !== true;
+      }),
+    deliver: async (reading, sendId, confirm) => {
+      const expiresAt = nowMs() + READ_BOUND_MS;
+      await bounded(async () => {
+        const result = await conversation.send(
+          reading.id as FerretId,
+          {
+            kind: 'warden',
+            only: {
+              launch: reading.launch!,
+              endedAt: reading.endedAt!,
+              expiresAt,
+              confirm: async () => nowMs() < expiresAt && !stopped() && (await confirm()),
+            },
+          },
+          { message: 'continue', label: 'action', sendId },
+        );
+        if (!result.ok) throw new Error('conditional pick-up refused');
+      });
     },
-    settings: async () => {
-      const config = await currentConfig();
-      return {
-        enabled: config.enabled && config.mayActAlone.nudge,
-        waveSize: config.revive.waveSize,
-        waveGapMs: config.revive.waveGapSeconds * 1000,
-      };
-    },
-    deliver: async (id, sendId) => {
-      if (remedies.nudgeReceipt === undefined) throw new Error('the ordinary Warden send path is unavailable');
-      await remedies.nudgeReceipt(id, 'continue', sendId);
-    },
-    offlineNow: async () => await connectivity.offlineNow(),
+    onlineNow: async () => await bounded(async () => (await connectivity.retest()) === 'online', 7_000),
+    exclusive: async work =>
+      await late.loop.exclusive(async () => {
+        let active = true;
+        try {
+          return await bounded(async () => await work(() => active));
+        } finally {
+          active = false;
+        }
+      }),
     armed: () => !stopped(),
     nowMs,
   });
 
-  // ONE timer, never overlapping: while the ledger holds an open outage, the test again (it is what ends the outage).
   let ticking = false;
   const tick = async (): Promise<void> => {
     if (ticking || stopped()) return;
     ticking = true;
     try {
       if (await connectivity.hasOpenOutage()) await connectivity.retest();
-      // The same exclusive chain as the ladder: a pending event cannot race a pick-up and type a second nudge.
-      await late.loop.exclusive(async () => await pickup.batch());
+      // Bulk fleet/surface reads and probes never hold the sweep lane. Each individual delivery takes it briefly.
+      await pickup.batch();
     } catch {
-      // The next tick tries again; nothing here may take a sweep down.
+      /* Nothing here may take a sweep down. The next tick tries again. */
     } finally {
       ticking = false;
     }
   };
-
   return {
     bindings: { outage },
     lifecycleOrder: 99,
@@ -158,6 +200,7 @@ function register({
       return {
         stopTick: () => {
           cancel();
+          pickup.retire();
           connectivity.retire();
         },
       };

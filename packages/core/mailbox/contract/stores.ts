@@ -86,6 +86,8 @@ export interface SendRecord {
   readonly evidenceAliases?: readonly string[] | undefined;
   /** Passive inbox receipt: never eligible for a harness act, queue, tracker retry or Enter. */
   readonly passive?: true | undefined;
+  /** Conditional Warden delivery: one attempt only; never automatically retyped or submitted later. */
+  readonly oneShot?: true | undefined;
   /** Passive inbox ids carried by this independently requested turn; acceptance consumes them atomically. */
   readonly passiveNotices?: readonly string[] | undefined;
   /** The daemon-authored block typed after the sender's own `message`, kept apart so a notice is never the sender's words. */

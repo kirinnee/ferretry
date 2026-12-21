@@ -91,7 +91,11 @@ export function sendApi({
             // The route and the port follow one rule: a ferret is the message's SENDER, never a different target's rule.
             ...(caller.kind === 'ferret' ? { senderSessionId: caller.ferret } : {}),
             ...(caller.kind === 'warden'
-              ? { warden: true as const, ...(caller.delivery === 'live-lead' ? { liveLead: true as const } : {}) }
+              ? {
+                  warden: true as const,
+                  ...(caller.only === undefined ? {} : { only: caller.only }),
+                  ...(caller.delivery === 'live-lead' ? { liveLead: true as const } : {}),
+                }
               : {}),
             ...(caller.kind === 'agenda' ? { agenda: true as const } : {}),
             ...(caller.kind === 'loops' ? { loops: true as const } : {}),

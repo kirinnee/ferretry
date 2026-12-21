@@ -409,6 +409,30 @@ function request(overrides: Partial<Parameters<SessionSendService['send']>[0]> =
 }
 
 describe('send to an idle prompt', () => {
+  it('never retries or submits a conditional Warden send, including a stranded composer after restart', async () => {
+    const w = parts();
+    const row: SendRecord = {
+      sendId: 'pickup',
+      oneShot: true,
+      acceptedAt: NOW,
+      acceptedTurn: 0,
+      path: 'direct',
+      fate: 'accepted',
+      message: 'continue',
+    };
+    w.ledger.records.set(row.sendId, row);
+    await w.service.reattempt(ID, row.sendId, { by: 'daemon' }).then(
+      () => should.fail('', '', 'one-shot retry must be refused'),
+      error => should(error.message).containEql('cannot be retried'),
+    );
+    await w.service.submit(ID, row.sendId).then(
+      () => should.fail('', '', 'one-shot Enter must be refused'),
+      error => should(error.message).containEql('cannot be submitted later'),
+    );
+    should(await w.service.resubmit(ID, row.sendId)).eql(row);
+    should(await w.service.resubmitStuck(ID, row.sendId)).equal('refused');
+    should(w.terminal.calls).eql([]);
+  });
   it('refuses every retry or Enter for a passive receipt even if its fate is stranded', async () => {
     const w = parts();
     const passive = {

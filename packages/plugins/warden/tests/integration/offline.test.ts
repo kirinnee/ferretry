@@ -420,7 +420,7 @@ describe('the fleet-wide pick-up after a ten-minute cut', () => {
     w.disarm();
   });
 
-  it('should replay the same mailbox id after a restart between send and ledger mark', async () => {
+  it('should reconcile the same mailbox id after a restart between send and ledger mark without another send', async () => {
     const w = world();
     w.cut();
     await w.pass(30);
@@ -449,7 +449,10 @@ describe('the fleet-wide pick-up after a ten-minute cut', () => {
     w.restart();
     await w.pass(60);
     should(await w.typedTo('f1')).eql(['continue']);
-    should(w.sent).eql(['f1', 'f1']);
+    should(w.sent).eql(['f1']);
+    should((await w.outages())[0])
+      .have.property('pickedUp')
+      .eql(['f1']);
     w.disarm();
   });
 });
