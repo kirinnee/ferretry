@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { waitLive, waitLoops, waitNotices, type FerretWait } from '../../daemon/lib/wait-list.ts';
+import { peerWait, waitLive, waitLoops, waitNotices, type FerretWait } from '../../daemon/lib/wait-list.ts';
 import { WardenWaitList, type WaitListPorts, type WaitListSnapshot } from '../../daemon/lib/wait-list-service.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 
@@ -9,7 +9,7 @@ const ferret = (id: string, parent?: string): WardenSessionView => ({
   state: { status: 'running', turnState: 'your-turn' },
   hasLiveMonitor: true,
 });
-const a = ferret('a', 'top');
+const a = ferret('a', 'b');
 const b = ferret('b', 'top');
 const top = ferret('top');
 const edge = (from = 'a', to = 'b'): FerretWait => ({ key: `${from}-${to}`, from, to, card: 'F1', on: 'F2', since: 0 });
@@ -278,7 +278,8 @@ describe('durable wait episodes', () => {
     const write = w.ports.memory.write;
     let fail = true;
     w.ports.memory.write = async value => {
-      if (fail && Object.values(value).some(entry => entry.includes('done:nudge'))) throw new Error('crash');
+      if (fail && Object.values(value).some(entry => entry.some(word => word.startsWith('done:nudge'))))
+        throw new Error('crash');
       await write(value);
     };
     await expect(w.look()).rejects.toThrow('crash');
@@ -376,157 +377,298 @@ describe('durable wait episodes', () => {
   });
 });
 
-describe('waits on one ferret are one message per step (people case 3, #peer)', () => {
-  const lane = ['p1', 'p2', 'p3', 'p4'].map(id => ferret(id, 'top'));
-  const waits = lane.map(
-    ({ config }, index): FerretWait => ({
-      key: `w${index}`,
-      from: config.id,
-      to: 'b',
-      card: `F${index}`,
-      on: 'F9',
-      since: 0,
-    }),
-  );
-  const fleet = [...lane, b, top];
+const MINUTE = 60_000;
+const peerLane = ['p1', 'p2', 'p3', 'p4'].map(id => ferret(id, 'top'));
+const peerWaits = peerLane.map(
+  ({ config }, index): FerretWait => ({
+    key: `w${index}`,
+    from: config.id,
+    to: 'b',
+    card: `F${index}`,
+    on: 'F9',
+    since: 0,
+  }),
+);
+const peerFleet = [...peerLane, b, top];
+const toldAt = (waits: readonly FerretWait[], fleet: readonly WardenSessionView[], minutes: number) =>
+  waitNotices(waits, fleet, minutes * MINUTE).map(notice => [notice.step, notice.to]);
 
-  it('batches four waits on one peer into ONE message to it, ONE to its lead', () => {
-    const notices = waitNotices(waits, fleet, 45 * 60_000);
-    expect(notices.map(notice => [notice.step, notice.to])).toEqual([
-      ['nudge', 'b'],
-      ['lead', 'top'],
-    ]);
-    for (const notice of notices) {
-      expect(notice.key).toBe(JSON.stringify(['group', 'b']));
-      for (const { config } of lane) expect(notice.message).toContain(`${config.id} on &F`);
-      expect(notice.message).toContain('4 waits on b');
-    }
+describe('who is a peer', () => {
+  const view = (sessions: readonly WardenSessionView[]) => new Map(sessions.map(s => [s.config.id, s]));
+  const wait = (from: string, to: string): FerretWait => ({
+    key: `${from}-${to}`,
+    from,
+    to,
+    card: 'F1',
+    on: 'F2',
+    since: 0,
   });
-  it('batches per target: two peers are two messages, one each', () => {
-    const other = ferret('c', 'top');
-    const split = [waits[0]!, waits[1]!, { ...waits[2]!, to: 'c' }];
-    const notices = waitNotices(split, [...fleet, other], 15 * 60_000);
+  it('is true when neither ferret is an ancestor of the other, however deep', () => {
+    expect(peerWait(wait('a', 'b'), view([ferret('a', 'top'), b, top]))).toBe(true);
+    const cousins = [ferret('x', 'm1'), ferret('m1', 'top'), ferret('y', 'm2'), ferret('m2', 'top'), top];
+    expect(peerWait(wait('x', 'y'), view(cousins))).toBe(true);
+    const unequal = [ferret('x', 'm1'), ferret('m1', 'top'), ferret('y', 'top'), top];
+    expect(peerWait(wait('x', 'y'), view(unequal))).toBe(true);
+  });
+  it('is false for a lead waiting on a descendant, a descendant on an ancestor, and a grandparent on a grandchild', () => {
+    const line = view([ferret('child', 'parent'), ferret('parent', 'grand'), ferret('grand')]);
+    for (const [from, to] of [
+      ['parent', 'child'],
+      ['child', 'parent'],
+      ['grand', 'child'],
+      ['child', 'grand'],
+    ] as const)
+      expect(peerWait(wait(from, to), line)).toBe(false);
+  });
+  it('is false when either lineage cannot be read in full: a missing record, a loop, or too many generations', () => {
+    expect(peerWait(wait('a', 'b'), view([ferret('a', 'gone'), b, top]))).toBe(false);
+    expect(peerWait(wait('a', 'b'), view([a, ferret('b', 'a')]))).toBe(false);
+    expect(peerWait(wait('a', 'b'), view([ferret('a', 'a'), b, top]))).toBe(false);
+    expect(peerWait(wait('a', 'missing'), view([a, b, top]))).toBe(false);
+    const deep = Array.from({ length: 20 }, (_, index) => ferret(`g${index}`, `g${index + 1}`));
+    expect(peerWait(wait('g0', 'b'), view([...deep, b, top]))).toBe(false);
+  });
+});
+
+describe('peer waits are one message per step (people case 3, #peer)', () => {
+  it('batches four sibling waits: one message to the peer at 15 minutes, one to the top lead at 60, none at 45', () => {
+    expect(toldAt(peerWaits, peerFleet, 14.99)).toEqual([]);
+    const first = waitNotices(peerWaits, peerFleet, 15 * MINUTE);
+    expect(first.map(notice => [notice.step, notice.to])).toEqual([['nudge', 'b']]);
+    expect(first[0]!.message).toContain('4 waits on b');
+    for (const { config } of peerLane) expect(first[0]!.message).toContain(`${config.id} on &F`);
+    expect(first[0]!.key).toBe(JSON.stringify(['peer', 'b']));
+    expect(toldAt(peerWaits, peerFleet, 45)).toEqual([['nudge', 'b']]);
+    expect(toldAt(peerWaits, peerFleet, 59)).toEqual([['nudge', 'b']]);
+    const hour = waitNotices(peerWaits, peerFleet, 60 * MINUTE);
+    expect(hour.map(notice => [notice.step, notice.to])).toEqual([
+      ['nudge', 'b'],
+      ['top', 'top'],
+    ]);
+    expect(hour[1]!.message).toContain('top lead above b');
+  });
+  it('batches per target and names only the waits that are due', () => {
+    const split = [peerWaits[0]!, { ...peerWaits[1]!, since: 10 * MINUTE }, { ...peerWaits[2]!, to: 'c' }];
+    const notices = waitNotices(split, [...peerFleet, ferret('c', 'top')], 15 * MINUTE);
     expect(notices.map(notice => [notice.step, notice.to])).toEqual([
       ['nudge', 'b'],
       ['nudge', 'c'],
     ]);
-    expect(notices[0]!.message).toContain('2 waits on b');
-    expect(notices[1]!.message).toContain('1 wait on c');
-  });
-  it('names only the waits that are due, and nothing before fifteen minutes', () => {
-    const young = [waits[0]!, { ...waits[1]!, since: 10 * 60_000 }];
-    expect(waitNotices(young, fleet, 14 * 60_000 + 59_999)).toEqual([]);
-    const notices = waitNotices(young, fleet, 15 * 60_000);
-    expect(notices).toHaveLength(1);
     expect(notices[0]!.message).toContain('1 wait on b');
     expect(notices[0]!.message).not.toContain('p2');
+    expect(notices[0]!.compose([notices[0]!.members[0]!])).toBe(notices[0]!.message);
   });
-  it('tells the top lead once after one hour, and only when a lead stands above the nearest one', () => {
-    const chain = [...lane, ferret('b', 'mid'), ferret('mid', 'top'), top];
-    expect(waitNotices(waits, chain, 3_599_999).map(notice => [notice.step, notice.to])).toEqual([
-      ['nudge', 'b'],
-      ['lead', 'mid'],
+  it('sends nested peers to the top-most live lead, and nobody when no lead is live or autonomous', () => {
+    const nested = [
+      ferret('x', 'm1'),
+      ferret('m1', 'top'),
+      ferret('y', 'm2'),
+      ferret('m2', 'grand'),
+      ferret('grand'),
+      top,
+    ];
+    const wait: FerretWait = { key: 'x-y', from: 'x', to: 'y', card: 'F1', on: 'F2', since: 0 };
+    expect(toldAt([wait], nested, 60)).toEqual([
+      ['nudge', 'y'],
+      ['top', 'grand'],
     ]);
-    const hour = waitNotices(waits, chain, 3_600_000);
-    expect(hour.map(notice => [notice.step, notice.to])).toEqual([
-      ['nudge', 'b'],
-      ['lead', 'mid'],
-      ['top', 'top'],
+    const unled = [ferret('x'), ferret('y')];
+    expect(toldAt([wait], unled, 60)).toEqual([
+      ['nudge', 'y'],
+      ['top', undefined],
     ]);
-    expect(hour[2]!.message).toContain('top lead above b');
-    // One level of lead: the lead was already told at 45 minutes, so nobody is told twice.
-    expect(waitNotices(waits, fleet, 3_600_000).map(notice => notice.step)).toEqual(['nudge', 'lead']);
-    // No lead above a lone lead, no live lead, an interactive top: nothing is said, and nobody is invented.
-    for (const stale of [
-      [...lane, ferret('b', 'mid'), ferret('mid')],
-      [
-        ...lane,
-        ferret('b', 'mid'),
-        { ...ferret('mid', 'top'), hasLiveMonitor: false },
-        { ...top, hasLiveMonitor: false },
-      ],
-      [
-        ...lane,
-        ferret('b', 'mid'),
-        ferret('mid', 'top'),
-        { ...top, config: { ...top.config, mode: 'interactive' as const } },
-      ],
-    ])
-      expect(waitNotices(waits, stale, 3_600_000).filter(notice => notice.step === 'top')).toEqual([]);
+    const quiet = [{ ...top, config: { ...top.config, mode: 'interactive' as const } }, ...peerLane, b];
+    expect(toldAt(peerWaits, quiet, 60).filter(([step]) => step === 'top')).toEqual([['top', undefined]]);
+  });
+  it('treats a lead and its descendants as the ordinary wait, and never tells a lead about its own wait', () => {
+    const line = [ferret('child', 'parent'), ferret('parent', 'grand'), ferret('grand')];
+    const wait = (from: string, to: string): FerretWait => ({
+      key: `${from}-${to}`,
+      from,
+      to,
+      card: 'F1',
+      on: 'F2',
+      since: 0,
+    });
+    expect(toldAt([wait('grand', 'child')], line, 60)).toEqual([
+      ['nudge', 'child'],
+      ['lead', 'parent'],
+    ]);
+    // The waiter is the nearest lead of the ferret it waits on: it is poked, never told about itself.
+    expect(toldAt([wait('parent', 'child')], line, 60)).toEqual([['nudge', 'child']]);
+    // A lineage that cannot be read in full is today's wait: poked, then its (absent) lead is logged.
+    expect(toldAt([wait('a', 'b')], [ferret('a', 'gone'), b, top], 60)).toEqual([
+      ['nudge', 'b'],
+      ['lead', 'top'],
+    ]);
   });
 });
 
-describe('the batch is one durable episode', () => {
-  const lane = ['p1', 'p2', 'p3', 'p4'].map(id => ferret(id, 'top'));
-  const waits = lane.map(
-    ({ config }, index): FerretWait => ({
-      key: `w${index}`,
-      from: config.id,
-      to: 'b',
-      card: `F${index}`,
-      on: 'F9',
-      since: 0,
-    }),
-  );
+describe('the peer batch is one durable episode', () => {
   const batchWorld = () => {
     const w = world();
-    w.set({ waits, fleet: [...lane, b, top] });
+    w.set({ waits: peerWaits, fleet: peerFleet });
     return w;
   };
+  const ids = (w: ReturnType<typeof world>) => w.sent.map(send => [send.to, send.id]);
 
-  it('sends four waits on one peer as one nudge and one lead notice, once across sweeps', async () => {
+  it('sends four waits on one peer as one nudge and one top notice, once across sweeps and restarts', async () => {
     const w = batchWorld();
+    w.ports.nowMs = () => 15 * MINUTE;
     await w.look();
     await w.look();
-    expect(w.sent.map(send => [send.to, send.id])).toEqual([
+    w.ports.nowMs = () => 60 * MINUTE;
+    await w.look();
+    await w.look();
+    expect(ids(w)).toEqual([
       ['b', 'warden-wait-token-1-nudge'],
-      ['top', 'warden-wait-token-1-lead'],
+      ['top', 'warden-wait-token-1-top'],
     ]);
     expect(w.sent[0]!.message).toContain('4 waits on b');
   });
   it('keeps the episode while any wait on the peer is open and starts a new one when all have closed', async () => {
     const w = batchWorld();
     await w.look();
-    w.set({ waits: waits.slice(0, 1), fleet: [...lane, b, top] });
+    w.set({ waits: peerWaits.slice(0, 1), fleet: peerFleet });
     await w.look();
-    expect(Object.keys(w.memory())).toEqual([JSON.stringify(['group', 'b'])]);
+    expect(Object.keys(w.memory())).toEqual([JSON.stringify(['peer', 'b'])]);
     expect(w.sent).toHaveLength(2);
-    w.set({ waits: [], fleet: [...lane, b, top] });
+    w.set({ waits: [], fleet: peerFleet });
     await w.look();
     expect(w.memory()).toEqual({});
-    w.set({ waits, fleet: [...lane, b, top] });
+    w.set({ waits: peerWaits, fleet: peerFleet });
     await w.look();
     expect(w.sent.map(send => send.id)).toEqual([
       'warden-wait-token-1-nudge',
-      'warden-wait-token-1-lead',
+      'warden-wait-token-1-top',
       'warden-wait-token-2-nudge',
-      'warden-wait-token-2-lead',
+      'warden-wait-token-2-top',
     ]);
   });
-  it('does not announce a wait that joins after the batch went out, alone', async () => {
+  it('spends the receipt only for the members named: a wait that joins later is named alone, under its own id', async () => {
     const w = batchWorld();
     await w.look();
-    const late = { ...waits[0]!, key: 'late', from: 'p5', card: 'F5' };
-    w.set({ waits: [...waits, late], fleet: [...lane, ferret('p5', 'top'), b, top] });
+    const late: FerretWait = { ...peerWaits[0]!, key: 'late', from: 'p5', card: 'F5' };
+    w.set({ waits: [...peerWaits, late], fleet: [...peerFleet, ferret('p5', 'top')] });
+    await w.look();
+    await w.look();
+    expect(ids(w).filter(([to]) => to === 'b')).toEqual([
+      ['b', 'warden-wait-token-1-nudge'],
+      ['b', 'warden-wait-token-1-nudge-4'],
+    ]);
+    expect(w.sent.find(send => send.id.endsWith('-4'))!.message).toContain('1 wait on b');
+    expect(w.sent.find(send => send.id.endsWith('-4'))!.message).not.toContain('p1 on');
+  });
+  it('re-plans on the next look when the member set changed while the send was prepared, never naming a closed card', async () => {
+    const w = batchWorld();
+    w.ports.nowMs = () => 15 * MINUTE;
+    let once = true;
+    w.ports.mask = async message => {
+      if (once) {
+        once = false;
+        w.set({ waits: peerWaits.slice(1), fleet: peerFleet });
+      }
+      return message;
+    };
+    await w.look();
+    expect(w.sent).toEqual([]);
+    expect(w.memory()[JSON.stringify(['peer', 'b'])]!.some(word => word.startsWith('nudge@'))).toBe(false);
+    await w.look();
+    expect(w.sent).toHaveLength(1);
+    expect(w.sent[0]!.message).toContain('3 waits on b');
+    expect(w.sent[0]!.message).not.toContain('p1 on');
+  });
+  it('replays a send whose receipt write crashed with the same id and recipient, naming only the waits still open', async () => {
+    const w = batchWorld();
+    w.ports.nowMs = () => 15 * MINUTE;
+    const write = w.ports.memory.write;
+    let fail = true;
+    w.ports.memory.write = async value => {
+      if (fail && Object.values(value).some(entry => entry.some(word => word.startsWith('done:nudge'))))
+        throw new Error('crash');
+      await write(value);
+    };
+    await expect(w.look()).rejects.toThrow('crash');
+    fail = false;
+    w.set({ waits: peerWaits.slice(1), fleet: peerFleet });
+    await w.look();
+    expect(ids(w)).toEqual([
+      ['b', 'warden-wait-token-1-nudge'],
+      ['b', 'warden-wait-token-1-nudge'],
+    ]);
+    expect(w.sent[0]!.message).toContain('4 waits on b');
+    expect(w.sent[1]!.message).toContain('3 waits on b');
     await w.look();
     expect(w.sent).toHaveLength(2);
   });
-  it('tells the top lead exactly once, in one message, however many sweeps pass', async () => {
+  it('keeps replaying a pending send while it changes under it, and stops when nothing it named is left to say', async () => {
     const w = batchWorld();
-    w.ports.nowMs = () => 3_600_000;
-    w.set({ waits, fleet: [...lane, ferret('b', 'mid'), ferret('mid', 'top'), top] });
+    w.ports.nowMs = () => 15 * MINUTE;
+    w.ports.send = async (to, message, id) => {
+      w.sent.push({ to, message, id });
+      return false;
+    };
     await w.look();
+    // The pending set changes while the replay is prepared: the replay narrows to what is still open.
+    w.ports.mask = async message => {
+      w.set({ waits: peerWaits.slice(2), fleet: peerFleet });
+      return message;
+    };
     await w.look();
-    expect(w.sent.map(send => [send.to, send.id.replace(/token-\d+/u, 'token')])).toEqual([
-      ['b', 'warden-wait-token-nudge'],
-      ['mid', 'warden-wait-token-lead'],
-      ['top', 'warden-wait-token-top'],
-    ]);
+    expect(w.sent.map(send => send.message.match(/\d waits? on b/u)![0])).toEqual(['4 waits on b', '2 waits on b']);
+    // Every wait the unconfirmed send named has closed, but another is open: the dead send no longer blocks the step.
+    const extra: FerretWait = { ...peerWaits[0]!, key: 'extra', from: 'p5', card: 'F5' };
+    w.ports.mask = async message => message;
+    w.set({ waits: [extra, ...peerWaits.slice(0, 0)], fleet: [...peerFleet, ferret('p5', 'top')] });
+    const read = await w.ports.memory.read();
+    const key = JSON.stringify(['peer', 'b']);
+    await w.ports.memory.write({ [key]: [(read as Record<string, string[]>)[key]![0]!, 'nudge@["b",["gone"]]'] });
+    w.ports.send = async (to, message, id) => {
+      w.sent.push({ to, message, id });
+      return true;
+    };
+    await w.look();
+    expect(w.sent).toHaveLength(2);
+    await w.look();
+    expect(w.sent.at(-1)!.message).toContain('p5 on &F5');
   });
-  it('stays quiet while the peer is held by a person', async () => {
-    const w = batchWorld();
-    w.ports.held = async id => (id === 'b' ? 'a person holds it' : undefined);
+  it('does nothing with a pending send that does not read or is pinned to another recipient', async () => {
+    for (const pending of ['nudge@not json', 'nudge@["elsewhere",["w0"]]', 'nudge@["b",[]]']) {
+      const w = batchWorld();
+      w.ports.nowMs = () => 15 * MINUTE;
+      await w.ports.memory.write({ [JSON.stringify(['peer', 'b'])]: ['token-9', pending] });
+      await w.look();
+      expect(w.sent).toEqual([]);
+    }
+  });
+  it('tells the top lead once whoever was live: a lead that returns later is never told again', async () => {
+    const w = world();
+    w.ports.nowMs = () => 60 * MINUTE;
+    const chain = [...peerLane, ferret('b', 'mid'), ferret('mid', 'top')];
+    w.set({ waits: peerWaits, fleet: [...chain, { ...top, hasLiveMonitor: false }] });
     await w.look();
-    expect(w.sent.map(send => send.to)).toEqual(['top']);
+    expect(w.sent.filter(send => send.id.endsWith('-top')).map(send => [send.to, send.id])).toEqual([
+      ['mid', 'warden-wait-token-1-top'],
+    ]);
+    w.set({ waits: peerWaits, fleet: [...chain, top] });
+    await w.look();
+    expect(w.sent.filter(send => send.id.endsWith('-top'))).toHaveLength(1);
+  });
+  it('stays quiet while the peer or the top lead is held by a person', async () => {
+    const w = batchWorld();
+    w.ports.nowMs = () => 60 * MINUTE;
+    w.ports.held = async id => (id === 'b' || id === 'top' ? 'a person holds it' : undefined);
+    await w.look();
+    expect(w.sent).toEqual([]);
+    expect(w.memory()).toEqual({});
+  });
+  it('logs a top lead that does not exist once, never to the owner', async () => {
+    const w = world();
+    w.ports.nowMs = () => 60 * MINUTE;
+    w.set({ waits: peerWaits, fleet: [ferret('p1'), ferret('p2'), ferret('p3'), ferret('p4'), ferret('b')] });
+    await w.look();
+    await w.look();
+    expect(w.unled).toHaveLength(1);
+    expect(w.sent.map(send => send.to)).toEqual(['b']);
   });
 });

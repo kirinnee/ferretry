@@ -117,7 +117,7 @@ function subsystemWorld() {
   const config = wardenConfig({ enabled: true });
   const k = fakeKernel({ start: START, config });
   const ferrets = new FakeFerrets();
-  ferrets.add({ id: ferretId('a'), mode: 'auto', state: 'idle', stateAt: SINCE as never, parent: ferretId('top') });
+  ferrets.add({ id: ferretId('a'), mode: 'auto', state: 'idle', stateAt: SINCE as never, parent: ferretId('b') });
   ferrets.add({ id: ferretId('b'), mode: 'auto', state: 'idle', stateAt: SINCE as never, parent: ferretId('top') });
   ferrets.add({ id: ferretId('top'), mode: 'auto', state: 'idle', stateAt: SINCE as never });
   const conversation = fakeConversation();
@@ -178,7 +178,7 @@ describe('wait list in the armed Warden', () => {
     expect(await daemonNotices(w.asks)).toEqual([]);
     w.stop();
   });
-  it('batches four waits on one peer into one message to it and one to its lead, once across restart', async () => {
+  it('batches four peer waits into one message to it at fifteen minutes and one to the top lead at sixty, once across restart', async () => {
     const w = subsystemWorld();
     const lane = ['p1', 'p2', 'p3', 'p4'];
     for (const id of lane)
@@ -191,6 +191,13 @@ describe('wait list in the armed Warden', () => {
       });
     const cards = lane.map((id, index) => card(`F${index + 10}`, id));
     w.board.cardWaits = async () => cards.map(each => ({ card: each, target: card('F2', 'b') }));
+    await w.tick();
+    w.restart();
+    await w.tick();
+    // Forty-five minutes: the peer was told once, and the lead step does not apply to peers.
+    expect(await w.sent('b')).toHaveLength(1);
+    expect(await w.sent('top')).toHaveLength(0);
+    await w.k.clock.advance(15 * 60_000);
     await w.tick();
     w.restart();
     await w.tick();
@@ -241,7 +248,8 @@ describe('wait list in the armed Warden', () => {
     const total = async () => (await w.sent('b')).length + (await w.sent('top')).length;
     await w.tick();
     const heard = await total();
-    expect(heard).toBe(4);
+    // a nudge each way, and one lead notice: b leads a, so it is never told about its own wait on a.
+    expect(heard).toBe(3);
     for (const state of ['stopped', 'starting'] as const) {
       w.ferrets.setState(ferretId('b'), state);
       await w.tick();
@@ -363,7 +371,7 @@ describe('wait list in the armed Warden', () => {
       new WardenWaitList({
         read: async () =>
           await readWaitList(w.board, [
-            { ...fleet[0]!, config: { ...fleet[0]!.config, parent: 'top' } },
+            { ...fleet[0]!, config: { ...fleet[0]!.config, parent: 'b' } },
             { ...fleet[1]!, config: { ...fleet[1]!.config, parent: 'top' } },
             fleet[2]!,
           ]),
@@ -373,7 +381,7 @@ describe('wait list in the armed Warden', () => {
         memory: {
           read: () => memory.read(),
           write: async value => {
-            if (crash && Object.values(value).some(entry => entry.includes('done:nudge')))
+            if (crash && Object.values(value).some(entry => entry.some(word => word.startsWith('done:nudge'))))
               throw new Error('receipt crash');
             await memory.write(value);
           },

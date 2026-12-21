@@ -21,6 +21,10 @@ export interface WaitNotice {
   readonly key: string;
   readonly step: 'nudge' | 'lead' | 'top' | 'cycle';
   readonly to: string | undefined;
+  /** Every wait this notice names, by key (a loop: its own key). A receipt is spent only for the members a send named. */
+  readonly members: readonly string[];
+  /** The words for the given members; the whole notice is `message`. */
+  readonly compose: (members: readonly string[]) => string;
   readonly message: string;
 }
 
@@ -69,18 +73,41 @@ export function waitLoops(waits: readonly FerretWait[]): readonly (readonly Ferr
   return groups;
 }
 
-/** One episode per ferret waited on: every open wait on it shares its steps, so it hears one message per step. */
-export const waitGroupKey = (to: string): string => JSON.stringify(['group', to]);
-
 const NUDGE_MS = 15 * 60_000;
 const LEAD_MS = 45 * 60_000;
 const TOP_MS = 60 * 60_000;
+const MAX_GENERATIONS = 16;
+
+/** Every ancestor of a ferret, walked along its whole parent chain; `undefined` when the chain is not fully known. */
+function ancestors(id: string, fleet: ReadonlyMap<string, WardenSessionView>): ReadonlySet<string> | undefined {
+  if (!fleet.has(id)) return undefined;
+  const found = new Set<string>();
+  let next = fleet.get(id)!.config.parent;
+  for (let generation = 0; generation < MAX_GENERATIONS; generation += 1) {
+    if (next === undefined) return found;
+    if (next === id || found.has(next) || !fleet.has(next)) return undefined;
+    found.add(next);
+    next = fleet.get(next)!.config.parent;
+  }
+  return undefined;
+}
+
+/** Peers: neither ferret is an ancestor of the other. A chain that cannot be read in full is not a peer (the plain wait). */
+export function peerWait(wait: FerretWait, fleet: ReadonlyMap<string, WardenSessionView>): boolean {
+  const from = ancestors(wait.from, fleet);
+  const to = ancestors(wait.to, fleet);
+  return from !== undefined && to !== undefined && !from.has(wait.to) && !to.has(wait.from);
+}
+
+/** One episode for every peer wait on one ferret. */
+export const peerGroupKey = (to: string): string => JSON.stringify(['peer', to]);
 
 /**
  * Pure deadlines, batching and loop routing. An absent live autonomous recipient means nobody is told.
- * Waits on one ferret are batched into ONE message per step: the ferret at 15 minutes, its nearest lead at 45 and, when a
- * lead stands above that one, its top lead at 60. A wait that joins after a step was sent is named by the next step's
- * message and not announced alone (declared gap: one message per lane, never one per wait).
+ *
+ * A wait between ferrets where one leads the other (or whose lineage is not fully known) is told as before: the ferret
+ * waited on at 15 minutes, its nearest lead at 45. A wait between PEERS is batched: every peer wait on one ferret is one
+ * message to it at 15 minutes and one message to its top lead at 60, and the 45 minute step skips it.
  */
 export function waitNotices(
   waits: readonly FerretWait[],
@@ -104,24 +131,48 @@ export function waitNotices(
   const notices: WaitNotice[] = [];
   const words = (wait: FerretWait): string => `${wait.from} on &${wait.card} waits for ${wait.to} on &${wait.on}`;
   const open = waits.filter(sendable);
-  /** `recipient` is who hears it (`undefined`: nobody to tell, logged) or `null`: this step does not apply. */
+  const peers = open.filter(wait => peerWait(wait, fleet));
+  for (const wait of open.filter(each => !peers.includes(each))) {
+    const target = fleet.get(wait.to)!;
+    const age = now - wait.since;
+    const single = (message: string) => ({ key: wait.key, members: [wait.key], compose: () => message, message });
+    if (age >= NUDGE_MS && target.config.mode === 'auto' && target.state.turnState === 'your-turn')
+      notices.push({
+        ...single(
+          `Warden wait list: ${words(wait)} (open ${Math.floor(age / 60_000)} minutes). Please look at the wait.`,
+        ),
+        step: 'nudge',
+        to: wait.to,
+      });
+    const lead = leads(wait.to, fleet)[0];
+    // A lead that is itself the waiter is never told about its own wait.
+    if (age >= LEAD_MS && lead !== wait.from)
+      notices.push({
+        ...single(
+          `Warden wait list: ${words(wait)} (open ${Math.floor(age / 60_000)} minutes). You lead ${wait.to}; please look at the wait.`,
+        ),
+        step: 'lead',
+        to: lead,
+      });
+  }
+  /** One message per ferret waited on, naming the peer waits that are due; `null` recipient: the step does not apply. */
   const batch = (
-    step: 'nudge' | 'lead' | 'top',
+    step: 'nudge' | 'top',
     minimum: number,
     recipient: (to: string) => string | undefined | null,
     close: (to: string) => string,
   ): void => {
-    for (const to of [...new Set(open.map(wait => wait.to))]) {
-      const group = open.filter(wait => wait.to === to && now - wait.since >= minimum);
+    for (const to of [...new Set(peers.map(wait => wait.to))]) {
+      const group = peers.filter(wait => wait.to === to && now - wait.since >= minimum);
       const target = recipient(to);
       if (group.length === 0 || target === null) continue;
-      const lines = group.map(wait => `${words(wait)} (open ${Math.floor((now - wait.since) / 60_000)} minutes)`);
-      notices.push({
-        key: waitGroupKey(to),
-        step,
-        to: target,
-        message: `Warden wait list: ${group.length} ${group.length === 1 ? 'wait' : 'waits'} on ${to}: ${lines.join('; ')}. ${close(to)}`,
-      });
+      const compose = (members: readonly string[]): string => {
+        const named = group.filter(wait => members.includes(wait.key));
+        const lines = named.map(wait => `${words(wait)} (open ${Math.floor((now - wait.since) / 60_000)} minutes)`);
+        return `Warden wait list: ${named.length} ${named.length === 1 ? 'wait' : 'waits'} on ${to}: ${lines.join('; ')}. ${close(to)}`;
+      };
+      const members = group.map(wait => wait.key);
+      notices.push({ key: peerGroupKey(to), step, to: target, members, compose, message: compose(members) });
     }
   };
   batch(
@@ -134,32 +185,20 @@ export function waitNotices(
     () => 'Please look at the waits.',
   );
   batch(
-    'lead',
-    LEAD_MS,
-    to => leads(to, fleet)[0],
-    to => `You lead ${to}; please look at the waits.`,
-  );
-  batch(
     'top',
     TOP_MS,
-    to => {
-      const chain = leads(to, fleet);
-      return chain.length > 1 ? chain.at(-1) : null;
-    },
+    to => leads(to, fleet).at(-1),
     to => `You are the top lead above ${to}; please look at the waits.`,
   );
   // A loop is one episode over every open wait in it: it is told only while all of them can be, and under one key.
   for (const loop of waitLoops(waits).filter(members => members.every(sendable))) {
     const members = [...new Set(loop.map(wait => wait.from))].sort();
-    const ancestors = members.map(id => leads(id, fleet));
-    const shared = ancestors[0]!.find(id => ancestors.every(chain => chain.includes(id)));
-    const to = shared ?? ancestors.flatMap(chain => chain.slice(-1))[0];
-    notices.push({
-      key: JSON.stringify(['cycle', loop.map(wait => wait.key).sort()]),
-      step: 'cycle',
-      to,
-      message: `Warden wait loop: ${loop.map(words).sort().join('; ')}. Please break the loop.`,
-    });
+    const ancestry = members.map(id => leads(id, fleet));
+    const shared = ancestry[0]!.find(id => ancestry.every(chain => chain.includes(id)));
+    const to = shared ?? ancestry.flatMap(chain => chain.slice(-1))[0];
+    const message = `Warden wait loop: ${loop.map(words).sort().join('; ')}. Please break the loop.`;
+    const key = JSON.stringify(['cycle', loop.map(wait => wait.key).sort()]);
+    notices.push({ key, step: 'cycle', to, message, members: [key], compose: () => message });
   }
   return notices;
 }
