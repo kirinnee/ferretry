@@ -838,3 +838,99 @@ describe('FerretSettingsService: review round 3 (every call settles)', () => {
     expect(retried.map(result => result.status)).toEqual(['fulfilled', 'fulfilled']);
   });
 });
+
+/** Lets the service run until `done` is true (its awaits are microtasks and ports, never timers). */
+const until = async (done: () => boolean): Promise<void> => {
+  for (let turn = 0; turn < 200 && !done(); turn += 1) await new Promise<void>(resolve => setTimeout(resolve, 0));
+};
+
+describe('FerretSettingsService: review round 4 (who hears, who joins, who records)', () => {
+  let rig: Rig;
+  let service: FerretSettingsService;
+  beforeEach(() => {
+    rig = new Rig();
+    rig.combine = false;
+    service = new FerretSettingsService(rig.ports());
+  });
+
+  it('two ferrets with one request id never hear each other’s outcome', async () => {
+    const ports = rig.ports();
+    let started = false;
+    service = new FerretSettingsService({
+      ...ports,
+      control: async (caller, target, request, requestId) => {
+        // f1's pane is busy for good; f3's takes the change — and it does so while f1's caller is still waiting.
+        if (target === SELF) {
+          if (!started) {
+            started = true;
+            await service.change(HELPER, 'f3', { effort: 'low' }, 'same');
+          }
+          throw new RuntimeControlError('busy', 'busy');
+        }
+        await ports.control(caller, target, request, requestId);
+      },
+    });
+    const own = await settles(service.change(SELF, 'f1', { effort: 'low' }, 'same'));
+    expect(own.status).toBe('fulfilled');
+    if (own.status !== 'fulfilled') return;
+    expect(own.value.ferret).toBe(SELF);
+    expect(own.value.outcome).toBe('queued');
+  });
+
+  it('a retry while the original drive is still running joins it: one drive, both callers see its success', async () => {
+    const ports = rig.ports();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const inFlight = new Set<string>();
+    let drives = 0;
+    service = new FerretSettingsService({
+      ...ports,
+      control: async (caller, target, request, requestId) => {
+        // The runtime's effect ledger: a second drive of an id that is still being driven is `unsettled`.
+        if (inFlight.has(requestId)) throw new RuntimeControlError('failed', 'unsettled: the first drive is running');
+        inFlight.add(requestId);
+        drives += 1;
+        await gate;
+        await ports.control(caller, target, request, requestId);
+        inFlight.delete(requestId);
+      },
+    });
+    const first = service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    await until(() => drives > 0);
+    const retry = service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    await until(() => drives > 1);
+    release();
+    const [a, b] = await Promise.all([settles(first), settles(retry)]);
+    expect(drives).toBe(1);
+    expect(a.status).toBe('fulfilled');
+    expect(b.status).toBe('fulfilled');
+    if (a.status === 'fulfilled') expect(a.value.outcome).toBe('applied');
+    if (b.status === 'fulfilled') expect(b.value.outcome).toBe('applied');
+  });
+
+  it('a control a fold discards after its queued receipt went out leaves the reason in the ferret’s history', async () => {
+    rig.busy = true;
+    const first = await service.change(SELF, 'f1', { effort: 'low' }, 'rA');
+    expect(first.outcome).toBe('queued');
+    await service.change(undefined, 'f1', { effort: 'high' }, 'rB');
+    const rows = rig.rows().filter(row => row.event.startsWith('control.settings_') && row.data.queued === true);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.ferret).toBe(SELF);
+    expect(rows[0]?.data.by).toBe('f1');
+    expect(rows[0]?.data.change).toEqual({ effort: 'low' });
+    expect(String(rows[0]?.data.reason)).toContain('replaced by a later request');
+  });
+
+  it('a control a stop discards after its queued receipt went out leaves the reason in the ferret’s history', async () => {
+    rig.busy = true;
+    const first = await service.change(SELF, 'f1', { effort: 'low' }, 'rA');
+    expect(first.outcome).toBe('queued');
+    await service.dropped(SELF);
+    const rows = rig.rows().filter(row => row.event.startsWith('control.settings_') && row.data.queued === true);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.data.change).toEqual({ effort: 'low' });
+    expect(String(rows[0]?.data.reason)).toContain('ferret stopped');
+  });
+});
