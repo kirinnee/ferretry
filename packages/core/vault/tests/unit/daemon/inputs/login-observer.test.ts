@@ -837,7 +837,7 @@ describe('a terminal write that counts toward a standing rule’s history', () =
     should(await left('device', true)).not.have.property('tapped');
   });
 
-  it('W4-1a should name who typed a password, once, as `you` for the owner and the session for a plan, a rule or a ferret', async () => {
+  it('W4-1a should name who typed a password, once, as `you` for the owner and the session for a rule or a ferret', async () => {
     const byOf = async (extra: Partial<LoginDelivery>) => {
       const w = world({ shows: false });
       await w.observer.delivered(delivery({ submitted: false, ...extra }));
@@ -845,7 +845,6 @@ describe('a terminal write that counts toward a standing rule’s history', () =
     };
     should(await byOf({ by: 'device' })).eql(['you']);
     should(await byOf({ by: 'host' })).eql(['you']);
-    should(await byOf({ by: 'plan' })).eql(['s1']);
     should(await byOf({ by: 'rule' })).eql(['s1']);
     should(await byOf({})).eql(['s1']);
     // A code or a username is no use of the password, and the after-submit looks never name anyone again.

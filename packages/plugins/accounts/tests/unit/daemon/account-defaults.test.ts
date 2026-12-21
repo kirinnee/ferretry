@@ -452,7 +452,8 @@ describe('whether an account rule is in force right now (the fill path reads it 
   const ruled = (kind: 'auto' | 'paused' | undefined, switches?: AccountDefaultsFile['switches']) => {
     const { defaults } = world({ file: (switches === undefined ? {} : { switches }) as AccountDefaultsFile });
     defaults.bindRules({
-      state: () => (kind === undefined ? undefined : kind === 'auto' ? { kind } : { kind, because: {} as never }),
+      state: () =>
+        kind === undefined ? undefined : kind === 'auto' ? { kind, codes: false } : { kind, because: {} as never },
       retire: async () => undefined,
     });
     return defaults;

@@ -23,6 +23,7 @@ import {
   type SecretLimits,
   type SecretLimitsResult,
   type SecretLimitsView,
+  type SecretName,
   suggestedHosts,
   UNLIMITED,
 } from '../../../contract/index.ts';

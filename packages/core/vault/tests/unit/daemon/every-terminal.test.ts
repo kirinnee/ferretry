@@ -70,6 +70,9 @@ function world(store = new MemoryEveryTerminalStore()) {
     changed: () => {
       changes += 1;
     },
+    callerFor: async () => ({}),
+    projectOf: async () => undefined,
+    scopeNoted: () => () => undefined,
   });
   return {
     directory,
