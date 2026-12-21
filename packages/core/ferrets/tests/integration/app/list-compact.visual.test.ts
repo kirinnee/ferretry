@@ -518,3 +518,103 @@ describe('the tight edges of the title line', () => {
     }
   });
 });
+
+// ROUND 5 (visual judge): the filter tabs breathe in a narrow big-type drawer, the ⋯ count never covers the dots, and "moved" survives as an
+// icon where its words hide.
+describe('the head of the list and the moved mark', () => {
+  const NARROW = [
+    { name: 'accessible-220', style: 'accessible', drawer: '220px' },
+    { name: 'studio-280', style: 'studio', drawer: '280px' },
+  ] as const;
+  for (const variant of NARROW) {
+    it(`${variant.name}: the Mine / All / Agents tabs never run together; the ⋯ count sits above the dots (101 reads 99+)`, async () => {
+      const context = await browser.newContext({ viewport: { width: 1_280, height: 800 } });
+      try {
+        const tab = await context.newPage();
+        tab.setDefaultTimeout(8_000);
+        await tab.goto(
+          `${server?.url.origin ?? ''}/?theme=studio-light&style=${variant.style}&worst=1&kids=100&width=${variant.drawer}`,
+        );
+        await tab.waitForSelector('[data-sbar-options]');
+        await tab.waitForTimeout(200);
+        const read = await tab.evaluate(() => {
+          const segs = [...document.querySelectorAll('.fy-sbar__seg')].map(node => {
+            const box = node.getBoundingClientRect();
+            return { left: box.left, right: box.right, clipped: node.scrollWidth > node.clientWidth + 1 };
+          });
+          const badge = document.querySelector('[data-sbar-options-badge]')?.getBoundingClientRect();
+          const dots = document.querySelector('[data-sbar-options] svg')?.getBoundingClientRect();
+          return {
+            segs,
+            badgeText: document.querySelector('[data-sbar-options-badge]')?.textContent ?? '',
+            badgeBottom: badge?.bottom ?? 0,
+            dotsMidY: dots === undefined ? 0 : dots.top + dots.height / 2,
+            dotsTop: dots?.top ?? 0,
+            dotsBottom: dots?.bottom ?? 0,
+            badgeInside: badge === undefined ? false : badge.left >= 0 && badge.right <= 1_280,
+          };
+        });
+        if (!asserting) return;
+        expect(read.segs.length).toBe(3);
+        for (const seg of read.segs) expect(seg.clipped, 'a tab’s label is never clipped').toBe(false);
+        for (let at = 1; at < read.segs.length; at += 1)
+          expect((read.segs[at]?.left ?? 0) >= (read.segs[at - 1]?.right ?? 0) - 0.5, 'tabs do not overlap').toBe(true);
+        expect(read.badgeText).toBe('99+');
+        // The dots are the glyph's middle band; the badge is above it.
+        expect(read.badgeBottom, 'the count never covers the dots').toBeLessThanOrEqual(read.dotsMidY - 1);
+      } finally {
+        await context.close();
+      }
+    });
+  }
+
+  it('studio-280 (the default drawer): a moved ferret keeps an icon named "Moved to …" where the words hide', async () => {
+    const context = await browser.newContext({ viewport: { width: 1_280, height: 800 } });
+    try {
+      const tab = await context.newPage();
+      tab.setDefaultTimeout(8_000);
+      await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-light&tight=1&width=280px`);
+      await tab.waitForSelector('[data-sbar-session="t-3"]');
+      await tab.waitForTimeout(200);
+      const read = await tab.evaluate(() => {
+        const row = document.querySelector('[data-sbar-session="t-3"]') as Element;
+        const line = (row.querySelector('.fy-sbar__title') as Element).getBoundingClientRect();
+        const icon = row.querySelector('[data-moved-to]')?.getBoundingClientRect();
+        return {
+          iconShown: icon !== undefined && icon.width > 0 && icon.top >= line.top - 1 && icon.bottom <= line.bottom + 1,
+          name: row.querySelector('[data-moved-to]')?.getAttribute('aria-label') ?? '',
+        };
+      });
+      if (!asserting) return;
+      expect(read.iconShown, 'the moved icon is on the line').toBe(true);
+      expect(read.name).toContain('Moved to');
+    } finally {
+      await context.close();
+    }
+  });
+
+  // Dark shots for the review (nothing asserted: the light cases above hold the numbers).
+  const DARK = [
+    { name: 'accessible-220', query: 'style=accessible&tight=1&width=220px' },
+    { name: 'tight-280', query: 'tight=1&width=280px' },
+    { name: 'worst-280', query: 'worst=1&width=280px' },
+    { name: 'chevron-100', query: 'worst=1&kids=100&width=280px' },
+    { name: 'accessible-220-head', query: 'style=accessible&worst=1&kids=100&width=220px' },
+  ] as const;
+  for (const shot of DARK) {
+    it(`dark shot ${shot.name}`, async () => {
+      if (shotsDir === '') return;
+      const context = await browser.newContext({ viewport: { width: 1_280, height: 800 }, colorScheme: 'dark' });
+      try {
+        const tab = await context.newPage();
+        tab.setDefaultTimeout(8_000);
+        await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-dark&${shot.query}`);
+        await tab.waitForSelector('[data-sbar-options]');
+        await tab.waitForTimeout(250);
+        await tab.screenshot({ path: join(shotsDir, `dark-${shot.name}-${label}.png`) });
+      } finally {
+        await context.close();
+      }
+    });
+  }
+});

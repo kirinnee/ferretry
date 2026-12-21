@@ -127,9 +127,22 @@ const slots = {
       id: 'moved-mark',
       view: (props: Record<string, unknown>) =>
         props.ferret === 't-3' ? (
-          <span className="text-meta text-muted" data-moved-to="">
-            Moved to the other laptop
-          </span>
+          <>
+            <span
+              aria-label="Moved to the other laptop. Open it from the ⋯ menu."
+              className="inline-flex shrink-0 items-center text-muted"
+              data-moved-to=""
+              role="img"
+              title="Moved to the other laptop. Open it from the ⋯ menu."
+            >
+              <svg aria-hidden="true" height="13" viewBox="0 0 13 13" width="13">
+                <path d="M3 10 10 3M4 3h6v6" fill="none" stroke="currentColor" strokeWidth="1.5" />
+              </svg>
+            </span>
+            <span aria-hidden="true" className="text-meta text-muted" data-moved-to-text="">
+              Moved to the other laptop
+            </span>
+          </>
         ) : null,
     },
     {

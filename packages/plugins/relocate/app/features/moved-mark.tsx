@@ -29,12 +29,27 @@ export function MovedMark({
   const there = machines.find(machine => machine.daemon === gone.daemonId);
   const href = hrefOf(gone.daemonId, 'conversation', 'chat', { ferret: gone.ferretId });
   const words = `Moved to ${there?.machine ?? 'another machine'}`;
-  return href === undefined || inRow ? (
-    <span
-      className="text-meta text-muted"
-      data-moved-to=""
-      {...(inRow && href !== undefined ? { title: `${words}. Open it from the ⋯ menu.` } : {})}
-    >
+  if (inRow)
+    return (
+      <>
+        {/* An icon with the words as its accessible name, and the words apart: the list's one clipped line hides the words
+            when they do not fit, and the icon (like the Browser page dot) survives. Neither is a link: the way there is the ⋯ menu. */}
+        <span
+          aria-label={`${words}. Open it from the ⋯ menu.`}
+          className="inline-flex shrink-0 items-center text-muted"
+          data-moved-to=""
+          role="img"
+          title={`${words}. Open it from the ⋯ menu.`}
+        >
+          <ArrowUpRight aria-hidden="true" size={13} />
+        </span>
+        <span aria-hidden="true" className="text-meta text-muted" data-moved-to-text="">
+          {words}
+        </span>
+      </>
+    );
+  return href === undefined ? (
+    <span className="text-meta text-muted" data-moved-to="">
       {words}
     </span>
   ) : (

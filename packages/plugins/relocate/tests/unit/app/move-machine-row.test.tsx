@@ -109,8 +109,11 @@ describe('a ferret that moved away', () => {
     });
     const mark = must(document.querySelector('[data-moved-to]'), 'the mark');
     expect(mark.tagName).toBe('SPAN');
-    expect(mark.querySelector('a')).toBeNull();
-    expect(mark.textContent).toContain('Moved to beta-box');
+    expect(document.querySelector('a')).toBeNull();
+    // An icon whose accessible name is the words, and the words apart: the line hides the words where they do not fit and the icon stays.
+    expect(mark.getAttribute('role')).toBe('img');
+    expect(mark.getAttribute('aria-label')).toContain('Moved to beta-box');
+    expect(document.querySelector('[data-moved-to-text]')?.textContent).toBe('Moved to beta-box');
   });
 });
 

@@ -19,6 +19,14 @@
   align-items: center;
   gap: var(--gap-xs);
   padding: 0 0 var(--gap-xs);
+  container-type: inline-size;
+}
+/* A narrow drawer in a big-type theme (Accessible at 220px): the three labels need the room the counts take, so the counts give way and
+   the selected pill never crowds a neighbour. */
+@container (max-width: 250px) {
+  .fy-sbar__seg .fy-sbar__count {
+    display: none;
+  }
 }
 .fy-sbar__filters .fy-sbar__segment {
   padding: 0;
@@ -503,6 +511,10 @@
 }
 .fy-sbar__marks .fy-panel > [data-moved-to] {
   order: 4;
+}
+/* The words of "Moved to <machine>" are the lowest mark but the folder: the icon (its accessible name carries the words) survives where they hide. */
+.fy-sbar__marks .fy-panel > [data-moved-to-text] {
+  order: 8;
 }
 .fy-sbar__marks .fy-panel > .fy-browser-opened-mark {
   order: 5;
