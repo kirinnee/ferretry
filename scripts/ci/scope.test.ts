@@ -615,6 +615,44 @@ test('a computed dynamic import makes its package depend on everything, says why
   expect(line).toContain('daemon/lazy.ts: line 1');
 });
 
+test('a computed dynamic import that declares its inputs adds exactly those edges and no more', async () => {
+  const lazy = (declaration: string): string =>
+    `export const load = (m: string) => {\n  ${declaration}\n  return import(m);\n};\n`;
+  const fx = fixture([
+    { id: 'owner' },
+    { id: 'other', files: { 'daemon/a.ts': 'export const a = 1;\n' } },
+    { id: 'selfdecl', files: { 'daemon/lazy.ts': lazy('// scope-deps: self') } },
+    { id: 'pkgdecl', files: { 'daemon/lazy.ts': lazy('// scope-deps: @ferretry/plugin-owner') } },
+    { id: 'pathdecl', files: { 'daemon/lazy.ts': lazy('// scope-deps: packages/plugins/other/daemon/a.ts') } },
+    { id: 'alldecl', files: { 'daemon/lazy.ts': lazy('// scope-deps: all') } },
+    // The declaration belongs to the import right under it: one two lines further up is not its declaration.
+    {
+      id: 'toofar',
+      files: {
+        'daemon/lazy.ts':
+          'export const load = (m: string) => {\n  // scope-deps: self\n  const a = 1;\n  const b = 2;\n  return import(m);\n};\n',
+      },
+    },
+    { id: 'alone' },
+  ]);
+  fixtures.push(fx);
+  const result = await readGraph(fx.root);
+  expect(edgesOf(result, 'selfdecl')).toEqual([]);
+  expect(edgesOf(result, 'pkgdecl')).toEqual(['@ferretry/plugin-owner']);
+  expect(edgesOf(result, 'pathdecl')).toEqual(['@ferretry/plugin-other']);
+  expect(edgesOf(result, 'alldecl')).toContain('@ferretry/plugin-alone');
+  expect(edgesOf(result, 'toofar')).toContain('@ferretry/plugin-alone');
+  expect(result.opaque.has('@ferretry/plugin-selfdecl')).toBe(false);
+  expect(result.opaque.has('@ferretry/plugin-alldecl')).toBe(true);
+  // A declaration that names nothing that exists is as wrong in a source file as in a test: the graph fails.
+  const wrong = fixture([
+    { id: 'bad', files: { 'daemon/lazy.ts': lazy('// scope-deps: packages/plugins/none/x.ts') } },
+  ]);
+  fixtures.push(wrong);
+  await expect(readGraph(wrong.root)).rejects.toThrow('matches no file or folder');
+  expect(await checkDeclarations(wrong.root)).toEqual([expect.stringContaining('daemon/lazy.ts')]);
+});
+
 test('a computed dynamic import in a platform package makes every plugin a hub: FULL', async () => {
   const fx = fixture([
     { id: 'platform', core: true, files: { 'src/lazy.ts': 'export const load = (m: string) => import(m);\n' } },

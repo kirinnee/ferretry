@@ -7,6 +7,8 @@ describe('@ferretry/kernel/session', () => {
   test('resolves the real package subpath and exports the existing sealed-session codec', async () => {
     const resolved = import.meta.resolve(subpath);
     expect(resolved).toBe(new URL('../../session.ts', import.meta.url).href);
+    // The kernel's own subpath, by a constant name.
+    // scope-deps: self
     const session = await import(subpath);
     for (const name of [
       'startClientHandshake',

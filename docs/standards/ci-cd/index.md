@@ -337,7 +337,9 @@ Quick and label-triggered Full sets replace that shape; PR CI runs supply the ne
     like `@ferretry/plugin-x`. A file that does not parse, or a relative import that leaves the repository, makes the run FULL and the
     log says which file and line. A **computed** `import(x)` makes its package depend on everything (it runs whenever any plugin changes;
     in a platform package it makes every plugin a hub, so FULL), unless the line above it says `// scope-deps: manifests` (it loads
-    plugin manifests only, and a changed plugin manifest is FULL); a template with a relative prefix (`` `./views/${name}.tsx` ``) lands
+    plugin manifests only, and a changed plugin manifest is FULL) or names its inputs (`// scope-deps: <item>, ...` on one of the two lines above it,
+    the same checked items a test declares: `self` for an installed library or the package's own files, a package, a path or a glob; `all` and an
+    item that names nothing stay doubts, and `scope.ts check` fails on the latter); a template with a relative prefix (`` `./views/${name}.tsx` ``) lands
     under that prefix. Dependents are followed transitively **between plugins**. They are never followed through a platform package,
     since every plugin depends on the kernel and the app; instead a plugin that a platform package depends on is a **hub**
     (today `connections`, `runtimes`, `conversation`, ...) and a change that reaches one is FULL. Selecting every plugin is FULL too.

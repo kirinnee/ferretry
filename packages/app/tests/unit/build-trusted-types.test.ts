@@ -105,6 +105,8 @@ describe('the markdown entity decoder', () => {
     expect(SINKS.exec(await Bun.file(join(directory, 'index.dom.js')).text())?.[0]).toBe('document.');
     const table = join(directory, 'index.js');
     expect({ table, sink: SINKS.exec(await Bun.file(table).text())?.[0] ?? null }).toEqual({ table, sink: null });
+    // A build output of this package, in a temp folder.
+    // scope-deps: self
     const { decodeNamedCharacterReference } = (await import(table)) as {
       readonly decodeNamedCharacterReference: (value: string) => string | false;
     };

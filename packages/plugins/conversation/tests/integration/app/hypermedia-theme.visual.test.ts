@@ -64,6 +64,8 @@ const durianCss = async (): Promise<string> => {
   const root = dirname(
     createRequire(join(packageRoot, '../../../package.json')).resolve('durian-hypermedia/package.json'),
   );
+  // An installed library (durian-hypermedia, in node_modules), not a workspace file.
+  // scope-deps: self
   const { buildCss } = (await import(join(root, 'scripts/build-css.ts'))) as { buildCss: () => string };
   // Then the app's theme for it (`dh-styles.ts` imports the two in this order).
   return `${buildCss()}\n${await readFile(join(packageRoot, '../../../app/hypermedia/dh-theme.css'), 'utf8')}`;

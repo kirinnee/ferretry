@@ -49,6 +49,8 @@ describe('a Vite production build of the trusted-types policy', () => {
   it('rejects the dev server /@fs address of a speech worker and does not carry its pattern', async () => {
     const file = await built('production');
     expect(readFileSync(file, 'utf8')).not.toContain('/@fs');
+    // A build output of this package, in a temp folder.
+    // scope-deps: self
     const mod = (await import(pathToFileURL(file).href)) as typeof import('../../../src/security/trusted-types.ts');
     expect(mod.isWorkerScriptUrl(DEV_URL)).toBe(false);
     expect(() => mod.trustedWorkerUrl(DEV_URL)).toThrow(TypeError);
@@ -59,6 +61,8 @@ describe('a Vite production build of the trusted-types policy', () => {
 
   it('accepts it in a Vite development-mode build', async () => {
     const file = await built('development');
+    // A build output of this package, in a temp folder.
+    // scope-deps: self
     const mod = (await import(pathToFileURL(file).href)) as typeof import('../../../src/security/trusted-types.ts');
     expect(mod.isWorkerScriptUrl(DEV_URL)).toBe(true);
     expect(mod.isWorkerScriptUrl(DEV_DURIAN_URL)).toBe(true);

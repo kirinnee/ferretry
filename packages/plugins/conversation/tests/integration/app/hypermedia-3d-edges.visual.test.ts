@@ -39,8 +39,12 @@ beforeAll(async () => {
   const durian = dirname(
     createRequire(join(packageRoot, '../../../package.json')).resolve('durian-hypermedia/package.json'),
   );
+  // An installed library (durian-hypermedia, in node_modules), not a workspace file.
+  // scope-deps: self
   const { buildCss } = (await import(join(durian, 'scripts/build-css.ts'))) as { buildCss: () => string };
   // The same three.js Durian's stage runs on (its own dependency).
+  // Three, an installed library.
+  // scope-deps: self
   THREE = (await import(createRequire(join(durian, 'package.json')).resolve('three'))) as typeof THREE;
   const theme = await readFile(join(packageRoot, '../../../app/hypermedia/dh-theme.css'), 'utf8');
   const fixture = await fyRenderIntegrationFixture();

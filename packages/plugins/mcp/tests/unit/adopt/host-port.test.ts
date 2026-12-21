@@ -8,6 +8,7 @@ const PACKAGES = new URL('../../../../../', import.meta.url).pathname;
 
 async function manifests(): Promise<readonly Manifest[]> {
   const files = await Array.fromAsync(new Glob('{core,plugins}/*/manifest.ts').scan(PACKAGES));
+  // scope-deps: manifests
   return await Promise.all(files.map(async file => (await import(`${PACKAGES}${file}`)).default as Manifest));
 }
 

@@ -131,6 +131,8 @@ const chromium = async (): Promise<Driver> => {
   // hook, so this program loads the library from the shell's install and launches the system Chrome itself.
   const shell = fileURLToPath(import.meta.resolve('@ferretry/app/testing'));
   const { chromium: engine } = (await import(
+    // Playwright-core, installed under the app shell.
+    // scope-deps: packages/app/src/testing/index.ts
     createRequire(shell).resolve('playwright-core')
   )) as typeof import('playwright-core');
   const executablePath = Bun.which('google-chrome') ?? Bun.which('chromium') ?? undefined;

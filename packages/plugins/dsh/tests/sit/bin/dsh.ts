@@ -38,4 +38,6 @@ appendFileSync(
 // Whether the key arrived, and how long it is: never what it is.
 appendFileSync(env.FY_SIT_LOG as string, `env deepseek-key-length=${(env.DEEPSEEK_API_KEY ?? '').length}\n`);
 // The synthetic ACP agent is another package's test fixture: the SIT names its path, and it is loaded by that name, not imported.
+// The SIT names this fixture (FY_SIT_AGENT) and it is loaded by that name.
+// scope-deps: packages/plugins/acp/tests/fixtures/fake-acp-agent.ts
 await import(env.FY_SIT_AGENT as string);

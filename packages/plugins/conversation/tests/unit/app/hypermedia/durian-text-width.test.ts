@@ -12,6 +12,8 @@ const root = dirname(
   createRequire(join(import.meta.dir, '../../../../package.json')).resolve('durian-hypermedia/package.json'),
 );
 /** Durian's own, by a computed path: its source does not compile under this workspace's flags, so the type checker is not shown it. */
+// An installed library (durian-hypermedia, in node_modules), not a workspace file.
+// scope-deps: self
 const { textW: theirs } = (await import(join(root, 'src/core/scene.ts'))) as {
   textW: (text: string, size?: number) => number;
 };

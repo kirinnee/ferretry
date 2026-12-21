@@ -31,4 +31,6 @@ setInterval(() => {
 }, every);
 
 // A variable specifier: this file names no daemon module, so it adds no edge to the import graph.
+// A manual profiling script: the daemon entry is its argument and no test imports it.
+// scope-deps: self
 await import(pathToFileURL(entry).href);

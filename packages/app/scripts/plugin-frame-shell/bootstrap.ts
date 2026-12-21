@@ -75,6 +75,8 @@ type Half = AppImplementation<Manifest>;
   const setRootProperty = root.style.setProperty.bind(root.style);
   const body = document.body;
   const every = setInterval.bind(window);
+  // A URL the page is handed at run time (a blob or a release file), never a workspace file.
+  // scope-deps: self
   const importModule = (url: string): Promise<{ default?: unknown }> => import(/* @vite-ignore */ url);
   const makeBlob = (text: string): string => URL.createObjectURL(new Blob([text], { type: 'text/javascript' }));
   const revoke = URL.revokeObjectURL.bind(URL);
