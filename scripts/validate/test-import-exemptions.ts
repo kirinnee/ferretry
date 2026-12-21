@@ -42,6 +42,24 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  // Piece 20: only the named Warden proof and its child launcher may compose MCP's real launch parts and wrapper.
+  // A contract fake cannot prove that the restarted ferret's address opens a real grant after sign-in.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-warden' &&
+    toPkg.name === '@ferretry/plugin-mcp' &&
+    [
+      ['tests/support/mcp-wrapper.ts', 'daemon/adapters/wrapper-process.ts', 'daemon'],
+      ['tests/support/mcp-wrapper.ts', 'daemon/lib/wrapper/lane.ts', 'daemon'],
+      ['tests/unit/proof/scenarios/limits-12.test.ts', 'daemon/lib/launch-parts.ts', 'daemon'],
+      ['tests/unit/proof/scenarios/limits-12.test.ts', 'daemon/lib/wrapper/directory.ts', 'daemon'],
+      ['tests/unit/proof/scenarios/limits-12.test.ts', 'tests/support/wrapper-fakes.ts', 'tests'],
+    ].some(
+      ([source, target, area]) =>
+        inside(edge) === source &&
+        to === area &&
+        resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, target!),
+    ),
   // The cutover proof must use the shipped translators, then Conversation's real live/page history and projection.
   // Only this named integration test may reach these five tail composition entry points.
   ({ edge, from, toPkg }) =>

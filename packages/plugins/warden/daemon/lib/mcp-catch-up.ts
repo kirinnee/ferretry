@@ -196,7 +196,7 @@ export class McpCatchUp {
       const rows = await this.ports.store.read();
       for (const [ferret, row] of Object.entries(rows)) {
         const [since, refusals, notBefore, ...servers] =
-          row[0] === 'v2' ? row.slice(1) : [row[0], '0', '0', ...row.slice(1)];
+          row[0] === 'v2' ? row.slice(1) : [row[0] ?? '0', '0', '0', ...row.slice(1)];
         if (this.#launchedEarly.has(ferret) || servers.length === 0) continue;
         this.#pending.set(ferret, {
           servers: new Set(servers),

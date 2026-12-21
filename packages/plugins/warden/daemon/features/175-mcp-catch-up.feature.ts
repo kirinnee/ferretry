@@ -6,10 +6,10 @@ import type { WardenContext, WardenBindings } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
 /** How often a waiting ferret is looked at for its quiet moment. */
-export const MCP_CATCH_UP_TICK_SECONDS = 10;
+const MCP_CATCH_UP_TICK_SECONDS = 10;
 
 /** Where what is waiting is kept, inside the Warden's state file. */
-export const MCP_CATCH_UP_REF = 'warden:mcp-catch-up';
+const MCP_CATCH_UP_REF = 'warden:mcp-catch-up';
 
 function register({
   host,

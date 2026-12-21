@@ -2,6 +2,7 @@ import { expect } from 'bun:test';
 import type { LaunchPart, LaunchSpec, MoveOptions } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
+import type { JobSpec } from '@ferretry/kernel/contract';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
 import { McpFerretsBehind, mcpOAuthSecretNames } from '@ferretry/plugin-mcp/contract';
@@ -87,13 +88,13 @@ proofScenario('limits-12', 'Older ferrets miss sign-in', () => {
           return ok((await ferrets.get(id))!);
         },
       });
-      let arm!: () => Promise<void>;
+      let arm!: JobSpec['run'];
       const built = daemon.build!({
         kernel: {
           ...fake.kernel,
           jobs: {
             ...fake.kernel.jobs,
-            add: job => {
+            add: (job: JobSpec) => {
               if (job.id === 'warden-arm') arm = job.run;
             },
           },
@@ -115,14 +116,14 @@ proofScenario('limits-12', 'Older ferrets miss sign-in', () => {
         hooks: { provider: () => undefined },
       } as unknown as DaemonContext<typeof manifest>);
       try {
-        await arm();
+        await arm(new AbortController().signal);
         signedIn = true;
         expect(manifest.data.subscribes).toContain(McpFerretsBehind);
         await built.subscribers!['mcp.ferrets-behind']!({
           server: 'linear',
           reason: 'signed-in',
           ferrets: [id],
-        } as never);
+        });
         await fake.clock.advance(10_000);
         await Bun.sleep(10);
         expect(moves).toHaveLength(0);
@@ -132,7 +133,8 @@ proofScenario('limits-12', 'Older ferrets miss sign-in', () => {
         expect(moves).toHaveLength(1);
         const server = parts.find(part => part.kind === 'mcp' && part.name === 'linear');
         expect(server?.kind).toBe('mcp');
-        const address = (server as { config: { url: string } }).config.url;
+        if (server?.kind !== 'mcp') throw new Error('the new launch has no MCP server');
+        const address = (server.config as { url: string }).url;
         expect((await fetch(address, { method: 'POST', body: '{}' })).status).toBe(200);
         expect(calls).toBe(1);
       } finally {
