@@ -31,8 +31,8 @@ describe('a terminal as a workspace tab', () => {
 
   test.each([
     ['a ferret typing into it', {}, 'idle', { inUse: { by: 'ferret', name: 'Kit' } }, 'working'],
-    ['a link being made', {}, 'connecting', {}, 'working'],
-    ['a link coming back', {}, 'reconnecting', {}, 'working'],
+    ['a link being made', {}, 'connecting', {}, 'idle'],
+    ['a link coming back', {}, 'reconnecting', {}, 'idle'],
     ['a link the daemon refused', {}, 'refused', {}, 'error'],
     ['a live link nobody is using', {}, 'live', {}, 'idle'],
   ] as const)('reads %s as %s', (_what, _x, link, patch, status) => {

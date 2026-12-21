@@ -13,15 +13,13 @@ const YOU = 'You';
 const A_FERRET = 'A ferret';
 
 /**
- * What a shell is doing, from facts the deck holds: a ferret or a job typing into it, or a link still being made, is `working`;
- * a link the daemon refused is an `error`; anything else is `idle`. A shell has no "needs you": nothing in its view asks the person.
+ * What a shell is doing, from facts the deck holds: a ferret or a job typing into it is `working`; a link the daemon refused is an
+ * `error`; anything else is `idle`. A shell has no "needs you": nothing in its view asks the person. A link that is only coming
+ * up or coming back is NOT a status: it flips every time a socket opens or closes, and a tab whose facts change then is
+ * registered again (a tab just closed would come back for a moment).
  */
 const terminalStatus = (terminal: TerminalView, link: TerminalLinkState): PanelInstance['status'] =>
-  link === 'refused'
-    ? 'error'
-    : terminal.inUse !== undefined || link === 'connecting' || link === 'reconnecting'
-      ? 'working'
-      : 'idle';
+  link === 'refused' ? 'error' : terminal.inUse !== undefined ? 'working' : 'idle';
 
 /** One shell as a tab. `ended` is the deck's own fact: a shell whose stream closed with the ended code (it left the listing, the deck kept its last view). */
 export function terminalInstance(

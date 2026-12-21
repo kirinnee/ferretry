@@ -276,7 +276,16 @@ describe('SessionTerminalDeck close ask', () => {
       );
       await settle();
       expect(store.list()).toEqual([
-        { key, panel: 'terminals.terminals', label: 'build', opener: 'Kit', state: 'running', inUse: true },
+        {
+          key,
+          panel: 'terminals.terminals',
+          label: 'build',
+          opener: 'Kit',
+          state: 'running',
+          inUse: true,
+          status: 'working',
+          glyph: 'terminal',
+        },
       ]);
       await page.unmount();
     });
