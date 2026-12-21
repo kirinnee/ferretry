@@ -236,7 +236,7 @@ describe('LaunchGate.parts', () => {
     const unpublished = gate(undefined);
     const codex = gate({ ...FACTS, kind: 'codex' as never, compactAt: 200_000 } as never);
     const small = gate({ ...FACTS, windows: { defaultModel: 'm', models: [{ id: 'm', context: 200_000 }] } });
-    const unknown = gate({ ...FACTS, windows: { defaultModel: 'm', models: [{ id: 'm' }] } });
+    const unknown = gate({ ...FACTS, windows: { defaultModel: 'm', models: [{ id: 'm' }] } } as never);
     for (const launch of [unpublished, codex, small, unknown]) await launch.decide(input());
 
     should(await unpublished.parts.parts(spec())).deepEqual([]);
