@@ -77,13 +77,13 @@ async function claimed() {
     body: { kind: 'feature', title: NEW_TASK.title, ask: NEW_TASK.ask },
     headers: as('ferret:lead'),
   });
-  expect(made.status).toBe(200);
+  expect(made.status === 200 ? 'ok' : made.body).toBe('ok');
   const id = made.json<{ task: { id: string } }>().task.id;
   const claim = await host.request('POST', `/v1/board/tasks/${id}`, {
     body: { action: 'claim' },
     headers: as('ferret:helper'),
   });
-  expect(claim.status).toBe(200);
+  expect(claim.status === 200 ? 'ok' : claim.body).toBe('ok');
   const task = async () =>
     (await host.request('GET', `/v1/board/tasks/${id}`, { headers: as('ferret:lead') })).json<{
       task: { laneId: string; work: { stage: string; doneSignalledAt?: string; triage?: { quick?: boolean } } };
@@ -93,7 +93,7 @@ async function claimed() {
       body: { kind: 'done', message },
       headers: as('ferret:helper'),
     });
-    expect(signalled.status).toBe(200);
+    expect(signalled.status === 200 ? 'ok' : signalled.body).toBe('ok');
     // The hook is an observe: Board hears it a tick later, never inside the signal's own answer.
     await new Promise(resolve => setTimeout(resolve, 50));
   };
