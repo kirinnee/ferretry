@@ -91,8 +91,8 @@ import { type PointerPage, performPointerAct, pointerActParam } from '../pages/p
 import type { PushNumberPage } from '../challenges/push-number-read.ts';
 import { BrowserCapture, type CaptureFrameEvent, withheldPageStatus } from './capture/index.ts';
 import { CastRearm } from './cast-rearm.ts';
+import { type IconBrowser, type IconLease, OneAtATime, fetchIcon, openIconLease } from './adapters/favicon-fetch.ts';
 import { readFaviconVia } from './adapters/favicon-read.ts';
-import { LookupRequests } from './adapters/lookup-requests.ts';
 import { FaviconCache, type FaviconReading } from './favicon.ts';
 import { browserPageId } from '../pages/page-id.ts';
 
@@ -358,22 +358,16 @@ function watch(page: Page, key: string): void {
   );
   page.on(
     'request',
-    guarded(request => {
-      if (!lookups.claims(page, request)) logOf(networks, key, () => newNetworkLog(page)).started(request);
-    }),
+    guarded(request => logOf(networks, key, () => newNetworkLog(page)).started(request)),
   );
   page.on(
     'response',
-    guarded(response => {
-      if (!lookups.claims(page, response.request()))
-        logOf(networks, key, () => newNetworkLog(page)).responded(response.request(), response);
-    }),
+    guarded(response => logOf(networks, key, () => newNetworkLog(page)).responded(response.request(), response)),
   );
   page.on(
     'response',
     guarded(response => {
       const request = response.request();
-      if (lookups.claims(page, request)) return;
       const answer = { type: request.resourceType(), status: response.status(), headers: response.headers() };
       if (isChallengedSubresource(answer))
         logOf(subresourceChallenges, key, () => new SubresourceChallenges()).observe(
@@ -402,12 +396,12 @@ function watch(page: Page, key: string): void {
   );
   page.on(
     'requestfinished',
-    guarded(request => {
-      if (lookups.claims(page, request)) return;
-      void logOf(networks, key, () => newNetworkLog(page))
-        .finished(request)
-        .catch(() => undefined);
-    }),
+    guarded(
+      request =>
+        void logOf(networks, key, () => newNetworkLog(page))
+          .finished(request)
+          .catch(() => undefined),
+    ),
   );
   page.on(
     'requestfailed',
@@ -634,8 +628,13 @@ async function pageSession(page: Page): Promise<CDPSession> {
 }
 
 const faviconCaches = new WeakMap<Page, FaviconCache>();
-/** The icon reader's own requests, kept out of every record of the page an agent can read (lookup-requests.ts). */
-const lookups = new LookupRequests();
+/** The worker makes one icon request at a time, whatever number of pages ask. */
+const iconTurns = new OneAtATime();
+/** A helper page in a throwaway context of the same Chrome (so its proxy applies), never listed as a page or tool. */
+async function openIconSession(): Promise<IconLease> {
+  if (!browser) throw new Error('the browser is not connected');
+  return await openIconLease(browser as unknown as IconBrowser, own => privateContexts.add(own as BrowserContext));
+}
 /** What is known of the page's icon right now (never waits for a look): none for a blank, internal or still-loading page. */
 function faviconOf(page: Page): FaviconReading {
   const address = page.url();
@@ -645,10 +644,11 @@ function faviconOf(page: Page): FaviconReading {
     cache = new FaviconCache(
       Date.now,
       async () =>
-        await readFaviconVia(await cdpOf(page), within, {
-          expect: url => lookups.expect(page, url),
-          done: () => lookups.done(page),
-        }),
+        await readFaviconVia(
+          await cdpOf(page),
+          within,
+          async target => await iconTurns.run(async () => await fetchIcon(openIconSession, within, target)),
+        ),
     );
     faviconCaches.set(page, cache);
   }

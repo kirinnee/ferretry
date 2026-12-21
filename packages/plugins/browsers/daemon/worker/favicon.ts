@@ -1,9 +1,10 @@
 /**
  * A PAGE'S TAB ICON, AS THE WORKER MAY HAND IT ON (unified tabs, part 2).
  *
- * The page's own icon (its `<link rel="icon">`, else `/favicon.ico`) is read from INSIDE the page's own session — the same
- * address rules, proxy and network as the page, cookies and referrer left off — in a DevTools isolated world, so the page's
- * scripts cannot reach the code that reads it. Whatever that code answers is still the PAGE's data, so it is never trusted:
+ * The page's own icon (its `<link rel="icon">`, else `/favicon.ico`) is NAMED by reading the page in a DevTools isolated world
+ * (its scripts cannot reach the code that reads it; the page is only read and makes no request), and FETCHED by Chrome in a
+ * throwaway context of its own (`adapters/favicon-fetch.ts`): no cookie, no referrer, the browser's own proxy, and nothing
+ * the page's network record or observers can see. Whatever comes back is still a stranger's data, so it is never trusted:
  * this file re-checks every byte. What leaves is a `data:image/...;base64,` URL or a reason there is none; nothing else.
  *
  * WHAT A HOSTILE SITE CAN PUT HERE, and no more: one small raster image of its choosing (PNG, ICO, JPEG or WebP, at most
@@ -135,42 +136,86 @@ export function checkFavicon(bytes: Uint8Array): { readonly mime: FaviconMime } 
   return refused;
 }
 
-/** What the page's probe answers, as the page wrote it: untrusted, so only its shape is believed after {@link readingOf}. */
-export type FaviconProbeAnswer = unknown;
-
-const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const WHY: readonly FaviconWhy[] = ['none', 'too-large', 'unsupported', 'unavailable'];
 
-/** The reading for what the probe answered; never throws, and never believes the page about size, type or shape. */
-export function readingOf(answer: FaviconProbeAnswer): FaviconReading {
-  if (typeof answer !== 'object' || answer === null) return { faviconWhy: 'unavailable' };
-  const fields = answer as Record<string, unknown>;
-  if (fields['ok'] !== true) {
-    const why = WHY.find(item => item === fields['why']);
-    return { faviconWhy: why ?? 'unavailable' };
-  }
-  const encoded = fields['b64'];
-  if (typeof encoded !== 'string') return { faviconWhy: 'unavailable' };
-  if (encoded.length > Math.ceil(FAVICON_MAX_BYTES / 3) * 4) return { faviconWhy: 'too-large' };
-  if (!BASE64.test(encoded)) return { faviconWhy: 'unsupported' };
-  const bytes = Uint8Array.from(Buffer.from(encoded, 'base64'));
+/** The reading for the bytes an icon request returned: a typed `data:` URL rebuilt from checked bytes, or why not. Never throws. */
+export function readingOfBytes(bytes: Uint8Array): FaviconReading {
   const checked = checkFavicon(bytes);
   return 'mime' in checked
     ? { favicon: `data:${checked.mime};base64,${Buffer.from(bytes).toString('base64')}` }
     : { faviconWhy: checked.why };
 }
 
+/** Where the page says its icon is (read from the page, so only its shape is believed): an `http(s):` or `data:` address of at most 2048 characters. */
+export interface IconTarget {
+  readonly href: string;
+  /** The page named it (a `link rel=icon`), as opposed to the implicit `/favicon.ico`, which must stay on the document's origin. */
+  readonly explicit: boolean;
+}
+
+const MAX_HREF_CHARS = 2048;
+
+/** The target the page's locate answer names, or `undefined` when it is not exactly one. */
+export function iconTargetOf(value: unknown): IconTarget | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const { href, explicit } = value as { href?: unknown; explicit?: unknown };
+  if (typeof href !== 'string' || href.length > MAX_HREF_CHARS || typeof explicit !== 'boolean') return undefined;
+  try {
+    const protocol = new URL(href).protocol;
+    return protocol === 'http:' || protocol === 'https:' || protocol === 'data:' ? { href, explicit } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const BASE64_DATA_ICON = /^data:[^,]*;base64,([A-Za-z0-9+/]*={0,2})$/iu;
+
+/** The reading for an icon the page wrote into its link as a `data:` address: no request at all, and the same byte checks. */
+export function dataIconReading(href: string): FaviconReading {
+  const match = BASE64_DATA_ICON.exec(href);
+  return match === null
+    ? { faviconWhy: 'unsupported' }
+    : readingOfBytes(Uint8Array.from(Buffer.from(match[1] ?? '', 'base64')));
+}
+
+/** The most requests one icon lookup may make: the address itself and four redirects. */
+export const FAVICON_MAX_REQUESTS = 5;
+
+const withoutFragment = (address: string): string => {
+  const parsed = new URL(address);
+  parsed.hash = '';
+  return parsed.href;
+};
+
+/**
+ * Whether the lookup may send request number `count` (1 is the first) to `address`. EVERY request is asked this before it
+ * leaves, the first included: it must be the address the page named (a redirect cannot start elsewhere), over `http(s)`, and
+ * within {@link FAVICON_MAX_REQUESTS}. An IMPLICIT `/favicon.ico` must also stay on the document's origin through every
+ * redirect: only the page's own explicit link may be served from elsewhere.
+ */
+export function iconRequestAllowed(target: IconTarget, address: string, count: number): boolean {
+  if (count < 1 || count > FAVICON_MAX_REQUESTS) return false;
+  try {
+    const url = new URL(address);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return false;
+    if (count === 1) return withoutFragment(address) === withoutFragment(target.href);
+    return target.explicit || url.origin === new URL(target.href).origin;
+  } catch {
+    return false;
+  }
+}
+
 const DATA_URL = /^data:(image\/(?:png|x-icon|jpeg|webp));base64,([A-Za-z0-9+/]+={0,2})$/;
 
 /**
- * A `data:` URL the worker reported, kept only if it is exactly one {@link readingOf} would have made: the bytes are
+ * A `data:` URL the worker reported, kept only if it is exactly one {@link readingOfBytes} would have made: the bytes are
  * decoded and checked again and the URL is rebuilt, so the daemon never passes on a string it did not check itself.
  */
 export function faviconUrlOf(value: unknown): string | undefined {
   if (typeof value !== 'string' || value.length > FAVICON_MAX_URL_CHARS) return undefined;
   const match = DATA_URL.exec(value);
   if (match === null) return undefined;
-  return readingOf({ ok: true, b64: match[2] }).favicon;
+  return readingOfBytes(Uint8Array.from(Buffer.from(match[2] ?? '', 'base64'))).favicon;
 }
 
 /** The reason the worker reported, when it is one of the four the viewer knows. */

@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'bun:test';
-import { FAVICON_LOCATE, FAVICON_PROBE } from '../../../daemon/worker/adapters/favicon-probe.ts';
+import { FAVICON_LOCATE } from '../../../daemon/worker/adapters/favicon-locate.ts';
 import {
   FAVICON_MAX_BYTES,
   FAVICON_MAX_EDGE,
+  FAVICON_MAX_REQUESTS,
   FAVICON_MAX_URL_CHARS,
   checkFavicon,
-  readingOf,
+  dataIconReading,
+  faviconUrlOf,
+  iconRequestAllowed,
+  iconTargetOf,
+  readingOfBytes,
 } from '../../../daemon/worker/favicon.ts';
 
 /** Hand-built headers: what the checker reads is the header, so a test needs the header and nothing else. */
@@ -234,43 +239,97 @@ describe('the other picture layouts', () => {
   });
 });
 
-describe('what the worker believes of the page’s answer', () => {
-  it('turns good bytes into a data: URL typed by the bytes, not by anything the page said', () => {
-    const reading = readingOf({ ok: true, b64: b64(png(16, 16)), mime: 'image/svg+xml', type: 'text/html' });
+describe('what the worker believes of the bytes an icon request returned', () => {
+  it('turns good bytes into a data: URL typed by the bytes, not by anything the server said', () => {
+    const reading = readingOfBytes(png(16, 16));
     expect(reading.favicon).toStartWith('data:image/png;base64,');
     expect((reading.favicon ?? '').length).toBeLessThanOrEqual(FAVICON_MAX_URL_CHARS);
     expect(reading.faviconWhy).toBeUndefined();
   });
 
-  it('gives a reason, never an icon, for every answer that is not exactly good bytes', () => {
-    expect(readingOf(undefined)).toEqual({ faviconWhy: 'unavailable' });
-    expect(readingOf('data:image/png;base64,AAAA')).toEqual({ faviconWhy: 'unavailable' });
-    expect(readingOf({ ok: false, why: 'none' })).toEqual({ faviconWhy: 'none' });
-    expect(readingOf({ ok: false, why: 'too-large' })).toEqual({ faviconWhy: 'too-large' });
-    expect(readingOf({ ok: false, why: '<script>' })).toEqual({ faviconWhy: 'unavailable' });
-    expect(readingOf({ ok: true })).toEqual({ faviconWhy: 'unavailable' });
-    expect(readingOf({ ok: true, b64: 42 })).toEqual({ faviconWhy: 'unavailable' });
-    expect(readingOf({ ok: true, b64: '"><script>alert(1)</script>' })).toEqual({ faviconWhy: 'unsupported' });
-    expect(readingOf({ ok: true, b64: 'A'.repeat(FAVICON_MAX_URL_CHARS) })).toEqual({ faviconWhy: 'too-large' });
-    expect(readingOf({ ok: true, b64: b64(new TextEncoder().encode('<svg/>')) })).toEqual({
+  it('gives a reason, never an icon, for every body that is not exactly good bytes', () => {
+    expect(readingOfBytes(new Uint8Array())).toEqual({ faviconWhy: 'unavailable' });
+    expect(readingOfBytes(new TextEncoder().encode('"><script>alert(1)</script>'))).toEqual({
       faviconWhy: 'unsupported',
     });
+    expect(readingOfBytes(new Uint8Array(FAVICON_MAX_BYTES + 1))).toEqual({ faviconWhy: 'too-large' });
+    expect(readingOfBytes(new TextEncoder().encode('<svg/>'))).toEqual({ faviconWhy: 'unsupported' });
+  });
+
+  it('re-checks a data: URL the worker reported, and rebuilds it from the bytes', () => {
+    const good = `data:image/png;base64,${b64(png(16, 16))}`;
+    expect(faviconUrlOf(good)).toBe(good);
+    expect(faviconUrlOf(`data:image/png;base64,${b64(new TextEncoder().encode('<svg/>'))}`)).toBeUndefined();
+    expect(faviconUrlOf('https://site.test/i.png')).toBeUndefined();
+    expect(faviconUrlOf(42)).toBeUndefined();
+    expect(faviconUrlOf(`data:image/png;base64,${'A'.repeat(FAVICON_MAX_URL_CHARS)}`)).toBeUndefined();
+  });
+
+  it('reads an icon the page wrote as a base64 data: address with the same checks, and no other data: address', () => {
+    expect(dataIconReading(`data:image/png;base64,${b64(png(16, 16))}`).favicon).toStartWith('data:image/png;base64,');
+    expect(dataIconReading(`data:text/html;base64,${b64(new TextEncoder().encode('<b>'))}`)).toEqual({
+      faviconWhy: 'unsupported',
+    });
+    expect(dataIconReading('data:image/svg+xml,%3Csvg/%3E')).toEqual({ faviconWhy: 'unsupported' });
   });
 });
 
-describe('the probe the worker runs inside the page', () => {
+describe('which address the page names, and which requests an icon lookup may send', () => {
+  const implicit = { href: 'https://site.test/favicon.ico', explicit: false };
+  const explicit = { href: 'https://site.test/a.png', explicit: true };
+
+  it('believes a locate answer only if it is exactly an http(s) or data address and a flag', () => {
+    expect(iconTargetOf({ href: 'https://site.test/a.png', explicit: true })).toEqual(explicit);
+    expect(iconTargetOf({ href: 'data:image/png;base64,AAAA', explicit: true })).toBeDefined();
+    for (const bad of [
+      undefined,
+      null,
+      'https://site.test/',
+      { why: 'none' },
+      { href: 42, explicit: true },
+      { href: 'https://site.test/', explicit: 'yes' },
+      { href: 'javascript:alert(1)', explicit: true },
+      { href: 'file:///etc/passwd', explicit: true },
+      { href: 'not an address', explicit: true },
+      { href: `https://site.test/${'a'.repeat(2100)}`, explicit: true },
+    ])
+      expect(iconTargetOf(bad)).toBeUndefined();
+  });
+
+  it('allows the first request only at the address the page named (a fragment aside), over http(s)', () => {
+    expect(iconRequestAllowed(explicit, 'https://site.test/a.png', 1)).toBe(true);
+    expect(iconRequestAllowed(explicit, 'https://site.test/a.png#frag', 1)).toBe(true);
+    expect(iconRequestAllowed(explicit, 'https://other.test/a.png', 1)).toBe(false);
+    expect(iconRequestAllowed(explicit, 'https://site.test/b.png', 1)).toBe(false);
+    expect(iconRequestAllowed(explicit, 'ftp://site.test/a.png', 1)).toBe(false);
+    expect(iconRequestAllowed(explicit, 'nonsense', 1)).toBe(false);
+  });
+
+  it('lets an explicit link redirect anywhere on http(s), and keeps an implicit /favicon.ico on the document’s origin through every hop', () => {
+    expect(iconRequestAllowed(explicit, 'https://cdn.other.test/a.png', 2)).toBe(true);
+    expect(iconRequestAllowed(explicit, 'data:image/png;base64,AAAA', 2)).toBe(false);
+    expect(iconRequestAllowed(implicit, 'https://site.test/icons/real.ico', 2)).toBe(true);
+    expect(iconRequestAllowed(implicit, 'https://cdn.site.test/real.ico', 2)).toBe(false);
+    expect(iconRequestAllowed(implicit, 'https://other.test/favicon.ico', 3)).toBe(false);
+    expect(iconRequestAllowed(implicit, 'http://site.test/favicon.ico', 2)).toBe(false);
+  });
+
+  it('allows at most a few requests in all, and none before the first', () => {
+    expect(iconRequestAllowed(explicit, 'https://site.test/a.png', 0)).toBe(false);
+    expect(iconRequestAllowed(explicit, 'https://site.test/a.png', FAVICON_MAX_REQUESTS)).toBe(true);
+    expect(iconRequestAllowed(explicit, 'https://site.test/a.png', FAVICON_MAX_REQUESTS + 1)).toBe(false);
+  });
+});
+
+describe('the expression the worker runs inside the page', () => {
   it('puts the implicit /favicon.ico on the document’s own address and an explicit link on the document’s base', () => {
     expect(FAVICON_LOCATE).toContain('link === null ? document.URL : document.baseURI');
-    expect(FAVICON_LOCATE).not.toContain('fetch(');
     expect(FAVICON_LOCATE).not.toContain('${');
   });
 
-  it('is one fixed expression: no cookies, no referrer, a clock, and a read capped at the byte limit', () => {
-    expect(FAVICON_PROBE).toContain("credentials: 'omit'");
-    expect(FAVICON_PROBE).toContain("referrerPolicy: 'no-referrer'");
-    expect(FAVICON_PROBE).toContain('AbortController');
-    expect(FAVICON_PROBE).toContain(`const cap = ${FAVICON_MAX_BYTES}`);
-    expect(FAVICON_PROBE).not.toContain('${');
+  it('only reads: it makes no request of any kind', () => {
+    for (const request of ['fetch(', 'XMLHttpRequest', 'new Image', 'sendBeacon', 'WebSocket', 'setTimeout', 'import('])
+      expect(FAVICON_LOCATE).not.toContain(request);
   });
 });
 
@@ -344,26 +403,26 @@ describe('the background look at a page’s icon', () => {
 
 describe('reading through DevTools', () => {
   const wait = async <T>(_ms: number, work: Promise<T>): Promise<T> => await work;
-  const port = (answers: Record<string, unknown>, calls: string[] = []) => ({
+  const port = (answers: Record<string, unknown>) => ({
     send: async (method: string, _params: Readonly<Record<string, unknown>>) => {
-      calls.push(method);
       const answer = answers[method];
       if (answer instanceof Error) throw answer;
       return answer;
     },
   });
-  const PNG16 = Buffer.from(
-    Uint8Array.from([
-      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 16, 0, 0, 0, 16, 8,
-      6, 0, 0, 0, 0, 0, 0, 0,
-    ]),
-  ).toString('base64');
+  const world = {
+    'Page.getFrameTree': { frameTree: { frame: { id: 'F' } } },
+    'Page.createIsolatedWorld': { executionContextId: 1 },
+  };
+  const never = async (): Promise<never> => {
+    throw new Error('no request may be made');
+  };
 
-  it('asks the main frame for an isolated world and runs the one fixed probe there', async () => {
+  it('asks the main frame for an isolated world, runs the one fixed locate expression there, and fetches nothing itself', async () => {
     const { readFaviconVia } = await import('../../../daemon/worker/adapters/favicon-read.ts');
     const calls: string[] = [];
     const sent: unknown[] = [];
-    const told: string[] = [];
+    const asked: unknown[] = [];
     const reading = await readFaviconVia(
       {
         send: async (method, params) => {
@@ -371,92 +430,59 @@ describe('reading through DevTools', () => {
           sent.push(params);
           if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'F1' } } };
           if (method === 'Page.createIsolatedWorld') return { executionContextId: 7 };
-          if ((params as { expression?: string }).expression === FAVICON_LOCATE)
-            return { result: { value: { href: 'https://site.test/favicon.ico' } } };
-          return { result: { value: { ok: true, b64: PNG16 } } };
+          return { result: { value: { href: 'https://site.test/favicon.ico', explicit: false } } };
         },
       },
       wait,
-      { expect: url => told.push(`expect ${url}`), done: () => told.push('done') },
+      async target => {
+        asked.push(target);
+        return { favicon: 'data:image/png;base64,AAAA' };
+      },
     );
-    expect(calls).toEqual(['Page.getFrameTree', 'Page.createIsolatedWorld', 'Runtime.evaluate', 'Runtime.evaluate']);
+    expect(calls).toEqual(['Page.getFrameTree', 'Page.createIsolatedWorld', 'Runtime.evaluate']);
     expect(sent[1]).toMatchObject({ frameId: 'F1', worldName: 'ferretry-favicon' });
     expect(sent[2]).toMatchObject({ contextId: 7, expression: FAVICON_LOCATE, returnByValue: true });
-    expect(sent[3]).toMatchObject({ contextId: 7, expression: FAVICON_PROBE, awaitPromise: true, returnByValue: true });
-    // The worker is told which address is about to be asked for, before the request, and when it is over.
-    expect(told).toEqual(['expect https://site.test/favicon.ico', 'done']);
-    expect(reading.favicon).toStartWith('data:image/png;base64,');
+    expect(sent[2]).not.toHaveProperty('awaitPromise');
+    expect(asked).toEqual([{ href: 'https://site.test/favicon.ico', explicit: false }]);
+    expect(reading).toEqual({ favicon: 'data:image/png;base64,AAAA' });
   });
 
   it('says "unavailable" when there is no frame or no world, and the page’s own reason when it names no icon', async () => {
     const { readFaviconVia } = await import('../../../daemon/worker/adapters/favicon-read.ts');
-    const told: string[] = [];
-    const watch = { expect: (url: string) => told.push(url), done: () => told.push('done') };
-    expect(await readFaviconVia(port({ 'Page.getFrameTree': {} }), wait, watch)).toEqual({ faviconWhy: 'unavailable' });
+    expect(await readFaviconVia(port({ 'Page.getFrameTree': {} }), wait, never)).toEqual({ faviconWhy: 'unavailable' });
     expect(
       await readFaviconVia(
-        port({ 'Page.getFrameTree': { frameTree: { frame: { id: 'F' } } }, 'Page.createIsolatedWorld': {} }),
+        port({ 'Page.getFrameTree': world['Page.getFrameTree'], 'Page.createIsolatedWorld': {} }),
         wait,
-        watch,
+        never,
       ),
     ).toEqual({ faviconWhy: 'unavailable' });
-    const world = {
-      'Page.getFrameTree': { frameTree: { frame: { id: 'F' } } },
-      'Page.createIsolatedWorld': { executionContextId: 1 },
-    };
     const locate = (value: unknown) => port({ ...world, 'Runtime.evaluate': { result: { value } } });
-    expect(await readFaviconVia(locate({ why: 'none' }), wait, watch)).toEqual({ faviconWhy: 'none' });
-    expect(await readFaviconVia(locate({ why: '<b>' }), wait, watch)).toEqual({ faviconWhy: 'unavailable' });
-    expect(await readFaviconVia(locate(undefined), wait, watch)).toEqual({ faviconWhy: 'unavailable' });
-    expect(await readFaviconVia(port({ ...world, 'Runtime.evaluate': { exceptionDetails: {} } }), wait, watch)).toEqual(
+    expect(await readFaviconVia(locate({ why: 'none' }), wait, never)).toEqual({ faviconWhy: 'none' });
+    expect(await readFaviconVia(locate({ why: '<b>' }), wait, never)).toEqual({ faviconWhy: 'unavailable' });
+    expect(await readFaviconVia(locate(undefined), wait, never)).toEqual({ faviconWhy: 'unavailable' });
+    expect(await readFaviconVia(locate({ href: 'javascript:alert(1)', explicit: true }), wait, never)).toEqual({
+      faviconWhy: 'unavailable',
+    });
+    expect(await readFaviconVia(port({ ...world, 'Runtime.evaluate': { exceptionDetails: {} } }), wait, never)).toEqual(
       {
         faviconWhy: 'unavailable',
       },
     );
-    // None of those asked the network for anything, so the worker was told of nothing.
-    expect(told).toEqual([]);
   });
 
-  it('tells the worker about the one request around it, even when the probe fails, and about none for a data: icon', async () => {
+  it('reads a data: icon itself, with no request at all', async () => {
     const { readFaviconVia } = await import('../../../daemon/worker/adapters/favicon-read.ts');
-    const told: string[] = [];
-    const watch = { expect: (url: string) => told.push(url), done: () => told.push('done') };
-    const world = {
-      'Page.getFrameTree': { frameTree: { frame: { id: 'F' } } },
-      'Page.createIsolatedWorld': { executionContextId: 1 },
-    };
-    const answers = (probe: unknown) => {
-      let call = 0;
-      return {
-        send: async (method: string) => {
-          if (method in world) return world[method as keyof typeof world];
-          call += 1;
-          if (call === 1) return { result: { value: { href: 'https://site.test/i.png' } } };
-          if (probe instanceof Error) throw probe;
-          return probe;
+    const found = await readFaviconVia(
+      port({
+        ...world,
+        'Runtime.evaluate': {
+          result: { value: { href: `data:image/png;base64,${b64(png(16, 16))}`, explicit: true } },
         },
-      };
-    };
-    expect(await readFaviconVia(answers({ result: { value: { ok: true, b64: '<script>' } } }), wait, watch)).toEqual({
-      faviconWhy: 'unsupported',
-    });
-    expect(told).toEqual(['https://site.test/i.png', 'done']);
-    told.length = 0;
-    await expect(readFaviconVia(answers(new Error('the page did not answer in time')), wait, watch)).rejects.toThrow();
-    expect(told).toEqual(['https://site.test/i.png', 'done']);
-    told.length = 0;
-    expect(
-      await readFaviconVia(
-        {
-          send: async (method: string) =>
-            method in world
-              ? world[method as keyof typeof world]
-              : { result: { value: { href: 'data:image/png;base64,AAAA' } } },
-        },
-        wait,
-        watch,
-      ),
-    ).toEqual({ faviconWhy: 'unavailable' });
-    expect(told).toEqual([]);
+      }),
+      wait,
+      never,
+    );
+    expect(found.favicon).toStartWith('data:image/png;base64,');
   });
 });
