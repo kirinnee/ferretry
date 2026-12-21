@@ -41,13 +41,21 @@ class World {
   };
   /** How many conversations the ferret's launch records name. */
   transcripts = 1;
+  /** What the launch history answers: each read of it takes the next entry (the last one repeats); `'unreadable'` is no answer. */
+  history: ('unreadable' | number)[] = [];
+  samples = 0;
   stored = new Map<string, FerretFold>();
   readonly store: FoldStore = {
     read: async ferret => this.stored.get(ferret),
     write: async (ferret, fold) => void this.stored.set(ferret, JSON.parse(JSON.stringify(fold)) as FerretFold),
   };
   readonly reads = new FoldReads({
-    logins: async () => ({ first: 'login-a', moves: [], transcripts: this.transcripts }),
+    logins: async () => {
+      const step = this.history[Math.min(this.samples, this.history.length - 1)];
+      this.samples += 1;
+      if (step === 'unreadable') return undefined;
+      return { first: 'login-a', moves: [], transcripts: step ?? this.transcripts };
+    },
     events: async (_ferret, options) => {
       if (options.checkpoint !== undefined && options.checkpoint !== this.conversation.checkpoint)
         return err({ code: 'log_cursor_stale', message: 'another transcript' });
@@ -193,6 +201,57 @@ describe('a fresh conversation in place after known spend', () => {
     const w = new World();
     await w.read();
     w.now += 2 * HOUR;
+
+    expect(await w.read()).toMatchObject({ status: 'read', calls: 2 });
+  });
+
+  test('an unreadable launch history is PARTIAL with a reason, never "one conversation", even when the transcript reads fine', async () => {
+    // Arrange: a cold read after a fresh relaunch, where the transcript is whole but Ferrets cannot answer for its history.
+    const w = new World();
+    w.startFresh();
+    w.history = ['unreadable'];
+
+    // Act
+    const answer = await w.read();
+    const cost = w.cost();
+
+    // Assert
+    expect(answer).toMatchObject({ status: 'partial', calls: 1 });
+    expect(answer && 'note' in answer ? answer.note : '').toContain('launch history could not be read');
+    expect(cost.coverage).toMatchObject({ read: 1, partial: 1 });
+    expect(cost.sessions[0]?.note).toContain('launch history could not be read');
+  });
+
+  test('a read that straddles a relaunch is taken again against the history as it stands after, never the old one', async () => {
+    // Arrange: the history said one conversation when the read began and two when it ended (a fresh relaunch landed meanwhile).
+    const w = new World();
+    w.startFresh();
+    w.history = [1, 2];
+
+    // Act
+    const answer = await w.read();
+
+    // Assert
+    expect(answer).toMatchObject({ status: 'partial', calls: 1 });
+    expect(answer && 'note' in answer ? answer.note : '').toContain(
+      'an earlier conversation of this ferret is not counted',
+    );
+  });
+
+  test('a history that keeps changing under the read is PARTIAL with that reason', async () => {
+    const w = new World();
+    w.startFresh();
+    w.history = [1, 2, 3, 4, 5];
+
+    const answer = await w.read();
+
+    expect(answer).toMatchObject({ status: 'partial' });
+    expect(answer && 'note' in answer ? answer.note : '').toContain('launches changed while it was being read');
+  });
+
+  test('a launch history that does not change is sampled and the read is whole, as before', async () => {
+    const w = new World();
+    w.history = [1];
 
     expect(await w.read()).toMatchObject({ status: 'read', calls: 2 });
   });

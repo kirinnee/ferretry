@@ -251,6 +251,27 @@ describe('withLaunch', () => {
     should(next.launches[0]?.at).equal('2026-12-20T10:00:00.001Z');
   });
 
+  it('should remember an earlier conversation across the bound: conversation A, B fresh, then 1 000 resumes still names two', () => {
+    let config: unknown = {};
+    const at = (n: number) => new Date(Date.UTC(2026, 11, 20, 10, 0, 0) + n * 1_000).toISOString();
+    config = withLaunch(config, { at: at(0), login: 'login-a', fresh: true });
+    config = withLaunch(config, { at: at(1), login: 'login-a', fresh: true });
+    for (let n = 2; n < 1_002; n += 1) config = withLaunch(config, { at: at(n), login: 'login-a', fresh: false });
+
+    should((config as { launches: unknown[] }).launches).have.length(1_000);
+    should(loginTimeline(config, 'login-a')?.transcripts).equal(2);
+  });
+
+  it('should not invent a second conversation when only resumes of ONE conversation are evicted', () => {
+    let config: unknown = {};
+    const at = (n: number) => new Date(Date.UTC(2026, 11, 20, 10, 0, 0) + n * 1_000).toISOString();
+    config = withLaunch(config, { at: at(0), login: 'login-a', fresh: true });
+    for (let n = 1; n < 1_500; n += 1) config = withLaunch(config, { at: at(n), login: 'login-a', fresh: false });
+
+    should((config as { launches: unknown[] }).launches).have.length(1_000);
+    should(loginTimeline(config, 'login-a')?.transcripts).equal(1);
+  });
+
   it('should leave a document that is not an object alone', () => {
     should(withLaunch('lots', { at: '2026-12-21T00:00:00.000Z', fresh: true })).equal('lots');
   });

@@ -220,6 +220,11 @@ export const SessionConfigSchema = z.object({
     .array(z.object({ at: InstantSchema, login: z.string().min(1).optional(), fresh: z.boolean() }))
     .max(1_000)
     .optional(),
+  /**
+   * How many launches that opened a new conversation were dropped off the front of `launches` (it keeps the newest 1 000):
+   * the evidence of earlier conversations does not leave with them. Absent until the list first overflows.
+   */
+  launchesOpenedBefore: z.number().int().positive().optional(),
   /** Target-only lineage back to the transfer decision that created this fresh session. */
   transferredFrom: SessionTransferEdgeSchema.optional(),
   /** Where the conversation came from, when a cross-harness move converted it. */

@@ -188,7 +188,7 @@ export function buildLiveCost(input: LiveCostInput): LiveCost {
       : `${String(notAsked)} more sessions in scope were not asked for (the daemon keeps the figures of at most ${String(input.askLimit ?? 0)}); their cost is not in these totals.`,
     coverage.partial === 0
       ? undefined
-      : `${String(coverage.partial)} of ${String(coverage.sessions)} sessions ${coverage.partial === 1 ? 'is' : 'are'} only partly read (a read paused or was cut short, is still going, or some requests had incomplete usage), so what these totals hold of ${coverage.partial === 1 ? 'it' : 'them'} is a floor: a figure marked * may be higher, and where no call was counted yet there is no figure rather than a zero.`,
+      : `${String(coverage.partial)} of ${String(coverage.sessions)} sessions ${coverage.partial === 1 ? 'is' : 'are'} only partly read (a read paused or was cut short, is still going, some requests had incomplete usage, the ferret opened another conversation that is not in its transcript, or its launch history could not be read), so what these totals hold of ${coverage.partial === 1 ? 'it' : 'them'} is a floor: a figure marked * may be higher, and where no call was counted yet there is no figure rather than a zero.`,
     truncated ? 'A session made more calls than the week of detail it keeps, so its week may be a floor.' : undefined,
   ]
     .filter(part => part !== undefined)

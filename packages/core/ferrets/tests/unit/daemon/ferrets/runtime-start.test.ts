@@ -80,6 +80,9 @@ function fixture(
   const harness = new FakeHarness('claude-code');
   const loginsAsked: string[] = [];
   const launches: { at: string; login?: string; fresh: boolean }[] = [];
+  /** What the registry said of each ferret at the moment its launch was recorded. */
+  const stateWhenRecorded: (string | undefined)[] = [];
+  const recording = { fail: false };
   const decided: { runtime?: string; login?: string; harness: string; model?: string }[] = [];
   let next = 0;
   const ports: FerretsPorts = {
@@ -111,7 +114,11 @@ function fixture(
     // Runtimes' `login` answer: a login switched off is refused (the budget is `start.decide`'s, above).
     loginStart: async login =>
       login === OFF ? { ok: false, sentence: `login ${OFF} is switched off (owner-off)` } : { ok: true },
-    launched: async (_ferret, launch) => void launches.push(launch),
+    launched: async (ferret, launch) => {
+      if (recording.fail) throw new Error('the session document cannot be written');
+      stateWhenRecorded.push(registry.get(ferret)?.state);
+      launches.push(launch);
+    },
     launchParts: () => [],
     sitrepSources: () => [],
     instructions: () => [],
@@ -136,6 +143,8 @@ function fixture(
   return {
     registry,
     launches,
+    stateWhenRecorded,
+    recording,
     ports,
     harness,
     loginsAsked,
@@ -464,6 +473,26 @@ describe('a start by runtime launches with the runtime’s login', () => {
 
     expect(resumed.ok).toBe(true);
     expect(f.registry.get(id)?.login).toBe('work');
+  });
+
+  test('records the launch BEFORE the working record is published, so a reader never sees a ferret working on a stale history', async () => {
+    const f = fixture(async () => ({ ok: true, harness: 'claude-code', login: 'old' }));
+
+    const id = startedId(await f.service.start({ folder: '/work', runtime: 'rt', by: 'owner' }, PERSON_ORIGIN));
+
+    expect(f.stateWhenRecorded).toEqual(['starting']);
+    expect(f.registry.get(id)?.state).toBe('working');
+  });
+
+  test('a launch whose record cannot be written is refused, never left working on a history that misses it', async () => {
+    const f = fixture(async () => ({ ok: true, harness: 'claude-code', login: 'old' }));
+    f.recording.fail = true;
+
+    const started = await f.service.start({ folder: '/work', runtime: 'rt', by: 'owner' }, PERSON_ORIGIN);
+
+    expect(started.ok).toBe(false);
+    expect(f.launches).toEqual([]);
+    expect(f.registry.list().every(record => record.state !== 'working')).toBe(true);
   });
 
   test('a resume of a ferret on an explicit runtime file moved to another login still follows the file', async () => {

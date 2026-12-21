@@ -181,10 +181,11 @@ export interface FerretFold {
   accountingDoubt: string | undefined;
   incompleteUsage: boolean;
   /**
-   * The ferret opened another conversation (its launch records name more than one), so this fold of its current transcript is
-   * only part of what the session spent: its figures are a floor. Set on every read from the launch records, never kept.
+   * Why the launch records do not make this fold whole: the ferret opened another conversation (they name more than one), or
+   * they could not be read, or they changed during the read. Its figures are then a floor. Set on every read from the launch
+   * records, never kept.
    */
-  earlierNotCounted: boolean;
+  launchesWhy: string | undefined;
   sawOwnedUsage: boolean;
   carriedCalls: number;
   hasUnnamedUsage: boolean;
@@ -237,7 +238,7 @@ export type FoldSnapshot = Pick<
   | 'offset'
   | 'size'
   | 'incompleteUsage'
-  | 'earlierNotCounted'
+  | 'launchesWhy'
   | 'totals'
   | 'windows'
   | 'windowsTruncated'
@@ -261,7 +262,7 @@ export const snapshotFold = (fold: FerretFold): FoldSnapshot =>
     offset: fold.offset,
     size: fold.size,
     incompleteUsage: hasIncompleteUsage(fold),
-    earlierNotCounted: fold.earlierNotCounted,
+    launchesWhy: fold.launchesWhy,
     totals: fold.totals,
     windows: fold.windows,
     windowsTruncated: fold.windowsTruncated,
@@ -285,7 +286,7 @@ export const emptyFold = (): FerretFold => ({
   ownerCreatedAt: undefined,
   accountingDoubt: undefined,
   incompleteUsage: false,
-  earlierNotCounted: false,
+  launchesWhy: undefined,
   sawOwnedUsage: false,
   carriedCalls: 0,
   hasUnnamedUsage: false,

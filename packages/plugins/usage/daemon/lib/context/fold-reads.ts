@@ -97,6 +97,12 @@ const paused = (
 /** Why a session is partial after the ferret opened another conversation: the one sentence every reader prints. */
 export const EARLIER_NOT_COUNTED =
   'Figures are a floor: an earlier conversation of this ferret is not counted (its transcript was replaced).';
+/** Why a session is partial when its launch history cannot be read: the transcript alone cannot say what else it spent. */
+export const LAUNCHES_UNREADABLE =
+  'Figures are a floor: this ferret’s launch history could not be read, so whether an earlier conversation is missing, and which sign-in each call ran on, is not known.';
+/** Why a session is partial when its launches kept changing while it was read: the transcript and the history may not agree. */
+export const LAUNCHES_CHANGED =
+  'Figures are a floor: the ferret’s launches changed while it was being read, so the transcript read and its launch history may not agree.';
 const capacityNote =
   'Reading paused: this fold reached its bounded memory share. Figures are a floor for the validated prefix.';
 
@@ -151,15 +157,42 @@ export class FoldReads {
     return await work;
   }
 
+  /**
+   * One read of a ferret, checked against its launch history on both sides: the history is sampled before and after, and a
+   * launch that landed meanwhile means the transcript and the history may disagree, so it is read once more against the
+   * history as it stands; if that one is overtaken too, the answer is partial and says so.
+   */
   async #read(
     ferret: FerretId,
     catalog: readonly AnalyticsPricingRate[],
     fresh: boolean,
     budget: Budget,
   ): Promise<MutableRead> {
+    const sample = async (): Promise<LoginTimeline | undefined> =>
+      await this.deps.logins?.(ferret).catch(() => undefined);
+    const same = (a: LoginTimeline | undefined, b: LoginTimeline | undefined): boolean =>
+      JSON.stringify(a) === JSON.stringify(b);
+    let timeline = await sample();
+    let read = await this.#readWith(ferret, catalog, fresh, budget, timeline);
+    if (read.status === 'unreadable') return read;
+    const after = await sample();
+    if (same(timeline, after)) return read;
+    timeline = after;
+    read = await this.#readWith(ferret, catalog, false, budget, timeline);
+    if (read.status === 'unreadable' || same(timeline, await sample())) return read;
+    read.fold.launchesWhy = LAUNCHES_CHANGED;
+    return { ...read, status: 'partial', note: LAUNCHES_CHANGED };
+  }
+
+  async #readWith(
+    ferret: FerretId,
+    catalog: readonly AnalyticsPricingRate[],
+    fresh: boolean,
+    budget: Budget,
+    timeline: LoginTimeline | undefined,
+  ): Promise<MutableRead> {
     if (fresh) this.forget(ferret);
     let fold = (fresh ? undefined : await this.deps.store.read(ferret)) ?? emptyFold();
-    const timeline = await this.deps.logins?.(ferret).catch(() => undefined);
     if (fold.offset > 0 && bookedWrongly(fold, timeline)) {
       // Its calls were booked to the wrong logins: read the transcript again from the start, with the history now known.
       this.deps.store.remove?.(ferret);
@@ -170,11 +203,19 @@ export class FoldReads {
     const exhausted = (): boolean => budget.bytes <= 0 || this.deps.nowMs() >= budget.deadline;
     let restarted = false;
     let progressed = false;
-    // Ferrets' launch records say whether the ferret ever opened another conversation: its current transcript then does not
-    // hold what it spent before, and that is said whatever this cache held (cold, rebuilt, or a fresh recompute).
-    const replaced = (timeline?.transcripts ?? 1) > 1;
+    // Ferrets' launch records say whether the ferret ever opened another conversation (its current transcript then does not
+    // hold what it spent before) and an unreadable history says nothing at all: either way the figures are a floor, whatever
+    // this cache held (cold, rebuilt, or a fresh recompute). A reader with no history to ask (`logins` unset) is not told so.
+    const launchesWhy =
+      this.deps.logins === undefined
+        ? undefined
+        : timeline === undefined
+          ? LAUNCHES_UNREADABLE
+          : (timeline.transcripts ?? 1) > 1
+            ? EARLIER_NOT_COUNTED
+            : undefined;
     for (;;) {
-      fold.earlierNotCounted = replaced;
+      fold.launchesWhy = launchesWhy;
       // Validate even paused/exhausted warm folds before serving any old figures.
       const probe = exhausted() || (backoff && !restarted) || fold.accountingOverflow;
       const page = await this.deps.events(ferret, {
@@ -248,15 +289,16 @@ export class FoldReads {
       if (read.end >= read.size)
         return {
           fold,
-          status: incompleteUsage || fold.earlierNotCounted ? 'partial' : 'read',
+          status: incompleteUsage || fold.launchesWhy !== undefined ? 'partial' : 'read',
           limited: false,
-          note: fold.earlierNotCounted
-            ? EARLIER_NOT_COUNTED
-            : incompleteUsage
-              ? 'Some requests have incomplete usage records. Figures are a floor for complete requests.'
-              : fold.carriedCalls === 0
-                ? undefined
-                : `${String(fold.carriedCalls)} earlier call${fold.carriedCalls === 1 ? '' : 's'} came with this conversation and ${fold.carriedCalls === 1 ? 'is' : 'are'} not counted as tokens or cost spent by this ferret.`,
+          note:
+            fold.launchesWhy !== undefined
+              ? fold.launchesWhy
+              : incompleteUsage
+                ? 'Some requests have incomplete usage records. Figures are a floor for complete requests.'
+                : fold.carriedCalls === 0
+                  ? undefined
+                  : `${String(fold.carriedCalls)} earlier call${fold.carriedCalls === 1 ? '' : 's'} came with this conversation and ${fold.carriedCalls === 1 ? 'is' : 'are'} not counted as tokens or cost spent by this ferret.`,
         };
       if (moved === 0) return paused(fold);
       await this.deps.yieldToLoop();

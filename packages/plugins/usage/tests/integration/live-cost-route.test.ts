@@ -158,4 +158,36 @@ describe('GET /v1/usage/cost over the real index', () => {
     });
     await h.stop();
   });
+
+  test('says a session is only partly read, with the reason, when its launch history cannot be read but its transcript can', async () => {
+    // Arrange: Ferrets cannot answer for the lead's launches (its session document will not read); the transcript is fine.
+    const ferrets = new FakeFerrets();
+    ferrets.add({ id: ferretId('lead'), state: 'working', login: 'work' });
+    ferrets.forgetTurnUsage(ferretId('lead'));
+    const h = await testHost({
+      plugins: [usage],
+      clock: fixedClock('2026-12-20T09:30:00.000Z'),
+      fakes: {
+        ferrets,
+        conversation: {
+          ...fakeConversation(),
+          events: async (_ferret: string, options?: { from?: number }) =>
+            ok(options?.from === undefined || options.from === 0 ? PAGE : { ...PAGE, from: options.from, events: [] }),
+        },
+        logins: fakeLogins([sampleLogin('work')]),
+        vault: new FakeVault(),
+      },
+    });
+
+    // Act
+    const cost = await settled(h);
+
+    // Assert
+    expect(cost.coverage).toMatchObject({ sessions: 1, read: 1, partial: 1 });
+    expect(cost.sessions[0]).toMatchObject({
+      status: 'partial',
+      note: expect.stringContaining('launch history could not be read'),
+    });
+    await h.stop();
+  });
 });

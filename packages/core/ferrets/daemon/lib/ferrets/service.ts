@@ -2155,7 +2155,6 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     extras: LaunchExtras = {},
   ): Promise<Result<FerretId, StartFailure>> {
     const { attached = [], carried, notInWardenTree, bound, fast, prepared, relocated } = extras;
-    const launchedAt = this.ports.now();
     const created = new Set<RunnerHandle>();
     let runner: Runner | undefined;
     let failure: StartFailure;
@@ -2187,16 +2186,6 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
       // A RESUME with no conversation to resume starts a new one just as a missing one does, and is said the same way: a
       // ferret that silently forgot everything (proof run 8, a converted Codex ferret) is the defect this names.
       if (kind === 'resume' && conversation === undefined) said.conversationUnknown = true;
-      // The one place every launch is recorded: a launch with no conversation to resume (or one the harness could not find)
-      // opened a NEW transcript.
-      if (result.ok)
-        await this.ports
-          .launched?.(record.id, {
-            at: launchedAt,
-            ...(record.login === undefined ? {} : { login: record.login }),
-            fresh: conversation === undefined || said.conversationNotFound !== undefined,
-          })
-          .catch(() => undefined);
       if (result.ok && said.conversationNotFound !== undefined)
         // A history that cannot be written never undoes a launch that started (this is inside the launch's cleanup).
         await this.ports
@@ -2385,6 +2374,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     const ready =
       prepared === undefined ? await this.prepareLaunch(record, prompt, conversation, decidedFast) : ok(prepared);
     if (!ready.ok) return ready;
+    // Taken before the harness exists, so no call of this launch can be older than its record.
+    const launchedAt = this.ports.now();
     const { harness, env, issued } = ready.value;
     let spec = ready.value.spec;
     if (prepared !== undefined) {
@@ -2459,6 +2450,21 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     // A new conversation in place of a missing one: the old conversation id and the transcript it pointed at are no
     // longer this ferret's, so neither is kept (a later resume would name the missing one again).
     const { harnessConversation: _missing, transcript: _gone, ...unbound } = record;
+    // THE ONE PLACE EVERY LAUNCH IS RECORDED, and BEFORE the working record is published: a reader that sees the ferret working
+    // sees a history that names this launch (its login, and whether it opened a NEW transcript: a launch with no conversation to
+    // resume, or one the harness could not find). A record that cannot be written refuses the launch (the caller's cleanup stops
+    // the pane) rather than leave a ferret working on a history that misses it.
+    const recorded = await this.ports
+      .launched?.(record.id, {
+        at: launchedAt,
+        ...(record.login === undefined ? {} : { login: record.login }),
+        fresh: conversation === undefined || said.conversationNotFound !== undefined,
+      })
+      .then(
+        () => undefined,
+        () => failed('failed', "the launch could not be recorded in the ferret's session document, so it was stopped"),
+      );
+    if (recorded !== undefined) return recorded;
     const working: FerretRecord = {
       ...(said.conversationNotFound === undefined ? record : unbound),
       state: 'working',

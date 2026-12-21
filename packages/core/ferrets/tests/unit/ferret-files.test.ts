@@ -104,6 +104,7 @@ describe('the per-ferret file definitions', () => {
         'move',
         'moves',
         'launches',
+        'launchesOpenedBefore',
         'transferredFrom',
         'conversion',
         'transcript',

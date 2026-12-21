@@ -181,7 +181,9 @@ export function liveRead(evidence: FerretIngestEvidence | undefined): FerretLive
  * document does not parse (PARTIAL, never "never launched").
  */
 export function loginTimeline(config: unknown, current: string | undefined): FerretLoginTimeline | undefined {
-  const parsed = SessionConfigSchema.pick({ launches: true, moves: true }).safeParse(config);
+  const parsed = SessionConfigSchema.pick({ launches: true, launchesOpenedBefore: true, moves: true }).safeParse(
+    config,
+  );
   if (!parsed.success) return undefined;
   const launches = parsed.data.launches ?? [];
   const head = launches[0];
@@ -195,8 +197,11 @@ export function loginTimeline(config: unknown, current: string | undefined): Fer
     login = launch.login;
     changes.push({ at: launch.at as Instant, login });
   }
-  const opened = launches.filter(launch => launch.fresh).length;
-  return { first, changes, transcripts: head.fresh ? opened : opened + 1 };
+  // Conversations opened by launches no longer kept count too; a first launch that is not the start of a conversation continues
+  // one the records do not name (an earlier one, or the one a dropped launch opened).
+  const before = parsed.data.launchesOpenedBefore ?? 0;
+  const opened = launches.filter(launch => launch.fresh).length + before;
+  return { first, changes, transcripts: head.fresh || before > 0 ? opened : opened + 1 };
 }
 
 /** The session config with one more launch recorded (the newest 1 000 are kept); a document that is not an object is left alone. */
@@ -205,7 +210,14 @@ export function withLaunch(
   launch: { readonly at: string; readonly login?: string; readonly fresh: boolean },
 ): unknown {
   if (typeof config !== 'object' || config === null || Array.isArray(config)) return config;
-  const prior = SessionConfigSchema.pick({ launches: true }).safeParse(config);
+  const prior = SessionConfigSchema.pick({ launches: true, launchesOpenedBefore: true }).safeParse(config);
   const kept = prior.success ? (prior.data.launches ?? []) : [];
-  return { ...config, launches: [...kept.slice(-999), launch] };
+  const dropped = kept.slice(0, Math.max(0, kept.length - 999));
+  const before =
+    (prior.success ? (prior.data.launchesOpenedBefore ?? 0) : 0) + dropped.filter(entry => entry.fresh).length;
+  return {
+    ...config,
+    launches: [...kept.slice(-999), launch],
+    ...(before === 0 ? {} : { launchesOpenedBefore: before }),
+  };
 }
