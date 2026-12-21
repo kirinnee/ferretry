@@ -72,7 +72,13 @@ export class SendPathQueueTransport implements QueueTransport {
       const sent = await this.typing.type(id, typedRequestOf(delivery));
       // Kept open and `untyped` by the send path (the box could not be proven empty): it types the message itself once
       // the screen reads clear, so what the pane proved is nothing yet, and the ledger — keyed by this id — moves it on.
-      return sent.waitReason === undefined ? { kind: 'landed' } : { kind: 'unproven' };
+      if (sent.waitReason !== undefined) return { kind: 'unproven' };
+      // A send that LEFT the composer into a busy pane with no queue showing it is still only `accepted` on the ledger:
+      // only a transcript can say where it went, so no bubble of the delivery is ticked until the ledger proves the ONE
+      // submission (`queued` by the pane, `delivered` by the transcript) — and a failure then fails every member.
+      const record = (await this.ledger.list(id)).find(entry => entry.sendId === delivery.sendId);
+      const left = (record?.path === 'native-inline' || record?.path === 'native-file') && record.fate === 'accepted';
+      return left ? { kind: 'unproven' } : { kind: 'landed' };
     } catch (error) {
       return refusalOf(error);
     }
