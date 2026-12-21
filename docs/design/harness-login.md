@@ -859,7 +859,7 @@ needs_you`) and nothing is tried — part C is what asks. It is marked only when
   checks. When the
   list changes the old Request is ended (`cleared`) and a new one lists the whole list; when nothing is left it ends (`resolved`, or
   `cleared` if one lapsed). **The first notice is silent; one push is asked for (`requestPush`) when an item has 10 minutes left**, once
-  per item and expiry minute (small countdown estimate jitter keeps the same identity). A positive decision delivers one generic push
+  per unresolved login on its Request (countdown estimate jitter keeps the same identity). A positive decision delivers one generic push
   through Agenda's durable buzz ledger and Access; tapping opens that Request. At the lapse the Warden takes over as today: a lapsed
   item is never asked about. On startup the refresher ends durable Requests with this exact problem key before raising the current list,
   so a renewal while the daemon was down leaves no stale Request and a different due login never inherits the old list.

@@ -8,7 +8,7 @@
  *   once it has lapsed (at the lapse the Warden takes over, as today: nothing is duplicated here).
  * - Several due together are ONE Request, listed in the refresher's order: agent logins, then tools, then MCP servers, and inside a
  *   group the soonest expiry first.
- * - The first notice is silent. It buzzes once, at {@link BUZZ_AT_MS} (10 minutes) left, once for each item and expiry.
+ * - The first notice is silent. It buzzes at {@link BUZZ_AT_MS} (10 minutes) left for each unresolved login.
  */
 
 export const ASK_AHEAD_MS = 30 * 60 * 1_000;
@@ -42,9 +42,8 @@ export interface AskPlan {
   readonly buzz: readonly AskItem[];
 }
 
-/** One reminder per login and expiry minute, matching the refresher cadence despite countdown probe jitter. */
-export const buzzKey = (item: Pick<AskItem, 'key' | 'expiresAt'>): string =>
-  `${item.key}@${String(Math.round(item.expiresAt / 60_000))}`;
+/** A login stays the same renewal while unresolved; countdown estimates never define its identity. */
+export const buzzKey = (item: Pick<AskItem, 'key'>): string => item.key;
 
 const byRank = (a: AskItem, b: AskItem): number =>
   ASK_GROUPS.indexOf(a.group) - ASK_GROUPS.indexOf(b.group) ||
@@ -58,7 +57,7 @@ export function planAsk(items: readonly AskItem[], now: number, buzzed: Readonly
   const first = asked[0];
   return {
     items: asked,
-    signature: asked.map(buzzKey).join('|'),
+    signature: asked.map(buzzKey).toSorted().join('|'),
     ...(first === undefined ? {} : { expiresAt: Math.min(...asked.map(item => item.expiresAt)) }),
     buzz: asked.filter(item => item.expiresAt - now <= BUZZ_AT_MS && !buzzed.has(buzzKey(item))),
   };

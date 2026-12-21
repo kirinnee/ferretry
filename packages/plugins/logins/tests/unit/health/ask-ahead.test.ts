@@ -73,15 +73,15 @@ describe('planAsk (pure)', () => {
     should(plan.expiresAt).equal(NOW + 3 * MIN);
   });
 
-  it('the first notice is silent; each item buzzes once, at 10 minutes, for its expiry', () => {
+  it('the first notice is silent; an unresolved login buzzes once at 10 minutes despite a changed estimate', () => {
     const a = agent('a', BUZZ_AT_MS + MIN);
     should(planAsk([a], NOW).buzz).eql([]);
     const inside = agent('a', BUZZ_AT_MS);
     should(planAsk([inside], NOW).buzz).eql([inside]);
     should(planAsk([inside], NOW, new Set([buzzKey(inside)])).buzz).eql([]);
-    // a new sign-in is a new expiry, so it buzzes again
+    // A renewed sign-in leaves the window; estimate drift inside it keeps the existing reminder identity.
     should(planAsk([{ ...inside, expiresAt: inside.expiresAt + 8 * 60 * MIN }], NOW).buzz).eql([]);
-    should(planAsk([{ ...inside, expiresAt: NOW + 9 * MIN }], NOW, new Set([buzzKey(inside)])).buzz).have.length(1);
+    should(planAsk([{ ...inside, expiresAt: NOW + 9 * MIN }], NOW, new Set([buzzKey(inside)])).buzz).eql([]);
   });
 
   it('the same list is the same signature, a changed list is not', () => {
