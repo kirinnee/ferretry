@@ -104,8 +104,6 @@ export interface AutoReadInput {
   readonly question: QuestionLike | null | undefined;
   /** The daemon's own send ledger for this session (not the browser's outbox): where `acceptedAt` comes from. */
   readonly sends: readonly SendAcceptance[];
-  /** A tap or a key stops the reading (the default). Off for a call whose chat is not on screen. */
-  readonly tapStops?: boolean;
   /** Read replies whatever the device's Auto-read switch says (voice mode: hands-free has no other way to hear them). */
   readonly forced?: boolean;
   /**
@@ -455,8 +453,9 @@ export function useAutoRead(input: AutoReadInput): AutoReadHandle {
     evaluate();
   }, [visible, controller, evaluate]);
 
-  // A tap or a key stops a reading this hook started.
-  const tapStops = input.tapStops !== false;
+  // A tap or a key stops a reading this hook started. Never during a call: there only the person's voice or a Stop button
+  // interrupts, so moving through the app cannot cut what is being said.
+  const tapStops = input.forced !== true;
   useEffect(() => {
     if (!reading || !tapStops) return;
     const interrupt = (): void => stop();

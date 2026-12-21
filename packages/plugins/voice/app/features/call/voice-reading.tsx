@@ -15,8 +15,6 @@ export function useVoiceReading(
   voiceMode: VoiceModeStore,
   subject: string,
   { rows, turn, needsInput, sends }: ConversationAboveComposerProps,
-  /** The chat is not on screen: a tap or a key is the person using another page, not asking for quiet. */
-  away = false,
 ): AutoReadHandle {
   const voiceModeOn = useVoiceMode(voiceMode, subject).active;
   // Voice mode speaks each `<voice>` line as the ferret finishes it; the reading at the end of the turn skips what was said.
@@ -43,6 +41,5 @@ export function useVoiceReading(
     turnStateAt: turn.at,
     question: needsInputOf(needsInput),
     sends,
-    ...(away ? { tapStops: false } : {}),
   });
 }

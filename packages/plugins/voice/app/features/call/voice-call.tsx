@@ -29,11 +29,10 @@ interface CallReaderProps {
   readonly board: CallBoard;
   readonly ferretId: string;
   readonly chat: ConversationAboveComposerProps;
-  readonly away: boolean;
 }
 
-function CallReader({ board, ferretId, chat, away }: CallReaderProps) {
-  const handle = useVoiceReading(board.voiceMode, ferretId, chat, away);
+function CallReader({ board, ferretId, chat }: CallReaderProps) {
+  const handle = useVoiceReading(board.voiceMode, ferretId, chat);
   const { reading, stop } = handle;
   useEffect(() => board.setReading(ferretId, { stop: reading ? stop : null }), [board, ferretId, reading, stop]);
   return null;
@@ -91,9 +90,7 @@ export function VoiceCall({ board, call, session }: VoiceCallProps) {
         />,
         node,
       )}
-      {chat === undefined ? null : (
-        <CallReader away={view === undefined} board={board} chat={chat} ferretId={ferretId} />
-      )}
+      {chat === undefined ? null : <CallReader board={board} chat={chat} ferretId={ferretId} />}
       {view === undefined ? <CallBar board={board} call={call} /> : null}
     </>
   );

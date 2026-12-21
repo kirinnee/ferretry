@@ -140,6 +140,7 @@ const rig = () => {
     board,
     store: board.voiceMode,
     synth,
+    reader,
     sent,
     closes,
     followed,
@@ -149,6 +150,15 @@ const rig = () => {
     listeners: () => listeners,
     client,
     chat: (rows: readonly ConversationRowEntry[]) => interact(() => push?.(chat(rows))),
+    /** The ferret ends its turn on a question: read aloud by the end-of-turn reading. */
+    ask: () =>
+      interact(() =>
+        push?.({
+          ...chat(history),
+          turn: { state: 'needs-input', at: new Date(AT + 2_000).toISOString(), live: true },
+          needsInput: { question: { questions: [{ question: 'Which one?', options: [{ label: 'Alpha' }] }] } },
+        }),
+      ),
     pcm: () => interact(() => onUnit?.(micUnit(900))),
     uplinks: () => sent.filter(frame => typeof frame !== 'string').length,
     lastControl: () => sentUnit(sent.at(-1) as Uint8Array, PANEL_CLASS).control,
@@ -211,6 +221,20 @@ describe('a voice call goes on when the person opens another page', () => {
     expect(q('[data-speaker-mark="locked"]')).not.toBeNull();
     expect(r.opened()).toBe(1);
     expect(r.closes).toEqual([]);
+  });
+
+  test('a tap or a key that navigates never stops a question being read, on the call’s own chat too', async () => {
+    const r = await onCall();
+    await r.ask();
+    await interact(() => new Promise(resolve => setTimeout(resolve, 700)));
+    expect(r.reader.getState().status).toBe('reading');
+    // The capture handlers run while this chat is still the page on screen: the press that leaves it.
+    await interact(() => document.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+    await interact(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
+    expect(r.reader.getState().status).toBe('reading');
+    await mounted?.render(r.app(B));
+    await settle();
+    expect(r.reader.getState().status).toBe('reading');
   });
 
   test('on a page with no chat the call bar mutes and ends it', async () => {
