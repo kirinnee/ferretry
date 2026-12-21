@@ -297,6 +297,86 @@ describe('branchPulls: whether a PR is a draft, and every page of its CI', () =>
     expect((await pull(asking(() => ({ status: 404, body: {} }))))?.ci).toBeUndefined();
   });
 
+  /** A first page that passes, linking page two as `link` spells it; page two FAILS and is only read when the link is followed. */
+  function linking(link: string) {
+    const seen: string[] = [];
+    const w = asking(({ query }) => {
+      seen.push(query.get('page') ?? '1');
+      return query.get('page') === '2'
+        ? { status: 200, body: { check_runs: [failing] } }
+        : { status: 200, body: { check_runs: [passing] }, headers: { link } };
+    });
+    return { w, seen };
+  }
+  const PAGE2 = `https://api.github.com${CHECKS(SHA('1'))}&page=2`;
+
+  test('follows a next link however RFC 8288 spells it: a failing page two is never hidden behind a passing page one', async () => {
+    for (const link of [
+      `<${PAGE2}>; rel = "next"`,
+      `<${PAGE2}> ; rel =next`,
+      `<${PAGE2}>; rel=next`,
+      `<${PAGE2}>;rel="next"`,
+      `<${PAGE2}>; rel="prev next"`,
+      `<${PAGE2}>; rel="last  NEXT"`,
+      `<${PAGE2}>; title="a, b"; rel="next"`,
+      `<${PAGE2}>; rel="next"; rel="prev"`,
+      `<https://api.github.com/x?page=1>; rel="prev", <${PAGE2}>; REL = "next"`,
+    ]) {
+      const { w, seen } = linking(link);
+      expect({ link, ci: (await pull(w))?.ci }).toEqual({ link, ci: 'failing' });
+      expect(seen).toEqual(['1', '2']);
+    }
+  });
+
+  test('a Link header it cannot fully parse, or a next link it cannot follow, leaves the word out: page two is not guessed', async () => {
+    for (const link of [
+      `<${PAGE2}>; rel = "next`,
+      `<${PAGE2}>; rel="next" junk`,
+      `<${PAGE2}>; rel="next", nonsense`,
+      `<${PAGE2}; rel="next"`,
+      `<${PAGE2}>; ; rel="next"`,
+      `<${PAGE2}>; rel=`,
+      `<${PAGE2}>; rel="next"; =x`,
+      `<${PAGE2}>; rel="next", <${PAGE2}>; rel="next"`,
+      `</relative?page=2>; rel="next"`,
+      `<http://api.github.com/x?page=2>; rel="next"`,
+    ]) {
+      const { w } = linking(link);
+      expect({ link, ci: (await pull(w))?.ci }).toEqual({ link, ci: undefined });
+    }
+  });
+
+  test('a Link header on the branch’s own PR list that it cannot parse is not a complete list: the branch is unknown', async () => {
+    const w = world();
+    w.github.on('GET', '/repos/octo/demo/pulls', () => ({
+      status: 200,
+      body: [],
+      headers: { link: '<https://api.github.com/repos/octo/demo/pulls?page=2>; rel = "next' },
+    }));
+    const [result] = await readBranchPulls(w.client, SCOPE, ['b']);
+    expect(result?.outcome).toBe('unknown');
+  });
+
+  test('follows the next page of the branch’s own PR list spelled with spaces around the relation', async () => {
+    const w = world();
+    const first = '/repos/octo/demo/pulls';
+    w.github.on('GET', first, ({ query }) =>
+      query.get('page') === '2'
+        ? { status: 200, body: [pr(2, 'b')] }
+        : {
+            status: 200,
+            body: [],
+            headers: {
+              link: '<https://api.github.com/repos/octo/demo/pulls?state=all&head=octo:b&page=2>; rel = "next"',
+            },
+          },
+    );
+    w.github.set(`/repos/octo/demo/commits/${SHA('2')}/check-runs?per_page=100`, { check_runs: [passing] });
+    w.github.set(`/repos/octo/demo/actions/runs?head_sha=${SHA('2')}&per_page=50`, { workflow_runs: [] });
+    const [result] = await readBranchPulls(w.client, SCOPE, ['b']);
+    expect(result?.outcome).toBe('pull');
+  });
+
   test('follows the next page of the workflow runs too', async () => {
     const w = world();
     w.github.set(listPath('b'), [pr(1, 'b')]);

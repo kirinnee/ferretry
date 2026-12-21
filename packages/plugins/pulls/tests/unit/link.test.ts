@@ -1,0 +1,95 @@
+import { describe, expect, test } from 'bun:test';
+import { nextPage, nextPagePath } from '../../daemon/adapters/github/link.ts';
+
+const P2 = 'https://api.github.com/repos/o/r/items?page=2';
+const NEXT = { kind: 'next', path: '/repos/o/r/items?page=2' } as const;
+const BAD = { kind: 'bad' } as const;
+const NONE = { kind: 'none' } as const;
+
+describe('nextPage: a Link header read per RFC 8288', () => {
+  test('finds the next link however the relation is spelled', () => {
+    for (const link of [
+      `<${P2}>; rel="next"`,
+      `<${P2}>; rel=next`,
+      `<${P2}>; rel = "next"`,
+      `<${P2}>; rel =next`,
+      `<${P2}>;rel="next"`,
+      `<${P2}> ;\trel\t=\t"next"`,
+      `<${P2}>; REL="NEXT"`,
+      `<${P2}>; rel="prev next"`,
+      `<${P2}>; rel="last   next"`,
+      `<${P2}>; title="x, y"; rel="next"`,
+      `<${P2}>; title="a \\"quoted\\" word"; rel="next"`,
+      `<${P2}>; hreflang; rel="next"`,
+      `<${P2}>; rel="next"; rel="prev"`,
+      `<https://api.github.com/x?page=1>; rel="prev", <${P2}>; rel="next", <https://api.github.com/x?page=9>; rel="last"`,
+      `, <${P2}>; rel="next",,`,
+    ])
+      expect({ link, page: nextPage(link) }).toEqual({ link, page: NEXT });
+  });
+
+  test('a comma inside the target does not split the link', () => {
+    expect(nextPage('<https://api.github.com/x,y?page=2>; rel="next"')).toEqual({ kind: 'next', path: '/x,y?page=2' });
+  });
+
+  test('says none for no header, an empty one, or links with no next relation', () => {
+    for (const link of [
+      undefined,
+      '',
+      '   ',
+      ',',
+      `<${P2}>; rel="prev"`,
+      `<${P2}>; rel="nextish"`,
+      `<${P2}>; rel=""`,
+      `<${P2}>; rel`,
+      `<${P2}>; title="next"`,
+      `<${P2}>; rel="prev"; rel="next"`,
+      `<${P2}>`,
+    ])
+      expect({ link, page: nextPage(link) }).toEqual({ link, page: NONE });
+  });
+
+  test('is bad for a header it cannot fully parse, whatever else it says', () => {
+    for (const link of [
+      'garbage',
+      `${P2}; rel="next"`,
+      `<${P2}; rel="next"`,
+      `<${P2}> rel="next"`,
+      `<${P2}>; rel="next`,
+      `<${P2}>; rel="next\\`,
+      `<${P2}>; rel=`,
+      `<${P2}>; rel = `,
+      `<${P2}>; ; rel="next"`,
+      `<${P2}>; =next`,
+      `<${P2}>; rel="next" junk`,
+      `<${P2}>; rel="next", nonsense`,
+      `<${P2}>; rel="prev", <${P2}`,
+      `<${P2}>; rel="next",<`,
+      `<${P2}>; title=(x); rel="next"`,
+    ])
+      expect({ link, page: nextPage(link) }).toEqual({ link, page: BAD });
+  });
+
+  test('is bad for two next links, and for a next link it cannot follow', () => {
+    expect(nextPage(`<${P2}>; rel="next", <${P2}&x=1>; rel="next"`)).toEqual(BAD);
+    for (const target of [
+      '/relative?page=2',
+      'https://evil.example/x?page=2',
+      'http://api.github.com/x?page=2',
+      'https://user:pw@api.github.com/x',
+      'https://api.github.com:8443/x',
+      'not a url',
+      '',
+    ])
+      expect({ target, page: nextPage(`<${target}>; rel="next"`) }).toEqual({ target, page: BAD });
+    // The same targets under another relation are not followed and not feared
+    expect(nextPage('</relative?page=2>; rel="prev"')).toEqual(NONE);
+  });
+
+  test('nextPagePath is the path to follow, or nothing', () => {
+    expect(nextPagePath(`<${P2}>; rel = "next"`)).toBe('/repos/o/r/items?page=2');
+    expect(nextPagePath(`<${P2}>; rel="prev"`)).toBeUndefined();
+    expect(nextPagePath('garbage')).toBeUndefined();
+    expect(nextPagePath(undefined)).toBeUndefined();
+  });
+});

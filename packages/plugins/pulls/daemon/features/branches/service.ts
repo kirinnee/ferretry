@@ -12,7 +12,7 @@ import {
 } from '../../../contract/index.ts';
 import { z } from 'zod';
 import type { GithubClient, ReadAnswer, ReadFailure } from '../../adapters/github/client.ts';
-import { nextPage, nextPagePath } from '../../adapters/github/link.ts';
+import { nextPage } from '../../adapters/github/link.ts';
 import { foldCi, type CiSignal } from '../watch/ci-fold.ts';
 import { CheckRunsSchema, WorkflowRunsSchema } from '../watch/github-shapes.ts';
 
@@ -123,7 +123,10 @@ async function readBranch(github: Reader, scope: BranchScope, branch: string): P
     if (!list.ok) return unknown(branch, list.error.code);
     if (!Array.isArray(list.value.body)) return unknown(branch, PULLS_CODES.github);
     entries.push(...(list.value.body as unknown[]));
-    path = nextPagePath(list.value.link);
+    // A link it cannot parse or follow is not "no more pages": the list is not provably whole.
+    const next = nextPage(list.value.link);
+    if (next.kind === 'bad') return unknown(branch, PULLS_CODES.github);
+    path = next.kind === 'next' ? next.path : undefined;
   }
   if (entries.length === 0) return { branch, outcome: 'none' };
   // An entry that cannot be read could be the newest: nothing is certified over it.
