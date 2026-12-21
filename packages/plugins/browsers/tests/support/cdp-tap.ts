@@ -8,6 +8,8 @@ export async function cdpTap(port: number) {
   const delays = new Set<ReturnType<typeof setTimeout>>();
   const state: {
     delayNativeMs?: number;
+    /** A slow machine, reproduced: every screencast frame is delivered this many ms late AND says it was rendered that many ms later (a late composite, not only a late delivery). */
+    lateRenderMs?: number;
     shots: number;
     onShot?: (stage: 'before' | 'after', index: number) => Promise<void>;
   } = { shots: 0 };
@@ -31,7 +33,22 @@ export async function cdpTap(port: number) {
         };
         socket.data.upstream.onmessage = event => {
           const text = String(event.data);
-          const response = JSON.parse(text) as { id?: number; method?: string };
+          const response = JSON.parse(text) as {
+            id?: number;
+            method?: string;
+            params?: { metadata?: { timestamp?: number } };
+          };
+          if (response.method === 'Page.screencastFrame' && state.lateRenderMs) {
+            const metadata = response.params?.metadata;
+            if (metadata && typeof metadata.timestamp === 'number') metadata.timestamp += state.lateRenderMs / 1000;
+            const late = JSON.stringify(response);
+            const timer = setTimeout(() => {
+              delays.delete(timer);
+              socket.send(late);
+            }, state.lateRenderMs);
+            delays.add(timer);
+            return;
+          }
           if (response.method === 'Page.screencastFrame' && state.delayNativeMs) {
             const timer = setTimeout(() => {
               delays.delete(timer);

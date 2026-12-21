@@ -876,6 +876,57 @@ describe('a screen that watches the page sharply', () => {
       }
     }, 30_000);
   }
+
+  /** Waits until neither a shot nor a frame has happened for `quietMs`, or fails at `deadlineMs`: a page that never goes quiet is the failure, not a slow machine. */
+  async function quiet(seen: { arrivals: unknown[] }, quietMs: number, deadlineMs: number): Promise<void> {
+    const until = performance.now() + deadlineMs;
+    let last = `${String(wire.state.shots)}/${String(seen.arrivals.length)}`;
+    let since = performance.now();
+    while (performance.now() < until) {
+      await Bun.sleep(50);
+      const now = `${String(wire.state.shots)}/${String(seen.arrivals.length)}`;
+      if (now !== last) {
+        last = now;
+        since = performance.now();
+      } else if (performance.now() - since >= quietMs) return;
+    }
+    throw new Error(
+      `the page was still taking shots or sending frames ${String(deadlineMs)} ms in (shots/frames ${last})`,
+    );
+  }
+  // A slow machine composites a screenshot's redraw LATE: its render time falls after the shot (and its guard) ended. An idle page
+  // must still become silent, at any scale, whatever the lateness; nothing here is a fixed sleep for the page to "settle".
+  for (const late of [40, 150, 400]) {
+    for (const [path, scale, what] of [
+      ['/secret', 1, 'guarded'],
+      ['/secret', 2, 'guarded'],
+      ['/empty-secret', 1, 'guarded empty'],
+      ['/moving', 2, 'ordinary'],
+    ] as const) {
+      it(`an idle ${what} page at ${String(scale)}x whose screenshot redraws are rendered ${String(late)} ms late goes quiet and stays quiet`, async () => {
+        await open(path);
+        const seen = timed();
+        wire.state.lateRenderMs = late;
+        await client.startScreencast(pageId, { ...PHONE, scale }, seen.listener);
+        try {
+          await seen.base.next(each => scaleOf(each) === scale, 'first picture', 0);
+          await quiet(seen, 1_500 + late * 2, 12_000);
+          const frames = seen.arrivals.length,
+            shots = wire.state.shots;
+          await Bun.sleep(3_000);
+          expect({ frames: seen.arrivals.length - frames, shots: wire.state.shots - shots }).toEqual({
+            frames: 0,
+            shots: 0,
+          });
+        } finally {
+          wire.state.lateRenderMs = undefined;
+          await client.stopScreencast(pageId, seen.listener);
+          await client.closePage(pageId);
+          pageId = '';
+        }
+      }, 40_000);
+    }
+  }
   for (const scale of [1, 2]) {
     it(`typing that moves or reveals a password field at ${String(scale)}x advances and masks EVERY frame`, async () => {
       await open('/moving-secret');
