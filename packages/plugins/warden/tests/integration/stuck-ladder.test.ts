@@ -101,6 +101,7 @@ function world(
   // The launch-bound harness ignores Escape, but its queued confirmation still decides whether a key may be pressed.
   Object.assign(ferrets, {
     harness: async (ferret: string) => ({
+      observe: async () => ({ ok: true, value: { alive: true, dead: false, activeWork: true, promptReady: false } }),
       form: {
         keyOnly: async (key: string, only: { launch: string; confirm: () => Promise<boolean> }) => {
           asked.push({ key, launch: only.launch });
