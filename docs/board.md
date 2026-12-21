@@ -2070,7 +2070,7 @@ The planning tick PLANS, and a tick (never a preview) ACTS on its plan **only wh
 - **The ORPHAN SWEEP** is the backstop for "no scheduler-launched ferret lives unless an intent or an assignee names it": it lists the board's own `work:` start
   reservations (`reservationsWith`) AND the helpers it recorded itself in the commit that assigned them (`work.helpers`, kept while the ferret lives, so a reservation Ferrets has swept
   after 7 days loses nobody), and politely stops a live one that no open intent names (its start key, or the carrier or holder it concerns) and no task holds, at most 8 a pass,
-  with ownership read again right before each stop. It only ever sees keys and ferrets the scheduler launched, so it can stop nothing a person started. It runs whether dispatch is
+  with ownership read again right before each stop. A launch is recorded in `work.helpers` in the step that made it (before the commit), so a crash between the launch and the commit still names the ferret beyond the 7 days. A stop of a failed task's holder compares the holder again right before it, and a unit carrier is released only while dispatch is on, read after the last await (a held release keeps the intent open). It only ever sees keys and ferrets the scheduler launched, so it can stop nothing a person started. It runs whether dispatch is
   on or off.
 - **What becomes of a task's holder is ONE pure decision** (`holderAction`, `daemon/lib/work/holder-action.ts`), for a start AND for a unit's next step: keep,
   replace, or hand to the lead. Its inputs are the holder (none, live — a lead or not —, ended) and `work.launches` (how many helpers the scheduler launched
@@ -2089,11 +2089,11 @@ The planning tick PLANS, and a tick (never a preview) ACTS on its plan **only wh
 - **A helper is always started with its topic's lead as `parent`** (the lead of the topic its TOP task carries), `by: 'board'`, in the task's project folder, under
   the machine's default runtime, with a brief built from the task (`start-scheduled.ts`). The task is assigned to it and it takes its focus. A task with no lead
   or no folder is refused (a fact, above), never started.
-- **A parent task goes to its lead.** A lead that is not running is RESUMED (an agent's resume, paced after every try, so a lead that dies again is not resumed twice in a tick)
+- **A parent task goes to its lead.** A lead that is not running is RESUMED (an agent's resume, **write-ahead paced**: the try is counted and the next one delayed BEFORE the resume is made, so a crash after it and a lead that ends again is one resume, never two within the backoff; Ferrets' resume takes no request id)
   under a lead intent; a live one takes the task and is told once, best effort, after the commit. A lead that keeps CRASHING is handed back to like a helper (`holderAction`, the
   replacement cap). A lead session is never started anew and never stopped for one task. A lead resume and a unit hand-over are guarded by the same start authority as a start.
 - **A failed task's stop is an intent too.** A deadline-failed task that a helper holds, or a make or watch task, carries a `stop` intent from the sweep's own write,
-  so a stop that throws once is retried by every later tick until it ends, a daemon exit between the fail and the stop loses nothing, and no derivation from "what is
+  so a stop that throws once is retried by every later tick until it ends (the helper stop and the order of the rounds are independent: each is tried every tick, and one failing never suppresses the other), a daemon exit between the fail and the stop loses nothing, and no derivation from "what is
   still held" is needed. A task that fails while it holds an OPEN start, continue or lead intent has it SUPERSEDED by the stop in the same write (the next id), so the stop is never
   lost behind the intent it replaced; the old key's ferret is then named by nothing and the orphan sweep stops it. The reconciler stops the helper politely (only when Ferrets' lineage proves it is a helper and
   not the topic's lead; a lead, or a holder it cannot classify, is told once and never stopped) and orders the task's rounds stopped through Board's hook `board.work-dispatch`

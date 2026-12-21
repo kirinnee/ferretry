@@ -610,7 +610,8 @@ describe('r1 GPT 1: an effect re-checks what it stands on, after the last await 
     });
     // the person takes it at the moment of the commit's own write
     world.knobs.perturb = name => {
-      if (name !== 'write' || world.calls.every(call => call.op !== 'start')) return;
+      // the first write after the launch was recorded is the commit's own
+      if (name !== 'write' || (world.store.cards.get('F2')?.work?.helpers?.length ?? 0) === 0) return;
       const row = world.store.cards.get('F2') as Task;
       if (row.assignee === null) world.store.cards.set('F2', { ...row, assignee: 'human-1' });
     };
@@ -821,5 +822,233 @@ describe('what the reconciler does at the edges of a lead and of a given-up hand
     await ticks(world, 1);
     expect(callsOf(world, 'stop').map(call => [call.ferret, call.named])).toEqual([['h-pre', 'release']]);
     expect(world.seen.intents.get('work-next:F5:1')?.outcome).toBe('gave-up');
+  });
+});
+
+// ── 4005 r2: the stop paths re-check, the round stop is independent, a resume is write-ahead, a launch is durable from the launch ─────────────────
+describe('r2 Opus 1 / GPT 1, 2: the two stops that never launched anything re-check right before the effect', () => {
+  /** Runs the scenario with `act` happening at the `nth` port call of a tick that is not an effect, for every nth, and returns what went wrong. */
+  const everyRead = async (
+    build: () => World,
+    act: (world: World) => void,
+    wrong: (world: World, effect: string) => string,
+  ): Promise<string[]> => {
+    const found: string[] = [];
+    for (let nth = 1; nth <= 40; nth += 1) {
+      const world = build();
+      let seen = 0;
+      world.knobs.perturb = name => {
+        // an effect is judged at the moment it is made, from the world as it is THEN
+        if (['start', 'stop', 'resume', 'order', 'send', 'retry', 'tell', 'focus'].includes(name)) {
+          const problem = wrong(world, name);
+          if (problem !== '') found.push(`at call ${String(nth)}: ${problem}`);
+          return;
+        }
+        seen += 1;
+        if (seen === nth) act(world);
+      };
+      await ticks(world, 1, 3);
+    }
+    return found;
+  };
+
+  test('Q1: a unit carrier the scheduler never launched is not released once the switch went off, at any read', async () => {
+    const found = await everyRead(
+      () => {
+        const world = buildWorld({ tasks: unit(), live: LIVE, caps: { project: 4, machine: 8 } });
+        world.ledger.set('work-next:F5:1', { ferret: 'h-pre', delivered: 0, fate: 'failed', attempts: 4 });
+        return world;
+      },
+      world => {
+        world.knobs.on = false;
+      },
+      (world, effect) => (effect === 'stop' && !world.knobs.on ? 'a carrier was stopped with dispatch off' : ''),
+    );
+    expect(found).toEqual([]);
+  });
+
+  test('a release that the switch held back leaves the intent open, and is made once dispatch is on again', async () => {
+    const world = buildWorld({ tasks: unit(), live: LIVE, caps: { project: 4, machine: 8 } });
+    world.ledger.set('work-next:F5:1', { ferret: 'h-pre', delivered: 0, fate: 'failed', attempts: 4 });
+    let flipped = false;
+    world.knobs.perturb = name => {
+      if (name === 'workHeldBy' || flipped) return;
+      if (name === 'store.workHeldBy') {
+        flipped = true;
+        world.knobs.on = false;
+      }
+    };
+    await ticks(world, 1);
+    expect(callsOf(world, 'stop')).toEqual([]);
+    expect(intentOf(world, 'F5')?.outcome).toBeUndefined();
+    world.knobs.perturb = undefined;
+    world.knobs.on = true;
+    await ticks(world, 1);
+    expect(callsOf(world, 'stop').map(call => [call.ferret, call.named])).toEqual([['h-pre', 'release']]);
+  });
+
+  test('N4: a carrier that holds another step is never released', async () => {
+    const tasks = [...unit(), child('F8', { stage: 'work' }, { files: ['q.ts'], assignee: 'h-pre' })];
+    const world = buildWorld({ tasks, live: LIVE, caps: { project: 4, machine: 8 } });
+    world.ledger.set('work-next:F5:1', { ferret: 'h-pre', delivered: 0, fate: 'failed', attempts: 4 });
+    world.store.cards.set('F5', {
+      ...(world.store.cards.get('F5') as Task),
+      work: {
+        ...(world.store.cards.get('F5')?.work as object),
+        intent: { id: 1, kind: 'continue', key: 'work-next:F5:1', ferret: 'h-pre', config: 'x', attempt: 0 },
+      },
+    } as Task);
+    await ticks(world, 2);
+    expect(callsOf(world, 'stop')).toEqual([]);
+  });
+
+  test('Q2: a hand-started helper a person took the failed task from is not stopped, at any read', async () => {
+    const found = await everyRead(
+      () =>
+        buildWorld({
+          tasks: [top(), child('F6', { deadline: PAST }, { files: ['c.ts'], assignee: 'lead-helper' })],
+          live: { lead: undefined, 'lead-helper': 'lead', 'human-1': undefined },
+          caps: { project: 4, machine: 8 },
+        }),
+      world => {
+        const row = world.store.cards.get('F6') as Task;
+        world.store.cards.set('F6', { ...row, assignee: 'human-1' });
+      },
+      (world, effect) =>
+        effect === 'stop' && world.store.cards.get('F6')?.assignee !== 'lead-helper'
+          ? 'the helper was stopped after it stopped holding the task'
+          : '',
+    );
+    expect(found).toEqual([]);
+  });
+
+  test('the lead is not told of a failed make task while dispatch is off: the stop stays open', async () => {
+    const failing = child('F9', { kind: 'make', deadline: PAST }, { files: ['g.ts'], assignee: 'lead' });
+    const world = buildWorld({ tasks: [top(), failing], live: { lead: undefined }, caps: { project: 4, machine: 8 } });
+    world.rounds.add('F9');
+    world.knobs.perturb = name => {
+      if (name === 'order') world.knobs.on = false;
+    };
+    await ticks(world, 2, 3);
+    expect(callsOf(world, 'tell')).toEqual([]);
+    expect(intentOf(world, 'F9')?.outcome).toBeUndefined();
+  });
+});
+
+describe('r2 GPT 4: the round stop is independent of the helper stop', () => {
+  test('a helper stop that throws every time never suppresses the order: the rounds stop, the stop is retried and finally given up', async () => {
+    const failing = child('F2', { kind: 'make', deadline: PAST }, { files: ['z.ts'], assignee: 'h-run' });
+    const world = buildWorld({
+      tasks: [top(), failing],
+      live: { lead: undefined, 'h-run': 'lead' },
+      caps: { project: 4, machine: 8 },
+    });
+    world.rounds.add('F2');
+    world.knobs.stopThrows = true;
+    await ticks(world, 8, 15);
+    expect(world.rounds.has('F2')).toBe(false);
+    expect(callsOf(world, 'order').length).toBeGreaterThan(0);
+    expect(world.live.has('h-run')).toBe(true);
+    expect(world.seen.intents.get('work-stop:F2:1')?.outcome).toBe('gave-up');
+  });
+
+  test('an order that throws never keeps the helper alive; the order is made on a later tick', async () => {
+    const failing = child('F2', { kind: 'make', deadline: PAST }, { files: ['z.ts'], assignee: 'h-run' });
+    const world = buildWorld({
+      tasks: [top(), failing],
+      live: { lead: undefined, 'h-run': 'lead' },
+      caps: { project: 4, machine: 8 },
+    });
+    world.rounds.add('F2');
+    world.knobs.takerFails = true;
+    await ticks(world, 1, 3);
+    expect(world.live.has('h-run')).toBe(false);
+    world.knobs.takerFails = false;
+    await ticks(world, 3, 15);
+    expect(world.rounds.has('F2')).toBe(false);
+    expect(intentOf(world, 'F2')?.outcome).toEqual({ kind: 'done' });
+  });
+});
+
+describe('r2 GPT 5: a lead resume is write-ahead, so a crash after it and a lead that ends again is one resume', () => {
+  test('the replay of the tick inside the backoff resumes nothing', async () => {
+    const parent = { ...top(), work: { ...(top().work as object), stage: 'work' } } as Task;
+    const world = buildWorld({
+      tasks: [parent, child('F2')],
+      live: { 'lead-x': undefined },
+      caps: { project: 4, machine: 8 },
+    });
+    world.live.clear();
+    world.ends.set('lead', 'stopped');
+    crashOnceAfter(world, 'resume');
+    await world.run();
+    expect(callsOf(world, 'resume')).toHaveLength(1);
+    // the lead ends again, the daemon comes back at once
+    world.live.delete('lead');
+    world.ends.set('lead', 'stopped');
+    world.knobs.fault = () => 'none';
+    world.revive();
+    advance(world, 10_000);
+    await world.run();
+    expect(callsOf(world, 'resume')).toHaveLength(1);
+    advance(world, 5 * MINUTE);
+    await world.run();
+    expect(callsOf(world, 'resume')).toHaveLength(2);
+  });
+});
+
+describe('r2 GPT 3: a launch is durable from the launch, and a helper that claimed its own task is never undone', () => {
+  test('a crash between the launch and the commit, a swept reservation and a task that no longer wants it: the helper is still found and stopped', async () => {
+    const world = buildWorld({
+      tasks: [top(), child('F2')],
+      live: { lead: undefined },
+      caps: { project: 4, machine: 8 },
+    });
+    world.knobs.fault = name =>
+      name === 'write' && (world.store.cards.get('F2')?.work?.helpers?.length ?? 0) > 0 ? 'before' : 'none';
+    await world.run();
+    const ferret = world.minted.get('work:F2:1') as string;
+    expect(world.store.cards.get('F2')?.work?.helpers).toEqual([ferret]);
+    expect(world.store.cards.get('F2')?.assignee).toBeNull();
+    world.knobs.fault = () => 'none';
+    world.expired.add('work:F2:1');
+    const row = world.store.cards.get('F2') as Task;
+    world.store.cards.set('F2', { ...row, work: { ...row.work, stage: 'parked' } } as Task);
+    world.revive();
+    await ticks(world, 3);
+    expect(world.live.has(ferret)).toBe(false);
+    expect(callsOf(world, 'stop').map(call => call.ferret)).toEqual([ferret]);
+  });
+
+  test('N5: the record of a LIVE helper survives every later sweep', async () => {
+    const world = buildWorld({
+      tasks: [top(), child('F2')],
+      live: { lead: undefined },
+      caps: { project: 4, machine: 8 },
+    });
+    await ticks(world, 4);
+    const ferret = world.store.cards.get('F2')?.assignee as string;
+    expect(world.store.cards.get('F2')?.work?.helpers).toEqual([ferret]);
+    expect(callsOf(world, 'stop')).toEqual([]);
+  });
+
+  test('Q3: a helper that claimed the task before the commit landed is committed even when the config moved', async () => {
+    const world = buildWorld({
+      tasks: [top(), child('F2')],
+      live: { lead: undefined },
+      caps: { project: 4, machine: 8 },
+    });
+    crashOnceAfter(world, 'start');
+    await world.run();
+    const ferret = world.minted.get('work:F2:1') as string;
+    const row = world.store.cards.get('F2') as Task;
+    world.store.cards.set('F2', { ...row, assignee: ferret });
+    world.knobs.fault = () => 'none';
+    world.knobs.caps = { project: 3, machine: 8 };
+    world.revive();
+    await ticks(world, 3);
+    expect(callsOf(world, 'stop')).toEqual([]);
+    expect(world.store.cards.get('F2')?.assignee).toBe(ferret);
+    expect(intentOf(world, 'F2')?.outcome).toEqual({ kind: 'done' });
   });
 });

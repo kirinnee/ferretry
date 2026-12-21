@@ -100,6 +100,8 @@ export interface World {
     startRefuses: string | undefined;
     /** Ferrets refuses to resume a lead: the reason it gives. */
     resumeRefuses: string | undefined;
+    /** Every stop of a ferret throws (a stop that cannot be made). */
+    stopThrows: boolean;
     /** How many `settleStops` a stop takes to end its ferret (0: it ends inside the call). Ferrets stops asynchronously. */
     stopLag: number;
     /** Decides the fault of the NEXT port call: `name` is the port call, `n` the run's call counter. */
@@ -178,6 +180,7 @@ export const buildWorld = (options: WorldOptions): World => {
       noHandOver: false,
       startRefuses: undefined,
       resumeRefuses: undefined,
+      stopThrows: false,
       stopLag: 0,
       fault: () => 'none',
       perturb: undefined,
@@ -370,6 +373,7 @@ export const buildWorld = (options: WorldOptions): World => {
     stop: async (ferret: string, _how: string, reason?: string) =>
       await port('stop', { op: 'stop', ferret }, () => {
         void reason;
+        if (world.knobs.stopThrows) throw new Fault('the stop could not be made');
         // Ferrets stops asynchronously: the ferret is still live until the stop takes effect (`settleStops`).
         if (world.knobs.stopLag > 0)
           world.stopping.set(ferret, Math.min(world.stopping.get(ferret) ?? 99, world.knobs.stopLag));
