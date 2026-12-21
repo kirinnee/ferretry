@@ -48,6 +48,7 @@ export function nativePublication(deps: {
             ? await deps.notify(sender, ferret, { ...row, sendId })
             : await deps.notify(sender, ferret, row, JSON.stringify([row.sendId, sendId])),
         returnRefused: context.returnRefused,
+        ...(context.remoteRefused === undefined ? {} : { remoteRefused: context.remoteRefused }),
       }),
     alias: async (ferret, proof) =>
       await publishNativeAlias(proof, {

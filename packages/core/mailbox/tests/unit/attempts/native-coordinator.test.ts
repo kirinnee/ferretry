@@ -3,7 +3,8 @@ import type { FerretsApi, TailEvent, TailRecord } from '@ferretry/core-ferrets/c
 import { fixedClock } from '@ferretry/kernel/testing';
 import { parseSessionId, type LedgerRecord, type SendLedger, type SendSettlement } from '../../../contract/index.ts';
 import { NativeCoordinator } from '../../../daemon/lib/attempts/native-coordinator.ts';
-import { isFinished, lastAttempt, type SendEntry } from '../../../daemon/lib/attempts/rules.ts';
+import { nativePublication } from '../../../daemon/lib/attempts/native-publication.ts';
+import { isFinished, type SendEntry } from '../../../daemon/lib/attempts/rules.ts';
 import { MemoryStore, rig, flush } from './support.ts';
 
 class Store extends MemoryStore {
@@ -38,6 +39,7 @@ function world() {
   const resumed: string[] = [];
   const aliases: string[] = [];
   const warns: string[] = [];
+  const notices: string[] = [];
   const settle = async (_id: string, sendId: string, patch: SendSettlement) => {
     const index = rows.findIndex(row => row.sendId === sendId);
     if (index < 0) return undefined;
@@ -81,6 +83,13 @@ function world() {
     tailView: () => view,
     tailSend: () => port,
   } as unknown as Pick<FerretsApi, 'get' | 'harness' | 'tailView' | 'tailSend'>;
+  const publication = nativePublication({
+    ferrets,
+    ledger,
+    notify: async (_sender, _ferret, row) => {
+      notices.push(row.sendId);
+    },
+  });
   const create = () => {
     const coordinator = new NativeCoordinator({
       ferrets,
@@ -96,26 +105,7 @@ function world() {
         await settle(id, sendId, { untyped: undefined });
         return { ferret: id, sendId, disposition: 'sent', fate: 'accepted' };
       },
-      project: async (_ferret, entry, context) => {
-        const last = lastAttempt(entry)!;
-        if (last.phase === 'refused') return await context.returnRefused();
-        if (last.phase === 'proven')
-          await settle(id, entry.sendId, {
-            fate: 'delivered',
-            evidence: {
-              key: last.recordId!,
-              harness: 'codex',
-              observedAt: last.at,
-              kind: 'response_item',
-              proof: 'normal-user-record',
-              shapeVersion: 1,
-              matchedTurn: 0,
-              tier: 'exact-text',
-            },
-          });
-        else if (last.phase === 'unconfirmed') await settle(id, entry.sendId, { fate: 'unaccounted' });
-        return true;
-      },
+      project: publication.project,
       alias: async (_ferret, proof) => {
         aliases.push(proof.key);
       },
@@ -148,6 +138,7 @@ function world() {
     resumed,
     aliases,
     warns,
+    notices,
     port: upstream.port,
     records,
     linked: (value: boolean) => {
@@ -280,6 +271,29 @@ test('an older Mailbox row holds a new remote Tail send without assigning it to 
     expect(w.rows[1]).toMatchObject({ owner: 'tail', sendId: 'invented-remote' });
     expect(w.requests).toEqual([]);
     expect(w.resumed).toEqual([]);
+  } finally {
+    c.dispose();
+  }
+});
+
+test('a remote zero-byte refusal closes its projection with a retryable failure and never resumes the local pane', async () => {
+  const w = world();
+  w.remote();
+  const c = w.create();
+  try {
+    await c.offer(w.id, w.row('invented-remote', { senderKind: 'agent', from: 'invented-sender' }));
+    w.port.settle(w.requests[0]!, { result: 'refused', reason: 'invented proven zero-byte refusal' });
+    await flush();
+    expect(w.rows[0]).toMatchObject({ owner: 'tail', fate: 'timed_out', retryable: true });
+    expect(w.rows[0]?.evidence).toBeUndefined();
+    expect(w.notices).toEqual(['invented-remote']);
+    expect(await w.store.pendingProjections()).toEqual([]);
+    c.changed(w.id);
+    await flush();
+    expect(w.notices).toHaveLength(1);
+    expect(w.requests).toHaveLength(1);
+    expect(w.resumed).toEqual([]);
+    expect((await c.admitRetry(w.id, 'invented-remote')).sendId).toBe('invented-remote');
   } finally {
     c.dispose();
   }

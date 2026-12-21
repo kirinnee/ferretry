@@ -62,10 +62,14 @@ export class RetrySends {
       if (source?.owner !== 'tail') return undefined;
       const existing = this.child(rows, await this.deps.queue.list(ferret), sendId);
       if (existing !== undefined) return existing;
-      if (!force || source.fate !== 'unaccounted')
+      if (!(source.fate === 'timed_out' && source.retryable === true) && (!force || source.fate !== 'unaccounted'))
         throw new SendRefused(`send ${sendId} may still have landed; send it again anyway to retry it`);
       const admitted = await this.deps.admit(ferret, sendId);
-      if (admitted.sendId !== sendId || admitted.owner !== 'tail' || admitted.fate !== 'unaccounted')
+      if (
+        admitted.sendId !== sendId ||
+        admitted.owner !== 'tail' ||
+        (!(admitted.fate === 'timed_out' && admitted.retryable === true) && !(force && admitted.fate === 'unaccounted'))
+      )
         throw new SendRefused('this send no longer grants an explicit retry');
       const id = this.deps.mint();
       if (id === sendId) throw new Error('a retry must have its own new id');

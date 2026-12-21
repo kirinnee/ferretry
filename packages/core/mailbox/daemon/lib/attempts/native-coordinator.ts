@@ -56,6 +56,7 @@ interface Graph {
 interface ProjectionContext {
   readonly aliases: (recordId: string) => readonly string[];
   readonly returnRefused: () => Promise<boolean>;
+  readonly remoteRefused?: () => Promise<boolean>;
 }
 
 /** Native A's private graph and ordering owner. Construction alone changes no public send path. */
@@ -163,7 +164,7 @@ export class NativeCoordinator implements TailRouting {
     if (!query.rows.some(row => row.owner === 'tail')) return undefined;
     const graph = await this.graph(query.ferret, this.cell(query.ferret));
     const snapshot = await graph.store.snapshot();
-    const metadata = await this.deps.ferrets.get(query.ferret);
+    const metadata = await attemptRead(async () => await this.deps.ferrets.get(query.ferret), this.deps.clock);
     if (metadata === undefined) throw new Error('the Tail proof owner is unavailable');
     return nativeProofGate(query, {
       records: graph.view.all(),
@@ -215,7 +216,7 @@ export class NativeCoordinator implements TailRouting {
     return await this.inspect(ferret, sendId, async ({ row, entry }) => {
       if (
         row?.owner !== 'tail' ||
-        row.fate !== 'unaccounted' ||
+        (row.fate !== 'unaccounted' && !(row.fate === 'timed_out' && row.retryable === true)) ||
         (entry !== undefined && lastAttempt(entry)?.phase === 'proven')
       )
         throw new SendRefused('this send no longer grants an explicit new-id Retry');
@@ -288,10 +289,7 @@ export class NativeCoordinator implements TailRouting {
     const port = this.deps.ferrets.tailSend?.(ferret);
     if (view === undefined || port === undefined || cell.stopped) throw new Error('this ferret has no followed Tail');
     this.remember(cell, await this.deps.ledger.list(ferret));
-    const local = async (): Promise<boolean> => {
-      const current = await this.deps.ferrets.get(ferret);
-      return current !== undefined && current.machine === undefined;
-    };
+    const local = async (): Promise<boolean> => await this.mailboxAvailable(ferret);
     const ownership = new SendOwnership({
       ferret,
       ledger: this.deps.ledger,
@@ -329,6 +327,10 @@ export class NativeCoordinator implements TailRouting {
           const done = await this.deps.project(ferret, entry, {
             aliases: id => session.aliases(id),
             returnRefused: async () => await ownership.returnRefused(entry.sendId),
+            remoteRefused: async () => {
+              const current = await attemptRead(async () => await this.deps.ferrets.get(ferret), this.deps.clock);
+              return current !== undefined && current.machine !== undefined;
+            },
           });
           if (done && recordId !== undefined) cell.canonical.add(recordId);
           return done;
@@ -400,8 +402,7 @@ export class NativeCoordinator implements TailRouting {
           cell.wanted = true;
           break;
         }
-        const current = await this.deps.ferrets.get(ferret);
-        if (current === undefined || current.machine !== undefined) {
+        if (!(await this.mailboxAvailable(ferret))) {
           cell.wanted = true;
           break;
         }
@@ -434,8 +435,7 @@ export class NativeCoordinator implements TailRouting {
       this.changed(ferret);
       return;
     }
-    const metadata = await this.deps.ferrets.get(ferret);
-    if (metadata === undefined || metadata.machine !== undefined) return;
+    if (!(await this.mailboxAvailable(ferret))) return;
     await this.deps.resume(ferret, sendId);
   }
 

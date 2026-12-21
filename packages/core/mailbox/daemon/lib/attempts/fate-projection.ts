@@ -12,6 +12,8 @@ interface FateProjectionDeps {
   /** Existing failure notifier dedupes a replay under this original sender/send pair. */
   readonly notify: (sender: string, sendId: string, row: LedgerRecord) => Promise<void>;
   readonly returnRefused: () => Promise<boolean>;
+  /** A positive remote-host fact: a zero-byte refusal cannot return to this machine's pane. */
+  readonly remoteRefused?: () => Promise<boolean>;
 }
 
 /** Applies only an already committed attempt fate. No physical send or negative inference is made here. */
@@ -25,7 +27,8 @@ export async function projectAttemptFate(entry: SendEntry, deps: FateProjectionD
     throw new Error('an uncertain or proven Tail attempt cannot change transport owners');
   }
   if (row.fate === 'withdrawn' || (row.fate === 'cancelled' && state !== 'proven')) return true;
-  if (state === 'refused') return await deps.returnRefused();
+  const remoteRefused = state === 'refused' && (await deps.remoteRefused?.()) === true;
+  if (state === 'refused' && !remoteRefused) return await deps.returnRefused();
   const last = lastAttempt(entry)!;
   if (state === 'proven') {
     if (last.recordId === undefined) throw new Error('a proven Tail send has no canonical consumed record');
@@ -58,7 +61,8 @@ export async function projectAttemptFate(entry: SendEntry, deps: FateProjectionD
   }
   // A newer positive proof may already have repaired the public row while this older debt was being read.
   if (row.fate === 'delivered') return true;
-  if (row.fate !== 'unaccounted') {
+  const failedFate = remoteRefused ? 'timed_out' : 'unaccounted';
+  if (row.fate !== failedFate) {
     const audience =
       row.senderKind !== 'agent'
         ? []
@@ -68,28 +72,28 @@ export async function projectAttemptFate(entry: SendEntry, deps: FateProjectionD
             ? []
             : [{ from: row.from, sendId: row.sendId }];
     const next = await deps.settle({
-      fate: 'unaccounted',
+      fate: failedFate,
       fateAt: String(last.at),
-      unaccountedReason: 'timeout',
-      retryable: false,
+      unaccountedReason: remoteRefused ? undefined : 'timeout',
+      retryable: remoteRefused,
       deadlineAt: undefined,
       stuckAt: undefined,
       noticesOwed: audience.length === 0 ? undefined : audience,
     });
-    if (next?.fate !== 'unaccounted') throw new Error('the uncertain Tail fate could not be published');
+    if (next?.fate !== failedFate) throw new Error('the failed Tail fate could not be published');
     row = next;
   }
-  if (last.channel === 'mcp-channel') deps.broken();
+  if (!remoteRefused && last.channel === 'mcp-channel') deps.broken();
   for (const member of row.noticesOwed ?? []) {
     // Recheck after every await: a late proof cancels any not-yet-sent failure notice.
     const current = await deps.row();
     if (current?.fate === 'delivered') return true;
-    if (current?.fate !== 'unaccounted') throw new Error('the uncertain Tail notice lost its public row');
+    if (current?.fate !== failedFate) throw new Error('the Tail failure notice lost its public row');
     if (!current.noticesOwed?.some(owed => owed.from === member.from && owed.sendId === member.sendId)) continue;
     await deps.notify(member.from, member.sendId, current);
     const latest = await deps.row();
     if (latest?.fate === 'delivered') return true;
-    if (latest?.fate !== 'unaccounted') throw new Error('the uncertain Tail notice lost its public row');
+    if (latest?.fate !== failedFate) throw new Error('the Tail failure notice lost its public row');
     const remaining =
       latest.noticesOwed?.filter(owed => owed.from !== member.from || owed.sendId !== member.sendId) ?? [];
     const next = await deps.settle({ noticesOwed: remaining.length === 0 ? undefined : remaining });
