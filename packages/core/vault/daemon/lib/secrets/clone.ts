@@ -362,23 +362,19 @@ export interface SecretExportDependencies {
   readonly identity: SecretCloneIdentitySource;
   /** THE SIXTH HOLDER. Read here; what leaves is ciphertext only another machine can open. */
   readonly vault: SecretVault;
+  /** Serializes the durable source claim with every other write to the sealed vault. */
+  readonly directory: SecretDirectory;
   readonly clock: Clock;
 }
-
-/** How many offers a source remembers it already sealed for, at most: past it a new seal is refused until one expires. */
-export const MAX_SEALED_SECRET_IMPORTS = 64;
 
 /**
  * The SOURCE's half: check an offer, seal the chosen values to it.
  *
- * IT REMEMBERS ONE THING, in memory only: the imports it already sealed for, until each offer would have expired, so
+ * The sealed vault remembers imports already claimed through their whole acceptance window, including restarts, so
  * ONE OFFER SEALS ONCE. What it decides is otherwise in the request and the vault. The passkey confirmation that must
  * precede it is the route's to demand (`mounts/secrets.ts`), because the boundary owns the step-up.
  */
 export class SecretExportService {
-  /** Imports already sealed for, until their offer's expiry plus the clock skew: a second seal is told so. */
-  readonly #sealed = new Map<SecretImportId, number>();
-
   constructor(private readonly deps: SecretExportDependencies) {}
 
   async seal(importId: SecretImportId, request: SecretExportRequest): Promise<SecretExportResponse> {
@@ -393,15 +389,18 @@ export class SecretExportService {
       throw new SecretCloneError('offer_invalid', 'the offer was opened for another machine than this one');
     if (names.join('\n') !== offer.names.join('\n'))
       throw new SecretCloneError('offer_invalid', 'the offer was opened for other secrets than the ones asked for');
-    this.#prune(Date.parse(this.deps.clock.now()));
-    this.#refuseIfSealed(offer.importId);
     // The machine's secrets only: a project's or a ferret's value is never one that is copied to another machine.
     const values = lookupFor(await this.deps.vault.values(), {});
     const missing = names.filter(name => !values.has(name));
     if (missing.length > 0) throw new UnknownSecretError(missing);
-    // SPENT BEFORE SEALING, with no await between the check and the claim: of two requests on one offer exactly one seals.
-    this.#refuseIfSealed(offer.importId);
-    this.#sealed.set(offer.importId, Date.parse(offer.expiresAt) + CLOCK_SKEW_MS);
+    // Persist the claim before any bundle is sealed; the directory's write turn checks expiry and admits ONE winner.
+    const claim = await this.deps.directory.claimExport(offer.importId, Date.parse(offer.expiresAt) + CLOCK_SKEW_MS);
+    if (claim === 'expired')
+      throw new SecretCloneError('offer_expired', 'the other machine’s import timed out; open a new one there');
+    if (claim === 'spent')
+      throw new SecretCloneError('import_spent', 'this import was already sealed for; open a new one to copy again');
+    if (claim === 'full')
+      throw new SecretCloneError('offer_invalid', 'too many copies are in flight; try again in a few minutes');
     const ephemeral = await this.deps.crypto.generateEphemeralKeyPair();
     const key = await bundleKey(this.deps.crypto, ephemeral.privateKey, offerKey, offer.importId);
     if (key === null) throw new SecretCloneError('offer_invalid', 'the offer carries a key no machine could hold');
@@ -421,17 +420,6 @@ export class SecretExportService {
       bundle: { ...header, nonce: toBase64Url(nonce), ciphertext: toBase64Url(ciphertext) },
       names,
     };
-  }
-
-  #refuseIfSealed(importId: SecretImportId): void {
-    if (this.#sealed.has(importId))
-      throw new SecretCloneError('import_spent', 'this import was already sealed for; open a new one to copy again');
-    if (this.#sealed.size >= MAX_SEALED_SECRET_IMPORTS)
-      throw new SecretCloneError('offer_invalid', 'too many copies are in flight; try again in a few minutes');
-  }
-
-  #prune(nowMs: number): void {
-    for (const [id, until] of this.#sealed) if (until <= nowMs) this.#sealed.delete(id);
   }
 
   /** The offer's X25519 key, once its signature, fingerprint and expiry hold. */

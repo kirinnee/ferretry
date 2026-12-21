@@ -80,7 +80,7 @@ function subsystem(
   let changes = 0;
   let seals = 0;
   // Counts every seal that actually ran, so a refusal before it is visible as zero.
-  const exports = new SecretExportService({ crypto, identity, vault, clock });
+  const exports = new SecretExportService({ crypto, identity, vault, directory, clock });
   const seal = exports.seal.bind(exports);
   Object.assign(exports, {
     seal: async (...args: Parameters<typeof seal>) => {

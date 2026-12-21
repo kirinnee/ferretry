@@ -70,7 +70,12 @@ export interface SecretVaultDocument {
   /** The algorithm the entries were sealed with, so a future change can refuse rather than guess. */
   readonly cipher: string;
   readonly entries: Readonly<Record<string, SealedSecret>>;
+  /** Source-side spent import ids and acceptance deadlines, sealed separately from secret entries. */
+  readonly exportClaims?: Pick<SealedSecret, 'iv' | 'ciphertext'>;
 }
+
+/** Never evict a live source claim to admit another offer. */
+export const MAX_SEALED_SECRET_IMPORTS = 64;
 
 /**
  * Durable boundary for the vault document.

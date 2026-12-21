@@ -77,6 +77,25 @@ afterAll(async () => {
 });
 
 describe('the vault at rest', () => {
+  it('seals source claims on disk and refuses them after reopening, even with no remaining secrets', async () => {
+    const v = await vault('export-claims');
+    const importId = `fy_secret_import_${'A'.repeat(22)}`;
+    await v.directory.put('TOKEN', TOKEN);
+    should(await v.directory.claimExport(importId, Date.parse(CLOCK.now()) + 360_000)).equal('claimed');
+    await v.directory.remove('TOKEN');
+
+    const onDisk = await readFile(join(v.folder, SECRETS_DOCUMENT), 'utf8');
+    should(onDisk).not.containEql(importId);
+    should(onDisk).not.containEql(TOKEN);
+    should(parseVaultDocument(onDisk).exportClaims).not.be.undefined();
+    should(await reopen(v).directory.claimExport(importId, Date.parse(CLOCK.now()) + 360_000)).equal('spent');
+    should(await reopen(v).directory.list()).deepEqual([]);
+
+    // The claim seal alone still requires the original key; losing it must never reset the spent ledger.
+    await rm(join(v.folder, SECRETS_KEY));
+    await should(reopen(v).documents.read()).be.rejectedWith(SecretStoreError);
+  });
+
   it('S34 never writes the value into the document; the key rests in its own file, both 0600', async () => {
     // Arrange
     const { folder, directory } = await vault('ciphertext');
@@ -326,6 +345,21 @@ describe('opening the vault', () => {
 });
 
 describe('reading a damaged document', () => {
+  for (const exportClaims of [
+    null,
+    [],
+    {},
+    { iv: 'nonce' },
+    { iv: 1, ciphertext: 'seal' },
+    { iv: 'nonce', ciphertext: 1 },
+  ]) {
+    it('refuses a malformed export claim seal without treating it as an empty ledger', () => {
+      should(() =>
+        parseVaultDocument(JSON.stringify({ format: 1, cipher: SECRET_CIPHER_ALGORITHM, entries: {}, exportClaims })),
+      ).throw(SecretStoreError);
+    });
+  }
+
   const cases: readonly [string, string][] = [
     ['not JSON at all', 'this is not json'],
     ['a JSON array', '[]'],

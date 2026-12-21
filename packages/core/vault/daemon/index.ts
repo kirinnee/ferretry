@@ -274,6 +274,7 @@ export default implementDaemon(manifest, {
       crypto,
       identity: kernelCloneIdentity(kernel),
       vault,
+      directory,
       clock: kernel.clock,
     });
 

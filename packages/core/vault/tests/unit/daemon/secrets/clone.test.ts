@@ -18,13 +18,16 @@ import type { CloneCrypto as RelayCrypto, DaemonIdentity } from '@ferretry/std/s
 import should from 'should';
 import {
   MAX_OPEN_SECRET_IMPORTS,
-  MAX_SEALED_SECRET_IMPORTS,
   SecretCloneError,
   SecretExportService,
   SecretImportService,
 } from '../../../../daemon/lib/secrets/clone.ts';
 import { SecretDirectory, SecretVault } from '../../../../daemon/lib/secrets/vault.ts';
-import { SecretStoreError, UnknownSecretError } from '../../../../daemon/lib/secrets/types.ts';
+import {
+  MAX_SEALED_SECRET_IMPORTS,
+  SecretStoreError,
+  UnknownSecretError,
+} from '../../../../daemon/lib/secrets/types.ts';
 import { cloneIdentity, FakeSecretCipher, MemorySecretDocuments } from '../support.ts';
 
 const crypto_ = new WebCryptoCloneCrypto();
@@ -87,6 +90,7 @@ function machine(identity: DaemonIdentity | undefined, clock: Clock, exportCrypt
       crypto: exportCrypto,
       identity: source,
       vault: new SecretVault(documents, cipher),
+      directory,
       clock: kernel(clock),
     }),
   };

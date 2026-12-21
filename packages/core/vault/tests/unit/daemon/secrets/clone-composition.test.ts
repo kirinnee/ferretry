@@ -55,13 +55,14 @@ async function stranger(clock: Clock) {
   );
   const documents = new MemorySecretDocuments();
   const cipher = new FakeSecretCipher();
+  const directory = new SecretDirectory(documents, cipher, clock);
   const exports = new SecretExportService({
     crypto: crypto_,
     identity: cloneIdentity(crypto_, identity),
     vault: new SecretVault(documents, cipher),
+    directory,
     clock,
   });
-  const directory = new SecretDirectory(documents, cipher, clock);
   return {
     exports,
     daemonId: identity.daemonId,

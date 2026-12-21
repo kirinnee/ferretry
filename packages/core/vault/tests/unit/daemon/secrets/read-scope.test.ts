@@ -257,6 +257,7 @@ describe('what the types refuse', () => {
       // `putIdentified` and `writeIdentity` answer a write's random seal nonce (a mint ledger's identity), never a value;
       // `keep` and `dropFerret` change a scoped entry's life without opening it, and `listAll` names scopes, never values.
       [
+        'claimExport',
         'document',
         'dropFerret',
         'inTurn',

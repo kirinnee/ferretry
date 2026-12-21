@@ -1991,8 +1991,11 @@ structurally unable to read what it carries.
    offer's signature, that the key hashes to the daemon id the offer names, the expiry, that it is not being
    asked to copy to itself, that the offer names THIS machine as its source and that the names asked for are exactly
    the offer's. An offer opened for another source or another selection is refused `offer_invalid`. **One offer seals
-   once**: the source remembers, in memory, the imports it already sealed for until the offer would have expired, and
-   claims the import before it seals, so a second request for it is refused `import_spent`. Then X25519 with a one-time key of its own → HKDF-SHA256 (salted
+   once**: before sealing, the source durably claims the import in a separate authenticated seal in its vault document,
+   so a second request is refused `import_spent` even after a source restart. It retains at most 64 claims through each
+   offer's acceptance window (expiry plus the source's 60-second clock allowance), prunes only expired claims and
+   refuses new ones when full. The claim rechecks expiry after waiting for the vault's write turn and before writing.
+   Then X25519 with a one-time key of its own → HKDF-SHA256 (salted
    with the import id) → AES-256-GCM, with both daemon ids, the import id, the expiry and the names as
    authenticated data. It answers that bundle and nothing else.
 3. **The receiving machine opens it once** (`POST /v1/secrets/imports/:importId`) and files the values in
