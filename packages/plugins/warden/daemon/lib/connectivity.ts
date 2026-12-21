@@ -55,6 +55,8 @@ export class Connectivity {
   private down = false;
   /** When the verdict last saw the network come back after an outage (epoch ms). Memory only, never the ledger. */
   private endedAt: number | undefined;
+  /** The latest outage the verdict saw, as ONE value: its start and, once it ended, its end (the same instant as `endedAt`). */
+  private cut: { readonly since: number; readonly until?: number } | undefined;
 
   constructor(private readonly ports: ConnectivityPorts) {}
 
@@ -93,6 +95,16 @@ export class Connectivity {
   }
 
   /**
+   * The latest outage the verdict saw, start and end TOGETHER: `since` is when the verdict first said offline, `until` the very
+   * instant `silenceFloor()` answers (set at the same moment, before any ledger write). The last CLOSED cut stays readable until a
+   * new one begins; a disarm clears it. Synchronous, memory only: no probe, no ledger read, so a start of one cut is never read
+   * beside the end of another.
+   */
+  recentCut(): { readonly since: number; readonly until?: number } | undefined {
+    return this.cut;
+  }
+
+  /**
    * When the verdict last saw an outage END, or nothing (memory, never the ledger): a ferret's silence starts no earlier. Set
    * the instant the online verdict is known, before any ledger write, so no caller can read a floor from before the outage.
    */
@@ -107,6 +119,8 @@ export class Connectivity {
     this.running = undefined;
     this.fresh = undefined;
     this.down = false;
+    this.endedAt = undefined;
+    this.cut = undefined;
   }
 
   private test(): Promise<Online> {
@@ -166,10 +180,13 @@ export class Connectivity {
     if (!live()) return;
     const at = this.ports.nowMs();
     this.fresh = { at, state };
-    if (state === 'offline') this.down = true;
-    else if (state === 'online' && this.down) {
+    if (state === 'offline') {
+      if (!this.down) this.cut = { since: at };
+      this.down = true;
+    } else if (state === 'online' && this.down) {
       this.down = false;
       this.endedAt = at;
+      this.cut = { since: this.cut?.since ?? at, until: at };
     }
   }
 
@@ -219,6 +236,8 @@ export class Connectivity {
  * definitely down it skips the act and changes nothing. A ferret's silence is counted from no earlier than the end of the last outage.
  */
 export interface OutageGate {
+  /** The latest outage the verdict saw, start and end read together (`Connectivity.recentCut`). Synchronous, memory only. */
+  recentCut(): { readonly since: number; readonly until?: number } | undefined;
   /** The same verdict read WITHOUT a test: both hosts were seen refused by a test under 30 s old. Synchronous; never probes or writes. */
   offlineKnown(): boolean;
   /** Both hosts definitely failing, by a test at most 30 s old. Anything else (one reply, a timeout, unclear, an unreadable store) is no. */

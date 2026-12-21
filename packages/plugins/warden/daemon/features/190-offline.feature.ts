@@ -24,6 +24,7 @@ function register({ kernel, nowMs }: Pick<WardenContext, 'kernel' | 'nowMs'>) {
   // remedies, the report-overdue nudge): asked inside the act's own serialized section, right before it acts. The ledger is history.
   const outage: OutageGate = {
     offlineKnown: () => connectivity.offlineKnown(),
+    recentCut: () => connectivity.recentCut(),
     offlineNow: async () => await connectivity.offlineNow(),
     silenceFloor: async () => await connectivity.silenceFloor(),
   };

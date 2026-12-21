@@ -458,3 +458,64 @@ describe('the verdict read without a test (offlineKnown)', () => {
     should(w.connectivity.offlineKnown()).be.false();
   });
 });
+
+describe('the latest outage, start and end read together (recentCut)', () => {
+  it('should be nothing before any outage, and for an online verdict', async () => {
+    const w = world({ anthropic: 'answered', openai: 'answered' });
+    should(w.connectivity.recentCut()).be.undefined();
+    await w.connectivity.check();
+    should(w.connectivity.recentCut()).be.undefined();
+  });
+
+  it('should open at the instant the verdict first said offline, with no end, and keep that start while it lasts', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    await w.connectivity.offlineNow();
+    should(w.connectivity.recentCut()).eql({ since: 1_000 });
+    w.advance(TEST_FRESH_MS + 1);
+    await w.connectivity.retest();
+    should(w.connectivity.recentCut()).eql({ since: 1_000 });
+  });
+
+  it('should close at the very instant silenceFloor answers, and stay readable after, whatever the ledger holds', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    w.failures.read = true;
+    w.failures.write = true;
+    await w.connectivity.offlineNow();
+    w.advance(TEST_FRESH_MS + 1);
+    w.answers.openai = 'answered';
+    await w.connectivity.retest();
+    const cut = w.connectivity.recentCut();
+    should(cut).eql({ since: 1_000, until: 1_000 + TEST_FRESH_MS + 1 });
+    should(await w.connectivity.silenceFloor()).equal(cut?.until);
+    w.advance(10 * TEST_FRESH_MS);
+    await w.connectivity.check();
+    should(w.connectivity.recentCut()).eql(cut);
+  });
+
+  it('should let an unknown verdict change nothing, and a new outage replace the closed one', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    await w.connectivity.offlineNow();
+    w.advance(TEST_FRESH_MS + 1);
+    w.answers.openai = 'answered';
+    await w.connectivity.retest();
+    const first = w.connectivity.recentCut();
+    w.advance(TEST_FRESH_MS + 1);
+    w.answers.anthropic = 'unclear';
+    w.answers.openai = 'unclear';
+    await w.connectivity.retest();
+    should(w.connectivity.recentCut()).eql(first);
+    w.advance(TEST_FRESH_MS + 1);
+    w.answers.anthropic = 'failed';
+    w.answers.openai = 'failed';
+    await w.connectivity.retest();
+    should(w.connectivity.recentCut()).eql({ since: 1_000 + 3 * (TEST_FRESH_MS + 1) });
+  });
+
+  it('should be cleared, with the floor, when the feature disarms', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    await w.connectivity.offlineNow();
+    w.connectivity.retire();
+    should(w.connectivity.recentCut()).be.undefined();
+    should(await w.connectivity.silenceFloor()).be.undefined();
+  });
+});
