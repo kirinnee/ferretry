@@ -40,7 +40,7 @@ export function settingsDocument(items: ReadonlyMap<string, SettingsItem>): Reco
   return withoutToolsServer(document);
 }
 
-/** The same profile selection for the home writer and the names it reserves for other launch sources. */
+/** Select exactly the settings items the runtime's profile names, as the home writer does. */
 export const selectedSettings = (
   items: ReadonlyMap<string, SettingsItem>,
   selected: ReadonlySet<string>,

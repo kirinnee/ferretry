@@ -25,7 +25,6 @@ export * from './adopt.ts';
 export * from './catalog-state.ts';
 export * from './evening.ts';
 export * from './harness-trust.ts';
-export * from './launch-names.ts';
 export * from './oauth-state.ts';
 export * from './repo-files.ts';
 export * from './rules.ts';
