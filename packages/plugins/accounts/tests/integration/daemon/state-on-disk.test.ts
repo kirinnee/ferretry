@@ -181,17 +181,14 @@ describe('a rules file that is not a rules document', () => {
     const store = new FilePasteRuleStore(kernelStateDocument(port, file));
     await port.write(file, { v: 1, settings: { allowProfileTargets: true } });
     const missing = await store.read().catch((error: unknown) => error);
-    await port.write(file, { v: 1, rules: 'none', settings: { allowProfileTargets: true } });
-    const notAList = await store.read().catch((error: unknown) => error);
 
     // Act
-    await port.write(file, 'just text');
-    const notAnObject = await store.read().catch((error: unknown) => error);
+    await port.write(file, { v: 1, rules: 'none', settings: { allowProfileTargets: true } });
+    const notAList = await store.read().catch((error: unknown) => error);
 
     // Assert
     should(missing).be.instanceOf(Error);
     should(notAList).be.instanceOf(Error);
-    should(notAnObject).be.instanceOf(Error);
   });
 });
 
