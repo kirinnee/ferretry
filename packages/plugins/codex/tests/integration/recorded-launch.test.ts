@@ -1,0 +1,74 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import type { Harness, RunSpec } from '@ferretry/core-ferrets/contract';
+import { ferretId } from '@ferretry/core-ferrets/contract/testing';
+import type { CodexApi } from '../../contract/index.ts';
+import { registeredCodex } from '../support/registered.ts';
+
+/**
+ * What the daemon says about a ferret's CURRENT launch (`recordedLaunch`): the proof a Codex pane call is the live
+ * process's. The route, the launch's identity and WHERE in the conversation file this launch began; nothing else.
+ */
+const ENV = {} as RunSpec['env'];
+const FERRET = ferretId('f1');
+const cleanups: (() => void)[] = [];
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0)) cleanup();
+});
+
+function world() {
+  const box = registeredCodex();
+  cleanups.push(box.cleanup);
+  const half = box.buildHalf();
+  const harness = half.hooks['harnesses:codex'] as Harness;
+  const codex = (half.provides as { codex: CodexApi }).codex;
+  return { box, harness, recorded: async () => await codex.recordedLaunch?.(FERRET) };
+}
+
+const line = (type: string, payload: unknown) =>
+  `${JSON.stringify({ timestamp: '2026-10-20T09:00:00.000Z', type, payload })}\n`;
+const rollout = (id: string, home: string) =>
+  line('session_meta', {
+    id,
+    cwd: '/work/project',
+    runtime_workspace_roots: [`${home}/codex-correlation/unreachable`],
+  }) + line('response_item', { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'done' }] });
+
+describe('the recorded launch says where in the conversation this launch began', () => {
+  test('a fresh start began at the start of the file it will create', async () => {
+    const { box, harness, recorded } = world();
+    await harness.start(box.spec('f1'), box.runner, ENV);
+    expect(await recorded()).toMatchObject({ channel: 'typed', rollout: { position: 0 } });
+    expect((await recorded())?.rollout).not.toHaveProperty('conversation');
+  });
+
+  test('a resume began at the length the conversation file already had, before the process started', async () => {
+    const { box, harness, recorded } = world();
+    const spec = box.spec('f1');
+    const file = `${spec.home}/sessions/2026/10/20/rollout-2026-10-20T09-00-00-conv-1.jsonl`;
+    const held = rollout('conv-1', spec.home);
+    box.files.set(file, held);
+    await harness.resume(spec, box.runner, ENV, 'conv-1');
+    expect(await recorded()).toMatchObject({ rollout: { conversation: 'conv-1', position: held.length } });
+  });
+
+  test('a resume whose conversation file cannot be found records no position (nothing is proved)', async () => {
+    const { box, harness, recorded } = world();
+    await harness.resume(box.spec('f1'), box.runner, ENV, 'conv-1');
+    expect(await recorded()).toBeDefined();
+    expect((await recorded())?.rollout).toBeUndefined();
+  });
+});
+
+describe('a launch whose record could not be committed proves nothing until a later one is', () => {
+  test('the write fails and so does the clear: the earlier launch’s record is NOT served for the new process', async () => {
+    const { box, harness, recorded } = world();
+    await harness.start(box.spec('f1'), box.runner, ENV);
+    expect(await recorded()).toMatchObject({ channel: 'typed' });
+
+    box.breakStateWrite();
+    const resumed = await harness.resume(box.spec('f1'), box.runner, ENV, 'conv-1');
+
+    expect(resumed.ok).toBe(true);
+    expect(await recorded()).toBeUndefined();
+  });
+});
