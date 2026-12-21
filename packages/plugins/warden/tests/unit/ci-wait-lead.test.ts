@@ -488,3 +488,110 @@ describe('a report that was dropped, and a row that cannot be read', () => {
     should(t.journal).have.length(1);
   });
 });
+
+describe('an attempted send that Mailbox holds is told on every path (r10)', () => {
+  const conflict = (cause: Partial<LeadRequest> = {}) => ({
+    cause: HUNG,
+    causeKey: 'conflict|o/r#7|a',
+    still: CONFLICT,
+    sendId: 'warden-ci-x',
+    ...cause,
+  });
+  const DIED: LeadCause = {
+    kind: 'died',
+    dying: 'died because the agent crashed (exit 2)',
+    diedAt: '2026-12-21T17:50:00.000Z',
+    outcome: { status: 'left', why: { code: 'hourly_cap', times: 3, cap: 3 } },
+  };
+
+  /** A ferret that has died, so a death report about it is still true. */
+  const dead = (_id: string, parent?: string): WardenSessionView => {
+    const base = session({ id: 'child', status: 'failed' });
+    return { ...base, config: { ...base.config, ...(parent === undefined ? {} : { parent }) } };
+  };
+  const cases = [
+    { name: 'a conflict with a re-check', request: conflict(), child: view },
+    { name: 'a conflict with none', request: conflict({ still: undefined }), child: view },
+    { name: 'a death', request: { cause: DIED, causeKey: 'child@d' } as Partial<LeadRequest>, child: dead },
+  ];
+
+  /** The pending row an interrupted drain left for `boss`, read by a teller that has NO live lead any more. */
+  const orphaned = async (
+    landed: Landed,
+    request: Partial<LeadRequest>,
+    child: (id: string, parent?: string) => WardenSessionView = view,
+    fleet?: readonly WardenSessionView[],
+  ) => {
+    const first = teller([child('child', 'boss'), view('boss')], false, 'none', landed);
+    await first.tell(request);
+    const [key, row] = Object.entries(first.stored() as Record<string, object>)[0] ?? [];
+    const late = teller(fleet ?? [child('child')], false, 'none', landed);
+    late.seed({ [key ?? 'k']: { ...row, to: 'lead', lead: 'boss', pending: true } });
+    return late;
+  };
+
+  it('should keep a lead told, and fall back to nobody, when the recovery drain finds no live lead but Mailbox holds the receipt', async () => {
+    for (const landed of ['received', 'unknown', 'throws', 'absent'] as const) {
+      for (const each of cases) {
+        const t = await orphaned(landed, each.request, each.child);
+
+        await t.reconcile();
+
+        should(t.records()[0]).containDeep({ to: 'lead', lead: 'boss' });
+        should(t.records()[0]?.pending).be.undefined();
+        should(t.nudges).eql([]);
+        should(t.notes).eql([]);
+      }
+    }
+  });
+
+  it('should not hand the report to the next lead once an ancestor resumes after such a recovery drain', async () => {
+    const t = await orphaned('received', conflict());
+    await t.reconcile();
+
+    const resumed = teller([view('child', 'boss2'), view('boss2')], false, 'none', 'received');
+    resumed.seed(t.stored());
+    await resumed.reconcile();
+
+    should(resumed.nudges).eql([]);
+    should(resumed.records()[0]).containDeep({ to: 'lead', lead: 'boss' });
+  });
+
+  it('should still wait for a lead (never the owner) when Mailbox proves it never received the attempt', async () => {
+    const t = await orphaned('never', conflict());
+
+    await t.reconcile();
+
+    should(t.records()[0]).containDeep({ to: 'unsent', pending: true });
+    should(t.records()[0]?.lead).be.undefined();
+    should(t.notes).eql([]);
+  });
+
+  it('should keep a lead told when the send reported an error after Mailbox committed it, never clearing the attempt', async () => {
+    for (const each of cases) {
+      const t = teller([each.child('child', 'boss'), view('boss')], true, true, 'received');
+
+      await t.tell(each.request);
+      await t.reconcile();
+
+      should(t.records()[0]).containDeep({ to: 'lead', lead: 'boss' });
+      should(t.records()[0]?.pending).be.undefined();
+      should(t.notes).eql([]);
+      should(t.asked.length).be.above(0);
+    }
+  });
+
+  it('should treat a send error whose receipt cannot be read as told, and one Mailbox proves never landed as not', async () => {
+    for (const landed of ['unknown', 'throws', 'absent'] as const) {
+      const t = teller([view('child', 'boss'), view('boss')], true, true, landed);
+      await t.tell(conflict());
+      await t.reconcile();
+      should(t.records()[0]).containDeep({ to: 'lead', lead: 'boss' });
+    }
+    const never = teller([view('child', 'boss'), view('boss')], true, true, 'never');
+    await never.tell(conflict());
+    await never.reconcile();
+    should(never.records()[0]).containDeep({ to: 'unsent', pending: true });
+    should(never.notes).eql([]);
+  });
+});

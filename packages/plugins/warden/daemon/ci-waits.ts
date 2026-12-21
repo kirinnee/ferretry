@@ -89,27 +89,49 @@ export const MAX_BUILDER_ATTEMPTS = 12;
 const MAY_HAVE_TYPED: ReadonlySet<string> = new Set(['send_unconfirmed', 'session_send_failed']);
 
 /**
- * A send id this ferret's Mailbox has never seen, of one episode's family. A send the Mailbox took back keeps its id for good (a
- * cancelled queue entry or ledger row answers a repeat of that id as ITS OWN old send, never typing again), so each new attempt at
- * the same episode asks under the next id. `exhausted` once {@link MAX_BUILDER_ATTEMPTS} are used; `undefined` when the Mailbox
- * could not say (nothing is then proven fresh).
+ * What this ferret's Mailbox holds of one episode, read for EVERY id of the family `<base>-1` … `<base>-N` (never the local told
+ * memory, which a busy look evicts): `told` when any earlier attempt may have been typed (a waiting or typed queue entry, a ledger row
+ * that was not taken back, or an answer that could not be read: unknown counts as told), else `fresh` with the first id the Mailbox
+ * has never seen (a taken-back id keeps its name for good, so each new attempt asks under the next one), `exhausted` once
+ * {@link MAX_BUILDER_ATTEMPTS} are all used and taken back, or `unreadable` when the Mailbox could not list the queue at all.
+ * It is the ONE reader of an episode's earlier sends: the builder route and the stopped-builder route both ask it.
  */
-async function freshSendId(
+export type EpisodeSends =
+  | { readonly kind: 'told' }
+  | { readonly kind: 'fresh'; readonly id: string }
+  | { readonly kind: 'exhausted' }
+  | { readonly kind: 'unreadable' };
+
+export async function episodeSends(
   conversation: Pick<ConversationApi, 'queue' | 'sendRecord'>,
   ferret: FerretId,
   base: string,
-): Promise<string | 'exhausted' | undefined> {
+): Promise<EpisodeSends> {
   try {
-    const known = new Set((await conversation.queue(ferret)).messages.map(message => message.id));
+    const queued = new Map((await conversation.queue(ferret)).messages.map(message => [message.id, message.state]));
     for (let attempt = 1; attempt <= MAX_BUILDER_ATTEMPTS; attempt += 1) {
       const id = `${base}-${attempt}`;
-      if (!known.has(id) && (await conversation.sendRecord(ferret, id)) === undefined) return id;
+      const waiting = queued.has(id);
+      // A queue entry that is not taken back may be typed (or was); a taken-back one is nobody's message.
+      if (waiting && queued.get(id) !== 'cancelled') return { kind: 'told' };
+      const row = await conversation.sendRecord(ferret, id).catch(() => 'unread' as const);
+      if (row === 'unread') return { kind: 'told' };
+      if (row !== undefined && row.fate !== 'cancelled') return { kind: 'told' };
+      if (!waiting && row === undefined) return { kind: 'fresh', id };
     }
-    return 'exhausted';
+    return { kind: 'exhausted' };
   } catch {
-    return undefined;
+    return { kind: 'unreadable' };
   }
 }
+
+/** Whether an earlier send of this episode may have reached the ferret (anything but a proof that none did). */
+export const episodeTold =
+  (conversation: Pick<ConversationApi, 'queue' | 'sendRecord'>): NonNullable<CiWaitsPorts['builderTold']> =>
+  async (id, episodeId) => {
+    const kind = (await episodeSends(conversation, id as FerretId, episodeId)).kind;
+    return kind === 'told' || kind === 'unreadable';
+  };
 
 /**
  * Takes back a notice the Mailbox accepted and did not type (the answer was `queued`, `queued-for-revive` or `revived`). The
@@ -152,9 +174,12 @@ export const builderSender =
   async (id, message, episodeId) => {
     if ((await ladderHeld(id)) !== undefined) return 'held';
     const ferret = id as FerretId;
-    const fresh = await freshSendId(conversation, ferret, episodeId);
-    if (fresh === undefined) return 'refused';
-    if (fresh === 'exhausted') return 'held';
+    const sends = await episodeSends(conversation, ferret, episodeId);
+    // An earlier attempt of this episode may have been typed, whatever the local memory says: settled, never sent again.
+    if (sends.kind === 'told') return 'unsure';
+    if (sends.kind === 'unreadable') return 'refused';
+    if (sends.kind === 'exhausted') return 'held';
+    const fresh = sends.id;
     let sent: Awaited<ReturnType<typeof conversation.send>>;
     try {
       sent = await conversation.send(ferret, { kind: 'warden' }, { message, sendId: fresh, label: 'action' });

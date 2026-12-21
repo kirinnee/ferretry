@@ -67,6 +67,12 @@ export interface CiWaitsPorts {
    * back): settled, and never sent again to this ferret or its lead. Never throws.
    */
   builder(sessionId: string, message: string, sendId: string): Promise<'sent' | 'held' | 'refused' | 'unsure'>;
+  /**
+   * Whether this ferret's Mailbox may already hold a notice of the episode (any earlier attempt, read from the Mailbox itself and
+   * never from the told list a busy look evicts): anything but a proof that none was typed or is waiting. Asked before the episode's
+   * lead is told in the builder's place, so a builder that was typed and then stopped is not told about twice. Absent: no proof.
+   */
+  builderTold?(sessionId: string, sendId: string): Promise<boolean>;
   readonly memory: MachineMembersStore;
   readonly journal: { record(type: string, data: Readonly<Record<string, string | number | boolean>>): void };
 }
@@ -205,6 +211,11 @@ export class WardenCiWaits {
     }
     if (leadOf(pull.holder, byId) === undefined) {
       this.ports.journal.record('fleet.warden_ci_no_lead', facts);
+      return true;
+    }
+    // The builder may have been typed this very episode before it stopped: that is the notice, and the lead is not told it again.
+    if ((await this.ports.builderTold?.(pull.holder, ciSendId(key)).catch(() => true)) === true) {
+      this.ports.journal.record('fleet.warden_ci_unconfirmed', facts);
       return true;
     }
     const outcome = await this.ports.lead({

@@ -1,6 +1,6 @@
 import { milliseconds } from '@ferretry/std';
 import { StateMachineMembers } from '../adapters/index.ts';
-import { builderSender, ciRunsOf, openPulls } from '../ci-waits.ts';
+import { builderSender, ciRunsOf, episodeTold, openPulls } from '../ci-waits.ts';
 import { doneFresh } from '../done-check.ts';
 import { CI_WAITS_REF } from '../lib/ci-waits.ts';
 import { WardenCiWaits } from '../lib/ci-waits-service.ts';
@@ -36,6 +36,7 @@ function register({
     reopen: async (sessionId, causeKey) => await late.leadTeller.reopen(sessionId, 'ci_wait', causeKey),
     // The ferret holding a conflicting pull request is typed to merge the base: never into a screen a person holds, never kept waiting.
     builder: builderSender(conversation, ladderHeld),
+    builderTold: episodeTold(conversation),
     memory: new StateMachineMembers(kernel.state, CI_WAITS_REF),
     journal: { record: (type, data) => kernel.log.info(type, data) },
   });

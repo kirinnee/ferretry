@@ -568,10 +568,20 @@ export class WardenLeadTeller {
     await write.catch(() => undefined);
   }
 
-  /** Whether Mailbox may already hold this report for `lead`: anything but a proof that it never did. */
+  /**
+   * THE ONE QUESTION behind every path that would clear, overwrite, drop, reopen or re-target an attempted send: may Mailbox
+   * already hold this report for `lead`? Only Mailbox's own record answers, never Warden's row. A committed receipt, an unreadable
+   * answer, a failing or absent port and an unknown are all "told"; only a proof that Mailbox never had it (no row, or one taken
+   * back) is not. The id is the incident's own, so one question covers every earlier attempt at this lead.
+   */
   private async mayHaveLanded(lead: string, sendId: string): Promise<boolean> {
     const answer = await this.ports.received?.(lead, sendId).catch((): 'unknown' => 'unknown');
     return answer !== 'never';
+  }
+
+  /** The id this incident is stored under for `lead`. */
+  private sendIdFor(key: string, payload: LeadPayload, lead: string): string {
+    return payload.sendId ?? leadSendId(key, lead);
   }
 
   private async deliver(
@@ -625,19 +635,15 @@ export class WardenLeadTeller {
     }
     const attempts = attempt === undefined ? {} : { tries: attempt, last: at };
     // The attempt is durable BEFORE the side effect. A crash retries the SAME Mailbox id, never a fresh send.
-    if (lead !== undefined) {
-      // An interrupted write leaves a pending row whose send may have committed: Mailbox's own record decides, never the row.
-      if (
-        payload.still !== undefined &&
-        previous?.pending === true &&
-        previous.to === 'lead' &&
-        previous.lead !== undefined
-      ) {
-        if (await this.mayHaveLanded(previous.lead, payload.sendId ?? leadSendId(key, previous.lead))) {
-          await remember({ at: previous.at, to: 'lead', lead: previous.lead, payload });
-          return 'lead';
-        }
+    // An interrupted write leaves a pending row whose send may have committed. Whatever this drain would do next (resend, re-check,
+    // drop, fall back to the owner, wait for a lead that is not there) Mailbox's own record decides first, never the row.
+    if (previous?.pending === true && previous.to === 'lead' && previous.lead !== undefined) {
+      if (await this.mayHaveLanded(previous.lead, this.sendIdFor(key, payload, previous.lead))) {
+        await remember({ at: previous.at, to: 'lead', lead: previous.lead, payload });
+        return 'lead';
       }
+    }
+    if (lead !== undefined) {
       // A report that says something about the world is true when it is sent, or it is never sent: read again, not at the sweep that wrote it.
       if (payload.still !== undefined && !(await this.ports.stillTrue?.(payload.still, fleet).catch(() => false))) {
         this.ports.journal.record('fleet.warden_lead_dropped', {
@@ -654,7 +660,7 @@ export class WardenLeadTeller {
         return 'unsent';
       }
       if (!(await remember({ at, to: 'lead', lead, pending: true, ...attempts, payload }))) return 'unsent';
-      const sendId = payload.sendId ?? leadSendId(key, lead);
+      const sendId = this.sendIdFor(key, payload, lead);
       const message = await this.ports.mask(payload.message);
       if (
         await sendToLead(this.ports, {
@@ -665,6 +671,12 @@ export class WardenLeadTeller {
           sendId,
         })
       ) {
+        await remember({ at, to: 'lead', lead, payload });
+        return 'lead';
+      }
+      // A send that reported a failure may still have committed (an error after Mailbox's append): it is cleared only when Mailbox
+      // proves it never held it, and otherwise the lead stays told, never the next lead and never the owner.
+      if (await this.mayHaveLanded(lead, sendId)) {
         await remember({ at, to: 'lead', lead, payload });
         return 'lead';
       }

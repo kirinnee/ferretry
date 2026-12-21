@@ -88,6 +88,8 @@ function harness(
       if (options.fleetFails === true) throw new Error('fleet unreadable');
       return live;
     },
+    // What Mailbox's own record says: a typing that failed left no row, so nothing was received.
+    received: async () => 'never',
     nudge: async (lead, message) => {
       if (options.nudgeFails === true) throw new Error('typing refused');
       nudges.push({ lead, message });

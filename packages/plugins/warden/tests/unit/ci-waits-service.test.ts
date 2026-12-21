@@ -63,6 +63,8 @@ interface Options {
   readonly outcome?: LeadOutcome;
   readonly mayNudge?: boolean;
   readonly typing?: 'sent' | 'held' | 'refused' | 'unsure';
+  /** What the builder's Mailbox says of an earlier send of the episode: true / 'throws', or false; absent: the port is not wired. */
+  readonly builderTold?: boolean | 'throws';
   readonly readFails?: boolean;
   readonly writeFails?: boolean;
 }
@@ -101,6 +103,14 @@ function world(options: Options = {}) {
       storedWhenSent.push(stored.told ?? []);
       return options.typing ?? 'sent';
     },
+    ...(options.builderTold === undefined
+      ? {}
+      : {
+          builderTold: async () => {
+            if (options.builderTold === 'throws') throw new Error('unreadable');
+            return options.builderTold === true;
+          },
+        }),
     memory: {
       read: async () => {
         if (options.readFails === true) throw new Error('damaged');
@@ -807,6 +817,27 @@ describe('a conflict that stops CI', () => {
     should(builder.typed).have.length(1);
     should(afterRestart.told).eql([]);
     should(afterRestart.typed).eql([]);
+  });
+
+  it('should not tell the lead of a conflict the builder was typed when the told list forgot it (r10: evicted), nor when Mailbox cannot be read', async () => {
+    for (const builderTold of [true, 'throws'] as const) {
+      const w = world({ fleet: stopped, reads: conflicting(), memory: {}, builderTold });
+
+      await w.look();
+
+      should(w.told).eql([]);
+      should(w.typed).eql([]);
+      should(w.types()).containEql('fleet.warden_ci_unconfirmed');
+      should(w.stored().told).eql([KEY]);
+    }
+  });
+
+  it('should tell the lead of a stopped builder once Mailbox proves the builder was never typed this episode', async () => {
+    const w = world({ fleet: stopped, reads: conflicting(), builderTold: false });
+
+    await w.look();
+
+    should(w.told).have.length(1);
   });
 
   it('should not type a builder again when its notice may still land and could not be taken back, and say so', async () => {

@@ -2,7 +2,15 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { BoardApi, PrLink, TaskPage, TaskView } from '@ferretry/plugin-board/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
-import { builderSender, ciRunsOf, MAX_BUILDER_ATTEMPTS, openPulls, stillTrueOf } from '../../daemon/ci-waits.ts';
+import {
+  builderSender,
+  ciRunsOf,
+  episodeSends,
+  episodeTold,
+  MAX_BUILDER_ATTEMPTS,
+  openPulls,
+  stillTrueOf,
+} from '../../daemon/ci-waits.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { session } from './sweep-harness.ts';
 import type { CiPull } from '../../daemon/lib/ci-waits-service.ts';
@@ -445,7 +453,7 @@ describe('typing a builder to merge the base: only a notice that is still true w
     const full = {
       ...m.api,
       queue: async () => ({
-        messages: Array.from({ length: MAX_BUILDER_ATTEMPTS }, (_, n) => ({ id: `ep-${n + 1}` })),
+        messages: Array.from({ length: MAX_BUILDER_ATTEMPTS }, (_, n) => ({ id: `ep-${n + 1}`, state: 'cancelled' })),
       }),
     };
     should(await builderSender(full as never, async () => undefined)('worker', 'merge', 'ep')).equal('held');
@@ -497,5 +505,80 @@ describe('typing a builder to merge the base: only a notice that is still true w
       async () => undefined,
     );
     should(await port('worker', 'm', 'ep')).equal('unsure');
+  });
+});
+
+describe('an episode already typed to a builder is never typed again, whatever the Warden remembers (r10)', () => {
+  const sender = (api: unknown) => builderSender(api as never, async () => undefined);
+
+  it('should say unsure, typing nothing, when an earlier suffix of the episode was delivered (a told memory that was evicted)', async () => {
+    const m = mailbox('types');
+    const port = sender(m.api);
+    should(await port('worker', 'merge main', 'ep')).equal('sent');
+
+    // The told list lost the episode: the same episode is asked again.
+    should(await port('worker', 'merge main', 'ep')).equal('unsure');
+    should(m.typed).eql(['merge main']);
+    should(m.asked).eql(['ep-1']);
+  });
+
+  it('should find a delivered attempt behind taken-back ones: ep-1 taken back, ep-2 typed, ep-3 never asked', async () => {
+    const waits = mailbox('waits');
+    const typing = mailbox('types');
+    const both = {
+      ...typing.raw,
+      queue: waits.raw.queue,
+      sendRecord: async (f: string, id: string) =>
+        (await waits.raw.sendRecord(f, id)) ?? (await typing.raw.sendRecord(f, id)),
+    };
+    should(await sender(waits.api)('worker', 'merge', 'ep')).equal('held');
+    should(await sender(both)('worker', 'merge', 'ep')).equal('sent');
+
+    should(await sender(both)('worker', 'merge', 'ep')).equal('unsure');
+    should(typing.asked).eql(['ep-2']);
+  });
+
+  it('should count a waiting or untaken queue entry as told, and a taken-back one as not', async () => {
+    const waiting = {
+      queue: async () => ({ messages: [{ id: 'ep-1', state: 'queued' }] }),
+      sendRecord: async () => undefined,
+    };
+    should(await sender({ ...waiting, send: async () => Promise.reject(new Error('no')) })('worker', 'm', 'ep')).equal(
+      'unsure',
+    );
+    should((await episodeSends(waiting as never, 'worker' as never, 'ep')).kind).equal('told');
+    const taken = {
+      queue: async () => ({ messages: [{ id: 'ep-1', state: 'cancelled' }] }),
+      sendRecord: async () => undefined,
+    };
+    should(await episodeSends(taken as never, 'worker' as never, 'ep')).eql({ kind: 'fresh', id: 'ep-2' });
+  });
+
+  it('should count a ledger row that was not taken back, or one that cannot be read, as told', async () => {
+    const row = (fate: string) => ({
+      queue: async () => ({ messages: [] }),
+      sendRecord: async () => ({ sendId: 'ep-1', fate }),
+    });
+    for (const fate of ['accepted', 'delivered', 'unaccounted'])
+      should((await episodeSends(row(fate) as never, 'worker' as never, 'ep')).kind).equal('told');
+    should(await episodeSends(row('cancelled') as never, 'worker' as never, 'ep')).eql({ kind: 'exhausted' });
+    const unreadable = { queue: async () => ({ messages: [] }), sendRecord: () => Promise.reject(new Error('down')) };
+    should((await episodeSends(unreadable as never, 'worker' as never, 'ep')).kind).equal('told');
+  });
+
+  it('should answer episodeTold from the same read: told or unreadable is yes, fresh or exhausted is no', async () => {
+    const m = mailbox('types');
+    should(await episodeTold(m.api)('worker', 'ep')).be.false();
+    await sender(m.api)('worker', 'merge', 'ep');
+    should(await episodeTold(m.api)('worker', 'ep')).be.true();
+    const blind = { queue: () => Promise.reject(new Error('down')), sendRecord: async () => undefined };
+    should(await episodeTold(blind as never)('worker', 'ep')).be.true();
+    const spent = {
+      queue: async () => ({
+        messages: Array.from({ length: MAX_BUILDER_ATTEMPTS }, (_, n) => ({ id: `ep-${n + 1}`, state: 'cancelled' })),
+      }),
+      sendRecord: async () => ({ sendId: 'x', fate: 'cancelled' }),
+    };
+    should(await episodeTold(spent as never)('worker', 'ep')).be.false();
   });
 });
