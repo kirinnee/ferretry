@@ -2,7 +2,7 @@ import { afterEach, expect, it } from 'bun:test';
 import { RouterProvider } from '@ferretry/app/testing';
 import { AccountsSurface } from '../../../app/features/accounts/accounts-surface.tsx';
 import type { GitAccountsView } from '../../../contract/git-view.ts';
-import { daemonOf, gitLine, signingWords, tokenWords, visibleGitAccounts } from '../../../app/lib/git-accounts.ts';
+import { gitLine, signingWords, tokenWords, visibleGitAccounts } from '../../../app/lib/git-accounts.ts';
 import { list } from '../../support/app/accounts-fixtures.ts';
 import { mount, type Mounted } from '../../support/app/dom.ts';
 import { click, settle, typeInto } from '../../support/app/dom-form.ts';
@@ -160,16 +160,13 @@ it('draws no Git section when Git accounts is off or could not be read, and does
   }
 });
 
-it('words the token, the line, the signing key and the daemon without a value', () => {
+it('words the token, the line and the signing key without a value', () => {
   const account = git.accounts[0]!;
   expect(tokenWords({ ...account, needsReconnect: true })).toContain('reconnect');
   expect(tokenWords({ token: { held: true, scopes: [] } })).toContain('no scopes');
   expect(gitLine({ ...account, projectKeys: [] })).toContain('0 project keys');
   expect(signingWords({})).toContain('each project’s own SSH key');
   expect(signingWords({ signing: { kind: 'ssh' } })).toContain('SSH key');
-  expect(daemonOf('/d/box%201/settings')).toBe('box 1');
-  expect(daemonOf('/settings')).toBeNull();
-  expect(daemonOf('/d/%E0%A4%A')).toBeNull();
   expect(visibleGitAccounts(undefined, { view: 'all', query: '' })).toEqual([]);
   expect(visibleGitAccounts(git, { view: 'archived', query: '' })).toEqual([]);
   expect(visibleGitAccounts(git, { view: 'favourites', query: '' })).toEqual([]);

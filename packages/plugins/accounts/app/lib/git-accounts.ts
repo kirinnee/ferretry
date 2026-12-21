@@ -18,17 +18,6 @@ export const GIT_SWITCH_DETAIL =
 export const GIT_ARCHIVE_WORDS =
   'Not offered: archiving would hide this account from every project linked to it and silently break their pushes. Remove it from its own screen instead.';
 
-/** The daemon a page is for: the app serves one daemon's screens under `/d/<daemon>`. */
-export const daemonOf = (pathname: string): string | null => {
-  const match = /^\/d\/([^/]+)/u.exec(pathname);
-  if (match?.[1] === undefined) return null;
-  try {
-    return decodeURIComponent(match[1]);
-  } catch {
-    return null;
-  }
-};
-
 /** "GitHub · octo": how a row names a Git account. */
 export const gitTitle = (account: Pick<GitViewAccount, 'login' | 'provider'>): string => `GitHub · ${account.login}`;
 

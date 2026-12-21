@@ -4,11 +4,10 @@
  * fingerprint) and the signing key. Reconnect, remove, backup and signing are Git accounts' own actions, reached by one link;
  * nothing here changes anything, and no value is drawn because none is on the wire.
  */
-import { daemonSettingsHref } from '@ferretry/app';
+import { daemonSettingsHref, useOptionalRouter } from '@ferretry/app';
 import type { ReactNode } from 'react';
 import type { GitViewAccount } from '../../../contract/git-view.ts';
 import {
-  daemonOf,
   GIT_ACCOUNTS_PLUGIN,
   GIT_ACCOUNTS_TAB,
   GIT_ARCHIVE_WORDS,
@@ -20,12 +19,6 @@ import {
   tokenWords,
 } from '../../lib/git-accounts.ts';
 import { ChevronRight, Github } from '../../shell.tsx';
-
-/** Git accounts' own screen: the one place its reconnect, remove, backup and signing actions live. */
-function manageHref(browser: Window = window): string {
-  const daemon = daemonOf(browser.location.pathname);
-  return daemon === null ? '#git-accounts' : daemonSettingsHref(daemon, GIT_ACCOUNTS_PLUGIN, GIT_ACCOUNTS_TAB);
-}
 
 /** One Git account: a hairline row that opens it, like a saved account's. */
 export function GitAccountRow({
@@ -64,6 +57,10 @@ const SECTION = 'kt-panel p-panel flex min-w-0 flex-col gap-1';
 
 /** The detail of one Git account: token status, project keys, signing key, who may use it, and the way to its actions. */
 export function GitAccountDetail({ account }: { readonly account: GitViewAccount }): ReactNode {
+  const router = useOptionalRouter();
+  const daemon = router !== null && 'daemon' in router.route ? router.route.daemon : undefined;
+  const manageHref =
+    daemon === undefined ? '#git-accounts' : daemonSettingsHref(daemon, GIT_ACCOUNTS_PLUGIN, GIT_ACCOUNTS_TAB);
   return (
     <div className="flex min-w-0 max-w-[48rem] flex-col gap-3" data-accounts-git-detail={account.id}>
       <header className="flex min-w-0 flex-col gap-1">
@@ -114,7 +111,7 @@ export function GitAccountDetail({ account }: { readonly account: GitViewAccount
         <p className="m-0 text-meta text-muted">{GIT_SWITCH_DETAIL}</p>
       </section>
       <div className="flex flex-wrap items-center gap-2">
-        <a className="kt-btn min-h-[44px]" data-accounts-git-manage="" href={manageHref()}>
+        <a className="kt-btn min-h-[44px]" data-accounts-git-manage="" href={manageHref}>
           Reconnect, remove or back up
         </a>
         <button
