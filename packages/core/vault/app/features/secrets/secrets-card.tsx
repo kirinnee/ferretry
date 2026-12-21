@@ -217,7 +217,7 @@ export function SecretsCard({
                   {(limitsOf(secret)?.held ?? []).length > 0 && ' (a widening waits for the owner)'}
                 </span>
               )}
-              <span className="ml-auto flex flex-wrap gap-2">
+              <span className="ml-auto flex max-w-full flex-wrap gap-2">
                 {onReveal === undefined ? null : (
                   <OwnerReveal key={rowKey(secret)} title={secret.name} reveal={() => onReveal(secret)} />
                 )}

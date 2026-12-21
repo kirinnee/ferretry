@@ -140,7 +140,7 @@ describe('the owner value authority', () => {
       const device = `phone-${i}`;
       await stages.consume(stages.stage(device, target), device);
     }
-    await expect(stages.consume(stages.stage('tablet', target), 'tablet')).rejects.toThrow('Ten values');
+    await expect(stages.consume(stages.stage('tablet', target), 'tablet')).rejects.toThrow('Ten reveal attempts');
     advance(3_600_000);
     await stages.consume(stages.stage('tablet', target), 'tablet');
   });

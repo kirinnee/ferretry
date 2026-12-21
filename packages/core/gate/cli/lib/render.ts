@@ -43,6 +43,7 @@ const EVENT_WORDS: Readonly<Record<AuditKindName, string>> = {
   'fleet.configured': 'Agent settings were changed',
   'grants.changed': 'Remote permissions were changed',
   'secrets.used': 'A secret was used',
+  'secrets.revealed': 'A value was revealed',
   'secrets.changed': 'A secret was stored or deleted',
   'registry.changed': 'A registry this machine publishes was changed',
   'registry.exported': 'A registry was exported as a signed file',

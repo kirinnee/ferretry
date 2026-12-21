@@ -1,3 +1,4 @@
+import type { AccountRoutesDeps } from '../../../daemon/routes/accounts.ts';
 import { testArrival, device as testDevice } from '@ferretry/kernel/testing';
 import { expect, test } from 'bun:test';
 import type { CallContext } from '@ferretry/kernel/contract';
@@ -9,7 +10,10 @@ import { AccountReveal } from '../../../daemon/lib/account-reveal.ts';
 import { accountRevealRoute } from '../../../daemon/routes/reveal.ts';
 import { CLOCK, FakeSecretCipher, MemoryLoginIndex, MemorySecretDocuments, plantSeed, SEED } from './support.ts';
 
-type NoDirectoryReveal = 'reveal' extends keyof AccountDirectory ? false : true;
+type NoDirectoryReveal =
+  Extract<keyof AccountRoutesDeps['accounts'], 'values' | 'fill' | 'open' | 'reveal' | 'export'> extends never
+    ? true
+    : false;
 const neverOpens: NoDirectoryReveal = true;
 
 async function world() {
