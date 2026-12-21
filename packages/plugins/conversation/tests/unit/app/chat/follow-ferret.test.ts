@@ -29,14 +29,22 @@ afterEach(() => {
 });
 
 const rig = () => {
-  const said = { log: '[10:11:12] assistant/message: first', failing: false, noQuestion: false, gone: false };
+  const said = {
+    log: '[10:11:12] assistant/message: first',
+    failing: false,
+    noQuestion: false,
+    gone: false,
+    once: [] as Error[],
+  };
   let stream: Handlers | undefined;
   let closed = 0;
   const client = fakeClient(
     {
       [VIEW]: call => {
         if (said.failing) throw new Error('down');
-        if (said.gone) throw refusal(404, 'unknown_ferret', 'No such ferret.');
+        const once = said.once.shift();
+        if (once !== undefined) throw once;
+        if (said.gone) throw refusal(404, 'not-found', 'no ferret F1');
         return ferretSummary(call.params['ferretId'] ?? '');
       },
       [LOG_PAGE]: call => ({
@@ -163,29 +171,59 @@ describe('following a ferret with no page', () => {
     expect(heard).toHaveLength(count);
   });
 
-  test('a ferret that goes away is said once, by the wake-up that says gone or by a read that finds nothing', async () => {
-    for (const leave of ['event', 'read'] as const) {
-      const r = rig();
-      let gone = 0;
-      let heard = 0;
-      stops.push(
-        followFerret(
-          r.client,
-          'F1',
-          () => (heard += 1),
-          () => (gone += 1),
-        ),
-      );
-      await until(() => heard > 0);
-      r.client.emit(FerretsChanged.name, { ferret: 'other', gone: true });
-      expect(gone).toBe(0);
-      if (leave === 'read') r.said.gone = true;
-      r.client.emit(FerretsChanged.name, leave === 'event' ? { ferret: 'F1', gone: true } : { ferret: 'F1' });
-      await until(() => gone > 0);
-      r.client.emit(FerretsChanged.name, { ferret: 'F1', gone: true });
-      await new Promise(resolve => setTimeout(resolve, 250));
-      expect(gone).toBe(1);
+  /** A follower of F1 that has its first reading; `gone` counts what it was told. */
+  const watching = async () => {
+    const r = rig();
+    const told = { gone: 0, heard: 0 };
+    stops.push(
+      followFerret(
+        r.client,
+        'F1',
+        () => (told.heard += 1),
+        () => (told.gone += 1),
+      ),
+    );
+    await until(() => told.heard > 0);
+    /** A wake-up, then long enough for the reads it brings. */
+    const wake = async (payload: { readonly ferret: string; readonly gone?: true } = { ferret: 'F1' }) => {
+      r.client.emit(FerretsChanged.name, payload);
+      await new Promise(resolve => setTimeout(resolve, 300));
+    };
+    return { r, told, wake };
+  };
+
+  test('a ferret the machine no longer has is said gone once, after a second read says not found too', async () => {
+    for (const event of [{ ferret: 'F1' }, { ferret: 'F1', gone: true }] as const) {
+      const { r, told, wake } = await watching();
+      await wake({ ferret: 'other', gone: true });
+      r.said.gone = true;
+      const reads = r.client.callsTo(VIEW).length;
+      await wake(event);
+      expect(told.gone).toBe(1);
+      expect(r.client.callsTo(VIEW).length).toBeGreaterThanOrEqual(reads + 1);
+      await wake({ ferret: 'F1', gone: true });
+      expect(told.gone).toBe(1);
     }
+  });
+
+  test('an unknown route, a lost connection, or a not-found the next read takes back ends nothing', async () => {
+    for (const failure of [
+      refusal(404, 'unknown_route', 'No route.'),
+      new Error('network down'),
+      refusal(404, 'not-found', 'no ferret F1'),
+    ]) {
+      const { r, told, wake } = await watching();
+      r.said.once.push(failure);
+      await wake();
+      await wake();
+      expect(told.gone).toBe(0);
+    }
+  });
+
+  test('a gone wake-up for a ferret that still reads ends nothing', async () => {
+    const { told, wake } = await watching();
+    await wake({ ferret: 'F1', gone: true });
+    expect(told.gone).toBe(0);
   });
 
   test('the shared action loads the reader on the first follow, and a stop before it arrives follows nothing', async () => {

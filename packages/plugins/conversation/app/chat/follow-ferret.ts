@@ -30,6 +30,13 @@ import type { TranscriptEntry } from './transcript-entries.ts';
 /** The poll under the live stream: the stream's nudges bring the reads at once, so this only covers a missed one. */
 export const FOLLOW_POLL_MS = 10_000;
 
+/**
+ * Ferrets' own answer for a ferret it does not have (`GET /v1/ferrets/:ferretId`). Any other 404 (a route this machine
+ * does not serve yet, `unknown_route`) and any lost connection say nothing about the ferret.
+ */
+const isNoSuchFerret = (error: unknown): boolean =>
+  error instanceof DaemonCallError && error.status === 404 && error.code === 'not-found';
+
 export function followFerret(
   client: PluginClient,
   ferretId: string,
@@ -39,11 +46,26 @@ export function followFerret(
 ): () => void {
   let stopped = false;
   let left = false;
-  /** The ferret was removed or is no longer found: said once, so whoever follows it can stop. */
-  const leave = (): void => {
-    if (stopped || left) return;
-    left = true;
-    gone();
+  let confirming = false;
+  const api = chatReadApi(client);
+  /**
+   * Something said the ferret may be gone (a read that did not find it, or the wake-up that says so). One more read
+   * decides: only Ferrets' own "not found" again is gone, said once, so whoever follows it can stop.
+   */
+  const confirmGone = (): void => {
+    if (stopped || left || confirming) return;
+    confirming = true;
+    void api.get(ferretId).then(
+      () => {
+        confirming = false;
+      },
+      (error: unknown) => {
+        confirming = false;
+        if (stopped || !isNoSuchFerret(error)) return;
+        left = true;
+        gone();
+      },
+    );
   };
   let session: ChatSession | null = null;
   let entries: readonly TranscriptEntry[] | null = null;
@@ -84,12 +106,11 @@ export function followFerret(
     );
   };
 
-  const api = chatReadApi(client);
   const control = startChatRefresh({
     api: {
       get: id =>
         api.get(id).catch((error: unknown) => {
-          if (error instanceof DaemonCallError && error.status === 404) leave();
+          if (isNoSuchFerret(error)) confirmGone();
           throw error;
         }),
       logPage: api.logPage,
@@ -128,8 +149,8 @@ export function followFerret(
     if (payload.ferret === ferretId) control.nudge();
   };
   const changed = (payload: { readonly ferret: string; readonly gone?: true | undefined }): void => {
-    if (payload.ferret === ferretId && payload.gone === true) leave();
-    else mine(payload);
+    if (payload.ferret === ferretId && payload.gone === true) confirmGone();
+    mine(payload);
   };
   const asked = (payload: { readonly ferret: string }): void => {
     if (payload.ferret !== ferretId) return;
