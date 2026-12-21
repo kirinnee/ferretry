@@ -565,13 +565,10 @@ export class RegistryMemberService {
    */
   async release(reservation: Reservation): Promise<void> {
     this.#held.delete(reservation.reservationId);
-    const state = this.#state;
-    if (state === undefined) return;
-    const document = state.shares;
-    await this.deps.shares.write(document).then(
-      () => this.#wrote(document),
-      () => undefined,
-    );
+    if (this.#state === undefined) return;
+    // Through the queue, like every other write of the shares, and of what memory holds NOW: a write of a document
+    // captured earlier could land after a mint and switch off the guard for the code that mint made.
+    await this.#persistShares().catch(() => undefined);
   }
 
   // ── The owner: shares ────────────────────────────────────────────────────────────────────────────
@@ -767,7 +764,7 @@ export class RegistryMemberService {
       let removed = 0;
       for (const memberId of ids) {
         try {
-          await this.#revokeNow(memberId);
+          await this.#revokeNow(memberId, { keepIfUnsaved: true });
           this.#unfinishedOf.delete(memberId);
           removed += 1;
         } catch {
@@ -779,8 +776,12 @@ export class RegistryMemberService {
     });
   }
 
-  /** {@link RegistryMemberService.revokeMember} inside the queue. */
-  async #revokeNow(memberId: string): Promise<RevokedMember> {
+  /**
+   * {@link RegistryMemberService.revokeMember} inside the queue. `keepIfUnsaved` is for a removal in bulk: a person whose
+   * members write failed STAYS in memory (and so in the owner's list), because the disk still has them and memory must
+   * match it; their sessions are closed either way, and asking again finishes the job.
+   */
+  async #revokeNow(memberId: string, options: { readonly keepIfUnsaved?: boolean } = {}): Promise<RevokedMember> {
     {
       const state = this.#loaded();
       const member = state.members.members.find(entry => entry.memberId === memberId);
@@ -800,11 +801,13 @@ export class RegistryMemberService {
       this.#state = { members, shares };
       let failure: unknown;
       let removedKeys: readonly string[] = [];
+      let membersSaved = false;
       try {
         if (member !== undefined || unfinished) {
           await this.deps.members.write(members);
           removedKeys = member?.keys.map(key => key.keyId) ?? [];
         }
+        membersSaved = true;
         if (shares !== state.shares || unfinished) {
           await this.deps.shares.write(shares);
           this.#wrote(shares);
@@ -812,7 +815,8 @@ export class RegistryMemberService {
         this.#unfinishedRemovals.delete(memberId);
       } catch (error) {
         failure = error;
-        this.#unfinishedRemovals.add(memberId);
+        if (options.keepIfUnsaved === true && !membersSaved) this.#revert(members, shares, state);
+        else this.#unfinishedRemovals.add(memberId);
       }
       // Closing what is open does not wait on a write: the person's access is already gone in memory.
       await this.deps.sessions.closeMember(memberId);
@@ -1168,10 +1172,10 @@ export class RegistryMemberService {
   async #applyShares(requested: SharesDocument, before: SharesDocument): Promise<void> {
     const state = this.#loaded();
     const next = pruneShares(requested, this.deps.now());
-    // Opening is before the write, and so before any answer that carries a link. CLOSING is after it and only once it has
-    // committed: memory says "ended" while the write is pending or failing, and a failure puts the share back to joinable,
-    // so the link a page held stays known about the whole time (a failed or never-finishing write keeps it open until its deadline).
-    this.#open(requested);
+    // A share already live was opened when it was made or loaded, and is only CLOSED once a write has committed: memory says
+    // "ended" while the write is pending or failing, and a failure puts the share back to joinable, so a link a page held
+    // stays known about the whole time. A NEW share is opened only once its write has succeeded, and before the answer that
+    // carries its link: a failed mint hands out no link and so leaves no interval behind.
     this.#state = { ...state, shares: next };
     try {
       await this.deps.shares.write(next);
@@ -1179,6 +1183,7 @@ export class RegistryMemberService {
       if (this.#state.shares === next) this.#state = { ...this.#state, shares: before };
       throw error;
     }
+    this.#open(next);
     this.#wrote(next);
   }
 

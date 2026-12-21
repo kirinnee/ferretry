@@ -20,6 +20,7 @@ import {
   REGISTRY_MAX_MEMBER_KEYS,
   REGISTRY_MAX_MEMBERS,
   REGISTRY_SHARE_HISTORY_MAX,
+  REGISTRY_SHARE_HISTORY_STORED_MAX,
   REGISTRY_SHARE_MAX_REGISTRIES,
   REGISTRY_SHARE_USED_MAX,
   REGISTRY_SHARES_LISTED_MAX,
@@ -146,7 +147,9 @@ const StoredShareSchema = z.strictObject({
   newPasskey: z.boolean().optional(),
   usedBy: z
     .array(z.strictObject({ clientName: MemberClientNameSchema, keyId: RegistryMemberKeyIdSchema, at: InstantSchema }))
-    .max(REGISTRY_SHARE_HISTORY_MAX),
+    // Read up to the bound the previous build wrote, then keep the latest few: what is written is always within the window.
+    .max(REGISTRY_SHARE_HISTORY_STORED_MAX)
+    .transform(list => list.slice(-REGISTRY_SHARE_HISTORY_MAX)),
   /** When this share's last successful joins and redeems happened, in ms, for its hourly count. */
   successes: z.array(z.number().int().min(0)).max(SHARE_SUCCESS_WINDOW_MAX),
 });

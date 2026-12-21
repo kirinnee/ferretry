@@ -84,6 +84,12 @@ export const REGISTRY_SHARE_MULTI_CAP_MAX = 200;
 export const REGISTRY_SHARE_USED_MAX = 1_000_000;
 /** How many of a code's latest exchanges are kept and listed. The whole count is `used`; the history is a window of it. */
 export const REGISTRY_SHARE_HISTORY_MAX = 50;
+/**
+ * The longest history a share file may HOLD when it is read: the bound a build before this one wrote. It is trimmed to
+ * {@link REGISTRY_SHARE_HISTORY_MAX} as it loads and on every write, so a share this build wrote always loads and a share
+ * an older build wrote never takes the owner's controls down.
+ */
+export const REGISTRY_SHARE_HISTORY_STORED_MAX = 1_000;
 /** How many registries one share may grant. */
 export const REGISTRY_SHARE_MAX_REGISTRIES = 64;
 /** Live (unspent, unexpired) shares at once. */

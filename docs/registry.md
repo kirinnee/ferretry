@@ -1298,7 +1298,9 @@ both, and ppl who are all registered won't count against the limit."_ A **sharin
 - **The counters are bounded.** A code's count stops at 1,000,000 and its history keeps the latest 50 exchanges (the whole
   count is `used` on the share's view), so a busy code with a time limit and no cap can never write a share file the
   schema refuses, and the lists the owner reads (the app's Members screen, `fy registry shares`) load however many people
-  exchanged it. The app and the CLI say how many earlier uses are not listed. A time-only code has no cap: its limits are
+  exchanged it. The history is trimmed to the latest 50 on every write, and a share file holding up to 1,000 is still read
+  (and trimmed as it loads), so a share this build wrote always loads and never takes the owner's controls down. The app
+  and the CLI say how many earlier uses are not listed. A time-only code has no cap: its limits are
   the 60 an hour, the 128 members and 512 browsers of the publisher, and its time limit or End code.
 - **A name another invitation holds is never taken.** An identity's name is the code's name and the next free number; a
   user ID a live named invitation holds for someone who has not joined, or a join in flight holds, counts as taken. A
@@ -1309,7 +1311,9 @@ both, and ppl who are all registered won't count against the limit."_ A **sharin
   last exchange, and ending an old code keeps it listed as ended until the normal sweep. While any code is live the agent
   browser refuses to act on the app's pages (Never show it to an agent, docs/pairing.md), so a 30 day code or a capped code
   with no time limit keeps agents off the app until it is spent, ended or over; spending or ending it closes that
-  interval at once, whichever act did.
+  interval at once, whichever act did. A new code's interval opens only once its write has succeeded, before the link is
+  returned, so a mint that fails leaves none; a failed End keeps the protection for links already issued, and a join that
+  fails writes through the same queue as a mint, so it can never switch off the guard for the code made meanwhile.
 - **Registered people do not count.** A browser that already belongs here and opens the code inside its own session
   (`POST /v1/shared/redeem`) is recognised and spends nothing when its member either was made by this very code or
   already holds every registry it gives. It is given nothing (a registry the owner took from it stays taken). Any
@@ -1321,8 +1325,10 @@ both, and ppl who are all registered won't count against the limit."_ A **sharin
   (`DELETE /v1/registry-shares/:shareId/members`, after one confirmation). **Remove all runs on the daemon**, in the
   queue the joins run in: it removes every identity the code made at that moment, including one made after the list the
   app loaded, and refuses any join of that code that was admitted but has not committed. It reports how many went and
-  each person who could not be removed, keeps going past a failure, and asking again finishes the ones that failed. The
-  app reads its lists again from the answer and never says everything was removed when something was not.
+  each person who could not be removed, keeps going past a failure, and asking again finishes the ones that failed. A
+  person whose removal could not be saved stays listed (memory matches the disk), and the app keeps a "Try removing N
+  again" on the code from the reported failures, whatever the lists then show. It never says everything was removed
+  when something was not.
 - **An identity left with no browser** because its passkey window closed without one is removed by the sweep and frees
   its place and its name; a person the owner invited by name stays, as before.
 - **Removed people lose access, not their copies.** When a removed person's browser is refused, its installed copies on a

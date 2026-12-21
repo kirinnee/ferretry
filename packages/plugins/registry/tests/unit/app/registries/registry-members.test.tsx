@@ -280,6 +280,35 @@ describe('RegistryMembersPanel', () => {
       await view.unmount();
     });
 
+    it('keeps a Try again for the failed removals whatever the list now shows, and clears it once they are done', async () => {
+      let asked = 0;
+      const { view, fake } = await open({
+        'GET /v1/registry-members': () => ({ members: asked === 0 ? [one] : [] }),
+        'GET /v1/registry-shares': () => ({ shares: [code()] }),
+        [`DELETE /v1/registry-shares/${SHARE_1}/members`]: () => {
+          asked += 1;
+          return asked === 1
+            ? {
+                shareId: SHARE_1,
+                removed: 0,
+                failed: [{ memberId: MEMBER_A, message: 'The machine could not save that removal. Try again.' }],
+              }
+            : { shareId: SHARE_1, removed: 1, failed: [] };
+        },
+      });
+      await tap('[data-members-remove-all]');
+      await tap('[data-members-confirm-yes]');
+      // The list now shows nobody, yet one removal is still pending on the machine.
+      expect(q('[data-members-person="workshop 1"]')).toBeNull();
+      expect(q('[data-members-remove-all]')?.textContent).toContain('Try removing 1 again');
+      await tap('[data-members-remove-all]');
+      await tap('[data-members-confirm-yes]');
+      expect(fake.calls.filter(call => call.method === 'DELETE')).toHaveLength(2);
+      expect(q('[data-members-remove-all]')).toBeNull();
+      expect(q('[data-members-note]')?.textContent).toContain('1 identity made by “workshop” removed.');
+      await view.unmount();
+    });
+
     it('shows how many people a code has had, and that only the latest are listed once the history is full', async () => {
       const latest = Array.from({ length: 50 }, (_, index) => ({
         clientName: `Browser ${String(index)}`,

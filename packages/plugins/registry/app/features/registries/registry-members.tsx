@@ -114,6 +114,8 @@ export function RegistryMembersPanel({
   const [taken, setTaken] = useState<string | null>(null);
   /** The sharing code whose identities are about to be removed, once the owner has asked. */
   const [removingAll, setRemovingAll] = useState<string | null>(null);
+  /** Per sharing code, how many removals the machine last reported as unfinished: kept whatever the lists now show. */
+  const [unfinished, setUnfinished] = useState<Readonly<Record<string, number>>>({});
   const reload = useCallback(() => setTick(previous => previous + 1), []);
 
   useEffect(() => {
@@ -279,12 +281,14 @@ export function RegistryMembersPanel({
                     timeZone={timeZone}
                     busy={busy}
                     removingAll={removingAll === share.shareId}
+                    unfinished={unfinished[share.shareId] ?? 0}
                     onAskRemoveAll={() => setRemovingAll(share.shareId)}
                     onCancelRemoveAll={() => setRemovingAll(null)}
                     onRemoveAll={() =>
                       void act(async () => {
                         // The machine finds the people (not the list this screen happened to load) and says what it did.
                         const done = await removeCodeIdentities(await createClient(connection), share.shareId);
+                        setUnfinished(previous => ({ ...previous, [share.shareId]: done.failed.length }));
                         if (done.failed.length > 0)
                           setFailure({
                             sentence: codeIdentitiesFailedSentence(done.failed.length),
@@ -574,6 +578,7 @@ function ShareRowView({
   timeZone,
   busy,
   removingAll,
+  unfinished,
   onAskRemoveAll,
   onCancelRemoveAll,
   onRemoveAll,
@@ -586,6 +591,8 @@ function ShareRowView({
   readonly timeZone: string | undefined;
   readonly busy: boolean;
   readonly removingAll: boolean;
+  /** Removals the machine said it could not finish, for this code. */
+  readonly unfinished: number;
   readonly onAskRemoveAll: () => void;
   readonly onCancelRemoveAll: () => void;
   readonly onRemoveAll: () => void;
@@ -615,13 +622,15 @@ function ShareRowView({
       {sharing ? (
         <div className="flex min-w-0 flex-col gap-0.5" data-members-code-identities="">
           <span className="break-words text-meta text-muted">
-            {identitiesLine(made.length)}
+            {made.length === 0 && unfinished > 0
+              ? codeIdentitiesFailedSentence(unfinished)
+              : identitiesLine(made.length)}
             {made.length === 0 ? '' : `: ${made.map(person => person.label).join(', ')}`}
           </span>
           {row.canEnd ? <span className="break-words text-meta text-muted">{ENDING_KEEPS_NOTE}</span> : null}
-          {made.length === 0 ? null : removingAll ? (
+          {made.length === 0 && unfinished === 0 ? null : removingAll ? (
             <ConfirmBox
-              words={removeCodeIdentitiesConfirm(share, made.length)}
+              words={removeCodeIdentitiesConfirm(share, made.length === 0 ? unfinished : made.length)}
               busy={busy}
               onYes={onRemoveAll}
               onCancel={onCancelRemoveAll}
@@ -637,7 +646,7 @@ function ShareRowView({
                 onClick={onAskRemoveAll}
                 data-members-remove-all=""
               >
-                Remove all {made.length}…
+                {made.length === 0 ? `Try removing ${String(unfinished)} again…` : `Remove all ${String(made.length)}…`}
               </Button>
             </div>
           )}
