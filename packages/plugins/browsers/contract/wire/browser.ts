@@ -23,6 +23,7 @@ import {
   BrowserMouseButtonSchema,
   BrowserReadModeSchema,
   BrowserRefSchema,
+  BrowserScaleSchema,
   BrowserScreenshotFormatSchema,
   refineBrowserRead,
   refineBrowserScreenshot,
@@ -115,6 +116,7 @@ export type BrowserActivity = z.infer<typeof BrowserActivitySchema>;
 export const BrowserViewportSchema = z.object({
   width: z.number().int().min(BROWSER_MIN_WIDTH).max(BROWSER_MAX_WIDTH),
   height: z.number().int().min(BROWSER_MIN_HEIGHT).max(BROWSER_MAX_HEIGHT),
+  scale: BrowserScaleSchema.optional(),
 });
 export type BrowserViewport = z.infer<typeof BrowserViewportSchema>;
 
@@ -123,6 +125,8 @@ export const BrowserScreencastFrameSchema = z.object({
   width: z.number().int().positive(),
   height: z.number().int().positive(),
   pageId: z.string().min(1).max(BROWSER_MAX_PAGE_ID_LENGTH),
+  /** The scale the pixels were drawn at (absent = 1): `width` and `height` stay in CSS pixels. */
+  scale: BrowserScaleSchema.optional(),
 });
 export type BrowserScreencastFrame = z.infer<typeof BrowserScreencastFrameSchema>;
 
@@ -441,6 +445,7 @@ export const BrowserActionSchema = z.discriminatedUnion('action', [
     action: z.literal('resize'),
     width: z.number().int().min(BROWSER_MIN_WIDTH).max(BROWSER_MAX_WIDTH),
     height: z.number().int().min(BROWSER_MIN_HEIGHT).max(BROWSER_MAX_HEIGHT),
+    scale: BrowserScaleSchema.optional(),
   }),
   z.strictObject({ action: z.literal('human-activity'), kind: z.enum(['pointer', 'keyboard', 'paste']) }),
 ]);

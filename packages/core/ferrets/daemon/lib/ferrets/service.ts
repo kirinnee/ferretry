@@ -1999,7 +1999,18 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
 
   /** The harness seam: the pane side of message delivery, built in `harness-facade.ts` from what Ferrets holds here. */
   async harness(ferret: FerretId, caller?: FerretId): Promise<FerretHarness | undefined> {
-    return await openHarness(this.core, ferret, caller);
+    return await openHarness(
+      {
+        ...this.core,
+        keyGuard: {
+          exclusive: (id, work) => this.exclusive(id, work),
+          withinDeadline: (answer, late) => this.withinDeadline(answer, late, 2_000),
+          monotonicMs: () => performance.now(),
+        },
+      },
+      ferret,
+      caller,
+    );
   }
 
   /** A ferret's turn documents, bound to it (`turns.ts`). */
@@ -2748,12 +2759,12 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
    * `answer`, or `late` when it has not settled within {@link RUNTIME_START_DEADLINE_MS}. A late answer is dropped (the
    * caller has already refused, so nothing launches on it) and the wait ends, so a serial queue held across it is released.
    */
-  async withinDeadline<T>(answer: Promise<T>, late: T): Promise<T> {
+  async withinDeadline<T>(answer: Promise<T>, late: T, ms = RUNTIME_START_DEADLINE_MS): Promise<T> {
     const after = this.ports.after;
     if (after === undefined) return await answer;
     let cancel: () => void = () => {};
     const expired = new Promise<T>(resolve => {
-      cancel = after(RUNTIME_START_DEADLINE_MS, () => {
+      cancel = after(ms, () => {
         resolve(late);
       });
     });
