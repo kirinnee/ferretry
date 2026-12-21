@@ -246,3 +246,23 @@ test('an updater killed during the probe of a daemon that ignores TERM still end
   await updater.exited;
   await until('the supervisor killed the probe daemon', () => !alive(probe), 30);
 }, 60_000);
+
+test('a supervisor that will not stop is killed with its group, and the probe home goes anyway', async () => {
+  const h = await fixture('no-record');
+  const scratch = join(h.root, 'tmp');
+  await mkdir(scratch);
+  const probing = verifyIsolatedDaemon(h.path, '1.3.0', 4_000, process.env.PATH ?? '', scratch);
+  const outcome = probing.then(
+    () => undefined,
+    (error: unknown) => error as Error,
+  );
+  await until('the probe daemon started', async () => await Bun.file(h.seen).exists(), 20);
+  const probe = JSON.parse(await readFile(h.seen, 'utf8')).pid as number;
+  const supervisor = Number((await Bun.$`ps -o ppid= -p ${probe}`.text()).trim());
+  process.kill(supervisor, 'SIGSTOP');
+  expect((await outcome)?.message).toContain('isolated daemon did not serve 1.3.0');
+  // Killed with the group: gone as soon as its new parent reaps it.
+  await until('the probe daemon and its supervisor are gone', () => !alive(probe) && !alive(supervisor), 10);
+  const [owned] = await readdir(scratch);
+  expect(await readdir(join(scratch, owned ?? ''))).toEqual([]);
+}, 60_000);

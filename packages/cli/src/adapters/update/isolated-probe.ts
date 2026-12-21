@@ -37,11 +37,7 @@ const ownerId = (): number | undefined => process.getuid?.();
  */
 async function probeDirectory(base: string): Promise<{ readonly path: string; readonly sweepable: boolean }> {
   const path = join(base, `${PROBE_DIRECTORY_PREFIX}${String(ownerId() ?? 'user')}`);
-  try {
-    await mkdir(path, { mode: 0o700 });
-  } catch (error: unknown) {
-    if ((error as { code?: string }).code !== 'EEXIST') throw error;
-  }
+  await mkdir(path, { mode: 0o700, recursive: true });
   const found = await lstat(path);
   const uid = ownerId();
   const private_ = found.isDirectory() && (uid === undefined || found.uid === uid) && (found.mode & 0o077) === 0;
@@ -159,11 +155,9 @@ export async function verifyIsolatedDaemon(
       },
     );
     await writeFile(join(root, OWNER_FILE), `${String(supervisor.pid)}\n`);
-    const probePid = async (): Promise<number> => {
-      const pid = Number.parseInt((await readFile(join(root, PROBE_PID_FILE), 'utf8')).trim(), 10);
-      if (!Number.isInteger(pid) || pid <= 0) throw new Error('the probe has not recorded its pid');
-      return pid;
-    };
+    // Not a number (NaN) never equals a run record's pid.
+    const probePid = async (): Promise<number> =>
+      Number.parseInt((await readFile(join(root, PROBE_PID_FILE), 'utf8')).trim(), 10);
     const health = new RunRecordDaemonHealth(async () => {
       const run = parseDaemonRun(await readDaemonRunDocument(join(home, 'run', 'daemon.json')));
       if (run?.host !== '127.0.0.1' || run.port === 0 || run.pid !== (await probePid()))
