@@ -925,6 +925,40 @@ const SEARCH_TOOLS: readonly McpToolDefinition[] = [
 ];
 
 /**
+ * The `ferret_settings` tool: a ferret changes its own model, thinking effort or fast mode (or a helper's). Ferrets serves it
+ * and applies it through the same runtime control as `fy ferret model|effort|fast`; a change asked mid-turn is queued and
+ * applies when the turn ends, which the tool's answer says. Limits are the zod input's (`FerretSettingsToolInputSchema`).
+ */
+const FERRET_SETTINGS_TOOLS: readonly McpToolDefinition[] = [
+  {
+    name: 'ferret_settings',
+    description:
+      'Change your own model, thinking effort or fast mode. Name at least one. Asked mid-turn (the usual case) it is queued and applies when your turn ends; the answer says which. Refused, in the harness’s own words, if your model cannot do it. ferret: a helper’s id instead of yourself.',
+    inputSchema: object({
+      model: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 200,
+        description: 'A model id your harness lists, e.g. haiku.',
+      },
+      effort: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 60,
+        description: 'Thinking effort the model takes, e.g. low.',
+      },
+      fast: { type: 'boolean', description: 'true turns fast mode on, false turns it off.' },
+      ferret: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 200,
+        description: 'Another ferret you lead; default yourself.',
+      },
+    }),
+  },
+];
+
+/**
  * The `instructions` tool: which of its own system-prompt sections this ferret launched with, and how the
  * owner turns each on. Ferrets answers it from the launch environment it stored, so this server just forwards it.
  */
@@ -1135,6 +1169,7 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
   ...TERMINAL_AND_BROWSER_TOOLS,
   ...CONFIG_TOOLS,
   ...LESSON_TOOLS,
+  ...FERRET_SETTINGS_TOOLS,
   ...SEARCH_TOOLS,
   ...WEB_SEARCH_TOOLS,
   ...TASK_TOOLS,

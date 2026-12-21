@@ -1,0 +1,101 @@
+import { expect, test } from 'bun:test';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
+import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
+import { FakeVault } from '@ferretry/core-vault/contract/testing';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { testHost } from '@ferretry/kernel/testing';
+import { FerretFiles, type FerretRecord, Harnesses, Runners } from '../../../../contract/index.ts';
+import { FakeHarness, FakeRunner, ferretId, T0 } from '../../../../contract/testing/index.ts';
+import ferrets from '../../../../daemon/index.ts';
+import manifest from '../../../../manifest.ts';
+
+/**
+ * The settings door as the kernel composes it: the route (the CLI's path) and the tool (the MCP path) over real Ferrets.
+ * What only the composition can show: that both are served, that they answer the SAME thing, and that WHO MAY CHANGE WHOSE
+ * ferret is Ferrets' own rule (proved with a ferret caller in `surface.test.ts` and `ferret-control.test.ts`: the test gate here
+ * carries no ferret credential). The decisions behind them (queueing, applying, refusing) are proved in `ferret-settings/`.
+ * This harness offers no `runtimeSwitch`, so a change is `unsupported` in the harness's words — the same on both paths.
+ */
+
+const harnessPlugin = implementDaemon(
+  definePlugin({
+    id: 'claude-code',
+    title: 'Claude Code (fake)',
+    version: '5.0.0',
+    api: 5,
+    core: false,
+    kinds: [],
+    hooks: { takes: [{ hook: Harnesses, key: 'claude-code' }] },
+  }),
+  { build: () => ({ hooks: { 'harnesses:claude-code': new FakeHarness() } }) },
+);
+const runnerPlugin = implementDaemon(
+  definePlugin({
+    id: 'terminals',
+    title: 'Terminals (fake)',
+    version: '5.0.0',
+    api: 5,
+    core: false,
+    kinds: [],
+    hooks: { takes: [{ hook: Runners, key: 'tmux' }] },
+  }),
+  { build: () => ({ hooks: { 'runners:tmux': new FakeRunner() } }) },
+);
+
+const record = (name: string, parent?: string): FerretRecord => ({
+  ...(parent === undefined ? {} : { parent: ferretId(parent) }),
+  format: 1,
+  id: ferretId(name),
+  name,
+  role: 'lead',
+  harness: 'claude-code',
+  runner: 'tmux',
+  folder: `/work/${name}`,
+  state: 'stopped',
+  createdAt: T0,
+  stateAt: T0,
+});
+
+async function boot() {
+  const first = await testHost({
+    plugins: [ferrets, harnessPlugin, runnerPlugin],
+    gate: new StandInAdmission(() => ownerStanding()),
+    fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
+  });
+  for (const [name, parent] of [['f1'], ['f2'], ['f3', 'f1']] as const)
+    first.state('ferrets').plant(FerretFiles, JSON.stringify(record(name, parent)), ferretId(name));
+  return await first.restart();
+}
+
+test('the route and the tool are declared, audited and idempotent, and the tool carries the one input', () => {
+  const route = manifest.actions.routes.find(declared => declared.key === 'POST /v1/ferrets/:ferretId/settings');
+  const tool = manifest.actions.agentTools.find(declared => declared.name === 'ferret_settings');
+  expect(route?.audit).toHaveProperty('record');
+  expect(tool?.audit).toHaveProperty('record');
+  expect(manifest.actions.cli.map(verb => verb.verb)).toEqual(
+    expect.arrayContaining(['ferret model <model>', 'ferret effort <level>', 'ferret fast <state>']),
+  );
+});
+
+test('a person changing a ferret whose harness offers no switch is told so, in words, on the route and the tool alike', async () => {
+  const host = await boot();
+  const viaRoute = await host.request('POST', '/v1/ferrets/f2/settings', { body: { model: 'haiku' } });
+  expect(viaRoute.status).toBe(422);
+  expect(viaRoute.json<{ code: string }>().code).toBe('runtime_control_unsupported');
+  const message = viaRoute.json<{ error?: string; message?: string }>();
+  const viaTool = await host.tool('ferret_settings', { model: 'haiku', ferret: 'f2' });
+  expect(viaTool.isError).toBe(true);
+  expect(viaTool.text).toBe(message.error ?? message.message ?? '');
+  expect(viaTool.text).toContain('cannot have its model, effort or fast mode changed');
+  await host.stop();
+});
+
+test('an unknown ferret is 404, a body that names nothing is 400, and a person with no ferret named gets the usage', async () => {
+  const host = await boot();
+  expect((await host.request('POST', '/v1/ferrets/nobody/settings', { body: { effort: 'low' } })).status).toBe(404);
+  expect((await host.request('POST', '/v1/ferrets/f1/settings', { body: {} })).status).toBe(400);
+  const nobody = await host.tool('ferret_settings', { effort: 'low' });
+  expect(nobody.isError).toBe(true);
+  expect(nobody.text).toContain('inside a ferret');
+  await host.stop();
+});

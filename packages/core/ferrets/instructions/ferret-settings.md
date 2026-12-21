@@ -1,0 +1,1 @@
+Settings: you may change your own model, thinking effort or fast mode with the `ferret_settings` tool (`fy ferret model <m> [--effort <l>]`, `fy ferret effort <l>`, `fy ferret fast on|off`): asked mid-turn it is queued and applies when the turn ends, so do it as your last act; it is refused in the harness's own words if your model cannot.

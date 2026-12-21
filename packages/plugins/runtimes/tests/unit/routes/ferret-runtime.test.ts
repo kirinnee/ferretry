@@ -75,6 +75,8 @@ describe('per-ferret runtime route mounts', () => {
       ['invalid', 400, 'invalid_request'],
       ['not_found', 404, 'not-found'],
       ['refused', 409, 'runtime_control_refused'],
+      // A busy pane answers the browser as it always did: the same code, because a person is told to wait.
+      ['busy', 409, 'runtime_control_refused'],
       ['unsupported', 422, 'runtime_control_unsupported'],
       ['catalog_unavailable', 503, 'runtime_catalog_unavailable'],
       ['conflict', 409, 'request_id_reused'],

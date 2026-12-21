@@ -213,6 +213,16 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
     return await this.#refused(async () => await service.control(ferret, request, requestId));
   }
 
+  /**
+   * Whether `control` would take this request, decided by the same rule and answered without typing or pressing anything:
+   * it refuses what the harness cannot express, in the harness's own words, and says nothing for a busy pane (that is
+   * not its question). It is how a change is proved worth QUEUEING.
+   */
+  async check(caller: FerretId | undefined, target: string, request: RuntimeControlRequest): Promise<void> {
+    const { ferret, service } = await this.#open(caller, target);
+    await this.#refused(async () => await service.check(ferret, request));
+  }
+
   /** The service for one ferret, or the refusal that says why there is none. */
   async #open(
     caller: FerretId | undefined,

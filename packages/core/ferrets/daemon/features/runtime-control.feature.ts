@@ -62,6 +62,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     sleeper: { sleep: async delay => await kernel.clock.sleep(milliseconds(delay)) },
     clientName: CLIENT_NAME,
   });
+  // The ferret-settings feature changes a ferret through this same control (and asks it what the harness can express).
+  f.late.runtimeControl = control;
   return { port: { runtimeControl: control } };
 }
 

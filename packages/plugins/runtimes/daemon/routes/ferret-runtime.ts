@@ -68,6 +68,9 @@ const REFUSALS: Readonly<Record<RuntimeControlFailure, { readonly status: number
   invalid: { status: 400, code: 'invalid_request' },
   not_found: { status: 404, code: 'not-found' },
   refused: { status: 409, code: 'runtime_control_refused' },
+  // The pane is mid-turn. The browser already promises a refusal, so it answers as `refused` does: only a caller that
+  // can wait (a ferret changing its own settings, through Ferrets) reads the difference.
+  busy: { status: 409, code: 'runtime_control_refused' },
   // `422`, not `400`: the request is well formed and the harness simply cannot express it, which is
   // what tells the browser to offer its native-picker escape hatch rather than to fix the body.
   unsupported: { status: 422, code: 'runtime_control_unsupported' },

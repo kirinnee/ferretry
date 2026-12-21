@@ -26,6 +26,41 @@ Which models a ferret may be switched to is what **the runtime it was started on
 not two of them; a model the runtime does not serve is refused unless its catalog takes custom ids. A ferret with no recorded
 runtime, or whose runtime serves no model, answers `503 runtime_catalog_unavailable` rather than guessing.
 
+### A ferret changes its own settings
+
+A ferret may change **its own** model, thinking effort and fast mode — or a helper's — with the `ferret_settings` tool, or
+at a shell with the verbs below. Each is one change through the same runtime control as the browser's chips (above), so
+**who may touch whom is unchanged**: a ferret reaches itself and its helpers, never its lead; a person reaches any.
+
+| Verb                                         | Changes                                         |
+| -------------------------------------------- | ----------------------------------------------- |
+| `fy ferret model <model> [--effort <level>]` | the model (and, in the same change, its effort) |
+| `fy ferret effort <level>`                   | how hard it thinks (its reasoning effort)       |
+| `fy ferret fast on\|off`                     | fast mode                                       |
+| `--ferret <id>` on any of them, `--json`     | another ferret; the receipt as JSON             |
+
+The `ferret_settings` tool takes `{ model?, effort?, fast?, ferret? }` and runs the very same change, so a ferret and a
+person get one behaviour. "Thinking" is the effort: the levels a model takes are its harness's own catalog's.
+
+**When it applies.** An idle ferret applies it now. A ferret that asks **from inside its own turn** (the usual case: its pane
+is busy) is **never refused as busy**: the change is **queued and applied the moment that turn ends** — on the ferret's
+`working → idle` change, as the same caller, so the same reach is asked again — and the receipt says _"It applies after
+this turn."_ Asking twice before the turn ends folds into one change per kind (the later model wins); a turn the turn
+watch reports twice applies it once, with one `control.settings_applied` row in the ferret's journal. If the pane is not at
+its prompt yet when the turn ends it is looked at again a few times (1 s apart) and then kept for the next turn end. A
+ferret that stops loses its queue (the queue is in the daemon's memory, not on disk).
+
+**Refusals use the harness's own words.** A model the runtime does not serve, a level the model does not take, a fast mode
+it does not have: refused `422 runtime_control_unsupported` with the catalog's reason, `fy` exits non-zero and the tool
+answers an error — and it is refused **before** it is queued, so a queued change is one that can be applied. A change that
+is refused at the turn end (the picker did not take it) is journalled as `control.settings_failed` and logged.
+
+**Audit.** Each request — applied or queued — is one `fleet.configured:ferret-settings` row (the ferret, the caller; names and
+ids only), whichever door it came through.
+
+**Claude's "Switch model?" confirm.** Claude asks it after a switch it did not type itself. The startup-screens path answers it
+(`HarnessQuirkService.afterInject` → `Runner.answerModelSwitch`, PR 4014), so no dialog is left for a person; until that lands on the base the dialog waits for one.
+
 ## On restart
 
 Everything the CLI itself reads at launch. **Restart CLI** (Actions, or Info › Runtime's Settings row), a

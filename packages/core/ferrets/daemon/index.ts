@@ -822,6 +822,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         removeEnvironment(payload.ferret);
       }
       hooks.observe(FerretChanged, payload);
+      late.ferretChanged?.(payload);
     },
     stopping: ferret => {
       hooks.observe(FerretStopping, { ferret });
@@ -1200,6 +1201,12 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       // Today's `instructions`: answered for the ferret the session credential names, from what ITS launch told it.
       instructions: async call =>
         await instructionsAnswer(callerFerret(call), id => launchEnvironment.read(id), kernel.identity.binaries.client),
+      // A ferret changing its own model, effort or fast mode: the ferret-settings feature owns it (it queues one mid-turn).
+      ferret_settings: async (call, input) =>
+        (await late.settingsTool?.(call, input)) ?? {
+          text: 'Ferret settings are not offered by this Ferrets.',
+          isError: true,
+        },
     },
     hooks: {
       // Lineage for the agenda: who exists and who started whom (Asks refuses a helper's item on it).

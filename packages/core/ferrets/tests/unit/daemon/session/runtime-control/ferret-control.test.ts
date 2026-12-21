@@ -277,7 +277,7 @@ describe('the runtime control over a ferret', () => {
       w.screen = { promptReady: true, activeWork: true };
       const refused = await refusal(w.control.control(undefined, 's1', MODEL, 'request-1'));
       should(refused).be.instanceOf(RuntimeControlError);
-      should((refused as RuntimeControlError).failure).equal('refused');
+      should((refused as RuntimeControlError).failure).equal('busy');
       should((refused as RuntimeControlError).message).match(/idle prompt/u);
       should(w.typed).eql([]);
     });
@@ -550,5 +550,40 @@ describe('a ferret pane as a harness reaches it', () => {
     } as unknown as FerretHarness;
     const pane = ferretRuntimePane(seam, async () => undefined);
     should(((await refusal(pane.pickerKey('3'))) as Error).message).match(/runner/u);
+  });
+});
+
+describe('checking a change before it is queued', () => {
+  const FAST: RuntimeControlRequest = { action: 'fast', fast: true };
+
+  it('passes a change the harness can express even while the pane is busy, and types and presses nothing', async () => {
+    const w = world({ switchOptions: { plan: { kind: 'inject', command: '/fast on', claimsOutcome: true } } });
+    w.screen = { promptReady: true, activeWork: true };
+    await w.control.check(FERRET, 's1', FAST);
+    should(w.typed).eql([]);
+    should(w.pressed).eql([]);
+  });
+
+  it("refuses what the harness cannot express, as the contract's unsupported with the harness's words", async () => {
+    const w = world({ switchOptions: { plan: { kind: 'refused', reason: 'Haiku has no fast mode' } } });
+    const refused = await refusal(w.control.check(FERRET, 's1', FAST));
+    should(refused).be.instanceOf(RuntimeControlError);
+    should(refused).match({ failure: 'unsupported', message: 'Haiku has no fast mode' });
+  });
+
+  it('is asked by the same rule as a control: a stranger is refused before anything is read', async () => {
+    const w = world();
+    const refused = await refusal(w.control.check(STRANGER, 's1', FAST));
+    should((refused as ApiError).status).equal(403);
+    should(w.views.reads).equal(0);
+  });
+
+  it('answers not_found for a ferret nobody holds, and unsupported for a harness that offers no switch', async () => {
+    should(((await refusal(world().control.check(undefined, 'nobody', FAST))) as RuntimeControlError).failure).equal(
+      'not_found',
+    );
+    should(
+      ((await refusal(world({ offers: false }).control.check(undefined, 's1', FAST))) as RuntimeControlError).failure,
+    ).equal('unsupported');
   });
 });

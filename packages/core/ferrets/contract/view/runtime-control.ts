@@ -79,6 +79,7 @@ export type RuntimeControlFailure =
   | 'invalid'
   | 'not_found'
   | 'refused'
+  | 'busy'
   | 'unsupported'
   | 'catalog_unavailable'
   | 'conflict'

@@ -138,6 +138,8 @@ export default definePlugin({
     ],
     takes: [{ hook: Bearers, key: 'ferret' }, { hook: AgendaContext, key: 'ferrets' }, { hook: SyncObjects }],
   },
+  /** A ferret may change its own model, effort and fast mode (docs/launch-settings.md): every ferret, lead or helper, either harness. */
+  instructions: [{ id: 'ferret-settings', text: 'instructions/ferret-settings.md', when: { role: 'any' } }],
   // Moves and forks (copying today's reach): a harness home is read through the read-only `harness-history` root, a
   // pane's process tree through `ps` and procfs (tmux joins when the pane preflight is bound, through Terminals' runner).
   // `git`: the file browser's status, listing and diff, and the managed worktrees (today's Git runner).

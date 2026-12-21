@@ -294,7 +294,7 @@ describe('the four preconditions, in order', () => {
     should(injector.delivered).be.empty();
   });
 
-  it('should refuse a busy pane rather than queueing a control behind a running turn', async () => {
+  it('should refuse a busy pane as busy (the caller decides whether to queue)', async () => {
     // A queued control that silently applied three minutes later would apply to whatever turn was
     // running by then.
     // Arrange
@@ -304,7 +304,7 @@ describe('the four preconditions, in order', () => {
 
     // Act / Assert
     should(await refusal(subject.control('s1', EFFORT, 'req-1'))).match({
-      failure: 'refused',
+      failure: 'busy',
       message: /waiting at an idle prompt/u,
     });
     should(injector.delivered).be.empty();
@@ -928,5 +928,78 @@ describe('switching fast mode', () => {
     // Assert
     should(refused.failure).equal('catalog_unavailable');
     should(injector.delivered).deepEqual([]);
+  });
+});
+
+describe('checking a control without touching the pane', () => {
+  const opus = () =>
+    new FakeAccounts([
+      account({
+        agent: 'claude-auto',
+        defaultModel: 'claude-opus-5-5',
+        models: [
+          { id: 'claude-opus-5-5', displayName: 'Opus 5.5', available: true },
+          { id: 'claude-sonnet-5-5', displayName: 'Sonnet 5.5', available: true },
+        ],
+      }),
+    ]) as never;
+
+  it('should say nothing for a control the harness can express, and touch neither the pane nor the id', async () => {
+    // Arrange
+    const repository = new FakeRuntimeRepository({ views: [CLAUDE_VIEW({ observedModel: 'claude-opus-5-5' })] });
+    const pane = new FakeRuntimePane({ alive: true, dead: false, promptReady: false });
+    const { subject, injector, effects } = subjectWith({ repository, pane, accounts: opus() });
+
+    // Act
+    await subject.check('s1', { action: 'fast', fast: true });
+
+    // Assert
+    should(injector.delivered).deepEqual([]);
+    should(repository.calls).be.empty();
+    should(await effects.inspect({ sessionId: 's1' as never, effectId: 'runtime:req-1' }, 'x')).equal('unclaimed');
+  });
+
+  it("should refuse what the harness cannot express, in the harness's own words", async () => {
+    // Arrange
+    const repository = new FakeRuntimeRepository({ views: [CLAUDE_VIEW({ observedModel: 'claude-sonnet-5-5' })] });
+    const { subject } = subjectWith({ repository, accounts: opus() });
+
+    // Act / Assert
+    should(await refusal(subject.check('s1', { action: 'fast', fast: true }))).match({
+      failure: 'unsupported',
+      message: 'Sonnet 5.5 has no fast mode',
+    });
+    should(await refusal(subject.check('s1', { action: 'model', model: 'sonnet' }))).match({
+      failure: 'unsupported',
+      message: /not available on wrapper claude-auto/u,
+    });
+  });
+
+  it('should refuse a session that is not running, as a control would', async () => {
+    // Arrange
+    const repository = new FakeRuntimeRepository({ views: [CLAUDE_VIEW({ status: 'completed' })] });
+    const { subject } = subjectWith({ repository });
+
+    // Act / Assert
+    should(await refusal(subject.check('s1', EFFORT))).match({
+      failure: 'refused',
+      message: /requires a running session/u,
+    });
+  });
+
+  it('should accept a compact, which is not a switch and has no plan to check', async () => {
+    // Arrange
+    const { subject } = subjectWith();
+
+    // Act / Assert
+    await subject.check('s1', COMPACT);
+  });
+
+  it('should name a reference that is not a session before anything else', async () => {
+    // Arrange
+    const { subject } = subjectWith();
+
+    // Act / Assert
+    should(await refusal(subject.check('!nope', EFFORT))).match({ failure: 'invalid' });
   });
 });
