@@ -1,3 +1,4 @@
+import { fixedClock } from '@ferretry/kernel/testing';
 /**
  * G162 / security review P1-4: a delivered input that sits beyond the first 8 MiB of a long transcript is recognized and
  * never typed again, and a send that a CUT read cannot show absent is unconfirmed, never retyped. The evidence
@@ -72,6 +73,7 @@ async function tracked(
   const retyped: string[] = [];
   const tracker = new SendTracker(
     {
+      after: fixedClock().after,
       ledger: {
         list: async () => (second === undefined ? [record] : [second.earlier, record]),
         settle: async (_id: unknown, _send: unknown, patch: object) => {

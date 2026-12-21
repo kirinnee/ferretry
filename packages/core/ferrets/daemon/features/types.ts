@@ -8,6 +8,7 @@ import type {
   FerretSummary,
   FerretWaitFiles,
   Runner,
+  RunnerLook,
 } from '../../contract/index.ts';
 import type { FerretRuntimeControl } from '../lib/session/runtime-control/index.ts';
 import type manifest from '../../manifest.ts';
@@ -63,6 +64,8 @@ export interface FeatureContribution {
 export interface LateBindings {
   /** Brings a ferret's next turn-watch look forward (the turn-watch feature). */
   wakeTurnWatch?: (ferret: FerretId) => void;
+  /** Hands each pane look of the turn watch to that ferret's tail: the same look the turn uses, never a second capture (the composition, which owns the tails). */
+  tailLook?: (ferret: FerretId, look: RunnerLook) => void;
   /** Opens once the auto-resume boot pass has closed its recorder; the turn watch's vanished-pane observers wait on it. */
   bootPass?: BootPassGate;
   /** Gate revoked this linked host (the remote-machines feature). */

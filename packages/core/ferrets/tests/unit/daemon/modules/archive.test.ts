@@ -314,6 +314,9 @@ describe('a garbage answer from Board or Agenda never archives (parsed at the Fe
     const fits = (item: unknown): boolean => ArchiveKeeps.item?.safeParse(item).success === true;
     expect(fits(board)).toBe(true);
     expect(fits(agenda)).toBe(true);
+    expect(fits({ kind: 'unfinished', inUse: async () => undefined })).toBe(true);
+    expect(fits({ kind: 'unfinished' })).toBe(false);
+    expect(fits({ kind: 'unfinished', inUse: true })).toBe(false);
     expect(fits(undefined)).toBe(false);
     expect(fits(null)).toBe(false);
     expect(fits({ kind: 'board' })).toBe(false);

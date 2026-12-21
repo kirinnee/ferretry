@@ -133,7 +133,16 @@ export default {
         return { refused: 'That question is not waiting any more, so nothing was sent to the ferret.' };
       }
       const mapped = agendaAnswers(found.question, {
-        values: answer.answer.values,
+        // The question's form takes one string a field: a pick-many that arrived as a list is joined here, at the edge of this reader.
+        values:
+          answer.answer.values === undefined
+            ? undefined
+            : Object.fromEntries(
+                Object.entries(answer.answer.values).map(([id, value]) => [
+                  id,
+                  typeof value === 'string' ? value : value.join(', '),
+                ]),
+              ),
         text: answer.answer.text ?? answer.answer.choice,
       });
       if (!mapped.ok) return { refused: `${mapped.reason}. The question is still open.` };

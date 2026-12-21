@@ -47,7 +47,8 @@
     "worktree ls",
     "worktree remove <path>",
     "worktree rm <path>",
-    "worktrees"
+    "worktrees",
+    "rm <paths...>"
   ],
   "declared": [
     "ferret move <id>",
@@ -97,6 +98,7 @@
     "worktree rm <path>",
     "worktree remove <path>",
     "worktree fork <branch>",
-    "worktree add <branch>"
+    "worktree add <branch>",
+    "rm <paths...>"
   ]
 }

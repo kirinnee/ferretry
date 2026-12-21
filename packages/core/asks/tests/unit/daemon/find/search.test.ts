@@ -396,7 +396,7 @@ describe('the agenda search', () => {
 
   test('refuses a query that is not usable', async () => {
     expect(await refused(searcher().search({ q: '' }))).toBeInstanceOf(Error);
-    expect(await refused(searcher().search({ q: 'xx', topic: 'A1' } as never))).toBeInstanceOf(Error);
+    expect(await refused(searcher().search({ q: 'xx', topic: 'A0' } as never))).toBeInstanceOf(Error);
     expect(await refused(searcher().search({ q: 'xx', named: 'F1' } as never))).toBeInstanceOf(Error);
   });
 

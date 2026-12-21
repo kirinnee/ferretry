@@ -22,6 +22,7 @@ import {
   type WorkTrainsReport,
   workPrKeyOf,
 } from '../../../contract/work-trains.ts';
+import { livePrs, prHistory } from '../../../contract/pr-selection.ts';
 import { claimsOf } from '../board/claim-order.ts';
 import { BoardError } from '../board/errors.ts';
 import { BoardIndex, blockedBy, type LaneSets } from '../board/graph.ts';
@@ -66,13 +67,13 @@ const stateOf = (link: PrLink): string => [link.state, link.draft, link.checks, 
 const evidenceOf = (index: BoardIndex): ReadonlyMap<WorkPrKey, Evidence> => {
   const found = new Map<WorkPrKey, Evidence>();
   for (const task of index.cards) {
-    for (const link of task.links.prs) {
+    for (const link of prHistory(task)) {
       const key = keyOf(link);
       if (found.has(key)) continue;
       const freshest = cachedElsewhere(link.url, index);
       if (freshest === null) continue;
       const same = index.cards
-        .flatMap(card => card.links.prs)
+        .flatMap(card => prHistory(card))
         .filter(other => keyOf(other) === key && other.polledAt === freshest.polledAt);
       found.set(key, { link: freshest, contested: same.some(other => stateOf(other) !== stateOf(freshest)) });
     }
@@ -188,7 +189,7 @@ class BoardCopy implements TrainBoard {
     };
     const context = this.context(task);
     if (context !== undefined) return applyPrUpdate(task, update, context).task ?? task;
-    const prs = task.links.prs.map(each =>
+    const prs = prHistory(task).map(each =>
       each.url === link.url
         ? { ...each, state: 'merged' as const, mergedAt: this.board.now, mergeSha: PLANNED_MERGE_SHA }
         : each,
@@ -199,7 +200,7 @@ class BoardCopy implements TrainBoard {
   async planMerge(pr: WorkPrKey): Promise<void> {
     const seen = (this.evidence.get(pr) as Evidence).link;
     const unmerged = (task: Task): PrLink | undefined =>
-      task.links.prs.find(link => link.state !== 'merged' && keyOf(link) === pr);
+      livePrs(task).find(link => link.state !== 'merged' && keyOf(link) === pr);
     const touched: TaskId[] = [];
     for (const task of this.view().cards) {
       const link = unmerged(task);
@@ -258,7 +259,7 @@ const offeredOf = (
     .cards.filter(task => task.dropped === null && shaped.has(task.id))
     .sort((a, b) => compareIds(a.id, b.id));
   for (const task of tasks) {
-    for (const link of task.links.prs) {
+    for (const link of livePrs(task)) {
       const key = keyOf(link);
       if (evidence.get(key)?.link.state !== 'open') continue;
       const there = offered.get(key);
@@ -348,7 +349,13 @@ export class WorkTrainsRead {
     const prsOfUnit = (ids: readonly TaskId[]): ReadonlySet<WorkPrKey> =>
       new Set([...membersOf].filter(([, members]) => members.some(task => ids.includes(task.id))).map(([key]) => key));
     const oversize = new Map<WorkPrKey, number>();
-    for (const unit of deriveUnits(unitTasksOf(await this.ports.store.workAt(UNIT_READ_STAGES)))) {
+    const quarantined: TaskId[] = [];
+    const eligible = await this.ports.store.workAt(UNIT_READ_STAGES, {
+      onQuarantined: ids => quarantined.push(...ids),
+    });
+    if (quarantined.length > 0)
+      return { at, cap: this.cap, unreadable: [...new Set(quarantined)], trains: [], held: [] };
+    for (const unit of deriveUnits(unitTasksOf(eligible))) {
       const keys = prsOfUnit(unit.tasks);
       if (keys.size > this.cap) for (const key of keys) oversize.set(key, keys.size);
     }

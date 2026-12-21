@@ -398,6 +398,28 @@ describe('GitHubWatcher: an archived board is not watched (round 11)', () => {
 });
 
 describe('GitHubWatcher: auto-link', () => {
+  it('should take up again, for the spec that stands, the open PR of the kept branch that only this card holds', async () => {
+    const task = (holder: Partial<Task> = {}) =>
+      withLinks([link(950, { specVersion: 1, state: 'open' })], {
+        work: { kind: 'make', stage: 'work', spec: { version: 2, bytes: 0 } },
+        links: { prs: [link(950, { specVersion: 1, state: 'open' })], branch: 'feat/x', commits: [], docs: [] },
+        ...holder,
+      });
+    const gh = () =>
+      new FakeGh(
+        repoAnswer({ prs: { 950: prNode(950, { head: 'feat/x' }) }, branches: [[prNode(950, { head: 'feat/x' })]] }),
+      );
+    const mine = rig({ cards: [task()], gh: gh() });
+    const shared = rig({ cards: [task(), task({ id: 'F2' })], gh: gh() });
+
+    await mine.watcher.tick();
+    await shared.watcher.tick();
+
+    should(mine.stored().links.prs.map(pr => pr.specVersion)).deepEqual([1, 2]);
+    // Another card holding the same PR keeps it: nothing moves to the revised spec of a card that does not own it.
+    should(shared.stored().links.prs.map(pr => pr.specVersion)).deepEqual([1]);
+  });
+
   it("should link an open PR from the card's branch, and a merge newer than the card, but not an old or closed one", async () => {
     const subject = rig({
       cards: [withLinks([], { links: { prs: [], branch: 'feat/x', commits: [], docs: [] } })],

@@ -157,6 +157,46 @@ describe('the real ports of `fyd tails link`', () => {
     }
   });
 
+  test('can run ferrets when a package brought a tmux half, on its own state folder, clock and error output', async () => {
+    // Arrange: a half that uses what it is handed, and reports nothing of a ferret running.
+    const used: unknown[] = [];
+    const registry: GeneratedHosted = {
+      ...REGISTRY,
+      linkedPanes: [
+        ports => ({
+          start: async () => ({}),
+          stop: async () => true,
+          alive: async () => {
+            await ports.sleep(1);
+            used.push(ports.socketPath, typeof ports.now());
+            return false;
+          },
+        }),
+      ],
+    };
+    const said: string[] = [];
+    const errors = spyOn(process.stderr, 'write').mockImplementation(line => {
+      said.push(String(line));
+      return true;
+    });
+    try {
+      // Act: a name no folder can have makes the clearing fail, which is said.
+      const ferrets = realTailsLinkPorts([], registry).ferrets?.({
+        stateFolder: folder,
+        folder: async () => ({ refused: 'no' }),
+      });
+      if (ferrets === undefined || 'refused' in ferrets) throw new Error('no ferrets');
+      await ferrets.alive('..');
+
+      // Assert
+      expect(used).toEqual([`${folder}/t.sock`, 'number']);
+      expect(said).toEqual(['fyd tails: the home of ferret .. could not be cleared\n']);
+      expect(realTailsLinkPorts([], REGISTRY).ferrets).toBeUndefined();
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   test('dials a rendezvous kept alive, and reports why one refused', async () => {
     // Arrange: a server that is not a rendezvous closes at once.
     const server = Bun.serve({

@@ -18,14 +18,14 @@ const manifest = (id: string, permission: boolean): Manifest => ({
   ...(permission ? { permissions: { publicWeb: true } } : {}),
 });
 
-test('the public-web security allowlist is Registry only; CORE grants it to no shipped manifest', async () => {
+test('the public-web security allowlist and the shipped declaration are Registry only', async () => {
   const { loaded, failures } = await loadManifests(loadWorkspace(resolve(import.meta.dir, '../../../../../..')));
   expect(failures).toEqual([]);
   const takers = loaded
     .filter(({ manifest: m }) => (m as Manifest).permissions?.publicWeb)
     .map(({ manifest: m }) => m.id);
   expect(PUBLIC_WEB_PLUGINS).toEqual(['registry']);
-  expect(takers).toEqual([]);
+  expect(takers).toEqual(['registry']);
 });
 
 test('both the declaration and fixed security allowlist are required before a fake/adapter can be reached', async () => {

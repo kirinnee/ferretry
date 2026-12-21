@@ -591,7 +591,12 @@ jobs:
           set -euo pipefail
           ./scripts/ci/in-devshell.sh npm install --prefix "${RUNNER_TEMP}/codex" --ignore-scripts --no-audit --no-fund --save-exact "@openai/codex@0.170.0"
           echo "${RUNNER_TEMP}/codex/node_modules/.bin" >> "${GITHUB_PATH}"
+      # Part b runs four groups at once, not five: on train 14 (runs 50724322254, 50733832179) its shard-3 chunk that holds the whole
+      # packages/core/ferrets integration package (~165 files in one process) was OOM-killed (exit 137) in 3 of 4 attempts while the
+      # other four groups ran beside it. The fifth group starts when the first ends, so part b takes ~40 min instead of ~30.
       - name: Run this part's integration groups
+        env:
+          FY_INT_MAX_STREAMS: ${{ matrix.part == 'b' && '4' || '6' }}
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh shards ${{ matrix.part }}
       - name: Upload integration coverage
         if: always()

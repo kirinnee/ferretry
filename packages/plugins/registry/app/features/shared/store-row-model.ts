@@ -176,7 +176,9 @@ export function updateRequest(
     signedManifest: source.signedManifest,
     item: source.item,
     target: install.target,
-    ...(source.item.itemVersion < install.provenance.version ? { allowOlder: true as const } : {}),
+    ...(install.provenance.source === 'registry' && source.item.itemVersion < install.provenance.version
+      ? { allowOlder: true as const }
+      : {}),
     ...(source.signedVersions === undefined ? {} : { signedVersions: source.signedVersions }),
     ...(options.replaceEdited ? { replaceEdited: true as const } : {}),
   };
@@ -194,6 +196,9 @@ export function updateDisagreement(
   const { manifest, item } = source;
   const { provenance, publisher, replaces } = preview;
   const agrees =
+    provenance.source === 'registry' &&
+    install.provenance.source === 'registry' &&
+    publisher !== undefined &&
     provenance.publisher === manifest.publisher &&
     publisher.daemonId === manifest.publisher &&
     provenance.publisherName === manifest.publisherName &&

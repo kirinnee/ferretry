@@ -1,3 +1,4 @@
+import type { RegistrySignedProvenance } from '../../../../contract/wire/index.ts';
 import type {
   RegistryInstall,
   RegistryInstalled,
@@ -93,24 +94,29 @@ export const registryFileText = (items: readonly Item[]): string =>
     items,
   });
 
-const provenance = (name = 'pdf-tools'): RegistryInstall['provenance'] => ({
-  publisher: PUBLISHER as RegistryInstall['provenance']['publisher'],
+const provenance = (name = 'pdf-tools'): RegistrySignedProvenance => ({
+  source: 'registry',
+  publisher: PUBLISHER as RegistrySignedProvenance['publisher'],
   publisherName: 'kirin-box',
-  registryId: REGISTRY_ID as RegistryInstall['provenance']['registryId'],
+  registryId: REGISTRY_ID as RegistrySignedProvenance['registryId'],
   registryName: "Kirin's registry",
-  itemId: SKILL_ID as RegistryInstall['provenance']['itemId'],
+  itemId: SKILL_ID as RegistrySignedProvenance['itemId'],
   kind: 'skill',
   name,
   version: 2,
   digest: DIGEST as RegistryInstall['provenance']['digest'],
 });
 
-export const previewOf = (overrides: Partial<RegistryInstallPreview> = {}): RegistryInstallPreview => ({
+type SignedPreview = RegistryInstallPreview & {
+  provenance: RegistrySignedProvenance;
+  publisher: NonNullable<RegistryInstallPreview['publisher']>;
+};
+export const previewOf = (overrides: Partial<SignedPreview> = {}): SignedPreview => ({
   previewId: PREVIEW_ID,
   expiresAt: AT,
   provenance: provenance(),
   publisher: {
-    daemonId: PUBLISHER as RegistryInstallPreview['publisher']['daemonId'],
+    daemonId: PUBLISHER as NonNullable<RegistryInstallPreview['publisher']>['daemonId'],
     name: 'kirin-box',
     firstSeen: false,
   },
@@ -173,7 +179,7 @@ export class FakeGateway implements IRegistryInstallGateway {
   async removeRegistryInstall(scope: RegistryInstallScope, installId: string): Promise<RegistryInstallRemoved> {
     this.removes.push({ scope, installId });
     if (this.failure !== undefined) throw this.failure;
-    return { installId: INSTALL_ID, provenance: provenance(), destination: 'gone' };
+    return { installId: INSTALL_ID, provenance: provenance(), destination: 'gone', notes: this.notes };
   }
 }
 
