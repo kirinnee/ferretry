@@ -92,7 +92,7 @@ import type { PushNumberPage } from '../challenges/push-number-read.ts';
 import { BrowserCapture, type CaptureFrameEvent, withheldPageStatus } from './capture/index.ts';
 import { CastRearm } from './cast-rearm.ts';
 import { readFaviconVia } from './adapters/favicon-read.ts';
-import { SeenIcons } from './adapters/favicon-seen.ts';
+import { type IconSession, SeenIcons } from './adapters/favicon-seen.ts';
 import { FaviconCache, type FaviconReading } from './favicon.ts';
 import { browserPageId } from '../pages/page-id.ts';
 
@@ -364,11 +364,14 @@ function watch(page: Page, key: string): void {
     'response',
     guarded(response => logOf(networks, key, () => newNetworkLog(page)).responded(response.request(), response)),
   );
-  // What Chrome fetched for the page's own tab icon is kept (favicon-seen.ts); the worker asks the network for nothing.
-  page.on(
-    'response',
-    guarded(response => void seenIconsOf(page).note(response)),
-  );
+  // What Chrome fetched for the page's own tab icon is read from its own DevTools record (favicon-seen.ts); the worker asks the network for nothing.
+  void pageSession(page)
+    .then(async session => {
+      const seen = new SeenIcons(session as unknown as IconSession);
+      seenIcons.set(page, seen);
+      await seen.attach();
+    })
+    .catch(() => undefined);
   page.on(
     'response',
     guarded(response => {
@@ -634,28 +637,23 @@ async function pageSession(page: Page): Promise<CDPSession> {
 
 const faviconCaches = new WeakMap<Page, FaviconCache>();
 const seenIcons = new WeakMap<Page, SeenIcons>();
-/** What Chrome has fetched for this page that could be its tab icon (adapters/favicon-seen.ts). */
-function seenIconsOf(page: Page): SeenIcons {
-  let seen = seenIcons.get(page);
-  if (seen === undefined) {
-    seen = new SeenIcons();
-    seenIcons.set(page, seen);
-  }
-  return seen;
-}
 /** What is known of the page's icon right now (never waits for a look): none for a blank, internal or still-loading page. */
 function faviconOf(page: Page): FaviconReading {
   const address = page.url();
   if (!/^https?:/.test(address) || pageStates.get(page)?.state === 'loading') return {};
+  const seen = seenIcons.get(page);
+  const loaderId = seen?.loaderId();
+  if (seen === undefined || loaderId === undefined) return {};
   let cache = faviconCaches.get(page);
   if (cache === undefined) {
-    cache = new FaviconCache(
-      Date.now,
-      async () => await readFaviconVia(await cdpOf(page), within, href => seenIconsOf(page).get(href)),
-    );
+    cache = new FaviconCache(Date.now);
     faviconCaches.set(page, cache);
   }
-  return cache.of(address);
+  // The reading belongs to one committed document at one address: a navigation makes a new key, so it is never shown for another.
+  return cache.of(
+    `${loaderId}\n${address}`,
+    async () => await readFaviconVia(await cdpOf(page), within, seen, loaderId),
+  );
 }
 
 /** The page's CDP session, as the acts that need DevTools directly see it. */

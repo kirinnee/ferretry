@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bu
 import { sharedChromium } from '@ferretry/app/testing/browser';
 import { createServer } from 'node:http';
 import { type Browser, type BrowserContext, chromium } from 'playwright-core';
-import { SeenIcons } from '../../../daemon/worker/adapters/favicon-seen.ts';
+import { type IconSession, SeenIcons } from '../../../daemon/worker/adapters/favicon-seen.ts';
 import { readFaviconVia } from '../../../daemon/worker/adapters/favicon-read.ts';
 import { FAVICON_MAX_BYTES, type FaviconReading } from '../../../daemon/worker/favicon.ts';
 
@@ -121,7 +121,7 @@ beforeAll(async () => {
           return html('<link rel="icon" href="/icons/a.png#frag">');
         case '/planted':
           return html(
-            '<link rel="icon" href="/icons/missing.png"><script>fetch("/icons/a.png"); new Image().src = "/icons/a.png"; const link = document.createElement("link"); link.rel = "preload"; link.as = "image"; link.href = "/icons/a.png"; document.head.append(link)</script>',
+            '<link rel="icon" href="/icons/missing.png"><script>fetch("/icons/a.png"); new Image().src = "/icons/a.png"; const link = document.createElement("link"); link.rel = "preload"; link.as = "image"; link.href = "/icons/a.png"; document.head.append(link)</script><link rel="prefetch" as="image" href="/icons/a.png">',
           );
         case '/hostile':
           return html(`<link rel="icon" href="/icons/a.png"><script>
@@ -165,25 +165,26 @@ const ASKED = ['unsupported', 'too-large'];
 
 /**
  * The reader exactly as the worker wires it: the page's own Chrome fetches the icon (a moment after the load), the worker keeps
- * what it fetched (`SeenIcons`, fed by the page's own response events) and reads the page for the addresses it names. Chrome
+ * what it fetched (`SeenIcons`, from the page's own DevTools Network events) and reads the page for the addresses it names. Chrome
  * fetches the icon late, so this looks again until a picture, or a refusal that names a picture, turns up, or time is up.
  */
 async function readIn(on: BrowserContext, address: string, settleFor = 6_000): Promise<FaviconReading> {
   const page = await on.newPage();
-  const icons = new SeenIcons();
-  page.on('response', response => void icons.note(response));
+  const session = await on.newCDPSession(page);
+  const icons = new SeenIcons(session as unknown as IconSession);
+  await icons.attach();
   try {
     await page.goto(address);
-    const session = await on.newCDPSession(page);
-    const look = async (): Promise<FaviconReading> =>
-      await readFaviconVia(
-        {
-          send: async (method, params) =>
-            await (session as unknown as { send(m: string, p: unknown): Promise<unknown> }).send(method, params),
-        },
-        within,
-        href => icons.get(href),
-      );
+    const port = {
+      send: async (method: string, params: Readonly<Record<string, unknown>>) =>
+        await (session as unknown as { send(m: string, p: unknown): Promise<unknown> }).send(method, params),
+    };
+    const look = async (): Promise<FaviconReading> => {
+      const loaderId = icons.loaderId();
+      return loaderId === undefined
+        ? { faviconWhy: 'unavailable' }
+        : await readFaviconVia(port, within, icons, loaderId);
+    };
     const deadline = Date.now() + settleFor;
     let found = await look();
     while (found.favicon === undefined && !ASKED.includes(found.faviconWhy ?? '') && Date.now() < deadline) {

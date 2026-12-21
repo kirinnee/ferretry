@@ -278,10 +278,10 @@ describe('what the worker believes of the bytes an icon request returned', () =>
 });
 
 describe('which addresses the page names, and which picture is taken from what Chrome fetched', () => {
-  const seenOf = (table: Record<string, SeenIcon>) => (href: string) => table[href];
+  const seenOf = (table: Record<string, SeenIcon>) => async (href: string) => table[href];
   const good = (extra: Partial<SeenIcon> = {}): SeenIcon => ({ bytes: png(16, 16), tooLarge: false, ...extra });
 
-  it('believes a locate answer only if it is exactly a list of icon links, keeping the http(s) and data addresses', () => {
+  it('believes a locate answer only if it is exactly a list of icon links, keeping the http(s) and data addresses', async () => {
     expect(iconLinksOf({ links: ['https://site.test/a.png'] })).toEqual(['https://site.test/a.png']);
     expect(
       iconLinksOf({ links: ['javascript:alert(1)', 42, 'file:///etc/passwd', 'nope', 'https://site.test/b.png'] }),
@@ -292,30 +292,27 @@ describe('which addresses the page names, and which picture is taken from what C
       expect(iconLinksOf(bad)).toBeUndefined();
   });
 
-  it('takes the first listed picture that passes the byte checks, in the page’s own order', () => {
+  it('takes the first listed picture that passes the byte checks, in the page’s own order', async () => {
     const table = {
       'https://site.test/a.svg': good({ bytes: new TextEncoder().encode('<svg/>') }),
       'https://site.test/b.png': good(),
     };
-    expect(pickIcon(['https://site.test/a.svg', 'https://site.test/b.png'], seenOf(table)).favicon).toStartWith(
-      'data:image/png;base64,',
-    );
-    expect(pickIcon(['https://site.test/a.svg'], seenOf(table))).toEqual({ faviconWhy: 'unsupported' });
+    const both = await pickIcon(['https://site.test/a.svg', 'https://site.test/b.png'], seenOf(table));
+    expect(both.favicon).toStartWith('data:image/png;base64,');
+    expect(await pickIcon(['https://site.test/a.svg'], seenOf(table))).toEqual({ faviconWhy: 'unsupported' });
   });
 
-  it('reads a data: link itself, and gives a reason for one it cannot use', () => {
-    expect(pickIcon([`data:image/png;base64,${b64(png(16, 16))}`], seenOf({})).favicon).toBeDefined();
-    expect(pickIcon(['data:image/svg+xml,%3Csvg/%3E'], seenOf({}))).toEqual({ faviconWhy: 'unsupported' });
+  it('reads a data: link itself, and gives a reason for one it cannot use', async () => {
+    const own = await pickIcon([`data:image/png;base64,${b64(png(16, 16))}`], seenOf({}));
+    expect(own.favicon).toBeDefined();
+    expect(await pickIcon(['data:image/svg+xml,%3Csvg/%3E'], seenOf({}))).toEqual({ faviconWhy: 'unsupported' });
   });
 
-  it('says why when Chrome fetched nothing usable: "none" for a page that names no icon, "unavailable" for one that names one', () => {
-    expect(pickIcon([], seenOf({}))).toEqual({ faviconWhy: 'none' });
-    expect(pickIcon(['https://site.test/a.png'], seenOf({}))).toEqual({ faviconWhy: 'unavailable' });
-    expect(
-      pickIcon(['https://site.test/a.png'], seenOf({ 'https://site.test/a.png': good({ tooLarge: true }) })),
-    ).toEqual({
-      faviconWhy: 'too-large',
-    });
+  it('says why when Chrome fetched nothing usable: "none" for a page that names no icon, "unavailable" for one that names one', async () => {
+    expect(await pickIcon([], seenOf({}))).toEqual({ faviconWhy: 'none' });
+    expect(await pickIcon(['https://site.test/a.png'], seenOf({}))).toEqual({ faviconWhy: 'unavailable' });
+    const large = seenOf({ 'https://site.test/a.png': good({ tooLarge: true }) });
+    expect(await pickIcon(['https://site.test/a.png'], large)).toEqual({ faviconWhy: 'too-large' });
   });
 });
 
@@ -333,32 +330,35 @@ describe('the expression the worker runs inside the page', () => {
 });
 
 describe('the background look at a page’s icon', () => {
+  const settle = async (): Promise<void> => {
+    for (let n = 0; n < 5; n += 1) await Promise.resolve();
+  };
+  const A = 'L1\nhttps://a.test/';
+
   it('looks again soon in a page’s first moments (Chrome fetches the icon a moment after the load), then once a minute', async () => {
     const { FaviconCache } = await import('../../../daemon/worker/favicon.ts');
     let now = 0;
     let looks = 0;
-    const cache = new FaviconCache(
-      () => now,
-      async () => {
-        looks += 1;
-        return looks < 3 ? { faviconWhy: 'unavailable' } : { favicon: 'data:image/png;base64,AAAA' };
-      },
-    );
-    cache.of('https://a.test/');
+    const cache = new FaviconCache(() => now);
+    const read = async (): Promise<{ faviconWhy?: 'unavailable'; favicon?: string }> => {
+      looks += 1;
+      return looks < 3 ? { faviconWhy: 'unavailable' } : { favicon: 'data:image/png;base64,AAAA' };
+    };
+    cache.of(A, read);
     await settle();
     now = FAVICON_EARLY_RETRY_MS - 1;
-    cache.of('https://a.test/');
+    cache.of(A, read);
     expect(looks).toBe(1);
     now = FAVICON_EARLY_RETRY_MS + 1;
-    cache.of('https://a.test/');
+    cache.of(A, read);
     await settle();
     now += FAVICON_EARLY_RETRY_MS + 1;
-    expect(cache.of('https://a.test/')).toEqual({ faviconWhy: 'unavailable' });
+    expect(cache.of(A, read)).toEqual({ faviconWhy: 'unavailable' });
     await settle();
-    expect(cache.of('https://a.test/')).toEqual({ favicon: 'data:image/png;base64,AAAA' });
+    expect(cache.of(A, read)).toEqual({ favicon: 'data:image/png;base64,AAAA' });
     // An icon found is kept: no further look.
     now += 10 * FAVICON_RETRY_MS;
-    cache.of('https://a.test/');
+    cache.of(A, read);
     expect(looks).toBe(3);
   });
 
@@ -366,91 +366,83 @@ describe('the background look at a page’s icon', () => {
     const { FaviconCache } = await import('../../../daemon/worker/favicon.ts');
     let now = 0;
     let looks = 0;
-    const cache = new FaviconCache(
-      () => now,
-      async () => {
-        looks += 1;
-        return { faviconWhy: 'unavailable' };
-      },
-    );
-    cache.of('https://a.test/');
+    const cache = new FaviconCache(() => now);
+    const read = async (): Promise<{ faviconWhy: 'unavailable' }> => {
+      looks += 1;
+      return { faviconWhy: 'unavailable' };
+    };
+    cache.of(A, read);
     await settle();
     now = FAVICON_EARLY_WINDOW_MS + 1;
-    cache.of('https://a.test/');
+    cache.of(A, read);
     await settle();
     const after = looks;
     now += FAVICON_EARLY_RETRY_MS + 1;
-    cache.of('https://a.test/');
+    cache.of(A, read);
     expect(looks).toBe(after);
     now += FAVICON_RETRY_MS;
-    cache.of('https://a.test/');
+    cache.of(A, read);
     await settle();
     expect(looks).toBe(after + 1);
   });
-
-  const settle = async (): Promise<void> => {
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
-  };
 
   it('answers nothing at first, never waits, and carries the icon on the next status', async () => {
     const { FaviconCache } = await import('../../../daemon/worker/favicon.ts');
     let release: (value: { favicon: string }) => void = () => undefined;
     let looks = 0;
-    const cache = new FaviconCache(
-      () => 0,
-      () => {
-        looks += 1;
-        return new Promise(resolve => {
-          release = resolve;
-        });
-      },
-    );
-    expect(cache.of('https://a.test/')).toEqual({});
-    expect(cache.of('https://a.test/')).toEqual({});
+    const cache = new FaviconCache(() => 0);
+    const read = () => {
+      looks += 1;
+      return new Promise<{ favicon: string }>(resolve => {
+        release = resolve;
+      });
+    };
+    expect(cache.of(A, read)).toEqual({});
+    expect(cache.of(A, read)).toEqual({});
     expect(looks).toBe(1);
     release({ favicon: 'data:image/png;base64,AAAA' });
     await settle();
-    expect(cache.of('https://a.test/')).toEqual({ favicon: 'data:image/png;base64,AAAA' });
+    expect(cache.of(A, read)).toEqual({ favicon: 'data:image/png;base64,AAAA' });
     expect(looks).toBe(1);
   });
 
-  it('asks again on a new address, and drops the old page’s icon rather than show it on the new page', async () => {
+  it('asks again on a new address or a new document, and never shows one page’s icon on another', async () => {
     const { FaviconCache } = await import('../../../daemon/worker/favicon.ts');
     let next: { favicon: string } = { favicon: 'data:image/png;base64,AAAA' };
-    const cache = new FaviconCache(
-      () => 0,
-      async () => next,
-    );
-    cache.of('https://a.test/');
+    const cache = new FaviconCache(() => 0);
+    const read = async () => next;
+    cache.of(A, read);
     await settle();
-    expect(cache.of('https://a.test/').favicon).toBe('data:image/png;base64,AAAA');
+    expect(cache.of(A, read).favicon).toBe('data:image/png;base64,AAAA');
     next = { favicon: 'data:image/png;base64,BBBB' };
-    expect(cache.of('https://b.test/')).toEqual({});
+    expect(cache.of('L1\nhttps://b.test/', read)).toEqual({});
     await settle();
-    expect(cache.of('https://b.test/').favicon).toBe('data:image/png;base64,BBBB');
+    expect(cache.of('L1\nhttps://b.test/', read).favicon).toBe('data:image/png;base64,BBBB');
+    // The same address in a NEW document (a reload, a different page at the same address) is a different key.
+    next = { favicon: 'data:image/png;base64,CCCC' };
+    expect(cache.of('L2\nhttps://b.test/', read)).toEqual({});
+    await settle();
+    expect(cache.of('L2\nhttps://b.test/', read).favicon).toBe('data:image/png;base64,CCCC');
+    expect(cache.of('L1\nhttps://b.test/', read)).toEqual({});
   });
 
   it('leaves a missing icon alone for a minute, then looks once more; a throwing look is "unavailable"', async () => {
     const { FaviconCache } = await import('../../../daemon/worker/favicon.ts');
     let now = 0;
     let looks = 0;
-    const cache = new FaviconCache(
-      () => now,
-      async () => {
-        looks += 1;
-        throw new Error('page gone');
-      },
-    );
-    cache.of('https://a.test/');
+    const cache = new FaviconCache(() => now);
+    const read = async (): Promise<never> => {
+      looks += 1;
+      throw new Error('page gone');
+    };
+    cache.of(A, read);
     await settle();
-    expect(cache.of('https://a.test/')).toEqual({ faviconWhy: 'unavailable' });
+    expect(cache.of(A, read)).toEqual({ faviconWhy: 'unavailable' });
     now = FAVICON_RETRY_MS - 1;
-    cache.of('https://a.test/');
+    cache.of(A, read);
     expect(looks).toBe(1);
     now = FAVICON_RETRY_MS + 1;
-    cache.of('https://a.test/');
+    cache.of(A, read);
     expect(looks).toBe(2);
   });
 });
@@ -464,71 +456,107 @@ describe('reading through DevTools', () => {
       return answer;
     },
   });
+  const tree = (loaderId: string) => ({ frameTree: { frame: { id: 'F', loaderId } } });
   const world = {
-    'Page.getFrameTree': { frameTree: { frame: { id: 'F' } } },
+    'Page.getFrameTree': tree('L1'),
     'Page.createIsolatedWorld': { executionContextId: 1 },
   };
-  const nothing = (): undefined => undefined;
+  const nothing = { read: async (): Promise<undefined> => undefined };
+  const links = (value: unknown) => ({ ...world, 'Runtime.evaluate': { result: { value } } });
 
   it('asks the main frame for an isolated world, runs the one fixed locate expression there, and asks the network for nothing', async () => {
     const { readFaviconVia } = await import('../../../daemon/worker/adapters/favicon-read.ts');
     const calls: string[] = [];
     const sent: unknown[] = [];
-    const asked: string[] = [];
+    const asked: string[][] = [];
     const reading = await readFaviconVia(
       {
         send: async (method, params) => {
           calls.push(method);
           sent.push(params);
-          if (method === 'Page.getFrameTree') return { frameTree: { frame: { id: 'F1' } } };
+          if (method === 'Page.getFrameTree') return tree('L1');
           if (method === 'Page.createIsolatedWorld') return { executionContextId: 7 };
-          return {
-            result: {
-              value: { links: ['https://site.test/a.png'], named: true, implicit: 'https://site.test/favicon.ico' },
-            },
-          };
+          return { result: { value: { links: ['https://site.test/a.png'] } } };
         },
       },
       wait,
-      href => {
-        asked.push(href);
-        return { bytes: png(16, 16), tooLarge: false, crossOrigin: false };
+      {
+        read: async (href, loaderId) => {
+          asked.push([href, loaderId]);
+          return { bytes: png(16, 16), tooLarge: false };
+        },
       },
+      'L1',
     );
-    expect(calls).toEqual(['Page.getFrameTree', 'Page.createIsolatedWorld', 'Runtime.evaluate']);
-    expect(sent[1]).toMatchObject({ frameId: 'F1', worldName: 'ferretry-favicon' });
+    expect(calls).toEqual(['Page.getFrameTree', 'Page.createIsolatedWorld', 'Runtime.evaluate', 'Page.getFrameTree']);
+    expect(sent[1]).toMatchObject({ frameId: 'F', worldName: 'ferretry-favicon' });
     expect(sent[2]).toMatchObject({ contextId: 7, expression: FAVICON_LOCATE, returnByValue: true });
     expect(sent[2]).not.toHaveProperty('awaitPromise');
-    expect(asked).toEqual(['https://site.test/a.png']);
+    expect(asked).toEqual([['https://site.test/a.png', 'L1']]);
     expect(reading.favicon).toStartWith('data:image/png;base64,');
   });
 
   it('says "unavailable" when there is no frame, no world or no usable answer', async () => {
     const { readFaviconVia } = await import('../../../daemon/worker/adapters/favicon-read.ts');
-    expect(await readFaviconVia(port({ 'Page.getFrameTree': {} }), wait, nothing)).toEqual({
+    expect(await readFaviconVia(port({ 'Page.getFrameTree': {} }), wait, nothing, 'L1')).toEqual({
       faviconWhy: 'unavailable',
     });
     expect(
       await readFaviconVia(
-        port({ 'Page.getFrameTree': world['Page.getFrameTree'], 'Page.createIsolatedWorld': {} }),
+        port({ 'Page.getFrameTree': tree('L1'), 'Page.createIsolatedWorld': {} }),
         wait,
         nothing,
+        'L1',
       ),
     ).toEqual({ faviconWhy: 'unavailable' });
-    const locate = (value: unknown) => port({ ...world, 'Runtime.evaluate': { result: { value } } });
-    expect(await readFaviconVia(locate(undefined), wait, nothing)).toEqual({ faviconWhy: 'unavailable' });
-    expect(await readFaviconVia(locate({ why: 'none' }), wait, nothing)).toEqual({ faviconWhy: 'unavailable' });
-    expect(
-      await readFaviconVia(port({ ...world, 'Runtime.evaluate': { exceptionDetails: {} } }), wait, nothing),
-    ).toEqual({
+    expect(await readFaviconVia(port(links(undefined)), wait, nothing, 'L1')).toEqual({ faviconWhy: 'unavailable' });
+    expect(await readFaviconVia(port(links({ why: 'none' })), wait, nothing, 'L1')).toEqual({
       faviconWhy: 'unavailable',
     });
+    expect(
+      await readFaviconVia(port({ ...world, 'Runtime.evaluate': { exceptionDetails: {} } }), wait, nothing, 'L1'),
+    ).toEqual({ faviconWhy: 'unavailable' });
   });
 
   it('says "none" for a page that names no icon link', async () => {
     const { readFaviconVia } = await import('../../../daemon/worker/adapters/favicon-read.ts');
+    expect(await readFaviconVia(port(links({ links: [] })), wait, nothing, 'L1')).toEqual({ faviconWhy: 'none' });
+  });
+
+  it('reads nothing of a document that is not the one asked for, and discards a read that a navigation interrupted', async () => {
+    const { readFaviconVia } = await import('../../../daemon/worker/adapters/favicon-read.ts');
+    const reads: string[] = [];
+    const seen = {
+      read: async (href: string): Promise<{ bytes: Uint8Array; tooLarge: false }> => {
+        reads.push(href);
+        return { bytes: png(16, 16), tooLarge: false };
+      },
+    };
+    // Another document is already in the main frame: the page is not even read.
     expect(
-      await readFaviconVia(port({ ...world, 'Runtime.evaluate': { result: { value: { links: [] } } } }), wait, nothing),
-    ).toEqual({ faviconWhy: 'none' });
+      await readFaviconVia(
+        port({ ...links({ links: ['https://site.test/a.png'] }), 'Page.getFrameTree': tree('L2') }),
+        wait,
+        seen,
+        'L1',
+      ),
+    ).toEqual({
+      faviconWhy: 'unavailable',
+    });
+    expect(reads).toEqual([]);
+    // The document is replaced while the answer was being picked: the picture is not given.
+    let trees = 0;
+    const racing = {
+      send: async (method: string) => {
+        if (method === 'Page.getFrameTree') {
+          trees += 1;
+          return tree(trees === 1 ? 'L1' : 'L2');
+        }
+        if (method === 'Page.createIsolatedWorld') return { executionContextId: 1 };
+        return { result: { value: { links: ['https://site.test/a.png'] } } };
+      },
+    };
+    expect(await readFaviconVia(racing, wait, seen, 'L1')).toEqual({ faviconWhy: 'unavailable' });
+    expect(reads).toEqual(['https://site.test/a.png']);
   });
 });

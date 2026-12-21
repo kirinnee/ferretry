@@ -387,12 +387,16 @@ identities:
 
 A browser tab in the app draws the page's own icon (a PNG, ICO, JPEG or WebP of at most 8 KiB and 256 px a side; never SVG) instead
 of the globe. **The worker sends no request to get it.** The page is only read, in a DevTools isolated world, for its
-`link rel=icon` addresses; the picture is what **Chrome itself already fetched** for the page (Playwright reports it as a response
-of type `other`, `image/*`), kept per page in memory (at most 16, each at most 8 KiB on the wire) and checked byte by byte before
-anything leaves the worker, then again by the daemon and by the wire schema. There is therefore no destination, route, proxy,
-local-network or window question for the lookup to get wrong. Measured on a real Chrome 154 (headless and headed alike): the icon is
-visible for a page's first load in a profile; Chrome fetches an implicit `/favicon.ico` in the browser process, where no page event
-sees it, and does not fetch a cached icon again.
+`link rel=icon` addresses; the picture is what **Chrome itself already fetched** for the page, taken from Chrome's own DevTools record of
+the page (never Playwright's body reader, which can fall back to a network request): only a request of type `Other` made by the
+**main frame for the page's current document** and named by that document as its icon is read; its decoded size is counted as it
+arrives and past 8 KiB it is refused without its body ever being asked for; the body is asked of Chrome's own buffer
+(`Network.getResponseBody`, no network fallback) only after it finished, one read at a time; a navigation discards a read in
+flight and everything kept. The picture is checked byte by byte before anything leaves the worker, then again by the daemon and
+by the wire schema. There is therefore no destination, route, proxy, local-network or window question for the lookup to get
+wrong. Measured on a real Chrome 154 (headless and headed alike): 4 of 7 popular sites give a usable picture on the first visit
+to a profile (2 more are SVG-only, refused, and 1 names no icon link), 0 of 7 on a later visit, because Chrome's own icon cache
+issues no request; Chrome fetches an implicit `/favicon.ico` in the browser process, where no page event sees it.
 
 **What an identity has shown, it remembers.** Each identity keeps a small memory of icons per origin
 (`state/browsers/icons/<identity>.json`, `0600`, declared in the manifest, at most 500 origins, least recently used

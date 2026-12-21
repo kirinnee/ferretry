@@ -191,19 +191,25 @@ export interface SeenIcon {
  * {@link checkFavicon}, else the first refusal, else "none" when the page names no icon and "unavailable" when it names
  * some Chrome did not fetch (or fetched where this cannot see it: see `adapters/favicon-seen.ts`).
  */
-export function pickIcon(links: readonly string[], seen: (href: string) => SeenIcon | undefined): FaviconReading {
+export async function pickIcon(
+  links: readonly string[],
+  seen: (href: string) => Promise<SeenIcon | undefined>,
+): Promise<FaviconReading> {
   let why: FaviconWhy | undefined;
   for (const href of links) {
-    const reading = readingOfLink(href, seen);
+    const reading = await readingOfLink(href, seen);
     if (reading?.favicon !== undefined) return reading;
     why ??= reading?.faviconWhy;
   }
   return { faviconWhy: why ?? (links.length === 0 ? 'none' : 'unavailable') };
 }
 
-function readingOfLink(href: string, seen: (href: string) => SeenIcon | undefined): FaviconReading | undefined {
+async function readingOfLink(
+  href: string,
+  seen: (href: string) => Promise<SeenIcon | undefined>,
+): Promise<FaviconReading | undefined> {
   if (href.startsWith('data:')) return dataIconReading(href);
-  const hit = seen(href);
+  const hit = await seen(href);
   if (hit === undefined) return undefined;
   return hit.tooLarge ? { faviconWhy: 'too-large' } : readingOfBytes(hit.bytes);
 }
@@ -246,25 +252,25 @@ export class FaviconCache {
   #reading: FaviconReading = {};
   #running = false;
 
-  constructor(
-    private readonly clock: () => number,
-    private readonly read: () => Promise<FaviconReading>,
-  ) {}
+  constructor(private readonly clock: () => number) {}
 
-  /** What is known now for the page at `key`; starts a look when there is none or it is stale. */
-  of(key: string): FaviconReading {
+  /**
+   * What is known now for the page at `key` (its committed document and address together, so a reading made for one document
+   * is never shown for another); starts a look with `read` when there is none or it is stale.
+   */
+  of(key: string, read: () => Promise<FaviconReading>): FaviconReading {
     const now = this.clock();
     const wait = now - this.#first < FAVICON_EARLY_WINDOW_MS ? FAVICON_EARLY_RETRY_MS : FAVICON_RETRY_MS;
     const fresh = this.#key === key && (this.#reading.favicon !== undefined || now - this.#at < wait);
-    if (!fresh && !this.#running) this.#look(key);
+    if (!fresh && !this.#running) this.#look(key, read);
     return this.#key === key ? this.#reading : {};
   }
 
-  #look(key: string): void {
+  #look(key: string, read: () => Promise<FaviconReading>): void {
     this.#running = true;
     if (this.#key !== key) this.#first = this.clock();
     this.#at = this.clock();
-    this.read()
+    read()
       .catch((): FaviconReading => ({ faviconWhy: 'unavailable' }))
       .then(reading => {
         this.#key = key;
