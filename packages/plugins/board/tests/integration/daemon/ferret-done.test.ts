@@ -62,7 +62,7 @@ const unusedVault = new Proxy(
   },
 );
 
-/** The lead `lead` made a task nobody triaged; its helper `helper` claims it, which starts it on the quick path. */
+/** The owner gives `lead` a task nobody triaged; its helper `helper` claims it, which starts it on the quick path. */
 async function claimed() {
   const world = await boot({
     realFerrets: {
@@ -74,8 +74,8 @@ async function claimed() {
     world.host.state('ferrets').plant(FerretFiles, JSON.stringify(each), each.id);
   const host = await world.host.restart();
   const made = await host.request('POST', '/v1/board/tasks', {
-    body: { kind: 'feature', title: NEW_TASK.title, ask: NEW_TASK.ask },
-    headers: as('ferret:lead'),
+    body: { ...NEW_TASK, assignee: 'lead' },
+    headers: as('owner'),
   });
   expect(made.status === 200 ? 'ok' : made.body).toBe('ok');
   const id = made.json<{ task: { id: string } }>().task.id;
@@ -85,7 +85,7 @@ async function claimed() {
   });
   expect(claim.status === 200 ? 'ok' : claim.body).toBe('ok');
   const task = async () =>
-    (await host.request('GET', `/v1/board/tasks/${id}`, { headers: as('ferret:lead') })).json<{
+    (await host.request('GET', `/v1/board/tasks/${id}`, { headers: as('owner') })).json<{
       task: { laneId: string; work: { stage: string; doneSignalledAt?: string; triage?: { quick?: boolean } } };
     }>().task;
   const signalDone = async (message: string) => {
