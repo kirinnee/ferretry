@@ -48,6 +48,54 @@ function disk() {
 }
 
 describe('a long message is masked whole, then split (F7)', () => {
+  test('a retry rechecks the retained whole message after a mask arrives during a held write, preserving pieces', async () => {
+    const { written, state } = disk();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let registered = false;
+    let attempts = 0;
+    const mask: Redaction = {
+      read: async fn =>
+        await fn({
+          text: (text: string) => (registered ? text.split(SECRET).join('[hidden]') : text),
+          linesAsync: async (lines: readonly string[]) =>
+            lines.map(text => (registered ? text.split(SECRET).join('*'.repeat(SECRET.length)) : text)),
+        } as never),
+    };
+    const held = {
+      ...state,
+      append: async (_file: unknown, entry: Piece) => {
+        if (attempts++ === 0) {
+          entered.resolve();
+          await release.promise;
+          throw new Error('full');
+        }
+        written.push(entry);
+      },
+    } as unknown as StatePort;
+    let retry: (() => void) | undefined;
+    const files = new TranscriptFiles(held, mask, {
+      after: (_ms, run) => {
+        retry = run;
+        return () => undefined;
+      },
+    });
+    const prefix = 'a'.repeat(MAX_RECORD_TEXT - 10);
+    const pending = files.append('f', [said(`${prefix}${SECRET}tail`, 7)]);
+    await entered.promise;
+    registered = true;
+    release.resolve();
+    await pending;
+    retry?.();
+    await files.settled('f');
+    expect(written.map(piece => piece.text).join('')).toBe(`${prefix}${'*'.repeat(SECRET.length)}tail`);
+    expect(written.map(piece => piece.piece)).toEqual([
+      { index: 0, of: 2 },
+      { index: 1, of: 2 },
+    ]);
+    for (const piece of written) expect(piece.text).not.toMatch(/sk-live|0123456789abcdef/u);
+  });
+
   test('a secret that straddles the cut is redacted, in no piece, and the pieces are the masked message', async () => {
     const { written, state } = disk();
     const files = new TranscriptFiles(state, masking);

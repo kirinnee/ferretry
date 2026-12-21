@@ -85,8 +85,8 @@ export class TranscriptFiles {
   readonly #draining = new Map<string, Promise<void>>();
   readonly #held = new Map<string, Held>();
   #stopped = false;
-  /** Records already masked whole (and cut): a try again writes them as they are. */
-  readonly #prepared = new WeakSet<AcpRecord>();
+  /** Retain the whole masked message behind each piece, so later masks are checked with their complete context too. */
+  readonly #prepared = new WeakMap<AcpRecord, { whole: Said; index: number }>();
 
   constructor(
     private readonly state: StatePort,
@@ -200,7 +200,6 @@ export class TranscriptFiles {
         if (parts !== undefined) {
           held.bytes += parts.reduce((sum, part) => sum + sizeOf(part), 0) - sizeOf(first);
           held.records.splice(0, 1, ...parts);
-          for (const part of parts) this.#prepared.add(part);
           continue;
         }
         failure = 'masks unavailable';
@@ -272,12 +271,41 @@ export class TranscriptFiles {
   /** A message masked whole and cut into the records a file holds; `undefined` when the masker cannot be used. */
   async #prepare(record: Said): Promise<readonly AcpRecord[] | undefined> {
     const masked = await this.#mask(record);
-    return masked === undefined ? undefined : split(masked as Said);
+    if (masked === undefined) return undefined;
+    const whole = masked as Said;
+    const parts = split(whole);
+    for (const [index, part] of parts.entries()) this.#prepared.set(part, { whole, index });
+    return parts;
+  }
+
+  /** New values may have been registered while the disk refused a write. Match WHOLE again, with same-width masking so
+   * the original piece boundaries and ids remain stable even when a new match crosses one of them. */
+  async #remask(record: AcpRecord, prepared: { whole: Said; index: number }): Promise<AcpRecord | undefined> {
+    try {
+      return await this.redaction.read(async scope => {
+        const text = prepared.whole.text;
+        const lines =
+          scope.linesAsync !== undefined
+            ? await scope.linesAsync([text])
+            : scope.lines !== undefined
+              ? scope.lines([text])
+              : undefined;
+        // A provider without position-aware masking can still fail closed, with a whole-message omission on a length change.
+        const checked = lines?.[0] ?? (await scopeText(scope)(text));
+        const safe = checked.length === text.length ? checked : '*'.repeat(text.length);
+        const whole = (await maskDeepAsync({ ...prepared.whole, text: '' }, scopeText(scope))) as Said;
+        const part = split({ ...whole, text: safe })[prepared.index];
+        return part === undefined ? undefined : { ...part, ...('piece' in record ? { piece: record.piece } : {}) };
+      });
+    } catch {
+      return undefined;
+    }
   }
 
   /** One record masked (unless it already is) and written, and the kept high seq raised after it; `undefined` when it is in the file, else why not. */
   async #write(name: string, record: AcpRecord): Promise<string | undefined> {
-    const masked = this.#prepared.has(record) ? record : await this.#mask(record);
+    const prepared = this.#prepared.get(record);
+    const masked = prepared === undefined ? await this.#mask(record) : await this.#remask(record, prepared);
     if (masked === undefined) return 'masks unavailable';
     try {
       await this.state.append(ACP_TRANSCRIPTS, masked, name);
