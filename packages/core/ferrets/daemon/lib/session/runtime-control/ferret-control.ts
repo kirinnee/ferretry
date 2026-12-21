@@ -14,6 +14,12 @@
  * WHO MAY SWITCH WHOSE: asking the seam for the ferret is the authorization. A person (no `caller`) reaches any ferret; a
  * ferret reaches itself and its helpers (its descendants), never its lead, and `FerretsService.harness` refuses anyone else with a 403 `forbidden`
  * before anything else is read. It is checked here, not in the route, so every transport gets the same rule.
+ *
+ * SPEND IS THE OWNER'S, AT THIS SAME BOUNDARY. Turning fast mode ON costs more, and the harness keeps it in the login's own
+ * settings for every ferret that starts on that login after it. A ferret's ask for it (a call with a `caller`) is therefore
+ * HELD here, whichever door it came through — the settings route, the `ferret_settings` tool or the Runtimes write route —
+ * so no path has to remember to: nothing is typed, the owner is told, and the owner's own call (no ferret behind it) is the
+ * confirmation. Turning it OFF is not held, and neither is anything a person asks.
  */
 import {
   PICKER_KEYS,
@@ -59,6 +65,8 @@ export interface FerretRuntimeControlDeps {
   /** Stops a ferret whose per-ferret key the caller ALREADY HOLDS (the control holds it while it drives). */
   readonly stopHeld: (ferret: FerretId) => Promise<void>;
   readonly serial: SerialExecutor;
+  /** Tells the owner a ferret asked to turn fast mode on (an agenda notice). NEVER throws: a notice that fails is the host's to log. */
+  readonly holdFastOn: (ferret: FerretId, caller: FerretId) => Promise<void>;
   /**
    * What the runtime THIS FERRET WAS STARTED ON serves, read from the ferret's own record by the host (never from a request),
    * or nothing when it has none recorded or cannot say. Values-free: models and their levels, no credential, no path.
@@ -72,6 +80,10 @@ export interface FerretRuntimeControlDeps {
 
 /** The title Claude puts over the confirmation it asks after a model switch it did not type itself. */
 const MODEL_CONFIRMATION = /Switch model\?/u;
+
+/** What a ferret is told when it asks for fast mode ON: not done, why, and who decides. */
+const fastOnHeld = (ferret: string, binary: string): string =>
+  `fast mode was not turned on: it costs more and later ferrets on the same login inherit it, so the owner decides (they have been told; they can run \`${binary} ferret fast on --ferret ${ferret}\`)`;
 
 /** A refusal the harness seam answered, as one sentence; the closed code only, never pane text. */
 function refusalSentence(failure: unknown): string {
@@ -214,6 +226,10 @@ export class FerretRuntimeControl implements NonNullable<RuntimeControlApi['runt
     requestId: string,
   ): Promise<FerretView> {
     const { ferret, service } = await this.#open(caller, target);
+    if (caller !== undefined && request.action === 'fast' && request.fast) {
+      await this.deps.holdFastOn(ferret, caller);
+      throw new RuntimeControlError('refused', fastOnHeld(ferret, this.deps.clientName));
+    }
     return await this.#refused(async () => await service.control(ferret, request, requestId));
   }
 

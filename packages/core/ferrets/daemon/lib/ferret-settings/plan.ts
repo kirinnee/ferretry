@@ -92,10 +92,20 @@ export function heldNotice(target: FerretId, caller: FerretId | undefined, binar
 /**
  * Folds a newer control into a queue: the same kind of control replaces the older one where it stood (and takes the newer
  * caller, for that control only), so a ferret that asks for Haiku and then for Sonnet before its turn ends switches once.
+ *
+ * THE MODEL STAYS FIRST. An effort or a fast switch is for the model that is then in force, so a model change folded onto
+ * a queue that already holds one goes IN FRONT of it, whatever order the two were asked in: the effort is never applied to
+ * the old model, and a model that cannot be switched fails before anything behind it is typed. A model that carries its own
+ * effort (Codex's one picker drive) is the newer word on it, so an effort waiting from before is dropped, not left to
+ * override it afterwards.
  */
 export function foldControl(queue: readonly PlannedControl[], next: PlannedControl): readonly PlannedControl[] {
-  const at = queue.findIndex(held => held.request.action === next.request.action);
-  return at < 0 ? [...queue, next] : queue.map((held, index) => (index === at ? next : held));
+  const { request } = next;
+  const carriesEffort = request.action === 'model' && request.effort !== undefined;
+  const rest = carriesEffort ? queue.filter(held => held.request.action !== 'effort') : queue;
+  const at = rest.findIndex(held => held.request.action === request.action);
+  if (at >= 0) return rest.map((held, index) => (index === at ? next : held));
+  return request.action === 'model' ? [next, ...rest] : [...rest, next];
 }
 
 /** What a list of controls changes, as the change it came from (for a receipt and for the journal). */

@@ -68,12 +68,21 @@ started later on that login inherits it; the harness has no session-local fast s
 nothing is typed, the receipt is `held` and says so in one sentence, the owner gets an agenda notice about the ferret, and
 **the owner's own `fy ferret fast on --ferret <id>` is the confirmation** (a person is never held). The rest of the same
 change goes ahead. Held asks are checked first, so a model with no fast mode is still refused in the harness's words.
+The hold sits at **the one runtime control every path goes through** (`FerretRuntimeControl.control`), not in the settings
+door: a ferret's `fast on` through the settings route, the `ferret_settings` tool **or the Runtimes write route**
+(`POST /v1/ferrets/:id/runtime`) is refused there (`409 runtime_control_refused`, a sentence naming the owner and the
+command) after the owner has been told; only a call with no ferret behind it applies it. The browser's own change is such a call.
 
 **Refusals use the harness's own words.** A model the runtime does not serve, a level the model does not take, a fast mode
 it does not have: refused `422 runtime_control_unsupported` with the catalog's reason, `fy` exits non-zero and the tool
 answers an error — and it is refused **before** it is queued, so a queued change is one that can be applied. A change that
 is refused at the turn end (the picker did not take it) is journalled as `control.settings_failed` and logged, as the caller
-that asked for it; what was behind it is dropped, never typed on.
+that asked for it; what was behind it is dropped, never typed on, and a request waiting behind it hears the failure
+(`an earlier change queued for this ferret failed (…), so this one was not applied`) instead of a receipt that says applied.
+A receipt is always read from what happened to **that request's own controls** (applied, still queued, or failed), never from
+what is left in the queue. The model is always attempted **before** the effort and fast mode, in whatever order they were
+asked: a model change folded onto a waiting effort goes in front of it, so an effort is never applied to the old model. The
+history rows are a record, not a gate: a row that cannot be written is warned about and the queue is already safe.
 
 **Audit.** Each request — applied, queued or held — is one `fleet.configured:ferret-settings` row, whichever door it came
 through, and one `control.settings_requested` row in the **target ferret's** own history naming the caller, the outcome and

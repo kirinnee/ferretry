@@ -76,6 +76,9 @@ const who = (caller: FerretId | undefined): string => caller ?? 'a person';
 /** The words a refusal carries, for the journal. */
 const reasonOf = (error: unknown): string => (error instanceof Error ? error.message : 'it could not be applied');
 
+/** What became of ONE control: it was applied, it waits for the end of a turn, or it failed (the reason, as thrown). */
+type Outcome = 'applied' | 'queued' | { readonly failed: unknown };
+
 const CONFIRM_WAITING =
   'the model switch is waiting at Claude’s “Switch model?” confirmation and nothing on this machine answers it yet (the startup-screens handler of PR 4014 is not here): press Enter in the ferret’s pane or switch the model from the app; nothing else was typed into it';
 
@@ -92,6 +95,12 @@ function byCaller(controls: readonly PlannedControl[]): ReadonlyArray<readonly P
 
 export class FerretSettingsService {
   readonly #pending = new Map<FerretId, readonly PlannedControl[]>();
+  /**
+   * The controls a `change` call is waiting to hear about, by request id. Whichever drain settles one — the call's own, or a
+   * turn end that took it first — resolves it ONCE with what actually happened to THAT control, so a receipt is read from the
+   * control's own result and never inferred from what is left in the queue.
+   */
+  readonly #waiting = new Map<string, (outcome: Outcome) => void>();
 
   constructor(private readonly ports: FerretSettingsPorts) {}
 
@@ -118,12 +127,10 @@ export class FerretSettingsService {
     await this.#validate(caller, ferret, controls, held === undefined ? undefined : { action: 'fast', fast: true });
 
     const told = held === undefined ? true : await this.#hold(ferret, caller);
-    const ours = new Set(controls.map(control => control.requestId));
-    if (controls.length > 0) {
-      for (const control of controls) this.#add(ferret, control);
-      for (let round = 0; round < 2; round += 1) if ((await this.#drainOnce(ferret, ours)) === 0) break;
-    }
-    const waiting = (this.#pending.get(ferret) ?? []).filter(control => ours.has(control.requestId));
+    const outcomes = await this.#apply(ferret, controls);
+    const failed = outcomes.find(outcome => typeof outcome === 'object');
+    if (failed !== undefined) throw failed.failed;
+    const waiting = controls.filter((_, index) => outcomes[index] === 'queued');
     const done = waiting.length === 0 ? changeOf(controls) : changeOf(waiting);
     const outcome = controls.length === 0 ? 'held' : waiting.length === 0 ? 'applied' : 'queued';
     const clause = held === undefined ? '' : heldClause(target, this.ports.clientName, told);
@@ -144,7 +151,7 @@ export class FerretSettingsService {
    */
   async turnEnded(ferret: FerretId): Promise<void> {
     for (let attempt = 0; attempt < TURN_END_ATTEMPTS; attempt += 1) {
-      if ((await this.#drainOnce(ferret, new Set())) === 0) return;
+      if ((await this.#drainOnce(ferret, true)) === 0) return;
       if (attempt < TURN_END_ATTEMPTS - 1) await this.ports.sleep(TURN_END_RETRY_MS);
     }
   }
@@ -222,11 +229,42 @@ export class FerretSettingsService {
   }
 
   /**
-   * Takes the whole queue and applies it in order until the pane says it is busy; what is left goes back UNDER anything
-   * asked since. Answers how many controls were put back. A failure of one of `ours` is thrown to the caller that asked for
-   * it; any other failure is the journal's and the log's, because it belongs to somebody who is not waiting for an answer.
+   * Writes the controls to the queue (FIRST: a turn that ends from here on finds them) and applies what the pane will take,
+   * then answers what became of each one, in order. A control a concurrent drain took has its outcome from THAT drain.
    */
-  async #drainOnce(ferret: FerretId, ours: ReadonlySet<string>): Promise<number> {
+  async #apply(ferret: FerretId, controls: readonly PlannedControl[]): Promise<readonly Outcome[]> {
+    const heard = controls.map(
+      control => new Promise<Outcome>(resolve => this.#waiting.set(control.requestId, resolve)),
+    );
+    try {
+      for (const control of controls) this.#add(ferret, control);
+      for (let round = 0; round < 2 && controls.length > 0; round += 1)
+        if ((await this.#drainOnce(ferret, false)) === 0) break;
+      // What is still waiting for the pane is queued; what a concurrent drain holds is settled by that drain.
+      for (const held of this.#pending.get(ferret) ?? []) this.#settle(held, 'queued');
+      return await Promise.all(heard);
+    } finally {
+      for (const control of controls) this.#waiting.delete(control.requestId);
+    }
+  }
+
+  /** Tells whoever waits for this control what became of it; false when nobody does (it is the journal's, then). */
+  #settle(control: PlannedControl, outcome: Outcome): boolean {
+    const resolve = this.#waiting.get(control.requestId);
+    if (resolve === undefined) return false;
+    this.#waiting.delete(control.requestId);
+    resolve(outcome);
+    return true;
+  }
+
+  /**
+   * Takes the whole queue and applies it in order until the pane says it is busy or a control fails. What is left because the
+   * pane was busy goes back UNDER anything asked since BEFORE anything is awaited again, so nothing that touches the history
+   * can lose it. Every control's own caller hears its own outcome (applied, still queued, failed); the one that no caller
+   * waits for is the journal's. A control behind a failed one is not typed (it may depend on it) and fails with the reason.
+   * Answers how many controls were put back.
+   */
+  async #drainOnce(ferret: FerretId, tellQueued: boolean): Promise<number> {
     const taken = this.#pending.get(ferret);
     if (taken === undefined || taken.length === 0) return 0;
     this.#pending.delete(ferret);
@@ -244,23 +282,22 @@ export class FerretSettingsService {
         break;
       }
     }
-    await this.#journalApplied(
-      ferret,
-      applied.filter(control => !ours.has(control.requestId)),
-    );
     if (left.length > 0) {
       const asked = this.#pending.get(ferret) ?? [];
       this.#pending.set(ferret, asked.reduce<readonly PlannedControl[]>(foldControl, left));
+      // A caller's own apply looks once more before it says "queued", so only a turn end tells a waiting caller so here.
+      if (tellQueued) for (const control of left) this.#settle(control, 'queued');
     }
+    const unheard = applied.filter(control => !this.#settle(control, 'applied'));
+    await this.#journalApplied(ferret, unheard);
     if (failure !== undefined) {
-      const lost = taken.slice(failure.at);
-      await this.#journalFailed(
-        ferret,
-        lost.filter(control => !ours.has(control.requestId)),
-        failure.error,
-      );
-      const mine = taken[failure.at];
-      if (mine !== undefined && ours.has(mine.requestId)) throw failure.error;
+      const { at, error } = failure;
+      const reason = reasonOf(error);
+      const lost = taken.slice(at).filter((control, offset) => {
+        const outcome = offset === 0 ? error : behind(reason);
+        return !this.#settle(control, { failed: outcome });
+      });
+      await this.#journalFailed(ferret, lost, error);
     }
     return left.length;
   }
@@ -272,9 +309,20 @@ export class FerretSettingsService {
       throw new RuntimeControlError('failed', CONFIRM_WAITING);
   }
 
+  /** The history is the record, never the gate: a row that cannot be written is warned about and nothing else is lost. */
+  async #write(ferret: FerretId, event: string, data: Readonly<Record<string, unknown>>): Promise<void> {
+    await this.ports.journal(ferret, event, data).catch((error: unknown) =>
+      this.ports.warn('a queued ferret settings change could not be journalled', {
+        ferret,
+        event,
+        reason: reasonOf(error),
+      }),
+    );
+  }
+
   async #journalApplied(ferret: FerretId, controls: readonly PlannedControl[]): Promise<void> {
     for (const group of byCaller(controls))
-      await this.ports.journal(ferret, 'control.settings_applied', {
+      await this.#write(ferret, 'control.settings_applied', {
         queued: true,
         change: changeOf(group),
         by: who(group[0]?.caller),
@@ -286,7 +334,7 @@ export class FerretSettingsService {
     const reason = reasonOf(error);
     this.ports.warn('a queued ferret settings change could not be applied', { ferret, reason });
     for (const group of byCaller(controls))
-      await this.ports.journal(ferret, 'control.settings_failed', {
+      await this.#write(ferret, 'control.settings_failed', {
         queued: true,
         change: changeOf(group),
         by: who(group[0]?.caller),
@@ -294,6 +342,13 @@ export class FerretSettingsService {
       });
   }
 }
+
+/** What a control that sat behind a failed one is told: it was not typed, and why. */
+const behind = (reason: string): RuntimeControlError =>
+  new RuntimeControlError(
+    'failed',
+    `an earlier change queued for this ferret failed (${reason}), so this one was not applied`,
+  );
 
 /** The clause a receipt says about a ferret's fast-mode-on ask: not done, why, who decides, the command. */
 function heldClause(target: string, binary: string, told: boolean): string {

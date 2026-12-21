@@ -3,8 +3,9 @@ import { headerValue, jsonResponse } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
 import { FERRET_SETTINGS_REQUEST_ID_HEADER } from '../../contract/ferret-settings.ts';
 import { RuntimeControlError } from '../../contract/index.ts';
-import { changeFromRoute, changeFromTool, FerretSettingsService, heldNotice } from '../lib/ferret-settings/index.ts';
+import { changeFromRoute, changeFromTool, FerretSettingsService } from '../lib/ferret-settings/index.ts';
 import { callerFerret, callerIsWarden } from './caller.ts';
+import { raiseFastHeld } from './fast-hold.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 /**
@@ -34,13 +35,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     combinesEffort: async ferret => await runtime().takesEffortWithModel(ferret),
     modelConfirmOpen: async (caller, ferret) => await runtime().modelConfirmOpen(caller, ferret),
     // The owner is told through Asks: a notice about the ferret, kept current while it is open (a second ask is the same item).
-    hold: async (ferret, caller) => {
-      await f.needs.asks.notify(heldNotice(ferret, caller, kernel.identity.binaries.client), {
-        requestId: `ferret-settings.hold:${randomUUID()}`,
-        raiseKey: `ferret-settings.fast:${ferret}`,
-        mode: 'standing',
-      });
-    },
+    hold: async (ferret, caller) => await raiseFastHeld(f, ferret, caller),
     clientName: kernel.identity.binaries.client,
     journal: async (ferret, event, data) => await f.appendHistory(ferret, event, data),
     newRequestId: () => randomUUID(),
