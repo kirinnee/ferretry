@@ -20,6 +20,10 @@ export function OwnerReveal({
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
+  const attachValue = useCallback((node: HTMLTextAreaElement | null) => {
+    if (box.current !== null && box.current !== node) box.current.value = '';
+    box.current = node;
+  }, []);
   const generation = useRef(0);
   const deadline = useRef(0);
   const clear = useCallback(() => {
@@ -108,7 +112,7 @@ export function OwnerReveal({
             </p>
           ) : null}
           <textarea
-            ref={box}
+            ref={attachValue}
             hidden={!visible}
             readOnly
             aria-label="Revealed value"

@@ -105,3 +105,11 @@ test('refusal is a plain sentence and can be retried only on another press', asy
   expect(reads).toBe(2);
   await mounted.unmount();
 });
+
+test('leaving the account clears even a detached revealed field node', async () => {
+  const mounted = await open(async () => 'synthetic-private-value');
+  await interact(() => button('Confirm').click());
+  const field = box();
+  await mounted.unmount();
+  expect(field.value).toBe('');
+});
