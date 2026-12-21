@@ -12,9 +12,11 @@ const FULL_SENTENCE = 'invented attempt store is full; wait for unanswered messa
 
 class Store extends MemoryStore {
   full = false;
+  fillOnSend: string | undefined;
   refusal = () => (this.full ? FULL_SENTENCE : undefined);
   changed = () => {};
   override async put(entry: SendEntry): Promise<void> {
+    if (entry.sendId === this.fillOnSend) this.full = true;
     if (this.full && !this.entries.has(entry.sendId)) throw new Error(FULL_SENTENCE);
     await super.put(isFinished(entry) ? { ...entry, projectionPending: true } : entry);
     this.changed();
@@ -216,11 +218,7 @@ test('a capacity race holds its missing row without blocking older link-cycle re
     await w.clock.advance(0);
     await flush();
     w.linked(true);
-    const put = w.store.put.bind(w.store);
-    w.store.put = async entry => {
-      if (entry.sendId === 'invented-full') w.store.full = true;
-      await put(entry);
-    };
+    w.store.fillOnSend = 'invented-full';
     expect(await c.offer(w.id, w.row('invented-full'))).toMatchObject({ disposition: 'queued' });
     expect(await w.store.get('invented-full')).toBeUndefined();
     await w.clock.advance(1000);
@@ -229,7 +227,7 @@ test('a capacity race holds its missing row without blocking older link-cycle re
     expect(w.warns).toContain(FULL_SENTENCE);
     expect(w.rows.find(row => row.sendId === 'invented-full')?.owner).toBe('tail');
     expect(w.requests).toHaveLength(1);
-    w.store.put = put;
+    w.store.fillOnSend = undefined;
     w.store.full = false;
     await w.clock.advance(1000);
     await flush();
