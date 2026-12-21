@@ -165,7 +165,9 @@ const rig = () => {
         push?.({
           ...chat(history),
           turn: { state: 'needs-input', at: new Date(AT + 2_000).toISOString(), live: true },
-          needsInput: { question: { questions: [{ question: 'Which one?', options: [{ label: 'Alpha' }] }] } },
+          needsInput: {
+            question: { questions: [{ question: '<voice>Which one?</voice>', options: [{ label: 'Alpha' }] }] },
+          },
         }),
       ),
     pcm: () => interact(() => onUnit?.(micUnit(900))),
