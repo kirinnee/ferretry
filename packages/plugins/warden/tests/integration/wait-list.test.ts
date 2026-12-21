@@ -97,6 +97,8 @@ describe('board wait reader through its snapshot port', () => {
       w.target(target);
       expect((await readWaitList(w.board, fleet))!.waits).toEqual([]);
     }
+    w.target(card('F2', 'b'));
+    expect((await readWaitList(w.board, fleet))!.waits).toHaveLength(1);
   });
   it('accepts explicit local machine refs and excludes non-live owners', async () => {
     const w = boardWorld();
@@ -241,6 +243,10 @@ describe('wait list in the armed Warden', () => {
     await w.tick();
     expect(await w.sent('b')).toEqual([]);
     expect(await w.sent('top')).toEqual([]);
+    w.ferrets.setState(ferretId('b'), 'idle');
+    await w.tick();
+    expect(await w.sent('b')).toHaveLength(1);
+    expect(await w.sent('top')).toHaveLength(1);
     w.stop();
   });
   it('refuses a failed passive receipt without any owner fallback, then retries its same id', async () => {
@@ -270,11 +276,15 @@ describe('wait list in the armed Warden', () => {
       await w.tick();
       expect(await w.sent('b')).toEqual([]);
       expect(await w.sent('top')).toEqual([]);
+      Object.assign(w.host, { terminals: () => fakeTerminals(), browsers: () => undefined });
+      await w.tick();
+      expect(await w.sent('b')).toHaveLength(1);
       w.stop();
     }
   });
   it('does not deliver after disarm while masking is in flight', async () => {
     const w = subsystemWorld();
+    const redact = w.k.kernel.redaction.read.bind(w.k.kernel.redaction);
     w.k.kernel.redaction.read = async () => {
       w.stop();
       throw new Error('stopped during redaction');
@@ -282,6 +292,11 @@ describe('wait list in the armed Warden', () => {
     await w.tick();
     expect(await w.sent('b')).toEqual([]);
     expect(await w.sent('top')).toEqual([]);
+    w.k.kernel.redaction.read = redact;
+    w.restart();
+    await w.tick();
+    expect(await w.sent('b')).toHaveLength(1);
+    w.stop();
   });
   it('persists wait receipts beside a concurrent sweep write', async () => {
     const w = subsystemWorld();

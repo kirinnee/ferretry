@@ -42,10 +42,12 @@ describe('wait deadlines and loop routing', () => {
       expect(waitNotices([edge()], [a, target, top], NOW)).toEqual([]);
     expect(waitNotices([edge()], [{ ...a, hasLiveMonitor: false }, b], NOW)).toEqual([]);
     expect(waitLive({ ...a, state: { status: 'starting' } })).toBe(false);
+    expect(waitNotices([edge()], [a, b, top], NOW)).toHaveLength(2);
   });
   it('ignores self waits and unknown or future wait instants', () => {
     for (const wait of [edge('a', 'a'), { ...edge(), since: NaN }, { ...edge(), since: NOW + 1 }])
       expect(waitNotices([wait], [a, b, top], NOW)).toEqual([]);
+    expect(waitNotices([edge()], [a, b, top], NOW)).toHaveLength(2);
   });
   it('never falls back to the owner when a lead is absent, interactive or has no live monitor', () => {
     for (const fleet of [
@@ -172,6 +174,9 @@ describe('durable wait episodes', () => {
     await w.look();
     expect(w.sent).toEqual([]);
     expect(w.memory()).toEqual({});
+    w.ports.held = async () => undefined;
+    await w.look();
+    expect(w.sent).toHaveLength(2);
   });
   it('refuses stale waits, recipients and settings after asynchronous masking', async () => {
     for (const change of ['closed', 'missing', 'working', 'disabled', 'held']) {
@@ -187,6 +192,12 @@ describe('durable wait episodes', () => {
       };
       await w.look();
       expect(w.sent).toEqual([]);
+      w.ports.mask = async message => message;
+      w.ports.allowed = async () => true;
+      w.ports.held = async () => undefined;
+      w.set(snapshot());
+      await w.look();
+      expect(w.sent).toHaveLength(2);
     }
   });
   it('fails closed on damaged memory, state I/O, board I/O and failed redaction', async () => {
@@ -241,6 +252,10 @@ describe('durable wait episodes', () => {
     };
     await w.look();
     expect(w.sent).toEqual([]);
+    w.ports.memory.write = write;
+    w.set(snapshot());
+    await w.look();
+    expect(w.sent).toHaveLength(2);
   });
   it('keeps one loop receipt across sweeps, restarts, and temporarily missing leads', async () => {
     const w = world();
@@ -299,6 +314,20 @@ describe('durable wait episodes', () => {
     await expect(service.look()).rejects.toThrow('board unreadable');
     w.ports.read = read;
     await service.look();
+    expect(w.sent).toHaveLength(2);
+  });
+  it('keeps every receipt when an already observed board becomes unreadable', async () => {
+    const w = world();
+    await w.look();
+    const before = structuredClone(w.memory());
+    const read = w.ports.read;
+    w.ports.read = async () => {
+      throw new Error('snapshot unavailable');
+    };
+    await expect(w.look()).rejects.toThrow('snapshot unavailable');
+    expect(w.memory()).toEqual(before);
+    w.ports.read = read;
+    await w.look();
     expect(w.sent).toHaveLength(2);
   });
 });
