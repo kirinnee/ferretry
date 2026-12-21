@@ -87,6 +87,11 @@ export interface WardenLivenessPorts {
    * is asked, and a mixed ferret is judged as today. The answer is {@link StuckVerdict}; it must never throw.
    */
   judge?(target: LivenessTarget, look: JudgeLook): Promise<StuckVerdict>;
+  /**
+   * When the last internet outage ended (epoch ms): no ferret's silence starts before it, so nothing is due the moment the
+   * network returns. Absent, or nothing: silence is measured as before.
+   */
+  silenceFloor?(): Promise<number | undefined>;
 }
 
 /** What the monitor shows the model step about a quiet ferret. */
@@ -174,7 +179,10 @@ export class WardenLivenessMonitor {
    * Valid observation of silence since the resume words were delivered, per ferret: milliseconds on the monotonic clock, KEYED to
    * the episode (`pressedAt`) — a window of one episode is never another's.
    */
-  private readonly silent = new Map<string, { readonly key: string; readonly ms: number; readonly lastMono: number }>();
+  private readonly silent = new Map<
+    string,
+    { readonly key: string; readonly ms: number; readonly lastMono: number; readonly floor: number }
+  >();
   private lastMono: number | undefined;
   private armedAtMs: number | undefined;
   private lastTickMs: number | undefined;
@@ -286,6 +294,19 @@ export class WardenLivenessMonitor {
   }
 
   /**
+   * A tick the outage gate skipped: nothing was looked at, so the monitor did not stall and the next tick is not late, and the
+   * time that passed is no ferret's silence after an Escape (a window being counted starts again from now).
+   */
+  rest(): void {
+    const nowMs = this.ports.nowMs();
+    const mono = this.ports.monotonicMs?.() ?? nowMs;
+    this.lastTickMs = nowMs;
+    this.lastMono = mono;
+    if (this.armedAtMs !== undefined) this.lastSightedTickMs = nowMs;
+    for (const [id, window] of this.silent) this.silent.set(id, { ...window, lastMono: mono });
+  }
+
+  /**
    * One tick. A tick that runs well after it was due — the host was starved — moves every ferret's
    * anchor to now instead of judging it: the silence it would measure is partly the machine's.
    */
@@ -301,6 +322,7 @@ export class WardenLivenessMonitor {
   }): Promise<readonly (ReflexEvent | LadderEvent)[]> {
     const interrupted = options.interrupted;
     const nowMs = this.ports.nowMs();
+    const floorMs = await this.ports.silenceFloor?.().catch((): undefined => undefined);
     const mono = this.ports.monotonicMs?.() ?? nowMs;
     // Late by EITHER clock: a starved host (monotonic) and a clock that was set (wall) both leave time nobody observed.
     const wallGap = this.lastTickMs === undefined ? undefined : nowMs - this.lastTickMs;
@@ -371,7 +393,12 @@ export class WardenLivenessMonitor {
       }
       // A launch announced since the last look: the clock began then, not at this look.
       const folded = launchMs === undefined ? looked : { ...looked, anchorAt: new Date(launchMs).toISOString() };
-      const anchored = late ? { ...folded, anchorAt: new Date(nowMs).toISOString(), frozenTicks: 0 } : folded;
+      const lagged = late ? { ...folded, anchorAt: new Date(nowMs).toISOString(), frozenTicks: 0 } : folded;
+      // Silence starts at the later of its last sign of life and the end of the last outage: the pick-up comes first.
+      const anchored =
+        floorMs !== undefined && floorMs > Date.parse(lagged.anchorAt)
+          ? { ...lagged, anchorAt: new Date(floorMs).toISOString() }
+          : lagged;
       // A ferret at its prompt or on a question is waiting on its owner: a nudge would only type into
       // their conversation. (Its helpers used to look like a live subprocess and hid this.)
       const handedBack = target.waiting || target.mode === 'interactive';
@@ -534,9 +561,11 @@ export class WardenLivenessMonitor {
             !grace &&
             !declaredLongWork(target, nowMs);
           const afterAct = watch.lastActAt ?? watch.pressedAt;
-          const same = before !== undefined && before.key === afterAct;
+          // An outage that ended since the count began starts it again: time the internet was down is nobody's silence.
+          const floor = floorMs ?? 0;
+          const same = before !== undefined && before.key === afterAct && before.floor === floor;
           const counted = counting && same ? before.ms + Math.max(0, mono - before.lastMono) : 0;
-          this.silent.set(target.id, { key: afterAct, ms: counted, lastMono: mono });
+          this.silent.set(target.id, { key: afterAct, ms: counted, lastMono: mono, floor });
           const look = left ? 'answered' : lookAfterInterrupt(afterAct, settled.track, sample, counted);
           if (look !== 'waiting') events.push({ sessionId: target.id, kind: look, launch: target.launch });
         });

@@ -31,6 +31,7 @@ import type { WardenInboxFix } from '../lib/inbox-fix.ts';
 import type { WardenLeadTeller } from '../lib/lead-teller.ts';
 import type { WardenAgentInventory, WardenSweepService, WardenSpawner } from '../lib/sweep.ts';
 import type { WardenLivenessMonitor } from '../lib/liveness-monitor.ts';
+import type { OutageGate } from '../lib/connectivity.ts';
 import type { WardenReviveService } from '../lib/revive-service.ts';
 import type { WardenSweepLoop } from '../lib/runtime.ts';
 import type { StuckAskerPorts, WardenStuckAsker } from '../lib/stuck-asker.ts';
@@ -101,6 +102,8 @@ export interface WardenBindings {
   loop: WardenSweepLoop<WardenRunView>;
   stopCheck: WardenStopCheck;
   syncMachineReading: () => Promise<void>;
+  /** The one question of every act, asked right before it acts: is the internet definitely down? (`190-offline.feature.ts`) */
+  outage: OutageGate;
 }
 
 export function createWardenShared(host: WardenHost) {

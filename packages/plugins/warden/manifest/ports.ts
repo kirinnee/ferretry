@@ -1,4 +1,5 @@
 import { WARDEN_BOOT_RECOVERY } from '../contract/boot-recovery.ts';
+import { PROVIDER_HOSTS, WARDEN_OUTAGES } from '../contract/outages.ts';
 import {
   WARDEN_STATE,
   WARDEN_REPORTS,
@@ -51,6 +52,7 @@ export const uses = {
 export const state = [
   WARDEN_STATE,
   WARDEN_BOOT_RECOVERY,
+  WARDEN_OUTAGES,
   WARDEN_REPORTS,
   WARDEN_JEV_CHECKS,
   WARDEN_REMEMBERED,
@@ -58,4 +60,4 @@ export const state = [
   WARDEN_EPISODE_KEY,
 ];
 
-export const network = ['api.typesafe.ai'] as const;
+export const network = ['api.typesafe.ai', ...PROVIDER_HOSTS] as const;

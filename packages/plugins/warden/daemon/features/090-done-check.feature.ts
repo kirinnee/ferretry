@@ -30,7 +30,7 @@ function register({
   | 'ladderHeld'
   | 'boundedHold'
   | 'currentConfig'
-> & { readonly late: Pick<WardenBindings, 'wardenBoard' | 'service' | 'leadTeller' | 'loop'> }) {
+> & { readonly late: Pick<WardenBindings, 'wardenBoard' | 'service' | 'leadTeller' | 'loop' | 'outage'> }) {
   // ── the done check: a ferret that finished and idles is asked once, then stopped by Ferrets' CONDITIONAL stop ──
   // Not a sweep step (`done-check.ts`): a rule over the task, the idle prompt and the owner's holds, with its own durable episodes.
   const doneReads: DoneFactsDeps = {
@@ -54,6 +54,7 @@ function register({
       return await remedies.nudgeReceipt(ferret, message);
     },
     stopIf: async (ferret, handle, reason, confirm) => await stopIf(ferret, handle, reason, confirm),
+    offlineNow: async () => await late.outage.offlineNow(),
     lead: async request => await late.leadTeller.tell(request),
     memory: new StateMachineMembers(kernel.state, DONE_CHECK_REF),
     // The audit line is a read-modify-write of the sweep's own state file: it runs in the sweep's chain, never beside it.
