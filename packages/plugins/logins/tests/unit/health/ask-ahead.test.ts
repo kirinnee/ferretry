@@ -219,6 +219,16 @@ function fake(): Fake {
 const expiring = (id: string, left: number): ExpiringLogin => ({ id, harness: 'claude', expiresAt: NOW + left });
 
 describe('AskAhead: one Request, silent first, one buzz', () => {
+  it('appears in Requests and links each login to its own authorized Sign-ins page', async () => {
+    const f = fake();
+    f.logins.push(expiring('work', 20 * MIN), expiring('home', 25 * MIN));
+    await f.pass();
+    should(f.raised[0]?.urgency).equal(3);
+    should(f.raised[0]?.context).containEql('/d/machine/settings/logins/logins#machines/machine/sign-ins/work');
+    should(f.raised[0]?.context).containEql('/d/machine/settings/logins/logins#machines/machine/sign-ins/home');
+    should(f.pushes).eql([]);
+  });
+
   it('closes a durable renewal Request after renewal while the daemon was down', async () => {
     const f = fake();
     f.state.durable.push('A91');
