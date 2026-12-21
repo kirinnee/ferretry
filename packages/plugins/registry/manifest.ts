@@ -567,6 +567,30 @@ export default definePlugin({
       }),
     ],
     memberRoutes: [
+      memberRoute('GET /v1/shared/public/:registryId/manifest', {
+        response: SignedRegistryManifestSchema,
+        member: 'guest',
+        registry: 'path',
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      memberRoute('GET /v1/shared/public/:registryId/items/:itemId/versions', {
+        response: SignedRegistryItemVersionsSchema,
+        member: 'guest',
+        registry: 'path',
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      memberRoute('GET /v1/shared/public/:registryId/items/:itemId/:version', {
+        response: SharedRegistryItemSchema,
+        member: 'guest',
+        registry: 'path',
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
       memberRoute('GET /v1/shared/registries/:registryId/items/:itemId/:version', {
         response: SharedRegistryItemSchema,
         member: 'unlocked',
@@ -707,6 +731,22 @@ export default definePlugin({
           { flag: '-y, --yes', help: 'do not ask before removing' },
           { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
         ],
+      }),
+      verb('registry public', {
+        summary: 'let anyone read and install this registry, or stop public sharing',
+        args: [
+          { name: 'registry', help: 'the registry id or name' },
+          { name: 'state', help: 'on or off' },
+        ],
+        options: [
+          { flag: '-y, --yes', help: 'make it public without another terminal question' },
+          { flag: '--json', help: 'print the response as JSON' },
+        ],
+      }),
+      verb('registry link', {
+        summary: 'copy the public link for a public registry',
+        args: [{ name: 'registry', help: 'the registry id or name' }],
+        options: [{ flag: '--json', help: 'print the response as JSON' }],
       }),
       verb('registry ls', {
         default: true,
@@ -982,6 +1022,7 @@ export default definePlugin({
     takes: [
       { hook: Credentials, key: 'member' },
       { hook: SessionModes, key: 'member' },
+      { hook: SessionModes, key: 'guest' },
     ],
   },
 });
