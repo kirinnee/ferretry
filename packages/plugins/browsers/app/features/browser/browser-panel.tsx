@@ -75,6 +75,7 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
   const livePages = (status?.pages ?? []).filter(
     candidate => candidate.ownerSessionId === undefined || candidate.ownerSessionId === sessionId,
   );
+  const onShow = remoteBrowserPage(status);
   const workspace = useWorkspaceInstanceList(
     'browsers.browser',
     [
@@ -83,7 +84,7 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
         return browserPageInstance(candidate, control.driverFor(pageKey), false, {
           asking: control.askFor(pageKey) !== null,
           // The daemon reports a load error for the page on show only; no other page is called broken on a guess.
-          failed: status?.pageState === 'error' && remoteBrowserPage(status)?.activePageId === candidate.id,
+          failed: onShow?.pageState === 'error' && onShow.activePageId === candidate.id,
         });
       }),
       // A page that closed elsewhere stays as an "ended" tab until the reader clears it (its × is only a clear).
