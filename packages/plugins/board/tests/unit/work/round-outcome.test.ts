@@ -151,6 +151,25 @@ describe('a breaker trip stalls the task under a hold only the owner lifts', () 
     });
   });
 
+  it('should refuse a trip it cannot read, a task that is not there and a task with no triage to move by', async () => {
+    const world = workWorld([make({ triage: undefined })]);
+
+    should((await refusal(world.rounds.tripped('F12' as TaskId, { ...trip, words: '' } as never))).code).equal(
+      'invalid',
+    );
+    should((await refusal(world.rounds.tripped('F99' as TaskId, trip))).code).equal('not-found');
+    should((await refusal(world.rounds.tripped('F12' as TaskId, trip))).message).containEql('no triage record');
+    should(stored(world).work.stage).equal('work');
+  });
+
+  it('should be refused by a pass for a task with no triage record, by the same table', async () => {
+    const world = workWorld([make({ triage: undefined })]);
+
+    should((await refusal(world.rounds.passed('F12' as TaskId, { sha: SHA, specVersion: 2 }))).message).containEql(
+      'no triage record',
+    );
+  });
+
   it('should refuse a lead moving it back to work, however it gets there (a direct move, or park then resume)', async () => {
     const world = workWorld([make()]);
     await world.rounds.tripped('F12' as TaskId, trip);

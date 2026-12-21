@@ -184,3 +184,13 @@ describe('E17 review probes: the authoritative round detail', () => {
     });
   });
 });
+
+describe('a run the Board completed from outside', () => {
+  test('the card says it stopped for the reason it was given, and never shows a judge pass', () => {
+    const view = projectRoundDetail(
+      detailFacts({ run: { ...RUN, state: 'completed', reason: 'F12 was moved to built outside the rounds' } }),
+    );
+
+    expect(view.judge).toEqual({ outcome: 'stopped', reason: 'F12 was moved to built outside the rounds' });
+  });
+});
