@@ -1,5 +1,5 @@
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import type { SendMessage } from './send-now.ts';
+import { BEFORE_STOP, type SendMessage } from './send-now.ts';
 
 /**
  * HOW A VOICE TURN REACHES THE FERRET: Conversation's send, as the owner's own message. A turn the daemon's judge decided is the
@@ -13,6 +13,11 @@ export function conversationSend(conversation: Pick<ConversationApi, 'send'>): S
       { kind: 'owner' },
       { message, sendId, ...(options?.now === true ? { now: true } : {}) },
     );
-    return sent.ok ? { ok: true } : { ok: false, code: 'send_refused' };
+    if (sent.ok) return { ok: true };
+    return {
+      ok: false,
+      code: 'send_refused',
+      ...(options?.now === true && BEFORE_STOP.has(sent.error.code) ? { beforeStop: true as const } : {}),
+    };
   };
 }

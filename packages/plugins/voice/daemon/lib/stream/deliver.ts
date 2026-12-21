@@ -7,14 +7,11 @@ import { keepTurn } from './keep-turn.ts';
 import type { ReplyOut } from './reply-out.ts';
 import { StopAlone } from './stop-alone.ts';
 import { StopNote } from './stop-note.ts';
-import { type SendMessage, SendNow } from './send-now.ts';
+import { type SendMessage, type SendResult, SendNow } from './send-now.ts';
 
 /** HANDING A TURN TO THE FERRET (V-0): the one send of a finished turn (a stable id) and the note that says what was heard of a cut-off reply. */
 const NOTE_RETRY_MS = 2_000; // a refused cut-off note is sent again after this, doubling each time...
 const NOTE_RETRY_MAX_MS = 30_000; // ...up to this
-
-/** What a send answers: the ferret has it, or a code (never a sentence). */
-type SendResult = { readonly ok: true } | { readonly ok: false; readonly code: string };
 
 /** What the sending half of the stream needs from the rest of the daemon. */
 interface DeliverParts {
@@ -138,6 +135,7 @@ export class Deliverer {
     }
     const sendMs = lap(sendStartMs, parts.clock.nowMs());
     if (!result.ok) {
+      if (sendNow !== undefined && result.beforeStop === true) this.sendNow.interrupts.giveBack(turn); // still owed
       if (owed !== undefined) {
         this.stop.giveBack(); // the stop it carried is owed again: the bound sends it through the same one-turn claim
         this.alone.arm(turn);
