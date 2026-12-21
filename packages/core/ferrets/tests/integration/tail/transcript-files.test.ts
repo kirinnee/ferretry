@@ -143,7 +143,7 @@ describe('transcript files on disk', () => {
     parents.push(sibling);
     await writeFile(join(sibling, 'a.jsonl'), 'outside');
     const files = nodeTranscriptFiles({ roots: [dir] });
-    const refused = { ok: false, error: 'unreadable' };
+    const refused = { ok: false, error: 'unreadable' } as const;
     expect(await files.read(`${dir}/../${sibling.split('/').at(-1)}/a.jsonl`, 0, 10)).toEqual(refused);
     expect(await files.read(`${dir}/inner/../inner/a.jsonl`, 0, 10)).toEqual(refused);
     expect(await files.read(`${dir}/./inner/a.jsonl`, 0, 10)).toEqual(refused);

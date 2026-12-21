@@ -70,10 +70,11 @@ describe('a message longer than one record holds', () => {
 describe('the high seq of a file whose kept marker is behind its records', () => {
   test('counts a whole block of pieces or a gap, and never a piece whose earlier piece is missing', async () => {
     const { made } = await disk();
-    const piece = (index: number, of: number, seq: number, text = 'x'): AcpRecord => ({
-      ...said(text, seq),
-      piece: { index, of },
-    });
+    const piece = (index: number, of: number, seq: number, text = 'x'): AcpRecord =>
+      ({
+        ...said(text, seq),
+        piece: { index, of },
+      }) as AcpRecord;
     const write = async (name: string, records: readonly AcpRecord[]) => {
       for (const entry of records) await made.state.append(ACP_TRANSCRIPTS, entry, name);
     };
