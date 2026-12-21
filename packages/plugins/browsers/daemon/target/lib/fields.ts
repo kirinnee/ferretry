@@ -1149,8 +1149,9 @@ export async function typeInputFields(
       });
       // The last read of everything the card was drawn from, with the focus proof and the insert right after it.
       await proveField(target.session, target.field, worlds);
-      await proveAccount(subject, expected, worlds);
       await proveFocus(subject, expected, target.session, trusted.rootContextId, backendNodeId);
+      // Account proof is last: no awaited document/focus calls may make it stale before the native insert.
+      await proveAccount(subject, expected, worlds);
       began = true;
       await target.session.send('Input.insertText', { text: value.text });
       last = target.session;
