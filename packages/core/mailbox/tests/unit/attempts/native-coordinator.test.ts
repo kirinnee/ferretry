@@ -4,6 +4,7 @@ import { fixedClock } from '@ferretry/kernel/testing';
 import { parseSessionId, type LedgerRecord, type SendLedger, type SendSettlement } from '../../../contract/index.ts';
 import { NativeCoordinator } from '../../../daemon/lib/attempts/native-coordinator.ts';
 import { nativePublication } from '../../../daemon/lib/attempts/native-publication.ts';
+import { wordKey } from '../../../daemon/lib/attempts/words.ts';
 import { isFinished, type SendEntry } from '../../../daemon/lib/attempts/rules.ts';
 import { MemoryStore, rig, flush } from './support.ts';
 
@@ -95,7 +96,7 @@ function world(harnessName = 'codex') {
       notices.push(row.sendId);
     },
   });
-  const create = () => {
+  const create = (options: Partial<ConstructorParameters<typeof NativeCoordinator>[0]> = {}) => {
     const coordinator = new NativeCoordinator({
       ferrets,
       ledger,
@@ -117,6 +118,7 @@ function world(harnessName = 'codex') {
       warn: text => {
         warns.push(text);
       },
+      ...options,
     });
     store.changed = () => coordinator.changed(id);
     return coordinator;
@@ -540,6 +542,42 @@ test('a closed followed window replaced on resume is reacquired before the next 
     await flush();
     expect(w.rows[1]?.fate).toBe('delivered');
     expect(w.requests).toHaveLength(2);
+  } finally {
+    c.dispose();
+  }
+});
+
+test('native reservations fingerprint the masked actual outbound prose and carry, never a stale Main pointer', async () => {
+  const w = world();
+  const c = w.create({ mask: async text => text.replaceAll('invented-secret', '[masked]') });
+  try {
+    await c.offer(
+      w.id,
+      w.row('invented-mask', {
+        message: 'invented-secret',
+        passiveBlock: ' Invented carried block.',
+        matchText: 'Invented stale pointer.',
+      }),
+    );
+    expect(w.requests[0]?.text).toBe('invented-secret Invented carried block.');
+    expect((await w.store.get('invented-mask'))?.words).toBe(wordKey('[masked] Invented carried block.'));
+  } finally {
+    c.dispose();
+  }
+});
+
+test('a hung masking read keeps the committed owner queued, without an attempt or physical hand', async () => {
+  const w = world();
+  const c = w.create({ mask: async () => await new Promise<string>(() => {}) });
+  try {
+    const offered = c.offer(w.id, w.row('invented-mask-held'));
+    await flush();
+    await w.clock.advance(1000);
+    expect(await offered).toMatchObject({ disposition: 'queued' });
+    expect(w.rows[0]?.owner).toBe('tail');
+    expect(await w.store.get('invented-mask-held')).toBeUndefined();
+    expect(w.requests).toEqual([]);
+    expect(w.warns.length).toBeGreaterThan(0);
   } finally {
     c.dispose();
   }

@@ -378,3 +378,43 @@ test('overflow resets only on the positive whole-empty look of a different known
   await native.session.idle();
   native.session.dispose();
 });
+
+for (const finish of ['new-send', 'dispose'] as const)
+  test(`an idle read cannot release a view after ${finish} changes the session`, async () => {
+    const w = world();
+    let unlock = () => {};
+    const gate = new Promise<void>(resolve => {
+      unlock = resolve;
+    });
+    try {
+      await w.session.send({ sendId: 'invented-before-idle', text: 'Invented first words.', channel: 'app-server' });
+      w.upstream.port.settle(w.upstream.port.requests[0]!, { result: 'acked', key: 'invented-idle-key' });
+      w.receipt('invented-idle-key');
+      await flush();
+      expect(w.followers()).toBe(0);
+      const pending = w.store.pending.bind(w.store);
+      let held = false;
+      let once = true;
+      w.store.pending = async () => {
+        const snapshot = await pending();
+        if (once && snapshot.length === 0) {
+          once = false;
+          held = true;
+          await gate;
+        }
+        return snapshot;
+      };
+      w.session.changed();
+      await flush();
+      expect(held).toBe(true);
+      if (finish === 'new-send')
+        await w.session.send({ sendId: 'invented-after-idle', text: 'Invented later words.', channel: 'app-server' });
+      else w.session.dispose();
+      unlock();
+      await flush();
+      expect(w.followers()).toBe(finish === 'new-send' ? 1 : 0);
+    } finally {
+      unlock();
+      w.session.dispose();
+    }
+  });
