@@ -49,12 +49,25 @@ const runnerPlugin = implementDaemon(
   { build: () => ({ hooks: { 'runners:tmux': new FakeRunner() } }) },
 );
 
+/**
+ * Ferrets needs a Vault to boot, and a signal never touches one (Board has no dependency on the Vault's own fake): a vault that
+ * fails the test loudly if anything ever does.
+ */
+const unusedVault = new Proxy(
+  {},
+  {
+    get: (_target, name) => {
+      throw new Error(`the signal route must not use the vault (${String(name)})`);
+    },
+  },
+);
+
 /** The lead `lead` made a task nobody triaged; its helper `helper` claims it, which starts it on the quick path. */
 async function claimed() {
   const world = await boot({
     realFerrets: {
       plugins: [ferrets, harnessPlugin, runnerPlugin] as never,
-      fakes: { gate: new FakeGate() },
+      fakes: { gate: new FakeGate(), vault: unusedVault },
     },
   });
   for (const each of [record('lead'), record('helper', 'lead')])
