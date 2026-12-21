@@ -1,0 +1,347 @@
+import { createHash, randomBytes } from 'node:crypto';
+import {
+  type AccountId,
+  type AccountRecord,
+  type CommitImportRequest,
+  IMPORT_ERROR_CODES,
+  IMPORT_MAX_ROWS,
+  IMPORT_STAGES_MAX,
+  IMPORT_TTL_MS,
+  type ImportId,
+  type ImportPreview,
+  type ImportPreviewRow,
+  type ImportResult,
+  LOGIN_LABEL_MAX_LENGTH,
+  LOGIN_USERNAME_MAX_LENGTH,
+  LoginPasswordSchema,
+  MAX_SIGN_INS,
+  parseTotpInput,
+  type PutAccountRequest,
+  suggestedLoginId,
+  type SignInRecord,
+} from '../../../contract/routes/index.ts';
+import type { AccountDirectory } from '../accounts.ts';
+import { SecretStoreError } from '../seal.ts';
+import { type ImportFile, ImportFileRefused, type ImportRow, readImportFile, seedUsable } from './formats.ts';
+
+/**
+ * STAGED IMPORTS (docs/secrets.md › Import). The export file is held HERE, in daemon memory only, as bytes that are zeroed
+ * the moment the import is committed, cancelled or timed out ({@link IMPORT_TTL_MS}); it is never written to disk and no
+ * answer, log or audit record quotes a row. The preview is derived from it on demand and carries names, hosts, usernames
+ * and flags, never a password, a note's text or a seed.
+ *
+ * The commit is one directory turn, all or nothing, and takes the owner's passkey proof bound to THIS import and EXACTLY
+ * this selection ({@link importSubject}): which rows, which duplicates replace a password, and which rows' code seeds. A
+ * selection that differs by one row, or by turning seeds on, is another subject, so a proof never covers more than it showed.
+ */
+
+/** The commit came with no proof bound to this selection: the route answers the step-up demand carrying `subject`. */
+export class ImportProofMissing extends Error {
+  constructor(readonly subject: `imp_${string}`) {
+    super('saving these logins needs a passkey confirmation bound to this selection');
+    this.name = 'ImportProofMissing';
+  }
+}
+
+/** A refusal with its HTTP status and code; the route maps it to an `ApiError`. */
+export class ImportRefused extends Error {
+  constructor(
+    readonly status: 400 | 404 | 409 | 413,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ImportRefused';
+  }
+}
+
+interface Held {
+  readonly id: ImportId;
+  /** The file's own bytes. Zeroed on every way out. */
+  readonly bytes: Buffer;
+  readonly expiresAtMs: number;
+}
+
+export interface ImportPorts {
+  readonly directory: Pick<
+    AccountDirectory,
+    'index' | 'transact' | 'applyAccount' | 'seal' | 'freshSignInId' | 'freshTwoFactorId'
+  >;
+  readonly clock: { now(): number };
+  /** A fresh import id; random by default. */
+  readonly importId?: () => ImportId;
+}
+
+/** The normalised selection a proof is bound to: rows ascending, each with its replace flag, and the rows whose seeds go. */
+interface Selection {
+  readonly items: readonly { readonly row: number; readonly replace: boolean }[];
+  readonly seedRows: readonly number[];
+}
+
+/** `imp_` and 24 hex digits of the SHA-256 of this import's id and exact selection. */
+export function importSubject(id: ImportId, selection: Selection): `imp_${string}` {
+  const text = JSON.stringify([
+    'ferretry.import-accounts.v1',
+    id,
+    selection.items.map(item => [item.row, item.replace]),
+    selection.seedRows,
+  ]);
+  return `imp_${createHash('sha256').update(text).digest('hex').slice(0, 24)}`;
+}
+
+const oneLineOf = (text: string, max: number): string => text.replaceAll(/\s+/gu, ' ').trim().slice(0, max);
+
+type Index = Awaited<ReturnType<ImportPorts['directory']['index']>>;
+
+/** The account that already signs in at `host` with `username` (case aside), or nothing. */
+function duplicateOf(
+  index: {
+    readonly accounts: Readonly<Record<string, AccountRecord>>;
+    readonly signIns: Readonly<Record<string, SignInRecord>>;
+  },
+  row: ImportRow,
+): AccountId | undefined {
+  if (row.host === undefined) return undefined;
+  const wanted = (row.username ?? '').toLowerCase();
+  return Object.entries(index.accounts).find(
+    ([, account]) =>
+      (account.username ?? '').toLowerCase() === wanted &&
+      Object.values(index.signIns).some(
+        signIn =>
+          signIn.account === account.key &&
+          signIn.place.kind === 'site' &&
+          (signIn.place.domains as readonly string[]).includes(row.host as string),
+      ),
+  )?.[0];
+}
+
+function problemOf(row: ImportRow): ImportPreviewRow['problem'] {
+  if (row.password !== undefined && !LoginPasswordSchema.safeParse(row.password).success) return 'password_unusable';
+  if ((row.username?.length ?? 0) > LOGIN_USERNAME_MAX_LENGTH) return 'username_too_long';
+  return undefined;
+}
+
+/** A handle for a new account, free in `taken`. */
+function freeHandle(row: ImportRow, taken: Readonly<Record<string, unknown>>): AccountId {
+  const base = suggestedLoginId(row.name).slice(0, 56).replace(/_+$/u, '') || 'LOGIN';
+  for (let n = 1; ; n += 1) {
+    const handle = n === 1 ? base : `${base}_${String(n)}`;
+    if (!Object.hasOwn(taken, handle)) return handle as AccountId;
+  }
+}
+
+export class AccountImports {
+  readonly #held = new Map<ImportId, Held>();
+
+  constructor(private readonly ports: ImportPorts) {}
+
+  /** Reads the file and holds it. A file that is not a known export, is empty or is too long is refused, holding nothing. */
+  async stage(text: string): Promise<ImportPreview> {
+    this.#sweep();
+    if (this.#held.size >= IMPORT_STAGES_MAX)
+      throw new ImportRefused(
+        409,
+        IMPORT_ERROR_CODES.stagesFull,
+        'Finish or cancel an import you already started before adding another.',
+      );
+    const file = this.#read(text);
+    const held: Held = {
+      id: this.ports.importId?.() ?? (`ims_${randomBytes(12).toString('hex')}` as ImportId),
+      bytes: Buffer.from(text, 'utf8'),
+      expiresAtMs: this.ports.clock.now() + IMPORT_TTL_MS,
+    };
+    this.#held.set(held.id, held);
+    return await this.#preview(held, file);
+  }
+
+  async list(): Promise<readonly ImportPreview[]> {
+    this.#sweep();
+    return await Promise.all([...this.#held.values()].map(async held => await this.#preview(held, this.#file(held))));
+  }
+
+  async view(id: ImportId): Promise<ImportPreview> {
+    const held = this.#own(id);
+    return await this.#preview(held, this.#file(held));
+  }
+
+  /** Drops the file, zeroed. `false`: there was none (timed out or already used). */
+  cancel(id: ImportId): boolean {
+    this.#sweep();
+    const held = this.#held.get(id);
+    if (held === undefined) return false;
+    this.#drop(held);
+    return true;
+  }
+
+  /** What a proof for this selection is bound to, or why the selection is refused. */
+  async subjectOf(id: ImportId, request: CommitImportRequest): Promise<{ subject: `imp_${string}`; seeds: number }> {
+    const held = this.#own(id);
+    const selection = this.#selection(this.#file(held), request);
+    return { subject: importSubject(id, selection), seeds: selection.seedRows.length };
+  }
+
+  /**
+   * Saves the selection in ONE directory turn, after `claim` takes the passkey proof bound to it. A duplicate that is
+   * ticked without "replace password" is skipped, never written. Nothing is written for an unticked row, every new
+   * account is a Login that asks first (no default is written), and the file is zeroed on success. A failure writes
+   * nothing and leaves the import waiting.
+   */
+  async commit(
+    id: ImportId,
+    request: CommitImportRequest,
+    claim: (subject: `imp_${string}`) => boolean,
+  ): Promise<ImportResult> {
+    const held = this.#own(id);
+    const file = this.#file(held);
+    const selection = this.#selection(file, request);
+    const subject = importSubject(id, selection);
+    if (!claim(subject)) throw new ImportProofMissing(subject);
+    const seeds = new Set(selection.seedRows);
+    const directory = this.ports.directory;
+    const result = await directory.transact(async draft => {
+      const created: AccountId[] = [];
+      const replaced: AccountId[] = [];
+      let skipped = 0;
+      let seedCount = 0;
+      for (const { row: at, replace } of selection.items) {
+        const row = file.rows[at] as ImportRow;
+        const duplicate = duplicateOf(draft, row);
+        if (duplicate !== undefined) {
+          if (replace && row.password !== undefined) {
+            await directory.applyAccount(draft, duplicate, { password: row.password });
+            replaced.push(duplicate);
+          } else skipped += 1;
+          continue;
+        }
+        const handle = freeHandle(row, draft.accounts);
+        const change: PutAccountRequest = {
+          label: oneLineOf(row.name, LOGIN_LABEL_MAX_LENGTH) || handle,
+          kind: 'login',
+          ...(row.username === undefined ? {} : { username: row.username }),
+          ...(row.password === undefined ? {} : { password: row.password }),
+          ...(row.note === undefined ? {} : { note: { text: row.note.slice(0, 4_000), private: true } }),
+        };
+        const account = await directory.applyAccount(draft, handle, change);
+        if (row.host !== undefined) {
+          if (Object.keys(draft.signIns).length >= MAX_SIGN_INS)
+            throw new SecretStoreError('full', `this daemon already keeps ${String(MAX_SIGN_INS)} sign-ins`);
+          draft.signIns[directory.freshSignInId(draft)] = {
+            account: account.key,
+            place: { kind: 'site', domains: [row.host], match: [] },
+            createdAt: draft.at,
+            updatedAt: draft.at,
+          };
+        }
+        const parsed = seeds.has(at) && row.totp !== undefined ? parseTotpInput(row.totp) : undefined;
+        if (parsed?.ok === true) {
+          const factor = {
+            id: directory.freshTwoFactorId(draft),
+            kind: 'totp' as const,
+            label: 'Authenticator app',
+            seal: await directory.seal(draft, account.key, 'totp', parsed.value.seed),
+            params: parsed.value.params,
+            ...(parsed.value.issuer === undefined ? {} : { issuer: parsed.value.issuer }),
+            ...(parsed.value.accountName === undefined ? {} : { accountName: parsed.value.accountName }),
+            addedAt: draft.at,
+            addedBy: 'owner' as const,
+          };
+          draft.accounts[handle] = { ...(draft.accounts[handle] as AccountRecord), factors: [factor] };
+          seedCount += 1;
+        }
+        created.push(handle);
+      }
+      return { created, replaced, skipped, seedCount };
+    });
+    this.#drop(held);
+    return {
+      v: 1,
+      id,
+      created: result.created,
+      replaced: result.replaced,
+      skippedDuplicates: result.skipped,
+      seeds: result.seedCount,
+    };
+  }
+
+  /** Drops every staged file (a daemon shutting down, or a test). */
+  clear(): void {
+    for (const held of [...this.#held.values()]) this.#drop(held);
+  }
+
+  #read(text: string): ImportFile {
+    try {
+      return readImportFile(text, IMPORT_MAX_ROWS);
+    } catch (error) {
+      if (error instanceof ImportFileRefused) throw new ImportRefused(400, error.code, error.message);
+      throw error;
+    }
+  }
+
+  #file(held: Held): ImportFile {
+    return this.#read(held.bytes.toString('utf8'));
+  }
+
+  #own(id: ImportId): Held {
+    this.#sweep();
+    const held = this.#held.get(id);
+    if (held === undefined)
+      throw new ImportRefused(
+        404,
+        IMPORT_ERROR_CODES.unknownImport,
+        'That import is gone: it timed out, was used or was cancelled. Choose the file again.',
+      );
+    return held;
+  }
+
+  #sweep(): void {
+    const now = this.ports.clock.now();
+    for (const held of [...this.#held.values()]) if (held.expiresAtMs <= now) this.#drop(held);
+  }
+
+  #drop(held: Held): void {
+    held.bytes.fill(0);
+    this.#held.delete(held.id);
+  }
+
+  async #preview(held: Held, file: ImportFile): Promise<ImportPreview> {
+    const index: Index = await this.ports.directory.index();
+    const rows = file.rows.map((row, at): ImportPreviewRow => {
+      const duplicateAccount = duplicateOf(index, row);
+      const problem = problemOf(row);
+      return {
+        row: at,
+        name: oneLineOf(row.name, LOGIN_LABEL_MAX_LENGTH) || 'Untitled',
+        ...(row.host === undefined ? {} : { host: row.host }),
+        ...(row.username === undefined ? {} : { username: oneLineOf(row.username, LOGIN_USERNAME_MAX_LENGTH) }),
+        hasPassword: row.password !== undefined,
+        hasNote: row.note !== undefined,
+        hasSeed: seedUsable(row),
+        ...(duplicateAccount === undefined ? {} : { duplicateOf: duplicateAccount }),
+        ...(problem === undefined ? {} : { problem }),
+      };
+    });
+    return { v: 1, id: held.id, format: file.format, expiresAt: new Date(held.expiresAtMs).toISOString(), rows };
+  }
+
+  /** The request as a normalised selection, or a refusal: unknown, repeated or unusable rows are never guessed at. */
+  #selection(file: ImportFile, request: CommitImportRequest): Selection {
+    const seen = new Set<number>();
+    for (const item of request.items) {
+      const row = file.rows[item.row];
+      if (row === undefined || seen.has(item.row) || problemOf(row) !== undefined)
+        throw new ImportRefused(
+          400,
+          IMPORT_ERROR_CODES.badSelection,
+          'The rows you picked do not match this file: choose the rows again.',
+        );
+      seen.add(item.row);
+    }
+    const items = [...request.items]
+      .sort((a, b) => a.row - b.row)
+      .map(item => ({ row: item.row, replace: item.replacePassword === true }));
+    const seedRows = request.seeds
+      ? items.filter(item => seedUsable(file.rows[item.row] as ImportRow)).map(item => item.row)
+      : [];
+    return { items, seedRows };
+  }
+}

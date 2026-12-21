@@ -54,6 +54,8 @@ import { SessionSignInContext } from './lib/sign-in-context.ts';
 import { TwoFactorSeedAgendaAdapter } from './lib/two-factor-agenda.ts';
 import { lateSeedCards, TwoFactorSeedStages } from './lib/two-factor-seeds.ts';
 import { accountHint, accountRoutes, type RecipeMasking } from './routes/accounts.ts';
+import { importRoutes } from './routes/imports.ts';
+import { AccountImports } from './lib/import/stages.ts';
 
 import { accountSecurity } from './adapters/access-security.ts';
 
@@ -236,17 +238,21 @@ export function buildAccounts(
     });
   });
 
-  const routes = accountRoutes({
-    accounts,
-    get recipes() {
-      return recipes();
-    },
-    ...(narrowed === undefined ? {} : { lookAlike: narrowed.lookAlike }),
-    defaults,
-    choice,
-    links,
-    ...(seeds === undefined ? {} : { seeds }),
-  });
+  const imports = new AccountImports({ directory: accounts, clock: { now: () => kernel.clock.nowMs() } });
+  const routes = {
+    ...importRoutes(imports),
+    ...accountRoutes({
+      accounts,
+      get recipes() {
+        return recipes();
+      },
+      ...(narrowed === undefined ? {} : { lookAlike: narrowed.lookAlike }),
+      defaults,
+      choice,
+      links,
+      ...(seeds === undefined ? {} : { seeds }),
+    }),
+  };
 
   /** `account_hint`: the summary only, never a value (S13, I131). A page by name is read for its address (Browsers). */
   const accountHintTool: ToolHandler = async (call, input) => {

@@ -134,6 +134,7 @@ const ACCESS_ACTS: Readonly<Record<NonNullable<StepUpDemand['act']>, string>> = 
   'approve-sign-in-grant': 'let a ferret sign in',
   'approve-plugin': 'approve a plugin to run with your rights, exactly as you read it',
   'approve-account-default': 'use this account automatically',
+  'import-accounts': 'save the logins you picked from an export file',
   'relocate-ferret': 'move a ferret to another machine',
 };
 

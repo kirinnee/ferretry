@@ -281,6 +281,7 @@ export const STEP_UP_ACT_NAMES = [
   'approve-plugin',
   'approve-account-default',
   'relocate-ferret',
+  'import-accounts',
 ] as const;
 export type StepUpActName = (typeof STEP_UP_ACT_NAMES)[number];
 
@@ -319,6 +320,7 @@ export const STEP_UP_ACTS = {
   approvePlugin: act('approve-plugin'),
   approveAccountDefault: act('approve-account-default'),
   relocateFerret: act('relocate-ferret'),
+  importAccounts: act('import-accounts'),
 } as const;
 export type StepUpAct = (typeof STEP_UP_ACTS)[keyof typeof STEP_UP_ACTS];
 
@@ -336,6 +338,7 @@ export const STEP_UP_ACTS_EVERY_CALLER = [
   STEP_UP_ACTS.allowProfileTargets,
   STEP_UP_ACTS.approvePlugin,
   STEP_UP_ACTS.approveAccountDefault,
+  STEP_UP_ACTS.importAccounts,
 ] as const;
 export type EveryCallerStepUpAct = (typeof STEP_UP_ACTS_EVERY_CALLER)[number];
 /** An act the machine itself (its admin token, local) is never asked to prove. */
@@ -368,6 +371,12 @@ export const PasteRuleStageIdSchema = stage('prs', 'paste rule');
  */
 export const AccountDefaultSubjectSchema = stage('ad', 'account default');
 /**
+ * What an `import-accounts` proof is bound to: `imp_` and 24 hex digits of the SHA-256 of the staged import's id and the
+ * exact selection (which rows, which seeds, how many). Nothing is staged with Access: the daemon derives it from the
+ * import it holds and names it in the 403, so a proof for one selection saves that selection only.
+ */
+export const ImportAccountsSubjectSchema = stage('imp', 'account import');
+/**
  * What an `approve-plugin` proof is bound to: the plugin's id and the SHA-256 of the folder the owner read, `<id>@<hash>`.
  * Nothing is staged: the hash IS the thing approved, so a proof for one version approves that version of that plugin only.
  */
@@ -386,6 +395,7 @@ export const STEP_UP_SUBJECTS = {
   'allow-profile-targets': PasteRuleStageIdSchema,
   'approve-plugin': PluginApprovalSubjectSchema,
   'approve-account-default': AccountDefaultSubjectSchema,
+  'import-accounts': ImportAccountsSubjectSchema,
 } as const;
 type SubjectSchemas = typeof STEP_UP_SUBJECTS;
 /** The stage id an every-caller act's proof is bound to. */
