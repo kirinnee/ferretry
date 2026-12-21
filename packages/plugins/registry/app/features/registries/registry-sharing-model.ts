@@ -95,7 +95,7 @@ export const DEFAULT_EXPIRY: RegistryShareExpiry = '15m';
 
 /** A sharing code may have no time limit when it has a limit on people; the draft says so with this. */
 export const NO_TIME_LIMIT = 'none';
-export type DraftExpiry = RegistryShareExpiry | typeof NO_TIME_LIMIT;
+type DraftExpiry = RegistryShareExpiry | typeof NO_TIME_LIMIT;
 
 /** The cap a multi-use code starts with, as the text field holds it. */
 export const DEFAULT_CAP_TEXT = String(REGISTRY_SHARE_MULTI_CAP_DEFAULT);

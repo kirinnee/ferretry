@@ -626,7 +626,7 @@ function ShareRowView({
                 type="button"
                 size="sm"
                 variant="ghost"
-                className="kt-btn--flush-start text-err"
+                className="kt-btn--flush-start min-h-[44px] text-err"
                 disabled={busy}
                 onClick={onAskRemoveAll}
                 data-members-remove-all=""
