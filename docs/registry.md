@@ -100,7 +100,7 @@ no longer has is 404, and so is one of yours for a caller who may not read them.
   is named in the quiet line and never holds the page. Nothing is stored by Find itself, and nothing read over
   a membership is sent to the machine: a `list` chosen that only this browser has joined is not put in a request.
 - **Offline copies in Find (RG-9).** When a publisher does not answer (it is unreachable, or silent past the 8 s), Find
-  shows the registry from the copies SAVED on this device (`app/lib/saved-copies.ts`: at most 100 MB, each item re-checked on every read): the same rows,
+  shows the registry from the copies SAVED on this device (`app/lib/saved-copies.ts`: at most 50 MiB in all and 20 MiB a registry, each item re-checked on every read): the same rows,
   the same search, one quiet line "‹registry›: From the copies on this device, checked 3 hours ago." (the copy's own
   `checkedAt`, shown on every list read only from this device, because it cannot know the friend left or revoked access), and a
   row whose item was never opened carries "Not saved on this device" (shown only once the live read has ended, so it never flashes; its Download then says the publisher is needed).
