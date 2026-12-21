@@ -205,3 +205,107 @@ describe('branchPulls: bounded and cached', () => {
     expect(w.github.seen.slice(-3).every(seen => seen.ifNoneMatch !== undefined)).toBe(true);
   });
 });
+
+describe('branchPulls: whether a PR is a draft, and every page of its CI', () => {
+  const CHECKS = (sha: string) => `/repos/octo/demo/commits/${sha}/check-runs?per_page=100`;
+  const RUNS = (sha: string) => `/repos/octo/demo/actions/runs?head_sha=${sha}&per_page=50`;
+  const NEXT = (path: string, page: number) =>
+    `<https://api.github.com${path.split('?')[0]}?${path.split('?')[1]}&page=${page}>; rel="next"`;
+  const passing = { status: 'completed', conclusion: 'success' };
+  const failing = { status: 'completed', conclusion: 'failure' };
+
+  /** One PR whose head is `SHA('1')`, its checks served by `handler`, its workflow runs empty. */
+  function asking(handler: Parameters<FakeGithub['on']>[2], over: Record<string, unknown> = {}) {
+    const w = world();
+    w.github.set(listPath('b'), [pr(1, 'b', over)]);
+    w.github.set(RUNS(SHA('1')), { workflow_runs: [] });
+    w.github.on('GET', '/repos/octo/demo/commits/' + SHA('1') + '/check-runs', handler);
+    return w;
+  }
+  const pull = async (w: ReturnType<typeof world>) => {
+    const [result] = await readBranchPulls(w.client, SCOPE, ['b']);
+    return result?.outcome === 'pull' ? result.pull : undefined;
+  };
+
+  test('carries GitHub’s own draft flag, and leaves it out when GitHub did not say', async () => {
+    for (const [draft, expected] of [
+      [true, true],
+      [false, false],
+      [undefined, undefined],
+    ] as const) {
+      const w = world();
+      const raw = pr(1, 'b');
+      if (draft === undefined) delete (raw as { draft?: boolean }).draft;
+      else raw.draft = draft;
+      serve(w.github, 'b', [raw], [passing]);
+      const found = await pull(w);
+      expect(found?.draft).toBe(expected);
+      expect(found !== undefined && 'draft' in found).toBe(expected !== undefined);
+    }
+  });
+
+  test('follows the next page of the check runs: a failing check on page two is `failing`, never `passing`', async () => {
+    const w = asking(({ query }) =>
+      query.get('page') === '2'
+        ? { status: 200, body: { check_runs: [failing] } }
+        : {
+            status: 200,
+            body: { check_runs: [passing, passing], total_count: 3 },
+            headers: { link: NEXT(CHECKS(SHA('1')), 2) },
+          },
+    );
+    expect((await pull(w))?.ci).toBe('failing');
+  });
+
+  test('all pages passing is `passing`', async () => {
+    const w = asking(({ query }) =>
+      query.get('page') === '2'
+        ? { status: 200, body: { check_runs: [passing] } }
+        : { status: 200, body: { check_runs: [passing] }, headers: { link: NEXT(CHECKS(SHA('1')), 2) } },
+    );
+    expect((await pull(w))?.ci).toBe('passing');
+  });
+
+  test('a page that cannot be read leaves the word out: not the pages read so far', async () => {
+    for (const second of [
+      { status: 500, body: {} },
+      { status: 404, body: {} },
+      { status: 200, body: { nothing: 'here' } },
+      { status: 200, body: { check_runs: [passing] }, headers: { link: '<https://evil.example/x>; rel="next"' } },
+    ])
+      expect(
+        (
+          await pull(
+            asking(({ query }) =>
+              query.get('page') === '2'
+                ? second
+                : { status: 200, body: { check_runs: [passing] }, headers: { link: NEXT(CHECKS(SHA('1')), 2) } },
+            ),
+          )
+        )?.ci,
+      ).toBeUndefined();
+  });
+
+  test('a source still linking pages after the bound, an unparsable or missing first page leaves the word out', async () => {
+    const endless = asking(() => ({
+      status: 200,
+      body: { check_runs: [passing] },
+      headers: { link: NEXT(CHECKS(SHA('1')), 2) },
+    }));
+    expect((await pull(endless))?.ci).toBeUndefined();
+    expect((await pull(asking(() => ({ status: 200, body: { check_runs: 'x' } }))))?.ci).toBeUndefined();
+    expect((await pull(asking(() => ({ status: 404, body: {} }))))?.ci).toBeUndefined();
+  });
+
+  test('follows the next page of the workflow runs too', async () => {
+    const w = world();
+    w.github.set(listPath('b'), [pr(1, 'b')]);
+    w.github.set(CHECKS(SHA('1')), { check_runs: [passing] });
+    w.github.on('GET', '/repos/octo/demo/actions/runs', ({ query }) =>
+      query.get('page') === '2'
+        ? { status: 200, body: { workflow_runs: [failing] } }
+        : { status: 200, body: { workflow_runs: [passing] }, headers: { link: NEXT(RUNS(SHA('1')), 2) } },
+    );
+    expect((await pull(w))?.ci).toBe('failing');
+  });
+});
