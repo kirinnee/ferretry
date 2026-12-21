@@ -37,6 +37,7 @@ interface Screen {
   readonly promptReady: boolean;
   readonly activeWork: boolean;
   readonly blocking?: 'permission' | 'dialog';
+  readonly visible?: string;
 }
 const IDLE: Screen = { promptReady: true, activeWork: false };
 
@@ -585,5 +586,54 @@ describe('checking a change before it is queued', () => {
     should(
       ((await refusal(world({ offers: false }).control.check(undefined, 's1', FAST))) as RuntimeControlError).failure,
     ).equal('unsupported');
+  });
+});
+
+describe('what a settings change asks of the harness beyond the control itself', () => {
+  describe('whether the harness takes a model and its effort together', () => {
+    it('Codex does (one picker drive), Claude does not (a model, then an effort)', async () => {
+      should(await world().control.takesEffortWithModel(FERRET)).equal(true);
+      should(await world({ claude: true }).control.takesEffortWithModel(FERRET)).equal(false);
+    });
+
+    it('a ferret that cannot be read is not asked to combine', async () => {
+      should(await world({ viewAnswer: 'missing' }).control.takesEffortWithModel(FERRET)).equal(false);
+    });
+  });
+
+  describe('whether a model switch is waiting at Claude’s “Switch model?” confirmation', () => {
+    const DIALOG = 'Switch model?\n  1. Yes, switch\n  2. No, keep the current model';
+
+    it('says so when the pane shows it, and says nothing is typed or pressed to find out', async () => {
+      const w = world({ claude: true });
+      w.screen = { promptReady: false, activeWork: false, blocking: 'dialog', visible: DIALOG };
+      should(await w.control.modelConfirmOpen(FERRET, 's1')).equal(true);
+      should(w.typed).eql([]);
+      should(w.pressed).eql([]);
+    });
+
+    it('says no for an ordinary prompt', async () => {
+      should(await world({ claude: true }).control.modelConfirmOpen(FERRET, 's1')).equal(false);
+    });
+
+    it('is asked by the same rule as a control: a stranger is refused before anything is read', async () => {
+      const w = world({ claude: true });
+      const refused = await refusal(w.control.modelConfirmOpen(STRANGER, 's1'));
+      should((refused as ApiError).status).equal(403);
+    });
+
+    it('a pane that cannot be read says no rather than failing the change', async () => {
+      const w = world({ claude: true });
+      w.screen = { promptReady: true, activeWork: false };
+      const unreadable = new FerretRuntimeControl({
+        ...(w.control as unknown as { deps: FerretRuntimeControlDeps }).deps,
+        seam: async () => ({ form: undefined, deliver: async () => ({ ok: true, value: 'handled-local' }) }) as never,
+      });
+      should(await unreadable.modelConfirmOpen(FERRET, 's1')).equal(false);
+    });
+
+    it('a ferret nobody holds says no', async () => {
+      should(await world({ claude: true }).control.modelConfirmOpen(undefined, 'nobody')).equal(false);
+    });
   });
 });

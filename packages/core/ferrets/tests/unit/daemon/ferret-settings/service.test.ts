@@ -24,6 +24,18 @@ class Rig {
   /** How many more `control` calls answer busy before the pane frees up. */
   busyFor = 0;
   ids = 0;
+  /** The harness takes a model and its effort in one drive (Codex); false = one at a time (Claude). */
+  combine = true;
+  /** The pane shows Claude's "Switch model?" confirmation after a model switch. */
+  confirmOpen = false;
+  /** Runs while a `check` is awaited / while a busy answer is being given (a turn ending at the worst moment). */
+  onCheck: (() => Promise<void>) | undefined;
+  onBusy: (() => Promise<void>) | undefined;
+  readonly held: Array<{ ferret: FerretId; caller: FerretId | undefined; what: { fast: true } }> = [];
+  /** The rows the settings flow wrote, without the per-request audit row. */
+  rows(): Rig['journal'] {
+    return this.journal.filter(row => row.event !== 'control.settings_requested');
+  }
 
   ports(): FerretSettingsPorts {
     return {
@@ -33,6 +45,7 @@ class Rig {
         if (refused !== undefined) throw refused;
         if (this.busy || this.busyFor > 0) {
           if (this.busyFor > 0) this.busyFor -= 1;
+          await this.onBusy?.();
           throw new RuntimeControlError(
             'busy',
             'a runtime control is available only while the harness is waiting at an idle prompt',
@@ -41,12 +54,18 @@ class Rig {
         this.controlled.push({ caller, target, request, requestId });
       },
       check: async (_caller, _target, request) => {
+        await this.onCheck?.();
         const refused = this.refuse.get(request.action);
         if (refused !== undefined) throw refused;
         this.checked.push(request);
       },
       journal: async (ferret, event, data) => {
         this.journal.push({ ferret, event, data });
+      },
+      combinesEffort: async () => this.combine,
+      modelConfirmOpen: async () => this.confirmOpen,
+      hold: async (ferret, caller, what) => {
+        this.held.push({ ferret, caller, what });
       },
       newRequestId: () => `generated-${++this.ids}`,
       sleep: async ms => {
@@ -81,7 +100,7 @@ describe('FerretSettingsService.change', () => {
   });
 
   it('a request with no id is given one', async () => {
-    await service.change(SELF, 'f1', { fast: true });
+    await service.change(SELF, 'f1', { fast: false });
     expect(rig.controlled[0]?.requestId).toBe('generated-1:0');
   });
 
@@ -104,7 +123,7 @@ describe('FerretSettingsService.change', () => {
     expect(rig.controlled.map(c => [c.caller, c.request, c.requestId])).toEqual([
       [SELF, { action: 'model', model: 'haiku', effort: 'low' }, 'r1:0'],
     ]);
-    expect(rig.journal).toEqual([
+    expect(rig.rows()).toEqual([
       {
         ferret: SELF,
         event: 'control.settings_applied',
@@ -116,7 +135,8 @@ describe('FerretSettingsService.change', () => {
   it('two asks mid-turn fold: the later model wins and the ferret switches once', async () => {
     rig.busy = true;
     await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
-    await service.change(SELF, 'f1', { model: 'sonnet', fast: true }, 'r2');
+    await service.change(undefined, 'f1', { model: 'sonnet' }, 'r2');
+    await service.change(undefined, 'f1', { fast: true }, 'r3');
     rig.busy = false;
     await service.turnEnded(SELF);
     expect(rig.controlled.map(c => c.request)).toEqual([
@@ -131,12 +151,12 @@ describe('FerretSettingsService.change', () => {
     rig.busy = false;
     await service.turnEnded(SELF);
     expect(rig.controlled[0]?.caller).toBeUndefined();
-    expect(rig.journal[0]?.data.by).toBe('a person');
+    expect(rig.rows()[0]?.data.by).toBe('a person');
   });
 
   it('the pane still busy right after the turn: retries a few times, then keeps it for the next turn end', async () => {
     rig.busy = true;
-    await service.change(SELF, 'f1', { fast: true }, 'r1');
+    await service.change(undefined, 'f1', { fast: true }, 'r1');
     rig.busy = false;
     rig.busyFor = 2;
     await service.turnEnded(SELF);
@@ -144,7 +164,7 @@ describe('FerretSettingsService.change', () => {
     expect(rig.controlled.map(c => c.request)).toEqual([{ action: 'fast', fast: true }]);
 
     rig.busy = true;
-    await service.change(SELF, 'f1', { fast: false }, 'r2');
+    await service.change(undefined, 'f1', { fast: false }, 'r2');
     rig.slept.length = 0;
     await service.turnEnded(SELF);
     expect(rig.slept.length).toBe(4);
@@ -163,7 +183,7 @@ describe('FerretSettingsService.change', () => {
     rig.busy = false;
     rig.refuse.set('model', new RuntimeControlError('failed', 'the picker did not take it'));
     await service.turnEnded(SELF);
-    expect(rig.journal).toEqual([
+    expect(rig.rows()).toEqual([
       {
         ferret: SELF,
         event: 'control.settings_failed',
@@ -177,7 +197,7 @@ describe('FerretSettingsService.change', () => {
 
   it('unsupported is refused at once with the harness words, and exits non-zero (it throws)', async () => {
     rig.refuse.set('fast', new RuntimeControlError('unsupported', 'this model has no fast mode'));
-    await expect(service.change(SELF, 'f1', { fast: true }, 'r1')).rejects.toMatchObject({
+    await expect(service.change(undefined, 'f1', { fast: true }, 'r1')).rejects.toMatchObject({
       failure: 'unsupported',
       message: 'this model has no fast mode',
     });
@@ -187,7 +207,9 @@ describe('FerretSettingsService.change', () => {
     rig.busy = true;
     rig.refuse.set('fast', new RuntimeControlError('unsupported', 'this model has no fast mode'));
     // The refusal comes from the control itself first (it answers before it looks at the pane in this fake).
-    await expect(service.change(SELF, 'f1', { fast: true }, 'r1')).rejects.toMatchObject({ failure: 'unsupported' });
+    await expect(service.change(undefined, 'f1', { fast: true }, 'r1')).rejects.toMatchObject({
+      failure: 'unsupported',
+    });
     await service.turnEnded(SELF);
     expect(rig.controlled).toEqual([]);
   });
@@ -213,7 +235,8 @@ describe('FerretSettingsService.change', () => {
 
   it('a busy answer half way queues only what was not applied', async () => {
     rig.busyFor = 0;
-    // model applies; fast then finds the pane busy (the model switch left it working).
+    rig.combine = false;
+    // model applies; the effort then finds the pane busy (the model switch left it working).
     const ports = rig.ports();
     let calls = 0;
     const control = ports.control;
@@ -225,13 +248,13 @@ describe('FerretSettingsService.change', () => {
         await control(...args);
       },
     });
-    const receipt = await service.change(SELF, 'f1', { model: 'haiku', fast: true }, 'r1');
+    const receipt = await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
     expect(receipt.outcome).toBe('queued');
-    expect(receipt.change).toEqual({ fast: true });
+    expect(receipt.change).toEqual({ effort: 'low' });
     await service.turnEnded(SELF);
     expect(rig.controlled.map(c => c.request)).toEqual([
       { action: 'model', model: 'haiku' },
-      { action: 'fast', fast: true },
+      { action: 'effort', effort: 'low' },
     ]);
   });
 
@@ -269,6 +292,248 @@ describe('FerretSettingsService.change', () => {
         throw new Error('disk gone');
       },
     });
-    await expect(service.change(SELF, 'f1', { fast: true }, 'r1')).rejects.toThrow('disk gone');
+    await expect(service.change(SELF, 'f1', { fast: false }, 'r1')).rejects.toThrow('disk gone');
+  });
+});
+
+describe('FerretSettingsService: review round 1', () => {
+  let rig: Rig;
+  let service: FerretSettingsService;
+  beforeEach(() => {
+    rig = new Rig();
+    service = new FerretSettingsService(rig.ports());
+  });
+
+  describe('the queue never loses its drain edge', () => {
+    it('a turn that ends while the change is being checked still applies it', async () => {
+      rig.busy = true;
+      rig.onCheck = async () => {
+        rig.busy = false;
+        await service.observed({ ferret: SELF, state: 'idle' });
+      };
+      const receipt = await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+      expect(rig.controlled.map(c => c.request)).toEqual([{ action: 'model', model: 'haiku' }]);
+      expect(receipt.outcome).toBe('applied');
+    });
+
+    it('a turn that ends while the pane is answering busy is looked at again, not stranded', async () => {
+      rig.busy = true;
+      rig.onBusy = async () => {
+        rig.busy = false;
+        rig.onBusy = undefined;
+        // The edge fires while the first apply holds the queue: it finds nothing, so the apply must look once more.
+        await service.observed({ ferret: SELF, state: 'idle' });
+      };
+      const receipt = await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+      expect(rig.controlled.map(c => c.request)).toEqual([{ action: 'model', model: 'haiku' }]);
+      expect(receipt.outcome).toBe('applied');
+      // And it was applied once: a later edge finds nothing.
+      await service.observed({ ferret: SELF, state: 'idle' });
+      expect(rig.controlled.length).toBe(1);
+    });
+  });
+
+  describe('each control keeps the caller that asked for it', () => {
+    it('applies, and journals, every control as its own caller', async () => {
+      rig.busy = true;
+      await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+      await service.change(undefined, 'f1', { effort: 'high' }, 'r2');
+      rig.busy = false;
+      await service.turnEnded(SELF);
+      expect(rig.controlled.map(c => [c.caller, c.request.action])).toEqual([
+        [SELF, 'model'],
+        [undefined, 'effort'],
+      ]);
+      expect(rig.rows().map(row => [row.event, row.data.by])).toEqual([
+        ['control.settings_applied', 'f1'],
+        ['control.settings_applied', 'a person'],
+      ]);
+    });
+
+    it('a later ask of the same kind takes the later caller, and only for that control', async () => {
+      rig.busy = true;
+      await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+      await service.change(SELF, 'f1', { effort: 'low' }, 'r2');
+      await service.change(undefined, 'f1', { model: 'sonnet' }, 'r3');
+      rig.busy = false;
+      await service.turnEnded(SELF);
+      expect(rig.controlled.map(c => [c.caller, c.request.action])).toEqual([
+        [undefined, 'model'],
+        [SELF, 'effort'],
+      ]);
+    });
+
+    it('a control whose caller lost its reach fails as that caller, and ends the run', async () => {
+      rig.busy = true;
+      await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+      await service.change(undefined, 'f1', { effort: 'high' }, 'r2');
+      rig.busy = false;
+      rig.refuse.set('model', new RuntimeControlError('refused', 'forbidden'));
+      await service.turnEnded(SELF);
+      expect(rig.rows().map(row => [row.event, row.data.by])).toEqual([['control.settings_failed', 'f1']]);
+    });
+  });
+
+  describe('spend: fast mode on is the owner’s', () => {
+    it('a ferret turning fast mode ON is held for the owner, and nothing is typed', async () => {
+      const receipt = await service.change(SELF, 'f1', { fast: true }, 'r1');
+      expect(receipt.outcome).toBe('held');
+      expect(receipt.change).toEqual({});
+      expect(receipt.held).toEqual({ fast: true });
+      expect(receipt.summary).toContain('the owner');
+      expect(receipt.summary).toContain('fy ferret fast on --ferret f1');
+      expect(rig.controlled).toEqual([]);
+      expect(rig.held).toEqual([{ ferret: SELF, caller: SELF, what: { fast: true } }]);
+      await service.turnEnded(SELF);
+      expect(rig.controlled).toEqual([]);
+    });
+
+    it('it is held even when the pane is busy, and never queued', async () => {
+      rig.busy = true;
+      const receipt = await service.change(SELF, 'f1', { fast: true }, 'r1');
+      expect(receipt.outcome).toBe('held');
+      rig.busy = false;
+      await service.turnEnded(SELF);
+      expect(rig.controlled).toEqual([]);
+    });
+
+    it('a fast mode the harness cannot express is refused in its words before it is held', async () => {
+      rig.refuse.set('fast', new RuntimeControlError('unsupported', 'this model has no fast mode'));
+      await expect(service.change(SELF, 'f1', { fast: true }, 'r1')).rejects.toMatchObject({ failure: 'unsupported' });
+      expect(rig.held).toEqual([]);
+    });
+
+    it('fast mode OFF is applied directly, and so is anything a person asks', async () => {
+      expect((await service.change(SELF, 'f1', { fast: false }, 'r1')).outcome).toBe('applied');
+      expect((await service.change(undefined, 'f1', { fast: true }, 'r2')).outcome).toBe('applied');
+      expect(rig.controlled.map(c => c.request)).toEqual([
+        { action: 'fast', fast: false },
+        { action: 'fast', fast: true },
+      ]);
+      expect(rig.held).toEqual([]);
+    });
+
+    it('the rest of a change goes ahead and the receipt says what was held', async () => {
+      const receipt = await service.change(SELF, 'f1', { effort: 'low', fast: true }, 'r1');
+      expect(receipt.outcome).toBe('applied');
+      expect(receipt.change).toEqual({ effort: 'low' });
+      expect(receipt.held).toEqual({ fast: true });
+      expect(receipt.summary).toContain('Applied to f1: effort low.');
+      expect(receipt.summary).toContain('fast mode was not turned on');
+      expect(rig.controlled.map(c => c.request)).toEqual([{ action: 'effort', effort: 'low' }]);
+    });
+
+    it('a notice to the owner that could not be raised is warned, and the change stays held', async () => {
+      const ports = rig.ports();
+      service = new FerretSettingsService({
+        ...ports,
+        hold: async () => {
+          throw new Error('asks is down');
+        },
+      });
+      const receipt = await service.change(SELF, 'f1', { fast: true }, 'r1');
+      expect(receipt.outcome).toBe('held');
+      expect(rig.warned.length).toBe(1);
+      expect(rig.controlled).toEqual([]);
+    });
+  });
+
+  describe('a model and fast mode in one request', () => {
+    it('are refused up front with a sentence, and nothing is checked, typed or queued', async () => {
+      for (const fast of [true, false]) {
+        await expect(service.change(SELF, 'f1', { model: 'haiku', fast }, 'r1')).rejects.toMatchObject({
+          failure: 'invalid',
+          message: expect.stringContaining('change the model first, then fast mode'),
+        });
+      }
+      expect(rig.checked).toEqual([]);
+      expect(rig.controlled).toEqual([]);
+      expect(rig.held).toEqual([]);
+    });
+  });
+
+  describe('Claude takes the model and the effort one at a time', () => {
+    beforeEach(() => {
+      rig.combine = false;
+    });
+
+    it('sends the model first and the effort second, as two controls', async () => {
+      const receipt = await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
+      expect(receipt.change).toEqual({ model: 'haiku', effort: 'low' });
+      expect(rig.controlled.map(c => [c.request, c.requestId])).toEqual([
+        [{ action: 'model', model: 'haiku' }, 'r1:0'],
+        [{ action: 'effort', effort: 'low' }, 'r1:1'],
+      ]);
+    });
+
+    it('queued, the pair is applied in that order at the turn end', async () => {
+      rig.busy = true;
+      const receipt = await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
+      expect(receipt.summary).toBe('Queued for f1: model haiku, effort low. It applies after this turn.');
+      rig.busy = false;
+      await service.turnEnded(SELF);
+      expect(rig.controlled.map(c => c.request.action)).toEqual(['model', 'effort']);
+    });
+
+    it('asks the harness about the model only: the effort is read against the model it is then switched to', async () => {
+      rig.busy = true;
+      await service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1');
+      expect(rig.checked).toEqual([{ action: 'model', model: 'haiku' }]);
+      rig.checked.length = 0;
+      await service.change(SELF, 'f1', { effort: 'high' }, 'r2');
+      // A model is already waiting, so this effort is not read against the model in force either.
+      expect(rig.checked).toEqual([]);
+    });
+
+    it('an effort alone is asked of the model in force', async () => {
+      rig.busy = true;
+      await service.change(SELF, 'f1', { effort: 'high' }, 'r1');
+      expect(rig.checked).toEqual([{ action: 'effort', effort: 'high' }]);
+    });
+  });
+
+  describe('Claude’s “Switch model?” confirmation, which PR 4014’s handler answers', () => {
+    it('a model switch left waiting at it fails with a clear sentence, and the effort is not typed into the dialog', async () => {
+      rig.combine = false;
+      rig.confirmOpen = true;
+      await expect(service.change(SELF, 'f1', { model: 'haiku', effort: 'low' }, 'r1')).rejects.toMatchObject({
+        failure: 'failed',
+        message: expect.stringContaining('Switch model?'),
+      });
+      expect(rig.controlled.map(c => c.request.action)).toEqual(['model']);
+    });
+
+    it('queued, it is journalled and warned at the turn end with the same sentence', async () => {
+      rig.busy = true;
+      await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
+      rig.busy = false;
+      rig.confirmOpen = true;
+      await service.turnEnded(SELF);
+      expect(rig.rows().map(row => row.event)).toEqual(['control.settings_failed']);
+      expect(String(rig.rows()[0]?.data.reason)).toContain('Switch model?');
+      expect(rig.warned.length).toBe(1);
+    });
+  });
+
+  describe('every request leaves a row in the target ferret’s own history', () => {
+    it('names the caller, the outcome and the change (the tool’s audit row has no target of its own)', async () => {
+      await service.change(SELF, 'f3', { effort: 'low' }, 'r1');
+      expect(rig.journal).toEqual([
+        {
+          ferret: HELPER,
+          event: 'control.settings_requested',
+          data: { by: 'f1', outcome: 'applied', change: { effort: 'low' } },
+        },
+      ]);
+    });
+
+    it('a held ask is recorded as held', async () => {
+      await service.change(undefined, 'f1', { fast: true }, 'r1');
+      await service.change(SELF, 'f1', { fast: true }, 'r2');
+      expect(rig.journal.map(row => [row.event, row.data.outcome])).toEqual([
+        ['control.settings_requested', 'applied'],
+        ['control.settings_requested', 'held'],
+      ]);
+    });
   });
 });

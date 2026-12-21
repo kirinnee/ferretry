@@ -3,7 +3,7 @@ import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
-import { testHost } from '@ferretry/kernel/testing';
+import { testHost, warden } from '@ferretry/kernel/testing';
 import { FerretFiles, type FerretRecord, Harnesses, Runners } from '../../../../contract/index.ts';
 import { FakeHarness, FakeRunner, ferretId, T0 } from '../../../../contract/testing/index.ts';
 import ferrets from '../../../../daemon/index.ts';
@@ -56,10 +56,10 @@ const record = (name: string, parent?: string): FerretRecord => ({
   stateAt: T0,
 });
 
-async function boot() {
+async function boot(permissive = true) {
   const first = await testHost({
     plugins: [ferrets, harnessPlugin, runnerPlugin],
-    gate: new StandInAdmission(() => ownerStanding()),
+    ...(permissive ? { gate: new StandInAdmission(() => ownerStanding()) } : {}),
     fakes: { gate: new FakeGate(), vault: new FakeVault(), asks: new StubAsksV2() },
   });
   for (const [name, parent] of [['f1'], ['f2'], ['f3', 'f1']] as const)
@@ -99,5 +99,32 @@ test('an unknown ferret is 404, a body that names nothing is 400, and a person w
   const nobody = await host.tool('ferret_settings', { effort: 'low' });
   expect(nobody.isError).toBe(true);
   expect(nobody.text).toContain('inside a ferret');
+  await host.stop();
+});
+
+test('the tool is admitted exactly as the route is: an operator on fleet.configure, which a Warden is not', () => {
+  const route = manifest.actions.routes.find(declared => declared.key === 'POST /v1/ferrets/:ferretId/settings');
+  const tool = manifest.actions.agentTools.find(declared => declared.name === 'ferret_settings');
+  expect(tool?.minimum).toBe(route?.minimum as never);
+  expect(tool?.minimum).toBe('operator');
+  expect(tool?.capability).toEqual(route?.capability as never);
+  expect(tool?.caller).toBe(route?.caller as never);
+});
+
+test('a Warden is refused on the tool, and reaches nothing: it is no unscoped caller', async () => {
+  const host = await boot(false);
+  const refused = await host.tool('ferret_settings', { model: 'haiku', ferret: 'f2' }, { as: warden() });
+  expect(refused.isError).toBe(true);
+  // Refused at the door, not answered by the runtime control (which would have said the harness offers no switch).
+  expect(refused.text).not.toContain('cannot have its model, effort or fast mode changed');
+  await host.stop();
+});
+
+test('a Warden whose call reaches the handler is still refused there (lineage always applies)', async () => {
+  const host = await boot();
+  const refused = await host.tool('ferret_settings', { model: 'haiku', ferret: 'f2' }, { as: warden() });
+  expect(refused.isError).toBe(true);
+  expect(refused.text).toContain('Warden');
+  expect(refused.text).not.toContain('cannot have its model, effort or fast mode changed');
   await host.stop();
 });
