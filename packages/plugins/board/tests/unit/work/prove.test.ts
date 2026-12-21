@@ -122,7 +122,7 @@ describe('ProveService.windowEnded', () => {
     const world = workWorld([make(), watch()]);
 
     // Act
-    const answer = await world.outcomes.prove.windowEnded(F2, QUIET);
+    const answer = await world.prove.windowEnded(F2, QUIET);
 
     // Assert
     should(answer).containEql({ watch: 'done', proof: 'proven', proved: 'F1' });
@@ -139,11 +139,11 @@ describe('ProveService.windowEnded', () => {
   it('should be the same answer for the same window twice, moving nothing a second time', async () => {
     // Arrange
     const world = workWorld([make(), watch()]);
-    await world.outcomes.prove.windowEnded(F2, QUIET);
+    await world.prove.windowEnded(F2, QUIET);
     const moves = stored(world, F1).history.length;
 
     // Act
-    const again = await world.outcomes.prove.windowEnded(F2, QUIET);
+    const again = await world.prove.windowEnded(F2, QUIET);
 
     // Assert
     should(again).containEql({ watch: 'already-done', proof: 'already', proved: 'F1' });
@@ -158,7 +158,7 @@ describe('ProveService.windowEnded', () => {
     ]);
 
     // Act
-    const answer = await world.outcomes.prove.windowEnded(F2, QUIET);
+    const answer = await world.prove.windowEnded(F2, QUIET);
 
     // Assert
     should(answer).containEql({ watch: 'already-done', proof: 'proven', proved: 'F1' });
@@ -175,7 +175,7 @@ describe('ProveService.windowEnded', () => {
     const world = workWorld([waiting, watch()]);
 
     // Act
-    const answer = await world.outcomes.prove.windowEnded(F2, QUIET);
+    const answer = await world.prove.windowEnded(F2, QUIET);
 
     // Assert
     should(answer.proof).equal('proven');
@@ -192,7 +192,7 @@ describe('ProveService.windowEnded', () => {
     const world = workWorld([waiting, watch(), boardTask({ id: 'F9' })]);
 
     // Act
-    const answer = await world.outcomes.prove.windowEnded(F2, QUIET);
+    const answer = await world.prove.windowEnded(F2, QUIET);
 
     // Assert
     should(answer.proof).equal('none');
@@ -211,7 +211,7 @@ describe('ProveService.windowEnded', () => {
     const world = workWorld([stuck, watch(), boardTask({ id: 'F9' })]);
 
     // Act
-    const answer = await world.outcomes.prove.windowEnded(F2, QUIET);
+    const answer = await world.prove.windowEnded(F2, QUIET);
 
     // Assert
     should(answer.proof).equal('none');
@@ -226,7 +226,7 @@ describe('ProveService.windowEnded', () => {
     // Act / Assert
     for (const end of ends) {
       const world = workWorld([make(), watch()]);
-      const answer = await world.outcomes.prove.windowEnded(F2, end);
+      const answer = await world.prove.windowEnded(F2, end);
       should(answer).containEql({ watch: 'done', proof: 'none' });
       should(stored(world, F1).work?.stage).equal('built');
       should(stored(world, F2).work?.stage).equal('done');
@@ -239,7 +239,7 @@ describe('ProveService.windowEnded', () => {
     const world = workWorld([other, watch()]);
 
     // Act
-    const answer = await world.outcomes.prove.windowEnded(F2, QUIET);
+    const answer = await world.prove.windowEnded(F2, QUIET);
 
     // Assert
     should(answer.proof).equal('none');
@@ -252,7 +252,7 @@ describe('ProveService.windowEnded', () => {
     const world = workWorld([make(), watch('spec')]);
 
     // Act
-    const answer = await world.outcomes.prove.windowEnded(F2, QUIET);
+    const answer = await world.prove.windowEnded(F2, QUIET);
 
     // Assert
     should(answer.watch).equal('kept');
@@ -266,9 +266,9 @@ describe('ProveService.windowEnded', () => {
     const world = workWorld([make(), watch()]);
 
     // Act
-    const notWatch = await refusal(world.outcomes.prove.windowEnded(F1, QUIET));
-    const gone = await refusal(world.outcomes.prove.windowEnded('F77' as TaskId, QUIET));
-    const lie = await refusal(world.outcomes.prove.windowEnded(F2, { ...STOPPED, canProve: true }));
+    const notWatch = await refusal(world.prove.windowEnded(F1, QUIET));
+    const gone = await refusal(world.prove.windowEnded('F77' as TaskId, QUIET));
+    const lie = await refusal(world.prove.windowEnded(F2, { ...STOPPED, canProve: true }));
 
     // Assert
     should([notWatch.code, gone.code, lie.code]).deepEqual(['invalid', 'not-found', 'invalid']);
@@ -280,7 +280,7 @@ describe('ProveService.windowEnded', () => {
     const world = workWorld([make(), watch()], { archived: async () => 'Old project' });
 
     // Act
-    const error = await refusal(world.outcomes.prove.windowEnded(F2, QUIET));
+    const error = await refusal(world.prove.windowEnded(F2, QUIET));
 
     // Assert
     should(error.message).containEql('Old project is archived');
