@@ -169,6 +169,7 @@ describe('speaker lock: re-learning keeps the thrown voice from stopping the wor
     const gate = new SpeakerGate(
       { speaker: new FakeEmbedder(), clock: fixedClock(), streamId: 'gate', log: { info: () => undefined } },
       () => undefined,
+      () => undefined,
     );
     gate.begin({
       t: 'start',

@@ -2,8 +2,10 @@ import { describe, expect, test } from 'bun:test';
 import {
   AskAboutSchema,
   AskIdSchema,
+  type AskRow,
   askRefText,
   digestOf,
+  ferretsOfAsk,
   InMemoryReceipts,
   RaiseInputSchema,
   RaiseMetaSchema,
@@ -63,5 +65,24 @@ describe('v2 ids and inputs', () => {
       receipts.once('c', 'r', digestOf('v', 1), act),
     ]);
     expect([a, b, runs]).toEqual([1, 1, 1]);
+  });
+});
+
+describe('the ferrets whose board an ask is on', () => {
+  const row = (over: Partial<Pick<AskRow, 'from' | 'about'>>): Pick<AskRow, 'from' | 'about'> => ({
+    about: { kind: 'machine' },
+    ...over,
+  });
+
+  test('is the ferret that raised it and the one it is about, each once', () => {
+    expect(ferretsOfAsk(row({ from: 'f1' }))).toEqual(['f1']);
+    expect(ferretsOfAsk(row({ about: { kind: 'ferret', ref: 'f2' } }))).toEqual(['f2']);
+    expect(ferretsOfAsk(row({ from: 'f1', about: { kind: 'ferret', ref: 'f2' } }))).toEqual(['f1', 'f2']);
+    expect(ferretsOfAsk(row({ from: 'f1', about: { kind: 'ferret', ref: 'f1' } }))).toEqual(['f1']);
+  });
+
+  test('is nobody for an ask no ferret raised and that is about no ferret', () => {
+    expect(ferretsOfAsk(row({}))).toEqual([]);
+    expect(ferretsOfAsk(row({ about: { kind: 'task', ref: 'F1' } }))).toEqual([]);
   });
 });

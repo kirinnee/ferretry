@@ -146,6 +146,7 @@ function RowActionsFor({
               name,
               canControl: actions.canControl,
               offer: actions.offer,
+              notify: actions.setNotice,
             } satisfies ActionsRowSlotProps
           }
           slot={ACTIONS_ROW_SLOT}

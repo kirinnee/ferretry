@@ -99,6 +99,7 @@ const PENDING_WINDOW_LINES = 25;
 const PENDING_ENTRY = /^\s*↳\s?(.*)$/u;
 const PENDING_HEADER = /^\s*[•◦]\s*(?:messages to be submitted|queued follow-up)/iu;
 const PENDING_HINT = /edit (?:the )?last queued message/iu;
+const PENDING_MORE = /^\s*(?:\+\s*\d+\s+more|\d+\s+more\s+(?:messages|inputs))\s*$/iu;
 
 /** Claude's empty composer while messages wait in its queue. Never input, whatever the cursor says. */
 const CLAUDE_QUEUED_PLACEHOLDER = /^press\s+up\s+to\s+edit\s+queued\s+messages?$/iu;
@@ -311,9 +312,10 @@ export function readHarnessQueue(visible: string): HarnessQueue {
   const lines = visible.replaceAll('\r\n', '\n').split('\n');
   const at = lineIndexOfComposer(lines);
   const claude = readClaudeQueue(lines, at);
+  const codex = readCodexPending(lines, at ?? lines.length);
   return {
-    entries: [...readCodexPending(lines, at ?? lines.length), ...claude.entries],
-    complete: claude.complete,
+    entries: [...codex.entries, ...claude.entries],
+    complete: codex.complete && claude.complete,
     ...(claude.cutOff === undefined ? {} : { cutOff: claude.cutOff }),
   };
 }
@@ -325,30 +327,51 @@ export function readHarnessQueue(visible: string): HarnessQueue {
  * continuation rows and the edit hint — so an arrow that scrolled up with the conversation is history,
  * not a queue.
  */
-function readCodexPending(lines: readonly string[], at: number): readonly string[] {
+function readCodexPending(lines: readonly string[], at: number): HarnessQueue {
   const entries: string[][] = [];
   let continuation: string[] = [];
   const floor = Math.max(0, at - PENDING_WINDOW_LINES);
-  for (let index = at - 1; index >= floor; index -= 1) {
+  let shortened = false;
+  let header = false;
+  let openBlock = false;
+  let index = at - 1;
+  for (; index >= floor; index -= 1) {
     const line = lines[index] as string;
     const entry = PENDING_ENTRY.exec(line);
     if (entry !== null) {
+      openBlock = true;
       entries.unshift([(entry[1] ?? '').trim(), ...continuation]);
       continuation = [];
       continue;
     }
-    if (line.trim() === '' || PENDING_HEADER.test(line) || PENDING_HINT.test(line)) {
+    if (PENDING_MORE.test(line)) {
+      shortened = true;
+      continuation = [];
+      continue;
+    }
+    if (PENDING_HEADER.test(line)) {
+      header = true;
+      openBlock = false;
+      continuation = [];
+      continue;
+    }
+    if (line.trim() === '' || PENDING_HINT.test(line)) {
       continuation = [];
       continue;
     }
     // A wrapped entry continues on rows indented past its arrow; anything else ends the block.
     if (/^\s{4,}\S/u.test(line)) {
+      openBlock = true;
       continuation.unshift(line.trim());
       continue;
     }
     break;
   }
-  return entries.map(parts => parts.join(' '));
+  const queue = shortened || entries.length > 0 || header || (index < floor && continuation.length > 0);
+  return {
+    entries: entries.map(parts => parts.join(' ')),
+    complete: !queue || (!shortened && (!openBlock || index >= floor)),
+  };
 }
 
 /**

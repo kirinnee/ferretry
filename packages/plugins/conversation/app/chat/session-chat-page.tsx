@@ -85,6 +85,7 @@ import { useChatScrollbarGutter } from './use-chat-scrollbar-gutter.ts';
 import { hideWaiting } from './waiting-fold.ts';
 import { McpAppMountScope } from '../render/mcp-app-mount.tsx';
 import { useMcpAppScope } from './mcp-app-scope.ts';
+import { LazyNoticeHost } from '../lazy-notice-host.tsx';
 
 /**
  * The ask this conversation is drawn under (Agenda's `agenda.conversation` slot): what the owner types here is a reply
@@ -477,6 +478,8 @@ export function SessionChatPage({
       </div>
       <div className="fy-chat-input" data-safe-bottom="" data-session-input="">
         <div className="fy-chat-input__column">
+          {/* Where a dialog that could not load says so (the fork form): a row in the flow, so it covers no control. */}
+          <LazyNoticeHost ferret={ferretId} />
           {/* What the ferret is stopped on (Claude Code's permission and dialog cards): drawn by their plugin, above the composer. */}
           <PanelSlot
             daemon={daemonId}

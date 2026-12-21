@@ -28,7 +28,7 @@ setDefaultTimeout(60_000);
 
 const PAGE = `<!doctype html>
 <html><head><title>app</title></head>
-<body><p id="status">app</p>
+<body><p id="status">app</p><input id="draft" aria-label="Screen draft">
 <script>
 const pending = new Map();
 let nextId = 1;
@@ -92,9 +92,14 @@ const newPage = async (): Promise<Page> => {
 
 const show = async (
   page: Page,
-  config: { log?: readonly ChatLogRow[]; config?: string; state?: string },
+  config: { log?: readonly ChatLogRow[]; screensOn?: boolean; unavailable?: boolean; unreviewed?: boolean },
 ): Promise<void> => {
-  await page.evaluate(value => window.__mount.show(value as never), { config: '', html: PAGE, log: LOG, ...config });
+  await page.evaluate(value => window.__mount.show(value as never), {
+    screensOn: false,
+    html: PAGE,
+    log: LOG,
+    ...config,
+  });
 };
 
 const appFrame = async (page: Page): Promise<Frame> => {
@@ -168,10 +173,28 @@ afterAll(async () => {
 });
 
 describe('MCP App mounted in the chat', () => {
+  test('a never-reviewed screen has one quiet, server-specific Review link without a fetch or frame', async () => {
+    const page = await newPage();
+    try {
+      await show(page, { unreviewed: true });
+      await page.locator('[data-mcp-screen-hint]').waitFor();
+      expect(await page.locator('[data-mcp-screen-hint]').count()).toBe(1);
+      expect(await page.locator('[data-mcp-screen-hint]').textContent()).toContain('This tool has a screen.');
+      expect(await page.locator('[data-mcp-screen-review-link]').getAttribute('href')).toBe(
+        '/d/daemon-1/settings/mcp?ferretId=ferret-1&server=chart',
+      );
+      expect(await page.locator('iframe').count()).toBe(0);
+      expect(await page.evaluate(() => window.__mount.calls.some(call => call.key.includes('/apps/')))).toBe(false);
+      await page.locator('.kt-chrome > button').first().click();
+      expect(await page.locator('body').textContent()).toContain('The chart has three bars.');
+    } finally {
+      await page.close();
+    }
+  });
   test('should run the app under its tool row when the switch is on, with the call’s input and result', async () => {
     const page = await newPage();
     try {
-      await show(page, { config: 'mcpApps: true\n' });
+      await show(page, { screensOn: true });
       const frame = await ready(page);
       await frame.waitForFunction(() => (window as never as { __notes: unknown[] }).__notes.length >= 2);
       const notes = (await frame.evaluate(
@@ -191,8 +214,9 @@ describe('MCP App mounted in the chat', () => {
   test('should draw one quiet line and ask the daemon for no app while the switch is off (the default)', async () => {
     const page = await newPage();
     try {
-      await show(page, { config: '' });
-      await page.waitForSelector('[data-mcp-app-off]');
+      await show(page, { screensOn: false });
+      await page.waitForTimeout(100);
+      expect(await page.locator('[data-mcp-app-off]').count()).toBe(0);
       expect(await page.locator('iframe').count()).toBe(0);
       expect(await routes(page)).not.toContain('GET /v1/ferrets/:ferretId/apps/:sha256');
     } finally {
@@ -200,12 +224,13 @@ describe('MCP App mounted in the chat', () => {
     }
   });
 
-  test('should stay off, and ask the daemon for no app, while the kernel HOLDS the edit that turns it on', async () => {
+  test('should stay off and ask the daemon for no app when approval state cannot be read', async () => {
     const page = await newPage();
     try {
-      // The held edit stays in the file as text (`mcpApps: true`) but is not in effect: the file route says `pending`.
-      await show(page, { config: 'mcpApps: true\n', state: 'pending' });
-      await page.waitForSelector('[data-mcp-app-off]');
+      // A failed read cannot be interpreted as a server switch that is on.
+      await show(page, { screensOn: true, unavailable: true });
+      await page.waitForTimeout(100);
+      expect(await page.locator('[data-mcp-app-off]').count()).toBe(0);
       expect(await page.locator('iframe').count()).toBe(0);
       expect(await routes(page)).not.toContain('GET /v1/ferrets/:ferretId/apps/:sha256');
     } finally {
@@ -217,7 +242,7 @@ describe('MCP App mounted in the chat', () => {
     const page = await newPage();
     try {
       await show(page, {
-        config: 'mcpApps: true\n',
+        screensOn: true,
         log: [
           CALL,
           RESULT,
@@ -242,7 +267,7 @@ describe('MCP App mounted in the chat', () => {
       // A tool’s output with a well-formed marker in the middle of its text, and one more on a message.
       const marker = formatAppMarker(REF, 'c1');
       await show(page, {
-        config: 'mcpApps: true\n',
+        screensOn: true,
         log: [
           CALL,
           logRow(6, 'tool-result', `before\n${marker}\nafter`, { tool: { id: 'c1', name: 'chart__show_chart' } }),
@@ -260,7 +285,7 @@ describe('MCP App mounted in the chat', () => {
   test('should land ui/message as a draft under what the person typed, and send nothing', async () => {
     const page = await newPage();
     try {
-      await show(page, { config: 'mcpApps: true\n' });
+      await show(page, { screensOn: true });
       const frame = await ready(page);
       await startCall(frame, 'ui/message', { content: { text: 'Please compare with Q2', type: 'text' }, role: 'user' });
       expect(await page.evaluate(() => window.__mount.draft)).toBe('typed first\n\nFrom chart: Please compare with Q2');
@@ -274,7 +299,7 @@ describe('MCP App mounted in the chat', () => {
   test('should not move focus to the composer when the app sends ui/message, so the person’s Enter in the app sends nothing', async () => {
     const page = await newPage();
     try {
-      await show(page, { config: 'mcpApps: true\n' });
+      await show(page, { screensOn: true });
       const frame = await ready(page);
       // The person is typing in the app: focus is on its frame.
       await page.locator('iframe').focus();
@@ -294,7 +319,7 @@ describe('MCP App mounted in the chat', () => {
   test('should end "allow this tool" when the FERRET’S OWN status says it stopped, and ask again in the next run', async () => {
     const page = await newPage();
     try {
-      await show(page, { config: 'mcpApps: true\n' });
+      await show(page, { screensOn: true });
       const frame = await ready(page);
       const grant = startCall(frame, 'tools/call', { name: 'export_chart' });
       await sheet(page);
@@ -317,4 +342,68 @@ describe('MCP App mounted in the chat', () => {
       await page.close();
     }
   });
+});
+
+for (const change of ['off', 'removed pin'] as const)
+  test(`an open frame is retired when its server has ${change}`, async () => {
+    const page = await newPage();
+    try {
+      await show(page, { screensOn: true });
+      await page.locator('.kt-chrome > button').first().click();
+      const frame = await ready(page);
+      const detached = page.waitForEvent('framedetached', candidate => candidate === frame);
+      await page.evaluate(value => window.__mount.changeScreens(value !== 'off', value === 'removed pin'), change);
+      if (change === 'removed pin') await page.locator('[data-mcp-screen-review-link]').waitFor();
+      else await page.waitForFunction(() => document.querySelector('iframe') === null);
+      await detached;
+      expect(await page.locator('iframe').count()).toBe(0);
+      expect(frame.isDetached()).toBe(true);
+      expect(await page.locator('body').textContent()).toContain('The chart has three bars.');
+    } finally {
+      await page.close();
+    }
+  });
+
+for (const change of ['another ferret', 'another server', 'same approval', 'unreadable status'] as const)
+  test(`a mounted screen keeps its typed text after ${change}`, async () => {
+    const page = await newPage();
+    try {
+      await show(page, { screensOn: true });
+      const frame = await ready(page);
+      await frame.locator('#draft').fill('Keep my unfinished form');
+      await page.evaluate(value => {
+        if (value === 'another ferret') window.__mount.notifyChange({ ferretId: 'another-ferret' });
+        else if (value === 'another server') window.__mount.notifyChange({ serverId: '2'.repeat(64) });
+        else if (value === 'same approval') window.__mount.notifyChange({ ferretId: 'ferret-1' });
+        else window.__mount.changeScreens(true, false, true);
+      }, change);
+      await page.waitForTimeout(50);
+      const reads = (await routes(page)).filter(key => key === 'GET /v1/mcp/screens/status').length;
+      expect(reads).toBe(change === 'another ferret' ? 1 : 2);
+      expect(frame.isDetached()).toBe(false);
+      expect(await frame.locator('#draft').inputValue()).toBe('Keep my unfinished form');
+      expect(await page.locator('iframe').count()).toBe(1);
+    } finally {
+      await page.close();
+    }
+  });
+
+test('a new approval reloads only this screen under its new revision', async () => {
+  const page = await newPage();
+  try {
+    await show(page, { screensOn: true });
+    const previous = await ready(page);
+    await previous.locator('#draft').fill('Old approval form');
+    const detached = page.waitForEvent('framedetached', candidate => candidate === previous);
+    await page.evaluate(() => window.__mount.changeScreens(true));
+    await detached;
+    await page.waitForFunction(
+      () => window.__mount.calls.filter(call => call.key === 'GET /v1/ferrets/:ferretId/apps/:sha256').length === 2,
+    );
+    const next = await ready(page);
+    expect(previous.isDetached()).toBe(true);
+    expect(await next.locator('#draft').inputValue()).toBe('');
+  } finally {
+    await page.close();
+  }
 });

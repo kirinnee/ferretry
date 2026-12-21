@@ -11,6 +11,8 @@ import { MASKED, SECRET, standIn } from '../support/masking-stand-in.ts';
 import daemon from '../../daemon/index.ts';
 import manifest from '../../manifest.ts';
 import { MAX_APP_BYTES } from '../../contract/index.ts';
+import { fakeMcp } from '@ferretry/plugin-mcp/contract/testing';
+import type { McpApi, McpScreenUse } from '@ferretry/plugin-mcp/contract';
 
 const sha = (text: string) => createHash('sha256').update(text).digest('hex');
 const HTML = '<!doctype html><title>chart</title><script>1</script>';
@@ -60,6 +62,8 @@ async function fixture(
     noRequest?: boolean;
     secrets?: readonly string[];
     redaction?: Redaction;
+    noMcp?: boolean;
+    screenPolicy?: McpApi['allowScreen'];
   } = {},
 ) {
   const sent: Sent[] = [];
@@ -90,6 +94,9 @@ async function fixture(
     ...(options.secrets === undefined ? {} : { secrets: options.secrets }),
     ...(options.redaction === undefined ? {} : { redaction: options.redaction }),
     uses: {
+      mcp: options.noMcp
+        ? undefined
+        : { ...fakeMcp(), allowScreen: options.screenPolicy ?? (async () => ({ allowed: true as const })) },
       logins: {},
       acp: api,
       ferrets: {
@@ -184,6 +191,7 @@ describe('GET an app', () => {
     const answer = await host.request('GET', get(OTHER), { as: owner() });
     expect(answer.status).toBe(422);
     expect(answer.json()).toMatchObject({ code: 'app_hash_mismatch' });
+    expect(answer.body).toContain('This screen is not the one you approved.');
     expect(answer.body).not.toContain('stolen');
     await host.stop();
   });
@@ -230,14 +238,14 @@ describe('GET an app', () => {
   });
 
   test('a file larger than an app may be is refused on its size', async () => {
-    const { host } = await fixture();
+    const edge = 'y'.repeat(MAX_APP_BYTES);
+    const { host } = await fixture({ records: { f1: [appRecord(sha(edge))] } });
     const big = 'x'.repeat(MAX_APP_BYTES + 1);
     host.putRoot('agent-homes', `ferretry-free/f1/apps/${sha(big)}.html`, big);
     const answer = await host.request('GET', get(sha(big)), { as: owner() });
     expect(answer.status).toBe(413);
     expect(answer.json()).toMatchObject({ code: 'app_too_large' });
     // One byte under is served: the bound is on the file, not on a round number.
-    const edge = 'y'.repeat(MAX_APP_BYTES);
     host.putRoot('agent-homes', `ferretry-free/f1/apps/${sha(edge)}.html`, edge);
     expect((await host.request('GET', get(sha(edge)), { as: owner() })).status).toBe(200);
     await host.stop();
@@ -453,4 +461,67 @@ describe('POST an app’s call', () => {
     expect((await send(host, post(HASH), { as: device('phone', ['fleet.use']), body: toolCall })).status).toBe(200);
     await host.stop();
   });
+});
+
+test('missing, throwing or refusing screen policy releases no bytes and runs no app call', async () => {
+  for (const options of [
+    { noMcp: true },
+    {
+      screenPolicy: async () => {
+        throw new Error('fixture unavailable');
+      },
+    },
+    { screenPolicy: async () => ({ allowed: false as const, reason: 'This screen is not the one you approved.' }) },
+  ]) {
+    const w = await fixture(options);
+    try {
+      const read = await w.host.request('GET', get(HASH), { as: owner() });
+      expect(read.status).toBe(409);
+      expect(read.body).not.toContain(HTML);
+      expect(
+        (
+          await send(w.host, post(HASH), {
+            as: owner(),
+            body: { method: 'tools/call', params: { name: 'plot', arguments: {} } },
+          })
+        ).status,
+      ).toBe(409);
+      expect(w.sent).toEqual([]);
+    } finally {
+      await w.host.stop();
+    }
+  }
+});
+
+test('the screen policy checks precisely the bytes served, with no second read after the yes', async () => {
+  let host: TestHost | undefined;
+  const seen: McpScreenUse[] = [];
+  const w = await fixture({
+    screenPolicy: async use => {
+      seen.push(use);
+      host?.putRoot('agent-homes', `ferretry-free/f1/apps/${HASH}.html`, '<p>changed after the check</p>');
+      return { allowed: true };
+    },
+  });
+  host = w.host;
+  try {
+    const answer = await host.request('GET', get(HASH), { as: owner() });
+    expect(answer.status).toBe(200);
+    expect(answer.json()).toMatchObject({ html: HTML });
+    expect(seen[0]).toMatchObject({ ferretId: 'f1', server: 'charts', html: HTML, sha256: HASH });
+  } finally {
+    await host.stop();
+  }
+});
+
+test('UTF-8 byte order marks survive decoding, so the checked and returned screen still has its original hash', async () => {
+  const html = '\uFEFF<h1>Chart</h1>';
+  const hash = sha(html);
+  const w = await fixture({ records: { f1: [appRecord(hash)] } });
+  w.host.putRoot('agent-homes', `ferretry-free/f1/apps/${hash}.html`, html);
+  try {
+    expect((await w.host.request('GET', get(hash), { as: owner() })).json()).toMatchObject({ html });
+  } finally {
+    await w.host.stop();
+  }
 });

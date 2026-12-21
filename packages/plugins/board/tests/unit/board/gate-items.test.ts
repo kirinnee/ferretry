@@ -1,5 +1,5 @@
 import { describe, it } from 'bun:test';
-import type { Task, TaskActionRequest, TaskId } from '../../../contract/index.ts';
+import { PrLinkSchema, type Task, type TaskActionRequest, type TaskId } from '../../../contract/index.ts';
 import should from 'should';
 import {
   type BoardCaller,
@@ -17,6 +17,7 @@ import {
   stageGateLanes,
 } from '../../../daemon/lib/board/index.ts';
 import { writeStamp } from '../../../daemon/lib/board/working-index.ts';
+import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
 import { boardTask, MemoryBoardStore, NOW, world } from './support.ts';
 
 /**
@@ -178,6 +179,10 @@ const fixture = (
     /** The board COMMITS the act and then throws (the store went away right after): the caller cannot tell whether it wrote. */
     readonly throwsAfterCommit?: (request: TaskActionRequest) => boolean;
     readonly yieldToLoop?: () => Promise<void>;
+    /** The real section lock, where a test needs one: `world`'s own lets everyone in. */
+    readonly serial?: KeyedSerial;
+    /** Holds each raise, so a test can look while one is in flight. */
+    readonly beforeRaise?: () => Promise<void>;
   } = {},
 ) => {
   const store = new MemoryBoardStore(tasks);
@@ -189,6 +194,7 @@ const fixture = (
     world({
       store,
       gates: { written: async id => await gates?.written(id) },
+      ...(options.serial === undefined ? {} : { serial: options.serial }),
       attachments: {
         describe: async (_ferret, ids) => ids.map(id => ({ id, filename: 'shot.png', mime: 'image/png' })),
       },
@@ -226,6 +232,14 @@ const fixture = (
     answered: async (caller, requestId) => await store.requested(writeStamp(caller, requestId, null).caller, requestId),
     closeNothingToTry: async (id, expect, reason) => await service.closeWhereNothingToTry(id, expect, reason),
   };
+  if (options.beforeRaise !== undefined) {
+    const raise = obligations.raise.bind(obligations);
+    const before = options.beforeRaise;
+    obligations.raise = async draft => {
+      await before();
+      return await raise(draft);
+    };
+  }
   gates = new GateItems({
     obligations,
     board,
@@ -1014,5 +1028,70 @@ describe('asking the owner again when the board gave up applying their answer', 
     should(await w.gates.askAgain('gate:F99:tested:1')).be.false();
     should(await w.gates.askAgain('lanes:p:1')).be.false();
     should(w.obligations.askedAgain).eql([]);
+  });
+});
+
+/**
+ * The watcher's batch holds the dependency section; a write's gate ask runs once the section is let go and the batch waits
+ * for it (`section-followups.ts`). The real lock and the real gates, so both a hang and an early answer would show.
+ */
+describe('the gate asks of the writes a watcher batch makes', () => {
+  const merged = PrLinkSchema.parse({
+    url: 'https://github.com/kirinnee/ferretry/pull/940',
+    number: 940,
+    repo: 'kirinnee/ferretry',
+    state: 'merged',
+    draft: false,
+    checks: 'passing',
+    mergedAt: NOW,
+    mergeSha: 'a'.repeat(40),
+    releasedIn: { version: '4.110.0', tag: 'v4.110.0', at: NOW },
+    polledAt: NOW,
+  });
+  const released = (overrides: Partial<Task> = {}): Task =>
+    external({
+      laneId: 'released',
+      workflow: 'quick',
+      links: { prs: [merged], branch: null, commits: [], docs: [] },
+      ...overrides,
+    });
+  const running = { link: [], observed: [], releases: [], runningVersion: '4.110.0' };
+  const batch = async (service: BoardService) =>
+    await service.githubBatch(async write => await write.recordPullRequests('F1', running, undefined, true));
+  const outcomeOf = async (work: Promise<unknown>): Promise<'done' | 'pending'> =>
+    await Promise.race([work.then(() => 'done' as const), Bun.sleep(500).then(() => 'pending' as const)]);
+
+  it('should not end the batch before the ask it owes is recorded', async () => {
+    // Arrange: Asks takes the raise and holds it
+    let let_go = (): void => undefined;
+    const held = new Promise<void>(resolve => {
+      let_go = resolve;
+    });
+    let raising = false;
+    const w = fixture([released()], {
+      serial: new KeyedSerial(),
+      beforeRaise: async () => {
+        raising = true;
+        await held;
+      },
+    });
+
+    // Act
+    const running_ = batch(w.service);
+    const early = await outcomeOf(running_);
+
+    // Assert: the task moved, the raise is in flight, and the batch is still waiting for it
+    should([early, raising, w.stored().laneId, w.obligations.raised.length]).deepEqual(['pending', true, 'tested', 0]);
+    let_go();
+    should(await outcomeOf(running_)).equal('done');
+    should(w.obligations.raised).have.length(1);
+  });
+
+  it('should end when the follow-up closes a task with nothing to try, which takes the section the batch held', async () => {
+    const w = fixture([released({ howToTest: 'Nothing to try: docs only' })], { serial: new KeyedSerial() });
+
+    should(await outcomeOf(batch(w.service))).equal('done');
+    should([w.stored().laneId, w.obligations.raised.length]).deepEqual(['closed', 0]);
+    should(await outcomeOf(w.service.settleAfterWrite())).equal('done');
   });
 });

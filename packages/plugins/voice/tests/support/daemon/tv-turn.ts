@@ -54,13 +54,23 @@ const callersWindow = (k: number, spoke: readonly Said[]): boolean =>
   spoke.some(([, from]) => Math.min(0.75 * k + 1.5, (from + 500) / 1000) - Math.max(0.75 * k, from / 1000) >= 0.4);
 
 /** The page's half: the downlink read frame by frame, the sound of a hearing turn as speech. */
-function page(r: Rig, working = false) {
+export function page(
+  r: Rig,
+  working = false,
+  hooks: { readonly interrupt?: (turn: number) => void; readonly stop?: (turn?: number) => void } = {},
+) {
   const effects: string[] = [];
   const wiring = createBargeWiring({
     pause: () => effects.push('pause'),
     resume: () => effects.push('resume'),
-    stop: () => effects.push('stop'),
-    interruptWork: () => effects.push('interruptWork'),
+    stop: turn => {
+      effects.push('stop');
+      hooks.stop?.(turn);
+    },
+    interruptWork: turn => {
+      effects.push('interruptWork');
+      hooks.interrupt?.(turn);
+    },
   });
   for (let at = 0; at < 75; at += 1) wiring.unit(ROOM, !working, working);
   const assembler = new WordsAssembler();

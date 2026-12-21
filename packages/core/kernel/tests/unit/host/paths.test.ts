@@ -239,7 +239,11 @@ describe('checkDirectory', () => {
     for (const path of [`${parent}/file`, `${parent}/alias`])
       expect(await checkDirectory(disk, path)).toEqual({
         ok: false,
-        error: { reason: 'not_a_directory', message: `session working directory is not a directory: ${path}` },
+        error: {
+          reason: 'not_a_directory',
+          message: `session working directory is not a directory: ${path}`,
+          present: true,
+        },
       });
   });
 

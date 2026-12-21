@@ -1,14 +1,28 @@
 import { describe, expect, test } from 'bun:test';
 import type { Manifest } from '../../../manifest/types.ts';
-import { planLaunch } from '../../../host/hosted/lib/launch.ts';
+import { type LaunchPlan, planLaunch } from '../../../host/hosted/lib/launch.ts';
 import { declarationOf, hostedAtBoot } from '../../../host/hosted/lib/boot.ts';
 import type { HostedAdapters } from '../../../host/hosted/lib/mount.ts';
+import type { HostedChild } from '../../../host/hosted/lib/supervisor.ts';
 import { TAILS_ROOTS_ENVIRONMENT, TAILS_STATE_ENVIRONMENT } from '../../../host/hosted/lib/mount.ts';
 import { BUILD, clockAt, FakeSpawn, settle } from './rig.ts';
 
 const NO_MASK = { read: async <T>(fn: (scope: never) => T | Promise<T>) => await fn({} as never) };
 const manifest = (id: string, tail?: Manifest['tail'], permissions?: Manifest['permissions']): Manifest =>
   ({ id, ...(tail === undefined ? {} : { tail }), ...(permissions === undefined ? {} : { permissions }) }) as Manifest;
+
+/** A spawn port whose process cannot be ended: saying it should end throws. */
+class UnendableSpawn extends FakeSpawn {
+  override async start(plan: LaunchPlan): Promise<HostedChild> {
+    const child = await super.start(plan);
+    return {
+      ...child,
+      kill: () => {
+        throw new Error('operation not permitted');
+      },
+    };
+  }
+}
 
 const adapters = (spawn: FakeSpawn, folders: string[]): HostedAdapters => ({
   spawn,
@@ -180,6 +194,25 @@ describe('the Tail host while its owner is, or is not, serving (review round 1)'
     booted.reconcile();
     await settle();
     expect(spawn.starts).toHaveLength(0);
+  });
+
+  test('a process the host cannot end is said in the log with its error, not left as a failure nobody sees', async () => {
+    // Arrange
+    const warned: string[] = [];
+    let serving = true;
+    const spawn = new UnendableSpawn(() => undefined, false);
+    const booted = hostedAtBoot(adapters(spawn, []), [own], '/home/x', clockAt(), log(warned), NO_MASK, () => serving);
+    booted.start();
+    await settle();
+
+    // Act
+    serving = false;
+    booted.reconcile();
+    await settle();
+
+    // Assert
+    expect(warned).toEqual(['the Tail host could not start or stop cleanly: Error: operation not permitted']);
+    expect(spawn.starts).toHaveLength(1);
   });
 });
 

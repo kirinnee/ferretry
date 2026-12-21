@@ -77,6 +77,7 @@ export function ForkDialog({
         onKeyDown={onKeyDown}
         ref={ref}
         role="dialog"
+        tabIndex={-1}
       >
         <header className="flex items-center justify-between gap-sm">
           <h2 className="m-0 text-cell font-semibold" id={titleId}>

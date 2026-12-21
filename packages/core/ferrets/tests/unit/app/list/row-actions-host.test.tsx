@@ -5,6 +5,7 @@ import { ACTIONS_ROW_SLOT, type ActionsRowOffer, type ActionsRowSlotProps } from
 import type { ReactElement } from 'react';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import { ActionsPanel } from '../../../../app/features/header/actions-panel.tsx';
+import { ActionToast } from '../../../../app/features/header/action-toast.tsx';
 import { DetailedFailure } from '../../../../app/features/header/ferret-operations.ts';
 import { ContextActionsMenu } from '../../../../app/features/list/context-actions-menu.tsx';
 import {
@@ -155,6 +156,28 @@ describe('the row actions host', () => {
 
     run(() => offeredTo(renderer as ReactTestRenderer).offer('mcp-add', null));
     expect(rowItems(renderer)).not.toContain('mcp-add');
+  });
+
+  it('hands a plugin row the menu\u2019s toast: what it notifies is the toast', () => {
+    const h = harness();
+    renderer = render(inRouter(<FerretRowActionsHost {...hostProps(h)} />));
+    const toastText = (): unknown => (renderer as ReactTestRenderer).root.findByType(ActionToast).props.notice;
+    expect(toastText()).toBeNull();
+    run(() => offeredTo(renderer as ReactTestRenderer).notify?.('Could not load the thing.'));
+    expect(toastText()).toBe('Could not load the thing.');
+  });
+
+  it('the header\u2019s Actions panel hands a plugin row a toast too (its own is drawn on the floating surface)', async () => {
+    const headerClient: LiveFerretsClient = {
+      call: async <Answer = unknown>(): Promise<Answer> => ferretSummary('a1', { name: 'hadi' }) as unknown as Answer,
+    };
+    renderer = render(inRouter(<ActionsPanel client={headerClient} subject="a1" />));
+    await settle();
+    const notify = offeredTo(renderer).notify;
+    expect(notify).toBeInstanceOf(Function);
+    // The same state setter the toast reads: saying a sentence neither throws nor changes what the slot is handed.
+    run(() => notify?.('Could not load the thing.'));
+    expect(offeredTo(renderer).notify).toBe(notify);
   });
 
   it('press A then B: only B’s offered rows', () => {

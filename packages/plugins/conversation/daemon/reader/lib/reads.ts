@@ -318,11 +318,8 @@ const LIFTED_MARKER = new RegExp(`${NUL}fy-image-([a-j]+)${NUL}`, 'gu');
 /** How a rendered log spells the marker for one image. */
 type MarkImage = (image: RecordImage) => string;
 
-const imageMarker = (image: RecordImage, identity?: string): string =>
-  formatTranscriptImageMarker({
-    handle: identity === undefined ? image.handle : { ...image.handle, identity },
-    mediaType: markerMediaType(image),
-  });
+const imageMarker: MarkImage = image =>
+  formatTranscriptImageMarker({ handle: image.handle, mediaType: markerMediaType(image) });
 
 /**
  * The body of one transcript event, as a human reads it.
@@ -720,7 +717,11 @@ export class TranscriptReadService {
           ...render,
           mark: image => {
             markers.push(
-              imageMarker(image, identity !== undefined && RECORD_IDENTITY.test(identity) ? identity : undefined),
+              imageMarker(
+                identity !== undefined && RECORD_IDENTITY.test(identity)
+                  ? { ...image, handle: { ...image.handle, identity } }
+                  : image,
+              ),
             );
             return `${NUL}fy-image-${spell(markers.length - 1)}${NUL}`;
           },
