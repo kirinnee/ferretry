@@ -260,6 +260,16 @@ describe('the shared run: one install, argv only, the kernel opens the values', 
     expect(broken.released).toEqual(broken.permitted);
     // The built path may be gone (a nix garbage collection): it is forgotten so the next run builds again.
     expect(broken.forgotten).toEqual(['github:example/aws-login']);
+    // A background (quiet) run that cannot start leaves the build alone: it runs every minute and must not cost a ferret a rebuild.
+    const background = probe({
+      spawn: async () => {
+        throw new Error('ENOENT');
+      },
+    });
+    expect(refusedWith(await runToolCommand(background.deps, { ...command(), quiet: true }))).toContain(
+      'could not be started',
+    );
+    expect(background.forgotten).toEqual([]);
     const blind = probe({
       mask: async () => {
         throw new Error('vault closed');

@@ -119,8 +119,10 @@ export async function runToolCommand(
       ...(command.cwd === undefined ? {} : { cwd: command.cwd }),
     });
   } catch {
-    // Its built path may be gone (a nix garbage collection): forget it, so the next run builds the flake again.
-    deps.programs.forget(flake);
+    // Its built path may be gone (a nix garbage collection): forget it, so the next run builds the flake again. A background run
+    // (the time-left check, every minute) never does: a package that names a program its flake lacks would otherwise throw its
+    // build away each minute and make a ferret's own run wait for a rebuild. A ferret's next run finds a lost path itself.
+    if (command.quiet !== true) deps.programs.forget(flake);
     return refused(
       `${label} could not be started: ${program ?? 'its program'} did not run from the tool's flake; it will be built again on the next run`,
     );
