@@ -23,6 +23,7 @@
  * does). A re-read of a handle skips steps 2 and 3, and a rewritten file never matches the old proof.
  */
 import { createHash } from 'node:crypto';
+import { transcriptSourceIdentity } from '@ferretry/core-ferrets/contract';
 import {
   formatTranscriptImageHandle,
   parseTranscriptImageHandle,
@@ -151,7 +152,7 @@ export class TranscriptImageReader implements TranscriptImages {
     if (handle === undefined) return refuse('invalid_image_handle', 'the image handle is not usable');
     if (handle.identity === undefined)
       return refuse('image_source_changed', 'This picture has no proved source file in this conversation.');
-    if (handle.identity !== target.file)
+    if (handle.identity !== transcriptSourceIdentity(target.file))
       return refuse('image_source_changed', 'This picture is in an earlier file of this conversation.');
     const name = formatTranscriptImageHandle(handle);
 

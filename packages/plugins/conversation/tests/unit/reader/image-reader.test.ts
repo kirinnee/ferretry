@@ -26,6 +26,21 @@ const refusal = async (promise: Promise<unknown>): Promise<TranscriptImageFailur
 const BIG = pngBase64(100_000);
 
 describe('TranscriptImageReader', () => {
+  it('serves a Tail source handle against the harness byte handle’s 22-hex file token', async () => {
+    const transcript = new MemoryTranscript([claudeUserImage(1, [pngBase64()])]);
+    const reader = transcript.reader();
+    const found = await reader.lookupAt('s1', transcript.handle(0), {
+      file: '0123456789abcdef012345',
+      harness: 'claude',
+    });
+    should((await found.download()).base64).equal(pngBase64());
+    const reads = transcript.reads;
+    should(
+      await refusal(reader.lookupAt('s1', transcript.handle(0), { file: 'fedcba9876543210012345', harness: 'claude' })),
+    ).equal('image_source_changed');
+    should(transcript.reads).equal(reads);
+  });
+
   it('refuses an earlier file before reading the same coordinates of the current file', async () => {
     const transcript = new MemoryTranscript([claudeUserImage(1, [pngBase64()])]);
     const handle = transcript.handle(0);
