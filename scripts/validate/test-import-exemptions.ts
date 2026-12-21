@@ -6,6 +6,7 @@ import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
 import { identityJourneyExemption } from './identity-journey-exemption.ts';
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
 import { mcpCodexRealExemption } from './mcp-codex-real-exemption.ts';
+import { mergeGrantStoresExemption } from './merge-grant-stores-exemption.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
 import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
 import { tailFenceExemption } from './tail-fence-exemption.ts';
@@ -39,6 +40,35 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  // One source-path regression needs the daemon's real redaction and Vault values to prove checkpoints stay safe.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-ferrets' &&
+    inside(edge) === 'tests/unit/tail/source-paths.test.ts' &&
+    [
+      ['@ferretry/core-vault', 'daemon/lib/secrets/read-scope.ts'],
+      ['@ferretry/kernel', 'host/hosted/lib/mask-handler.ts'],
+    ].some(
+      ([name, file]) =>
+        toPkg.name === name && resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file!),
+    ),
+  // The one-gap regression needs the shipped Codex cursor decoder together with Ferrets' real tail runtime.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-ferrets' &&
+    inside(edge) === 'tests/unit/tail/data-unreadable-gap.test.ts' &&
+    toPkg.name === '@ferretry/plugin-codex' &&
+    resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tail/lib/translator.ts'),
+  // FT-13 R1: this adapter proof needs the real state port's per-member damage policy; the testing port cannot report subsystem damage.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-mailbox' &&
+    inside(edge) === 'tests/integration/adapters/attempt-damage.test.ts' &&
+    toPkg.name === '@ferretry/kernel' &&
+    ['host/state/memory-fs.ts', 'host/state/state-port.ts'].some(
+      file => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file),
+    ),
+
   // Codex's pinned send SIT composes the real Mailbox executor, mutation lane and harness facade. Only these
   // three exact imports can show whether a protocol send waits on the exclusive lane it already holds.
   ({ edge, from, to, toPkg }) =>
@@ -207,6 +237,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => wardenMoveApprovalExemption(edge), // One real Asks/Warden approval-race integration test
   ({ edge }) => wardenBootRecoveryExemption(edge), // Warden's boot handoff proof drives core's real boot job
   ({ edge }) => streamingRealRedactionExemption(edge), // Live replies' real-redaction test
+  ({ edge }) => mergeGrantStoresExemption(edge), // The merge grant over the real Board, Asks and Loops stores (D18)
 ];
 
 /** Whether a narrow exemption lets this edge through. `to` and `toPkg` are the edge's target, known by the caller. */

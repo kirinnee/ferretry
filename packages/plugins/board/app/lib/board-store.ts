@@ -43,9 +43,11 @@ import {
   type TaskResponse,
   type TaskStartResponse,
   type TaskView,
+  type WorkSpecResponse,
+  type WorkSpecState,
   boardErr,
   boardOk,
-  WORK_LANES,
+  lanesOfProject,
   type LaneSet,
   type LaneSetActionRequestInput,
   type LaneSetChangeResponse,
@@ -501,9 +503,7 @@ export class DaemonBoardStore {
     for (const [project, laneSet] of laneSets) {
       if (query.project !== null && project !== query.project) continue;
       // The lane set's own lanes, then the nine Work lanes a Work task is stored under (the lane set names none of them).
-      const own = laneSet?.lanes ?? [];
-      const lanes = [...own, ...WORK_LANES.filter(work => own.every(lane => lane.id !== work.id))];
-      for (const lane of lanes) {
+      for (const lane of lanesOfProject(laneSet)) {
         // The state filter always applies: a phone chip names a lane, and a closed board still reads no open lane.
         if (!showsCategory(query.state, lane.category)) continue;
         if (query.laneIds !== null && !query.laneIds.some(named => laneNamed(named, lane.id, laneSet, query.state)))
@@ -1139,6 +1139,20 @@ export class DaemonBoardStore {
       }
     }
     return boardOk(answer.value.card);
+  }
+
+  /** Where a Work task's spec yes stands now, read from the machine that owns it (`null` when it cannot say). */
+  specState(machine: DaemonConnection, id: TaskId): Promise<WorkSpecState | null> {
+    return this.#port.specState(machine, id);
+  }
+
+  /** The owner's yes to a task's spec; the task itself moves when the feed says so. */
+  approveSpec(
+    machine: DaemonConnection,
+    id: TaskId,
+    version?: number,
+  ): Promise<BoardResult<WorkSpecResponse, BoardWriteError>> {
+    return this.#port.approveSpec(machine, id, version);
   }
 
   /** Starts a new ferret on the task on the machine that holds it; the task itself moves when the feed says so. */

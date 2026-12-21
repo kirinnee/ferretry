@@ -48,7 +48,8 @@ export class NeedApply {
       Object.keys(this.deps.installs.all().get(about.project)?.tools[about.tool]?.installs ?? {}).length > 0;
     if (about.rev !== undefined && !installed)
       return { refused: `${about.tool} is no longer installed in that project, so nothing can be updated` };
-    const found = await this.deps.packages.read(about.tool);
+    const current = this.deps.installs.all().get(about.project)?.tools[about.tool];
+    const found = await this.deps.packages.read(about.tool, current?.packageRevision);
     if (found === undefined)
       return { refused: `${about.tool} is no longer a tool on this machine, so nothing can be installed` };
     const approval = await this.deps.asked(answer.raiseKey ?? '');
@@ -59,7 +60,8 @@ export class NeedApply {
       const entry = this.deps.installs.all().get(about.project)?.tools[about.tool];
       if (
         approval.packageHash !==
-          installApproval(found.package, await this.deps.packages.skill(about.tool)).packageHash ||
+          installApproval(found.package, await this.deps.packages.skill(about.tool, current?.packageRevision))
+            .packageHash ||
         entry?.pin !== undefined ||
         entry?.previous !== undefined
       )

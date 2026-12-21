@@ -127,7 +127,7 @@ describe('RegistryItemRow rendering', () => {
     expect(q('[data-row-version]')).toBeNull();
     expect(q('[data-row-from]')).toBeNull();
     await tap('[data-row-more]');
-    expect(menu()).toEqual(['Publish in a registry…']);
+    expect(menu()).toEqual(['Publish in a registry…', 'Share…']);
     await view.unmount();
   });
 
@@ -136,7 +136,7 @@ describe('RegistryItemRow rendering', () => {
     expect(q('[data-row-version]')?.textContent).toBe('v2');
     await tap('[data-row-more]');
     expect(document.querySelector('[role="menu"]')?.getAttribute('aria-label')).toBe('More for /pdf-tools');
-    expect(menu()).toEqual(['Publish in another registry…']);
+    expect(menu()).toEqual(['Publish in another registry…', 'Share…']);
     await view.unmount();
   });
 
@@ -159,14 +159,18 @@ describe('RegistryItemRow rendering', () => {
     await view.unmount();
   });
 
-  it('has no Versions… or Share: they live in Sharing › My registries', async () => {
+  it('offers Share in the menu while versions stay in Sharing › My registries', async () => {
     const { view } = await show({
       ...baseHandlers([ownedRegistry()]),
       'GET /v1/health': () =>
         healthOf('1.0.0', ['registries.items.1', 'registries.versions.1', 'registries.versions.2']),
     });
     await tap('[data-row-more]');
-    expect(menu().join(' ')).not.toMatch(/Versions|Share/u);
+    expect(menu().join(' ')).not.toMatch(/Versions/u);
+    expect(menu()).toContain('Share…');
+    await click(byText(document, '[role="menuitem"]', 'Share…'));
+    expect(q('[data-share-send-copy]')).not.toBeNull();
+    expect(q('[data-share-invite-registry]')).not.toBeNull();
     await view.unmount();
   });
 
@@ -241,6 +245,27 @@ describe('RegistryItemRow Uninstall', () => {
     ...extra,
   });
 
+  it('shows the removal warning returned by the installer', async () => {
+    const note = 'The server was removed. Runtimes is off, so a profile may still name it.';
+    const install = installRecord('mcp', 'example');
+    const { view } = await show(
+      {
+        ...baseHandlers([], [install]),
+        [`DELETE /v1/registry-installs/${install.target.scope}/${INSTALL_ID}`]: () => ({
+          installId: INSTALL_ID,
+          provenance: install.provenance,
+          destination: install.destination,
+          notes: [note],
+        }),
+      },
+      { kind: 'mcp', itemName: 'example', label: 'example' },
+    );
+    await pickMenu('Uninstall');
+    await tap('[data-registry-remove-yes]');
+    expect(document.body.textContent).toContain(note);
+    await view.unmount();
+  });
+
   it('asks first, can keep it, and uninstalls it then reads the lists again', async () => {
     let installs = [installRecord('skill', 'pdf-tools')];
     const { fake, view } = await show({
@@ -264,7 +289,7 @@ describe('RegistryItemRow Uninstall', () => {
     expect(q('[data-registry-remove-confirm]')).toBeNull();
     expect(q('[data-row-from]')).toBeNull();
     await tap('[data-row-more]');
-    expect(menu()).toEqual(['Publish in a registry…']);
+    expect(menu()).toEqual(['Publish in a registry…', 'Share…']);
     await view.unmount();
   });
 
@@ -332,7 +357,7 @@ describe('RegistryItemRow without a readable registry list', () => {
       },
     });
     await tap('[data-row-more]');
-    expect(menu()).toEqual(['Publish in a registry…']);
+    expect(menu()).toEqual(['Publish in a registry…', 'Share…']);
     await view.unmount();
   });
 

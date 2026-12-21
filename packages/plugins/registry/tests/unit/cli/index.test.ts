@@ -56,6 +56,18 @@ describe('fy registry / fy member', () => {
     expect(sent).toEqual([]);
   });
 
+  test('fy item ls sends the search it was given, and a missing id answers 2 with its usage', async () => {
+    const { run, sent, out, err } = harness({ 'GET /v1/registry-find': { items: [], lists: [], indexing: false } });
+    expect(await run('item ls', [], { type: 'mcp', search: 'pdf', downloaded: true })).toBe(0);
+    expect(sent).toEqual([
+      { route: 'GET /v1/registry-find', init: { query: { q: 'pdf', kind: 'mcp', installed: 'true' } } },
+    ]);
+    expect(out.join('')).toContain('Nothing found.');
+    expect(await run('item show')).toBe(2);
+    expect(err[0]).toContain('usage: fy item show <id> [--json]');
+    expect(await run('item get')).toBe(2);
+  });
+
   test('ls asks for the source check and prints the list', async () => {
     const { run, sent, out } = harness({ 'GET /v1/registries': registryList() });
     expect(await run('registry ls')).toBe(0);

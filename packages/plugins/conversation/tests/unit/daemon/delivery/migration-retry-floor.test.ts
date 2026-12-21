@@ -1,3 +1,4 @@
+import { fixedClock } from '@ferretry/kernel/testing';
 import { describe, expect, test } from 'bun:test';
 import { SendLineSchema } from '@ferretry/core-mailbox/contract';
 import { SENDS_STATE } from '../../../../contract/index.ts';
@@ -134,6 +135,7 @@ async function world(claimKey: string, shape: Shape = {}) {
   const retyped: string[] = [];
   const tracker = new SendTracker(
     {
+      after: fixedClock().after,
       ledger,
       evidence: { read: async () => ({ readable: true, inputs }) },
       terminal: {

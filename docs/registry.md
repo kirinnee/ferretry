@@ -65,6 +65,82 @@ The wire contract is `packages/plugins/registry/contract/wire/shared-registry.ts
 checking are `packages/core/kernel/host/session/wire/registry-signature.ts`, beside the identity they use (the app and the
 relay worker carry their own copies under `packages/plugins/registry/app/lib/` and `packages/plugins/registry/worker/src/lib/`). Published items use `SharedRegistry*` in code.
 
+## Find (RG-1a / RG-1b / RG-7)
+
+One search over many lists, one page at a time: `GET /v1/registry-find` (`q`, `kind`, `list`, `installed=true`,
+`limit` 50 by default and 200 at most, `cursor`). The shapes are `contract/find.ts`. Rows are ranked exact name,
+then starts-with, then text matches, with what is downloaded first. The answer names every list with its state:
+`ready`, `late` (the read is old or still running) or `failed`.
+
+`GET /v1/registry-find/:id` answers one row and where it opens: the `shared-item` sheet (publisher, registry, item,
+version) or the `public-item` one (list and the list's own key, an opaque name and never an address). A row the index
+no longer has is 404, and so is one of yours for a caller who may not read them.
+
+- **A search reads the index and nothing else.** The index is one SQLite cache (`find-index.sqlite`) on its own
+  worker. A list is read in the background, each on its own, under limits of time, pages and rows, and replaces its
+  old rows only once the whole read arrived. A file that cannot be opened or fails SQLite's check is removed and built
+  again, never read.
+- **Lists.** Each registry this machine publishes is a list of yours; each registry you downloaded from is a list of
+  what you downloaded from it; a public list is its own plugin on the `registry.find-sources` hook, and its rows go
+  when that plugin is off. Lists are read at boot and hourly; yours are read again after a change.
+- **A list's text is outside text**: cut to a bound, with control, invisible and text-direction characters taken out,
+  and shown as text.
+- **Guard.** It is a read under `fleet.use`. Your own registries are in the answer only for a caller who may also read
+  them (`sharing.use`).
+
+**The Find screen** (`app/features/find/`) adds four rules on top of the index:
+
+- **The address is the filter.** The search (`q`), `kind`, `list` and `downloaded=true` ride in the address through the
+  shell's router, and nothing else does; an unknown value is ignored. Typing replaces the entry it is on, picking a
+  filter adds one, so Back undoes the pick, and a refresh or a shared link lands on the same search.
+- **Registries this browser joined are found too.** The browser reads each one over its own membership (as Add skills
+  does), all at once, each bounded in time (8 s), rows and bytes. It searches and filters them with the index's rules (exact
+  name, then starts-with, then text) and shows an item the machine also has once (the row id is the index's own:
+  `fit_` and the first 22 characters of the SHA-256 of the registry id, a NUL byte and the item id). A slow or unreachable one
+  is named in the quiet line and never holds the page. Nothing is stored (offline copies are RG-9), and nothing read over
+  a membership is sent to the machine: a `list` chosen that only this browser has joined is not put in a request.
+- **An item of this machine's own registry opens through the owner's way in**: the machine's signed export of that one
+  item, checked as any file is, in the same review sheet with every gate. A public list's item has no review until
+  RG-5: its row, `fy item show` and `fy item get` say the same sentence, and `get` exits 1.
+- **Still reading is said beside the rows.** While the index, or any list, is read for the first time, a line says so
+  and the count reads "found so far". A refused read drops the list names it held and a list that is no longer allowed.
+
+### The MCP Registry list (RG-4)
+
+The official MCP Registry is the first public list: its own small plugin (`packages/plugins/registry-mcp`) on the
+`registry.find-sources` hook, list id `mcp-registry`, shown as "MCP Registry · not signed by a person".
+
+- **One fixed address**: `https://registry.modelcontextprotocol.io/v0.1/servers`, declared as the plugin's only network
+  host. Every request asks for `version=latest` (the newest version of each server, one row per server), 100 at a time.
+- **Off until added.** Settings › Registries › Add › MCP Registry calls `PUT /v1/registry-mcp/added` `{ "added": true }`
+  (`GET /v1/registry-mcp` says where it stands). The switch is the plugin's own file, `state/registry-mcp/switch.json`
+  (absent or damaged reads as off). The route is a **person's** (a ferret cannot) on `sharing.use`, the same grant, passkey
+  step-up and `registry.changed` audit line as making any other registry. Off, the list is not in Find and nothing is asked.
+- **Read in the background, gently.** Find reads it at boot and hourly, never during a search. A first read is the whole
+  list, a pause of 100 ms between pages. After that it asks only for what changed since the last read began
+  (`updated_since`, minus five minutes of overlap), merges it into the kept rows (a server the registry marks deleted or
+  deprecated leaves) and hands Find the whole set. No new ask comes sooner than 55 minutes after the last; a `429`/`503`
+  or a `Retry-After` is waited out; a read that cannot reach it waits five minutes. The whole list is read again once
+  a week, as a check on what incremental reads cannot see.
+- **The kept rows are a cache**, in parts (`state/registry-mcp/cache/<part>.json`, at most 1,000 rows each, at most 150,000
+  rows) with a small head file (`cache-head.json`) written LAST that names them: a set of parts with no head is never
+  read and is removed by the next save, and only the parts that changed are written. Each part is encoded, written, read
+  and handed to Find on its own with the thread given back between two, so no step holds the daemon for long. A page of
+  more than 100 servers is refused before any entry of it is looked at. Delete the cache any time: the list is read in
+  full again. A damaged part or head reads as no cache.
+- **A read belongs to one activation of the list.** Taking the list away aborts its reads and deletes the cache; adding
+  it again starts a new activation. A read of an older one can neither save nor hand Find a page (checked right before
+  each write and each page), and its end is never shown as the list failing.
+- **Late or failed, in words.** A read that does not work leaves the older rows and Find calls the list `failed` (an
+  answer that is not the registry's list, a refusal, no connection); one not read for three hours is `late`.
+- **Never signed.** Every row is `signed: false`. A row says `mcp` because the list is of MCP servers, and carries no
+  `screens` flag, because the list says nothing about screens.
+
+**Declared gaps.** The first read of the whole list is about 99,000 rows over roughly a thousand requests. The MCP Registry list's rows open
+a `public-item` sheet (list and key) whose install is RG-5. Registries joined with a code live on
+the phone, which merges them itself. A search for a rare word reads every row: about 75 ms at 150,000 items on a test
+server, over the design's 50 ms target.
+
 ## The one rule
 
 **Installing an item is a trust step.** A skill is instructions a ferret follows, scripts included, and
@@ -1379,10 +1455,13 @@ ACTIVE in this session … the add button is too overloaded").
     3c-4)](#the-app-registries-3c-4)), or **Publish in a registry…**, which opens the Add to registry sheet. Once a registry
     here holds the item, **Publish in another registry…** too. Only for items this machine could share, never for what
     someone else's registry installed;
+  - **Share…**, for this machine's own items: **Send a copy** makes a download link; where a registry holds it,
+    **Invite** opens that registry's existing invitation. Neither choice gives access until the owner confirms it;
   - **Uninstall**, for registry installs only, with the same confirm ("Uninstall ‹item› from ‹place›?"). With several
     installs there is one per registry, "Uninstall (from ‹registry›)". The daemon removes exactly the files the install
     recorded and refuses one changed since, so a skill somebody wrote by hand never gets the item.
-- **Sharing a registry with people and its versions live in Sharing › My registries**, not on the row.
+- **Registry versions live in Sharing › My registries**. The row's Share choice can also open an invitation to a
+  registry that holds it; an invitation grants every item in that registry, which the choice says before opening it.
 - **Show details** (MCP) opens a few plain lines under the row from the inventory the list already read: what it runs
   or its address, where it is declared, its project, the harness, and which runtimes see it with their approval. The
   address has no query and the program no arguments by construction, and hidden characters are marked.
@@ -1543,8 +1622,8 @@ Four things the document follow still leaves, declared:
 
 > **PARTLY BUILT.** The libraries below (3f-1), the store Worker (3f-2) and the daemon's owner side (3f-4 and 3f-5,
 > [The daemon](#the-daemon-3f-4)) exist, and the daemon reports `registries.links.1`. The Worker is bound behind the
-> hosted relay (3f-3, merged at `f59c89df`; its relay deploy succeeded and `LINK_STORE` is bound), and no built-in app or CLI flow
-> exists yet (3f-6 is the installer, 3f-8 the app), though an authorized owner API client can mint a link. Whether the store answers is a separate operator runtime control (the
+> hosted relay (3f-3, merged at `f59c89df`; its relay deploy succeeded and `LINK_STORE` is bound). The app makes and manages
+> download links; `/get` opens and installs them through the ordinary review and transaction. A CLI flow remains separate work. Whether the store answers is a separate operator runtime control (the
 > `available` and `serving` switches, [relay-protocol.md](relay-protocol.md#operator-routes-and-the-kill-switches)),
 > not a release. Where a
 > sentence says "the store", it means the link store of [relay-protocol.md](relay-protocol.md), a Worker of its own
@@ -1672,7 +1751,9 @@ could Copy would read a public link's key.
 relay advertisement names), `{ "url": "https://…" }` (a self-hosted store; links then carry `s=`) or
 `{ "enabled": false }`. The daemon signs only for the **host of the origin it discovered or was configured with**; the
 client uses `redirect: "error"`, `cache: "no-store"` and a 20 s timeout, and reports no store body: a closed refusal
-code, or `unreachable`. Nothing is deployed by this slice; 3f-3 (merged) bound the Worker behind the hosted relay. **On the 5.0 branch the daemon cannot reach any store yet: see the first declared gap, "Link fetches fail closed".**
+code, or `unreachable`. The manifest declares the `link-store` network resolver and the daemon supplies its hosts from
+the configured, discovered and remembered stores; the kernel applies that resolver to every fetch. 3f-3 (merged)
+bound the Worker behind the hosted relay. Runtime availability is reported before the app asks for a preview.
 
 **Mint**, in this order: locate the store → daemon identity → quota (50 live) → `linkSubject` (the item frozen as a
 shared item, **kept only after the upload succeeds**) → digest check against the preview → sign and envelope → seal the
@@ -1740,13 +1821,24 @@ the list sentence says how many are stranded. Turning one off remains the slow r
 route answers `409 version_linked`. `usedBy.linkIds` on the item's versions lists those links. The retire check sees a
 version whose link is still `pending`, so a Mint cannot race a retire either.
 
-**Reported.** The feature `registries.links.1` is reported by the daemon (`NOT_YET_REPORTED` is empty). There is no built-in app
-or CLI flow for links yet (3f-6 is the installer, 3f-8 the app). The Worker is bound behind the hosted relay (`LINK_STORE` in `packages/plugins/connections/worker/wrangler.hosted.json`); the operator `available` and
-`serving` switches are a separate runtime control that can still turn the store off. **The daemon side cannot use it on the 5.0 branch** (declared gap "Link fetches fail closed" below).
+**Reported.** The feature `registries.links.1` is reported by the daemon (`NOT_YET_REPORTED` is empty). The app's Share
+choice on an owned skill or MCP item offers **Send a copy** and, where it belongs to a registry, the existing invitation.
+A registry's Share offers only an invitation: a whole registry cannot be a public download. Send a copy previews every
+file and command, secret names and warnings, the encrypted size and store, then asks who can open it and how long.
+**Opens once** defaults to one day and means the first holder, not a named recipient; **Anyone with the link** has its
+own expiry choices and optional maximum opens. **Never ends** has a separate warning. The carrier keeps the mint's
+fresh `share-link` passkey confirmation. The result holds the address only while open, draws its QR locally, and offers
+Copy plus the system share sheet where supported. A one-time address cannot be recovered after closing.
+
+Sharing › My registries also lists **Your links**: state, kind, version, opens (fetches, not installs), end time and cap.
+Public live addresses are copied only on an explicit press; End now confirms that new opens stop while existing
+copies stay. The list holds no address. Recipients open download links at `/get`; their CLI flow remains unbuilt.
+The Worker is bound behind the hosted relay (`LINK_STORE` in `packages/plugins/connections/worker/wrangler.hosted.json`);
+the operator `available` and `serving` switches are separate runtime controls that can still turn the store off.
 
 **Built in 3f-4 and left to later slices:**
 
-- 3f-6 (the installer), 3f-7 and 3f-8 (the app). (3f-3, the Worker binding, merged at `f59c89df` and its relay deploy succeeded with `LINK_STORE` bound.)
+- App controls for moving or changing existing public links; CLI flows.
 - Preview returns no `matches`, and it needs no summary, so a skill that needs one is `source_refused` at preview.
   `link_kind_unsupported` is unreachable today. A stored link carries the item's name and kind.
 - **A new item whose upload answer never came is never kept**, so its `pending` public link reconciles to `ended`
@@ -1758,12 +1850,6 @@ or CLI flow for links yet (3f-6 is the installer, 3f-8 the app). The Worker is b
 
 ### Declared gaps
 
-- **Link fetches fail closed (5.0 branch).** The registries manifest still carries the link-store network entry as a to-do
-  (`packages/plugins/registry/manifest.ts`: `permissions: { network: [{ resolver: 'link-store' }] }` and the half's
-  `resolvers['link-store']` wait for the kernel's `ResolverEntry`). Until that is built, `kernel.fetch` refuses every
-  link-store host, so **making, refreshing or deleting a download link fails closed** and nothing is sent. This is a
-  declared GAP, stated here so no reader takes the Worker being deployed to mean links work; the fix is not part of the
-  docs change that wrote this line.
 - **A link cannot be recalled from what was already downloaded.** Turning it off stops new fetches; a copy already
   fetched stays with whoever has it.
 - **A malicious store can withhold or replay until `notAfter`.** It cannot read or alter an item (it holds no key and
@@ -1775,6 +1861,45 @@ or CLI flow for links yet (3f-6 is the installer, 3f-8 the app). The Worker is b
 - **A lapsed "never" link's id can be squatted once its tombstone is purged.** After the tombstone window another
   daemon could upload under the same bundle id and the old URL would then reach that daemon's link. It cannot read or
   forge anything (the key and the signature are the publisher's), so this is an availability gap only.
+
+### Opening a download link (R-share-B)
+
+`/get` is a daemon-less page, paired or not. The early arrival script takes its fragment off the address and history
+before the module graph loads, including a Back arrival. The page keeps a seed only in this tab's memory/sessionStorage,
+for at most ten minutes; pairing receives no seed or credential in its address and returns to this tab's pending link.
+The store host and fingerprint in the link appear first. Peek spends nothing and supplies only store-reported kind/end;
+the publisher label appears before opening only when this browser already joined that fingerprint. No unverified item
+name or file is shown. One automatic peek belongs to the arrival, including route remounts.
+
+Opening is a press. The person first chooses a paired machine, and an authenticated readiness read must answer after
+unlocking it. Ready names this caller's configure scopes; no scope leaves the link unused, and the target picker offers only those scopes. A project-only device is warned that the unknown copy may be an MCP setup requiring machine permission. The press checks readiness again **before** the browser fetches, decrypts and verifies the envelope.
+The exact HTTPS store host must be the one disclosed; credentials and referrers are omitted, redirects refused, with a
+20-second deadline and 3 MiB byte cap. The browser verifies the pinned fingerprint, signature, bundle id, envelope
+sequence, signed lease and exact item. Bad bytes produce no held review or install write.
+
+The seed goes when a successful fetch answers. A store refusal (429 or 503) preserves it and names Retry-After; only a 429 says the link is unused, because a 503 can follow a failure just after it was used; an unknown/lost response may be spent. A verified bundle stays only in the tab's operation owner until the chosen daemon accepts it;
+a delivery failure offers **Send it to the machine again**, without another fetch. A lost fetch response may already
+have spent a once-only link. The daemon receives only the signed bundle and pinned fingerprint, verifies independently,
+and returns an opaque opened id. Session storage then holds only that id, its target machine and deadline, never content
+or fetch credentials. In-app navigation cannot cancel delivery or lose its id; reload/tab-close uses the existing leave warning until delivery settles. Reload continues on that same machine using the id, without contacting the store again.
+
+Held copies belong to their caller, are capped at eight per caller, and end at the earlier of ten minutes and the signed
+lease. A daemon restart forgets them: “The review ended. Ask for a new link.” The ordinary TargetPicker, full review,
+secret mapping, Confirm, passkey and install transaction apply. The review names its deadline from the start, permits an
+explicit older-version choice without re-fetching, and says when the signer is new. The signer chose their own name;
+their short fingerprint accompanies it. Provenance is `source: 'link'`, with publisher, signed owner-side `linkId`, item,
+version and digest. It contains no bundle id, key or token, creates no registry membership/pin/revision, and is excluded
+from registry Find facts. A new linked MCP setup uses the existing stored-and-off machine transaction. A same-item update preserves enabled destinations, names who receives the new version before Confirm, and refuses unknown or changed enablement instead of guessing; public downloads use the same rule.
+
+Expired, used and ended all remain the same `410 link_gone` sentence:
+“This link no longer works. It ended or was already used. Ask for a new one.” Offline and newer-format failures stay
+separate. An already fetched copy survives ending the link; its review deadline still applies.
+
+Declared recipient gaps:
+
+- A same-site window opened from this tab copies its saved seed until expiry; a one-time link still opens only once.
+- Sending the same signed copy after the ten-minute hold starts another review within its signed end; no new timer is added for held bytes, which are dropped on the existing open/read cleanup paths.
+- A browser on the previous hosted release can lose the first arrival, leaving the link unused; roll out the release that knows `/get` before handing out links, then press the original link again after updating.
 
 ## Declared gaps
 
@@ -1839,4 +1964,43 @@ What this does **not** protect against, said plainly (more in design §4.8):
 | **0. The contract**: items, manifests, files, canonical JSON, signing and checking, the review, the warnings | **Built.**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | **1. Signed registry files**: make registries, export a file, install it on another machine with the review  | **Built**: the publisher side (`fy registry`, the owner routes, the `sharing` capability), the installer side (`fy registry install`, the install routes, a passkey per install), and the app screens (Add to registry, Sharing › My registries, Install from a file). The next phase is 2 (members, live), once decided.                                                                                                                                                                                                                                                                                                                                                                                |
 | **2. Members, live**: shares and codes, joining, member passkeys, the member route table, revoke             | **2a contract written** ([Members](#members-phase-2), relay-protocol §14 "Member sessions"). **2b-1 built**: shares, members, the owner routes and `fy registry share` / `fy member` ([Built in 2b-1](#built-in-2b-1-shares-and-members-on-the-publisher)). **2b-2 built**: relay `join`/`member` records, the member route table, member passkeys, closing sessions on revoke ([Built in 2b-2](#built-in-2b-2-join-and-member-sessions-on-the-publisher)). **2c built**: the app for owners and members ([Built in 2c](#built-in-2c-the-app-for-members)). **2d built**: the end-to-end test of join, passkey, install, join again and revoke in Chromium (`tests/e2e/registries-members.e2e.test.ts`). |
-| 3–7. The offline library, public registries, revoke clean-up, hosted artifacts, passkey-locked ones          | Designed ([design/catalogs.md](design/catalogs.md) §6), not started. **Download links (3f)**: the daemon side is built ([The daemon](#the-daemon-3f-4)), no Worker deploy or app yet.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| 3–7. The offline library, public registries, revoke clean-up, hosted artifacts, passkey-locked ones          | Designed ([design/catalogs.md](design/catalogs.md) §6), not started. **Download links (3f)**: the daemon side is built ([The daemon](#the-daemon-3f-4)), the Worker is bound behind the hosted relay and the owner app makes and manages links; download opening and installation remain unbuilt.                                                                                                                                                                                                                                                                                                                                                                                                        |
+
+### Find pagination while lists change
+
+Find cursors are issued for one search and visibility scope. Each page checks that
+scope again. Pages read the latest committed lists; they do not freeze a result
+set. If a list replacement moves an item across the page boundary, that item may
+be skipped or appear twice. The Find screen drops repeated item ids. Expired,
+malformed or unissued cursors return `400 invalid_cursor`; start at the first page.
+
+A public list may provide `active()` to follow its configuration. An absent
+method means on; false or a throw means off. Each query hides inactive rows and
+list chips immediately, before disk cleanup. Source membership is checked every
+minute so a list that turns on is read without waiting for the hourly refresh.
+
+## Public download reviews
+
+Registry alone holds the guarded public HTTPS reader. A public list's optional exact-version reader supplies an
+address and a pure parser; Registry downloads at most 2 MiB in 20 seconds, restricted to the compiled-in list
+owner's exact declared hosts on the first address and every redirect, before DNS. A missing or switched-off
+source refuses. **Declared gap: lists from added plugins cannot supply download reviews yet.** Their owner is
+absent from the kernel's compiled-in inventory; this does not grant a plugin-host network capability.
+
+Public downloads enter the ordinary caller-bound, expiring review and install transaction. Applying a live
+review uses its held bytes without downloading again. Removing an install needs no network; a failed update
+read changes nothing. Public origins keep their exact source, immutable revision and digest, with no invented
+publisher. A pasted GitHub branch or tag is resolved once when opened; the review and installation retain that
+full commit even if the name moves later. GitHub skills contain the complete bounded folder, and the review
+names executable files. A branch with a slash needs an address at a commit when its folder cannot be resolved.
+A general HTTPS address must contain one SKILL.md or a supported signed export, never a guessed page.
+A signed export is checked in full and retains its registry provenance; its address is shown as “Fetched from”
+only in the review. A damaged signature never falls back to unsigned content.
+
+Code plugins and trusted-source-only parts cannot enter through a public address, even in a valid signed export;
+use a registry you joined. A public MCP item is one exact ordinary server setup. It is stored switched off, with
+no runtime or profile chosen; a later update preserves where the person already turned it on. Suggestions are
+review text, never silently filled values, and secret placeholders still require the person's explicit mapping.
+
+Declared gap: a container's exact image tag can still be replaced by its owner after review. The review says,
+“The owner of this container can change what this version holds later.” The tag is not an immutable image digest.

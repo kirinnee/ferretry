@@ -381,6 +381,18 @@ describe('a source with its own index', () => {
     expect(asked).not.toHaveProperty('olderOnly');
   });
 
+  test('asks only the store of asks, and says which kind of ask, for a topic or an agenda search', async () => {
+    const tasks = new IndexedSource('cards', 'card');
+    const asks = new IndexedSource('asks', 'ask');
+    const { service } = buildWith([tasks, asks]);
+    await service.search(query('relay', { kind: 'topic' }));
+    expect(tasks.asked).toHaveLength(0);
+    expect(asks.asked[0]).toMatchObject({ q: 'relay' });
+    expect(asks.asked[0]).toHaveProperty('askKind', 'topic');
+    await service.search(query('relay', { kind: 'ask' }));
+    expect(asks.asked[1]).not.toHaveProperty('askKind');
+  });
+
   test('is asked for the same window whatever the page', async () => {
     const tasks = new IndexedSource('cards', 'card');
     const { service } = build([tasks]);
@@ -765,7 +777,7 @@ describe('a source with its own index', () => {
     expect(tasks.asked.every(request => request.olderOnly === undefined)).toBe(true);
   });
 
-  test('resolves a bare topic against the asks store as the caller may read it, and keeps a qualified one whole', async () => {
+  test('resolves a bare topic against the asks store as the caller may read it (a gate only), asks the stores the bare id, and keeps a qualified one whole', async () => {
     const tasks = new IndexedSource('cards', 'card');
     const resolved: unknown[] = [];
     const { service } = buildWith([tasks], {
@@ -775,7 +787,8 @@ describe('a source with its own index', () => {
       },
     });
     await service.search(query('relay', { topic: '^A12' }), { ferret: 'sub' });
-    expect(tasks.asked[0]).toMatchObject({ topic: 'lead/A12' });
+    // The raiser's key is NOT what the stores get: a task may name the topic under another ferret's key.
+    expect(tasks.asked[0]).toMatchObject({ topic: 'A12' });
     expect(resolved).toEqual([['A12', 'sub']]);
     await service.search(query('relay', { topic: 'other/A12' }));
     expect(tasks.asked[1]).toMatchObject({ topic: 'other/A12' });

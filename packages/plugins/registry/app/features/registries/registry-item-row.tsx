@@ -12,6 +12,7 @@
  * - **Publish in ‹default registry›** (one tap, with Undo) and **Publish in another registry…**, or
  *   **Publish in a registry…** when one tap is not offered — only for what this machine could share, never for
  *   what someone else's registry wrote here;
+ * - **Share…** offers a frozen download copy or an existing registry invitation for the owner's own items;
  * - **Uninstall**, only for what a registry install wrote. The daemon removes exactly the files that install
  *   recorded and refuses one changed since, so a skill somebody wrote by hand never gets the item at all.
  * Sharing a registry with people, and its versions, live in Sharing › My registries.
@@ -19,7 +20,7 @@
 
 import type { RegistryInstall, RegistryItemSource } from '../../../contract/wire/index.ts';
 import { revealHidden } from '../../../contract/wire/index.ts';
-import { Eye, MoreHorizontal, PackagePlus, Trash2 } from 'lucide-react';
+import { Eye, MoreHorizontal, PackagePlus, Share2, Trash2 } from 'lucide-react';
 import type { SharedItemPreview } from '../../../contract/wire/index.ts';
 import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { cn } from '@ferretry/app/ui';
@@ -34,6 +35,7 @@ import { FailureLine } from './registry-parts.tsx';
 import type { RegistryRowsHost, RegistryRowsRead } from './registry-row-tools.tsx';
 import { canAdd, ownedMatches, removeLabel, rowChips, sharedItemFor } from './registry-row-model.ts';
 import { listSharedItems, quickAdd, undoQuickAdd } from './registries-api.ts';
+import { ShareChoiceSheet } from './share-choice-sheet.tsx';
 import {
   ADDED_TOAST_MS,
   addedSentence,
@@ -123,6 +125,7 @@ export function RegistryItemRow({
   const moreRef = useRef<HTMLButtonElement | null>(null);
   const [anchor, setAnchor] = useState<MenuAnchor | null>(null);
   const [adding, setAdding] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -218,7 +221,12 @@ export function RegistryItemRow({
     setBusy(true);
     setFailure(null);
     try {
-      await removeRegistryInstall(await createClient(host.connection), install.target.scope, install.installId);
+      const removed = await removeRegistryInstall(
+        await createClient(host.connection),
+        install.target.scope,
+        install.installId,
+      );
+      if (removed.notes?.length) showToast({ sentence: removed.notes.join(' '), lifetimeMs: NOTE_TOAST_MS });
       setRemoving(null);
       read?.reload();
     } catch (error) {
@@ -248,6 +256,13 @@ export function RegistryItemRow({
       label: 'Publish in another registry…',
       icon: publishIcon,
       onSelect: () => void addAnother(),
+    });
+  if (addable)
+    items.push({
+      key: 'share',
+      label: 'Share…',
+      icon: <Share2 size={16} aria-hidden="true" />,
+      onSelect: () => setSharing(true),
     });
   for (const install of installs)
     items.push({
@@ -420,6 +435,18 @@ export function RegistryItemRow({
         />
       )}
       {toast === null ? null : <RegistryAddToast key={toast.key} toast={toast} onDismiss={dismissToast} />}
+      {host === undefined || !sharing ? null : (
+        <ShareChoiceSheet
+          connection={host.connection}
+          createClient={createClient}
+          label={itemName}
+          selection={{ source }}
+          registries={matches.map(match => match.registry)}
+          allRegistries={read?.registries}
+          onClose={() => setSharing(false)}
+          onChanged={() => read?.reload()}
+        />
+      )}
     </div>
   );
 }

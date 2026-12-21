@@ -167,7 +167,14 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     summary => relocations.mark(summary),
   );
   // Device Sync's fleet objects, told of every registry change.
-  const fleetSync = ferretSyncSources({ registry, isArchived: ferret => isArchived(ferret), clock: kernel.clock });
+  const fleetSync = ferretSyncSources({
+    registry,
+    isArchived: ferret => isArchived(ferret),
+    clock: kernel.clock,
+    pinnedAt: () => agentPins.pinnedAt(),
+    linkMark: summary => late.linkMark?.(summary) ?? summary,
+    warn: message => log.warn(message),
+  });
 
   const tokens = new FerretTokenDirectory();
   const relocations = new RelocationFence(kernel.state, () => registry.list());
@@ -581,6 +588,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   // What a feature builds that this composition's ports reach lazily: the turn watch's wake-up, the managed worktrees and
   // the moves. Assigned when the features register, read only when a call is made.
   const late: LateBindings = {};
+  late.tailLook = tails.look;
   const lateOf = <T>(held: T | undefined, feature: string): T => {
     if (held === undefined) throw new Error(`ferrets: the ${feature} feature is not registered`);
     return held;
@@ -1100,7 +1108,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   /** A wake-up for views (the ferret list re-reads): a change the registry does not carry (a pin) says so. */
   const publishChanged = (ferret: string): void => {
     generation += 1;
-    fleetSync.changed(ferret);
+    fleetSync.pinChanged(ferret);
     kernel.events.publish(FerretsChanged, { ferret, generation });
   };
 
@@ -1139,6 +1147,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     displayModelOf,
     ingestEvidenceOf,
     outdated: { sections: outdatedFor, marks: outdatedMarks },
+    linkChanged: ferret => fleetSync.changed(ferret),
     resolveFerret,
     reviveForWrite,
     // Reads its own writes: what the index holds in memory is committed before the database is asked who is due.

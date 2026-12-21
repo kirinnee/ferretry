@@ -11,6 +11,7 @@ subject; the pages it links own their own facts.
 | `&F412` and `^A48` references   | [reference-standard.md](reference-standard.md) |
 | The agenda and its items        | [agenda.md](agenda.md)                         |
 | Who may call the board's routes | [grants.md](grants.md)                         |
+| Joining a shaped intent         | [work-join.md](work-join.md)                   |
 
 The skill every ferret gets for planning and splitting work is [planning-skill.md](planning-skill.md).
 
@@ -1544,7 +1545,7 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
   Done: while the state shows dropped tasks (`dropped`, `all`) a Done chip and "Show more" read every stored lane, and under
   `dropped` the counts (which leave dropped tasks out) add nothing to any lane, and a lane with another page marks Done.
 - A `work` block that does not parse quarantines the task, like any other damaged field. Triage and stage moves write the
-  block ([next section](#triage-and-stage-moves)); the spec arrives in the next Work piece.
+  block ([next section](#triage-and-stage-moves)); the spec is written by [its own three writes](#the-spec-and-its-yes).
 
 ### Triage and stage moves
 
@@ -1659,6 +1660,101 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   or `probe-broken` after `brokenAfter` in a row), and one wake makes the window `passed-with-wakes`, so a transient failure means no
   proof even when the fix held. The lead can still move the task by hand.
 
+### The spec and its yes
+
+Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-service.ts`). Each calls part A's rules
+(`validateSpec`, `whoApproves`, `supersede`, `approvalInputOf`) and copies none, and each goes through the board's one task write.
+
+| Write                       | CLI                                              | Route                                       |
+| --------------------------- | ------------------------------------------------ | ------------------------------------------- |
+| write a spec (new version)  | `fy task spec <id> --file spec.md`               | `PUT /v1/board/tasks/:taskId/spec`          |
+| print a template            | `fy task spec --template <kind>`                 | none (read from the contract)               |
+| say yes                     | `fy task approve <id> [--version n]`             | `POST /v1/board/tasks/:taskId/spec/approve` |
+| change of mind              | `fy task supersede <id> --words … [--file f.md]` | `POST /v1/board/tasks/:taskId/supersede`    |
+| where the yes stands (read) | none (a screen's read)                           | `GET /v1/board/tasks/:taskId/spec`          |
+
+- **Where the yes stands is read, never guessed.** `GET /v1/board/tasks/:taskId/spec` answers `{version, stage, state, approver, canApprove, reasons}` from the stored task and the same rules `approve` reads (`state` is `none` when no yes is awaited: no spec, or the task is past `spec` or parked), so a label and a button cannot disagree with the click; the detail draws both from it and uses the history only for the version list.
+- **A spec is written while the task stands at `spec`**, whole, and every write is the next version. It is refused naming each
+  section the triage depth asks for that is missing (`validateSpec`). The text that stands lives in `work_specs`, and EVERY version is
+  also kept, once and never replaced, in `work_spec_versions` (written with the task, so a change of mind loses nothing; a spec stored
+  BEFORE that table existed is kept by its first rewrite or removal, in the same transaction, as the version it replaced); the history
+  keeps a `spec-written` event (version, size, who the model says approves), a `spec-approved` event and a `superseded` event.
+- **Who approves is decided by whose idea it was** (`whoApproves`), from an input the daemon DERIVES from the stored task, its
+  topic and the spec text (`approvalInputOf`). The caller claims none of it, and a fact that cannot be read is read in the direction
+  that ASKS the owner: a step is `no undo` unless its own lines say how to undo it, and an undo
+  clause that says nothing (`Undo: TBD`, n/a, unknown, "?" or empty) is no undo (an act spec whose `Steps` is a paragraph is one step with
+  no undo); a `Decisions` row or paragraph with no mark, or a `(new)` mark anywhere in it, is `new` (an explicit `(new)` wins before any
+  "none" sentinel, and a sentinel such as "None" or "No decisions" is the WHOLE sentence: "None of the templates cover it" is a decision); a
+  `Bound` that reads "none" in a list, a labelled line or a paragraph is no bound, and so is one that is no real limit ("until we know",
+  "as needed", "open-ended"): a bound is a time, a count, a cost or a named stopping event. Any task a person asked for (`askedBy: person`, or what its ask names
+  when it has not been stamped; a child of his included) is an `owner` idea: his yes, on his agenda. A ferret's task is the agent's:
+  no yes when its topic says `own`, his yes when it says `ask` (the default until he answers). A spec that names a suggestion he
+  pinned on the topic is a `mix`: the intent comes to him first. A find-out inside its stated bound runs on; with no bound the lead is
+  asked. A crossed bound (a discovery that ended at its bound, or a replacement that moved the `Bound` of an approved spec: recorded as
+  `spec.boundCrossed`), a step with no undo, a hard-to-undo risk tag and a `new` decision are always his. The mitigation an emergency's
+  triage made (`work.origin.kind: mitigation`) runs on whatever the idea and the topic say, and only what is hard to undo (a step with no
+  undo, a data, money or hard-to-undo tag), a new decision or a crossed bound comes to him. A plan has no yes of its own.
+- **The owner's yes is an AGENDA on the task's topic** (Asks' E7a objects): one agenda per spec version, linked to the task
+  (`links.tasks`), raised under `board.spec:<task>:v<n>` (Approve, Change, Not now; the intent and the reasons in it), and the task holds an
+  open `decision` block (`worldBlocks`, freed by the yes, a "not now" or a newer version) written with the spec from the same versioned record.
+  **A task not started from a topic of its own is put on its project's ONE standing approvals topic** (Asks `standingTopic`, key
+  `board.approvals:<project id>`, made on first need and reused, never one per task; the top task holds it in `work.topic`), so a task made
+  the normal way reaches the owner's inbox. DECLARED GAP: the topic of the request or agenda a task came from is not carried yet, because
+  Asks cannot link an ask or agenda to a task on this daemon (`AsksThreads.link` refuses); a build with no topics, or a topic that cannot
+  be made, leaves a note and `fy task approve` as the owner says the yes. Raising is once per
+  key, so a retry, a replay and a second task never make a second question. **The owner's answer is applied from the COMMITTED answer**
+  (the answers feed after Asks recorded it, never inside the `apply` hook, which only checks whose answer it is and that the
+  option is one offered): each effect is one task write stamped with the answer id (`approve`, `change`, `park`) and a replay returns the
+  first write's answer before the task is read, so Approve says the yes once and moves the task to `work` (to `plans` when the spec has a
+  `Plans` section), Change writes ONE note, Not now parks it once; an answer to a version that has been replaced is `gone` and writes
+  nothing. A newer version closes the older version's agenda. `fy task approve` does the same as the owner and closes the agenda.
+  A lead approves only what the model gives the lead; a helper never approves.
+- **Once per topic**, when work first starts on it (a spec is written for its first task, or the task reaches `work` by any move,
+  discovery's and the automatic route included, whether or not that spec needs a yes), ONE agenda (`board.autonomy:<topic id>`) with
+  words that name no task, so a second task on the same unanswered topic finds the same agenda: "keep going on its own" (`own`) or "ask me every time" (`ask`).
+  The committed answer is the proof Asks needs to write the word on the topic (`autonomy`); it is read back through `topicFields`.
+- **A PR speaks for the spec that stands.** ONE module (`contract/pr-selection.ts`) chooses a task's PRs: `livePrs` (a PR linked
+  under the version that stands, a link made before versions were kept reading as version 1) feeds every live decision (the dependency
+  facts built, merged, released and `shippedIn`, the watcher's build-by-merge and its nudges and lane moves, the merge gate, the shipping
+  unit, the stack, the sub-task close, the task on the board, the app's live-update filter and the loops round's pass message);
+  `prHistory` is every link, for the record only (polling, dedupe across tasks, storage, the detail page's list). `matchesPrState`
+  is the one PR-state filter the daemon's query and the app's live update both ask, over `livePrs`. A unit test fails when a board
+  daemon, app, cli or contract file reads the raw `links.prs`. An older version's PR stays on the task as history and is read nowhere as
+  current evidence.
+- **One PR identity.** `prIdentity` / `samePr` (`contract/pr-selection.ts`) key a PR by host, owner and repository without case plus its number;
+  the link action, the watcher, the cache, the merge gate and the shipping unit all use it (`/o/r/pull/7` and `/O/R/pull/7` are one PR).
+- **A revised spec keeps its branch's open PR (re-association).** Linking a PR that is in the history under an older version (the board
+  action, or the watcher finding it on the task's kept branch) adds a NEW row under the version that stands, beside the old one
+  (`links.prs` allows one row per PR per spec version). Only an OPEN (or not yet polled) PR of the SAME kept branch moves (the PR's
+  `headRefName`, when GitHub has said it, must be the task's branch); a merged or closed one, another branch's, and a task with no
+  branch are refused with the reason, and the watcher only takes up a PR no other task holds. Nothing is carried over: the new row starts with no checks,
+  no merge and no poll, stamped `reassociatedAt`; a merge timestamped at or before that stamp is the older version's, so the row is dropped
+  with a note and never builds the revised spec, and a green counts only as read after the link for the head. GitHub's fresh word beats
+  the cached row (a closed PR that was reopened on the kept branch is taken up), and a merged one never is. A poll refreshes both rows
+  but only the live row nudges or moves the task. Project placement (the refile of an Unfiled task) reads the live PRs too.
+- **The yes is the gate out of spec**: a stage move to `plans` or `work` is refused (`blocked-by`) until the spec holds a yes. A
+  spec that needs none is approved inside its own write and the task moves on at once, with a note that says which rule let it.
+  A change of mind whose replacement needs none is approved inside its own write too, never left at spec for nobody.
+- **Supersede** needs an approved spec (a spec nobody approved is just edited). The task returns to `spec` with the next version
+  and no approval; the planner (`supersede`) lists the tasks with a ferret running (stopped at the end of the round: through E6's
+  pause when it exists, else the note names them) and the unfinished children for the lead to keep, move or drop. A wait that the
+  approval had freed opens again, and a loop that would make is refused. **The old version's build and proof are history**: what it had
+  built or proven moves to `milestones.earlier` (by version), the live proof ends, and every PR is linked under the version that stood
+  when it was (`links.prs[].specVersion`; none reads as version 1), so only a PR of the version that stands can build it. The branch and
+  the old PRs stay. Rulings made under the old version are void: the loops plugin reads the spec version (a declared gap until the
+  round runner reads it).
+- **Approve in place.** `approveSpec` and `specApprovalRefusal` (`app/lib/board-client.ts`) are the one call and its refusal
+  sentences, so a button on the topic page's Decisions row is one line over them. The button itself is a declared gap: it is wired
+  once E16 (#3775, the topic page) lands.
+- **Declared gaps.** The Approve-in-place button waits for E16; a spec yes that
+  waits only because the topic had no word is not re-read when the owner later answers `own` (the next write is).
+
+**The topic's word is also the merge grant (D18).** A topic that runs on its own lets the lead holding a task there merge its
+pull request. The judge's pass on that head is needed for every ferret merge, grant or not, so a task that never ran rounds is
+merged by the owner. Git accounts reads the topic's word from here
+(the merge gate and the task's effective topic) and stores nothing: [secrets.md](secrets.md), "A ferret merges only with
+consent".
+
 ## Block kinds (Work wiring E4)
 
 A block is `{ kind, on, freedBy, since }`. The **kind** is an open set (any lowercase word with dashes, so `legal-review`
@@ -1706,6 +1802,45 @@ its Work facts, any other from the category of its lane). A task with an open bl
 - **CLI.** `fy task block <id> <why…> --kind <k> [--on <task>] [--freed-by <event>] [--nudge <iso>]` (with `--on` it is the same
   as `fy task depend <id> <task> --until <k>`; without it, a block on the world), `fy task unblock <id> --kind <k> [--on <task>]`.
   One open block of a kind per task on the world. With no `--kind` the old external wait is untouched.
+
+## Topics on the board (Work wiring E7b)
+
+A **topic** is E7a's object in Asks (an ask of kind `topic`; its id is the topic id). The board owns only the tasks that hang on it:
+the TOP tasks whose `work.topic` names it, and every task below them (a child reads its top task's topic). Nothing about a
+topic is stored on the board beyond that field: the tree, the to-do list, the counts and the ranking are all drawn from the tasks
+on every read, so they cannot drift from them.
+
+- **`GET /v1/board/topics/:ask`** (`fy topic tasks <topic>`): the topic's top tasks, every task of the tree with its lane, stage,
+  who holds it and what it waits on, the tasks per lane, the open and closed counts, and the **live to-do list**: the open tasks
+  (title, stage, who, what each waits on), drawn from the tasks and never stored or hand-written. A task that closes leaves the list
+  in the next read. The topic page and every agent draw the same list. A topic of more than 400 tasks is cut and says so
+  (`truncated`).
+- **One thread, one task; one topic, many.** `fy task new --thread <ask>` still carries ONE task for an ordinary thread. A topic is
+  never "already linked", and links nothing: a task belongs to a topic by its own `work.topic`, which a new task gets only once it
+  is a Work task, so `--thread <topic>` is refused BEFORE the task is made (it would be made and then fail to link, every time).
+  The rule lives in `daemon/lib/work/threads.ts`.
+- **Split on a gated suggestion.** A ferret that judges a topic too complex SUGGESTS a split and never moves anything itself:
+  `fy topic split` names the topic, the top tasks that would move, `--title` (the new topic) and `--why`. It raises ONE agenda on
+  the topic, titled "Split (the topic) into (the new title)?", with the tasks that would move, the options Split and Not now, and a
+  recommendation. The same suggestion open twice is asked once.
+  Only the owner's yes lets the tasks move: `POST /v1/board/topics/:ask/move` (`fy topic move` with `--to` and, for a ferret,
+  `--agenda`) moves the named TOP tasks onto the topic `to`, and their children follow. **The new topic is made first, by the
+  caller** (`fy topic new`, E7a's whole write); the route does not write into Asks. It refuses unless the caller is the owner, or the
+  lead of both topics with an agenda that (a) was asked on this topic, (b) is titled exactly as the split's words say
+  (`splitAgendaTitle`, so it asked about THIS split), (c) the OWNER answered `split`, (d) showed these tasks, and (e) was not
+  written after that answer: the reply names the version it was given at, and the agenda must still be at the version the answer made
+  (one more when retention archived it). Asks closes the same hole at its source: an answered agenda's title, premise, context and
+  links change only by a write that ADDS the next round, which reopens it, so a yes is always to the words the owner saw. A split makes a
+  topic for the tasks it moves: a target that holds a task the request does not name is refused. A repeat of a half-done split
+  moves the rest and nothing twice (`already`). Dependencies between topics stay: they link tasks, and a move rewrites only the topic.
+- **Ranked decisions.** `GET /v1/board/work/decisions[?topic=]` (`fy board decisions [--topic <ask>]`): the owner's open decisions
+  (open `decision` or `approval` blocks) ranked by Part B's `rankOwnerDecisions` (the weight of everything each frees, the tasks
+  that wait behind them included), each joined to the open agenda that names its task (`links.tasks`): one agenda gating several
+  tasks is one decision. A block no agenda names stands alone, asked nowhere yet. Computed on every read; with `?topic=` it keeps
+  the decisions that block a task of that topic or are asked on it.
+- **Declared gaps.** A task cannot be made on a topic with `--thread <topic>` until Work triage gives new tasks their `work`
+  block (E2); it is refused up front. The topic is chosen by title, not id: the lead makes the target first and the owner's yes names
+  it by the title the split's words carry. The ranking maps a task to the few facts it reads (finished, priority, blocks); E5's scheduler mapping will share it.
 
 ### Stacked work merges bottom up (Work wiring E23)
 
@@ -1971,7 +2106,25 @@ one place the scheduler starts ferrets, so every start is bounded:
 
 ### Must fix before dispatch defaults on (E6h)
 
-The reviews of rounds 8 and 9 (GPT, at 110d15900f and 1b69c0cadb) found five more edge cases in LIVE dispatch. None blocks while dispatch is OFF (nothing starts, stops or orders, and every other behaviour is the base's), so they are
+**Status: round-one hardening is implemented; the executor is superseded by E6h-v2 (intent reconciler) before dispatch can default on** (dispatch still ships DARK; turning it on stays the owner's held loosening). Where each lives, and what is still declared:
+
+| #   | Fixed by                                                                                                                                                                                                                                                                                                                                 | Declared edge                                                                                                                                                                                    |
+| --- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | Loops marks each unended role of a closed round `open: false` (`board.round-roles`); Board counts every live role toward occupancy and deducts only open-round roles from the run's weight                                                                                                                                               | a round whose `ended_at` is never written reads as open (conservative: it over-reserves nothing)                                                                                                 |
+| 2   | the lead-wait applies only to a genuinely unassigned make or watch task; an ended helper reaches the holder rule                                                                                                                                                                                                                         | none                                                                                                                                                                                             |
+| 3   | `startability` judges the same effective work stages and ended-holder candidates as the plan; a persistent refusal writes one stall and one note, takes no slot, and survives the second plan. Retiring a terminal request advances `startGeneration`, never `starts` or `launches`                                                      | the second plan runs once per tick (the existing replan bound)                                                                                                                                   |
+| 4   | the plan reports `stopping` (a failed task a live ferret still holds); every tick hands them to the dispatcher again, which re-checks holder and lineage                                                                                                                                                                                 | none                                                                                                                                                                                             |
+| 5   | every effect crosses `ActGate` after preparation: it reads the effective switch and one revision-guarded snapshot (open board, roster holdings, W2 eligibility and live roles); assignments carry that revision into the write transaction                                                                                               | any intervening board revision conservatively defers the effect to the next tick, with the reason recorded                                                                                       |
+| 6   | a paired device Gate proves lacks `fleet.configure` is recorded as `owner via limited-device`; the scheduler starts a helper only when the newest move into `work` that is not the scheduler's own was made by the owner, a ferret, the daemon for a ferret or a device with `fleet.configure`; otherwise the task waits with the reason | a move recorded BEFORE this change has no marker and reads as the owner's; an unattributable task waits                                                                                          |
+| 7   | the assignment durably stores `work.delivery` (stable generation key, message, carrier and retry state) before sending. Send, fate and retry use that same key even after `starts` changes or a daemon restart. A missing Mailbox record, including Conversation off, is retried after a minute, doubling, at most four times            | a carrier given up on is released and excluded for this assignment; its helper is stopped only when idle on every other step and role, freeing the slot for a new helper under the ordinary caps |
+| 8   | the scheduler admits continuations through the same readiness and limit rules as starts; `ActGate` rechecks current blocks, stage, holder and unit availability immediately before the assignment and each delivery effect                                                                                                               | a board revision that moves during preparation defers the effect to the next tick                                                                                                                |
+| 9   | starts and continuations use `holderAction` for chosen ends and the replacement cap; the durable helper-launch count is separate from assignment and request generations                                                                                                                                                                 | legacy rows without `launches` use their existing `starts` count until the next assignment                                                                                                       |
+| 10  | the dispatch snapshot reads the open board, holdings and W2 eligibility under one guarded revision and explicitly requires whole reads; units and trains keep answering with quarantine notices                                                                                                                                          | dispatch has no open-board fallback                                                                                                                                                              |
+| 11  | continuity uses W2’s same-project file and dependency membership, including a completed step without a dependency, without widening eligibility. A carrier is a live helper, not the topic lead, and idle across every current stage and live round role; the scheduler reserves it once per pass                                        | an idle helper in two disjoint units takes one step; the other starts a new helper                                                                                                               |
+
+The original findings follow as the record of what each fix answers.
+
+The reviews of rounds 8 and 9 of E6 and of round 1 of W1 (GPT) found these edge cases in LIVE dispatch. None blocks while dispatch is OFF (nothing starts, stops or orders, and every other behaviour is the base's), so they are
 listed here, not fixed in E6; they are the inputs of **E6h** (the hardening that turns the default on, built with the wave starter W1, by the same author). Each has a
 named probe in the review (`reviews/3752-r8-gpt.md`, `reviews/3752-r9-gpt.md`):
 
@@ -1997,11 +2150,49 @@ named probe in the review (`reviews/3752-r8-gpt.md`, `reviews/3752-r9-gpt.md`):
    table with no route. Before the default turns on, decide and enforce how a start is authorized per task (for example: the scheduler starts
    only for a task whose move into `work` was made by the owner, a ferret, or a caller holding `fleet.configure`, as `POST /v1/rounds/:task/start` asks).
 
+7. **The hand-over to a unit's agent does not reach it, and a failed delivery is not retried (W1 r1 1; `reviews/3939-r1-gpt.md`).** The next-step message goes through `boardTell`, whose
+   Conversation adapter redirects a board nudge to the helper's LEAD, so the agent is focused but never told; and a `told` that throws still reports the step as continued and persists the
+   assignee, so no later plan retries. Use an authorized direct-to-helper delivery seam with a durable, idempotent pending delivery (or a reconcile after a failed or held one), and test the
+   production adapter path, the retry, and Conversation being unavailable.
+8. **A continuation bypasses scheduler readiness and the owner's limits (W1 r1 2).** The agent is added to the plan as a holder BEFORE the scheduler judges the step, so a step with an open block,
+   a scope with `maxRunning: 0` or a spent `usdPerDay` is still handed over, and a blocked first step suppresses a genuinely ready one behind it. Choose the unit's front from the scheduler's
+   own ready candidates (dependencies, world blocks, closed, deadline) and let the scheduler admit a named existing holder with the right incremental slot and spend accounting; dispatch only
+   accepted continuations and re-check eligibility at the hand-over.
+9. **A continuation skips E6's chosen-end and replacement-cap rule (W1 r1 3).** A step whose previous holder ended by its own `signal done`, by the owner's stop, or after the replacement cap is
+   handed to the unit's agent instead of going through `holderAction` (hand to the lead, or replace at most 3 times). Apply `holderAction` to the step's current holder and start count first, honour
+   the hand-to-lead path, and continue only when a replacement is allowed.
+10. **The scheduler's unit membership differs from W2's (W1 r1 4).** The planner derives units from the open Work tasks plus roster stand-ins, while W2's read uses the eligible set (`workAt`: plans,
+    work, built, proven and stalled; dropped and archived left out). A proven file-only bridge task joins F2 and F3 into one unit in W2 and in none for the plan, so both are assigned. Read W2's
+    authoritative eligible set on the same guarded snapshot, keep occupancy and unit membership distinct, and test the proven bridge, dropped and archived exclusions and several rows of one live ferret.
+11. **Agent continuity does not survive a real completion, and the agent is not picked from real availability (W1 r1 5).** A find-out or act task completes `work -> done`, which is in no unit, so its
+    live agent is never found and the next step starts a NEW ferret; the rule only matches `built`/`proven` (make milestones). A built make step held by the lead yields a continuation the dispatcher
+    refuses every tick and never falls back from; a `plans`-stage holder is treated as idle; one agent holding built steps of two disjoint units gets BOTH continuations in one pass. Keep the unit
+    agent across completion without changing W2's eligibility, select it from live-helper and idle facts (role and work occupancy), reserve it once per pass, and fall back to a start for a non-helper.
+
 Declared gaps: a task handed back after the crash cap ("failed 4 times") that the lead moves back to `work` WITHOUT assigning a helper is parked again at once (the lead is told once per start count: assign a helper instead); an unheld make or watch task with no taker that can start it (the lead's round plan, E11) is refused in words on every tick
-until E11 lands; a failed task whose ferret could not be stopped is not retried (it still holds its slot, and the next sweep does not list it);
+until E11 lands; a failed task whose ferret could not be stopped keeps its slot and is retried by each tick;
 the live roster read at the start is
 the one the plan counted, so a start the owner makes by hand between the plan and the dispatch can exceed a cap by that one ferret until the
 next plan sees it. Realworld note: this needs a real harness, so there is no SIT; the dispatch is proved against a real store with a fake roster.
+
+### One agent per unit: the wave starter (Work wiring W1)
+
+With dispatch on, every **ready unit** ([work units](#work-units-work-wiring-w2)) gets its agent each tick, up to the project and machine caps (E5': every ferret counts, round roles
+included), and **a unit has ONE agent**: the pure rule is `daemon/lib/work/unit-steps.ts`.
+
+- A **step** is a leaf Work task at `work` (or stalled on its way back to it) that no live ferret holds. A make or watch task nobody holds is no step (see the declared gap below).
+- Of the ready steps of ONE unit only the **first in the unit's build order** runs; the others wait with the stalled code `unit` ("its unit's step &F2 is built first, by the unit's
+  one agent") and take no place. While a live ferret holds a step of the unit at `work`, every ready step of it waits for that one.
+- When the unit's agent has **finished its step and is still alive** (its steps are built or proving, it holds nothing at `work`), the SAME agent takes the next step: the tick hands
+  the task over (the same write, `assigned` event and `starts` + 1 as a start), tells the agent ("the next step of your unit") and focuses it, and **starts no ferret**. The plan
+  holds the step as that agent's, so it adds no place: a unit's next step never waits behind a cap its own agent is already counted in. The agent must be a live helper (Ferrets'
+  lineage) and not the topic's lead; anything else is refused in words and the step stays unstarted.
+- When the agent is gone, the next step starts a new helper like any ready task. `fy board plan` shows the hand-over as "would continue &F3 with <agent>" and the report's `continues`
+  and the dispatch report's `continued` carry it. With dispatch off none of this exists: the plan is the plain reading, so two ready steps of a unit are both assigned.
+
+**Declared gap: the scheduler does not start a make task's rounds or a watch; a default round plan per project would be an owner setting, not designed yet.** Starting rounds needs the
+runtimes of a builder and two reviewers of different makers, the task's folder and a lead; a watch needs the owner's approved spec. None is on the task, so make and watch rounds stay the
+lead's own (`fy round start`) until E11, and such a task waits with the stalled code `lead` and takes no place.
 
 ## Work units (Work wiring W2)
 
@@ -2231,8 +2422,13 @@ Every `fy task` verb takes `--session <id>` (act as that session instead of the 
 | `fy task refile <id> --project`                   | move a task to another project's board; `--lane`, `--reason`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `fy board`                                        | the board; `--project <name\|all>`, `--ferret`, `--mine`, `--private`, `--all`, `--kind`, `--pr`, `--activity`, `--state`, `--closed`, `--query`, `--json`, `--md`                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `fy board lanes propose\|show\|edit`              | read or change a project's lane set; `--project`, `--rename`, `--remove`, `--into`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `fy topic tasks <topic>`                          | a topic's tasks: lanes, counts and the live to-do list ([Topics on the board](#topics-on-the-board-work-wiring-e7b))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `fy topic split <topic> <task>...`                | suggest a split: raises ONE agenda for the owner; `--title`, `--why`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `fy topic move <topic> <task>...`                 | move top tasks to `--to <topic>`: the owner, or the lead with the owner's yes (`--agenda`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `fy board decisions`                              | the owner's open decisions ranked by what they free; `--topic`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `fy board workflow show`                          | each lane in order as a GATE (its options and where each sends the task) or AUTO (what moves a task in); `--project`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `fy board workflow edit --lane <id>`              | make a lane a gate (`--gate "<Label>=<next\|close\|reopen\|lane:<id>>"`, up to 3) or automatic (`--auto <trigger,...>\|none`); version-checked through the lanes edit route, so a sub-ferret is refused as for `lanes edit`                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `fy board history`                                | what happened to tasks across a project, newest first, one line each; `--project`, `--topic`, `--before`, `--limit`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `fy board status`, `fy board on\|off`             | whether the project uses the board; switching it is the owner's ([The board is opt-in](#the-board-is-opt-in)); `--project`, `--json`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `fy board import`                                 | import the old task files ([board-import.md](board-import.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `fy project add <path>` / `ls`                    | register a folder as a project; list projects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -2240,26 +2436,28 @@ Every `fy task` verb takes `--session <id>` (act as that session instead of the 
 The routes behind them, all needing the `fleet` capability at operator minimum for a caller off this host
 ([grants.md](grants.md)):
 
-| Route                                           | Does                                                                          |
-| ----------------------------------------------- | ----------------------------------------------------------------------------- |
-| `GET /v1/board`                                 | the board view; `visibility=public\|private\|all` (default `all`)             |
-| `GET /v1/board/find`                            | one page of tasks (a lane, a parent, ferrets), or `since=N`: what changed     |
-| `GET /v1/board/counts`                          | the header's counts and each lane's count                                     |
-| `GET /v1/board/tasks/:taskId/history`           | a task's history behind its window, newest first                              |
-| `GET /v1/board/ids`                             | every task id on the machine, ids only: what `&F12` is proved against         |
-| `GET /v1/board/merge-gate?pr=`                  | whether a PR may merge as far as the queue goes, from one read of the board   |
-| `POST /v1/board/tasks`                          | create a task                                                                 |
-| `GET /v1/board/tasks?legacyRef=`                | find the task an imported task became                                         |
-| `GET, POST /v1/board/tasks/:taskId`             | read a task, or apply one action to it                                        |
-| `POST /v1/board/tasks/:taskId/start`            | the owner's start of a NEW ferret on the task (or the live one that holds it) |
-| `POST /v1/board/skip`                           | record `fy task skip`                                                         |
-| `POST /v1/board/import`                         | run the import                                                                |
-| `GET /v1/board/projects`                        | list projects                                                                 |
-| `GET, POST /v1/board/projects/:projectId/lanes` | read, propose or edit a lane set                                              |
-| `GET, PUT /v1/board/projects/:projectId/switch` | read whether the project uses the board; set it (the owner only)              |
-| `GET /v1/search`                                | find tasks and agenda items by any words ([work-search.md](work-search.md))   |
-| `POST /v1/search/related`                       | the related check before filing                                               |
-| `POST /v1/tidy/plan`                            | the calling ferret's tidy plan: what to drop, close and keep (read-only)      |
+| Route                                           | Does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/board`                                 | the board view; `visibility=public\|private\|all` (default `all`)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `GET /v1/board/find`                            | one page of tasks (a lane, a parent, ferrets), or `since=N`: what changed                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `GET /v1/board/counts`                          | the header's counts and each lane's count                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `GET /v1/board/tasks/:taskId/history`           | a task's history behind its window, newest first                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `GET /v1/board/history`                         | a project's history, newest first; `project`, `topic`, `before`, `limit`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `GET /v1/board/ids`                             | every task id on the machine, ids only: what `&F12` is proved against                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `GET /v1/board/merge-gate?pr=`                  | whether a PR may merge as far as the queue goes, from one read of the board                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `POST /v1/board/tasks`                          | create a task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `GET /v1/board/tasks?legacyRef=`                | find the task an imported task became                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `GET, POST /v1/board/tasks/:taskId`             | read a task, or apply one action to it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `POST /v1/board/tasks/:taskId/start`            | the owner's start of a NEW ferret on the task (or the live one that holds it)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `POST /v1/board/skip`                           | record `fy task skip`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `POST /v1/board/import`                         | run the import                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `GET /v1/board/projects`                        | list projects                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `GET, POST /v1/board/projects/:projectId/lanes` | read, propose or edit a lane set                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `GET /v1/board/projects/:projectId/needs`       | what waits on the owner in a project, as two parts the app adds up: `tasks` (the board's indexed counts of the project's to-test lanes, Work's Proving included; the one task's id; the first lane that holds one) and `asks` (the owner's open asks on the boards of the ferrets at work in the project, by the board's own rule, that no counted task stands for; the one ask), `asks: null` when the caller may not read the owner's asks (a ferret). Asks `fleet.use`; 404 for a project the registry does not know; 503 with a sentence when the count could not be made in full |
+| `GET, PUT /v1/board/projects/:projectId/switch` | read whether the project uses the board; set it (the owner only)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `GET /v1/search`                                | find tasks and agenda items by any words ([work-search.md](work-search.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `POST /v1/search/related`                       | the related check before filing                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `POST /v1/tidy/plan`                            | the calling ferret's tidy plan: what to drop, close and keep (read-only)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 
 A write that fails answers with one of these codes: `invalid`, `not-found`, `forbidden`, `reason-required`,
 `owner-gate`, `blocked-by`, `cycle`, `unknown-lane`, `no-lane-set`, `version-conflict`.

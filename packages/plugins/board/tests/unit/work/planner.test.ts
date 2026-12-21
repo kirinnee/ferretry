@@ -192,6 +192,25 @@ describe('one capacity rule keyed by the active runs (the helper, the builder or
     expect((await r.planner.preview()).plan?.stalled.map(each => each.card)).toEqual(['F2']);
   });
 
+  test('E6h item 1: a reviewer of a CLOSED round still holds its place but does not fill the next round’s reservation: another task never takes the places the next round will launch', async () => {
+    // cap 4: the make task F1 weighs 3 (helper + builder + 1 reviewer); the helper and ONE closed-round reviewer run, nothing of the open round yet
+    const r = rig(
+      [named('F1', { kind: 'make' }, { assignee: 'h-1' }), named('F2', { kind: 'find-out' })],
+      { capacity: { defaultProject: { maxRunning: 4 } } },
+      weighed({ F1: 3 }),
+    );
+    r.set.live.add('h-1');
+    r.set.roles.set('F1', 1);
+    r.set.closed.set('F1', 1);
+    // held: helper + the closed reviewer = 2; reserved for the next round: 3 - 1 (the helper alone) = 2; 4 of 4: F2 waits
+    const closed = await r.planner.preview();
+    expect(closed.plan?.assign).toEqual([]);
+    expect(closed.plan?.stalled.map(each => each.card)).toEqual(['F2']);
+    // the same reviewer in the OPEN round fills the reservation (helper + reviewer held = 2, 1 still to launch = 3 of 4): F2 starts
+    r.set.closed.clear();
+    expect((await r.planner.preview()).plan?.assign).toEqual([{ card: 'F2', to: 'helper' }]);
+  });
+
   test('nothing ready is no question, and no source at all is one ferret each', async () => {
     const seen: string[][] = [];
     await rig([named('F1', { kind: 'find-out' })], {}, weighed({}, seen)).planner.preview();
@@ -1245,4 +1264,203 @@ test('capacity writes still require triage and report its absence', async () => 
   expect(report.stalled).toEqual([]);
   expect(report.refused).toEqual([{ task: 'F2', why: 'it has no triage record to read its moves from' }]);
   expect(stageOf(r, 'F2')).toBe('work');
+});
+
+describe('one agent per unit (W1, E6h): the SCHEDULER admits one step per unit and hands it to the unit’s idle agent', () => {
+  const claim = (id: string, files: string[], work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task => ({
+    ...named(id, { kind: 'find-out', ...work }),
+    files,
+    ...over,
+  });
+  const cap = (running: number) => ({
+    capacity: { defaultProject: { maxRunning: running }, machine: { maxRunning: running } },
+  });
+  const ownerBlock = [
+    { kind: 'owner-action', on: null, freedBy: 'approved', since: NOW, note: 'waiting for the owner' },
+  ] as never;
+  const agentsAllowed = { dispatching: true, mayContinue: async () => true };
+
+  test('N ready disjoint units start N agents up to the cap, the rest wait for a place', async () => {
+    const tasks = [claim('F1', ['a']), claim('F2', ['b']), claim('F3', ['c']), claim('F4', ['d'])];
+    const roomy = await rig(tasks, cap(8), { dispatching: true }).planner.preview();
+    expect(roomy.plan?.assign.map(each => each.card)).toEqual(['F1', 'F2', 'F3', 'F4']);
+    const tight = await rig(tasks, cap(2), { dispatching: true }).planner.preview();
+    expect(tight.plan?.assign.map(each => each.card)).toEqual(['F1', 'F2']);
+    expect(tight.plan?.stalled.map(each => each.card)).toEqual(['F3', 'F4']);
+  });
+
+  test('two ready steps of ONE unit start ONE agent: the second waits for the first, with the unit code', async () => {
+    const report = await rig([claim('F1', ['a']), claim('F2', ['a'])], cap(8), { dispatching: true }).planner.preview();
+    expect(report.plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
+    expect(report.plan?.stalled).toEqual([{ card: 'F2', code: 'unit', why: expect.stringContaining('unit-F1') }]);
+  });
+
+  test('a blocked first step does not hide a ready one behind it: the unit is taken by the step the plan ADMITS (W1 r1 2)', async () => {
+    const report = await rig([claim('F1', ['a'], {}, { worldBlocks: ownerBlock }), claim('F2', ['a'])], cap(8), {
+      dispatching: true,
+    }).planner.preview();
+    expect(report.plan?.assign).toEqual([{ card: 'F2', to: 'helper' }]);
+  });
+
+  test('a unit a live ferret works admits no other step', async () => {
+    const r = rig([claim('F1', ['a'], {}, { assignee: 'h1' }), claim('F2', ['a'])], cap(8), { dispatching: true });
+    r.set.live.add('h1');
+    const report = await r.planner.preview();
+    expect(report.plan?.assign).toEqual([]);
+    expect(report.plan?.stalled).toEqual([{ card: 'F2', code: 'unit', why: expect.stringContaining('unit-F1') }]);
+  });
+
+  test('the unit’s idle agent takes the next step: no new ferret and no new place, even with one place in all', async () => {
+    const r = rig(
+      [claim('F1', ['a'], { stage: 'built' }, { assignee: 'h1' }), claim('F2', ['a']), claim('F3', ['z'])],
+      cap(1),
+      agentsAllowed,
+    );
+    r.set.live.add('h1');
+    const report = await r.planner.preview();
+    expect(report.continues).toEqual([{ task: 'F2', ferret: 'h1' }]);
+    expect(report.plan?.assign).toEqual([]);
+    expect(report.plan?.stalled.map(each => each.card)).toEqual(['F3']);
+  });
+
+  test('a continuation passes every gate a start does: an open block, a scope that may run nothing, and a spent budget stall it (W1 r1 2)', async () => {
+    const built = claim('F1', ['a'], { stage: 'built' }, { assignee: 'h1' });
+    const blocked = rig([built, claim('F2', ['a'], {}, { worldBlocks: ownerBlock })], cap(8), agentsAllowed);
+    blocked.set.live.add('h1');
+    expect((await blocked.planner.preview()).continues).toEqual([]);
+    const none = rig([built, claim('F2', ['a'])], cap(0), agentsAllowed);
+    none.set.live.add('h1');
+    const noneReport = await none.planner.preview();
+    expect(noneReport.continues).toEqual([]);
+    expect(noneReport.plan?.stalled.map(each => each.card)).toEqual(['F2']);
+    const spent = rig([built, claim('F2', ['a'])], { capacity: { machine: { usdPerDay: 0 } } }, agentsAllowed);
+    spent.set.live.add('h1');
+    expect((await spent.planner.preview()).continues).toEqual([]);
+  });
+
+  test('an agent takes ONE step per plan, even when it is idle in two disjoint units (W1 r1 5)', async () => {
+    const r = rig(
+      [
+        claim('F1', ['a'], { stage: 'built' }, { assignee: 'h1' }),
+        claim('F2', ['a']),
+        claim('F3', ['b'], { stage: 'built' }, { assignee: 'h1' }),
+        claim('F4', ['b']),
+      ],
+      cap(8),
+      agentsAllowed,
+    );
+    r.set.live.add('h1');
+    const report = await r.planner.preview();
+    expect(report.continues).toEqual([{ task: 'F2', ferret: 'h1' }]);
+    expect(report.plan?.assign).toEqual([{ card: 'F4', to: 'helper' }]);
+  });
+
+  test('an agent that may not take the step (the lead, or no live helper) is no agent: the step starts a new helper (W1 r1 5)', async () => {
+    const r = rig([claim('F1', ['a'], { stage: 'built' }, { assignee: 'lead' }), claim('F2', ['a'])], cap(8), {
+      dispatching: true,
+      mayContinue: async () => false,
+    });
+    r.set.live.add('lead');
+    const report = await r.planner.preview();
+    expect(report.continues).toEqual([]);
+    expect(report.plan?.assign).toEqual([{ card: 'F2', to: 'helper' }]);
+  });
+
+  test('the agent of a FINISHED predecessor takes the step: a task that completed work -> done is in no unit (W1 r1 5)', async () => {
+    const done = claim('F1', ['a'], { stage: 'done' }, { assignee: 'h1' });
+    const next = claim('F2', ['a'], {}, { dependsOn: [{ task: { id: 'F1' }, until: 'shipped' }] as never });
+    const r = rig([done, next], cap(8), { ...agentsAllowed, taskById: async id => (id === 'F1' ? done : undefined) });
+    r.set.live.add('h1');
+    const report = await r.planner.preview();
+    expect(report.continues).toEqual([{ task: 'F2', ferret: 'h1' }]);
+  });
+
+  test('the units are W2’s: a proven bridge task that the open board does not show still joins its two neighbours into ONE unit (W1 r1 4)', async () => {
+    const f2 = claim('F2', ['a']);
+    const f3 = claim('F3', ['b']);
+    const bridge = claim('F1', ['a', 'b'], { stage: 'proven' });
+    const r = rig([f2, f3], cap(8), { dispatching: true, eligible: async () => [bridge, f2, f3] });
+    const report = await r.planner.preview();
+    expect(report.plan?.assign).toEqual([{ card: 'F2', to: 'helper' }]);
+    expect(report.plan?.stalled).toEqual([{ card: 'F3', code: 'unit', why: expect.stringContaining('unit-F1') }]);
+  });
+
+  test('an eligible set that cannot be read holds the whole dispatch plan', async () => {
+    const r = rig([claim('F1', ['a']), claim('F2', ['a'])], cap(8), {
+      dispatching: true,
+      eligible: async () => {
+        throw new Error('store down');
+      },
+    });
+    const report = await r.planner.preview();
+    expect(report.plan).toBeNull();
+    expect(r.warnings.join(' ')).toContain('store down');
+  });
+
+  test('with dispatch off the plan is the plain reading: both steps of a unit are assigned, and nothing continues', async () => {
+    const report = await rig([claim('F1', ['a']), claim('F2', ['a'])], cap(8)).planner.preview();
+    expect(report.plan?.assign.map(each => each.card)).toEqual(['F1', 'F2']);
+    expect(report.continues).toEqual([]);
+  });
+});
+
+describe('E6h (r8 3): the lead-wait applies to a genuinely unassigned make or watch task only', () => {
+  test.each(['make', 'watch'] as const)(
+    'a %s task whose stored assignee is not live is ASSIGNED (the holder decision handles the ended helper); an unassigned one waits',
+    async kind => {
+      const r = rig(
+        [named('F12', { kind, starts: 1 }, { assignee: 'gone' }), named('F14', { kind })],
+        { capacity: { defaultProject: { maxRunning: 4 }, machine: { maxRunning: 4 } } },
+        { dispatching: true },
+      );
+      const report = await r.planner.preview();
+      expect(report.plan?.assign.map(each => each.card)).toEqual(['F12']);
+      expect(report.plan?.stalled).toEqual([{ card: 'F14', code: 'lead', why: expect.stringContaining('lead’s own') }]);
+    },
+  );
+});
+
+describe('E6h (r9 1): the plan and the mode it reports come from ONE reading of the config', () => {
+  test('a config that turns off right after the plan was made is still reported as the mode the plan was made under', async () => {
+    const on = WorkConfigSchema.parse({ dispatch: 'on' });
+    const off = WorkConfigSchema.parse({ dispatch: 'off' });
+    let reads = 0;
+    const r = rig(
+      [named('F1', { kind: 'find-out' })],
+      {},
+      { dispatching: true, work: () => (reads++ === 0 ? on : off) },
+    );
+    const report = await r.planner.preview();
+    expect(report.dispatchMode).toBe('on');
+    expect(report.plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
+  });
+});
+
+describe('E6h (r8 4): work that cannot be started waits and takes no place', () => {
+  test('an urgent task with no lead waits with the start code, and the startable task behind it gets the only place', async () => {
+    const r = rig(
+      [named('F12', { kind: 'find-out', priority: 'urgent' }), named('F14', { kind: 'find-out' })],
+      { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 1 } } },
+      {
+        dispatching: true,
+        startability: async tasks =>
+          new Map(tasks.filter(task => task.id === 'F12').map(task => [task.id, 'it has no topic lead'])),
+      },
+    );
+    const report = await r.planner.preview();
+    expect(report.plan?.assign).toEqual([{ card: 'F14', to: 'helper' }]);
+    expect(report.plan?.stalled).toEqual([
+      { card: 'F12', code: 'start', why: 'it cannot be started: it has no topic lead' },
+    ]);
+  });
+
+  test('a source that cannot answer adds nothing: the plan is made as before', async () => {
+    const r = rig(
+      [named('F1', { kind: 'find-out' })],
+      {},
+      { dispatching: true, startability: async () => Promise.reject(new Error('down')) },
+    );
+    const report = await r.planner.preview();
+    expect(report.plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
+  });
 });

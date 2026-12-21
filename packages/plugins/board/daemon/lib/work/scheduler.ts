@@ -48,6 +48,8 @@ import type { Capacity, CardId, EffectivePriority, ScheduleInput, SchedulerCard 
 export interface Assignment {
   readonly card: CardId;
   readonly to: 'helper' | 'lead';
+  /** The unit's idle agent that takes this step: no new ferret (W1). Absent: a new helper starts. */
+  readonly carrier?: string;
 }
 /** Why a card waits, as a code a caller can switch on (the sentence in `why` is for people, never matched). */
 export interface Stalled {
@@ -71,6 +73,10 @@ export interface Plan {
   readonly failed: readonly Failed[];
   readonly preempt: readonly Preemption[];
 }
+
+/** The card as a plain start: its carrier set aside (the agent was taken, or none was offered). */
+const withoutCarrier = (card: SchedulerCard): SchedulerCard =>
+  Object.fromEntries(Object.entries(card).filter(([key]) => key !== 'carrier')) as SchedulerCard;
 
 const byId = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -269,7 +275,7 @@ function whyNotFit(card: SchedulerCard, as: Held['as'], at: Situation): Unfit | 
     : undefined;
   if (project === undefined) return { code: 'no-capacity', why: `no capacity is set for project ${card.project}` };
   const key = treeKeyOf(card, at.tree);
-  const held = [...at.held, { card, as, ferrets: 1 }];
+  const held = [...at.held, { card, as, ferrets: 1, ...(card.carrier === undefined ? {} : { ferret: card.carrier }) }];
   // A card needs a slot only if it RAISES its tree's usage; a new lead (its tree has no lead running) always needs
   // one free slot. A scope that may run nothing (max 0) stalls everything.
   for (const [scope, max, label] of [
@@ -409,6 +415,9 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
   const reserved = new Map<string | null, number>();
   const keep = new Set(input.notPreemptible ?? []);
   const rounds = new Map((input.rounds ?? []).map(run => [run.card, run.pending] as const));
+  // One agent per unit (W1): a unit with a ferret working a step admits none, and otherwise only the first step the plan admits; an idle agent takes one step per plan.
+  const unitsTaken = new Set(input.activeUnits ?? []);
+  const carriersTaken = new Set<string>();
 
   const assign: Assignment[] = [];
   const stalled: Stalled[] = [];
@@ -418,10 +427,21 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
     const as: Held['as'] = card.leaf ? 'helper' : 'lead';
     const at = (): Situation => ({ input, tree, held, paused, reserved, failed: failedIds, keep, rounds });
     if (card.waits !== undefined) {
-      stalled.push({ card: card.id, code: 'lead', why: card.waits });
+      stalled.push({ card: card.id, code: card.waitsCode ?? 'lead', why: card.waits });
       continue;
     }
-    let unfit = whyNotFit(card, as, at());
+    if (card.unit !== undefined && unitsTaken.has(card.unit)) {
+      stalled.push({
+        card: card.id,
+        code: 'unit',
+        why: `its unit (${card.unit}) has one agent, and it is on another step: this one is built after it`,
+      });
+      continue;
+    }
+    // An agent takes ONE step per plan: a second step it was offered starts a NEW helper instead, judged like any start.
+    const carrier = card.carrier !== undefined && !carriersTaken.has(card.carrier) ? card.carrier : undefined;
+    const fitting = carrier === undefined ? withoutCarrier(card) : { ...card, costMicros: 0 };
+    let unfit = whyNotFit(fitting, as, at());
     if (unfit !== null && input.preemption !== false && isSlotShortage(unfit) && priorityOf(card) === 'emergency') {
       const victim = victimFor(card, as, at());
       if (victim !== null) {
@@ -433,10 +453,12 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
       }
     }
     if (unfit === null) {
-      held.push({ card, as, ferrets: 1 });
+      held.push({ card, as, ferrets: 1, ...(carrier === undefined ? {} : { ferret: carrier }) });
+      if (card.unit !== undefined) unitsTaken.add(card.unit);
+      if (carrier !== undefined) carriersTaken.add(carrier);
       for (const scope of [card.project, null])
-        reserved.set(scope, (reserved.get(scope) ?? 0) + (card.costMicros ?? 0));
-      assign.push({ card: card.id, to: as });
+        reserved.set(scope, (reserved.get(scope) ?? 0) + (fitting.costMicros ?? 0));
+      assign.push({ card: card.id, to: as, ...(carrier === undefined ? {} : { carrier }) });
     } else {
       stalled.push({ card: card.id, code: unfit.code, why: unfit.why });
     }

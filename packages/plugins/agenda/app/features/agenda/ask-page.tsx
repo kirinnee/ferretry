@@ -10,7 +10,7 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useAsk } from '../../hooks/use-ask.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
-import { type AskAnswer, askAnswers, skipBody, snoozeBody } from '../../lib/ask-answer.ts';
+import { type AskAnswer, askAnswers, descriptionTextTarget, skipBody, snoozeBody } from '../../lib/ask-answer.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
 import { askAge, pacificMoment } from '../../lib/ask-time.ts';
 import { useAgendaReferenceFacts } from '../../hooks/use-agenda-reference-facts.ts';
@@ -23,6 +23,9 @@ import {
   useReferenceSurface,
   useRouter,
 } from '../../shell.ts';
+import { WhatChanged } from '../changes/what-changed.tsx';
+import { type AgendaRound, type AgendaRoundReply, answerAgendaRound } from '../../lib/agenda-round.ts';
+import { AgendaRoundView, useAgendaRound } from './agenda-round.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
 
 /** Where an answer stands on this page. */
@@ -92,6 +95,22 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
   const daemon = runtime.connection.daemonId;
   const shown = read.kind === 'ready' ? read.ask : undefined;
   const subject = shown ?? row;
+  /** An agenda ask (an E7a object, whoever raised it) is answered in its own round, never with the generic Done row. */
+  const agenda = subject?.type === 'agenda';
+  const [roundTurn, setRoundTurn] = useState(0);
+  const round = useAgendaRound(runtime, id, agenda, String(roundTurn));
+  // A NEW open round (rewritten since, or the next one after a reply) starts with nothing pressed and no "Sent" lock; a refusal's
+  // words stay until the next press, so the owner can read why the round moved on.
+  const roundEtag = round.kind === 'ready' && round.round.state === 'open' ? round.round.etag : undefined;
+  const lastEtag = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (roundEtag === undefined) return;
+    if (lastEtag.current !== undefined && lastEtag.current !== roundEtag) {
+      setPhase(held => (held.kind === 'sent' ? { kind: 'idle' } : held));
+      setPressed(null);
+    }
+    lastEtag.current = roundEtag;
+  }, [roundEtag]);
   /** Set the moment a press starts, so a second press in the same frame (before the page redraws) sends nothing. */
   const giving = useRef(false);
   const give = async (key: string, body: ReturnType<AskAnswer['body']>): Promise<void> => {
@@ -105,6 +124,25 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
       reload();
     } catch (failure) {
       setPhase({ kind: 'refused', message: wordsOf(failure) });
+    } finally {
+      giving.current = false;
+    }
+  };
+  const choose = async (held: AgendaRound, reply: AgendaRoundReply): Promise<void> => {
+    if (giving.current) return;
+    giving.current = true;
+    setPressed(reply.type === 'choice' ? reply.choice : reply.type);
+    setPhase({ kind: 'sending' });
+    try {
+      await answerAgendaRound(runtime.client, held, reply);
+      setPhase({ kind: 'sent', maybe: false });
+      reload();
+      setRoundTurn(turn => turn + 1);
+    } catch (failure) {
+      // Nothing is in flight any more: the same button can be pressed again, and the round is read afresh (a stale etag is why a reply is refused).
+      setPressed(null);
+      setPhase({ kind: 'refused', message: wordsOf(failure) });
+      setRoundTurn(turn => turn + 1);
     } finally {
       giving.current = false;
     }
@@ -190,7 +228,7 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
             >
               Skip
             </Button>
-            {SNOOZES.map(snooze => (
+            {(agenda ? [] : SNOOZES).map(snooze => (
               <Button
                 busy={spinning(snooze.label)}
                 busyLabel="Sending…"
@@ -206,6 +244,18 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
             ))}
           </div>
         </section>
+      ) : null}
+      {agenda && open ? (
+        <AskReferences ferret={subject.from} runtime={runtime}>
+          <AgendaRoundView
+            daemon={daemon}
+            disabled={!sendable}
+            id={id}
+            onChoose={(held, reply) => void choose(held, reply)}
+            pressed={phase.kind === 'sending' ? pressed : null}
+            read={round}
+          />
+        </AskReferences>
       ) : null}
       {phase.kind === 'sending' ? <p role="status">Sending…</p> : null}
       {phase.kind === 'sent' ? (
@@ -227,10 +277,26 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
       {shown === undefined ? null : (
         <AskReferences ferret={subject.from} runtime={runtime}>
           <section className="fy-ask-page__section" data-ask-why="">
-            <WorkProse docKey={`agenda:${id}:why`} text={shown.why} />
+            <WorkProse
+              docKey={`agenda:${id}:why`}
+              // A plugin may change how a NOTICE's description is drawn, open or closed, and no other kind of ask's (a question,
+              // an option, an answer or the record of what was approved is drawn exactly as written).
+              {...(descriptionTextTarget(shown.type) === undefined ? {} : { postProcessing: 'agenda-text' as const })}
+              text={shown.why}
+            />
           </section>
         </AskReferences>
       )}
+      {/* After everything above it, so its arrival moves nothing. */}
+      {subject.type === 'topic' || subject.type === 'agenda' ? (
+        <WhatChanged
+          id={subject.id}
+          key={`${subject.type}:${subject.id}`}
+          kind={subject.type}
+          runtime={runtime}
+          version={subject.at}
+        />
+      ) : null}
     </main>
   );
 }

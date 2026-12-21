@@ -6,12 +6,13 @@ import type {
   ScreenProps,
   SettingsProps,
 } from '@ferretry/kernel/manifest';
-import { provideToShell } from '@ferretry/app';
+import { type AppHookProviders, provideToShell } from '@ferretry/app';
 import { implementApp } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { agendaHooks } from './agenda-hooks.ts';
 import { boardForFerretCommands, boardPlaces } from './command-bar.ts';
 import { lazyComponent } from './lazy.ts';
+import { boardRuntimeOf } from './views/runtime.ts';
 
 type Surfaces = {
   readonly screens: Record<string, AppComponent<ScreenProps>>;
@@ -25,6 +26,28 @@ type Surfaces = {
  * is also why the type-checker, which has no React in this workspace yet, does not follow it into the views.
  */
 const loadSurfaces = (): Promise<Record<string, unknown>> => import(`./views/${'surfaces'}.tsx`);
+
+/** The view module for a project's page (React), loaded on first draw like the surfaces. */
+const loadProjectHooks = (): Promise<Record<string, unknown>> => import(`./views/${'project-hooks'}.tsx`);
+
+interface ProjectHookValues {
+  readonly board: { readonly panel: AppComponent<never> };
+  readonly needsAsks: { readonly source: AppComponent<never> };
+}
+
+const projectValues = async (client: PluginClient): Promise<ProjectHookValues> =>
+  ((await loadProjectHooks()).projectHooks as (runtime: unknown) => ProjectHookValues)(boardRuntimeOf(client));
+
+/** What Board gives a project's page (Projects' hooks, by name): its Board tab and the asks that wait on the owner. */
+const projectsHooks: AppHookProviders = {
+  'projects.board': ({ client }) => ({
+    title: 'Board',
+    panel: lazyComponent<never>(async () => (await projectValues(client)).board.panel),
+  }),
+  'projects.needs-asks': ({ client }) => ({
+    source: lazyComponent<never>(async () => (await projectValues(client)).needsAsks.source),
+  }),
+};
 
 /**
  * Board's app half: the board and one card as screens, a ferret's cards and a card's progress as panels, the Board
@@ -45,13 +68,18 @@ export default provideToShell(
       };
       const screen = (id: 'board' | 'task' | 'card') =>
         lazyComponent<ScreenProps>(async () => (await surfacesOf()).screens[id] as AppComponent<ScreenProps>);
-      const panel = (id: 'cards-of-ferret' | 'card-progress') =>
+      const panel = (id: 'cards-of-ferret' | 'card-progress' | 'topic-tasks' | 'topic-health') =>
         lazyComponent<PanelProps>(async () => (await surfacesOf()).panels[id] as AppComponent<PanelProps>);
       const renderer = (key: 'ask:card' | 'reference:&' | 'reference:&board') =>
         lazyComponent<RendererProps>(async () => (await surfacesOf()).renderers[key] as AppComponent<RendererProps>);
       return {
         screens: { board: screen('board'), task: screen('task'), card: screen('card') },
-        panels: { 'cards-of-ferret': panel('cards-of-ferret'), 'card-progress': panel('card-progress') },
+        panels: {
+          'cards-of-ferret': panel('cards-of-ferret'),
+          'card-progress': panel('card-progress'),
+          'topic-tasks': panel('topic-tasks'),
+          'topic-health': panel('topic-health'),
+        },
         settings: {
           board: lazyComponent<SettingsProps>(
             async () => (await surfacesOf()).settings.board as AppComponent<SettingsProps>,
@@ -65,5 +93,8 @@ export default provideToShell(
       };
     },
   }),
-  { commands: context => [boardPlaces(context), boardForFerretCommands(context)], hooks: agendaHooks },
+  {
+    commands: context => [boardPlaces(context), boardForFerretCommands(context)],
+    hooks: { ...agendaHooks, ...projectsHooks },
+  },
 );

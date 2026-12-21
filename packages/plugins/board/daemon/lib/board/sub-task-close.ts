@@ -7,6 +7,7 @@
  * decide WHEN to ask. A close raises no gate item and no agenda item: nothing here waits on the owner.
  */
 import { type Task, categoryOf, isSubTask, type Lane, type LaneSet } from '../../../contract/index.ts';
+import { livePrs } from '../../../contract/pr-selection.ts';
 
 /** The history reason of a sub-card whose PRs shipped. */
 export const SUB_TASK_SHIPPED_REASON = 'sub-task shipped; the parent carries the test';
@@ -22,11 +23,11 @@ export const closedLaneOf = (laneSet: LaneSet): Lane | undefined =>
   laneSet.lanes.find(lane => lane.id === laneSet.doneLane && lane.category === 'closed') ??
   laneSet.lanes.find(lane => lane.category === 'closed');
 
-const hasOpenPr = (task: Pick<Task, 'links'>): boolean => task.links.prs.some(pr => pr.state === 'open');
-const hasMergedPr = (task: Pick<Task, 'links'>): boolean => task.links.prs.some(pr => pr.state === 'merged');
+const hasOpenPr = (task: Pick<Task, 'links' | 'work'>): boolean => livePrs(task).some(pr => pr.state === 'open');
+const hasMergedPr = (task: Pick<Task, 'links' | 'work'>): boolean => livePrs(task).some(pr => pr.state === 'merged');
 
 /** Whether the task has no PR that is open or merged: a review or research helper, or work that shipped nothing. */
-export const isPrFreeHelper = (task: Pick<Task, 'links'>): boolean => !hasOpenPr(task) && !hasMergedPr(task);
+export const isPrFreeHelper = (task: Pick<Task, 'links' | 'work'>): boolean => !hasOpenPr(task) && !hasMergedPr(task);
 
 /**
  * A Work task at a stage the SCHEDULER owns (`work`, and `stalled` on its way back or handed to its lead) WHILE DISPATCH IS ON: the

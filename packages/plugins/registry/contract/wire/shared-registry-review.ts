@@ -23,7 +23,7 @@ import {
   hiddenCharacters,
   holdsCredential,
   revealHidden,
-  type SharedRegistryItem,
+  type RegistryReviewItem,
 } from './shared-registry.ts';
 
 export { revealHidden };
@@ -62,6 +62,8 @@ export const REGISTRY_INSTALL_WARNING_CODES = [
   'possible-secret',
   'code-plugin',
   'unsigned-public-source',
+  /** Publisher-only: prose names a person's folder; installers never receive this warning. */
+  'personal-path',
 ] as const;
 export const RegistryInstallWarningCodeSchema = z.enum(REGISTRY_INSTALL_WARNING_CODES);
 export type RegistryInstallWarningCode = z.infer<typeof RegistryInstallWarningCodeSchema>;
@@ -112,7 +114,7 @@ const mcpEntries = (setup: RegistryMcpSetup): RegistryReviewEntry[] => {
 };
 
 /** Everything an item brings, in a fixed order, so two readers list it identically. */
-export function registryItemReview(item: SharedRegistryItem): readonly RegistryReviewEntry[] {
+export function registryItemReview(item: RegistryReviewItem): readonly RegistryReviewEntry[] {
   switch (item.kind) {
     case 'skill':
       return skillEntries(item.skill.files);
@@ -532,7 +534,7 @@ const filesWithHidden = (files: readonly { readonly path: string; readonly conte
  * What a person must read before installing this item, from the item alone. The installer adds the
  * warnings only it can know (`first-publisher`, `older-version`, `edited-locally`).
  */
-export function registryItemWarnings(item: SharedRegistryItem): readonly RegistryInstallWarning[] {
+export function registryItemWarnings(item: RegistryReviewItem): readonly RegistryInstallWarning[] {
   if (item.kind === 'tool' || item.kind === 'plugin')
     return [
       ...(item.kind === 'plugin'

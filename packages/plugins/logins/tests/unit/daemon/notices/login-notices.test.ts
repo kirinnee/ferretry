@@ -65,7 +65,8 @@ async function itemsOf(asks: AsksApiV2, state: 'open' | 'closed'): Promise<reado
   const page = await asks.find({ in: 'machine-own', state: state === 'open' ? ['open'] : [...CLOSED], limit: 200 });
   const full = await Promise.all(page.rows.map(async row => await asks.show(row.id)));
   return full.flatMap(each =>
-    each === undefined
+    // the one-off request of a sign-in (its own small topic) is not a notice: the tests below read the notices
+    each === undefined || each.raiseKey?.startsWith('oneoff:') === true
       ? []
       : [
           {
@@ -366,7 +367,14 @@ describe('review 1 fixes', () => {
     await w.notices.reconcile();
     await w.notices.reconcile();
     expect(queries.length).toBeGreaterThan(0);
-    expect(queries.every(query => query.limit === 1 && query.key?.startsWith('logins.') === true)).toBe(true);
+    // one row by one key, or (the sweep of its one-off requests) the start of a key of its own: twice a pass, however many logins there are
+    const own = (key: string | undefined): boolean => key?.startsWith('logins.') === true;
+    const swept = queries.filter(query => query.keyPrefix !== undefined);
+    expect(swept).toHaveLength(4);
+    expect(swept.every(query => own(query.keyPrefix?.replace(/^oneoff:/u, '')))).toBe(true);
+    expect(
+      queries.filter(query => query.keyPrefix === undefined).every(query => query.limit === 1 && own(query.key)),
+    ).toBe(true);
   });
 
   it('M2: the subscription reminder is off unless switched on; the token reminder is not affected', async () => {

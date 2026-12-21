@@ -169,7 +169,7 @@ describe('ingest: translate → mask → log', () => {
     });
     expect(log.entries[0]!.view).toBeUndefined();
     expect(Object.values(JSON.parse(log.entries[1]!.view!.cursors!).sources)).toEqual([
-      { offset: 1_120, cursor: 'c-9' },
+      { offset: 1_120, cursor: 'c-9', file: 'a.jsonl' },
     ]);
     expect(parseSavedRegisters(log.entries[1]!.view!.registers!).turn?.value.state).toBe('working');
   });
@@ -638,5 +638,131 @@ describe('FT-7b carry-overs', () => {
     await time.advance(CHECKPOINT_COALESCE_MS);
     await flush();
     expect(log.checkpoints).toHaveLength(1);
+  });
+});
+
+describe('ingest: the order rule is given the arrival of each input', () => {
+  const turnOp = (state: 'working' | 'idle', since: number): RegisterOp => ({
+    register: 'turn',
+    value: { state, since: instantFromEpochMs(since) },
+  });
+  const paneAt = (at: number): TranslatorInput<string> => ({
+    input: { source: 'pane', look: 'screen', at: instantFromEpochMs(at) },
+  });
+
+  test('a file line written before a look but read after it does not take the turn back', async () => {
+    // Arrange: an idle look at 5_000, then a line stamped 2_000 read late (the clock stands at its start time)
+    const { runtime } = rig(
+      scripted(
+        out({ registers: [turnOp('idle', 5_000)] }),
+        out({ registers: [turnOp('working', 2_000)], consumed: 10 }),
+      ),
+    );
+    await runtime.ingest(paneAt(5_000));
+
+    // Act
+    const read = await runtime.ingest(transcript(0));
+
+    // Assert
+    expect(read).toMatchObject({ ok: true, value: { changed: [] } });
+    expect(runtime.registers().turn?.value).toEqual({ state: 'idle', since: instantFromEpochMs(5_000) });
+  });
+
+  test('a look is dated by its own `at`, and a file read by the clock when it is read', async () => {
+    // Arrange: a stamp far ahead of everything, from a pane look at 5_000 and then from a file read now
+    const { runtime, time } = rig(
+      scripted(
+        out({ registers: [turnOp('working', 9_000_000_000_000)] }),
+        out({ registers: [turnOp('idle', 9_000_000_000_001)], consumed: 10 }),
+      ),
+    );
+
+    // Act
+    await runtime.ingest(paneAt(5_000));
+    const first = runtime.registers().turn?.value.since;
+    await runtime.ingest(transcript(0));
+
+    // Assert
+    expect(first).toBe(instantFromEpochMs(5_000));
+    expect(runtime.registers().turn?.value).toEqual({ state: 'idle', since: instantFromEpochMs(time.nowMs()) });
+  });
+});
+
+describe('ingest: a look that changes nothing writes nothing', () => {
+  const flushTurn = () => new Promise<void>(resolve => setImmediate(resolve));
+  const pane = (at: number): TranslatorInput<string> => ({
+    input: { source: 'pane', look: 'screen', at: instantFromEpochMs(at) },
+  });
+  const idle = (since: number): RegisterOp => ({
+    register: 'turn',
+    value: { state: 'idle', since: instantFromEpochMs(since) },
+  });
+
+  test('the same look again saves no checkpoint, whatever time it carries, however many times it comes', async () => {
+    // Arrange: a first look that sets the idle turn, saved once
+    const { runtime, log, time } = rig(
+      scripted(
+        out({ registers: [idle(1_000)], cursor: 'pane', consumed: 1 }),
+        ...Array.from({ length: 5 }, () => out({ registers: [idle(1_000)], cursor: 'pane', consumed: 1 })),
+      ),
+    );
+    await runtime.ingest(pane(1_000));
+    await time.advance(CHECKPOINT_COALESCE_MS);
+    await flushTurn();
+    const saved = log.checkpoints.length;
+
+    // Act: the same screen, five more times, 30 s apart
+    for (let again = 1; again <= 5; again += 1) {
+      await runtime.ingest(pane(1_000 + again * 30_000));
+      await time.advance(30_000);
+      await flushTurn();
+    }
+    await runtime.flush();
+
+    // Assert
+    expect(log.checkpoints).toHaveLength(saved);
+    expect(runtime.registers().turn?.value.since).toBe(instantFromEpochMs(1_000));
+  });
+
+  test('a look that changes the turn is still saved', async () => {
+    const { runtime, log, time } = rig(
+      scripted(
+        out({ registers: [idle(1_000)], cursor: 'pane', consumed: 1 }),
+        out({
+          registers: [{ register: 'turn', value: { state: 'working', since: instantFromEpochMs(2_000) } }],
+          cursor: 'pane',
+          consumed: 1,
+        }),
+      ),
+    );
+    await runtime.ingest(pane(1_000));
+    await time.advance(CHECKPOINT_COALESCE_MS);
+    await flushTurn();
+    const saved = log.checkpoints.length;
+    await runtime.ingest(pane(2_000));
+    await time.advance(CHECKPOINT_COALESCE_MS);
+    await flushTurn();
+    expect(log.checkpoints).toHaveLength(saved + 1);
+  });
+
+  test('looks alternating with file reads of one file keep the order of the sources, so a look moves nothing', async () => {
+    const { runtime, log, time } = rig(
+      scripted(
+        out({ cursor: 'pane', consumed: 1 }),
+        out({ cursor: 'c1', consumed: 4 }),
+        out({ cursor: 'pane', consumed: 1 }),
+        out({ cursor: 'pane', consumed: 1 }),
+      ),
+    );
+    await runtime.ingest(pane(1_000));
+    await runtime.ingest(transcript(0));
+    await runtime.ingest(pane(2_000));
+    await time.advance(CHECKPOINT_COALESCE_MS);
+    await flushTurn();
+    const saved = log.checkpoints.length;
+    await runtime.ingest(pane(3_000));
+    await time.advance(CHECKPOINT_COALESCE_MS);
+    await flushTurn();
+    expect(log.checkpoints).toHaveLength(saved);
   });
 });

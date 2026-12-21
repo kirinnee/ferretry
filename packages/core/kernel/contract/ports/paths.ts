@@ -124,6 +124,8 @@ export interface CheckedDirectory {
 export interface DirectoryRefusal {
   readonly reason: 'not_absolute' | 'not_a_directory';
   readonly message: string;
+  /** With `not_a_directory`: something else (a file) is there. Absent: nothing is, or it cannot be reached. */
+  readonly present?: true;
 }
 
 /** {@link PathsPort.bindDirectory} refused, or a {@link BoundDirectory.verify} that held: why, and the sentence for the person. */

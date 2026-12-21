@@ -23,6 +23,7 @@ import {
   type TaskRef,
 } from '../../contract/index.ts';
 import { compareRepos } from '@ferretry/plugin-projects/contract';
+import { prHistory } from '../../contract/pr-selection.ts';
 import { type FerretNames, prSetOf } from './board-present.ts';
 
 type Lanes = Pick<LaneSet, 'lanes'>;
@@ -244,6 +245,24 @@ const describe = (event: TaskEvent, context: HistoryContext): Pick<HistoryRow, '
       return { text: `triaged it as ${event.kind}, ${event.size}`, detail: `Next: ${event.route}`, minor: false };
     case 'staged':
       return { text: `moved it to ${event.to}`, detail: event.reason, minor: false };
+    case 'spec-written':
+      return {
+        text: `wrote spec version ${String(event.version)}`,
+        detail: event.approver === 'none' ? 'needs no yes' : `${event.approver} approves`,
+        minor: false,
+      };
+    case 'spec-approved':
+      return {
+        text: `approved spec version ${String(event.version)}`,
+        detail: event.via === 'none' ? 'needed no yes' : `by the ${event.via}`,
+        minor: false,
+      };
+    case 'superseded':
+      return {
+        text: `replaced spec version ${String(event.fromVersion)} with version ${String(event.toVersion)}`,
+        detail: event.words,
+        minor: false,
+      };
   }
 };
 
@@ -377,7 +396,7 @@ const FIELD_WORDS: Readonly<Record<BoardEditableField, string>> = {
 
 /** The task has a PR, a branch, a doc or a release to show. */
 export const hasLinks = (task: Pick<TaskView, 'links' | 'shippedIn'>): boolean =>
-  task.links.prs.length > 0 || task.links.branch !== null || task.links.docs.length > 0 || task.shippedIn !== null;
+  prHistory(task).length > 0 || task.links.branch !== null || task.links.docs.length > 0 || task.shippedIn !== null;
 
 /** Who said the ask and where, in the parts the section strings together. */
 export interface AskOrigin {

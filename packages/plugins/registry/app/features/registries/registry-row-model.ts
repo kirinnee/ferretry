@@ -1,3 +1,4 @@
+import { publicOriginWords, linkOriginWords } from '../../../contract/wire/provenance-words.ts';
 /**
  * What a skill or MCP row says about registries, worked out from the two lists the machine already
  * answers: its own registries and the installs it recorded. Pure functions; the row only draws them.
@@ -26,6 +27,7 @@ const isPath = (value: string): boolean => value.includes('/') || value.includes
  * matches by name. A withdrawn item is not held any more.
  */
 export function ownedMatches(registries: readonly OwnedRegistry[], source: RegistryItemSource): readonly OwnedMatch[] {
+  if (source.kind === 'tool') return [];
   const matches: OwnedMatch[] = [];
   for (const registry of registries) {
     for (const item of registry.items) {
@@ -46,6 +48,7 @@ export function sharedItemFor(
   items: readonly OwnedSharedItem[],
   source: RegistryItemSource,
 ): OwnedSharedItem | undefined {
+  if (source.kind === 'tool') return undefined;
   const path = source.kind === 'skill' && isPath(source.skill);
   return items.find(item =>
     source.kind === 'mcp'
@@ -80,6 +83,19 @@ export const versionChip = (version: number): string => `v${version}`;
 export function rowChips(installs: readonly RegistryInstall[], matches: readonly OwnedMatch[]): RowChips {
   const [install] = installs;
   if (install !== undefined) {
+    if (install.provenance.source === 'public')
+      return {
+        version: null,
+        from: { text: publicOriginWords(install.provenance), title: publicOriginWords(install.provenance) },
+      };
+    if (install.provenance.source === 'link')
+      return {
+        version: null,
+        from: {
+          text: revealHidden(linkOriginWords(install.provenance)),
+          title: revealHidden(linkOriginWords(install.provenance)),
+        },
+      };
     const publisher = revealHidden(install.provenance.publisherName);
     return {
       version: null,
@@ -101,4 +117,6 @@ export const canAdd = (installs: readonly RegistryInstall[]): boolean => install
 
 /** The ⋯ menu's label for Uninstall: bare for the usual one install, naming the registry when there are several. */
 export const removeLabel = (install: RegistryInstall, several: boolean): string =>
-  several ? `Uninstall (from ${revealHidden(install.provenance.registryName)})` : 'Uninstall';
+  several
+    ? `Uninstall (from ${revealHidden(install.provenance.source === 'registry' ? install.provenance.registryName : install.provenance.source === 'link' ? 'a signed link' : new URL(install.provenance.url).hostname)})`
+    : 'Uninstall';

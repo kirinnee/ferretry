@@ -22,6 +22,7 @@ import {
   ToolSearchAnswerSchema,
   SEARCH_LIMIT_MAX,
   ToolShowAnswerSchema,
+  ToolPackageFilesSchema,
   ToolUseAnswerSchema,
   ToolMovedAnswerSchema,
   ToolUpdatesAnswerSchema,
@@ -247,6 +248,13 @@ export function buildToolVerbs(
     'tool show': async invocation => {
       const tool = invocation.args[0];
       if (tool === undefined || tool === '') return usage('name the tool: fy tool show <tool>');
+      if (invocation.options['files'] === true || invocation.options['files'] === 'true') {
+        const files = ToolPackageFilesSchema.parse(
+          await client.call('GET /v1/tools/:tool/package', { params: { tool }, ...asks(invocation) }),
+        );
+        io.out(`${JSON.stringify(files, null, 2)}\n`);
+        return OK;
+      }
       const answer = ToolShowAnswerSchema.parse(
         await client.call('GET /v1/tools/:tool', { params: { tool }, ...asks(invocation) }),
       );

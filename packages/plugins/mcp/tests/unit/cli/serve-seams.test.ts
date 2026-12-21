@@ -36,7 +36,7 @@ function doorTo(
 function searchWorkStandIn(searched: Record<string, unknown>[]) {
   return async (input: Record<string, unknown>) => {
     const keys = Object.keys(input).every(key => ['query', 'kind', 'open', 'state', 'all'].includes(key));
-    const kind = input.kind === undefined || input.kind === 'card' || input.kind === 'ask';
+    const kind = input.kind === undefined || ['card', 'ask', 'topic', 'agenda'].includes(String(input.kind));
     const state = input.state === undefined || ['open', 'closed', 'all'].includes(String(input.state));
     if (typeof input.query !== 'string' || !keys || !kind || !state)
       return { text: 'search_work needs a query of 1 to 200 characters', isError: true };
@@ -66,7 +66,7 @@ describe('search_work.kind — the v4 words reach the Conversation tool', () => 
   };
 
   it('should keep the v4 public schema', () => {
-    should([...advertised()]).eql(['task', 'agenda']);
+    should([...advertised()]).eql(['task', 'topic', 'agenda']);
   });
 
   it('should deliver every advertised kind to the tool as the kind Conversation reads, and not refuse either', async () => {
@@ -74,10 +74,11 @@ describe('search_work.kind — the v4 words reach the Conversation tool', () => 
     const server = serverOver(doorTo({ search_work: searchWorkStandIn(searched) }));
     const answers = [];
     for (const kind of advertised()) answers.push(await toolCall(server, 'search_work', { query: 'release', kind }));
-    should(answers.map(answer => answer.isError)).eql([undefined, undefined]);
+    should(answers.map(answer => answer.isError)).eql([undefined, undefined, undefined]);
     should(searched).eql([
       { query: 'release', kind: 'card' },
-      { query: 'release', kind: 'ask' },
+      { query: 'release', kind: 'topic' },
+      { query: 'release', kind: 'agenda' },
     ]);
   });
 

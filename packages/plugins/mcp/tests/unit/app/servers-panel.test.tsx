@@ -67,6 +67,15 @@ const APPROVE_PREVIEW = 'POST /v1/ferrets/:ferretId/mcp/servers/approve/preview'
 const APPROVE = 'POST /v1/ferrets/:ferretId/mcp/servers/approve';
 const DIGEST = 'a'.repeat(64);
 
+it('a chat Review link focuses and opens only the server it names', async () => {
+  const client = scriptedClient({ [SERVERS]: MCP, 'GET /v1/runtimes': RUNTIMES });
+  mounted = await mountSettled(
+    <McpServersPanel client={client} ferretId="ferret-a" focusServer="notion" now={() => NOW} />,
+  );
+  expect(rows(mounted.container, 'data-context-mcp')).toEqual(['notion']);
+  expect(mounted.container.querySelector('[data-mcp-screens]')).not.toBeNull();
+});
+
 describe('DOM tests — approving a project server', () => {
   const preview = {
     name: 'lint',
@@ -414,6 +423,15 @@ describe('DOM tests — the mcp-servers panel', () => {
     expect(details).not.toContain('claude-work');
     await click(root, '[data-mcp-details-toggle="notion"]');
     expect(root.querySelector('[data-mcp-details]')).toBeNull();
+  });
+
+  it('draws no screens panel in the details of Ferretry’s own built-in server', async () => {
+    const { root } = await panel({});
+    await click(root, '[data-mcp-details-toggle="ferretry"]');
+    expect(root.querySelector('[data-mcp-details="ferretry"]')).not.toBeNull();
+    expect(root.querySelector('[data-context-mcp="ferretry"] [data-mcp-screens]')).toBeNull();
+    await click(root, '[data-mcp-details-toggle="notion"]');
+    expect(root.querySelector('[data-context-mcp="notion"] [data-mcp-screens]')).not.toBeNull();
   });
 
   it('checks a server as this ferret reaches it, and lists the tools it answered with', async () => {

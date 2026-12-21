@@ -510,6 +510,9 @@ function PreviewBlock({
           Read from {revealHidden(preview.location)}
         </p>
         <p className="m-0 text-meta text-faint">{formatBytes(preview.size)}</p>
+        {preview.updateNotice === undefined ? null : (
+          <p className="m-0 break-words text-cell text-fg">{revealHidden(preview.updateNotice)}</p>
+        )}
       </div>
       <WarningList warnings={preview.warnings} />
       {showChanges && preview.changes !== undefined ? (

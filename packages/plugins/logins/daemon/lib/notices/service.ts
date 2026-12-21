@@ -5,6 +5,10 @@ import {
   type AskRow,
   type AskState,
   RaiseKeySchema,
+  RequestLine,
+  clipText,
+  closeRequest,
+  openRequests,
 } from '@ferretry/core-asks/contract/v2';
 import type { NoticesState } from '../../../contract/index.ts';
 import type { LoginNoticeReader, LoginNoticeRow, NoticeMemoryStore } from './types.ts';
@@ -51,7 +55,7 @@ const EVERY_STATE: readonly AskState[] = ['open', 'answered', 'dismissed', 'arch
 /** The most a title and a reason may say (the contract's own limits), so a long login name never fails a raise. */
 const MAX_TITLE = 240;
 const MAX_WHY = 2_048;
-const oneLine = (text: string): string => text.replaceAll(/\s+/gu, ' ').trim().slice(0, MAX_TITLE);
+const oneLine = (text: string): string => clipText(text.replaceAll(/\s+/gu, ' ').trim(), MAX_TITLE);
 
 /** The id of a raise: the key, the words and the key's latest ask (id and state), so a re-word or a raise after a close is new. */
 const raiseRequestId = (key: string, words: string, latest: Pick<AskRow, 'id' | 'state'> | undefined): string =>
@@ -110,6 +114,8 @@ export class LoginNotices {
   readonly #lastWaiting = new Map<string, number>();
   /** Keys a failure was already warned about: one line per key, not one per pass. Cleared for a key when it works. */
   readonly #warned = new Set<string>();
+  /** One queue per "ended" request key: its raise, its close and a sweep of it run one at a time (a sweep asks the login's own state when its turn comes). */
+  readonly #line = new RequestLine();
 
   constructor(private readonly deps: LoginNoticesDeps) {}
 
@@ -156,14 +162,57 @@ export class LoginNotices {
       const row = this.#staleOwner(key, byId);
       if (row === undefined) continue;
       try {
-        if (await this.#close(asks, key, row)) closed += 1;
+        const ended = key.startsWith(ENDED_PREFIX);
+        if (await (ended ? this.#line.end(key, () => this.#close(asks, key, row)) : this.#close(asks, key, row)))
+          closed += 1;
       } catch (error) {
         this.#warnOnce(`${row.id}:close:${key}`, 'a login notice could not be closed', row.id, error);
       }
     }
 
+    if (signal?.aborted !== true) await this.#sweepOneOffs(asks, byId);
     await this.#save(stored, memory);
     return { raised, closed, reminded };
+  }
+
+  /**
+   * The "needs signing in again" requests are one-off requests: each also has its own small topic and agenda (made in `#ended`). Every
+   * one still open is found by the key of its sign-in, whatever became of its notice (the owner may have dismissed it, a crash may have
+   * closed one half), and closed when that sign-in is no longer the login's ended one. A login not read keeps its request (absence is
+   * not a restore). A pass's `closed` counts notices only.
+   */
+  async #sweepOneOffs(asks: AsksApiV2, byId: ReadonlyMap<string, LoginNoticeRow>): Promise<void> {
+    try {
+      for (const open of await openRequests(asks, ENDED_PREFIX, ['notice'])) {
+        const entry = parseEntry(open.key, ENDED_PREFIX);
+        const row = entry === undefined ? undefined : byId.get(entry.loginId);
+        if (entry === undefined || row === undefined || row.ended?.signIn === entry.number) continue;
+        // Decided again in the key's own queue, on the login's state read THEN: a sign-in that ended since this pass read is live.
+        await this.#line.sweep(
+          open.key,
+          async () => await this.#stillEnded(entry),
+          async () =>
+            await closeRequest(
+              asks,
+              open.key,
+              { reason: 'withdrawn' },
+              `logins.close:${createHash('sha256').update(open.key).digest('hex').slice(0, 24)}`,
+            ),
+        );
+      }
+    } catch (error) {
+      this.#warnOnce('one-offs', 'the login requests could not be swept', 'notices', error);
+    }
+  }
+
+  /**
+   * Whether this sign-in is the login's ended one now (read when asked). A login not read, or a read that fails, says yes: absence is not
+   * a restore, and a request is never closed on a guess.
+   */
+  async #stillEnded(entry: { readonly loginId: string; readonly number: number }): Promise<boolean> {
+    const rows = await this.deps.reader.rows().catch(() => undefined);
+    const row = rows?.find(each => each.id === entry.loginId);
+    return row === undefined || row.ended?.signIn === entry.number;
   }
 
   /** The keys of the items this login was told about, from what Logins remembers saying (never from a walk of the agenda). */
@@ -222,14 +271,26 @@ export class LoginNotices {
       return false;
     }
     if (row.waiting !== undefined) this.#lastWaiting.set(key, row.waiting);
-    await this.#standing(
-      asks,
-      key,
-      latest,
-      { subject: endedSubject(row), why: endedWhy(reason) },
-      BLOCKING_URGENCY,
-      ENDED_HOW_TO_RESOLVE,
-    );
+    await this.#line.raise(key, async () => {
+      await this.#standing(
+        asks,
+        key,
+        latest,
+        { subject: endedSubject(row), why: endedWhy(reason) },
+        BLOCKING_URGENCY,
+        ENDED_HOW_TO_RESOLVE,
+      );
+      // The request is also its own small topic (once per key): a failure to make it never fails the notice, and the next pass tries again.
+      await asks
+        .oneOff?.({
+          key,
+          title: oneLine(endedSubject(row)) || 'Login',
+          premise: clipText(endedWhy(reason).trim(), MAX_WHY) || 'Login',
+          after: 'Nothing happens until you sign this login in again; Ferretry closes this when it works again.',
+          urgency: BLOCKING_URGENCY,
+        })
+        .catch(() => undefined);
+    });
     this.#warned.delete(`${row.id}:pass`);
     memory.raised[row.id] = Math.max(memory.raised[row.id] ?? signIn, signIn);
     return !isOpen;
@@ -245,7 +306,7 @@ export class LoginNotices {
     howToResolve: string | null,
   ): Promise<AskId> {
     const title = oneLine(words.subject);
-    const why = words.why.trim().slice(0, MAX_WHY);
+    const why = clipText(words.why.trim(), MAX_WHY);
     return await asks.raise(
       {
         kind: 'notice',
@@ -337,7 +398,7 @@ export class LoginNotices {
       return 0;
     }
     const title = oneLine(words.subject);
-    const why = words.why.trim().slice(0, MAX_WHY);
+    const why = clipText(words.why.trim(), MAX_WHY);
     await asks.notify(
       {
         title: title === '' ? 'Login' : title,
