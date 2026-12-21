@@ -31,6 +31,7 @@ function rig() {
   const stops: (() => void)[] = [];
   const warned: string[] = [];
   const bound: unknown[] = [];
+  const told: string[] = [];
   const known: { value: readonly string[] | undefined } = { value: ['h1'] };
   const late: {
     hostRevoked?: (host: string) => Promise<void>;
@@ -56,6 +57,7 @@ function rig() {
     service: { bindRemote: (remote: unknown) => void bound.push(remote) },
     log: { warn: (line: string) => void warned.push(line) },
     late,
+    linkChanged: (ferret: unknown) => void told.push(String(ferret)),
   } as unknown as FerretsContext;
   const peer = (answer: unknown) => ({
     call: async (id: unknown, method: unknown, body: unknown) => {
@@ -63,7 +65,7 @@ function rig() {
       return answer;
     },
   });
-  return { known, clock, peers, heard, calls, stops, warned, bound, late, context, peer };
+  return { known, clock, peers, heard, calls, stops, warned, bound, told, late, context, peer };
 }
 
 describe('the remote-machines feature', () => {
@@ -95,6 +97,36 @@ describe('the remote-machines feature', () => {
     expect(r.clock.pending()).toBe(0);
     for (const stop of r.stops) stop();
     expect(r.heard.has('tails@h1')).toBe(false);
+  });
+
+  test('a link that goes down and comes back tells Device Sync of each ferret on that machine, with no registry change; a stopped daemon tells nothing more', async () => {
+    const r = rig();
+    r.peers.set('tails@h1', r.peer({ ok: true, value: { boot: 'b1', ferrets: [] } }));
+    feature?.register(r.context);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    // Whatever the first hearing told, from here each move is told once: down (the chip appears), then up (it goes).
+    for (let at = 0; at < 4; at += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    r.heard.get('tails@h1')?.('up');
+    for (let at = 0; at < 4; at += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    r.told.length = 0;
+    r.heard.get('tails@h1')?.('down');
+    for (let at = 0; at < 4; at += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    expect(r.told).toEqual([String(mine)]);
+    expect((await r.late.linkMarks?.one({ ...record, machine: 'h1' } as never))?.link).toMatchObject({
+      show: 'unreachable',
+    });
+    r.heard.get('tails@h1')?.('down');
+    for (let at = 0; at < 4; at += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    expect(r.told).toHaveLength(1);
+    r.heard.get('tails@h1')?.('up');
+    for (let at = 0; at < 4; at += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    expect(r.told).toEqual([String(mine), String(mine)]);
+    expect((await r.late.linkMarks?.one({ ...record, machine: 'h1' } as never))?.link).toBeUndefined();
+    for (const stop of r.stops) stop();
+    r.heard.get('tails@h1')?.('down');
+    for (let at = 0; at < 4; at += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    expect(r.told).toHaveLength(2);
   });
 
   test('a host Gate announces as revoked is forgotten: its chip goes', async () => {

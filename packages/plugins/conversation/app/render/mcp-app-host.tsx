@@ -13,9 +13,10 @@
  *    false is a second, best-effort clear.
  *
  * MOUNTING IS `mcp-app-mount.tsx`'s: the tool row, the composer's draft box (`composer/mcp-app-draft.ts`) and the Settings › MCP
- * "Show MCP apps in chat" switch pass this component its ports and `enabled`.
+ * per-server screen switches pass this component its ports and `enabled`.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { MCP_SCREEN_CHANGED } from '@ferretry/plugin-mcp/contract';
 import {
   createMcpAppBridge,
   type McpAppBridge,
@@ -30,6 +31,7 @@ import { escapeUnsafe, MCP_APP_LIMITS, type AppRef, networkDomainsWanted } from 
 import './mcp-app.css';
 
 export interface McpAppHostProps {
+  readonly reviewHref?: string;
   readonly ferretId: string;
   /**
    * The ferret's RUN id (the ACP session id / launch stamp of its record): changes on every start or resume. Grants
@@ -61,7 +63,7 @@ export interface McpAppHostProps {
 type Phase =
   | { readonly kind: 'loading' }
   | { readonly kind: 'running'; readonly html: string }
-  | { readonly kind: 'text'; readonly note: string };
+  | { readonly kind: 'text'; readonly note: string; readonly review?: true };
 
 const hex = (bytes: ArrayBuffer): string =>
   [...new Uint8Array(bytes)].map(byte => byte.toString(16).padStart(2, '0')).join('');
@@ -126,8 +128,17 @@ export function McpAppHost(props: McpAppHostProps) {
             ? { kind: 'text', note: 'The app’s bytes did not match what the tool returned, so it was not run.' }
             : { html: checked, kind: 'running' },
         );
-      } catch {
-        if (live) setPhase({ kind: 'text', note: 'The app could not be loaded.' });
+      } catch (error) {
+        if (!live) return;
+        const refusal = error as { readonly code?: unknown; readonly message?: unknown };
+        if (refusal?.code === 'mcp_screen_refused' || refusal?.code === 'app_hash_mismatch') {
+          const message = typeof refusal.message === 'string' ? refusal.message : 'This screen needs a review.';
+          setPhase({
+            kind: 'text',
+            note: message.includes(MCP_SCREEN_CHANGED) ? MCP_SCREEN_CHANGED : message,
+            review: true,
+          });
+        } else setPhase({ kind: 'text', note: 'The app could not be loaded.' });
       }
     })();
     return () => {
@@ -212,6 +223,11 @@ export function McpAppHost(props: McpAppHostProps) {
         <p className="fy-mcp-app__note" data-mcp-app-note="">
           {phase.note}
         </p>
+        {phase.review && props.reviewHref !== undefined ? (
+          <a className="kt-btn self-start max-md:min-h-[44px]" href={props.reviewHref} data-mcp-screen-review-link="">
+            Review screens
+          </a>
+        ) : null}
         {text}
       </div>
     );

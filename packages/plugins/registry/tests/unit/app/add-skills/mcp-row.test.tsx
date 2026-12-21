@@ -94,8 +94,7 @@ describe('Registries contributes to the mcp.row and mcp.install slots MCP offers
     await settleUntil(() => q('[data-row-more]') !== null, 'the ⋯', interact);
     expect(q('[data-row-from]')).toBeNull();
     await openMenuOf('notion');
-    expect(menuLabels()).toHaveLength(1);
-    expect(menuLabels()[0]).toStartWith('Publish');
+    expect(menuLabels()).toEqual([expect.stringContaining('Publish'), 'Share…']);
     await view.unmount();
   });
 

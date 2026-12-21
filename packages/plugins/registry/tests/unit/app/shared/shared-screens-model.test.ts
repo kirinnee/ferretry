@@ -28,6 +28,9 @@ import {
   windowAnnouncement,
   withdrawnInstalledLine,
   withdrawnSummary,
+  savedCopyAge,
+  savedCopySize,
+  withoutSavedCopy,
 } from '../../../../app/features/shared/shared-screens-model.ts';
 import { fingerprintHead } from '../../../../app/lib/member-keys.ts';
 import { testSubscription } from '../support/member-keys.ts';
@@ -48,6 +51,29 @@ const entry = (change: Partial<SharedRegistryManifestEntry> = {}): SharedRegistr
 
 const RLO = String.fromCodePoint(0x202e);
 const ZWSP = String.fromCodePoint(0x200b);
+
+describe('saved-copy status and removal', () => {
+  it('says the last successful answer age and scales the saved size', () => {
+    const at = '2026-12-20T12:00:00.000Z';
+    expect(savedCopyAge(at, new Date(at))).toBe('just now');
+    expect(savedCopyAge(at, new Date('2026-12-20T12:01:00Z'))).toBe('1 minute ago');
+    expect(savedCopyAge(at, new Date('2026-12-20T15:00:00Z'))).toBe('3 hours ago');
+    expect(savedCopyAge(at, new Date('2026-12-21T12:00:00Z'))).toBe('1 day ago');
+    expect([savedCopySize(20), savedCopySize(2048), savedCopySize(1024 * 1024)]).toEqual(['20 B', '2.0 KB', '1.0 MB']);
+  });
+
+  it('removal clears the copied list in memory but keeps a live publisher list', async () => {
+    const shared = await sharedItemFixture();
+    const offline = { ...shared.view, offline: true };
+    expect(withoutSavedCopy(cardState(okAttempt({ registries: [offline] })), offline.registryId)).toEqual({
+      kind: 'offline',
+    });
+    expect(withoutSavedCopy({ kind: 'locked' }, offline.registryId)).toEqual({ kind: 'locked' });
+    const live = cardState(okAttempt(shared.browse));
+    expect(withoutSavedCopy(live, 'unrelated')).toEqual(live);
+    expect(withoutSavedCopy(live, shared.view.registryId)).toEqual(live);
+  });
+});
 
 describe('the facts to compare before joining', () => {
   it('reads the host of the publisher address, and hands back text that is not an address as it is', () => {

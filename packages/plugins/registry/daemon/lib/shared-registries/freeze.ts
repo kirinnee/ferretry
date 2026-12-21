@@ -33,6 +33,7 @@ import {
 } from '../boundary.ts';
 import { registryItemCanonical, type RelayCrypto } from '../relay-wire/index.ts';
 import { skillFrontMatter } from '../skill-front-matter.ts';
+import type { RegistryPackage } from '../../../contract/items/package.ts';
 import { RegistryRefusal } from './refusal.ts';
 
 /** An id no registry has: a version's shared copy is written under it so the registry does not matter. A link's item names it too. */
@@ -43,7 +44,8 @@ export const NORMALISED_ITEM_ID = `itm_${'A'.repeat(22)}`;
 
 export type FrozenBody =
   | { readonly kind: 'skill'; readonly skill: RegistrySkill }
-  | { readonly kind: 'mcp'; readonly mcp: RegistryMcpSetup };
+  | { readonly kind: 'mcp'; readonly mcp: RegistryMcpSetup }
+  | { readonly kind: 'tool'; readonly package: RegistryPackage };
 
 export interface FreezeInput {
   readonly publisher: string;
@@ -72,7 +74,7 @@ export function freezeItem(input: FreezeInput): SharedRegistryItem {
   const result = SharedRegistryItemSchema.safeParse({
     ...head,
     kind: input.body.kind,
-    [input.body.kind]: bodyOf(input.body),
+    [input.body.kind === 'tool' ? 'package' : input.body.kind]: bodyOf(input.body),
   });
   if (!result.success) {
     const issue = result.error.issues[0];
@@ -85,7 +87,8 @@ export function freezeItem(input: FreezeInput): SharedRegistryItem {
   return result.data;
 }
 
-const bodyOf = (body: FrozenBody): unknown => (body.kind === 'skill' ? body.skill : body.mcp);
+const bodyOf = (body: FrozenBody): unknown =>
+  body.kind === 'skill' ? body.skill : body.kind === 'mcp' ? body.mcp : body.package;
 
 /**
  * The registry-independent copy of an item: its registry, id and version number replaced by the fixed

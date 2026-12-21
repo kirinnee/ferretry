@@ -44,6 +44,10 @@ interface RemovalScope {
   readonly ownerRoot: boolean;
 }
 
+/** Ignore rules must outlive every sibling they classify, including after an interrupted walk reopens. */
+const ignoreLast = (left: string, right: string): number =>
+  Number(left.toLowerCase() === '.gitignore') - Number(right.toLowerCase() === '.gitignore');
+
 /** Existing removal walk, with the root's fence checks supplied by its owner. */
 export function rootRemoval<S extends RemovalScope>(checks: {
   readonly parentScope: (scope: S) => S;
@@ -88,7 +92,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
       if (!same(expected, folder.identity)) refuse('changed');
       const self = folder.entryPath('');
       if (self === undefined) return refuse('no_descriptor_reach');
-      for (const name of await scope.fs.list(self)) {
+      for (const name of [...(await scope.fs.list(self))].sort(ignoreLast)) {
         const child = folder.entryPath(name) as string;
         const identity = await scope.fs.identity(child);
         if (identity !== undefined)
@@ -137,7 +141,7 @@ export function rootRemoval<S extends RemovalScope>(checks: {
     try {
       if (!same(expected, child.identity)) refuse('changed');
       const inside = child.steps.removal as FolderRemoval;
-      for (const member of await inside.list().catch(error => heldFailure(error))) {
+      for (const member of [...(await inside.list().catch(error => heldFailure(error)))].sort(ignoreLast)) {
         const identity = await inside.lstat(member).catch(error => heldFailure(error));
         if (identity !== undefined)
           await removeWithinHeld(

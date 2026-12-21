@@ -31,6 +31,16 @@ describe('the link chip on a row', () => {
     expect(await marks.one(here)).toBe(here);
   });
 
+  test('the same mark answered at once is the one the reads make, identity kept per ferret and chip', async () => {
+    const marks = linkMark({ chip: () => down(1) });
+    const there = summary('there', 'h1');
+    const here = summary('here');
+    expect(marks.mark(here)).toBe(here);
+    expect(marks.mark(there).link).toEqual(down(1));
+    expect(marks.mark(there)).toBe(marks.mark(there));
+    expect(marks.mark(there)).toBe(await marks.one(there));
+  });
+
   test('an unreachable machine marks its ferrets with since and how many sends wait', async () => {
     const marks = linkMark({ chip: () => down(2) });
     const marked = await marks.one(summary('there', 'h1'));

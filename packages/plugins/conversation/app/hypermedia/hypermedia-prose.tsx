@@ -7,6 +7,7 @@ import { LITERAL_CODE_INLINES } from './literal-code.tsx';
 import { readLook, serverLook, subscribeToLook, variantOf } from './look.ts';
 import { PENDING_READING_ATTRIBUTE, PlainFallback } from './plain-fallback.tsx';
 import { HYPERMEDIA_COMPONENT_BLOCKS, HYPERMEDIA_PART_SLOTS, HYPERMEDIA_PARTS } from './parts.tsx';
+import { PLUGIN_TEXT_INLINE_DEF, usePluginProse } from './plugin-text.tsx';
 import { ReferenceChip } from './reference-chip.tsx';
 import { ReferenceProofProvider } from './reference-proof.tsx';
 import { useDurianReading, useWarmedDurianReader } from './use-durian-reading.ts';
@@ -51,6 +52,7 @@ import { VoicePieces } from './voice-pieces.tsx';
  */
 const INLINES: readonly InlineDef[] = [
   { name: REFERENCE_INLINE, match: /(?!)/u, Component: ReferenceChip },
+  PLUGIN_TEXT_INLINE_DEF,
   ...LITERAL_CODE_INLINES,
 ];
 
@@ -59,16 +61,10 @@ const INLINES: readonly InlineDef[] = [
  * function, because the shell calls it as a view; `copyable` and `demoteHeadings` are Markdown's and a part has its own
  * copy, so they are not read. Headings are the surface's to restyle (`.dh-doc h1…h6`), as the agenda card does.
  */
-export function ProvidedProse({ text, className, terms }: ProseProps) {
+export function ProvidedProse({ postProcessing, ...own }: ProseProps) {
   // A Work view is entered: the worker that reads its text is started now, if it is not already (the app also does at idle).
   useWarmedDurianReader();
-  return (
-    <HypermediaProse
-      text={text}
-      {...(className === undefined ? {} : { className })}
-      {...(terms === undefined ? {} : { terms })}
-    />
-  );
+  return <HypermediaProse {...own} {...(postProcessing === undefined ? {} : { plugins: postProcessing })} />;
 }
 
 export interface HypermediaProseProps {
@@ -84,6 +80,8 @@ export interface HypermediaProseProps {
    * (`glossary-term.tsx`). Absent: none. Equal terms are the same glossary, so a task refresh never redraws them.
    */
   readonly terms?: readonly ProseTerm[];
+  /** The kind of text (`ferret-message`, `agenda-text`) whose PROSE plugins may change on screen (`plugin-text.tsx`). Absent: never. */
+  readonly plugins?: ProseProps['postProcessing'];
 }
 
 const HypermediaDocument = memo(function HypermediaDocument({
@@ -91,6 +89,7 @@ const HypermediaDocument = memo(function HypermediaDocument({
   className,
   arriving = false,
   terms,
+  plugins,
 }: HypermediaProseProps) {
   const { mode, shape, header } = useSyncExternalStore(subscribeToLook, readLook, serverLook);
   // The message is read in the Durian worker, never on this thread (`durian-reader.ts`): its plain text is drawn until the
@@ -99,12 +98,14 @@ const HypermediaDocument = memo(function HypermediaDocument({
   // ONE ID PER MESSAGE: the document is kept by text, so its ids carry a prefix made of the text; each message on screen puts its
   // own in place (`useId` is unique per mounted message and stable across its re-renders; keep only what an id may hold).
   const idPrefix = `dh-${useId().replace(/[^\w-]/gu, '')}-`;
-  const { inlines, rich } = useGlossaryDocument(reading, idPrefix, terms, INLINES);
+  const { inlines, rich: read } = useGlossaryDocument(reading, idPrefix, terms, INLINES);
+  const { rich, box, line } = usePluginProse(read, plugins, arriving);
   return (
     <ReferenceProofProvider text={text}>
       <div
         className={`fy-hm min-w-0 max-w-full ${className ?? ''}`}
         data-fy-hypermedia=""
+        {...box}
         data-hm-header={header}
         {...(reading.kind === 'pending' ? { [PENDING_READING_ATTRIBUTE]: '' } : {})}
       >
@@ -130,6 +131,7 @@ const HypermediaDocument = memo(function HypermediaDocument({
             text={text}
           />
         )}
+        {line}
       </div>
     </ReferenceProofProvider>
   );

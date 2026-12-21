@@ -1,9 +1,8 @@
 import { nodeHostFacts } from '../../../../../kernel/host/adapters/host-facts.ts';
-/** Run explicitly on a test server: bun <this file> [files=20000] [archived=2000]. No timing assertion or CI budget. */
+/** Run explicitly on a test server: bun <this file> [files=20000] [recentArchived=2000]. No timing assertion or CI budget. */
 import assert from 'node:assert/strict';
-import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
@@ -46,6 +45,7 @@ process.env.TMPDIR = sandbox;
 const identity = (id: string) => ({ id, title: id, version: '5.0.0', api: 5 as const, core: false, kinds: [] });
 let state: HostStatePort | undefined, host: TestHost | undefined;
 let diagnostics: (() => Promise<unknown>) | undefined;
+let seedArchived: ((ids: readonly FerretId[], owner: FerretId, endedAt: number) => Promise<void>) | undefined;
 let service: BuiltWorktrees['service'] | undefined;
 let measuring = false,
   tagged = false,
@@ -82,10 +82,30 @@ function observedRoot(name: string, root: RootHandle): RootHandle {
 const register = worktreesFeature.register;
 worktreesFeature.register = ctx => {
   const contribution = register(ctx);
-  diagnostics = async () => ({
-    complete: await ctx.service.rosterComplete(),
-    archived: ctx.registry.lineage.archivedRows().length,
-  });
+  diagnostics = async () => {
+    await ctx.ready();
+    return {
+      complete: await ctx.service.rosterComplete(),
+      archived: ctx.registry.lineage.archivedRows().length,
+      indexed: ctx.registry.lineage.size(),
+      records: (await ctx.kernel.state.list(FerretFiles)).length,
+    };
+  };
+  seedArchived = async (ids, owner, endedAt) => {
+    assert(await ctx.service.rosterComplete());
+    const template = ctx.registry.lineage.get(owner);
+    assert(template?.archive !== undefined);
+    for (const id of ids)
+      ctx.registry.lineage.set({
+        ...template,
+        id,
+        endedAtMs: endedAt,
+        archived: true,
+        archive: { ...template.archive, archivedAtMs: endedAt + 1 },
+      });
+    assert(await ctx.lineageFlush());
+    assert.equal(ctx.registry.lineage.archivedCount(), ids.length + 1);
+  };
   service = ctx.late.worktrees!.service;
   const exclusive = service.runExclusive.bind(service);
   service.runExclusive = <T>(act: (cooperate?: () => Promise<void>) => Promise<T>): Promise<T> => {
@@ -232,39 +252,38 @@ try {
   const details = await state!.read(FerretDetailsFile, reserved.value);
   const wait = await state!.read(FerretWaitFiles, reserved.value);
   assert(documents.ok && documents.value !== undefined && details.ok && wait.ok);
-  const workers = (await readdir(sandbox)).filter(name => name.startsWith('fy-test-workers-'));
-  assert.equal(workers.length, 1);
-  const database = path.join(sandbox, workers[0]!, 'ferrets', 'lineage.sqlite');
-  const db = new Database(database);
-  db.run('PRAGMA busy_timeout = 5000');
-  const ids = Array.from({ length: archived - 1 }, () => randomUUID() as FerretId);
-  db.transaction(() => {
-    for (const id of ids) {
-      db.run(
-        'INSERT INTO lineage SELECT ?, parent, mode, state, created_at, ended_at, archived FROM lineage WHERE id = ?',
-        [id, reserved.value],
-      );
-      db.run(
-        'INSERT INTO archive_info SELECT ?, archived_at, name, config_created_at, config_updated_at, last_sequence, updated_at FROM archive_info WHERE id = ?',
-        [id, reserved.value],
-      );
-    }
-  })();
-  assert.equal((db.query('SELECT COUNT(*) AS n FROM lineage WHERE archived = 1').get() as { n: number }).n, archived);
-  db.close();
+  const recentAt = host.clock.nowMs() + 7 * 86_400_000 - 3_600_000;
+  const ids = Array.from({ length: archived }, () => randomUUID() as FerretId);
   const recordTemplate = documents.value,
     detailsTemplate = details.value,
     waitTemplate = wait.value;
   for (let at = 0; at < ids.length; at += 32)
     await Promise.all(
       ids.slice(at, at + 32).map(async id => {
-        await state!.write(FerretFiles, { ...recordTemplate, id }, id);
+        await state!.write(
+          FerretFiles,
+          {
+            ...recordTemplate,
+            id,
+            folder: world.repository.root,
+            stateAt: new Date(recentAt).toISOString() as typeof recordTemplate.stateAt,
+          },
+          id,
+        );
         if (detailsTemplate !== undefined) await state!.write(FerretDetailsFile, detailsTemplate, id);
         if (waitTemplate !== undefined) await state!.write(FerretWaitFiles, waitTemplate, id);
       }),
     );
+  await seedArchived!(ids, reserved.value, recentAt);
+  const diskNames = new Set(await state!.list(FerretFiles));
+  assert(ids.every(id => diskNames.has(id)) && diskNames.has(reserved.value));
+  console.log(JSON.stringify({ beforeRestart: await diagnostics!() }));
   host = await host.restart();
   port = host.provided(FerretsPort, 'warden');
+  const firstRestart = (await diagnostics!()) as { complete: boolean; archived: number };
+  assert(firstRestart.complete);
+  console.log(JSON.stringify({ afterRestart: firstRestart, logs: host.logs.slice(-8) }));
+  assert.equal(firstRestart.archived, archived + 1, 'first restart keeps the real archive mirror');
   const candidates = await port.worktreeTrashCandidates!();
   if (candidates.length !== 1) {
     const owner = await port.get(reserved.value);
@@ -301,6 +320,13 @@ try {
     expectedIdentity: reviewed.reviewedIdentity,
   });
   await host.clock.advance(7 * 86_400_000);
+  // Restart immediately before the measurement; do not time a purge whose live roster was warmed by review.
+  host = await host.restart();
+  port = host.provided(FerretsPort, 'warden');
+  const restarted = (await diagnostics!()) as { complete: boolean; archived: number };
+  assert(restarted.complete);
+  assert.equal(restarted.archived, archived + 1, 'the real restarted roster must contain every seeded archive');
+  console.log(JSON.stringify({ restartedRoster: restarted, recentArchived: archived }));
   measuring = true;
   startedAt = performance.now();
   await port.purgeTrashed!();
@@ -319,6 +345,9 @@ try {
     JSON.stringify({
       files,
       archived,
+      recentArchived: archived,
+      archivedTotal: archived + 1,
+      recentAgeMs: host.clock.nowMs() - recentAt,
       vetoes,
       purgeMs: endedAt - startedAt,
       queueWaitMs: enteredAt - queueAt,

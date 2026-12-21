@@ -99,6 +99,10 @@ export function createKernelWorktreeHostIo(input: KernelWorktreeHostInputs): Ker
   };
 
   const fileSystem: WorktreeFileSystem = {
+    listDirectory: async target => {
+      const { root, fenced } = route(target);
+      return await root.list(fenced);
+    },
     restoreQuarantine: async (quarantine, target, expected, beforeRename) => {
       const { root, fenced } = route(quarantine);
       const to = root.resolve(target);

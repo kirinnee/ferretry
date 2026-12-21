@@ -91,6 +91,8 @@ export interface GitRunner {
 export type WorktreeFileType = 'directory' | 'file' | 'symlink' | 'other' | 'missing';
 
 export interface WorktreeFileSystem {
+  /** Direct entry names only, without following a link; used to prove private ref namespaces empty. */
+  listDirectory(target: string): Promise<readonly string[]>;
   restoreQuarantine(
     quarantine: string,
     target: string,
