@@ -130,6 +130,7 @@ interface Fake {
     failPush: boolean;
     failFlow: boolean;
     resumed: boolean;
+    durable: string[];
   };
   pass(): Promise<void>;
 }
@@ -151,10 +152,12 @@ function fake(): Fake {
     failPush: false,
     failFlow: false,
     resumed: false,
+    durable: [] as string[],
   };
   let nextAsk = 1;
   let nextFlow = 1;
   const asks: AskAheadAsks = {
+    pending: async () => state.durable as never,
     raiseRequest: async input => {
       if (state.failRaise) throw new Error('Asks fell over');
       raised.push(input);
@@ -216,6 +219,26 @@ function fake(): Fake {
 const expiring = (id: string, left: number): ExpiringLogin => ({ id, harness: 'claude', expiresAt: NOW + left });
 
 describe('AskAhead: one Request, silent first, one buzz', () => {
+  it('closes a durable renewal Request after renewal while the daemon was down', async () => {
+    const f = fake();
+    f.state.durable.push('A91');
+    await f.pass();
+    should(f.ended).eql([{ ref: 'A91', reason: 'resolved' }]);
+    should(f.raised).eql([]);
+  });
+
+  it('ends the old durable list before asking about a different due login', async () => {
+    const f = fake();
+    f.state.durable.push('A91');
+    f.logins.push(expiring('different', 20 * MIN));
+    await f.pass();
+    should(f.ended).eql([{ ref: 'A91', reason: 'cleared' }]);
+    should(f.raised).have.length(1);
+    should(f.raised[0]?.context).containEql('name-different');
+    await f.pass();
+    should(f.ended).have.length(1);
+  });
+
   it('keeps one Request and one buzz across countdown estimate jitter', async () => {
     const f = fake();
     f.tools.push(tool('aws', 9 * MIN + 250));
