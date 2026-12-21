@@ -15,6 +15,7 @@ import {
 } from '../../daemon/features/ci/checks-on.ts';
 import { readRequiredChecks } from '../../daemon/features/ci/required.ts';
 import { FAKE_ACCOUNT, FakeGithub } from '../fixtures/fake-github/index.ts';
+import { REFUSED } from '../fixtures/link-headers.ts';
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
 const quiet: Log = { debug() {}, info() {}, warn() {}, error() {}, child: () => quiet };
@@ -389,12 +390,8 @@ describe('readChecksOn over a recorded GitHub', () => {
     expect((await readChecksOn(w.client, SCOPE, SHA)).kind).toBe('unknown');
   });
 
-  test('a next link that does not parse (or leaves the API host) is unknown, not a read of the first page', async () => {
-    for (const link of [
-      '<invalid-url>; rel="next"',
-      '<https://evil.example/x?page=2>; rel="next"',
-      '<http://api.github.com/x>; rel="next"',
-    ]) {
+  test('a Link header that is not GitHub’s own spelling is unknown, not a read of the first page', async () => {
+    for (const link of REFUSED) {
       const w = world();
       commit(w.github, []);
       w.github.on('GET', `/repos/octo/demo/commits/${SHA}/check-runs`, () => ({

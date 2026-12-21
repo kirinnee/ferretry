@@ -12,6 +12,7 @@ import { GithubClient } from '../../daemon/adapters/github/client.ts';
 import { readBranchPulls } from '../../daemon/features/branches/service.ts';
 import { PullsCache } from '../../daemon/lib/cache/store.ts';
 import { FAKE_ACCOUNT, FakeGithub } from '../fixtures/fake-github/index.ts';
+import { REFUSED } from '../fixtures/link-headers.ts';
 
 const PROJECT = '11111111-1111-4111-8111-111111111111';
 const quiet: Log = { debug() {}, info() {}, warn() {}, error() {}, child: () => quiet };
@@ -310,17 +311,11 @@ describe('branchPulls: whether a PR is a draft, and every page of its CI', () =>
   }
   const PAGE2 = `https://api.github.com${CHECKS(SHA('1'))}&page=2`;
 
-  test('follows a next link however RFC 8288 spells it: a failing page two is never hidden behind a passing page one', async () => {
+  test('follows a next link in every shape GitHub sends: a failing page two is never hidden behind a passing page one', async () => {
     for (const link of [
-      `<${PAGE2}>; rel = "next"`,
-      `<${PAGE2}> ; rel =next`,
-      `<${PAGE2}>; rel=next`,
-      `<${PAGE2}>;rel="next"`,
-      `<${PAGE2}>; rel="prev next"`,
-      `<${PAGE2}>; rel="last  NEXT"`,
-      `<${PAGE2}>; title="a, b"; rel="next"`,
-      `<${PAGE2}>; rel="next"; rel="prev"`,
-      `<https://api.github.com/x?page=1>; rel="prev", <${PAGE2}>; REL = "next"`,
+      `<${PAGE2}>; rel="next"`,
+      `<${PAGE2}>; rel="next", <https://api.github.com/x?page=9>; rel="last"`,
+      `<https://api.github.com/x?page=1>; rel="prev", <${PAGE2}>; rel="next", <https://api.github.com/x?page=9>; rel="last"`,
     ]) {
       const { w, seen } = linking(link);
       expect({ link, ci: (await pull(w))?.ci }).toEqual({ link, ci: 'failing' });
@@ -328,63 +323,18 @@ describe('branchPulls: whether a PR is a draft, and every page of its CI', () =>
     }
   });
 
-  test('a Link header it cannot fully parse, or a next link it cannot follow, leaves the word out: page two is not guessed', async () => {
-    for (const link of [
-      `<${PAGE2}>; rel = "next`,
-      `<${PAGE2}>; rel="next" junk`,
-      `<${PAGE2}>; rel="next", nonsense`,
-      `<${PAGE2}; rel="next"`,
-      `<${PAGE2}>; ; rel="next"`,
-      `<${PAGE2}>; rel=`,
-      `<${PAGE2}>; rel="next"; =x`,
-      `<${PAGE2}>; rel="next", <${PAGE2}>; rel="next"`,
-      `</relative?page=2>; rel="next"`,
-      `<http://api.github.com/x?page=2>; rel="next"`,
-      // A link-value that is not whole: no rel, an empty rel, or an invalid URI reference, beside a good next link
-      `<${PAGE2}>; rel="next", <https://api.github.com/x?page=1>`,
-      `<https://api.github.com/x?page=1>; title="prev", <${PAGE2}>; rel="next"`,
-      `<${PAGE2}>; rel="next", <https://api.github.com/x?page=1>; rel=""`,
-      `<${PAGE2}>; rel="next", <https://api.github.com/a b>; rel="prev"`,
-      `<https://api.github.com/a%zz>; rel="prev", <${PAGE2}>; rel="next"`,
-    ]) {
-      const { w } = linking(link);
-      expect({ link, ci: (await pull(w))?.ci }).toEqual({ link, ci: undefined });
+  test('a Link header that is not GitHub’s own spelling, however legal, leaves the CI word out: page two is not guessed', async () => {
+    for (const bad of REFUSED) {
+      for (const link of [bad, `<${PAGE2}>; rel="next", ${bad}`, `${bad}, <${PAGE2}>; rel="next"`]) {
+        const { w, seen } = linking(link);
+        expect({ link, ci: (await pull(w))?.ci }).toEqual({ link, ci: undefined });
+        expect(seen).not.toContain('2');
+      }
     }
   });
 
-  test('a Link header on the branch’s own PR list that it cannot parse is not a complete list: the branch is unknown', async () => {
-    const w = world();
-    w.github.on('GET', '/repos/octo/demo/pulls', () => ({
-      status: 200,
-      body: [],
-      headers: { link: '<https://api.github.com/repos/octo/demo/pulls?page=2>; rel = "next' },
-    }));
-    const [result] = await readBranchPulls(w.client, SCOPE, ['b']);
-    expect(result?.outcome).toBe('unknown');
-  });
-
-  test('a link-value without a rel, or with an invalid URI reference, on the branch’s own PR list: the branch is unknown', async () => {
-    for (const link of [
-      '<https://api.github.com/repos/octo/demo/pulls?page=2>',
-      '<https://api.github.com/repos/octo/demo/pulls?page=2>; title="next"',
-      '<https://api.github.com/repos/octo/demo/pulls?page=2>; rel="prev", <https://api.github.com/a b>; rel="next"',
-    ]) {
-      const w = world();
-      w.github.on('GET', '/repos/octo/demo/pulls', () => ({ status: 200, body: [], headers: { link } }));
-      const [result] = await readBranchPulls(w.client, SCOPE, ['b']);
-      expect({ link, outcome: result?.outcome }).toEqual({ link, outcome: 'unknown' });
-    }
-  });
-
-  // Geneva's r7 values: invalid URI structure (RFC 3986 §3.2.2 brackets) and a rel that is no relation type (RFC 8288 §3.3).
-  const GENEVA = [
-    '<https://api.github.com/x[bad]?page=2>; rel=prev',
-    '<https://[invalid]/x?page=2>; rel=prev',
-    '<https://api.github.com/repos/octo/demo/pulls?page=2>; rel="?"',
-  ];
-
-  test('a malformed Link element on the branch’s own PR list is not a complete list: the branch is unknown, no pull comes from it', async () => {
-    for (const link of GENEVA) {
+  test('a Link header that is not GitHub’s own spelling on the branch’s own PR list is not a complete list: the branch is unknown', async () => {
+    for (const link of REFUSED) {
       const w = world();
       w.github.set(`/repos/octo/demo/commits/${SHA('1')}/check-runs?per_page=100`, { check_runs: [passing] });
       w.github.set(`/repos/octo/demo/actions/runs?head_sha=${SHA('1')}&per_page=50`, { workflow_runs: [] });
@@ -394,16 +344,7 @@ describe('branchPulls: whether a PR is a draft, and every page of its CI', () =>
     }
   });
 
-  test('a malformed Link element on a CI page leaves the word out: a passing first page is never ci=passing', async () => {
-    for (const bad of GENEVA) {
-      for (const link of [bad, `<${PAGE2}>; rel="next", ${bad}`]) {
-        const { w } = linking(link);
-        expect({ link, ci: (await pull(w))?.ci }).toEqual({ link, ci: undefined });
-      }
-    }
-  });
-
-  test('follows the next page of the branch’s own PR list spelled with spaces around the relation', async () => {
+  test('follows the next page of the branch’s own PR list, spelled as GitHub spells it', async () => {
     const w = world();
     const first = '/repos/octo/demo/pulls';
     w.github.on('GET', first, ({ query }) =>
@@ -413,7 +354,7 @@ describe('branchPulls: whether a PR is a draft, and every page of its CI', () =>
             status: 200,
             body: [],
             headers: {
-              link: '<https://api.github.com/repos/octo/demo/pulls?state=all&head=octo:b&page=2>; rel = "next"',
+              link: '<https://api.github.com/repos/octo/demo/pulls?state=all&head=octo:b&page=2>; rel="next"',
             },
           },
     );
