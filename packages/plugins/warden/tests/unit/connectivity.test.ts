@@ -250,3 +250,57 @@ describe('the ledger is history', () => {
     should(w.journal).eql(['warden.outage_not_stored']);
   });
 });
+
+describe('a stalled ledger write', () => {
+  /** Makes the store's update wait until `release()`, as a stalled disk would. */
+  function stalled(w: ReturnType<typeof world>) {
+    const holder = w.connectivity as unknown as { ports: { store: OutageStore } };
+    const real = holder.ports.store.update;
+    let release: () => void = () => undefined;
+    holder.ports.store.update = async change => {
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+      return await real(change);
+    };
+    return { release: () => release() };
+  }
+
+  it('should answer the caller at once, and the next caller from the cache, while the write is stalled', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    stalled(w);
+    should(await w.connectivity.offlineNow()).be.true();
+    should(await w.connectivity.offlineNow()).be.true();
+    should(w.probed).have.length(2);
+  });
+
+  it('should free the single flight, so a later test is not queued behind the stalled write', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    stalled(w);
+    await w.connectivity.check();
+    w.advance(TEST_FRESH_MS + 1);
+    should(await w.connectivity.check()).equal('offline');
+    should(w.probed).have.length(4);
+  });
+
+  it('should give the write up at the bound: a late run changes nothing, and it is said once', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    const held = stalled(w);
+    await w.connectivity.check();
+    w.expire();
+    held.release();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    should(w.saved()).eql([]);
+    should(w.journal).eql(['warden.outage_not_stored']);
+  });
+
+  it('should still write the ledger once the stalled write finishes inside the bound', async () => {
+    const w = world({ anthropic: 'failed', openai: 'failed' });
+    const held = stalled(w);
+    await w.connectivity.check();
+    held.release();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    should(w.saved()).have.length(1);
+    should(w.journal).eql(['warden.outage_began']);
+  });
+});
