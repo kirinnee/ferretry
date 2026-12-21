@@ -2166,8 +2166,8 @@ keeps reading `/logs`.
 Each page also carries `offsets`, one byte offset per line of `log`, so a row knows where it came from.
 `GET /v1/ferrets/:ferretId/conversation-search?q=…&who=all|me|agent&tools=true|false&before=<epoch>.<seq>` searches the
 Tail's log of the conversation, newest first, one bounded look per page (2,000 rows or 8 MiB, at most 50 hits), and answers
-`{ v, ferret, query, hits[{ recordId, version, kind, snippet, at? }], more, scanned }`: the daemon masks each candidate row
-before it matches, so a secret never matches and no snippet carries one. `more` is the cursor of the next page (`null`: the
+`{ v, ferret, hits[{ recordId, version, kind, snippet, at? }], more, scanned }`: the daemon masks each candidate row
+before it matches, so a secret never matches and no snippet carries one, and the answer never echoes the words asked. `more` is the cursor of the next page (`null`: the
 start of the log). The chat jumps to a hit with `conversation-around?recordId=<id>`. A search is asked once per query and is
 not conditional.
 
