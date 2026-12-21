@@ -54,6 +54,7 @@ describe('gateAuditSink', () => {
 });
 
 const handleOf = (api: Partial<AccessApi> | undefined): UsesHandle<AccessApi> => ({
+  enabled: () => api !== undefined,
   current: () => api as AccessApi | undefined,
 });
 

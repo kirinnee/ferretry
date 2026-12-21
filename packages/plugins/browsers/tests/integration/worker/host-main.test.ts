@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
-import { existsSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -59,6 +59,7 @@ process.stdin.on('end', () => process.exit(0));
 
 const LAUNCH = JSON.stringify({
   v: REMOTE_BROWSER_LAUNCH_VERSION,
+  proxy: null,
   identity: 'work',
   viewport: { width: 800, height: 600 },
   mode: 'headless',
@@ -102,7 +103,8 @@ async function world(mode = 'serve'): Promise<World> {
 
 /** Starts the host over the stand-in stdio; the returned promise rejects with the exit it asked for. */
 function start(): Promise<void> {
-  const settled = runBrowserHost();
+  // The process-level protection is proved in a child by core-dumps.test.ts; this fixture lends its own stdin to the host.
+  const settled = runBrowserHost(() => undefined);
   settled.catch(() => undefined);
   return settled;
 }
@@ -322,16 +324,143 @@ describe('browser host — each real port', () => {
 
   test('asks a port for Chrome’s debugger address, and has none for one that does not answer that', async () => {
     const ports = hostPorts();
+    const signal = new AbortController().signal;
     const answers = [{ webSocketDebuggerUrl: 'ws://127.0.0.1:1/devtools/browser/x' }, { webSocketDebuggerUrl: 7 }];
     const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => Response.json(answers.shift() ?? {}) });
     try {
-      expect(await ports.debuggerUrl(server.port as number)).toBe('ws://127.0.0.1:1/devtools/browser/x');
-      expect(await ports.debuggerUrl(server.port as number)).toBeUndefined();
+      expect(await ports.debuggerUrl(server.port as number, signal)).toBe('ws://127.0.0.1:1/devtools/browser/x');
+      expect(await ports.debuggerUrl(server.port as number, signal)).toBeUndefined();
     } finally {
       await server.stop(true);
     }
-    expect(await ports.debuggerUrl(await ports.freePort())).toBeUndefined();
+    expect(await ports.debuggerUrl(await ports.freePort(), signal)).toBeUndefined();
   });
+
+  test('a debugger probe takes no answer that is not JSON, is too large, or arrives after a stop', async () => {
+    const ports = hostPorts();
+    const bodies = [
+      'not json',
+      'x'.repeat(70_000),
+      JSON.stringify({ webSocketDebuggerUrl: 'ws://127.0.0.1:1/devtools/browser/x' }),
+    ];
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response(bodies.shift() ?? '') });
+    try {
+      const signal = new AbortController().signal;
+      expect(await ports.debuggerUrl(server.port as number, signal)).toBeUndefined();
+      expect(await ports.debuggerUrl(server.port as number, signal)).toBeUndefined();
+      // Already stopped: nothing is asked of the port at all.
+      const stopped = new AbortController();
+      stopped.abort();
+      expect(await ports.debuggerUrl(server.port as number, stopped.signal)).toBeUndefined();
+      expect(bodies).toHaveLength(1);
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test('a debugger probe that is never answered ends when it is stopped, and ends on its own deadline', async () => {
+    const ports = hostPorts();
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Promise<Response>(() => undefined) });
+    try {
+      // Stopped: ends at once.
+      const stop = new AbortController();
+      const stopped = ports.debuggerUrl(server.port as number, stop.signal);
+      await new Promise(resolve => setTimeout(resolve, 50));
+      stop.abort();
+      expect(await stopped).toBeUndefined();
+      // Never stopped: the probe's own deadline ends it.
+      const before = Date.now();
+      expect(await ports.debuggerUrl(server.port as number, new AbortController().signal)).toBeUndefined();
+      expect(Date.now() - before).toBeGreaterThanOrEqual(1_500);
+    } finally {
+      await server.stop(true);
+    }
+  }, 30_000);
+
+  test('tells the worker which group Chrome runs in and when it is gone, and tells nobody when there is no worker to tell', async () => {
+    const { root } = await world();
+    const ports = hostPorts();
+    const program = join(root, 'short.sh');
+    await writeFile(program, '#!/bin/sh\nexit 0\n');
+    await chmod(program, 0o755);
+    const report = join(root, 'groups.txt');
+    const fd = openSync(report, 'w');
+    const before = process.env.FYW_GROUPS_FD;
+    try {
+      // Told by descriptor: `+pid` in the turn of the spawn, `-pid` once it is gone.
+      process.env.FYW_GROUPS_FD = String(fd);
+      const reported = ports.startChrome(program, [], { PATH: process.env.PATH ?? '' });
+      await reported.exited;
+      await new Promise(resolve => setTimeout(resolve, 20));
+      const lines = (await readFile(report, 'utf8')).trim().split('\n');
+      expect(lines).toHaveLength(2);
+      expect(lines[0]?.startsWith('+')).toBe(true);
+      expect(lines[1]).toBe(`-${(lines[0] ?? '').slice(1)}`);
+      // A descriptor that is closed (the worker is gone) is not an error.
+      closeSync(fd);
+      const orphan = ports.startChrome(program, [], { PATH: process.env.PATH ?? '' });
+      expect(await orphan.exited).toBe(0);
+      // No descriptor named: nothing is told.
+      delete process.env.FYW_GROUPS_FD;
+      expect(await ports.startChrome(program, [], { PATH: process.env.PATH ?? '' }).exited).toBe(0);
+    } finally {
+      if (before === undefined) delete process.env.FYW_GROUPS_FD;
+      else process.env.FYW_GROUPS_FD = before;
+    }
+  }, 30_000);
+
+  test('does not say its group is gone, or exit, while a process of that group outlives the leader', async () => {
+    // Arrange: the leader exits and every pipe it held closes; a descendant of the same group, with no pipes, goes on running.
+    const { root } = await world();
+    const ports = hostPorts();
+    const program = join(root, 'leaves-one-behind.sh');
+    const descendantFile = join(root, 'descendant.pid');
+    await writeFile(
+      program,
+      `#!/bin/sh\n( trap '' TERM; exec sleep 300 ) >/dev/null 2>&1 </dev/null &\necho $! > ${descendantFile}\nexit 0\n`,
+    );
+    await chmod(program, 0o755);
+    const report = join(root, 'groups-held.txt');
+    const fd = openSync(report, 'w');
+    const before = process.env.FYW_GROUPS_FD;
+    process.env.FYW_GROUPS_FD = String(fd);
+    let descendant = 0;
+    try {
+      // Act
+      const chrome = ports.startChrome(program, [], { PATH: process.env.PATH ?? '' });
+      let exited = false;
+      void chrome.exited.then(() => {
+        exited = true;
+      });
+      await until(
+        () => existsSync(descendantFile) && Number(readFileSync(descendantFile, 'utf8')) > 0,
+        'the descendant',
+      );
+      descendant = Number(readFileSync(descendantFile, 'utf8'));
+      await new Promise(resolve => setTimeout(resolve, 400));
+      // Assert: the leader is gone, but the group is not, so nothing was retracted and nothing has ended.
+      expect(exited).toBe(false);
+      const held = (await readFile(report, 'utf8')).trim().split('\n');
+      expect(held).toHaveLength(1);
+      expect(held[0]?.startsWith('+')).toBe(true);
+      // A signal to the group still reaches the descendant after the leader is gone.
+      chrome.kill('SIGKILL');
+      await chrome.exited;
+      expect(exited).toBe(true);
+      const done = (await readFile(report, 'utf8')).trim().split('\n');
+      expect(done).toEqual([held[0] ?? '', `-${(held[0] ?? '').slice(1)}`]);
+    } finally {
+      if (descendant > 0)
+        try {
+          process.kill(descendant, 'SIGKILL');
+        } catch {
+          // Already gone.
+        }
+      closeSync(fd);
+      if (before === undefined) delete process.env.FYW_GROUPS_FD;
+      else process.env.FYW_GROUPS_FD = before;
+    }
+  }, 30_000);
 
   test('keeps the clock and the sleep honest', async () => {
     const ports = hostPorts();
@@ -372,3 +501,51 @@ describe('browser host — each real port', () => {
     expect(directory.endsWith(join('browsers', '.stage', 'work'))).toBe(true);
   });
 });
+
+test('dump protection is confirmed before the host reads any stdin, and refusal has a sentence', async () => {
+  const previous = process.exitCode;
+  const reason = 'Crash dumps are not confirmed off; the sign-in was refused.';
+  let reads = 0;
+  Object.defineProperty(process, 'stdin', {
+    configurable: true,
+    get: () => {
+      reads += 1;
+      throw new Error('must not read a sign-in');
+    },
+  });
+  try {
+    await runBrowserHost(() => reason);
+    expect(reads).toBe(0);
+    expect(said.join('')).toContain(reason);
+    expect(process.exitCode).toBe(2);
+  } finally {
+    process.exitCode = previous;
+  }
+});
+
+test.skipIf(process.platform !== 'linux')(
+  'the real browser-host entry closes piped dumps before its first stdin access',
+  () => {
+    const entry = new URL('../../../daemon/worker/adapters/host-main.ts', import.meta.url).href;
+    const child = Bun.spawnSync(
+      [
+        process.execPath,
+        '--eval',
+        `
+    import { dlopen, FFIType } from 'bun:ffi';
+    import { runBrowserHost } from ${JSON.stringify(entry)};
+    let dumpable;
+    Object.defineProperty(process,'stdin',{configurable:true,get(){
+      const lib=dlopen('libc.so.6',{prctl:{args:[FFIType.i32,FFIType.u64,FFIType.u64,FFIType.u64,FFIType.u64],returns:FFIType.i32}});
+      dumpable=lib.symbols.prctl(3,0n,0n,0n,0n);lib.close();throw new Error('stop after the protected read');
+    }});
+    try { await runBrowserHost(); } catch {}
+    console.log(JSON.stringify({dumpable}));
+  `,
+      ],
+      { stdout: 'pipe', stderr: 'pipe' },
+    );
+    expect(child.exitCode).toBe(0);
+    expect(JSON.parse(child.stdout.toString())).toEqual({ dumpable: 0 });
+  },
+);

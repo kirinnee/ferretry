@@ -13,6 +13,7 @@ export function pipePair(options: { readonly takes?: number } = {}): [ByteLink, 
     const closed = new Set<() => void>();
     const pipe: ByteLink = {
       write: () => 0,
+      bufferedBytes: () => 0,
       onData: l => {
         data.add(l);
         return () => data.delete(l);
