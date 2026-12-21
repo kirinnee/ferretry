@@ -9,7 +9,8 @@
  *
  *   a. every effect call (start, stop, resume, order, send, retry, tell) was preceded by a COMMITTED intent of the same key (no intent, no call);
  *   b. at quiescence every live `work:` ferret is named by an open intent or by a task's assignee (everything else was stopped);
- *   c. at quiescence the live launched ferrets plus the open starts that have none are within the cap, in the project and on the machine;
+ *   c. at quiescence the places held in each project and on the machine are within the cap in force, or within what they were when the quiet phase
+ *      began (a cap lowered under a running ferret does not stop it; the quiet phase never grows a scope past its cap);
  *   d. with the switch off the log holds no start, send, retry, resume or order: the only call is the undo-stop of a launch nothing owns;
  *   e. each task holds at most one open intent, intent ids only grow, a closed intent is never reopened;
  *   f. no effect runs twice for one intent unless a fault made its first run's answer unknown (idempotent by key: one ferret per start key, one
@@ -17,12 +18,14 @@
  *   g. a ferret nobody launched is never stopped, switch on or off, EXCEPT as the holder of a failed task (a lead's own helper that holds an overdue
  *      task is stopped, as the spec says; a lead and a person's session never are) or as a unit carrier a hand-over was given up on (released);
  *   h. a failed make task's rounds are ordered stopped whatever holds the task and whatever intent it held when it failed;
- *   i. a start is never made while its project's live slots already fill the cap in force (caps come from the config, unclamped);
+ *   i. a start is never made while its project's, or the machine's, live slots already fill the cap in force (caps come from the config, unclamped,
+ *      each project with its own entry or the default);
  *   j. at quiescence with the switch on nothing is left open: every intent moved to an outcome.
  *
  * The fakes are as unkind as the real ports: a stop takes effect LATER (Ferrets stops asynchronously), the taker stops the run it finds and never
  * reads the order key, every store read can fail or kill the process, and the world changes between two reads (a cap, the switch, a person taking a
- * task). A mutation that breaks the code in one of the ways listed in the PR body fails one of these checks or a named test.
+ * task). Every seed has a MACHINE SHAPE: the first 120 seeds run the whole board on one cap each; the next 120 draw, from a generator of their own, which
+ * groups of tasks exist, up to three projects, extra ready tasks in each, a project cap each (or the default) and the machine's cap. A mutation that breaks the code in one of the ways listed in the PR body fails one of these checks or a named test.
  */
 import { describe, expect, test } from 'bun:test';
 import type { Task } from '../../../contract/index.ts';
@@ -36,7 +39,10 @@ import {
   buildWorld,
   child,
   named,
+  projectCapOf,
   settleStops,
+  slotsHeld,
+  THIRD_PROJECT,
   top,
 } from '../../support/intent-world.ts';
 
@@ -85,6 +91,58 @@ const board = (): Task[] => [
   named('F21', {}, { projectId: OTHER_PROJECT, parent: { id: 'F20' } as never, files: ['o.ts'] }),
   named('F22', {}, { projectId: OTHER_PROJECT, parent: { id: 'F20' } as never, files: ['p.ts'] }),
 ];
+
+/** One machine shape: what exists, the projects, the caps. */
+interface Shape {
+  readonly tasks: Task[];
+  readonly caps: { project: number; machine: number; by?: Record<string, number> };
+}
+
+/**
+ * A machine shape drawn from `draw` (a generator of its own, so the seed's main stream stays what it was): which groups of the board exist, up to three
+ * projects, extra ready tasks in each (so a cap really binds), a cap for each project or the default, and a machine cap from one to eight.
+ */
+const shapeOf = (draw: () => number): Shape => {
+  const drop = new Set<string>();
+  for (const [chance, ids] of [
+    [0.8, ['F4', 'F5']],
+    [0.8, ['F6']],
+    [0.8, ['F7']],
+    [0.8, ['F8']],
+    [0.8, ['F10', 'F11', 'F15']],
+    [0.8, ['F12']],
+    [0.8, ['F13', 'F14']],
+    [0.75, ['F20', 'F21', 'F22']],
+  ] as const)
+    if (draw() > chance) for (const id of ids) drop.add(id);
+  const tasks = board().filter(task => !drop.has(task.id));
+  for (let index = 0, count = Math.floor(draw() * 4); index < count; index += 1)
+    tasks.push(child(`X${String(index)}`, {}, { files: [`x${String(index)}.ts`] }));
+  const by: Record<string, number> = {};
+  const projects: [string, string, readonly string[]][] = [
+    [OTHER_PROJECT, 'F20', drop.has('F20') ? [] : ['O']],
+    [THIRD_PROJECT, 'F30', draw() < 0.6 ? ['T'] : []],
+  ];
+  for (const [project, parent, present] of projects) {
+    if (present.length === 0) continue;
+    if (project === THIRD_PROJECT)
+      tasks.push(named(parent, { kind: 'make', stage: 'spec', topic: TOPIC }, { projectId: THIRD_PROJECT }));
+    for (let index = 0, count = 1 + Math.floor(draw() * 3); index < count; index += 1)
+      tasks.push(
+        named(
+          `${project === THIRD_PROJECT ? 'T' : 'Y'}${String(index)}`,
+          {},
+          {
+            projectId: project as never,
+            parent: { id: parent } as never,
+            files: [`${project.slice(0, 2)}${String(index)}.ts`],
+          },
+        ),
+      );
+    if (draw() < 0.6) by[project] = Math.floor(draw() * 5);
+  }
+  return { tasks, caps: { project: 0, machine: 1 + Math.floor(draw() * 8), by } };
+};
 
 /** The rounds a failing make task has running (a taker stops the run it finds). */
 const ROUNDS = ['F7', 'F13'] as const;
@@ -186,7 +244,23 @@ const check = (world: World, where: string, checked: { calls: number }): void =>
 };
 
 /** The checks that hold once the world has been left alone: nothing is owed, nothing is orphaned. */
-const quiescent = (world: World, where: string, finished: boolean): void => {
+const quiescent = (world: World, where: string, finished: boolean, before?: ReturnType<typeof slotsHeld>): void => {
+  // (c) the places held are within the cap in force, or within what the scope held when the quiet phase began: the quiet phase never grows a scope past it
+  const held = slotsHeld(world);
+  for (const [project, ferrets] of held.byProject) {
+    const allowed = Math.max(projectCapOf(world.knobs.caps, project), before?.byProject.get(project)?.size ?? 0);
+    expect(
+      ferrets.size <= allowed
+        ? ''
+        : `${where}: ${String(ferrets.size)} slots held in project ${project} against a cap of ${String(allowed)}`,
+    ).toBe('');
+  }
+  const machineAllowed = Math.max(world.knobs.caps.machine, before?.machine.size ?? 0);
+  expect(
+    held.machine.size <= machineAllowed
+      ? ''
+      : `${where}: ${String(held.machine.size)} slots held on the machine against a cap of ${String(machineAllowed)}`,
+  ).toBe('');
   const open = world
     .rows()
     .flatMap(task =>
@@ -257,14 +331,23 @@ const tally = (world: World): void => {
 
 // ── the model ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 const SEEDS = 120;
+/** The seeds that draw a machine shape of their own start here, so a seed's number says which kind it is. */
+const SHAPED = 1000;
 
 describe('the invariant under random ticks, faults and crashes (model test)', () => {
-  test.each(Array.from({ length: SEEDS }, (_, index) => index + 1))('seed %d', async seed => {
+  const seeds = [
+    ...Array.from({ length: SEEDS }, (_, index) => index + 1),
+    ...Array.from({ length: SEEDS }, (_, index) => SHAPED + index + 1),
+  ];
+  test.each(seeds)('seed %d', async seed => {
     const chance = generator(seed);
+    // a shaped seed draws its machine from a generator of its own: the main stream below is the same one a plain seed draws
+    const shape = seed > SHAPED ? shapeOf(generator(seed * 7919 + 13)) : undefined;
+    const projectCap = Math.floor(chance() * 5);
     const world = fresh({
-      tasks: board(),
+      tasks: shape?.tasks ?? board(),
       live: LIVE,
-      caps: { project: Math.floor(chance() * 5), machine: 8 },
+      caps: { ...(shape?.caps ?? { machine: 8 }), project: projectCap },
       on: chance() < 0.85,
     });
     world.knobs.stopLag = chance() < 0.5 ? 0 : 1 + Math.floor(chance() * 2);
@@ -276,7 +359,7 @@ describe('the invariant under random ticks, faults and crashes (model test)', ()
       if (EFFECTS.has(name) || chance() > 0.012) return;
       const roll = chance();
       if (roll < 0.35) world.knobs.on = !world.knobs.on;
-      else if (roll < 0.7) world.knobs.caps = { project: Math.floor(chance() * 5), machine: 8 };
+      else if (roll < 0.7) world.knobs.caps = { ...world.knobs.caps, project: Math.floor(chance() * 5) };
       else {
         const held = world.rows().filter(task => task.assignee !== null && task.work !== undefined);
         const row = held[Math.floor(chance() * held.length)];
@@ -307,7 +390,7 @@ describe('the invariant under random ticks, faults and crashes (model test)', ()
       }
       if (chance() < 0.08 && world.live.delete('lead')) world.ends.set('lead', 'stopped');
       if (chance() < 0.12) world.knobs.on = !world.knobs.on;
-      if (chance() < 0.1) world.knobs.caps = { project: Math.floor(chance() * 4), machine: 8 };
+      if (chance() < 0.1) world.knobs.caps = { ...world.knobs.caps, project: Math.floor(chance() * 4) };
       if (chance() < 0.15) world.knobs.conversation = !world.knobs.conversation;
       if (chance() < 0.15) world.knobs.takerFails = !world.knobs.takerFails;
       if (chance() < 0.08)
@@ -321,13 +404,15 @@ describe('the invariant under random ticks, faults and crashes (model test)', ()
     }
     // quiescence: the world is left alone, with the switch as it was left and as it is turned on
     world.knobs.on = chance() < 0.5;
+    const beforeQuiet = slotsHeld(world);
     await quietly(world, 5, chance);
     check(world, `seed ${String(seed)} quiet`, checked);
-    quiescent(world, `seed ${String(seed)} quiet (switch ${world.knobs.on ? 'on' : 'off'})`, false);
+    quiescent(world, `seed ${String(seed)} quiet (switch ${world.knobs.on ? 'on' : 'off'})`, false, beforeQuiet);
     world.knobs.on = true;
+    const beforeOn = slotsHeld(world);
     await quietly(world, 6, chance);
     check(world, `seed ${String(seed)} on`, checked);
-    quiescent(world, `seed ${String(seed)} on`, true);
+    quiescent(world, `seed ${String(seed)} on`, true, beforeOn);
     tally(world);
   });
 
@@ -351,6 +436,7 @@ describe('a crash at EVERY call of a tick, before it and after it, converges to 
   const run = async (crashAt: number | undefined, mode: FaultMode): Promise<{ world: World; calls: number }> => {
     const world = fresh({ tasks: board(), live: LIVE, caps: { project: 6, machine: 8 } });
     const checked = { calls: 0 };
+    const initial = slotsHeld(world);
     if (crashAt !== undefined) world.knobs.fault = (_name, n) => (n === crashAt ? mode : 'none');
     await world.run();
     const calls = world.counter;
@@ -363,7 +449,7 @@ describe('a crash at EVERY call of a tick, before it and after it, converges to 
       await world.run();
     }
     check(world, `crash ${String(crashAt)} ${mode} then quiet`, checked);
-    quiescent(world, `crash ${String(crashAt)} ${mode}`, true);
+    quiescent(world, `crash ${String(crashAt)} ${mode}`, true, initial);
     return { world, calls };
   };
   const shape = (world: World): string =>

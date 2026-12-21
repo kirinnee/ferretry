@@ -20,6 +20,17 @@ import {
 import { workPlanner, type WorkDispatchNeeds, type WorkPlannerNeeds } from '../../daemon/work-wiring.ts';
 import { type Delivery, type HandOver, configDigestOf } from '../../daemon/lib/work/intent.ts';
 import { lanes, MACHINE, MemoryBoardStore, OTHER_PROJECT, PROJECT } from './board.ts';
+
+/** A third project, for the machine shapes that carry three. */
+export const THIRD_PROJECT = '33333333-3333-4333-8333-333333333333';
+
+/** The caps a world runs under: the default project's, the machine's, and the projects that carry a cap of their own. */
+export interface WorldCaps {
+  project: number;
+  machine: number;
+  /** `project id → maxRunning` for the projects whose entry differs from the default. */
+  by?: Readonly<Record<string, number>>;
+}
 import { TOPIC, workTask } from './work.ts';
 import { triage } from '../unit/work/fixtures.ts';
 
@@ -87,7 +98,7 @@ export interface World {
   readonly clock: { now: string };
   readonly knobs: {
     on: boolean;
-    caps: { project: number; machine: number };
+    caps: WorldCaps;
     folder: boolean;
     conversation: boolean;
     takerFails: boolean;
@@ -134,9 +145,36 @@ export interface World {
   rows(): readonly Task[];
 }
 
+/** The cap in force for one project. */
+export const projectCapOf = (caps: WorldCaps, project: string): number => caps.by?.[project] ?? caps.project;
+
+/**
+ * The places held right now: each ferret that holds a task (a live assignee), each live round role and each live ferret an open start named,
+ * per project and across the machine. One count for the per-start cap check and for the quiescence cap check of the model.
+ */
+export const slotsHeld = (
+  world: Pick<World, 'rows' | 'roles' | 'live' | 'minted'>,
+): { readonly byProject: ReadonlyMap<string, ReadonlySet<string>>; readonly machine: ReadonlySet<string> } => {
+  const byProject = new Map<string, Set<string>>();
+  const machine = new Set<string>();
+  const hold = (project: string, ferret: string): void => {
+    byProject.set(project, (byProject.get(project) ?? new Set<string>()).add(ferret));
+    machine.add(ferret);
+  };
+  for (const task of world.rows()) {
+    if (task.assignee !== null && task.work !== undefined && world.live.has(task.assignee))
+      hold(task.projectId, task.assignee);
+    const intent = task.work?.intent;
+    const ferret = intent === undefined || intent.outcome !== undefined ? undefined : world.minted.get(intent.key);
+    if (ferret !== undefined && world.live.has(ferret)) hold(task.projectId, ferret);
+  }
+  for (const role of world.roles) if (world.live.has(role.ferret)) hold(role.project, role.ferret);
+  return { byProject, machine };
+};
+
 export interface WorldOptions {
   readonly tasks: readonly Task[];
-  readonly caps?: { project: number; machine: number };
+  readonly caps?: WorldCaps;
   readonly on?: boolean;
   /** Ferrets that are live before the first tick (a lead, a human's session, a lead's own helper), each with its parent. */
   readonly live?: Readonly<Record<string, string | undefined>>;
@@ -263,29 +301,19 @@ export const buildWorld = (options: WorldOptions): World => {
         task.work.intent.key === key &&
         task.work.intent.config !== digestNow(),
     );
-  /** A start made while its project's live slots already fill the cap in force (each ferret that holds a task there, each live round role, each started and not yet taken). */
+  /** A start made while its project's, or the machine's, live slots already fill the cap in force (see {@link slotsHeld}). */
   const overCap = (key: string): string => {
     const id = key.split(':')[1] ?? '';
     const project = store.cards.get(id)?.projectId;
     // a replay of a start that already minted its ferret is the same ferret, not a new slot
     if (project === undefined || world.minted.has(key)) return '';
-    const held = new Set<string>();
-    for (const task of store.cards.values())
-      if (
-        task.projectId === project &&
-        task.assignee !== null &&
-        task.work !== undefined &&
-        world.live.has(task.assignee)
-      )
-        held.add(task.assignee);
-    for (const role of world.roles) if (role.project === project && world.live.has(role.ferret)) held.add(role.ferret);
-    for (const task of store.cards.values()) {
-      const intent = task.work?.intent;
-      const ferret = intent === undefined || intent.outcome !== undefined ? undefined : world.minted.get(intent.key);
-      if (task.projectId === project && ferret !== undefined && world.live.has(ferret)) held.add(ferret);
-    }
-    const cap = world.knobs.caps.project;
-    return held.size >= cap ? `${String(held.size)} slots held in the project against a cap of ${String(cap)}` : '';
+    const held = slotsHeld(world);
+    const here = held.byProject.get(project)?.size ?? 0;
+    const cap = projectCapOf(world.knobs.caps, project);
+    if (here >= cap) return `${String(here)} slots held in the project against a cap of ${String(cap)}`;
+    return held.machine.size >= world.knobs.caps.machine
+      ? `${String(held.machine.size)} slots held on the machine against a cap of ${String(world.knobs.caps.machine)}`
+      : '';
   };
   /** What the committed board says of a call as it is made. */
   const justify = (call: Pick<Call, 'op' | 'key' | 'ferret'>): Call['named'] => {
@@ -460,6 +488,9 @@ export const buildWorld = (options: WorldOptions): World => {
         capacity: {
           defaultProject: { maxRunning: world.knobs.caps.project },
           machine: { maxRunning: world.knobs.caps.machine },
+          projects: Object.fromEntries(
+            Object.entries(world.knobs.caps.by ?? {}).map(([project, maxRunning]) => [project, { maxRunning }]),
+          ),
         },
       },
     });
@@ -506,6 +537,7 @@ export const buildWorld = (options: WorldOptions): World => {
         new Map([
           [PROJECT, lanes(PROJECT)],
           [OTHER_PROJECT, lanes(OTHER_PROJECT)],
+          [THIRD_PROJECT, lanes(THIRD_PROJECT)],
         ]),
     } as never,
     obligations: { openAll: async () => new Map() },
