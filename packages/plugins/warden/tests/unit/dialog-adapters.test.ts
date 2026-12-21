@@ -351,7 +351,7 @@ describe('the dialog notice says how to teach Ferretry the screen', () => {
         how = entry.howToResolve;
         return { write: 'created' };
       },
-      resolveSource: async () => undefined,
+      closeNotice: async () => undefined,
     } as unknown as Parameters<typeof agendaDialogNotices>[0]);
     await port.raise(notice(context));
     return how;

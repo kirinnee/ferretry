@@ -1,7 +1,7 @@
 import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { episodeFingerprint, StateMachineMembers } from '../adapters/index.ts';
-import { agendaDialogNotices } from '../dialogs.ts';
+import { agendaDialogNotices, dialogWait } from '../dialogs.ts';
 import { watchableDialogs } from '../login-ended-dialog.ts';
 import { ferretCommandPrompt } from '../command-prompt.ts';
 import { dialogRuleSource, ferretClearPane } from '../dialog-clear.ts';
@@ -111,6 +111,8 @@ function register({
     dialogs: async () => await watchableDialogs(ferrets, fleetNow),
     memory: new StateMachineMembers(kernel.state, DIALOG_WATCH_REF),
     notices: agendaDialogNotices(agenda),
+    wait: dialogWait(agenda),
+    openNotices: async () => await agenda.openDialogNotices(),
     clear: dialogClear,
     prompts: commandPrompts,
     // A prompt of an autonomous ferret that Warden cannot answer and that has stood: its LEAD hears once (never an owner card).

@@ -54,7 +54,7 @@ const prompt = (kind: 'permission' | 'dialog' | 'prompt', title: string, id = ID
     kind: 'task' as const,
     title,
     why: WHY,
-    howToResolve: 'Nothing to answer on this card; it closes by itself when the wait ends.',
+    howToResolve: 'Nothing to answer here; it closes by itself when the wait ends.',
     about: { kind: 'ferret' as const, ref: 'f1' },
     from: 'f1',
     raisedBy: 'daemon' as const,

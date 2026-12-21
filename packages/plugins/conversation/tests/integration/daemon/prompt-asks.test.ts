@@ -168,7 +168,7 @@ describe('a ferret parked on a prompt', () => {
     expect(asks.raises[0]).toMatchObject({
       subject: 'Zelda is waiting on a dialog',
       why: 'Answer it in its console window.',
-      howToResolve: 'Nothing to answer on this card; it closes by itself when the wait ends.',
+      howToResolve: 'Nothing to answer here; it closes by itself when the wait ends.',
       context: 'Dialog: Hooks need review',
       ferret: id,
     });
