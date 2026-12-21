@@ -751,6 +751,11 @@ consent again, and starts the ferret in `tmux`.
   harness settings files of this machine are not read there.
 - **A private terminal server:** a socket in the host's state folder, started with no user `tmux.conf`. A state folder
   whose socket path is over 100 bytes is refused when the link starts.
+- **One pairing, one state folder:** the launch ledger, the terminal server's socket, the private homes and the tail log live under
+  `state/tails-link/tails/<24 hex>`, named by a hash of the daemon's id and this host's id. A machine paired again (another
+  daemon, or this one with a new key) starts from an empty folder, so the new daemon is never told of, and can never stop or
+  restart, work the former pairing started. That work keeps running there under its own socket, for this machine's owner alone
+  (`tmux -S <that folder>/t.sock attach`); no daemon manages it any more.
 - **A private home per ferret** (`0700`, files `0600`) with its instructions. When the ferret is gone only the
   conversation stays, so it can be resumed; nothing removes those conversations in this version.
 - **The sign-in** is the machine's own Claude sign-in, read where Claude keeps it. Nothing is copied.
