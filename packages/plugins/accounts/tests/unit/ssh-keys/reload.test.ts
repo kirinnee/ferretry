@@ -55,6 +55,7 @@ async function world() {
     200,
   );
   if (grants === undefined) throw new Error('missing SSH grant service');
+  await files.write('accounts', def, undefined, 'switches:\n  DEPLOY: ask-first\n');
   return { fs, clock, files, grants, def, effective: () => files.port('accounts').file(def) };
 }
 
@@ -64,13 +65,13 @@ test.each(['unchanged', 'rejected', 'failed'] as const)(
     const w = await world();
     const entered = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
-    const read = w.fs.readText;
-    w.fs.readText = async path => {
+    const read = w.fs.readTail;
+    w.fs.readTail = async (path, maximum) => {
       if (path === '/home/fy/config/accounts.yaml') {
         entered.resolve();
         await release.promise;
       }
-      return await read(path);
+      return await read(path, maximum);
     };
     if (mode === 'rejected') w.fs.seed('/home/fy/config/accounts.yaml', 'switches: [');
     if (mode === 'failed') {
