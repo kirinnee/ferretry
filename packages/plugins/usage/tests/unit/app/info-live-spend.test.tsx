@@ -58,6 +58,7 @@ const shown = async (answer: unknown) => {
 describe('Info › Usage: what this ferret is spending as it runs', () => {
   it('draws the last hour, day and week and the run so far, every figure marked as an estimate', async () => {
     const { text, calls } = await shown(cost([own()]));
+    expect(text).not.toContain('some calls had no price');
     expect(text).toContain('Spend now · estimate');
     for (const part of ['Last hour', '~$0.12', 'Last day', '~$1.50', 'Last week', '~$9.00', 'Run so far', '~$14.00'])
       expect(text).toContain(part);
@@ -75,6 +76,7 @@ describe('Info › Usage: what this ferret is spending as it runs', () => {
   it('marks a figure with unpriced calls as a floor', async () => {
     const { text } = await shown(cost([own({ windows: windows(120_000, 1_500_000, 9_000_000, 2) })]));
     expect(text).toContain('~$0.12*');
+    expect(text).toContain('* some calls had no price, so that figure is a floor.');
   });
 
   it('says why there is no number for a ferret not read yet, never a zero', async () => {

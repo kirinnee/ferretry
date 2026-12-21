@@ -185,7 +185,10 @@ function SpendNow({ spend }: { readonly spend: LiveSpend }) {
         </Row>
       </>
     );
-  const floor = own.windows['7d'].unpricedCalls > 0 ? 'Some calls had no price, so this is a floor.' : cost.note;
+  const isFloor = [...Object.values(own.windows), ...Object.values(cost.windows)].some(
+    figure => figure.unpricedCalls > 0,
+  );
+  const floor = isFloor ? 'Some calls had no price, so a figure marked * is a floor.' : cost.note;
   const pack = cost.sessions.length > 1 ? cost.windows : null;
   return (
     <>
@@ -215,6 +218,7 @@ function SpendNow({ spend }: { readonly spend: LiveSpend }) {
           <Muted>last day</Muted>
         </Row>
       )}
+      {isFloor ? <Muted>* some calls had no price, so that figure is a floor.</Muted> : null}
       {cost.coverage.why === undefined ? null : <Muted>{cost.coverage.why}</Muted>}
     </>
   );
