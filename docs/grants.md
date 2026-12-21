@@ -1225,7 +1225,9 @@ What does **not** change: grants still narrow exactly as before (a `--limited` d
 still refuses), and revoked devices and `arrivedOnHost` are unchanged. **Fresh proofs are skipped too** (owner decision, 2026-12-11): the same one witness
 predicate satisfies every fresh claim, every stored-proof claim and its verification, so add-login, runtime import and clone, adding or widening
 a device, loosening config or security, cloning secrets, catalog install, connector approval and resume cut-off all succeed with no
-ceremony; the app starts none. Every act that would have asked a passkey and was admitted without one leaves a
+ceremony; the app starts none. **The two acts that return a plaintext value are the exception** (`reveal-value` and `export-accounts`,
+[Owner reveal and export](#owner-reveal-and-export)): no build skips them, and a claim is checked for its act and its staged subject before any bypass can
+accept it. Every act that would have asked a passkey and was admitted without one leaves a
 `step-up.skipped` record in the audit log ("passkey skipped: test build"), naming the device, the demand and the route. In every other
 build the fact is `false`, the branches it guards are dead code, and a configure act still asks its step-up.
 
@@ -1751,7 +1753,10 @@ budget reads this fact; the budget's separate `timeZone` keeps its loosening hol
 ## Owner reveal and export
 
 The every-caller acts `reveal-value` and `export-accounts` each require a fresh, single-use passkey
-for exactly one staged subject, even on an unlocked device and with `stepUpOnActions` off.
+for exactly one staged subject, even on an unlocked device, with `stepUpOnActions` off and **in a test build**.
+Their routes carry `boundProof` on the capability demand: admission still asks the grants, the device and the unlock but asks and spends
+no generic step-up, so the browser is asked exactly one passkey, the one bound to the staged reveal (with the per-act confirmation on or
+off, a step-up current or absent, and a window of zero minutes).
 Only governed paired devices holding `fleet.configure` (Accounts) or `secrets.configure` (Vault)
 qualify; host admin tokens and ferret credentials are refused before a body read. See
 [the exception's six rules](secrets.md#the-owners-reveal-and-export).

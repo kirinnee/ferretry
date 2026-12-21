@@ -118,7 +118,7 @@ export default definePlugin({
       route('POST /v1/secrets/reveal', {
         minimum: 'operator',
         caller: 'person',
-        capability: cap('secrets', 'configure'),
+        capability: cap('secrets', 'configure', { boundProof: true }),
         noStore: true,
         audit: { skip: 'the reveal service records names, scope and outcome only' },
         guard: {

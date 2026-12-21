@@ -112,7 +112,7 @@ simply be false, and only redaction would keep the transcript clean.
 resolves it and spawns a child with the value in _that child's_ environment; only the child's output
 comes back, scrubbed. There is nothing in the agent's own process to echo into its conversation.
 
-**There is no ordinary route, command or API that returns a secret value**. The named, narrow exceptions are [the owner’s reveal and export](#the-owners-reveal-and-export), the running ferret getting its OWN renewed token, and the bus command carrying a token without returning it: [a running ferret gets its own renewed MCP token](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token), [the token a wrapper is handed](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host). Ordinary routes return no value to an agent, to `fy`, to the browser or to a debug endpoint. This is enforced by the types rather than by a check: the
+**There is no ordinary route, command or API that returns a secret value**. Three named, narrow exceptions return a value: [the owner’s reveal and export](#the-owners-reveal-and-export) (to the owner’s own paired device, one passkey per value), and the two token-renewal routes, each a running ferret getting back its OWN renewed token ([MCP’s](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token) and [ChatGPT’s](#the-second-exception-same-shape-a-running-ferret-gets-its-own-renewed-chatgpt-access-token)). One more thing carries a token without returning it: [the token a wrapper is handed](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host), a bus command that is not a route. Ordinary routes return no value to an agent, to `fy`, to the browser or to a debug endpoint. This is enforced by the types rather than by a check: the
 route table is handed a `SecretDirectory`, which has no method that opens ciphertext. Only six
 things hold a `SecretVault` — the redactor, the use executor, the fleet launch environment that
 resolves a runtime's credential and profile into the pane being started, the [MCP sign-in](mcp-oauth.md)
@@ -125,11 +125,13 @@ A getter added "just for testing" would delete the whole property. The separatel
 
 ### The owner's reveal and export
 
-A second named, narrow exception is **the owner's reveal and export**. Only a governed paired
+The owner's reveal and export is a named, narrow exception, and the only one that shows a value to a person. Only a governed paired
 device holding `secrets.configure` (Vault) or `fleet.configure` (Accounts) may call it. Host admin
 tokens, `arrivedOnHost` and all ferret/session credentials are refused before reading the body.
 Every call requires a new passkey for `reveal-value` or `export-accounts`, even on an unlocked
-device and whatever `stepUpOnActions` says. The single-use proof binds one staged subject: an
+device and whatever `stepUpOnActions` says, **in every build**: a try or preview build, which asks no passkey for
+anything else, still asks this one. The route asks no unnamed step-up first: the browser is asked exactly one passkey,
+the one bound to the staged reveal. The single-use proof binds one staged subject: an
 account and field, a scoped secret name, or the exact export selection digest.
 
 Reveals are capped at ten per hour for the machine and for each device; the eleventh is refused
@@ -143,7 +145,8 @@ never-opening directory. Responses use `Cache-Control: no-store`. The app keeps 
 only in memory, hides them after 30 seconds, and copies only on an explicit tap; IndexedDB,
 Cache Storage and the service worker never store them. There is no CLI reveal or export verb.
 
-The stacked export slice streams Bitwarden-compatible CSV directly to the paired browser's download;
+**Availability:** this slice (Part A) builds the reveal only; the export (Part B) is stacked on it and not yet
+installed, so until it is an `export-accounts` act gets no passkey options. The stacked export slice streams Bitwarden-compatible CSV directly to the paired browser's download;
 the daemon writes no plaintext file, including temporary files. Only selected accounts and
 explicitly selected seeds/recovery codes are included, and the passkey summary names exactly
 what is included. Sealed machine-to-machine export remains a separate operation.

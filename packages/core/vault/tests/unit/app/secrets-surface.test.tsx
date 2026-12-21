@@ -80,6 +80,21 @@ describe('the Secrets page', () => {
     }
   });
 
+  it('S4 says the list shows no values and names Reveal as the one owner-only exception, never a plain write-only promise', async () => {
+    const { client } = daemon();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      const text = mounted.container.textContent ?? '';
+      expect(text).not.toContain('write-only');
+      expect(text).not.toContain('Values never reach this browser');
+      expect(text).toContain('never a value');
+      expect(q(mounted.container, '[data-testid="secrets-reveal-note"]').textContent).toContain('fresh passkey');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it('S4 refuses a listing that carries a value rather than draw any of it', async () => {
     const { client } = recordingClient(async () =>
       list([{ name: 'ANTHROPIC_KEY', createdAt: CREATED, updatedAt: CHANGED, value: FAKE_VALUE } as never]),
