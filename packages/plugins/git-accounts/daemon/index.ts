@@ -14,10 +14,9 @@ import manifest from '../manifest.ts';
 import { FetchGithubHttp } from './adapters/github-http.ts';
 import { gitAccountRoutes } from './routes.ts';
 import { gitAccountsProvides } from './provides.ts';
+import { SigningAgents } from './adapters/signing-agent.ts';
 import { psAgentProcesses } from './adapters/agent-processes.ts';
 import { rootGhShimFolder, rootRunFolder } from './adapters/run-folder.ts';
-import { SigningAgents } from './adapters/signing-agent.ts';
-import { agentKey } from './features/ssh-keys/agent-key.ts';
 import { accountLaunchParts } from './features/launch/parts.ts';
 import { GpgSigners } from './features/gpg-keys/signer.ts';
 import { GpgKeyService } from './features/gpg-keys/service.ts';
@@ -131,9 +130,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
         },
       );
       kernel.lifecycle.onStop(() => agents.stopAll());
-      // The ferret's own agent socket answers signature requests only; the real one stays with the managed push helper.
-      const signingAgents = new SigningAgents(runFolder);
-      kernel.lifecycle.onStop(() => signingAgents.stopAll());
+      const signing = new SigningAgents(runFolder, stop => kernel.lifecycle.onStop(stop)); // the ferret's signing-only agent socket
       kernel.lifecycle.onStop(() => gnupg.stopAll());
       // Bind the canonical system-managed client, never a pane-writable executable found on PATH.
       const client = programLocator(
@@ -342,7 +339,7 @@ export function gitAccountsDaemon(overrides: GitAccountsOverrides = {}) {
                 accounts: () => service.list(),
                 kit: (account, project) => keyService.launchKit(account, project),
                 gpg: account => gpgService.launchKit(account),
-                signingAgent: (account, project, real) => signingAgents.socketFor(agentKey(project, account), real),
+                signingAgent: (account, project, real) => signing.socketFor(account, project, real),
                 sshHelper: async () => {
                   const folders = await shimFolders();
                   return folders === undefined ? undefined : `${folders.shims}/git-ssh`;

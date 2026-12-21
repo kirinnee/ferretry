@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { createServer, connect, type Server } from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import { agentKey } from '../../../daemon/features/ssh-keys/agent-key.ts';
 import {
   type AgentUpstream,
   SigningAgents,
@@ -92,7 +93,7 @@ describe('the signing-only socket, over a real unix socket', () => {
   /** A fake "real agent": it records what reached it and answers like one. */
   const fakeAgent = async (path: string, seen: number[]): Promise<void> => {
     const server = createServer(client =>
-      client.on('data', data => {
+      client.on('data', (data: Buffer) => {
         seen.push(data[4] ?? -1);
         client.write(data[4] === 11 ? IDENTITIES : OK);
       }),
@@ -106,7 +107,7 @@ describe('the signing-only socket, over a real unix socket', () => {
       link.on('error', fail);
       link.on('close', () => fail(new Error('closed without an answer')));
       link.on('connect', () => link.write(request));
-      link.once('data', data => {
+      link.once('data', (data: Buffer) => {
         link.destroy();
         done(new Uint8Array(data));
       });
@@ -116,17 +117,20 @@ describe('the signing-only socket, over a real unix socket', () => {
     const dir = folder();
     const seen: number[] = [];
     await fakeAgent(`${dir}/real.sock`, seen);
-    const agents = new SigningAgents({ path: dir, remove: async () => undefined });
-    const path = await agents.socketFor('pk-1', `${dir}/real.sock`);
-    expect(path).toBe(`${dir}/pk-1.sig`);
+    const stops: Array<() => Promise<void>> = [];
+    const agents = new SigningAgents({ path: dir, remove: async () => undefined }, stop => stops.push(stop));
+    const path = await agents.socketFor('acct', 'proj', `${dir}/real.sock`);
+    expect(path).toBe(`${dir}/${agentKey('proj', 'acct')}.sig`);
     expect(await ask(path, frame(11))).toEqual(IDENTITIES);
     expect(await ask(path, sign(Uint8Array.from([...text('SSHSIG'), 0, 0, 0, 1])))).toEqual(OK);
     expect(await ask(path, sign(Uint8Array.from([...str(new Uint8Array(32)), 50])))).toEqual(FAILURE);
     expect(await ask(path, frame(17, 1, 2))).toEqual(FAILURE);
     expect(seen).toEqual([11, 13]);
     // The same key keeps one listener.
-    expect(await agents.socketFor('pk-1', `${dir}/real.sock`)).toBe(path);
-    await agents.stopAll();
+    expect(await agents.socketFor('acct', 'proj', `${dir}/real.sock`)).toBe(path);
+    // The daemon's lifecycle stops it.
+    expect(stops).toHaveLength(1);
+    await stops[0]?.();
     await expect(ask(path, frame(11))).rejects.toBeDefined();
   });
 
@@ -151,13 +155,17 @@ describe('the signing-only socket, over a real unix socket', () => {
   test('a listener that cannot bind is dropped, and the next ask for the key tries again', async () => {
     const dir = folder();
     let tries = 0;
-    const agents = new SigningAgents({ path: dir, remove: async () => undefined }, async (path, upstream) => {
-      tries += 1;
-      if (tries === 1) throw new Error('cannot bind');
-      return await listenSigningAgent(path, upstream);
-    });
-    await expect(agents.socketFor('pk-2', `${dir}/real.sock`)).rejects.toThrow('cannot bind');
-    expect(await agents.socketFor('pk-2', `${dir}/real.sock`)).toBe(`${dir}/pk-2.sig`);
+    const agents = new SigningAgents(
+      { path: dir, remove: async () => undefined },
+      () => undefined,
+      async (path, upstream) => {
+        tries += 1;
+        if (tries === 1) throw new Error('cannot bind');
+        return await listenSigningAgent(path, upstream);
+      },
+    );
+    await expect(agents.socketFor('a', 'p', `${dir}/real.sock`)).rejects.toThrow('cannot bind');
+    expect(await agents.socketFor('a', 'p', `${dir}/real.sock`)).toBe(`${dir}/${agentKey('p', 'a')}.sig`);
     await agents.stopAll();
   });
 

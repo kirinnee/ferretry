@@ -11,6 +11,7 @@
  * The real socket is used by the managed SSH helper the push check runs, which applies the default-ref and grant checks.
  */
 import { type Server, type Socket, connect, createServer } from 'node:net';
+import { agentKey } from '../features/ssh-keys/agent-key.ts';
 
 const REQUEST_IDENTITIES = 11;
 const SIGN_REQUEST = 13;
@@ -70,7 +71,7 @@ export const upstreamAt =
       link.on('error', finish);
       link.on('close', () => fail(new Error('the agent closed before it answered')));
       link.on('connect', () => link.write(frame));
-      link.on('data', chunk => {
+      link.on('data', (chunk: Buffer) => {
         chunks.push(chunk);
         size += chunk.length;
         const all = Buffer.concat(chunks);
@@ -108,7 +109,7 @@ export async function listenSigningAgent(path: string, upstream: AgentUpstream):
         next();
       });
     };
-    client.on('data', chunk => {
+    client.on('data', (chunk: Buffer) => {
       held = Buffer.concat([held, chunk]);
       next();
     });
@@ -143,11 +144,16 @@ export class SigningAgents {
 
   constructor(
     private readonly folder: SigningFolder,
+    /** Registers the stop of every socket with the daemon's lifecycle. */
+    onStop: (stop: () => Promise<void>) => void,
     private readonly listen: typeof listenSigningAgent = listenSigningAgent,
-  ) {}
+  ) {
+    onStop(() => this.stopAll());
+  }
 
-  /** The signing-only socket in front of the real agent at `upstream`, for the key named `key`. */
-  async socketFor(key: string, upstream: string): Promise<string> {
+  /** The signing-only socket in front of the project key's real agent at `upstream`. */
+  async socketFor(account: string, project: string, upstream: string): Promise<string> {
+    const key = agentKey(project, account);
     const name = `${key}.sig`;
     const path = `${this.folder.path}/${name}`;
     if (!this.#live.has(key)) {
