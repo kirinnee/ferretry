@@ -200,3 +200,51 @@ test('a file switched away and back at one path (A -> B -> A) moves the generati
   expect(second.value.source).toBe(SOURCE);
   expect(second.value.generation).toBeGreaterThanOrEqual(first.value.generation + 2);
 });
+
+/** A host whose log head is read through a hook: a test makes it fail, or changes the world while the head is being read. */
+const hooked = () => {
+  const files = memoryFiles({ sourced: true });
+  const hooks: { head?: () => Promise<boolean | void> } = {};
+  const host = tailRig(
+    { files, translators: () => placingTranslator },
+    reader => ({
+      ...reader,
+      head: async ferret =>
+        (await hooks.head?.()) === false
+          ? { ok: false, error: { kind: 'failed', message: 'the log is unreadable' } }
+          : await reader.head(ferret),
+    }),
+    { sourced: true },
+  );
+  return { files, hooks, host: host.host };
+};
+const errorOf = (answer: unknown): string | undefined => {
+  const result = answer as { ok: boolean; error?: { code: string; reason?: string } };
+  return result.ok ? undefined : `${result.error?.code}:${result.error?.reason}`;
+};
+
+test('a log head that cannot be read refuses the fence: it would not separate what came before from what came after', async () => {
+  const { files, hooks, host } = hooked();
+  files.append(FILE, line('one'));
+  await call(host, 'tails.attach', attach);
+  await settle();
+  hooks.head = async () => false;
+  expect(errorOf(await call(host, 'tails.fence', { ferretId: 'oak' }))).toBe('refused:log-unreadable');
+  await host.stop();
+});
+
+test('a file that is changed for another while the head is read makes the pair unprovable: the fence is refused', async () => {
+  const { files, hooks, host } = hooked();
+  files.append(FILE, line('one'));
+  await call(host, 'tails.attach', attach);
+  await settle();
+  hooks.head = async () => {
+    // The followed path is another file now, and the wake has read it: rows of another generation are in the head.
+    files.replace(FILE, line('other'));
+    await settle();
+  };
+  expect(errorOf(await call(host, 'tails.fence', { ferretId: 'oak' }))).toBe('refused:fence-incomplete');
+  hooks.head = undefined;
+  expect(await call(host, 'tails.fence', { ferretId: 'oak' })).toMatchObject({ ok: true });
+  await host.stop();
+});

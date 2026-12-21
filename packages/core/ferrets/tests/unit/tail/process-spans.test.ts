@@ -422,3 +422,34 @@ test('a file written over in place is another generation too, and adjacent spans
     'P',
   ]);
 });
+
+test('a read that throws proves nothing: it is a step that ends with nothing claimed', async () => {
+  const spans = createProcessSpans({
+    identify: async () => {
+      throw new Error('the process table is unreadable');
+    },
+    fence: async () => ({ head: { epoch: 1, seq: 3 }, attachment: 'A1', generation: 0, source: SRC }),
+  });
+  expect(await spans.observe('oak')).toBe(false);
+  expect(spans.processOf('oak', row(3))).toBeUndefined();
+});
+
+test('an empty log stays open across fences on the same file and process, and the first rows are then the first span', async () => {
+  const w = world(['P'], [null, null, { epoch: 1, seq: 6 }]);
+  expect(await w.spans.observe('oak')).toBe(true);
+  expect(await w.spans.observe('oak')).toBe(true);
+  expect(await w.spans.observe('oak')).toBe(true);
+  expect([1, 6, 7].map(seq => w.spans.processOf('oak', row(seq)))).toEqual(['P', 'P', undefined]);
+});
+
+test('an empty log is reopened, not carried on, when the next fence is on another attachment or generation: nothing crosses it', async () => {
+  for (const next of [{ attachment: 'A2' }, { generation: 1 }]) {
+    const w = world(['P'], [null, { at: null, ...next }, { at: { epoch: 1, seq: 5 }, ...next }]);
+    await w.spans.observe('oak');
+    await w.spans.observe('oak');
+    await w.spans.observe('oak');
+    // The third fence closes the span the second one opened (rows 1 to 5), and nothing reaches past it.
+    expect(w.spans.processOf('oak', row(5))).toBe('P');
+    expect(w.spans.processOf('oak', row(6))).toBeUndefined();
+  }
+});

@@ -365,3 +365,52 @@ describe('a tap', () => {
     expect(state.calls.length).toBeLessThanOrEqual(1);
   });
 });
+
+describe('a tap whose log refuses the loss it must record says so and reads again later', () => {
+  const refusal = err<IngestFailure>({ kind: 'log', failure: { kind: 'failed', message: 'x' } });
+
+  test('a file cut below the saved offset: the refused loss leaves the tap waiting, not past it', async () => {
+    const { files, tap } = rig(['whole-lines', refusal]);
+    files.append('/t/a.jsonl', line('a') + line('b') + line('c'));
+    await tap.settled();
+    files.truncate('/t/a.jsonl', line('x'));
+    await tap.settled();
+    expect(tap.state()).toBe('waiting');
+  });
+
+  test('a file written over in place and grown back to the saved offset: the refused loss leaves the tap waiting', async () => {
+    const { files, tap } = rig(['whole-lines', refusal]);
+    files.append('/t/a.jsonl', line('a'));
+    await tap.settled();
+    // The same object, other bytes, longer than the offset: the proof saved with the offset no longer holds.
+    files.truncate('/t/a.jsonl', line('z') + line('b'));
+    await tap.settled();
+    expect(tap.state()).toBe('waiting');
+  });
+
+  test('a read that answers only the lead-in although the file reports more: the refused loss leaves the tap waiting', async () => {
+    const { files, tap, state } = rig(['whole-lines', refusal]);
+    files.append('/t/a.jsonl', line('a'));
+    await tap.settled();
+    const read = files.read;
+    files.read = async (file, from, max) => {
+      const answer = await read(file, from, max);
+      return answer.ok ? ok({ ...answer.value, bytes: answer.value.bytes.subarray(0, state.position - from) }) : answer;
+    };
+    files.append('/t/a.jsonl', line('b'));
+    await tap.settled();
+    expect(tap.state()).toBe('waiting');
+  });
+
+  test('a drain that finds the file cut below the saved offset and cannot record the loss is refused', async () => {
+    const files = memoryFiles();
+    files.watch = () => () => undefined;
+    const { runtime } = fakeRuntime(['whole-lines', refusal]);
+    const tap = createTap({ file: '/t/a.jsonl', files, runtime, clock: fixedClock(), onIngest: () => undefined });
+    files.append('/t/a.jsonl', line('a') + line('b') + line('c'));
+    tap.poke();
+    await tap.settled();
+    files.truncate('/t/a.jsonl', line('x'));
+    expect(await tap.drain()).toBe(false);
+  });
+});
