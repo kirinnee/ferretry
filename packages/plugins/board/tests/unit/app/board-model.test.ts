@@ -430,6 +430,8 @@ describe('filters and the URL', () => {
     expect(findParams(query, { kind: 'parent', parent: 'F1' }).get('ferret')).toBe(CHILD);
     expect(changesParams(query, 4).get('ferret')).toBe(CHILD);
     expect(countsParams(query).get('ferret')).toBe(CHILD);
+    expect(countsParams(query).get('visibility')).toBe('public');
+    expect(countsParams({ ...query, agents: true }).get('visibility')).toBe('all');
     expect(findParams(toServerQuery(NO_BOARD_FILTERS), lane).has('ferret')).toBe(false);
     expect(changesParams(toServerQuery(NO_BOARD_FILTERS), 4).has('ferret')).toBe(false);
   });
@@ -453,7 +455,7 @@ describe('filters and the URL', () => {
     expect(changesParams({ ...open, parent: 'F1' }, 3).toString()).toBe('parent=F1&since=3');
     expect(changesParams({ ...open, ferrets: ['a'] }, 3).toString()).toBe('ferrets=a&since=3');
     expect(countsParams({ ...open, project: PROJECT, kind: 'bug' }).toString()).toBe(
-      `project=${PROJECT}&kind=bug&state=open`,
+      `visibility=public&project=${PROJECT}&kind=bug&state=open`,
     );
   });
 });

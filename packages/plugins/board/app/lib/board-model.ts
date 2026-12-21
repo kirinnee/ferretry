@@ -356,6 +356,7 @@ export const changesParams = (query: BoardServerQuery, since: number): URLSearch
 /** The query parameters of `GET /v1/board/counts`: the header's numbers and each lane's count. */
 export const countsParams = (query: BoardServerQuery): URLSearchParams => {
   const params = new URLSearchParams();
+  params.set('visibility', query.agents ? 'all' : 'public');
   if (query.project !== null) params.set('project', query.project);
   filterParams(query, params);
   return params;
