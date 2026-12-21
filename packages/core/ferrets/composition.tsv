@@ -5,6 +5,7 @@ composition	contract/hooks.ts	-	-	the launch and sitrep hooks (barrel of the gen
 composition	contract/index.ts	-	-	the contract barrel every consumer imports
 composition	contract/kinds.ts	-	-	the harness, runner and login kinds (barrel of the generated list)
 oversize	contract/kinds/harness.ts	670	2027-02-01	W2 delivery-channel admission seam (optional method on the harness kind); hot from the 5.0 rebuild
+oversize	contract/kinds/harness.ts	700	2026-12-31	the harness facts every harness plugin declares; the streaming lane added optional facts (resumesTyped) in parallel with other lanes, 7 of 80 merges (churn, not size); split the facts by concern when next touched
 composition	contract/port.ts	-	-	the FerretsApi port and its token
 composition	contract/slots.ts	-	-	the app slots Ferrets offers (barrel of the generated list)
 composition	contract/state.ts	-	-	the declared state files (barrel of the generated list)

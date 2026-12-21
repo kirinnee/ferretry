@@ -2,6 +2,7 @@ import { milliseconds } from '@ferretry/std';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { ANTIGRAVITY_CONFIG, HarnessConfigSchema } from '../contract/index.ts';
+import { liveRepliesOn } from '@ferretry/core-ferrets/contract';
 import { RuntimeIdSchema } from '@ferretry/plugin-runtimes/contract';
 import { antigravityHarness, type AntigravityChannelSource } from './harness.ts';
 import { AntigravitySignInFlow } from './lib/sign-in.ts';
@@ -12,14 +13,14 @@ export default implementDaemon(manifest, {
   build(ctx) {
     const config = () => HarnessConfigSchema.parse(ctx.kernel.config.file(ANTIGRAVITY_CONFIG) ?? {});
     // How a NEW ferret's route is chosen: its runtime's `channel` (Runtimes' cached configuration), resolved by `resolveChannel` in `runnerFor`.
-    // GAP: Live replies has no hook to read yet, so it reads as on, as Runtimes' own Replies control does (replies-catalog source).
+    // Live replies is the applied plugin switch (`liveRepliesOn`), the same read Runtimes makes for its Replies view.
     const channel: AntigravityChannelSource = {
       asked: async runtime => {
         const runtimes = ctx.uses.runtimes.current();
         if (runtimes === undefined) throw new Error('The runtime channel is not available');
         return await runtimes.channel(RuntimeIdSchema.parse(runtime));
       },
-      liveOn: () => true,
+      liveOn: () => liveRepliesOn(ctx.kernel),
     };
     const harness = antigravityHarness(ctx.kernel, config, () => ctx.uses.acp.current(), undefined, channel);
     // Sign in where the owner's terminal signs in (store: host). The kernel shares only the two allowed files into

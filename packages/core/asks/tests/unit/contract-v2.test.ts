@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  AgendaCreateSchema,
   AskAboutSchema,
   AskIdSchema,
   type AskRow,
@@ -10,7 +11,7 @@ import {
   RaiseInputSchema,
   RaiseMetaSchema,
 } from '../../contract/v2/index.ts';
-import { asksV2Conformance, StubAsksV2Store } from '../../contract/testing/v2.ts';
+import { asksV2Conformance, StubAsksV2Store, withAgendas } from '../../contract/testing/v2.ts';
 
 asksV2Conformance('StubAsksV2', () => {
   const store = new StubAsksV2Store();
@@ -84,5 +85,52 @@ describe('the ferrets whose board an ask is on', () => {
   test('is nobody for an ask no ferret raised and that is about no ferret', () => {
     expect(ferretsOfAsk(row({}))).toEqual([]);
     expect(ferretsOfAsk(row({ about: { kind: 'task', ref: 'F1' } }))).toEqual([]);
+  });
+});
+
+describe('withAgendas: the stub’s agenda port', () => {
+  const agenda = (tasks: readonly string[]) =>
+    AgendaCreateSchema.parse({
+      agenda: {
+        title: 'Approve the spec',
+        topic: 'A1',
+        premise: 'It needs your yes.',
+        context: '',
+        whereWeAre: 'Waiting.',
+        rounds: [
+          {
+            action: {
+              type: 'choice',
+              options: [
+                { id: 'approve', label: 'Approve' },
+                { id: 'change', label: 'Change' },
+              ],
+              recommended: 'approve',
+              why: 'Because.',
+            },
+            after: 'Then it starts.',
+          },
+        ],
+        links: { tasks, artifacts: [] },
+      },
+    });
+
+  test('raises one choice ask per key, named by option ids and about the linked task', async () => {
+    const view = withAgendas(new StubAsksV2Store().view('board'));
+    const first = await view.raiseAgenda?.(agenda(['F7']), { requestId: 'r1', raiseKey: 'board.spec:F7:v1' });
+    const again = await view.raiseAgenda?.(agenda(['F7']), { requestId: 'r2', raiseKey: 'board.spec:F7:v1' });
+
+    expect(again).toBe(first);
+    const open = (await view.find({ key: 'board.spec:F7:v1', state: ['open'] })).rows;
+    expect(open).toHaveLength(1);
+    expect(open[0]?.about).toEqual({ kind: 'task', ref: 'F7' });
+  });
+
+  test('a topic-only agenda is about the machine, and every other member of the view still works', async () => {
+    const view = withAgendas(new StubAsksV2Store().view('board'));
+    const id = await view.raiseAgenda?.(agenda([]), { requestId: 'r3', raiseKey: 'board.autonomy:A1' });
+
+    expect((await view.show(id as never))?.about).toEqual({ kind: 'machine' });
+    expect(typeof view.close).toBe('function');
   });
 });

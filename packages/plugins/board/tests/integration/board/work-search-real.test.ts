@@ -467,7 +467,7 @@ describe('who may read an ask: the caller decides before anything is matched (bo
 });
 
 describe('a topic is the board’s own key, <ferret>/<ask id>, end to end', () => {
-  test('two top tasks tagged lead/A7 and other/A7 are told apart; a bare id is resolved against the asks store', async () => {
+  test('two top tasks tagged lead/A7 and other/A7 are told apart; a bare id is resolved against the asks store and finds the tasks under every key', async () => {
     const [topicRef] = await seed(rig, 1, () => ({ title: 'Quartzite topic', raisedBy: 'agent', from: 'lead' }));
     const id = topicRef as string;
     const db = boardDb();
@@ -499,7 +499,8 @@ describe('a topic is the board’s own key, <ferret>/<ask id>, end to end', () =
       (await service.search(query('quartzite', { topic }))).hits.map(hit => hit.id).sort();
     expect(await ids(`lead/${id}`)).toEqual(['F40', 'F42', id].sort());
     expect(await ids(`other/${id}`)).toEqual(['F41']);
-    expect(await ids(id)).toEqual(['F40', 'F42', id].sort());
+    // A bare id is the topic by its id alone: a task naming it under ANY ferret's key is on it (the id is unique machine-wide).
+    expect(await ids(id)).toEqual(['F40', 'F41', 'F42', id].sort());
     expect(await ids('lead/A99999')).toEqual([]);
     expect(await ids('A99999')).toEqual([]);
   });

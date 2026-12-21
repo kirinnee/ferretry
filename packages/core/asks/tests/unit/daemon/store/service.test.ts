@@ -256,6 +256,31 @@ describe('answers, closes and the machine’s own verbs', () => {
     expect((await api.answers({ about: { kind: 'machine' } })).rows.map(row => row.ask)).toEqual([machine]);
   });
 
+  test('the versions kept are the newest twenty ROWS: moves of the version with no row never prune a row', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    const meta = (requestId: string) => ({ requestId, raiseKey: 'stand:rows', mode: 'standing' as const });
+    const ref = await api.raise(ask(1, { kind: 'notice' }), meta('r1'));
+    await api.raise(ask(2, { kind: 'notice' }), meta('r2'));
+    // Twenty-five moves of `asks.version` that write no version row (a later, a wake, an answer): by NUMBER these would prune row 2.
+    const moved = await rig.db().mutate({
+      request: { caller: 'test', requestId: 'bump-rows', digest: 'x', result: '{}' },
+      statements: Array.from({ length: 25 }, () => ({
+        sql: 'UPDATE asks SET version = version + 1 WHERE id = ?',
+        params: [Number(ref.slice(1))],
+      })),
+    });
+    expect(moved.ok).toBe(true);
+    await api.raise(ask(3, { kind: 'notice' }), meta('r3'));
+    expect((await api.child(ref, 'versions')).rows.map(version => version.v)).toEqual([1, 2, 28]);
+    // And the bound is still twenty rows, the oldest going first.
+    for (let n = 4; n < 30; n += 1) await api.raise(ask(n, { kind: 'notice' }), meta(`r${n}`));
+    const kept = (await api.child(ref, 'versions', { limit: 50 })).rows.map(version => version.v);
+    expect(kept).toHaveLength(20);
+    expect(kept.at(-1)).toBe(28 + 26);
+    expect(kept).not.toContain(1);
+  });
+
   test('tell: the same send id twice is one effect; another text under it is a conflict', async () => {
     const rig = await fresh();
     const vault = rig.service().view('vault');

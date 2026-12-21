@@ -29,7 +29,7 @@ import type { ClaudeChannel, SendChannel, SendEvidenceSource, SendLedger } from 
 import { ClockSendScheduler } from './adapters/index.ts';
 import { type QueuedSend, SendPathDeliveryView, SendPathQueueTransport } from './adapters/send-path-delivery.ts';
 import { defaultQueueDeliverySettings, QueueDeliverer, Senders } from './lib/queue/index.ts';
-import { maskedRecords, recordMaskedAs } from './lib/masked-ledger.ts';
+import { maskedRecords } from './lib/masked-ledger.ts';
 import type { LedgerPath as SendPath } from '../contract/index.ts';
 import {
   defaultSendTrackerSettings,
@@ -41,7 +41,6 @@ import {
   peerPreamble,
   queuedPayloadInstruction,
   type SendTarget,
-  type SendTerminal,
   type SendTurnStore,
   TERMINAL_SEND_STATUSES,
   sendPayload,
@@ -318,7 +317,10 @@ export function buildSendHalf(deps: SendHalfDeps) {
    * record. Without this a delivered message would be proven "absent" and typed a second time. Writes pass through untouched.
    */
   const trackedLedger: Pick<typeof ledger, 'list' | 'settle'> = {
-    settle: async (id, sendId, patch) => await ledger.settle(id, sendId, patch),
+    settle: async (id, sendId, patch, expected) => {
+      const record = await ledger.settle(id, sendId, patch, expected);
+      return record === undefined ? undefined : (await maskedRecords(kernel.redaction, [record]))[0];
+    },
     list: async id => {
       const records = await ledger.list(id);
       const view = deps.tail === undefined ? records : await deps.tail.trackerRows(id, records);
@@ -328,14 +330,14 @@ export function buildSendHalf(deps: SendHalfDeps) {
   /**
    * The pane as the tracker looks at it. The tracker holds the MASKED words of a send (the transcript is masked), but the
    * pane is not: a send that carried a secret would be seen nowhere. So the pane is asked for the row's own words, found
-   * by the masked ones the tracker names.
+   * by the send id the tracker names.
    */
-  const trackedPane: Pick<SendTerminal, 'observe' | 'heldAt'> = {
-    observe: async id => await lookAtPane.observe(id),
-    heldAt: async (id, text) => {
+  const trackedPane = {
+    observe: async (id: SessionId) => await lookAtPane.observe(id),
+    heldAt: async (id: SessionId, text: string, sendId: string) => {
       const records = await ledger.list(id);
-      const own = await recordMaskedAs(kernel.redaction, records, text);
-      return await lookAtPane.heldAt(id, own?.matchText ?? text);
+      const own = records.find(row => row.sendId === sendId);
+      return await lookAtPane.heldAt(id, own?.matchText ?? own?.message ?? text);
     },
   };
   /**
@@ -402,8 +404,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
         kernel.log.warn(message, fields);
       },
       attempts: {
-        reattempt: async (id, sendId) =>
-          await resumes.retry(id, sendId, async () => await sendActs.reattempt(id, sendId, { by: 'daemon' })),
+        reattempt: async (id, sendId, expected) =>
+          await resumes.retry(id, sendId, async () => await sendActs.reattempt(id, sendId, { by: 'daemon', expected })),
         resubmit: async (id, sendId) => await sendActs.resubmit(id, sendId),
       },
       // A failed peer send is told ONCE to its sender (today's AgentSendFailureNotifier): the daemon types a notice into the
@@ -449,6 +451,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
       roster: { sessions: () => [...roster] },
       serial: new KeyedSerialExecutor(),
       clock,
+      after: (delay, fn) => kernel.clock.after(delay, fn),
     },
     defaultSendTrackerSettings,
   );

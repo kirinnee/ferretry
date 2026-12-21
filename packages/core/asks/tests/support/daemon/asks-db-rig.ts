@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { bunWorkers, state, systemClock, workersFor } from '@ferretry/kernel/host';
 import type { WorkerHandle, WorkersPort } from '@ferretry/kernel/contract';
-import { type WorkerDb, openWorkerDb } from '@ferretry/kernel/worker-db';
+import { type SnapshotWorkerDb, openWorkerDb } from '@ferretry/kernel/worker-db';
 import { AsksDbFile } from '../../../contract/v2/state.ts';
 import type { AskLineage } from '../../../contract/v2/index.ts';
 import { AsksService, type AsksServiceDeps } from '../../../daemon/lib/service.ts';
@@ -26,7 +26,7 @@ export interface AsksRig {
    * and the test's would make the index again, each under its own idea of the vault's values.
    */
   readonly secrets: string[];
-  db(): WorkerDb;
+  db(): SnapshotWorkerDb;
   store(): AsksStore;
   service(): AsksService;
   /** Closes the database (its worker thread ends) and opens the same file again: a restart. */
@@ -74,7 +74,7 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
   const leads = new Map<string, string>();
   const secrets: string[] = [...(options.secrets ?? [])];
   const lineage: AskLineage = { isLeadOf: async (lead, ferret) => leads.get(ferret) === lead };
-  let db: WorkerDb | undefined;
+  let db: SnapshotWorkerDb | undefined;
   let store: AsksStore | undefined;
   let service: AsksService | undefined;
   const open = async (): Promise<void> => {
@@ -109,7 +109,7 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
     published,
     leads,
     secrets,
-    db: () => db as WorkerDb,
+    db: () => db as SnapshotWorkerDb,
     store: () => store as AsksStore,
     service: () => service as AsksService,
     restart: async () => {

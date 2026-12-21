@@ -439,3 +439,232 @@ describe('an input ask', () => {
     expect(await table.backend.all()).toEqual([]);
   });
 });
+
+describe('an agenda ask (an E7a object, whoever raised it)', () => {
+  const SPEC_ROUND = {
+    id: 'A9',
+    etag: 'etag-1',
+    state: 'open',
+    waiting: 'owner',
+    topic: 'A7',
+    agenda: {
+      title: 'Approve the spec of Badge colour',
+      topic: 'A7',
+      premise: '&F1 has a spec (version 1) that needs your yes: the owner’s own idea.',
+      context: 'Intent: a clearer badge.',
+      whereWeAre: '&F1 waits at spec version 1: nothing starts until you say yes.',
+      links: { tasks: ['F1'], artifacts: [] },
+      rounds: [
+        {
+          action: {
+            type: 'choice',
+            options: [
+              { id: 'approve', label: 'Approve', detail: 'The spec is right: start the work.' },
+              { id: 'change', label: 'Change', detail: 'It needs changes.' },
+              { id: 'not-now', label: 'Not now' },
+            ],
+            recommended: 'approve',
+            why: 'Approve starts the work when you say yes.',
+          },
+          after: 'Approve starts the work, Change sends it back, Not now parks it.',
+        },
+      ],
+    },
+    action: {
+      type: 'choice',
+      options: [
+        { id: 'approve', label: 'Approve', detail: 'The spec is right: start the work.' },
+        { id: 'change', label: 'Change', detail: 'It needs changes.' },
+        { id: 'not-now', label: 'Not now' },
+      ],
+      recommended: 'approve',
+      why: 'Approve starts the work when you say yes.',
+    },
+  };
+
+  /** The ask the board raised on its own: no ferret, about the machine, raised by a plugin. */
+  const setup = (agenda: unknown = SPEC_ROUND) => {
+    const world = askWorld();
+    world.daemon.asks.A9 = full(9, { type: 'agenda', from: undefined, about: { kind: 'machine' }, raiser: 'board' });
+    world.daemon.agendas.A9 = agenda;
+    return tableOf(world);
+  };
+  const answers = (table: ReturnType<typeof tableOf>) =>
+    table.world.daemon.asked.filter(each => each.route === 'POST /v1/agendas/:id/answer');
+
+  it('draws the spec approval’s words, its choices with the recommended one marked, why and the linked task', async () => {
+    const root = await open(setup(), 'A9');
+
+    expect(labels(root)).toEqual(['Approve (recommended)', 'Change', 'Not now']);
+    expect(root.querySelector('.fy-ask-page__answers button[data-recommended]')?.textContent).toBe(
+      'Approve (recommended)',
+    );
+    expect(root.querySelector('[data-agenda-why]')?.textContent).toContain('Approve starts the work when you say yes.');
+    expect(root.querySelector('[data-agenda-after]')?.textContent).toContain('Not now parks it');
+    expect(root.querySelector('[data-agenda-details]')?.textContent).toContain('The spec is right: start the work.');
+    expect(root.querySelector('[data-agenda-round]')?.textContent).toContain('nothing starts until you say yes');
+    expect(root.querySelector('[data-agenda-tasks]')?.textContent).toContain('F1');
+    // The owner reads what the spec is for BEFORE the choices he is asked to make.
+    const round = root.querySelector('[data-agenda-round]') as HTMLElement;
+    const context = round.querySelector('[data-agenda-context]') as HTMLElement;
+    expect(context.textContent).toContain('Intent: a clearer badge.');
+    expect(
+      context.compareDocumentPosition(round.querySelector('[data-agenda-choices]') as HTMLElement) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    // The generic Done row does not stand in for the round.
+    expect([...root.querySelectorAll('button')].some(button => button.textContent === 'Done')).toBe(false);
+  });
+
+  it('answers the round with Approve through the agenda’s own route, under the etag it read, once', async () => {
+    const table = setup();
+    const root = await open(table, 'A9');
+
+    await click(root, { text: 'Approve (recommended)' });
+
+    expect(answers(table)).toHaveLength(1);
+    expect(answers(table)[0]?.params).toEqual({ id: 'A9' });
+    expect(answers(table)[0]?.body).toEqual({ etag: 'etag-1', reply: { type: 'choice', choice: 'approve' } });
+    expect(table.world.daemon.asked.some(each => each.route === 'POST /v1/machine/agenda')).toBe(false);
+    expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
+  });
+
+  it('draws the autonomy question the same way, and says the daemon’s words when it refuses the answer', async () => {
+    const autonomy = {
+      ...SPEC_ROUND,
+      id: 'A10',
+      agenda: {
+        ...SPEC_ROUND.agenda,
+        title: 'How should this topic run?',
+        links: { tasks: [], artifacts: [] },
+        rounds: [
+          {
+            action: {
+              type: 'choice',
+              options: [
+                { id: 'own', label: 'Keep going on its own' },
+                { id: 'ask', label: 'Ask me every time' },
+              ],
+              recommended: 'ask',
+              why: 'Asking costs a tap; running on cannot be called back.',
+            },
+            after: 'Your word is kept for the whole topic.',
+          },
+        ],
+      },
+      action: {
+        type: 'choice',
+        options: [
+          { id: 'own', label: 'Keep going on its own' },
+          { id: 'ask', label: 'Ask me every time' },
+        ],
+        recommended: 'ask',
+        why: 'Asking costs a tap; running on cannot be called back.',
+      },
+    };
+    const table = setup(autonomy);
+    table.world.daemon.answer = { status: 409, code: 'closed', message: 'That round was already answered.' };
+    const root = await open(table, 'A9');
+
+    expect(labels(root)).toEqual(['Keep going on its own', 'Ask me every time (recommended)']);
+    expect(root.querySelector('[data-agenda-tasks]')).toBeNull();
+    await click(root, { text: 'Ask me every time (recommended)' });
+
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('That round was already answered.');
+    expect(root.querySelector('[data-ask-sent]')).toBeNull();
+  });
+
+  it('hands each linked task to Board’s own reference renderer, so it is proved before it links', async () => {
+    const table = setup();
+    const drawn: Record<string, unknown>[] = [];
+    mounted = await mount(
+      <ShellContext.Provider value={shellWithInputOwner(drawn, 'board', 'reference:&')}>
+        <RouterProvider>
+          <AskPage ask="A9" onBack={() => {}} runtime={table.runtime} />
+        </RouterProvider>
+      </ShellContext.Provider>,
+    );
+    await spin();
+
+    expect(drawn.map(value => value.id)).toContain('F1');
+    expect(mounted.container.querySelector('[data-agenda-tasks] [data-probe-input-form]')).not.toBeNull();
+  });
+
+  it('lets the owner press the same button again after a refused answer: busy is in flight only', async () => {
+    const table = setup();
+    table.world.daemon.answer = { status: 503, code: 'unavailable', message: 'The machine is busy.' };
+    const root = await open(table, 'A9');
+
+    await click(root, { text: 'Approve (recommended)' });
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('The machine is busy.');
+    expect(answers(table)).toHaveLength(1);
+
+    table.world.daemon.answer = { status: 200 };
+    await click(root, { text: 'Approve (recommended)' });
+
+    expect(answers(table)).toHaveLength(2);
+    expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
+    expect(root.querySelector('[data-ask-refused]')).toBeNull();
+    // The round was read again after the refusal: a stale etag is the usual reason a reply is turned away.
+    expect(table.world.daemon.asked.filter(each => each.route === 'GET /v1/agendas/:id').length).toBeGreaterThan(1);
+  });
+
+  it('reads a rewritten round again after a stale refusal, answers under its new etag and clears the old press', async () => {
+    const table = setup();
+    table.world.daemon.answer = { status: 409, code: 'stale', message: 'That round was rewritten.' };
+    const root = await open(table, 'A9');
+
+    // The writer rewrote the round while the page stayed open: the reply under the etag the page holds is turned away.
+    table.world.daemon.agendas.A9 = { ...SPEC_ROUND, etag: 'etag-2' };
+    await click(root, { text: 'Change' });
+    await spin();
+    // The round was read again under its new etag, and the refusal's words stay so the owner can see why.
+    expect(root.querySelector('[data-ask-refused]')?.textContent).toBe('That round was rewritten.');
+
+    table.world.daemon.answer = { status: 200 };
+    await click(root, { text: 'Not now' });
+    await spin();
+
+    expect(answers(table).map(each => (each.body as { etag: string }).etag)).toEqual(['etag-1', 'etag-2']);
+    expect(answers(table)[1]?.body).toEqual({ etag: 'etag-2', reply: { type: 'choice', choice: 'not-now' } });
+    expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
+    expect(root.querySelector('[data-ask-refused]')).toBeNull();
+  });
+
+  it('draws a Later round as its own reply, and offers no generic snooze on an agenda round', async () => {
+    const later = {
+      ...SPEC_ROUND,
+      action: { type: 'later' },
+      agenda: { ...SPEC_ROUND.agenda, rounds: [{ action: { type: 'later' }, after: 'It comes back in 14 days.' }] },
+    };
+    const table = setup(later);
+    const root = await open(table, 'A9');
+
+    expect([...root.querySelectorAll('button')].map(button => button.textContent)).not.toContain('In 1 hour');
+    expect(root.querySelector('.fy-ask-page__tools')?.textContent).not.toContain('Tomorrow');
+    await click(root, { text: 'Later' });
+
+    expect(answers(table)).toHaveLength(1);
+    expect(answers(table)[0]?.body).toEqual({ etag: 'etag-1', reply: { type: 'later' } });
+    expect(table.world.daemon.asked.some(each => each.route === 'POST /v1/machine/agenda')).toBe(false);
+    expect(root.querySelector('[data-ask-sent]')?.textContent).toBe('Sent');
+  });
+
+  it('answers a got-it round, says a form is answered with the CLI, and says when the round cannot be read', async () => {
+    const gotIt = {
+      ...SPEC_ROUND,
+      action: { type: 'got-it' },
+      agenda: { ...SPEC_ROUND.agenda, rounds: [{ action: { type: 'got-it' }, after: 'Nothing more.' }] },
+    };
+    const table = setup(gotIt);
+    const root = await open(table, 'A9');
+    await click(root, { text: 'Got it' });
+    expect(answers(table)[0]?.body).toEqual({ etag: 'etag-1', reply: { type: 'got-it' } });
+
+    const form = await open(setup({ ...SPEC_ROUND, action: { type: 'form', fields: [] } }), 'A9');
+    expect(form.querySelector('[data-agenda-form]')?.textContent).toContain('fy topic agenda answer A9');
+
+    const broken = await open(setup({ not: 'an agenda' }), 'A9');
+    expect(broken.textContent).toContain('Couldn’t read this agenda’s round.');
+  });
+});

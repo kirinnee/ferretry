@@ -97,6 +97,8 @@ export interface SendRecord {
   readonly acceptedTurn: number;
   readonly path: SendPath;
   readonly message: string;
+  /** Positive proof that this row's message is complete. Absent on legacy rows and clipped previews. */
+  readonly messageComplete?: true | undefined;
   readonly matchText?: string | undefined;
   /**
    * The earliest instant a transcript input may count as proof this send was delivered, with NO clock-skew slack. Written
@@ -271,8 +273,14 @@ export interface SendLedger {
    * Appends a new snapshot of an existing send with `patch` applied — a proven fate, a re-attempt, an
    * extended deadline. A field set to `undefined` is cleared. A withdrawn send is never settled, and a
    * cancelled one only by proof it was delivered before the cancel.
+   * With `expected`, a changed attempt returns its current snapshot without appending.
    */
-  settle(id: SessionId, sendId: string, patch: SendSettlement): Promise<SendRecord | undefined>;
+  settle(
+    id: SessionId,
+    sendId: string,
+    patch: SendSettlement,
+    expected?: Pick<SendRecord, 'attempt' | 'attemptAt'>,
+  ): Promise<SendRecord | undefined>;
 }
 
 /**

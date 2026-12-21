@@ -119,6 +119,7 @@ function world(proofs?: SendProofGate) {
     roster: { sessions: () => [] },
     serial: new KeyedSerialExecutor(),
     clock: { now: () => at(now) },
+    after: () => () => {},
   };
   const tracker = new SendTracker(ports, {
     ...defaultSendTrackerSettings,

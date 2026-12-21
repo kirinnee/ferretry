@@ -5,6 +5,7 @@ import {
   LaunchRefusal,
   whichHarness,
   type Harness,
+  type TailFileHarness,
   type HarnessInstallSource,
   type HarnessRuntimeDescriptor,
   type LaunchSpec,
@@ -61,7 +62,7 @@ export function copilotHarness(
   acp: () => AcpApi | undefined,
   /** The runtime's `channel` and Live replies; `runnerFor` resolves them against this harness's protocol fact. */
   channel: CopilotChannelSource,
-): Harness {
+): Harness & TailFileHarness {
   const homes = copilotHomes(kernel);
   /** The version `binary --version` prints, or `undefined` when it is not a working Copilot CLI. */
   const versionOf = async (binary: string) => {
@@ -198,6 +199,12 @@ export function copilotHarness(
       return copilotRunnerFor(await channel.asked(runtime), channel.liveOn());
     },
     screenReader: copilotScreen,
+    // The file the Tail's roster reads for a pane ferret; an ACP ferret has no bound session and names none. NOT `transcriptStamp`:
+    // that would also hand today's live readout (turn watch, live activity, transcript-changed) a file it does not read for Copilot.
+    tailFile: async ferret => {
+      const stamp = await sessions.stamp(ferret);
+      return stamp === undefined ? undefined : { file: stamp.file };
+    },
     facts: COPILOT_FACTS,
     // Prepare a replacement before releasing the live pane, and refuse an Anthropic subscription.
     stagesRelaunch: true,

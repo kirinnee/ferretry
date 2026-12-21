@@ -33,8 +33,9 @@ export class StateSendLedger implements SendLedger {
     return await this.transaction(id, async () => {
       const existing = (await this.all(id)).get(record.sendId);
       if (existing !== undefined && existing.fate !== 'withdrawn') return { record: existing, created: false };
-      await this.append(id, record);
-      return { record, created: true };
+      const complete = { ...record, messageComplete: true as const };
+      await this.append(id, complete);
+      return { record: complete, created: true };
     });
   }
 
@@ -83,10 +84,18 @@ export class StateSendLedger implements SendLedger {
     return { records: [...latest.values()], size };
   }
 
-  async settle(id: SessionId, sendId: string, patch: SendSettlement): Promise<SendRecord | undefined> {
+  async settle(
+    id: SessionId,
+    sendId: string,
+    patch: SendSettlement,
+    expected?: Pick<SendRecord, 'attempt' | 'attemptAt'>,
+  ): Promise<SendRecord | undefined> {
     return await this.transaction(id, async () => {
       const current = (await this.all(id)).get(sendId);
-      if (current === undefined || current.fate === 'withdrawn') return undefined;
+      if (current === undefined) return undefined;
+      if (expected && (current.attempt !== expected.attempt || current.attemptAt !== expected.attemptAt))
+        return current;
+      if (current.fate === 'withdrawn') return undefined;
       if ('owner' in patch && patch.owner !== current.owner && !(current.owner === 'tail' && patch.owner === 'mailbox'))
         return undefined;
       if (current.fate === 'cancelled' && patch.fate !== 'delivered') return undefined;
@@ -130,7 +139,9 @@ export class StateSendLedger implements SendLedger {
   private async append(id: SessionId, record: SendRecord, reason?: string): Promise<void> {
     // A message over the record cap is kept in the row as a preview: the turn document or the payload file the row names holds it whole.
     const line = { ...record, at: this.clock.now(), ...(reason === undefined ? {} : { reason }) };
-    await this.state.append<unknown>(SENDS_STATE, boundedLine(line, ['message', 'matchText']), id);
+    const stored = boundedLine(line, ['message', 'matchText']);
+    if (stored.message !== line.message) delete stored.messageComplete;
+    await this.state.append<unknown>(SENDS_STATE, stored, id);
   }
 }
 

@@ -48,10 +48,14 @@ const half = implementApp(manifest, {
       );
       return surfaces;
     };
-    const screen = (id: 'agenda' | 'agenda-ask') =>
+    const screen = (id: 'agenda' | 'agenda-ask' | 'agenda-topic') =>
       lazyComponent<ScreenProps>(async () => (await surfacesOf()).screens[id] as AppComponent<ScreenProps>);
     return {
-      screens: { agenda: screen('agenda'), 'agenda-ask': screen('agenda-ask') },
+      screens: {
+        agenda: screen('agenda'),
+        'agenda-ask': screen('agenda-ask'),
+        'agenda-topic': screen('agenda-topic'),
+      },
       panels: {
         'notification-mute': notDrawnPerDaemon,
         'ferret-agenda': lazyComponent<PanelProps>(

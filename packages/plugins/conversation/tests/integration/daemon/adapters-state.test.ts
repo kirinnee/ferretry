@@ -19,6 +19,8 @@ import { ClockSendScheduler } from '../../../../../core/mailbox/daemon/adapters/
 import { StateSendChannel } from '../../../daemon/delivery/adapters/state-send-channel.ts';
 import { StateSendLedger } from '../../../daemon/delivery/adapters/state-send-ledger.ts';
 import type { SendRecord } from '../../../daemon/seams/ledger-types.ts';
+import { sendFailureNotice } from '@ferretry/core-mailbox/contract';
+import { maskedRecords } from '../../../../../core/mailbox/daemon/lib/masked-ledger.ts';
 import { StateDraftRepository } from '../../../daemon/drafts/adapters/state-draft-repository.ts';
 import { StateHypermediaSwitch } from '../../../daemon/hypermedia/adapters/state-hypermedia-switch.ts';
 import { StateAnswerLedger } from '../../../daemon/questions/adapters/state-answer-ledger.ts';
@@ -138,6 +140,59 @@ describe('the durable send ledger', () => {
       ...over,
     }) as SendRecord;
   const ledger = (state: StatePort = world()) => new StateSendLedger(state, fixedClock(AT));
+
+  test('compares the judged attempt inside the append transaction and returns newer rows without another line', async () => {
+    for (const field of ['attempt', 'attemptAt'] as const) {
+      const state = world();
+      const sends = ledger(state);
+      const initial = record('guarded', { attempt: 1, attemptAt: AT });
+      await sends.accept(F1, initial);
+      const patch = field === 'attempt' ? { attempt: 2 } : { attemptAt: '2026-11-07T09:00:01.000Z' };
+      const writing = sends.settle(F1, 'guarded', patch);
+      const stale = sends.settle(F1, 'guarded', { fate: 'unaccounted', deadlineAt: undefined }, initial);
+      const newer = await writing;
+      expect(await stale).toEqual(newer);
+      expect(await lines(state.lines(SENDS_STATE, F1))).toHaveLength(2);
+      if (newer === undefined) throw new Error('new attempt was not stored');
+      const applied = await sends.settle(F1, 'guarded', { deadlineAt: AT }, newer);
+      expect(applied).toMatchObject({ ...patch, deadlineAt: AT, fate: 'accepted' });
+      expect(await lines(state.lines(SENDS_STATE, F1))).toHaveLength(3);
+    }
+  });
+
+  test('a secret crossing the stored preview cut is never returned, and settling never upgrades unknown completeness', async () => {
+    const state = world();
+    const sends = ledger(state);
+    const secret = 'FIXTURE_CLIP_BOUNDARY_SECRET';
+    const message = 'x'.repeat(195) + secret + 'z'.repeat(1024 * 1024);
+    await sends.accept(F1, record('clipped', { message, path: 'turn-file' }));
+    await sends.accept(F1, record('complete'));
+    await state.append(SENDS_STATE, record('legacy', { message: 'unverified preview' }), F1);
+    await sends.settle(F1, 'clipped', { fate: 'timed_out' });
+    await sends.settle(F1, 'legacy', { fate: 'timed_out' });
+    const reopened = ledger(state);
+    const rows = await reopened.list(F1);
+    const clipped = rows.find(row => row.sendId === 'clipped')!;
+    expect(clipped.message).toContain(secret.slice(0, 5));
+    expect(clipped.message).not.toContain(secret);
+    expect(clipped.messageComplete).toBeUndefined();
+    expect(rows.find(row => row.sendId === 'legacy')?.messageComplete).toBeUndefined();
+    expect(rows.find(row => row.sendId === 'complete')?.messageComplete).toBe(true);
+    const [masked] = await maskedRecords(
+      {
+        read: async apply =>
+          await apply({
+            text: text => text.replaceAll(secret, '[masked]'),
+            cells: value => value,
+            lines: value => value,
+          }),
+      },
+      [clipped],
+    );
+    const notice = sendFailureNotice('hadi', masked!, 'fy');
+    expect(notice).not.toContain(secret.slice(0, 5));
+    expect(notice).toContain('complete text is not verified');
+  });
 
   test('accepting is idempotent by send id, and a withdrawn send may be accepted again', async () => {
     const sends = ledger();

@@ -59,6 +59,7 @@ describe('a staged 2FA seed card on the owner’s asks', () => {
       new SignInApprovalAsks({
         raise: async () => Promise.reject(new Error('Asks is paused')),
         find: async () => ({ rows: [] }) as never,
+        show: async () => undefined,
         close: async () => undefined,
       }),
     );

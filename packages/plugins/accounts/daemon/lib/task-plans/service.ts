@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { clipText } from '@ferretry/core-asks/contract/v2';
 import {
   type AccountId,
   type AccountKey,
@@ -93,7 +94,12 @@ export interface TaskPlanCard {
 export interface TaskPlanAgendaPort {
   raise(sessionId: string, card: TaskPlanCard): Promise<{ ok: true; id: string } | { ok: false; message: string }>;
   close(sessionId: string, id: string, note: string): Promise<void>;
+  /** Closes every plan request still open that `held` (by plan id) says no plan holds: plans live in memory, so after a restart each has ended. */
+  sweep?(held: (planId: string) => boolean): Promise<void>;
 }
+
+/** What a plan's request is closed with when the daemon restarted under it. */
+export const TASK_PLAN_RESTART_NOTE = 'The sign-in plan did not survive a restart.';
 
 /** The account store, as a plan reads it: the listing, and an account's immutable key. Never a value. */
 interface TaskPlanAccountsPort {
@@ -203,14 +209,14 @@ function oneLineWhy(text: string): string {
     .replaceAll(/[\p{Cc}\p{Cf}]+/gu, ' ')
     .replaceAll(/\s+/gu, ' ')
     .trim();
-  const clipped = flat.length <= TASK_PLAN_WHY_MAX_CHARS ? flat : `${flat.slice(0, TASK_PLAN_WHY_MAX_CHARS - 1)}…`;
+  const clipped = flat.length <= TASK_PLAN_WHY_MAX_CHARS ? flat : `${clipText(flat, TASK_PLAN_WHY_MAX_CHARS - 1)}…`;
   return clipped === '' ? '(no reason given)' : clipped;
 }
 
 /** An audit text value: one line, 1–160 characters. */
 const auditText = (text: string): string => {
   const flat = text.replaceAll(/[\p{Cc}\p{Cf}]+/gu, ' ').trim();
-  return flat === '' ? 'none' : flat.length <= 160 ? flat : `${flat.slice(0, 159)}…`;
+  return flat === '' ? 'none' : flat.length <= 160 ? flat : `${clipText(flat, 159)}…`;
 };
 
 const numbers = (lines: readonly number[]): string =>
@@ -603,6 +609,18 @@ export class TaskPlanService {
   async sessionEnded(sessionId: string): Promise<void> {
     for (const plan of [...this.#plans.values()])
       if (plan.sessionId === sessionId && OPEN_STATES.has(plan.state)) await this.#end(plan, 'ended', 'session-ended');
+  }
+
+  /**
+   * At start: plans live in memory, so a request still presenting one belongs to a plan that is gone and is closed. Whether a plan is
+   * held is asked when its request's turn comes, never from a list drawn earlier, so a plan proposed while this runs is never closed. A failed
+   * sweep throws: the job that runs this at start is retried with backoff by the job host, so a sweep that failed is never silently dropped.
+   */
+  async restore(): Promise<void> {
+    await this.ports.agenda.sweep?.(planId => {
+      const plan = this.#plans.get(planId);
+      return plan !== undefined && OPEN_STATES.has(plan.state);
+    });
   }
 
   /** Sessions with a plan held, so the daemon's sweep can ask whether each has ended. */
