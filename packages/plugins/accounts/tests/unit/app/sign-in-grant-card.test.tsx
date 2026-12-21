@@ -4,6 +4,7 @@
  * its picture; a plain Yes / No by default, and at strength `passkey` the passkey is asked right after the yes. The yes
  * sends the revision and sign-ins the card SHOWED, and a card that moved is read again instead of granted on.
  */
+import type { ReactElement } from 'react';
 import { describe, expect, it } from 'bun:test';
 import { type RequestCard, type RequestKind, useRequestKinds } from '@ferretry/app';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
@@ -90,7 +91,7 @@ async function open(world: ReturnType<typeof rig>, askPasskey?: () => Promise<bo
       onRefresh: () => {
         done.refresh += 1;
       },
-    }),
+    }) as ReactElement,
   );
   await settle();
   return { mounted, done, card: must(card, 'a card') as RequestCard };
@@ -156,7 +157,9 @@ describe('the grant card’s list', () => {
       subject: 'A ferret needs your OK to sign in',
       ferret: 'lizzette-id',
     };
-    const mounted = await mount(signInApprovalCard({ call: async () => ({}) } as never, value, undefined, DAEMON));
+    const mounted = await mount(
+      signInApprovalCard({ call: async () => ({}) } as never, value, undefined, DAEMON) as ReactElement,
+    );
     try {
       expect(mounted.container.querySelector('[data-open-request="A7"]')).not.toBeNull();
     } finally {
@@ -413,7 +416,7 @@ describe('at strength passkey', () => {
     );
     await settle();
     const [card] = (await seen.at(-1)?.[1]?.list()) ?? [];
-    const drawn = await mount(card?.render({ onDone: () => undefined, onRefresh: () => undefined }));
+    const drawn = await mount(card?.render({ onDone: () => undefined, onRefresh: () => undefined }) as ReactElement);
     try {
       await click(query(drawn.container, '[data-sign-in-grant-yes]'));
       await settle();

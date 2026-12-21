@@ -3,6 +3,7 @@
  * per stop names which ferret, which account, site and profile; says where the machine stopped and why; shows the machine's
  * picture of its window; and offers exactly two choices. The answer carries the choice and nothing else.
  */
+import type { ReactElement } from 'react';
 import { describe, expect, it } from 'bun:test';
 import { type RequestCard, useRequestKinds } from '@ferretry/app';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
@@ -79,7 +80,7 @@ async function open(world: ReturnType<typeof rig>) {
         done.done += 1;
       },
       onRefresh: () => undefined,
-    }),
+    }) as ReactElement,
   );
   await settle();
   return { mounted, done, card: must(card, 'a card') as RequestCard };

@@ -3,6 +3,7 @@
  * and offers exactly two choices; the yes asks the machine's passkey first, and the answer carries the choice and nothing else. No password
  * is on it, and nothing a ferret wrote reaches it.
  */
+import type { ReactElement } from 'react';
 import { describe, expect, it } from 'bun:test';
 import { type RequestCard, useRequestKinds } from '@ferretry/app';
 import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
@@ -74,7 +75,7 @@ async function open(world: ReturnType<typeof rig>, askPasskey?: () => Promise<bo
         done.done += 1;
       },
       onRefresh: () => undefined,
-    }),
+    }) as ReactElement,
   );
   await settle();
   return { mounted, done, card: must(card, 'a card') as RequestCard };
