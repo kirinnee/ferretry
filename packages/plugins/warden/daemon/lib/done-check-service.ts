@@ -54,6 +54,11 @@ export interface DoneCheckPorts {
   held(sessionId: string): Promise<string | undefined>;
   /** Since when it sits idle at its prompt, read right now; `undefined` when it does not, or it cannot be told (a refusal). */
   idleSince(sessionId: string): Promise<string | undefined>;
+  /**
+   * Whether its composer is PROVABLY empty right now: a fresh read of its pane at a ready prompt with nothing typed and nobody
+   * typing. Anything else, or a read that cannot be made, is `false` (a refusal).
+   */
+  composerEmpty(sessionId: string): Promise<boolean>;
   /** Types the question; says whether Mailbox DELIVERED it. Throws when it did not take. */
   ask(sessionId: string, message: string): Promise<NudgeReceipt>;
   /**
@@ -195,8 +200,10 @@ export class WardenDoneCheck {
           handle: undefined,
           state: 'stopped',
           mode: 'auto',
+          reviewer: false,
           waiting: false,
           finished: false,
+          work: 'unproven',
           liveHelpers: 0,
           pending: 'unknown',
           held: undefined,
@@ -241,11 +248,12 @@ export class WardenDoneCheck {
       const verdict = doneVerdict(live, this.ports.nowMs());
       if (!('suspect' in verdict) || verdict.suspect.key !== episode.key) return false;
       // All of that took time. What can change under it is read once more, ONE AFTER THE OTHER, the slowest first: whether a person
-      // holds it, then the owner's settings, and the PROMPT LAST, alone, because the ferret's own next turn writes it at any
-      // moment, outside Ferrets' queue.
+      // holds it, then the owner's settings, then that its composer is empty (somebody's unsent words), and the PROMPT LAST,
+      // alone, because the ferret's own next turn writes it at any moment, outside Ferrets' queue.
       const held = await this.ports.held(id);
       const config = await this.ports.config();
       if (held !== undefined || !config.enabled || !config.mayKill || (act === 'ask' && !config.mayNudge)) return false;
+      if (!(await this.ports.composerEmpty(id))) return false;
       return instantMs((await this.ports.idleSince(id)) ?? '') === episode.idleAt;
     } catch {
       return false;

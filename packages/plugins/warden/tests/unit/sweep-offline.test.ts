@@ -8,7 +8,7 @@ import type {
   WardenRuntimeState,
 } from '../../daemon/lib/index.ts';
 import type { ExchangeSend, WardenExchangeReader } from '../../daemon/lib/index.ts';
-import { at, enabled, harness, NOW, session, unattended } from './sweep-harness.ts';
+import { at, enabled, harness, NOW, session, triageable, unattended } from './sweep-harness.ts';
 
 /** While the internet is down, the sweep's passes that could act skip: nothing is revived, moved, proposed or settled. */
 
@@ -189,5 +189,43 @@ describe('the sweep while both hosts are refused: nothing that spends or types',
     });
     should(await subject.service.relocate('s1', 'login_ended')).be.false();
     should(calls.move).equal(0);
+  });
+});
+
+describe('the sweep asks the network again right before EACH act', () => {
+  it('should not start the fleet triage while both hosts are refused, and start it once the network is back', async () => {
+    let down = true;
+    const subject = harness({ config: enabled(), fleet: [triageable('s1')], offline: async () => down });
+    await subject.service.run({ force: false });
+    should(subject.spawns).have.length(0);
+    should(subject.state().lastSpawnAt).be.undefined();
+    down = false;
+    await subject.service.run({ force: false });
+    should(subject.spawns.map(request => request.name)).eql(['Fleet triage']);
+  });
+
+  it('should not start, or charge, the second investigator when the network was cut during the first start', async () => {
+    let down = false;
+    const subject = harness({
+      config: enabled({ layers: { jev: false, llm: true }, maxAssignedWardens: 2 }),
+      fleet: [unattended('s1'), unattended('s2')],
+      offline: async () => down,
+      spawn: async (request, call) => {
+        // The first start takes 31 s (past the 30 s a verdict stays fresh) and the network goes while it runs.
+        if (call === 0) down = true;
+        return {
+          sessionId: `w${call}`,
+          createdAt: at(0),
+          agent: request.agent,
+          harness: 'claude' as const,
+          model: request.model ?? 'glm-5.2',
+          modelSource: 'configured' as const,
+        };
+      },
+    });
+    await subject.service.run({ force: false });
+    should(Object.keys(subject.state().assignments ?? {})).have.length(1);
+    should(subject.state().assignedQueue?.map(anomaly => anomaly.sessionId) ?? []).have.length(1);
+    should(subject.spawns).have.length(1);
   });
 });

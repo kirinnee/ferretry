@@ -22,7 +22,7 @@ const memory = (): ListedNoticesStore => {
 };
 
 function world() {
-  const { asks } = wardenAsks();
+  const { asks, store } = wardenAsks();
   const notices = new AsksWardenAgenda(asks, new NoticeEntries()).machineNotices(memory());
   const clock = { now: DAY };
   const trust = new HooksTrust({
@@ -34,9 +34,11 @@ function world() {
   });
   const open = async () => await findAll(asks, { in: 'machine', state: ['open'] });
   const dismiss = async (): Promise<void> => {
+    // The stub stamps a close from its own clock: put it on the test's day, so the close time is the day the owner closed it.
+    store.clock = (clock.now - Date.parse('2026-12-08T12:00:00.000Z')) / 1_000;
     for (const ask of await open()) await asks.close(ask.id, { reason: 'dismissed' }, { requestId: `owner-${ask.id}` });
   };
-  return { trust, clock, open, dismiss };
+  return { trust, clock, open, dismiss, notices };
 }
 
 describe('the hooks trust notice through the real Asks port', () => {
@@ -73,5 +75,32 @@ describe('the hooks trust notice through the real Asks port', () => {
     w.clock.now += 24 * HOUR;
     await w.trust.look(screens);
     should(await w.open()).have.length(1);
+  });
+
+  it('should NOT reopen on the day it was dismissed when it was raised on an earlier day, and reopen the day after', async () => {
+    const w = world();
+    await w.trust.look(screens);
+    // The owner dismisses it the next day, before any look of that day sees the screen.
+    w.clock.now += 24 * HOUR;
+    await w.dismiss();
+    await w.trust.look(screens);
+    should(await w.open()).have.length(0);
+    w.clock.now += 2 * HOUR;
+    await w.trust.look(screens);
+    should(await w.open()).have.length(0);
+    w.clock.now += 24 * HOUR;
+    await w.trust.look(screens);
+    should(await w.open()).have.length(1);
+  });
+
+  it('should say where the notice stands: never raised, open, or closed at the day it was closed', async () => {
+    const w = world();
+    should(await w.notices.standing?.('warden:hooks-trust:work')).eql({ open: false });
+    await w.trust.look(screens);
+    should(await w.notices.standing?.('warden:hooks-trust:work')).eql({ open: true });
+    await w.dismiss();
+    const closed = await w.notices.standing?.('warden:hooks-trust:work');
+    should(closed?.open).be.false();
+    should(closed?.closedAtMs).be.within(DAY, DAY + 60_000);
   });
 });
