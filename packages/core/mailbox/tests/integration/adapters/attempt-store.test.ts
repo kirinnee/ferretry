@@ -4,7 +4,7 @@ import should from 'should';
 import { instantFromEpochMs } from '@ferretry/std';
 import { AttemptsFile } from '../../../contract/attempts.state.ts';
 import { AttemptStateStore } from '../../../daemon/adapters/attempt-store.ts';
-import { moveAttempt, newEntry, startAttempt, type SendEntry } from '../../../daemon/lib/attempts/index.ts';
+import { moveAttempt, newEntry, startAttempt, type SendEntry } from '../../../daemon/lib/attempts/rules.ts';
 
 const subject = 'ferret-a';
 const at = instantFromEpochMs(1_000);

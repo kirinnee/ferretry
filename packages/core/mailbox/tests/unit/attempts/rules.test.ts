@@ -13,7 +13,7 @@ import {
   startAttempt,
   stateOf,
   type SendEntry,
-} from '../../../daemon/lib/attempts/index.ts';
+} from '../../../daemon/lib/attempts/rules.ts';
 
 const at = instantFromEpochMs(1_000);
 const later = instantFromEpochMs(2_000);

@@ -18,9 +18,8 @@ import {
   type Evidence,
   type RecordTexts,
   type WordBarrier,
-  type SendEntry,
-  isFinished,
-} from '../../../daemon/lib/attempts/index.ts';
+} from '../../../daemon/lib/attempts/ledger.ts';
+import { type SendEntry, isFinished } from '../../../daemon/lib/attempts/rules.ts';
 
 type RecordSource = NonNullable<ReturnType<NonNullable<RecordTexts['sourceOf']>>>;
 
