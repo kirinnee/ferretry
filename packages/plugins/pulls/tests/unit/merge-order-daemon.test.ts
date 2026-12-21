@@ -320,6 +320,8 @@ describe('the port a ferret’s gh asks (PullsApi.mergeOrder)', () => {
     expect(await readMergeHold({ mergeGate: async () => gateUnreadable([], ['F9']) }, repo, 7)).toMatchObject({
       kind: 'unknown',
     });
+    // A board that is THERE but cannot be asked (no gate method) is not clearance.
+    expect(await readMergeHold({}, repo, 7)).toEqual({ kind: 'unknown' });
     await expect(
       readMergeHold(
         {

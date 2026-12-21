@@ -69,6 +69,9 @@ export async function readMergeHold(
   repo: Pick<RepoRef, 'owner' | 'name'>,
   number: number,
 ): Promise<MergeHold> {
+  // No board is no tasks, so no order. A board that is THERE but cannot be asked (no gate method) is not "clear": it is unknown.
+  if (board === undefined) return { kind: 'free' };
+  if (board.mergeGate === undefined) return { kind: 'unknown' };
   const read = await readMergeOrder(board, repo, number, { refuseUnreadable: true });
   return read === undefined ? { kind: 'free' } : { kind: read.kind, words: read.words };
 }

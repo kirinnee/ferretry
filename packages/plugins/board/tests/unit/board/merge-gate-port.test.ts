@@ -112,4 +112,49 @@ describe('taskWaitWords and mergeHoldWords', () => {
     expect(cut?.endsWith('lists every wait.')).toBe(true);
     expect(MAX_MERGE_HOLD_LISTED).toBe(10);
   });
+
+  test('one cap across both kinds: ten build-after waits and one repo wait name ten and say "and 1 more"', () => {
+    const waits = Array.from({ length: 10 }, (_, index) => ({
+      card: { id: 'F2' },
+      on: { id: `F${String(10 + index)}` },
+      until: 'build-after',
+    })) as never;
+    const said =
+      mergeHoldWords({ waits, repoWaits: [{ first: 'https://github.com/octo/argon/pull/12' }] as never }) ?? '';
+    expect(said).toContain('&F19 (build-after) and 1 more.');
+    expect(said).not.toContain('octo/argon#12');
+    expect(said).toContain('fy task merge-gate');
+    // Task waits fill the cap first; repo waits take what is left, and the count covers both kinds.
+    const mixed = mergeHoldWords({
+      waits: (waits as unknown as unknown[]).slice(0, 8) as never,
+      repoWaits: Array.from({ length: 4 }, (_, index) => ({
+        first: `https://github.com/octo/argon/pull/${String(index + 1)}`,
+      })) as never,
+    });
+    expect(mixed).toContain('&F17 (build-after).');
+    expect(mixed).toContain('octo/argon#1, octo/argon#2 and 2 more (the project');
+    expect(mixed).toContain('fy task merge-gate');
+  });
+
+  test('eleven long repo names: the count survives the clip, the names are shortened, the pointer is whole', () => {
+    const long = Array.from({ length: 11 }, (_, index) => ({
+      first: `https://github.com/some-organisation/${String(index).padStart(2, '0')}-${'x'.repeat(95)}/pull/1`,
+    }));
+    const said = mergeHoldWords({ waits: [], repoWaits: long as never }) ?? '';
+    expect(said.length).toBeLessThanOrEqual(1000);
+    expect(said).toContain('…');
+    expect(said).toContain(' and 1 more (the project');
+    expect(said.endsWith('lists every wait.')).toBe(true);
+    // Task waits with absurd ids that no name can be shortened enough for: the count is still said.
+    const absurd = Array.from({ length: 10 }, (_, index) => ({
+      card: { id: `F${String(index)}${'9'.repeat(150)}` },
+      on: { id: 'F1' },
+      until: 'stack-after',
+    })) as never;
+    const cut =
+      mergeHoldWords({ waits: absurd, repoWaits: [{ first: 'https://github.com/octo/argon/pull/12' }] as never }) ?? '';
+    expect(cut.length).toBeLessThanOrEqual(1000);
+    expect(cut).toContain(' and 1 more…');
+    expect(cut.endsWith('lists every wait.')).toBe(true);
+  });
 });

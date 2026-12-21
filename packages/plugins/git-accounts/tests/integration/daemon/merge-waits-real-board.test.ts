@@ -47,11 +47,22 @@ const stackedTask = () => {
 };
 
 /** The runner with the REAL gate behind `mergeOrder`: Board's service, through Pulls' reader, exactly as the daemon wires it. */
-function rig(store: MemoryBoardStore, options: { readonly duringAudit?: (event: string) => void } = {}) {
+function rig(
+  store: MemoryBoardStore,
+  options: {
+    readonly duringAudit?: (event: string) => void;
+    /** What the owner's live setting says at the final verification (default: still granted). */
+    readonly verify?: () =>
+      | { readonly allowed: false; readonly sentence: string; readonly reason?: string }
+      | undefined;
+  } = {},
+) {
   const service = new BoardService(world({ store }));
   const ran: string[][] = [];
   const dispatched: string[] = [];
   const reads: string[] = [];
+  /** The order the runner reached its ports in: the final verification must be the last of them before the send. */
+  const events: string[] = [];
   const audits: { outcome: string; detail: Record<string, unknown> }[] = [];
   const free = { allowed: true as const, source: SOURCE };
   const runner = new GhRunner({
@@ -76,6 +87,7 @@ function rig(store: MemoryBoardStore, options: { readonly duringAudit?: (event: 
         return { status: 200, body: { state: 'open', title: `PR ${number}`, head: { sha: HEAD } }, headers: {} };
       },
       run: async (_account, spec) => {
+        events.push('run');
         ran.push([...spec.args]);
         return { exitCode: 0, stdout: 'merged', stderr: '' };
       },
@@ -87,9 +99,14 @@ function rig(store: MemoryBoardStore, options: { readonly duringAudit?: (event: 
         dispatched.push('dispatch');
         return free;
       },
-      verify: async () => free,
+      verify: async () => {
+        events.push('verify');
+        await Promise.resolve();
+        return options.verify?.() ?? free;
+      },
     },
     mergeOrder: async (repo, number) => {
+      events.push('gate');
       reads.push(`${repo.owner}/${repo.name}#${String(number)}`);
       return await readMergeHold({ mergeGate: pr => service.mergeGate(pr) }, repo, number);
     },
@@ -117,7 +134,7 @@ function rig(store: MemoryBoardStore, options: { readonly duringAudit?: (event: 
       { actor: { kind: 'host' }, ferret: 'ferret-1' },
       { argv: ['pr', 'merge', String(number), '--squash'], cwd: '/w' },
     );
-  return { merge, ran, dispatched, reads, audits, service };
+  return { merge, ran, dispatched, reads, events, audits, service };
 }
 
 describe('a ferret merge reads the board gate’s task waits through the one reader', () => {
@@ -180,6 +197,32 @@ describe('a ferret merge reads the board gate’s task waits through the one rea
     expect(w.ran).toEqual([]);
     expect((await w.service.mergeGate(prLink(2).url)).waits).toHaveLength(1);
     expect(w.audits.at(-1)).toMatchObject({ outcome: 'refused', detail: { reason: 'repo-order' } });
+  });
+
+  test('the final consent verification is the last await before the send, after the last gate read', async () => {
+    const w = rig(new MemoryBoardStore([lowerTask(), { ...stackedTask(), dependsOn: [] }]));
+    expect(await w.merge(2)).toMatchObject({ exitCode: 0 });
+    expect(w.events.slice(-3)).toEqual(['gate', 'verify', 'run']);
+  });
+
+  test('consent changed to never while the final gate read is pending refuses: nothing is sent', async () => {
+    const store = new MemoryBoardStore([lowerTask(), { ...stackedTask(), dependsOn: [] }]);
+    let never = false;
+    const w = rig(store, {
+      verify: () =>
+        never ? { allowed: false, sentence: 'The owner turned merging off.', reason: 'never' } : undefined,
+    });
+    // The third read of the board's gate is the final one: the owner's setting changes while it is pending.
+    const original = store.read.bind(store);
+    store.read = async scope => {
+      const answer = await original(scope);
+      if (w.reads.length === 3) never = true;
+      return answer;
+    };
+    expect(await w.merge(2)).toEqual({ refused: 'The owner turned merging off.' });
+    expect(w.reads).toHaveLength(3);
+    expect(w.events.at(-1)).toBe('verify');
+    expect(w.ran).toEqual([]);
   });
 
   test('32 open build-after dependencies: the refusal is a valid answer, names ten and says "and 22 more"', async () => {

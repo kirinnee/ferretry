@@ -261,10 +261,14 @@ export class GhRunner {
           });
         }
         // The audit above and the claim before it both wait: the owner may have changed the setting, or taken back the grant, meanwhile.
-        // Consent is looked at once more, and then the board's gate is read for the last time: the gate read is the LAST thing
-        // before the send, so a wait recorded while the audit or the consent check was pending still refuses. (An approval
-        // already spent is spent; the refusal says why, and the owner is asked again once the wait is freed.)
+        // The board's gate is read for the last time, and then consent is verified: the consent check is the LAST await before the
+        // send, so the owner's live setting is what the send sees, and nothing waits between the two. A wait recorded while the
+        // audit or the gate read was pending still refuses. (An approval already spent is spent; the refusal says why, and the
+        // owner is asked again once the wait is freed.)
         if (merged !== undefined && consent !== undefined) {
+          const held = await this.#heldBy(...this.#addressOf(merged));
+          if (held !== undefined)
+            return refused(held, { account: account.id, ...consentDetail(consent), reason: 'repo-order' });
           const last = await this.deps.consent.verify(merged, consent);
           if (!last.allowed)
             return refused(last.sentence, {
@@ -272,9 +276,6 @@ export class GhRunner {
               ...consentDetail(consent),
               ...(last.reason === undefined ? {} : { reason: last.reason }),
             });
-          const held = await this.#heldBy(...this.#addressOf(merged));
-          if (held !== undefined)
-            return refused(held, { account: account.id, ...consentDetail(consent), reason: 'repo-order' });
         }
         const result = await this.deps.accounts.run(account.id, {
           program: 'gh',
