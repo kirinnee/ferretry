@@ -66,7 +66,7 @@ describe('readImportFile', () => {
     ]) {
       try {
         readImportFile(text, 10);
-        should.fail('expected refusal');
+        should.fail('accepted', 'refused');
       } catch (error) {
         should(error).be.instanceOf(ImportFileRefused);
         should((error as ImportFileRefused).code).equal('malformed_import');
