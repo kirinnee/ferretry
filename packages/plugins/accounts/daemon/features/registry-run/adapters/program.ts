@@ -21,7 +21,7 @@ export async function locateProgram(name: string, ports: ProgramPorts): Promise<
     const found = await ports.which(name, { directories: folders });
     if (found === undefined || !found.startsWith('/') || (await ports.stateHomeHolding(found)) !== undefined)
       return undefined;
-    const bound = await ports.bindProgram(found);
+    const bound = await ports.bindProgram(found, { npmScript: true });
     if (bound === undefined || (await ports.stateHomeHolding(bound.program)) !== undefined) return undefined;
     for (const arg of bound.args ?? []) {
       if (!arg.startsWith('/') || (await ports.stateHomeHolding(arg)) !== undefined) return undefined;

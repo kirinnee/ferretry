@@ -17,6 +17,7 @@ export async function bindProgram(
   fs: Pick<HostFs, 'realpath' | 'identity' | 'writable'>,
   path: string,
   install?: { readonly executable: string; readonly client: string; readonly daemon: string },
+  options?: { readonly npmScript?: true },
 ): Promise<BoundProgram | undefined> {
   const trusted = async (named: string, ownClient = false) => {
     if (!isAbsolute(named)) return undefined;
@@ -71,7 +72,7 @@ export async function bindProgram(
     // Never let /usr/bin/env choose Node from PATH.
     const resolved = await fs.realpath(path);
     const npmEntry = '/lib/node_modules/npm/bin/npm-cli.js';
-    if (basename(path) === 'npm' && resolved.endsWith(npmEntry)) {
+    if (options?.npmScript === true && basename(path) === 'npm' && resolved.endsWith(npmEntry)) {
       const script = await bindProgram(fs, resolved);
       const runtime = await bindProgram(fs, `${dirname(path)}/node`);
       if (script === undefined || runtime === undefined || basename(runtime.program) !== 'node') return undefined;

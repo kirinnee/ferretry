@@ -61,15 +61,17 @@ export interface PathsPort {
    * canonical ancestor must be root-owned and not writable by this process (ACLs included). Group/world write is
    * refused except on root-owned sticky directories (the multi-user Nix store), which protect root-owned entries.
    * The canonical basename must retain the requested program name, so a client-name link to a shell is refused.
-   * Standard bin/npm links to lib/node_modules/npm/bin/npm-cli.js instead bind the entry script plus the same
-   * installation's bin/node; `program` is that canonical runtime and `args` contains the canonical script.
+   * Only with `npmScript: true`, standard bin/npm links to lib/node_modules/npm/bin/npm-cli.js instead bind the entry
+   * script plus the same installation's bin/node; `program` is that canonical runtime and `args` contains the canonical
+   * script. This opt-in is for the registry runner, which preserves that script in its pinned argv. General program
+   * proofs must not treat a bundled script as a plain runtime match.
    * Exceptions: the product client beside the running daemon's canonical executable (user-owned ~/.local/bin),
    * and gh/git in fixed Homebrew/Linuxbrew bin/Cellar locations or the Nix store. Other user installs, worktrees,
    * downloads and temporary folders are refused; package-prefix symlinks into those locations are refused too.
    * Requires permissions.which. verify() rechecks the full identity, including nanosecond timestamps, before use.
    * The returned runtime command lets a shell shim recheck the same nanosecond identity immediately before exec.
    */
-  bindProgram(absolutePath: string): Promise<BoundProgram | undefined>;
+  bindProgram(absolutePath: string, options?: { readonly npmScript?: true }): Promise<BoundProgram | undefined>;
   /**
    * Today's harness-paths rule for ONE command: the operator's override variable (`FY_CLOUDFLARED`), else
    * {@link which}. Only for a manifest with `permissions.which` AND `override` listed, exactly, in

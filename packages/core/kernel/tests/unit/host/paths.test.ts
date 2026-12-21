@@ -77,7 +77,8 @@ describe('bindProgram installed-client trust', () => {
       ...fs,
       realpath: async (p: string) => (p === '/profile/bin/npm' ? script : p === '/profile/bin/node' ? node : p),
     };
-    const bound = await bindProgram(ports, '/profile/bin/npm');
+    expect(await bindProgram(ports, '/profile/bin/npm')).toBeUndefined();
+    const bound = await bindProgram(ports, '/profile/bin/npm', undefined, { npmScript: true });
     expect(bound).toMatchObject({ program: node, args: [script] });
     expect(await bound?.verify()).toBe(true);
     expect(bound?.check.expected).toContain('\n');
@@ -87,11 +88,11 @@ describe('bindProgram installed-client trust', () => {
       expect(await bound?.verify()).toBe(false);
       file.inode--;
       writable.add(target);
-      expect(await bindProgram(ports, '/profile/bin/npm')).toBeUndefined();
+      expect(await bindProgram(ports, '/profile/bin/npm', undefined, { npmScript: true })).toBeUndefined();
       writable.delete(target);
     }
     files.delete(node);
-    expect(await bindProgram(ports, '/profile/bin/npm')).toBeUndefined();
+    expect(await bindProgram(ports, '/profile/bin/npm', undefined, { npmScript: true })).toBeUndefined();
   });
 
   test('pins the canonical installed client and a runtime identity verifier without executing either', async () => {
