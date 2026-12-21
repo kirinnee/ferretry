@@ -54,9 +54,11 @@ An org may also restrict classic tokens by policy; then only an org owner can al
   GitHub names it). The helper reads the command list git sends first, before ssh sends a byte, and ends a push that names
   one: nothing reaches GitHub. A command list it cannot read is refused too, and so is `git push --signed` (a signed push
   carries a certificate the helper does not read), always. A lead holding the owner's merge grant is told nothing to protect.
-  - **The default branch is read fast and kept.** The read waits 3 seconds, and an answer is kept 3 minutes per repository
-    and account (simultaneous pushes share one read). A default branch renamed on GitHub is protected under its new name
-    from the next read, up to 3 minutes later; until then the old name stays protected.
+  - **The default branch is read fresh for every push without the grant.** The daemon cannot tell an update from a create
+    before the helper reads the command list, so each such push asks GitHub at that moment and never takes a kept answer: a
+    default renamed on GitHub (main to trunk) is protected under its new name on the very next push. The read waits 3
+    seconds (simultaneous pushes share one read); its answer is still kept 3 minutes for any reader that does not ask for a
+    fresh one.
   - **When GitHub cannot say, a push may only create branches.** A read that fails or runs out of time lets a ferret's push
     without the grant go on only if every command creates a ref (its old id is all zeros and its new one is not): a new branch cannot be the
     current default. An update or a delete of an existing ref is ended with a sentence. A 401, 403 or 404 is permanent (the

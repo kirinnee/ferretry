@@ -136,8 +136,6 @@ export const keepScan = async (
   gate: () => Promise<void>,
   cloned?: string,
   discovered?: (paths: readonly string[]) => void,
-  /** Asked of what the scan found before anything is kept: true leaves the record exactly as it was (a result the caller does not trust). */
-  discard?: (result: Awaited<ReturnType<typeof scanRepos>>) => boolean,
 ): Promise<ProjectReposAnswer> => {
   const id = project.id;
   // Only the gate's own refusal means "saved results only"; a daemon that cannot decide (503) stays an error.
@@ -163,12 +161,6 @@ export const keepScan = async (
     if (cloned !== undefined) throw refusal;
     return savedOnly(refusal);
   }
-  if (discard?.(result) === true)
-    return {
-      repos: [...(project.repos ?? []), ...extraEntries(project)],
-      truncated: true,
-      truncatedBy: result.truncatedBy ?? 'time',
-    };
   discovered?.(result.checkoutPaths);
   if (cloned !== undefined && !result.checkoutPaths.includes(cloned))
     throw cloneRefused(
@@ -180,17 +172,9 @@ export const keepScan = async (
   // The fresh record's own list is the base: an empty one (a complete scan removed the last row) must not fall back to the list
   // THIS scan started from, which would bring back a checkout it never saw. A project that is gone answers 404 below.
   const kept = await oneAtATime(id, async () => {
-    // The caller's distrust is judged again here: what it judged may have changed while this step waited its turn.
-    if (discard?.(result) === true) return 'discarded' as const;
     const found = result.truncated ? unshrunk((await registry.find(id))?.repos ?? [], result.repos) : result.repos;
     return registry.recordRepos(id, found, !result.truncated, () => listChanged(id));
   });
-  if (kept === 'discarded')
-    return {
-      repos: [...(project.repos ?? []), ...extraEntries(project)],
-      truncated: true,
-      truncatedBy: result.truncatedBy ?? 'time',
-    };
   if (!kept.ok) throw new ApiError(404, kept.error.message, 'not-found');
   return {
     repos: [...(kept.value.repos ?? []), ...extraEntries(kept.value)],
