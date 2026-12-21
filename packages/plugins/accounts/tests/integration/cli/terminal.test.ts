@@ -55,6 +55,22 @@ describe('the accounts CLI terminal facilities', () => {
     );
   });
 
+  it('should pass the import byte limit to the shell before the file or stdin is read', async () => {
+    const calls: unknown[] = [];
+    const reader = recipeReader({
+      readText: async (path, limit) => {
+        calls.push([path, limit]);
+        return 'bounded';
+      },
+    });
+    should(await reader('export.csv', 2_097_153)).equal('bounded');
+    should(await reader('-', 2_097_153)).equal('bounded');
+    should(calls).eql([
+      ['export.csv', 2_097_153],
+      ['-', 2_097_153],
+    ]);
+  });
+
   it('should ask on the terminal, showing the question and the answer typed', async () => {
     // Arrange / Act
     const { answer, written } = await withStandInTerminal(async (stdin, out) => {

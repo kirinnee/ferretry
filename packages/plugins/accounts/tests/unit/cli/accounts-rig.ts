@@ -3,6 +3,7 @@ import {
   type AccountList,
   type AccountLookAlike,
   type AccountSummary,
+  type ImportPreview,
   type PutAccountDefaultRequest,
   type SignInSummary,
   type TwoFactorKeySummary,
@@ -159,6 +160,26 @@ class FakeAccountGateway implements IAccountGateway {
     return await this.#go('addFactor', [accountId, body], () =>
       factorKey(3, { ...body, label: body.label, automatic: false }),
     );
+  }
+  async stageImport(text: string): Promise<ImportPreview> {
+    return await this.#go('stageImport', [text], () => ({
+      v: 1 as const,
+      id: 'ims_000000000000000000000001',
+      format: 'chrome' as const,
+      expiresAt: AT,
+      rows: [
+        {
+          row: 0,
+          name: 'GitHub',
+          host: 'github.com',
+          username: 'octo',
+          hasPassword: true,
+          hasNote: false,
+          hasSeed: true,
+        },
+        { row: 1, name: 'Old', hasPassword: false, hasNote: true, hasSeed: false, duplicateOf: 'GITHUB_WORK' },
+      ],
+    }));
   }
   async removeFactor(accountId: string, factor: string) {
     return await this.#go('removeFactor', [accountId, factor], () => ({

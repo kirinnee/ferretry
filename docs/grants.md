@@ -1021,11 +1021,12 @@ at admission, so one passkey buys one install. At the machine, nothing is asked 
 rule** (act `approve-paste-rule`, owner decision !A244) **and letting paste rules use programs in your own profile**
 (act `allow-profile-targets`, secrev-1334 M2) **and approving a plugin** (act `approve-plugin`, owner ruling
 2026-12-17, [code-plugins.md](code-plugins.md#approval)) **and choosing "Use automatically" for an account** (act
-`approve-account-default`, owner ruling 2026-12-17): those six are asked of EVERY caller, the admin token on loopback
+`approve-account-default`, owner ruling 2026-12-17) **and importing logins from another password manager's export** (act
+`import-accounts`, W4-2): those seven are asked of EVERY caller, the admin token on loopback
 included, and each proof is bound to the one thing it commits (`subject`: the staged save `st_…`, the staged
 the staged rule `srs_…`, the staged paste change `prs_…`, which only the device it is bound to
 gets a challenge for; never another's, or a plugin's `<id>@<hash of the folder the owner read>`, or an account
-default's `ad_<24 hex of the SHA-256 of that one line>`, nothing being staged for those two), opens no step-up window, and is never the fresh proof another act takes; a
+default's `ad_<24 hex of the SHA-256 of that one line>`, or an import's `imp_<24 hex of the SHA-256 of the staged import's id and the exact selection, seeds included>`, nothing being staged with Access for those three), opens no step-up window, and is never the fresh proof another act takes; a
 held window is never enough ([secrets.md](secrets.md#2fa-keys),
 [secure-copy.md](secure-copy.md#approving-in-advance)). Only an ADDED or CHANGED default is that act: removing a line, or a rename, merge or delete moving it to follow an account, asks nothing and is never held. The bound `ad_…` proof is the route's (`PUT /v1/accounts/defaults`); a paired device that writes the same line through the generic `PUT /v1/config/file` gives its ordinary fresh `loosen-config` passkey instead, and the machine's admin token is held there. A standing rule's
 proof is also a **stored proof** (`STEP_UP_ACTS_STORED_PROOF`): its challenge is derived from the rule's signed bytes
@@ -1054,7 +1055,7 @@ their capability demand, so the first challenge asks it; the machine's own owner
 the two not built yet — marking a secret **In every terminal** and **revealing or exporting** a secret — which join this
 list when they land. All five are claimed at the route, never read off the unlock, so none of them follows
 `asksStepUpPerAction`. **Two caveats on "every caller":** the rule for EVERY caller (admin token included) is
-`approve-plugin` and `approve-account-default`, besides the older `add-2fa-key`. **A catalog install and a ferret move still exempt the
+`approve-plugin`, `approve-account-default` and `import-accounts`, besides the older `add-2fa-key`. **A catalog install and a ferret move still exempt the
 local caller**: the `registry-install` and `relocate-ferret` proofs are asked of a governed device only, and the admin token at
 the machine installs from a file, or moves a ferret, without one.
 

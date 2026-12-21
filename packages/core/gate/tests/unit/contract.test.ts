@@ -127,6 +127,14 @@ describe('policy vocabulary', () => {
     expect(STEP_UP_SUBJECTS['publish-code'].safeParse(`pcp_${'a'.repeat(24)}`).success).toBe(true);
     expect(STEP_UP_SUBJECTS['publish-code'].safeParse(`tps_${'a'.repeat(24)}`).success).toBe(false);
   });
+  test('G83 an account import is an every-caller act, bound to imp_ and 24 hex digits', () => {
+    expect(stepUpSkippableAtMachine(STEP_UP_ACTS.importAccounts)).toBe(false);
+    expect(StepUpActSchema.parse('import-accounts')).toBe(STEP_UP_ACTS.importAccounts);
+    const subject = STEP_UP_SUBJECTS['import-accounts'];
+    expect(subject.safeParse('imp_0123456789abcdef01234567').success).toBe(true);
+    expect(subject.safeParse('imp_0123456789abcdef0123456').success).toBe(false);
+    expect(subject.safeParse('ad_0123456789abcdef01234567').success).toBe(false);
+  });
   test('ferret relocation is a named act the machine itself is never asked for, stamped per machine (lead ruling 2026-12-18)', () => {
     expect(StepUpActSchema.parse('relocate-ferret')).toBe(STEP_UP_ACTS.relocateFerret);
     expect(stepUpSkippableAtMachine(STEP_UP_ACTS.relocateFerret)).toBe(true);

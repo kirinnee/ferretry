@@ -294,6 +294,40 @@ export default definePlugin({
         naturallyIdempotent:
           'an account signs in at a place once; a repeat is refused as already there and adds nothing',
       }),
+      route('POST /v1/accounts/imports', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+      }),
+      route('GET /v1/accounts/imports', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('DELETE /v1/accounts/imports/:id', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: GONE,
+      }),
+      route('POST /v1/accounts/imports/:id/commit', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: SPENT,
+      }),
       route('PUT /v1/accounts/defaults', {
         minimum: 'operator',
         caller: 'person',
@@ -960,6 +994,11 @@ export default definePlugin({
           { flag: '--sso-name <text>', help: 'with --method sso: the provider as its button says it, e.g. Okta' },
           { flag: '--via <id>', help: "with a provider method: the provider's account, e.g. GOOGLE_KIRIN" },
         ],
+      }),
+      verb('account import', {
+        summary:
+          'read logins from a 1Password, Bitwarden, Chrome, Apple or KeePass CSV export and list them; you save them in the app',
+        args: [{ name: 'file', help: 'the CSV export; read on this machine' }],
       }),
       verb('account edit', {
         summary: 'change the fields named; the rest are kept',

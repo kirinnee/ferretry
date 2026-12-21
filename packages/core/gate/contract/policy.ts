@@ -285,6 +285,7 @@ export const STEP_UP_ACT_NAMES = [
   'approve-worker-proxy',
   'reveal-value',
   'export-accounts',
+  'import-accounts',
 ] as const;
 export type StepUpActName = (typeof STEP_UP_ACT_NAMES)[number];
 
@@ -325,6 +326,7 @@ export const STEP_UP_ACTS = {
   approveWorkerProxy: act('approve-worker-proxy'),
   revealValue: act('reveal-value'),
   exportAccounts: act('export-accounts'),
+  importAccounts: act('import-accounts'),
 } as const;
 export type StepUpAct = (typeof STEP_UP_ACTS)[keyof typeof STEP_UP_ACTS];
 
@@ -345,6 +347,7 @@ export const STEP_UP_ACTS_EVERY_CALLER = [
   STEP_UP_ACTS.approveAccountDefault,
   STEP_UP_ACTS.publishCode,
   STEP_UP_ACTS.approveWorkerProxy,
+  STEP_UP_ACTS.importAccounts,
 ] as const;
 export type EveryCallerStepUpAct = (typeof STEP_UP_ACTS_EVERY_CALLER)[number];
 /** An act the machine itself (its admin token, local) is never asked to prove. */
@@ -392,6 +395,12 @@ export const PasteRuleStageIdSchema = stage('prs', 'paste rule');
  */
 export const AccountDefaultSubjectSchema = stage('ad', 'account default');
 /**
+ * What an `import-accounts` proof is bound to: `imp_` and 24 hex digits of the SHA-256 of the staged import's id and the
+ * exact selection (which rows, which seeds, how many). Nothing is staged with Access: the daemon derives it from the
+ * import it holds and names it in the 403, so a proof for one selection saves that selection only.
+ */
+export const ImportAccountsSubjectSchema = stage('imp', 'account import');
+/**
  * What an `approve-plugin` proof is bound to: the plugin's id and the SHA-256 of the folder the owner read, `<id>@<hash>`.
  * Nothing is staged: the hash IS the thing approved, so a proof for one version approves that version of that plugin only.
  */
@@ -417,6 +426,7 @@ export const STEP_UP_SUBJECTS = {
     .min(1)
     .max(256)
     .regex(/^wp_[a-f0-9]{64}:/u),
+  'import-accounts': ImportAccountsSubjectSchema,
 } as const;
 type SubjectSchemas = typeof STEP_UP_SUBJECTS;
 /** The stage id an every-caller act's proof is bound to. */
@@ -457,6 +467,8 @@ export const StepUpDemandSchema = z.strictObject({
   axis: CapabilityAxisSchema,
   act: z.enum(STEP_UP_ACT_NAMES).optional(),
   subject: z.string().min(1).max(256).optional(),
+  /** Daemon-generated words for the exact selection bound to this demand; never imported values. */
+  summary: z.string().min(1).max(256).optional(),
 });
 export type StepUpDemand = z.infer<typeof StepUpDemandSchema>;
 

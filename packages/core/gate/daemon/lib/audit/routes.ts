@@ -325,6 +325,19 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     detail: { action: 'keep' },
   },
   // Accounts and sign-ins (docs/secrets.md) are the same store: every change is kept, by handle or sign-in id only.
+  {
+    method: 'POST',
+    path: '/v1/accounts/imports/:id/commit',
+    event: 'secrets.changed',
+    subject: 'id',
+    detail: { action: 'account-import' },
+    responseFields: {
+      created: ['created', '*'],
+      replaced: ['replaced', '*'],
+      seeds: ['seeds'],
+      skippedDuplicates: ['skippedDuplicates'],
+    },
+  },
   // The default account for a place: the subject is the file, never the place or the account (a place can be a folder).
   {
     method: 'PUT',

@@ -60,6 +60,8 @@ import { SessionSignInContext } from './lib/sign-in-context.ts';
 import { TwoFactorSeedAgendaAdapter } from './lib/two-factor-agenda.ts';
 import { lateSeedCards, TwoFactorSeedStages } from './lib/two-factor-seeds.ts';
 import { accountHint, accountRoutes, type RecipeMasking } from './routes/accounts.ts';
+import { importRoutes } from './routes/imports.ts';
+import { AccountImports } from './lib/import/stages.ts';
 
 import { accountSecurity } from './adapters/access-security.ts';
 
@@ -246,6 +248,11 @@ export function buildAccounts(
     });
   });
 
+  const imports = new AccountImports({
+    directory: accounts,
+    clock: { now: () => kernel.clock.nowMs() },
+    schedule: (expire, delay) => kernel.clock.after(milliseconds(delay), expire),
+  });
   const baseRoutes = accountRoutes({
     accounts,
     health: narrowAccountHealth(
@@ -266,6 +273,7 @@ export function buildAccounts(
   });
 
   const routes = {
+    ...importRoutes(imports),
     ...baseRoutes,
     'POST /v1/accounts/export': accountExportRoute(ctx.needs.gate, new AccountExport(index, sealed, cipher, lock)),
     'POST /v1/accounts/:id/reveal': accountRevealRoute(

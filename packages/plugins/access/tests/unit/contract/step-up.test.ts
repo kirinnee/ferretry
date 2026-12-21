@@ -295,6 +295,7 @@ describe('the passkey step-up wire', () => {
       'approve-account-default',
       'publish-code',
       'approve-worker-proxy',
+      'import-accounts',
     ]);
     // Every other act is one the machine itself is never asked to prove; these, every caller is.
     should(Object.values(stepUp.STEP_UP_ACTS).filter(act => !stepUp.stepUpSkippableAtMachine(act))).deepEqual([
@@ -308,6 +309,7 @@ describe('the passkey step-up wire', () => {
       'approve-worker-proxy',
       'reveal-value',
       'export-accounts',
+      'import-accounts',
     ]);
     should(
       stepUp.StepUpOptionsRequestSchema.safeParse({ origin: ORIGIN, act: 'add-2fa-key', subject: stage }).success,

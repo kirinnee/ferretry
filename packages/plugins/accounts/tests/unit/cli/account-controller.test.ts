@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { AccountController } from '../../../cli/lib/account-controller.ts';
 import { FyHttpError } from '../../../cli/shell.ts';
+import { IMPORT_MAX_BYTES, IMPORT_TOO_LARGE_WORDS } from '../../../contract/routes/index.ts';
 import { DAMAGED, LIST, accountPorts, rejection, type RigOptions } from './accounts-rig.ts';
 
 const PASSWORD = 'correct horse battery';
@@ -441,5 +442,37 @@ describe('AccountController generate (W4-1a)', () => {
       /--length is a whole number/u,
     );
     await should(rig().controller.generate('NOPE', { yes: true })).be.rejectedWith(/no account NOPE/u);
+  });
+});
+
+describe('AccountController importFile', () => {
+  it('should request a bounded read and refuse an oversized file before staging it', async () => {
+    const { ports, gateway } = rig();
+    const reads: unknown[] = [];
+    const controller = new AccountController({
+      ...ports,
+      readRecipe: async (path, limit) => {
+        reads.push([path, limit]);
+        return 'x'.repeat(IMPORT_MAX_BYTES + 1);
+      },
+    });
+    await should(controller.importFile('export.csv')).be.rejectedWith(IMPORT_TOO_LARGE_WORDS);
+    should(reads).eql([['export.csv', IMPORT_MAX_BYTES + 1]]);
+    should(gateway.calls).eql([]);
+  });
+  it('should read the file here, stage its text, and list the logins without any value, pointing at the app to save', async () => {
+    const { controller, gateway, said, reads } = rig({
+      recipeFiles: { 'export.csv': 'name,url,username,password\nGitHub,github.com,octo,pw-github-1234' },
+    });
+    await controller.importFile('export.csv');
+    should(reads).eql(['export.csv']);
+    should(gateway.calls.at(-1)?.[0]).equal('stageImport');
+    const shown = said.join('\n');
+    should(shown).startWith('Chrome passwords CSV: 2 logins');
+    should(shown).containEql('GitHub  (github.com · octo)  [password, code seed]');
+    should(shown).containEql('already saved as GITHUB_WORK');
+    should(shown).containEql('Nothing is saved yet');
+    should(shown).containEql('ims_000000000000000000000001');
+    should(shown).not.containEql('pw-github-1234');
   });
 });

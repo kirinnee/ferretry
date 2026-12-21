@@ -26,6 +26,7 @@ import {
 } from '@ferretry/app';
 import {
   CodePublicationPreviewIdSchema,
+  ImportAccountsSubjectSchema,
   OwnerExportSubjectSchema,
   OwnerValueSubjectSchema,
   PasteRuleStageIdSchema,
@@ -79,6 +80,7 @@ const SUBJECTS_BY_ACT = new Map<StepUpAct, z.ZodType<string>>([
   [STEP_UP_ACTS.publishCode, CodePublicationPreviewIdSchema],
   [STEP_UP_ACTS.revealValue, OwnerValueSubjectSchema],
   [STEP_UP_ACTS.exportAccounts, OwnerExportSubjectSchema],
+  [STEP_UP_ACTS.importAccounts, ImportAccountsSubjectSchema],
 ]);
 const subjectFor = (act: StepUpAct | undefined, subject: unknown) =>
   (act === undefined ? z.never() : (SUBJECTS_BY_ACT.get(act) ?? z.never())).safeParse(subject);
@@ -107,7 +109,7 @@ export function passkeyNeed(refusal: PasskeyRefusal): PasskeyNeed | undefined {
     const { demand } = named.data;
     return {
       kind: 'step-up',
-      act: stepUpAct(demand),
+      act: demand.summary === undefined ? stepUpAct(demand) : `${stepUpAct(demand)}. ${demand.summary}`,
       ...(demand.act === undefined ? {} : { actId: demand.act }),
       ...(demand.subject === undefined ? {} : { subject: demand.subject }),
     };
@@ -199,6 +201,7 @@ export function accessPasskey(ports: PasskeyPorts): PasskeyProvision {
       const connection = connectionOf(daemon);
       if (need.kind === 'unlock') return await unlockGate.require(connection, undefined, gateOrigin(origin));
       const actId = need.actId === undefined ? undefined : StepUpActSchema.safeParse(need.actId);
+      if (actId?.success === false || (actId === undefined && need.subject !== undefined)) return false;
       const subject = need.subject === undefined ? undefined : subjectFor(actId?.data, need.subject);
       if (subject?.success === false) return false;
       return await stepUp.require(
