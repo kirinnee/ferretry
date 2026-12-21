@@ -87,7 +87,7 @@ stream **clean** (the detector's reading at that instant is a flap, not a verdic
 person's: Connections has no switch that forces it, so no call opens in A today) and keeps it there (`app/lib/voice-mode/link-switch.ts`; the thresholds are Connections', read through `currentLinkClass`, never copied here).
 It re-asks on a **fixed 10 s timer** and steps down to A **once**, only when the link has **failed to carry the stream for 60 s without a
 break** (EVERY boundary in that time the detector read worse than clean, or the backlog trigger said the stream was not being carried; one
-good boundary starts the wait over, and so does one where the stream is not ready yet or a turn, the reading or a live line is active,
+good boundary starts the wait over, and so does one where the stream is not ready yet, a turn, the reading or a live line is active, the ferret's own turn is working, or the timer missed a boundary (a gap past 1.5 intervals: a hidden or frozen page),
 so two bad samples a minute apart across a busy stretch never add up; the count starts at the first boundary of a ready stream; the 2 s backlog alone is never enough). It **never steps back up** during the call, and when it
 has stepped down the Talk button's status line says "Slow connection: lower sound quality." for the rest of the call. The step itself drains first: the old stream is closed only once the machine has looked at every unit
 already sent and **no line of its voice is playing, waiting or reading** (never mid-reply; bounded by `SWITCH_WAIT_MS`, 30 s; past the bound it is given up, never forced, and the

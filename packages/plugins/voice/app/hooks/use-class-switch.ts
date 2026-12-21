@@ -28,10 +28,12 @@ interface ClassSwitchInput {
   readonly inFlight: boolean;
   /** The open stream has told its state (a healthy snapshot, not a reconnect): until then no boundary counts. */
   readonly ready: boolean;
+  /** The ferret's own turn is working (the chat's live reading): the clean stream is never closed during it. */
+  readonly ferretWorking: boolean;
 }
 
 export function useClassSwitch(input: ClassSwitchInput) {
-  const { classSwitch, switchWaitMs, unitsSent, scanned, machineVoice, inFlight, ready } = input;
+  const { classSwitch, switchWaitMs, unitsSent, scanned, machineVoice, inFlight, ready, ferretWorking } = input;
   const [streamClass, setStreamClass] = useState<LinkClass>(classSwitch.start);
   /** A step down the boundary decided on, waiting for the units already sent to be looked at. */
   const [pending, setPending] = useState<{ readonly to: LinkClass; readonly owed: number } | null>(null);
@@ -45,11 +47,11 @@ export function useClassSwitch(input: ClassSwitchInput) {
   sentNow.current = unitsSent;
   /** What the boundary samples: the stream is ready, and the machine's voice or a turn is active. */
   const sample = useRef({ ready, busy: false });
-  sample.current = { ready, busy: machineVoice || inFlight };
+  sample.current = { ready, busy: machineVoice || inFlight || ferretWorking };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `epoch` only restarts the switcher, so it forgets a switch that was given up.
   useEffect(() => {
-    const switcher = createLinkSwitch(streamClass, classSwitch.downAfterMs);
+    const switcher = createLinkSwitch(streamClass, classSwitch.downAfterMs, classSwitch.everyMs);
     const timer = setInterval(() => {
       const decision = switcher.boundary(Date.now(), {
         reading: classSwitch.place(),
@@ -66,7 +68,8 @@ export function useClassSwitch(input: ClassSwitchInput) {
     pending !== null &&
     (pending.owed === 0 || (scanned !== undefined && scanned >= pending.owed)) &&
     !machineVoice &&
-    !inFlight;
+    !inFlight &&
+    !ferretWorking;
   useEffect(() => {
     if (pending === null || !drained) return;
     setStreamClass(pending.to);

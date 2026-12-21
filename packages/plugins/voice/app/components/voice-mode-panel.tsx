@@ -397,6 +397,7 @@ function VoiceModeSession({
     machineVoice,
     inFlight,
     ready: !reconnecting && scanned !== undefined && state !== 'loading',
+    ferretWorking: turn?.live === true && turn.state === 'working',
   });
   /** What the stream effect last ran for: its cleanup tells a class switch (same session, new class) from the person leaving. */
   const place = useRef({ session, streamClass });

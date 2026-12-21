@@ -14,7 +14,8 @@
  *    boundary in that time the detector read worse than clean, or the backlog trigger (units sent minus units the machine has
  *    looked at, while it is idle, above ~2 s of audio for ~5 s) said the stream was not being carried. A boundary that reads
  *    well starts the wait over, and so does one where nothing can be judged: the stream is not ready yet (the clean stream has
- *    not told its state), or a turn, the reading or a live line is active. The wait is counted only from the first boundary of a
+ *    not told its state), a turn, the reading or a live line is active, the ferret's own turn is working, or the timer missed a
+ *    boundary (a gap past 1.5 intervals). The wait is counted only from the first boundary of a
  *    ready, idle stream; the 2 s backlog alone is never enough.
  *  - A CLASS CHANGES ONLY ON A FIXED TIMER BOUNDARY ({@link CLASS_SWITCH_MS}), never when a turn ends, so a relay sees streams open
  *    and close on a clock and learns nothing of when the person stopped talking. A busy boundary breaks the wait (above), and the
@@ -135,15 +136,21 @@ export interface BoundaryInput {
 export function createLinkSwitch(
   start: StreamPlace,
   downAfterMs: number = STEP_DOWN_AFTER_MS,
+  everyMs: number = CLASS_SWITCH_MS,
 ): {
   readonly place: () => StreamPlace;
   boundary(now: number, input: BoundaryInput): Decision;
 } {
   let place = start;
   let failingSince: number | undefined;
+  let lastAt: number | undefined;
   return {
     place: () => place,
     boundary(now, input) {
+      // A boundary the timer missed (a hidden tab, a frozen page: the gap passes 1.5 intervals) leaves nothing known about the link in
+      // between, so two bad samples either side of it are never one unbroken failure: the wait starts over.
+      if (lastAt !== undefined && now - lastAt > everyMs * 1.5) failingSince = undefined;
+      lastAt = now;
       if (place === 'a') return { kind: 'stay' };
       // Every boundary of the wait must say the link failed: a stream not ready or busy says nothing, so the wait starts over.
       if (!input.ready || input.busy || (!input.backlogged && RANK[input.reading] >= RANK[place])) {

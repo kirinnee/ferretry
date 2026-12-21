@@ -72,8 +72,8 @@ describe('a call opens in one class and stays: it steps down once, after a susta
 
   test('a worse reading does not move the stream at the very next boundary: it must hold for a minute without a break', () => {
     const s = createLinkSwitch('clean');
-    expect(s.boundary(0, { reading: 'a', ...FREE })).toEqual({ kind: 'stay' });
-    expect(s.boundary(STEP_DOWN_AFTER_MS - 1, { reading: 'a', ...FREE })).toEqual({ kind: 'stay' });
+    // The timer ticks every 10 s: six failing samples (0 to 50 s) are not yet a minute; the seventh (60 s) is.
+    expect(run(s, 0, 6, { reading: 'a', ...FREE }).decision.kind).toBe('stay');
     expect(s.place()).toBe('clean');
     expect(s.boundary(STEP_DOWN_AFTER_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'switch', to: 'a' });
     expect(s.place()).toBe('a');
@@ -100,12 +100,22 @@ describe('a call opens in one class and stays: it steps down once, after a susta
 
   test('two bad samples a minute apart across a busy stretch are not a sustained failure (review 4015, round 1)', () => {
     const s = createLinkSwitch('clean');
-    expect(s.boundary(0, { reading: 'a', ...FREE })).toEqual({ kind: 'stay' });
+    expect(run(s, 0, 3, { reading: 'a', ...FREE }).decision.kind).toBe('stay');
     // A turn, a reading or a live line is active at a boundary: nothing can be judged, so the wait starts over.
     expect(s.boundary(30_000, { reading: 'a', ...FREE, busy: true })).toEqual({ kind: 'stay' });
-    expect(s.boundary(STEP_DOWN_AFTER_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'stay' });
+    expect(run(s, 40_000, 6, { reading: 'a', ...FREE }).decision.kind).toBe('stay');
     expect(s.place()).toBe('clean');
     // It then takes a whole minute of failing boundaries counted from the one after the busy one.
+    expect(s.boundary(40_000 + STEP_DOWN_AFTER_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'switch', to: 'a' });
+  });
+
+  test('a boundary the timer missed breaks the wait: two bad samples a minute apart with none between are not unbroken (review 4015, round 2)', () => {
+    const s = createLinkSwitch('clean', STEP_DOWN_AFTER_MS, CLASS_SWITCH_MS);
+    expect(s.boundary(0, { reading: 'a', ...FREE })).toEqual({ kind: 'stay' });
+    // The page was frozen for a minute: the next sample is the first of a new wait, not the sixtieth second of the old one.
+    expect(s.boundary(STEP_DOWN_AFTER_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'stay' });
+    expect(s.place()).toBe('clean');
+    expect(run(s, STEP_DOWN_AFTER_MS + CLASS_SWITCH_MS, 5, { reading: 'a', ...FREE }).decision.kind).toBe('stay');
     expect(s.boundary(2 * STEP_DOWN_AFTER_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'switch', to: 'a' });
   });
 
@@ -113,8 +123,7 @@ describe('a call opens in one class and stays: it steps down once, after a susta
     const s = createLinkSwitch('clean');
     // The stream is still opening for the first 50 s: those boundaries start nothing.
     expect(run(s, 0, 5, { reading: 'a', ...FREE, ready: false }).decision.kind).toBe('stay');
-    expect(s.boundary(50_000, { reading: 'a', ...FREE })).toEqual({ kind: 'stay' });
-    expect(s.boundary(50_000 + STEP_DOWN_AFTER_MS - 1, { reading: 'a', ...FREE })).toEqual({ kind: 'stay' });
+    expect(run(s, 50_000, 6, { reading: 'a', ...FREE }).decision.kind).toBe('stay');
     expect(s.boundary(50_000 + STEP_DOWN_AFTER_MS, { reading: 'a', ...FREE })).toEqual({ kind: 'switch', to: 'a' });
   });
 
