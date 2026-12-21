@@ -752,8 +752,10 @@ the daemon decides.
   `POST /items`, so its audience starts at its **current** version (`sinceVersion`); older versions are not served.
 - **Undo** (`POST …/quick-add/undo` with `{token}`) is bound to the credential that tapped (a paired device, or the host),
   good once, for 60 seconds. A token is used up only when its write has landed, so a failed write leaves it good. It **retracts** (the entry is removed with no withdrawal record, and the item with it when this
-  tap made it and no registry lists it) only while the registry is still on the revision the add made **and** no signed
-  manifest of that revision was ever produced (a member reading it, or an export). Otherwise it **withdraws**, the ordinary
+  tap made it and no registry lists it) only while the registry is still on the revision the add made, no signed
+  manifest of that revision was ever produced (a member reading it, or an export), **and the registry is not public**: a
+  public registry's Undo always records a withdrawal, because a stranger's read of it is not seen by that record and a
+  trace-free Undo could erase a listing a guest was already sent. Otherwise it **withdraws**, the ordinary
   withdrawal that members see. An item relisted over an earlier withdrawal is always withdrawn again. The default registry
   the tap made stays. An unknown, lapsed, used or other caller's token is 410 `undo_expired` with nothing changed; withdraw the item the ordinary way.
 - Every write, and every manifest or export that signs, runs in the one write queue, so a manifest read and an Undo cannot
@@ -1217,10 +1219,12 @@ use member passkeys or reach the main API. Members cannot use guest routes.
 
 **A stranger cannot crowd out the owner or the members on this machine.** Guests have a pool of their own on each
 carrier: at most 4 at once on the direct and tunnel carriers and 2 on the relay. A newer guest ends the oldest. A guest
-is never reported as proved, so its socket stays evictable. Once the kernel has admitted a guest, the direct and tunnel
-carriers hold it on its own bounds instead of the unproven ones: at most 2 per address (a third ends that address's
-oldest), its upgrade counted against a guest budget of its own and not the shared per-address budget, and the
-oldest guest ended before a full carrier refuses a newcomer. So a paired device or a member behind the same NAT or
+is never reported as proved, so its socket stays evictable. The direct and tunnel carriers decide a guest's budget
+**before** the kernel does any guest admission work or seats it: an address whose guest budget is spent is closed right
+there, keeps the shared arrival charge it already spent (a refused guest earns no refund, so refused handshakes stay
+bounded) and displaces no seated guest. A guest the carrier lets through is held on its own bounds instead of the
+unproven ones: at most 2 per address (a third ends that address's oldest), its upgrade counted against a guest budget of
+its own and not the shared per-address budget, and the oldest guest ended before a full carrier refuses a newcomer. So a paired device or a member behind the same NAT or
 proxy as guests is still let in. Every per-address bound keys an IPv6 address by its /64, on the direct carrier as on
 the tunnel. A guest session ends after 30 seconds with no request and after 2 minutes at most; it cannot renew, and
 the app opens a new one when it needs one.
@@ -1240,8 +1244,11 @@ budget at the relay (`packages/plugins/connections/worker`), which this change d
 **The request budget follows the source, not the session.** Each source (a peer address on the direct and tunnel
 carriers, an IPv6 address as its /64; every relay session together, because the relay hides the peer) gets 30 requests
 a minute and 16 MiB a minute, and one registry gets 120 requests and 64 MiB a minute across all sources, then
-`429 guest_rate_limited`. Bytes are counted as encoded (UTF-8) bytes of what was sent, never UTF-16 units. The budget
-is checked before the registry file is read, so an over-budget request costs a counter. The signed public manifest and
+`429 guest_rate_limited`. Bytes are counted as encoded (UTF-8) bytes of what is sent, never UTF-16 units. The budget
+is checked before the registry file is read, so an over-budget request costs a counter. The byte allowance is a cap, not a tally: once an
+answer's encoded size is known, both windows (the source's and the registry's) are checked and debited in one step
+before the payload is returned, and an answer that would take either past its allowance is refused with the same
+`429 guest_rate_limited`, so reads that started together cannot all cross it. The signed public manifest and
 version lists are made once and kept until the registry changes (or a minute passes), an unchanged manifest answers
 `304` from the revision without signing, and an answer over 4 MiB is refused `413 guest_response_too_large`.
 
@@ -1249,9 +1256,12 @@ version lists are made once and kept until the registry changes (or a minute pas
 computed from the committed snapshot of the registries file, not through the owner's serial queue: at most 2 at a
 time with 16 waiting, then `503 guest_busy`; concurrent misses for the same answer share one computation; and an
 answer that a write superseded while it was being made is discarded and made again from the new document. A guest
-handshake seats a guest from the same snapshot (at most one read of the file a minute, shared) rather than reading and
-validating the whole file for each stranger. Turning a registry private or deleting it still takes effect at once; an
-unreadable file stops counting as public within a minute.
+handshake never reads or validates the registries file: it is answered from which registries are public, which the
+daemon learns once at start (before it accepts a guest) and every owner write updates directly. If that has gone a
+minute without being confirmed, one shared refresh runs in the background (the handshake gets the known answer, it does
+not wait), and after a failed refresh nothing counts as public and no new try is made for a minute, so a flood of
+strangers costs at most one read of the file per minute, and none inside the handshake. Turning a registry private or
+deleting it still takes effect at once; a file that cannot be read stops counting as public from the first failed refresh.
 
 The link carries the machine's fingerprint, so everyone who holds it holds the fingerprint too. That is the same
 exposure as a pairing link and gives no way in without a registry made public.

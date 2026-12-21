@@ -264,6 +264,8 @@ export default implementDaemon(manifest, {
       crypto,
       now,
     });
+    // Which registries are public is known before the first guest handshake, not learnt by it.
+    void registries.initPublicVisibility();
     const guest = guestMode({
       registries,
       live: guestLive,

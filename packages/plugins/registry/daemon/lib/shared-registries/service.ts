@@ -135,6 +135,8 @@ import type { SkillTreePort } from './skill-source.ts';
 import { UndoLedger } from './undo-ledger.ts';
 /** How long a signed answer made for guests is reused: a cap, since every write drops them sooner. */
 const PUBLIC_ANSWER_TTL_MS = 60_000;
+/** After a refresh of which registries are public failed, how long before another is tried. */
+const VISIBILITY_FAILURE_COOLDOWN_MS = 60_000;
 const MAX_PUBLIC_ANSWERS = 256;
 /** How many cache misses a guest's reads may compute at once, and how many may wait; past both, a guest is told to retry. */
 const GUEST_READ_CONCURRENCY = 2;
@@ -613,19 +615,57 @@ export class SharedRegistryService {
     return this.#publicIds.has(registryId);
   }
 
+  /** When {@link #publicIds} last came from the file or from an owner write; undefined while it is not known. */
+  #visibilityAt: number | undefined;
+  /** When the last refresh of {@link #publicIds} failed; undefined once one has succeeded. */
+  #visibilityFailedAt: number | undefined;
+  #visibilityRefreshing = false;
+  #visibilityBoot: Promise<void> | undefined;
+
   #rememberPublic(document: RegistryDocument): void {
     this.#publicIds.clear();
     for (const registry of document.registries) if (registry.visibility === 'public') this.#publicIds.add(registry.id);
+    this.#visibilityAt = this.deps.now();
+    this.#visibilityFailedAt = undefined;
   }
 
   /**
-   * Whether a guest may be seated for this registry, from the committed snapshot (see {@link #committed}): a handshake
-   * never reads and validates the registries file itself, so a flood of strangers costs one read a minute, not one each.
+   * Learns which registries are public, once, before the first guest is accepted: the daemon calls it at start so a
+   * handshake never has to be the one that reads the file. It never fails (an unreadable file leaves nothing public and
+   * starts the failure cooldown) and every call shares the one read.
+   */
+  initPublicVisibility(): Promise<void> {
+    this.#visibilityBoot ??= this.#committed().then(
+      () => undefined,
+      () => undefined,
+    );
+    return this.#visibilityBoot;
+  }
+
+  /**
+   * Whether a guest may be seated for this registry. A handshake NEVER reads or validates the registries file: it
+   * answers from what is already known, which every owner write updates directly. Only when that has gone
+   * {@link PUBLIC_ANSWER_TTL_MS} without being confirmed does one shared refresh start in the background (the answer
+   * given now is the known one), and after a failed refresh nothing is public and no further try is made for
+   * {@link VISIBILITY_FAILURE_COOLDOWN_MS}, so a flood of strangers costs at most one read per cooldown.
    */
   async publicRegistry(registryId: string): Promise<boolean> {
-    return (await this.#committed()).registries.some(
-      registry => registry.id === registryId && registry.visibility === 'public',
-    );
+    if (this.#visibilityBoot !== undefined) await this.#visibilityBoot;
+    const now = this.deps.now();
+    if (this.#visibilityAt === undefined || now - this.#visibilityAt >= PUBLIC_ANSWER_TTL_MS)
+      this.#refreshPublicVisibility(now);
+    return this.#publicIds.has(registryId);
+  }
+
+  #refreshPublicVisibility(now: number): void {
+    if (this.#visibilityRefreshing) return;
+    if (this.#visibilityFailedAt !== undefined && now - this.#visibilityFailedAt < VISIBILITY_FAILURE_COOLDOWN_MS)
+      return;
+    this.#visibilityRefreshing = true;
+    const done = (): void => {
+      this.#visibilityRefreshing = false;
+    };
+    this.#committed().then(done, done);
   }
 
   setVisibility(registryId: string, visibility: 'members' | 'public'): Promise<OwnedRegistry> {
@@ -924,7 +964,7 @@ export class SharedRegistryService {
     return { document: withDefault(made, id), registryId: id, created: true };
   }
 
-  /** Takes an add back while its token holds: out with no trace if nobody was shown it, else withdrawn as usual. */
+  /** Takes an add back while its token holds: out with no trace if nobody was shown it and the registry is not public, else withdrawn as usual. */
   undoQuickAdd(caller: string, token: string): Promise<QuickAddUndone> {
     return this.#serially(async () => {
       const record = this.#ledger.peek(token, caller, this.deps.now());
@@ -1611,7 +1651,11 @@ export class SharedRegistryService {
       document = (await this.deps.documents.read()) ?? EMPTY_REGISTRIES_DOCUMENT;
     } catch (error) {
       // A file that cannot be read is no standing to keep: nothing is public until it can be read again.
-      if (generation === this.#documentGeneration) this.#publicIds.clear();
+      if (generation === this.#documentGeneration) {
+        this.#publicIds.clear();
+        this.#visibilityAt = undefined;
+        this.#visibilityFailedAt = this.deps.now();
+      }
       throw error;
     }
     if (generation === this.#documentGeneration) this.#rememberPublic(document);

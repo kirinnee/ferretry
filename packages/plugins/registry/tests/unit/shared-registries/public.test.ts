@@ -176,18 +176,90 @@ it('cuts each copy for its own audience: members get `members`, only the guest c
   expect((await r.service.publicManifest(made.id)).manifest.visibility).toBe('public');
 });
 
-it('stops treating a registry as public once the registries file cannot be read', async () => {
+/** Counts every read of the registries file and lets a test make it fail. */
+function watchReads(r: Awaited<ReturnType<typeof rig>>) {
+  const read = r.documents.read.bind(r.documents);
+  const state = { reads: 0, failing: false };
+  r.documents.read = async () => {
+    state.reads += 1;
+    if (state.failing) throw new Error('disk gone');
+    return await read();
+  };
+  return state;
+}
+const settle = async () => {
+  for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
+};
+
+it('seats a guest from visibility alone: a handshake never reads or validates the registries file', async () => {
+  const r = await rig();
+  const made = await r.service.create({ name: 'Warm' });
+  await r.service.setVisibility(made.id, 'public');
+  const watch = watchReads(r);
+  for (let n = 0; n < 50; n += 1) expect(await r.service.publicRegistry(made.id)).toBe(true);
+  // An owner write updates the answer directly, with no read in between.
+  await r.service.setVisibility(made.id, 'members');
+  expect(await r.service.publicRegistry(made.id)).toBe(false);
+  expect(watch.reads).toBe(1);
+});
+
+it('has visibility ready before any guest is accepted, and a cold handshake waits for no read of its own', async () => {
+  const r = await rig();
+  const made = await r.service.create({ name: 'Boot' });
+  await r.service.setVisibility(made.id, 'public');
+  const restarted = await rig();
+  restarted.documents.document = r.documents.document;
+  const watch = watchReads(restarted);
+  await restarted.service.initPublicVisibility();
+  await restarted.service.initPublicVisibility();
+  expect(watch.reads).toBe(1);
+  expect(await restarted.service.publicRegistry(made.id)).toBe(true);
+  expect(watch.reads).toBe(1);
+});
+
+it('refreshes a stale answer outside the handshake: the stale answer is given at once, the read follows', async () => {
+  const r = await rig();
+  const made = await r.service.create({ name: 'Stale' });
+  await r.service.setVisibility(made.id, 'public');
+  const watch = watchReads(r);
+  r.clock.ms += 61_000;
+  // The file was turned private behind the service's back.
+  r.documents.document = {
+    ...r.documents.document,
+    registries: r.documents.document.registries.map(registry => ({ ...registry, visibility: 'members' as const })),
+  };
+  expect(await r.service.publicRegistry(made.id)).toBe(true);
+  expect(await r.service.publicRegistry(made.id)).toBe(true);
+  await settle();
+  expect(watch.reads).toBe(1);
+  expect(await r.service.publicRegistry(made.id)).toBe(false);
+  expect(watch.reads).toBe(1);
+});
+
+it('stops treating a registry as public once the registries file cannot be read, and retries only after a cooldown', async () => {
   const r = await rig();
   const made = await r.service.create({ name: 'Unreadable' });
   await r.service.setVisibility(made.id, 'public');
   expect(r.service.publicRegistryNow(made.id)).toBe(true);
-  const read = r.documents.read.bind(r.documents);
-  r.documents.read = async () => {
-    throw new Error('disk gone');
-  };
-  await expect(r.service.publicRegistry(made.id)).rejects.toThrow('disk gone');
+  const watch = watchReads(r);
+  watch.failing = true;
+  r.clock.ms += 61_000;
+  // The handshake itself never fails and never waits: the refresh it starts is what finds the file unreadable.
+  expect(await r.service.publicRegistry(made.id)).toBe(true);
+  await settle();
+  expect(watch.reads).toBe(1);
   expect(r.service.publicRegistryNow(made.id)).toBe(false);
-  r.documents.read = read;
+  expect(await r.service.publicRegistry(made.id)).toBe(false);
+  // A flood of handshakes inside the cooldown costs no read at all.
+  for (let n = 0; n < 50; n += 1) expect(await r.service.publicRegistry(made.id)).toBe(false);
+  await settle();
+  expect(watch.reads).toBe(1);
+  // After it, one more try; the file is back, and the registry counts as public again.
+  watch.failing = false;
+  r.clock.ms += 61_000;
+  expect(await r.service.publicRegistry(made.id)).toBe(false);
+  await settle();
+  expect(watch.reads).toBe(2);
   expect(await r.service.publicRegistry(made.id)).toBe(true);
   expect(r.service.publicRegistryNow(made.id)).toBe(true);
 });
@@ -254,25 +326,16 @@ it('computes a cold manifest and a cold version list once for any number of conc
   expect(reads.count).toBe(1);
 });
 
-it('seats guests from the cached visibility: a thousand handshakes read the registries file once', async () => {
+it('seats guests from the known visibility: a thousand handshakes read the registries file not at all', async () => {
   const { r, id } = await publicRig();
   const reads = { count: 0 };
   const read = r.documents.read.bind(r.documents);
   r.documents.read = async () => (reads.count++, read());
   for (let n = 0; n < 1000; n += 1) expect(await r.service.publicRegistry(id)).toBe(true);
-  expect(reads.count).toBe(1);
-  // A write drops the snapshot, and the new visibility is what the next handshake sees.
+  expect(reads.count).toBe(0);
+  // A write updates the known visibility directly, and that is what the next handshake sees.
   await r.service.setVisibility(id, 'members');
   expect(await r.service.publicRegistry(id)).toBe(false);
-  // The snapshot is also bounded in age, so an unreadable file stops being public within a minute.
-  await r.service.setVisibility(id, 'public');
-  await r.service.publicRegistry(id);
-  r.clock.ms += 61_000;
-  r.documents.read = async () => {
-    throw new Error('disk gone');
-  };
-  await expect(r.service.publicRegistry(id)).rejects.toThrow('disk gone');
-  expect(r.service.publicRegistryNow(id)).toBe(false);
 });
 
 it('discards an answer a registry change superseded, and answers from the new document', async () => {
