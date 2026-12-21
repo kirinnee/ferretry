@@ -21,14 +21,14 @@ const FERRETS: readonly FerretSummary[] = [
     title: 'Busy one',
     mode: 'auto',
     state: 'working',
-    outdated: { sections: ['pack', 'agenda'] },
+    outdated: { reasons: [{ kind: 'harness', words: 'Claude Code was upgraded (2.1.4 → 2.1.9)' }] },
   }),
   summary('idle-1', {
     name: 'maryah',
     title: 'Idle one',
     mode: 'auto',
     state: 'idle',
-    outdated: { sections: ['tools'] },
+    outdated: { reasons: [{ kind: 'model', words: 'model changed to sonnet' }] },
   }),
   summary('fresh-1', { name: 'nem', title: 'Current one', mode: 'auto', state: 'idle' }),
   summary('over-1', {
@@ -36,7 +36,7 @@ const FERRETS: readonly FerretSummary[] = [
     title: 'Over one',
     mode: 'auto',
     state: 'stopped',
-    outdated: { sections: ['tools'] },
+    outdated: { reasons: [{ kind: 'model', words: 'model changed to sonnet' }] },
   }),
 ];
 
@@ -96,14 +96,12 @@ const mark = (root: ParentNode, id: string): HTMLElement | null =>
   root.querySelector<HTMLElement>(`[data-sbar-session="${id}"] .fy-outdated-mark`);
 
 describe('S-0320 the outdated mark on a ferret row', () => {
-  it('S-0320 marks a live ferret whose instructions are stale, with the sections in its words, and leaves the rest bare', async () => {
+  it('S-0320 marks a live ferret that truly needs a restart, with the reason in its words, and leaves the rest bare', async () => {
     const root = await draw(undefined);
     expect(mark(root, 'busy-1')?.getAttribute('aria-label')).toBe(
-      'Outdated — restart to load new instructions (Pack mode and agenda)',
+      'Needs a restart: Claude Code was upgraded (2.1.4 → 2.1.9)',
     );
-    expect(mark(root, 'idle-1')?.getAttribute('aria-label')).toBe(
-      'Outdated — restart to load new instructions (tools)',
-    );
+    expect(mark(root, 'idle-1')?.getAttribute('aria-label')).toBe('Needs a restart: model changed to sonnet');
     expect(mark(root, 'fresh-1')).toBeNull();
     // A stopped ferret has nothing a restart can fix: no mark.
     expect(mark(root, 'over-1')).toBeNull();
