@@ -14,12 +14,12 @@ import { StatePackageFiles } from '../../daemon/adapters/state-package-files.ts'
 import { StubAsksV2Store, sampleRaise } from '@ferretry/core-asks/contract/v2/testing';
 import { AsksNeeds, AsksOpenNeeds } from '../../daemon/adapters/asks-needs.ts';
 import type { ToolsRefused } from '../../daemon/lib/ports.ts';
-import { runToolCommand } from '../../daemon/lib/run-command.ts';
+import { runToolCommand, type ToolRunDeps } from '../../daemon/lib/run-command.ts';
 import { projectFlakes } from '../../contract/index.ts';
 import { MAX_WHY } from '@ferretry/core-asks/contract/v2';
 import { installApproval } from '../../daemon/lib/need-install.ts';
 import { needKey } from '../../daemon/lib/need-key.ts';
-import { manifest, skill } from '../unit/support.ts';
+import { manifest, NOW, skill } from '../unit/support.ts';
 
 /** Only Nix is doubled: output checks and GC-root replacement use the real filesystem and shell. */
 const programsOf = (...[spawn, kept]: ConstructorParameters<typeof NixPrograms>): NixPrograms =>
@@ -68,7 +68,7 @@ describe('quiet recovery of a lost output root', () => {
     async (previous, retry) => {
       const pkg = manifest({ bin: 'aws2', flake: { ...manifest().flake, ref: 'nixpkgs#awscli2' } });
       const entry = {
-        installs: { work: { secrets: {}, signIn: 'ok' as const, addedAt: new Date().toISOString() } },
+        installs: { work: { secrets: {}, signIn: 'ok' as const, addedAt: NOW } },
         ...(previous ? { pin: { rev: 'a'.repeat(40), lock: pkg.flake.lock, version: 'new' }, previous: {} } : {}),
       };
       const flakes = projectFlakes(pkg, entry);
@@ -107,14 +107,14 @@ describe('quiet recovery of a lost output root', () => {
           forgotten: () => {},
         },
       );
-      const settled = async (state = 'ready') => {
+      const settled = async (state: 'ready' | 'failed' = 'ready') => {
         for (let tries = 0; tries < 1_000 && programs.building().some(build => build.ref === flake.ref); tries += 1)
           await new Promise(resolve => setTimeout(resolve, 5));
         expect(programs.state(flake).state).toBe(state);
       };
       programs.prepare(flake, 'aws2');
       await settled();
-      const deps = {
+      const deps: ToolRunDeps = {
         packages: { read: async () => ({ package: pkg, skillFiles: 1 }) },
         installs: { all: () => new Map([['project', { tools: { aws: entry } }]]) },
         programs,
