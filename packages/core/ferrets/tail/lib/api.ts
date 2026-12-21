@@ -27,6 +27,7 @@ import type { BusApi, BusPayload, BusResult, StreamFrom, StreamVersion } from '@
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import {
+  RECORD_IDENTITY,
   RecordFieldsSchema,
   type RecordFields,
   type TailRecord,
@@ -111,10 +112,16 @@ export const LookSchema = z.object({
 });
 
 export type HeadWire = { readonly epoch: number; readonly seq: number };
-export const DetachReplySchema = z.object({
-  head: z.object({ epoch: count, seq: count }).nullable(),
-  unread: z.literal(true).optional(),
-});
+export const DetachReplySchema = z
+  .object({
+    head: z.object({ epoch: count, seq: count }).nullable(),
+    unread: z.literal(true).optional(),
+    /** The file the detach read through its final EOF, as its rows name it (16 lowercase hex): only with a complete read, only when the reader proved it. Never a path. */
+    source: z.string().regex(RECORD_IDENTITY).optional(),
+  })
+  .refine(reply => reply.source === undefined || reply.unread !== true, {
+    message: 'a source goes only with a complete read',
+  });
 export type DetachWire = z.infer<typeof DetachReplySchema>;
 /** What the live stream carries: a committed record of one ferret, or the news that items were skipped. */
 export type LiveWire = { readonly ferretId: string; readonly record: WireRecord } | { readonly lost: true };

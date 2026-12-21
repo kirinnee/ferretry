@@ -170,10 +170,11 @@ export function createTailHost(deps: TailHostDeps): TailHost {
   const delivery = createDelivery({ clock: deps.clock, announce: deps.send.deliver });
   const tails = new Map<string, Tail>();
   // One flag per recent detach. Unknown history never proves a file was fully read, including after eviction or restart.
-  const outcomes = new Map<string, boolean>();
-  const rememberOutcome = (ferret: string, unread: boolean): void => {
+  const outcomes = new Map<string, { readonly unread: boolean; readonly source?: string }>();
+  /** `source`: the proved source of the file read to its end; only ever kept with a clean (not unread) detach. */
+  const rememberOutcome = (ferret: string, unread: boolean, source?: string): void => {
     outcomes.delete(ferret);
-    outcomes.set(ferret, unread);
+    outcomes.set(ferret, unread || source === undefined ? { unread } : { unread, source });
     if (outcomes.size > MAX_DETACH_OUTCOMES) {
       for (const oldest of outcomes.keys()) {
         outcomes.delete(oldest);
@@ -384,21 +385,28 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       await deps.clock.sleep(milliseconds(0));
       // Shutdown resumes from the saved cursor. An explicit detach owns the final snapshot read, including missed wakes.
       const unread = stopped || !(await tail.tap.drain());
+      const source = unread ? undefined : tail.tap.drainedSource?.();
       tail.tap.stop();
       await tail.tap.settled();
       await tail.runtime.flush();
       // A database connection that was not confirmed let go is reported as an incomplete detach, never as a clean one.
-      rememberOutcome(ferret, unread || tail.tap.unreleased?.() === true);
+      const clean = !unread && tail.tap.unreleased?.() !== true;
+      rememberOutcome(ferret, !clean, clean ? source : undefined);
       for (const stop of tail.unhook) stop();
       sync.detach(ferret);
       deps.masker.releaseFerret?.(ferret);
     }
     // Read after the tap settled and the runtime flushed. A lost answer retains only its bounded read-completeness flag.
     const head = await sync.head(ferret);
+    const outcome = outcomes.get(ferret);
     return head.ok
       ? {
           ok: true,
-          value: { head: recordHead(head.value), ...((outcomes.get(ferret) ?? true) ? { unread: true as const } : {}) },
+          value: {
+            head: recordHead(head.value),
+            ...((outcome?.unread ?? true) ? { unread: true as const } : {}),
+            ...(outcome?.unread === false && outcome.source !== undefined ? { source: outcome.source } : {}),
+          },
         }
       : refused('log-unreadable');
   };

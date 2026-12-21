@@ -1,6 +1,7 @@
 /** Bounded transcript reads, with one pass and one coalesced wake per ferret. */
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
 import { type Result, err, milliseconds } from '@ferretry/std';
+import { RECORD_IDENTITY } from '../../contract/index.ts';
 import type { IngestFailure, TailRuntime } from '../../daemon/lib/tail/runtime.ts';
 
 export const READ_CHUNK_BYTES = 256 * 1024;
@@ -34,6 +35,11 @@ export interface Tap {
   /** Reads the current EOF through the same bounded drain; true only when no bytes remain unread. */
   drain(): Promise<boolean>;
   /**
+   * The source (16 hex, the same value the rows of that file carry) of the file the LAST drain read through its final EOF, or
+   * `undefined`: that drain was not complete, or the file has no proved source (no birth time). Never a path.
+   */
+  drainedSource?(): string | undefined;
+  /**
    * This tail's translator is being changed: the file is drained and, when it cannot be read to its end, the same gap a switch
    * of file writes is written. `false`: the log did not take it, so the tail is kept and asked again.
    */
@@ -58,6 +64,7 @@ export function createTap(deps: TapDeps): Tap {
   let running: Promise<void> | undefined;
   let changing: Promise<boolean> | undefined;
   let draining: Promise<DrainResult> | undefined;
+  let drainedSource: string | undefined;
   let nextFile: string | undefined;
   let again = false;
   let stopped = false;
@@ -234,6 +241,7 @@ export function createTap(deps: TapDeps): Tap {
     expiresAt = deps.clock.nowMs() + 30_000;
     draining = (async (): Promise<DrainResult> => {
       const target = file;
+      drainedSource = undefined;
       let missing = false;
       let complete = false;
       let fixed: TranscriptRead | undefined;
@@ -281,6 +289,9 @@ export function createTap(deps: TapDeps): Tap {
       }
       await idle();
       if (stopped) return { state: 'refused' };
+      // The proof of WHICH file was read to its end: only a complete drain, only a source the reader proved (its birth time known).
+      drainedSource =
+        complete && fixed?.sourceId !== undefined && RECORD_IDENTITY.test(fixed.sourceId) ? fixed.sourceId : undefined;
       return { state: complete ? 'complete' : 'incomplete', ...(missing ? { missing: true as const } : {}) };
     })().finally(() => {
       draining = undefined;
@@ -353,6 +364,7 @@ export function createTap(deps: TapDeps): Tap {
     poke,
     follow,
     drain: async () => (await drain()).state === 'complete',
+    drainedSource: () => drainedSource,
     retire,
     state: () => state,
     settled: async () => {

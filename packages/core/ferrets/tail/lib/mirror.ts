@@ -93,8 +93,12 @@ export interface TailMirrorDeps {
   readonly onThisMachine?: (ferret: string) => boolean;
   /** A ferret's registers changed (or were first learned on a return). */
   readonly onRegisters?: (ferret: string, registers: RegisterSnapshot) => void;
-  /** The file was read through its final EOF and the followed log answered empty. The consumer also proves process exit. */
-  readonly onDrained?: (ferret: string, file: string | undefined) => void;
+  /**
+   * The file was read through its final EOF and the followed log answered empty. `source` is that file's PROVED identity: the 16 hex its
+   * rows carry as `source.identity`, named by the host that read it. Never the path (the daemon keeps that private); a file whose source
+   * the reader could not prove announces nothing. The consumer also proves process exit.
+   */
+  readonly onDrained?: (ferret: string, source: string) => void;
 }
 
 export interface TailMirror {
@@ -155,6 +159,8 @@ interface Gone {
   told: boolean;
   head?: HeadWire | null;
   unread?: true;
+  /** The proved source of the file the host read to its end (its detach answer). */
+  source?: string;
   readonly window: TailWindow;
   readonly file?: string;
   drained?: boolean;
@@ -519,6 +525,7 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       if (parsed?.success) {
         token.head = parsed.data.head;
         token.unread = parsed.data.unread;
+        token.source = parsed.data.source;
       }
       token.sealed = ++tick;
       if (token.told && token.window.followed()) token.drained = await lastWords(link, ferret, token);
@@ -528,11 +535,12 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
         token.drained === true &&
         token.unread !== true &&
         token.file !== undefined &&
+        token.source !== undefined &&
         token.window.followed() &&
         !token.notified
       ) {
         token.notified = true;
-        deps.onDrained?.(ferret, token.file);
+        deps.onDrained?.(ferret, token.source);
       }
       if (finished(token)) {
         token.failures = 0;

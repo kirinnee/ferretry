@@ -361,12 +361,12 @@ candidate interpreter/script launch: it refuses it.
 The Tail host is the process `fyd tails` runs. Every ferret's tail lives in it: its translator, its runtime (FT-7a), a tap that reads its
 transcript file, and its log (FT-6). The code is `packages/core/ferrets/tail/`; the daemon is the bus's host end and the Tail host the process end.
 
-| Method (daemon asks) | Does                                                                                                          |
-| -------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `tails.attach`       | Tail this ferret's transcript file. Repeating it is harmless; another file is followed from its first byte.   |
-| `tails.detach`       | Stop; save what waits.                                                                                        |
-| `tails.resume`       | Say what the host holds: its boot, and per ferret the newest **committed** version and its registers.         |
-| `tails.read`         | One page (up to 50 rows, fewer when the answer would be too big) of a ferret's committed log after a version. |
+| Method (daemon asks) | Does                                                                                                                          |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `tails.attach`       | Tail this ferret's transcript file. Repeating it is harmless; another file is followed from its first byte.                   |
+| `tails.detach`       | Stop; save what waits. Names the file's proved `source` (16 hex, as its rows carry it) only after a complete read to its end. |
+| `tails.resume`       | Say what the host holds: its boot, and per ferret the newest **committed** version and its registers.                         |
+| `tails.read`         | One page (up to 50 rows, fewer when the answer would be too big) of a ferret's committed log after a version.                 |
 
 ONE stream, `tails.live`, carries every ferret's newly committed rows (a caller may hold 128 streams; one host serves 300 tails). Its version is the
 host's own running count, so it is a doorbell with the record in it, not the log: a follower that misses items (a drop, a restart, falling behind
