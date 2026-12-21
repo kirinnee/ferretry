@@ -7,6 +7,7 @@ import { identityJourneyExemption } from './identity-journey-exemption.ts';
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
 import { mcpCodexRealExemption } from './mcp-codex-real-exemption.ts';
 import { mergeGrantStoresExemption } from './merge-grant-stores-exemption.ts';
+import { modelSwitchOwnerPathExemption } from './model-switch-owner-path-exemption.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
 import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
 import { tailFenceExemption } from './tail-fence-exemption.ts';
@@ -248,6 +249,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => wardenBootRecoveryExemption(edge), // Warden's boot handoff proof drives core's real boot job
   ({ edge }) => streamingRealRedactionExemption(edge), // Live replies' real-redaction test
   ({ edge }) => mergeGrantStoresExemption(edge), // The merge grant over the real Board, Asks and Loops stores (D18)
+  ({ edge }) => modelSwitchOwnerPathExemption(edge), // The owner's model-switch path: control, Claude's switch and the tmux runner together
 ];
 
 /** Whether a narrow exemption lets this edge through. `to` and `toPkg` are the edge's target, known by the caller. */
