@@ -176,6 +176,14 @@ describe('the agenda line above the composer', () => {
         subscribe: () => () => undefined,
         version: () => 0,
       },
+      // No plugin declares a screen here, so every link is the Agenda's own.
+      views: { screens: new Map() },
+      routes: {
+        href: () => {
+          throw new Error('no screen');
+        },
+      },
+      plan: { panels: () => [] },
     };
     const table = tableOf(askWorld({ '': page([DIALOG]) }), DAEMON);
     table.modes['ferret-1'] = true;
