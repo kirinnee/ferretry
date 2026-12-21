@@ -12,6 +12,7 @@ import {
   Harnesses,
   StartDecide,
   type Harness,
+  type TailFileHarness,
   type StartDecideInput,
   type RunSpec,
 } from '@ferretry/core-ferrets/contract';
@@ -500,6 +501,22 @@ describe('Copilot private launches', () => {
     f.seed();
     expect(await f.harness.hasConversation?.(f.spec, SESSION)).toBe(true);
     expect(await f.harness.hasConversation?.(f.spec, 'not-a-session')).toBeUndefined();
+  });
+
+  test('tailFile names the bound session’s events file for the Tail’s roster, and nothing for a ferret that has none', async () => {
+    const f = await fixture();
+    const harness = f.harness as typeof f.harness & TailFileHarness;
+    expect(await harness.tailFile?.(f.spec.ferret)).toBeUndefined();
+    f.seed();
+    const named = await harness.tailFile?.(f.spec.ferret);
+    expect(named?.file).toEndWith(`/session-state/${SESSION}/events.jsonl`);
+  });
+
+  test('it offers NO transcriptStamp or transcriptTail: today’s live readout keeps deciding a Copilot ferret from its pane alone', async () => {
+    const f = await fixture();
+    f.seed();
+    expect(f.harness.transcriptStamp).toBeUndefined();
+    expect(f.harness.transcriptTail).toBeUndefined();
   });
 
   test("transcript, usage and conversations come from the bound session's events.jsonl", async () => {

@@ -426,6 +426,14 @@ export const SharedRegistryItemSchema = z.discriminatedUnion('kind', [
 ]);
 export type SharedRegistryItem = z.infer<typeof SharedRegistryItemSchema>;
 
+/** Review and write payloads need no claimed signer. Unsigned intake never fabricates signed-envelope fields. */
+type ReviewPayload<T> = T extends SharedRegistryItem
+  ? Omit<T, 'format' | 'version' | 'publisher' | 'registryId' | 'itemId' | 'itemVersion'> & {
+      readonly itemVersion?: number;
+    }
+  : never;
+export type RegistryReviewItem = ReviewPayload<SharedRegistryItem>;
+
 // ── Manifests ────────────────────────────────────────────────────────────────────────────────────
 
 /** One line of a manifest: an item version, by its digest. */
@@ -670,7 +678,7 @@ export function registryDigestOf(sha256: Uint8Array): RegistryDigest {
 }
 
 /** Every distinct secret an MCP setup asks the installer to fill, in variable-name order. */
-export function registrySecretPlaceholders(item: SharedRegistryItem): readonly string[] {
+export function registrySecretPlaceholders(item: RegistryReviewItem): readonly string[] {
   if (item.kind !== 'mcp' || item.mcp.transport !== 'command') return [];
   const names: string[] = [];
   for (const key of Object.keys(item.mcp.env).toSorted()) {

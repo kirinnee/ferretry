@@ -115,6 +115,8 @@ export function previewDisagreement(
   const { provenance, publisher } = preview;
   const entry = manifest.items.find(candidate => candidate.itemId === itemId);
   const agrees =
+    provenance.source === 'registry' &&
+    publisher !== undefined &&
     entry !== undefined &&
     provenance.publisher === manifest.publisher &&
     publisher.daemonId === manifest.publisher &&
@@ -138,6 +140,8 @@ export function fileSummary(opened: OpenedRegistryFile): string {
 // ── Where it lands ───────────────────────────────────────────────────────────────────────────────
 
 export interface TargetOptions {
+  readonly projectAllowed?: boolean;
+  readonly runtimeAllowed?: boolean;
   readonly machine?: boolean;
   readonly machineOnly?: boolean;
   readonly projects: readonly { readonly root: string; readonly label: string }[];

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { NO_FACTS, type PrLink, type Task, workSpecOf } from '../../../contract/index.ts';
 import { type WorkTrainsReport, WorkTrainsReportSchema } from '../../../contract/work-trains.ts';
+import type { WorkAtOptions } from '../../../daemon/lib/board/index.ts';
 import { WorkTrainsRead } from '../../../daemon/lib/work/trains-read.ts';
 import { FakeLanes, lanes, MACHINE, MemoryBoardStore, NOW, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
@@ -50,6 +51,7 @@ interface Options {
   readonly noLanes?: boolean;
   /** The listing leaves the closed lane out, as the SQLite store's open scope does (a proven task is loaded only when named). */
   readonly hideProven?: boolean;
+  readonly eligibleUnreadable?: readonly string[];
 }
 const read = async (tasks: readonly Task[], options: Options = {}): Promise<WorkTrainsReport> => {
   const store = new MemoryBoardStore(
@@ -58,7 +60,7 @@ const read = async (tasks: readonly Task[], options: Options = {}): Promise<Work
   );
   const sets = options.noLanes === true ? new Map() : undefined;
   const listed =
-    options.hideProven === true
+    options.hideProven === true || options.eligibleUnreadable !== undefined
       ? {
           read: async (scope: Parameters<typeof store.read>[0]) => {
             const all = await store.read(scope);
@@ -67,7 +69,10 @@ const read = async (tasks: readonly Task[], options: Options = {}): Promise<Work
           many: async (ids: Parameters<typeof store.many>[0]) => await store.many(ids),
           childrenOf: async (ids: Parameters<typeof store.childrenOf>[0]) => await store.childrenOf(ids),
           get: async (id: Parameters<typeof store.get>[0]) => await store.get(id),
-          workAt: async (stages: Parameters<typeof store.workAt>[0]) => await store.workAt(stages),
+          workAt: async (stages: Parameters<typeof store.workAt>[0], policy?: WorkAtOptions) => {
+            policy?.onQuarantined?.(options.eligibleUnreadable ?? []);
+            return (await store.workAt(stages)).filter(task => !options.eligibleUnreadable?.includes(task.id));
+          },
         }
       : store;
   const source = new FakeLanes(sets, new Map(), options.orders);
@@ -480,4 +485,9 @@ describe('r3 probe 4: the cap groups as W2 does', () => {
     expect(report.held.some(each => each.why.kind === 'oversize')).toBe(false);
     expect(report.trains).toHaveLength(2);
   });
+});
+
+test('trains answer with a quarantine notice when the closed W2 eligible set contains an unreadable row', async () => {
+  const report = await read([ready('F1', 1), task('F2', 'proven')], { hideProven: true, eligibleUnreadable: ['F2'] });
+  expect(report).toEqual({ at: AT, cap: 12, unreadable: ['F2'], trains: [], held: [] });
 });

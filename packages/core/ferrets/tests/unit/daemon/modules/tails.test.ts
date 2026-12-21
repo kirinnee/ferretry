@@ -5,7 +5,7 @@ import { type TailsDeps, wireTails } from '../../../../daemon/modules/tails.ts';
 type HostState = Parameters<Parameters<TailsDeps['kernel']['hosted']['onState']>[1]>[0];
 
 /** The daemon's wiring over a driven clock, a hosted port that records, and two ferrets (one stopped). */
-function world() {
+function world(asking: 'stamp' | 'tail-file' | 'both' = 'stamp') {
   const clock = fixedClock();
   const calls: string[] = [];
   const asked: string[] = [];
@@ -46,16 +46,44 @@ function world() {
       get: id => ferrets.find(ferret => ferret.id === id) as never,
     },
     harnessOf: () => ({
-      transcriptStamp: async ferret => {
-        asked.push(ferret);
-        return { file: `/h/${ferret}.jsonl` };
-      },
+      ...(asking === 'tail-file' || asking === 'both'
+        ? {
+            tailFile: async (ferret: string) => {
+              asked.push(`tail-file:${ferret}`);
+              return { file: `/h/${ferret}.jsonl` };
+            },
+          }
+        : {}),
+      ...(asking === 'stamp' || asking === 'both'
+        ? {
+            transcriptStamp: async (ferret: string) => {
+              asked.push(ferret);
+              return { file: `/h/${ferret}.jsonl` };
+            },
+          }
+        : {}),
     }),
   });
-  return { clock, tails, state, stops, asked, calls, events };
+  return { clock, tails, state, stops, asked, calls, events, ferrets };
 }
 
 const settled = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
+
+describe('which file the roster asks a harness for', () => {
+  test('a harness that names a tail file is asked that and only that; the live readout’s stamp is not touched', async () => {
+    const { tails, asked } = world('tail-file');
+    tails.refresh('live');
+    await settled();
+    expect(asked).toEqual(['tail-file:live']);
+  });
+
+  test('a harness with both is asked its tail file first and the stamp not at all', async () => {
+    const { tails, asked } = world('both');
+    tails.refresh('live');
+    await settled();
+    expect(asked).toEqual(['tail-file:live']);
+  });
+});
 
 describe('the tails wiring', () => {
   test('publishes the mirror to the ferrets port', () => {
@@ -144,5 +172,40 @@ describe('the tails wiring', () => {
     expect(texts).toEqual(['water the fern']);
     expect(calls).toContain('tails.delivered');
     expect(events.has('tails.deliver')).toBe(false);
+  });
+  test('hands the turn watch look to the host as `tails.look` once the roster names the ferret and the host is up', async () => {
+    // Arrange
+    const { tails, state, calls } = world();
+    const look = { frame: 'f1', status: 'masked screen', working: false, atPrompt: true, permission: false };
+    tails.look('live', look);
+    tails.refresh('live');
+    await settled();
+    tails.look('live', look); // the host is not up yet
+    expect(calls.filter(call => call === 'tails.look')).toHaveLength(0);
+
+    // Act
+    state.listener?.('up');
+    await settled();
+    tails.look('live', look);
+    tails.look('gone', look); // a stopped ferret has no tail
+    tails.look('live', { frame: 'f2', working: false, atPrompt: true, permission: false }); // a runner with no status text gives the tail nothing
+    await settled();
+
+    // Assert
+    expect(calls.filter(call => call === 'tails.look')).toHaveLength(1);
+  });
+
+  test('forgets what it sent of a ferret that left the roster', async () => {
+    const { tails, state, calls, ferrets } = world();
+    const look = { frame: 'f1', status: 'masked screen', working: false, atPrompt: true, permission: false };
+    tails.refresh('live');
+    state.listener?.('up');
+    await settled();
+    ferrets[0]!.state = 'stopped';
+    tails.refresh('live');
+    await settled();
+    tails.look('live', look);
+    await settled();
+    expect(calls.filter(call => call === 'tails.look')).toHaveLength(0);
   });
 });

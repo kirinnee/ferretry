@@ -1,7 +1,7 @@
 import { byRecordedHarness, isRecordedHarness, recordedHarnessOf } from '@ferretry/core-ferrets/contract';
 import type { Instant } from '@ferretry/std';
 import { parseHandoffPointer } from '../../turn-handoff.ts';
-import { type SendEvidence } from '../../wire-send.ts';
+import { type SendEvidence, type SendUnaccountedReason } from '../../wire-send.ts';
 import { PASTE_PLACEHOLDER_PATTERN } from './composer.ts';
 import type { ObservedHumanInput } from '../../transcript.ts';
 import { type SendRecord } from '../../stores.ts';
@@ -23,9 +23,9 @@ export interface SendTrackerSettings {
   readonly firstCheckMs: number;
   /**
    * The deadline of each attempt, measured from that attempt, by who sent it. The array's LENGTH is
-   * the number of attempts the daemon makes: a person gets one automatic re-attempt and then a Retry
-   * button; an agent has nobody to press one, so the daemon tries harder but briefly — re-attempts at
-   * ~15 s, ~30 s and ~60 s after the send, the whole window about a minute; a daemon notice gets one.
+   * the number of attempts the daemon makes: the DELIVERY LEASE (`DELIVERY_RESENDS`) gives a person's send and an
+   * agent's the same shape — one send and one resend, each a lease long — and then the sender is told (an agent
+   * by a notice, a person by a Retry button); a daemon notice gets one.
    */
   readonly deadlinesMs: Readonly<Record<SendSenderKind, readonly number[]>>;
   /**
@@ -99,12 +99,27 @@ export interface SendTrackerSettings {
   readonly matchSlackMs: number;
 }
 
+/**
+ * THE DELIVERY LEASE (Warden piece 29). After one lease a message may be sent ONCE more, but only if the tracker
+ * proves it absent from the transcript, composer AND queue. Missing proof never permits a resend. If the second
+ * lease also proves it absent, it is RETURNED to its sender ("not read by X", `sendFailureNotice`).
+ */
+export const DELIVERY_RESENDS = 1;
+
+/** How long one attempt may stay unread before it is sent again, by who sent it: a person's wait is the longer. */
+export const DELIVERY_LEASE_MS = { human: 60_000, agent: 15_000 } as const;
+
+/** The deadlines of one send: the first, then {@link DELIVERY_RESENDS} more, each one lease long. */
+const leaseSchedule = (leaseMs: number): readonly number[] =>
+  Array.from({ length: 1 + DELIVERY_RESENDS }, () => leaseMs);
+
 export const defaultSendTrackerSettings: SendTrackerSettings = {
   firstCheckMs: 2_000,
   deadlinesMs: {
-    human: [60_000, 60_000],
-    agent: [15_000, 15_000, 30_000, 15_000],
-    daemon: [60_000],
+    human: leaseSchedule(DELIVERY_LEASE_MS.human),
+    agent: leaseSchedule(DELIVERY_LEASE_MS.agent),
+    // A daemon notice is never resent: nothing retries one, so a notice that is not read ends there.
+    daemon: [DELIVERY_LEASE_MS.human],
   },
   reviveLaunchMs: 90_000,
   busyExtensionMs: 60_000,
@@ -180,7 +195,7 @@ export function judgeWatchedSends(
 
 /** The attempts the daemon makes for this sender before settling the send. */
 export function attemptsAllowed(record: SendRecord, settings: SendTrackerSettings): number {
-  return settings.deadlinesMs[record.senderKind ?? 'human'].length;
+  return Math.min(1 + DELIVERY_RESENDS, settings.deadlinesMs[record.senderKind ?? 'human'].length);
 }
 
 /** The instant this send is next looked at, in epoch milliseconds. */
@@ -482,6 +497,22 @@ function mergedRun(
   return undefined;
 }
 
+/** The reasons a lease ends on: the send was proven absent from the recipient's record, not merely unprovable. */
+const LEASE_RETURNED: ReadonlySet<SendUnaccountedReason> = new Set<SendUnaccountedReason>([
+  'not_delivered',
+  'composer_discarded',
+]);
+
+/** Called only on the tracker's already-masked row: never cut a secret before the masker sees it whole. */
+function returnedWords(record: SendRecord): string {
+  if (record.messageComplete !== true) return ' The complete text is not verified; identify it by this send id.';
+  let text = record.message.slice(0, 2_000);
+  if (/[\uD800-\uDBFF]$/u.test(text)) text = text.slice(0, -1);
+  const shortened =
+    text.length < record.message.length ? '\n[Shortened to 2,000 characters; the original is kept.]' : '';
+  return `\n\nReturned message:\n${text}${shortened}`;
+}
+
 /**
  * The note handed back to an agent whose message did not arrive.
  *
@@ -529,6 +560,17 @@ export function sendFailureNotice(recipient: string, record: SendRecord, clientN
       `Ferretry could not confirm your message to ${recipient} (send ${record.sendId}) ` +
       `(${(record.unaccountedReason ?? 'timeout').replaceAll('_', ' ')}) — it may still have landed, ` +
       `so sending it again may deliver it twice. ${resend}`
+    );
+  // The lease ended on a message proven absent from the recipient's own record: it is RETURNED, said as what it is.
+  if (record.unaccountedReason === undefined || LEASE_RETURNED.has(record.unaccountedReason))
+    return (
+      `Ferretry returned your message to ${recipient} (send ${record.sendId}): not read by ${recipient}. ` +
+      `It was sent ${String(record.attempt ?? 1)} time(s), and ${recipient}’s own record shows none of them. ` +
+      resend +
+      // A combined turn's body contains other senders' words; each gets its own id, never their peers' text.
+      (record.batch !== undefined && record.batch.length > 0
+        ? ` This was one of several messages sent together to ${recipient}; the combined message is kept in the delivery ledger.`
+        : returnedWords(record))
     );
   return (
     `Ferretry could not deliver your message to ${recipient} (send ${record.sendId}): it was not delivered ` +

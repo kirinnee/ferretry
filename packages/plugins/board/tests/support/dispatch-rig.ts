@@ -6,6 +6,8 @@ import type { Plan } from '../../daemon/lib/work/scheduler.ts';
 import { LATER } from './work-plan-rig.ts';
 import { workTask } from './work.ts';
 import { triage } from '../unit/work/fixtures.ts';
+import { BoardIndex } from '../../daemon/lib/board/index.ts';
+import { ACT_REVISION } from '../../daemon/lib/work/act-gate.ts';
 
 export const named = (id: string, work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task => ({
   ...workTask({ kind: 'find-out', triage: triage(), discovery: { outcome: null, assumptions: [] }, ...work }, over),
@@ -21,6 +23,7 @@ export const planOf = (over: Partial<Plan> = {}): Plan => ({
 });
 
 export const readable = (over: Partial<Dispatchable> = {}): Dispatchable => ({
+  [ACT_REVISION]: 1,
   plan: planOf(),
   kept: [],
   closed: [],
@@ -100,6 +103,14 @@ export const dispatchRig = (tasks: readonly Task[], over: Partial<DispatchPorts>
     dispatcher: undefined as never,
   };
   const ports: DispatchPorts = {
+    snapshot: async () => ({
+      tasks: [...map.values()],
+      eligible: [...map.values()],
+      index: new BoardIndex([...map.values()], tasks[0]?.machineId ?? ''),
+      revision: 1,
+      live: new Set(live),
+      roles: [],
+    }),
     now: () => LATER,
     enabled: () => rig.set.enabled,
     task: async id => map.get(id),

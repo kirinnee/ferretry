@@ -16,6 +16,7 @@
  */
 import { NO_FACTS, type Task } from '../../../contract/index.ts';
 import { BoardIndex } from './graph.ts';
+import { prHistory } from '../../../contract/pr-selection.ts';
 
 /** The task as the queue and the gate read it: the same shape, with the fields they never read taken out. */
 export const queueView = (task: Task): Task => {
@@ -79,7 +80,7 @@ const canonical = (value: unknown): string => {
  * Whether anything in the queue's or the gate's reach could see this task at all: it claims, ships, or waits. A task with none of
  * those holds no merge, rides no unit another task rides, and adds no edge to a wait loop, so its birth or removal changes nothing.
  */
-const seen = (view: Task): boolean => view.files.length > 0 || view.links.prs.length > 0 || view.dependsOn.length > 0;
+const seen = (view: Task): boolean => view.files.length > 0 || prHistory(view).length > 0 || view.dependsOn.length > 0;
 
 /**
  * Whether a write moved anything the clash queue or the merge gate judge: the view of the task before it and after it differ.

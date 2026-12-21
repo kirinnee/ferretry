@@ -1,6 +1,8 @@
 import type { StatePort } from '@ferretry/kernel/contract';
-import { AttemptsFile } from '../../contract/attempts.state.ts';
-import type { AttemptStore, BufferedProof } from '../lib/attempts/ledger.ts';
+import type { TailDeliveryRequest } from '@ferretry/core-ferrets/contract';
+import type { Instant } from '@ferretry/std';
+import { AttemptsFile, type AttemptLine } from '../../contract/attempts.state.ts';
+import type { AttemptStore, BufferedProof, WordBarrier } from '../lib/attempts/ledger.ts';
 import { type SendEntry, isFinished } from '../lib/attempts/rules.ts';
 
 /** What the store needs of the kernel's state: one JSONL file, appended to, read in pieces and replaced whole. */
@@ -43,6 +45,8 @@ export class AttemptStateStore implements AttemptStore {
     private readonly keepFinished: number,
     private readonly slackLines: number,
     private wordsUntrusted: number | null,
+    private wordBarrier: WordBarrier | null,
+    private proofGapUntil: Instant | null,
     private proofs: readonly BufferedProof[],
     private readonly consumedRecords: Set<string>,
   ) {}
@@ -51,16 +55,22 @@ export class AttemptStateStore implements AttemptStore {
     state: AttemptState,
     ferret: string,
     options: AttemptStoreOptions = {},
+    /** The owner's already-checked read, so opening does not parse the same file twice. */
+    records?: readonly AttemptLine[],
   ): Promise<AttemptStateStore> {
     const entries = new Map<string, SendEntry>();
     let lines = 0;
     let wordsUntrusted: number | null = null;
+    let wordBarrier: WordBarrier | null = null;
+    let proofGapUntil: Instant | null = null;
     const proofs = new Map<string, BufferedProof>();
     const consumedRecords = new Set<string>();
-    for await (const line of state.lines(AttemptsFile, ferret)) {
+    for await (const line of records ?? state.lines(AttemptsFile, ferret)) {
       lines += 1;
       if ('entries' in line && line.wordsUntrusted !== undefined) wordsUntrusted = line.wordsUntrusted;
       if ('entries' in line) {
+        if (line.wordBarrier !== undefined) wordBarrier = line.wordBarrier;
+        if (line.proofGapUntil !== undefined) proofGapUntil = line.proofGapUntil;
         if (line.consumedRecords !== undefined) {
           consumedRecords.clear();
           for (const recordId of line.consumedRecords) rememberRecord(consumedRecords, recordId);
@@ -86,6 +96,8 @@ export class AttemptStateStore implements AttemptStore {
       options.keepFinished ?? KEEP_FINISHED,
       options.slackLines ?? SLACK_LINES,
       wordsUntrusted,
+      wordBarrier,
+      proofGapUntil,
       [...proofs.values()],
       consumedRecords,
     );
@@ -94,14 +106,60 @@ export class AttemptStateStore implements AttemptStore {
   }
 
   put(entry: SendEntry): Promise<void> {
+    return this.serial(() => this.save(this.withExecution(entry)));
+  }
+
+  private executable(request: TailDeliveryRequest): SendEntry | undefined {
+    const entry = this.entries.get(request.sendId);
+    const attempt = entry?.attempts.at(-1);
+    return entry !== undefined &&
+      entry.text === request.text &&
+      attempt?.n === request.n &&
+      attempt.channel === request.channel &&
+      attempt.phase === 'handed' &&
+      attempt.execution === undefined
+      ? entry
+      : undefined;
+  }
+
+  canExecute(request: TailDeliveryRequest): Promise<boolean> {
+    return Promise.resolve(this.executable(request) !== undefined);
+  }
+
+  /** The executor's permission is consumed in the same write chain as every proof and settlement. */
+  claimExecution(request: TailDeliveryRequest): Promise<boolean> {
     return this.serial(async () => {
-      await this.state.append(AttemptsFile, entry, this.ferret);
-      this.entries.delete(entry.sendId);
-      this.entries.set(entry.sendId, entry); // only what is on disk is believed
-      rememberEntry(this.consumedRecords, entry);
-      this.lines += 1;
-      await this.compact();
+      const entry = this.executable(request);
+      if (entry === undefined) return false;
+      const attempt = entry.attempts.at(-1);
+      await this.save({
+        ...entry,
+        attempts: entry.attempts.map(item => (item === attempt ? { ...item, execution: { started: true } } : item)),
+      });
+      return true;
     });
+  }
+
+  private withExecution(entry: SendEntry): SendEntry {
+    const current = this.entries.get(entry.sendId);
+    return {
+      ...entry,
+      attempts: entry.attempts.map(attempt => {
+        const execution = current?.attempts.find(
+          item => item.n === attempt.n && item.channel === attempt.channel,
+        )?.execution;
+        return execution === undefined ? attempt : { ...attempt, execution };
+      }),
+    };
+  }
+
+  private async save(entry: SendEntry): Promise<void> {
+    await this.state.append(AttemptsFile, entry, this.ferret);
+    this.entries.delete(entry.sendId);
+    this.entries.set(entry.sendId, entry);
+    rememberEntry(this.consumedRecords, entry);
+    this.lines += 1;
+    await this.compact();
   }
 
   get(sendId: string): Promise<SendEntry | undefined> {
@@ -115,12 +173,16 @@ export class AttemptStateStore implements AttemptStore {
   snapshot(): Promise<{
     readonly entries: readonly SendEntry[];
     readonly wordsUntrusted: number | null;
+    readonly wordBarrier: WordBarrier | null;
+    readonly proofGapUntil: Instant | null;
     readonly proofs: readonly BufferedProof[];
     readonly consumedRecords: readonly string[];
   }> {
     return Promise.resolve({
       entries: [...this.entries.values()],
       wordsUntrusted: this.wordsUntrusted,
+      wordBarrier: this.wordBarrier,
+      proofGapUntil: this.proofGapUntil,
       proofs: this.proofs,
       consumedRecords: [...this.consumedRecords],
     });
@@ -138,13 +200,21 @@ export class AttemptStateStore implements AttemptStore {
     });
   }
 
-  putGroup(entries: readonly SendEntry[], wordsUntrusted?: number | null): Promise<void> {
+  putGroup(
+    entries: readonly SendEntry[],
+    wordsUntrusted?: number | null,
+    wordBarrier?: WordBarrier | null,
+    proofGapUntil?: Instant | null,
+  ): Promise<void> {
     return this.serial(async () => {
+      entries = entries.map(entry => this.withExecution(entry));
       await this.state.append(
         AttemptsFile,
         {
           entries: [...entries],
           ...(wordsUntrusted === undefined ? {} : { wordsUntrusted }),
+          ...(wordBarrier === undefined ? {} : { wordBarrier }),
+          ...(proofGapUntil === undefined ? {} : { proofGapUntil }),
         },
         this.ferret,
       );
@@ -154,6 +224,8 @@ export class AttemptStateStore implements AttemptStore {
         rememberEntry(this.consumedRecords, entry);
       }
       if (wordsUntrusted !== undefined) this.wordsUntrusted = wordsUntrusted;
+      if (wordBarrier !== undefined) this.wordBarrier = wordBarrier;
+      if (proofGapUntil !== undefined) this.proofGapUntil = proofGapUntil;
       this.lines += 1;
       await this.compact();
     });
@@ -178,6 +250,8 @@ export class AttemptStateStore implements AttemptStore {
         {
           entries: [],
           wordsUntrusted: this.wordsUntrusted,
+          wordBarrier: this.wordBarrier,
+          proofGapUntil: this.proofGapUntil,
           proofs: this.proofs,
           consumedRecords: [...this.consumedRecords],
         },

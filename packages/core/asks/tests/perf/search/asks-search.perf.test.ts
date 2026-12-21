@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { type AsksApiV2, AskSearchQuerySchema } from '../../../contract/v2/index.ts';
 import { searchPlans } from '../../../daemon/find/search.ts';
+import { TopicsService } from '../../../daemon/lib/topics/service.ts';
 import { type AsksRig, asksRig } from '../../support/daemon/asks-db-rig.ts';
 
 /**
@@ -11,6 +12,8 @@ import { type AsksRig, asksRig } from '../../support/daemon/asks-db-rig.ts';
  *   nice -n 10 bun test --config=bunfig.perf.toml --timeout 600000 packages/core/asks/tests/perf/search/asks-search.perf.test.ts
  */
 const AGENDAS = 2_000;
+/** E22b: topics (their tabs in the document) and the agendas written on them are in the set too. */
+const TOPICS = 200;
 const P99_MS = 50;
 const CALLS = 200;
 const WARMUP = 30;
@@ -18,6 +21,7 @@ const WORDS = Array.from({ length: 400 }, (_, n) => `word${n}`);
 
 let rig: AsksRig;
 let search: NonNullable<AsksApiV2['search']>;
+let firstTopic = '';
 
 beforeAll(async () => {
   rig = await asksRig({ secrets: ['sk-live-0123456789abcdef'] });
@@ -38,6 +42,58 @@ beforeAll(async () => {
       { requestId: `perf-${n}` },
     );
   }
+  const topics = new TopicsService({
+    store: rig.store(),
+    asks: rig.service(),
+    clock: { now: () => new Date().toISOString() },
+    publish: { changed: payload => rig.service().changed(payload) },
+    activity: (() => 'unavailable') as never,
+  });
+  for (let n = 1; n <= TOPICS; n += 1) {
+    const made = await topics.createTopic(
+      'plugin-a',
+      {
+        topic: {
+          title: `Topic ${WORDS[n % WORDS.length] as string} number${n}`,
+          premise: 'the premise of a long running record',
+          context: '',
+          tabs: [
+            {
+              id: 'status',
+              title: 'Status',
+              type: 'status',
+              body: `status ${WORDS[(n * 3) % WORDS.length] as string} `.repeat(60),
+            },
+            {
+              id: 'notes',
+              title: 'Notes',
+              type: 'notes',
+              body: `tabword${n} notes ${WORDS[(n * 5) % WORDS.length] as string} `.repeat(60),
+            },
+          ],
+        },
+        urgency: 1,
+      },
+      { requestId: `perf-topic-${n}` },
+    );
+    if (n === 1) firstTopic = made.id;
+    await topics.createAgenda(
+      'plugin-a',
+      {
+        agenda: {
+          title: `Agenda on topic ${n}`,
+          topic: made.id,
+          premise: 'why this agenda',
+          context: '',
+          whereWeAre: 'where we are',
+          rounds: [{ action: { type: 'got-it' }, after: `afterword${n} ${WORDS[(n * 11) % WORDS.length] as string}` }],
+          links: { tasks: [], artifacts: [] },
+        },
+        urgency: 1,
+      } as never,
+      { requestId: `perf-topic-agenda-${n}` },
+    );
+  }
   // Seed and measure through the SAME service and its one index job, with one fixture vault.
   if (api.search === undefined) throw new Error('the seeding service has no search');
   search = api.search;
@@ -55,7 +111,7 @@ afterAll(async () => await rig.dispose());
 const p99Of = (samples: readonly number[]): number =>
   [...samples].sort((a, b) => a - b)[Math.min(samples.length - 1, Math.floor(samples.length * 0.99))] as number;
 
-describe('the agenda search at 2,000 agendas', () => {
+describe('the agenda search at 2,000 agendas and 200 topics with their agendas', () => {
   test('answers a word, two words, a prefix and a filtered search at p99 <= 50 ms', async () => {
     const queries = [
       { q: 'word12' },
@@ -63,6 +119,10 @@ describe('the agenda search at 2,000 agendas', () => {
       { q: 'numb' },
       { q: 'plan word5', state: 'open' },
       { q: 'notes', closedSince: '2000-01-01T00:00:00.000Z' },
+      // The two objects: a tab word of a topic, a round word of an agenda, and a topic with its agendas.
+      { q: 'tabword7', kind: 'topic' },
+      { q: 'afterword9', kind: 'agenda' },
+      { q: 'topic', topic: firstTopic },
     ];
     const samples: number[] = [];
     for (let n = 0; n < WARMUP + CALLS; n += 1) {
@@ -83,6 +143,9 @@ describe('the agenda search at 2,000 agendas', () => {
       { closedSince: 'x' },
       { named: 'A5' },
       { topic: 'lead/A5' },
+      { topic: 'A5' },
+      { kind: 'topic' },
+      { kind: 'agenda', topic: 'A5', state: 'open' },
       { caller: 'sub' },
     ]) {
       const plans = searchPlans(

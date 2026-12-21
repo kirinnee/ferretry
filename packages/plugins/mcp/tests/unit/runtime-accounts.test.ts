@@ -1,3 +1,4 @@
+import { NO_HOSTED_PORT } from '@ferretry/kernel/contract';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
@@ -241,6 +242,7 @@ async function launchSource(): Promise<LaunchPartSource> {
     },
     hooks: {} as never,
     kernel: {
+      hosted: NO_HOSTED_PORT,
       jobs: { add: () => undefined },
       identity: { binaries: { client: 'fy' } },
       config: { collection: () => new Map(Object.entries(ITEMS)) },

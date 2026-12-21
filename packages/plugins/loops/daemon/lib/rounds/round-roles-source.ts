@@ -11,8 +11,16 @@ export const roundRolesSource = (rounds: Pick<RoundStore, 'unendedRoles'>): Roun
     // A full page may have left roles out: part of the answer is no answer, so the board treats capacity as unknown.
     if (roles.length >= UNENDED_ROLES_MAX)
       throw new Error(`the round roles list is full (${UNENDED_ROLES_MAX}): some live roles may be missing`);
-    return roles
-      .filter(role => roster.has(role.ferret))
-      .map(role => ({ task: role.task, ferret: role.ferret, project: role.project }));
+    return (
+      roles
+        .filter(role => roster.has(role.ferret))
+        // A role of a round that has closed still holds its place; it only stops filling the run's reservation (the board reads `open: false`).
+        .map(role => ({
+          task: role.task,
+          ferret: role.ferret,
+          project: role.project,
+          ...(role.open === 0 ? { open: false } : {}),
+        }))
+    );
   },
 });
