@@ -41,8 +41,8 @@ import { DIGEST_PATTERN, type LineProof, PROOF_BYTES, lineProof } from './line-p
 import { createRegisterTable, savedRegisters } from './registers.ts';
 
 export const BODY_KEEP_OVER = 64 * 1024;
-/** At most this many send proofs are owed to an ingest that has not finished yet (see `owed`). */
-const MAX_OWED_PROOFS = 256;
+/** The newest this many proofs a runtime has told are remembered, so a record read again is not told twice (see `told`). */
+const MAX_TOLD_PROOFS = 1024;
 const KEEP_EDGE = 4 * 1024;
 const SOURCE_UNREADABLE_TEXT = 'the end of the earlier transcript could not be read';
 const offsetSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -353,8 +353,13 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
    * entry, the reader string or the clock was lost.
    */
   let head: TailVersion = deps.head ?? { epoch: 0, seq: 0 };
-  /** Record ids whose send proof is owed: appended by an ingest that did not finish, so the retry (a `duplicate`) still tells it once. */
-  const owed = new Set<string>();
+  /**
+   * Record ids whose send proof this runtime has told. A proof is told for a record the log HOLDS (appended, a duplicate of an earlier
+   * unfinished ingest, or a replayed batch) the first time an ingest that finishes carries it, so a refused checkpoint, a rebuilt
+   * runtime or a reply that timed out never lose one, and none is derived from a buffer that can overflow. A record read again by the
+   * same runtime is not told twice. A runtime that restarts may tell one a second time; the proof is true either way.
+   */
+  const told = new Set<string>();
   const newer = (a: TailVersion, b: TailVersion): boolean =>
     a.epoch > b.epoch || (a.epoch === b.epoch && a.seq > b.seq);
   let checkpoint: Checkpoint = { version: 1, sources: {}, transcriptOffset: deps.resumeAt ?? 0 };
@@ -632,17 +637,20 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     )
       return err({ kind: 'translator', message: 'the translator checkpoint is unsafe' });
     const finished = (): Result<Ingested, IngestFailure> => {
-      // A send proof is told only for a record the log APPENDED (or one an earlier, unfinished ingest appended and owes): a row read
-      // again is a `duplicate`, and a proof is not news twice.
-      const told = out.proofs.filter(proof => appended.has(proof.recordId) || owed.has(proof.recordId));
-      for (const proof of told) owed.delete(proof.recordId);
-      for (const proof of told) notify(proofListeners, proof);
+      // A send proof is told for a record the log HOLDS, once: what an earlier ingest stored and could not finish (a refused checkpoint,
+      // a deadline) is told by the retry that finds it a `duplicate`, and a replayed batch holds its rows too.
+      const proven = out.proofs.filter(proof => inLog.has(proof.recordId) && !told.has(proof.recordId));
+      for (const proof of proven) {
+        told.add(proof.recordId);
+        while (told.size > MAX_TOLD_PROOFS) told.delete(told.values().next().value as string);
+      }
+      for (const proof of proven) notify(proofListeners, proof);
       return ok({
         stored,
         duplicates,
         merged: merged.length,
         gaps: out.gaps.length,
-        proofs: told.length,
+        proofs: proven.length,
         changed,
         cursor: out.cursor,
         offset: end,
@@ -655,7 +663,9 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const anchor = JSON.stringify(
       source.source === 'transcript'
         ? [key, identity ?? null, start]
-        : source.source === 'protocol' && source.incident !== undefined
+        : // An incident, and a FRESH read (the cursor `''`: a clean start on another session, which names nothing of its own), are told apart
+          // by the log's head. A read that carries its own cursor keeps it: the same read again is the same gap, once.
+          source.source === 'protocol' && (source.incident !== undefined || input.cursor === '')
           ? [key, 'incident', head.epoch, head.seq]
           : [key, input.cursor ?? start],
     );
@@ -691,16 +701,13 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const group = {};
     const written = await Promise.allSettled(entries.map(async entry => deps.log.append(entry, group)));
     // The head the log answered is taken before anything else, even when this ingest is over: a row that was stored moved it.
-    const appended = new Set<string>();
+    // A replayed batch answers the head too (READ, never older than its rows), so an incident can never anchor on a stale one.
+    const inLog = new Set<string>();
     written.forEach((write, index) => {
-      if (write.status !== 'fulfilled' || !write.value.ok || write.value.value.outcome === 'replayed') return;
+      if (write.status !== 'fulfilled' || !write.value.ok) return;
       if (newer(write.value.value.head, head)) head = write.value.value.head;
-      if (write.value.value.outcome === 'appended') appended.add((entries[index] as TailEntry).recordId);
+      inLog.add((entries[index] as TailEntry).recordId);
     });
-    // A record this ingest appended but could not finish (a refused checkpoint, a deadline) comes again as a `duplicate`: its proof is
-    // owed, so it is kept until an ingest that finishes tells it (bounded, in memory: a restart in between is a declared gap).
-    for (const proof of out.proofs) if (appended.has(proof.recordId)) owed.add(proof.recordId);
-    while (owed.size > MAX_OWED_PROOFS) owed.delete(owed.values().next().value as string);
     // The signal is this ingest's token. Late completions cannot checkpoint or publish state/proofs.
     if (signal.aborted) return timedOut();
     for (const write of written) {

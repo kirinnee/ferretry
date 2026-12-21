@@ -252,7 +252,8 @@ describe('ingest: translate → mask → log', () => {
     expect(first).toMatchObject({ ok: true, value: { stored: 1, proofs: 1 } });
     expect(second).toMatchObject({ ok: true, value: { proofs: 0 } });
     expect(heard).toEqual([proof]);
-    // A runtime that forgot the record (a new one over the same log) writes it again: the log answers `duplicate`, and still no proof.
+    // A runtime that forgot the record (a new one over the same log) offers it again: the log answers `duplicate`. The proof is true
+    // (the row is there) and the runtime cannot know whether the old one was heard, so it is told again rather than lost (train 17 round 6).
     const rebuilt = createTailRuntime<string>({
       ferret,
       boot: 'second',
@@ -266,9 +267,9 @@ describe('ingest: translate → mask → log', () => {
     rebuilt.onProof(p => late.push(p));
     expect(await rebuilt.ingest(protocol('e'))).toMatchObject({
       ok: true,
-      value: { stored: 0, duplicates: 1, proofs: 0 },
+      value: { stored: 0, duplicates: 1, proofs: 1 },
     });
-    expect(late).toEqual([]);
+    expect(late).toEqual([proof]);
   });
 
   test('a proof owed by an ingest that appended but did not finish is told once, by the retry that finds the record a duplicate', async () => {

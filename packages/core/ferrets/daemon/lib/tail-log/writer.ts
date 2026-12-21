@@ -61,10 +61,10 @@ export interface TailEntry {
   readonly view?: { readonly registers?: string; readonly cursors?: string };
 }
 
-/** What a written entry became. `head` is the ferret's newest version after its batch. `replayed`: the batch had already been written, nothing more is known. */
+/** What a written entry became. `head` is the ferret's newest version after its batch. `replayed`: the batch had already been written (its rows are durable, which of them were new is not known); `head` is the ferret's newest version READ NOW, so an incident anchored on it can never reuse an earlier one. */
 export type TailAppended =
   | { readonly outcome: 'appended' | 'duplicate'; readonly head: TailVersion }
-  | { readonly outcome: 'replayed' };
+  | { readonly outcome: 'replayed'; readonly head: TailVersion };
 
 /** Only accepted after every row of an input is durable. Source offsets are transcript bytes; other units live in cursors. */
 export interface TailCheckpoint {
@@ -89,7 +89,7 @@ export interface TailLogWriter {
 }
 
 export interface TailLogWriterDeps {
-  readonly db: Pick<WorkerDb, 'mutate'>;
+  readonly db: Pick<WorkerDb, 'mutate' | 'read'>;
   readonly clock: Pick<Clock, 'after' | 'sleep'>;
   readonly limits?: BatchLimits;
 }
@@ -267,10 +267,33 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
       return;
     }
     const answer = result.value;
+    // A batch the store had already written (a reply that timed out, then the retry) carries no head of its own: it is READ, so what is
+    // answered is never older than the rows that are there. A head that cannot be read fails the batch (the caller retries and replays
+    // again) instead of answering a stale one that an incident would anchor on twice.
+    const replay = batch.some(
+      pending => answer.replayed || headOf(answer, heads.get(pending.entry.ferret)) === undefined,
+    );
+    const now = new Map<string, TailVersion>();
+    if (replay) {
+      for (const ferret of new Set(batch.map(pending => pending.entry.ferret))) {
+        const read = await deps.db.read<{ epoch: number; v: number }>(
+          'SELECT epoch, v FROM tail_view WHERE ferret = ? LIMIT 1',
+          [ferret],
+        );
+        const row = read.ok ? read.value[0] : undefined;
+        if (row === undefined || !Number.isSafeInteger(row.epoch) || !Number.isSafeInteger(row.v)) {
+          const failure = read.ok ? failed('the log head could not be read after a replayed batch') : read.error;
+          for (const pending of batch) pending.settle(err(failure));
+          return;
+        }
+        now.set(ferret, { epoch: row.epoch, seq: row.v });
+      }
+    }
     batch.forEach((pending, index) => {
       const head = headOf(answer, heads.get(pending.entry.ferret));
       const inserted = answer.statements[inserts[index] ?? -1]?.changes;
-      if (answer.replayed || head === undefined || inserted === undefined) pending.settle(ok({ outcome: 'replayed' }));
+      if (answer.replayed || head === undefined || inserted === undefined)
+        pending.settle(ok({ outcome: 'replayed', head: now.get(pending.entry.ferret) as TailVersion }));
       else pending.settle(ok({ outcome: inserted === 1 ? 'appended' : 'duplicate', head }));
     });
   };

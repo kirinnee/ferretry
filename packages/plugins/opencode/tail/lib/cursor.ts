@@ -24,6 +24,8 @@ export const WORST_CURSOR_CHARS = 140 + MAX_SEEN * 19 + MAX_DONE * 19 + MAX_LOST
 /**
  * 96 bits of the sha256 of a text, as 16 base64url characters. Two different texts collide with a chance under 1e-20 for the few
  * hundred entries a cursor holds against the tens of thousands of rows one poll can read (about 25,000 x 320 / 2^96).
+ * DECLARED GAP: a distinct row whose digest equals a held one is taken for it and suppressed (a row dropped, or a message
+ * never opened). About 2^-96 per pair of texts (1.3e-29), accepted: the entries held are few and the cost of a wider digest is cursor size.
  */
 export const digestOf = (text: string): string =>
   createHash('sha256').update(text, 'utf8').digest().subarray(0, 12).toString('base64url');
