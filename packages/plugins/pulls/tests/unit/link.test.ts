@@ -95,14 +95,53 @@ describe('nextPage: a Link header read per RFC 8288', () => {
   test('a valid URI reference of any other relation is fine: relative, with a fragment, escapes or sub-delims', () => {
     for (const target of [
       '/relative?page=2',
+      '//api.github.com/x?page=2',
       'x',
       '',
       '?q=1',
       '#frag',
-      'https://api.github.com/a%20b?x=(1)&y=[2]#f',
+      'https://api.github.com/a%20b?x=(1)&y=2#f',
       'https://api.github.com/a,b;c=d@e:f',
     ])
       expect({ target, page: nextPage(`<${target}>; rel="prev"`) }).toEqual({ target, page: NONE });
+  });
+
+  test('is bad for a target the WHATWG URL parser, the request origin or a lossless round trip rejects (RFC 3986 §3.2.2), beside any relation', () => {
+    for (const target of [
+      'https://api.github.com/x[bad]?page=2',
+      'https://[invalid]/x?page=2',
+      'https://api.github.com/x?y=[2]',
+      'https://api.github.com/x#[f]',
+      'https://[::1]/x?page=2',
+      '//[invalid]/x',
+      'https://evil.example/x?page=2',
+      'http://api.github.com/x?page=2',
+      '//evil.example/x',
+      'https://user:pw@api.github.com/x',
+      'https://api.github.com:8443/x',
+      'https://api.github.com:443/x',
+      'https://api.github.com:99999/x',
+      'https://API.GITHUB.COM/x',
+      'https://api.github.com/a/../b',
+      'https://api.github.com',
+      'mailto:a@b.example',
+      'a:b',
+    ])
+      for (const rel of ['prev', 'next'])
+        expect({ target, rel, page: nextPage(`<${target}>; rel="${rel}"`) }).toEqual({ target, rel, page: BAD });
+  });
+
+  test('is bad for a rel that is no relation type: RFC 8288 §3.3 reg-rel-type or an absolute URI', () => {
+    for (const rel of ['?', '1next', '-next', 'ne xt?', 'next!', '.', 'ne_xt', 'https://[bad]/rel', '/relative'])
+      expect({ rel, page: nextPage(`<${P2}>; rel="${rel}"`) }).toEqual({ rel, page: BAD });
+    expect(nextPage(`<${P2}>; rel=?`)).toEqual(BAD);
+    expect(nextPage(`<${P2}>; rel="next ?"`)).toEqual(BAD);
+    expect(nextPage(`<${P2}>; rel="?"; rel="next"`)).toEqual(BAD);
+  });
+
+  test('a registered relation type, an extension one and an absolute URI relation are fine', () => {
+    for (const rel of ['prev', 'first', 'last', 'ne.x-t2', 'https://example.com/rels/x', 'urn:x:y'])
+      expect({ rel, page: nextPage(`<${P2}>; rel="${rel}"`) }).toEqual({ rel, page: NONE });
   });
 
   test('is bad for two next links, and for a next link it cannot follow', () => {

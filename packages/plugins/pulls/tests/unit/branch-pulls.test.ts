@@ -376,6 +376,33 @@ describe('branchPulls: whether a PR is a draft, and every page of its CI', () =>
     }
   });
 
+  // Geneva's r7 values: invalid URI structure (RFC 3986 §3.2.2 brackets) and a rel that is no relation type (RFC 8288 §3.3).
+  const GENEVA = [
+    '<https://api.github.com/x[bad]?page=2>; rel=prev',
+    '<https://[invalid]/x?page=2>; rel=prev',
+    '<https://api.github.com/repos/octo/demo/pulls?page=2>; rel="?"',
+  ];
+
+  test('a malformed Link element on the branch’s own PR list is not a complete list: the branch is unknown, no pull comes from it', async () => {
+    for (const link of GENEVA) {
+      const w = world();
+      w.github.set(`/repos/octo/demo/commits/${SHA('1')}/check-runs?per_page=100`, { check_runs: [passing] });
+      w.github.set(`/repos/octo/demo/actions/runs?head_sha=${SHA('1')}&per_page=50`, { workflow_runs: [] });
+      w.github.on('GET', '/repos/octo/demo/pulls', () => ({ status: 200, body: [pr(1, 'b')], headers: { link } }));
+      const [result] = await readBranchPulls(w.client, SCOPE, ['b']);
+      expect({ link, outcome: result?.outcome }).toEqual({ link, outcome: 'unknown' });
+    }
+  });
+
+  test('a malformed Link element on a CI page leaves the word out: a passing first page is never ci=passing', async () => {
+    for (const bad of GENEVA) {
+      for (const link of [bad, `<${PAGE2}>; rel="next", ${bad}`]) {
+        const { w } = linking(link);
+        expect({ link, ci: (await pull(w))?.ci }).toEqual({ link, ci: undefined });
+      }
+    }
+  });
+
   test('follows the next page of the branch’s own PR list spelled with spaces around the relation', async () => {
     const w = world();
     const first = '/repos/octo/demo/pulls';
