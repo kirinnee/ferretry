@@ -45,6 +45,8 @@ export const workWorld = (
     readonly topics?: Readonly<Record<string, TopicFields>>;
     /** The topic question cannot be raised (Asks is down): the message its failure carries. */
     readonly autonomyFails?: string;
+    /** Reading which agenda is the open yes fails (Asks is down). */
+    readonly openFails?: string;
     /** The first withdrawal of an ask is lost (the process ended after the write, before its follow-up). */
     readonly firstWithdrawalLost?: boolean;
     /** The build has topics: a task with none is put on its project's ONE standing approvals topic. */
@@ -90,6 +92,14 @@ export const workWorld = (
     autonomy: async draft => {
       if (options.autonomyFails !== undefined) throw new Error(options.autonomyFails);
       if (!raised.autonomy.some(each => each.topic.id === draft.topic.id)) raised.autonomy.push(draft);
+    },
+    open: async entry => {
+      if (options.openFails !== undefined) throw new Error(options.openFails);
+      const found = /^spec:([A-Za-z0-9]+):v([1-9][0-9]*)$/u.exec(entry);
+      const draft = raised.approvals.find(each => each.task.id === found?.[1] && String(each.version) === found?.[2]);
+      return draft === undefined || raised.withdrawn.includes(entry)
+        ? undefined
+        : `A${String(raised.approvals.indexOf(draft) + 1)}`;
     },
     withdraw: async entry => {
       if (options.firstWithdrawalLost === true && !lost) {

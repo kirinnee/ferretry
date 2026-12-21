@@ -283,7 +283,9 @@ describe('an item of a registry this machine publishes', () => {
       () => ({ item: item(1), open: target() }),
     );
     await click(q('[data-find-download]'));
-    await settle();
+    // The sheet arrives after the export's answer and its own lazy draw: wait for it (bounded), not for one tick, so a busy
+    // test process does not read the page before it lands.
+    for (let tick = 0; tick < 100 && q('[data-registry-sheet="shared-item"]') === null; tick++) await settle();
     expect(exported).toEqual([[fixture.view.registryId, skill?.itemId]]);
     expect(q('[data-registry-sheet="shared-item"]')).not.toBeNull();
     expect(q('[data-find-sentence]')).toBeNull();

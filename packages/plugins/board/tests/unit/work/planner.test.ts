@@ -1,5 +1,13 @@
 import { describe, expect, test } from 'bun:test';
-import { type Task, type WorkBlock, WorkConfigSchema } from '../../../contract/index.ts';
+import {
+  type Task,
+  type WorkBlock,
+  WorkConfigSchema,
+  type WorkIntent,
+  type WorkIntentOutcome,
+} from '../../../contract/index.ts';
+import { configDigestOf } from '../../../daemon/lib/work/intent.ts';
+import { MAX_INTENTS_PER_PASS } from '../../../daemon/lib/work/planner.ts';
 import type { SpentToday } from '../../../daemon/lib/work/to-scheduler.ts';
 import { BoardIndex } from '../../../daemon/lib/board/index.ts';
 import type { PlannerPorts } from '../../../daemon/lib/work/planner.ts';
@@ -1409,7 +1417,7 @@ describe('E6h (r8 3): the lead-wait applies to a genuinely unassigned make or wa
     'a %s task whose stored assignee is not live is ASSIGNED (the holder decision handles the ended helper); an unassigned one waits',
     async kind => {
       const r = rig(
-        [named('F12', { kind, starts: 1 }, { assignee: 'gone' }), named('F14', { kind })],
+        [named('F12', { kind, launches: 1 }, { assignee: 'gone' }), named('F14', { kind })],
         { capacity: { defaultProject: { maxRunning: 4 }, machine: { maxRunning: 4 } } },
         { dispatching: true },
       );
@@ -1436,17 +1444,31 @@ describe('E6h (r9 1): the plan and the mode it reports come from ONE reading of 
   });
 });
 
-describe('E6h (r8 4): work that cannot be started waits and takes no place', () => {
-  test('an urgent task with no lead waits with the start code, and the startable task behind it gets the only place', async () => {
-    const r = rig(
-      [named('F12', { kind: 'find-out', priority: 'urgent' }), named('F14', { kind: 'find-out' })],
-      { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 1 } } },
-      {
-        dispatching: true,
-        startability: async tasks =>
-          new Map(tasks.filter(task => task.id === 'F12').map(task => [task.id, 'it has no topic lead'])),
+describe('E6h-v2: a refusal is a fact the planner reads, not a gate it asks', () => {
+  const ONE = { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 1 } } };
+  /** A task whose latest intent was closed as refused, decided against `config`. */
+  const refused = (
+    id: string,
+    over: Partial<WorkIntent> = {},
+    config: unknown = ONE,
+    outcome: Partial<WorkIntentOutcome> = {},
+  ) =>
+    named(id, {
+      kind: 'find-out',
+      priority: 'urgent',
+      intent: {
+        id: 1,
+        kind: 'start',
+        key: `work:${id}:1`,
+        config: configDigestOf(WorkConfigSchema.parse({ dispatch: 'on', ...(config as object) })),
+        attempt: 0,
+        outcome: { kind: 'refused', code: 'no-lead', why: 'it has no topic lead', after: 99, ...outcome } as never,
+        ...over,
       },
-    );
+    });
+
+  test('an urgent task whose start was refused waits with the start code, and the startable task behind it gets the only place', async () => {
+    const r = rig([refused('F12'), named('F14', { kind: 'find-out' })], ONE, { dispatching: true });
     const report = await r.planner.preview();
     expect(report.plan?.assign).toEqual([{ card: 'F14', to: 'helper' }]);
     expect(report.plan?.stalled).toEqual([
@@ -1454,13 +1476,140 @@ describe('E6h (r8 4): work that cannot be started waits and takes no place', () 
     ]);
   });
 
-  test('a source that cannot answer adds nothing: the plan is made as before', async () => {
-    const r = rig(
-      [named('F1', { kind: 'find-out' })],
-      {},
-      { dispatching: true, startability: async () => Promise.reject(new Error('down')) },
-    );
+  test('the refusal stands until the fact it names changes: the config moved, a person moved the task, or the source says it is cleared', async () => {
+    // a different config than the intent was decided against: the refusal no longer stands
+    const changed = await rig([refused('F12', { config: 'another-config' })], ONE, {
+      dispatching: true,
+    }).planner.preview();
+    expect(changed.plan?.assign).toEqual([{ card: 'F12', to: 'helper' }]);
+    const cleared = await rig([refused('F12')], ONE, {
+      dispatching: true,
+      refusalCleared: async () => true,
+    }).planner.preview();
+    expect(cleared.plan?.assign).toEqual([{ card: 'F12', to: 'helper' }]);
+    const standing = await rig([refused('F12')], ONE, {
+      dispatching: true,
+      refusalCleared: async () => false,
+    }).planner.preview();
+    expect(standing.plan?.assign).toEqual([]);
+  });
+
+  test('a refusal the source cannot answer for still stands, and a runtime refusal (start-refused) is never cleared by a fact', async () => {
+    const down = await rig([refused('F12')], ONE, {
+      dispatching: true,
+      refusalCleared: async () => Promise.reject(new Error('down')),
+    }).planner.preview();
+    expect(down.plan?.assign).toEqual([]);
+    const runtime = await rig([refused('F12', {}, ONE, { code: 'start-refused', why: 'a runtime refused' })], ONE, {
+      dispatching: true,
+      refusalCleared: async () => true,
+    }).planner.preview();
+    expect(runtime.plan?.assign).toEqual([]);
+  });
+});
+
+describe('E6h-v2: the planner COMMITS what it decided, as intents, in its reversible chain', () => {
+  const cap = (running: number) => ({
+    capacity: { defaultProject: { maxRunning: running }, machine: { maxRunning: running } },
+  });
+  const claim = (id: string, files: string[], work: Partial<WorkBlock> = {}, over: Partial<Task> = {}): Task =>
+    named(id, { kind: 'find-out', ...work }, { files, ...over });
+  const intentOf = (r: ReturnType<typeof rig>, id: string) => r.tasks.get(id)?.work?.intent;
+
+  test('a ready task gets ONE start intent (the next id, its key, the config digest), and a second tick adds none while it is open', async () => {
+    const r = rig([claim('F1', ['a'])], cap(4), { dispatching: true });
+    const first = await r.planner.tick();
+    expect(first.intents).toEqual([{ task: 'F1', kind: 'start' }]);
+    expect(intentOf(r, 'F1')).toMatchObject({ id: 1, kind: 'start', key: 'work:F1:1', attempt: 0 });
+    const second = await r.planner.tick();
+    expect(second.intents).toEqual([]);
+    expect(intentOf(r, 'F1')?.id).toBe(1);
+  });
+
+  test('a preview reports the intents a tick would commit and writes none', async () => {
+    const r = rig([claim('F1', ['a'])], cap(4), { dispatching: true });
     const report = await r.planner.preview();
-    expect(report.plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
+    expect(report.intents).toEqual([{ task: 'F1', kind: 'start' }]);
+    expect(intentOf(r, 'F1')).toBeUndefined();
+  });
+
+  test('with dispatch off the planner commits no intent at all', async () => {
+    const r = rig([claim('F1', ['a'])], cap(4));
+    expect((await r.planner.tick()).intents).toEqual([]);
+    expect(intentOf(r, 'F1')).toBeUndefined();
+  });
+
+  test('a pass commits at most MAX_INTENTS_PER_PASS: a bug cannot start a crowd', async () => {
+    const r = rig(
+      Array.from({ length: 12 }, (_, index) => claim(`F${String(index + 1)}`, [`${String(index)}.ts`])),
+      cap(20),
+      { dispatching: true },
+    );
+    const report = await r.planner.tick();
+    expect(report.intents.length).toBeGreaterThan(0);
+    expect(report.intents.length).toBeLessThanOrEqual(MAX_INTENTS_PER_PASS);
+  });
+
+  test('a board read made while dispatch was off, under a config that is on now, plans nothing: it is planned again next tick', async () => {
+    const tasks = [claim('F1', ['a'])];
+    const r = rig(tasks, cap(4), {
+      dispatching: true,
+      board: async () => ({ tasks, index: new BoardIndex(tasks, MACHINE), revision: 0, dispatchMode: 'off' as const }),
+    });
+    const report = await r.planner.preview();
+    expect(report.plan).toBeNull();
+    expect(report.problem).toContain('dispatch changed during the board read');
+  });
+
+  test('a task the planner cannot decide for (its holder’s end is unreadable) is said once and never stops the others', async () => {
+    const r = rig([claim('F1', ['a'], {}, { assignee: 'gone' }), claim('F2', ['b'])], cap(4), {
+      dispatching: true,
+      holderEnd: async () => Promise.reject(new Error('ferrets is down')),
+    });
+    const report = await r.planner.tick();
+    expect(r.warnings.join(' ')).toContain('could not decide what to do for &F1');
+    expect(report.intents).toEqual([{ task: 'F2', kind: 'start' }]);
+  });
+
+  test('a unit’s next step goes to its agent as a continue intent naming that ferret', async () => {
+    const r = rig([claim('F1', ['a'], { stage: 'built' }, { assignee: 'h1' }), claim('F2', ['a'])], cap(8), {
+      dispatching: true,
+      mayContinue: async () => true,
+    });
+    r.set.live.add('h1');
+    const report = await r.planner.tick();
+    expect(report.intents).toEqual([{ task: 'F2', kind: 'continue' }]);
+    expect(intentOf(r, 'F2')).toMatchObject({ kind: 'continue', key: 'work-next:F2:1', ferret: 'h1' });
+  });
+
+  test('the holder rule applies to a unit’s next step too: a step whose last helper finished goes back to its lead, never to the unit’s agent', async () => {
+    const r = rig(
+      [claim('F1', ['a'], { stage: 'built' }, { assignee: 'h1' }), claim('F2', ['a'], {}, { assignee: 'h-done' })],
+      cap(8),
+      { dispatching: true, mayContinue: async () => true, holderEnd: async () => 'completed' as never },
+    );
+    r.set.live.add('h1');
+    const report = await r.planner.tick();
+    expect(report.intents).toEqual([{ task: 'F2', kind: 'hand-back' }]);
+    expect(r.tasks.get('F2')?.work?.stage).toBe('parked');
+    expect(r.tasks.get('F2')?.assignee).toBeNull();
+    expect(intentOf(r, 'F2')).toBeUndefined();
+  });
+
+  test('a spend limit whose figure could not be read commits NO intent: a ferret is never launched on a guess', async () => {
+    const r = rig(
+      [claim('F1', ['a'])],
+      { ...cap(4), capacity: { ...cap(4).capacity, machine: { maxRunning: 4, usdPerDay: 5 } } },
+      {
+        dispatching: true,
+        spent: async () => {
+          throw new Error('usage is down');
+        },
+      },
+    );
+    const report = await r.planner.tick();
+    expect(report.spendUnread).toBe(true);
+    expect(report.intents).toEqual([]);
+    expect(intentOf(r, 'F1')).toBeUndefined();
   });
 });

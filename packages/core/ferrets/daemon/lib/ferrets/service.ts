@@ -672,7 +672,9 @@ class ResumeRefusal extends Error {
   }
 }
 
-export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 'stop'> {
+export class FerretsService
+  implements Omit<FerretsApi, 'start' | 'reserve' | 'reservationOf' | 'reservationsWith' | 'stop'>
+{
   private readonly worktreeFolders = new FerretFolderGuard();
   /** Who hears a pane being let go, and why (a feature subscribes; see `stop-listeners.ts`). */
   readonly stopListeners = new StopListeners();

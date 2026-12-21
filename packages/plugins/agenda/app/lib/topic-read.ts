@@ -25,6 +25,8 @@ const AgendaSummaryReadSchema = z.object({
   action: z.enum(['got-it', 'later', 'choice', 'form']),
   urgency: z.number().int(),
   at: z.string(),
+  /** When it ended; absent while it is open. */
+  closedAt: z.string().optional(),
 });
 export type AgendaSummaryRead = z.infer<typeof AgendaSummaryReadSchema>;
 
@@ -55,6 +57,8 @@ const AgendaOpenReadSchema = z.object({
     title: z.string(),
     premise: z.string(),
     whereWeAre: z.string(),
+    /** The tasks the agenda is about (`F12`); none for an agenda about no task. */
+    links: z.looseObject({ tasks: z.array(z.string()).default([]) }).default({ tasks: [] }),
   }),
   action: AgendaActionSchema,
 });

@@ -21,6 +21,7 @@ const VERIFIER = 'verify-fnd-1';
 /** The authority and the verbs a ferret reaches over HTTP, over the same store the runner reads. */
 const verbs = (r: Rig) =>
   new RoundsService({
+    nowMs: () => Date.now(),
     store: r.rounds,
     authority: new RoundAuthority({
       roleOf: (task, round, ferret) => r.rounds.roleOf(task, round, ferret),

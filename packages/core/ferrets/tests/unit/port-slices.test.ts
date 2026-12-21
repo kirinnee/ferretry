@@ -44,6 +44,7 @@ import type {
   StartCall,
   StartFailure,
   StartRequest,
+  StartReservation,
   StopOnly,
 } from '../../contract/port.ts';
 import type { AgentControl, LimitsFile } from '../../contract/state.ts';
@@ -79,6 +80,8 @@ interface FerretsApiAtBase {
     requestId: string,
     digest: string,
   ): Promise<Result<FerretId, { readonly code: 'digest-mismatch' } | StartFailure>>;
+  reservationOf(requestId: string): Promise<StartReservation | undefined>;
+  reservationsWith(prefix: string): Promise<readonly StartReservation[]>;
   stop(ferret: FerretId, how: 'polite' | 'now', reason?: string, only?: StopOnly): Promise<void>;
   resume(
     ferret: FerretId,
