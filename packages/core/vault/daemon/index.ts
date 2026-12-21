@@ -13,6 +13,8 @@ import {
   MintedExchangeRequestSchema,
   MintsFile,
   CredentialPlacementSchema,
+  EVERY_TERMINAL_READER,
+  EveryTerminalFile,
   type OutboundHttpRequest,
   OutboundHttpRequestSchema,
   RedactionSources,
@@ -44,7 +46,8 @@ import { InputRequestError } from './lib/inputs/errors.ts';
 import { secretRouteHandlers } from './lib/runtime/mounts/secrets.ts';
 import { OutboundProviderAuthorizer } from './lib/secrets/authorizer.ts';
 import { echoMask, maskReplyHeaders, maskText, sanitizeBody } from '../contract/echo-mask.ts';
-import { type LimitRefusals, refuseHost, refuseUnnamedHost } from './lib/secrets/limits.ts';
+import { EveryTerminalMarks } from './lib/secrets/every-terminal.ts';
+import { hasAnyLimit, type LimitRefusals, refuseHost, refuseUnnamedHost } from './lib/secrets/limits.ts';
 import { MintLedger } from './lib/secrets/mint-ledger.ts';
 import { sameText } from './lib/secrets/same-text.ts';
 import {
@@ -181,6 +184,45 @@ export default implementDaemon(manifest, {
         if (!done.ok) throw new Error('the mint ledger could not be written');
       },
     });
+    // The names the owner marked "In every terminal": their own file, read afresh at every use (never a value).
+    const everyTerminal = new EveryTerminalMarks(
+      {
+        read: async () => {
+          const read = await kernel.state.read(EveryTerminalFile);
+          if (!read.ok) throw new Error('the every-terminal marks could not be read');
+          return read.value;
+        },
+        update: async change => {
+          const done = await kernel.state.update(EveryTerminalFile, current =>
+            change(current ?? { format: 1, names: [] }),
+          );
+          if (!done.ok) throw new Error('the every-terminal marks could not be written');
+        },
+        // A damaged file is removed (which clears the damage note) and a fresh empty document written in its place.
+        reset: async () => {
+          await kernel.state.remove(EveryTerminalFile);
+          await kernel.state.write(EveryTerminalFile, { format: 1, names: [] });
+        },
+      },
+      async name => await vault.openEntry(name),
+      // A terminal is an unrestricted shell: a secret with ANY limit (or limits that cannot be read) is never given to one.
+      name => hasAnyLimit(limits, name),
+      // Said once per name, by name, never a value: the open still goes ahead without it (docs/secrets.md › In every terminal).
+      // ONE bounded record PER name (a secret name is at most 64 characters, so a batch never overflows a field and each
+      // pause is its own row in the journal, never folded into another's).
+      names => {
+        for (const name of names)
+          void ctx.needs.gate
+            .audit({
+              event: auditKind('secrets.used'),
+              actor: { kind: 'host' },
+              subject: name,
+              outcome: 'refused',
+              detail: { action: 'every-terminal-paused', name, why: 'has limits' },
+            })
+            .catch(() => undefined);
+      },
+    );
     const authorizer = new OutboundProviderAuthorizer(
       vault,
       new KernelOutboundTransport(kernel.fetch, kernel.clock),
@@ -295,6 +337,8 @@ export default implementDaemon(manifest, {
         return written.kind;
       },
       remove: async name => {
+        // A removed secret takes its "In every terminal" mark with it (first: a failed removal then only tightens).
+        await everyTerminal.forget(name);
         const removed = await directory.remove(name);
         if (removed) changed();
         return removed;
@@ -367,6 +411,35 @@ export default implementDaemon(manifest, {
         holdScrollback: (ferret, value, marker) => values.holdScrollback(ferret, value, marker),
         scrollbackFull: (ferret, marker) => values.scrollbackFull(ferret, marker),
       },
+    };
+
+    /**
+     * "In every terminal": the marked secrets as one open's environment, for Terminals alone. The security log gets one
+     * record per open that carried any (the NAMES, never a value); a refusal is logged too, naming the secret that
+     * could not be had. A log that cannot be written never decides the open.
+     */
+    const everyTerminalEnvironment: NonNullable<VaultApi['everyTerminalEnvironment']> = async () => {
+      // The FINAL check comes first and nothing is awaited after it: the record below says what was actually delivered, so a
+      // name the check withheld gets only its pause record (said by the check itself) and never a `succeeded` one.
+      const outcome = everyTerminal.settle(await everyTerminal.environment());
+      const names = outcome.ok
+        ? Object.keys(outcome.value)
+        : outcome.error.kind === 'missing'
+          ? [outcome.error.name]
+          : [];
+      // One bounded record per name given (a refusal with no name is one record of its own). Written without being awaited,
+      // so a slow or failing log neither decides the open nor lets a limit saved meanwhile outlast the final check.
+      for (const name of outcome.ok ? names : names.length > 0 ? names : [undefined])
+        void ctx.needs.gate
+          .audit({
+            event: auditKind('secrets.used'),
+            actor: { kind: 'host' },
+            subject: name ?? 'every-terminal',
+            outcome: outcome.ok ? 'succeeded' : 'refused',
+            detail: { action: 'every-terminal', ...(name === undefined ? {} : { name }) },
+          })
+          .catch(() => undefined);
+      return outcome;
     };
 
     /** The names a runtime's profile references, from Runtimes (the hook's one provider); none when it is off or fails. */
@@ -511,6 +584,8 @@ export default implementDaemon(manifest, {
         ...(needer.id === SECURE_COPY_OWNER ? { captureCommand, maskCopy } : {}),
         // Browsers alone reports a takeover: the report ends waiting pastes, so no other plugin may make one.
         ...(needer.id === 'browsers' ? { pageTakenOver, pageNoticed } : {}),
+        // Terminals alone opens terminals and jobs, so it alone is handed the marked secrets' environment.
+        ...(needer.id === EVERY_TERMINAL_READER ? { everyTerminalEnvironment } : {}),
         ...(needer.id === PHONE_APPROVAL_LOOKER
           ? { pushNumber, observeTerminal, terminalLook, tainted, inputOpen }
           : {}),
@@ -642,7 +717,16 @@ export default implementDaemon(manifest, {
 
     return {
       routes: {
-        ...secretRouteHandlers({ directory, references: recipes, uses, imports, exports, limits, changed }),
+        ...secretRouteHandlers({
+          directory,
+          references: recipes,
+          uses,
+          imports,
+          exports,
+          everyTerminal,
+          limits,
+          changed,
+        }),
         ...inputs.routes,
       },
       tools: { ...inputs.tools },
