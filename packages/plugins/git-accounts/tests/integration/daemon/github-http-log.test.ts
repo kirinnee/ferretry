@@ -58,17 +58,18 @@ const loopback: FetchPort = {
   },
 };
 const http = new FetchGithubHttp(loopback);
+/** What `api.github.com` itself answered, as the reader reported it (emptied by `world`). */
+const reported: number[] = [];
 const world = (next: Record<string, () => Response | Promise<Response>>) => {
   seen = [];
   answers = next;
   unreachable = [];
   replaced = {};
+  reported.length = 0;
 };
 const redirect = (location: string, status = 302) => new Response(null, { status, headers: { location } });
 const blob = (body: BodyInit | null, status = 200) =>
   world({ [API]: () => redirect(BLOB), [BLOB_HOST]: () => new Response(body, { status }) });
-/** What `api.github.com` itself answered, as the reader reported it. */
-const reported: number[] = [];
 const ask = (maxBytes = 1024 * 1024) =>
   http.logText({ url: LOGS, bearer: TOKEN, maxBytes, onApiStatus: status => reported.push(status) });
 const refusal = async (pending: Promise<unknown>): Promise<ApiError> => {
