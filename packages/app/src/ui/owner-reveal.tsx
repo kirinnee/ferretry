@@ -74,8 +74,14 @@ export function OwnerReveal({ title, reveal }: { readonly title: string; readonl
   };
   return (
     <>
-      <Button type="button" className="min-h-[44px]" onClick={() => setOpen(true)}>
-        Reveal {title}
+      <Button
+        type="button"
+        className="min-h-[44px] max-w-full min-w-0"
+        aria-label={`Reveal ${title}`}
+        title={`Reveal ${title}`}
+        onClick={() => setOpen(true)}
+      >
+        <span className="min-w-0 truncate">Reveal {title}</span>
       </Button>
       <Dialog open={open} onClose={clear} title={title} closeLabel="Hide" width="30rem">
         <div className="flex min-w-0 flex-col gap-3" data-owner-reveal="">
