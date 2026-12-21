@@ -28,6 +28,9 @@ import { parseWardenEscalationSourceRef } from './lib/escalation.ts';
 import type { AutoMoveSessionMemory } from './lib/auto-move.ts';
 import { type MoveProposal, type MoveProposalWords, proposalKey, proposalOfKey } from './lib/move-proposal.ts';
 
+/** The reason the Warden closes a notice with: one that closed any other way was the owner's own decision. */
+const WARDEN_CLOSE_REASON = 'source-gone';
+
 /** The plugin id Asks records as the raiser of Conversation's prompt asks. */
 const CONVERSATION_RAISER = 'conversation';
 
@@ -139,7 +142,7 @@ export class AsksWardenAgenda implements WardenAgendaPort {
 
   private async close(rows: readonly AskRow[]): Promise<void> {
     for (const ask of rows)
-      await this.asks.close(ask.id, { reason: 'source-gone' }, { requestId: requestIdOf('close', ask.id) });
+      await this.asks.close(ask.id, { reason: WARDEN_CLOSE_REASON }, { requestId: requestIdOf('close', ask.id) });
   }
 
   /** A notice buzzes the phone exactly when it says `ping`: Asks reads the buzz off the urgency, Access buzzes once per ask. */
@@ -420,6 +423,21 @@ export class AsksWardenAgenda implements WardenAgendaPort {
       if (full.state === 'open' && harnessPromptStampOfKey(full.raiseKey) === stamp) return true;
     }
     return false;
+  }
+
+  /**
+   * What the latest notice under `sourceRef` on a ferret's board is: `open`; `dismissed` (closed by anyone but the Warden: the owner's
+   * own decision); or `none` (never raised, or closed by the Warden itself, whose close reason is `source-gone`). THROWS when unreadable.
+   */
+  async noticeStanding(sessionId: string, sourceRef: string): Promise<'open' | 'dismissed' | 'none'> {
+    const {
+      rows: [latest],
+    } = await this.asks.find({ key: this.entries.entryOf(sourceRef, sessionId), state: [...ASK_STATES], limit: 1 });
+    if (latest === undefined) return 'none';
+    if (latest.state === 'open') return 'open';
+    const full = await this.asks.show(latest.id);
+    if (full === undefined) throw new Error('a notice could not be read back');
+    return full.closeReason === WARDEN_CLOSE_REASON ? 'none' : 'dismissed';
   }
 
   /** Closes the notice standing under `sourceRef` on a ferret's board (none standing is fine). Unlike {@link resolveSource} it THROWS when it cannot. */

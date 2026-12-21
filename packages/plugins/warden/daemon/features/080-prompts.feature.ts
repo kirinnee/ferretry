@@ -1,7 +1,7 @@
 import { milliseconds } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { episodeFingerprint, StateMachineMembers } from '../adapters/index.ts';
-import { agendaDialogNotices, conversationAsked } from '../dialogs.ts';
+import { agendaDialogNotices, dialogWait } from '../dialogs.ts';
 import { watchableDialogs } from '../login-ended-dialog.ts';
 import { ferretCommandPrompt } from '../command-prompt.ts';
 import { dialogRuleSource, ferretClearPane } from '../dialog-clear.ts';

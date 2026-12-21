@@ -4,6 +4,7 @@ import {
   type DialogInventory,
   type DialogNotice,
   type DialogNoticePort,
+  dialogNoticeRef,
   isTeachable,
   isTerminalStatus,
   permissionAsDialog,
@@ -11,6 +12,7 @@ import {
   type WardenFleetSession,
   WatchedDialogSchema,
   WARDEN_LABEL,
+  type WaitRead,
   type WatchedDialog,
 } from './lib/index.ts';
 
@@ -81,17 +83,16 @@ export function agendaDialogNotices(agenda: Pick<AsksWardenAgenda, 'noticeOutcom
 }
 
 /**
- * Whether Conversation's ask for THIS dialog's wait is open, read off Asks (the card Conversation draws for a `permission` prompt is
- * `permission`; every other screen is a `dialog`). `true`/`false` are definite; it THROWS when Asks cannot be read, which the watch
- * takes as "unknown", never as "no ask".
+ * What one dialog's wait reads as over Asks: Conversation's ask for THIS dialog is open (`asked`; the card Conversation draws for a
+ * `permission` prompt is `permission`, every other screen is a `dialog`), else the state of the Warden's own notice for it. It THROWS
+ * when Asks cannot be read, which the watch takes as "unknown", never as an answer.
  */
-export function conversationAsked(
-  agenda: Pick<AsksWardenAgenda, 'conversationAskOpen'>,
-): (watched: WatchedDialog) => Promise<boolean> {
-  return async watched =>
-    await agenda.conversationAskOpen(
-      watched.sessionId,
-      watched.dialog.kind === 'permission' ? 'permission' : 'dialog',
-      watched.dialog.id,
-    );
+export function dialogWait(
+  agenda: Pick<AsksWardenAgenda, 'conversationAskOpen' | 'noticeStanding'>,
+): (watched: WatchedDialog) => Promise<WaitRead> {
+  return async watched => {
+    const kind = watched.dialog.kind === 'permission' ? 'permission' : 'dialog';
+    if (await agenda.conversationAskOpen(watched.sessionId, kind, watched.dialog.id)) return 'asked';
+    return await agenda.noticeStanding(watched.sessionId, dialogNoticeRef(watched.dialog.id));
+  };
 }

@@ -11,13 +11,13 @@
  *
  * ═══ WHAT IT DOES ═══
  *
- * ONE notice per ferret per dialog EPISODE, never one per sweep, and never beside Conversation's: a wait has ONE raiser. While
- * Conversation's own ask for THIS dialog is open (the `asked` port: tied to the dialog, not to the ferret) the owner already has
- * that item, so this raises none and closes one it raised before the ask appeared. Only a DEFINITE read changes the decision: one
- * look that cannot read the ask changes nothing (a notice stays, a deferral stays), but a deferral whose ask stays unreadable for
- * {@link UNREADABLE_LOOKS} looks in a row raises the notice, and with nothing decided yet the notice is raised at once, so a wait is
- * never silent. A notice that cannot be closed is kept in memory and closed again on the next look; while an ask stands its
- * ref is closed on every look whatever the memory says, so a daemon that stopped between a raise and the memory write heals.
+ * ONE notice per ferret per dialog EPISODE, never one per sweep, and never beside Conversation's: a wait has ONE raiser. Every look that
+ * can read the truth CONVERGES on it, whatever the memory says: Conversation's own ask for THIS dialog is open (`asked`) -> the
+ * Warden's ref is closed, by ref; it is not (`none`) and the dialog is still on screen -> the Warden's ref is raised, by ref, unless the
+ * owner themselves closed it in this episode (`dismissed`). So a daemon that stopped between any two steps, or lost a memory write, is
+ * put right by the next healthy look. The memory only COUNTS looks that could not read the truth: one changes nothing, and the
+ * {@link UNREADABLE_LOOKS}th in a row raises the notice (never silent beats a duplicate; the next healthy look closes it again). A
+ * notice that cannot be closed keeps its episode in memory and is closed again on the next look.
  *
  * - An episode is one dialog (its id digests everything a person decides on, never where the cursor is) standing on
  *   one ferret. The same dialog on the same ferret on the next look is the same episode: nothing is raised again,
@@ -175,12 +175,16 @@ const dialogsToTell = (dialogs: readonly WatchedDialog[]): readonly WatchedDialo
 
 /** The third memory field of an episode that stands without a notice. */
 const NO_CARD = 'no-card';
-/** The third memory field of an episode whose notice was NOT raised because Conversation's ask for the dialog stood. */
-const ASKED = 'asked';
-/** How many looks in a row may fail to read the ask of a deferred dialog before the Warden raises its own notice (one never does). */
+/** How many looks in a row may fail to read the truth about a dialog's wait before the Warden raises its own notice (one never does). */
 export const UNREADABLE_LOOKS = 2;
-/** Whether an episode's entry stands for a raised notice (a held prompt and a deferred one have none). */
-const hasCard = (entry: readonly string[]): boolean => entry[2] !== NO_CARD && entry[2] !== ASKED;
+/** Whether an episode's entry stands for a raised notice (a held prompt has none). */
+const hasCard = (entry: readonly string[]): boolean => entry[2] !== NO_CARD;
+
+/**
+ * What one look READ of a dialog's wait: Conversation's ask for this dialog is open (`asked`); else the Warden's own notice for it is
+ * open (`open`), was closed by the owner (`dismissed`), or is not there (`none`: never raised, or closed by the Warden itself).
+ */
+export type WaitRead = 'asked' | 'open' | 'dismissed' | 'none';
 
 /** The sixth: the ferret's lead report for this standing prompt was QUEUED in the lead-only outbox (which then retries its delivery). */
 const LEAD_TOLD = 'lead-told';
@@ -224,13 +228,10 @@ export function planDialogNotices(input: {
   readonly memory: DialogEpisodes;
   /** Mints the token of a new held episode. Absent: a fixed one (a plan that never tells a lead needs none). */
   readonly mint?: () => string;
-  /**
-   * What the look read of Conversation's ask for each ferret's standing dialog: `true` it is open (no notice is raised, one standing is
-   * closed), `false` it is definitely not. A ferret that is absent was not read, or the read failed: that changes nothing.
-   */
-  readonly asks?: ReadonlyMap<string, boolean>;
+  /** What the look read of each ferret's standing dialog. A ferret that is absent could not be read (or has no card to read for). */
+  readonly waits?: ReadonlyMap<string, WaitRead>;
 }): DialogPlan {
-  const asks = input.asks ?? new Map<string, boolean>();
+  const waits = input.waits ?? new Map<string, WaitRead>();
   const standing = new Map(dialogsToTell(input.dialogs).map(each => [each.sessionId, each]));
   const raise: WatchedDialog[] = [];
   const held: WatchedDialog[] = [];
@@ -238,27 +239,28 @@ export function planDialogNotices(input: {
   const clear: { sessionId: string; dialogId: string }[] = [];
   const resolve: { sessionId: string; dialogId: string }[] = [];
   const next: Record<string, readonly string[]> = {};
+  /** The one decision for a card-worthy dialog, from what was read of its wait (`entry`: this dialog's episode, when one is remembered). */
+  const converge = (watched: WatchedDialog, entry: readonly string[] | undefined): void => {
+    const { sessionId, dialog } = watched;
+    const read = waits.get(sessionId);
+    if (read === 'asked') {
+      resolve.push({ sessionId, dialogId: dialog.id });
+      next[sessionId] = [dialog.id, '0'];
+    } else if (read === 'open' || (read === 'dismissed' && entry !== undefined)) next[sessionId] = [dialog.id, '0'];
+    else if (read === undefined) {
+      // Nothing was read: one look changes nothing, the second in a row (or a first with nothing remembered) never leaves the wait silent.
+      const unreadable = entry === undefined ? UNREADABLE_LOOKS : Number(entry[2] ?? '0') + 1;
+      if (unreadable >= UNREADABLE_LOOKS) raise.push(watched);
+      else next[sessionId] = [dialog.id, '0', String(unreadable)];
+    } else raise.push(watched); // 'none', or the owner closed an earlier episode's notice: this one has none
+  };
   for (const [sessionId, entry] of Object.entries(input.memory)) {
     const told = entry[0];
     if (told === undefined) continue;
     const now = standing.get(sessionId);
     if (now?.dialog.id === told) {
-      if (entry[2] !== NO_CARD) {
-        const read = asks.get(sessionId);
-        const deferred = entry[2] === ASKED;
-        if (read === true) {
-          // Conversation raises for this wait: no notice of ours, and the ref is closed whatever it was (a retry, a heal).
-          resolve.push({ sessionId, dialogId: told });
-          next[sessionId] = [told, '0', ASKED];
-        } else if (read === false && deferred)
-          raise.push(now); // the ask is gone and nothing of ours stands: the wait is ours again
-        else if (deferred) {
-          // An unreadable ask: one look changes nothing; the second in a row means nobody is known to be asking, so the wait is ours.
-          const unreadable = Number(entry[3] ?? '0') + 1;
-          if (unreadable >= UNREADABLE_LOOKS) raise.push(now);
-          else next[sessionId] = [told, '0', ASKED, String(unreadable)];
-        } else next[sessionId] = [told, '0']; // a notice that stands stays while its ask cannot be read
-      } else if (now.requestId !== undefined && entry[6] !== undefined && now.requestId !== entry[6]) {
+      if (entry[2] !== NO_CARD) converge(now, entry);
+      else if (now.requestId !== undefined && entry[6] !== undefined && now.requestId !== entry[6]) {
         // The same words, but ANOTHER request: the old prompt was replaced between looks. A new episode, not told of yet.
         held.push(now);
         next[sessionId] = heldEntry(told, '0', 1, input.mint?.() ?? `${told}:${now.requestId}`, false, now.requestId);
@@ -281,9 +283,7 @@ export function planDialogNotices(input: {
       next[sessionId] =
         entry[2] === NO_CARD
           ? heldEntry(told, String(misses), Number(entry[3] ?? '1'), entry[4] ?? told, entry[5] === LEAD_TOLD, entry[6])
-          : entry[2] === ASKED
-            ? [told, String(misses), ASKED]
-            : [told, String(misses)];
+          : [told, String(misses)];
     else if (hasCard(entry)) clear.push({ sessionId, dialogId: told });
   }
   for (const [sessionId, watched] of standing) {
@@ -299,10 +299,7 @@ export function planDialogNotices(input: {
         false,
         watched.requestId,
       );
-    } else if (asks.get(sessionId) === true) {
-      resolve.push({ sessionId, dialogId: watched.dialog.id });
-      next[sessionId] = [watched.dialog.id, '0', ASKED];
-    } else raise.push(watched);
+    } else converge(watched, undefined);
   }
   return { raise, held, persistent, resolve, clear, next };
 }
@@ -343,10 +340,10 @@ export interface DialogWatchPorts {
    */
   readonly lead?: (watched: WatchedDialog, episode: string) => Promise<boolean>;
   /**
-   * Whether Conversation's ask for THIS dialog is open (the plan's `asks`): `false` is a definite no. THROWS when Asks cannot
-   * be read. Absent: no ask is known, and every dialog gets its notice.
+   * Reads the truth about one dialog's wait ({@link WaitRead}) from Asks. THROWS when it cannot be read. Absent: the memory is
+   * taken for the truth (a dialog it holds an episode for has its notice open; any other has none).
    */
-  readonly asked?: (watched: WatchedDialog) => Promise<boolean>;
+  readonly wait?: (watched: WatchedDialog) => Promise<WaitRead>;
   /** Mints the token of a new held episode (the clock's instant). Absent: the dialog id stands in. */
   readonly episode?: () => string;
   record(type: string, data: Readonly<Record<string, string>>): void;
@@ -358,22 +355,29 @@ export class WardenDialogWatch {
 
   constructor(private readonly ports: DialogWatchPorts) {}
 
-  /** Whether Conversation's ask for each card-worthy dialog is open: a ferret whose ask could not be read is left out (unknown). */
-  private async readAsks(enabled: boolean, dialogs: readonly WatchedDialog[]): Promise<ReadonlyMap<string, boolean>> {
-    const asks = new Map<string, boolean>();
-    const read = this.ports.asked;
-    if (!enabled || read === undefined) return asks;
+  /** What each card-worthy dialog's wait reads as: a ferret whose wait could not be read is left out (unknown). */
+  private async readWaits(
+    enabled: boolean,
+    dialogs: readonly WatchedDialog[],
+    memory: DialogEpisodes,
+  ): Promise<ReadonlyMap<string, WaitRead>> {
+    const waits = new Map<string, WaitRead>();
+    if (!enabled) return waits;
+    const read =
+      this.ports.wait ??
+      (async (each: WatchedDialog): Promise<WaitRead> =>
+        memory[each.sessionId]?.[0] === each.dialog.id ? 'open' : 'none');
     for (const watched of dialogsToTell(dialogs).filter(each => !isPromptWithoutCard(each))) {
       try {
-        asks.set(watched.sessionId, await read(watched));
+        waits.set(watched.sessionId, await read(watched));
       } catch (error) {
-        this.ports.record('fleet.warden_dialog_ask_unreadable', {
+        this.ports.record('fleet.warden_dialog_wait_unreadable', {
           sessionId: watched.sessionId,
           reason: String(error).slice(0, 200),
         });
       }
     }
-    return asks;
+    return waits;
   }
 
   /** `enabled` false (the Warden is off): nothing is raised, and what stands is closed. */
@@ -407,11 +411,11 @@ export class WardenDialogWatch {
           this.ports.record('fleet.warden_command_prompt_unavailable', { reason: String(error).slice(0, 200) });
         }
       }
-      const asks = await this.readAsks(enabled, dialogs);
+      const waits = await this.readWaits(enabled, dialogs, memory);
       const plan = planDialogNotices({
         dialogs,
         memory,
-        asks,
+        waits,
         ...(this.ports.episode === undefined ? {} : { mint: this.ports.episode }),
       });
       const next: Record<string, readonly string[]> = { ...plan.next };
@@ -428,8 +432,7 @@ export class WardenDialogWatch {
       };
       for (const { sessionId, dialogId } of plan.clear) await close(sessionId, dialogId, true);
       for (const { sessionId, dialogId } of plan.resolve) {
-        const was = memory[sessionId];
-        await close(sessionId, dialogId, was !== undefined && was[0] === dialogId && hasCard(was));
+        await close(sessionId, dialogId, false);
       }
       for (const sessionId of stuck) {
         const was = memory[sessionId];
