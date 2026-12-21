@@ -286,7 +286,7 @@ describe('FerretSettingsService.change', () => {
     rig.busy = true;
     await service.change(SELF, 'f1', { model: 'haiku' }, 'r1');
     rig.busy = false;
-    service.dropped(SELF);
+    await service.dropped(SELF);
     await service.turnEnded(SELF);
     expect(rig.controlled).toEqual([]);
   });
@@ -931,5 +931,85 @@ describe('FerretSettingsService: review round 4 (who hears, who joins, who recor
     expect(rows).toHaveLength(1);
     expect(rows[0]?.data.change).toEqual({ effort: 'low' });
     expect(String(rows[0]?.data.reason)).toContain('ferret stopped');
+  });
+});
+
+describe('FerretSettingsService: review round 5 (one id, one change)', () => {
+  let rig: Rig;
+  let service: FerretSettingsService;
+  beforeEach(() => {
+    rig = new Rig();
+    rig.combine = false;
+    service = new FerretSettingsService(rig.ports());
+  });
+
+  it('a request id reused for a different change while its drive runs is refused at once, and the original is untouched', async () => {
+    const ports = rig.ports();
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let drives = 0;
+    service = new FerretSettingsService({
+      ...ports,
+      control: async (...args) => {
+        drives += 1;
+        await gate;
+        await ports.control(...args);
+      },
+    });
+    const first = service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    await until(() => drives > 0);
+    // The other change is refused while the first drive is still typing — it is not left to share the first outcome.
+    const other = await settles(service.change(SELF, 'f1', { effort: 'high' }, 'r1'));
+    expect(other.status).toBe('rejected');
+    expect(messageOf(other)).toBe('request id r1 is already in use for a different change');
+    release();
+    const original = await settles(first);
+    expect(original.status).toBe('fulfilled');
+    if (original.status === 'fulfilled') {
+      expect(original.value.outcome).toBe('applied');
+      expect(original.value.change).toEqual({ effort: 'low' });
+    }
+    expect(drives).toBe(1);
+    expect(rig.controlled.map(c => c.request)).toEqual([{ action: 'effort', effort: 'low' }]);
+  });
+
+  it('a request id reused for a different change while its control is queued is refused, and the queue keeps the first', async () => {
+    rig.busy = true;
+    const first = await service.change(SELF, 'f1', { effort: 'low' }, 'r1');
+    expect(first.outcome).toBe('queued');
+    const other = await settles(service.change(SELF, 'f1', { effort: 'high' }, 'r1'));
+    expect(other.status).toBe('rejected');
+    expect(messageOf(other)).toBe('request id r1 is already in use for a different change');
+    rig.busy = false;
+    await service.turnEnded(SELF);
+    expect(rig.controlled.map(c => c.request)).toEqual([{ action: 'effort', effort: 'low' }]);
+  });
+
+  it('the same id and the same change from two callers still share one outcome', async () => {
+    const results = await Promise.all([
+      settles(service.change(SELF, 'f1', { effort: 'low' }, 'r1')),
+      settles(service.change(SELF, 'f1', { effort: 'low' }, 'r1')),
+    ]);
+    expect(results.map(result => result.status)).toEqual(['fulfilled', 'fulfilled']);
+    expect(rig.controlled).toHaveLength(1);
+  });
+
+  it('a control a fold discards leaves its history row even when a retry of it is the one waiting', async () => {
+    rig.busy = true;
+    expect((await service.change(SELF, 'f1', { effort: 'low' }, 'rA')).outcome).toBe('queued');
+    // The retry of rA is being driven (the pane answers busy) when a later ask for another effort arrives and replaces it.
+    rig.onBusy = async () => {
+      rig.onBusy = undefined;
+      await service.change(undefined, 'f1', { effort: 'high' }, 'rB');
+    };
+    const retry = await settles(service.change(SELF, 'f1', { effort: 'low' }, 'rA'));
+    expect(retry.status).toBe('rejected');
+    const rows = rig.rows().filter(row => row.event === 'control.settings_discarded');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.data.change).toEqual({ effort: 'low' });
+    expect(rows[0]?.data.by).toBe('f1');
+    expect(String(rows[0]?.data.reason)).toContain('replaced by a later request');
   });
 });
