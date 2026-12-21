@@ -537,6 +537,101 @@ describe('what counts as the screen moving', () => {
     should(track).have.property('meaningfulPaneKey');
     should(actual.verdict).equal('nudge');
   });
+
+  /** One look every 30 s from NOW: `text` is a screen (work text, composer clock) or `hash` a digest only. */
+  type Look = { readonly text: string; readonly hash: string } | { readonly hash: string };
+  const fold = (looks: readonly Look[]): { track: LivenessTrack; nowMs: number } => {
+    let track: LivenessTrack | undefined;
+    looks.forEach((look, index) => {
+      track = foldLivenessSample(
+        track,
+        'text' in look
+          ? { pane: claudeScreen(look.text, '', `${String(index)}s`), paneHash: look.hash }
+          : { paneHash: look.hash },
+        1,
+        NOW + index * 30_000,
+      );
+    });
+    return { track: track as LivenessTrack, nowMs: NOW + (looks.length - 1) * 30_000 };
+  };
+
+  it('should not nudge on the first text frame after hash-only looks while the digest keeps changing', () => {
+    // Arrange: 11 minutes of hash-only looks with a new digest each time, then the first text frame, still a new digest
+    const looks: Look[] = Array.from({ length: 22 }, (_, index) => ({ hash: `h${String(index)}` }));
+    looks.push({ text: 'work', hash: 'h22' });
+    const { track, nowMs } = fold(looks);
+
+    // Act
+    const actual = reflexAssess(track, nowMs, SETTINGS, true);
+
+    // Assert: a baseline frame has nothing to compare with, so the fresh digest still counts
+    should(track.meaningfulCompared).be.undefined();
+    should(actual).match({ verdict: 'alive', quietSeconds: 0 });
+  });
+
+  it('should keep judging the digest across a text frame, a missed capture, and a new baseline', () => {
+    // Arrange: text, text (compared), a hash-only look that drops the key, then a text frame that is a baseline again
+    const { track, nowMs } = fold([
+      { text: 'a', hash: 'h0' },
+      { text: 'a', hash: 'h1' },
+      { hash: 'h2' },
+      { text: 'a', hash: 'h3' },
+    ]);
+
+    // Act
+    const actual = reflexAssess(track, nowMs, SETTINGS, true);
+
+    // Assert
+    should(track.meaningfulCompared).be.undefined();
+    should(actual).match({ verdict: 'alive', quietSeconds: 0 });
+  });
+
+  it('should compare again from the second text frame after a missed capture', () => {
+    // Arrange: a hash-only look, then ten minutes of text frames whose work text never moves while the composer repaints
+    const looks: Look[] = [{ hash: 'h0' }];
+    for (let tick = 1; tick <= 20; tick += 1) looks.push({ text: 'same', hash: `h${String(tick)}` });
+    const { track, nowMs } = fold(looks);
+
+    // Act
+    const actual = reflexAssess(track, nowMs, SETTINGS, true);
+
+    // Assert: two comparable frames exist, so the repaint is not a life sign
+    should(track.meaningfulCompared).equal(true);
+    should(actual.verdict).equal('nudge');
+  });
+
+  it('should nudge on time once two consecutive text frames show only a composer repaint', () => {
+    // Arrange: text, text — the proof scenario; the quiet clock runs from the track's start
+    const looks: Look[] = [];
+    for (let tick = 0; tick <= 10; tick += 1) looks.push({ text: 'same', hash: `h${String(tick)}` });
+    const { track, nowMs } = fold(looks);
+
+    // Act
+    const actual = reflexAssess(track, nowMs, SETTINGS, true);
+
+    // Assert
+    should(track.meaningfulCompared).equal(true);
+    should(actual).match({ verdict: 'nudge', quietSeconds: 300 });
+  });
+
+  it('should stay alive while compared text frames keep showing new work', () => {
+    // Arrange
+    const looks: Look[] = [];
+    for (let tick = 0; tick <= 20; tick += 1) looks.push({ text: `line ${String(tick)}`, hash: `h${String(tick)}` });
+    const { track, nowMs } = fold(looks);
+
+    // Act / Assert
+    should(reflexAssess(track, nowMs, SETTINGS, true)).match({ verdict: 'alive', quietSeconds: 0 });
+  });
+
+  it('should clear the comparison when a look carries no screen text', () => {
+    // Arrange: two text frames, then a hash-only look
+    const { track } = fold([{ text: 'a', hash: 'h0' }, { text: 'a', hash: 'h1' }, { hash: 'h2' }]);
+
+    // Act / Assert
+    should(track).not.have.property('meaningfulPaneKey');
+    should(track).not.have.property('meaningfulCompared');
+  });
 });
 
 describe('one command after another', () => {

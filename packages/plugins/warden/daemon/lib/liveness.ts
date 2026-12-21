@@ -149,6 +149,12 @@ export interface LivenessTrack {
   readonly paneHash?: string;
   /** {@link textFingerprint} of {@link meaningfulPaneText}: moves only when the work on screen does. */
   readonly meaningfulPaneKey?: string;
+  /**
+   * Set when the newest look carried screen text AND the look before it did too, so {@link meaningfulPaneKey} was compared with an
+   * earlier key. Cleared with the key. A first text frame (after hash-only looks, or a missed capture) is only a baseline: until a
+   * second consecutive text frame, the reflex keeps judging the raw digest.
+   */
+  readonly meaningfulCompared?: true;
   readonly transcriptHash?: string;
   /** When the model last wrote anything, as the transcript dated it: the answer an interrupt waits for. */
   readonly modelAt?: string;
@@ -265,6 +271,7 @@ export function foldLivenessSample(
   const {
     realChild: _realChild,
     meaningfulPaneKey: _staleKey,
+    meaningfulCompared: _staleCompared,
     ...next
   } = observed && !leftoverNow ? withoutLeftover : base;
   return {
@@ -273,6 +280,9 @@ export function foldLivenessSample(
     ...(realChildNow === undefined ? {} : { realChild: realChildNow }),
     ...(sample.paneHash === undefined ? {} : { paneHash: sample.paneHash }),
     ...(meaningfulPaneKey === undefined ? {} : { meaningfulPaneKey }),
+    ...(meaningfulPaneKey !== undefined && base.meaningfulPaneKey !== undefined
+      ? { meaningfulCompared: true as const }
+      : {}),
     ...(sample.transcriptHash === undefined ? {} : { transcriptHash: sample.transcriptHash }),
     ...(sample.model?.at === undefined ? {} : { modelAt: sample.model.at }),
     ...(counters === undefined ? {} : { counters }),
@@ -324,8 +334,9 @@ export function reflexAssess(
     subprocessRunning ? 0 : Number.POSITIVE_INFINITY,
   );
   // The screen counts as moving only when the WORK on it moved (`lastMeaningfulPaneAt`): a retry or a nudge repainting the
-  // composer or the status line is no life sign. A look with no screen text falls back to the raw digest.
-  const paneAge = track.meaningfulPaneKey === undefined ? ages.paneChange : ages.meaningfulPane;
+  // composer or the status line is no life sign. A look with no screen text, or a text frame that only set a baseline (no earlier
+  // text frame to compare with), falls back to the raw digest.
+  const paneAge = track.meaningfulCompared === true ? ages.meaningfulPane : ages.paneChange;
   const quietSeconds = Math.min(strongQuietSeconds, paneAge);
   const nudged = track.nudgedAt !== undefined || !nudgeAllowed;
   if (nudged && strongQuietSeconds >= settings.frozenAfterSeconds)
