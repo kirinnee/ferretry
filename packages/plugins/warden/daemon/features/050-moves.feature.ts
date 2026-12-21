@@ -162,7 +162,8 @@ function register({
       }
     },
     notifyOwner: async notice => {
-      await agenda.notice(notice.sessionId, {
+      // A refusal (Asks said no: a full board) is thrown, so the Warden knows the owner was NOT told and tries again.
+      const outcome = await agenda.noticeOutcome(notice.sessionId, {
         sourceRef: 'warden-auto-move',
         subject: `${notice.title}: ${notice.subject}`,
         why: notice.why,
@@ -172,6 +173,7 @@ function register({
             : 'A ferret whose login hit a limit waits, or you approve moving it to another login. The Warden moves it by itself only between two logins you marked "Allow automatic moves".',
         howToResolve: 'Nothing to answer. Move the ferret yourself if you want it on another login now.',
       });
+      if (outcome.write === 'rejected') throw new Error(outcome.reason ?? 'the owner notice was refused');
     },
     emit: async (sessionId, type, data) => kernel.log.info(type, { ferret: sessionId, ...scalars(data) }),
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },

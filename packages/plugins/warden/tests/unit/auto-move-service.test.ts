@@ -150,6 +150,8 @@ function subject(
     readonly resume?: () => Promise<void> | void;
     /** What the lead's outbox answers each telling with (default: it is recorded, `pending`). */
     readonly leadOutcome?: (request: LeadRequest) => LeadOutcome;
+    /** Called before the owner notice is recorded: a throw is a refused notice (Asks said no). */
+    readonly notify?: () => Promise<void> | void;
     /** Throws from this call of `agentOf` on (1-based), for a read that fails mid-run. */
     readonly agentOfThrowsFrom?: number;
     /** From this call of `agentOf` on (1-based), the ferret reads as already on another login. */
@@ -236,6 +238,7 @@ function subject(
       },
     },
     notifyOwner: async notice => {
+      await options.notify?.();
       recorded.notices.push({ sessionId: notice.sessionId, title: notice.title, subject: notice.subject });
     },
     emit: async (sessionId, type, data) => {
@@ -3030,5 +3033,86 @@ describe('a move that fails is tried on another login (limits, case 5)', () => {
 
     for (let hour = 1; hour <= 4; hour++) await it_.sweep(NOW + 20 * MINUTE + hour * 2 * HOUR);
     should(it_.recorded.leads).have.length(1);
+  });
+
+  it('hands the lead its exhausted report for the lead ALONE, so the outbox never tells the owner a second time', async () => {
+    const it_ = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']));
+    await it_.sweep();
+    await it_.sweep(NOW + 20 * MINUTE);
+
+    should(it_.recorded.notices).have.length(1);
+    should(it_.recorded.leads).have.length(1);
+    should(it_.recorded.leads[0]?.leadOnly).equal(true);
+    should(it_.recorded.leads[0]?.ownerFallback).equal(false);
+  });
+
+  it('gives each of two consecutive resets its own owner notice and lead report, with no healthy sweep between', async () => {
+    const it_ = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']));
+    const first = NOW + 5 * HOUR;
+    const second = NOW + 10 * HOUR;
+    await it_.sweepAt(first);
+    await it_.sweepAt(first, NOW + 20 * MINUTE);
+    should(it_.recorded.notices).have.length(1);
+    should(it_.recorded.leads).have.length(1);
+
+    // The limit reset and hit again with a later reset time; the ferret was never seen healthy.
+    await it_.sweepAt(second, NOW + 6 * HOUR);
+    await it_.sweepAt(second, NOW + 8 * HOUR);
+
+    should(it_.recorded.notices).have.length(2);
+    should(it_.recorded.leads).have.length(2);
+    should(it_.recorded.leads[1]?.causeKey).not.equal(it_.recorded.leads[0]?.causeKey);
+    should(it_.ledger().sessions.s1?.failedMoves?.key).containEql(String(second));
+  });
+
+  it('keeps the owner notice unstamped when Asks refuses it, and tries again on the next sweep', async () => {
+    let refuse = true;
+    const it_ = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']), {
+      notify: () => {
+        if (refuse) throw new Error('the board is full');
+      },
+    });
+    await it_.sweep();
+    await it_.sweep(NOW + 20 * MINUTE);
+    should(it_.recorded.notices).be.empty();
+    should(it_.ledger().sessions.s1?.failedMoves?.told).be.undefined();
+
+    refuse = false;
+    await it_.sweep(NOW + 3 * HOUR);
+
+    should(it_.recorded.notices).have.length(1);
+    should(it_.ledger().sessions.s1?.failedMoves?.told).equal(true);
+    await it_.sweep(NOW + 9 * HOUR);
+    should(it_.recorded.notices).have.length(1);
+  });
+
+  it('writes a reset-less episode into the ledger before the lead is told, so a restart in a later hour reports it under the same key', async () => {
+    let seen: AutoMoveMemory | undefined;
+    const it_ = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']), {
+      leadOutcome: () => {
+        seen = it_.ledger();
+        return 'pending';
+      },
+    });
+    await it_.sweep();
+    await it_.sweep(NOW + 20 * MINUTE);
+    const key = it_.recorded.leads[0]?.causeKey;
+    should(seen?.sessions.s1?.failedMoves?.key).be.a.String();
+    should(key).containEql(seen?.sessions.s1?.failedMoves?.key ?? 'missing');
+
+    // The daemon died after the enqueue and before the ledger kept the report: it restarts from what the ledger had then, an hour later.
+    const stale: AutoMoveMemory = {
+      ...(seen as AutoMoveMemory),
+      sessions: {
+        ...(seen as AutoMoveMemory).sessions,
+        s1: (() => {
+          const { reported: _reported, ...rest } = (seen as AutoMoveMemory).sessions.s1?.failedMoves ?? ({} as never);
+          return { ...(seen as AutoMoveMemory).sessions.s1!, failedMoves: rest as never };
+        })(),
+      },
+    };
+    const after = failingOn(new Set(['claude-b-wrapper', 'claude-c-wrapper']), { ledger: stale });
+    await after.sweep(NOW + 2 * HOUR + 20 * MINUTE);
+    should(after.recorded.leads.every(request => request.causeKey === key)).equal(true);
   });
 });

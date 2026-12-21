@@ -1,4 +1,5 @@
 import { HOUR_MS } from './auto-move-words.ts';
+import { sameEpisode } from './move-retry.ts';
 import { instantMs, isoFromMs } from './time.ts';
 import {
   type LoginEndRecord,
@@ -48,11 +49,12 @@ export function settle(
       session.held !== undefined &&
       ((keepEnded && session.held.startsWith('login_ended|')) ||
         (subject !== undefined && session.held.startsWith(`${subject.trigger}|${subject.agent}|`)));
-    // The logins that failed it stand as long as it is still a candidate off the same login for the same reason.
+    // The logins that failed it stand as long as it is still a candidate in the SAME episode (same limit reset or sign-in).
     const failedStill =
       session.failedMoves !== undefined &&
-      ((keepEnded && session.failedMoves.key.startsWith('login_ended|')) ||
-        (subject !== undefined && session.failedMoves.key === `${subject.trigger}|${subject.agent}`));
+      (subject === undefined
+        ? keepEnded && session.failedMoves.key.startsWith('login_ended|')
+        : sameEpisode(session.failedMoves.key, subject));
     // Only a live-confirmed departure clears this cache; Asks preserves the owner's No across stays.
     const proposedStill =
       session.proposed !== undefined &&

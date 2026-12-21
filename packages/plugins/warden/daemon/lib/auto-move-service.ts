@@ -54,10 +54,12 @@ import { type MoveProposal, proposalKey, proposalOfKey, proposedLine } from './m
 import { causeDetail, type LeadCause } from './lead-report.ts';
 import {
   anotherLoginMayTakeIt,
+  episodeKeyOf,
   exhaustedReported,
   exhaustedTold,
   failedOnto,
   failedTargets,
+  hasEpisode,
   markExhausted,
   readMoveLaunch,
   retryableMoveRefusal,
@@ -1281,11 +1283,6 @@ export class WardenAutoMoveService {
       const detail = `Tried to move it from ${subject.agent} to ${target.wrapper} because ${because}, and the move did not take: ${failureMessage(error)}.${another === false ? '' : ' The Warden will try another login.'}`;
       // The owner, and the lead, hear of it only when no other login is left to try: once an episode.
       const exhausted = another === false;
-      if (exhausted && !exhaustedTold(next, subject)) {
-        next = markExhausted(next, subject, 'told', false);
-        await this.tell(subject, `Moving ${subject.id} failed`, detail);
-        await this.listFailed(subject.id, detail);
-      }
       const failure: LeadCause = {
         kind: 'cannot_move',
         from: subject.agent,
@@ -1293,11 +1290,14 @@ export class WardenAutoMoveService {
         why: { code: 'move_refused', to: target.wrapper, reason: failureMessage(error) },
         ...resetFacts(subject, config, nowMs),
       };
-      if (!approved && exhausted) {
-        // A rotating move's one report is the episode's (either path, any target, across a restart); another failure
-        // keeps its own (the pause makes it one).
-        if (rotate) next = await this.reportExhausted(subject, next, nowMs, failure);
-        else
+      // A rotating move's end is the episode's ONE report (either path, any target, across a restart). Any other failure
+      // (an owner-approved move, a refusal about the request) keeps its own telling: the pause makes it one.
+      if (rotate && exhausted)
+        next = await this.reportExhausted(subject, next, nowMs, `Moving ${subject.id} failed`, detail, failure);
+      else if (!rotate) {
+        await this.tell(subject, `Moving ${subject.id} failed`, detail);
+        await this.listFailed(subject.id, detail);
+        if (!approved)
           await this.toLead(
             subject.id,
             `${autoMoveHoldKey(subject, 'failed')}>${target.wrapper}:${episodeOf(subject, nowMs)}`,
@@ -1334,32 +1334,48 @@ export class WardenAutoMoveService {
   }
 
   /**
-   * Hand the lead this episode's ONE report that no login could take the ferret. Keyed by the episode (trigger, login,
-   * limit) and not by the target or the words, so a target that changed or disappeared tells nothing twice; the ledger
-   * remembers it only once the lead call confirmed, so an outbox that could not take it is tried again, never lost.
+   * No login can take the ferret, and this is the ONE place that says so, whichever path found it: the carry-out's
+   * catch, a sweep that finds nothing left to try, an ended login with no target. Per episode (the key the ledger holds,
+   * never one computed now) it does three things, each once and each stamped only once it truly happened:
+   *   (a) the owner's notice — except for `login_ended`, whose end is ONE Logins item for the whole login — stamped `told`
+   *       only after the notice call succeeded (a refusal leaves it unstamped, so the next sweep tries again);
+   *   (b) the list of ferrets the Warden could not move;
+   *   (c) the lead's report, for the lead ALONE (the owner has (a), or Logins' item): stamped `reported` only once the lead
+   *       call confirmed, so an outbox that could not take it is tried again, never lost.
+   * The episode's record is written BEFORE any of them, so a restart finds the same key and tells nothing twice.
    */
   private async reportExhausted(
     subject: AutoMoveSubject,
     memory: AutoMoveMemory,
     nowMs: number,
+    title: string,
+    detail: string,
     cause: LeadCause,
   ): Promise<AutoMoveMemory> {
-    if (exhaustedReported(memory, subject) || this.ports.lead === undefined) return memory;
+    let next = memory;
+    const persist = async (write: AutoMoveMemory): Promise<void> => {
+      next = write;
+      await this.ports.ledger.write(next);
+    };
+    if (!hasEpisode(next, subject)) await persist(markExhausted(next, subject, undefined, nowMs));
+    // Listed once an episode (until the owner heard, or the lead was handed it), and only when a move really failed.
+    if (failedTargets(next, subject).length > 0 && !(exhaustedTold(next, subject) || exhaustedReported(next, subject)))
+      await this.listFailed(subject.id, detail);
+    if (subject.trigger !== 'login_ended' && !exhaustedTold(next, subject)) {
+      if (await this.tell(subject, title, detail)) await persist(markExhausted(next, subject, 'told', nowMs));
+    }
+    const episode = episodeKeyOf(next, subject);
+    if (exhaustedReported(next, subject) || this.ports.lead === undefined || episode === undefined) return next;
     const outcome = await this.ports
-      .lead({
-        sessionId: subject.id,
-        causeKey: `exhausted|${subject.trigger}|${subject.agent}|${episodeOf(subject, nowMs)}`,
-        cause,
-        ownerFallback: false,
-      })
+      .lead({ sessionId: subject.id, causeKey: `exhausted|${episode}`, cause, ownerFallback: false, leadOnly: true })
       .catch(() => undefined);
     // 'unsent' and 'unread' say the lead was not told; the next sweep says it again.
-    return outcome === undefined || outcome === 'unsent' || outcome === 'unread'
-      ? memory
-      : markExhausted(memory, subject, 'reported', true);
+    if (outcome === undefined || outcome === 'unsent' || outcome === 'unread') return next;
+    await persist(markExhausted(next, subject, 'reported', nowMs));
+    return next;
   }
 
-  /** No login can take it: recorded once, the owner told once an episode (whichever way it failed), the lead once. */
+  /** No login can take it: recorded once, then the episode's one report ({@link reportExhausted}). */
   private async holdNoTarget(
     subject: AutoMoveSubject,
     memory: AutoMoveMemory,
@@ -1368,13 +1384,14 @@ export class WardenAutoMoveService {
     cause: LeadCause,
   ): Promise<Considered> {
     const held = this.hold(subject, memory, nowMs, 'no_target', detail);
-    let next = held.memory;
-    // A login's end is ONE item for the whole login (Logins' notices), never one notice per ferret.
-    if (held.action !== undefined && subject.trigger !== 'login_ended' && !exhaustedTold(next, subject)) {
-      next = markExhausted(next, subject, 'told', true);
-      await this.tell(subject, `${subject.id} could not be moved`, detail);
-    }
-    next = await this.reportExhausted(subject, next, nowMs, cause);
+    const next = await this.reportExhausted(
+      subject,
+      held.memory,
+      nowMs,
+      `${subject.id} could not be moved`,
+      detail,
+      cause,
+    );
     return { ...held, memory: next };
   }
 
@@ -1436,24 +1453,33 @@ export class WardenAutoMoveService {
     const words = ownOnly ? `${choice.tried[0]?.why}.` : `no login could take it. ${triedLine(choice.tried)}`;
     // Recorded once under Recent actions, and NOT told to the owner here: one login ending is one item for the whole login
     // ("claude-4 needs signing in again — 5 moved, 2 waiting"), which Logins' notices raise, never one notice per ferret.
-    return await this.holdAndLead(
-      subject,
-      parked,
-      nowMs,
-      ownOnly ? 'not_moved' : 'no_target',
-      `Not moved although ${because}: ${words} It stays where it is and carries on by itself once ${subject.agent} is signed in again.`,
-      {
-        kind: 'cannot_move',
-        from: subject.agent,
-        because,
-        why: {
-          code: 'parked',
-          words,
-          ...(subject.loginId === undefined ? {} : { login: subject.loginId }),
-          ...(subject.mode === 'auto' && config.mayActAlone.resume ? { resumesItself: true } : {}),
-        },
+    const detail = `Not moved although ${because}: ${words} It stays where it is and carries on by itself once ${subject.agent} is signed in again.`;
+    const cause: LeadCause = {
+      kind: 'cannot_move',
+      from: subject.agent,
+      because,
+      why: {
+        code: 'parked',
+        words,
+        ...(subject.loginId === undefined ? {} : { login: subject.loginId }),
+        ...(subject.mode === 'auto' && config.mayActAlone.resume ? { resumesItself: true } : {}),
       },
-    );
+    };
+    const reason = ownOnly ? 'not_moved' : 'no_target';
+    // A move that failed onto a login that has since gone is the same episode: its ONE report, not another under its own key.
+    if (failed.length === 0) return await this.holdAndLead(subject, parked, nowMs, reason, detail, cause);
+    const held = this.hold(subject, parked, nowMs, reason, detail);
+    return {
+      ...held,
+      memory: await this.reportExhausted(
+        subject,
+        held.memory,
+        nowMs,
+        `${subject.id} could not be moved`,
+        detail,
+        cause,
+      ),
+    };
   }
 
   /**
@@ -1545,20 +1571,26 @@ export class WardenAutoMoveService {
     return held;
   }
 
-  private async tell(subject: AutoMoveSubject, title: string, detail: string): Promise<void> {
+  /** Tell the owner; `true` only when the notice call succeeded (a refusal or a failure is `false`, never thrown). */
+  private async tell(subject: AutoMoveSubject, title: string, detail: string): Promise<boolean> {
     const safeDetail = this.ports.mask === undefined ? detail : await this.ports.mask(detail).catch(() => undefined);
-    if (safeDetail === undefined) return;
-    await this.ports.notifyOwner({
-      sessionId: subject.id,
-      trigger: subject.trigger,
-      title,
-      ...fitOwnerNotice({
-        subject: safeDetail,
-        // Only a quota trigger is told per ferret: a `login_ended` ferret is parked and listed (P5), never told here.
-        why:
-          'The Warden moves a ferret whose login hit a limit to another login, as warden.yaml (autoMove) allows. ' +
-          `Move it yourself with: fy move ${subject.id} -a <runtime>.`,
-      }),
-    });
+    if (safeDetail === undefined) return false;
+    return await this.ports
+      .notifyOwner({
+        sessionId: subject.id,
+        trigger: subject.trigger,
+        title,
+        ...fitOwnerNotice({
+          subject: safeDetail,
+          // Only a quota trigger is told per ferret: a `login_ended` ferret is parked and listed (P5), never told here.
+          why:
+            'The Warden moves a ferret whose login hit a limit to another login, as warden.yaml (autoMove) allows. ' +
+            `Move it yourself with: fy move ${subject.id} -a <runtime>.`,
+        }),
+      })
+      .then(
+        () => true,
+        () => false,
+      );
   }
 }

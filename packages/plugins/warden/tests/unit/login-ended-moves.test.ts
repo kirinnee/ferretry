@@ -90,6 +90,7 @@ interface Rig {
   readonly proposed: { sessionId: string; agent: string; proposal: MoveProposal }[];
   readonly resumed: string[];
   readonly notices: { sessionId: string; trigger: string; title: string }[];
+  readonly leads: { causeKey: string; leadOnly?: true }[];
   readonly agents: Map<string, string>;
   ledger: unknown;
 }
@@ -106,6 +107,7 @@ function rig(
     propose?: () => 'raised' | { readonly refused: string };
     agentOf?: (sessionId: string) => Promise<string | undefined>;
     journal?: (kind: string, data: unknown) => void;
+    facts?: () => ReturnType<typeof world>;
   } = {},
 ): Rig {
   const state: Rig = {
@@ -114,6 +116,7 @@ function rig(
     proposed: [],
     resumed: [],
     notices: [],
+    leads: [],
     agents: new Map(Object.entries(agents)),
     ledger: options.ledger,
   };
@@ -130,7 +133,14 @@ function rig(
         ...(row === undefined || (askId !== undefined && askId !== row.askId) ? {} : { approval: row }),
       };
     },
-    facts: async () => fleetFacts,
+    facts: async () => options.facts?.() ?? fleetFacts,
+    lead: async request => {
+      state.leads.push({
+        causeKey: request.causeKey,
+        ...(request.leadOnly === true ? { leadOnly: true as const } : {}),
+      });
+      return 'pending';
+    },
     ownerHold: async sessionId => await options.ownerHold?.(sessionId),
     blockingJobs: async () => (options.jobs ?? []) as never,
     stopJobs: async () => ({ stopped: [], survivors: [] }),
@@ -1200,5 +1210,40 @@ describe('a login_ended move that fails', () => {
     should(r.moves[0]?.agent).not.equal(failed?.[0]);
     should(r.notices).be.empty();
     should(Object.values(ends(r)).map(end => end.phase)).deepEqual(['done']);
+  });
+
+  it('should report an exhausted ended login ONCE, to the lead alone, though its only target then disappears', async () => {
+    // Arrange: the one other login fails the move; then it is gone from the facts.
+    const two = facts({
+      now: new Date(NOW).toISOString(),
+      runtimes: [runtime('claude-4'), runtime('claude-2')],
+      credentials: [login('claude-4-login', { ended: ENDED, allowAutoMove: true }), login('claude-2-login', allowed)],
+      tools: [tool('claude', true)],
+    });
+    const alone = facts({
+      now: new Date(NOW).toISOString(),
+      runtimes: [runtime('claude-4')],
+      credentials: [login('claude-4-login', { ended: ENDED, allowAutoMove: true })],
+      tools: [tool('claude', true)],
+    });
+    let gone = false;
+    const r = rig(two, onDead(['f0']), {
+      facts: () => (gone ? alone : two),
+      move: () => {
+        throw new Error('the relaunch failed');
+      },
+    });
+    const fleet = [ferret('f0', 'claude-4-wrapper')];
+
+    // Act
+    await r.service.run({ fleet, config: config(), nowMs: NOW });
+    gone = true;
+    await r.service.run({ fleet, config: config(), nowMs: NOW + DAY / 12 });
+    await r.service.run({ fleet, config: config(), nowMs: NOW + DAY / 6 });
+
+    // Assert: the login's end is Logins' one item, so the owner hears nothing per ferret, and the lead one report.
+    should(r.notices).be.empty();
+    should(r.leads).have.length(1);
+    should(r.leads[0]?.leadOnly).equal(true);
   });
 });
