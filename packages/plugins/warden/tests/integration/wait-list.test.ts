@@ -117,7 +117,7 @@ function subsystemWorld() {
   const config = wardenConfig({ enabled: true });
   const k = fakeKernel({ start: START, config });
   const ferrets = new FakeFerrets();
-  ferrets.add({ id: ferretId('a'), mode: 'auto', state: 'idle', stateAt: SINCE as never, parent: ferretId('top') });
+  ferrets.add({ id: ferretId('a'), mode: 'auto', state: 'idle', stateAt: SINCE as never, parent: ferretId('b') });
   ferrets.add({ id: ferretId('b'), mode: 'auto', state: 'idle', stateAt: SINCE as never, parent: ferretId('top') });
   ferrets.add({ id: ferretId('top'), mode: 'auto', state: 'idle', stateAt: SINCE as never });
   const conversation = fakeConversation();
@@ -178,6 +178,40 @@ describe('wait list in the armed Warden', () => {
     expect(await daemonNotices(w.asks)).toEqual([]);
     w.stop();
   });
+  it('batches four peer waits into one message to it at fifteen minutes and one to the top lead at sixty, once across restart', async () => {
+    const w = subsystemWorld();
+    const lane = ['p1', 'p2', 'p3', 'p4'];
+    for (const id of lane)
+      w.ferrets.add({
+        id: ferretId(id),
+        mode: 'auto',
+        state: 'idle',
+        stateAt: SINCE as never,
+        parent: ferretId('top'),
+      });
+    const cards = lane.map((id, index) => card(`F${index + 10}`, id));
+    w.board.cardWaits = async () => cards.map(each => ({ card: each, target: card('F2', 'b') }));
+    await w.tick();
+    w.restart();
+    await w.tick();
+    // Forty-five minutes: the peer was told once, and the lead step does not apply to peers.
+    expect(await w.sent('b')).toHaveLength(1);
+    expect(await w.sent('top')).toHaveLength(0);
+    // Fifteen minutes in thirty-second ticks: one jump would fire the boot-recovery ledger read's two-second deadline
+    // before the read settles, because every collaborator here is in memory and the fake clock never yields.
+    for (let elapsed = 0; elapsed < 15 * 60_000; elapsed += 30_000) await w.tick();
+    await w.tick();
+    w.restart();
+    await w.tick();
+    for (const id of ['b', 'top']) {
+      const told = await w.sent(id);
+      expect(told).toHaveLength(1);
+      for (const each of lane) expect(JSON.stringify(told)).toContain(`${each} on &F`);
+    }
+    for (const id of lane) expect(await w.sent(id)).toEqual([]);
+    expect(await daemonNotices(w.asks)).toEqual([]);
+    w.stop();
+  });
   it('tells the shared lead about a ferret loop even though Board forbids card loops', async () => {
     const w = subsystemWorld();
     const first = card();
@@ -216,7 +250,8 @@ describe('wait list in the armed Warden', () => {
     const total = async () => (await w.sent('b')).length + (await w.sent('top')).length;
     await w.tick();
     const heard = await total();
-    expect(heard).toBe(4);
+    // a nudge each way, and one lead notice: b leads a, so it is never told about its own wait on a.
+    expect(heard).toBe(3);
     for (const state of ['stopped', 'starting'] as const) {
       w.ferrets.setState(ferretId('b'), state);
       await w.tick();
@@ -268,13 +303,100 @@ describe('wait list in the armed Warden', () => {
     expect(await w.sent('top')).toHaveLength(1);
     w.stop();
   });
+  it('keeps a send written down only while Mailbox may have it: a refusal is forgotten, an unanswered one stays', async () => {
+    for (const [code, kept] of [
+      // Mailbox answers this for ANY exception it did not classify, one raised after the receipt was appended included.
+      ['send_refused', true],
+      ['composer_occupied', false],
+      ['session_launching', false],
+      ['not_found', false],
+      ['invalid', false],
+      ['send_unconfirmed', true],
+      ['session_send_failed', true],
+    ] as const) {
+      const w = subsystemWorld();
+      w.conversation.send = async () => ({ ok: false, error: { code, message: 'no' } }) as never;
+      await w.tick();
+      const memory = await new StateMachineMembers(w.k.kernel.state, 'wait-list').read();
+      expect(Object.values(memory).some(words => words.some(word => word.startsWith('nudge@')))).toBe(kept);
+      w.stop();
+    }
+  });
+  it('never re-sends a wait whose receipt was appended before Mailbox threw, when a sibling closes', async () => {
+    const w = subsystemWorld();
+    const lane = ['p1', 'p2'];
+    for (const id of lane)
+      w.ferrets.add({
+        id: ferretId(id),
+        mode: 'auto',
+        state: 'idle',
+        stateAt: SINCE as never,
+        parent: ferretId('top'),
+      });
+    const cards = lane.map((id, index) => card(`F${index + 10}`, id));
+    const open = (each: readonly TaskView[]) => {
+      w.board.cardWaits = async () => each.map(one => ({ card: one, target: card('F2', 'b') }));
+    };
+    open(cards);
+    const send = w.conversation.send.bind(w.conversation);
+    // The receipt is appended, then the exception (a failed sync or close) is what Mailbox answers as `send_refused`.
+    w.conversation.send = async (id, caller, request) => {
+      await send(id, caller, request);
+      return { ok: false, error: { code: 'send_refused', message: 'disk sync failed' } } as never;
+    };
+    await w.tick();
+    expect(await w.sent('b')).toHaveLength(1);
+    w.conversation.send = send;
+    open(cards.slice(1));
+    await w.tick();
+    await w.tick();
+    expect(await w.sent('b')).toHaveLength(1);
+    expect(JSON.stringify(await w.sent('b'))).toContain('p1 on &F10');
+    w.stop();
+  });
+  it('forgets a send its own last hold check refused before Mailbox was asked, and sends it on the next look', async () => {
+    const w = subsystemWorld();
+    let looks = 0;
+    // The recipient is free at the two checks before the send and held at the last one, right before Mailbox.
+    Object.assign(w.host, { accounts: () => ({ ownerHold: (id: string) => id === 'b' && ++looks === 3 }) });
+    await w.tick();
+    expect(looks).toBeGreaterThanOrEqual(3);
+    expect(await w.sent('b')).toEqual([]);
+    await w.tick();
+    expect(await w.sent('b')).toHaveLength(1);
+    w.stop();
+  });
+  it('keeps an ambiguous send written down when its replay is held at the last check, and repeats the same id', async () => {
+    const w = subsystemWorld();
+    const send = w.conversation.send.bind(w.conversation);
+    // Mailbox appends the message and the acknowledgement is lost.
+    w.conversation.send = async (id, caller, request) => {
+      await send(id, caller, request);
+      return { ok: false, error: { code: 'send_unconfirmed', message: 'acknowledgement lost' } } as never;
+    };
+    await w.tick();
+    expect(await w.sent('b')).toHaveLength(1);
+    w.conversation.send = send;
+    w.restart();
+    let looks = 0;
+    // The replay is free at the two checks before it and held at the last one, right before Mailbox.
+    Object.assign(w.host, { accounts: () => ({ ownerHold: (id: string) => id === 'b' && ++looks === 3 }) });
+    await w.tick();
+    expect(looks).toBeGreaterThanOrEqual(3);
+    const memory = await new StateMachineMembers(w.k.kernel.state, 'wait-list').read();
+    expect(Object.values(memory).some(words => words.some(word => word.startsWith('nudge@')))).toBe(true);
+    await w.tick();
+    const ids = (await w.sent('b')).map(each => each.sendId);
+    expect(new Set(ids).size).toBe(1);
+    w.stop();
+  });
   it('refuses a failed passive receipt without any owner fallback, then retries its same id', async () => {
     const w = subsystemWorld();
     const send = w.conversation.send.bind(w.conversation);
     const ids: string[] = [];
     w.conversation.send = async (_id, _caller, request) => {
       ids.push(String(request.sendId));
-      return { ok: false, error: { code: 'refused', message: 'recipient unavailable' } } as never;
+      return { ok: false, error: { code: 'send_refused', message: 'recipient unavailable' } } as never;
     };
     await w.tick();
     expect(await daemonNotices(w.asks)).toEqual([]);
@@ -326,7 +448,8 @@ describe('wait list in the armed Warden', () => {
     await w.tick();
     expect(await w.sent('b')).toHaveLength(1);
     const memory = new StateMachineMembers(w.k.kernel.state, 'wait-list');
-    expect(Object.keys(await memory.read())).toHaveLength(1);
+    // The episode and the wait's own receipt entry.
+    expect(Object.keys(await memory.read())).toHaveLength(2);
     w.stop();
   });
   it('Mailbox deduplicates an interrupted receipt write with the durable episode id', async () => {
@@ -338,7 +461,7 @@ describe('wait list in the armed Warden', () => {
       new WardenWaitList({
         read: async () =>
           await readWaitList(w.board, [
-            { ...fleet[0]!, config: { ...fleet[0]!.config, parent: 'top' } },
+            { ...fleet[0]!, config: { ...fleet[0]!.config, parent: 'b' } },
             { ...fleet[1]!, config: { ...fleet[1]!.config, parent: 'top' } },
             fleet[2]!,
           ]),
@@ -348,7 +471,7 @@ describe('wait list in the armed Warden', () => {
         memory: {
           read: () => memory.read(),
           write: async value => {
-            if (crash && Object.values(value).some(entry => entry.includes('done:nudge')))
+            if (crash && Object.values(value).some(entry => entry.some(word => word.startsWith('done:nudge'))))
               throw new Error('receipt crash');
             await memory.write(value);
           },
@@ -362,7 +485,7 @@ describe('wait list in the armed Warden', () => {
             { kind: 'warden', delivery: 'live-lead' },
             { message, sendId, label: 'action' },
           );
-          return receipt.ok && receipt.value.fate === 'delivered';
+          return receipt.ok && receipt.value.fate === 'delivered' ? 'sent' : 'unknown';
         },
       });
     await expect(make().look()).rejects.toThrow('receipt crash');
