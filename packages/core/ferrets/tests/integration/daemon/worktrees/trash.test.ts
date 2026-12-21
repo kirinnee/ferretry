@@ -381,6 +381,8 @@ test('purge resumes its authorized deletion after a crash removes the checkout G
   f.io.fileSystem.removeTree = async (...args) => {
     if (args[0] === held) {
       await args[2]?.();
+      // The kernel asks its permission immediately before every delete; this stand-in deletes, so it asks too.
+      args[4]?.();
       await unlink(path.join(held, '.git'));
       await unlink(path.join(held, 'README.md'));
       throw new Error('partial checkout deletion');
@@ -825,11 +827,17 @@ test('a crash preserves .gitignore until its ignored siblings are gone', async (
     held = quarantinePath(row),
     remove = f.io.fileSystem.removeTree;
   f.clock.advance(7 * 86400000);
-  f.io.fileSystem.removeTree = async (target, identity, veto) =>
-    await remove(target, identity, async relative => {
-      await veto?.(relative);
-      if (target === held && relative === path.join('node_modules', 'b')) throw new Error('simulated crash');
-    });
+  f.io.fileSystem.removeTree = async (target, identity, veto, resumed, permit) =>
+    await remove(
+      target,
+      identity,
+      async relative => {
+        await veto?.(relative);
+        if (target === held && relative === path.join('node_modules', 'b')) throw new Error('simulated crash');
+      },
+      resumed,
+      permit,
+    );
   await f.built.trash!.purge(yes);
   expect(await readFile(path.join(held, 'node_modules', 'b'), 'utf8')).toBe('remaining');
   expect(await readFile(path.join(held, '.gitignore'), 'utf8')).toContain('node_modules/');
