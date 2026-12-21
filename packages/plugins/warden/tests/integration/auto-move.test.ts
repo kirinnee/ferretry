@@ -543,7 +543,8 @@ describe('the warden moving a ferret whose login hit its limit', () => {
 
       should(refusal?.message).containEql('background jobs are still running');
       should(refusal?.message).containEql('pid 4242 (bun)');
-      should(refusal?.message).containEql('the Warden may not stop them');
+      should(refusal?.message).containEql("The Warden does not stop a ferret's background jobs yet");
+      should(refusal?.message).containEql('Approve it again once they have ended.');
       should(w.ferrets.moves).eql([]);
       should('stopBackgroundJobs' in w.ferrets).be.false();
     });
@@ -555,6 +556,7 @@ describe('the warden moving a ferret whose login hit its limit', () => {
       const refusal = await approveFirst(w);
 
       should(refusal?.message).containEql('its background jobs could not be read');
+      should(refusal?.message).containEql('Approve it again once that is fixed.');
       should(w.ferrets.moves).eql([]);
     });
 
