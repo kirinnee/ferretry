@@ -316,7 +316,7 @@ describe('AskAhead: one Request, silent first, one buzz', () => {
     should(f.pushes).eql(['A2']);
   });
 
-  it('several due together are ONE Request in order (agent logins, tools), and a later joiner replaces it without a second buzz', async () => {
+  it('several due together are ONE Request in order, and a replacement has its own reminder identity', async () => {
     const f = fake();
     f.tools.push(tool('aws', 9 * MIN));
     f.logins.push(expiring('b', 20 * MIN));
@@ -325,13 +325,16 @@ describe('AskAhead: one Request, silent first, one buzz', () => {
     should(f.raised[0]?.title).equal('2 sign-ins need you soon');
     should((f.raised[0]?.context ?? '').indexOf('name-b')).be.below((f.raised[0]?.context ?? '').indexOf('aws · work'));
     should(f.pushes).eql(['A2']);
-    // a third comes due: the old Request ends, one new one lists all three, and aws (already buzzed) does not buzz again
+    // A third comes due: the reminder for the replacement must point at that live Request.
     f.logins.push(expiring('c', 25 * MIN));
     await f.pass();
     should(f.ended).eql([{ ref: 'A2', reason: 'cleared' }]);
     should(f.raised).have.length(2);
     should(f.raised[1]?.title).equal('3 sign-ins need you soon');
-    should(f.pushes).eql(['A2']);
+    should(f.pushes).eql(['A2', 'A3']);
+    should(f.delivered).eql(['A2', 'A3']);
+    await f.pass();
+    should(f.pushes).eql(['A2', 'A3']);
   });
 
   it('the Request’s words name no code and no URL', async () => {
@@ -452,18 +455,30 @@ describe('AskAhead: a Claude login’s own sign-in is kept ready', () => {
 });
 
 describe('AskAhead: trouble never stops a pass', () => {
-  it('does not join a stale durable list when ending it fails during replacement', async () => {
+  it('does not buzz the stale Request or consume a newly due login’s reminder across failed close and raise retries', async () => {
     const f = fake();
     f.logins.push(expiring('a', 20 * MIN));
     await f.pass();
-    f.logins.push(expiring('b', 25 * MIN));
+    f.logins.push(expiring('b', 9 * MIN));
     f.state.failEnd = true;
     await f.pass();
     should(f.raised).have.length(1);
+    should(f.ask.asked.map(item => item.loginId)).eql(['a']);
+    should(f.pushes).eql([]);
+    should(f.delivered).eql([]);
     f.state.failEnd = false;
+    f.state.failRaise = true;
+    await f.pass();
+    should(f.raised).have.length(1);
+    should(f.pushes).eql([]);
+    f.state.failRaise = false;
     await f.pass();
     should(f.raised).have.length(2);
-    should(f.ask.asked.map(item => item.loginId)).eql(['a', 'b']);
+    should(f.ask.asked.map(item => item.loginId)).eql(['b', 'a']);
+    should(f.pushes).eql(['A3']);
+    should(f.delivered).eql(['A3']);
+    await f.pass();
+    should(f.pushes).eql(['A3']);
   });
 
   it('retries durable reconciliation without raising a list over stale or unread Requests', async () => {
