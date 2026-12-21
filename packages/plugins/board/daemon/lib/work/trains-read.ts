@@ -217,7 +217,7 @@ class BoardCopy implements TrainBoard {
     for (const task of [...this.tasks.values()]) {
       const live = new Set<PrLink>(livePrs(task));
       let changed = false;
-      const prs = task.links.prs.map(row => {
+      const prs = prHistory(task).map(row => {
         const seen = live.has(row) ? evidence.get(keyOf(row)) : undefined;
         if (seen === undefined) return row;
         const next = observedAs(row, seen.link);

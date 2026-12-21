@@ -1,11 +1,11 @@
 /** Proposed retargets and claim writes on an owned task map. No store or effects port is available here. */
-import type { BoardDependency, Task, TaskId } from '../../../contract/index.ts';
+import { factsOf, type BoardDependency, type Task, type TaskId } from '../../../contract/index.ts';
 import type { WorkJoinImpact, WorkJoinInvalidation } from '../../../contract/work-join.ts';
 import { convergeWaits } from '../board/converge-waits.ts';
-import { BoardIndex, blockedBy } from '../board/graph.ts';
-import { planClashes, queueBehindClashes } from '../board/clash-queue.ts';
+import { BoardIndex, dependencyStatus } from '../board/graph.ts';
+import { planClashes, queueBehindClashes, scanClashes } from '../board/clash-queue.ts';
 import { cycleCheck, requireEventPossible } from './blocks-service.ts';
-import { effectiveBlocks } from './holds.ts';
+import { effectiveBlocks, recordedHolds } from './holds.ts';
 import { blockTargets } from './graph.ts';
 import type { JoinBoard } from './join.ts';
 import { joinFinished } from './join-shaping.ts';
@@ -93,7 +93,7 @@ export function joinQueue(
   for (const task of board.index.cards) {
     if (joinFinished(task, copy)) continue;
     const current = copy.index.get({ id: task.id }) as Task;
-    const plan = planClashes(current, current.files, copy.index, copy.laneSets);
+    const plan = scanClashes(current, current.files, copy.index, copy.laneSets);
     const original = before.index.get({ id: task.id });
     const old =
       plan.unqueued.length === 0 || original === undefined
@@ -102,7 +102,8 @@ export function joinQueue(
     const newRefusal = plan.unqueued.find(
       item => !old.some(prior => prior.card.id === item.card.id && prior.why === item.why),
     );
-    for (const item of [...plan.waits, ...plan.unqueued])
+    // Every clash the claims make, the ones the task already waits behind (or waived) too: which writes are needed is another question.
+    for (const item of [...plan.waits, ...plan.unqueued, ...plan.settled])
       clashes.push({ task: task.id, on: item.card.id, ours: item.ours, theirs: item.theirs });
     if (newRefusal !== undefined)
       return {
@@ -118,6 +119,9 @@ export function joinQueue(
         ],
       };
     for (const item of plan.waits) files.add(`${task.id}:${item.card.id}`);
+    // A clash the queue's own wait already settles is a file wait too: only a wait the claims wrote is labelled so, never a person's.
+    for (const item of plan.settled)
+      if (factsOf(current).claimWaits.some(wait => wait.id === item.card.id)) files.add(`${task.id}:${item.card.id}`);
     const queued = queueBehindClashes(current, current.files, { index: copy.index, laneSets: copy.laneSets, now });
     if (queued !== current)
       copy = copyBoard(
@@ -128,11 +132,46 @@ export function joinQueue(
   return { board: copy, clashes, files, refused: [] };
 }
 
-export const joinWaits = (board: JoinBoard): ReadonlyMap<string, { task: TaskId; on: TaskId }> =>
+/** One wait the board holds: a stored dependency row, or a hold a Work block records (never a stored edge). */
+export interface JoinWait {
+  readonly task: TaskId;
+  readonly on: TaskId;
+  /** The machine of the task waited on, when it is not this one. */
+  readonly machineId?: string;
+  readonly kind: 'dependency' | 'hold';
+  /** It can never be freed: the task waited on is missing, dropped, superseded or failed. */
+  readonly dangling: boolean;
+}
+
+/**
+ * Every wait still holding a task, from the board's own facts: the dependency rows (a remote or missing target included, with its full
+ * identity) and the recorded Work holds the tasks' blocks keep. The key carries the machine and the kind: two tasks of one id on
+ * different machines are different waits.
+ */
+export const joinWaits = (board: JoinBoard): ReadonlyMap<string, JoinWait> =>
   new Map(
-    board.index.cards.flatMap(task =>
-      blockedBy(task, board.index, board.laneSets)
-        .filter(ref => board.index.isLocal(ref) && board.index.get(ref) !== undefined)
-        .map(ref => [`${task.id}:${ref.id}`, { task: task.id, on: ref.id }] as const),
-    ),
+    board.index.cards.flatMap(task => [
+      ...task.dependsOn.flatMap(row => {
+        const status = dependencyStatus(row, board.index, board.laneSets);
+        if (status === 'freed') return [];
+        const remote = !board.index.isLocal(row.task);
+        const wait: JoinWait = {
+          task: task.id,
+          on: row.task.id,
+          ...(remote ? { machineId: row.task.machineId as string } : {}),
+          kind: 'dependency',
+          dangling: !remote && status === 'dangling',
+        };
+        return [[`${task.id}:${wait.machineId ?? ''}:${row.task.id}:dependency`, wait] as const];
+      }),
+      ...recordedHolds(task, board.index).map(held => {
+        const wait: JoinWait = {
+          task: task.id,
+          on: held.id,
+          kind: 'hold',
+          dangling: board.index.get(held) === undefined,
+        };
+        return [`${task.id}::${held.id}:hold`, wait] as const;
+      }),
+    ]),
   );
