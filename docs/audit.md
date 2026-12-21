@@ -4,6 +4,11 @@ What this machine records about who reached it and what they did — section C o
 design (`docs/design/zero-trust.md` on `feat/zero-trust`). The wire contract is
 `packages/protocol/src/lib/audit.ts`.
 
+Public registry events contain names and ids only. `registry.public.changed` records
+`{ registryId, visibility }` after a successful visibility write. `registry.guest.opened` is a
+general event with `{ registryId, count }`: the first opening is written immediately, further
+openings are folded into one entry when the minute ends. Neither event holds a link, code, key or IP address.
+
 ## Where and how
 
 - Two stores under `<FY_HOME>/state/`, each rotated to a `.1.jsonl` sibling when the next record

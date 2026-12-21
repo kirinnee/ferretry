@@ -103,3 +103,11 @@ it('refuses agents and invalid ids, and only returns a code-free public link whi
   expect(answer.link).not.toContain('code=');
   expect(answer.notice).toContain('IP address');
 });
+
+it('names public access in the passkey prompt', async () => {
+  const { stepUpAct } = await import('../../../../access/app/lib/grants.ts');
+  const { STEP_UP_ACTS, CAPABILITIES } = await import('@ferretry/core-gate/contract');
+  expect(stepUpAct({ capability: CAPABILITIES.sharing, axis: 'use', act: STEP_UP_ACTS.publishRegistry })).toBe(
+    'make a registry public so anyone can read and install it',
+  );
+});

@@ -1186,6 +1186,43 @@ code plugin from anyone, never guesses) apart from `installs.json`.
 - **Matching a withdrawal to a copy** uses publisher, **registry** and item id, so Remove never targets a live copy from another
   registry that lists the same item id.
 
+## Public registries
+
+Public means anyone can read and install the registry. No code or sign-in is needed.
+Code plugins are never offered through public sharing. Making a registry public does not publish it in a marketplace.
+
+The owner makes a registry first, then turns on public sharing. `PUT /v1/registries/:id/visibility`
+accepts `{ visibility: 'public' | 'members' }`. A governed device needs a fresh passkey for
+`publish-registry`, claimed once. Turning public sharing off asks for no new passkey.
+Creating or patching a registry with `visibility: 'public'` is refused: use the visibility action.
+These owner routes need `sharing.use`; a ferret cannot change public access or copy its link.
+
+`GET /v1/registries/:id/public-link` returns `{ link, notice }` while public. The link is
+`https://<app>/registry#v1;url=…;fp=…;registry=<id>`. It uses the same reachable address and
+app origin as a share link. A machine with no reachable carrier refuses to make one.
+If the relay carries the session, it sees the machine's fingerprint, the person's IP address,
+when they connect and how much is sent. It can tell someone opened the link. It cannot read the
+registry or items; sizes and timing can suggest their number and changes.
+
+A guest session belongs to one registry and reads only these three routes:
+
+- `GET /v1/shared/public/:registryId/manifest`
+- `GET /v1/shared/public/:registryId/items/:itemId/versions`
+- `GET /v1/shared/public/:registryId/items/:itemId/:version`
+
+A private registry and an unknown one give the same refusal. Guests cannot read a second registry,
+use member passkeys or reach the main API. Members cannot use guest routes. Each guest session allows
+30 requests a minute, then answers `429 guest_rate_limited`. Its 15-minute lease cannot renew.
+The manifest is signed again with code plugins removed, at the honest registry revision. Plugin,
+withdrawn and retired item reads answer `404 item_unknown`.
+
+Turning public sharing off or deleting the registry ends its live guest sessions and stops new reads.
+Copies already taken stay. Installing still uses the installer's ordinary review, safety signals and
+public wait; public access gives no permission to install on another machine.
+
+At the terminal: `fy registry public <registry> on|off [--yes]` and `fy registry link <registry>`.
+The first asks before making it public; off asks nothing. `fy registry ls` shows visibility.
+
 ## Members (phase 2)
 
 **Status: the contract (2a) is written; 2b-1 and 2b-2 serve the publisher's half of it.** The relay's `join`
@@ -2142,9 +2179,11 @@ What this does **not** protect against, said plainly (more in design §4.8):
 - **Retiring hides a version, it does not recall one.** A retired version stays in the store and in anything already
   installed from it, and a member who already holds its bytes keeps them. It stops being offered by the list and
   the item route. The owner's app shows retired versions (3d-4); nothing installs from the version list yet (3d-3).
-- `public` and members are not available; a file is the only way a registry leaves.
+- Public registries and member sharing are built. Public guests read one registry online; code plugins stay members only.
 
 ## What is built
+
+Public registry owner controls, guest sessions, filtered signed reads, public links and CLI verbs are built. See [Public registries](#public-registries).
 
 | Phase                                                                                                        | State                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

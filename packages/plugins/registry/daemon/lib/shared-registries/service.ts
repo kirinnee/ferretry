@@ -584,16 +584,7 @@ export class SharedRegistryService {
       const identity = await this.#identity();
       const document = await this.#writable();
       const patched = withRegistryPatch(document, registryId, request, instant(this.deps.now()));
-      const rolePatched = request.role === 'default' ? withDefault(patched, registryId) : patched;
-      const next =
-        request.visibility === 'members'
-          ? {
-              ...rolePatched,
-              registries: rolePatched.registries.map(registry =>
-                registry.id === registryId ? { ...registry, visibility: 'members' as const } : registry,
-              ),
-            }
-          : rolePatched;
+      const next = request.role === 'default' ? withDefault(patched, registryId) : patched;
       if (next !== document) await this.#commit(next);
       if (request.visibility === 'members') this.deps.guests?.closeRegistry(registryId);
       return await this.#owned(next, findRegistry(next, registryId), identity);
@@ -622,14 +613,8 @@ export class SharedRegistryService {
     return this.#serially(async () => {
       const identity = await this.#identity();
       const document = await this.#writable();
-      const registry = findRegistry(document, registryId);
-      const next = {
-        ...document,
-        registries: document.registries.map(current =>
-          current.id === registryId ? { ...current, visibility } : current,
-        ),
-      };
-      if (registry.visibility !== visibility) await this.#commit(next);
+      const next = withRegistryPatch(document, registryId, { visibility }, instant(this.deps.now()));
+      if (next !== document) await this.#commit(next);
       if (visibility === 'members') this.deps.guests?.closeRegistry(registryId);
       return await this.#owned(next, findRegistry(next, registryId), identity);
     });

@@ -13,6 +13,8 @@ import { RegistryController } from './lib/registry/controller.ts';
 import { ClientRegistryGateway } from './lib/registry/gateway.ts';
 import { RegistryInstallController } from './lib/registry-install/controller.ts';
 import { ClientRegistryInstallGateway } from './lib/registry-install/gateway.ts';
+import { PublicRegistryController } from './lib/registry-public/controller.ts';
+import { ClientPublicRegistryGateway } from './lib/registry-public/gateway.ts';
 import { ShareController } from './lib/registry-share/controller.ts';
 import { ClientSharingGateway } from './lib/registry-share/gateway.ts';
 
@@ -60,6 +62,12 @@ export default implementCli(manifest, {
       terminal.writer,
       terminal.interactive,
       workingDirectory(),
+    );
+    const publicRegistries = new PublicRegistryController(
+      new ClientPublicRegistryGateway(ctx.client),
+      terminal.out,
+      terminal.prompt,
+      terminal.interactive,
     );
     const installs = new RegistryInstallController({
       gateway: new ClientRegistryInstallGateway(ctx.client),
@@ -141,6 +149,16 @@ export default implementCli(manifest, {
         }),
         'item get': verb(1, 'item get <id>', async ([id]) => {
           await items.get(String(id));
+        }),
+        'registry public': verb(
+          2,
+          'registry public <registry> on|off [--yes]',
+          async ([registry, state], invocation) => {
+            await publicRegistries.public(String(registry), String(state), confirmed(invocation));
+          },
+        ),
+        'registry link': verb(1, 'registry link <registry>', async ([registry], invocation) => {
+          await publicRegistries.link(String(registry), json(invocation));
         }),
         'registry ls': verb(0, 'registry ls [--json]', async (_args, invocation) => {
           await registries.list(json(invocation));
