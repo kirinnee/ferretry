@@ -6,8 +6,10 @@
 import { describe, expect, test } from 'bun:test';
 import { createConfigFiles } from '../../../../core/kernel/host/config/service.ts';
 import { createMemoryHostFs } from '../../../../core/kernel/host/state/memory-fs.ts';
+import { FakeGate } from '@ferretry/core-gate/contract/testing';
+import type { SecretName } from '@ferretry/core-vault/contract';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
-import { testHost } from '../../../../core/kernel/testing/index.ts';
+import { device, testHost } from '../../../../core/kernel/testing/index.ts';
 import type { Clock, ConfigFileDef, Log } from '@ferretry/kernel/contract';
 import { PROXIES_CONFIG, ProxiesPort } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
@@ -83,7 +85,7 @@ describe('the Proxies port', () => {
       plugins: [daemon],
       ...(config === undefined ? {} : { config: { 'proxies.yaml': config } }),
       vault,
-      fakes: { vault: new FakeVault() },
+      fakes: { vault: new FakeVault(), gate: new FakeGate() },
     });
     return { host, api: host.provided(ProxiesPort) };
   }
@@ -127,5 +129,58 @@ describe('the Proxies port', () => {
     expect(await api.resolve('constructor')).toBeUndefined();
     expect(api.machine()).toEqual({ via: 'off', onDown: 'stop', scope: ['ferrets'] });
     await host.stop();
+  });
+});
+
+describe('the sign-in of a proxy: filed once the proxy is in effect, taken back when it is removed', () => {
+  const US1 = {
+    url: 'http://proxy.example:8080',
+    username: '${secret:PROXY_US1_USER}',
+    password: '${secret:PROXY_US1_PASS}',
+  };
+  async function world(config: object, planted: Record<string, string> = {}) {
+    const vault = new FakeVault();
+    for (const [name, value] of Object.entries(planted)) vault.plant(name as SecretName, value);
+    const gate = new FakeGate();
+    const host = await testHost({ plugins: [daemon], config: { 'proxies.yaml': config }, fakes: { vault, gate } });
+    const held = async () => (await vault.names()).map(one => String(one.name)).sort();
+    const post = async (name: string, body: unknown) =>
+      await host.request('POST', `/v1/proxies/${name}/sign-in`, { as: device('laptop'), body });
+    return { host, vault, gate, held, post };
+  }
+  const SIGN_IN = { username: 'carol-the-user', password: 'proxy-pass-value-1' };
+
+  test('the route files the pair, answers no value, and is audited by proxy name only', async () => {
+    const w = await world({ pool: { us1: US1 } });
+    const answer = await w.post('us1', SIGN_IN);
+    expect(answer.status).toBe(200);
+    expect(answer.json()).toEqual({ filed: true });
+    expect(await w.held()).toEqual(['PROXY_US1_PASS', 'PROXY_US1_USER']);
+    expect(JSON.stringify(w.gate.audits)).toContain('us1');
+    expect(JSON.stringify(w.gate.audits)).not.toContain('proxy-pass-value-1');
+    await w.host.stop();
+  });
+
+  test('a proxy that is not in effect files nothing (a held add), and a secret the owner holds is never replaced', async () => {
+    const w = await world({ pool: { us1: US1 } }, { PROXY_US1_PASS: 'owner-value' });
+    expect((await w.post('us2', SIGN_IN)).status).toBe(404);
+    expect((await w.post('Not A Name', SIGN_IN)).status).toBe(404);
+    const taken = await w.post('us1', SIGN_IN);
+    expect(taken.status).toBe(409);
+    expect(await w.held()).toEqual(['PROXY_US1_PASS']);
+    expect(w.gate.audits).toEqual([]);
+    await w.host.stop();
+  });
+
+  test('removing the proxy from the file takes back exactly what was filed', async () => {
+    const w = await world({ pool: { us1: US1 } });
+    await w.post('us1', SIGN_IN);
+    w.vault.plant('PROXY_OTHER' as SecretName, 'owner-value');
+    w.host.setConfig('proxies.yaml', { pool: {} });
+    await w.host.settle();
+    // The sweep runs behind the config change, on its own lane.
+    for (let spin = 0; spin < 100 && (await w.held()).length > 1; spin += 1) await Bun.sleep(10);
+    expect(await w.held()).toEqual(['PROXY_OTHER']);
+    await w.host.stop();
   });
 });

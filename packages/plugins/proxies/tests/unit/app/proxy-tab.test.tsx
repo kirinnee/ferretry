@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { mount } from '@ferretry/app/testing';
+import { interact, mount } from '@ferretry/app/testing';
 import { ProxyTab } from '../../../app/features/proxy-tab.tsx';
 import { editedProxiesText, routeWords, secretNamesFor } from '../../../app/lib/proxies-config.ts';
 import { click, recordingClient, settle, typeInto } from './support.tsx';
@@ -33,15 +33,17 @@ interface Script {
   readonly browserText?: string;
 }
 
-const tab = async (script: Script = {}) => {
+const tab = async (script: Script = {}, confirmPollMs?: number) => {
   let state: 'ok' | 'pending' = 'ok';
+  /** The owner confirmed the held add: the proxy is in the pool now. */
+  let confirmed = false;
   let etag = 'e1';
   let staled = false;
   const recorded = recordingClient((route, init) => {
     if (route === 'GET /v1/proxies')
       return {
         machine: { via: script.via ?? 'off', onDown: script.onDown ?? 'stop', scope: ['ferrets'] },
-        pool: script.pool ?? poolOf(['eu1']),
+        pool: confirmed ? poolOf(['eu1', 'us1']) : (script.pool ?? poolOf(['eu1'])),
       };
     if (route === 'GET /v1/config/file') {
       const path = (init as { query: { path: string } }).query.path;
@@ -67,14 +69,27 @@ const tab = async (script: Script = {}) => {
     if (route === 'GET /v1/config/status')
       return { pending: [{ path: 'proxies.yaml', etag: 'e', changes: script.pending ?? [] }] };
     if (route === 'GET /v1/grants') return OPEN;
-    if (route === 'POST /v1/secrets')
-      return script.secretFails === true ? new Error('The secret store is locked.') : { ok: true };
-    if (route === 'DELETE /v1/secrets/:name') return { ok: true };
+    if (route === 'POST /v1/proxies/:name/sign-in')
+      return script.secretFails === true ? new Error('The secret store is locked.') : { filed: true };
     return new Error(`no route ${route}`);
   });
-  const view = await mount(<ProxyTab client={recorded.client} />);
+  const view = await mount(
+    <ProxyTab client={recorded.client} {...(confirmPollMs === undefined ? {} : { confirmPollMs })} />,
+  );
   await settle();
-  return { ...recorded, view };
+  return {
+    ...recorded,
+    view,
+    /** The owner confirms the held add somewhere else: the pool has the proxy and nothing waits. */
+    confirm: () => {
+      confirmed = true;
+      state = 'ok';
+    },
+    /** The owner declines it: nothing waits and the pool is as it was. */
+    decline: () => {
+      state = 'ok';
+    },
+  };
 };
 
 const q = (root: HTMLElement, selector: string): HTMLElement | null => root.querySelector(selector);
@@ -180,17 +195,17 @@ describe('Settings › Proxy', () => {
     await view.unmount();
   });
 
-  it('files the sign-in in the secret store, writes only references, and the typed value never lands in the page', async () => {
+  it('hands the sign-in to the daemon, writes only references, and the typed value never lands in the page', async () => {
     const { calls, view } = await tab();
     await typeInto(q(view.container, '[data-proxy-name]'), 'us1');
     await typeInto(q(view.container, '[data-proxy-url]'), 'http://proxy.example:8080');
     await typeInto(q(view.container, '[data-proxy-user]'), 'planted-user-name-value');
     await typeInto(q(view.container, '[data-proxy-pass]'), PLANTED);
     await click(q(view.container, '[data-proxy-add-save]'), 'Add proxy');
-    const filed = calls
-      .filter(call => call.route === 'POST /v1/secrets')
-      .map(call => (call.body as { name: string }).name);
-    expect(filed).toEqual(['PROXY_US1_USER', 'PROXY_US1_PASS']);
+    const filed = calls.filter(call => call.route === 'POST /v1/proxies/:name/sign-in');
+    expect(filed.map(call => call.params?.name)).toEqual(['us1']);
+    expect(filed[0]?.body).toEqual({ username: 'planted-user-name-value', password: PLANTED });
+    expect(calls.some(call => call.route === 'POST /v1/secrets')).toBe(false);
     const text = lastPut(calls);
     expect(text).toContain('password: ${secret:PROXY_US1_PASS}');
     expect(text).not.toContain(PLANTED);
@@ -208,23 +223,57 @@ describe('Settings › Proxy', () => {
     await typeInto(q(view.container, '[data-proxy-pass]'), PLANTED);
     await click(q(view.container, '[data-proxy-add-save]'), 'Add proxy');
     expect(q(view.container, '[data-setup-note="proxy-add-refusal"]')?.textContent).toContain('held by another edit');
-    expect(calls.filter(call => call.route.includes('/v1/secrets')).length).toBe(0);
+    expect(calls.filter(call => call.route.includes('sign-in')).length).toBe(0);
     expect(view.container.innerHTML).not.toContain(PLANTED);
     await view.unmount();
   });
 
-  it('a held add writes the file first, then files the sign-in as before (the owner confirms the entry, not the secret)', async () => {
-    const { calls, view } = await tab({ put: { path: 'proxies.yaml', etag: 'e2', outcome: 'pending' } });
+  const typeProxy = async (view: { container: HTMLElement }): Promise<void> => {
     await typeInto(q(view.container, '[data-proxy-name]'), 'us1');
     await typeInto(q(view.container, '[data-proxy-url]'), 'http://proxy.example:8080');
     await typeInto(q(view.container, '[data-proxy-user]'), 'planted-user-name-value');
     await typeInto(q(view.container, '[data-proxy-pass]'), PLANTED);
     await click(q(view.container, '[data-proxy-add-save]'), 'Add proxy');
-    const order = calls
-      .filter(call => call.route === 'PUT /v1/config/file' || call.route === 'POST /v1/secrets')
-      .map(call => call.route);
-    expect(order).toEqual(['PUT /v1/config/file', 'POST /v1/secrets', 'POST /v1/secrets']);
+  };
+  const signIns = (calls: readonly { route: string }[]) =>
+    calls.filter(call => call.route === 'POST /v1/proxies/:name/sign-in').length;
+  const wait = async (ms: number): Promise<void> => {
+    await interact(async () => void (await new Promise(resolve => setTimeout(resolve, ms))));
+    await settle();
+  };
+
+  it('a held add files nothing until the owner confirms it, then files the sign-in once', async () => {
+    const { calls, view, confirm } = await tab({ put: { path: 'proxies.yaml', etag: 'e2', outcome: 'pending' } }, 10);
+    await typeProxy(view);
+    expect(q(view.container, '[data-setup-note="proxy-add-waiting"]')?.textContent).toContain('Keep this page open');
+    await wait(60);
+    expect(signIns(calls)).toBe(0);
+    confirm();
+    await wait(60);
+    expect(signIns(calls)).toBe(1);
+    expect(q(view.container, '[data-setup-note="proxy-add-waiting"]')).toBeNull();
     expect(view.container.innerHTML).not.toContain(PLANTED);
+    await view.unmount();
+  });
+
+  it('a held add the owner declines files nothing and says so', async () => {
+    const { calls, view, decline } = await tab({ put: { path: 'proxies.yaml', etag: 'e2', outcome: 'pending' } }, 10);
+    await typeProxy(view);
+    decline();
+    await wait(60);
+    expect(signIns(calls)).toBe(0);
+    expect(q(view.container, '[data-setup-note="proxy-add-refusal"]')?.textContent).toContain('was not confirmed');
+    expect((q(view.container, '[data-proxy-pass]') as HTMLInputElement | null)?.value ?? '').toBe('');
+    await view.unmount();
+  });
+
+  it('discarding a held add stops the wait and files nothing', async () => {
+    const { calls, view, confirm } = await tab({ put: { path: 'proxies.yaml', etag: 'e2', outcome: 'pending' } }, 10);
+    await typeProxy(view);
+    await click(q(view.container, '[data-proxy-add-discard]'), 'Discard');
+    confirm();
+    await wait(60);
+    expect(signIns(calls)).toBe(0);
     await view.unmount();
   });
 
@@ -269,8 +318,8 @@ describe('Settings › Proxy', () => {
       browserText: [
         'proxy:',
         '  url: http://browser.example:3128',
-        '  username: ' + ref('PROXY_USER'),
-        '  password: ' + ref('PROXY_PASSWORD'),
+        `  username: ${ref('PROXY_USER')}`,
+        `  password: ${ref('PROXY_PASSWORD')}`,
         '',
       ].join('\n'),
     });

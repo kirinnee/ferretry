@@ -2470,6 +2470,8 @@ could not apply. The write it gets is **create-only**, and nothing wider:
 - **Handed only to a core caller and to a non-core plugin whose manifest declares `permissions.createSecrets`** (Runtimes).
   Every other needer has no `putNew`. The permission does not widen `put` or `remove`, which stay the names a plugin MINTS
   (`mintedSecrets`); Runtimes declares none, so it can add a key, remove only its own fresh create (below), and never replace or read one.
+  Proxies declares it too, for `PROXY_<NAME>_USER` / `PROXY_<NAME>_PASS`: its own route files a pool proxy's sign-in only while that proxy is in
+  effect (never over a name already held), and takes the names back, by ledger, when no effective entry names them ([proxies.md](proxies.md)).
 - **Undoing a create (`VaultApi.takeBackNew`)** is handed with `putNew`: it removes a name only while its current write is
   this caller's own, reads nothing out and records `import-take-back`. MCP uses it when a server it filed keys for is not
   written. It declares `createSecrets` for those `MCPKEY_*` names and leaves them out of `mintedSecrets`, and the getter
