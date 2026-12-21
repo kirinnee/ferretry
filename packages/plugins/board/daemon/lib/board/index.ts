@@ -6,6 +6,7 @@ export * from './task-actions.ts';
 export * from './task-title.ts';
 export * from './derive.ts';
 export * from './board-reads.ts';
+export * from './card-waits.ts';
 export * from './consistent-read.ts';
 export * from './duplicate-sweep.ts';
 export * from './errors.ts';
