@@ -1,7 +1,11 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { ReactNode } from 'react';
 import { interact, type Mounted, mount, must, settleUntil, WithAppHooks } from '@ferretry/app/testing';
-import { ProjectInfoSchema } from '../../../contract/index.ts';
+import {
+  type ProjectsConnectAccountProps,
+  ProjectInfoSchema,
+  PROJECTS_CONNECT_ACCOUNT_HOOK,
+} from '../../../contract/index.ts';
 import { deviceOpened } from '../../../app/features/project-switch/opened-store.ts';
 import { devicePins } from '../../../app/features/project-switch/pins-store.ts';
 import { pinKey } from '../../../app/features/project-switch/switch-model.ts';
@@ -249,6 +253,104 @@ describe('the New ferret where-it-works panel', () => {
     } finally {
       await interact(() => devicePins.toggle(pinKey('d', SECOND.id)));
     }
+  });
+
+  it('shows the device’s Recent section: a project opened on this device is listed under Recent, so the store wiring is tested', async () => {
+    const view = await draw([PROJECT, SECOND], '');
+    await settleUntil(() => q(view, '[data-where-project-trigger]') !== null, 'the project dropdown', interact);
+    const key = pinKey('d', SECOND.id);
+    try {
+      await interact(async () => deviceOpened.mark(key, Date.now()));
+      await interact(() => trigger(view).dispatchEvent(clickEvent()));
+      expect(
+        [...view.container.querySelectorAll('[data-switch-section="recent"] [data-switch-row]')].map(row =>
+          row.getAttribute('data-switch-row'),
+        ),
+      ).toEqual(['website']);
+      // The other project was never opened: it stays under All.
+      expect(q(view, '[data-switch-section="all"] [data-switch-row="ferretry"]')).not.toBeNull();
+    } finally {
+      await interact(async () => deviceOpened.mark(key, 0));
+    }
+  });
+
+  describe('Link GitHub, beside the chosen project in the open draft', () => {
+    const connectProvider = {
+      panel: ({ connected, onConnected }: ProjectsConnectAccountProps) => (
+        <button data-fake-connect="" onClick={() => onConnected('acct-9')} type="button">
+          {connected === 0 ? 'Connect a GitHub account' : 'Connect another'}
+        </button>
+      ),
+    };
+    const link = (view: Mounted) => q<HTMLButtonElement>(view, '[data-where-link-github]');
+
+    it('offers nothing to link before a project is chosen, and opens the account editor in place for the chosen one without picking anything', async () => {
+      const picked: string[] = [];
+      const none = await draw([PROJECT], '', folder => picked.push(folder), [], { 'GET /v1/git-accounts': [] });
+      await settleUntil(() => q(none, '[data-where-project-trigger]') !== null, 'the project chip', interact);
+      expect(link(none)).toBeNull();
+      await none.unmount();
+      open = null;
+
+      const view = await draw([PROJECT], PROJECT.path, folder => picked.push(folder), [], {
+        'GET /v1/git-accounts': [{ id: 'acct-1', login: 'octo', provider: 'github', status: 'connected' }],
+      });
+      await settleUntil(() => link(view) !== null, 'Link GitHub', interact);
+      expect(link(view)?.textContent).toBe('Link GitHub');
+      expect(q(view, '[data-where-link-panel]')).toBeNull();
+      await interact(() => must(link(view), 'Link GitHub').dispatchEvent(clickEvent()));
+      expect(q(view, '[data-where-link-panel]')).not.toBeNull();
+      expect(picked).toEqual([]);
+    });
+
+    it('links an account from the draft: Git accounts’ own connect card, and a connected account is linked at once', async () => {
+      const calls: Call[] = [];
+      const view = await draw(
+        [PROJECT],
+        PROJECT.path,
+        () => undefined,
+        [],
+        {
+          'GET /v1/git-accounts': [],
+          'PUT /v1/projects/:id/accounts': (call: Call) => ({
+            ...PROJECT,
+            accounts: (call.body as { accounts: string[] }).accounts,
+          }),
+        },
+        { [PROJECTS_CONNECT_ACCOUNT_HOOK]: connectProvider },
+        calls,
+      );
+      await settleUntil(() => link(view) !== null, 'Link GitHub', interact);
+      await interact(() => must(link(view), 'Link GitHub').dispatchEvent(clickEvent()));
+      await settleUntil(() => q(view, '[data-fake-connect]') !== null, 'the connect card', interact);
+      expect(q(view, '[data-fake-connect]')?.textContent).toBe('Connect a GitHub account');
+      await interact(() =>
+        must(q<HTMLButtonElement>(view, '[data-fake-connect]'), 'connect').dispatchEvent(clickEvent()),
+      );
+      await settleUntil(() => calls.some(call => call.route === 'PUT /v1/projects/:id/accounts'), 'the link', interact);
+      const put = calls.find(call => call.route === 'PUT /v1/projects/:id/accounts');
+      expect(put?.params).toEqual({ id: PROJECT.id });
+      expect(put?.body).toMatchObject({ accounts: ['acct-9'] });
+    });
+
+    it('says so when Git accounts is off and no account is connected, and names an already linked project’s button differently', async () => {
+      const view = await draw([PROJECT], PROJECT.path, () => undefined, [], { 'GET /v1/git-accounts': [] });
+      await settleUntil(() => link(view) !== null, 'Link GitHub', interact);
+      await interact(() => must(link(view), 'Link GitHub').dispatchEvent(clickEvent()));
+      await settleUntil(
+        () => q(view, '[data-connect-account="unavailable"]') !== null,
+        'the unavailable line',
+        interact,
+      );
+      await view.unmount();
+      open = null;
+
+      const linked = await draw([{ ...PROJECT, accounts: ['acct-1'] }], PROJECT.path, () => undefined, [], {
+        'GET /v1/git-accounts': [{ id: 'acct-1', login: 'octo', provider: 'github', status: 'connected' }],
+      });
+      await settleUntil(() => link(linked) !== null, 'GitHub accounts', interact);
+      expect(link(linked)?.textContent).toBe('GitHub accounts');
+    });
   });
 
   it('says so when there are no projects to choose, in the Project choice', async () => {
