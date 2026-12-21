@@ -69,17 +69,17 @@ export const PASSKEY_UNREACHABLE =
   'This device cannot reach this machine right now, so it cannot confirm with a passkey.';
 
 /** Each named act accepts only its own subject; another act's stage never widens its ceremony. */
-const SUBJECTS_BY_ACT: Readonly<Partial<Record<StepUpAct, z.ZodType<string>>>> = {
-  [STEP_UP_ACTS.addTwoFactorKey]: TwoFactorStageIdSchema,
-  [STEP_UP_ACTS.approveSignInRule]: SignInRuleStageIdSchema,
-  [STEP_UP_ACTS.approvePasteRule]: PasteRuleStageIdSchema,
-  [STEP_UP_ACTS.allowProfileTargets]: PasteRuleStageIdSchema,
-  [STEP_UP_ACTS.loosenConfig]: z.string().min(1).max(256),
-  [STEP_UP_ACTS.revealValue]: OwnerValueSubjectSchema,
-  [STEP_UP_ACTS.exportAccounts]: OwnerExportSubjectSchema,
-};
+const SUBJECTS_BY_ACT = new Map<StepUpAct, z.ZodType<string>>([
+  [STEP_UP_ACTS.addTwoFactorKey, TwoFactorStageIdSchema],
+  [STEP_UP_ACTS.approveSignInRule, SignInRuleStageIdSchema],
+  [STEP_UP_ACTS.approvePasteRule, PasteRuleStageIdSchema],
+  [STEP_UP_ACTS.allowProfileTargets, PasteRuleStageIdSchema],
+  [STEP_UP_ACTS.loosenConfig, z.string().min(1).max(256)],
+  [STEP_UP_ACTS.revealValue, OwnerValueSubjectSchema],
+  [STEP_UP_ACTS.exportAccounts, OwnerExportSubjectSchema],
+]);
 const subjectFor = (act: StepUpAct | undefined, subject: unknown) =>
-  (act === undefined ? z.never() : (SUBJECTS_BY_ACT[act] ?? z.never())).safeParse(subject);
+  (act === undefined ? z.never() : (SUBJECTS_BY_ACT.get(act) ?? z.never())).safeParse(subject);
 
 /** The refusal's machine code, read from a copy of its body; anything else reads as none. */
 const codeOf = (body: unknown): unknown =>
