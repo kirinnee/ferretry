@@ -15,6 +15,7 @@ import {
   CommitImportRequestSchema,
   IMPORT_ERROR_CODES,
   IMPORT_MAX_BYTES,
+  IMPORT_TOO_LARGE_WORDS,
   ImportIdSchema,
   ImportListSchema,
   ImportPreviewSchema,
@@ -92,19 +93,13 @@ export function importRoutes(imports: AccountImports) {
       try {
         text = await call.request.text(IMPORT_BODY_MAX_BYTES);
       } catch {
-        throw new ApiError(
-          413,
-          'That file is larger than 2 MiB: split the export and import the parts.',
-          IMPORT_ERROR_CODES.tooLarge,
-        );
+        throw new ApiError(413, IMPORT_TOO_LARGE_WORDS, IMPORT_ERROR_CODES.tooLarge);
       }
       const body = StageImportRequestSchema.safeParse(parseJson(text));
       if (!body.success || Buffer.byteLength(body.data.text) > IMPORT_MAX_BYTES)
         throw new ApiError(
           body.success ? 413 : 400,
-          body.success
-            ? 'That file is larger than 2 MiB: split the export and import the parts.'
-            : 'send the file as { "text": "<the export\'s text>" }',
+          body.success ? IMPORT_TOO_LARGE_WORDS : 'send the file as { "text": "<the export\'s text>" }',
           body.success ? IMPORT_ERROR_CODES.tooLarge : 'invalid_request',
         );
       try {
