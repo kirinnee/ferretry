@@ -14,6 +14,8 @@ import {
   KEPT_TOOLS,
   KEPT_TURNS,
   type LastCall,
+  type LoginTimeline,
+  loginAt,
   OTHER_TOOLS,
   type ToolTotals,
   type TurnDraft,
@@ -174,7 +176,12 @@ function replacementContext(fold: FerretFold): void {
   fold.ctx = context;
 }
 
-function onUsage(fold: FerretFold, raw: Usage, catalog: readonly AnalyticsPricingRate[]): void {
+function onUsage(
+  fold: FerretFold,
+  raw: Usage,
+  catalog: readonly AnalyticsPricingRate[],
+  timeline: LoginTimeline | undefined,
+): void {
   if (raw.requestIdentityUnavailable) {
     fold.accountingDoubt = 'Usage is unknown: the exact request identity is unavailable.';
     return;
@@ -256,6 +263,7 @@ function onUsage(fold: FerretFold, raw: Usage, catalog: readonly AnalyticsPricin
     writeKnown: event.cachePolicy !== 'read-only' && event.cacheWrite !== undefined,
     between: canonical?.between ?? { compaction: fold.compactionBetween, settingsChanged: fold.settingsChanged },
     turn: canonical?.turn ?? turn?.n ?? 0,
+    login: canonical?.login ?? loginAt(timeline, timestamp ?? Number.NaN),
     history,
     input,
     cacheRead,
@@ -480,13 +488,15 @@ export function foldEvents(
   fold: FerretFold,
   events: readonly ContextEvent[],
   catalog: readonly AnalyticsPricingRate[],
+  /** Who the session ran on, and when it moved: each call is booked to the login in force at its own time. */
+  timeline?: LoginTimeline,
 ): void {
   for (const event of events) {
     if (fold.accountingOverflow || fold.accountingDoubt !== undefined) break;
     const history = inheritedEvent(fold, event);
     switch (event.kind) {
       case 'usage':
-        onUsage(fold, event, catalog);
+        onUsage(fold, event, catalog, timeline);
         break;
       case 'tool-call':
         onToolCall(fold, event);

@@ -25,6 +25,8 @@ test('G24 the actual CLI subtree controller consumes the safe daemon view in one
   const client: PluginClient = {
     call: async <T>(key: string, init?: unknown): Promise<T> => {
       calls.push({ key, init });
+      // Usage is asked for the spend column too, but only as a detail: a daemon without it still gives the table.
+      if (key === 'GET /v1/usage/cost') throw new Error('no plugin declares the route');
       expect(key).toBe('GET /v1/ferrets/:ferretId/subtree');
       return view as T;
     },
@@ -33,7 +35,10 @@ test('G24 the actual CLI subtree controller consumes the safe daemon view in one
   const { io, presenter } = capturedPresenter();
   const controller = new SessionSubtreeController(new ClientSessionApi(client), presenter, { callerSessionId: 'lead' });
   await controller.execute(undefined);
-  expect(calls).toEqual([{ key: 'GET /v1/ferrets/:ferretId/subtree', init: { params: { ferretId: 'lead' } } }]);
+  expect(calls).toEqual([
+    { key: 'GET /v1/ferrets/:ferretId/subtree', init: { params: { ferretId: 'lead' } } },
+    { key: 'GET /v1/usage/cost', init: { query: { under: 'lead' }, quiet: true } },
+  ]);
   expect(io.out.join('\n')).toContain('[1m] [excerpt withheld]');
   const json = capturedPresenter();
   await new SessionSubtreeController(new ClientSessionApi(client), json.presenter, {}).execute('lead', { json: true });

@@ -14,6 +14,7 @@ import {
   RUNTIME_START_KEY,
   RuntimeStart,
   FerretConfigFile,
+  FerretFiles,
   FerretStateFile,
   type RunnerHandle,
 } from '../../../../contract/index.ts';
@@ -79,6 +80,17 @@ describe('Restart CLI on a 5.0 ferret', () => {
     expect(await runner.alive(handle)).toBe(false);
     expect(runner.starts).toBe(1);
     expect(harness.launched.at(-1)?.ferret).toBe(id);
+    await h.stop();
+  });
+
+  test('a Restart records a launch on the login the ferret is on, resuming its conversation (so it can never relabel a sign-in)', async () => {
+    const { h, id } = await boot();
+
+    expect((await restart(h, id)).status).toBe(200);
+
+    const launches = (JSON.parse(h.state('ferrets').raw(FerretFiles, id) ?? '{}') as { launches?: unknown[] }).launches;
+    // The Restart resumed the same conversation on the same login: it says nothing new, so only the start is kept.
+    expect(launches).toMatchObject([{ login: 'fake-login', fresh: true }]);
     await h.stop();
   });
 

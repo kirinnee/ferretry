@@ -228,6 +228,20 @@ describe('reading a ferret’s transcript into its numbers', () => {
     expect(answer.members[0]?.status).toBe('read');
   });
 
+  test('says in the partial sentence that an earlier conversation is not counted when the launch records name more than one', async () => {
+    const h = new Harness();
+    h.ferrets = [summary('lead')];
+    h.transcripts.set('lead', { file: 'f2', pages: [turnOf(0, 'x')] });
+    h.deps.logins = async () => ({ first: undefined, moves: [], transcripts: 2 });
+    const analyzer = new ContextAnalyzer(h.deps);
+
+    const answer = await analyze(analyzer, 'lead', 'self');
+
+    expect(answer.kpis.calls).toBe(1);
+    expect(answer.members[0]?.status).toBe('partial');
+    expect(answer.partial?.why).toContain('an earlier conversation of this ferret is not counted');
+  });
+
   test('says in a sentence why a ferret has no numbers, and does not read it as empty', async () => {
     const h = new Harness();
     h.ferrets = [summary('lead'), summary('a', 'lead'), summary('b', 'lead'), summary('c', 'lead')];

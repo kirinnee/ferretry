@@ -37,6 +37,7 @@ import { typePointer } from './pointer-retry.ts';
 import type { SerialExecutor } from '../ports.ts';
 import { claimConversationLease, conversationLeaseGuard } from './conversation-lease-guard.ts';
 import type { FerretLaunchLeases } from './launch-leases.ts';
+import { withLaunch } from './launch-evidence.ts';
 import { beforePane, type LaunchGuard, type LaunchSteps, paneOpened, paneVariables, released } from './launch-steps.ts';
 import { paneEnvironment } from './pane-env.ts';
 import type { SessionCutOffMark } from '../tokens/cut-off-mark.ts';
@@ -2364,6 +2365,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     const ready =
       prepared === undefined ? await this.prepareLaunch(record, prompt, conversation, decidedFast) : ok(prepared);
     if (!ready.ok) return ready;
+    // Taken before the harness exists, so no call of this launch can be older than its record.
+    const launchedAt = this.ports.now();
     const { harness, env, issued } = ready.value;
     let spec = ready.value.spec;
     if (prepared !== undefined) {
@@ -2438,8 +2441,17 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     // A new conversation in place of a missing one: the old conversation id and the transcript it pointed at are no
     // longer this ferret's, so neither is kept (a later resume would name the missing one again).
     const { harnessConversation: _missing, transcript: _gone, ...unbound } = record;
+    // THE ONE PLACE EVERY LAUNCH IS RECORDED: the evidence (when, the login, whether it opened a NEW conversation: a launch with
+    // no conversation to resume, or one the harness could not find) rides INSIDE the working record below, the one required
+    // write that publishes the launch. There is no second write that could fail alone, so no ferret works on a history that
+    // misses its launch.
+    const launched = withLaunch(said.conversationNotFound === undefined ? record : unbound, {
+      at: launchedAt,
+      ...(record.login === undefined ? {} : { login: record.login }),
+      fresh: conversation === undefined || said.conversationNotFound !== undefined,
+    });
     const working: FerretRecord = {
-      ...(said.conversationNotFound === undefined ? record : unbound),
+      ...launched,
       state: 'working',
       handle: started.value.running.handle,
       ...(started.value.harnessConversation === undefined
