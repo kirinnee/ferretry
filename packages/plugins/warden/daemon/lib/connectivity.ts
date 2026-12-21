@@ -1,15 +1,15 @@
 /**
  * "Are we online?" — the one connectivity test Warden runs (design: machine › Case 17).
  *
- * It always asks BOTH known provider hosts at once. Any HTTP reply from either is online; both failing at the
+ * It asks BOTH known provider hosts at once. The FIRST HTTP reply from either is online, at once; both failing at the
  * connection (refused, no such name) is offline; a deadline, an error that is not a connection failure, or one host
  * failing while the other proves nothing is `unknown`, and Warden then acts as it did before this rule. The answer is
- * the last test if it is under {@link TEST_FRESH_MS} old, else ONE test shared by everyone asking at once, and that
- * shared promise is itself bounded at {@link VERDICT_BOUND_MS}.
+ * the last test if it is under {@link TEST_FRESH_MS} old, else ONE test shared by everyone asking at once, bounded at
+ * {@link VERDICT_BOUND_MS}; whatever is still in the air when the answer is known is aborted.
  *
- * The outage is the span from the first offline test to the first online one. Every change of it is ONE atomic
- * read-modify-write of the store, so a pick-up marking a ferret and a test opening or ending an outage never erase
- * each other, and a restart in the middle keeps it.
+ * `offlineNow` is the ONLY thing an act asks, right before it acts. The outage ledger is HISTORY (the daily line's words
+ * and the silence floor): it never allows or blocks an act. A test belongs to a GENERATION: once the test has been
+ * answered, bounded or the feature disarmed, its generation is over and nothing it still holds can write.
  */
 import type { Outage } from '../../contract/outages.ts';
 import {
@@ -33,8 +33,8 @@ export interface OutageStore {
 }
 
 export interface ConnectivityPorts {
-  /** What one probe of one host found. A probe that throws proves nothing. */
-  probe(host: string): Promise<Reach>;
+  /** What one probe of one host found; it must give up when `signal` aborts. A probe that throws proves nothing. */
+  probe(host: string, signal: AbortSignal): Promise<Reach>;
   /** The hosts every test asks, all of them, every time. */
   hosts: readonly string[];
   nowMs(): number;
@@ -42,13 +42,22 @@ export interface ConnectivityPorts {
   after(ms: number, action: () => void): () => void;
   store: OutageStore;
   journal(type: string, data: Readonly<Record<string, string | number | boolean>>): void;
+  /** Whether the feature is armed: asked at every write, so nothing is written after disarming. */
+  armed(): boolean;
 }
 
 export class Connectivity {
   private fresh: { readonly at: number; readonly state: Online } | undefined;
   private running: Promise<Online> | undefined;
+  private abortRunning: (() => void) | undefined;
+  private generation = 0;
 
   constructor(private readonly ports: ConnectivityPorts) {}
+
+  /** What an act asks right before it acts: is the internet DEFINITELY down? Anything else, unknown included, is no. */
+  async offlineNow(): Promise<boolean> {
+    return (await this.check()) === 'offline';
+  }
 
   /** The verdict from a test at most 30 s old, else one test. */
   async check(): Promise<Online> {
@@ -57,13 +66,13 @@ export class Connectivity {
     return await this.test();
   }
 
-  /** The test again, whatever the last one said (the 30 s re-test while offline). Still one test at a time. */
+  /** The test again, whatever the last one said (the 30 s re-test while an outage is open). Still one test at a time. */
   async retest(): Promise<Online> {
     return await this.test();
   }
 
-  /** Whether an outage is open now, from what is stored. A store that cannot be read is not an outage. */
-  async isOffline(): Promise<boolean> {
+  /** Whether the ledger holds an open outage (history only). A store that cannot be read has none. */
+  async hasOpenOutage(): Promise<boolean> {
     return openOutage(await this.ports.store.read().catch(() => [])) !== undefined;
   }
 
@@ -72,37 +81,71 @@ export class Connectivity {
     return silenceFloorOf(await this.ports.store.read().catch(() => []));
   }
 
+  /** The feature is disarming: the test in the air is aborted and its generation is over, so it can never write. */
+  retire(): void {
+    this.generation += 1;
+    this.abortRunning?.();
+    this.running = undefined;
+    this.fresh = undefined;
+  }
+
   private test(): Promise<Online> {
-    this.running ??= this.bounded().finally(() => {
-      this.running = undefined;
+    if (this.running !== undefined) return this.running;
+    const generation = this.generation;
+    const live = (): boolean => generation === this.generation && this.ports.armed();
+    const aborter = new AbortController();
+    const running: Promise<Online> = this.ask(aborter, live).finally(() => {
+      if (this.running === running) {
+        this.running = undefined;
+        this.abortRunning = undefined;
+      }
     });
-    return this.running;
+    this.running = running;
+    this.abortRunning = () => aborter.abort();
+    return running;
   }
 
-  /** The test, or `unknown` once {@link VERDICT_BOUND_MS} has gone: a late finish then writes nothing. */
-  private bounded(): Promise<Online> {
-    const expired = { value: false };
-    let cancel = (): void => undefined;
-    const late = new Promise<Online>(resolve => {
-      cancel = this.ports.after(VERDICT_BOUND_MS, () => {
-        expired.value = true;
-        resolve('unknown');
+  /** One test: the first reply wins; both failed is offline; the bound ends it as unknown. Everything left over is aborted. */
+  private ask(aborter: AbortController, live: () => boolean): Promise<Online> {
+    const { hosts } = this.ports;
+    return new Promise<Online>(resolve => {
+      const answers: Reach[] = [];
+      let settled = false;
+      let cancelBound = (): void => undefined;
+      const settle = (state: Online): void => {
+        if (settled) return;
+        settled = true;
+        cancelBound();
+        aborter.abort();
+        void this.record(state, live).then(() => resolve(live() ? state : 'unknown'));
+      };
+      cancelBound = this.ports.after(VERDICT_BOUND_MS, () => {
+        // The bound ends this test's generation: a later finish of its probes is of no account.
+        if (settled) return;
+        this.generation += 1;
+        settle('unknown');
       });
+      for (const host of hosts)
+        void this.ports
+          .probe(host, aborter.signal)
+          .catch((): Reach => 'unclear')
+          .then(answer => {
+            if (settled) return;
+            answers.push(answer);
+            if (answer === 'answered' || answers.length === hosts.length) settle(verdictOf(answers));
+          });
     });
-    return Promise.race([this.run(expired), late]).finally(cancel);
   }
 
-  private async run(expired: { readonly value: boolean }): Promise<Online> {
-    const answers = await Promise.all(
-      this.ports.hosts.map(async host => await this.ports.probe(host).catch((): Reach => 'unclear')),
-    );
-    const state = verdictOf(answers);
-    if (expired.value) return 'unknown';
+  /** The cache and the history, only while this test's generation is alive; the write itself re-checks inside the store's own chain. */
+  private async record(state: Online, live: () => boolean): Promise<void> {
+    if (!live()) return;
     this.fresh = { at: this.ports.nowMs(), state };
-    if (state === 'unknown') return state;
+    if (state === 'unknown') return;
     let changed = false;
     try {
       await this.ports.store.update(outages => {
+        if (!live()) return outages;
         const next =
           state === 'offline' ? beginOutage(outages, this.ports.nowMs()) : endOutage(outages, this.ports.nowMs());
         changed = next !== outages;
@@ -112,17 +155,16 @@ export class Connectivity {
     } catch {
       this.ports.journal('warden.outage_not_stored', { state });
     }
-    return state;
   }
 }
 
 /**
- * What every Warden pass that could act asks first (`late.outage`): while an outage is open the pass skips its tick and
- * leaves everything as it was, and a ferret's silence is counted from no earlier than the end of the last outage.
+ * What every Warden act asks first (`late.outage`), INSIDE its serialized section, right before it acts: while the internet is
+ * definitely down it skips the act and changes nothing. A ferret's silence is counted from no earlier than the end of the last outage.
  */
 export interface OutageGate {
-  /** Whether an outage is open now. Unknown (the ledger cannot be read) is no. */
-  offline(): Promise<boolean>;
+  /** Both hosts definitely failing, by a test at most 30 s old. Anything else (one reply, a timeout, unclear, an unreadable store) is no. */
+  offlineNow(): Promise<boolean>;
   /** When the last outage ended (epoch ms), or nothing. */
   silenceFloor(): Promise<number | undefined>;
 }

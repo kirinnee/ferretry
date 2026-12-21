@@ -61,6 +61,8 @@ export interface DoneCheckPorts {
    * only when `confirm` says yes inside Ferrets' queue for it. Throws when Ferrets rejected the stop.
    */
   stopIf(sessionId: string, handle: string, reason: string, confirm: () => Promise<boolean>): Promise<StopIfOutcome>;
+  /** Whether the internet is DEFINITELY down right now: asked right before a question or a stop, which are then skipped with nothing changed. */
+  offlineNow?(): Promise<boolean>;
   readonly lead: TellLead;
   readonly memory: MachineMembersStore;
   /** Lists an act under Recent actions. May throw: the audit never decides anything. */
@@ -170,6 +172,7 @@ export class WardenDoneCheck {
       return;
     }
     if (this.paused(id)) return;
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return;
     if (step.do === 'ask') {
       if (budget.asks >= DONE_MAX_ASKS_PER_LOOK) return;
       budget.asks += 1;

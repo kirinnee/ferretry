@@ -32,7 +32,6 @@ function recordingSubsystem(): { readonly subsystem: WardenSubsystem; readonly r
     investigate: unreached,
     leave: unreached,
     nudgeSweep: unreached,
-    failedTurn: unreached,
     launched: unreached,
     stopping: unreached,
     arm: unreached,

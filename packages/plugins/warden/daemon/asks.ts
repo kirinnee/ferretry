@@ -400,11 +400,15 @@ export class AsksWardenAgenda implements WardenAgendaPort {
 
   /**
    * The ONE notice for `ref`, for life (a raise key without `mode: 'standing'`): the key keeps naming the first ask, even after the
-   * owner closed it, so a retry or a restart says nothing a second time. The request id is the key's, so a retry is a replay.
+   * owner closed it, so a retry or a restart says nothing a second time. The request id is the key's AND the words', so a retry of the
+   * same words is a replay and a changed wording is never mistaken for one.
    */
   async raiseOnce(ref: string, request: MachineRaise): Promise<void> {
     const key = RaiseKeySchema.parse(ref);
-    await this.asks.raise(this.machineInput(request), { requestId: requestIdOf('raise-once', key), raiseKey: key });
+    await this.asks.raise(this.machineInput(request), {
+      requestId: requestIdOf('raise-once', key, JSON.stringify(request)),
+      raiseKey: key,
+    });
   }
 
   async resolveSource(sessionId: string, source: AgendaSource, sourceRef: string, _note: string): Promise<boolean> {

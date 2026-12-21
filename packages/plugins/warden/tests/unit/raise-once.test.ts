@@ -27,6 +27,20 @@ describe('a machine notice raised once, for life', () => {
     should(await findAll(asks, { in: 'machine', state: ['open', 'dismissed'] })).have.length(1);
   });
 
+  it('should say nothing a second time when the same key comes back with other words, and not mistake it for a replay', async () => {
+    const { asks } = wardenAsks();
+    const agenda = new AsksWardenAgenda(asks, new NoticeEntries());
+    await agenda.raiseOnce('warden:daily-line:2026-12-19', words);
+    await agenda.raiseOnce('warden:daily-line:2026-12-19', {
+      ...words,
+      title: 'Warden on Dec 19, again',
+      subject: 'Dec 19: Warden nudged 2.',
+    });
+    const all = await findAll(asks, { in: 'machine', state: ['open', 'dismissed'] });
+    should(all).have.length(1);
+    should(all[0]?.title).equal('Warden on Dec 19');
+  });
+
   it('should be a separate ask for another day', async () => {
     const { asks } = wardenAsks();
     const agenda = new AsksWardenAgenda(asks, new NoticeEntries());

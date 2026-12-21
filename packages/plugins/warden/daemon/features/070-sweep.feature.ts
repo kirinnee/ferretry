@@ -135,7 +135,7 @@ function register({
         hostLoad: host.hostLoad ?? hostLoad,
       },
       ladder: late.stuckLadder,
-      offline: async () => await late.outage.offline(),
+      offline: async () => await late.outage.offlineNow(),
       spawner: late.spawner,
       artifacts: onceFiled(artifacts),
       state: late.stuckPorts.state,

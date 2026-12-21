@@ -161,7 +161,10 @@ export class WardenLivenessMonitor {
    * Valid observation of silence since the resume words were delivered, per ferret: milliseconds on the monotonic clock, KEYED to
    * the episode (`pressedAt`) — a window of one episode is never another's.
    */
-  private readonly silent = new Map<string, { readonly key: string; readonly ms: number; readonly lastMono: number }>();
+  private readonly silent = new Map<
+    string,
+    { readonly key: string; readonly ms: number; readonly lastMono: number; readonly floor: number }
+  >();
   private lastMono: number | undefined;
   private armedAtMs: number | undefined;
   private lastTickMs: number | undefined;
@@ -368,9 +371,11 @@ export class WardenLivenessMonitor {
         const before = this.silent.get(target.id);
         const held = watch.messaged === 'delivered' && (await this.held(target.id));
         const counting = watch.messaged === 'delivered' && read && !late && !held;
-        const same = before !== undefined && before.key === watch.pressedAt;
+        // An outage that ended since the count began starts it again: time the internet was down is nobody's silence.
+        const floor = floorMs ?? 0;
+        const same = before !== undefined && before.key === watch.pressedAt && before.floor === floor;
         const counted = counting && same ? before.ms + Math.max(0, mono - before.lastMono) : 0;
-        this.silent.set(target.id, { key: watch.pressedAt, ms: counted, lastMono: mono });
+        this.silent.set(target.id, { key: watch.pressedAt, ms: counted, lastMono: mono, floor });
         const look = left ? 'answered' : lookAfterInterrupt(watch.pressedAt, settled.track, sample, counted);
         if (look !== 'waiting') events.push({ sessionId: target.id, kind: look });
       }

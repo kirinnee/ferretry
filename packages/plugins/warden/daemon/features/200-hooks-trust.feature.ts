@@ -6,24 +6,31 @@ import { HOOKS_REVIEW_KIND, HooksTrust } from '../lib/hooks-trust.ts';
 import { type WardenContext, type WardenBindings, WARDEN_DIALOG_TICK_SECONDS } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
+/** Where this feature remembers its attempts to leave the review screen (the dialog clear in `080-prompts` has its own). */
+export const HOOKS_CLEAR_REF = 'warden:hooks-trust-clear';
+
 function register({
   kernel,
   ferrets,
   machineNotices,
   fleetNow,
   currentConfig,
+  nowMs,
   late,
-}: Pick<WardenContext, 'kernel' | 'ferrets' | 'machineNotices' | 'fleetNow' | 'currentConfig'> & {
-  readonly late: Pick<WardenBindings, 'dialogClear'>;
+}: Pick<WardenContext, 'kernel' | 'ferrets' | 'machineNotices' | 'fleetNow' | 'currentConfig' | 'nowMs'> & {
+  readonly late: Pick<WardenBindings, 'newDialogClear'>;
 }) {
   // THE ONE PATH for Codex's own "Hooks need review" screen (`lib/hooks-trust.ts`); `080-prompts` skips it entirely. Warden never
   // answers that screen with a yes and never writes a trust mark. Quiet when Warden is off, as the dialog look is.
   let isStopped: () => boolean = () => true;
+  // Its OWN clearer, with its own attempt memory: what `080-prompts` remembers about the screens it clears is never this one's.
+  let dialogClear: ReturnType<WardenBindings['newDialogClear']> | undefined;
   const trust = new HooksTrust({
     armed: () => !isStopped(),
     notices: machineNotices,
     listed: new StateListedNotices(kernel.state),
     journal: (type, data) => kernel.log.info(type, data),
+    nowMs,
   });
 
   const look = async (): Promise<void> => {
@@ -41,7 +48,12 @@ function register({
     const declinable = new Set(await trust.look(screens));
     // A ferret you drive is never pressed on this screen. An autonomous one is declined only once its login's ask stands.
     const toDecline = watched.filter(each => declinable.has(each.sessionId));
-    if (toDecline.length > 0 && !isStopped()) await late.dialogClear.clear(toDecline);
+    // One screen at a time, asking right before each key whether the feature is still armed.
+    for (const each of toDecline) {
+      if (isStopped()) break;
+      dialogClear ??= late.newDialogClear(HOOKS_CLEAR_REF);
+      await dialogClear.clear([each]);
+    }
   };
 
   return {
