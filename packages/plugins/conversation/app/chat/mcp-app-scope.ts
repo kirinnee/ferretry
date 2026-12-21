@@ -5,57 +5,63 @@
  */
 import { documentMode } from '../render/fy-render-theme.ts';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { readConfigText } from '@ferretry/std/yaml';
+import { McpScreensChanged, McpScreensStatusSchema } from '@ferretry/plugin-mcp/contract';
 import { APP_CALL_ROUTE, APP_GET_ROUTE } from '@ferretry/plugin-ferretry-harness/contract';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CONVERSATION_CONFIG_FILE, MCP_APPS_KEY } from '../../contract/index.ts';
 import { appDraftToComposer } from '../composer/mcp-app-draft.ts';
 import { McpAppGrants } from '../render/mcp-app-grants.ts';
 import type { McpAppMountContext } from '../render/mcp-app-mount.tsx';
 import { daemonMcpAppPorts, openInNewTab } from '../render/mcp-app-ports.ts';
 import { McpAppRuns } from '../render/mcp-app-runs.ts';
 
-/**
- * What `conversation.yaml` SAYS about showing apps: ON only when it says `mcpApps: true` (a missing file or key is OFF). This is
- * the text on disk, which is NOT what is in effect while the kernel holds an edit of it (`useMcpAppsEnabled` asks for that).
- */
-export const mcpAppsOn = (text: string): boolean => {
-  const read = readConfigText(text);
-  if (!read.ok) return false;
-  const value = read.read.value;
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? (value as Record<string, unknown>)[MCP_APPS_KEY] === true
-    : false;
-};
-
 /** Ferret states in which its run is over; the host also ends a run's grants on them (a second, best-effort clear). */
 const ENDED = new Set(['stopped', 'completed', 'failed']);
+const emptyScreenServers = () => ({
+  on: new Set<string>(),
+  unreviewed: new Set<string>(),
+  revisions: new Map<string, string>(),
+});
 
-/**
- * The switch as this machine has it IN EFFECT; OFF while it cannot be read. The file route answers the text on disk together with
- * its `state`: only `ok` means the text is what is in effect. A held (`pending`) or invalid file keeps its text — a held "turn
- * apps on" edit says `mcpApps: true` and must NOT run third-party code before the owner confirms it — so anything but `ok` is OFF.
- */
-function useMcpAppsEnabled(client: Pick<PluginClient, 'call'>): boolean {
-  const [on, setOn] = useState(false);
+/** The daemon’s effective per-server switches; the first unreadable answer starts OFF; later read failures keep existing frames. */
+function useMcpAppServers(
+  client: Pick<PluginClient, 'call'> & Partial<Pick<PluginClient, 'subscribe'>>,
+  ferretId: string,
+) {
+  const [servers, setServers] = useState(emptyScreenServers);
   useEffect(() => {
     let live = true;
-    void (async () => {
+    let revision = 0;
+    let knownServerIds: ReadonlySet<string> | undefined;
+    const read = async () => {
+      const at = ++revision;
       try {
-        const file = (await client.call('GET /v1/config/file', { query: { path: CONVERSATION_CONFIG_FILE } })) as {
-          readonly text?: unknown;
-          readonly state?: unknown;
-        };
-        if (live) setOn(file.state === 'ok' && typeof file.text === 'string' && mcpAppsOn(file.text));
+        const answer = McpScreensStatusSchema.parse(
+          await client.call('GET /v1/mcp/screens/status', { query: { ferretId }, quiet: true }),
+        );
+        if (live && at === revision) {
+          knownServerIds = new Set(answer.servers.map(server => server.serverId));
+          setServers({
+            revisions: new Map(answer.servers.map(server => [server.server, server.revision])),
+            on: new Set(answer.servers.filter(server => server.on && !server.changed).map(server => server.server)),
+            unreviewed: new Set(answer.servers.filter(server => !server.approved).map(server => server.server)),
+          });
+        }
       } catch {
-        if (live) setOn(false);
+        // Keep an existing frame when this read fails; the daemon still gates every call.
       }
-    })();
+    };
+    void read();
+    const cancel = client.subscribe?.(McpScreensChanged, change => {
+      if ('ferretId' in change && change.ferretId !== ferretId) return;
+      if ('serverId' in change && knownServerIds !== undefined && !knownServerIds.has(change.serverId)) return;
+      void read();
+    });
     return () => {
       live = false;
+      cancel?.();
     };
-  }, [client]);
-  return on;
+  }, [client, ferretId]);
+  return servers;
 }
 
 export interface McpAppScopeInput {
@@ -63,12 +69,13 @@ export interface McpAppScopeInput {
   readonly ferretId: string;
   /** The ferret's status as the chat words it (`ChatSession.state.status`). */
   readonly status: string;
-  readonly client: Pick<PluginClient, 'call'>;
+  readonly client: Pick<PluginClient, 'call'> & Partial<Pick<PluginClient, 'subscribe'>>;
 }
 
 /** The scope of one chat page, or `undefined` never — a page always has one; rows decide whether anything draws. */
 export function useMcpAppScope({ daemonId, ferretId, status, client }: McpAppScopeInput): McpAppMountContext {
-  const enabled = useMcpAppsEnabled(client);
+  const screenServers = useMcpAppServers(client, ferretId);
+  const enabledServers = screenServers.on;
   const grants = useRef<McpAppGrants | null>(null);
   grants.current ??= new McpAppGrants();
   const heldGrants = grants.current;
@@ -91,7 +98,11 @@ export function useMcpAppScope({ daemonId, ferretId, status, client }: McpAppSco
     [client, daemonId, ferretId],
   );
   return {
-    enabled,
+    enabled: enabledServers.size > 0,
+    enabledServers,
+    screenRevisions: screenServers.revisions,
+    unreviewedServers: screenServers.unreviewed,
+    reviewHref: `/d/${encodeURIComponent(daemonId)}/settings/mcp?ferretId=${encodeURIComponent(ferretId)}`,
     ferretActive: !ENDED.has(status),
     ferretId,
     grants: heldGrants,

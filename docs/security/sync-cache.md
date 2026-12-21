@@ -36,5 +36,15 @@ bounded page; the newest 16 gap reasons per object; 64 echoes of 16 KiB of text 
 changes that arrive meanwhile are one more, never a queue.
 
 **An older view never replaces a newer one:** the version is compared inside the cache's own transaction, so a delayed
-write from another tab cannot leave an older state than the one held. Only a rollback the machine made explicit (a reset it
-sent in answer to the version this device asked from) lowers a view.
+write from another tab cannot leave an older state than the one held. On screen only a rollback the machine made explicit
+(a reset it sent in answer to the version this device asked from) lowers a view. In the cache a reset older than the saved
+copy never replaces it: it deletes it, and the next save writes the true one.
+
+**What the ferret list keeps** (`fleet:rows`, the first screen to read this): a lean row per ferret — its name, title,
+state, mode, folder, who started it and which login it runs on, and, only while it waits on someone, who and what for (80
+characters at most, masked as the machine masks any read). **A folder is a path on the machine and rests sealed here like
+everything else**; the only thing in the clear is the row's hashed name. The copy **stays drawn while the machine is
+locked**, because the page already draws a held read on a locked machine and nothing in a copy can be acted on: every act
+(open a menu's act, pin, restart) is still a request the machine refuses until it is unlocked, and the list says "Locked.
+Unlock to update." beside it. A device the machine refuses the stream to (a limited device, an older machine) asks for
+the list the way it always did, and that is decided once per page and again only on a retry or when its standing changes.

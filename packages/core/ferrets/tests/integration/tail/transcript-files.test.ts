@@ -19,6 +19,37 @@ const folder = async (): Promise<string> => {
 const text = (bytes: Uint8Array): string => new TextDecoder().decode(bytes);
 
 describe('transcript files on disk', () => {
+  test('the source generation is stable for the opened object and changes with its birth time', async () => {
+    let birth: bigint | undefined = 3n;
+    const files = nodeTranscriptFiles({
+      roots: ['/demo'],
+      pinner: {
+        pin: async () => ({
+          open: async () => ({
+            metadata: { type: 'file', size: 1 },
+            identities: [{ dev: 1n, ino: 2n, ...(birth === undefined ? {} : { birthNs: birth }) }],
+            read: async () => new Uint8Array([10]),
+            close: async () => undefined,
+          }),
+          close: async () => undefined,
+        }),
+      } as never,
+    });
+    const source = async (from = 0) => {
+      const result = await files.read('/demo/a.jsonl', from, 1);
+      if (!result.ok) throw new Error('invented descriptor unexpectedly refused');
+      return result.value.sourceId;
+    };
+    const first = await source();
+    expect(first).toMatch(/^[a-f0-9]{16}$/);
+    expect(await source(1)).toBe(first);
+    birth = 4n;
+    expect(await source()).not.toBe(first);
+    birth = 0n;
+    expect(await source()).toBeUndefined();
+    birth = undefined;
+    expect(await source()).toBeUndefined();
+  });
   test('reads from a byte position, at most `max` bytes, and says how big the file is and which object it is', async () => {
     const dir = await folder();
     const file = join(dir, 'a.jsonl');

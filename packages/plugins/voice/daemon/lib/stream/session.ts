@@ -116,7 +116,7 @@ export class VoiceStream implements SocketHandler {
   private doneSamples = 0;
   private holdSamples = 0;
   /** Words that read as unfinished, waiting for the person to carry on (chat only). */
-  private readonly held = new HeldWords();
+  private readonly held = new HeldWords(() => this.deliverer.sendNow.vouched.has(this.turn));
   private words: PendingWords | undefined;
   private last: TurnOutcome | undefined;
   /** The turn that is open began while the reply was playing: a backchannel in it ("mm-hm") is not a message. */
@@ -149,7 +149,6 @@ export class VoiceStream implements SocketHandler {
       areaBytes: () => CLASS_UNIT_SIZES[this.start?.class ?? 'clean'].downOpusBytes,
     });
     this.announcer = new Announcer(parts.announced);
-    this.speaker = new SpeakerGate(parts, text => this.replyOut.sayOwn(text));
     this.deliverer = new Deliverer({
       parts,
       announcer: this.announcer,
@@ -160,6 +159,7 @@ export class VoiceStream implements SocketHandler {
       refuse: code => this.refuse(code),
       settle: outcome => this.settle(outcome),
     });
+    this.speaker = new SpeakerGate(parts, text => this.replyOut.sayOwn(text), this.deliverer.alone.now);
   }
 
   async open(): Promise<void> {
@@ -202,8 +202,8 @@ export class VoiceStream implements SocketHandler {
   private onText(text: string): void {
     if (this.start !== undefined) {
       const answer = decodeSpeakerFrame(text);
-      if (answer !== undefined) return void (this.speaker.answer(answer) && this.held.short && this.expireShort(false));
-      if (onClaimFrame(text, this.speaker, this.deliverer)) return;
+      if (answer !== undefined) return void (this.speaker.answer(answer, this.samples) && this.expireShort(false));
+      if (onClaimFrame(text, this.speaker, this.deliverer, this.turn)) return;
       // One line to speak. A device that did not ask for the reply voice has no business sending one: that is a protocol error.
       if (this.start.reply !== 'machine') throw new StreamProtocolError('this stream did not ask for the reply voice');
       this.replyOut.onFrame(text);
@@ -491,6 +491,7 @@ export class VoiceStream implements SocketHandler {
     if (this.ended) return;
     // Only the caller's words (another voice in the same turn is cut by its word times); noise written as punctuation is not words.
     const mine = this.speaker.mine(heard).trim();
+    this.deliverer.sendNow.vouch(turn, this.speaker.vouchesStop()); // before `judge` clears the reading: only a vouched stop is sent as a send-now
     const text = this.fixer.final(this.keywords?.withKeyword(mine, true) ?? mine, turn).slice(0, WORDS_MAX_CHARS);
     if (!/[\p{L}\p{N}]/u.test(text)) return this.settle({ turn, outcome: 'dropped', code: 'no_words' });
     // Over the reply, "mm-hm", a bare "Stop." (the cut itself) and the reply's own words coming back are no message; once it is over, sent.
@@ -506,8 +507,7 @@ export class VoiceStream implements SocketHandler {
     if (drop === 'stop_word') this.deliverer.bareStopped(turn, callers && !this.replyOut.sameStop);
     if (callers && this.held.short) this.expireShort(false);
     if (drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: drop });
-    // Another voice (a second person, a video in the room) is not this person's turn: its words stay visible, greyed, never sent, kept or joined. A too-short turn that scores as the caller's (`SHORT_HOLD`) is held below, nothing sent.
-    // A dropped turn that holds the caller's own stop word stops the ferret's work once (`bareStopped`); a held one is not dropped, so it never does.
+    // Another voice (a second person, a video in the room) is not this person's turn: its words stay visible, greyed, never sent, kept or joined. A too-short turn that scores as the caller's (`SHORT_HOLD`) is held below, nothing sent. A dropped turn with the caller's own stop word stops the ferret's work once (`bareStopped`).
     const other = this.speaker.judge(
       speechEndMs,
       text,
@@ -550,9 +550,9 @@ export class VoiceStream implements SocketHandler {
   }
 
   /**
-   * The words of a short turn the lock could not judge waited and nothing carried them: they stay UNSENT and visible, one greyed
-   * message with its reason, and claimable with "That was me". `over`: the wait ran out, an ordinary dropped turn; else a bare stop
-   * came first and must not be disturbed (no outcome of its own turn), so the drop is only said in a unit.
+   * Held words (a short turn the lock could not judge; at "It's me" an unfinished sentence too) that nothing carried stay UNSENT and
+   * visible, one greyed message with its reason, claimable with "That was me". `over`: the wait ran out, an ordinary dropped turn;
+   * else a bare stop or the tap came first and must not be disturbed (no outcome of its own turn), so the drop is only said in a unit.
    */
   private expireShort(over: boolean): void {
     const held = this.held.take();
@@ -654,7 +654,7 @@ export class VoiceStream implements SocketHandler {
       this.turn += 1;
       this.turnBegan = Math.floor(onsetUnit);
       this.overReply = true;
-      this.deliverer.bareStopped(this.turn, true);
+      this.deliverer.bareStopped(this.turn, true, false, this.speaker.vouchesStop(true)); // under a lock the spotter fires only for a vouched stop
       this.settle({ turn: this.turn, outcome: 'dropped', code: 'stop_word' });
     }
     this.setWords(bare ? words : (this.keywords?.withKeyword(this.words?.text ?? '') ?? words), bare);
@@ -683,7 +683,7 @@ export class VoiceStream implements SocketHandler {
       timeline: this.start?.timeline,
       last: this.last,
       scanned: this.unitsScanned,
-      speaker: this.speaker.key(this.turn),
+      speaker: this.deliverer.sendNow.interrupts.mark(this.speaker.key(this.turn), this.turn),
       fatal: this.fatal,
     });
     const reply = this.start?.reply === 'machine' ? { state: this.replyOut.state, sound: nextSound() } : undefined;
