@@ -411,6 +411,7 @@ describe('the consumer fake', () => {
         name: 'unit',
         runId: 1,
         attempt: 1,
+        runs: 1,
         status: 'running',
         createdAt: at(0),
         queuedMs: 0,
