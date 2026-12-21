@@ -14,9 +14,18 @@ export function claudeProjectFolder(cwd: string): string {
   return dashed.length <= MAX_PROJECT_FOLDER ? dashed : `${dashed.slice(0, MAX_PROJECT_FOLDER)}-${folderHash(cwd)}`;
 }
 
-/** The filename is the identity; never select a transcript by recency. */
-export function claudeTranscriptPath(cwd: string, conversation: string): string {
-  return `projects/${claudeProjectFolder(cwd)}/${conversation}.jsonl`;
+/**
+ * The filename is the identity; never select a transcript by recency. `project` is the project folder Claude really keyed the
+ * conversation by when that is not the spelling of `cwd` (a folder reached through a link: Claude spells the REAL path while
+ * Ferretry records the one it launched in); a value that is not one plain folder name is ignored.
+ */
+export function claudeTranscriptPath(cwd: string, conversation: string, project?: unknown): string {
+  return `projects/${isProjectFolder(project) ? project : claudeProjectFolder(cwd)}/${conversation}.jsonl`;
+}
+
+/** Whether a value is one plain project-folder name as Claude writes it: dashes, letters and digits only, never a path. */
+export function isProjectFolder(value: unknown): value is string {
+  return typeof value === 'string' && /^-?[a-zA-Z0-9-]{1,256}$/u.test(value);
 }
 
 /** S45: a conversation id is one plain name at every boundary. */

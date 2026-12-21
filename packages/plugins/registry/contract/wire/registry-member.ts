@@ -338,7 +338,7 @@ export const MemberClientNameSchema = RegistryLabelSchema;
 /**
  * Who a share is for. `{ name }` is the person's ID on this machine and the daemon resolves it: a name that
  * is already somebody's (compared by {@link memberNameKey}) reaches that same person, an unknown name makes
- * (and reserves) a new one. The two `kind` arms are what older apps send: `new` is refused with
+ * (and reserves) a new one. The two `kind` arms are what `fy registry share` sends: `new` is refused with
  * `member_exists` when the name is taken, so it can never make a second person of the same name.
  */
 export const RegistryShareMemberSchema = z.union([

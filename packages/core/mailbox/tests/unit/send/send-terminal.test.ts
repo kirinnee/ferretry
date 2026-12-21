@@ -263,3 +263,15 @@ describe('send path: the send terminal over the harness seam', () => {
     });
   });
 });
+
+describe('send path: whether the harness takes a busy send as send-now', () => {
+  test('sendsNow is what the ferret’s harness says: true only when it names a send-now chord', async () => {
+    expect(await harnessSendTerminal(seamOf({ sendsNow: () => true })).sendsNow?.(ID)).toBe(true);
+    expect(await harnessSendTerminal(seamOf({ sendsNow: () => false })).sendsNow?.(ID)).toBe(false);
+    expect(await harnessSendTerminal(seamOf({})).sendsNow?.(ID)).toBe(false);
+  });
+
+  test('a ferret with no harness seam is not one that sends now, and nothing is thrown for asking', async () => {
+    expect(await harnessSendTerminal(seamOf(undefined)).sendsNow?.(ID)).toBe(false);
+  });
+});

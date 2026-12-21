@@ -70,6 +70,8 @@ import type { WatchedDialog } from './dialog-watch.ts';
 import { isDriven, type ScreenState, stateAllows } from './interactive-gate.ts';
 import type { MachineMembersStore } from './machine-notices.ts';
 import { SerialQueue } from './serial-queue.ts';
+import type { GuardedKey } from './guarded-key.ts';
+import { fyRmPaths } from './fy-rm-command.ts';
 
 /** The key the unresolved episodes are kept under in the Warden's state file. */
 export const COMMAND_PROMPT_REF = 'warden:command-prompt';
@@ -112,6 +114,7 @@ const SETTLE_MS = 300;
 
 /** What a recorded Bash prompt says, read for one decision (pane/record words: never logged, stored or told). */
 export interface CommandPromptRead {
+  readonly launch?: string;
   /** The id Ferrets recorded: it must be the dialog the look saw. */
   readonly id: string;
   /** Which harness drew the prompt; absent reads as Claude Code (the only one with a trusted source). */
@@ -154,9 +157,11 @@ export interface CommandPromptPorts {
   later?(input: CommandPromptInput): Promise<(RefusedJudgement & { readonly by?: 'jev' }) | undefined>;
   frame(sessionId: string): Promise<ClearFrame | undefined>;
   /** Presses one key only if `stillOn` accepts the pane read immediately before it; `false` when nothing was pressed. */
-  key(sessionId: string, key: FormKey, stillOn: (frame: ClearFrame) => boolean): Promise<boolean>;
+  key(sessionId: string, key: FormKey, stillOn: (frame: ClearFrame) => boolean, only?: GuardedKey): Promise<boolean>;
   /** Types a message to the ferret as its next turn. Never awaited, never fails the look. */
   nudge(sessionId: string, text: string): void;
+  /** A managed work folder's named trash hint, once for these exact command bytes; all other cases keep today's hint. */
+  deleteHint?(sessionId: string, command: string | undefined): Promise<string | undefined>;
   sleep(ms: number): Promise<void>;
   /** What can be proved of an interactive ferret's screen (`interactive-gate.ts`). Absent: nothing can, so it is never pressed. */
   screenState?(sessionId: string): Promise<ScreenState>;
@@ -369,7 +374,7 @@ export function yesIsSelected(frame: ClearFrame, read: CommandPromptRead): boole
 
 /** The same prompt read again: same source, same tool call. A judge on the transcript never presses on a pane record, or on another call. */
 const sameSource = (fresh: CommandPromptRead, read: CommandPromptRead): boolean =>
-  fresh.provenance === read.provenance && fresh.toolUseId === read.toolUseId;
+  fresh.provenance === read.provenance && fresh.toolUseId === read.toolUseId && fresh.launch === read.launch;
 
 /** Ferrets' own record must agree: the cursor on row 1 and row 1 a plain allow. Silence is a no. */
 const recordSaysYes = (read: CommandPromptRead): boolean => read.selected === 1 && read.firstKind === 'allow';
@@ -493,8 +498,9 @@ export class WardenCommandPrompts {
       if (verdict === 'wait') return toldBefore ? this.stillTold(sessionId, episode, next) : mine;
     }
     const judged = await this.judge(sessionId, read);
-    // The owner's prompt that is not judged safe is theirs: never an Esc, never a hint.
-    if (driven && !judged.safe) return this.theOwners(sessionId, episode, next);
+    // The owner's prompt that is not judged safe is theirs: never an Esc, never a hint. The fy rm Yes is for autonomous ferrets only.
+    if (driven && (!judged.safe || (read.command !== undefined && fyRmPaths(read.command) !== undefined)))
+      return this.theOwners(sessionId, episode, next);
     const answered = await this.answer(watched, read, judged, episode, next, driven, tries, heldLooks);
     // A person took the screen between the look and the key: what was told stays told.
     return driven && toldBefore && !answered.tell && answered.pressed === 0
@@ -591,13 +597,19 @@ export class WardenCommandPrompts {
       return { tell: tried >= maxTries(driven), pressed: 0 };
     }
     delete next[sessionId];
-    if (!judged.safe) this.ports.nudge(sessionId, refusalNudge(judged.kind));
+    if (!judged.safe) {
+      const hint =
+        judged.kind === 'delete'
+          ? await this.ports.deleteHint?.(sessionId, read.command).catch(() => undefined)
+          : undefined;
+      this.ports.nudge(sessionId, hint ?? refusalNudge(judged.kind));
+    }
     this.ports.acted(
       sessionId,
       action,
       'done',
       judged.safe
-        ? 'Pressed Yes on a command prompt: a plain read-only command.'
+        ? 'Pressed Yes on a command prompt: a command allowed by the local rules.'
         : `Declined a command prompt (${judged.kind}) and told the ferret how to send it again.`,
       judged.by,
     );
@@ -648,7 +660,31 @@ export class WardenCommandPrompts {
       last.detail !== read.detail
     )
       return 'stale';
-    if (!(await this.ports.key(sessionId, approve ? 'Enter' : 'Escape', guard))) return guarded ? 'stale' : 'failed';
+    // The fy rm Yes goes only through the launch-bound conditional key, never the plain one.
+    const fyRm = approve && read.command !== undefined && fyRmPaths(read.command) !== undefined;
+    if (fyRm && last.launch === undefined) return 'stale';
+    const only: GuardedKey | undefined =
+      last.launch === undefined
+        ? undefined
+        : {
+            launch: last.launch,
+            ...(fyRm ? { required: true as const } : {}),
+            confirm: async () => {
+              const current = await this.ports.read(sessionId);
+              return (
+                current !== undefined &&
+                current.id === read.id &&
+                sameSource(current, read) &&
+                current.command === read.command &&
+                current.detail === read.detail &&
+                withoutCountdown(current.question) === withoutCountdown(read.question) &&
+                (!approve || recordSaysYes(current)) &&
+                stateAllows(await this.screenStateOf(sessionId)) === 'press'
+              );
+            },
+          };
+    if (!(await this.ports.key(sessionId, approve ? 'Enter' : 'Escape', guard, only)))
+      return guarded ? 'stale' : 'failed';
     await this.ports.sleep(SETTLE_MS);
     const after = await this.ports.frame(sessionId);
     if (after === undefined) return 'unconfirmed';

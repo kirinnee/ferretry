@@ -390,61 +390,32 @@ describe('the events and the audit detail', () => {
     should(InputAuditDetailSchema.safeParse({ ...detail, prompt: '[sudo] password for kirin:' }).success).be.false();
   });
 
-  it('should record a fill under a task plan by its plan, line and sign-in, and a miss by its closed reason', () => {
-    const filled = {
-      targetKind: 'page',
-      sensitivity: 'secret',
-      plan: ID,
-      line: 1,
-      signIn: 'si_0123456789abcdef',
-      entry: 'GITHUB_KIRINNEE',
-      submitted: true,
-    };
+  it('should record a miss under a standing rule by its closed reason, and refuse a plan', () => {
     const missed = {
       targetKind: 'page',
       sensitivity: 'secret',
-      plan: ID,
-      line: 1,
+      by: 'rule',
+      signInRule: 'sr_' + '1'.repeat(24),
+      revision: 1,
       preapproval: 'did-not-apply',
       because: 'frame',
     };
 
-    should(InputAuditDetailSchema.safeParse(filled).success).be.true();
     should(InputAuditDetailSchema.safeParse(missed).success).be.true();
     should(InputAuditDetailSchema.safeParse({ ...missed, because: 'the page looked odd' }).success).be.false();
-    should(InputAuditDetailSchema.safeParse({ ...filled, line: 10 }).success).be.false();
-    should(InputAuditDetailSchema.safeParse({ ...filled, signIn: 'GITHUB_KIRINNEE' }).success).be.false();
+    should(InputAuditDetailSchema.safeParse({ ...missed, plan: ID, line: 1 }).success).be.false();
+    should(InputAuditDetailSchema.safeParse({ ...missed, because: 'not-in-accounts' }).success).be.false();
   });
 });
 
-describe('a card a task plan filled, or tried to', () => {
-  const outcome = { at: AT, by: { kind: 'plan', planId: ID, line: 2 }, submitted: true, source: 'saved' };
-
-  it('should name the plan line a fill was made under as its actor', () => {
-    should(InputOutcomeSchema.safeParse(outcome).success).be.true();
-    should(InputOutcomeSchema.safeParse({ ...outcome, by: { kind: 'plan', planId: ID } }).success).be.false();
-    should(InputOutcomeSchema.safeParse({ ...outcome, by: { kind: 'plan', planId: ID, line: 10 } }).success).be.false();
-    should(
-      InputOutcomeSchema.safeParse({ ...outcome, by: { kind: 'plan', planId: 'short', line: 2 } }).success,
-    ).be.false();
-  });
-
-  it('should carry the owner a line that did not apply and its closed reason, and a fill with no reason', () => {
-    const missed = { by: 'plan', plan: ID, line: 1, outcome: 'did-not-apply', reason: 'form-changed' };
-
-    should(InputRequestSchema.safeParse({ ...REQUEST, preapproval: missed }).success).be.true();
+describe('a card a pre-approval filled, or tried to', () => {
+  it('should refuse a plan as an actor, and never tell the ferret about a preapproval', () => {
+    const outcome = { at: AT, by: { kind: 'plan', planId: ID, line: 2 }, submitted: true, source: 'saved' };
+    should(InputOutcomeSchema.safeParse(outcome).success).be.false();
     should(
       InputRequestSchema.safeParse({ ...REQUEST, preapproval: { by: 'plan', plan: ID, line: 1, outcome: 'filled' } })
         .success,
-    ).be.true();
-    should(
-      InputRequestSchema.safeParse({ ...REQUEST, preapproval: { ...missed, outcome: 'filled' } }).success,
     ).be.false();
-    should(InputRequestSchema.safeParse({ ...REQUEST, preapproval: { ...missed, reason: 'nope' } }).success).be.false();
-    should(InputRequestSchema.safeParse({ ...REQUEST, preapproval: { ...missed, by: 'rule' } }).success).be.false();
-  });
-
-  it('should never tell the ferret about a preapproval', () => {
     should(Object.keys(InputAgentViewSchema.shape)).not.containEql('preapproval');
   });
 });
@@ -474,12 +445,11 @@ describe('a card a standing sign-in rule filled, or tried to', () => {
       observerByOf({ kind: 'host' }),
       observerByOf({ kind: 'device', deviceId: 'phone' }),
       observerByOf({ kind: 'rule', ruleId: ID }),
-      observerByOf({ kind: 'plan', planId: ID, line: 0 }),
       observerByOf({ kind: 'sign-in-rule', rule: RULE, revision: 1 }),
     ];
 
     // Assert
-    should(by).deepEqual(['host', 'device', 'rule', 'plan', 'rule']);
+    should(by).deepEqual(['host', 'device', 'rule', 'rule']);
     should(Object.keys(INPUT_ACTOR_OBSERVER_BY).sort()).deepEqual(
       InputActorSchema.options.map(option => option.shape.kind.value).sort(),
     );
@@ -496,7 +466,7 @@ describe('a card a standing sign-in rule filled, or tried to', () => {
     // @ts-expect-error — an actor kind added without a mapping fails here, instead of falling through to an owner's tap
     const unmapped: WithANewKind = INPUT_ACTOR_OBSERVER_BY;
     // @ts-expect-error — and a mapping missing the sign-in rule does not satisfy the actor kinds
-    const missing: ObserverMap = { host: 'host', device: 'device', rule: 'rule', plan: 'plan' };
+    const missing: ObserverMap = { host: 'host', device: 'device', rule: 'rule' };
     should(mapped['sign-in-rule']).equal('rule');
     should(unmapped).equal(INPUT_ACTOR_OBSERVER_BY);
     should(missing.host).equal('host');

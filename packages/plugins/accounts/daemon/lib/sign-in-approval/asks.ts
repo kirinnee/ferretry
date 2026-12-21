@@ -2,13 +2,13 @@
  * THE `accounts` ASKS (AsksApi v2): every question Accounts puts to the owner is an ask raised by the DAEMON only, under a
  * raise key `accounts.<kind>:<ids>` (contract/sign-in-approval-keys.ts) that names an id and never an account or a value.
  *
- * Today these were agenda cards with a daemon-only ref (`taskPlan`, a recipe proposal's
- * `task`); `packages/daemon/src/lib/{task-plans,sign-in-rules}/agenda-adapter.ts` and `RecipeAgendaAdapter` raised them.
- * Here the same three ports are answered through `AsksApiV2`, so:
+ * Today these were agenda cards with a daemon-only ref (a recipe proposal's
+ * `task`); `RecipeAgendaAdapter` raised them.
+ * Here the same ports are answered through `AsksApiV2`, so:
  *
  * - a ferret can never raise one: every raise here is `raisedBy: 'daemon'`, and the key namespace is this plugin's;
- * - THE ASK APPROVES NOTHING. Asks' generic answer is owner-only and is never read as an approval here: a plan is
- *   approved on its own routes (ticks and a passkey), and a recipe proposal is approved only by the owner-only proposal route (I140).
+ * - THE ASK APPROVES NOTHING. Asks' generic answer is owner-only and is never read as an approval here: a
+ *   recipe proposal is approved only by the owner-only proposal route (I140).
  */
 import { createHash } from 'node:crypto';
 import {
@@ -29,7 +29,6 @@ import type { JustInTimeAsksPort, JustInTimeCard } from '../just-in-time/service
 import type { PhoneApprovalAsksPort, PhoneApprovalCard, PhoneApprovalClose } from '../phone-approval/ports.ts';
 import type { RecipeAgendaPort } from '../secrets/login-recipes.ts';
 import type { SignInStopAskCard, SignInStopAsksPort } from '../sign-in-stop/service.ts';
-import { TASK_PLAN_RESTART_NOTE, type TaskPlanAgendaPort, type TaskPlanCard } from '../task-plans/service.ts';
 
 /** One raise: the daemon's words only; the ferret this ask is about, so its sitrep shows it. */
 interface Raise {
@@ -184,10 +183,6 @@ export class SignInApprovalAsks {
   }
 }
 
-/** The words a plan's request closes with when the plan ended by time, or did not survive a restart (what picks its close reason). */
-const TASK_PLAN_EXPIRED = 'The sign-in plan expired.';
-const TASK_PLAN_KEY_PREFIX = 'accounts.task-plan:';
-
 /** A just-in-time grant's card (W1-8): the daemon words it from ids and labels, and answering it is the owner route's. */
 export class JustInTimeGrantAsksAdapter implements JustInTimeAsksPort {
   constructor(
@@ -261,43 +256,6 @@ export class JustInTimeGrantAsksAdapter implements JustInTimeAsksPort {
       cursor = page.next;
     }
     return found;
-  }
-}
-
-/** A task plan's ask: the daemon words the ask and every line; the ferret's reason rides in the context. */
-export class TaskPlanAsksAdapter implements TaskPlanAgendaPort {
-  constructor(private readonly asks: SignInApprovalAsks) {}
-
-  async raise(sessionId: string, card: TaskPlanCard): Promise<Raised> {
-    // One ask per plan, under the plan's own key: its paste lines are answered on the plan, never a second ask. A sign-in plan is
-    // a one-off request: it also gets its own small topic and agenda, closed with the plan.
-    return await this.asks.raise(
-      sessionId,
-      {
-        key: signInApprovalKey({ kind: 'task-plan', planId: card.planId }),
-        kind: 'permission',
-        subject: card.ask,
-        context: card.context,
-        howToResolve: card.howToResolve,
-      },
-      { after: 'Nothing happens until you answer the plan; Ferretry closes this when the plan ends.' },
-    );
-  }
-
-  async close(_sessionId: string, id: string, note: string): Promise<void> {
-    await this.asks.closeRequest(
-      id,
-      note === TASK_PLAN_EXPIRED ? 'expired' : note === TASK_PLAN_RESTART_NOTE ? 'source-gone' : 'withdrawn',
-      note,
-    );
-  }
-
-  /** Closes the plans' requests still open that no plan holds (plans live in memory, so after a restart every one has ended). */
-  async sweep(held: (planId: string) => boolean): Promise<void> {
-    await this.asks.sweep(TASK_PLAN_KEY_PREFIX, ['permission'], held, {
-      reason: 'source-gone',
-      note: TASK_PLAN_RESTART_NOTE,
-    });
   }
 }
 

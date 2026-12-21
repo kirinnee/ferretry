@@ -304,8 +304,8 @@ test('v4 archive entries become lineage index rows the daemon reads back (CORE-2
     );
     const page = await store.page(undefined, 100);
     if (!page.ok) throw new Error('the converted lineage index could not be read');
-    expect(page.value.map(row => String(row.id))).toEqual(['child']);
-    const child = page.value[0];
+    expect(page.value.rows.map(row => String(row.id))).toEqual(['child']);
+    const child = page.value.rows[0];
     expect(child).toMatchObject({ parent: 'lead', mode: 'auto', state: 'stopped', archived: true });
     expect(child?.archive).toEqual({
       archivedAtMs: Date.parse('2026-11-02T00:00:00.000Z'),

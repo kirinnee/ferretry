@@ -26,11 +26,15 @@ import { openWorking } from './lib/board/working-index.ts';
 import { BoardIndex } from './lib/board/graph.ts';
 import { rosterHolds } from './lib/work/roster-holds.ts';
 import { DeadlineSweep } from './lib/work/deadline-sweep.ts';
-import { type HandOverDelivery, WorkDispatcher } from './lib/work/dispatch.ts';
+import type { HandOver } from './lib/work/intent.ts';
+import { configDigestOf } from './lib/work/intent.ts';
+import { idleHolder } from './lib/work/occupancy.ts';
+import { Reconciler } from './lib/work/reconciler.ts';
 import { startAuthorityRefusal } from './lib/work/start-authority.ts';
 import { effectiveTopicOf } from './lib/work/view-facts.ts';
 import { WorkPlanJob } from './lib/work/plan-job.ts';
 import { WorkPlanner } from './lib/work/planner.ts';
+import { isWorkTask } from './lib/work/to-scheduler.ts';
 
 export interface WorkPlannerNeeds {
   readonly kernel: KernelPorts;
@@ -50,13 +54,16 @@ export interface WorkPlannerNeeds {
 
 /** What the dispatcher needs besides what the planner does: the Ferrets calls that start, stop and resume, and the words to a ferret. */
 export interface WorkDispatchNeeds {
-  readonly ferrets: Pick<FerretsApi, 'list' | 'start' | 'stop' | 'resume' | 'get'>;
+  readonly ferrets: Pick<
+    FerretsApi,
+    'list' | 'start' | 'stop' | 'resume' | 'get' | 'reservationOf' | 'reservationsWith'
+  >;
   /** Makes the ferret's focus the task (its anchor). */
   readonly focus: (ferret: string, task: Task) => Promise<void>;
   /** Says something to a ferret as the board. */
   readonly tell: (ferret: string, message: string, key: string) => Promise<void>;
-  /** The hand-over of a unit's next step to its agent: one durable send straight to that helper, followed to Ferrets' fate (E6h). Absent: `tell`. */
-  readonly handOver?: HandOverDelivery;
+  /** The hand-over of a unit's next step to its agent: one durable send straight to that helper, read back from the Mailbox's ledger. Absent: it waits. */
+  readonly handOver?: HandOver;
   /** Who takes the orders for work no single ferret holds (Loops, through Board's `board.work-dispatch` hook), asked afresh each time. */
   readonly takers: () => readonly WorkDispatchTaker[];
   readonly bin: string;
@@ -87,6 +94,12 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
   };
   const deadlines = new DeadlineSweep({
     ...shared,
+    // A fail commits the stop it is owed only while a dispatcher is wired AND dispatch is on; off, nothing acts on a fail, as before dispatch existed.
+    stopConfig: () => {
+      if (dispatch === undefined) return undefined;
+      const work = needs.config()?.work ?? DEFAULT_WORK_CONFIG;
+      return work.dispatch === 'on' ? configDigestOf(work) : undefined;
+    },
     candidates: async () => (await needs.store.read('open')).cards,
     write: async (id, decide) => await needs.store.write(id, decide),
   });
@@ -174,18 +187,21 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
           // The unit's idle agent may take the next step only as a live helper, never the topic's lead (Ferrets' lineage proves a helper).
           mayContinue: async (step, ferret) =>
             ferret !== (await leadOfTask(step)) && (await new ScheduledFerrets(dispatch.ferrets).isHelper(ferret)),
-          // A task the dispatcher cannot start (no topic lead, no project folder here) waits and takes no place: startable work behind it is considered.
-          startability: async tasks => {
-            const why = new Map<TaskId, string>();
-            for (const task of tasks) {
-              const unauthorized = startAuthorityRefusal(task);
-              if (unauthorized !== undefined) why.set(task.id, unauthorized);
-              else if ((await leadOfTask(task)) === undefined)
-                why.set(task.id, 'it has no topic lead, and a helper always has a parent');
-              else if ((await folderOfTask(task)) === undefined)
-                why.set(task.id, 'it is not filed under a project folder on this machine');
+          // The lead a parent task goes to and a helper is started under; why a ferret that is gone ended (the holder rule reads it).
+          leadOf: leadOfTask,
+          holderEnd: async ferret => await new ScheduledFerrets(dispatch.ferrets).endOf(ferret),
+          // Whether the fact a REFUSED start waits on has changed: a lead appeared, a folder was registered, start authority was granted.
+          refusalCleared: async (task, code) => {
+            switch (code) {
+              case 'no-lead':
+                return (await leadOfTask(task)) !== undefined;
+              case 'no-folder':
+                return (await folderOfTask(task)) !== undefined;
+              case 'no-authority':
+                return startAuthorityRefusal(task) === undefined;
+              case 'start-refused':
+                return false;
             }
-            return why;
           },
           startFerrets: async (tasks: readonly TaskId[]) => {
             const weights = new Map<TaskId, number>();
@@ -224,12 +240,15 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
   });
   if (dispatch === undefined) return new WorkPlanJob(deadlines, planner);
   const ferrets = new ScheduledFerrets(dispatch.ferrets);
-  const dispatcher = new WorkDispatcher({
+  const liveRoster = async (): Promise<ReadonlySet<string>> =>
+    new Set((await dispatch.ferrets.list({ live: true })).map(ferret => ferret.id as string));
+  const reconciler = new Reconciler({
     now: shared.now,
+    enabled: () => (needs.config()?.work ?? DEFAULT_WORK_CONFIG).dispatch === 'on',
+    work: () => needs.config()?.work ?? DEFAULT_WORK_CONFIG,
+    intents: async () => await needs.store.openIntents(),
     task: async id => await needs.store.get(id),
-    snapshot: async task =>
-      await snapshot(new Set((await dispatch.ferrets.list({ live: true })).map(ferret => ferret.id as string)), task),
-    live: async () => new Set((await dispatch.ferrets.list({ live: true })).map(ferret => ferret.id as string)),
+    live: liveRoster,
     leadOf: leadOfTask,
     folderOf: folderOfTask,
     takers: dispatch.takers,
@@ -239,15 +258,26 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
       endOf: async ferret => await ferrets.endOf(ferret),
       isHelper: async ferret => await ferrets.isHelper(ferret),
       stop: async (ferret, how, reason) => await ferrets.stop(ferret, how, reason),
+      reservationOf: async key => await dispatch.ferrets.reservationOf(key),
+      reservationsWith: async prefix => await dispatch.ferrets.reservationsWith(prefix),
     },
+    ...(dispatch.handOver === undefined ? {} : { handOver: dispatch.handOver }),
     told: dispatch.tell,
-    ...(dispatch.handOver === undefined ? {} : { delivery: dispatch.handOver }),
     focus: dispatch.focus,
-    write: async (id, decide, guard) => await needs.store.write(id, decide, undefined, undefined, guard),
+    // Whether a ferret holds nothing but finished steps, and no live round role: only then may an unreachable carrier be released.
+    idleEverywhere: async (ferret, except) => {
+      const held = await needs.store.ferretPage([ferret], { limit: 100 });
+      if (
+        held.cards.some(task => task.assignee === ferret && task.id !== except && isWorkTask(task) && !idleHolder(task))
+      )
+        return false;
+      return !(await readRoles(await liveRoster())).some(role => role.ferret === ferret);
+    },
+    assigned: async ferrets => new Set((await needs.store.workHeldBy(ferrets)).flatMap(task => task.assignee ?? [])),
+    write: async (id, decide) => await needs.store.write(id, decide),
     changed: shared.changed,
     diagnostics,
     bin: dispatch.bin,
-    enabled: () => (needs.config()?.work ?? DEFAULT_WORK_CONFIG).dispatch === 'on',
   });
-  return new WorkPlanJob(deadlines, planner, dispatcher);
+  return new WorkPlanJob(deadlines, planner, reconciler);
 };

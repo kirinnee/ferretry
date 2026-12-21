@@ -694,6 +694,10 @@ export class FakeVault implements VaultApi {
     childValues.set(handle, Object.freeze(resolved.value));
     return ok(handle);
   }
+  /** The fake admitted nothing, so nothing is asked again. */
+  async stillAdmitted(): Promise<string | undefined> {
+    return undefined;
+  }
   /** The fake narrows nothing (the real Vault's reach is tested against the real Vault): a runtime's check is a plain environment. */
   async childEnvironmentForRuntime(
     _runtime: string,

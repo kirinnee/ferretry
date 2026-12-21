@@ -21,3 +21,13 @@ export const RegistryFindIndexState = defineState({
   store: 'sqlite-cache',
   format: 3,
 });
+/** The marketplace sites this machine reads (Find lists), by the exact list file each is read from. */
+export const RegistrySites = defineState({
+  name: 'sites',
+  path: 'sites.json',
+  store: 'json',
+  format: 1,
+  // Sixteen addresses at most, each a line: well under this.
+  maxBytes: 65_536,
+  onDamaged: { narrower: 'no site is read until the file is restored or the sites are added again' },
+});

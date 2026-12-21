@@ -12,9 +12,9 @@ import { BrowserSessionService } from '../../../daemon/pages/service.ts';
 import { unprovenListenerProver } from '../../support/listener-prover.ts';
 
 /**
- * A GRANT FILL'S FIELD EMPTYING, IN A REAL CHROME (docs/input-requests.md, "Task plan fills"; invariant 19).
+ * A GRANT FILL'S FIELD EMPTYING, IN A REAL CHROME (docs/input-requests.md, "Standing rule fills"; invariant 19).
  *
- * The two scripts that empty a password a task-plan fill typed run inside the page, so only a real browser can show
+ * The two scripts that empty a password a grant fill typed run inside the page, so only a real browser can show
  * they work: the `pagehide` listener the worker arms before the write (it must empty the field when the page is hidden,
  * which is what keeps the back/forward cache from holding the value), and the check before the hold ends (a field that
  * still holds anything is emptied). The real worker under Node, as a daemon runs it, through the real client. If the

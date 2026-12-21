@@ -61,6 +61,15 @@ describe('markers', () => {
 });
 
 describe('reviewRows', () => {
+  it('keeps a plugin source document in the existing file block with all whitespace', () => {
+    const text = 'export default {\n  greeting: "Hello",\n};\n';
+    should(reviewRows([{ label: 'daemon/index.ts', text, document: true }])[0]).containEql({
+      kind: 'file',
+      path: 'daemon/index.ts',
+      text,
+      lines: 3,
+    });
+  });
   it('counts content lines without adding a line for the closing newline', () => {
     for (const [text, lines] of [
       ['one\n', 1],

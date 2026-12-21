@@ -1,4 +1,5 @@
 import { reserveForLogin } from './login-owned-env.ts';
+import { machineStartRefusal } from './machine-start-hold.ts';
 import { posix } from 'node:path';
 import { canonicalFolder, canonicalHome } from './folder-spelling.ts';
 import { FerretFolderGuard } from '../worktrees/ferret-folders.ts';
@@ -18,7 +19,7 @@ import {
   launchOptions,
   movedLaunchOptions,
 } from './launch-options.ts';
-import { collectLaunchParts, prepareLaunchHome, type PreparedLaunch } from './launch-preparation.ts';
+import { collectLaunchParts, harnessProgram, prepareLaunchHome, type PreparedLaunch } from './launch-preparation.ts';
 import { launchCredentials } from './launch-credentials.ts';
 import type { FerretsCore } from './core.ts';
 import { readLaunchFacts, type SessionLaunchReads } from './launch-facts.ts';
@@ -88,6 +89,7 @@ import type {
   ConversationStageSource,
   LaunchSpec,
   LoginCredentialAnswer,
+  LoginAccount,
   MachineCredentialAnswer,
   FerretWorkBranch,
   ManagedWorktreeSummary,
@@ -171,6 +173,8 @@ const DEFAULT_STOP_REASON = 'stopped by client';
 
 /** Everything the service reaches outside its own memory. The daemon half binds these to kernel ports. */
 export interface FerretsPorts {
+  /** Kernel's shared read-only opinion; absent or unknown does not hold a start. */
+  machineHold?(): import('@ferretry/kernel/contract').MachineHold | undefined;
   readonly mutationAllowed?: (ferret: FerretId) => void;
   /** Resolves once the held ferret records are loaded (a read before then would see no ferret). */
   ready?(): Promise<void>;
@@ -372,6 +376,11 @@ export interface FerretsPorts {
    */
   loginLaunchEnv?(login: string, harness: HarnessKey): Promise<Result<Readonly<Record<string, string>>, string>>;
   /**
+   * The two account ids the named login signs the harness in as (`LoginKind.account`), asked at a resume only so a harness can
+   * make the conversation that account's own. `undefined` (or a throw) when they cannot be read. Unbound: none.
+   */
+  loginAccount?(login: string, harness: HarnessKey): Promise<LoginAccount | undefined>;
+  /**
    * The login's sign-in FILE for `harness` (`LoginKind.credential` of the kind that holds it): a kernel-shared credential
    * the harness links into its home (`LaunchSpec.credential`), `none` when the login arrives as environment, or one
    * sentence when the file cannot be used. `unavailable` refuses the start as `login_unavailable` BEFORE a token or a pane
@@ -384,7 +393,7 @@ export interface FerretsPorts {
   machineCredential?(harness: HarnessKey): Promise<MachineCredentialAnswer>;
   /** Passes a harness's `login-ended` hint to the kind that holds the login (`LoginKind.hintEnded`). Never throws, never awaited. */
   loginHint?(login: string): void;
-  vault: Pick<VaultApi, 'childEnvironment'>;
+  vault: Pick<VaultApi, 'childEnvironment' | 'stillAdmitted'>;
   asks: Pick<AsksApiV2, 'find'>;
 }
 
@@ -669,7 +678,9 @@ class ResumeRefusal extends Error {
   }
 }
 
-export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 'stop'> {
+export class FerretsService
+  implements Omit<FerretsApi, 'start' | 'reserve' | 'reservationOf' | 'reservationsWith' | 'stop'>
+{
   private readonly worktreeFolders = new FerretFolderGuard();
   /** Who hears a pane being let go, and why (a feature subscribes; see `stop-listeners.ts`). */
   readonly stopListeners = new StopListeners();
@@ -919,6 +930,12 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
       return failed('refused', 'the harness conversation id must contain between 1 and 256 characters');
     if (request.parent !== undefined && this.registry.get(request.parent) === undefined)
       return failed('refused', `no ferret ${request.parent} to be the lead of this one`);
+    const busy = machineStartRefusal(
+      origin,
+      admission.ferret !== undefined && this.registry.get(admission.ferret) !== undefined,
+      this.ports.machineHold,
+    );
+    if (busy !== undefined) return err(busy);
     // Secure browsing is decided HERE, for every caller of `FerretsApi.start`: a helper inherits it from its parent and a project's
     // default applies, whatever the request carries; the effective value is what the record persists.
     try {
@@ -2291,6 +2308,11 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     if (!signedIn.ok) return failed('login_unavailable', signedIn.error);
     const credential = await launchCredentials(record, this.ports);
     if (!credential.ok) return failed('login_unavailable', credential.error);
+    // Only a resume can meet a conversation another account owns; a start has none, so nothing is read for it.
+    const account =
+      conversation === undefined || record.login === undefined
+        ? undefined
+        : await this.ports.loginAccount?.(record.login, record.harness).catch(() => undefined);
     const issued = issueToken(record.id, this.ports.now());
     if (!staged) {
       this.tokens.add(issued.entry);
@@ -2319,6 +2341,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
       ...(record.login === undefined ? {} : { login: record.login }),
       // Set from the login or machine sign-in only, never by a launch part.
       ...credential.value,
+      ...(account === undefined ? {} : { account }),
       ...launchOptions(options ?? this.registry.detailsOf(record.id)?.options, launchFastOf(decidedFast, liveFast)),
       ...(mode === undefined ? {} : { mode }),
       ...(ownCompactAt === undefined ? {} : { compactAt: ownCompactAt }),
@@ -2348,13 +2371,20 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
       login.value,
       signedIn.value,
       harness.subscriptionRefusal,
+      harness,
       harness.loginOwnedEnv,
     );
     if (!env.ok)
       return typeof env.error === 'string'
         ? failed('login_unavailable', env.error)
         : failed('refused', env.error.sentence);
-    return ok({ harness, spec, env: env.value, issued });
+    return ok({
+      harness,
+      spec,
+      env: env.value.handle,
+      issued,
+      ...(env.value.admitted ? { admitted: true as const } : {}),
+    });
   }
 
   private async launchAttempt(
@@ -2407,6 +2437,15 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
       return ok(record.id);
     }
     if (resumed.value.missing !== undefined) said.conversationNotFound = resumed.value.missing;
+    // THE ADMISSION IS BOUND TO WHAT RUNS: the harness's program is read AGAIN here, and the Vault judges the secrets it admitted
+    // for the earlier one against this one (same limits, same proof), BEFORE the sealed environment is handed to the runner.
+    if (ready.value.admitted === true) {
+      const changed = await this.ports.vault.stillAdmitted?.(
+        env,
+        await this.withinDeadline(harnessProgram(harness), ''),
+      );
+      if (changed !== undefined) return failed('refused', changed);
+    }
     // One guard snapshot serves both phases; the innermost conversation lease refuses another live writer's conversation.
     const guards = this.guards();
     const claimed = await beforePane(guards, { record, conversation: resumable });
@@ -2876,8 +2915,14 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     login: Readonly<Record<string, string>>,
     signedIn: Readonly<Record<string, string>>,
     subscriptionRefusal: string | undefined,
+    harness: Pick<Harness, 'discover'>,
     loginOwnedEnv?: (name: string) => boolean,
-  ): Promise<Result<ChildEnvironment, string | { readonly kind: 'subscription_login'; readonly sentence: string }>> {
+  ): Promise<
+    Result<
+      { readonly handle: ChildEnvironment; readonly admitted: boolean },
+      string | { readonly kind: 'subscription_login' | 'secret_limited'; readonly sentence: string }
+    >
+  > {
     const env: Record<string, string> = { ...login, ...modeSwitchDefaults(mode) };
     for (const part of parts) if (part.kind === 'env' || part.kind === 'shell') Object.assign(env, part.env);
     // What a plugin gives THIS pane (the Git account's ssh-agent and git settings): judged by name, refused naming the plugin.
@@ -2911,15 +2956,23 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     Object.assign(env, await paneVariables(steps?.stores() ?? [], ferret));
     reserveForLogin(env, login, loginOwnedEnv); // the login's value or none, whoever wrote it above
     await this.ports.recordLaunchSecrets?.(ferret, secretReferencesIn(JSON.stringify([parts, env])));
-    const resolved = await this.ports.vault.childEnvironment(ferret, env, subscriptionRefusal !== undefined);
+    // THE PROGRAM THIS LAUNCH RUNS, told to the Vault so a secret a reference resolves to is asked its own program limit.
+    // Only when the launch references a secret at all (nothing is discovered otherwise); a harness that cannot say where
+    // its program is answers `''`, which a program-limited secret fails closed on.
+    const program = JSON.stringify([parts, env]).includes('${secret')
+      ? await this.withinDeadline(harnessProgram(harness), '')
+      : undefined;
+    const resolved = await this.ports.vault.childEnvironment(ferret, env, subscriptionRefusal !== undefined, program);
     if (!resolved.ok)
       return err(
         resolved.error.code === 'subscription_login' && subscriptionRefusal !== undefined
           ? { kind: 'subscription_login' as const, sentence: subscriptionRefusal }
-          : `unknown secrets: ${resolved.error.unknown.join(', ')}`,
+          : resolved.error.code === 'secret_limited' && resolved.error.sentence !== undefined
+            ? { kind: 'secret_limited' as const, sentence: resolved.error.sentence }
+            : `unknown secrets: ${resolved.error.unknown.join(', ')}`,
       );
     await this.ports.launchEnvironment?.write(ferret, recordedSwitches(env)).catch(() => undefined);
-    return ok(resolved.value);
+    return ok({ handle: resolved.value, admitted: program !== undefined });
   }
 
   private async abandon(

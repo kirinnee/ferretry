@@ -58,3 +58,22 @@ export const PLUGIN_APPROVED = defineState({
       'a damaged approval record reads as nothing approved, so no added plugin runs until the owner approves again',
   },
 });
+
+/** Download provenance survives a crash before Registry commits its receipt; it never grants execution approval. */
+export const RegistryPluginOriginSchema = z.strictObject({
+  id: PluginHostIdSchema,
+  publisher: z.string().min(1).max(256),
+  item: z.string().min(1).max(128),
+  version: z.number().int().positive(),
+  digest: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
+});
+export type RegistryPluginOrigin = z.infer<typeof RegistryPluginOriginSchema>;
+export const PLUGIN_REGISTRY_ORIGINS = defineState({
+  name: 'registry-origins',
+  path: 'plugin-host/registry-origins.json',
+  store: 'json',
+  format: 1,
+  schema: z.record(PluginHostIdSchema, RegistryPluginOriginSchema),
+  maxBytes: 1024 * 1024,
+  onDamaged: { narrower: 'a damaged origin record refuses registry writes and publishing until it is repaired' },
+});
