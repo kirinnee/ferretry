@@ -37,7 +37,7 @@ import {
   type PrUpdate,
   type PrUpdateOutcome,
 } from '../board/index.ts';
-import { mayBeBuiltByMerge } from '../work/github-moves.ts';
+import { mayMoveByPr } from '../work/github-moves.ts';
 import type { FerretTranscriptTail } from '../board/transcript-events.ts';
 import {
   isIssueCard,
@@ -611,7 +611,7 @@ export class GitHubWatcher {
     // A stable cache can still hold a build: a make task at work whose PRs are all merged and green goes to the write, which
     // reads its spec (a summary carries none) and moves it only when the spec asks for nothing more; a write that read the spec
     // and found it does not ask is remembered (`declined`), so that task costs no write until it changes.
-    return dry.task !== null || (mayBeBuiltByMerge(task) && this.declined.get(task.id) !== taskRevision(task));
+    return dry.task !== null || (mayMoveByPr(task) && this.declined.get(task.id) !== taskRevision(task));
   }
 
   /**
@@ -639,7 +639,7 @@ export class GitHubWatcher {
     if (queueChanged && (this.stopped || !(await this.settle(batch)))) return sent;
     for (const { live, update } of builds) {
       if (this.stopped) break;
-      if (!mayBeBuiltByMerge(live) || this.declined.get(live.id) === taskRevision(live)) continue;
+      if (!mayMoveByPr(live) || this.declined.get(live.id) === taskRevision(live)) continue;
       // `unnamed`: a cache write changes no history, so it keeps the revision, and the same edge name would be answered from the cache
       // write's stored answer; the build is state-based (stage work, merged, green, no wait) and idempotent.
       const outcome = await this.write(live, () => batch.recordPullRequests(live.id, update, undefined, false));

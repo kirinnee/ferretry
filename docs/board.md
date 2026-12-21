@@ -326,8 +326,11 @@ good, the Board gives it a **quick path**:
    (Doing). There is **no spec step**: the move from triage to work is allowed for a task that carries the `quick` mark and for
    no other.
 2. A merged PR whose checks are green moves it to **built** (Built); it needs no spec to ask for it.
-3. `fy signal done` from its helper moves a quick task to **done** (through built when it has not been built yet); an open PR of
-   the task holds it back until that PR is merged or closed.
+3. `fy signal done` from its helper moves a quick task to **done** (through built when it has not been built yet) when no PR of
+   it is open. If a PR of it is **still open**, the done is not lost: the Board records it on the task (`work.doneSignalledAt`, a
+   typed field) and the task stays at work. When the **last open PR merges green** (or **closes unmerged**) the task goes to
+   **done** in that same write. A quick task that merges green with **no recorded done** goes to **built** (step 2) and a later
+   `fy signal done` finishes it. A task someone triaged is unchanged: it never reads the recorded done.
 
 A task someone triaged (`fy task triage`) keeps its spec: it needs the spec, the owner's or lead's yes, and its own Built check.
 The `quick` mark can only be written by the Board's own start; a triage a ferret or a person writes never carries it.

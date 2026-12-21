@@ -69,6 +69,26 @@ export const quickStart = (task: Task, now: string): QuickChange | null => {
 };
 
 /**
+ * A ferret signalled done on a quick task that is at `work` or `built` while a pull request of it is still open: the done is
+ * recorded on the task (`work.doneSignalledAt`, a typed field) instead of being lost, and the merge or close of the last open PR
+ * finishes it ({@link quickDoneOwed}). `null` for any other task, and when the done is already recorded.
+ */
+export const quickRecordDone = (task: Task, now: string): WorkBlock | null => {
+  if (!isQuick(task) || task.dropped !== null || task.work.doneSignalledAt !== undefined) return null;
+  if (task.work.stage !== 'work' && task.work.stage !== 'built') return null;
+  if (!livePrs(task).some(pr => pr.state === 'open')) return null;
+  return { ...task.work, doneSignalledAt: now };
+};
+
+/** A quick task whose helper's done is recorded and that has no open PR left: the PR event that left none finishes it. */
+export const quickDoneOwed = (task: Task): boolean =>
+  isQuick(task) &&
+  task.dropped === null &&
+  task.work.doneSignalledAt !== undefined &&
+  (task.work.stage === 'work' || task.work.stage === 'built') &&
+  !livePrs(task).some(pr => pr.state === 'open');
+
+/**
  * A ferret signalled done on a quick task that is at `work` (no PR to wait for) or already `built`: it goes on to `done`,
  * through `built` when it has not been built yet. `null` for any other task, and while a pull request of it is still open.
  */

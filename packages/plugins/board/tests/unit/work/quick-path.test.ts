@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'bun:test';
 import { type PrLink, PrLinkSchema, type Task } from '../../../contract/index.ts';
 import { githubMoved } from '../../../daemon/lib/work/github-moves.ts';
-import { isQuick, quickFinish, quickStart } from '../../../daemon/lib/work/quick-path.ts';
+import {
+  isQuick,
+  quickDoneOwed,
+  quickFinish,
+  quickRecordDone,
+  quickStart,
+} from '../../../daemon/lib/work/quick-path.ts';
 import { stagedWork } from '../../../daemon/lib/work/stage-rules.ts';
 import { boardTask, NOW } from '../../support/board.ts';
 import { triage } from './fixtures.ts';
@@ -95,5 +101,111 @@ describe('a task nobody triaged takes the quick path', () => {
 
     expect(quickFinish(withPr(working, merged({ state: 'open', mergedAt: null, mergeSha: null })), NOW)).toBeNull();
     expect(quickFinish(untriaged({ work: { kind: 'make', stage: 'work', triage: triage() } }), NOW)).toBeNull();
+  });
+});
+
+const open = (): PrLink => merged({ state: 'open', mergedAt: null, mergeSha: null });
+const closed = (): PrLink => merged({ state: 'closed', mergedAt: null, mergeSha: null });
+
+/** A quick task at work whose PR is open and whose helper has signalled done: the done is on the task, not lost. */
+const signalledWhileOpen = (): Task => {
+  const working = { ...untriaged(), work: quickStart(untriaged(), NOW)?.work as Task['work'] };
+  const task = withPr(working, open());
+  const recorded = quickRecordDone(task, NOW);
+  return { ...task, work: recorded as Task['work'] };
+};
+
+describe('a done that arrives while a PR is still open is not lost', () => {
+  it('should record the done as a typed field, once, and only on a quick task with an open PR', () => {
+    const working = { ...untriaged(), work: quickStart(untriaged(), NOW)?.work as Task['work'] };
+    const task = withPr(working, open());
+
+    const recorded = quickRecordDone(task, NOW);
+
+    expect(recorded?.doneSignalledAt).toBe(NOW);
+    expect(quickRecordDone({ ...task, work: recorded as Task['work'] }, NOW)).toBeNull();
+    expect(quickRecordDone(working, NOW)).toBeNull();
+    expect(quickRecordDone(withPr(working, merged()), NOW)).toBeNull();
+    expect(
+      quickRecordDone(
+        withPr({ ...working, dropped: { at: NOW, by: { kind: 'daemon' }, reason: 'x' } } as Task, open()),
+        NOW,
+      ),
+    ).toBeNull();
+    expect(
+      quickRecordDone(withPr(untriaged({ work: { kind: 'make', stage: 'work', triage: triage() } }), open()), NOW),
+    ).toBeNull();
+    expect(
+      quickRecordDone(withPr({ ...working, work: { ...working.work, stage: 'spec' } } as Task, open()), NOW),
+    ).toBeNull();
+  });
+
+  it('should owe the finish only when the done is recorded and no PR is open', () => {
+    const task = signalledWhileOpen();
+
+    expect(quickDoneOwed(task)).toBe(false);
+    expect(quickDoneOwed(withPr(task, merged()))).toBe(true);
+    expect(quickDoneOwed(withPr(task, closed()))).toBe(true);
+    expect(quickDoneOwed({ ...withPr(task, merged()), work: { ...task.work, stage: 'done' } })).toBe(false);
+    expect(quickDoneOwed({ ...withPr(task, merged()), work: { ...task.work, doneSignalledAt: undefined } })).toBe(
+      false,
+    );
+    expect(
+      quickDoneOwed({ ...withPr(task, merged()), dropped: { at: NOW, by: { kind: 'daemon' }, reason: 'x' } } as Task),
+    ).toBe(false);
+  });
+
+  it('should go to Done when the last open PR merges green: start, PR open, signal done, merge', async () => {
+    const task = withPr(signalledWhileOpen(), merged());
+
+    const outcome = await githubMoved(task, { task: null, nudges: [] }, context, none);
+
+    expect(outcome.task?.work.stage).toBe('done');
+    expect(outcome.task?.laneId).toBe('done');
+    expect(outcome.task?.work.spec).toBeUndefined();
+    expect(outcome.task?.history.slice(-2).map(each => each.type)).toEqual(['staged', 'staged']);
+  });
+
+  it('should go to Done when its last open PR closes unmerged: start, PR open, signal done, close', async () => {
+    const task = withPr(signalledWhileOpen(), closed());
+
+    const outcome = await githubMoved(task, { task: null, nudges: [] }, context, none);
+
+    expect(outcome.task?.work.stage).toBe('done');
+    expect(outcome.task?.laneId).toBe('done');
+  });
+
+  it('should stay put while another PR of it is still open', async () => {
+    const task = signalledWhileOpen();
+    const second = { ...task, links: { ...task.links, prs: [merged(), open()] } };
+
+    const outcome = await githubMoved(second, { task: null, nudges: [] }, context, none);
+
+    expect(outcome.task).toBeNull();
+  });
+
+  it('should still go to Built, not Done, when it merges green with no done recorded; a later done finishes it', async () => {
+    const working = { ...untriaged(), work: quickStart(untriaged(), NOW)?.work as Task['work'] };
+    const task = withPr(working, merged());
+
+    const outcome = await githubMoved(task, { task: null, nudges: [] }, context, none);
+    const built = outcome.task as Task;
+
+    expect(built.work.stage).toBe('built');
+    expect(quickDoneOwed(built)).toBe(false);
+    expect(quickFinish(built, NOW)?.map(step => step.to)).toEqual(['done']);
+  });
+
+  it('should leave a triaged task alone: a recorded done is never read on it', async () => {
+    const triaged = withPr(
+      untriaged({ work: { kind: 'make', stage: 'work', triage: triage(), doneSignalledAt: NOW } }),
+      merged(),
+    );
+
+    const outcome = await githubMoved(triaged, { task: null, nudges: [] }, context, none);
+
+    expect(quickDoneOwed(triaged)).toBe(false);
+    expect(outcome.task).toBeNull();
+    expect(outcome.declinedBuild).toBe(true);
   });
 });

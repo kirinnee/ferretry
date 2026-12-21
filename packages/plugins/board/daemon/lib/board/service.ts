@@ -47,7 +47,7 @@ import {
   requireStanding,
   withEvent,
 } from './task-actions.ts';
-import { quickFinish } from '../work/quick-path.ts';
+import { quickFinish, quickRecordDone } from '../work/quick-path.ts';
 import { queueBehindClashes } from './clash-queue.ts';
 import { settleBoard } from './clash-settler.ts';
 import { queueMoved } from './queue-view.ts';
@@ -649,6 +649,9 @@ export class BoardService {
       const noted = applyAction(current, { action: 'note', text: doneNote(message) }, context).task as Task;
       // A quick task (a ferret started it without triage) has no spec to finish by: its helper's done builds and finishes it.
       let finished = noted;
+      // A done that arrives while a PR of it is still open is recorded, not lost: the merge or close of its last PR finishes it.
+      const recorded = quickRecordDone(noted, context.now);
+      if (recorded !== null) finished = { ...finished, work: recorded };
       for (const step of quickFinish(noted, context.now) ?? [])
         finished = withEvent(
           { ...finished, work: step.work, laneId: step.lane },

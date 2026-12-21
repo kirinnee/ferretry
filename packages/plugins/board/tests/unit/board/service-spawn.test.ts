@@ -1,5 +1,10 @@
 import { describe, it } from 'bun:test';
-import { type Task, type TaskCreateRequestInput, CardCreateRequestSchema } from '../../../contract/index.ts';
+import {
+  type Task,
+  type TaskCreateRequestInput,
+  CardCreateRequestSchema,
+  PrLinkSchema,
+} from '../../../contract/index.ts';
 import should from 'should';
 import { quickStart } from '../../../daemon/lib/work/quick-path.ts';
 import { BoardError, BoardService, BoardUnavailableError } from '../../../daemon/lib/board/index.ts';
@@ -137,6 +142,42 @@ describe('signal done on the card', () => {
         .history.slice(-2)
         .map(each => each.type),
     ).deepEqual(['note', 'staged']);
+  });
+
+  it('should record a helper’s done while its PR is still open, and not lose it', async () => {
+    // Arrange: a quick card at Doing with its PR open
+    const quick = quickStart(boardTask({ id: 'F2', owner: 'lead', assignee: 'child' }), NOW);
+    const base = boardTask({ id: 'F2', owner: 'lead', assignee: 'child' });
+    const working: Task = {
+      ...base,
+      work: quick?.work as Task['work'],
+      links: {
+        ...base.links,
+        prs: [
+          PrLinkSchema.parse({
+            url: 'https://github.com/kirinnee/ferretry/pull/940',
+            number: 940,
+            repo: 'kirinnee/ferretry',
+            state: 'open',
+            draft: false,
+            checks: 'passing',
+            checksRevision: 'a'.repeat(40),
+            mergedAt: null,
+            mergeSha: null,
+            releasedIn: null,
+            polledAt: NOW,
+          }),
+        ],
+      },
+    };
+    const { ports, service } = serviceWith([working], { focus: focused('child', 'F2') });
+
+    // Act
+    const done = await service.signalDone('child', 'PR is up');
+
+    // Assert: still at work (the PR holds it back) but the done is on the task
+    should(done?.task.work.stage).equal('work');
+    should(stored(ports, 'F2').work.doneSignalledAt).equal(NOW);
   });
 
   it('should leave a triaged card where it is when its helper signals done: the spec path finishes it', async () => {
