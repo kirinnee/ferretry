@@ -4,6 +4,13 @@ import { CommandOverruleRequestSchema } from '../../contract/command-overrule.ts
 import type { CommandOverrules } from '../lib/command-overrules.ts';
 import { parseBody } from '../lib/body.ts';
 
+/** What the owner is told when the allowance no longer stands once the Mailbox has settled. */
+const NOT_ALLOWED = {
+  stopped: 'Not allowed: the ferret stopped.',
+  expired: 'Not allowed: the allowance expired.',
+  relaunched: 'Not allowed: the ferret was relaunched.',
+} as const;
+
 /** Gate applies warden.configure and its normal device step-up. Connectors are also refused here. */
 function person(call: CallContext): void {
   if (
@@ -26,7 +33,7 @@ export function commandOverruleRoutes(
     'POST /v1/warden/command-overrule': async call => {
       person(call);
       const { refusal } = await parseBody(call.request, CommandOverruleRequestSchema, { maxBytes: 256 });
-      let answer: { readonly told: boolean; readonly until: number; readonly live: boolean };
+      let answer: Awaited<ReturnType<typeof service.allow>>;
       try {
         answer = await service.allow(refusal);
       } catch {
@@ -36,7 +43,7 @@ export function commandOverruleRoutes(
           'overrule_refused',
         );
       }
-      if (!answer.live) throw new ApiError(409, 'Not allowed: the ferret was relaunched.', 'overrule_refused');
+      if (answer.standing !== 'allowed') throw new ApiError(409, NOT_ALLOWED[answer.standing], 'overrule_refused');
       // The instant, not a clock text: the app shows it in the owner's own time.
       return jsonResponse({ refusal, state: 'allowed', told: answer.told, until: answer.until });
     },

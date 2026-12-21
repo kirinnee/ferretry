@@ -305,7 +305,7 @@ test('the Mailbox outcome is reported once: a note that failed keeps the grant t
     return false;
   };
   const answer = await f.service.allow(id);
-  expect(answer).toEqual({ told: false, until: 1_800_000_900_000, live: true });
+  expect(answer).toEqual({ told: false, until: 1_800_000_900_000, standing: 'allowed' });
   expect(await f.service.matching('ferret-1', 'launch-1', 'git push origin')).toBe(id);
   await expect(f.service.allow(id)).rejects.toThrow('gone');
   expect(sends).toEqual([id]);
@@ -480,6 +480,25 @@ test('a launch announced while the Mailbox settles takes the grant, and the answ
     f.service.dropFerret('ferret-1');
     return true;
   };
-  expect(await f.service.allow(id)).toMatchObject({ told: true, live: false });
+  expect(await f.service.allow(id)).toMatchObject({ told: true, standing: 'relaunched' });
   expect(await f.service.matching('ferret-1', 'launch-1', 'git push origin')).toBeUndefined();
+});
+
+test('one read after the Mailbox settles: stopped, expired, relaunched or still allowed, as the list reads it', async () => {
+  for (const [label, during, standing, listed] of [
+    ['still allowed', () => undefined, 'allowed', 'allowed'],
+    ['stopped', (f: ReturnType<typeof fixture>) => f.launch(undefined), 'stopped', 'expired'],
+    ['expired', (f: ReturnType<typeof fixture>) => f.advance(16 * 60_000), 'expired', 'expired'],
+    ['relaunched', (f: ReturnType<typeof fixture>) => f.launch('launch-2'), 'relaunched', 'expired'],
+  ] as const) {
+    const f = fixture();
+    const id = (await f.remember())!;
+    f.ports.tell = async () => {
+      during(f);
+      return true;
+    };
+    const answer = await f.service.allow(id);
+    expect([label, answer.standing]).toEqual([label, standing]);
+    expect([label, (await f.service.list())[0]?.state]).toEqual([label, listed]);
+  }
 });

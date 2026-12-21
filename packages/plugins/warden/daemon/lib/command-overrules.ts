@@ -140,13 +140,10 @@ export class CommandOverrules {
     return this.queue.run(async () => {
       const shown = [];
       for (const [id, row] of Object.entries(await this.ports.store.read())) {
-        const open =
-          row.state === 'refused'
-            ? this.live(this.eligible, id)
-            : row.state === 'allowed'
-              ? this.live(this.grants, id)
-              : undefined;
-        const here = open !== undefined && (await this.ports.launch(row.ferret)) === row.launch;
+        const map = row.state === 'refused' ? this.eligible : row.state === 'allowed' ? this.grants : undefined;
+        const held = map?.get(id);
+        const here =
+          map !== undefined && held !== undefined && (await this.standing(row, held.generation, map, id)) === 'allowed';
         shown.push({
           id,
           ferret: row.ferret,
@@ -164,7 +161,27 @@ export class CommandOverrules {
    * Grants once, then tells the ferret ONCE, and answers with the Mailbox's real outcome and the grant's end: a note that could not
    * be sent leaves the grant running until then. Allowing a refusal again is refused: there is no second grant and no resend.
    */
-  allow(id: string): Promise<{ readonly told: boolean; readonly until: number; readonly live: boolean }> {
+  /**
+   * The ONE read of whether a refusal or grant still stands, used by the list and by the answer to an allow: the ferret's handle must
+   * be live (a stopped ferret has none), still the incarnation it was bound to, and its deadline not passed.
+   */
+  private async standing(
+    row: { readonly ferret: string; readonly launch: string },
+    generation: number,
+    map: Map<string, Eligible>,
+    id: string,
+  ): Promise<'allowed' | 'stopped' | 'relaunched' | 'expired'> {
+    const launch = await this.ports.launch(row.ferret);
+    if (launch === undefined) return 'stopped';
+    if (launch !== row.launch || generation !== this.launches.get(row.ferret)) return 'relaunched';
+    return this.live(map, id) === undefined ? 'expired' : 'allowed';
+  }
+
+  allow(id: string): Promise<{
+    readonly told: boolean;
+    readonly until: number;
+    readonly standing: 'allowed' | 'stopped' | 'relaunched' | 'expired';
+  }> {
     return this.queue.run(async () => {
       const rows = await this.ports.store.read();
       const row = rows[id];
@@ -182,8 +199,8 @@ export class CommandOverrules {
       const expiry = new Date(until).toISOString().slice(0, 16) + 'Z';
       const text = `The owner allowed this command once: ${row.masked}\nRun exactly this again, once, before ${expiry}. This holds only until then and only for this run of you; if you were restarted, ask again.`;
       const told = await this.ports.tell(row.ferret, text, id).catch(() => false);
-      // Read AFTER the Mailbox settled: a launch announced meanwhile took the grant, and the answer must not say it still runs.
-      return { told, until, live: this.live(this.grants, id) !== undefined };
+      // Read AFTER the Mailbox settled, as the list reads it: a stop, a relaunch or the deadline meanwhile means it does not still run.
+      return { told, until, standing: await this.standing(row, kept.generation, this.grants, id) };
     });
   }
 

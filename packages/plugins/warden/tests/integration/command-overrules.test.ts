@@ -37,13 +37,17 @@ function fixture() {
     },
     sendRecord: async (_ferret, sendId) => sendRecordFor([row(sendId)], [], sendId),
   };
-  const ferrets = { handle: async () => 'launch-1' as RunnerHandle };
+  let handle: RunnerHandle | undefined = 'launch-1' as RunnerHandle;
+  const ferrets = { handle: async () => handle };
   const service = commandOverrules(kernel, () => performance.now(), ferrets, conversation);
   return {
     ...f,
     kernel,
     service,
     ferrets,
+    setHandle: (value: RunnerHandle | undefined) => {
+      handle = value;
+    },
     conversation,
     sent,
     members: new StateMachineMembers(kernel.state, 'warden:command-overrules'),
@@ -255,4 +259,23 @@ test('the owner route says the ferret was relaunched, never that the allowance s
     status: 409,
     message: expect.stringContaining('relaunched'),
   });
+});
+
+test('the route says why it is not allowed once the Mailbox settled: stopped, expired or relaunched', async () => {
+  const f = fixture();
+  const id = (await remember(f.service, 'ferret-1', 'launch-1', 'git push origin'))!;
+  f.conversation.sendRecord = async (_ferret, sendId) => {
+    f.setHandle(undefined);
+    return sendRecordFor([row(sendId)], [], sendId);
+  };
+  const post = commandOverruleRoutes(f.service)['POST /v1/warden/command-overrule']!;
+  await expect(post(call(owner, { refusal: id }))).rejects.toMatchObject({
+    status: 409,
+    message: 'Not allowed: the ferret stopped.',
+  });
+  const stub = (standing: 'expired') =>
+    ({ allow: async () => ({ told: true, until: 1, standing }) }) as unknown as CommandOverrules;
+  await expect(
+    commandOverruleRoutes(stub('expired'))['POST /v1/warden/command-overrule']!(call(owner, { refusal: id })),
+  ).rejects.toMatchObject({ status: 409, message: 'Not allowed: the allowance expired.' });
 });
