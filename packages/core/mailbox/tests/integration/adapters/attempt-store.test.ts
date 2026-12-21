@@ -40,6 +40,7 @@ it('retains a post-hand source gap through compaction and a checked reopen', asy
   if (!result.ok) throw new Error(result.error);
   const entry = {
     ...result.value,
+    words: 'invented-gap-claim',
     attempts: result.value.attempts.map(attempt => ({ ...attempt, sourceGap: true as const })),
   };
   for (let index = 0; index < 202; index += 1) await store.put(entry);

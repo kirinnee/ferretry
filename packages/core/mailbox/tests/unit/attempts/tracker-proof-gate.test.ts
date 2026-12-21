@@ -390,7 +390,7 @@ test('a channel fresh-read failure withholds fallback until a later canonical re
   await w.tracker.check(id);
   expect(w.rows.get('a')?.fate).toBe('accepted');
   expect(fallbacks).toBe(0);
-  w.read(async () => ({ readable: true, inputs: [input] }));
+  w.read(async () => ({ readable: true, inputs: [{ ...input, channelSendId: 'a' }] }));
   await w.tracker.check(id);
   expect(w.rows.get('a')?.fate).toBe('delivered');
   expect(fallbacks).toBe(0);
@@ -399,7 +399,7 @@ test('a channel fresh-read failure withholds fallback until a later canonical re
 for (const fate of ['accepted', 'unaccounted'] as const)
   test(`a failed ${fate} pointer Enter keeps its composer claim and never retypes its words`, async () => {
     const w = world();
-    const pointer = turnFileInstruction('/invented/turn-001.md');
+    const pointer = turnFileInstruction('/invented/turns/turn-001.md');
     w.rows.set(
       'a',
       row('a', {
