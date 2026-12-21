@@ -190,3 +190,12 @@ it('stops treating a registry as public once the registries file cannot be read'
   expect(await r.service.publicRegistry(made.id)).toBe(true);
   expect(r.service.publicRegistryNow(made.id)).toBe(true);
 });
+
+it('an owner export of a public registry keeps the public audience, a private one stays `members`', async () => {
+  const r = await rig();
+  const made = await r.service.create({ name: 'Exported' });
+  expect((await r.service.exportRegistry(made.id, {})).signedManifest.manifest.visibility).toBe('members');
+  await r.service.setVisibility(made.id, 'public');
+  expect((await r.service.exportRegistry(made.id, {})).signedManifest.manifest.visibility).toBe('public');
+  expect((await r.service.signedManifest(made.id)).manifest.visibility).toBe('members');
+});

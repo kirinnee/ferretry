@@ -259,6 +259,9 @@ export function publisherLabel(name: string): string {
   return bounded === '' ? 'This machine' : bounded;
 }
 
+/** Who a signed copy is cut for: a member (or an owner export of a private registry) or a public guest. */
+type RegistryAudience = 'members' | 'public';
+
 export type PluginAuthorization = (previewId: `pcp_${string}`, digest: string) => void;
 
 const holdsPlugin = (item: SharedRegistryItem): boolean =>
@@ -1206,6 +1209,8 @@ export class SharedRegistryService {
       identity,
       registry,
       request.itemIds === undefined ? undefined : chosen,
+      // An owner export keeps the registry's standing, so a public registry opened as a file keeps public intake rules.
+      registry.visibility,
     );
     const parsed = SharedRegistryFileSchema.safeParse({
       format: SHARED_REGISTRY_FILE_FORMAT,
@@ -1322,7 +1327,7 @@ export class SharedRegistryService {
     return this.#serially(async () => {
       const identity = await this.#identity();
       const document = await this.#writable();
-      return await this.#signedManifest(document, identity, findRegistry(document, registryId));
+      return await this.#signedManifest(document, identity, findRegistry(document, registryId), undefined, 'members');
     });
   }
 
@@ -1416,8 +1421,8 @@ export class SharedRegistryService {
     document: RegistryDocument,
     identity: RegistrySigningIdentity,
     registry: StoredRegistry,
-    chosen?: ReadonlySet<string>,
-    audience: 'members' | 'public' = 'members',
+    chosen: ReadonlySet<string> | undefined,
+    audience: RegistryAudience,
   ): Promise<SignedRegistryManifest> {
     const live = liveEntries(registry).filter(entry => chosen === undefined || chosen.has(entry.itemId));
     for (const entry of live) {
