@@ -1,4 +1,4 @@
-import { lstat, mkdir, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { rootsPortFor } from '../../../../kernel/host/roots.ts';
 import { nodeFs } from '../../../../kernel/host/adapters/node-fs.ts';
@@ -153,6 +153,9 @@ class BunGitByteSpawn implements GitByteSpawn {
 }
 
 export class NodeWorktreeFileSystem implements WorktreeFileSystem {
+  async listDirectory(target: string): Promise<readonly string[]> {
+    return await readdir(target);
+  }
   async directoryIdentity(target: string): Promise<string | undefined> {
     const info = await lstat(target, { bigint: true }).catch(() => undefined);
     return info?.isDirectory() === true ? `${info.dev}:${info.ino}` : undefined;

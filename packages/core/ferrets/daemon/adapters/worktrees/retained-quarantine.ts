@@ -94,9 +94,23 @@ export class RetainedQuarantine {
   }
 
   private async noLocalRefs(entry: ManagedWorktree): Promise<void> {
-    // Private ref namespaces are opaque evidence. Restore keeps them; automatic purge never removes them.
+    // Git leaves empty private ref directories. Any leaf, unreadable listing or non-directory remains evidence.
+    let inspected = 0;
+    const containsRef = async (folder: string): Promise<boolean> => {
+      if (++inspected > 256) return true;
+      const kind = await this.files.type(folder);
+      if (kind === 'missing') return false;
+      if (kind !== 'directory') return true;
+      const names = await this.files.listDirectory(folder);
+      if (names.length > 256) return true;
+      for (const name of names) {
+        if (!name || name === '.' || name === '..' || name.includes('/') || name.includes('\\')) return true;
+        if (await containsRef(path.join(folder, name))) return true;
+      }
+      return false;
+    };
     if (
-      (await this.files.type(path.join(entry.gitDir, 'refs'))) !== 'missing' ||
+      (await containsRef(path.join(entry.gitDir, 'refs'))) ||
       (await this.files.type(path.join(entry.gitDir, 'packed-refs'))) !== 'missing'
     )
       throw new WorktreeError('unsafe_remove', 'worktree-local refs are present; trash and metadata kept');

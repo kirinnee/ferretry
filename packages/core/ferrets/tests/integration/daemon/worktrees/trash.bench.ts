@@ -1,9 +1,8 @@
 import { nodeHostFacts } from '../../../../../kernel/host/adapters/host-facts.ts';
 /** Run explicitly on a test server: bun <this file> [files=20000] [recentArchived=2000]. No timing assertion or CI budget. */
 import assert from 'node:assert/strict';
-import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readdir } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
@@ -46,6 +45,7 @@ process.env.TMPDIR = sandbox;
 const identity = (id: string) => ({ id, title: id, version: '5.0.0', api: 5 as const, core: false, kinds: [] });
 let state: HostStatePort | undefined, host: TestHost | undefined;
 let diagnostics: (() => Promise<unknown>) | undefined;
+let seedArchived: ((ids: readonly FerretId[], owner: FerretId, endedAt: number) => Promise<void>) | undefined;
 let service: BuiltWorktrees['service'] | undefined;
 let measuring = false,
   tagged = false,
@@ -86,6 +86,21 @@ worktreesFeature.register = ctx => {
     complete: await ctx.service.rosterComplete(),
     archived: ctx.registry.lineage.archivedRows().length,
   });
+  seedArchived = async (ids, owner, endedAt) => {
+    assert(await ctx.service.rosterComplete());
+    const template = ctx.registry.lineage.get(owner);
+    assert(template?.archive !== undefined);
+    for (const id of ids)
+      ctx.registry.lineage.set({
+        ...template,
+        id,
+        endedAtMs: endedAt,
+        archived: true,
+        archive: { ...template.archive, archivedAtMs: endedAt + 1 },
+      });
+    assert(await ctx.lineageFlush());
+    assert.equal(ctx.registry.lineage.archivedCount(), ids.length + 1);
+  };
   service = ctx.late.worktrees!.service;
   const exclusive = service.runExclusive.bind(service);
   service.runExclusive = <T>(act: (cooperate?: () => Promise<void>) => Promise<T>): Promise<T> => {
@@ -232,32 +247,8 @@ try {
   const details = await state!.read(FerretDetailsFile, reserved.value);
   const wait = await state!.read(FerretWaitFiles, reserved.value);
   assert(documents.ok && documents.value !== undefined && details.ok && wait.ok);
-  const workers = (await readdir(sandbox)).filter(name => name.startsWith('fy-test-workers-'));
-  assert.equal(workers.length, 1);
-  const database = path.join(sandbox, workers[0]!, 'ferrets', 'lineage.sqlite');
-  const db = new Database(database);
-  db.run('PRAGMA busy_timeout = 5000');
-  // These extra archives are one hour old AT PURGE, after its seven-day retention advance below.
   const recentAt = host.clock.nowMs() + 7 * 86_400_000 - 3_600_000;
   const ids = Array.from({ length: archived }, () => randomUUID() as FerretId);
-  db.transaction(() => {
-    for (const id of ids) {
-      db.run('INSERT INTO lineage SELECT ?, parent, mode, state, created_at, ?, archived FROM lineage WHERE id = ?', [
-        id,
-        recentAt,
-        reserved.value,
-      ]);
-      db.run(
-        'INSERT INTO archive_info SELECT ?, ?, name, config_created_at, config_updated_at, last_sequence, updated_at FROM archive_info WHERE id = ?',
-        [id, recentAt + 1, reserved.value],
-      );
-    }
-  })();
-  assert.equal(
-    (db.query('SELECT COUNT(*) AS n FROM lineage WHERE archived = 1').get() as { n: number }).n,
-    archived + 1,
-  );
-  db.close();
   const recordTemplate = documents.value,
     detailsTemplate = details.value,
     waitTemplate = wait.value;
@@ -278,8 +269,12 @@ try {
         if (waitTemplate !== undefined) await state!.write(FerretWaitFiles, waitTemplate, id);
       }),
     );
+  await seedArchived!(ids, reserved.value, recentAt);
   host = await host.restart();
   port = host.provided(FerretsPort, 'warden');
+  const firstRestart = (await diagnostics!()) as { complete: boolean; archived: number };
+  assert(firstRestart.complete);
+  assert.equal(firstRestart.archived, archived + 1, 'first restart keeps the real archive mirror');
   const candidates = await port.worktreeTrashCandidates!();
   if (candidates.length !== 1) {
     const owner = await port.get(reserved.value);
