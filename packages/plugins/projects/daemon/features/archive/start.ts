@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { HookDecision } from '@ferretry/kernel/contract';
-import { type ProjectInfo, projectHoldingFolder, projectOwningCommon } from '../../../contract/index.ts';
+import { type ProjectInfo, projectOwningFolder } from '../../../contract/index.ts';
 
 /** The Git common directory of a folder (`undefined` when it is not in a repository, or is gone): the one disk read the check makes. */
 export type CommonDirectoryOf = (folder: string) => Promise<string | undefined>;
@@ -25,26 +25,27 @@ export const DAMAGED_PROJECTS_START_MESSAGE =
 
 /**
  * Whether a new ferret may start where it was asked to. A start whose folder belongs to an archived project (its own folder, a
- * repository from elsewhere, or a checkout filed under its worktree folder; or, when no project holds the folder, a work tree
- * of a repository the project owns, made by hand anywhere on the disk) is refused with a sentence; a resume goes on, and
- * a folder the deepest project holding it does not archive is allowed. A project's folder is judged by the deepest project
- * that holds it, so an archived project around a live one never blocks the live one.
+ * repository from elsewhere, a checkout filed under its worktree folder, or a work tree of a repository it owns, made by hand
+ * anywhere on the disk, even under a broader project's folder) is refused with a sentence; a resume goes on, and a folder
+ * the project that owns it (the one resolver: `projectOwningFolder`) does not archive is allowed. An archived project around a
+ * live one never blocks the live one.
  */
 export const archivedStartDecision = async (
   projects: readonly ProjectInfo[],
   input: ArchiveStartInput,
   commonDirectoryOf: CommonDirectoryOf,
+  home?: string,
 ): Promise<HookDecision> => {
   if (input.by === 'resume') return { allow: true };
   const folders = [input.folder, ...(input.realFolder === undefined ? [] : [input.realFolder])];
   for (const folder of folders) {
     const resolved = path.resolve(folder);
-    // Git is asked only for a folder nobody holds, and only when some project is archived: nothing else can change the answer.
-    const holder =
-      projectHoldingFolder(projects, resolved) ??
-      (projects.some(project => project.archivedAt !== undefined)
-        ? projectOwningCommon(projects, await commonDirectoryOf(resolved).catch(() => undefined))
-        : undefined);
+    // Git is asked only when some project is archived: nothing else can change the answer. The one resolver then names the project
+    // that owns the folder's repository ahead of a broad project that merely contains it, as Git accounts, Board and Pulls do.
+    const common = projects.some(project => project.archivedAt !== undefined)
+      ? await commonDirectoryOf(resolved).catch(() => undefined)
+      : undefined;
+    const holder = projectOwningFolder(projects, resolved, common, home);
     if (holder?.archivedAt !== undefined) return { allow: false, reason: archivedStartMessage(holder) };
   }
   return { allow: true };
@@ -59,6 +60,7 @@ export const startDecision = async (
   list: () => Promise<readonly ProjectInfo[]>,
   input: ArchiveStartInput,
   commonDirectoryOf: CommonDirectoryOf,
+  home?: () => Promise<string>,
 ): Promise<HookDecision> => {
   if (input.by === 'resume') return { allow: true };
   const projects = await list().then(
@@ -67,5 +69,5 @@ export const startDecision = async (
   );
   return projects === undefined
     ? { allow: false, reason: DAMAGED_PROJECTS_START_MESSAGE }
-    : await archivedStartDecision(projects, input, commonDirectoryOf);
+    : await archivedStartDecision(projects, input, commonDirectoryOf, await home?.().catch(() => undefined));
 };
