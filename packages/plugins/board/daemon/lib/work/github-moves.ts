@@ -195,9 +195,11 @@ export const githubMoved = async (
   const current = applied.task ?? task;
   // A quick task whose helper already signalled done (while a PR was open) and that has no open PR left finishes in this write,
   // whether its last PR merged or was closed unmerged.
+  // The same dependency rule as a stage move applies: with a dependency still open nothing is built or finished here (the done stays
+  // recorded, and it is finished when the dependency settles: `BoardService.afterWrite`, or this tick's next look).
   if (quickDoneOwed(current)) {
     let finished = current;
-    for (const step of quickFinish(current, context.now, true) ?? [])
+    for (const step of quickFinish(current, context.now, true, await waiting(current)) ?? [])
       finished = withEvent(
         { ...finished, work: step.work, laneId: step.lane },
         { type: 'staged', from: step.from, to: step.to, reason: step.reason, lane: step.lane },

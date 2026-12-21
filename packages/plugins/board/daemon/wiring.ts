@@ -2,13 +2,14 @@ import type { ApplyingAnswer, AsksApiV2 } from '@ferretry/core-asks/contract/v2'
 import {
   FerretIdSchema,
   type FerretsApi,
-  type FerretStartedPayload,
   PERSON_ORIGIN,
+  type StartDecideInput,
   type SitrepLine,
 } from '@ferretry/core-ferrets/contract';
+import { ferretLife, type FerretLife } from './ferret-tasks-wiring.ts';
 import { ProjectIdSchema, type ProjectId } from '@ferretry/plugin-projects/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
-import type { Archivable, ConfigFileDef, KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
+import type { Archivable, ConfigFileDef, HookDecision, KernelPorts, StateFileDef } from '@ferretry/kernel/contract';
 import {
   type BoardChangedEvent,
   type BoardConfig,
@@ -78,9 +79,10 @@ import {
   type TranscriptEvent,
 } from './lib/board/index.ts';
 import type { ArchivedBoards } from './lib/board/archived.ts';
+import { admitNamedTask } from './lib/board/start-hooks.ts';
 import { workLaneName } from '../contract/index.ts';
 import { prOf } from './lib/board/task-pr.ts';
-import { ProveService } from './lib/work/prove-service.ts';
+import { WorkOutcomes } from './lib/work/work-outcomes.ts';
 import { StackKeeper } from './lib/work/index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
 import { specWiring } from './spec-wiring.ts';
@@ -133,8 +135,8 @@ export interface BoardWorld {
   readonly work: WorkService;
   /** A Work task's spec, its yes and a change of mind (E3'). */
   readonly spec: ReturnType<typeof specWiring>['service'];
-  /** What the end of a watch window does to a task (E14). */
-  readonly prove: ProveService;
+  /** What the end of a watch window (E14) and of a round run does to a task. */
+  readonly outcomes: WorkOutcomes;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
   readonly find: FindReader;
   readonly counts: CountsReader;
@@ -188,8 +190,12 @@ export interface BoardWorld {
   readonly turnEnded: (ferret: string) => Promise<void>;
   /** `asks.v2.changed` (Asks): the tasks' asks are read again on the next derivation, not on every one. */
   readonly asksChanged: () => void;
+  /** `start.decide` (Ferrets), awaited BEFORE any launch: a start naming a task is refused here when it cannot be handed over. */
+  readonly startDecide: (input: StartDecideInput) => Promise<HookDecision>;
   /** `ferret.started` (Ferrets): the started ferret's task (today's `SessionCards`). Never rejects. */
-  readonly ferretStarted: (started: FerretStartedPayload) => Promise<void>;
+  readonly ferretStarted: FerretLife['ferretStarted'];
+  /** `ferret.done` (Ferrets): the done is recorded on the ferret's task. Never rejects. */
+  readonly ferretDone: FerretLife['ferretDone'];
 }
 
 /**
@@ -205,9 +211,6 @@ export const machineIdOf = (kernel: KernelPorts): string | undefined => {
 };
 
 const KEPT_START_KEYS = 256;
-
-/** The labels of the ferrets the daemon starts for itself (today's `ordinaryFerret`): no task is made for them. */
-const DAEMON_WORKER_LABELS: ReadonlySet<string> = new Set(['ferretry-learning', 'ferretry-guide-builder']);
 
 export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const { kernel, asks, ferrets, defs } = needs;
@@ -352,7 +355,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   // Work starting on a topic asks the topic's word once, whichever way the task got there (the spec path asks it itself).
   const work = new WorkService(workPorts, service, (task, caller) => specs.service.topicWord(task, caller));
   // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
-  const prove = new ProveService(workPorts, service);
+  const outcomes = new WorkOutcomes(workPorts, service);
 
   // ── starting a ferret on a task ───────────────────────────────────────────────────────────────────────────────
   const stack = new StackKeeper({
@@ -382,15 +385,21 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     exclusive: async (id, work) => await serial.run(`board:start:${id}`, work),
     start: async ({ card: task, folder, name, prompt }) => {
       // Only the owner reaches this (`startOnTask` refuses any other caller before the port is asked), so it is a person's start.
+      // The dependency admission runs BEFORE the launch (a blocked task launches nothing); the assignment re-judges it in its write.
+      await service.requireHandOver(task.id);
       const started = await ferrets.start({ folder, name, prompt, by: 'board' }, PERSON_ORIGIN);
       if (!started.ok) throw new TaskStartRefused(started.error.reason);
       const ferret = started.value;
       // The new ferret holds the task from the first turn: assigned as the owner's act, and its focus.
-      await service.assignForOwner(
-        task.id,
-        ferret,
-        ownerDelegation(task).held ?? { owner: task.owner, assignee: task.assignee },
-      );
+      await service
+        .assignForOwner(task.id, ferret, ownerDelegation(task).held ?? { owner: task.owner, assignee: task.assignee })
+        .catch(async (error: unknown) => {
+          // The race lost after the launch (a dependency, a drop): no ferret is left running on a task it was not given.
+          await ferrets
+            .stop(ferret, 'now', `${task.id} could not be assigned: ${String(error)}`)
+            .catch(() => undefined);
+          throw error;
+        });
       await focus.setFocus(ferret, { id: task.id } as TaskRef, task.title, { anchor: true });
       return { ferret, status: 'started' as const };
     },
@@ -549,37 +558,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
     bin: 'fy',
   });
-  const ferretStarted = async (started: FerretStartedPayload): Promise<void> => {
-    // The board's own start assigned its task already; a daemon worker (a learning miner, a guide builder) is not work
-    // on a board. GAP: a warden's lineage is not in the payload, so a warden's helper is not told apart.
-    if (started.by === 'board' || (started.label !== undefined && DAEMON_WORKER_LABELS.has(started.label))) return;
-    try {
-      if (started.card !== undefined) {
-        // `--task`: handed over, or the ferret is stopped with the reason (today refused it before the launch; the
-        // observe hook runs once the record is written, so the stop comes just after).
-        const stop = async (reason: string): Promise<void> => {
-          diagnostics.warn(`stopping ${started.ferret}: ${reason}`);
-          await ferrets.stop(started.ferret, 'now', reason);
-        };
-        const handed = await ferretTasks.startOn(started.parent, started.card as TaskId);
-        if (handed.delegation === undefined)
-          return await stop(handed.refusal ?? `task ${started.card} cannot be handed over`);
-        await ferretTasks.takeOver(handed.delegation, started.ferret, stop);
-        return;
-      }
-      if (started.brief === undefined) return;
-      const opened = await ferretTasks.open({
-        ferret: started.ferret,
-        name: started.name,
-        brief: started.brief,
-        parent: started.parent,
-        ...(started.by === 'pack' ? { viaPack: true as const } : {}),
-      });
-      for (const note of opened.notes) kernel.log.info(`${started.ferret}: ${note}`);
-    } catch (error) {
-      diagnostics.warn(`the task of ${started.ferret} could not be made: ${String(error)}`);
-    }
-  };
+  const { ferretStarted, ferretDone } = ferretLife(ferretTasks, ferrets, kernel.log);
 
   /**
    * Asks calls this BEFORE it records the answer: a refusal leaves the ask open and is the sentence the owner is told. A
@@ -678,7 +657,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     store,
     work,
     spec: specs.service,
-    prove,
+    outcomes,
     find,
     counts,
     projectHistory: new ProjectHistoryReader({
@@ -760,6 +739,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     asksChanged: () => {
       askLinks.invalidate();
     },
+    startDecide: async input => await admitNamedTask(ferretTasks, input),
     ferretStarted,
+    ferretDone,
   };
 };

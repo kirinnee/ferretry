@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { HEAD_A, HEAD_B, HEAD_C, facts } from '../support/rounds-facts.ts';
 import { CONFIG, NEED, type Rig, review, rig } from '../support/rounds-rig.ts';
+import { judgePassedOn } from '../../daemon/lib/rounds/judged.ts';
 
 /** Drives a fresh rig to round `n` reviewing on `head` with the builder (or fixer) finished. */
 async function toReviewing(r: Rig, head = HEAD_A, n = 1): Promise<string> {
@@ -284,12 +285,19 @@ describe('missed rounds, the breaker and the end', () => {
     expect(second.fakes.ran).toEqual([]);
   });
 
-  test('a task moved to built by someone else ends the run as passed', async () => {
+  test('a task moved to built by someone else ends the run as COMPLETED from outside, never as a judged pass', async () => {
     const r = await rig();
     await r.ticks(1);
     r.fakes.task = facts({ stage: 'built' });
     await r.ticks(1);
-    expect((await r.run())?.state).toBe('passed');
+    const run = await r.run();
+    expect(run?.state).toBe('completed');
+    expect(run?.reason).toContain('outside the rounds');
+    // nothing was judged, so nothing was told to the Board and the judge's proof is no
+    expect(r.fakes.moved).toEqual([]);
+    expect(
+      await judgePassedOn({ runs: r.runs, rounds: r.rounds, board: r.fakes.board, ledger: r.ledger })('F12', HEAD_A),
+    ).toBe(false);
   });
 
   test('a lead that is gone stops the run', async () => {

@@ -6,7 +6,7 @@ import type { GitAccountsApi, GitApiAnswer } from '@ferretry/plugin-git-accounts
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import { MERGE_CODES, MergeStateSchema, PullsPort } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
-import { readMergeOrder } from '../../daemon/features/merge/order.ts';
+import { readMergeHold, readMergeOrder } from '../../daemon/features/merge/order.ts';
 import { FakeGithub } from '../fixtures/fake-github/index.ts';
 
 const P1 = '11111111-1111-4111-8111-111111111111';
@@ -225,6 +225,24 @@ describe('readMergeOrder', () => {
     expect(read?.waitsOn).toEqual(['octo/argon#12']);
   });
 
+  test('holds a pull request for a task wait the board stores, naming the task, with no repo wait at all', async () => {
+    const stacked: BoardMergeGateResponse = {
+      ...gateWaiting(),
+      waits: [{ card: { id: 'F2' }, on: { id: 'F1' }, until: 'stack-after' }],
+    } as never;
+    const read = await readMergeOrder({ mergeGate: async () => stacked }, repo, 7, { refuseUnreadable: true });
+    expect(read?.kind).toBe('held');
+    expect(read?.words).toContain('&F2 waits on &F1 (stack-after)');
+    expect(read?.waitsOn).toEqual(['F1']);
+    // Both kinds of wait, said together: the task by its id, the earlier repo's PR by its address.
+    const both = await readMergeOrder(
+      { mergeGate: async () => ({ ...stacked, repoWaits: gateWaiting(FIRST).repoWaits }) },
+      repo,
+      7,
+    );
+    expect(both?.waitsOn).toEqual(['F1', 'octo/argon#12']);
+  });
+
   test('keeps a link that is not a PR address as written, and says nothing without waits or without a gate', async () => {
     const odd = await readMergeOrder({ mergeGate: async () => gateWaiting('somewhere else') }, repo, 7);
     expect(odd?.waitsOn).toEqual(['somewhere else']);
@@ -236,6 +254,7 @@ describe('readMergeOrder', () => {
   test('tasks the board could not read leave a ferret’s merge waiting only when no readable task names the PR', async () => {
     const ferret = { refuseUnreadable: true };
     const none = await readMergeOrder({ mergeGate: async () => gateUnreadable([], ['F9']) }, repo, 7, ferret);
+    expect(none?.kind).toBe('unknown');
     expect(none?.waitsOn).toEqual([]);
     expect(none?.words).toContain('could not read 1 task,');
     const some = await readMergeOrder({ mergeGate: async () => gateUnreadable([], ['F9', 'F10']) }, repo, 7, ferret);
@@ -268,9 +287,14 @@ describe('the port a ferret’s gh asks (PullsApi.mergeOrder)', () => {
 
   test('says the sentence for a held pull request, nothing for a free one, and rejects when the board cannot be read', async () => {
     const held = await boot({ gate: async () => gateWaiting(FIRST) });
-    expect(await held.host.provided(PullsPort).mergeOrder(repo, 7)).toContain('octo/argon#12');
+    expect(await held.host.provided(PullsPort).mergeOrder(repo, 7)).toMatchObject({
+      kind: 'held',
+      words: expect.stringContaining('octo/argon#12'),
+    });
     const free = await boot({ gate: async () => gateWaiting() });
-    expect(await free.host.provided(PullsPort).mergeOrder(repo, 7)).toBeUndefined();
+    expect(await free.host.provided(PullsPort).mergeOrder(repo, 7)).toEqual({ kind: 'free' });
+    // No board has no tasks, so nothing holds it: free is the answer only when the gate was read or there is nothing to read.
+    expect(await (await boot({ gate: null })).host.provided(PullsPort).mergeOrder(repo, 7)).toEqual({ kind: 'free' });
     const down = await boot({
       gate: async () => {
         throw new Error('board down');
@@ -281,8 +305,64 @@ describe('the port a ferret’s gh asks (PullsApi.mergeOrder)', () => {
 
   test('a ferret’s merge waits when the board has unreadable tasks and none readable names the PR; the person’s does not', async () => {
     const unsure = await boot({ gate: async () => gateUnreadable([], ['F9']) });
-    expect(await unsure.host.provided(PullsPort).mergeOrder(repo, 7)).toContain('could not read 1 task');
+    expect(await unsure.host.provided(PullsPort).mergeOrder(repo, 7)).toMatchObject({
+      kind: 'unknown',
+      words: expect.stringContaining('could not read 1 task'),
+    });
     const known = await boot({ gate: async () => gateUnreadable([{ id: 'F1' }], ['F9']) });
-    expect(await known.host.provided(PullsPort).mergeOrder(repo, 7)).toBeUndefined();
+    expect(await known.host.provided(PullsPort).mergeOrder(repo, 7)).toEqual({ kind: 'free' });
+  });
+
+  test('readMergeHold answers free, held and unknown as three different values, and rejects for a board that cannot be read', async () => {
+    expect(await readMergeHold(undefined, repo, 7)).toEqual({ kind: 'free' });
+    expect(await readMergeHold({ mergeGate: async () => gateWaiting() }, repo, 7)).toEqual({ kind: 'free' });
+    expect(await readMergeHold({ mergeGate: async () => gateWaiting(FIRST) }, repo, 7)).toMatchObject({ kind: 'held' });
+    expect(await readMergeHold({ mergeGate: async () => gateUnreadable([], ['F9']) }, repo, 7)).toMatchObject({
+      kind: 'unknown',
+    });
+    // A board that is THERE but cannot be asked (no gate method) is not clearance.
+    expect(await readMergeHold({}, repo, 7)).toEqual({ kind: 'unknown' });
+    await expect(
+      readMergeHold(
+        {
+          mergeGate: async () => {
+            throw new Error('down');
+          },
+        },
+        repo,
+        7,
+      ),
+    ).rejects.toThrow('down');
+  });
+
+  test('32 task waits: both answers stay inside their limits, name 10 and say how many more, and the refusal still stands', async () => {
+    const many = {
+      ...gateWaiting(),
+      waits: Array.from({ length: 32 }, (_, index) => ({
+        card: { id: 'F2' },
+        on: { id: `F${String(10 + index)}` },
+        until: 'build-after',
+      })),
+    } as never;
+    const read = await readMergeOrder({ mergeGate: async () => many }, repo, 7, { refuseUnreadable: true });
+    expect(read?.kind).toBe('held');
+    expect(read?.waitsOn).toHaveLength(10);
+    expect(read?.words.length).toBeLessThanOrEqual(1000);
+    expect(read?.words).toContain('and 22 more');
+    expect(read?.words).toContain('&F2 waits on &F10 (build-after)');
+    expect(read?.words).not.toContain('&F20 (build-after)');
+    // The owner's merge-state route parses it (20 entries, 1000 characters), and the Merge bar can show it.
+    const w = await boot({ gate: async () => many });
+    const body = MergeStateSchema.parse((await w.state()).json());
+    expect(body.order?.waitsOn).toHaveLength(10);
+    expect(body.order?.words).toContain('and 22 more');
+    // The owner's merge is still stopped by the complete gate, with the bounded sentence.
+    const merge = await w.send('merge');
+    expect(merge.status).toBe(409);
+    expect(merge.body).toContain('and 22 more');
+    expect(await (await boot({ gate: async () => many })).host.provided(PullsPort).mergeOrder(repo, 7)).toMatchObject({
+      kind: 'held',
+      words: expect.stringContaining('and 22 more'),
+    });
   });
 });

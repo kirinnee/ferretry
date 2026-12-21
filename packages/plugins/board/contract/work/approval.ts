@@ -15,6 +15,7 @@
  * WHY reasons come back: "the owner has to approve this" is only useful when it says which rule fired.
  */
 import { z } from 'zod';
+import { ACT_NOT_STRICT_SENTENCE } from './act-form.ts';
 import { BOUND_NOT_STRICT_SENTENCE } from './bound-form.ts';
 import { hasHardToUndoTag, RiskTagSchema, WorkKindSchema, type RiskTag } from './kinds.ts';
 
@@ -95,7 +96,7 @@ const ownerTriggers = (input: ApprovalInput): readonly ApprovalReason[] => [
     : []),
   ...(input.crossedBound ? [CROSSED] : []),
   ...(input.steps.some(step => !step.undo)
-    ? [{ code: 'step-without-undo', text: 'an act step has no undo: it is a point of no return' } as const]
+    ? [{ code: 'step-without-undo', text: ACT_NOT_STRICT_SENTENCE } as const]
     : []),
   ...((
     input.mitigation
