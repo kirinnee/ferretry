@@ -102,6 +102,7 @@ function rowSlotTools(
     const command = shellCommandOf(call);
     if (command === undefined || !isSoleClientCommand(command, CLIENT_NAME)) continue;
     const recordId = typeof call.result?.recordId === 'string' ? call.result.recordId : undefined;
+    const owner = Symbol('row-consumer');
     offered.push({
       key: call.key,
       name,
@@ -119,8 +120,8 @@ function rowSlotTools(
       ...(recordId === undefined || control === undefined || control === null
         ? {}
         : {
-            loadResult: () => control.load(recordId),
-            cancelResult: () => control.cancel?.(recordId),
+            loadResult: () => control.load(recordId, owner),
+            cancelResult: () => control.cancel?.(recordId, owner),
           }),
     });
   }

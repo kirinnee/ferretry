@@ -55,13 +55,13 @@ export function useConversationLog(sync: DeviceSync | undefined, client: PluginC
     [projection, view.rows, bodies, bodyView],
   );
   const loadBody = useCallback(
-    (id: string) => {
+    (id: string, owner?: symbol) => {
       const row = history.get().rows.find(row => row.id === id);
-      return row === undefined ? Promise.resolve() : bodies.load(row);
+      return row === undefined ? Promise.resolve() : bodies.load(row, owner);
     },
     [bodies, history],
   );
-  const cancelBody = useCallback((id: string) => bodies.cancel(id), [bodies]);
+  const cancelBody = useCallback((id: string, owner?: symbol) => bodies.cancel(id, owner), [bodies]);
   const bodyControl = useMemo(
     () => ({
       states: bodyView.states,

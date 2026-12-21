@@ -78,3 +78,27 @@ test('an unmounted owner never takes a late answer and a shortened stored record
   await short.load(row);
   expect(short.get().states.get('a')).toEqual({ kind: 'shortened', length: 200_000 });
 });
+
+test('a rest indicator leaving cannot cancel a queued result still held by a mounted Pack consumer', async () => {
+  const started: string[] = [];
+  const finish = new Map<string, (answer: { row: ChatLogRow }) => void>();
+  const bodies = new ConversationBodies(async id => {
+    started.push(id);
+    return await new Promise(resolve => finish.set(id, resolve));
+  });
+  const rows = Array.from({ length: 4 }, (_, i) => ({ ...row, id: String(i) }));
+  const active = rows.slice(0, 3).map(row => bodies.load(row));
+  const pack = Symbol('pack'),
+    indicator = Symbol('rest');
+  const pending = bodies.load(rows[3]!, pack);
+  bodies.cancel('3', indicator);
+  finish.get('0')!({ row: rows[0]! });
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  try {
+    expect(started).toEqual(['0', '1', '2', '3']);
+  } finally {
+    bodies.stop();
+    for (const id of ['1', '2', '3']) finish.get(id)?.({ row: rows[Number(id)]! });
+    await Promise.all([...active, pending]);
+  }
+});

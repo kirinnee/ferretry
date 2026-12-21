@@ -60,6 +60,7 @@ for (const initialRows of [500, 20_000])
                   rows: number;
                   bottom: boolean;
                   longTasks: number;
+                  scroll: { top: number; height: number; client: number };
                 }>;
               };
             }
@@ -70,6 +71,7 @@ for (const initialRows of [500, 20_000])
       console.log('CHAT-SWITCH DOM', JSON.stringify({ initialRows, ...measured, heapLoaded, heapAfter, domLoaded }));
       expect(measured.rows).toBe(initialRows + 150);
       expect(measured.bottom).toBe(true);
+      expect(measured.scroll.top + measured.scroll.client).toBe(measured.scroll.height);
     } finally {
       await session.detach();
       await page.close();

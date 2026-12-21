@@ -32,9 +32,33 @@ export const ChatLogRowSchema = z.strictObject({
   reason: z.enum(['reconnect', 'too-large', 'source-rotated', 'unreadable']).optional(),
   filledBy: z.string().optional(),
 });
-export type ChatLogRow = z.infer<typeof ChatLogRowSchema>;
+type RowVersion = z.infer<typeof ChatLogRowSchema.shape.version>;
+export type ChatLogRow = z.infer<typeof ChatLogRowSchema> & {
+  /** App-only proof retained independently of the placeholder's display fields. Never accepted from the wire. */
+  readonly damaged?: { readonly id?: string; readonly version?: RowVersion };
+};
+export const rowCoordinates = (row: ChatLogRow): { readonly id?: string; readonly version?: RowVersion } =>
+  row.damaged ?? { id: row.id, version: row.version };
+
+/** Skip wholly unproved placeholders and use a durable id, otherwise a proved log version. */
+export function conversationCursor(rows: readonly ChatLogRow[], direction: 'before' | 'after') {
+  for (
+    let i = direction === 'before' ? 0 : rows.length - 1;
+    i >= 0 && i < rows.length;
+    i += direction === 'before' ? 1 : -1
+  ) {
+    const place = rowCoordinates(rows[i]!);
+    if (place.id !== undefined) return direction === 'before' ? { beforeId: place.id } : { afterId: place.id };
+    if (place.version !== undefined) {
+      const cursor = `${place.version.epoch}.${place.version.seq}`;
+      return direction === 'before' ? { before: cursor } : { after: cursor };
+    }
+  }
+  return undefined;
+}
 // Sync documents and pages are immutable. Unchanged records need no second schema walk on each append.
 const provedRows = new WeakMap<object, ChatLogRow>();
+let unknownGap = 0;
 
 /** A bad record keeps its position as a gap; only an unreadable document refuses the whole view. */
 export function readConversationRows(value: unknown): readonly ChatLogRow[] | undefined {
@@ -49,16 +73,22 @@ export function readConversationRows(value: unknown): readonly ChatLogRow[] | un
     }
     const identity = z.object({ id: z.string().min(1) }).safeParse(raw);
     const place = z.object({ version: ChatLogRowSchema.shape.version }).safeParse(raw);
-    return {
+    const gap: ChatLogRow = {
       id: identity.success
         ? identity.data.id
         : place.success
           ? `gap:unreadable:${place.data.version.epoch}.${place.data.version.seq}`
-          : `gap:unreadable:unknown:${index}`,
+          : `gap:unreadable:unknown:${unknownGap++}`,
       version: place.success ? place.data.version : { epoch: 0, seq: index },
       kind: 'gap',
       reason: 'unreadable',
+      damaged: {
+        ...(identity.success ? { id: identity.data.id } : {}),
+        ...(place.success ? { version: place.data.version } : {}),
+      },
     };
+    if (raw !== null && typeof raw === 'object') provedRows.set(raw, gap);
+    return gap;
   });
 }
 

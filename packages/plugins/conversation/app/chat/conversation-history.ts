@@ -1,7 +1,7 @@
 import type { ObjectView } from '@ferretry/app';
 import type { ReadPress } from '@ferretry/app/ui';
 import type { ChatLogRow } from './conversation-rows.ts';
-import { readConversationRows } from './conversation-rows.ts';
+import { conversationCursor, readConversationRows, rowCoordinates } from './conversation-rows.ts';
 import { insertConversationPiece } from './conversation-pieces.ts';
 
 export interface ConversationPage {
@@ -41,7 +41,7 @@ export interface ConversationHistoryView {
 }
 
 interface Hole {
-  query: ConversationQuery;
+  query: ConversationQuery | undefined;
   readonly direction?: 'down';
   pending?: Promise<void>;
 }
@@ -98,8 +98,7 @@ export class ConversationHistory {
     for (const gap of inserted.holes) {
       next.set(
         gap.row.id,
-        this.#holes.get(gap.row.id) ??
-          (live ? { query: { beforeId: gap.beforeId } } : { query: { afterId: gap.afterId }, direction: 'down' }),
+        this.#holes.get(gap.row.id) ?? (live ? { query: gap.before } : { query: gap.after, direction: 'down' }),
       );
       holes.set(gap.row.id, this.#view.holes.get(gap.row.id) ?? { loading: false });
     }
@@ -167,6 +166,7 @@ export class ConversationHistory {
     const generation = this.#generation;
     try {
       for (let count = 0; count < 10; count++) {
+        if (hole.query === undefined) throw new Error('This gap has no proved log position to read from.');
         const page = await this.deps.page(hole.query, press);
         if (this.#stopped || generation !== this.#generation) return;
         if (page.head !== null && this.#epoch !== undefined && page.head.epoch !== this.#epoch)
@@ -175,13 +175,18 @@ export class ConversationHistory {
         const down = hole.direction === 'down';
         const previous = down ? hole.query.after : hole.query.before;
         const anchorId = down ? hole.query.afterId : hole.query.beforeId;
-        const anchor = this.#view.rows.find(row => row.id === anchorId)?.version;
+        const anchorRow = this.#view.rows.find(row => row.id === anchorId);
+        const anchor = anchorRow === undefined ? undefined : rowCoordinates(anchorRow).version;
         this.#say(this.#insert(page.rows));
         if (!this.#holes.has(id)) return;
         // A byte-limited page may report head before sync's known right boundary.
         // Keep its last advancing cursor even when this automatic burst ends.
-        const boundary = (down ? page.rows.at(-1) : page.rows[0])?.version;
-        const next = boundary === undefined ? page.next : `${boundary.epoch}.${boundary.seq}`;
+        const boundary = conversationCursor(page.rows, down ? 'after' : 'before');
+        const boundaryRow = (down ? [...page.rows].reverse() : page.rows).find(
+          row => rowCoordinates(row).version !== undefined,
+        );
+        const version = boundaryRow === undefined ? undefined : rowCoordinates(boundaryRow).version;
+        const next = page.next ?? (version === undefined ? null : `${version.epoch}.${version.seq}`);
         if (next !== null) {
           const [epoch = 0, seq = 0] = next.split('.').map(Number);
           const [oldEpoch, oldSeq] =
@@ -190,6 +195,8 @@ export class ConversationHistory {
           if (change !== undefined && (down ? change <= 0 : change >= 0))
             throw new Error('The conversation page did not advance.');
           hole.query = down ? { after: next } : { before: next };
+        } else if (boundary !== undefined) {
+          hole.query = boundary;
         }
         if (page.below !== 'more' || page.next === null) return;
       }
@@ -211,13 +218,8 @@ export class ConversationHistory {
     if (this.#pending !== undefined) return this.#pending;
     if (this.#stopped || this.#view.history === 'start' || this.#view.history === 'gone') return Promise.resolve();
     const first = this.#view.rows[0];
-    const query =
-      this.#cursor ??
-      (first === undefined
-        ? {}
-        : first.reason === 'unreadable' && first.id.startsWith('gap:unreadable:')
-          ? { before: `${first.version.epoch}.${first.version.seq}` }
-          : { beforeId: first.id });
+    const query = this.#cursor ?? conversationCursor(this.#view.rows, 'before') ?? {};
+    const previousHistory = this.#view.history;
     const generation = this.#generation;
     this.#say({ history: 'loading', error: null });
     this.#pending = this.deps
@@ -227,10 +229,17 @@ export class ConversationHistory {
         if (page.head !== null && this.#epoch !== undefined && page.head.epoch !== this.#epoch)
           throw new Error('The conversation log changed while older rows were loading.');
         const sameAnchor = this.#view.rows[0]?.id === first?.id;
-        if (sameAnchor) this.#cursor = page.next === null ? undefined : { before: page.next };
+        const inserted = this.#insert(page.rows);
+        const extendsStart = page.rows.some(row => row.id === inserted.rows[0]?.id);
+        if (sameAnchor || extendsStart) this.#cursor = page.next === null ? undefined : { before: page.next };
         this.#say({
-          ...this.#insert(page.rows),
-          ...(sameAnchor ? { history: page.below } : {}),
+          ...inserted,
+          history:
+            sameAnchor || extendsStart
+              ? page.below
+              : this.#view.history === 'loading'
+                ? previousHistory
+                : this.#view.history,
           error: null,
           ...(this.#view.status === 'gone' ? { status: 'live' as const } : {}),
         });

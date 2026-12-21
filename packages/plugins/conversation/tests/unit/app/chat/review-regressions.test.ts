@@ -40,6 +40,11 @@ const around = (seq: number) => ({
 
 test('X11 refuses an unbound picture before reading the current file', async () => {
   let reads = 0;
+  const parser = {
+    parse: async () => {
+      throw new Error('An unbound picture must not be parsed');
+    },
+  };
   const reader = new TranscriptImageReader(
     { locate: async () => undefined },
     {
@@ -49,7 +54,7 @@ test('X11 refuses an unbound picture before reading the current file', async () 
       },
       readRange: async () => new Uint8Array(),
     },
-    {},
+    { claude: parser, codex: parser },
   );
   await expect(reader.lookupAt('f', '40.10.0', { file: source.identity, harness: 'claude' })).rejects.toMatchObject({
     failure: 'image_source_changed',
@@ -146,4 +151,81 @@ test('X7 a forward page without next still saves its advancing row boundary', as
   await history.fillGap(history.get().rows[1]!.id);
   await history.fillGap(history.get().rows.find(r => history.get().holes.has(r.id))!.id);
   expect(queries).toEqual([{ afterId: 'r1' }, { after: '1.12' }]);
+});
+
+test('X5 a draft that beats its own opener still joins its final row', () => {
+  const first = conversationEntries([{ ...row(1), kind: 'user' }]);
+  const draft = { id: 'early', text: 'New answer', after: { epoch: 1, seq: 5 } };
+  const pending = withDraft(first, draft, new Map(), 100);
+  const rows = conversationEntries([
+    { ...row(1), kind: 'user' },
+    { ...row(5), kind: 'user' },
+    { ...row(6), text: 'New answer in full' },
+  ]);
+  const drawn = withDraft(rows, draft, pending.memory, 101);
+  expect(drawn.entries.map(r => r.id)).toEqual(['r1', 'r5', 'r6']);
+  expect(drawn.entries[2]?.speechId).toBe('draft:early');
+});
+
+test('X10 a malformed forward boundary pages by its proved version', async () => {
+  const queries: unknown[] = [];
+  const bad = readConversationRows([{ id: null, version: { epoch: 1, seq: 2 }, kind: 'invalid' }])![0]!;
+  const history = new ConversationHistory({
+    page: async q => {
+      queries.push(q);
+      return page(Array.from({ length: 28 }, (_, i) => i + 3));
+    },
+    around: async () => ({ ...around(1), rows: [row(1), bad] }),
+  });
+  history.accept(view([30]));
+  await history.reach(1, source.identity);
+  await history.fillGap(history.get().rows.find(r => history.get().holes.has(r.id))!.id);
+  expect(queries).toEqual([{ after: '1.2' }]);
+});
+
+test('X10 an unproved first placeholder uses the next usable older anchor', async () => {
+  const queries: unknown[] = [];
+  const history = new ConversationHistory({
+    page: async q => {
+      queries.push(q);
+      return page([9]);
+    },
+  });
+  history.accept({ ...view([10]), value: JsonValueSchema.parse([null, row(10)]) });
+  await history.loadOlder();
+  expect(queries).toEqual([{ beforeId: 'r10' }]);
+});
+
+test.each([false, true])('X10 a valid search page repairs a malformed row with missing id=%s', async missing => {
+  const history = new ConversationHistory({
+    page: async () => page([]),
+    around: async () => ({ ...around(10), rows: [row(9), row(10)] }),
+  });
+  history.accept({
+    ...view([10]),
+    value: JsonValueSchema.parse([{ ...row(10), id: missing ? null : 'r10', text: 123 }]),
+  });
+  expect(await history.reach(10, source.identity)).toBe(true);
+  const held = history.get().rows.filter(r => r.version.seq === 10);
+  expect(held).toHaveLength(1);
+  expect(held[0]?.source).toEqual(row(10).source);
+});
+
+test('X6 concurrent recovery and older paging settle the older status', async () => {
+  const pending: ((value: ReturnType<typeof page>) => void)[] = [];
+  const history = new ConversationHistory({ page: async () => await new Promise(resolve => pending.push(resolve)) });
+  history.accept(view([100]));
+  history.accept(view([120]));
+  const older = history.loadOlder();
+  pending[0]!(page(Array.from({ length: 50 }, (_, i) => 70 + i)));
+  for (let i = 0; i < 10; i++) await Promise.resolve();
+  pending[1]!(
+    page(
+      Array.from({ length: 50 }, (_, i) => 50 + i),
+      '1.50',
+    ),
+  );
+  await older;
+  expect(history.get().rows[0]?.id).toBe('r50');
+  expect(history.get().history).toBe('more');
 });

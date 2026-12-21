@@ -147,9 +147,15 @@ export const draftCovers = (
 ): TranscriptEntry | undefined => {
   const prefix = normalizeForCover(draft.text).slice(0, COVER_PREFIX_CHARS);
   if (prefix === '') return undefined;
-  const lastOpening = entries.findLastIndex(
-    entry => opensTurn(entry, before) && (draft.after === undefined || before.has(entry.id)),
-  );
+  const openedBeforeDraft = (entry: TranscriptEntry): boolean => {
+    const after = draft.after,
+      version = entry.version;
+    if (after === undefined) return true;
+    return version === undefined
+      ? before.has(entry.id)
+      : version.epoch < after.epoch || (version.epoch === after.epoch && version.seq <= after.seq);
+  };
+  const lastOpening = entries.findLastIndex(entry => opensTurn(entry, before) && openedBeforeDraft(entry));
   const nextOpening =
     draft.after === undefined
       ? -1

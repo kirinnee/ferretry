@@ -44,7 +44,7 @@ let update: (() => void) | undefined;
 
 const bottom = () => {
   const element = document.querySelector<HTMLElement>('.fy-transcript');
-  return element !== null && element.scrollHeight - element.scrollTop - element.clientHeight < 4;
+  return element !== null && element.scrollTop + element.clientHeight === element.scrollHeight;
 };
 const painted = () => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
 

@@ -3,8 +3,8 @@ import type { BodyReadState } from './conversation-bodies.ts';
 
 export interface ConversationBodyControl {
   readonly states: ReadonlyMap<string, BodyReadState>;
-  readonly load: (id: string) => Promise<void>;
-  readonly cancel?: (id: string) => void;
+  readonly load: (id: string, owner?: symbol) => Promise<void>;
+  readonly cancel?: (id: string, owner?: symbol) => void;
   readonly holes?: ReadonlyMap<string, { readonly loading: boolean; readonly error?: string }>;
   readonly fillGap?: (id: string) => Promise<void>;
 }
@@ -14,28 +14,29 @@ export const ConversationBodyContext = createContext<ConversationBodyControl | n
 export function RecordRest({ id }: { readonly id: string | undefined }) {
   const control = useContext(ConversationBodyContext);
   const host = useRef<HTMLDivElement | null>(null);
+  const owner = useRef(Symbol('record-rest')).current;
   const load = control?.load;
   const cancel = control?.cancel;
   useEffect(() => {
     const element = host.current;
     if (element === null || id === undefined || load === undefined) return;
     if (typeof IntersectionObserver === 'undefined') {
-      void load(id);
-      return () => cancel?.(id);
+      void load(id, owner);
+      return () => cancel?.(id, owner);
     }
     const observer = new IntersectionObserver(
       entries => {
-        if (entries.some(entry => entry.isIntersecting)) void load(id);
-        else cancel?.(id);
+        if (entries.some(entry => entry.isIntersecting)) void load(id, owner);
+        else cancel?.(id, owner);
       },
       { rootMargin: '320px' },
     );
     observer.observe(element);
     return () => {
       observer.disconnect();
-      cancel?.(id);
+      cancel?.(id, owner);
     };
-  }, [id, load, cancel]);
+  }, [id, load, cancel, owner]);
   if (id === undefined) return null;
   const state = control?.states.get(id);
   return (
@@ -43,7 +44,7 @@ export function RecordRest({ id }: { readonly id: string | undefined }) {
       {state?.kind === 'failed' ? (
         <>
           <span>Couldn’t load the rest: {state.reason} </span>
-          <button type="button" className="underline" onClick={() => void control?.load(id)}>
+          <button type="button" className="underline" onClick={() => void control?.load(id, owner)}>
             Try again
           </button>
         </>
