@@ -288,3 +288,21 @@ test('X5 an ended draft is removed once a newer assistant row exists even when i
   const drawn = withDraft(entries, draft, new Map(), 100);
   expect(drawn.entries.map(r => r.id)).toEqual(['r4', 'r5', 'r6']);
 });
+
+test('X10 sliding past the left neighbour keeps only one unreadable place', () => {
+  const history = new ConversationHistory({ page: async () => page([]) });
+  history.accept({ ...view([100, 102]), value: JsonValueSchema.parse([row(100), null, row(102)]) });
+  history.accept({ ...view([102, 103]), value: JsonValueSchema.parse([null, row(102), row(103)]) });
+  expect(history.get().rows.map(r => r.kind)).toEqual(['assistant-text', 'gap', 'assistant-text', 'assistant-text']);
+});
+
+test('X10 a proved held row wins over the same durable id with a damaged version', () => {
+  const history = new ConversationHistory({ page: async () => page([]) });
+  history.accept(view([100, 101]));
+  history.accept({
+    ...view([100, 102]),
+    value: JsonValueSchema.parse([row(100), { ...row(101), version: null }, row(102)]),
+  });
+  expect(history.get().rows.map(r => r.id)).toEqual(['r100', 'r101', 'r102']);
+  expect(history.get().rows[1]?.kind).toBe('assistant-text');
+});
