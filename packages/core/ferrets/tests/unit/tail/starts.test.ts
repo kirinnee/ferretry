@@ -28,6 +28,7 @@ function machine(options: { runner?: boolean; folder?: () => FolderNow; signedIn
   const running = new Set<string>();
   const state = {
     startFails: undefined as string | undefined,
+    forgotten: {} as Record<string, number>,
     startThrows: false,
     stuck: false,
     folder: options.folder ?? (() => WORK),
@@ -65,6 +66,7 @@ function machine(options: { runner?: boolean; folder?: () => FolderNow; signedIn
       },
       live: async () =>
         new Map(Object.entries(held).filter(([, entry]) => entry.state === 'starting' || entry.state === 'running')),
+      forgotten: async ferret => state.forgotten[ferret],
       put: async (ferret, entry) => {
         if (state.putFails === entry.state) throw new Error('disk full');
         did.push(`ledger ${ferret} ${entry.state}`);
@@ -233,6 +235,21 @@ describe('a start happens once', () => {
     await starts.stop({ ferretId: 'f1', how: 'now' });
     expect(await starts.start(request({ launch: 2 }))).toEqual({ answer: 'stopped' });
     expect(await starts.start(request({ launch: 3 }))).toEqual({ answer: 'running' });
+  });
+
+  test('a start whose ended launch was pruned from the ledger is not made again, whatever its body', async () => {
+    const { starts, did, state } = machine();
+    // The ledger no longer holds f1, but remembers that it was asked for launch 2.
+    state.forgotten['f1'] = 2;
+    for (const launch of [1, 2])
+      for (const more of [{}, { prompt: 'something else' }])
+        expect(await starts.start(request({ launch, ...more }))).toEqual({
+          answer: 'refused',
+          reason: 'that start was asked before and has ended here; it is not made again',
+        });
+    expect(did).toEqual([]);
+    expect(await starts.start(request({ launch: 3 }))).toEqual({ answer: 'running' });
+    expect(did).toContain('start f1 in work');
   });
 
   test("a failed start is remembered as failed, with the runner's sentence", async () => {
@@ -565,6 +582,7 @@ describe('one ferret, one thing at a time', () => {
         id: world.ports.ledger.id,
         all: world.ports.ledger.all,
         live: world.ports.ledger.live,
+        forgotten: world.ports.ledger.forgotten,
         put: async (ferret, entry) => {
           if (fails-- > 0) throw new Error('disk full');
           await put(ferret, entry);

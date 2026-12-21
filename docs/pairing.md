@@ -727,6 +727,10 @@ yet** (no machine picker), and a linked ferret has **no conversation view, no se
 
 - **A person's start only.** A ferret, a plugin or the daemon itself can never start one: it would run code on another
   computer.
+  The plugin port refuses any start that names a machine; only the start route, from an admitted person's own request, holds
+  the authority (`mintLinkedAuthority`) the service demands, and an agent's call mints none.
+- **Once asked, never made again.** The host's ledger prunes old ended launches but keeps each pruned ferret's newest launch
+  number (`forgotten`, a ferret id and a number, about 100 bytes), so a replay of a pruned start is refused.
 - **Never twice.** A start the machine did not answer stays `starting`. It is not sent again: the daemon reads what the
   machine holds, at link-up and every ten seconds, until it says.
 - **"Not listed" ends it only from the same ledger.** Each linked machine names its launch ledger. When that name changed

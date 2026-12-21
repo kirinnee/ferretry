@@ -63,6 +63,10 @@ describe('the launch ledger', () => {
     expect(all.size).toBe(ENDED_KEPT + 1);
     expect(all.get('live')).toEqual(entry('running'));
     expect(all.get('ended-0')).toBeUndefined();
+    // Pruned, but never forgotten: its start number is still taken, so a replay cannot run it again.
+    expect(await ledger.forgotten('ended-0')).toBe(1);
+    expect(await ledger.forgotten('ended-1')).toBeUndefined();
+    expect(await ledger.forgotten('live')).toBeUndefined();
     await ledger.put('new', entry('starting'));
     // Only what runs or is starting, however many have ended.
     expect([...(await ledger.live()).keys()]).toEqual(['live', 'new']);

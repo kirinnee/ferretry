@@ -39,6 +39,11 @@ export interface LaunchLedger {
   readonly all: () => Promise<ReadonlyMap<string, LaunchEntry>>;
   /** Only those `starting` or `running`: a handful, however many have ended. */
   readonly live: () => Promise<ReadonlyMap<string, LaunchEntry>>;
+  /**
+   * The newest launch number asked for a ferret the ledger NO LONGER HOLDS (an ended launch pruned to keep it small), or
+   * `undefined`. Pruning drops the row, never the fact that the start was asked: a replay cannot run it again.
+   */
+  readonly forgotten: (ferret: string) => Promise<number | undefined>;
   /** Resolves once it is on disk. */
   readonly put: (ferret: string, entry: LaunchEntry) => Promise<void>;
 }
@@ -103,6 +108,8 @@ export interface Starts {
 }
 
 const live = (entry: LaunchEntry): boolean => entry.state === 'starting' || entry.state === 'running';
+/** A start for a number the ledger pruned: asked, ended, and not to be made again. */
+const PRUNED = 'that start was asked before and has ended here; it is not made again';
 const refuse = (reason: string) => ({ answer: 'refused' as const, reason: reason.slice(0, 512) });
 
 /** Work for one key runs one after the other, in the order it was asked; a failure does not stop the next. */
@@ -176,6 +183,10 @@ export function createStarts(ports: StartPorts): Starts {
       if (request.launch === held.launch)
         return held.digest === digest ? answered(held) : refuse('this launch number was used for another start');
       if (live(held)) return refuse('this ferret still runs here: stop it first');
+    } else {
+      // Not held: new here, or ended and pruned. A pruned one is never new: a number asked once is not made again.
+      const pruned = await ports.ledger.forgotten(id);
+      if (pruned !== undefined && request.launch <= pruned) return refuse(PRUNED);
     }
     const folder = await consented(request);
     if ('refused' in folder) return refuse(folder.refused);

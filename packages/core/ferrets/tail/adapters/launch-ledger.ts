@@ -16,9 +16,15 @@ export const LAUNCH_SCHEMA: readonly string[] = [
   'ALTER TABLE launches ADD COLUMN prompt TEXT',
   // One row: which ledger this is. A state folder that was replaced has another one, and cannot speak for the old.
   'CREATE TABLE ledger (one INTEGER PRIMARY KEY CHECK (one = 1), id TEXT NOT NULL)',
+  // The newest launch of each ferret whose row was pruned: kept for ever (a ferret id and a number), so a replayed start of an ended
+  // launch is still refused. About 100 bytes per ferret this machine ever ran.
+  'CREATE TABLE forgotten (ferret TEXT PRIMARY KEY, launch INTEGER NOT NULL) WITHOUT ROWID',
 ];
 /** The most ended launches kept. Those that run are always kept. */
 export const ENDED_KEPT = 4_096;
+/** The ended launches beyond the newest `ENDED_KEPT` (the one parameter): what a write prunes. */
+const PRUNED_ROWS =
+  "SELECT ferret FROM launches WHERE state IN ('stopped', 'failed') ORDER BY seq DESC LIMIT -1 OFFSET ?";
 /** Rows read at once: well inside one page's byte cap. */
 const PAGE = 200;
 
@@ -97,6 +103,11 @@ export function launchLedger(db: LedgerDb, caller: string): LaunchLedger {
         after = last.seq;
       }
     },
+    forgotten: async ferret => {
+      const found = await db.page('SELECT launch FROM forgotten WHERE ferret = ? LIMIT 1', [ferret]);
+      if (!found.ok) throw new Error('the launch ledger could not be read');
+      return (found.value as readonly { readonly launch: number }[])[0]?.launch;
+    },
     put: async (ferret, entry) => {
       await write([
         {
@@ -113,12 +124,14 @@ export function launchLedger(db: LedgerDb, caller: string): LaunchLedger {
             entry.prompt ?? null,
           ],
         },
+        // What is about to be pruned is remembered first, in the same write: its number stays taken.
         {
           sql:
-            "DELETE FROM launches WHERE ferret IN (SELECT ferret FROM launches WHERE state IN ('stopped', 'failed') " +
-            'ORDER BY seq DESC LIMIT -1 OFFSET ?)',
+            'INSERT OR REPLACE INTO forgotten (ferret, launch) SELECT ferret, launch FROM launches WHERE ferret IN ' +
+            `(${PRUNED_ROWS})`,
           params: [ENDED_KEPT],
         },
+        { sql: `DELETE FROM launches WHERE ferret IN (${PRUNED_ROWS})`, params: [ENDED_KEPT] },
       ]);
     },
   };
