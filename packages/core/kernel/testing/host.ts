@@ -5,7 +5,7 @@ import { bunWorkers } from '../host/adapters/process.ts';
 import { workersFor } from '../host/permissions.ts';
 import { testPublicDoor } from './public-door.ts';
 import { missingFakeSentence } from './missing-fake.ts';
-import { MAX_ROOT_WINDOW_BYTES, NO_HOSTED_PORT } from '../contract/ports.ts';
+import { MAX_ROOT_WINDOW_BYTES, NO_HOSTED_PORT, type PathsPort } from '../contract/ports.ts';
 import { beforeListen } from '../host/before-listen.ts';
 import { absolute } from '../host/fence-guard.ts';
 import { insideFence } from '../contract/home.ts';
@@ -2786,10 +2786,12 @@ async function start(world: World): Promise<TestHost> {
               home: () => options.ownerHome ?? '/home/owner',
               bindProgram:
                 options.bindProgram ??
-                (async (path: string) =>
+                (async (path: string, bindingOptions?: Parameters<PathsPort['bindProgram']>[1]) =>
                   await bindProgram(
                     nodeFs(() => 'x'),
                     path,
+                    undefined,
+                    bindingOptions,
                   )),
               // The real lookup (`host/which.ts`) over the test world: an executable is one the test named in
               // `options.executables`, and `PATH` is `options.searchPath`.

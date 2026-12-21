@@ -435,3 +435,68 @@ describe('use when the masks fail for another reason', () => {
     should(spawned).equal(0);
   });
 });
+
+describe('constrained credential uses reuse the Vault boundary', () => {
+  it('masks an injected variable snapshot, including a token rotated during execution, without adding recipes', async () => {
+    const vault = await vaultHolding({});
+    let captured: SecretChildSpec | undefined;
+    const runner: SecretChildRunner = {
+      run: async spec => {
+        captured = spec;
+        return { outcome: 'exited', exitCode: 0, stdout: `ok ${TOKEN}`, stderr: TOKEN, truncated: false };
+      },
+    };
+    const service = new SecretUseService(
+      vault,
+      runner,
+      ENVS,
+      { read: async () => ({ NODE_OPTIONS: '--require=/untrusted' }) },
+      new SecretRedactor(vault),
+    );
+    const result = await service.run(request({ env: { NPM_TOKEN_0: TOKEN, PATH: '/usr/bin' } }), {}, undefined, {
+      verify: async () => true,
+      holds: () => true,
+      secretVariables: ['NPM_TOKEN_0', 'ABSENT'],
+    });
+    should(result.stdout).equal('ok [redacted:NPM_TOKEN_0]');
+    should(result.stderr).equal('[redacted:NPM_TOKEN_0]');
+    should(captured).not.be.undefined();
+    should(ENVS.open((captured as SecretChildSpec).env)).eql({ NPM_TOKEN_0: TOKEN, PATH: '/usr/bin' });
+  });
+
+  it('refuses the spawn when revocation lands while the output mask source is opening', async () => {
+    const vault = await vaultHolding({});
+    let live = true,
+      spawned = 0;
+    const masks = new SecretRedactor({
+      values: async () => {
+        await Promise.resolve();
+        live = false;
+        return new Map();
+      },
+    });
+    const service = new SecretUseService(
+      vault,
+      {
+        run: async () => {
+          spawned += 1;
+          throw new Error('must not spawn');
+        },
+      },
+      ENVS,
+      NO_RECIPES,
+      masks,
+    );
+    await service
+      .run(request({ env: { NPM_TOKEN_0: TOKEN } }), {}, undefined, {
+        verify: async () => live,
+        holds: () => live,
+        secretVariables: ['NPM_TOKEN_0'],
+      })
+      .then(
+        () => should.fail('', '', 'revoked before spawn'),
+        error => should((error as SecretUseError).refusal).equal('secret_limited'),
+      );
+    should(spawned).equal(0);
+  });
+});

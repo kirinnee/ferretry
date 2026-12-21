@@ -308,3 +308,11 @@ Said plainly, because "zero trust" sounds like more than it is:
 ## Known gaps
 
 The table of declared gaps is [security/known-gaps.md](security/known-gaps.md).
+
+## Reveal and export boundary
+
+| Threat                                                                 | Boundary and remaining gap                                                                                                                                                                                                                         |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A host admin token, ferret or under-granted device asks to read values | Refused before reading a body. A governed paired device needs configure and a passkey for each exact reveal/export subject. Reveals and exports share one ten-per-hour machine/device cap, names-only audit and alerts to other devices.           |
+| A revealed value persists in the app                                   | No-store responses, memory-only display, Hide and a 30-second deadline; copying needs an explicit tap. A clipboard already copied belongs to the operating system.                                                                                 |
+| A ferret pairs a fake device                                           | **GAP:** a same-user ferret holding the admin token can pair one, and can already read the key file today. The daemon cannot tell a phone from a laptop browser, so “not on the computer” cannot be promised. Review again when the sandbox lands. |
