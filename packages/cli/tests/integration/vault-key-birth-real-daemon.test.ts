@@ -1,9 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { bootRealDaemon, type RealDaemon } from '../../../../cli/tests/integration/support/real-daemon.ts';
+import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
 
-const CLI = new URL('../../../../cli/bin/fy.ts', import.meta.url).pathname;
+const CLI = new URL('../../bin/fy.ts', import.meta.url).pathname;
 const VALUE = 'synthetic-key-birth-sit-value';
 const exists = async (path: string) => await Bun.file(path).exists();
 async function set(daemon: RealDaemon) {
