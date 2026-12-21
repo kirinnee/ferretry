@@ -16,7 +16,8 @@ export const CommandOverruleAnswerSchema = z.strictObject({
   refusal: z.string().uuid(),
   state: z.literal('allowed'),
   told: z.boolean(),
-  message: z.string().optional(),
+  /** When the allowance ends (an instant, epoch milliseconds): the app shows it in the owner's own time. */
+  until: z.number().finite(),
 });
 export type CommandOverruleAnswer = z.infer<typeof CommandOverruleAnswerSchema>;
 export const CommandRefusalsViewSchema = z.array(CommandRefusalViewSchema);

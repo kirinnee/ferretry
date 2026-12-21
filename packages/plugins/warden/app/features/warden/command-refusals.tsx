@@ -28,7 +28,10 @@ export function CommandRefusals({
       const client = await createClient(connection);
       if (client.overruleCommand === undefined) throw new Error('Allow once is unavailable on this daemon.');
       const answer = await client.overruleCommand(refusal);
-      if (!answer.told) setError(answer.message ?? 'Allowed, but the ferret could not be told yet.');
+      if (!answer.told)
+        setError(
+          `The ferret could not be told; the allowance still runs until ${new Date(answer.until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`,
+        );
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The permission could not be saved.');
     } finally {

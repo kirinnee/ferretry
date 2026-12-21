@@ -36,16 +36,8 @@ export function commandOverruleRoutes(
           'overrule_refused',
         );
       }
-      return jsonResponse({
-        refusal,
-        state: 'allowed',
-        told: answer.told,
-        ...(answer.told
-          ? {}
-          : {
-              message: `The ferret could not be told; the allowance still runs until ${new Date(answer.until).toISOString().slice(11, 16)} UTC.`,
-            }),
-      });
+      // The instant, not a clock text: the app shows it in the owner's own time.
+      return jsonResponse({ refusal, state: 'allowed', told: answer.told, until: answer.until });
     },
   };
 }

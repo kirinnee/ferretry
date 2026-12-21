@@ -129,7 +129,7 @@ test('the owner route accepts only the immutable refusal id and reads no command
     await expect(post(call(owner, injected))).rejects.toMatchObject({ status: 400 });
   expect(f.sent).toEqual([]);
   const response = await post(call(owner, { refusal: id }));
-  expect(JSON.parse(response.body)).toEqual({ refusal: id, state: 'allowed', told: true });
+  expect(JSON.parse(response.body)).toEqual({ refusal: id, state: 'allowed', told: true, until: expect.any(Number) });
   const listed = await routes['GET /v1/warden/command-refusals']!(call(owner));
   expect(JSON.parse(listed.body)[0]).toMatchObject({ id, command: 'git push origin', state: 'allowed' });
   expect(listed.body).not.toContain('digest');
@@ -179,7 +179,7 @@ test('the owner route tells the truth when the ferret could not be told, and kee
   f.conversation.send = async () => ({ ok: false, error: { code: 'held', message: 'held' } });
   const post = commandOverruleRoutes(f.service)['POST /v1/warden/command-overrule']!;
   const body = JSON.parse((await post(call(owner, { refusal: id }))).body);
-  expect(body).toMatchObject({ state: 'allowed', told: false, message: expect.stringContaining('could not be told') });
+  expect(body).toMatchObject({ state: 'allowed', told: false, until: expect.any(Number) });
 });
 
 test('text the production scrub already marked, and an unscrubbed secret, are both hidden and never offered', async () => {

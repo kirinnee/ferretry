@@ -25,7 +25,7 @@ test('Activity keeps the masked refusal and Allow once together, sends only its 
       overruleCommand: async (id: string) => {
         calls.push(id);
         rows = rows.map(value => (value.id === id ? { ...value, state: 'allowed' as const } : value));
-        return { refusal: id, state: 'allowed' as const, told: true };
+        return { refusal: id, state: 'allowed' as const, told: true, until: 1 };
       },
     };
   }) as unknown as WardenClientFactory;
@@ -88,7 +88,7 @@ test('hidden text offers no act, a pressed Yes is told apart from a spent allowa
   const kept = { ...row('refused'), command: 'echo  a\n b' };
   const factory = (async () => ({
     commandRefusals: async () => [row('masked'), row('pressed'), kept],
-    overruleCommand: async () => ({ refusal: kept.id, state: 'allowed' as const, told: true }),
+    overruleCommand: async () => ({ refusal: kept.id, state: 'allowed' as const, told: true, until: 1 }),
   })) as unknown as WardenClientFactory;
   const view = await mount(<CommandRefusals connection={connection} createClient={factory} />);
   try {
@@ -113,14 +113,15 @@ test('when the Mailbox could not take the note the plain sentence is shown and n
         refusal: id,
         state: 'allowed' as const,
         told: false,
-        message: 'The ferret could not be told; the allowance still runs until 10:15 UTC.',
+        until: 1_800_000_900_000,
       };
     },
   })) as unknown as WardenClientFactory;
   const view = await mount(<CommandRefusals connection={connection} createClient={factory} />);
   try {
     await interact(() => must(view.container.querySelector<HTMLButtonElement>('button'), 'Allow once').click());
-    expect(view.container.querySelector('[role="alert"]')?.textContent).toContain('the allowance still runs until');
+    expect(view.container.querySelector('[role="alert"]')?.textContent).toMatch(/the allowance still runs until \d/u);
+    expect(view.container.querySelector('[role="alert"]')?.textContent).not.toContain('UTC');
     expect(view.container.querySelector('button')).toBeNull();
   } finally {
     await view.unmount();

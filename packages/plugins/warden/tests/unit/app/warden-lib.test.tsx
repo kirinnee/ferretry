@@ -219,11 +219,11 @@ describe('owner refusal client', () => {
         sent.push({ route, init });
         return route.startsWith('GET')
           ? [{ id, ferret: 'builder', command: 'git push [masked]', at: 1, state: 'refused' }]
-          : { refusal: id, state: 'allowed', told: true };
+          : { refusal: id, state: 'allowed', told: true, until: 1 };
       },
     } as never);
     expect((await client.commandRefusals!())[0]?.command).toBe('git push [masked]');
-    expect(await client.overruleCommand!(id)).toEqual({ refusal: id, state: 'allowed', told: true });
+    expect(await client.overruleCommand!(id)).toEqual({ refusal: id, state: 'allowed', told: true, until: 1 });
     await client.overruleCommand!(id);
     expect(sent.map(value => value.route)).toEqual([
       'GET /v1/warden/command-refusals',
