@@ -19,13 +19,17 @@ export const SECRETS_KEY = 'vault.key';
  *   cloud drive, a file pasted into a chat. Every one of those moves `secrets.json` without
  *   `secrets.key`, and every one of them now fails safe.
  *
- * WHAT IT DOES NOT PROTECT AGAINST, and must never be described as protecting against:
+ * WHERE THE KEY IS A FILE, WHAT IT DOES NOT PROTECT AGAINST, and must never be described as protecting against:
  *
  *   Anyone who can read both files. The key sits beside the ciphertext, so anybody with this user
  *   account — or a backup that took the whole directory — has everything. This is encryption at rest
- *   against ACCIDENTS, not against an attacker with local access. A key derived from a passphrase
- *   nobody types, or held in an OS keychain, would be a different and stronger claim; this is not
- *   that, and calling it that would be the overclaim the whole subsystem is written to avoid.
+ *   against ACCIDENTS, not against an attacker with local access.
+ *
+ * WHERE THE KEY IS IN A KEYCHAIN (`key-placement.ts`: the macOS Keychain or the Secret Service, where the machine has
+ * one) THE CLAIM IS STRONGER, AND ONLY THERE: a copy of the whole state folder opens nothing, because the key is no
+ * longer in it. It is still not a defence against a process of the same user that asks the keychain (on most Linux
+ * setups an unlocked Secret Service answers any program on the session bus). This class does not know which it has:
+ * it reads "the key file" through `SealedFiles`, and the placement decides where that is. `fy doctor` says where.
  *
  * DAMAGED IS NOT EMPTY. A document that will not parse, or ciphertext whose key file has gone,
  * raises rather than answering an empty vault. Only a state home that has never held a secret

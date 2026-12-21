@@ -75,6 +75,7 @@ export default definePlugin({
    * `which` is for one thing: proving which file a secret's program limit is compared with (`kernel.paths.bindProgram`).
    */
   permissions: { spawn: ['*'], network: ['*'], which: true },
+  doctor: ['vault-key'],
   needs: { gate: GatePort, asks: AsksPortV2 },
   actions: {
     routes: [

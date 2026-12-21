@@ -321,11 +321,62 @@ token, by the rule above. Shape is a floor, not a guarantee: the store is the on
   one that reads the admin token off the disk and leaves its session out.
 - **A credential in shell history or in `/proc`.** `fy secret set` takes no value argument, so it
   cannot be typed onto a command line.
-- **One file travelling without the other.** The vault at `<FY_HOME>/state/secrets.json` is
-  AES-256-GCM ciphertext; the key is in `<FY_HOME>/state/secrets.key`. Both are `0600`. The most
+- **One file travelling without the other.** The vault at `<FY_HOME>/state/vault/vault.json` is
+  AES-256-GCM ciphertext; the key is in `<FY_HOME>/state/vault/vault.key` — **or, where the machine has a system
+  keychain, in the keychain** ([Where the key rests](#where-the-key-rests)). Both files are `0600`. The most
   common way a secret escapes a machine is one file moving somewhere it should not — a backup, a
   tarball for a bug report, a synced directory, a paste into a chat — and every one of those fails
-  safe now.
+  safe now. With the key in a keychain, a copy of the **whole** state folder fails safe too.
+
+### Where the key rests
+
+The vault key also seals Accounts' `login-secrets.json`, git-accounts documents and MCP sign-in tokens.
+A new key is born in the system keychain when it is usable, or in `state/vault/vault.key` when discovery confirms
+there is no backing service. There is no master password, migration, marker or placement setting.
+
+| Where                                   | Verified program                                                         | Key transport and creation                                                                                |
+| --------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| macOS Keychain                          | `/usr/bin/security`                                                      | `security -i` receives `add-generic-password` on stdin, without `-U`: an existing item is never updated.  |
+| Secret Service (GNOME Keyring, KWallet) | `/usr/bin/gjs`, `/run/current-system/sw/bin/gjs` or `/usr/local/bin/gjs` | A bundled Gio/D-Bus script receives the key on stdin; `CreateItem(replace=false)` never replaces an item. |
+| File                                    | none                                                                     | `state/vault/vault.key`, mode `0600`, beside `state/vault/vault.json`.                                    |
+
+Linux's keychain integration needs **gjs** (GObject JavaScript / Gio), installed in one of those system locations.
+The helper is bound by the kernel and verified before every run. The child receives only the ordinary base environment
+and the two session-bus names, `DBUS_SESSION_BUS_ADDRESS` and `XDG_RUNTIME_DIR`; no inherited tokens or loader options.
+The key never goes in an argument, environment variable, log or route response.
+
+**Linux never asks to unlock.** `SearchItems` reports locked matches separately. The helper never calls `Unlock`,
+`CreateCollection` or `Prompt`; a locked item, locked default collection or returned prompt path refuses the operation.
+No prompt is shown and a dismissal cannot become an empty lookup. On macOS, `security` may still invoke the login
+keychain's access UI; its timeout bounds waiting, not whether that UI appears. Unattended use requires the keychain to
+be unlocked and to permit the helper's access already.
+
+**Three discovery results.** A usable service may hold an item or answer that none exists. An unavailable service
+(locked, unreachable, timed out, malformed or an unprovable helper) refuses with “can't open”, and is never cached as
+absence. A positively absent service permits a file key. On Linux, neither session-bus variable in the daemon's
+environment also means no session bus for this integration. A bus present without gjs permits file birth only while
+there are no existing sealed documents; `fy doctor` says “key: file beside the store - install gjs to use the Secret Service”.
+A reachable bus whose installed service fails to answer is unavailable, never absent.
+
+**Where a key is born is where it stays.** An existing file key keeps working if a keychain appears later. A keychain
+key is never moved into a file. All Vault and plugin document writes share one in-process first-use lock, and backing
+keychain creation is create-only. The stored key must read back before any document is sealed.
+
+**Damaged is not empty.** Before minting a key, placement checks the Vault and every registered plugin sealed document,
+including an Accounts-only installation with no `vault.json`. Existing ciphertext with no key refuses with:
+“can't open: the store is here but its key is not where it was put. Nothing was changed. Move the state folder aside
+and set this machine up again”. An unavailable keychain also refuses; it never authorizes file fallback or a new key.
+
+**Doctor and proof scope.** `fy doctor` reports the key's location and birth rule. A file includes the exact warning
+“key: file beside the store — protects against a stray copy of the store file only”. `fyd --check` is stateless and
+does not read the state home. Keys are read on use, not retained between calls. A same-user process may still ask an
+unlocked keychain for its key.
+
+Unit tests cover placement rules; integration tests cover production child-environment wiring, overlapping first
+writes to distinct documents, restarts and Accounts-only damage. The real Linux adapter test uses gjs/Gio against a
+private D-Bus protocol fixture (locked matches, a prompt-required/dismissed creation, and create-only readback).
+It is skipped when gjs or dbus-daemon is missing and is proved separately on the test server with those tools installed.
+This is **not** proof against a real GNOME Keyring/KWallet or macOS login keychain; those platform checks remain a gap.
 
 ### What this does NOT protect against
 
@@ -334,10 +385,13 @@ token, by the rule above. Shape is a floor, not a guarantee: the store is the on
   of those share a substring with the secret, and nothing can recognise an encoding it was not told
   about. **This is the same boundary `sudo` has.** It stops accidents and casual reading; it is not
   a sandbox.
-- **Anyone who can read both files.** The key sits beside the ciphertext, so any process running as
-  your user — or a backup that took the whole directory — has everything. This is encryption at rest
-  against _accidents_, not against local access. A passphrase-derived key or an OS keychain would be
-  a stronger claim; this is not that.
+- **Anyone who can read both files, where the key is still in its file.** The key sits beside the ciphertext, so any
+  process running as your user — or a backup that took the whole directory — has everything. This is encryption at
+  rest against _accidents_, not against local access. **Where the key is in a keychain the claim is stronger, and
+  only there:** a copy of the state folder alone opens nothing. What a keychain does NOT stop: a process of the
+  same user can still ask the keychain for the key on most Linux setups (an unlocked Secret Service answers any
+  program on the session bus), and on macOS the first ask by a new program may show a prompt or may not,
+  depending on the item's access list — so a ferret running as the owner is not stopped by it. See below.
 - **Anyone who already has your user account on that machine.**
 - **A ferret that drops its identity, or reads the vault directly.** The refusal above is an
   **honest-client guard**, like the other owner-only rules (updating the daemon, confirming a configuration

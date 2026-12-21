@@ -37,6 +37,10 @@ import { kernelSealedFiles } from './adapters/secrets/kernel-sealed-files.ts';
 import { KernelSecretChildRunner } from './adapters/secrets/kernel-secret-child-runner.ts';
 import { FileSecretDocumentStore } from './adapters/secrets/file-secret-document-store.ts';
 import { WebCryptoCloneCrypto } from '@ferretry/std/sealing';
+import { keychainFinder } from './adapters/secrets/keychain-finder.ts';
+import { placedKeyFiles } from './adapters/secrets/placed-key-files.ts';
+import { KeyPlacement } from './lib/secrets/key-placement.ts';
+import { keyDoctor } from './lib/secrets/key-doctor.ts';
 import { FileSecretKey, WebCryptoSecretCipher } from './adapters/secrets/webcrypto-secret-cipher.ts';
 import { buildInputs } from './inputs.ts';
 import type { AccountId, TwoFactorId } from './lib/inputs/borrowed.ts';
@@ -106,7 +110,19 @@ const PHONE_APPROVAL_RAISERS: readonly string[] = ['browsers', 'terminals'];
 export default implementDaemon(manifest, {
   build(ctx) {
     const { kernel } = ctx;
-    const files = kernelSealedFiles(kernel.state);
+    const sealedFiles = kernelSealedFiles(kernel.state);
+    // Where the key rests (a keychain where there is one, the file otherwise): the store, the cipher and every sealed
+    // document read "the key file" through this and follow the key with no change of their own.
+    const placement = new KeyPlacement({
+      files: sealedFiles,
+      hasSealedDocuments: () => key.hasSealedDocuments(),
+      keychain: keychainFinder({
+        paths: kernel.paths,
+        spawn: kernel.spawn,
+        daemonId: kernel.identity.daemonId,
+      }),
+    });
+    const files = placedKeyFiles(sealedFiles, placement);
     const store = new FileSecretDocumentStore(files);
     const key = new FileSecretKey(files);
     const cipher = new WebCryptoSecretCipher(key);
@@ -716,6 +732,7 @@ export default implementDaemon(manifest, {
     };
 
     return {
+      doctor: { 'vault-key': keyDoctor(() => placement.report()) },
       routes: {
         ...secretRouteHandlers({
           directory,

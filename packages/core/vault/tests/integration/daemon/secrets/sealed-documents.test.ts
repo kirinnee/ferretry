@@ -332,6 +332,7 @@ describe('sealed documents: a document that is not what it was declared to be', 
     await own.put('MCP_X_REFRESH' as SealedName, 'refresh-value-123');
     let reads = 0;
     const vanishing = {
+      guardDocument: () => undefined,
       ensure: async () => await w.key.ensure(),
       // The first read is the document's own "is the key still there" check; the open finds it gone.
       read: async () => (++reads === 1 ? await w.key.read() : undefined),
