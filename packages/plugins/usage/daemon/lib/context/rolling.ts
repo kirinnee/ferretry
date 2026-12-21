@@ -1,7 +1,7 @@
 import { type FerretFold, WINDOW_BUCKET_MS } from './fold-state.ts';
 
 /** The rolling windows, shortest first. A window is "the last N" counted back from now, rounded out to whole 15-minute buckets. */
-export const ROLLING_WINDOWS = [
+const ROLLING_WINDOWS = [
   { key: '1h', ms: 60 * 60_000 },
   { key: '24h', ms: 24 * 60 * 60_000 },
   { key: '7d', ms: 7 * 24 * 60 * 60_000 },

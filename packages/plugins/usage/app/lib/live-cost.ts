@@ -10,14 +10,14 @@ import { usdText } from '../features/context/format.ts';
 import type { UsageClient } from '../shell.ts';
 
 /** How often the figures are read again while the card is open. */
-export const LIVE_COST_POLL_MS = 10_000;
+const LIVE_COST_POLL_MS = 10_000;
 
 export type LiveSpend =
   | { readonly kind: 'loading' }
   | { readonly kind: 'read'; readonly cost: LiveCost; readonly own: CostSession | undefined }
   | { readonly kind: 'unavailable' };
 
-export const fetchLiveCost = async (client: UsageClient, under: string, signal?: AbortSignal): Promise<LiveCost> =>
+const fetchLiveCost = async (client: UsageClient, under: string, signal?: AbortSignal): Promise<LiveCost> =>
   LiveCostSchema.parse(
     await client.call('GET /v1/usage/cost', {
       query: { under },

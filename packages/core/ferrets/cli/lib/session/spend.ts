@@ -25,8 +25,8 @@ export type SpendRead = z.infer<typeof SpendReadSchema>;
 type Figure = z.infer<typeof FigureSchema>;
 
 /** Said beside every spend figure: an estimate at list prices, never a bill. */
-export const SPEND_ESTIMATE = 'API-equivalent estimate at list prices, not a bill';
-export const SPEND_FLOOR = '* some calls had no price, so that figure is a floor';
+const SPEND_ESTIMATE = 'API-equivalent estimate at list prices, not a bill';
+const SPEND_FLOOR = '* some calls had no price, so that figure is a floor';
 
 const dollars = (micros: number): string =>
   `$${(micros / 1_000_000).toFixed(micros >= 10_000_000 ? 2 : micros >= 100_000 ? 3 : 4)}`;

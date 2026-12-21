@@ -57,7 +57,7 @@ function apply(figures: Figures, call: CallContribution, sign: 1 | -1): void {
 }
 
 /** The model a window cell is kept under: its comparable identity, or a fixed word for a call that names none. */
-export const UNNAMED_MODEL = '(no model named)';
+const UNNAMED_MODEL = '(no model named)';
 const windowKey = (call: CallContribution): string =>
   `${String(Math.floor(call.at / WINDOW_BUCKET_MS) * WINDOW_BUCKET_MS)}|${normalizeAnalyticsModelIdentity(call.model)?.modelId ?? UNNAMED_MODEL}`;
 

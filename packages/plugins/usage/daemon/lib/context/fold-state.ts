@@ -71,7 +71,7 @@ export interface CallContribution {
 }
 
 /** What the calls of one model in one bucket cost: priced micros, and the calls that had no price (never a 0). */
-export interface WindowCell {
+interface WindowCell {
   calls: number;
   micros: number;
   unpricedCalls: number;
