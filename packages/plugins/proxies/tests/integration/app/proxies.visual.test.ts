@@ -73,6 +73,29 @@ describe('Settings › Proxies worker approval', () => {
         expect(await tab.getByLabel('Username for home').isVisible()).toBe(true);
         expect(await tab.getByLabel('Password for home').isVisible()).toBe(true);
         expect(await tab.getByRole('button', { name: 'Save sign-in', exact: true }).isDisabled()).toBe(true);
+        const actions = tab.locator('[data-proxy-row="home"] [data-action-row]');
+        const buttons = [
+          tab.getByRole('button', { name: 'Save sign-in', exact: true }),
+          tab.getByRole('button', { name: 'Cancel', exact: true }),
+          tab.getByRole('button', { name: 'Remove the proxy home', exact: true }),
+        ];
+        expect(await actions.count()).toBe(1);
+        const boxes = [];
+        for (const button of buttons) {
+          const box = await button.boundingBox();
+          expect(box).not.toBeNull();
+          expect(box!.height).toBeGreaterThanOrEqual(44);
+          expect(
+            await button.evaluate(node => Number.parseFloat(getComputedStyle(node).fontSize)),
+          ).toBeGreaterThanOrEqual(13);
+          boxes.push(box!);
+        }
+        if (viewport.phone) {
+          const row = (await actions.boundingBox())!;
+          for (const box of boxes) expect(Math.abs(box.width - row.width)).toBeLessThan(1);
+        } else {
+          for (const box of boxes) expect(Math.abs(box.y - boxes[0]!.y)).toBeLessThan(1);
+        }
         expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
         if (shotsDir !== '') {
           await tab.screenshot({ path: join(shotsDir, `${viewport.name}-sign-in.png`), fullPage: true });

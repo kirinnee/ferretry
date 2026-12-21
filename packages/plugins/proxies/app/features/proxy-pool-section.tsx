@@ -1,5 +1,5 @@
 import { SettingField, SettingFieldset, SettingSaveBar } from '@ferretry/app';
-import { Button, SecretInput, SetupNote, SetupSection, useSecretField } from '@ferretry/app/ui';
+import { ActionRow, Button, SecretInput, SetupNote, SetupSection, useSecretField } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PROXY_NAME, type ProxySignInBinding, proxyUrlProblem } from '../../contract/index.ts';
 import {
@@ -205,37 +205,11 @@ export function ProxyPoolSection({
         </p>
       ) : (
         <ul className="m-0 flex list-none flex-col gap-2 p-0" data-proxy-pool="">
-          {document.status.pool.map(one => (
-            <li
-              key={one.name}
-              className="kt-panel flex min-w-0 flex-wrap items-center gap-2 p-panel"
-              data-proxy-row={one.name}
-            >
-              <div className="flex min-w-0 flex-1 flex-col gap-1">
-                <code className="text-row font-semibold text-fg">{one.name}</code>
-                <span className="min-w-0 [overflow-wrap:anywhere] text-cell text-muted">
-                  {one.url} · {one.signsIn ? 'signs in' : 'no sign-in'}
-                </span>
-                {one.usable ? null : (
-                  <span className="min-w-0 [overflow-wrap:anywhere] text-cell text-warn" data-proxy-problem="">
-                    Cannot be used: {one.problem}
-                  </span>
-                )}
-              </div>
-              {one.signsIn && !one.usable && document.waiting.length === 0 ? (
-                <ProxyRowSignIn
-                  key={`${one.name}@${document.etag}`}
-                  client={client}
-                  name={one.name}
-                  entry={proxyEntry(document.text, one.name)}
-                  revision={document.etag}
-                  mayChange={mayChange}
-                  reload={reload}
-                />
-              ) : null}
+          {document.status.pool.map(one => {
+            const remove = (
               <Button
                 type="button"
-                size="sm"
+                variant="destructive-quiet"
                 disabled={!mayChange}
                 aria-label={`Remove the proxy ${one.name}`}
                 data-proxy-remove={one.name}
@@ -246,8 +220,41 @@ export function ProxyPoolSection({
               >
                 Remove
               </Button>
-            </li>
-          ))}
+            );
+            return (
+              <li
+                key={one.name}
+                className="kt-panel flex min-w-0 flex-wrap items-center gap-2 p-panel"
+                data-proxy-row={one.name}
+              >
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <code className="text-row font-semibold text-fg">{one.name}</code>
+                  <span className="min-w-0 [overflow-wrap:anywhere] text-cell text-muted">
+                    {one.url} · {one.signsIn ? 'signs in' : 'no sign-in'}
+                  </span>
+                  {one.usable ? null : (
+                    <span className="min-w-0 [overflow-wrap:anywhere] text-cell text-warn" data-proxy-problem="">
+                      Cannot be used: {one.problem}
+                    </span>
+                  )}
+                </div>
+                {one.signsIn && !one.usable && document.waiting.length === 0 ? (
+                  <ProxyRowSignIn
+                    key={`${one.name}@${document.etag}`}
+                    client={client}
+                    name={one.name}
+                    entry={proxyEntry(document.text, one.name)}
+                    revision={document.etag}
+                    mayChange={mayChange}
+                    reload={reload}
+                    remove={remove}
+                  />
+                ) : (
+                  <ActionRow primary={remove} />
+                )}
+              </li>
+            );
+          })}
         </ul>
       )}
       {removed === null ? null : (

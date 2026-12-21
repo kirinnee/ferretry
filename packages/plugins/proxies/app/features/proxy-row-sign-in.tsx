@@ -1,6 +1,6 @@
 import { SettingField, SettingFieldset } from '@ferretry/app';
-import { Button, SecretInput, SetupNote, useSecretField } from '@ferretry/app/ui';
-import { useState } from 'react';
+import { ActionRow, Button, SecretInput, SetupNote, useSecretField } from '@ferretry/app/ui';
+import { type ReactNode, useState } from 'react';
 import type { PoolEntry } from '../../contract/index.ts';
 import { type CallClient, fileSignIn, reasonOf } from '../lib/proxies-config.ts';
 
@@ -12,6 +12,7 @@ export function ProxyRowSignIn({
   revision,
   mayChange,
   reload,
+  remove,
 }: {
   readonly client: CallClient;
   readonly name: string;
@@ -19,6 +20,7 @@ export function ProxyRowSignIn({
   readonly revision: string;
   readonly mayChange: boolean;
   readonly reload: () => void;
+  readonly remove: ReactNode;
 }) {
   const user = useSecretField();
   const pass = useSecretField();
@@ -47,15 +49,19 @@ export function ProxyRowSignIn({
   };
   if (!open)
     return (
-      <Button
-        type="button"
-        size="sm"
-        data-proxy-finish={name}
-        disabled={!mayChange || entry === undefined}
-        onClick={() => setOpen(true)}
-      >
-        Finish sign-in
-      </Button>
+      <ActionRow
+        secondary={remove}
+        primary={
+          <Button
+            type="button"
+            data-proxy-finish={name}
+            disabled={!mayChange || entry === undefined}
+            onClick={() => setOpen(true)}
+          >
+            Finish sign-in
+          </Button>
+        }
+      />
     );
   return (
     <SettingFieldset saving={busy} className="flex w-full flex-col gap-2" data-proxy-sign-in={name}>
@@ -74,28 +80,35 @@ export function ProxyRowSignIn({
           {problem}
         </SetupNote>
       )}
-      <div className="flex gap-2">
-        <Button
-          type="button"
-          size="sm"
-          data-proxy-row-save={name}
-          disabled={!mayChange || !user.filled || !pass.filled}
-          onClick={() => void save()}
-        >
-          Save sign-in
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          onClick={() => {
-            user.clear();
-            pass.clear();
-            setOpen(false);
-          }}
-        >
-          Cancel
-        </Button>
-      </div>
+      <ActionRow
+        primary={
+          <Button
+            type="button"
+            variant="primary"
+            data-proxy-row-save={name}
+            disabled={!mayChange || !user.filled || !pass.filled}
+            onClick={() => void save()}
+          >
+            Save sign-in
+          </Button>
+        }
+        secondary={
+          <>
+            <Button
+              type="button"
+              variant="quiet"
+              onClick={() => {
+                user.clear();
+                pass.clear();
+                setOpen(false);
+              }}
+            >
+              Cancel
+            </Button>
+            {remove}
+          </>
+        }
+      />
     </SettingFieldset>
   );
 }
