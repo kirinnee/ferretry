@@ -37,6 +37,7 @@ import { readChatPrompt } from './chat-prompt.ts';
 import type { ChatReadApi, HeldChat } from './chat-refresh.ts';
 import { type ChatSession, chatSessionOf } from './chat-session.ts';
 import { ledgerRows, readLedgerSends } from './send-ledger.ts';
+import type { HeldCompanions } from './chat-companions.ts';
 
 const LOG_PAGE = 'GET /v1/ferrets/:ferretId/log-page';
 const SENDS = 'GET /v1/ferrets/:ferretId/sends';
@@ -132,6 +133,31 @@ const readChatSession = async (client: Pick<PluginClient, 'call'>, ferretId: str
   ]);
   return chatSessionOf(FerretSummarySchema.parse(summary), prompt);
 };
+
+/** The independent companions of the log; no transcript page read is constructed here. */
+export const chatCompanionApi = (
+  client: Pick<PluginClient, 'call' | 'conditional' | 'heldStore' | 'keeps'>,
+): Pick<ChatReadApi, 'get' | 'sends' | 'queue'> & {
+  readonly held: (id: string) => Promise<HeldCompanions | undefined>;
+} => ({
+  get: id => readChatSession(client, id),
+  sends: id => readLedgerSends(client, id),
+  queue: id => readFerretQueue(client, id),
+  held: async id => {
+    const params = { ferretId: id };
+    const [sends, queue] = await Promise.all([
+      peekHeld(client, SENDS, { params }),
+      peekHeld(client, QUEUE, { params, query: {} }),
+    ]);
+    if (sends === undefined && queue === undefined) return undefined;
+    const parsed = queue === undefined ? undefined : FerretQueueSchema.safeParse(queue.body);
+    return {
+      savedAt: Math.min(sends?.savedAt ?? Infinity, queue?.savedAt ?? Infinity),
+      ...(sends === undefined ? {} : { sends: heldSends(sends.body) }),
+      ...(parsed?.success === true ? { queue: parsed.data.messages } : {}),
+    };
+  },
+});
 
 /** The question the ferret is waiting on, as Conversation proved it against the transcript, or null. */
 export const readQuestion = async (client: Pick<PluginClient, 'call'>, ferretId: string): Promise<Question | null> =>

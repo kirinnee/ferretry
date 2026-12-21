@@ -87,13 +87,13 @@ class Disk {
 
   put(lines: readonly string[]): void {
     this.#opened += 1;
-    this.#current = { token: `file-${String(this.#opened)}`, bytes: bytesOf(lines) };
+    this.#current = { token: this.#opened.toString(16).padStart(16, '0'), bytes: bytesOf(lines) };
   }
 
   /** A file of exactly these bytes, which a test may leave unfinished or dirty. */
   putBytes(bytes: Uint8Array): void {
     this.#opened += 1;
-    this.#current = { token: `file-${String(this.#opened)}`, bytes };
+    this.#current = { token: this.#opened.toString(16).padStart(16, '0'), bytes };
   }
 
   clear(): void {
@@ -208,7 +208,7 @@ describe('a ferret’s transcript read from the harness bytes', () => {
     const page = JSON.parse(raw) as { file: string; start: number; log: string };
 
     expect(raw).not.toContain(SECRET);
-    expect(page.file).toBe('file-1');
+    expect(page.file).toBe('0000000000000001');
     expect(page.start).toBe(0);
     expect(page.log).toContain('tool-call');
     expect(page.log).toContain('tool-result');
@@ -221,7 +221,7 @@ describe('a ferret’s transcript read from the harness bytes', () => {
     disk.put(conversation());
     const { routes } = reader(disk);
     const logs = (await routes[LOGS](call())).body;
-    const handle = /\[fy-image ([0-9.]+) /u.exec(logs)?.[1];
+    const handle = /\[fy-image ([a-f0-9]{16}@[0-9.]+) /u.exec(logs)?.[1];
     expect(handle).toBeDefined();
 
     const served = await routes[IMAGE](call({}, { handle: handle as string }));

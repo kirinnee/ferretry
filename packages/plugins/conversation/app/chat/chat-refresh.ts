@@ -15,7 +15,7 @@ import type { ChatSession } from './chat-session.ts';
 import { isHandoffRead, projectDeliveries } from './peer-delivery.ts';
 import type { TranscriptEntry } from './transcript-entries.ts';
 import { parseSlashCommandText, type SlashCommand, withCommandOutput } from '../composer/slash-commands.ts';
-import { classifySystemText } from './system-blocks.ts';
+import { messageEntries } from './message-entries.ts';
 import { IMAGE_READ_TOOL, type ToolResultData, type ToolUseData } from './tool-extract.ts';
 import {
   EMPTY_HISTORY,
@@ -33,7 +33,6 @@ import {
   withTail,
 } from './transcript-history.ts';
 import { LOG_HEADER, newestHeldTail } from './held-tail.ts';
-import { readUserMessage } from './user-message.ts';
 import { fieldHash } from './session-chat-model.ts';
 import { isTurnFileNarration } from './turn-file-narration.ts';
 
@@ -129,39 +128,7 @@ const entryFor = (record: LogRecord, id: string, at: number | undefined): Transc
  * from its own sender: the app draws what was said and by whom, never the combined wrapper.
  */
 const userEntriesFor = (record: LogRecord, id: string, at: number | undefined): readonly TranscriptEntry[] => {
-  const entry = entryFor(record, id, at);
-  const message = readUserMessage(entry.text);
-  if (message.kind !== 'combined') return [userEntryFor(entry, message, at)];
-  const instant = at === undefined ? {} : { at };
-  return message.parts.map(
-    (part, position): TranscriptEntry => ({
-      id: position === 0 ? entry.id : `${entry.id}~${position + 1}`,
-      kind: 'user',
-      text: part.body,
-      peer: part.from,
-      ...instant,
-    }),
-  );
-};
-
-const userEntryFor = (
-  entry: TranscriptEntry,
-  message: Exclude<ReturnType<typeof readUserMessage>, { readonly kind: 'combined' }>,
-  at: number | undefined,
-): TranscriptEntry => {
-  const instant = at === undefined ? {} : { at };
-  if (message.kind === 'human') {
-    // Text the harness typed into the user channel — a background task finishing, an interrupt, a
-    // reminder — is a quiet system row: never the reader's bubble, never a turn the reader opened.
-    const event = classifySystemText(message.text);
-    return event === null
-      ? { ...entry, text: message.text }
-      : { id: entry.id, kind: 'system', text: event.summary ?? event.label, event, ...instant };
-  }
-  if (message.kind === 'handoff') return { ...entry, text: message.text, handoff: message.pointer };
-  return message.kind === 'notice'
-    ? { id: entry.id, kind: 'system', text: message.text, ...instant }
-    : { id: entry.id, kind: 'user', text: message.body, peer: message.from, ...instant };
+  return messageEntries(entryFor(record, id, at));
 };
 
 /** `Read({"path":"src/App.tsx"})` — the daemon's rendering of one tool call. */

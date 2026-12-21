@@ -23,6 +23,7 @@ import { ShellRuntime } from '../../../src/shell/runtime.ts';
 import { APP_STORAGE } from '../../../src/storage/names.ts';
 import { memoryStore, writeRecord } from '../../../src/storage/records.ts';
 import { ThemePreferenceStore } from '../../../src/theme/preferences.ts';
+import { conversationSync } from './conversation-sync.ts';
 import { FakeTransport, inventoryOf, json } from '../../unit/client/fixtures.ts';
 
 const params = new URLSearchParams(window.location.search);
@@ -204,8 +205,6 @@ const transport = new FakeTransport((request: TransportRequest): TransportAnswer
     return json(request.method === 'POST' ? { status } : status);
   }
   if (path === '/v1/browser/login' && request.method === 'GET') return json({ state: 'closed', profilePrimed: true });
-  if (path === '/v1/ferrets/zoe/log-page')
-    return json({ v: 2, ferret: 'zoe', log: '', start: 0, end: 0, file: 'zoe.jsonl', offsets: [] });
   (window as unknown as { __unanswered: string[] }).__unanswered.push(`${request.method} ${path}`);
   return json({ ok: true });
 });
@@ -234,6 +233,7 @@ const runtime = new ShellRuntime({
     location: () => window.location.href,
   },
 });
+conversationSync(runtime, []);
 const storage = memoryStore();
 // `?sidepanels=queue,ferret-info` makes this device list exactly those `ferret.side` panels (what a layout like Compact lists).
 const sidePanels = params.get('sidepanels');

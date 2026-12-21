@@ -1,7 +1,7 @@
 /** Reading a ferret's conversation: transcript pages, logs, search inside one, images (today's `session-transcript.ts`). */
 import { InstantSchema, JsonValueSchema } from '@ferretry/std';
 import { z } from 'zod';
-import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
+import { FerretIdSchema, RECORD_IDENTITY } from '@ferretry/core-ferrets/contract';
 
 /**
  * One transcript message. `point` and `selectionBinding` are opaque strings the harness's `TranscriptReader` mints
@@ -19,6 +19,8 @@ export type TranscriptMessage = z.infer<typeof TranscriptMessageSchema>;
 export const TranscriptPageSchema = z.strictObject({
   v: z.literal(1),
   ferret: FerretIdSchema,
+  /** The same opaque source-file identity log rows carry; absent for a source with no proved file. */
+  identity: z.string().regex(RECORD_IDENTITY).optional(),
   messages: z.array(TranscriptMessageSchema).readonly(),
   nextCursor: z.string().min(1).nullable(),
   previousCursor: z.string().min(1).nullable().optional(),
@@ -224,6 +226,8 @@ export const MAX_TRANSCRIPT_IMAGE_RECORD_BYTES = 32 * 1024 * 1024;
 export const MAX_TRANSCRIPT_IMAGE_ORDINAL = 255;
 
 export interface TranscriptImageHandle {
+  /** The opaque file identity these coordinates name. */
+  readonly identity?: string;
   /** Where the record starts in the session's transcript file. */
   readonly recordOffset: number;
   /** The record's length in bytes, excluding its newline. */
@@ -232,22 +236,23 @@ export interface TranscriptImageHandle {
   readonly ordinal: number;
 }
 
-const HANDLE = /^(0|[1-9][0-9]{0,15})\.([1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,2})$/u;
+const HANDLE = /^(?:([0-9a-f]{16})@)?(0|[1-9][0-9]{0,15})\.([1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,2})$/u;
 
 /** `4096.3145728.0`: record offset, record length, ordinal. */
 export const formatTranscriptImageHandle = (handle: TranscriptImageHandle): string =>
-  `${String(handle.recordOffset)}.${String(handle.recordLength)}.${String(handle.ordinal)}`;
+  `${handle.identity === undefined ? '' : `${handle.identity}@`}${String(handle.recordOffset)}.${String(handle.recordLength)}.${String(handle.ordinal)}`;
 
 /** The handle `text` spells, or `undefined` for anything that is not exactly one. Total. */
 export const parseTranscriptImageHandle = (text: string): TranscriptImageHandle | undefined => {
   const match = HANDLE.exec(text);
   if (match === null) return undefined;
-  const recordOffset = Number(match[1]);
-  const recordLength = Number(match[2]);
-  const ordinal = Number(match[3]);
+  const identity = match[1];
+  const recordOffset = Number(match[2]);
+  const recordLength = Number(match[3]);
+  const ordinal = Number(match[4]);
   if (!Number.isSafeInteger(recordOffset) || !Number.isSafeInteger(recordOffset + recordLength)) return undefined;
   if (recordLength > MAX_TRANSCRIPT_IMAGE_RECORD_BYTES || ordinal > MAX_TRANSCRIPT_IMAGE_ORDINAL) return undefined;
-  return { recordOffset, recordLength, ordinal };
+  return { recordOffset, recordLength, ordinal, ...(identity === undefined ? {} : { identity }) };
 };
 
 export const isTranscriptImageMediaType = (value: unknown): value is TranscriptImageMediaType =>
@@ -260,7 +265,7 @@ export interface TranscriptImageMarker {
 }
 
 const MARKER_PREFIX = '[fy-image ';
-const MARKER = /\[fy-image ([0-9.]+) ([a-z/-]+)\]/gu;
+const MARKER = /\[fy-image ([0-9a-f@.]+) ([a-z/-]+)\]/gu;
 
 /** `[fy-image 4096.3145728.0 image/png]`; an undeclared or unknown type is spelled `-`. */
 export const formatTranscriptImageMarker = (marker: TranscriptImageMarker): string =>

@@ -47,6 +47,7 @@ const IMAGE_REFUSALS: Readonly<Record<TranscriptImageFailure, number>> = {
   no_transcript: 409,
   transcript_unreadable: 409,
   image_not_found: 404,
+  image_source_changed: 409,
   unsupported_image: 415,
 };
 
@@ -170,9 +171,14 @@ export function readerRoutes({ reads, images, exists }: ReaderRoutes) {
           throw new TranscriptReadError('invalid_query', 'tail and through name two different ends; send one');
         const backward: MessageBackwardRead | undefined =
           tail || through !== undefined ? { ...(through === undefined ? {} : { through }) } : undefined;
-        return jsonResponse(
-          await reads.messages(id, queryValue(call.request, 'cursor'), numberQuery(call, 'limit'), backward),
-        );
+        const page = await reads.messages(id, queryValue(call.request, 'cursor'), numberQuery(call, 'limit'), backward);
+        const identity = queryValue(call.request, 'identity');
+        if (identity !== undefined && page.identity !== identity)
+          throw new TranscriptReadError(
+            'message_cursor_stale',
+            'That message is in an earlier file of this conversation.',
+          );
+        return jsonResponse(page);
       } catch (error) {
         return refuse(error);
       }

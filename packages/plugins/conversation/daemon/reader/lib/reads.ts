@@ -21,7 +21,7 @@
  * exactly this code path. The redactor is a port rather than the vault itself (the kernel's read-scoped `Redaction`).
  */
 
-import type { FerretId } from '@ferretry/core-ferrets/contract';
+import { type FerretId, RECORD_IDENTITY } from '@ferretry/core-ferrets/contract';
 import type { Instant, JsonValue } from '@ferretry/std';
 import {
   formatTranscriptImageMarker,
@@ -156,6 +156,8 @@ export type TranscriptTailResult =
       readonly kind: 'read';
       readonly events: readonly TranscriptEvent[];
       readonly conversation?: string;
+      /** Opaque proved file identity for image handles; absent on entries-only reads. */
+      readonly file?: string;
       readonly integrity?: TranscriptTailIntegrity;
     };
 
@@ -584,7 +586,10 @@ export class TranscriptReadService {
     // A tail of exactly `tail` events may have been cut inside its first record, and a record's images are
     // numbered from its first event — so that first record stays unmarked rather than named wrongly.
     if (turn === undefined)
-      return await this.renderRedacted(result.events, { partialFirstRecord: result.events.length >= tail });
+      return await this.renderRedacted(result.events, {
+        partialFirstRecord: result.events.length >= tail,
+        identity: result.file,
+      });
     if (!Number.isSafeInteger(turn) || turn < 0)
       throw new TranscriptReadError('invalid_query', 'turn must be a non-negative integer');
     const starts = result.events.flatMap((event, index) =>
@@ -599,6 +604,7 @@ export class TranscriptReadService {
     const end = starts[turn + 1] ?? result.events.length;
     const turnEvents = result.events.slice(start, end);
     return await this.renderRedacted(turnEvents.slice(-tail), {
+      identity: result.file,
       partialFirstRecord:
         turnEvents.length > tail || (start === 0 ? result.events.length >= tail : cutsRecord(result.events, start)),
     });
@@ -717,6 +723,7 @@ export class TranscriptReadService {
     const build = async (events: readonly TranscriptEvent[], cap?: number) => {
       let clipped = false;
       const log = await this.renderRedacted(events, {
+        identity: result.file,
         partialFirstRecord: false,
         ...(cap === undefined
           ? {}
@@ -870,12 +877,13 @@ export class TranscriptReadService {
     events: readonly TranscriptEvent[],
     options: {
       readonly partialFirstRecord: boolean;
+      readonly identity?: string;
       /** Cut every long body to `cap` characters, once it is masked; `onClip` is told when anything was cut. */
       readonly clip?: { readonly cap: number; readonly onClip: () => void };
     },
   ): Promise<string> {
     const markers: string[] = [];
-    const { clip, ...render } = options;
+    const { clip, identity, ...render } = options;
     // ONE Vault read for the whole render: each event is masked while it is still structured (`maskedEvent`), the text
     // is rendered, and the rendered text is masked again for a value that only exists across the rendering (a header
     // and a body) — all through the SAME `scrub`, so the page opens the Vault once, not once per step.
@@ -895,7 +903,13 @@ export class TranscriptReadService {
         renderTranscript(structured, {
           ...render,
           mark: image => {
-            markers.push(imageMarker(image));
+            markers.push(
+              imageMarker(
+                identity !== undefined && RECORD_IDENTITY.test(identity)
+                  ? { ...image, handle: { ...image.handle, identity } }
+                  : image,
+              ),
+            );
             return `${NUL}fy-image-${spell(markers.length - 1)}${NUL}`;
           },
         }),
@@ -1031,9 +1045,11 @@ export class TranscriptReadService {
               served.push(servedRow(row, point, await scrub.text(row.text), selectionBinding));
             return served;
           });
+    const identity = read.context.provenance.file;
     return {
       v: 1,
       ferret: sessionId as FerretId,
+      ...(identity !== undefined && RECORD_IDENTITY.test(identity) ? { identity } : {}),
       messages,
       nextCursor,
       ...(backward === undefined ? {} : { previousCursor }),

@@ -54,6 +54,7 @@ import { QuestionCard } from '../questions/question-card.tsx';
 import { McpAppMount } from '../render/mcp-app-mount.tsx';
 import { Spinner } from '@ferretry/app/ui';
 import { type NamedTranscriptImage, TranscriptImages, toolImageAlt } from './transcript-images.tsx';
+import { RecordRest } from './conversation-rest.tsx';
 
 const iconFor = (kind: ToolKind) => {
   switch (kind) {
@@ -212,6 +213,7 @@ const ToolRunLines = memo(function ToolRunLines({ calls, live, isLast, scheduler
     <>
       <div className="kt-chrome">
         <button
+          aria-expanded={open}
           className="flex w-full items-center gap-1.5 rounded-control px-2 py-px text-left hover:bg-surface-2"
           onClick={() => setOpen(value => !value)}
           type="button"
@@ -263,6 +265,7 @@ function ToolLine({
   readonly open: boolean;
   readonly onToggle: (key: string) => void;
 }) {
+  const recordId = typeof call.result?.recordId === 'string' ? call.result.recordId : undefined;
   const summary = call.orphanResult ? ORPHAN_RESULT : extractToolSummary(call.use.name, call.use.input);
   const Icon = iconFor(summary.kind);
   const failed = call.result?.isError === true;
@@ -286,6 +289,7 @@ function ToolLine({
   return (
     <div className="kt-chrome">
       <button
+        aria-expanded={hasBody ? open : undefined}
         className={cn(
           'flex w-full items-center gap-1.5 rounded-control px-1.5 py-px text-left',
           hasBody ? 'cursor-pointer hover:bg-surface-2' : 'cursor-default',
@@ -323,6 +327,7 @@ function ToolLine({
             </div>
           ) : null}
           {images.length > 0 ? <TranscriptImages className="fy-tool-images" images={images} initialLimit={3} /> : null}
+          <RecordRest id={recordId ?? call.rest} />
         </div>
       ) : null}
     </div>
