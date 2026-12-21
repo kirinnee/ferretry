@@ -21,10 +21,9 @@ import { listenLocal } from './listener.ts';
 import { operatorLimits } from './operator-limits.ts';
 import { holdUntilStopped, startedByLaunchd } from './refusal-hold.ts';
 import { filterByLevel, renderSettings, settingsForRun } from './home-settings.ts';
-import { stopOnSignalReporting } from './stop-signals.ts';
+import { exitWithParent, stopOnSignalReporting } from './stop-signals.ts';
 import { bootTimings } from './session/timings.ts';
 import { bundledInstructionText, fileLogSink, realAdapters } from './wiring.ts';
-
 /** The manifest's version, which `scripts/release/bump.sh` stamps; the JSON import is bundled into the compiled binary. */
 const VERSION = pkg.version;
 /** The client's binary name: the `bin` key of `packages/cli/package.json` (see `binaries.ts`), unless the operator names it. */
@@ -35,6 +34,7 @@ async function main(): Promise<number> {
   clearYamlLogSwitches();
   // SECOND: no core file may ever hold what this process learns (docs/secrets.md).
   closeCoreDumpsAtStart(line => void process.stderr.write(`fyd: ${line}\n`));
+  exitWithParent(process.env); // an update's probe (FY_EXIT_WITH_PARENT=<pid>) ends with its parent
   if (isChildWord(process.argv)) return await runChildWord(process.argv); // a plugin's child or a hosted process, not a daemon
   // The command line is answered BEFORE anything with a side effect: a query (--version, --help) stays a query.
   const usage = { daemonName: PRODUCT_BINARIES.daemon, clientName: BINARY, version: VERSION };
