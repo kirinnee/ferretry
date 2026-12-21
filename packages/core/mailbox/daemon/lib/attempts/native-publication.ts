@@ -32,13 +32,16 @@ export function nativePublication(deps: {
             last?.phase !== 'proven' ||
             last.recordId === undefined ||
             metadata === undefined ||
-            (last.channel !== 'mcp-channel' && last.channel !== 'app-server')
+            (last.channel !== 'mcp-channel' && last.channel !== 'app-server' && last.channel !== 'typed')
           )
             throw new Error('the native verdict has no canonical receipt owner');
           return {
             key: last.recordId,
             harness: harnessFamily(metadata.harness) ?? metadata.harness,
-            kind: last.channel === 'app-server' ? 'response_item' : 'chat.user',
+            kind:
+              last.channel === 'app-server' || harnessFamily(metadata.harness) === 'codex'
+                ? 'response_item'
+                : 'chat.user',
             proof: 'normal-user-record',
             observedAt: last.at,
             shapeVersion: 1,

@@ -1,5 +1,6 @@
 import {
   SEND_TEXT_MAX_BYTES,
+  type ChannelKind,
   type FerretsApi,
   type FerretTailView,
   type TailSendAccess,
@@ -17,6 +18,10 @@ import {
   type SessionId,
 } from '../../../contract/index.ts';
 import { nativeAdmission } from './native-admission.ts';
+import { typedAdmission } from './typed-admission.ts';
+import { typedSession } from './typed-session.ts';
+import { readDeliveryChannel } from './admission-channel.ts';
+import { wordKey } from './words.ts';
 import { attemptRead } from './attempt-read.ts';
 import { NativeSession } from './native-session.ts';
 import { nativeStoreView, type NativeStore } from './native-store-view.ts';
@@ -80,6 +85,11 @@ export class NativeCoordinator implements TailRouting {
       readonly clock: Pick<Clock, 'now' | 'nowMs' | 'after' | 'sleep'>;
       readonly claude?: ClaudeChannel;
       readonly proofWindowMs: number;
+      readonly prepareTyped?: (
+        ferret: SessionId,
+        entry: SendEntry,
+      ) => Promise<{ readonly text: string; readonly matchWords: string }>;
+      readonly mask?: (text: string) => Promise<string>;
       readonly resume: (ferret: SessionId, sendId: string) => Promise<SendResult | undefined>;
       readonly project: (ferret: SessionId, entry: SendEntry, context: ProjectionContext) => Promise<boolean>;
       readonly alias: (ferret: SessionId, proof: SendProof) => Promise<void>;
@@ -119,12 +129,7 @@ export class NativeCoordinator implements TailRouting {
     let held = false;
     if (accepted.created) {
       try {
-        const status = await graph.session.send({
-          sendId: row.sendId,
-          text: row.message + (row.passiveBlock ?? ''),
-          channel,
-          ...(row.matchText === undefined ? {} : { matchWords: row.matchText }),
-        });
+        const status = await this.sendEntry(graph, row, channel);
         held = status.state === 'held';
       } catch {
         held = true;
@@ -317,6 +322,18 @@ export class NativeCoordinator implements TailRouting {
       wakeMailbox: () => this.changed(ferret),
       yieldToLoop: async () => await this.deps.clock.sleep(milliseconds(0)),
     });
+    const prepareTyped = this.deps.prepareTyped;
+    const pane =
+      prepareTyped === undefined
+        ? undefined
+        : typedSession({
+            ferret,
+            ferrets: this.deps.ferrets,
+            ledger: this.deps.ledger,
+            store,
+            clock: this.deps.clock,
+            prepare: async entry => await prepareTyped(ferret, entry),
+          });
     let session!: NativeSession;
     session = new NativeSession({
       view,
@@ -325,11 +342,14 @@ export class NativeCoordinator implements TailRouting {
       clock: this.deps.clock,
       serial: cell.serial,
       proofWindowMs: this.deps.proofWindowMs,
-      processIdentity: async () =>
-        await attemptRead(
-          async () => await (await this.deps.ferrets.harness?.(ferret))?.processIdentity?.(),
-          this.deps.clock,
-        ),
+      ...(pane === undefined ? {} : { typed: pane.typed }),
+      processIdentity:
+        pane?.processIdentity ??
+        (async () =>
+          await attemptRead(
+            async () => await (await this.deps.ferrets.harness?.(ferret))?.processIdentity?.(),
+            this.deps.clock,
+          )),
       beforeHand: async sendId => await ownership.beforeHand(sendId),
       warn: this.deps.warn,
       wantsAlias: proof => cell.canonical.has(proof.recordId) || cell.publishing.has(proof.recordId),
@@ -400,12 +420,12 @@ export class NativeCoordinator implements TailRouting {
       await this.repairMissing(ferret, graph, rows);
       await graph.ownership.movePrepared(false);
       await graph.session.release();
+      await graph.session.idle();
       rows = await this.deps.ledger.list(ferret);
       this.remember(cell, rows);
     }
-    for (let index = 0; index < rows.length; index += 1) {
+    for (const row of rows) {
       if (cell.stopped) return;
-      const row = rows[index]!;
       if (!open(row)) continue;
       if (row.owner === 'tail') {
         const entry = await graph?.store.get(row.sendId);
@@ -462,15 +482,17 @@ export class NativeCoordinator implements TailRouting {
       if (row.owner !== 'tail' || !open(row) || (await graph.store.get(row.sendId)) !== undefined) continue;
       const channel = await this.admit(ferret, row, graph.view, graph.port);
       if (channel === undefined) await graph.ownership.returnMissing(row.sendId);
-      else
-        await graph.session.send({
-          sendId: row.sendId,
-          text: row.message + (row.passiveBlock ?? ''),
-          channel,
-          ...(row.matchText === undefined ? {} : { matchWords: row.matchText }),
-        });
+      else await this.sendEntry(graph, row, channel);
       await this.deps.clock.sleep(milliseconds(0));
     }
+  }
+
+  private async sendEntry(graph: Graph, row: LedgerRecord, channel: 'mcp-channel' | 'app-server' | 'typed') {
+    const text = row.message + (row.passiveBlock ?? '');
+    const mask = this.deps.mask;
+    const masked = mask === undefined ? text : await attemptRead(async () => await mask(text), this.deps.clock);
+    if (masked === undefined) throw new Error('the outbound fingerprint could not be prepared');
+    return await graph.session.send({ sendId: row.sendId, text, channel, matchWords: wordKey(masked) });
   }
 
   private async admit(
@@ -479,19 +501,41 @@ export class NativeCoordinator implements TailRouting {
     view: FerretTailView | undefined,
     port: TailSendAccess | undefined,
   ) {
-    return await attemptRead(
-      async () =>
-        await nativeAdmission({
-          ferret,
-          row,
-          view,
-          port,
-          harness: await this.deps.ferrets.harness?.(ferret),
-          clock: this.deps.clock,
-          ...(this.deps.claude === undefined ? {} : { claude: this.deps.claude }),
-        }),
-      this.deps.clock,
-    );
+    return await attemptRead(async () => {
+      const bound = await this.deps.ferrets.harness?.(ferret);
+      let launch: Promise<ChannelKind | undefined> | undefined;
+      const harness =
+        bound === undefined
+          ? undefined
+          : {
+              ...bound,
+              deliveryChannel: async () => {
+                launch ??= readDeliveryChannel(bound, this.deps.clock);
+                return await launch;
+              },
+            };
+      const native = await nativeAdmission({
+        ferret,
+        row,
+        view,
+        port,
+        harness,
+        clock: this.deps.clock,
+        ...(this.deps.claude === undefined ? {} : { claude: this.deps.claude }),
+      });
+      if (native !== undefined || this.deps.prepareTyped === undefined) return native;
+      const metadata = await this.deps.ferrets.get(ferret);
+      const family = metadata === undefined ? undefined : harnessFamily(metadata.harness);
+      return await typedAdmission({
+        row,
+        view,
+        port,
+        harness,
+        clock: this.deps.clock,
+        family,
+        launch: family === 'codex' ? await harness?.deliveryChannel() : undefined,
+      });
+    }, this.deps.clock);
   }
 
   private async mailboxAvailable(ferret: SessionId): Promise<boolean> {

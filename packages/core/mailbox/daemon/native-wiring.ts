@@ -26,6 +26,8 @@ export function buildNativeSendHalf(deps: Omit<SendHalfDeps, 'tail'>, attempts: 
     proofWindowMs: defaultSendTrackerSettings.channelReceiptMs + (deps.claude?.writeBudgetMs ?? 0),
     ...(deps.claude === undefined ? {} : { claude: deps.claude }),
     resume: async (ferret, sendId) => await send.resumeMailbox(ferret, sendId),
+    prepareTyped: async (ferret, entry) => await send.prepareTailTyped(ferret, entry),
+    mask: async text => await deps.kernel.redaction.read(scope => scope.text(text)),
     ...publication,
     warn: message => deps.kernel.log.warn(message),
   });
