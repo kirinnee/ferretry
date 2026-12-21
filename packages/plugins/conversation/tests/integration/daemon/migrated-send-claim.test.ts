@@ -94,6 +94,7 @@ async function look(rows: readonly object[]) {
   const retyped: string[] = [];
   const tracker = new SendTracker(
     {
+      after: fixedClock().after,
       ledger,
       evidence: new EntriesSendEvidence(async () => ({ harness: 'claude', reader })),
       terminal: {
@@ -190,6 +191,7 @@ describe('a send the converter could not prove stays unconfirmed when the old Co
     const retyped: string[] = [];
     const tracker = new SendTracker(
       {
+        after: fixedClock().after,
         ledger,
         evidence: new EntriesSendEvidence(async () => ({ harness: 'codex', reader: source })),
         terminal: {

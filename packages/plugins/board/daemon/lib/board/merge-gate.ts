@@ -48,6 +48,7 @@ import { ShippingUnits } from './shipping-unit.ts';
 import { BoardError } from './errors.ts';
 import type { BoardStore } from './ports.ts';
 import { openWorking } from './working-index.ts';
+import { livePrs, prIdentity } from '../../../contract/pr-selection.ts';
 
 /** Each project's repo order (`mergeGateOf`'s `repoOrders`), read only for the projects with a card that links more than one PR. */
 export const repoOrdersOf = async (
@@ -56,7 +57,7 @@ export const repoOrdersOf = async (
 ): Promise<ReadonlyMap<string, readonly string[]>> =>
   new Map(
     await Promise.all(
-      [...new Set(cards.filter(task => task.links.prs.length > 1).map(task => task.projectId))].map(
+      [...new Set(cards.filter(task => livePrs(task).length > 1).map(task => task.projectId))].map(
         async project => [project, await repoOrder(project)] as const,
       ),
     ),
@@ -66,7 +67,7 @@ export const repoOrdersOf = async (
 const samePr =
   (pr: { readonly repo: string; readonly number: number }) =>
   (link: Pick<PrLink, 'repo' | 'number'>): boolean =>
-    link.repo.toLowerCase() === pr.repo.toLowerCase() && link.number === pr.number;
+    prIdentity(link.repo, link.number) === prIdentity(pr.repo, pr.number);
 
 /** Whether two refs name the same task: the same id, both on this machine or both on the same other one. */
 const sameRef = (index: BoardIndex, left: TaskRef, right: TaskRef): boolean =>
@@ -160,7 +161,7 @@ const repoWaitsOf = (
   orders: ReadonlyMap<string, readonly string[]>,
 ): readonly BoardRepoWait[] =>
   linking.flatMap(card =>
-    card.links.prs
+    livePrs(card)
       .filter(
         other =>
           other.state === 'open' &&
@@ -188,7 +189,7 @@ export const mergeGateOf = (
   if (pr === null) return null;
   // The gate reads the board through the one view (`queue-view.ts`), as the queue does.
   const board = { ...read, index: queueBoard(read.index) };
-  const linksPr = (task: Task): boolean => task.links.prs.some(samePr(pr));
+  const linksPr = (task: Task): boolean => livePrs(task).some(samePr(pr));
   const live = board.index.cards.filter(task => task.dropped === null);
   const linking = live.filter(linksPr);
   const units = new ShippingUnits(board.index);

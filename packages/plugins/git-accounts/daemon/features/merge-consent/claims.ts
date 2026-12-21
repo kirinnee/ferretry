@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { MergeClaimsState } from '../../../contract/index.ts';
-import type { MergeTarget } from './resolver.ts';
+import type { MergeTarget, PushTarget } from './resolver.ts';
 
 /** One immutable durable claim per ask and exact target. Damage refuses the dispatch. */
 
@@ -19,12 +19,38 @@ export const mergeIdentity = (target: MergeTarget): string =>
     )
     .digest('hex');
 
+/** One direct push: the branch and the commits it moves between. The same push asked again is the same question. */
+export const pushIdentity = (push: PushTarget): string =>
+  createHash('sha256')
+    .update(
+      JSON.stringify([
+        'push',
+        push.project,
+        push.account,
+        push.ferret,
+        push.repo.toLowerCase(),
+        push.ref,
+        push.oldSha,
+        push.newSha,
+      ]),
+    )
+    .digest('hex');
+
+const claimKey = (identity: string, ask: string): string =>
+  createHash('sha256')
+    .update(JSON.stringify([identity, ask]))
+    .digest('hex');
+
 export class MergeClaims {
   constructor(private readonly state: StatePort) {}
-  async claim(target: MergeTarget, ask: string): Promise<boolean> {
-    const key = createHash('sha256')
-      .update(JSON.stringify([mergeIdentity(target), ask]))
-      .digest('hex');
+  /** Whether this yes is on record as spent. Unreadable is `false`: the claim itself then refuses. */
+  async claimed(identity: string, ask: string): Promise<boolean> {
+    const read = await this.state.read(MergeClaimsState, claimKey(identity, ask)).catch(() => undefined);
+    return read?.ok === true && read.value !== undefined;
+  }
+
+  async claim(identity: string, ask: string): Promise<boolean> {
+    const key = claimKey(identity, ask);
     let won = false;
     const result = await this.state.update(
       MergeClaimsState,

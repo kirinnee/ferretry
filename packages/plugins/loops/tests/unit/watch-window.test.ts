@@ -150,6 +150,7 @@ describe('stopping a watch', () => {
       github: undefined,
       resolveFerret: async () => ({ kind: 'ferret', id: 'fy-lead' as never }),
       abort: () => undefined,
+      started: () => undefined,
     });
     return { ...r, service };
   };

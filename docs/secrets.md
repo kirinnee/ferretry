@@ -112,7 +112,7 @@ simply be false, and only redaction would keep the transcript clean.
 resolves it and spawns a child with the value in _that child's_ environment; only the child's output
 comes back, scrubbed. There is nothing in the agent's own process to echo into its conversation.
 
-**There is no route, command or API that returns a secret value** (one named, narrow exception: [a running ferret gets its own renewed MCP token](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token)). Not to an agent, not to `fy`, not
+**There is no route, command or API that returns a secret value** (two named, narrow exceptions, both a running ferret getting its OWN renewed token, and one bus command that carries a token without returning it: [a running ferret gets its own renewed MCP token](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token), [the token a wrapper is handed](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host)). Not to an agent, not to `fy`, not
 to the browser, not to a debug endpoint. This is enforced by the types rather than by a check: the
 route table is handed a `SecretDirectory`, which has no method that opens ciphertext. Only six
 things hold a `SecretVault` — the redactor, the use executor, the fleet launch environment that
@@ -428,6 +428,14 @@ token, by the rule above. Shape is a floor, not a guarantee: the store is the on
 
 Say the narrow version wherever this is described. Someone who believes the wide one will hand an
 untrusted agent a production credential.
+
+### A pane look crosses the loopback link (the Tail host)
+
+The turn watch's look at a pane is handed on to the Tail host as `tails.look`: the SAME masked last lines (at most 4,096 characters)
+the live readout already holds, never a second capture. It crosses only the loopback bus between the daemon and its own Tail host
+process, is masked again by the host like every text it stores, and is never logged or kept: only what a translator reads from it
+(a turn state, an approval ask) is saved. A screen that held a secret the masks do not know is exposed exactly as far as the status
+line already was. Declared gap: a ferret on another machine (FT-24) is not looked at by this route.
 
 ### The daemon never writes a core dump
 
@@ -2084,7 +2092,7 @@ answers a SANITIZED reply, so the plugin never holds it.
 
 ## The one exception: a running ferret gets its own renewed MCP token
 
-"No route returns a secret value" has **exactly two** exceptions, each a running ferret getting back its OWN renewed token, and each narrow in four ways at once. The first is MCP's:
+"No route returns a secret value" has **exactly two** exceptions, each a running ferret getting back its OWN renewed token, and each narrow in four ways at once; besides those two routes there is **one bus command** that carries a token, which is not a route and returns nothing to a caller ([below](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host)). The first is MCP's:
 `POST /v1/ferrets/:ferretId/mcp/token` (MCP, [mcp-oauth.md](mcp-oauth.md#a-ferret-that-outlives-its-token)) hands a RUNNING
 Claude ferret the renewed access token of an MCP server its own launch already holds, so Claude's `headersHelper`
 (`fy mcp token <VARIABLE>`) can keep a ferret that outlives a twelve-hour token working.
@@ -2136,6 +2144,46 @@ document. What it does NOT protect against is the same GAP: an agent can read it
 hour and is good only for plan usage on `api.openai.com/v1`. Tests:
 `packages/plugins/chatgpt-signin/tests/unit/routes-and-kind.test.ts` and
 `packages/core/kernel/tests/integration/host/reveal-minted.test.ts`.
+
+### The third exception, a different shape: the daemon hands a server's token to its wrapper in this machine's Tail host
+
+An MCP server that needs OAuth is reached through a **wrapper** that holds the server's token in memory and adds it to every call
+([mcp-oauth.md](mcp-oauth.md)). The wrapper runs in the **Tail host** (FT-22), so the daemon's `token` command crosses the process bus
+to it: the one place a secret value travels on the bus, which otherwise carries none (bus rule 8). It is not a route and returns
+nothing to a caller; it is narrow in these ways at once:
+
+- **Only this machine's own Tail host.** A token goes only to the host the daemon itself launched (same user, same machine). A host
+  that runs on ANOTHER machine, linked to this daemon, is refused in words BEFORE anything is sent (the daemon's launcher refuses at
+  start and again where the token would leave), until the OWNER says yes; and a host that runs linked refuses `mcp.wrapper.send` of a
+  token itself. Two locks, each on its own side.
+- **Only the daemon, only the MCP plugin.** The host's `mcp.wrapper.*` methods answer the daemon of that host asking as the `mcp`
+  plugin, nobody else. The plugin reaches the host through a peer confined to names that start `mcp.` (`tail.joins`), so it cannot call
+  anything of the tails'.
+- **In memory only, for as long as its wrapper runs.** The token sits in the host's bounded queue until it is written to the wrapper's
+  stdin, and is dropped when the wrapper is killed, exits or the host stops. Never in an argument, an environment, a log, an error, an
+  event, a crash report or any saved form: an invented token is proved absent from every answer, event and line (unit tests below).
+- **A wrapper ends with its host.** Its stdin closes with the host's, and it leaves when stdin closes, however the host ended.
+- **Two places a wrapper can run, one rule.** The daemon chooses at every start: the Tail host when it is up, otherwise its own
+  launcher (the wrapper is then the daemon's child, with a sealed environment and the token on its stdin, as before). A wrapper lives
+  out its life where it started. In both, the token is on the wrapper's stdin and nowhere else.
+- **A sign-out ENDS the wrapper.** It is killed and waited for (the host's word that it is gone, or the host going away) before a new
+  one starts without a token, and a token that was being fetched for the old sign-in is dropped, not handed to the new wrapper. If
+  the old one cannot be confirmed gone in 5 s the sign-out answer says so and the ending is retried until it is.
+- **A kill is not an exit.** A launcher's `exited` settles with an exit code when the process is gone (the host's exit event, or the host
+  itself gone), and a replacement waits for it. After 5 s with no word from the host it settles with `'unconfirmed'` ("I do not know"),
+  a line says so, and the host is told again and again; a sign-out then answers that the old wrapper was not confirmed ended, and the
+  new wrapper may start **beside a hung old one** (it holds no token: only the store's "sign in again").
+- **Where the token is, besides the wrapper:** a request that carries it is also held by the bus's own in-flight buffers (the engine's
+  pending request and the framed transport's write buffer) until the answer or the close. Those are in this process or its child, the
+  same user's memory, and are released at settlement; the answer carries no secret (it is `null` or a fixed sentence), so replaying an
+  answer repeats nothing sensitive.
+
+What this does NOT protect against: a process of the same user on this machine that can read the Tail host's or the wrapper's memory
+(`/proc/<pid>/mem`, a debugger) holds the token while it lives, as it could hold the daemon's; a core dump of the daemon, the host or the
+wrapper (the operating system writes it, not Ferretry) can hold it too. "Never in a crash report" is said only of the reports Ferretry
+writes itself. A host on another machine is refused today, and runs no wrapper at all (a linked host builds no plugin service); the owner's yes to send a token there is a later change, not built. Tests:
+`packages/plugins/mcp/tests/unit/tail-wrapper-host.test.ts`, `packages/plugins/mcp/tests/unit/tail-link-wrapper.test.ts` and
+`packages/plugins/mcp/tests/integration/tail-wrapper-child.test.ts`.
 
 ## Device-held speed-up keys
 
@@ -3016,8 +3064,8 @@ whose remote changed since reads the old one until Projects rescans.
 
 ### A ferret merges only with consent (owner, Q4 and point 21: `git-accounts`, `pulls`)
 
-**Only a LEAD ferret merges, never a helper, and only when the owner granted merging for that session; otherwise the owner
-merges** (owner decision, 16 Dec). `gh pr merge` and REST writes to merge resources are **a ferret's merge**. P8's project
+**Only a LEAD ferret merges, never a helper, only what the judge passed on that exact commit, and only on the owner’s word: the
+pull request’s TOPIC runs on its own, or he says yes to that one merge** (owner decisions 16 and 17 Dec, D18). `gh pr merge` and REST writes to merge resources are **a ferret's merge**. P8's project
 repository fence runs first; ambiguous merge writes and raw GraphQL merge mutations are refused. The consent gate constructs
 the dispatched command from the checked repository, PR number, method and full SHA. Consent is checked in one place
 (`GhRunner` asking `MergeConsent`), on the PR as GitHub has it right now, in this order, and the first answer wins:
@@ -3031,36 +3079,46 @@ the dispatched command from the checked repository, PR number, method and full S
    asked, with a sentence telling it to hand the PR to its lead (`fy send <lead> …`). Nothing outranks it: not `always`, not a
    CLAUDE.md line, not a grant on file. A ferret Ferrets cannot place is not read as a lead. The refusal is audited like every
    merge refusal, with `reason: helper`. Cancelling a queued auto-merge merges nothing and stays allowed.
-3. **The owner's session grant** (source `session-grant`): "this ferret may merge in this project", given by the owner with
-   `fy merge grant <ferret> [--project <id>]` (or the same route from a paired device), listed by `fy merge grants`, taken back
-   with `fy merge revoke <ferret>`. One small durable record per granted ferret (`state/git-accounts/merge-grants/<ferret>.json`:
-   ferret, project, who, when; private to the daemon, so it survives a restart). Routes: `GET|PUT|DELETE
-/v1/git-accounts/merge-grants[/:ferret]`, person only, writes are `secrets.configure` (the same authority and passkey
-   step-up as the person's merge, with the kernel's request receipt: the CLI sends one request id per call, so a retry changes nothing,
-   and asking again for the grant already held keeps who gave it and when); a ferret is refused again in the handler. The ferret id is
-   the one Ferrets accepts. It can only be given to a **lead**. It is for ONE project, and applies only while the session is **live**,
-   asked of Ferrets' roster at every read (so at dispatch), never remembered from an event: an archived or removed ferret has no
-   grant in force, the read that sees it gone deletes the record (so a revival under the same id does not bring it back), the
-   daemon sweeps such records at boot and on the first read, and the `ferrets.changed` event is only the fast path to the same
-   end. A session Ferrets cannot answer for has no grant in force and loses none. **Residual:** a revival that happens while
-   git-accounts is off, with the archive event also lost, is not seen. A grant keeps the head the caller named as a
-   precondition and goes out as the **same immediate, head-checked REST merge as the owner's yes**: never `--auto` (GitHub would
-   finish it after the grant is revoked), never a queue (a queue-required branch answers "Use GitHub to queue it" and the merge
-   is the owner's), and the API merge route; it is rechecked, with the lineage and the setting, as the LAST step before the send.
-   A `never` project lists no grant as in force.
-4. **The owner's yes to this one merge**: one yes/no question on the agenda ("<ferret> wants to merge <repo>#<n>"), bound to the
+3. **The judge's pass on the current head** (proof, not consent; `daemon/lib/merge-grant/review-proof.ts`). Every ferret merge
+   needs it, whoever says yes: the owner's one-time yes never replaces it. It holds only when every task on the board can be
+   read, at least one open task links the pull request (Board's merge gate, and only the links of the spec that stands), and
+   **the judge passed each of those tasks on exactly this head**: its rounds ended `passed`, on this commit, under the spec that
+   is approved now (`LoopsApi.judgePassed`). Without it the merge is refused with `reason: unreviewed` and nobody is asked;
+   it is looked at again as the last step before the send. **The cost, plainly:** a pull request with no board task, or whose
+   tasks never ran rounds, is never a ferret's to merge (the same with Board or Loops switched off): the owner merges it.
+4. **The owner's topic grant** (source `topic-grant`, D18). "Keep experimenting, running specs and merging on its own" on a topic
+   (`autonomy: own`; `fy topic autonomy <id> own|ask`, or his answer on the topic's agenda) is the grant. Git accounts stores
+   nothing: the rule (`daemon/lib/merge-grant`) reads it at the moment of the merge and again as the last step before the send.
+   It covers a pull request only when all of this holds:
+   - every task on the board can be read, and at least one open task links the pull request (Board's merge gate);
+   - **every** open task linking it is on a topic that runs on its own, so linking a pull request to a task of a granted topic
+     does not carry another topic's work in with it;
+   - the lead holds each of those tasks (owner or assignee), or the task above it.
+
+   Anything missing, unread or switched off is not a refusal: the owner is asked (5), and the ferret is told which part did not
+   hold. A task started from no topic of its own sits on its project's one standing approvals topic, so letting THAT topic run
+   on its own grants every lead task on it. Inside the grant there are no further rules: the lead decides when a change is risky enough to ask him anyway. The
+   merge goes out as the **same immediate, head-checked REST merge as the owner's yes**: never `--auto`, never a queue, and a
+   head named with `--match-head-commit` is a precondition.
+
+   **The old per-session grants have ended** and nothing is migrated: a yes to one ferret for one session is not a yes to a
+   topic. `fy merge grant` (and `PUT /v1/git-accounts/merge-grants/:ferret`) refuses and names the topic verb;
+   `fy merge grants` lists the old records only to say they allow nothing; `fy merge revoke <ferret>` deletes one.
+
+5. **The owner's yes to this one merge**: one yes/no question on the agenda ("<ferret> wants to merge <repo>#<n>"), bound to the
    requester, PR and full head commit. One-time consent sends an immediate REST merge pinned with that full SHA; caller pins
    are replaced. It cannot enable auto-merge or join a queue: use GitHub to queue it. The deadline is 30 minutes from the
    ask's creation; expired asks close and a new ask has a new id. An atomic persisted claim spends the answer BEFORE dispatch,
-   even when delivery fails or is uncertain, and survives a daemon restart. A new head asks again. The ferret's call waits for the answer and
+   even when delivery fails or is uncertain, and survives a daemon restart. A spent yes buys nothing more: the next run asks
+   him anew. A new head asks again. The ferret's call waits for the answer and
    otherwise says "still waiting"; it runs the same command again. Only an answer from the owner (the host or a paired device)
-   counts. `--auto` is never a ferret's. Raw API merge commands need the session grant. Cancellation is exempt only with strict cancellation-only argv.
+   counts. `--auto` is never a ferret's. Raw API merge commands need the topic grant. Cancellation is exempt only with strict cancellation-only argv.
 
 **Standing consent no longer allows by itself.** `consent.merge: always` and a plain "may merge" line in `CLAUDE.md` or
 `AGENTS.md` on the repository's DEFAULT BRANCH (read through the account seam, pinned to the branch head's commit, cached for a
 minute for display) are **standing consent**: the project page shows them with their file, line and commit, and the status read
-(`GET /v1/git-accounts/merge-consent/:project`) answers `suggestGrant: true` so granting a session is the suggested default, but a
-lead without a grant is still asked. This is a **tightening** (it removes ways to be allowed), so it applies at once with no held
+(`GET /v1/git-accounts/merge-consent/:project`) names them, but a
+lead with no topic grant is still asked. This is a **tightening** (it removes ways to be allowed), so it applies at once with no held
 confirm. A file in a ferret's folder or branch is never read, because a ferret can edit it. The reader fails closed: only a
 plain grant counts (`you may merge`, `ferrets may merge`, `agents may merge`, `AI may merge`, `Claude may merge`, `Codex may
 merge`, `assistants may merge`); a line addressed to maintainers or contributors does not count. A line with a condition it cannot
@@ -3072,8 +3130,7 @@ standing consent". The original line is shown.
 REST `sha`): GitHub refuses it if the PR moved on, so what merges is what was checked or shown, and a branch's own rules (required
 reviews and checks, queue) still apply because `--admin` is never a ferret's.
 
-Every ferret merge is audited with the source of its consent (`session-grant` with the ferret, or `owner-yes` with the ask); a
-grant or revoke is audited as `git-account.merge.granted` / `git-account.merge.revoked` (ids only).
+Every ferret merge is audited with the source of its consent (`topic-grant` with the task, or `owner-yes` with the ask; ids only).
 
 **A person's merge** is a different act: `POST /v1/pulls/:project/:repo/:number/merge`
 (person only, `secrets.configure` step-up, once per request id, recorded BEFORE it is sent and again with GitHub's answer, pinned
@@ -3090,7 +3147,7 @@ detail) through `GitAccountsApi.enqueuePull`: the one `enqueuePullRequest` Graph
 
 **GAPS.** The queue spot is read when the page opens and when it changes; it is not polled on its own (no new poller, Q5). The
 suggestion from `CLAUDE.md` is only as good as the default branch's protection: anyone who can push to it can write the line (it allows nothing by itself now). A project with
-several repositories gets one standing answer per repository from `CLAUDE.md`, and one setting for all. A grant is for one project and a ferret works in one folder, so one record per ferret; a new grant replaces the old. "Ended for good" is "left Ferrets' live list" (archived or removed): a stopped lead that may resume keeps its grant.
+several repositories gets one standing answer per repository from `CLAUDE.md`, and one setting for all. A lead that may attach its own task to a granted topic has that topic’s grant for it (the topic’s word is read, not who put the task there). A push straight to the default branch has no pull request, so no topic covers it and no rounds can have passed it: it always asks him, and the helper asks only once Git has finished listing what the push changes.
 SSH write access can still integrate code by pushing to the default/base branch or change its consent file; protect those
 branches and require review in GitHub. P8's REST allow-list refuses repository settings, contents and git-ref writes.
 

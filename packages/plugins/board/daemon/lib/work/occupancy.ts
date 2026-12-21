@@ -18,6 +18,8 @@ export interface Holding {
   readonly project: string;
   /** A round ferret (never a lead that may lend its slot), as opposed to a task's assignee. */
   readonly round: boolean;
+  /** A ferret of a round that has closed: it holds its place, but it does not fill the run's reservation (E6h item 1). */
+  readonly closed?: true;
 }
 
 export function occupancyOf(
@@ -31,7 +33,14 @@ export function occupancyOf(
     if (live.has(row.ferret) && !rows.has(key)) rows.set(key, row);
   };
   // Rounds first: a ferret named by both is the worker.
-  for (const role of rounds) add({ ferret: role.ferret, task: role.task, project: role.project, round: true });
+  for (const role of rounds)
+    add({
+      ferret: role.ferret,
+      task: role.task,
+      project: role.project,
+      round: true,
+      ...(role.open === false ? { closed: true as const } : {}),
+    });
   for (const task of tasks.filter(isWorkTask)) {
     if (task.assignee !== null) add({ ferret: task.assignee, task: task.id, project: task.projectId, round: false });
   }

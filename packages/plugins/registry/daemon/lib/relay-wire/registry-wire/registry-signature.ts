@@ -16,6 +16,10 @@
  * does not prove that machine is the person the reader meant (trust on first use, gap G5).
  */
 import {
+  registryLinkSignedBytes,
+  LINK_ITEM_REGISTRY_ID,
+  type SharedRegistryLink,
+  type SharedRegistryLinkBundle,
   type RegistryDigest,
   registryCanonicalText,
   registryDigestOf,
@@ -235,4 +239,81 @@ export async function verifyRegistryItemAgainstVersions(
     return refuse('not_canonical', `${item.name} has no one canonical spelling, so it cannot be checked.`);
   if (measured.digest !== offered.digest || measured.size !== offered.size) return refuse('item_mismatch', mismatch);
   return { ok: true, value: offered };
+}
+
+/** TODO(kernel contract): same link verification as the Worker, pending pure wire exports. */
+const LINK_CLOCK_SKEW_MS = 5 * 60 * 1000;
+async function linkSignedBytes(crypto: SessionCrypto, link: SharedRegistryLink): Promise<Uint8Array | null> {
+  const bytes = canonicalBytes(link);
+  return bytes === null ? null : registryLinkSignedBytes(await crypto.sha256(bytes));
+}
+
+/** What a reader already knows about a link before it opens it: the URL's fingerprint and ids, the envelope's sequence. */
+interface ExpectedLink {
+  /** The `fp` of the URL. */
+  readonly publisher: string;
+  /** The `b` of the URL. */
+  readonly bundleId: string;
+  /** The sequence in the envelope's clear header, which its AAD has already authenticated. */
+  readonly sequence: number;
+  /** The reader's clock. When given, a copy past its end is refused. */
+  readonly now?: Date;
+}
+
+/**
+ * Check an opened link bundle. In this order, and nothing from the bundle is shown before all of it holds:
+ *
+ * 1. the key hashes to the publisher the document names, and the signature holds under the link label;
+ * 2. that publisher is the one the URL named, and the document is for this bundle id and this sequence;
+ * 3. the item is exactly the one the document describes: publisher, placeholder registry, id, version, kind,
+ *    name, summary, harness, and the digest and size of these bytes;
+ * 4. when the reader's clock is given, the copy has not ended (with five minutes of skew).
+ *
+ * No sentence names anything from the bundle until the signature has held.
+ */
+export async function verifyLinkBundle(
+  crypto: SessionCrypto,
+  bundle: SharedRegistryLinkBundle,
+  expected: ExpectedLink,
+): Promise<RegistryVerification<{ readonly link: SharedRegistryLink; readonly item: SharedRegistryItem }>> {
+  const { link } = bundle.signedLink;
+  const spki = fromBase64UrlFixed(bundle.signedLink.spki, ED25519_SPKI_BYTES);
+  const sig = fromBase64UrlFixed(bundle.signedLink.sig, ED25519_SIGNATURE_BYTES);
+  const notSigned = 'This link was not signed by the machine it names.';
+  if (spki === null || sig === null) return refuse('signature_invalid', notSigned);
+  if (!(await publicKeyMatchesDaemonId(crypto, spki, link.publisher))) return refuse('signature_invalid', notSigned);
+  const signed = await linkSignedBytes(crypto, link);
+  if (signed === null)
+    return refuse('not_canonical', 'This link has no one canonical spelling, so it cannot be checked.');
+  if (!(await crypto.verifyEd25519(spki, sig, signed))) return refuse('signature_invalid', notSigned);
+
+  if (
+    link.publisher !== expected.publisher ||
+    link.bundleId !== expected.bundleId ||
+    link.sequence !== expected.sequence
+  )
+    return refuse('link_mismatch', 'This link is not the one its address names, so it was not used.');
+
+  const { item } = bundle;
+  const mismatch = `${item.name} is not the item this link says it carries, so it was not used.`;
+  if (
+    item.publisher !== link.publisher ||
+    item.registryId !== LINK_ITEM_REGISTRY_ID ||
+    item.itemId !== link.item.itemId ||
+    item.itemVersion !== link.item.version ||
+    item.kind !== link.item.kind ||
+    item.name !== link.item.name ||
+    item.summary !== link.item.summary ||
+    item.harness !== link.item.harness
+  )
+    return refuse('item_mismatch', mismatch);
+  const measured = await registryItemDigest(crypto, item);
+  if (measured === null)
+    return refuse('not_canonical', `${item.name} has no one canonical spelling, so it cannot be checked.`);
+  if (measured.digest !== link.item.digest || measured.size !== link.item.size)
+    return refuse('item_mismatch', mismatch);
+
+  if (expected.now !== undefined && expected.now.getTime() > Date.parse(link.notAfter) + LINK_CLOCK_SKEW_MS)
+    return refuse('link_stale', 'This link has ended. Ask the person who sent it for a new one.');
+  return { ok: true, value: { link, item } };
 }

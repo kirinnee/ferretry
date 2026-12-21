@@ -8,7 +8,7 @@ import { defineHook } from '@ferretry/kernel/contract';
 import type { CallerGovernance } from '@ferretry/core-gate/contract';
 import { z } from 'zod';
 import { RegistryItemKindSchema } from '../wire.ts';
-import type { RegistryProvenance, RegistrySkillFile } from '../wire/index.ts';
+import type { RegistryProvenance, RegistrySkillFile, RegistryMcpUse } from '../wire/index.ts';
 import type { SkillTreePort, McpSourceServer } from './sources.ts';
 import type { ProjectSkillFiles, RuntimeSkillAssets } from './skill-files.ts';
 import type { McpProjectFiles } from './mcp-files.ts';
@@ -49,17 +49,28 @@ export type RegistryInstallComponent =
       readonly auth?: 'oauth';
     }
   | { readonly kind: 'skills'; readonly items: readonly string[] };
-export interface RegistryInstallChange {
+interface RegistryInstallChangeBase {
   readonly kind: 'registry.install';
   readonly name: string;
   readonly component: RegistryInstallComponent;
   readonly files: readonly RegistrySkillFile[];
-  readonly profile: string;
   readonly installedFrom: RegistryProvenance;
   readonly replace: boolean;
+  readonly reviewedMcpUse?: RegistryMcpUse;
 }
+export type RegistryInstallChange = RegistryInstallChangeBase &
+  (
+    | { readonly profile: string; readonly storeOnly?: never }
+    | {
+        readonly component: Extract<RegistryInstallComponent, { kind: 'mcp' }>;
+        readonly storeOnly: true;
+        readonly profile?: never;
+      }
+  );
 /** Per-kind runtime writes use the same proposal/revision and apply paths the owner plugin already owns. */
 export interface RegistryRuntimeInstaller {
+  /** Current profile/everywhere use, required for replacing a public/download MCP definition. Absence refuses. */
+  mcpUse?(name: string): Promise<RegistryMcpUse>;
   runtimes(): Promise<{ readonly runtimes: readonly RegistryRuntimeTarget[] }>;
   profiles(): Promise<{ readonly profiles: readonly RegistryProfileTarget[] }>;
   /** The whole stored record, for internal edit hashing only; never a route answer. */

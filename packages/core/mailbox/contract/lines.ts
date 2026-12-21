@@ -136,6 +136,10 @@ export const SendLineFateSchema = z.enum([
  * adds `at`, when this line was written, and `reason`, only on a withdrawal.
  */
 export const SendLineSchema = z.strictObject({
+  messageComplete: z.literal(true).optional(),
+  owner: z.enum(['mailbox', 'tail']).optional(),
+  retryOf: z.string().min(1).optional(),
+  evidenceAliases: z.array(z.string().min(1)).readonly().optional(),
   sendId: z.string().min(1),
   acceptedAt: InstantSchema,
   acceptedTurn: NonNegativeInteger,

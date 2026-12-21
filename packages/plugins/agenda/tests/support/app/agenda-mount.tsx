@@ -104,6 +104,7 @@ export const here = (): string => `${window.location.pathname}${window.location.
 export const AGENDA_SCREENS = [
   { plugin: 'agenda', id: 'agenda', path: 'agenda', label: 'Agenda' },
   { plugin: 'agenda', id: 'agenda-ask', path: 'agenda/:ferret/:ask', label: 'Ask' },
+  { plugin: 'agenda', id: 'agenda-topic', path: 'topic/:topic', label: 'Topic' },
 ];
 
 /** Lets every pending promise step and the effects it caused run. */

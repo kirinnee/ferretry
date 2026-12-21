@@ -44,6 +44,7 @@ function world(strength: SignInApprovalStrength = 'app') {
   const asks = new SignInApprovalAsks({
     raise: (...args) => view.raise(...args),
     find: (...args) => view.find(...args),
+    show: (...args) => view.show(...args),
     close: (...args) => view.close(...args),
   });
   const state = { now: 1_000_000, strength };

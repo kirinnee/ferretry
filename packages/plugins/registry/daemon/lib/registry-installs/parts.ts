@@ -86,6 +86,7 @@ export class RegistryPartInstalls {
     provenance: RegistryProvenance,
     governance: CallerGovernance | undefined,
     persist: (receipts: readonly RegistryPartReceipt[]) => Promise<T>,
+    publicDoor = false,
   ): Promise<T> {
     const prepared: { part: RegistryPart; operation: RegistryPreparedPart }[] = [];
     // Re-resolve every provider and re-read every destination before the FIRST write.
@@ -97,6 +98,11 @@ export class RegistryPartInstalls {
         target: plan.target,
         previous: plan.previous.find(receipt => receipt.part.id === entry.part.id),
       });
+      if (publicDoor && operation.view.trustedSourceOnly === true)
+        throw new RegistryItemRefusal(
+          'registry_not_installable',
+          'This part requires a trusted source; install it from a registry you joined.',
+        );
       if (!same(RegistryPartPreviewSchema.parse(operation.view), entry.view))
         refuse('A part changed after review. Preview the item again. Nothing was written.');
       prepared.push({ part: entry.part, operation });

@@ -46,7 +46,7 @@ export const endedForGrace = (
  */
 export const returnLead = (
   task: Pick<Task, 'assignee' | 'owner' | 'dropped' | 'parent' | 'links'> & {
-    readonly work?: { readonly stage: string } | undefined;
+    readonly work?: Task['work'] | undefined;
   },
   category: LaneCategory | undefined,
   roster: FerretRoster,
@@ -62,7 +62,7 @@ export const returnLead = (
 /** {@link returnLead} for a ferret that has been gone for the grace (a session that blinks is not ended). */
 export const returnTarget = (
   task: Pick<Task, 'assignee' | 'owner' | 'dropped' | 'createdAt' | 'parent' | 'links'> & {
-    readonly work?: { readonly stage: string } | undefined;
+    readonly work?: Task['work'] | undefined;
     readonly lastTouchedAt?: string | null;
   },
   category: LaneCategory | undefined,
