@@ -19,7 +19,7 @@ test('a failed handed append after Main reserves a pointer reopens with that exa
   const w = tailDeliveryWorld({ remote: false, attemptState: attempts });
   const sendId = 'invented-reserved-pointer';
   try {
-    await w.submit(sendId, 'Invented long original words. '.repeat(3000), { typed: true });
+    await w.submit(sendId, 'Invented long original words.\n'.repeat(3000), { typed: true });
     const before = (await w.rows())[0]!;
     expect(before.path).toBe('turn-file');
     expect(before.matchText).toBeString();

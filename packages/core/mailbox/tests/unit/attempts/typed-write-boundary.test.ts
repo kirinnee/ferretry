@@ -43,6 +43,10 @@ test('an unknown identity persists the enriched prepared payload and reuses it w
       attempts: [{ phase: 'prepared', typedText: payload.text, typedWords: payload.matchWords }],
     });
     expect(r.port.requests).toHaveLength(0);
+    const writesWhileHeld = r.store.writes.length;
+    await r.ledger.release();
+    expect(r.store.writes).toHaveLength(writesWhileHeld);
+    expect(prepared).toBe(1);
     identity = 'invented-process';
     await r.ledger.release();
     expect(prepared).toBe(1);
