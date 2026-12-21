@@ -43,11 +43,14 @@ it('retains a post-hand source gap through compaction and a checked reopen', asy
   const entry = {
     ...result.value,
     words: 'invented-gap-claim',
-    attempts: result.value.attempts.map(attempt => ({ ...attempt, sourceGap: true as const })),
+    attempts: result.value.attempts.map(attempt => ({ ...attempt, handedOrder: 1 })),
   };
+  await store.put(entry);
+  await store.putGroup([], undefined, undefined, undefined, 2);
   for (let index = 0; index < 202; index += 1) await store.put(entry);
   const reopened = await AttemptStateStore.open(state, subject);
-  should((await reopened.get('invented-gap'))?.attempts[0]?.sourceGap).equal(true);
+  should((await reopened.snapshot()).sourceGapThrough).equal(2);
+  should((await reopened.get('invented-gap'))?.attempts[0]?.handedOrder).equal(1);
   should((await reopened.get('invented-gap'))?.words).be.a.String();
 });
 

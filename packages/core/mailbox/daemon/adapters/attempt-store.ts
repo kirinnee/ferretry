@@ -51,6 +51,7 @@ export class AttemptStateStore implements AttemptStore {
     private wordsUntrusted: number | null,
     private wordBarrier: WordBarrier | null,
     private proofGapUntil: Instant | null,
+    private sourceGapThrough: number,
     private proofs: readonly BufferedProof[],
     private readonly consumedRecords: Set<string>,
     private readonly projection: Pick<AttemptStoreOptions, 'trackProjection' | 'changed'>,
@@ -68,6 +69,7 @@ export class AttemptStateStore implements AttemptStore {
     let wordsUntrusted: number | null = null;
     let wordBarrier: WordBarrier | null = null;
     let proofGapUntil: Instant | null = null;
+    let sourceGapThrough = 0;
     const proofs = new Map<string, BufferedProof>();
     const consumedRecords = new Set<string>();
     for await (const line of records ?? state.lines(AttemptsFile, ferret)) {
@@ -76,6 +78,7 @@ export class AttemptStateStore implements AttemptStore {
       if ('entries' in line) {
         if (line.wordBarrier !== undefined) wordBarrier = line.wordBarrier;
         if (line.proofGapUntil !== undefined) proofGapUntil = line.proofGapUntil;
+        if (line.sourceGapThrough !== undefined) sourceGapThrough = Math.max(sourceGapThrough, line.sourceGapThrough);
         if (line.consumedRecords !== undefined) {
           consumedRecords.clear();
           for (const recordId of line.consumedRecords) rememberRecord(consumedRecords, recordId);
@@ -103,6 +106,7 @@ export class AttemptStateStore implements AttemptStore {
       wordsUntrusted,
       wordBarrier,
       proofGapUntil,
+      sourceGapThrough,
       [...proofs.values()],
       consumedRecords,
       options,
@@ -208,6 +212,7 @@ export class AttemptStateStore implements AttemptStore {
     readonly wordsUntrusted: number | null;
     readonly wordBarrier: WordBarrier | null;
     readonly proofGapUntil: Instant | null;
+    readonly sourceGapThrough: number;
     readonly proofs: readonly BufferedProof[];
     readonly consumedRecords: readonly string[];
   }> {
@@ -216,6 +221,7 @@ export class AttemptStateStore implements AttemptStore {
       wordsUntrusted: this.wordsUntrusted,
       wordBarrier: this.wordBarrier,
       proofGapUntil: this.proofGapUntil,
+      sourceGapThrough: this.sourceGapThrough,
       proofs: this.proofs,
       consumedRecords: [...this.consumedRecords],
     });
@@ -238,6 +244,7 @@ export class AttemptStateStore implements AttemptStore {
     wordsUntrusted?: number | null,
     wordBarrier?: WordBarrier | null,
     proofGapUntil?: Instant | null,
+    sourceGapThrough?: number,
   ): Promise<void> {
     return this.serial(async () => {
       entries = entries.map(entry => this.withExecution(entry));
@@ -248,6 +255,7 @@ export class AttemptStateStore implements AttemptStore {
           ...(wordsUntrusted === undefined ? {} : { wordsUntrusted }),
           ...(wordBarrier === undefined ? {} : { wordBarrier }),
           ...(proofGapUntil === undefined ? {} : { proofGapUntil }),
+          ...(sourceGapThrough === undefined ? {} : { sourceGapThrough }),
         },
         this.ferret,
       );
@@ -259,6 +267,7 @@ export class AttemptStateStore implements AttemptStore {
       if (wordsUntrusted !== undefined) this.wordsUntrusted = wordsUntrusted;
       if (wordBarrier !== undefined) this.wordBarrier = wordBarrier;
       if (proofGapUntil !== undefined) this.proofGapUntil = proofGapUntil;
+      if (sourceGapThrough !== undefined) this.sourceGapThrough = Math.max(this.sourceGapThrough, sourceGapThrough);
       this.lines += 1;
       try {
         await this.compact();
@@ -291,6 +300,7 @@ export class AttemptStateStore implements AttemptStore {
           wordsUntrusted: this.wordsUntrusted,
           wordBarrier: this.wordBarrier,
           proofGapUntil: this.proofGapUntil,
+          sourceGapThrough: this.sourceGapThrough,
           proofs: this.proofs,
           consumedRecords: [...this.consumedRecords],
         },

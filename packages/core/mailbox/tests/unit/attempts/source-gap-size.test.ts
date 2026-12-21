@@ -4,9 +4,11 @@ import { MemoryStore, rig, flush } from './support.ts';
 
 /** Fault injection at the real state port's 1 MiB encoded-record boundary. Every individual entry fits. */
 class CappedStore extends MemoryStore {
+  markerBytes = 0;
   override async putGroup(...args: Parameters<MemoryStore['putGroup']>): Promise<void> {
-    if (Buffer.byteLength(JSON.stringify({ entries: args[0] })) > 1024 * 1024)
-      throw new Error('invented state port: the encoded record exceeds 1 MiB');
+    const bytes = Buffer.byteLength(JSON.stringify({ entries: args[0], sourceGapThrough: args[4] }));
+    if (args[4] !== undefined) this.markerBytes = bytes;
+    if (bytes > 1024 * 1024) throw new Error('invented state port: the encoded record exceeds 1 MiB');
     await super.putGroup(...args);
   }
 }
@@ -39,6 +41,10 @@ test('a source gap among many long prepared payloads stays within one record and
       );
     expect(sent).toBe(true);
     expect(f.port.requests).toHaveLength(21);
+    expect(store.markerBytes).toBeGreaterThan(0);
+    expect(store.markerBytes).toBeLessThan(100);
+    expect((await store.get('invented-0'))?.text).toBe(text);
+    expect((await store.get('invented-after-gap'))?.attempts[0]?.handedOrder).toBeGreaterThan(store.sourceGapThrough);
   } finally {
     f.ledger.dispose();
   }

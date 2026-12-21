@@ -36,7 +36,6 @@ const SendEntrySchema = z.object({
           .readonly()
           .optional(),
         sourceDrained: z.literal(true).optional(),
-        sourceGap: z.literal(true).optional(),
         sourceClosedAfter: z.number().finite().optional(),
         orderedTyped: z.boolean().optional(),
         execution: z.object({ started: z.literal(true) }).optional(),
@@ -65,6 +64,7 @@ const AttemptLineSchema = z.union([
     wordsUntrusted: z.number().int().positive().nullable().optional(),
     wordBarrier: z.object({ processIdentity: z.string().optional(), at: InstantSchema }).nullable().optional(),
     proofGapUntil: InstantSchema.nullable().optional(),
+    sourceGapThrough: z.number().int().nonnegative().optional(),
     /** Only compaction writes the snapshot; live proof writes are deltas. */
     proofs: z.array(BufferedProofSchema).readonly().optional(),
     addProofs: z.array(BufferedProofSchema).readonly().optional(),

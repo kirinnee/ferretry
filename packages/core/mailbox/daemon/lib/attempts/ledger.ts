@@ -51,6 +51,7 @@ export interface AttemptStore {
     readonly wordsUntrusted: number | null;
     readonly wordBarrier?: WordBarrier | null;
     readonly proofGapUntil?: Instant | null;
+    readonly sourceGapThrough?: number;
     readonly proofs: readonly BufferedProof[];
     readonly consumedRecords?: readonly string[];
   }>;
@@ -60,6 +61,7 @@ export interface AttemptStore {
     wordsUntrusted?: number | null,
     wordBarrier?: WordBarrier | null,
     proofGapUntil?: Instant | null,
+    sourceGapThrough?: number,
   ): Promise<void>;
   updateProofs(add: readonly BufferedProof[], remove: readonly string[]): Promise<void>;
 }
@@ -176,6 +178,8 @@ export class AttemptLedger {
   private wordBarrier: WordBarrier | null = null;
   /** An evicted unidentified receipt forbids negative ordering evidence for its remaining window, also after restart. */
   private proofGapUntil: Instant | null = null;
+  /** Source loss permanently blocks negative proof for earlier hands, without copying their prose. */
+  private sourceGapThrough = 0;
   private dirty = false;
   private readonly persistedProofs = new Map<string, BufferedProof>();
   private readonly unsubscribe: readonly (() => void)[];
@@ -268,29 +272,23 @@ export class AttemptLedger {
     const fact = this.pendingSourceGap;
     if (fact === undefined) return;
     const through = fact.through + (fact.beforeReplay ? (this.sequenceBase ?? 0) : 0);
-    const marked = (await this.deps.store.pending()).flatMap(entry => {
+    const affected = (await this.deps.store.pending()).some(entry => {
       const last = lastAttempt(entry);
-      if (
-        last?.channel !== 'typed' ||
-        last.sourceGap === true ||
-        !['handed', 'acked', 'unknown', 'unconfirmed'].includes(last.phase) ||
-        (last.handedOrder ?? 0) > through
-      )
-        return [];
-      return [
-        {
-          ...entry,
-          attempts: entry.attempts.map(attempt =>
-            attempt === last ? { ...attempt, sourceGap: true as const } : attempt,
-          ),
-        },
-      ];
+      return (
+        last?.channel === 'typed' &&
+        ['handed', 'acked', 'unknown', 'unconfirmed'].includes(last.phase) &&
+        (last.handedOrder ?? 0) <= through
+      );
     });
-    if (marked.length > 0) {
-      await this.deps.store.putGroup(marked);
-      this.dirty = true;
+    if (affected && through > this.sourceGapThrough) {
+      await this.deps.store.putGroup([], undefined, undefined, undefined, through);
+      this.sourceGapThrough = through;
     }
     if (this.pendingSourceGap === fact) this.pendingSourceGap = undefined;
+  }
+
+  private negativeBlocked(attempt: StoredAttempt | undefined): boolean {
+    return this.sourceGapThrough > 0 && (attempt?.handedOrder ?? 0) <= this.sourceGapThrough;
   }
 
   /** The caller proved this process gone, detach acknowledged and its final transcript read empty. */
@@ -301,7 +299,7 @@ export class AttemptLedger {
         .filter(
           entry =>
             lastAttempt(entry)?.sourceDrained !== true &&
-            lastAttempt(entry)?.sourceGap !== true &&
+            !this.negativeBlocked(lastAttempt(entry)) &&
             lastAttempt(entry)?.channel === 'typed' &&
             ['handed', 'acked', 'unknown', 'unconfirmed'].includes(lastAttempt(entry)?.phase ?? '') &&
             lastAttempt(entry)?.processId === processId,
@@ -334,7 +332,7 @@ export class AttemptLedger {
         return (
           last?.processId === source &&
           last.sourceDrained === true &&
-          last.sourceGap !== true &&
+          !this.negativeBlocked(last) &&
           (last.phase === 'acked' ||
             last.phase === 'unknown' ||
             (last.phase === 'unconfirmed' && last.reason !== DRAINED_SOURCE))
@@ -912,7 +910,7 @@ export class AttemptLedger {
         older.words !== undefined &&
         attempt?.channel === 'typed' &&
         attempt.sourceDrained !== true &&
-        attempt.sourceGap !== true &&
+        !this.negativeBlocked(attempt) &&
         attempt?.processId === source.processId &&
         attempt.ackedOrder !== undefined &&
         attempt.ackedOrder < (last.handedOrder ?? 0)
@@ -951,7 +949,7 @@ export class AttemptLedger {
     const closed: SendEntry[] = [];
     for (const listed of entries) {
       const entry = await this.deps.store.get(listed.sendId);
-      if (entry === undefined || lastAttempt(entry)?.sourceGap === true) continue;
+      if (entry === undefined || this.negativeBlocked(lastAttempt(entry))) continue;
       const last = lastAttempt(entry) as StoredAttempt;
       const sourceClosedAfter =
         Number.isFinite(position) && last.processId === processId
@@ -1052,8 +1050,9 @@ export class AttemptLedger {
         this.wordsUntrusted = snapshot.wordsUntrusted;
         this.wordBarrier = snapshot.wordBarrier ?? null;
         this.proofGapUntil = snapshot.proofGapUntil ?? null;
+        this.sourceGapThrough = snapshot.sourceGapThrough ?? 0;
         for (const recordId of snapshot.consumedRecords ?? []) this.noteRecord(recordId);
-        let replaySequence = 0;
+        let replaySequence = this.sourceGapThrough;
         for (const entry of snapshot.entries) {
           for (const recordId of entry.discardedRecords ?? []) this.noteRecord(recordId);
           for (const attempt of entry.attempts) {
@@ -1074,6 +1073,8 @@ export class AttemptLedger {
             replaySequence,
           );
           this.sequence += this.sequenceBase;
+        } else {
+          this.sequence = Math.max(this.sequence, replaySequence);
         }
         for (const proof of snapshot.proofs) {
           this.persistedProofs.set(proof.recordId, proof);
