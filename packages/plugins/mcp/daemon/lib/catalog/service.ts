@@ -6,7 +6,7 @@
  */
 import type { McpScreenBinding } from '../../../contract/screens.ts';
 import { machineScreenBinding, repoScreenBinding } from '../../features/screens/identity.ts';
-import { LaunchPartsRefusal } from '@ferretry/core-ferrets/contract';
+import { isRecordedHarnessKey, LaunchPartsRefusal } from '@ferretry/core-ferrets/contract';
 import type {
   McpApproval,
   McpApproveTrust,
@@ -46,6 +46,8 @@ import {
 } from './trust.ts';
 import type { McpTrustOrgs } from './trust-orgs.ts';
 import { type CodexDirectory, type CodexName, type RepoServer, readRepoServers } from './repo-servers.ts';
+
+const SSE_LEFT_OUT_REASON = 'left out: this harness cannot renew an /sse sign-in';
 
 /** Where the person's decisions are kept (`state/mcp/catalog.json`). */
 export interface McpCatalogStore {
@@ -251,7 +253,14 @@ export class McpCatalog {
       off: key => (ferretOff[key] ?? projectOff[key]) === false,
     });
     return {
-      entries,
+      entries: entries.map(entry => {
+        const declaration = entry.repoServer?.declaration;
+        const url = entry.item?.url ?? (declaration?.transport === 'stdio' ? undefined : declaration?.url);
+        return !(isRecordedHarnessKey(subject.harness) && this.deps.mcpFormat(subject.harness) === 'json') &&
+          (declaration?.transport === 'sse' || (url !== undefined && isSseAddress(url)))
+          ? { ...entry, state: entry.state === 'live' ? 'hidden' : entry.state, reason: SSE_LEFT_OUT_REASON }
+          : entry;
+      }),
       problems: reads.flatMap(read => read.problems),
       folder,
       codexNames,
@@ -334,7 +343,7 @@ export class McpCatalog {
         key: entry.key,
         enabled: entry.state === 'live',
         switches,
-        ...(entry.state === 'hidden' ? { hidden: entry.reason ?? '' } : {}),
+        ...(entry.state === 'hidden' || entry.reason === SSE_LEFT_OUT_REASON ? { hidden: entry.reason ?? '' } : {}),
         ...(entry.repoServer === undefined ? {} : { digest: entry.repoServer.digest }),
       };
       const server = entry.repoServer;

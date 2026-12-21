@@ -70,6 +70,34 @@ describe('the machine items a ferret may be given', () => {
 });
 
 describe('what a launch carries', () => {
+  test.each(['codex', 'kiro', 'ferretry-free', 'ferretry-strict'])(
+    '%s omits public and signed-in SSE before marking names live, with a reason on each inventory row',
+    async harness => {
+      const subject = { ...FERRET, harness };
+      const { catalog } = world(
+        {
+          items: () =>
+            new Map([
+              ['public-sse', { url: 'https://public.example.test/sse', everywhere: true }],
+              ['signed-sse', { url: 'https://signed.example.test/sse', auth: 'oauth', everywhere: true }],
+            ]),
+        },
+        { '/work/app/.codex/config.toml': { mcp_servers: { legacy: { url: 'https://repo.example.test/sse' } } } },
+      );
+      const rows = (await catalog.servers(subject, harness)).servers;
+      const legacy = rows.find(row => row.catalog?.name === 'legacy');
+      await catalog.approve(PROJECT, 'legacy', legacy?.catalog?.digest ?? '', {});
+      const live = await catalog.live(subject);
+      expect([...live.items.keys()]).toEqual([]);
+      expect(live.repo).toEqual([]);
+      expect(live.blocked.map(row => row.name)).toContain('legacy');
+      for (const row of (await catalog.servers(subject, harness)).servers) {
+        expect(row.catalog?.enabled).toBe(false);
+        expect(row.catalog?.hidden).toBe('left out: this harness cannot renew an /sse sign-in');
+      }
+    },
+  );
+
   test('a repo server runs only once approved, at the digest it was approved at', async () => {
     const { catalog } = world();
 

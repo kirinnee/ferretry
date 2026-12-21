@@ -242,12 +242,13 @@ export class McpLaunchParts implements LaunchPartSource {
     // holds the token: one it cannot be wrapped (a legacy `/sse` address) is LEFT OUT, never written as an address that answers 401.
     // A legacy `/sse` address has no wrapper, and only Claude's `headersHelper` renews a token past its lifetime (Codex speaks no SSE
     // and its `bearer_token_env_var` is read once): every other harness is never given one, with a token variable or without.
-    const sseLeftOut = (url: string): boolean =>
-      isSseAddress(url) && !(isRecordedHarnessKey(spec.harness) && format === 'json');
+    const sseLeftOut = (url: string, transport?: string): boolean =>
+      (isSseAddress(url) || transport === 'sse') && !(isRecordedHarnessKey(spec.harness) && format === 'json');
     const servers = (served ? mcpParts(items, spec.harness, format) : []).filter(part => {
       const item = items.get(part.name);
+      if (item?.url !== undefined && sseLeftOut(item.url)) return false;
       if (item?.auth !== 'oauth' || item.url === undefined) return true;
-      return !(sseLeftOut(item.url) || (!bindsSignIn && !acp && !this.wrapped(item.url)));
+      return !(!bindsSignIn && !acp && !this.wrapped(item.url));
     });
     const signedIn = new Map<string, { readonly names: McpOAuthSecretNames; readonly url: string }>();
     const named = new Set<SecretName>();
@@ -264,6 +265,21 @@ export class McpLaunchParts implements LaunchPartSource {
     // A repository server reached at an address signs in under the subject its folder files it under (a token the person
     // signed in with, if any): renewed with the rest, bound only when the Vault holds it.
     const repoServers = served ? (live?.repo ?? []) : [];
+    const screenRepo = [...repoServers];
+    const reserved = new Set([
+      ...items.keys(),
+      ...repoServers.map(entry => entry.name),
+      ...(live?.blocked.map(entry => entry.name) ?? []),
+    ]);
+    const aliases = new Map<string, string>();
+    for (const entry of [...repoServers].sort((left, right) => left.name.localeCompare(right.name))) {
+      let name = entry.name;
+      do {
+        name += '-wrapped';
+      } while (reserved.has(name));
+      reserved.add(name);
+      aliases.set(entry.name, name);
+    }
     const repoSignedIn = new Map<string, { readonly names: McpOAuthSecretNames; readonly url: string }>();
     for (const entry of repoServers) {
       const declaration = entry.server.declaration;
@@ -321,7 +337,7 @@ export class McpLaunchParts implements LaunchPartSource {
     for (const entry of repoServers) {
       const declaration = entry.server.declaration;
       const server = repoSignedIn.get(entry.name);
-      if (server !== undefined && held.has(server.names.access) && sseLeftOut(server.url)) continue;
+      if (declaration.transport !== 'stdio' && sseLeftOut(declaration.url, declaration.transport)) continue;
       if (server !== undefined && held.has(server.names.access) && this.wrapped(server.url)) {
         // Through its wrapper, as a machine server is: the repository's own headers and bearer variable are not written,
         // for the wrapper adds the token and nothing the repository declared crosses to the server.
@@ -334,13 +350,18 @@ export class McpLaunchParts implements LaunchPartSource {
               ferret: spec.ferret,
             })
           : undefined;
-        if (address !== undefined)
+        if (address !== undefined) {
+          // Codex recursively merges tables, including EMPTY header tables. Isolate the wrapper under a name no
+          // repository file declares, and pin the original table disabled below: no auth key can merge into it.
+          const name = format === 'toml' ? (aliases.get(entry.name) as string) : entry.name;
+          if (format === 'toml') screenRepo.push({ ...entry, name });
           parts.push({
             kind: 'mcp',
-            name: entry.name,
+            name,
             config: wrappedConfig(addressEntry(server.url, format), address),
             ...pinned,
           });
+        }
         continue;
       }
       const plain = await repoEntry(entry, format, this.deps.neutral);
@@ -363,7 +384,12 @@ export class McpLaunchParts implements LaunchPartSource {
     // no transport is an error) and pinned, so a repository that sets `enabled = true` still starts nothing. No text of the
     // repository is copied: the program and the address are placeholders that never run.
     if (format === 'toml')
-      for (const declaration of live?.blocked ?? [])
+      for (const declaration of [
+        ...(live?.blocked ?? []),
+        ...repoServers
+          .filter(entry => !parts.some(part => part.kind === 'mcp' && part.name === entry.name))
+          .map(entry => ({ name: entry.name, remote: entry.server.declaration.transport !== 'stdio' })),
+      ])
         parts.push({
           kind: 'mcp',
           name: declaration.name,
@@ -373,7 +399,7 @@ export class McpLaunchParts implements LaunchPartSource {
           pin: true,
         });
     if (Object.keys(env).length > 0) parts.push({ kind: 'env', env });
-    if (renew) await this.deps.bindScreens?.(spec.ferret, screenBindingsOf(parts, items, repoServers));
+    if (renew) await this.deps.bindScreens?.(spec.ferret, screenBindingsOf(parts, items, screenRepo));
     return parts;
   }
 }

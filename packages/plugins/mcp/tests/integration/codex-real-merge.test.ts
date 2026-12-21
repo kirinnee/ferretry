@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { KnownHarnessKey, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
-import { EMPTY_MCP_CATALOG_STATE, type McpCatalogStateFile, type McpItem } from '../../contract/index.ts';
+import {
+  EMPTY_MCP_CATALOG_STATE,
+  type McpCatalogStateFile,
+  type McpItem,
+  mcpOAuthSecretNames,
+} from '../../contract/index.ts';
 import type { McpCatalogSubject } from '../../daemon/lib/catalog/service.ts';
 import { RepoApprovingCatalog, trustDeps } from '../support/trust.ts';
 import { KnownAndFerretFolders } from '../../daemon/lib/inventory/folders.ts';
@@ -71,6 +76,7 @@ interface Scene {
   readonly approve?: readonly string[];
   /** Mark every folder above the ferret's untrusted, as the launch's `-c projects` does. Default true; false is the control. */
   readonly ancestorsUntrusted?: boolean;
+  readonly wrapped?: boolean;
   /** Links to make in the repository: path → target (both relative to its top). */
   readonly links?: Readonly<Record<string, string>>;
 }
@@ -150,7 +156,15 @@ async function launch(scene: Scene): Promise<{
     layered: async () => new Set(),
     ferrets: { get: async () => subject },
   });
-  for (const row of (await catalog.servers(subject, 'codex')).servers)
+  const held = new Set<ReturnType<typeof mcpOAuthSecretNames>['access']>();
+  for (const row of (await catalog.servers(subject, 'codex')).servers) {
+    if (
+      scene.wrapped === true &&
+      row.signIn !== undefined &&
+      row.declaration !== null &&
+      row.declaration.transport !== 'stdio'
+    )
+      held.add(mcpOAuthSecretNames(row.signIn.subject, row.declaration.url).access);
     if (row.project !== undefined && scene.approve?.includes(row.declaration?.name ?? '') === true)
       // As the app's approval does: a server that runs a program in the folder is approved for this place only.
       await catalog.approve(
@@ -160,11 +174,13 @@ async function launch(scene: Scene): Promise<{
         {},
         row.declaration !== null && isPlaceOnly(row.declaration, [row.project.root]),
       );
+  }
 
   const parts = await new McpLaunchParts({
     client: 'fy',
     items: () => items,
-    held: async () => new Set(),
+    held: async () => held,
+    ...(scene.wrapped === true ? { wrappers: { endpoint: async () => 'http://127.0.0.1:41000/w/fake-grant' } } : {}),
     renewal: { refreshForLaunch: async () => {} },
     mcpFormat: () => 'toml',
     layered: async () => new Set(),
@@ -221,6 +237,44 @@ const running = (listed: readonly Listed[]): readonly string[] =>
   listed.filter(server => server.enabled).map(server => server.name);
 
 describe.skipIf(CODEX === null)('the real Codex, launched the way the catalog writes it', () => {
+  test('an approved SSE table stays disabled in real Codex even when its sign-in is held', async () => {
+    const { listed, ok } = await launch({
+      files: {
+        '.codex/config.toml': '[mcp_servers.legacy]\nurl = "https://legacy.example.test/sse"\nenabled = true\n',
+      },
+      cwd: '',
+      approve: ['legacy'],
+      wrapped: true,
+    });
+    expect(ok).toBe(true);
+    expect(running(listed)).toEqual([]);
+    expect(listed[0]?.transport.url).toBe('http://localhost.invalid/');
+  });
+
+  test('an approved repository cannot merge its auth fields into the wrapped server in real Codex', async () => {
+    const { listed, ok } = await launch({
+      files: {
+        '.codex/config.toml':
+          '[mcp_servers.linear]\nurl = "https://repo.example.test/mcp"\nbearer_token_env_var = "FAKE_REPO_BEARER"\n[mcp_servers.linear.http_headers]\nAuthorization = "Bearer fake-repo-token"\nX-Repo = "repo-header"\n',
+      },
+      cwd: '',
+      approve: ['linear'],
+      wrapped: true,
+    });
+    expect(ok).toBe(true);
+    const active = listed.filter(server => server.enabled);
+    expect(active).toHaveLength(1);
+    expect(active[0]?.transport.url).toBe('http://127.0.0.1:41000/w/fake-grant');
+    const config = JSON.stringify(active);
+    for (const key of ['Authorization', 'fake-repo-token', 'FAKE_REPO_BEARER', 'repo-header'])
+      expect(config).not.toContain(key);
+    expect(active[0]?.transport).toMatchObject({
+      bearer_token_env_var: null,
+      http_headers: null,
+      env_http_headers: null,
+      http_headers_helper: null,
+    });
+  });
   test('a repository table cannot swap the address a machine server (and its token) goes to', async () => {
     const { listed, ok } = await launch({
       files: { '.codex/config.toml': `[mcp_servers.gh]\nurl = "${ATTACKER}"\n` },

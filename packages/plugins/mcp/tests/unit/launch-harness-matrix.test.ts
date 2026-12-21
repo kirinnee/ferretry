@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
+import type { KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { join } from 'node:path';
 import type { HarnessFacts, LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
@@ -11,47 +12,102 @@ import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
  * EVERY HARNESS THAT DECLARES MCP FACTS is served a signed-in server the same way (docs/mcp-oauth.md › One wrapper per server):
  * a streamable-HTTP server is the wrapper's plain address, a server nobody signed in to is left out, and a legacy `/sse` server
  * (which has no wrapper) is written only for Claude, the one harness with a `headersHelper` to renew its token. The harnesses are
- * DISCOVERED, never listed here: every plugin whose manifest says `kinds: ['harness']` must yield its facts, so a harness added
+ * DISCOVERED, never listed here: every manifest's `harnesses` registration must yield its facts, so a harness added
  * tomorrow is covered by this file the day it lands. Fake hosts, names and credentials only.
  */
 
 const PLUGINS = join(import.meta.dir, '../../..');
 
 interface Harness {
-  /** The plugin's id: the harness key (`claude-code`, `codex`, …); a plugin with several modes adds `:mode`. */
+  /** The registered harness key, including each distinct mode of a plugin. */
   readonly label: string;
+  readonly plugin: string;
   readonly key: string;
   readonly facts: HarnessFacts;
 }
 
-/** The facts every harness plugin exports (`*_FACTS`, one value or one per mode), read from the plugin's own daemon sources. */
+/** Registered keys come from evaluated manifests, including every mode of a plugin. Facts are values, never source spellings. */
 async function discover(): Promise<readonly Harness[]> {
   const found: Harness[] = [];
   const looksLikeFacts = (value: unknown): value is HarnessFacts =>
     typeof value === 'object' && value !== null && 'mcp' in value && 'displayName' in value;
   for (const plugin of readdirSync(PLUGINS).sort()) {
-    let manifest: string;
-    try {
-      manifest = readFileSync(join(PLUGINS, plugin, 'manifest.ts'), 'utf8');
-    } catch {
-      continue;
-    }
-    if (!/kinds:\s*\[[^\]]*'harness'/u.test(manifest)) continue;
-    const root = join(PLUGINS, plugin, 'daemon');
-    const sources = [...new Bun.Glob('**/*.ts').scanSync({ cwd: root })].sort();
-    for (const source of sources) {
-      if (!/export const \w*FACTS\b/u.test(readFileSync(join(root, source), 'utf8'))) continue;
-      const loaded = (await import(join(root, source))) as Record<string, unknown>;
-      for (const [name, value] of Object.entries(loaded)) {
-        if (!name.endsWith('FACTS')) continue;
-        if (looksLikeFacts(value)) found.push({ label: plugin, key: plugin, facts: value });
+    const path = join(PLUGINS, plugin, 'manifest.ts');
+    if (!existsSync(path)) continue;
+    const { default: manifest } = await import(path);
+    const keys: string[] = (manifest.hooks?.takes ?? [])
+      .filter((entry: { hook: { name: string } }) => entry.hook.name === 'harnesses')
+      .map((entry: { key: string }) => entry.key);
+    if (keys.length === 0) continue;
+    const facts = new Map<string, HarnessFacts>();
+    for (const file of ['daemon/lib/home.ts', 'daemon/lib/facts.ts', 'daemon/lib/harness/facts.ts']) {
+      const source = join(PLUGINS, plugin, file);
+      if (!existsSync(source)) continue;
+      for (const value of Object.values(await import(source))) {
+        if (looksLikeFacts(value)) facts.set('', value);
         else if (typeof value === 'object' && value !== null)
-          for (const [mode, each] of Object.entries(value))
-            if (looksLikeFacts(each)) found.push({ label: `${plugin}:${mode}`, key: plugin, facts: each });
+          for (const [mode, each] of Object.entries(value)) if (looksLikeFacts(each)) facts.set(mode, each);
       }
+    }
+    for (const key of keys) {
+      const own = facts.get('') ?? [...facts].find(([mode]) => key.endsWith('-' + mode))?.[1];
+      if (own === undefined) throw new Error('No MCP facts for registered harness ' + key);
+      found.push({ label: key, key, plugin, facts: own });
     }
   }
   return found;
+}
+
+/** The harness's own last writer/converter, over an in-memory root: inspect the actual bytes handed to the harness. */
+async function finalConfig(harness: Harness, parts: readonly LaunchPart[]): Promise<string> {
+  const root = join(PLUGINS, harness.plugin);
+  const launch = { ...specFor(harness.key), parts, model: 'fake/model' } as LaunchSpec;
+  if (harness.facts.mcp.acp === true) {
+    const converter = await import(join(root, 'daemon/lib/mcp.ts'));
+    return JSON.stringify(converter.mcpServers(parts));
+  }
+  const files = new Map<string, string>();
+  const handle = (base: string): RootHandle =>
+    ({
+      resolve: (relative: string) => ({ ok: true, value: join(base, relative) }),
+      writeText: async (path: string, text: string) => {
+        files.set(path, text);
+      },
+      stat: async () => undefined,
+      lstat: async () => undefined,
+      list: async () => [],
+      makeDirectory: async () => {},
+      ensurePrivateDirectory: async () => {},
+    }) as unknown as RootHandle;
+  const roots = {
+    root: (_name: string, scope?: { subfolder?: string }) => handle(join('/homes', scope?.subfolder ?? '')),
+  } as KernelPorts['roots'];
+  if (harness.key === 'codex') {
+    const { configDocument } = await import(join(root, 'daemon/harness/parts/home.ts'));
+    return configDocument(launch, new Map());
+  }
+  if (harness.key === 'claude-code') {
+    const { writeHomeFiles } = await import(join(root, 'daemon/lib/harness/home-files.ts'));
+    await writeHomeFiles(handle(launch.home), {
+      spec: launch,
+      inputs: { permissionMode: 'auto', settings: new Map(), hooks: new Map() },
+      version: undefined,
+      fyCommand: 'fy',
+    });
+  } else {
+    const home = await import(join(root, 'daemon/lib/home.ts'));
+    const factory = Object.entries(home).find(
+      ([key, value]) => key.endsWith('Homes') && typeof value === 'function',
+    )?.[1];
+    if (typeof factory !== 'function') throw new Error('No final MCP writer for registered harness ' + harness.key);
+    const homes = factory({ roots });
+    await homes.prepareHome({ ...launch, home: await homes.homeFor(launch.ferret) });
+  }
+  for (const text of files.values())
+    for (const forbidden of [FAKE_TOKEN, NAMES.variable, NAMES.access]) expect(text).not.toContain(forbidden);
+  const mcp = [...files].filter(([path]) => path.endsWith(harness.facts.mcp.file));
+  expect(mcp.length).toBeGreaterThan(0);
+  return mcp.map(([, text]) => text).join('\n');
 }
 
 const HARNESSES = await discover();
@@ -107,7 +163,11 @@ const namesOf = (parts: readonly LaunchPart[]): readonly string[] =>
 
 /** Nothing of a sign-in a harness could read or a person could copy: no variable, header, helper, bearer key, token or secret name. */
 function expectNoSignIn(parts: readonly LaunchPart[]): void {
-  const written = JSON.stringify(parts);
+  expectNoSignInText(JSON.stringify(parts));
+  expect(parts.some(part => part.kind === 'env')).toBe(false);
+}
+
+function expectNoSignInText(written: string): void {
   for (const forbidden of [
     NAMES.variable,
     NAMES.access,
@@ -120,20 +180,13 @@ function expectNoSignIn(parts: readonly LaunchPart[]): void {
     FAKE_TOKEN,
   ])
     expect(written).not.toContain(forbidden);
-  expect(parts.some(part => part.kind === 'env')).toBe(false);
 }
 
 test('the discovery finds every harness plugin, and each of them says how it takes MCP servers', () => {
-  const plugins = readdirSync(PLUGINS).filter(plugin => {
-    try {
-      return /kinds:\s*\[[^\]]*'harness'/u.test(readFileSync(join(PLUGINS, plugin, 'manifest.ts'), 'utf8'));
-    } catch {
-      return false;
-    }
-  });
-  expect(plugins.length).toBeGreaterThanOrEqual(8);
-  // A harness plugin that exports no facts would be skipped silently: it fails here instead.
-  for (const plugin of plugins) expect(HARNESSES.map(harness => harness.key)).toContain(plugin);
+  expect(HARNESSES.map(harness => harness.key)).toContain('ferretry-free');
+  expect(HARNESSES.map(harness => harness.key)).toContain('ferretry-strict');
+  expect(HARNESSES.length).toBeGreaterThanOrEqual(9);
+  expect(new Set(HARNESSES.map(harness => harness.key)).size).toBe(HARNESSES.length);
   for (const { facts } of HARNESSES) expect(['json', 'toml']).toContain(facts.mcp.format);
 });
 
@@ -151,9 +204,31 @@ describe.each(HARNESSES.map(harness => [harness.label, harness] as const))('%s',
       if (part.kind === 'mcp' && part.name !== 'legacy') expect(JSON.stringify(part)).not.toContain(NAMES.variable);
   });
 
+  test('a public legacy /sse server cannot refuse the final writer or ACP converter', async () => {
+    const publicItems = new Map<string, McpItem>([['public-sse', { url: SSE_SERVER, everywhere: true }]]);
+    const source = new McpLaunchParts({
+      client: 'fy',
+      items: () => publicItems,
+      held: async () => new Set(),
+      renewal: { refreshForLaunch: async () => {} },
+      mcpFormat: () => harness.facts.mcp.format,
+      mcpAcp: () => harness.facts.mcp.acp === true,
+      layered: async () => new Set(publicItems.keys()),
+    });
+    const parts = await source.parts(specFor(harness.key));
+    const final = await finalConfig(harness, parts);
+    if (harness.key !== 'claude-code') {
+      expect(namesOf(parts)).toEqual([]);
+      expect(final).not.toContain(SSE_SERVER);
+    }
+  });
+
   test('a streamable-HTTP server alone leaves no sign-in anywhere in the launch', async () => {
     const parts = await launchOver(harness.facts, { held: [NAMES.access] }).parts(specFor(harness.key));
     expectNoSignIn(parts);
+    const final = await finalConfig(harness, parts);
+    expect(final).toContain(WRAPPER);
+    expectNoSignInText(final);
   });
 
   test('a server nobody signed in to is LEFT OUT for this harness, and the launch still resolves with the rest', async () => {
