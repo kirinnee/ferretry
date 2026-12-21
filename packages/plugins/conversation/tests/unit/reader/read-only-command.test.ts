@@ -7,8 +7,8 @@ describe('isReadOnlyCommand', () => {
     'ls -la src',
     'rg needle src | head -20',
     'git --no-optional-locks status --short',
-    'git -C /work log --oneline',
-    'git --no-optional-locks --no-pager diff HEAD',
+    'git -C /work ls-files',
+    'git --no-optional-locks --no-pager status',
     "sed -n '10,40p' file.ts",
     'find . -name "*.ts"',
     'sort -rn counts.txt',
@@ -116,7 +116,7 @@ describe('namesPlaceOutright', () => {
     'rg needle /p/src',
     "grep -rn 'needle' /p/src",
     'git --no-optional-locks -C /p status',
-    'git -C /p log --oneline -5',
+    'git -C /p ls-files',
     'head -n 20 /p/a.txt',
     "sed -n '10,40p' /p/a.ts",
     'cat /p/a.txt | head -20',
@@ -336,10 +336,10 @@ describe('round 2: an allow list, exact spellings only', () => {
     'sed -ne 5p /p/a.ts',
     'sort -rn /p/a.txt | uniq -c | head -5',
     'wc -l /p/a.txt',
-    'git -C /p log --oneline -5',
-    'git --no-optional-locks -C /p diff --stat HEAD~1',
+    'git -C /p ls-files',
+    'git --no-optional-locks -C /p rev-parse HEAD~1',
     'git --no-optional-locks -C /p status --short',
-    'git -C /p show --stat HEAD',
+    'git -C /p cat-file -p HEAD',
     'git -C /p grep -n needle',
     'git -C /p ls-files',
     'jq -r .name /p/a.json',
@@ -357,7 +357,7 @@ describe('round 2: an allow list, exact spellings only', () => {
     'ls -la',
     "sed -n '10,40p' a.ts",
     'git --no-optional-locks status',
-    'git log --oneline -5',
+    'git ls-files',
     "rg 'two words' src",
   ])('is a read but depends on the folder: %j', command => {
     expect(isReadOnlyCommand(command)).toBe(true);
@@ -384,10 +384,10 @@ describe('round 5: git that can write the index, and paths that are not really a
   test.each([
     'git --no-optional-locks status',
     'git --no-optional-locks status --short',
-    'git --no-optional-locks -C /p diff --stat',
     'git --no-optional-locks -C /p status --short',
-    'git -C /p log --oneline -5',
-    'git -C /p show HEAD',
+    'git --no-optional-locks -C /p status --short',
+    'git -C /p rev-list --count HEAD',
+    'git -C /p cat-file -p HEAD',
   ])('counts a git read that cannot write: %s', command => {
     expect(isReadOnlyCommand(command)).toBe(true);
   });
@@ -448,7 +448,7 @@ describe('round 6: no git form that can print a patch', () => {
   });
 
   test.each([
-    'git --no-optional-locks status --short',
+    'git --no-optional-locks -C /p status --short',
     'git --no-optional-locks -C /p status --porcelain',
     'git -C /p ls-files',
     'git -C /p ls-tree HEAD',

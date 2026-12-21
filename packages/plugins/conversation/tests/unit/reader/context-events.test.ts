@@ -580,7 +580,7 @@ describe('which part of a place a call read, and whether a repeat is a repeated 
     const { page } = await projecting([
       run('a', { cmd: 'git status', workdir: '/p' }),
       run('b', { cmd: 'git diff --stat', workdir: '/p' }),
-      run('c', { cmd: 'git --no-optional-locks diff --stat', workdir: '/p' }),
+      run('c', { cmd: 'git --no-optional-locks status --short', workdir: '/p' }),
       run('d', { command: 'git -C /p status' }, 'Bash'),
       run('e', { command: 'git --no-optional-locks -C /p status' }, 'Bash'),
       // /proc/self/cwd is the caller's folder: unproven with no recorded folder, fine with one.

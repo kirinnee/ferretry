@@ -200,55 +200,12 @@ const FIND_VALUES: Readonly<Record<string, Kind>> = {
   '-mindepth': 'num',
 };
 
-const GIT_DIFFING: Spec = {
-  short: 'pw',
-  shortValue: { U: 'num' },
-  long: [
-    '--stat',
-    '--shortstat',
-    '--numstat',
-    '--name-only',
-    '--name-status',
-    '--no-color',
-    '--patch',
-    '--no-ext-diff',
-    '--cached',
-    '--staged',
-  ],
-  longValue: { '--unified': 'num' },
-  count: true,
-};
-const GIT_LOGGING: Spec = {
-  ...GIT_DIFFING,
-  long: [
-    ...(GIT_DIFFING.long ?? []),
-    '--oneline',
-    '--graph',
-    '--decorate',
-    '--abbrev-commit',
-    '--no-merges',
-    '--merges',
-    '--first-parent',
-    '--reverse',
-    '--follow',
-    '--all',
-  ],
-  longValue: {
-    '--max-count': 'num',
-    '--since': 'text',
-    '--until': 'text',
-    '--author': 'text',
-    '--grep': 'text',
-    '--format': 'text',
-    '--pretty': 'text',
-  },
-};
+/**
+ * Git reads that print no patch. `diff`, `log`, `show` and `blame` are NOT here: they enable text conversion by default, and a
+ * configured driver with a cache writes Git objects and a notes ref on a miss, so none of them is read-only.
+ */
 const GIT_SPECS: Readonly<Record<string, Spec>> = {
   status: { short: 'sb', long: ['--short', '--branch', '--porcelain'] },
-  log: GIT_LOGGING,
-  diff: GIT_DIFFING,
-  show: GIT_LOGGING,
-  blame: { short: 'w', shortValue: { L: 'text' }, long: ['--porcelain'] },
   'ls-files': {
     short: 'comdsz',
     long: ['--cached', '--others', '--modified', '--deleted', '--stage', '--exclude-standard'],
@@ -368,12 +325,12 @@ function parseFind(words: readonly string[]): Parsed | undefined {
   return { operands: starts, recursive: false, spec: {} };
 }
 
-/** `status` and `diff` refresh the index (a write) unless git is told not to take optional locks. */
-const REFRESHES_INDEX = new Set(['status', 'diff']);
+/** `status` refreshes the index (a write) unless git is told not to take optional locks. */
+const REFRESHES_INDEX = new Set(['status']);
 
 /**
  * `git [--no-optional-locks] [-C DIR] [--no-pager] SUBCOMMAND ...`: a listed subcommand with only its listed options.
- * `status` and `diff` count only behind `--no-optional-locks` as the FIRST git option, which keeps them from writing the index.
+ * `status` counts only behind `--no-optional-locks` as the FIRST git option, which keeps it from writing the index.
  */
 function parseGit(words: readonly string[]): Parsed | undefined {
   let at = 1;
