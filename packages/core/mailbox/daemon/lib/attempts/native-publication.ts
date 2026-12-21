@@ -12,7 +12,7 @@ export function nativePublication(deps: {
   readonly ferrets: Pick<FerretsApi, 'get'>;
   readonly ledger: SendLedger;
   readonly claude?: ClaudeChannel;
-  readonly notify: (sender: string, ferret: SessionId, row: LedgerRecord) => Promise<void>;
+  readonly notify: (sender: string, ferret: SessionId, row: LedgerRecord, dedupeId?: string) => Promise<void>;
 }): { readonly project: Project; readonly alias: (ferret: SessionId, proof: SendProof) => Promise<void> } {
   return {
     project: async (ferret, entry, context) =>
@@ -43,7 +43,10 @@ export function nativePublication(deps: {
         aliases: async recordId => context.aliases(recordId),
         received: () => deps.claude?.received(ferret, entry.sendId),
         broken: () => deps.claude?.markBroken(ferret),
-        notify: async (sender, sendId, row) => await deps.notify(sender, ferret, { ...row, sendId }),
+        notify: async (sender, sendId, row) =>
+          row.retryOf === undefined
+            ? await deps.notify(sender, ferret, { ...row, sendId })
+            : await deps.notify(sender, ferret, row, JSON.stringify([row.sendId, sendId])),
         returnRefused: context.returnRefused,
       }),
     alias: async (ferret, proof) =>

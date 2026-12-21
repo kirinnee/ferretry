@@ -30,6 +30,7 @@ function world() {
     ],
   };
   const trace: string[] = [];
+  const notices: Array<{ readonly sender: string; readonly sendId: string; readonly dedupeId?: string }> = [];
   const patches: SendSettlement[] = [];
   const ledger = {
     list: async () => [row],
@@ -51,8 +52,9 @@ function world() {
         trace.push('broken');
       },
     } as unknown as ClaudeChannel,
-    notify: async (sender, _recipient, record) => {
+    notify: async (sender, _recipient, record, dedupeId) => {
       trace.push(`notice ${sender} ${record.sendId}`);
+      notices.push({ sender, sendId: record.sendId, ...(dedupeId === undefined ? {} : { dedupeId }) });
     },
   });
   const entry = (
@@ -72,7 +74,19 @@ function world() {
     ],
   });
   const context = { aliases: () => ['invented-native-key'], returnRefused: async () => false };
-  return { ferret, publisher, entry, context, trace, patches, row: () => row };
+  return {
+    ferret,
+    publisher,
+    entry,
+    context,
+    trace,
+    patches,
+    notices,
+    row: () => row,
+    change: (patch: Partial<LedgerRecord>) => {
+      row = { ...row, ...patch };
+    },
+  };
 }
 
 test('native publication uses only the committed canonical id and clears the MCP outbox after the public write', async () => {
@@ -108,4 +122,28 @@ test('an app-server proof never clears or marks the unrelated MCP channel', asyn
   await w.publisher.project(w.ferret, w.entry('proven', 'app-server'), w.context);
   expect(w.row().evidence?.kind).toBe('response_item');
   expect(w.trace).toEqual(['write delivered']);
+});
+
+test('a retried batch keeps its attribution but each notice names the new child and has a new stable dedupe id', async () => {
+  const w = world();
+  w.change({ retryOf: 'invented-parent' });
+  await w.publisher.project(w.ferret, w.entry('unconfirmed'), w.context);
+  expect(w.notices).toEqual([
+    {
+      sender: 'invented-sender',
+      sendId: 'invented-batch',
+      dedupeId: JSON.stringify(['invented-batch', 'invented-first']),
+    },
+    {
+      sender: 'invented-other',
+      sendId: 'invented-batch',
+      dedupeId: JSON.stringify(['invented-batch', 'invented-second']),
+    },
+  ]);
+  expect(w.row().batch).toEqual([
+    { queueId: 'invented-first', from: 'invented-sender' },
+    { queueId: 'invented-second', from: 'invented-other' },
+  ]);
+  await w.publisher.project(w.ferret, w.entry('unconfirmed'), w.context);
+  expect(w.notices).toHaveLength(2);
 });

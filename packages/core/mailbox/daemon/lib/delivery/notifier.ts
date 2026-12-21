@@ -30,13 +30,13 @@ export class AgentSendFailureNotifier implements SendFailureNotifier {
     private readonly clientName: string,
   ) {}
 
-  async notify(sender: string, recipient: SessionId, record: SendRecord): Promise<void> {
+  async notify(sender: string, recipient: SessionId, record: SendRecord, dedupeId?: string): Promise<void> {
     const from = await this.repository.resolveSender(sender);
     if (from === undefined) return;
     const to = await this.repository.read(recipient);
     await this.sends.send({
       id: from.id,
-      sendId: `send-failed:${recipient}:${record.sendId}`,
+      sendId: `send-failed:${recipient}:${dedupeId ?? record.sendId}`,
       message: sendFailureNotice(to?.teammate ?? recipient, record, this.clientName),
       origin: 'daemon',
       by: { kind: 'ferretry', feature: 'Delivery' },
