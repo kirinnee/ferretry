@@ -462,6 +462,8 @@ test('incarnation ids only go up; a forgotten ferret takes none back, and an obs
   expect(second).toBeGreaterThan(first);
   f.service.forget('ferret-1');
   expect((await f.service.list())[0]?.state).toBe('expired');
+  // Nothing is kept for a ferret that left the roster.
+  expect((f.service as unknown as { launches: Map<string, number> }).launches.has('ferret-1')).toBe(false);
   // An observation made before it left finds no entry, so it matches nothing: no default, no zero.
   expect(await f.service.remember('ferret-1', 'launch-1', 'git push origin', false, second)).toBeUndefined();
   expect(await f.service.remember('ferret-1', 'launch-1', 'git push origin', false, 0)).toBeUndefined();
