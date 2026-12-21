@@ -420,6 +420,22 @@ describe('browser page helpers', () => {
     expect(sessionBrowserIdentity(running([page('PAGE1', { name: 'app', identity: 'work' })]))).not.toBe(
       sessionBrowserIdentity(base),
     );
+    // The icon arrives AFTER the first status (the worker looks in the background), so an icon, or the reason there is none,
+    // appearing on a page whose every other fact is unchanged is a change a tab must draw.
+    const ICON = 'data:image/png;base64,iVBORw0KGgo=';
+    expect(sessionBrowserIdentity(running([page('PAGE1', { name: 'app', favicon: ICON })]))).not.toBe(
+      sessionBrowserIdentity(base),
+    );
+    expect(sessionBrowserIdentity(running([page('PAGE1', { name: 'app', faviconWhy: 'none' })]))).not.toBe(
+      sessionBrowserIdentity(base),
+    );
+    expect(sessionBrowserIdentity(running([page('PAGE1', { name: 'app', faviconWhy: 'none' })]))).not.toBe(
+      sessionBrowserIdentity(running([page('PAGE1', { name: 'app', faviconWhy: 'too-large' })])),
+    );
+    // A challenge appearing on a page is what makes its tab read "needs you".
+    expect(
+      sessionBrowserIdentity(running([page('PAGE1', { name: 'app', challenge: { provider: 'cloudflare' } })])),
+    ).not.toBe(sessionBrowserIdentity(base));
     expect(
       sessionBrowserIdentity({
         sessionId: 'sess-1',

@@ -288,7 +288,31 @@ function inputReply(id, method, params) {
     );
 }
 
+// A 16 px PNG header: what the icon checks read, and nothing more.
+const ICON = `data:image/png;base64,${Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 16, 0, 0, 0, 16, 8, 6,
+  0, 0, 0, 0, 0, 0, 0,
+]).toString('base64')}`;
+
 function handle({ id, method, params }) {
+  if (endpoint === 'icons' && method === 'location') {
+    // The first page of an origin arrives with an icon (or not, as asked); a later page of it arrives with a reason only.
+    const first = params?.pageId === undefined;
+    const page = {
+      id: 'p1',
+      url: first ? 'https://a.test/one' : 'https://a.test/two',
+      title: 'x',
+      incognito: params?.pageId === 'incognito',
+    };
+    reply(id, true, {
+      activePageId: 'p1',
+      pages: [first ? { ...page, favicon: ICON } : { ...page, faviconWhy: 'unavailable' }],
+      pageState: 'ready',
+      canGoBack: false,
+      canGoForward: false,
+    });
+    return;
+  }
   if (endpoint === 'bad-location' && method === 'location') {
     reply(id, true, { activePageId: 'p1', pages: [] });
     return;

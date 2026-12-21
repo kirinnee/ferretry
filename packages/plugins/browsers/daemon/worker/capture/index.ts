@@ -159,6 +159,15 @@ export class BrowserCapture {
     return scans;
   }
 
+  /**
+   * Whether this page's context is protected against binary export (PDF, downloads): it received a native password or one-time
+   * code of any length. The same decision withholds the page's tab icon, which is opaque attacker-chosen bytes the text masks
+   * cannot judge. Read after `inspect` has scanned the context (a status always does).
+   */
+  binaryHeld(page: Page): boolean {
+    return this.protectedContexts.has(page.context());
+  }
+
   async binary(page: Page): Promise<void> {
     await this.inspect([page]);
     if (this.protectedContexts.has(page.context()))

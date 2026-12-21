@@ -39,6 +39,7 @@ import type {
   BrowserUploadMode,
 } from '../pages/page-acts.ts';
 import { BrowserFrameGovernor } from '../stream/frame-governor.ts';
+import { type IconMemory, withRememberedIcons } from './icon-memory.ts';
 import {
   BrowserTransportError,
   boundedReadText,
@@ -150,6 +151,8 @@ export interface WorkerClientOptions {
   readonly stealth?: boolean;
   /** Put before every page id this worker mints (a non-default identity's), so page ids are unique across identities. */
   readonly pagePrefix?: string;
+  /** This identity's memory of page icons: a page of the profile gets the icon its origin was last shown with, and an icon the worker sends is added to it. */
+  readonly icons?: IconMemory;
   /** What a request waiting on the worker is told when the worker is lost, instead of the generic line (a worker on another machine). */
   readonly lostSentence?: string;
   readonly readyTimeoutMs?: number;
@@ -306,6 +309,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
   private readonly requestTimeoutMs: number;
   private readonly shutdownTimeoutMs: number;
   private readonly lostSentence: string | undefined;
+  private readonly icons: IconMemory | undefined;
   readonly unexpectedExit = this.exit.promise;
 
   private constructor(
@@ -318,6 +322,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
     this.clock = new KernelFrameClock(options.clock);
     this.frameIntervalMs = options.frameIntervalMs;
     this.lostSentence = options.lostSentence;
+    this.icons = options.icons;
     this.readOutput();
     void this.child.exited.then(code => this.onExit(code));
   }
@@ -699,12 +704,14 @@ export class BrowserWorkerClient implements BrowserAutomation {
     this.pending.set(id, result);
     try {
       this.child.write(encodeWorkerRequest(id, method, params));
-      return await withTimeout(
+      const raw = await withTimeout(
         result.promise,
         this.requestTimeoutMs,
         () => new BrowserTransportError('upstream_failed', `browser ${method} timed out`, 504),
         this.clock,
       );
+      if (this.icons === undefined) return raw;
+      return await withRememberedIcons(raw, this.icons);
     } finally {
       this.pending.delete(id);
     }
