@@ -366,6 +366,69 @@ test('expiry fresh-read without a gate preserves ordinary outcomes, retries, rea
   }
 });
 
+test('a timer setup failure during fresh evidence cannot retype, and a later exact receipt still settles once', async () => {
+  const w = world();
+  w.rows.set('a', row('a'));
+  let finish = (_reading: SendEvidenceReading): void => {};
+  const pending = new Promise<SendEvidenceReading>(resolve => {
+    finish = resolve;
+  });
+  let reads = 0;
+  w.read(async () => (++reads === 1 ? { readable: true, inputs: [] } : await pending));
+  Object.assign(w.ports, {
+    after: () => {
+      throw new Error('invented timer setup failure');
+    },
+  });
+  await expect(w.tracker.check(id)).rejects.toThrow('invented timer setup failure');
+  expect(w.rows.get('a')).toMatchObject({ fate: 'accepted', attempt: 1 });
+  expect(w.retyped).toEqual([]);
+  finish({ readable: true, inputs: [] });
+  await Promise.resolve();
+  Object.assign(w.ports, { after: () => () => {} });
+  w.read(async () => ({ readable: true, inputs: [input] }));
+  await w.tracker.check(id);
+  expect(w.rows.get('a')).toMatchObject({ fate: 'delivered', attempt: 1 });
+  expect(w.retyped).toEqual([]);
+});
+
+test('an unreadable ledger after an uncertain retry preserves its new fate and never repeats the keys', async () => {
+  const w = world();
+  w.rows.set('a', row('a'));
+  w.reading({ readable: true, inputs: [] });
+  const list = w.ports.ledger.list;
+  let unreadable = false;
+  Object.assign(w.ports.ledger, {
+    list: async () => {
+      if (unreadable) throw new Error('invented ledger read failure');
+      return await list(id);
+    },
+  });
+  Object.assign(w.ports.attempts, {
+    reattempt: async () => {
+      w.retyped.push('a');
+      w.rows.set('a', {
+        ...w.rows.get('a')!,
+        attempt: 2,
+        attemptAt: at(100),
+        fate: 'unaccounted',
+        unaccountedReason: 'landing_unconfirmed',
+      });
+      unreadable = true;
+      throw new Error('invented lost typing answer');
+    },
+  });
+  await w.tracker.check(id);
+  expect(w.rows.get('a')).toMatchObject({ fate: 'unaccounted', attempt: 2 });
+  expect(w.notices).toEqual([]);
+  expect(w.retyped).toEqual(['a']);
+  unreadable = false;
+  w.reading({ readable: true, inputs: [{ ...input, observedAt: at(101) }] });
+  await w.tracker.check(id);
+  expect(w.rows.get('a')).toMatchObject({ fate: 'delivered', attempt: 2 });
+  expect(w.retyped).toEqual(['a']);
+});
+
 for (const withheld of [true, false])
   test(`a channel's fresh read applies the same canonical gate: withheld=${withheld}`, async () => {
     let gates = 0;
