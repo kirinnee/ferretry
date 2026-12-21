@@ -102,7 +102,7 @@ export function PublicInstallSheet({ connection, host, initial, onClose }: Publi
         setAddress(result.fetchedFrom);
         if (result.items.length === 1 && result.items[0]?.kind === 'mcp') setTarget({ scope: 'machine' });
       } catch (error) {
-        if (mine === generation.current) setFailure(installRefusal(error).sentence);
+        if (mine === generation.current) setFailure(installRefusal(error, true).sentence);
       } finally {
         if (mine === generation.current) setReading(false);
       }
@@ -393,7 +393,7 @@ export function PublicReview({
         }
       } catch (error) {
         if (mine === serial.current) {
-          const failure = installRefusal(error);
+          const failure = installRefusal(error, true);
           setFailure(
             'openedId' in locator && failure.previewAgain
               ? { ...failure, sentence: LINK_REVIEW_ENDED_SENTENCE }

@@ -336,6 +336,7 @@ describe('the skills a registry installed into this machine, as the installer re
 // ── the runtime half, with Runtimes and the config writer stood in ─────────────────────────────────────────────────
 
 const PROVENANCE = {
+  source: 'registry' as const,
   publisher: 'daemon-1',
   publisherName: 'laptop',
   registryId: 'cat_x',

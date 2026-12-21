@@ -70,7 +70,8 @@ export type PasskeyOptionsRequest = z.infer<typeof PasskeyOptionsRequestSchema>;
  * proof with it, and an act that asks for its own proof (a catalog install) takes only a proof stamped
  * for it. Absent, the proof is unstamped and no such act takes it.
  *
- * `subject` is the one thing a {@link STEP_UP_ACTS_EVERY_CALLER} act is for (the staged seed, `st_…`; the staged standing rule, `srs_…`; the staged paste rule, `prs_…`): the daemon binds the
+ * `subject` is the one thing a {@link STEP_UP_ACTS_EVERY_CALLER} act is for (the staged seed, `st_…`; the staged standing
+ * rule, `srs_…`; the staged paste rule, `prs_…`; the held code publication review, `pcp_…`): the daemon binds the
  * challenge, and so the proof, to it, and the commit takes only a proof for that act AND that subject. Sent exactly with
  * such an act, of that act's own kind ({@link STEP_UP_SUBJECTS}). `loosen-config` may also name an immutable staged
  * login change; other machine-skippable acts cannot carry a subject. Imports and clones still omit it.

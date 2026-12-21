@@ -136,6 +136,42 @@ function machine(bindings: StagedBindings = {}) {
 const refusedAs = (response: { status: number; body: string }, status: number, code: string) =>
   should([response.status, (JSON.parse(response.body) as { code?: string }).code]).deepEqual([status, code]);
 
+describe('code publication step-up through the real options and proof service', () => {
+  it('accepts a bound preview, rejects missing subjects and ferrets, and spends the proof only for its own preview', async () => {
+    const world = machine();
+    const preview = `pcp_${'a'.repeat(24)}`;
+    const another = `pcp_${'b'.repeat(24)}`;
+    const options = { origin: ORIGIN, act: STEP_UP_ACTS.publishCode, subject: preview };
+    const missing = await world.ask(
+      'POST /v1/step-up/options',
+      { origin: ORIGIN, act: STEP_UP_ACTS.publishCode },
+      { device: phone },
+    );
+    should(missing.status).equal(400);
+    const malformed = await world.service.stepUpOptions(
+      { device: phone, hostLocal: false },
+      ORIGIN,
+      STEP_UP_ACTS.publishCode,
+      'not-a-preview',
+    );
+    should(malformed.ok).be.false();
+    const ferret = await world.ask('POST /v1/step-up/options', options, { standing: { actor: 'ferret:synthetic' } });
+    should(ferret.status).be.aboveOrEqual(400);
+    const accepted = await world.ask('POST /v1/step-up/options', options, { device: phone });
+    should(accepted.status).equal(200);
+    const granted = await world.ask(
+      'POST /v1/step-up',
+      { credentialId: 'AQIDBA', clientDataJSON: 'Y2xpZW50', authenticatorData: 'YXV0aA', signature: 'c2ln' },
+      { device: phone },
+    );
+    should(granted.status).equal(200);
+    should(world.service.claimFresh(phone, STEP_UP_ACTS.publishCode, another)).be.false();
+    should(world.service.claimFresh(phone, STEP_UP_ACTS.shareRegistry)).be.false();
+    should(world.service.claimFresh(phone, STEP_UP_ACTS.publishCode, preview)).be.true();
+    should(world.service.claimFresh(phone, STEP_UP_ACTS.publishCode, preview)).be.false();
+  });
+});
+
 describe('the standing-rule step-up options', () => {
   it('G86 should answer only the device the stage waits on; anyone else, or a stage not waiting, gets 404 and no challenge', async () => {
     // Arrange
