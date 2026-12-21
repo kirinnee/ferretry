@@ -59,7 +59,7 @@ import { recordWardenAction, wardenActionKey } from './record-action.ts';
  */
 
 import { networkStatus } from './network-status.ts';
-import type { OutageStore } from './connectivity.ts';
+import type { ConnectivityPorts, OutageStore } from './connectivity.ts';
 import type {
   AgendaSource,
   WardenAction,
@@ -627,6 +627,8 @@ export interface WardenSweepPorts {
   readonly offline?: () => Promise<boolean>;
   /** Read-only outage history for status; never used to gate an act. */
   readonly outages?: Pick<OutageStore, 'read'>;
+  /** Kernel timer for the optional status-history deadline. */
+  readonly after: ConnectivityPorts['after'];
   /** Jev's checks, one record each, kept beside the reports (`jev-checks.ts`). */
   readonly jevChecks: WardenJevCheckLog;
   /** Wall-clock milliseconds. */
@@ -962,7 +964,7 @@ export class WardenSweepService {
     return {
       config: stored.config,
       ...sweptField(state, scope),
-      ...(await networkStatus(this.ports.outages)),
+      ...(await networkStatus(this.ports.outages, this.ports.after)),
       ...(nextSweepAt === undefined ? {} : { nextSweepAt }),
       ...wireFlags(state.lastAnomalies ?? []),
       fingerprint: state.lastFingerprint ?? '',

@@ -1,12 +1,61 @@
-import { describe, it } from 'bun:test';
+import { describe, expect, it } from 'bun:test';
 import should from 'should';
 import type { FetchPort } from '@ferretry/kernel/contract';
+import { state } from '@ferretry/kernel/host';
+import { WARDEN_OUTAGES } from '../../contract/outages.ts';
 import { StateOutageStore } from '../../daemon/adapters/outage-store.ts';
 import { ProviderProbe } from '../../daemon/adapters/provider-probe.ts';
 import { beginOutage, endOutage, OUTAGES_KEPT } from '../../daemon/lib/outage.ts';
 import { wardenState } from '../support/kernel.ts';
+import { harness } from '../unit/sweep-harness.ts';
 
 describe('the outage ledger', () => {
+  it('keeps status available without probes when a real ledger filesystem read is held', async () => {
+    const fs = state.createMemoryHostFs();
+    const store = new StateOutageStore(
+      state.createStatePort({ home: '/test-warden-status', pluginId: 'warden', files: [WARDEN_OUTAGES], fs }),
+    );
+    await store.update(() => [{ since: 1 }]);
+    const held = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    const readTail = fs.readTail;
+    let reads = 0;
+    fs.readTail = async (...args) => {
+      reads += 1;
+      started.resolve();
+      await held.promise;
+      return await readTail(...args);
+    };
+    let probes = 0;
+    const subject = harness({
+      offline: async () => {
+        probes += 1;
+        return true;
+      },
+    });
+    Object.assign(subject.ports, { outages: store });
+    const deadline = Promise.withResolvers<'status did not respond'>();
+    const timer = setTimeout(() => deadline.resolve('status did not respond'), 1_000);
+    try {
+      const first = subject.service.status();
+      await started.promise;
+      const second = subject.service.status();
+      const statuses = await Promise.race([Promise.all([first, second]), deadline.promise]);
+      expect(statuses).not.toBe('status did not respond');
+      if (typeof statuses === 'string') return;
+      for (const status of statuses) expect(status).not.toHaveProperty('network');
+      expect(await subject.service.status()).not.toHaveProperty('network');
+      expect(reads).toBe(1);
+      expect(probes).toBe(0);
+    } finally {
+      clearTimeout(timer);
+      held.resolve();
+    }
+    expect((await subject.service.status()).network?.offline).toBe(true);
+    expect(reads).toBe(2);
+    expect(probes).toBe(0);
+  });
+
   it('should read nothing before any outage, and keep what an update wrote', async () => {
     const store = new StateOutageStore(wardenState());
     should(await store.read()).eql([]);

@@ -590,6 +590,10 @@ export function harness(
     },
     ...(options.ladder === undefined ? {} : { ladder: options.ladder }),
     ...(options.offline === undefined ? {} : { offline: options.offline }),
+    after: (ms, action) => {
+      const timer = setTimeout(action, ms);
+      return () => clearTimeout(timer);
+    },
     nowMs: () => options.now?.() ?? NOW,
     capabilities: () => {
       capability += 1;
