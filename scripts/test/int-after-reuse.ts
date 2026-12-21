@@ -16,7 +16,9 @@ type Fixture = {
   pulls: unknown;
   statuses: unknown;
   run: unknown;
-  /** Names of the calls (`pulls`, `statuses`, `run`) whose API answer is an error. */
+  jobs: unknown;
+  jobLog: string;
+  /** Names of the calls (`pulls`, `statuses`, `run`, `jobs`, `log`) whose API answer is an error. */
   failing: string[];
   tree: string | null;
   parents: string[] | null;
@@ -40,6 +42,22 @@ const status = (over: Record<string, unknown> = {}) => ({
 });
 const trainStatus = (over: Record<string, unknown> = {}) =>
   status({ id: 21, context: 'Train CI', description: 'train green', ...over });
+const verdictLog = (pr = 7, base = baseRef) =>
+  [
+    '##[group]Run ./scripts/ci/full-status.sh verdict',
+    './scripts/ci/full-status.sh verdict',
+    'shell: /usr/bin/bash -e {0}',
+    'env:',
+    `  HEAD_SHA: ${head}`,
+    '  EVENT_NAME: pull_request',
+    `  PR_NUMBER: ${pr}`,
+    `  HEAD_REF: ${pull.head.ref}`,
+    `  BASE_REF: ${base}`,
+    '##[endgroup]',
+    'Full CI: success',
+  ]
+    .map(line => `2026-12-21T14:49:43.1234567Z ${line}`)
+    .join('\n');
 const base = (): Fixture => ({
   pulls: [pull],
   statuses: [status({ id: 10, state: 'pending', description: 'full set not run on this commit' }), status()],
@@ -52,6 +70,20 @@ const base = (): Fixture => ({
     pull_requests: [{ number: pull.number, head: { sha: head, ref: pull.head.ref }, base: { ref: baseRef } }],
     conclusion: 'success',
   },
+  jobs: [
+    {
+      jobs: [
+        {
+          id: 8181,
+          run_id: 4242,
+          name: 'Full CI',
+          conclusion: 'success',
+          steps: [{ name: 'Judge the full set on this exact head', conclusion: 'success' }],
+        },
+      ],
+    },
+  ],
+  jobLog: verdictLog(),
   failing: [],
   tree,
   parents: ['c'.repeat(40), head],
@@ -72,11 +104,13 @@ case "$2" in
 *"/commits/$FIXTURE_SHA/pulls") name=pulls ;;
 *"/commits/$FIXTURE_HEAD/statuses"*) name=statuses ;;
 *"/actions/runs/4242") name=run ;;
+*"/actions/runs/4242/jobs?filter=latest&per_page=100") name=jobs ;;
+*"/actions/jobs/8181/logs") name=log ;;
 *) echo "unexpected gh call: $*" >&2; exit 64 ;;
 esac
 printf '%s\\n' "$name" >>"$FIXTURE_CALLS"
 [[ ! -e "$FIXTURE_DIR/$name.fail" ]] || { echo "HTTP 500" >&2; exit 1; }
-cat "$FIXTURE_DIR/$name.json"
+if [[ $name == log ]]; then cat "$FIXTURE_DIR/log.txt"; else cat "$FIXTURE_DIR/$name.json"; fi
 `,
 );
 writeFileSync(
@@ -105,8 +139,10 @@ const decide = (fixture: Fixture) => {
     ['pulls', fixture.pulls],
     ['statuses', fixture.statuses],
     ['run', fixture.run],
+    ['jobs', fixture.jobs],
   ];
   for (const [name, value] of files) writeFileSync(join(dir, `${name}.json`), JSON.stringify(value));
+  writeFileSync(join(dir, 'log.txt'), fixture.jobLog);
   for (const name of fixture.failing) writeFileSync(join(dir, `${name}.fail`), '');
   const output = join(dir, 'output');
   const summary = join(dir, 'summary');
@@ -509,6 +545,7 @@ try {
     mutate(f => {
       f.pulls = [pull, { ...pull, number: 8, merged_at: null }];
       f.run = { ...(f.run as object), pull_requests: [] };
+      f.jobLog = verdictLog(8);
     }),
     /does not belong to landed train PR #7/,
   );
@@ -516,9 +553,57 @@ try {
   // associations after landing (as for train 15), none of those surviving fields proves the event's PR or base.
   no(
     'e pre-retarget proof with matching repo/ref/SHA/tree and empty associations',
-    mutate(f => (f.run = { ...(f.run as object), pull_requests: [] })),
+    mutate(f => {
+      f.run = { ...(f.run as object), pull_requests: [] };
+      f.jobLog = verdictLog(7, 'main');
+    }),
     /does not belong to landed train PR #7/,
   );
+  // Historical train 15 loses associations after landing, but the runner's verdict-step env is a run-bound record
+  // of the event's PR and base. Only that record can rescue an empty association list.
+  const emptyAssociations = () => mutate(f => (f.run = { ...(f.run as object), pull_requests: [] }));
+  const loggedIdentity = decide(emptyAssociations());
+  assert.equal(loggedIdentity.proved, 'true', loggedIdentity.stdout);
+  assert.equal(loggedIdentity.proof, runUrl);
+  assert.deepEqual(loggedIdentity.calls, ['pulls', 'statuses', 'run', 'jobs', 'log']);
+  for (const [name, change] of [
+    ['missing Full CI job', (f: Fixture) => (f.jobs = [{ jobs: [] }])],
+    ['failed jobs read', (f: Fixture) => f.failing.push('jobs')],
+    ['failed log read', (f: Fixture) => f.failing.push('log')],
+    ['no log', (f: Fixture) => (f.jobLog = '')],
+    ['wrong head SHA', (f: Fixture) => (f.jobLog = f.jobLog.replace(head, 'c'.repeat(40)))],
+    ['wrong head ref', (f: Fixture) => (f.jobLog = f.jobLog.replace(pull.head.ref, 'train/another'))],
+    ['wrong event', (f: Fixture) => (f.jobLog = f.jobLog.replace('EVENT_NAME: pull_request', 'EVENT_NAME: push'))],
+    ['missing PR number', (f: Fixture) => (f.jobLog = f.jobLog.replace('  PR_NUMBER: 7', '  UNUSED: 7'))],
+    ['missing base', (f: Fixture) => (f.jobLog = f.jobLog.replace('  BASE_REF:', '  UNUSED:'))],
+    ['duplicate PR number', (f: Fixture) => (f.jobLog = f.jobLog.replace('env:', 'env:\n  PR_NUMBER: 7'))],
+    ['duplicate base', (f: Fixture) => (f.jobLog = f.jobLog.replace('env:', `env:\n  BASE_REF: ${baseRef}`))],
+    ['duplicate verdict group', (f: Fixture) => (f.jobLog += `\n${verdictLog()}`)],
+    ['unclosed verdict group', (f: Fixture) => (f.jobLog = f.jobLog.replace('##[endgroup]', ''))],
+    [
+      'identity outside verdict group',
+      (f: Fixture) => (f.jobLog = f.jobLog.replace('full-status.sh verdict', 'other.sh')),
+    ],
+    ['identity outside env', (f: Fixture) => (f.jobLog = f.jobLog.replace('env:', 'output:'))],
+    [
+      'env echoed after the step',
+      (f: Fixture) => (f.jobLog = `##[endgroup]\n${verdictLog().split('\n').slice(1).join('\n')}`),
+    ],
+    [
+      'duplicate Full CI job',
+      (f: Fixture) => (f.jobs as { jobs: unknown[] }[])[0].jobs.push((f.jobs as { jobs: unknown[] }[])[0].jobs[0]),
+    ],
+    ['wrong job run', (f: Fixture) => ((f.jobs as { jobs: { run_id: number }[] }[])[0].jobs[0].run_id = 9999)],
+    [
+      'failed Full CI job',
+      (f: Fixture) => ((f.jobs as { jobs: { conclusion: string }[] }[])[0].jobs[0].conclusion = 'failure'),
+    ],
+    ['missing verdict step', (f: Fixture) => ((f.jobs as { jobs: { steps: unknown[] }[] }[])[0].jobs[0].steps = [])],
+  ] as const) {
+    const fixture = emptyAssociations();
+    change(fixture);
+    no(`e empty associations: ${name}`, fixture, /does not belong to landed train PR #7|identity|API error/);
+  }
   for (const [name, fields] of [
     ['different train after merge', { head_branch: 'train/another', pull_requests: [] }],
     ['missing train ref', { head_branch: null, pull_requests: [] }],

@@ -21,7 +21,8 @@ set -euo pipefail
 #   d. the newest `Full CI` status on H is success, from github-actions[bot], and its description names tree T;
 #   e. the `Full CI` status points at a run of THIS repository of .github/workflows/ci.yaml, event pull_request, on head H,
 #      whose conclusion is success and whose source repository and train ref match the landed root. Its PR
-#      associations must identify that root PR, head and base; missing associations cannot prove the event's identity.
+#      associations must identify that root PR, head and base. If GitHub cleared them after merge, the successful
+#      Full CI job's runner-emitted verdict environment must establish that same event identity.
 #
 # Inputs (GitHub's own names): GITHUB_EVENT_NAME GITHUB_REF GITHUB_SHA GITHUB_REPOSITORY GITHUB_SERVER_URL GITHUB_OUTPUT
 # GITHUB_STEP_SUMMARY, and GH_TOKEN for `gh`. Outputs: proved=true|false and proof=<run url>.
@@ -122,14 +123,56 @@ if [[ ${run_ok} != true ]]; then
 fi
 # Like full-status.sh's shared-head recovery, require the run's own train ref and PR identity. GitHub can empty
 # pull_requests after merge (the historical train 15 run does this). The surviving repo, ref, SHA and tested tree
-# cannot establish the event's PR or base: a green run before a retarget can match them all. Fall through to the gate.
+# cannot establish the event's PR or base: a green run before a retarget can match them all.
 identity_ok="$(jq -r --arg head "${head}" --arg head_ref "${head_ref}" --arg repo "${repo}" \
   --arg base "${base}" --argjson pr "${number}" '
   .head_branch == $head_ref and .head_repository.full_name == $repo
-  and (.pull_requests | type == "array" and any(.[];
-    .number == $pr and .head.sha == $head and .head.ref == $head_ref and .base.ref == $base))
+  and (.pull_requests | type == "array" and (length == 0 or any(.[];
+    .number == $pr and .head.sha == $head and .head.ref == $head_ref and .base.ref == $base)))
 ' <<<"${run}" 2>/dev/null)" || no "run ${run_id} identity could not be read"
 [[ ${identity_ok} == true ]] || no "run ${run_id} does not belong to landed train PR #${number} (${head_ref}) in ${repo}"
+
+if jq -e '.pull_requests | length == 0' <<<"${run}" >/dev/null; then
+  # Historical train 15 has no associations left. The verdict step's env (ci.yaml) records the event's PR number
+  # and base, unlike a fresh PR lookup which would only show its base AFTER a retarget. Read it only from the
+  # successful Full CI job of the exact run cited by the bot status, never from another job or another run.
+  jobs="$(gh api "repos/${repo}/actions/runs/${run_id}/jobs?filter=latest&per_page=100" --paginate --slurp)" ||
+    no "API error reading the Full CI job identity of run ${run_id}"
+  job_id="$(jq -er --argjson run "${run_id}" '
+    [.[].jobs[] | select(.name == "Full CI")] |
+    if length == 1 and .[0].run_id == $run and .[0].conclusion == "success"
+      and ([.[0].steps[] | select(.name == "Judge the full set on this exact head" and .conclusion == "success")] | length == 1)
+    then .[0].id else empty end
+  ' <<<"${jobs}" 2>/dev/null)" || no "run ${run_id} has no unique successful Full CI verdict job identity"
+  [[ ${job_id} =~ ^[0-9]+$ ]] || no "run ${run_id} has a malformed Full CI job identity"
+  job_log="$(gh api "repos/${repo}/actions/jobs/${job_id}/logs")" || no "API error reading Full CI job ${job_id} identity"
+  # Only the runner's closed setup group for THIS verdict command counts. Env-like script output later in the
+  # log is not evidence. Require each field exactly once and reject duplicate groups, missing fields or conflicts.
+  identity_ok="$(awk -v pr="${number}" -v base="${base}" -v head="${head}" -v ref="${head_ref}" '
+    {
+      sub(/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z /, "")
+      sub(/\r$/, "")
+    }
+    $0 == "##[group]Run ./scripts/ci/full-status.sh verdict" { groups++; setup = 1; env = 0; next }
+    setup && $0 == "##[endgroup]" { closed++; setup = 0; next }
+    setup && $0 ~ /^ *env:$/ { env = 1; next }
+    setup && env && $0 ~ /^  (PR_NUMBER|BASE_REF|HEAD_REF|HEAD_SHA|EVENT_NAME): / {
+      key = $0; sub(/^  /, "", key); sub(/:.*/, "", key)
+      value = $0; sub(/^  [A-Z_]+: /, "", value)
+      count[key]++; values[key] = value
+    }
+    END {
+      ok = (groups == 1 && closed == 1 && !setup \
+        && count["PR_NUMBER"] == 1 && "@" values["PR_NUMBER"] == "@" pr \
+        && count["BASE_REF"] == 1 && "@" values["BASE_REF"] == "@" base \
+        && count["HEAD_REF"] == 1 && "@" values["HEAD_REF"] == "@" ref \
+        && count["HEAD_SHA"] == 1 && "@" values["HEAD_SHA"] == "@" head \
+        && count["EVENT_NAME"] == 1 && values["EVENT_NAME"] == "pull_request")
+      print ok ? "true" : "false"
+    }
+  ' <<<"${job_log}")" || no "run ${run_id} verdict environment identity could not be read"
+  [[ ${identity_ok} == true ]] || no "run ${run_id} does not belong to landed train PR #${number} (${head_ref}) in ${repo}"
+fi
 say "- e. ${target} is a successful pull_request run of ci.yaml on ${head} for train PR #${number} (${head_ref}): ok"
 
 say "Train proof reuse: YES - tree ${tree} passed the full set in ${target} (train PR #${number} head ${head}); the integration set is skipped"
