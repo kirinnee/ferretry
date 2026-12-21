@@ -319,12 +319,7 @@ export function guestClientOver(
     carriers,
     crypto,
     seed,
-    appSession =>
-      // Unit K extends the shell's mode union. This local boundary is removed when its types land.
-      ({
-        kind: 'guest',
-        guest: { registryId: seed.registryId, appSession },
-      }) as unknown as RelayClientSessionDependencies['mode'],
+    appSession => ({ kind: 'guest', guest: { registryId: seed.registryId, appSession } }),
     sessionOf,
   );
 }

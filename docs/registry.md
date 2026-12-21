@@ -1614,6 +1614,27 @@ only the count shows. A name the publisher chose is shown with hidden and format
 **Install on a machine** hands the signed manifest and item to the member's **own** daemon's install preview, which
 verifies them again. The offline library is built: [Offline copies in Find](#find).
 
+### The app: public registries
+
+Sharing › My registries offers **Make public…** on each registry. The sheet explains that anyone
+can read and install it without a code or sign-in. Making it public asks for the owner's fresh
+`publish-registry` passkey through the ordinary carrier. The returned link and locally drawn QR
+stay in the sheet until it closes. The relay notice explains what the relay sees. Public registries
+have a **Public** chip and **Stop sharing publicly**; stopping asks for no further confirmation.
+Copies already taken stay.
+
+The `/registry` page takes its code-free link fragment from the shell, which removes it from the
+address and history before rendering. It opens a guest session pinned to that publisher and registry,
+verifies the manifest and each opened item, and uses the subscription store row and existing signed
+file review. **Install** asks for the person's own paired machine. That machine verifies the bytes
+again and applies the normal safety signals, public wait and passkey rules. Code plugins are refused.
+
+**Follow** saves a guest subscription beside member subscriptions in the same browser database,
+under a distinct publisher-and-registry key. It saves no member key or other credential and installs
+nothing. Sharing › Subscriptions and Find read followed public registries live. Public copies are
+online only. An unavailable, private or unknown registry says **“This registry is not available.”**
+**Stop following** removes only that public subscription, leaving memberships and other follows intact.
+
 ### The skill and MCP rows (registries 3b, reworked by &B131 A1)
 
 The context rail's **Skills** list and its **MCP** list draw every item with **one** row

@@ -18,7 +18,7 @@ it('opens a keyless guest session pinned to one registry and retries a failed di
       if (kind === 'direct') throw new Error('offline');
       return { close: () => {} } as unknown as MemberSocket;
     },
-    drive: async () => {},
+    drive: async options => await options.settled,
   };
   const client = guestClientOver(carriers, new WebCryptoRelayCrypto(), seed, dependencies => {
     seen.push(dependencies.mode);

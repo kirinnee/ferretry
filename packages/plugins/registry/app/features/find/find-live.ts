@@ -344,13 +344,17 @@ function capLive(read: LiveRead): LiveRead {
   let bytes = 0;
   const rows: LiveRow[] = [];
   const cut = new Set<string>();
+  const seen = new Set<string>();
   for (const row of read.rows) {
+    if (seen.has(row.item.id)) continue;
+    seen.add(row.item.id);
     bytes += byteLength(row.item.name, row.item.summary, row.item.version);
     if (rows.length >= LIVE_MAX_ROWS || bytes > LIVE_MAX_BYTES) cut.add(row.item.list.id);
     else rows.push(row);
   }
   // The note goes on every list that lost rows, and on no other.
   const lists = read.lists
+    .filter((list, index, all) => all.findIndex(one => one.id === list.id) === index)
     .slice(0, REGISTRY_FIND_MAX_LISTS)
     .map(list => (cut.has(list.id) && list.note === undefined ? { ...list, note: LIVE_CUT_NOTE } : list));
   return { rows, lists };
