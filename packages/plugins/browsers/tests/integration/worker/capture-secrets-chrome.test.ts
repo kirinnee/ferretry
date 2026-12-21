@@ -240,6 +240,42 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     if (root) await rm(root, { recursive: true, force: true });
   });
 
+  // FIRST in this file on purpose: the capture masks belong to the browser CONTEXT, and every later test types a value into it, after which no page of the context may show an icon (which is the point of the second case).
+  describe('the tab icon of a page whose context holds a sensitive value', () => {
+    /** The first status of this page that carries an icon, polled while Chrome fetches it. */
+    async function iconOf(id: string): Promise<string | undefined> {
+      for (let spins = 0; spins < 40; spins += 1) {
+        const page = (await client.location(id)).pages.find(item => item.id === id);
+        if (page?.favicon !== undefined) return page.favicon;
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+      return undefined;
+    }
+
+    it('shows and remembers the icon of an ordinary page, so the next test can tell it is withheld', async () => {
+      const { raw } = await opened(PASSWORD, 'main', true);
+      void raw;
+      expect(await iconOf(pageId)).toStartWith('data:image/png;base64,');
+      for (let spins = 0; spins < 20 && iconFiles.length === 0; spins += 1)
+        await new Promise(resolve => setTimeout(resolve, 100));
+      expect(JSON.stringify(iconFiles.at(-1))).toContain(ORIGIN);
+    });
+
+    it('withholds it once a password has been typed: no icon and no reason in the status, no remembered one, nothing new in the file', async () => {
+      const { field } = await opened(PASSWORD, 'main', true);
+      await field.fill(VALUE);
+      const written = iconFiles.length;
+      for (let spins = 0; spins < 12; spins += 1) {
+        const page = (await client.location(pageId)).pages.find(item => item.id === pageId);
+        expect(page?.favicon).toBeUndefined();
+        expect(page?.faviconWhy).toBeUndefined();
+        await new Promise(resolve => setTimeout(resolve, 250));
+      }
+      expect(iconFiles.length).toBe(written);
+      expect(JSON.stringify(iconFiles)).not.toContain(VALUE);
+    });
+  });
+
   it('download metadata: discovers a native secret before filename sanitization', async () => {
     const { raw } = await opened();
     const value = 'synthetic-filename-G27-' + 'Z'.repeat(300);
@@ -779,40 +815,5 @@ describe('G27: real worker capture paths never expose filled fields', () => {
     pageId = (await client.newPage({ url: `${ORIGIN}/isolated-short`, incognito: true })).actedPageId;
     expect((await client.pdf(pageId)).staged.size).toBeGreaterThan(100);
     await client.closePage(source);
-  });
-
-  describe('the tab icon of a page whose context holds a sensitive value', () => {
-    /** The first status of this page that carries an icon, polled while Chrome fetches it. */
-    async function iconOf(id: string): Promise<string | undefined> {
-      for (let spins = 0; spins < 40; spins += 1) {
-        const page = (await client.location(id)).pages.find(item => item.id === id);
-        if (page?.favicon !== undefined) return page.favicon;
-        await new Promise(resolve => setTimeout(resolve, 250));
-      }
-      return undefined;
-    }
-
-    it('shows and remembers the icon of an ordinary page, so the next test can tell it is withheld', async () => {
-      const { raw } = await opened(PASSWORD, 'main', true);
-      void raw;
-      expect(await iconOf(pageId)).toStartWith('data:image/png;base64,');
-      for (let spins = 0; spins < 20 && iconFiles.length === 0; spins += 1)
-        await new Promise(resolve => setTimeout(resolve, 100));
-      expect(JSON.stringify(iconFiles.at(-1))).toContain(ORIGIN);
-    });
-
-    it('withholds it once a password has been typed: no icon and no reason in the status, no remembered one, nothing new in the file', async () => {
-      const { field } = await opened(PASSWORD, 'main', true);
-      await field.fill(VALUE);
-      const written = iconFiles.length;
-      for (let spins = 0; spins < 12; spins += 1) {
-        const page = (await client.location(pageId)).pages.find(item => item.id === pageId);
-        expect(page?.favicon).toBeUndefined();
-        expect(page?.faviconWhy).toBeUndefined();
-        await new Promise(resolve => setTimeout(resolve, 250));
-      }
-      expect(iconFiles.length).toBe(written);
-      expect(JSON.stringify(iconFiles)).not.toContain(VALUE);
-    });
   });
 });
