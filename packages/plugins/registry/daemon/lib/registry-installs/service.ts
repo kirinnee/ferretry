@@ -103,6 +103,8 @@ import {
   withPref,
 } from './prefs.ts';
 import { RegistryPreviews, type HeldPreview } from './previews.ts';
+import { carriesCode, withWithdrawn } from '../pulls/service.ts';
+import { EMPTY_REGISTRY_PULLS, type RegistryPullsStore } from '../pulls/state.ts';
 import { RegistryOpenedLinks } from './opened-links.ts';
 import type { RegistryLinkOpenRequest, RegistryLinkOpened, RegistryLinkInstallPreviewRequest } from '../boundary.ts';
 import { provenanceVersion } from '../../../contract/wire/provenance-words.ts';
@@ -128,6 +130,8 @@ export interface RegistryInstallServiceDeps {
   /** Stay and skip: what the person chose about future versions. Apart from the store, which stays at version 1. */
   readonly prefs: RegistryInstallPrefsStore;
   readonly parts?: RegistryPartInstalls;
+  /** Withdrawn items and blocked publishers. Without it nothing is withdrawn or blocked. */
+  readonly pulls?: RegistryPullsStore;
   readonly publicReader?: RegistryPublicReader;
   /** Registered targets, independent of Skills and MCP being enabled. */
   packageTargets?(): Promise<{
@@ -260,8 +264,16 @@ export class RegistryInstallService {
   async list(): Promise<RegistryInstallList> {
     const state = await this.deps.store.read();
     const { prefs, damaged } = await this.#readPrefsForList();
+    // A damaged pulls file hides nothing: the list is complete, and shows no withdrawals until it is restored.
+    const pulls = await this.deps.pulls?.read().catch(() => EMPTY_REGISTRY_PULLS);
     return {
-      installs: await Promise.all(state.installs.map(record => this.#view(record, prefs.installs[record.installId]))),
+      installs: await Promise.all(
+        state.installs.map(async record =>
+          pulls === undefined
+            ? await this.#view(record, prefs.installs[record.installId])
+            : withWithdrawn(await this.#view(record, prefs.installs[record.installId]), pulls),
+        ),
+      ),
       ...(damaged === undefined ? {} : { note: damaged }),
     };
   }
@@ -353,6 +365,12 @@ export class RegistryInstallService {
     // 1. The signature: the manifest was signed by the machine it names.
     const manifest = await verifySignedRegistryManifest(this.deps.crypto, request.signedManifest);
     if (!manifest.ok) return refuse('registry_signature_invalid', manifest.reason);
+    // 1b. A withdrawn item cannot be installed again, whatever version is asked for.
+    if (manifest.value.withdrawn.some(entry => entry.itemId === item.itemId))
+      return refuse(
+        'registry_item_withdrawn',
+        `${item.name} was withdrawn by the publisher, so it cannot be installed again.`,
+      );
     // 2. The item is exactly the version, kind, name and bytes the manifest lists, or one the signed list offers.
     const digest = await this.#verifiedDigest(request, manifest.value);
     const provenance: RegistryProvenance = {
@@ -452,6 +470,7 @@ export class RegistryInstallService {
     const allowOlder = request.allowOlder === true;
     // 3–5. The publisher pin, the revision, the version.
     const judged = judgeProvenance(state, provenance, revision, target, allowOlder);
+    await this.#refuseBlocked(item, provenance);
     // 6. The bundle's own rules for this kind and this target.
     await this.#bundleRules(item, target, publicDoor !== undefined);
     // 7. The target is one this machine knows.
@@ -734,6 +753,17 @@ export class RegistryInstallService {
       offered.refusal === 'signature_invalid' ? 'registry_signature_invalid' : 'registry_item_mismatch',
       offered.reason,
     );
+  }
+
+  /** A publisher the person blocked brings no new code plugin. A damaged pulls file refuses rather than guesses. */
+  async #refuseBlocked(item: RegistryReviewItem, provenance: RegistryProvenance): Promise<void> {
+    if (provenance.source === 'public' || this.deps.pulls === undefined || !carriesCode(item)) return;
+    const blocked = (await this.deps.pulls.read()).blocked[provenance.publisher];
+    if (blocked !== undefined)
+      refuse(
+        'registry_publisher_blocked',
+        `You blocked plugins from ${blocked.name}, so ${item.name} was not installed. Unblock them in Settings › Registries to install it.`,
+      );
   }
 
   /** The recorded path every file of a skill at this destination starts with. */
