@@ -449,7 +449,7 @@ const HELD_BY_LIMITED = [
   {
     seq: 1,
     at: '2026-10-30T10:00:00.000Z',
-    laneId: 'todo',
+    laneId: 'new',
     type: 'created',
     actor: { kind: 'owner', via: 'limited-device' },
   },
