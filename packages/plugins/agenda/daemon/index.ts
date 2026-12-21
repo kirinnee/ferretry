@@ -1,4 +1,11 @@
-import { ASK_REFERENCE_SIGIL, AskIdSchema, buzzBody, buzzTitle } from '@ferretry/core-asks/contract/v2';
+import {
+  ASK_REFERENCE_SIGIL,
+  AskIdSchema,
+  askBuzzPath,
+  buzzBody,
+  buzzTitle,
+  requestBuzzWords,
+} from '@ferretry/core-asks/contract/v2';
 import type { ConfigFileDef, FerretId } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
@@ -236,13 +243,21 @@ export default implementDaemon(manifest, {
         await buzzes.buzz(
           key,
           kind,
-          {
-            tag: `agenda-${key}`.slice(0, 200),
-            title: buzzTitle(message.title),
-            body: buzzBody(message.body),
-            url: '/agenda',
-          },
-          {},
+          message.request === undefined
+            ? {
+                tag: `agenda-${key}`.slice(0, 200),
+                title: buzzTitle(message.title),
+                body: buzzBody(message.body),
+                url: '/agenda',
+              }
+            : {
+                ...requestBuzzWords({
+                  tag: `agenda-${key}`.slice(0, 200),
+                  url: askBuzzPath('', AskIdSchema.parse(message.request)),
+                }),
+                eventKey: key,
+              },
+          message.request === undefined ? {} : { ask: message.request },
         ),
     };
 

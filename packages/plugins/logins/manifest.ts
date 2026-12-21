@@ -7,6 +7,7 @@ import { VaultPort } from '@ferretry/core-vault/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
 import { FeedPort } from '@ferretry/plugin-feed/contract';
 import { ToolsPort } from '@ferretry/plugin-tools/contract';
+import { AgendaPort } from '@ferretry/plugin-agenda/contract';
 import { PRESET_ENV_NAMES } from './contract/preset-env-names.ts';
 import {
   ENDPOINTS_CONFIG,
@@ -55,7 +56,14 @@ export default definePlugin({
   // `feed`: the signed model feed's ids, read for a login's picker; a build without Feed behaves as before.
   // `tools`: the refresher's second group lists the installed tools and runs each one's time-left command through the Registry's
   // shared runner (W1-20 part B); a build without Tools has no tool to renew.
-  uses: { browsers: BrowsersPort, ferrets: FerretsPort, asks: AsksPortV2, feed: FeedPort, tools: ToolsPort },
+  uses: {
+    browsers: BrowsersPort,
+    ferrets: FerretsPort,
+    asks: AsksPortV2,
+    feed: FeedPort,
+    tools: ToolsPort,
+    agenda: AgendaPort,
+  },
   provides: { logins: LoginsPort, loginChanges: LoginChangesPort, loginEnvImport: LoginEnvImportPort },
 
   actions: { ...actions },

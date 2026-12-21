@@ -498,6 +498,7 @@ describe('AskAhead: trouble never stops a pass', () => {
     should(f.raised).eql([]);
     const g = new AskAhead({
       daemonId: 'machine',
+      push: async () => undefined,
       asks: () => undefined,
       agent: async () => {
         throw new Error('no');
@@ -517,6 +518,7 @@ describe('AskAhead: trouble never stops a pass', () => {
     const raised: Raised[] = [];
     const g = new AskAhead({
       daemonId: 'machine',
+      push: async () => undefined,
       asks: () => ({
         pending: async () => [],
         raiseRequest: async input => {

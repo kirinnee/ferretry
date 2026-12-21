@@ -102,6 +102,8 @@ export interface AskAheadFlows {
 
 export interface AskAheadPorts {
   readonly daemonId: string;
+  /** The real notification path; called only after Asks permits this Request's reminder. */
+  readonly push: (ref: AskRef) => Promise<unknown>;
   readonly asks: () => AskAheadAsks | undefined;
   /** Agent logins that need a person, with their expiry. */
   readonly agent: () => Promise<readonly ExpiringLogin[]>;
@@ -170,9 +172,14 @@ export class AskAhead implements RenewalGroup {
     if (open === undefined || plan.buzz.length === 0) return;
     // Marked first: a push that is held back is written on the Log by Asks, and is not asked for again every minute.
     for (const item of plan.buzz) this.#buzzed.add(buzzKey(item));
-    await asks.requestPush(open.ref).catch(() => {
-      this.#warnOnce('push', 'the Request’s push could not be asked for');
-    });
+    await asks
+      .requestPush(open.ref)
+      .then(async verdict => {
+        if (verdict.push) await this.ports.push(open.ref);
+      })
+      .catch(() => {
+        this.#warnOnce('push', 'the Request’s push could not be asked for');
+      });
   }
 
   async #agentItems(): Promise<readonly AskItem[]> {
