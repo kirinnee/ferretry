@@ -14,7 +14,7 @@ export interface FerretWait {
 export interface WaitNotice {
   readonly key: string;
   readonly step: 'nudge' | 'lead' | 'cycle';
-  readonly to: string;
+  readonly to: string | undefined;
   readonly message: string;
 }
 
@@ -97,7 +97,7 @@ export function waitNotices(
         message: `Warden wait list: ${words(wait)} (15 minutes). Please look at the wait.`,
       });
     const lead = leads(wait.to, fleet)[0];
-    if (age >= 45 * 60_000 && lead !== undefined)
+    if (age >= 45 * 60_000)
       notices.push({
         key: wait.key,
         step: 'lead',
@@ -110,7 +110,6 @@ export function waitNotices(
     const ancestors = members.map(id => leads(id, fleet));
     const shared = ancestors[0]!.find(id => ancestors.every(chain => chain.includes(id)));
     const to = shared ?? ancestors.flatMap(chain => chain.slice(-1))[0];
-    if (to === undefined) continue;
     notices.push({
       key: JSON.stringify(['cycle', loop.map(wait => wait.key).sort()]),
       step: 'cycle',

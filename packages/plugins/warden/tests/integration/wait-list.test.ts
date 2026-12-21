@@ -172,7 +172,8 @@ function subsystemWorld() {
     stop: () => stop(),
     tick: async () => {
       await k.clock.advance(30_000);
-      for (let count = 0; count < 12; count++) await new Promise(resolve => setTimeout(resolve, 2));
+      // Every collaborator is in memory: one event-loop turn drains the tick's promise chains.
+      await new Promise<void>(resolve => setImmediate(resolve));
     },
     sent: async (id: string) => (await conversation.sends(ferretId(id))).sends,
   };
@@ -327,6 +328,7 @@ describe('wait list in the armed Warden', () => {
         },
         token: () => 'durable-token',
         nowMs: () => Date.parse(START),
+        unled: () => {},
         send: async (id, message, sendId) => {
           const receipt = await w.conversation.send(
             ferretId(id),

@@ -15,6 +15,7 @@ export interface WaitListPorts {
   held(id: string): Promise<string | undefined>;
   mask(message: string): Promise<string>;
   send(to: string, message: string, sendId: string): Promise<boolean>;
+  unled(message: string): void;
   readonly memory: { read(): Promise<unknown>; write(value: WaitMemory): Promise<void> };
   token(): string;
   nowMs(): number;
@@ -53,6 +54,15 @@ export class WardenWaitList {
       const entry = current[notice.key] ?? [this.ports.token()];
       const done = `done:${notice.step}`;
       if (entry.includes(done)) continue;
+      if (notice.to === undefined) {
+        const logged = `unled:${notice.step}`;
+        if (entry.includes(logged)) continue;
+        const message = await this.ports.mask(notice.message);
+        current = { ...current, [notice.key]: [...entry, logged] };
+        await this.ports.memory.write(current);
+        this.ports.unled(message);
+        continue;
+      }
       const pending = `${notice.step}:${notice.to}`;
       // A pending send is pinned to its original recipient: a lineage change cannot duplicate it elsewhere.
       if (entry.some(word => word.startsWith(`${notice.step}:`) && word !== pending)) continue;

@@ -43,6 +43,7 @@ export default {
           { sessionId: lead, lead, message, sendId, anomalyKind: 'wait_list' },
         ),
       memory: new StateWaitList(kernel.state),
+      unled: message => journal.record('warden.wait_list_unled', { message }),
       token: randomUUID,
       nowMs,
     });

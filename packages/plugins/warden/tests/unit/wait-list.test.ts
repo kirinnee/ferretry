@@ -54,7 +54,11 @@ describe('wait deadlines and loop routing', () => {
       [a, b, { ...top, config: { ...top.config, mode: 'interactive' as const } }],
       [a, b, { ...top, hasLiveMonitor: false }],
     ])
-      expect(waitNotices([edge()], fleet, NOW).map(notice => notice.step)).toEqual(['nudge']);
+      expect(
+        waitNotices([edge()], fleet, NOW)
+          .filter(notice => notice.to !== undefined)
+          .map(notice => notice.step),
+      ).toEqual(['nudge']);
   });
   it('reports a two-ferret loop within one sweep, to the shared lead, without a deadline', () => {
     const waits = [edge(), edge('b', 'a')];
@@ -81,7 +85,7 @@ describe('wait deadlines and loop routing', () => {
       ferret('highest'),
     ];
     expect(waitNotices(waits, apart, 0)[0]!.to).toBe('highest');
-    expect(waitNotices(waits, [ferret('a'), ferret('b')], 0)).toEqual([]);
+    expect(waitNotices(waits, [ferret('a'), ferret('b')], 0)[0]?.to).toBeUndefined();
   });
   it('walks past a stopped lead and bounds cyclic lineages', () => {
     const fleet = [a, b, { ...ferret('top', 'grand'), state: { status: 'stopped' as const } }, ferret('grand')];
@@ -95,6 +99,7 @@ function world() {
   let current: WaitListSnapshot | undefined = snapshot();
   let number = 0;
   const sent: { to: string; message: string; id: string }[] = [];
+  const unled: string[] = [];
   const ports: WaitListPorts = {
     read: async () => current,
     allowed: async () => true,
@@ -112,10 +117,14 @@ function world() {
     },
     token: () => `token-${++number}`,
     nowMs: () => NOW,
+    unled: message => {
+      unled.push(message);
+    },
   };
   return {
     ports,
     sent,
+    unled,
     memory: () => memory,
     set: (value: WaitListSnapshot | undefined) => {
       current = value;
@@ -245,6 +254,19 @@ describe('durable wait episodes', () => {
     await w.look();
     expect(w.sent).toHaveLength(1);
     expect(w.sent[0]!.id).toEndWith('-cycle');
+  });
+  it('logs a missing lead once, with masked words and no owner fallback, and can deliver when a lead appears', async () => {
+    const w = world();
+    w.ports.mask = async message => `masked: ${message}`;
+    w.set({ ...snapshot(), fleet: [a, b] });
+    await w.look();
+    await w.look();
+    expect(w.unled).toHaveLength(1);
+    expect(w.unled[0]).toStartWith('masked: ');
+    expect(w.sent.map(send => send.to)).toEqual(['b']);
+    w.set(snapshot());
+    await w.look();
+    expect(w.sent.map(send => send.to)).toEqual(['b', 'top']);
   });
   it('serializes overlapping sweeps and releases the guard after a failed read', async () => {
     const w = world();
