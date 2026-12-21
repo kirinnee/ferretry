@@ -473,10 +473,13 @@ no secret (the variable must match `^FY_MCP_[A-Z0-9_]+_TOKEN$`), serves no other
 exception** to "no route returns a secret value": the Vault gives MCP the value back only through
 the Vault's `MintedValueReader` (`mintedValueOf`), for a secret MCP itself minted ([secrets.md](secrets.md#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token)).
 
-**Codex, for a server with no wrapper — GAP.** (A wrapped server needs none of this: Codex is given the wrapper's
-address, and the wrapper renews.) Codex has no `headersHelper` hook: `bearer_token_env_var` is read once from the
-launch environment. A Codex ferret still gets its token only at launch and **needs a restart after the token's
-lifetime** (or `codex mcp login` in the ferret).
+**Codex and every other harness without a `headersHelper` — closed.** A signed-in server is given to such a harness (Codex, the
+env-variable ones such as Kiro, every ACP one) only as its wrapper's plain address, and the wrapper renews, so nothing is read
+once at launch and no restart is needed after the token's lifetime. A legacy `/sse` server has no wrapper, Codex speaks no SSE and
+a variable cannot be renewed, so it is **left out** of those launches (Claude keeps its `/sse` helper path above). Proved with the
+real `codex` and Ferretry's own ACP harness: `tests/integration/codex-wrapper-e2e.test.ts`, `acp-wrapper-e2e.test.ts`
+(a token that dies mid-session, the next call works) and `tests/unit/launch-harness-matrix.test.ts` (every harness plugin's MCP facts,
+discovered, not listed).
 
 ## One wrapper per server
 
@@ -552,7 +555,8 @@ one** (the host is told again and again to end it; a host that hangs is ended by
 **What this does not cover — declared.**
 
 - **A legacy `/sse` address** has no wrapper yet (the SSE transport names a second endpoint the wrapper would have to
-  rewrite): it keeps the token variable, the header and the helper above, with the GAP they carry.
+  rewrite): Claude keeps the token variable, the header and the helper above, with the GAP they carry; every other harness is
+  given no `/sse` server (see [Codex and every other harness](#a-ferret-that-outlives-its-token)).
 - **A project server** (`.mcp.json` at a project root) keeps the same path for now.
 - **stdio servers** (a program Ferretry starts) are a follow-up: their secrets are still the child's environment.
 - **A daemon restart** starts new wrappers, with new credentials and, unless `port` is set, new ports. A ferret that was
@@ -627,7 +631,7 @@ Paths are under `packages/daemon/tests/` unless they name another package.
 ## What is not built
 
 - **Keeping the access token out of the agent's environment — GAP.** See the threat model.
-- **A Codex ferret's token past its lifetime — GAP.** No `headersHelper` equivalent ([above](#a-ferret-that-outlives-its-token)).
+- **A legacy `/sse` server for a harness other than Claude** is left out, not renewed ([above](#a-ferret-that-outlives-its-token)); a Codex ferret's wrapped server needs no renewal of its own.
 - **A local process taking over a wrapper's remembered port — GAP.** During the one-second restart window a process on the same host that grabs the loopback port the wrapper remembered could read the ferret tool-call bodies and the per-ferret credential sent to it, and answer as the server (the upstream token is never exposed to it). It matters on a multi-user host; a single-user machine has no such process.
 - **A project server's hand-registered client SECRET — GAP.** Claude Code keeps it in its own keychain,
   out of `.mcp.json`, where Ferretry cannot read it; a project server's `oauth.clientId` works as a public

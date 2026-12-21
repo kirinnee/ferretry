@@ -240,9 +240,14 @@ export class McpLaunchParts implements LaunchPartSource {
     const bindsSignIn = isRecordedHarnessKey(spec.harness) || envVariables;
     // A harness that can bind no token (no variable, no header helper) carries a signed-in server only through its wrapper, which
     // holds the token: one it cannot be wrapped (a legacy `/sse` address) is LEFT OUT, never written as an address that answers 401.
+    // A legacy `/sse` address has no wrapper, and only Claude's `headersHelper` renews a token past its lifetime (Codex speaks no SSE
+    // and its `bearer_token_env_var` is read once): every other harness is never given one, with a token variable or without.
+    const sseLeftOut = (url: string): boolean =>
+      isSseAddress(url) && !(isRecordedHarnessKey(spec.harness) && format === 'json');
     const servers = (served ? mcpParts(items, spec.harness, format) : []).filter(part => {
       const item = items.get(part.name);
-      return !(item?.auth === 'oauth' && item.url !== undefined && !bindsSignIn && !acp && !this.wrapped(item.url));
+      if (item?.auth !== 'oauth' || item.url === undefined) return true;
+      return !(sseLeftOut(item.url) || (!bindsSignIn && !acp && !this.wrapped(item.url)));
     });
     const signedIn = new Map<string, { readonly names: McpOAuthSecretNames; readonly url: string }>();
     const named = new Set<SecretName>();
@@ -316,6 +321,7 @@ export class McpLaunchParts implements LaunchPartSource {
     for (const entry of repoServers) {
       const declaration = entry.server.declaration;
       const server = repoSignedIn.get(entry.name);
+      if (server !== undefined && held.has(server.names.access) && sseLeftOut(server.url)) continue;
       if (server !== undefined && held.has(server.names.access) && this.wrapped(server.url)) {
         // Through its wrapper, as a machine server is: the repository's own headers and bearer variable are not written,
         // for the wrapper adds the token and nothing the repository declared crosses to the server.
