@@ -55,10 +55,17 @@ function rig() {
   let live = true;
   let present = true;
   let duringCheck = async () => {};
+  let duringUse = async () => {};
+  let uses = 0;
   let verdict = { kind: 'clear', because: 'automatic' } as Awaited<ReturnType<JustInTimeGrants['need']>>;
   const auth = new RegistryAuthority({
     grants: { need: async () => verdict, lease: () => () => live },
     rules: {
+      used: async () => {
+        await duringUse();
+        uses++;
+        records = records.map(record => ({ ...record, usage: { ...record.usage, count: record.usage.count + 1 } }));
+      },
       fillable: () => records,
       verified: () => verified,
       fillCheck: async () => {
@@ -73,6 +80,10 @@ function rig() {
   });
   return {
     auth,
+    used: () => uses,
+    use: (fn: () => Promise<void>) => {
+      duringUse = fn;
+    },
     acquire: () => auth.acquire('f1', signIn, 'npm', 'registry.npmjs.org'),
     setting: (s: AccountSwitch) => {
       setting = s;
@@ -229,5 +240,62 @@ describe('just-in-time registry lease generations', () => {
     expect(held()).toBe(false);
     setting = 'ask-first';
     expect(held()).toBe(true);
+  });
+});
+
+describe('registry standing-rule usage', () => {
+  test('claims once at spawn, persists usage, and prevents two pending runs from spending a last use', async () => {
+    const w = rig();
+    w.records([{ ...rule(), body: { ...rule().body, uses: 1 } }]);
+    const first = await w.acquire();
+    const second = await w.acquire();
+    if (!('lease' in first) || !('lease' in second)) throw new Error('expected leases');
+    const write = Promise.withResolvers<void>();
+    w.use(async () => await write.promise);
+    expect(first.lease.claim()).toBe(true);
+    expect(first.lease.claim()).toBe(false);
+    expect(second.lease.holds()).toBe(false);
+    expect(second.lease.claim()).toBe(false);
+    write.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(w.used()).toBe(1);
+    expect(second.lease.holds()).toBe(false);
+  });
+  test('several in-flight uses remain counted until their individual writes land', async () => {
+    const w = rig();
+    w.records([{ ...rule(), body: { ...rule().body, uses: 3 } }]);
+    const a = await w.acquire();
+    const b = await w.acquire();
+    if (!('lease' in a) || !('lease' in b)) throw new Error('expected leases');
+    const first = Promise.withResolvers<void>();
+    const second = Promise.withResolvers<void>();
+    let n = 0;
+    w.use(async () => await (n++ === 0 ? first.promise : second.promise));
+    expect(a.lease.claim()).toBe(true);
+    expect(b.lease.claim()).toBe(true);
+    first.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(w.used()).toBe(1);
+    second.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(w.used()).toBe(2);
+  });
+  test('an Ask-first grant claims without using a standing rule and cannot claim twice', async () => {
+    const w = rig();
+    w.setting('ask-first');
+    w.verdict({ kind: 'clear', because: 'granted' });
+    const answer = await w.acquire();
+    if (!('lease' in answer)) throw new Error('expected grant');
+    expect(answer.lease.claim()).toBe(true);
+    expect(answer.lease.claim()).toBe(false);
+    expect(w.used()).toBe(0);
   });
 });

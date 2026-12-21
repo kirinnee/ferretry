@@ -63,7 +63,11 @@ function world(overrides: Partial<RegistryRunDeps> = {}) {
     accounts: { listing: async () => LISTING },
     choice: { of: async () => ({ defaults: {} }) },
     switchOf: () => 'auto',
-    authority: { acquire: async () => ({ lease: { check: async () => authorized, holds: () => authorized } }) },
+    authority: {
+      acquire: async () => ({
+        lease: { check: async () => authorized, holds: () => authorized, claim: () => authorized },
+      }),
+    },
     token: async () => {
       reads += 1;
       return TOKEN;

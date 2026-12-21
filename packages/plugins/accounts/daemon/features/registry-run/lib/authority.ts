@@ -15,10 +15,12 @@ import { scopeCovers } from '../../../lib/sign-in-grants/matcher.ts';
 export interface RegistryLease {
   check(): Promise<boolean>;
   holds(): boolean;
+  /** Spend one use at the final synchronous spawn gate. A lease can be claimed only once. */
+  claim(): boolean;
 }
 export interface RegistryAuthorityDeps {
   readonly grants: Pick<JustInTimeGrants, 'need' | 'lease'>;
-  readonly rules: Pick<SignInRuleService, 'fillable' | 'verified' | 'fillCheck'>;
+  readonly rules: Pick<SignInRuleService, 'fillable' | 'verified' | 'fillCheck' | 'used'>;
   readonly switchOf: (account: SignInSummary['account']) => AccountSwitch;
   readonly projectOf: (ferret: string) => Promise<string | undefined>;
   readonly listing: () => Promise<Pick<AccountList, 'accounts' | 'signIns'>>;
@@ -27,6 +29,7 @@ export interface RegistryAuthorityDeps {
 
 /** A switch is never authority for all projects: bind the actual rule, revision, host and stamped project at use. */
 export class RegistryAuthority {
+  readonly #pending = new Map<string, number>();
   constructor(private readonly deps: RegistryAuthorityDeps) {}
 
   async acquire(
@@ -56,6 +59,8 @@ export class RegistryAuthority {
         record.body.pins.placeKeys.includes(registry) &&
         scopeCovers(record.body.scope, ferret, project) &&
         effective.status === 'active' &&
+        (effective.remaining ?? Number.POSITIVE_INFINITY) >
+          (this.#pending.get(`${record.body.id}:${record.body.revision}`) ?? 0) &&
         effective.fields.includes('password') &&
         this.deps.rules.verified(record.body.id, record.body.revision)
       );
@@ -75,6 +80,7 @@ export class RegistryAuthority {
       };
     if (verdict.kind !== 'clear') return { status: 'refused', why: verdict.message };
     let present = false;
+    let claimed = false;
     const holds = (): boolean =>
       live() &&
       present &&
@@ -87,6 +93,23 @@ export class RegistryAuthority {
           ));
     const lease: RegistryLease = {
       holds,
+      claim: () => {
+        if (claimed || !holds()) return false;
+        claimed = true;
+        if (rule !== undefined) {
+          const key = `${rule.body.id}:${rule.body.revision}`;
+          this.#pending.set(key, (this.#pending.get(key) ?? 0) + 1);
+          void this.deps.rules
+            .used(rule.body.id, rule.body.revision, ferret)
+            .catch(() => undefined)
+            .finally(() => {
+              const left = (this.#pending.get(key) ?? 1) - 1;
+              if (left === 0) this.#pending.delete(key);
+              else this.#pending.set(key, left);
+            });
+        }
+        return true;
+      },
       check: async () => {
         project = await this.deps.projectOf(ferret).catch(() => undefined);
         const listing = await this.deps.listing().catch(() => undefined);

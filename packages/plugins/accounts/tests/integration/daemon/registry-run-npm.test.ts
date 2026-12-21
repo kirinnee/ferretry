@@ -107,11 +107,12 @@ beforeAll(async () => {
     }),
   );
   await writeFile(join(root, 'empty-npmrc'), '');
+  await writeFile(join(root, 'empty-global-npmrc'), '');
   await command([npm, 'pack', '--json'], pkg, {
     PATH: path,
     HOME: join(root, 'home'),
     NPM_CONFIG_USERCONFIG: join(root, 'empty-npmrc'),
-    NPM_CONFIG_GLOBALCONFIG: join(root, 'empty-npmrc'),
+    NPM_CONFIG_GLOBALCONFIG: join(root, 'empty-global-npmrc'),
   });
   archive = join(pkg, 'registry-boundary-fixture-1.0.0.tgz');
   const environments = new ChildEnvironments();
@@ -145,7 +146,7 @@ beforeAll(async () => {
       const timer = setTimeout(fn, ms);
       return () => clearTimeout(timer);
     },
-  } as Clock;
+  } as unknown as Clock;
   const vault = new SecretVault(new MemorySecretDocuments(), new FakeSecretCipher());
   const executor = new SecretUseService(
     vault,
@@ -186,7 +187,7 @@ beforeAll(async () => {
     accounts: { listing: async () => listing },
     choice: { of: async () => ({ defaults: {} }) },
     switchOf: () => 'auto',
-    authority: { acquire: async () => ({ lease: { check: async () => true, holds: () => true } }) },
+    authority: { acquire: async () => ({ lease: { check: async () => true, holds: () => true, claim: () => true } }) },
     token: async () => TOKEN,
     program: async () => ({ path: npm, searchPath: path, verify: async () => true }),
     archive: async absolute => new Uint8Array(await readFile(absolute)),

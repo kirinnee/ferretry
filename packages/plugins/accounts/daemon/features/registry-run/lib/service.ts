@@ -105,7 +105,7 @@ export class RegistryRunService {
         secretVariables: [npmTokenVariable(0)],
         verify: async () =>
           (await authorization.lease.check()) && (await program.verify()) && authorization.lease.holds(),
-        holds: authorization.lease.holds,
+        holds: authorization.lease.claim,
       };
       const outcome = await this.deps.use(
         ferret,
