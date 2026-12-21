@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { buildLeadReport, causeDetail, leadMessage, leadOwnerNotice } from '../../daemon/lib/lead-report.ts';
-import { parseWardenRuntimeState } from '../../daemon/lib/state.ts';
+import { parseWardenRuntimeState, type WardenRuntimeState } from '../../daemon/lib/state.ts';
 import { WardenStateFileSchema } from '../../contract/wire.ts';
 import { inspectToolLoop } from '../../daemon/lib/loop-detector.ts';
-import { failures, LOOP_NOW } from '../support/loop-events.ts';
+import { failures, LOOP_NOW, loopIso } from '../support/loop-events.ts';
 const cause = {
   kind: 'tool_loop',
   episode: 'a'.repeat(64),
@@ -26,18 +26,19 @@ test("unknown old loop fields leave today's remembered rules and other episodes 
   const read = inspectToolLoop(failures(), LOOP_NOW - 60000, LOOP_NOW);
   if (read.kind !== 'loop') throw Error('missing loop');
   const note = { ...read.latest, key: 'a'.repeat(64), generation: 1, turnId: 'turn', told: true };
+  const blessings: WardenRuntimeState['blessings'] = {
+    f: {
+      sessionId: 'f',
+      kinds: ['sus_thinking'],
+      status: 'thinking',
+      blessedAt: loopIso(LOOP_NOW),
+      expiresAt: loopIso(LOOP_NOW),
+      wardenId: 'w1',
+    },
+  };
   const today = {
     launches: { f: 1 },
-    blessings: {
-      f: {
-        sessionId: 'f',
-        kinds: ['sus_thinking'],
-        status: 'thinking',
-        blessedAt: cause.since,
-        expiresAt: cause.since,
-        wardenId: 'w1',
-      },
-    },
+    blessings,
     susSeen: ['f|silent'],
     recoveryRestarts: { f: ['2026-12-20T01:00:00.000Z'] },
     toolLoops: { f: { broken: true, call: 123 } },

@@ -5,7 +5,7 @@ import { inspectToolLoop } from '../../daemon/lib/loop-detector.ts';
 import type { WardenRuntimeState } from '../../daemon/lib/state.ts';
 import { DEFAULT_WARDEN_CONFIG } from '../../contract/wire.ts';
 import { failures, LOOP_NOW, loopIso } from '../support/loop-events.ts';
-import { WardenLeadTeller, type LeadToldMemory } from '../../daemon/lib/lead-teller.ts';
+import { WardenLeadTeller, type LeadToldMemory, type LeadOutcome } from '../../daemon/lib/lead-teller.ts';
 import { session } from './sweep-harness.ts';
 function world(n = 1) {
   const w = {
@@ -53,7 +53,7 @@ function world(n = 1) {
       w.reads++;
       return w.unknown ? { kind: 'unknown' } : inspectToolLoop(w.events, LOOP_NOW - 60000, LOOP_NOW, previous as never);
     },
-    lead: async (request: any) => {
+    lead: async (request: any): Promise<LeadOutcome> => {
       w.attempts++;
       if (w.unsent) return 'unsent';
       const key = request.sessionId + request.causeKey;

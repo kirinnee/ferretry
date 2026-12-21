@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { TranscriptEvent } from '@ferretry/plugin-conversation/contract';
+import type { JSONType } from '@ferretry/std';
 import { inspectToolLoop } from '../../daemon/lib/loop-detector.ts';
 import { failures, LOOP_NOW, loopIso } from '../support/loop-events.ts';
 const inspect = (
@@ -118,7 +119,8 @@ test('continuity preserves an original episode through a rolling tail', () => {
 });
 
 test('input whitespace, numbers and object order remain exact evidence', () => {
-  for (const input of [{ command: 'false ' }, { command: 'false', n: 1 }, { n: 1, command: 'false' }]) {
+  const inputs: JSONType[] = [{ command: 'false ' }, { command: 'false', n: 1 }, { n: 1, command: 'false' }];
+  for (const input of inputs) {
     const events = failures();
     const next = failures(1, 'next');
     const call = next[0]! as Extract<TranscriptEvent, { kind: 'tool-call' }>;
