@@ -27,7 +27,7 @@ import type {
 
 /** What the warden needs of the rest of the daemon: ports it was handed, and the optional Usage and Board. */
 export interface WardenHost {
-  readonly tidy?: () => Pick<TidyApi, 'trashMergedWorktree'> | undefined;
+  readonly tidy?: () => Pick<TidyApi, 'trashMergedWorktree' | 'trashReady'> | undefined;
   readonly kernel: KernelPorts;
   readonly ferrets: FerretsApi;
   readonly conversation: ConversationApi;
