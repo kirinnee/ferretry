@@ -1,7 +1,7 @@
 /**
  * The switch and the kept rows over the kernel's REAL state port on a temp disk (never a real home): written in parts,
- * with the head last, read back by a fresh process, a half-written set never read, and no step longer than 10 ms for a
- * hundred thousand rows.
+ * with the head last, read back by a fresh process, and a half-written set never read. How long a hundred thousand
+ * rows hold the thread is a budget, so it is a perf test: ../../perf/state-disk-hold.test.ts.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from 'node:fs/promises';
@@ -10,7 +10,6 @@ import { join } from 'node:path';
 import { state } from '@ferretry/kernel/host';
 import type { StatePort } from '@ferretry/kernel/contract';
 import {
-  MCP_REGISTRY_PART_ROWS,
   McpRegistryCacheHeadFile,
   McpRegistryCachePartFile,
   McpRegistrySwitch,
@@ -146,54 +145,4 @@ describe('the kept rows over the real state port', () => {
     expect(await cacheStore(w.port(), yielded).load()).toBeUndefined();
     expect(await readdir(join(w.dir, 'cache')).catch(() => [])).toEqual([]);
   });
-
-  test('the daemon’s thread is never held over 10 ms by a hundred thousand rows, to write or to read', async () => {
-    const w = await world();
-
-    // How long the event loop was kept from answering anything else, sampled every millisecond. The runtime's own
-    // garbage collection of a hundred thousand rows held in memory shows here too, and no step of this code causes it: so
-    // the bar is on the ninety-ninth percentile, and the longest is printed. A percentile needs enough samples: a slow
-    // machine takes fewer per save, and under about a hundred the "99th percentile" is simply the longest pause. So the
-    // gaps of five rounds (each a fresh store, so every part is written) are pooled, and the count is checked.
-    const lag = async <T>(run: () => Promise<T>, gaps: number[]): Promise<T> => {
-      let last = performance.now();
-      const timer = setInterval(() => {
-        const now = performance.now();
-        gaps.push(now - last - 1);
-        last = now;
-      }, 1);
-      last = performance.now();
-      try {
-        return await run();
-      } finally {
-        clearInterval(timer);
-      }
-    };
-    const summary = (gaps: readonly number[]): { p99: number; slowest: number; count: number } => {
-      const sorted = [...gaps].sort((a, b) => a - b);
-      return { p99: sorted[Math.floor(sorted.length * 0.99)] ?? 0, slowest: sorted.at(-1) ?? 0, count: sorted.length };
-    };
-
-    const writing: number[] = [];
-    const reading: number[] = [];
-    let size = 0;
-    for (let round = 0; round < 5; round += 1) {
-      const store = storeOf(rowsOf(100_000));
-      await lag(async () => await cacheStore(w.port(), yielded).save(store, meta, live), writing);
-      const read = await lag(async () => await cacheStore(w.port(), yielded).load(), reading);
-      size = read?.store.size ?? 0;
-    }
-    const wrote = summary(writing);
-    const read = summary(reading);
-
-    expect(size).toBe(100_000);
-    console.info(
-      `registry-mcp 100,000 rows in ${String(Math.ceil(100_000 / MCP_REGISTRY_PART_ROWS))} parts, 5 rounds: thread held writing (${String(wrote.count)} samples): 99% of the time under ${wrote.p99.toFixed(1)} ms, longest ${wrote.slowest.toFixed(1)} ms; reading (${String(read.count)}): under ${read.p99.toFixed(1)} ms, longest ${read.slowest.toFixed(1)} ms`,
-    );
-    // Enough samples that the 99th percentile is not simply the longest pause.
-    expect(Math.min(wrote.count, read.count)).toBeGreaterThanOrEqual(200);
-    expect(wrote.p99).toBeLessThan(10);
-    expect(read.p99).toBeLessThan(10);
-    expect(wrote.slowest).toBeLessThan(100);
-  }, 120_000);
 });
