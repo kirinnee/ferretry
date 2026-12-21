@@ -2786,10 +2786,12 @@ async function start(world: World): Promise<TestHost> {
               home: () => options.ownerHome ?? '/home/owner',
               bindProgram:
                 options.bindProgram ??
-                (async (path: string) =>
+                (async (path: string, bindingOptions?: Parameters<PathsPort['bindProgram']>[1]) =>
                   await bindProgram(
                     nodeFs(() => 'x'),
                     path,
+                    undefined,
+                    bindingOptions,
                   )),
               // The real lookup (`host/which.ts`) over the test world: an executable is one the test named in
               // `options.executables`, and `PATH` is `options.searchPath`.

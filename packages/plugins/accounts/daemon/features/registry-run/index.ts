@@ -1,5 +1,5 @@
 import { readArchive } from './adapters/archive.ts';
-import type { FerretId } from '@ferretry/kernel/contract';
+import type { FerretId, PathsPort } from '@ferretry/kernel/contract';
 import type { AccountList } from '../../../contract/routes/index.ts';
 import type { AccountsContext, AccountsCore } from '../../accounts.ts';
 import { stampedProjectOfFerret } from '../../adapters/pending-reads.ts';
@@ -25,7 +25,8 @@ export function buildRegistryRun(
     daemonPath: () => kernel.hostFacts.launchGuard().searchPath,
     which: (name: string, options: { readonly directories: readonly string[] }) => kernel.paths.which(name, options),
     stateHomeHolding: (path: string) => kernel.paths.stateHomeHolding(path),
-    bindProgram: (path: string) => kernel.paths.bindProgram(path),
+    bindProgram: (path: string, options?: Parameters<PathsPort['bindProgram']>[1]) =>
+      kernel.paths.bindProgram(path, options),
   };
   const service = new RegistryRunService({
     accounts: { listing: list },
