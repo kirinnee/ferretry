@@ -23,7 +23,9 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
 });
 
-async function fixture(behavior: 'healthy' | 'version-only' | 'wrong' | 'no-record' | 'ignore-term' | 'slow-stop') {
+async function fixture(
+  behavior: 'healthy' | 'version-only' | 'wrong' | 'no-record' | 'ignore-term' | 'slow-stop' | 'signal-exit',
+) {
   const root = await mkdtemp(join(tmpdir(), 'fy-probe-test-'));
   roots.push(root);
   const home = join(root, 'owner');
@@ -31,6 +33,9 @@ async function fixture(behavior: 'healthy' | 'version-only' | 'wrong' | 'no-reco
   await writeFile(join(home, 'sentinel'), 'owner files');
   const seen = join(root, 'seen.json');
   const path = join(root, 'fyd');
+  const portProbe = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response() });
+  const ownerPort = portProbe.port;
+  await portProbe.stop(true);
   await writeFile(
     path,
     `#!${process.execPath}
@@ -45,7 +50,7 @@ const home = process.env.FY_HOME;
 await mkdir(join(home, 'run'), { recursive: true });
 const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => Response.json({ protocol: 1, version: ${JSON.stringify(behavior === 'wrong' ? '1.2.3' : '1.3.0')}, pid: process.pid }) });
 if (${JSON.stringify(behavior)} !== 'no-record') await writeFile(join(home, 'run/daemon.json'), JSON.stringify({ format: 1, socket: join(home, 'run/fyd.sock'), host: '127.0.0.1', port: server.port, pid: process.pid, version: '1.3.0' }));
-void stopOnSignal(async () => {
+if (${JSON.stringify(behavior)} !== 'signal-exit') void stopOnSignal(async () => {
   if (['ignore-term', 'slow-stop'].includes(${JSON.stringify(behavior)})) await new Promise(() => {});
 }, {
   once: (signal, fn) => void process.once(signal, fn),
@@ -61,7 +66,7 @@ void stopOnSignal(async () => {
       environment: {
         FY_HOME: home,
         FY_URL: 'http://owner.invalid',
-        FY_PORT: '0',
+        FY_PORT: String(ownerPort),
         FY_SESSION_TOKEN: 'must-not-inherit',
         PATH: process.env.PATH ?? '',
       },
@@ -79,11 +84,11 @@ void stopOnSignal(async () => {
   return { root, home, seen, path, lifecycle: machine.deps.lifecycle };
 }
 
-for (const behavior of ['healthy', 'ignore-term', 'version-only', 'wrong', 'no-record'] as const) {
+for (const behavior of ['healthy', 'ignore-term', 'version-only', 'wrong', 'no-record', 'signal-exit'] as const) {
   test(`a stopped installation's real probe: ${behavior}`, async () => {
     const h = await fixture(behavior);
     const probe = h.lifecycle.verifyIsolated(h.path, '1.3.0', 1_000);
-    if (behavior === 'healthy' || behavior === 'ignore-term') await probe;
+    if (behavior === 'healthy' || behavior === 'ignore-term' || behavior === 'signal-exit') await probe;
     else await expect(probe).rejects.toThrow('isolated daemon did not serve 1.3.0');
     const seen = JSON.parse(await readFile(h.seen, 'utf8'));
     expect(seen.env.FY_HOME).not.toBe(h.home);
@@ -95,9 +100,9 @@ for (const behavior of ['healthy', 'ignore-term', 'version-only', 'wrong', 'no-r
     expect(seen.ppid).toBe(process.pid);
     expect(seen.env.FY_EXIT_WITH_PARENT).toBe(String(process.pid));
     expect(seen.env.FY_URL).toBeUndefined();
-    expect(seen.env.FY_PORT).toBeUndefined();
+    expect(seen.env.FY_PORT).toBe('0');
     expect(seen.env.FY_SESSION_TOKEN).toBeUndefined();
-    expect(seen.argv.slice(-4)).toEqual(['--host', '127.0.0.1', '--port', '0']);
+    expect(seen.argv.slice(-2)).toEqual(['--host', '127.0.0.1']);
     expect(await Bun.file(join(h.home, 'sentinel')).text()).toBe('owner files');
     expect(await Bun.file(join(h.home, 'run/daemon.json')).exists()).toBe(false);
     await expect(stat(seen.env.HOME)).rejects.toMatchObject({ code: 'ENOENT' });
