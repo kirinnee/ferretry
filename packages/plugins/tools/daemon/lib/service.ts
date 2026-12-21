@@ -29,12 +29,13 @@ import {
   type KnownProject,
   type PackageFiles,
   type ProjectDirectory,
+  type ProjectOfFolder,
   ToolsRefused,
 } from './ports.ts';
 import { installApproval } from './need-install.ts';
 import { KeyedLock } from './keyed-lock.ts';
 import type { AddOptions, Moved, ToolMoves, ToolsChange } from './project-change.ts';
-import { knownProjects, projectOfFolder, resolveProject } from './projects.ts';
+import { knownProjects, resolveProject } from './projects.ts';
 import { type ToolWrapper, wrappersFor } from './shims.ts';
 
 const held = (sentence: string): ToolHeldAnswer => ({ held: true, sentence });
@@ -43,6 +44,8 @@ export interface ToolsServiceDeps {
   readonly packages: PackageFiles;
   readonly installs: InstallFiles;
   readonly projects: ProjectDirectory;
+  /** The project a work folder is in (Projects' one resolver). */
+  readonly projectOf: ProjectOfFolder;
   readonly now: () => Instant;
   /** Update and undo inside a {@link ToolsService.change}. */
   readonly moves?: ToolMoves;
@@ -135,7 +138,7 @@ export class ToolsService {
 
   /** The tools a ferret working in `folder` starts with: those its project has at least one install of. */
   async toolsForFolder(folder: string): Promise<readonly string[]> {
-    const project = await projectOfFolder(this.deps.projects, folder);
+    const project = await this.deps.projectOf(folder);
     if (project === undefined) return [];
     const file = this.deps.installs.all().get(project.id);
     return file === undefined
@@ -150,7 +153,7 @@ export class ToolsService {
   async wrappersForFolder(
     folder: string,
   ): Promise<{ readonly project: string; readonly wrappers: readonly ToolWrapper[] } | undefined> {
-    const project = await projectOfFolder(this.deps.projects, folder);
+    const project = await this.deps.projectOf(folder);
     if (project === undefined) return undefined;
     const found: ToolPackage[] = [];
     for (const tool of await this.toolsForFolder(folder)) {
@@ -164,7 +167,7 @@ export class ToolsService {
   }
 
   async skillTree(tool: string, folder: string) {
-    const project = await projectOfFolder(this.deps.projects, folder);
+    const project = await this.deps.projectOf(folder);
     if (project === undefined) return undefined;
     const entry = this.deps.installs.all().get(project.id)?.tools[tool];
     return entry === undefined ? undefined : await this.deps.packages.tree(tool, entry.packageRevision);

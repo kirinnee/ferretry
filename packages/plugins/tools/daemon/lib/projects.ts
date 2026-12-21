@@ -1,4 +1,3 @@
-import { projectOwningFolder } from '@ferretry/plugin-projects/contract';
 import { ToolsRefused, type KnownProject, type ProjectDirectory } from './ports.ts';
 
 const listed = async (directory: ProjectDirectory): Promise<readonly KnownProject[]> => {
@@ -27,15 +26,6 @@ export async function resolveProject(directory: ProjectDirectory, reference: str
 
 const names = (projects: readonly KnownProject[]): string =>
   projects.length === 0 ? '(none registered)' : projects.map(project => project.name).join(', ');
-
-/**
- * The project a work folder belongs to, by the one resolver Projects publishes: the project that holds it (its folder, a repository
- * from elsewhere, or its worktree folder; the deepest wins). Tools reads no Git, so a work tree standing outside every project
- * folder is not matched here.
- */
-export async function projectOfFolder(directory: ProjectDirectory, folder: string): Promise<KnownProject | undefined> {
-  return projectOwningFolder((await directory()) ?? [], folder, undefined);
-}
 
 /** The registered projects, for a caller that needs to name the ones a file belongs to. */
 export const knownProjects = async (directory: ProjectDirectory): Promise<readonly KnownProject[]> =>

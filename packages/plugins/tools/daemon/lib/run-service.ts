@@ -7,11 +7,12 @@ import {
   type ToolRunRequest,
   type ToolPackage,
 } from '../../contract/index.ts';
-import type { InstallFiles, PackageFiles, ProjectDirectory } from './ports.ts';
-import { projectOfFolder } from './projects.ts';
+import type { InstallFiles, PackageFiles, ProjectDirectory, ProjectOfFolder } from './ports.ts';
 
 export interface ToolRunServiceDeps {
   readonly projects: ProjectDirectory;
+  /** The project a work folder is in (Projects' one resolver). */
+  readonly projectOf: ProjectOfFolder;
   readonly packages: Pick<PackageFiles, 'read'>;
   readonly installs?: Pick<InstallFiles, 'all'>;
   /** A ferret's own work folder; `undefined` when it cannot be placed. */
@@ -70,7 +71,7 @@ export class ToolRunService {
       fenced = this.deps.fence(caller.ferret, folder, cwd);
       if (fenced === undefined) return { refused: 'this folder cannot be used to run a tool in' };
     }
-    const project = await projectOfFolder(this.deps.projects, folder);
+    const project = await this.deps.projectOf(folder);
     if (project === undefined)
       return { refused: 'this folder is in no registered project, and tools are installed per project' };
     const entry = this.deps.installs?.all().get(project.id)?.tools[request.tool];

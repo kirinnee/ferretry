@@ -18,7 +18,7 @@ import { runToolCommand, type ToolRunDeps } from '../../daemon/lib/run-command.t
 import { ToolRunService, type ToolRunServiceDeps } from '../../daemon/lib/run-service.ts';
 import { wrapperInstruction, wrappersFor, wrapperText } from '../../daemon/lib/shims.ts';
 import { toolLaunchSource, toolWrapperParts } from '../../daemon/lib/launch-parts.ts';
-import { addRequest, ID_A, manifest, NOW, world } from './support.ts';
+import { addRequest, ID_A, manifest, NOW, ownerByPath, world } from './support.ts';
 
 /** A fake value built at run time, never written in a file as a literal. */
 const FAKE = `tok-${'x'.repeat(12)}`;
@@ -398,6 +398,7 @@ describe('the run service: which project, which folder', () => {
       ran,
       deps: {
         projects: async () => [{ id: ID_A, name: 'ferretry', path: '/work/ferretry' }],
+        projectOf: ownerByPath([{ id: ID_A, name: 'ferretry', path: '/work/ferretry' }]),
         packages: {
           read: async tool => (tool === 'aws' ? { package: manifest({ bin: 'aws2' }), skillFiles: 1 } : undefined),
         },

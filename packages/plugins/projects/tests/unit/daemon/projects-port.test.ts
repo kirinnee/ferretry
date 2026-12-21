@@ -11,7 +11,7 @@ const BARE = '22222222-2222-4222-8222-222222222222' as ProjectId;
 const settings = { browser: { homeProfile: 'work' } } as unknown as ProjectSettings;
 
 /** Records which registry member the port called, and with what. */
-const harness = () => {
+const harness = (commons = new Map<string, string>(), listed?: readonly unknown[]) => {
   const calls: unknown[][] = [];
   const stub =
     (name: string) =>
@@ -20,7 +20,7 @@ const harness = () => {
       return Promise.resolve(ok(name));
     };
   const registry = {
-    list: stub('list'),
+    list: listed === undefined ? stub('list') : () => Promise.resolve(listed),
     find: stub('find'),
     register: stub('register'),
     remove: stub('remove'),
@@ -32,7 +32,7 @@ const harness = () => {
       return new Map<string, ProjectSettings>([[WORK, settings]]);
     },
   } as unknown as KernelPorts['config'];
-  return { calls, port: projectsPort(registry, config) };
+  return { calls, port: projectsPort(registry, config, async folder => commons.get(folder)) };
 };
 
 describe('projectsPort', () => {
@@ -50,6 +50,26 @@ describe('projectsPort', () => {
       ['remove', WORK],
       ['setAccounts', WORK, ['a', 'b']],
     ]);
+  });
+
+  test('ownerOfFolder answers by the one resolver with the folder’s own Git repository', async () => {
+    const at = '2026-12-19T09:00:00.000Z' as never;
+    const make = (id: string, path: string, extra: object = {}) => ({
+      id,
+      name: path,
+      path,
+      source: 'existing-folder',
+      createdAt: at,
+      ...extra,
+    });
+    const broad = make('44444444-4444-4444-8444-444444444444', '/home/k');
+    const repo = make('66666666-6666-4666-8666-666666666666', '/work/repo', {
+      git: { commonDirectory: '/work/repo/.git' },
+    });
+    const { port } = harness(new Map([['/home/k/scratch/wt', '/work/repo/.git']]), [broad, repo]);
+    expect((await port.ownerOfFolder('/home/k/scratch/wt'))?.id).toBe(repo.id);
+    expect((await port.ownerOfFolder('/home/k/docs'))?.id).toBe(broad.id);
+    expect(await port.ownerOfFolder('/nowhere')).toBeUndefined();
   });
 
   test('settings, mergeConsent and homeProfileOf read the project file through the kernel config', async () => {

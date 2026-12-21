@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ToolsRefused } from '../../daemon/lib/ports.ts';
-import { projectOfFolder, resolveProject } from '../../daemon/lib/projects.ts';
+import { ToolsService } from '../../daemon/lib/service.ts';
+import { resolveProject } from '../../daemon/lib/projects.ts';
 import { toolLaunchSource, toolSkillParts } from '../../daemon/lib/launch-parts.ts';
 import { addRequest, ID_A, ID_B, manifest, NOW, PROJECTS, skill, world } from './support.ts';
 
@@ -523,30 +524,24 @@ describe('the ferret’s project', () => {
     expect(await service.toolsForFolder('/work/liftoff')).toEqual([]);
   });
 
-  test('the deepest project holding a folder wins, and a trailing slash does not matter', async () => {
-    const nested = [
-      { id: ID_A, name: 'a', path: '/w/a/' },
-      { id: ID_B, name: 'b', path: '/w/a/sub' },
-    ];
-    const directory = async () => nested;
-    expect((await projectOfFolder(directory, '/w/a/sub/x'))?.id).toBe(ID_B);
-    expect((await projectOfFolder(directory, '/w/a/other'))?.id).toBe(ID_A);
-    expect(await projectOfFolder(async () => undefined, '/w/a')).toBeUndefined();
-  });
-
-  test('a folder in a repository from elsewhere belongs to the project that holds that repository', async () => {
-    const holding = [
-      {
-        id: ID_A,
-        name: 'a',
-        path: '/w/a',
-        extraRepos: [{ path: '/srv/tool', commonDirectory: '/srv/tool/.git', addedAt: '2026-12-19T00:00:00.000Z' }],
+  test('the project of a folder is the one Projects names for it, even a hand-made work tree under a broader project', async () => {
+    const { installs, packages } = world();
+    const asked: string[] = [];
+    const service = new ToolsService({
+      packages,
+      installs,
+      projects: async () => PROJECTS,
+      // Projects has the folder's Git repository; Tools reads none and takes the answer as given.
+      projectOf: async folder => {
+        asked.push(folder);
+        return folder === '/home/k/scratch/wt' ? PROJECTS[0] : undefined;
       },
-      { id: ID_B, name: 'b', path: '/w/b' },
-    ];
-    const directory = async () => holding as never;
-    expect((await projectOfFolder(directory, '/srv/tool/src'))?.id).toBe(ID_A);
-    expect(await projectOfFolder(directory, '/srv/other')).toBeUndefined();
+      now: () => NOW,
+    });
+    await service.add(addRequest());
+    expect(await service.toolsForFolder('/home/k/scratch/wt')).toEqual(['aws']);
+    expect(await service.toolsForFolder('/work/ferretry')).toEqual([]);
+    expect(asked).toEqual(['/home/k/scratch/wt', '/work/ferretry']);
   });
 
   test('a project is found by id, folder or name, and an ambiguous or unknown name is refused', async () => {

@@ -95,7 +95,17 @@ async function fixture(existingHome?: string) {
           },
         }),
       }),
-      implementDaemon(projects, { build: () => ({ provides: { projects: { list: async () => PROJECTS } as never } }) }),
+      implementDaemon(projects, {
+        build: () => ({
+          provides: {
+            projects: {
+              list: async () => PROJECTS,
+              ownerOfFolder: async (folder: string) =>
+                PROJECTS.find(each => folder === each.path || folder.startsWith(`${each.path}/`)),
+            } as never,
+          },
+        }),
+      }),
       implementDaemon(registry, {
         build: ({ hooks }) => ({
           routes: {

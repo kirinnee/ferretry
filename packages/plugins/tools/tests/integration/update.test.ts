@@ -117,7 +117,15 @@ async function boot(store: StubAsksV2Store, again?: string) {
         }),
       }),
       implementDaemon(projects, {
-        build: () => ({ provides: { projects: { list: async () => [PROJECT, OTHER] } as never } }),
+        build: () => ({
+          provides: {
+            projects: {
+              list: async () => [PROJECT, OTHER],
+              ownerOfFolder: async (folder: string) =>
+                [PROJECT, OTHER].find(each => folder === each.path || folder.startsWith(`${each.path}/`)),
+            } as never,
+          },
+        }),
       }),
       vaultStandIn(new FakeVault(), new Map()),
       ferretsStandIn(PROJECT.path),

@@ -131,10 +131,28 @@ describe('one answer when a project encloses another', () => {
     expect(projectOwningFolder([inner, home], '/srv/x-fix', '/home/k/Workspace/x/.git')).toBe(inner);
   });
 
-  test('a work tree of B’s repository inside A’s folder is A’s: the folder that holds it answers first', () => {
+  test('a work tree of B’s repository inside A’s folder is B’s: the project that holds the repository answers before one that only contains the folder', () => {
     const a = make('99999999-9999-4999-8999-999999999999', '/w/a');
     const b = make('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '/w/b', { git: { commonDirectory: '/w/b/.git' } });
-    expect(projectOwningFolder([a, b], '/w/a/wt', '/w/b/.git')).toBe(a);
-    expect(projectOwningFolder([b, a], '/w/a/wt', '/w/b/.git')).toBe(a);
+    expect(projectOwningFolder([a, b], '/w/a/wt', '/w/b/.git')).toBe(b);
+    expect(projectOwningFolder([b, a], '/w/a/wt', '/w/b/.git')).toBe(b);
+  });
+
+  test('a broad home project that lists B’s repository in its scan does not take B’s hand-made work tree either', () => {
+    const broad = make('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', '/home/k', { repos: [{ path: 'work/b' }] });
+    const b = make('cccccccc-cccc-4ccc-8ccc-cccccccccccc', '/home/k/work/b', {
+      git: { commonDirectory: '/home/k/work/b/.git' },
+    });
+    expect(projectOwningFolder([broad, b], '/home/k/scratch/b-fix', '/home/k/work/b/.git')).toBe(b);
+    expect(projectOwningFolder([b, broad], '/home/k/scratch/b-fix', '/home/k/work/b/.git')).toBe(b);
+  });
+
+  test('a repository from elsewhere is held explicitly too, and a folder in no repository stays with the project that holds it', () => {
+    const a = make('99999999-9999-4999-8999-999999999999', '/w/a');
+    const c = make('dddddddd-dddd-4ddd-8ddd-dddddddddddd', '/w/c', {
+      extraRepos: [{ path: '/elsewhere/c', commonDirectory: '/elsewhere/c/.git', addedAt: AT }],
+    });
+    expect(projectOwningFolder([a, c], '/w/a/wt', '/elsewhere/c/.git')).toBe(c);
+    expect(projectOwningFolder([a, c], '/w/a/docs', null)).toBe(a);
   });
 });

@@ -4,7 +4,8 @@
  * (including a work tree outside the project folder). The private half is never in an environment, an argument or a file.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { connect as netConnect } from 'node:net';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import type { LaunchPart } from '@ferretry/core-ferrets/contract';
 import type { SealedDocumentDef, SealedDocumentHandle } from '@ferretry/core-vault/contract';
@@ -47,6 +48,14 @@ class SpySealed extends FakeSealedDocuments {
     const opened = super.open(own, document);
     if (document === GIT_ACCOUNT_KEYS) this.keys = opened;
     return opened;
+  }
+}
+
+/** The sealed documents a restarted daemon still has: the fake keys them by the state port, which a restart replaces. */
+class StickySealed extends SpySealed {
+  readonly #anchor = {} as StatePort;
+  override open(_own: StatePort, document: SealedDocumentDef): SealedDocumentHandle {
+    return super.open(this.#anchor, document);
   }
 }
 
@@ -138,9 +147,8 @@ interface Project {
   [key: string]: unknown;
 }
 
-async function boot(github: KeyGithub, initial: Project[]) {
+async function boot(github: KeyGithub, initial: Project[], sealed: SpySealed = new SpySealed()) {
   const rec = recorder();
-  const sealed = new SpySealed();
   const gate = new FakeGate();
   const runFolder = tmpRunFolder();
   folders.push(runFolder);
@@ -440,6 +448,33 @@ describe('a launch gets the project’s key', () => {
     }
     expect(await world.held.source?.parts(spec('/elsewhere'))).toEqual([]);
     expect(await world.held.source?.parts(spec('/work-worktrees/other-99999999/x'))).toEqual([]);
+  });
+
+  test('a daemon boot brings the signing-only .sig path back with no launch: a ferret that outlived the restart finds it answering', async () => {
+    const github = new KeyGithub();
+    const world = await boot(github, [app({ accounts: [A] })], new StickySealed());
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    await world.until(each => each.keys.length === 1);
+    const socket = `${world.runFolder.path}/${agentKey(P1, A)}.sig`;
+    // Making the key started no signing socket: nothing but the boot below can have put one there.
+    expect(existsSync(socket)).toBe(false);
+    const restarted = await world.host.restart();
+    for (let round = 0; round < 400 && !existsSync(socket); round += 1) {
+      await restarted.settle();
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    expect(existsSync(socket)).toBe(true);
+    // It answers a protocol frame (an agent that is not there is answered as a refusal, SSH_AGENT_FAILURE = 5).
+    const answer = await new Promise<Uint8Array>((done, fail) => {
+      const link = netConnect(socket);
+      link.on('error', fail);
+      link.on('connect', () => link.write(Uint8Array.from([0, 0, 0, 1, 11])));
+      link.once('data', (data: Buffer) => {
+        link.destroy();
+        done(new Uint8Array(data));
+      });
+    });
+    expect([...answer]).toEqual([0, 0, 0, 1, 5]);
   });
 
   test('the environment is paths and words: no private key, no token, nothing in an argument', async () => {

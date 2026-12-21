@@ -1,10 +1,12 @@
 import type { Instant } from '@ferretry/std';
+import { projectOwningFolder } from '@ferretry/plugin-projects/contract';
 import { type ProjectToolsFile, type SkillFile, type ToolPackage } from '../../contract/index.ts';
 import {
   type InstallFiles,
   type InstallWrite,
   type KnownProject,
   type PackageFiles,
+  type ProjectOfFolder,
   ToolsRefused,
 } from '../../daemon/lib/ports.ts';
 import { ToolsService } from '../../daemon/lib/service.ts';
@@ -179,6 +181,12 @@ class FakeInstalls implements InstallFiles {
   }
 }
 
+/** The project of a folder by the path-only half of the resolver (a fake Projects that reads no Git). */
+export const ownerByPath =
+  (projects: readonly KnownProject[] | 'off'): ProjectOfFolder =>
+  async folder =>
+    projects === 'off' ? undefined : projectOwningFolder(projects, folder, undefined);
+
 export function world(projects: readonly KnownProject[] | 'off' = PROJECTS) {
   const installs = new FakeInstalls();
   const packages = new FakePackages(installs);
@@ -188,6 +196,7 @@ export function world(projects: readonly KnownProject[] | 'off' = PROJECTS) {
     packages,
     installs,
     projects: async () => (projects === 'off' ? undefined : projects),
+    projectOf: ownerByPath(projects),
     now: () => NOW,
     moves: {
       apply: async (project, entry, step) => await (moves.current as ToolMoves).apply(project, entry, step),
@@ -200,6 +209,7 @@ export function world(projects: readonly KnownProject[] | 'off' = PROJECTS) {
       packages,
       installs,
       projects: async () => (projects === 'off' ? undefined : projects),
+      projectOf: ownerByPath(projects),
       now: () => NOW,
     }) as unknown as AnsweringService;
   return { packages, installs, moves, restart, service: service as unknown as AnsweringService };

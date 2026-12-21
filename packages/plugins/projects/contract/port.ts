@@ -15,6 +15,11 @@ export interface ProjectsApi {
   list(): Promise<readonly ProjectInfo[]>;
   find(id: ProjectId): Promise<ProjectInfo | undefined>;
   /**
+   * The project a folder is in, by the one resolver (`projectOwningFolder`) with the folder's own Git common directory: the project
+   * that holds its repository ahead of a broad one that only contains it. `undefined` when no project holds or owns it.
+   */
+  ownerOfFolder(folder: string): Promise<ProjectInfo | undefined>;
+  /**
    * Registers a folder. A folder (or git repository) already registered answers with the record that is already
    * there (the daemon's own dedupe), so the call is idempotent.
    */

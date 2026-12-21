@@ -1,14 +1,26 @@
 import type { KernelPorts } from '@ferretry/kernel/contract';
-import { homeProfileOf, mergeConsentOf, PROJECT_SETTINGS_CONFIG, type ProjectsApi } from '../contract/index.ts';
+import {
+  homeProfileOf,
+  mergeConsentOf,
+  PROJECT_SETTINGS_CONFIG,
+  projectOwningFolder,
+  type ProjectsApi,
+} from '../contract/index.ts';
 import type { ProjectRegistry } from './lib/registry.ts';
 
 /**
  * The `ProjectsApi` the daemon provides: the registry for the list and its writes, and the project's own settings file
  * (read through the kernel's config) for what another plugin may know of it.
  */
-export const projectsPort = (registry: ProjectRegistry, config: KernelPorts['config']): ProjectsApi => ({
+export const projectsPort = (
+  registry: ProjectRegistry,
+  config: KernelPorts['config'],
+  commonDirectoryOf: (folder: string) => Promise<string | undefined>,
+): ProjectsApi => ({
   list: () => registry.list(),
   find: id => registry.find(id),
+  ownerOfFolder: async folder =>
+    projectOwningFolder(await registry.list(), folder, await commonDirectoryOf(folder).catch(() => undefined)),
   register: request => registry.register(request),
   remove: id => registry.remove(id),
   mergeConsent: async id => mergeConsentOf(config.collection(PROJECT_SETTINGS_CONFIG).get(id)),

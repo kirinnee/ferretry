@@ -7,7 +7,7 @@ import { NeedApply } from '../../daemon/lib/need-apply.ts';
 import { needKey, parseNeedKey } from '../../daemon/lib/need-key.ts';
 import { ToolNeedService } from '../../daemon/lib/need-service.ts';
 import { type NeedRaised, type NeedRequest, ToolsRefused } from '../../daemon/lib/ports.ts';
-import { addRequest, ID_A, manifest, skill, world } from './support.ts';
+import { addRequest, ID_A, manifest, ownerByPath, skill, world } from './support.ts';
 
 describe('the raise key', () => {
   test('carries the project, the tool and the round, and reads back only its own shape', () => {
@@ -26,6 +26,7 @@ function needWorld(over: { folder?: string | undefined; raised?: NeedRaised } = 
   const raised: NeedRequest[] = [];
   const need = new ToolNeedService({
     projects: async () => [{ id: ID_A, name: 'ferretry', path: '/work/ferretry' }],
+    projectOf: ownerByPath([{ id: ID_A, name: 'ferretry', path: '/work/ferretry' }]),
     packages: w.packages,
     installs: w.installs,
     workFolder: async () => ('folder' in over ? over.folder : '/work/ferretry/src'),

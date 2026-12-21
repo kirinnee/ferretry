@@ -42,10 +42,12 @@ export default implementDaemon(manifest, {
     const installs = new ConfigInstallFiles(kernel.config);
     const packages = new StatePackageFiles(kernel.state, kernel.roots, installs);
     const projects = async () => await uses.projects.current()?.list();
+    const projectOf = async (folder: string) => await uses.projects.current()?.ownerOfFolder(folder);
     const service = new ToolsService({
       packages,
       installs,
       projects,
+      projectOf,
       now: () => instantFromEpochMs(kernel.clock.nowMs()),
       lease: async () => await kept.lease(),
       // Late-bound: update and undo are written below, and only ever run after this build.
@@ -151,6 +153,7 @@ export default implementDaemon(manifest, {
     const workFolder = async (ferret: string) => (await needs.ferrets.workFolder(ferret as FerretId))?.folder;
     const runs = new ToolRunService({
       projects,
+      projectOf,
       packages,
       installs,
       workFolder,
@@ -165,6 +168,7 @@ export default implementDaemon(manifest, {
     const approvals = new StateApprovals(kernel.state);
     const needService = new ToolNeedService({
       projects,
+      projectOf,
       packages,
       installs,
       workFolder,

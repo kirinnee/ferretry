@@ -70,6 +70,7 @@ export function world(
   const api: ProjectsApi = {
     list: async () => [...projects],
     find: async id => projects.find(each => each.id === id),
+    ownerOfFolder: async () => undefined,
     register: async request => {
       if (request.kind !== 'existing-folder') return err({ code: 'registration_failed', message: 'unsupported' });
       const made = project({

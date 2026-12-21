@@ -3,7 +3,7 @@ import { buildAhead } from '../../daemon/lib/build-ahead.ts';
 import { bundleContents } from '../../daemon/lib/bundle/contents.ts';
 import { installApproval } from '../../daemon/lib/need-install.ts';
 import { ToolRunService } from '../../daemon/lib/run-service.ts';
-import { ID_A, ID_B, LOCK, NOW, PROJECTS, manifest, skill, world } from './support.ts';
+import { ID_A, ID_B, LOCK, NOW, PROJECTS, manifest, ownerByPath, skill, world } from './support.ts';
 
 /** A person kept an explicit revision while the stored default is another complete package. */
 async function selectedWorld() {
@@ -74,6 +74,7 @@ test('the run service chooses the program from the selected revision before the 
   const w = await selectedWorld();
   const service = new ToolRunService({
     projects: async () => PROJECTS,
+    projectOf: ownerByPath(PROJECTS),
     installs: w.installs,
     packages: w.packages,
     workFolder: async () => '/work/ferretry',

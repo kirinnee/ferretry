@@ -20,7 +20,7 @@ import { PackageSearch } from '../../daemon/lib/package-search.ts';
 import type { FlakeState, NeedRequest, ProgramLocated, ToolFlake } from '../../daemon/lib/ports.ts';
 import { runToolCommand } from '../../daemon/lib/run-command.ts';
 import { type ListedEntry, ToolUpdates } from '../../daemon/lib/update/updates.ts';
-import { ID_A, ID_B, LOCK, manifest, PROJECTS, skill, world } from './support.ts';
+import { ID_A, ID_B, LOCK, manifest, ownerByPath, PROJECTS, skill, world } from './support.ts';
 
 const FERRETRY = PROJECTS[0] as (typeof PROJECTS)[number];
 const NEW_LOCK = `sha256-${'B'.repeat(43)}=`;
@@ -428,6 +428,7 @@ describe('a ferret asks for the newer version', () => {
     const raised: NeedRequest[] = [];
     const need = new ToolNeedService({
       projects: async () => PROJECTS,
+      projectOf: ownerByPath(PROJECTS),
       packages: w.packages,
       installs: w.installs,
       workFolder: async () => '/work/ferretry',

@@ -81,12 +81,30 @@ export const projectOwningCommon = <T extends OwningProject>(
   return best;
 };
 
+/** Whether a project HOLDS this repository for real: its own folder's, or one it attached from elsewhere. A scan row is a listing, not a hold. */
+const holdsRepository = (project: OwningProject, common: string): boolean =>
+  (project.git !== undefined && plain(project.git.commonDirectory) === common) ||
+  (project.extraRepos ?? []).some(
+    extra => plain(extra.commonDirectory) === common || gitOf(extra.path, '.') === common,
+  );
+
 /**
- * The project a folder is in: the one that holds it, else the one that owns its Git common directory. `commonDirectory` is the
- * folder's (`null` or `undefined` outside a repository).
+ * The project a folder is in. Explicit ownership comes first: the project that HOLDS the folder's Git repository (its own, or one
+ * attached from elsewhere; {@link projectOwningCommon} breaks a tie) answers before any project that merely contains the folder
+ * by path, so a work tree made by hand under a broad home project is the repository's project, the one its Git account uses.
+ * Then the project that holds the folder by path, then the one whose scan lists its repository. `commonDirectory` is the folder's
+ * (`null` or `undefined` outside a repository, or when the caller reads no Git).
  */
 export const projectOwningFolder = <T extends OwningProject>(
   projects: readonly T[],
   folder: string,
   commonDirectory: string | null | undefined,
-): T | undefined => projectHoldingFolder(projects, folder) ?? projectOwningCommon(projects, commonDirectory);
+): T | undefined => {
+  const common = commonDirectory === null || commonDirectory === undefined ? '' : plain(commonDirectory);
+  const explicit = common === '' ? [] : projects.filter(project => holdsRepository(project, common));
+  return (
+    projectOwningCommon(explicit, common) ??
+    projectHoldingFolder(projects, folder) ??
+    projectOwningCommon(projects, commonDirectory)
+  );
+};
