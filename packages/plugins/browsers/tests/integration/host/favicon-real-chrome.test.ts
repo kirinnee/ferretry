@@ -77,11 +77,13 @@ beforeAll(async () => {
         case '/linked':
           return html('<link rel="shortcut icon" href="/icons/a.png">');
         case '/icons/a.png':
-          return new Response(png(32, 32), { headers: { 'content-type': 'image/png', 'cache-control': 'no-store' } });
+          return new Response(new Blob([png(32, 32)]), {
+            headers: { 'content-type': 'image/png', 'cache-control': 'no-store' },
+          });
         case '/implicit':
           return html('');
         case '/favicon.ico':
-          return new Response(png(16, 16), { headers: { 'content-type': 'image/x-icon' } });
+          return new Response(new Blob([png(16, 16)]), { headers: { 'content-type': 'image/x-icon' } });
         case '/svg':
           return html('<link rel="icon" href="/icons/s.svg">');
         case '/icons/s.svg':
@@ -91,11 +93,13 @@ beforeAll(async () => {
         case '/big':
           return html('<link rel="icon" href="/icons/big.png">');
         case '/icons/big.png':
-          return new Response(png(32, 32, FAVICON_MAX_BYTES * 4), { headers: { 'content-type': 'image/png' } });
+          return new Response(new Blob([png(32, 32, FAVICON_MAX_BYTES * 4)]), {
+            headers: { 'content-type': 'image/png' },
+          });
         case '/bomb':
           return html('<link rel="icon" href="/icons/bomb.png">');
         case '/icons/bomb.png':
-          return new Response(png(30000, 30000), { headers: { 'content-type': 'image/png' } });
+          return new Response(new Blob([png(30000, 30000)]), { headers: { 'content-type': 'image/png' } });
         case '/lying':
           return html('<link rel="icon" href="/icons/lie.png">');
         case '/icons/lie.png':

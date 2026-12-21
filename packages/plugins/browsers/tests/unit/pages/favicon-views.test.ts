@@ -24,7 +24,7 @@ const status = (): BrowserStatus =>
 
 describe('a tab icon is for the person’s tab strip only', () => {
   it('is removed from a page, and only the icon', () => {
-    expect(withoutFavicon(page('p1'))).toEqual({ id: 'p1', url: 'https://example.test/p1', title: 'p1' });
+    expect(withoutFavicon(page('p1'))).toEqual({ id: 'p1', url: 'https://example.test/p1', title: 'p1' } as never);
   });
 
   it('never reaches a ferret in a status, whether the page in view is its own or a person’s', () => {
