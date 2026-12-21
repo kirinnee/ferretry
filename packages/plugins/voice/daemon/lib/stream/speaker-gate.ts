@@ -31,6 +31,7 @@ import { LEAD_IN, SECOND } from './samples.ts';
 import { StopSeen } from './stop-seen.ts';
 import { TapCut } from './tap-cut.ts';
 import { bareStopFields, stopInOtherTurn, stopIsCallers } from './stop-verdict.ts';
+import { spotStopsWork } from './spotter-proof.ts';
 
 /**
  * THE SPEAKER LOCK OF ONE STREAM (owner order 2026-12-15), for `session.ts`: the lock, the embed queue and the open turn's windows;
@@ -513,7 +514,7 @@ export class SpeakerGate {
       this.logStop('relearn', -1, false);
       return false;
     }
-    if (spot !== undefined && this.locked) return this.spotted(spot); // a spotter-only stop: no window over its time, no vouch
+    if (spot !== undefined && this.locked) return this.spotted(spot) && spotStopsWork(this.windows, this.spot); // a spotter-only stop cuts the audio on a brush (`spotted`), the WORK needs the whole word (`spotter-proof.ts`)
     if (this.mode !== 'active' || this.lock?.state !== 'locked' || this.reading === undefined) return true;
     const best = this.windows.reduce((top, window) => Math.max(top, window.score), -1);
     const callers = stopIsCallers('unsure', best);
