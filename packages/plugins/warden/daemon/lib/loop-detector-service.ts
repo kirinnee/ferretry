@@ -1,4 +1,12 @@
-/** Notification only: this module has no terminal, stop, restart or recovery-ladder port. */
+/**
+ * Notification only: this module has no terminal, stop, restart or recovery-ladder port.
+ *
+ * Declared gaps:
+ * - Declared polling is not built: a deliberate poll that fails the same way 5 times gets one word.
+ * - A user message re-words a resumed episode.
+ * - Masking merges inputs that differ only by a secret.
+ * - A narrow stale-generation race gives at most one extra word.
+ */
 import { createHash } from 'node:crypto';
 import type { LoopNote } from '../../contract/loop-state.ts';
 import { parseStoredWardenConfig } from './config.ts';
