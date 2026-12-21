@@ -15,6 +15,7 @@
  * LoginsPort is required and supplies safe sign-in facts: they are also what the model's logins are read from.
  */
 import type { ConfigCollectionDef, ConfigFileDef, DoctorFinding } from '@ferretry/kernel/contract';
+import { liveRepliesOn } from '@ferretry/core-ferrets/contract';
 import { implementDaemon, type DaemonContext } from '@ferretry/kernel/manifest';
 import { milliseconds } from '@ferretry/std';
 import { profileSecretNames } from './lib/service/profile-references.ts';
@@ -585,11 +586,11 @@ export function runtimesDaemon(assemble: RuntimesAssembler = hostAssembly) {
       };
 
       // How a runtime's replies are talked to (`replies-catalog.ts`): its file's `channel` and what its harness declares.
-      // GAP: Live replies has no hook to read until the streaming plugin lands, so it reads as on; this is where it plugs in.
+      // The kernel inventory is the applied Live replies plugin switch, also read by Codex's draft provider. No entry = off.
       const replies: RepliesSource = {
         asked: name => config.collection(runtimeItems).get(name)?.channel,
         protocol: harness => ctx.needs.ferrets.harnessFacts(harness)?.protocol,
-        liveOn: () => true,
+        liveOn: () => liveRepliesOn(ctx.kernel),
       };
       const listed = async () =>
         repliesCatalog(await startableCatalog(await assembly.catalog.runtimes(), api), replies);

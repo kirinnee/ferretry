@@ -3,6 +3,30 @@ import { approval, bindings, bundle, bundleWorld, part, target } from './bundle-
 import { ID_A, ID_B, NOW, manifest, skill } from './support.ts';
 
 describe('tool bundles through the common installer', () => {
+  test('public provenance is refused before any build or write', async () => {
+    const subject = bundleWorld();
+    const prepared = await subject.provider.prepare({ part: part(), target, previous: undefined });
+    const before = await subject.contents();
+    await expect(
+      prepared.apply({
+        ...approval,
+        provenance: {
+          source: 'public',
+          url: 'https://example.org/tools',
+          namespace: 'example.org',
+          revision: '1.2.3',
+          signedByPerson: false,
+          sourceKey: 'public-tools',
+          kind: 'tool',
+          name: 'cloud-tools',
+          digest: `sha256:${'0'.repeat(64)}`,
+        },
+      }),
+    ).rejects.toThrow('A tool can only come from a signed registry item. Nothing was written.');
+    expect(subject.log).toEqual([]);
+    expect(subject.installs.writes).toBe(0);
+    expect(await subject.contents()).toEqual(before);
+  });
   test('preparation reads only; all tools, skills and mapped names install in one project write', async () => {
     // Arrange
     const subject = bundleWorld();

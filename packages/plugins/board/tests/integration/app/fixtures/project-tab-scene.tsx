@@ -44,6 +44,7 @@ const runtime: BoardRuntime = {
   client: { call: async () => [] as never },
   store,
   ferrets: async () => [{ id: LEAD, name: 'Denisha' }],
+  onChanged: () => () => {},
 };
 const panel = projectHooks(runtime).board.panel;
 

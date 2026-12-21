@@ -7,7 +7,7 @@ import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { historyFilesOver, type TranscriptEntry, type TranscriptReader } from '@ferretry/core-ferrets/contract';
 import type { Redaction } from '@ferretry/kernel/contract';
 import { diskRoot } from '@ferretry/kernel/testing';
-import type { Instant } from '@ferretry/std';
+import { deadlineIn, type Instant } from '@ferretry/std';
 import { EntriesTranscriptSource } from '../../../daemon/reader/adapters/entries-source.ts';
 import { conversationFiles } from '../../../daemon/links/adapters/conversation-files.ts';
 import { asksSource } from '../../../daemon/search/adapters/asks-source.ts';
@@ -276,6 +276,23 @@ describe('the asks as work for the search', () => {
     expect(await source.lookup?.('A8')).toEqual([]);
     expect(await source.lookup?.('deploy words')).toEqual([]);
     expect(shown).toEqual(['A7', 'A8']);
+  });
+
+  test('hands the asks store the kind of ask a topic or agenda search names, and no kind otherwise', async () => {
+    const asked: Record<string, unknown>[] = [];
+    const source = asksSource({
+      find: async () => ({ v: 1, entity: 'ask', rows: [], next: null, version: 0, indexedAt: AT }),
+      show: async () => undefined,
+      search: async query => {
+        asked.push(query as never);
+        return { hits: [], more: false, partial: false };
+      },
+    });
+    const deadline = deadlineIn(1_000);
+    await source.search?.({ q: 'tab', state: 'all', limit: 5, deadline, askKind: 'topic' });
+    await source.search?.({ q: 'tab', state: 'all', limit: 5, deadline });
+    expect(asked[0]).toMatchObject({ kind: 'topic' });
+    expect(asked[1]).not.toHaveProperty('kind');
   });
 
   test('an ask that did not change is the same object, one that did a new one, a gone one is dropped and an unowned one is the owner’s', async () => {

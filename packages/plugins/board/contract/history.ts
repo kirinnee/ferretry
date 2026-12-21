@@ -99,5 +99,11 @@ export function describeTaskEvent(event: TaskEvent, lane: BoardNamer, names: Boa
       return `triaged as ${event.kind} (${event.size}, ${event.risk} risk) → ${event.route}${event.made.length === 0 ? '' : `, made ${event.made.map(id => `&${id}`).join(', ')}`}`;
     case 'staged':
       return `stage ${event.from ?? 'none'} → ${event.to}${event.reason === null ? '' : `: ${event.reason}`}`;
+    case 'spec-written':
+      return `spec version ${String(event.version)} written (${event.approver === 'none' ? 'needs no yes' : `${event.approver} approves`})`;
+    case 'spec-approved':
+      return `spec version ${String(event.version)} approved${event.via === 'none' ? ' with no yes needed' : ` by the ${event.via}`}`;
+    case 'superseded':
+      return `spec version ${String(event.fromVersion)} superseded by version ${String(event.toVersion)}: ${event.words}`;
   }
 }

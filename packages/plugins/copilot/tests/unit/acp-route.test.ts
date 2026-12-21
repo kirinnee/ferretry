@@ -83,6 +83,8 @@ async function fixture(
     runs?: boolean;
     session?: string | undefined;
     permissionMode?: 'auto' | 'skip';
+    /** The applied Live replies plugin switch (`streaming` in the kernel inventory). Default: on. */
+    liveReplies?: boolean;
   } = {},
 ) {
   const acp = fakeAcp({
@@ -95,6 +97,7 @@ async function fixture(
   const host = await testHost({
     plugins: [harnessOwner, daemon],
     clock: fixedClock('2026-12-18T08:00:00Z'),
+    pluginInventory: () => [{ id: 'streaming', version: '5.0.0', core: false, on: options.liveReplies ?? true }],
     uses: {
       logins: { launchRefusal: async () => undefined },
       acp: options.noAcp === true ? undefined : acp.api,
@@ -199,6 +202,16 @@ describe('runnerFor resolves the runtime channel the one way (docs/reply-streami
     const f = await fixture({ channels });
     expect(await f.harness.runnerFor?.(runtime)).toBe(expected);
     await f.host.stop();
+  });
+
+  test('the Live replies switch does not move Copilot: default is the pane either way, an explicit protocol is ACP either way', async () => {
+    for (const liveReplies of [false, true]) {
+      const f = await fixture({ channels, liveReplies });
+      expect(await f.harness.runnerFor?.('plain')).toBeUndefined();
+      expect(await f.harness.runnerFor?.('normal')).toBeUndefined();
+      expect(await f.harness.runnerFor?.('live')).toBe('acp');
+      await f.host.stop();
+    }
   });
 
   test('it reads only the one runtime channel: never the catalog, discovery or a login', async () => {

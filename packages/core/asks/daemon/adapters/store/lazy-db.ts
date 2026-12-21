@@ -3,7 +3,7 @@
  * a `WorkerDb` whose every call waits for the open (it is begun at build and finished long before the first request) and
  * whose open failure is a typed `DbFailure` answered to every call — a damaged file says so, it is never read as empty.
  */
-import { type DbResult, StoreDamagedError, type WorkerDb } from '@ferretry/kernel/worker-db';
+import { type DbResult, type SnapshotWorkerDb, StoreDamagedError } from '@ferretry/kernel/worker-db';
 import { err } from '@ferretry/std';
 
 const failed = <T>(error: unknown): DbResult<T> =>
@@ -11,9 +11,9 @@ const failed = <T>(error: unknown): DbResult<T> =>
     ? err({ kind: 'damaged', damage: error.damage })
     : err({ kind: 'failed', message: error instanceof Error ? error.message : String(error) });
 
-export const lazyDb = (opening: Promise<WorkerDb>): WorkerDb => {
+export const lazyDb = (opening: Promise<SnapshotWorkerDb>): SnapshotWorkerDb => {
   const via =
-    <A extends readonly unknown[], R>(call: (db: WorkerDb, ...args: A) => Promise<DbResult<R>>) =>
+    <A extends readonly unknown[], R>(call: (db: SnapshotWorkerDb, ...args: A) => Promise<DbResult<R>>) =>
     async (...args: A): Promise<DbResult<R>> => {
       try {
         return await call(await opening, ...args);
@@ -22,8 +22,9 @@ export const lazyDb = (opening: Promise<WorkerDb>): WorkerDb => {
       }
     };
   return {
-    read: (sql, params, options) => via((db: WorkerDb) => db.read(sql, params, options))() as never,
-    page: (sql, params, options) => via((db: WorkerDb) => db.page(sql, params, options))() as never,
+    read: (sql, params, options) => via((db: SnapshotWorkerDb) => db.read(sql, params, options))() as never,
+    page: (sql, params, options) => via((db: SnapshotWorkerDb) => db.page(sql, params, options))() as never,
+    readTx: via((db, steps, options) => db.readTx(steps, options)),
     mutate: via((db, mutation, options) => db.mutate(mutation, options)),
     claim: via((db, limit, leaseMs, options) => db.claim(limit, leaseMs, options)),
     complete: via((db, effectId, token, options) => db.complete(effectId, token, options)),

@@ -1,5 +1,17 @@
+import type { PublicWebPort } from '@ferretry/kernel/contract';
 import { describe, expect, test } from 'bun:test';
 import { registriesFixture } from '../../support/daemon-host.ts';
+const guarded = (respond: (url: URL) => Response): PublicWebPort => ({
+  get: async url => {
+    const response = respond(new URL(url));
+    return {
+      url,
+      status: response.status,
+      headers: Object.fromEntries(response.headers),
+      body: new Uint8Array(await response.arrayBuffer()),
+    };
+  },
+});
 const COMMIT = 'a'.repeat(40);
 const input = { repository: 'friend/skills', commit: COMMIT, kind: 'skills' };
 
@@ -7,7 +19,7 @@ describe('GitHub intake through the declared daemon routes', () => {
   test('resolve, list, read return the pinned public bytes and leave install state alone', async () => {
     const seen: string[] = [];
     const fx = await registriesFixture({
-      fetch: url => {
+      publicWeb: guarded(url => {
         seen.push(url.href);
         if (url.pathname === '/repos/friend/skills') return Response.json({ default_branch: 'main' });
         if (url.pathname.includes('/git/ref/heads/'))
@@ -20,7 +32,7 @@ describe('GitHub intake through the declared daemon routes', () => {
             tree: [{ path: 'helper/SKILL.md', type: 'blob', mode: '100644', size: 4 }],
           });
         return new Response('test');
-      },
+      }),
     });
     const before = await fx.host.request('GET', '/v1/registry-installs');
     const resolved = await fx.host.request('POST', '/v1/registry/github/resolve', {
@@ -46,10 +58,10 @@ describe('GitHub intake through the declared daemon routes', () => {
   test('mutable refs and path escapes are refused at the route before any network request', async () => {
     let calls = 0;
     const fx = await registriesFixture({
-      fetch: () => {
+      publicWeb: guarded(() => {
         calls += 1;
         return new Response('unexpected');
-      },
+      }),
     });
     for (const body of [
       { ...input, commit: 'main' },
@@ -74,7 +86,7 @@ describe('GitHub intake through the declared daemon routes', () => {
     expect(calls).toBe(0);
   });
   test('upstream failures retain actionable error codes', async () => {
-    const fx = await registriesFixture({ fetch: () => new Response(null, { status: 429 }) });
+    const fx = await registriesFixture({ publicWeb: guarded(() => new Response(null, { status: 429 })) });
     const response = await fx.host.request('POST', '/v1/registry/github/resolve', {
       body: { repository: input.repository },
     });
@@ -83,7 +95,7 @@ describe('GitHub intake through the declared daemon routes', () => {
   });
   test('invalid skill content becomes a safe item refusal', async () => {
     const fx = await registriesFixture({
-      fetch: url => {
+      publicWeb: guarded(url => {
         if (url.pathname === '/repos/friend/skills') return Response.json({ default_branch: 'main' });
         if (url.pathname.includes('/compare/')) return Response.json({ status: 'behind' });
         return url.hostname === 'api.github.com'
@@ -92,7 +104,7 @@ describe('GitHub intake through the declared daemon routes', () => {
               tree: [{ path: 'helper/readme.txt', type: 'blob', mode: '100644', size: 4 }],
             })
           : new Response('test');
-      },
+      }),
     });
     const response = await fx.host.request('POST', '/v1/registry/github/read', {
       body: { ...input, kind: 'skill', path: 'helper' },
@@ -105,13 +117,13 @@ describe('GitHub intake through the declared daemon routes', () => {
 test('the daemon refuses an unconfirmed fork object before returning bytes under the parent name', async () => {
   const seen: string[] = [];
   const fx = await registriesFixture({
-    fetch: url => {
+    publicWeb: guarded(url => {
       seen.push(url.href);
       if (url.pathname === '/repos/friend/skills') return Response.json({ default_branch: 'main' });
       if (url.pathname.includes('/compare/')) return Response.json({ status: 'ahead' });
       if (url.pathname.endsWith('/tags')) return Response.json([]);
       return new Response('must not reach a file');
-    },
+    }),
   });
   const response = await fx.host.request('POST', '/v1/registry/github/read', {
     body: { ...input, kind: 'skill', path: 'helper' },

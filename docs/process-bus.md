@@ -26,7 +26,8 @@ Later, background jobs and terminals will too.
 7. **No names in core.** A process kind is an open string the host registers.
    The kernel names no plugin, no runner and no tmux.
 8. **No secrets on the wire.** No frame carries a secret value, a device key or a pairing code.
-   The type refuses any API that could (see [No secrets](#no-secrets)).
+   The type refuses any API that could (see [No secrets](#no-secrets)). One declared exception: the MCP sign-in token the daemon
+   hands its wrapper in this machine's own Tail host.
 9. **Acts are fenced.** Input, control, stop and kill name the launch they are meant for.
 
 ## Who a process is
@@ -121,6 +122,12 @@ An act that changes a running thing (input, control, stop, kill) is a **fenced**
 - Masks are a port: the process gets Vault's keyed matcher, never a value.
 - A secret is used only by the host, through Vault's `use`. A process gets what a secret does, not what it is.
 - `welcome` has no field for a secret.
+
+**The one exception, declared.** `mcp.wrapper.send` carries a `token` command from the daemon to the Tail host the daemon itself launched
+(same user, same machine), to reach a wrapper's stdin. It is local-only (a host linked from another machine is refused on both sides), it
+answers `null` or a fixed sentence, and the engine and transport buffers that hold the frame release it at the answer or the close. The
+exception is described in [secrets.md](secrets.md#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host);
+the peer the MCP plugin sends it through is the **joined port** below.
 
 **GAP:** the check is as good as the brand. Vault and Gate mark their value types `Unsendable` in their own PRs.
 Until then, a plain `string` holding a secret is not caught by the type. Review is the check.
@@ -301,6 +308,12 @@ half and the environment the daemon wrote for it) and supplies the bus engine's 
 that plugin alone the read-only `kernel.hosted` port (`peer(kind)`, `onState(kind, listener)`); `FYD_HOSTED_STATE` names its
 state folder (`0700`).
 
+**The joined port.** A plugin that does not own the word may _join_ it: its manifest says `tail: { joins: '<word>' }` (a typo, or a word
+it owns itself, fails at generation). `portFor(plugin, joins)` then answers a peer confined to that plugin's own prefix (`<plugin>.`):
+a call, an event or a stream outside it is `not-granted` and never heard, only the built-in plugins can join, and a host linked from
+another machine (`tails@<id>`) is never reachable through a join, only this machine's own `tails`. The MCP plugin joins `tails` to run
+its wrappers there.
+
 - **Launch.** On Linux the process starts as `systemd-run --user --scope` in `<product>_<kind>.slice` with `MemoryHigh`, `MemoryMax`,
   `TasksMax` and `CPUWeight`. The exact scope is run around `true` first; if the user's manager refuses it, the process runs
   **unconfined and the plan says why** (`limits not enforced: …`), never a start that fails with no process. **macOS is a stub**: no launchd path is
@@ -393,6 +406,8 @@ A host that ran `fyd tails link <code> --url <daemon address> --fingerprint <dae
   link would hold each host's requests apart only by a name rewrite. It is for the day something must share ONE bus across links.
 - **What a linked host may ask: `tails.link`, and no more.** The welcome says `hostMethods: ['redaction.mask']` and every grant empty. The engine answers
   every other host method `not-granted` (its handler never runs) and any other name `unknown-method`.
+- **What a linked host runs for the daemon: tails, and the ferrets its owner allowed.** No plugin service is built there (the MCP wrappers are processes the
+  daemon starts, and that machine's owner allowed folders for ferrets and nothing else): `mcp.*` is an `unknown-method` on it.
 - **Who it is.** Gate's verdict names the principal `{ kind: 'host', hostId }` from the host KEY. The kernel refuses a verdict that names anything else, a
   hello of another kind or owner, and a build that is not this daemon's (`host-build-mismatch`: "update that machine").
 - **A peer per host, one for the daemon's life.** Each linked host is registered in the hosted registry as `tails@<hostId>`, under the owner of the local

@@ -39,6 +39,18 @@ export const GIT_ACCOUNT_ROUTES = [
     audit: { skip: 'an SSH authorization check; no remote operation runs on the daemon' },
     guard: { none: 'public SSH paths and pinned options, or a refusal sentence; no key or token' },
   }),
+  // The helper holds a push that would change the default branch and asks whether it may go (D18): the owner's yes to that
+  // one push, spent by this answer.
+  route('POST /v1/git-accounts/ssh/ask', {
+    minimum: 'operator',
+    naturallyIdempotent:
+      'the same push asks the same question; a yes is spent once, so a repeat of an allowed ask is refused',
+    caller: 'any',
+    capability: GIT_ACCOUNT_CAPS.list,
+    noStore: true,
+    audit: audit(GIT_ACCOUNT_AUDIT.mergeIntent),
+    guard: { none: 'allowed, or a refusal sentence; no key or token' },
+  }),
   route('POST /v1/git-accounts/:provider/device', {
     minimum: 'operator',
     caller: 'person',

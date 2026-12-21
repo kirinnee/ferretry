@@ -245,6 +245,27 @@ describe('RegistryItemRow Uninstall', () => {
     ...extra,
   });
 
+  it('shows the removal warning returned by the installer', async () => {
+    const note = 'The server was removed. Runtimes is off, so a profile may still name it.';
+    const install = installRecord('mcp', 'example');
+    const { view } = await show(
+      {
+        ...baseHandlers([], [install]),
+        [`DELETE /v1/registry-installs/${install.target.scope}/${INSTALL_ID}`]: () => ({
+          installId: INSTALL_ID,
+          provenance: install.provenance,
+          destination: install.destination,
+          notes: [note],
+        }),
+      },
+      { kind: 'mcp', itemName: 'example', label: 'example' },
+    );
+    await pickMenu('Uninstall');
+    await tap('[data-registry-remove-yes]');
+    expect(document.body.textContent).toContain(note);
+    await view.unmount();
+  });
+
   it('asks first, can keep it, and uninstalls it then reads the lists again', async () => {
     let installs = [installRecord('skill', 'pdf-tools')];
     const { fake, view } = await show({

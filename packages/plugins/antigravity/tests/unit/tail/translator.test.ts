@@ -235,7 +235,7 @@ describe('the Antigravity tail half', () => {
       'tail',
       'antigravity',
     ]);
-    expect(antigravityTailImplementation.translator.harness).toBe('antigravity');
+    expect(antigravityTailImplementation.translator?.harness).toBe('antigravity');
   });
 });
 

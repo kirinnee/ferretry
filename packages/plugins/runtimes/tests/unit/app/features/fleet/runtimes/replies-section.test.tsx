@@ -104,6 +104,12 @@ describe('the Replies section', () => {
     expect(view.container.querySelector('[data-runtime-replies-settings]')).toBeNull();
   });
 
+  it('shows that a Live runtime resumes conversations on Normal', async () => {
+    const why = 'Live for new conversations; a resumed conversation runs Normal.';
+    const { view } = await open({ ...CHOICE, why });
+    expect(view.container.querySelector('[data-runtime-replies-why]')?.textContent).toBe(why);
+  });
+
   it('shows the condition under the cards when the default is conditional', async () => {
     const { view } = await open({
       ...CHOICE,

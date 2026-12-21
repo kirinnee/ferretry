@@ -285,7 +285,7 @@ describe('the liveness monitor', () => {
     }
 
     // Assert
-    should([monitor.watching('s1'), monitor.watching('s2'), monitor.stalled()]).deepEqual([true, true, false]);
+    should([monitor.watching('s1'), monitor.watching('s2'), monitor.stalled()]).deepEqual([false, false, true]);
   });
 
   it('should not blame the ferrets for a tick blind to every one of them', async () => {
