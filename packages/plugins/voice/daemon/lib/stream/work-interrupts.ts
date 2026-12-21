@@ -38,12 +38,6 @@ export class WorkInterrupts {
     return true;
   }
 
-  /** The machine's send-now for turn `turn` was refused BEFORE the Mailbox pressed stop: nothing ended, so the claim is the turn's again and a retry is still a send-now. */
-  giveBack(turn: number): void {
-    const at = this.now.indexOf(turn);
-    if (at >= 0) this.now.splice(at, 1);
-  }
-
   /** The snapshot's `speaker` key for turn `turn`, with `stoppedNow` while that turn's work stop went as a send-now (the page reads it per turn). */
   mark(key: { readonly speaker?: SpeakerSnapshot }, turn: number): { readonly speaker?: SpeakerSnapshot } {
     return key.speaker === undefined || !this.now.includes(turn)

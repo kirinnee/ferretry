@@ -53,15 +53,11 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
   `last`: a claim settles an OLDER turn and `last` is the newest one's.
   A claimed turn that is a bare stop word ("Stop.", "Wait.") goes as the stop it is: his tap vouches for it, so it is a send-now through the one-turn
   claim (`Deliverer.claim`) and the stop-and-wait message, ending the ferret's active turn once, never a plain "(voice) Stop." queued behind the
-  work. A refusal the Mailbox raised BEFORE it pressed stop (a hold, a gone runner, a launch in flight: `BEFORE_STOP`) gives the turn's claim back, so the
-  retry is still a send-now; a refusal after it, or a page interrupt already told, keeps the claim and the retry goes plain (never two interrupts).
-  Declared gap: the refusal carries only a code, so a hold that begins between the press and the typing reads as before it. Short held words (V2) that "It's me" dropped are kept like any dropped turn's (`SpeakerGate.expireHold`) and stay claimable for the same window.
+  work. Short held words (V2) that "It's me" dropped are kept like any dropped turn's (`SpeakerGate.expireHold`) and stay claimable for the same window.
 - **A stop only the keyword spotter heard stops the WORK on the engine's proof, not a brush.** The spotter puts a stop the lock removed back into
   the turn's words and, as before, a window of the caller that brushes it by 200 ms is enough to cut the reply's AUDIO. The WORK stops only when
   a window of the caller holds the whole span of the spotted stop (`heldByCaller`, the proof the engine's word times get; `stream/spotter-proof.ts`), so
   a television's "stop" ending just past the caller's "Yeah." never stops what another voice must never stop.
-  EVERY stop the spotter placed in the turn is kept (bounded, `SpotStops`): his "Stop" followed by a television's before the windows resolve still stops
-  the work, once, when any one of them is held whole.
 - **One spoken turn, at most one work interrupt.** Two actors can end the ferret's work for the words of one turn: the page (speech wins,
   on the turn's interim words) and the machine (the vouched bare stop, sent as a send-now). Both on one turn would end the REPLACEMENT work
   the first interrupt let start, so whichever acts first owns the turn, whatever the lock says when each decides. The page tells the machine

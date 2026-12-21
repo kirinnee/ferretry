@@ -2,25 +2,8 @@ import { isStopWordOnly } from '../../../contract/index.ts';
 import { VouchedTurns } from './vouched-turns.ts';
 import { WorkInterrupts } from './work-interrupts.ts';
 
-/**
- * What a send answers: the ferret has it, or a code (never a sentence). `beforeStop`: a send-now the Mailbox refused BEFORE it pressed
- * stop (its seam checks the hold, the runner and the pane at the stop, first), so the work still runs and the stop is still owed.
- */
-export type SendResult =
-  | { readonly ok: true }
-  | { readonly ok: false; readonly code: string; readonly beforeStop?: true };
-
-/** The codes the Mailbox refuses a send-now with before it pressed stop (read with `harness-seam.test.ts`: a hold, a gone or unreadable runner, a launch in flight, a closed interrupt gate). */
-export const BEFORE_STOP: ReadonlySet<string> = new Set([
-  'input_pending',
-  'held',
-  'quarantined',
-  'holds_unavailable',
-  'target_gone',
-  'plugin_unavailable',
-  'session_launching',
-  'conversation_terminal_unavailable',
-]);
+/** What a send answers: the ferret has it, or a code (never a sentence). */
+type SendResult = { readonly ok: true } | { readonly ok: false; readonly code: string };
 
 /** `now`: the message is the person's WORK STOP, so it ends the ferret's active turn at once (a send-now) instead of waiting behind it. */
 export interface SendOptions {
