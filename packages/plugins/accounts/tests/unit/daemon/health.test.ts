@@ -189,6 +189,7 @@ describe('owner account health holder', () => {
       { sameValue: async () => false },
       { now: () => '2026-01-01T00:00:00Z' as Instant },
       new LoginStoreLock(),
+      async () => undefined,
     );
     await expect(absent.read()).rejects.toThrow('missing');
     await w.sealed.write(saved!);
@@ -202,6 +203,7 @@ describe('owner account health holder', () => {
       { sameValue: async () => false },
       { now: () => '2026-01-01T00:00:00Z' as Instant },
       new LoginStoreLock(),
+      async () => undefined,
     );
     await expect(broken.read()).rejects.toThrow('could not be opened');
   });

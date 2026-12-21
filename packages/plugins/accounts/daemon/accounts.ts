@@ -239,7 +239,14 @@ export function buildAccounts(
 
   const routes = accountRoutes({
     accounts,
-    health: narrowAccountHealth(index, store, narrowed.seals, kernel.clock, lock),
+    health: narrowAccountHealth(
+      index,
+      store,
+      narrowed.seals,
+      kernel.clock,
+      lock,
+      async () => await kernel.clock.sleep(milliseconds(0)),
+    ),
     get recipes() {
       return recipes();
     },

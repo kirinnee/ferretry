@@ -1,4 +1,3 @@
-import { setImmediate } from 'node:timers/promises';
 import type { AccountsHealth, AccountHealth } from '../../contract/routes/health.ts';
 import type { ClockPort, AccountSealPort, LoginIndexStore, LoginStoreLock } from './accounts.ts';
 import type { AccountSealedStore } from './seal.ts';
@@ -28,7 +27,7 @@ export function narrowAccountHealth(
   seals: Pick<AccountSealPort, 'sameValue'>,
   clock: ClockPort,
   lock: LoginStoreLock,
-  yieldWork: () => Promise<unknown> = setImmediate,
+  yieldWork: () => Promise<unknown>,
 ): { read(): Promise<AccountsHealth> } {
   const buckets = new Map<string, AccountHealth['strength']>();
   let identity: string | undefined;
