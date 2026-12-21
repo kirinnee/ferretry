@@ -290,3 +290,16 @@ describe('the top lead of a line', () => {
     should(topLeadOf('a', world)).not.be.undefined();
   });
 });
+
+describe('a check name with more than one run on the head is never claimed failed', () => {
+  it('should not read a failed check with another run of its name as failing, on a pull request or on a base', () => {
+    // Arrange: the earlier Actions job failed, a later external check of the same name passed; Pulls picks one of them.
+    const checks = [check('unit', 'failed', { runs: 2 }), check('lint', 'failed', { runs: 1 })];
+    const read = { kind: 'read', sha: SHA, checks } as const;
+
+    // Act + Assert
+    should([...failedNames(checks)]).eql(['lint']);
+    should(failsOnBase(read, 'unit', SHA)).be.false();
+    should(failsOnBase(read, 'lint', SHA)).be.true();
+  });
+});

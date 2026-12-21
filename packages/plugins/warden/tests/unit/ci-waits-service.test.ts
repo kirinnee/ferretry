@@ -364,6 +364,22 @@ describe('a broken base', () => {
     should(skipped.told).eql([]);
   });
 
+  it("should say nothing of a check name with more than one run: Pulls' pick of one of them is not a broken base", async () => {
+    const ambiguous = world({
+      fleet,
+      pulls,
+      reads: {
+        ...Object.fromEntries(five.map(number => [`pr:${number}`, read([check('unit', 'failed', { runs: 2 })])])),
+        'branch:main': read([check('unit', 'failed', { runs: 2, runId: 2, end: at(5 * MIN) })], BASE_SHA),
+      },
+    });
+
+    await ambiguous.look();
+
+    should(ambiguous.asked).not.containEql('branch:main');
+    should(ambiguous.told).eql([]);
+  });
+
   it('should judge nothing when the base did not answer, and say it again once it does', async () => {
     const down = world({ fleet, pulls, reads: reads(UNKNOWN) });
     await down.look();
