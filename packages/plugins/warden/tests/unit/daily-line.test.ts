@@ -1,0 +1,139 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import { dailyLine, dailyLineRef, dayStartMs, localDay, previousDay, shortSpan } from '../../daemon/lib/daily-line.ts';
+import { OUTAGES_KEPT } from '../../daemon/lib/outage.ts';
+import type { WardenAction } from '../../daemon/lib/protocol.ts';
+
+/** Pacific, December: UTC-8. 2026-12-19 00:00 PST = 08:00Z. */
+const START = Date.parse('2026-12-19T08:00:00.000Z');
+const END = Date.parse('2026-12-20T08:00:00.000Z');
+const NOW = Date.parse('2026-12-20T09:00:00.000Z');
+
+const action = (kind: WardenAction['action'], at: string, extra: Partial<WardenAction> = {}): WardenAction =>
+  ({ at, sessionId: 's1', action: kind, outcome: 'done', by: 'warden', detail: 'x', ...extra }) as WardenAction;
+
+describe('the owner’s local day', () => {
+  it('should be the Pacific day, not the UTC one', () => {
+    should(localDay(Date.parse('2026-12-20T07:59:59.000Z'))).equal('2026-12-19');
+    should(localDay(Date.parse('2026-12-20T08:00:00.000Z'))).equal('2026-12-20');
+  });
+
+  it('should find the first instant of the day, and the day before it', () => {
+    should(dayStartMs(NOW)).equal(END);
+    should(previousDay(NOW)).eql({ day: '2026-12-19', start: START, end: END });
+  });
+
+  it('should hold on a day that is 23 or 25 hours long', () => {
+    const springForward = Date.parse('2026-03-08T20:00:00.000Z');
+    const before = previousDay(springForward);
+    should(before.end - before.start).equal(24 * 3_600_000);
+    const afterShort = previousDay(Date.parse('2026-03-09T20:00:00.000Z'));
+    should(afterShort.end - afterShort.start).equal(23 * 3_600_000);
+    const afterLong = previousDay(Date.parse('2026-11-02T20:00:00.000Z'));
+    should(afterLong.end - afterLong.start).equal(25 * 3_600_000);
+  });
+});
+
+describe('a span, said short', () => {
+  it('should say seconds, minutes, and hours with their minutes', () => {
+    should(shortSpan(0)).equal('1 s');
+    should(shortSpan(45_000)).equal('45 s');
+    should(shortSpan(12 * 60_000)).equal('12 min');
+    should(shortSpan(3 * 3_600_000)).equal('3 h');
+    should(shortSpan(3 * 3_600_000 + 5 * 60_000)).equal('3 h 5 min');
+  });
+});
+
+describe('the daily line', () => {
+  const day = { day: '2026-12-19', start: START, end: END, nowMs: NOW };
+
+  it('should say what Warden did that day, counted by kind, and how long the internet was down', () => {
+    const line = dailyLine({
+      ...day,
+      actions: [
+        action('nudge', '2026-12-19T10:00:00.000Z'),
+        action('nudge', '2026-12-19T11:00:00.000Z'),
+        action('restart', '2026-12-19T12:00:00.000Z'),
+      ],
+      outages: [{ since: START + 3_600_000, until: START + 3_600_000 + 720_000 }],
+    });
+    should(line?.subject).equal('Dec 19: Warden nudged 2, restarted 1. The internet was down for 12 min.');
+    should(line?.notice).be.true();
+    should(line?.ping).be.undefined();
+  });
+
+  it('should say only the outage when Warden did nothing, and only the acts when the internet stayed up', () => {
+    should(dailyLine({ ...day, actions: [], outages: [{ since: START, until: START + 60_000 }] })?.why).equal(
+      'The internet was down for 1 min.',
+    );
+    should(dailyLine({ ...day, actions: [action('stop', '2026-12-19T10:00:00.000Z')], outages: [] })?.why).equal(
+      'Warden stopped 1.',
+    );
+  });
+
+  it('should say NOTHING for a day with nothing in it', () => {
+    should(dailyLine({ ...day, actions: [], outages: [] })).be.undefined();
+  });
+
+  it('should not count what is not a Warden act that day: another day, a failed or held act, the owner’s own, a verdict, an unreadable time', () => {
+    const line = dailyLine({
+      ...day,
+      actions: [
+        action('nudge', '2026-12-18T10:00:00.000Z'),
+        action('nudge', '2026-12-20T09:00:00.000Z'),
+        action('nudge', '2026-12-19T10:00:00.000Z', { outcome: 'failed' }),
+        action('nudge', '2026-12-19T10:00:00.000Z', { outcome: 'held' }),
+        action('nudge', '2026-12-19T10:00:00.000Z', { actor: 'owner' }),
+        action('bless', '2026-12-19T10:00:00.000Z'),
+        action('approve_command', '2026-12-19T10:00:00.000Z'),
+        action('nudge', 'not a time'),
+      ],
+      outages: [],
+    });
+    should(line).be.undefined();
+  });
+
+  it('should count an outage only for the part inside the day', () => {
+    const line = dailyLine({
+      ...day,
+      actions: [],
+      outages: [{ since: END - 600_000, until: END + 3_600_000 }],
+    });
+    should(line?.why).equal('The internet was down for 10 min.');
+  });
+
+  it('should say "at least" when the ledger was full and began after the day did: an older outage of that day may be gone', () => {
+    const outages = Array.from({ length: OUTAGES_KEPT }, (_, index) => ({
+      since: START + (index + 1) * 3_600_000,
+      until: START + (index + 1) * 3_600_000 + 60_000,
+    }));
+    const line = dailyLine({ ...day, actions: [], outages });
+    should(line?.why).match(/^The internet was down for at least /u);
+  });
+
+  it('should floor, never round up, a span that is only a floor: 10 min 40 s is "at least 10 min"', () => {
+    const outages = Array.from({ length: OUTAGES_KEPT }, (_, index) => ({
+      since: START + (index + 1) * 3_600_000,
+      until: index === 0 ? START + 3_600_000 + 640_000 : START + (index + 1) * 3_600_000,
+    }));
+    const line = dailyLine({ ...day, actions: [], outages });
+    should(line?.why).equal('The internet was down for at least 10 min.');
+    should(shortSpan(640_000)).equal('11 min');
+    should(shortSpan(640_000, true)).equal('10 min');
+    should(shortSpan(30_900, true)).equal('30 s');
+  });
+
+  it('should say the plain span when the ledger still reaches back before the day began', () => {
+    const outages = Array.from({ length: OUTAGES_KEPT }, (_, index) => ({
+      since: START - 3_600_000 + index * 60_000,
+      until: START - 3_600_000 + index * 60_000 + 30_000,
+    }));
+    outages.push({ since: START + 3_600_000, until: START + 3_600_000 + 60_000 });
+    const line = dailyLine({ ...day, actions: [], outages });
+    should(line?.why).equal('The internet was down for 1 min.');
+  });
+
+  it('should name each day by its own key', () => {
+    should(dailyLineRef('2026-12-19')).equal('warden:daily-line:2026-12-19');
+  });
+});
