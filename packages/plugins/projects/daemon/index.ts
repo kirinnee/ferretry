@@ -19,8 +19,7 @@ import { absentWhileUnbound } from './features/files/unbound.ts';
 import { foldersRoutes } from './features/folders/index.ts';
 import { ProjectJobs } from './features/jobs/index.ts';
 import { jobRoute } from './features/jobs/routes.ts';
-import { machineScan, reposRoutes } from './features/repos/index.ts';
-import { rescanJob } from './features/repos/boot-rescan.ts';
+import { reposRoutes } from './features/repos/index.ts';
 import { sshHostOf } from './features/repos/ssh-alias.ts';
 import { repoOrderRoute } from './features/repos/order.ts';
 import { SUGGESTIONS_SCAN_JOB, suggestionsFeature, type SuggestionsWalk } from './features/suggestions/index.ts';
@@ -93,8 +92,6 @@ export const implementProjects = (
       );
       // Deleting a project takes its worktrees first and the record last, so the pair of routes share one service.
       const removal = new ProjectRemoval({ registry, ferrets: () => ferretsPort() });
-      // Projects set up before a repository row held every clone and git directory get them once at boot, not when a list is opened.
-      rescanJob(kernel, registry, repoScan ?? machineScan(kernel, machine), id => files.refresh.registered(id));
       const jobs = new ProjectJobs({ clock: kernel.clock, newId: () => crypto.randomUUID() });
       const files = filesRoutes(kernel, registry, fileIndex, async ferret => {
         // Read through `absentWhileUnbound`: a `ferrets.changed` announced as the daemon comes up lands while the kernel

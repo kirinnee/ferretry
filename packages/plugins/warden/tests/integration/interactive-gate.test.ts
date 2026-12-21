@@ -88,6 +88,7 @@ function world(options: {
     },
   };
   Object.assign(ferrets, {
+    handle: async () => '%1',
     harness: async () => ({
       form,
       observe: async () => ({ ok: true, value: { typing: options.person === 'typing' } }),

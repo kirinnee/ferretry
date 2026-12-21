@@ -6,17 +6,20 @@
  * and a press sends the etag of the read that drew the button (a rewrite since is refused and read again, never answered blind). A choice shows
  * its options with the writer's recommendation marked and its reason. A form is answered with the CLI's `--values` (no field is drawn here yet).
  * An OLD ask read as this topic's own agenda is answered where it always was: it gets a link to it, never buttons that would answer 404.
+ * An agenda about tasks also offers the slot `agenda.decision-action` (Board's spec gate: the version and an Approve in place): a panel there
+ * may claim some of the agenda's own options as its own, and the row then draws the rest. With no panel installed the row is the agenda's alone.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useDecisionRanking } from '../../hooks/use-decision-ranking.ts';
 import type { MoreOpen } from '../../hooks/use-open-agendas.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { useAgendaLinks } from '../../lib/agenda-links.ts';
 import { askAge } from '../../lib/ask-time.ts';
+import { AGENDA_DECISION_ACTION_SLOT, type AgendaDecisionSlotProps } from '../../../contract/slots.ts';
 import { answerChoices, isOldAsk, rankedWaiting } from '../../lib/topic-model.ts';
 import { type AgendaOpenRead, type AgendaSummaryRead, answerAgenda, readOpenAgenda } from '../../lib/topic-read.ts';
-import { Button, RouteLink, useOptionalRouter, WorkProse } from '../../shell.ts';
+import { Button, PanelSlot, RouteLink, useOptionalRouter, useSlotHasUsablePanels, WorkProse } from '../../shell.ts';
 
 type Phase =
   | { readonly kind: 'idle' }
@@ -32,6 +35,7 @@ const wordsOf = (failure: unknown): string =>
 
 function Decision({
   runtime,
+  topic,
   summary,
   stamp,
   frees,
@@ -39,6 +43,7 @@ function Decision({
   onAnswered,
 }: {
   readonly runtime: AgendaRuntime;
+  readonly topic: string;
   readonly summary: AgendaSummaryRead;
   /** Changes whenever the topic read did: the agenda's round is read again on it. */
   readonly stamp: string;
@@ -51,6 +56,10 @@ function Decision({
   const [read, setRead] = useState<AgendaOpenRead | null>(null);
   const [raw, setPhase] = useState<Phase>(IDLE);
   const [turn, setTurn] = useState(0);
+  // The options a panel in the decision slot answers itself (Board's Approve): the row draws no button of its own for them.
+  const [claimed, setClaimed] = useState<readonly string[]>([]);
+  const claim = useCallback((ids: readonly string[]) => setClaimed(ids), []);
+  const hasPanel = useSlotHasUsablePanels(runtime.connection.daemonId, AGENDA_DECISION_ACTION_SLOT);
   const pressing = useRef(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `stamp` and `turn` re-read the agenda: the topic moved, or a refusal said the round did
   useEffect(() => {
@@ -67,7 +76,9 @@ function Decision({
   const phase = raw.kind === 'sent' && raw.etag !== read?.etag ? IDLE : raw;
   // The controls are the current round's. Until the read of a rewritten agenda lands, an action the summary no longer shows draws none.
   const choices =
-    read === null || openIt !== undefined || read.action.type !== summary.action ? [] : answerChoices(read.action);
+    read === null || openIt !== undefined || read.action.type !== summary.action
+      ? []
+      : answerChoices(read.action).filter(choice => !claimed.includes(choice.key));
   const press = async (key: string): Promise<void> => {
     const choice = choices.find(each => each.key === key);
     if (read === null || choice === undefined || pressing.current) return;
@@ -115,6 +126,23 @@ function Decision({
           </RouteLink>
         </p>
       )}
+      {hasPanel && openIt === undefined && read !== null && read.agenda.links.tasks.length > 0 ? (
+        <PanelSlot
+          daemon={runtime.connection.daemonId}
+          props={
+            {
+              agenda: summary.id,
+              topic,
+              tasks: read.agenda.links.tasks,
+              stamp,
+              claim,
+              onDone: onAnswered,
+            } satisfies AgendaDecisionSlotProps
+          }
+          slot={AGENDA_DECISION_ACTION_SLOT}
+          subject={summary.id}
+        />
+      ) : null}
       <div className="fy-topic__answers">
         {choices.map(choice => (
           <Button
@@ -210,6 +238,7 @@ export function TopicDecisions({
             runtime={runtime}
             stamp={stamp}
             summary={summary}
+            topic={topic}
           />
         ))}
       </ol>

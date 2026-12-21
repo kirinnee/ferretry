@@ -76,8 +76,17 @@ export async function transcriptCommandPrompt(
 
 /** The ports of the command prompt that read a ferret's record; the pane's own ports are `ferretClearPane`'s. */
 export function ferretCommandPrompt(
-  ferrets: Pick<FerretsApi, 'prompt'>,
+  ferrets: Pick<FerretsApi, 'prompt'> & Partial<Pick<FerretsApi, 'handle'>>,
   conversation: Pick<ConversationApi, 'pendingToolUse'>,
 ): Pick<CommandPromptPorts, 'read'> {
-  return { read: async sessionId => await transcriptCommandPrompt(ferrets, conversation, sessionId) };
+  return {
+    read: async sessionId => {
+      if (ferrets.handle === undefined) return await transcriptCommandPrompt(ferrets, conversation, sessionId);
+      const before = await ferrets.handle(sessionId as FerretId).catch(() => undefined);
+      if (before === undefined) return undefined;
+      const read = await transcriptCommandPrompt(ferrets, conversation, sessionId);
+      const after = await ferrets.handle(sessionId as FerretId).catch(() => undefined);
+      return read !== undefined && before === after ? { ...read, launch: before } : undefined;
+    },
+  };
 }

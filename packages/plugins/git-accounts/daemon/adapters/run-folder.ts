@@ -1,6 +1,6 @@
 /** The agents' folder over this plugin's own kernel-made `downloads` root: `<home>/state/git-accounts/downloads`. */
 import type { FencedPath, RootHandle, RootsPort } from '@ferretry/kernel/contract';
-import type { RunFolder } from '../features/ssh-keys/agents.ts';
+import type { RunFolder } from '@ferretry/plugin-accounts/contract';
 
 type RunRoot = Pick<
   RootHandle,

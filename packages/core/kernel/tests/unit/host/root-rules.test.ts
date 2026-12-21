@@ -28,6 +28,7 @@ const ALL: readonly RootName[] = [
   'fleet',
   'harness-home',
   'project-files',
+  'plugin-sources',
 ];
 
 describe('takesLinks', () => {
@@ -37,8 +38,8 @@ describe('takesLinks', () => {
 });
 
 describe('takesRenames', () => {
-  test('only fleet and agent-homes take a rename', () => {
-    expect(ALL.filter(takesRenames)).toEqual(['agent-homes', 'fleet']);
+  test('fleet, agent-homes and only Plugin Host’s own source root take a rename', () => {
+    expect(ALL.filter(takesRenames)).toEqual(['agent-homes', 'fleet', 'plugin-sources']);
   });
 });
 

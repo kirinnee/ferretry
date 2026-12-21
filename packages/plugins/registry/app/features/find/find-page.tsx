@@ -162,7 +162,10 @@ export function FindPage({
     () => mergeFind(find.rows, find.next !== undefined, live.rows, filter),
     [find.rows, find.next, live.rows, filter],
   );
-  const rows = useMemo(() => merged.map(entry => findRow(entry.item)), [merged]);
+  const rows = useMemo(
+    () => merged.map(entry => findRow(entry.item, live.settled ? entry.phone : undefined)),
+    [merged, live.settled],
+  );
   const targets = useMemo(
     () =>
       new Map<string, LiveTarget>(

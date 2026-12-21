@@ -13,7 +13,8 @@ import {
 } from 'node:fs';
 import type { BoundProgram } from '@ferretry/kernel/contract';
 import { tmpdir } from 'node:os';
-import type { RunFolder } from '../../daemon/features/ssh-keys/agents.ts';
+import type { RunFolder } from '@ferretry/plugin-accounts/contract';
+import { fakeSshAgents } from '../support/fake-ssh-agents.ts';
 
 export function tmpRunFolder(): RunFolder & { destroy(): void } {
   const path = mkdtempSync(`${tmpdir()}/b4-`);
@@ -55,7 +56,7 @@ export function tmpRunFolder(): RunFolder & { destroy(): void } {
   };
 }
 
-/** A test locator: the program names as they are (the supervisor's real one answers an absolute path, `program-locator.ts`). */
+/** A test locator: the program names as they are (the real one answers an absolute path, `program-locator.ts`). */
 export const bareNames = async (name: 'ssh-agent' | 'ssh-add'): Promise<string> => name;
 
 /** Synthetic binding only: production's trust check NEVER accepts these user-writable fixture binaries. */
@@ -101,3 +102,6 @@ export function testClient(program: string): BoundProgram {
     },
   };
 }
+
+/** A stand-in for Accounts' loan of the supervisor (see `fake-ssh-agents.ts`). */
+export const lentAgents = fakeSshAgents();

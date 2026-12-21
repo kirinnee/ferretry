@@ -151,9 +151,32 @@ export interface VaultApi {
     env: Readonly<Record<string, string>>,
     /** Refuse an Anthropic subscription credential for this launch; enforced INSIDE the sealed use path on all resolved variable values. */
     refuseSubscriptionLogin?: boolean,
+    /**
+     * The program this launch runs (the harness's binary). Given, each secret a reference resolves to is asked its own
+     * PROGRAM limit against it, and a refused one refuses the launch (`secret_limited`, with a plain `sentence` naming the
+     * secret and its limit, never a value). `''` is "could not be told": a program-limited secret then fails closed.
+     * Absent: no program is checked (a plugin's own check or tool, which launches no harness).
+     */
+    program?: string,
   ): Promise<
-    Result<ChildEnvironment, { readonly unknown: readonly SecretName[]; readonly code?: 'subscription_login' }>
+    Result<
+      ChildEnvironment,
+      {
+        readonly unknown: readonly SecretName[];
+        readonly code?: 'subscription_login' | 'secret_limited';
+        /** The plain sentence for `secret_limited`. */
+        readonly sentence?: string;
+      }
+    >
   >;
+  /**
+   * A launch's program admission, asked AGAIN just before the harness is started, with the program that will run NOW (the
+   * harness's binary read afresh). A handle admitted for a program (`childEnvironment`'s `program`) is judged for this one by
+   * the same decision and the same limits, BEFORE the handle is opened: a sentence (never a value) says which secret's limit
+   * refuses it; `undefined` = still fine, or nothing was admitted for this handle. `''` is "could not be told".
+   * Present on the Vault's own port; a stand-in that launches nothing need not carry it.
+   */
+  stillAdmitted?(env: ChildEnvironment, program: string): Promise<string | undefined>;
   /**
    * {@link childEnvironment} for ONE command started for `runtime`: besides what the caller may use, the secrets that
    * runtime's profile references (`ProfileSecrets`, Runtimes' answer) are allowed, for this call only; nothing is kept,

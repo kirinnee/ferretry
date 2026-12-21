@@ -24,7 +24,6 @@ import { judgeProvenance, rememberOrigin, previewPublisher } from './provenance.
 import { reviewMcpUse, checkMcpUse, runtimeInstallNotes } from './mcp-use.ts';
 import { removalNotes } from './removal-notes.ts';
 import { runtimeInstallChange } from './runtime-change.ts';
-import { priorComponentOrigins } from './component-origin.ts';
 import { sourceAddress, sourceQueryNotice, type RegistryPublicReader } from './public-read.ts';
 import type {
   RegistryPublicInstallPreviewRequest,
@@ -262,7 +261,7 @@ export class RegistryInstallService {
     const state = await this.deps.store.read();
     const { prefs, damaged } = await this.#readPrefsForList();
     return {
-      installs: state.installs.map(record => this.#view(record, prefs.installs[record.installId])),
+      installs: await Promise.all(state.installs.map(record => this.#view(record, prefs.installs[record.installId]))),
       ...(damaged === undefined ? {} : { note: damaged }),
     };
   }
@@ -313,13 +312,17 @@ export class RegistryInstallService {
     });
   }
 
-  #view(record: RegistryInstallRecord, pref: { hold?: true; skippedVersion?: number } | undefined): RegistryInstall {
+  async #view(
+    record: RegistryInstallRecord,
+    pref: { hold?: true; skippedVersion?: number } | undefined,
+  ): Promise<RegistryInstall> {
     return {
       installId: record.installId,
       installedAt: record.installedAt,
       provenance: RegistryProvenanceSchema.parse(record.provenance),
       target: record.target,
       destination: record.destination,
+      ...(record.parts !== undefined && (await this.#parts().removed(record.parts)) ? { removed: true as const } : {}),
       secretBindings: record.secretBindings,
       ...(pref?.hold === undefined ? {} : { hold: pref.hold }),
       ...(pref?.skippedVersion === undefined ? {} : { skippedVersion: pref.skippedVersion }),
@@ -466,7 +469,7 @@ export class RegistryInstallService {
     const publisher = previewPublisher(provenance, judged.firstSeen);
     const parts =
       item.kind === 'tool' || item.kind === 'plugin'
-        ? await this.#parts().preview(item.package.parts, target, replaces?.parts)
+        ? await this.#parts().preview(item.package.parts, target, replaces?.parts, request.replaceEdited)
         : undefined;
     if (
       (item.kind === 'tool' || item.kind === 'plugin') &&
@@ -641,7 +644,7 @@ export class RegistryInstallService {
           installs: [...state.installs.filter(install => install.installId !== replaces?.installId), record],
           ...rememberOrigin(state, held.provenance, held.revision, installedAt),
         });
-        return { install: this.#view(record, undefined), notes: written.notes };
+        return { install: await this.#view(record, undefined), notes: written.notes };
       };
       const result =
         held.parts === undefined
@@ -1048,7 +1051,7 @@ export class RegistryInstallService {
           `${item.name} is already a ${kind === 'mcp' ? 'server' : 'skill'} on this machine, and no install of ours put it there.`,
         );
       const now = await this.#componentHash(component);
-      if (!(await this.#componentMatches(component, replaces?.componentSha256))) edited = now;
+      if (now !== replaces?.componentSha256) edited = now;
     }
     if (item.kind !== 'skill')
       return {
@@ -1406,7 +1409,7 @@ export class RegistryInstallService {
     const kind = record.provenance.kind === 'mcp' ? 'mcp' : 'skills';
     const name = record.provenance.name;
     const component = await this.deps.fleet.storedComponent(kind, name);
-    if (component !== undefined && !(await this.#componentMatches(component, record.componentSha256)))
+    if (component !== undefined && (await this.#componentHash(component)) !== record.componentSha256)
       refuse(
         'registry_install_conflict',
         `${name} was edited on this machine since it was installed, so it was not removed.`,
@@ -1460,12 +1463,6 @@ export class RegistryInstallService {
    */
   async #componentHash(component: unknown): Promise<string> {
     return await this.#hash(canonical(component));
-  }
-
-  async #componentMatches(component: unknown, expected: string | undefined): Promise<boolean> {
-    for (const spelling of [component, ...priorComponentOrigins(component)])
-      if ((await this.#componentHash(spelling)) === expected) return true;
-    return false;
   }
 
   /** The target as this machine spells it, so two spellings of one place are one place (`sameTarget`, the key). */

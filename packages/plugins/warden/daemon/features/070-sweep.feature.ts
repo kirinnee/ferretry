@@ -65,6 +65,7 @@ function register({
     | 'agents'
     | 'revive'
     | 'autoMove'
+    | 'inboxFix'
     | 'loop'
   >;
 }) {
@@ -143,6 +144,7 @@ function register({
       jevChecks: new StateWardenJevCheckLog(kernel.state, nowMs),
       revive: late.revive,
       autoMove: late.autoMove,
+      inboxFix: late.inboxFix,
       // Board off (or not loaded): no port, so no card is reported orphaned and none is cleared.
       board: wardenBoard,
       // The send ledgers: a sub-ferret overdue on a report its parent asked for is flagged `report_overdue`, nudged

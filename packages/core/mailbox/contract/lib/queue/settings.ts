@@ -14,6 +14,12 @@ export interface QueueCoalesceSettings {
   readonly fyiMaxHoldMs: number;
   /** The most messages one combined turn carries; the rest follow under the normal rules. */
   readonly batchMax: number;
+  /**
+   * How long a flurry waits to go as ONE turn to a busy pane that is sent to with a send-now chord (Claude Code: every send
+   * cuts the running turn, so N quick messages cut it N times). From the first due message's arrival; whatever arrived by
+   * then rides with it, the owner's and ferrets' alike, in the order they arrived. `0` turns it off.
+   */
+  readonly sendNowWindowMs: number;
 }
 
 export const defaultQueueCoalesceSettings: QueueCoalesceSettings = {
@@ -21,4 +27,5 @@ export const defaultQueueCoalesceSettings: QueueCoalesceSettings = {
   actionWindowMs: 60_000,
   fyiMaxHoldMs: 600_000,
   batchMax: 20,
+  sendNowWindowMs: 1_500,
 };

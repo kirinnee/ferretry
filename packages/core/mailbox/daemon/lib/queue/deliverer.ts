@@ -155,6 +155,8 @@ export class QueueDeliverer {
   private readonly unreadable = new Map<SessionId, { readonly at: number; readonly refusals: number }>();
   /** Sessions with a message gated on its screen: the reasons it has waited on, and since when (the 1 s look's clock). */
   private readonly gated = new Map<SessionId, { readonly reasons: string; readonly since: number }>();
+  /** When a flurry's window ends, per session whose last plan was to wait for it: the look the hold has to come back for. */
+  private readonly windowEnds = new Map<SessionId, number>();
   private stopped = false;
 
   constructor(
@@ -217,7 +219,7 @@ export class QueueDeliverer {
     const remaining = await this.messages(id);
     const now = Date.parse(this.ports.clock.now());
     const polls = more || remaining.some(message => this.unsettled(message));
-    const holdEndsIn = this.earliestHold(remaining, now);
+    const holdEndsIn = this.soonest(this.earliestHold(remaining, now), this.windowEndsIn(id, now));
     const lookMs = this.lookEvery(id, remaining, now);
     if (this.stopped) return;
     if (polls || holdEndsIn !== undefined) {
@@ -254,6 +256,19 @@ export class QueueDeliverer {
     return now - since >= this.settings.gatedBackoffAfterMs
       ? this.settings.lookMs
       : Math.min(this.settings.gatedLookMs, this.settings.lookMs);
+  }
+
+  /**
+   * Milliseconds until the flurry window this session is waiting out ends; `undefined` when it waits on none. A window
+   * whose end passed between the plan and this call is `0`, never `undefined`: that wake may be the only one, so it fires at once.
+   */
+  private windowEndsIn(id: SessionId, now: number): number | undefined {
+    const ends = this.windowEnds.get(id);
+    return ends === undefined ? undefined : Math.max(0, ends - now);
+  }
+
+  private soonest(left: number | undefined, right: number | undefined): number | undefined {
+    return left === undefined || right === undefined ? (left ?? right) : Math.min(left, right);
   }
 
   /** Milliseconds until the soonest hold on a still-waiting ferret message ends; `undefined` when none is held. */
@@ -313,7 +328,13 @@ export class QueueDeliverer {
    */
   private async handOverNext(id: SessionId, messages: readonly QueuedMessage[]): Promise<boolean> {
     // Nothing waiting is nothing to read a screen for: a restart looks at every session once, and each look reads a pane.
-    if (!messages.some(message => message.state === 'queued')) return false;
+    if (!messages.some(message => message.state === 'queued')) {
+      this.windowEnds.delete(id);
+      return false;
+    }
+    // A window end is only ever the one the plan below sets: one kept across a look that returns early (an unreadable
+    // pane) would wake the session at 0 ms forever once it passed.
+    this.windowEnds.delete(id);
     let view: DeliveryView;
     try {
       view = await this.ports.view(id);
@@ -331,7 +352,9 @@ export class QueueDeliverer {
       )
         await this.append(id, { v: 1, kind: 'promoted', at: this.ports.clock.now(), id: message.id, to: 'urgent' });
     const plan = planDelivery(messages, view, this.ports.clock.now(), this.settings);
+    this.windowEnds.delete(id);
     if (plan === undefined) return false;
+    if (plan.kind === 'hold' && plan.until !== undefined) this.windowEnds.set(id, Date.parse(plan.until));
     if (plan.kind === 'hold') {
       // Held to combine: no reason is on show; a hold's own end time is on the message (`holdUntil`) and in the send's answer.
       await this.waiting(id, deliveryOrder(messages, view.target.mode), undefined);

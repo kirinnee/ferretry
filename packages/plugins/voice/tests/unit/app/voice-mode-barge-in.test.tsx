@@ -17,7 +17,7 @@ import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-sto
 import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
 import type { SpeakerPort, SpeakRequest } from '../../../app/lib/voice-chat/ports.ts';
 import { interact, type Mounted, mount } from '../../support/app/dom.ts';
-import { COLD_LINK_CLASS, isSilence, replyUnit, sentUnit, unitOf } from '../../support/app/stream-wire.ts';
+import { PANEL_CLASS, isSilence, replyUnit, sentUnit, unitOf } from '../../support/app/stream-wire.ts';
 
 /**
  * Voice mode speaks a reply with the machine's reply voice and lets the person talk over it. The whole page half is real
@@ -163,9 +163,7 @@ function rig() {
       for (const each of waiting) onUnit?.(each);
     },
     uplinks: () =>
-      sent
-        .filter((frame): frame is Uint8Array => typeof frame !== 'string')
-        .map(frame => sentUnit(frame, COLD_LINK_CLASS)),
+      sent.filter((frame): frame is Uint8Array => typeof frame !== 'string').map(frame => sentUnit(frame, PANEL_CLASS)),
     lineFrames: () =>
       sent
         .filter((frame): frame is string => typeof frame === 'string' && frame.length === SPEAK_FRAME_BYTES)

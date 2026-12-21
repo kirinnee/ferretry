@@ -15,8 +15,7 @@ const empty = {
   closed: [],
   dispatchMode: 'off' as const,
   continues: [],
-  stopping: [],
-  delivering: [],
+  intents: [],
 };
 
 describe('GET /v1/board/work/plan', () => {
@@ -63,6 +62,7 @@ describe('GET /v1/board/work/plan', () => {
         'dispatch: on',
         'would start &F14 with a helper',
         expect.stringContaining('&F12 waits: its rounds or timer are the lead’s own'),
+        'would commit the start of &F14',
         'would stall &F12',
       ]);
     },

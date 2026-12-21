@@ -6,6 +6,7 @@ import { type Instant, instantFromEpochMs } from '@ferretry/std';
 
 const iso = (value: string): Instant => instantFromEpochMs(Date.parse(value));
 import type { LineageIndex, LineageRow } from '../../../../daemon/lib/registry/lineage-index.ts';
+import { lineagePage } from '../../../support/daemon/lineage-fakes.ts';
 import { LINEAGE_PAGE } from '../../../../daemon/lib/registry/lineage-store.ts';
 import { loadRoster } from '../../../../daemon/lib/registry/roster-load.ts';
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
@@ -44,13 +45,13 @@ function disk(records: readonly FerretRecord[]) {
 
 /** The index rows the store hands back, as `loadLineage` pages them. */
 const storeOf = (rows: readonly LineageRow[]) => ({
-  page: async (after: string | undefined, limit: number) => ({
-    ok: true as const,
-    value: rows
-      .filter(row => after === undefined || row.id > after)
-      .sort((a, b) => a.id.localeCompare(b.id))
-      .slice(0, limit),
-  }),
+  page: async (after: string | undefined, limit: number) =>
+    lineagePage(
+      rows
+        .filter(row => after === undefined || row.id > after)
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .slice(0, limit),
+    ),
 });
 const archivedRow = (name: string, over: Partial<LineageRow> = {}): LineageRow => ({
   id: id(name),
@@ -126,7 +127,7 @@ describe('the boot reads only the ferrets that are live', () => {
       store: {
         page: async () => {
           asked += 1;
-          return (asked <= 2 ? { ok: false, error: { kind: 'upgrading' } } : { ok: true, value: rows }) as never;
+          return (asked <= 2 ? { ok: false, error: { kind: 'upgrading' } } : lineagePage(rows)) as never;
         },
       },
       attach: () => undefined,
@@ -175,8 +176,7 @@ describe('the boot reads only the ferrets that are live', () => {
       state: port,
       registry,
       store: {
-        page: async () =>
-          (pages++ === 0 ? { ok: true, value: first } : { ok: false, error: { kind: 'damaged' } }) as never,
+        page: async () => (pages++ === 0 ? lineagePage(first) : { ok: false, error: { kind: 'damaged' } }) as never,
       },
       attach: () => {
         throw new Error('the mirror must not be attached after a failed read');
@@ -287,7 +287,7 @@ describe('the boot reads only the ferrets that are live', () => {
       store: {
         page: async () => {
           pages += 1;
-          return { ok: true as const, value: pages === 1 ? [archivedRow('gone-for-good', { purge: 'done' })] : [] };
+          return lineagePage(pages === 1 ? [archivedRow('gone-for-good', { purge: 'done' })] : []);
         },
       },
       attach: () => undefined,

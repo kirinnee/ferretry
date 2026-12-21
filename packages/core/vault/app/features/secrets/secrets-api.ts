@@ -25,6 +25,7 @@ import type { VaultClient } from '../../shell.tsx';
 const LIST_ROUTE = 'GET /v1/secrets';
 const PUT_ROUTE = 'POST /v1/secrets';
 const REMOVE_ROUTE = 'DELETE /v1/secrets/:name';
+const KEEP_ROUTE = 'POST /v1/secrets/:name/keep';
 const LIMITS_ROUTE = 'PUT /v1/secrets/:name/limits';
 
 /** `pressed`: the owner pressed for this read (a retry after a cancelled passkey prompt), so it may ask again. */
@@ -37,19 +38,29 @@ export async function putSecret(client: VaultClient, name: string, value: string
   return SecretSummarySchema.parse(await client.call(PUT_ROUTE, { body: PutSecretBodySchema.parse({ name, value }) }));
 }
 
-/** Sets a secret's limits: narrowing applies at once, a widening is held for the owner (the answer lists what waits). */
+/** `key` is the machine name, or a scoped key (`project:<id>:NAME`) for a project's or a ferret's secret. */
+export async function removeSecret(client: VaultClient, key: string): Promise<void> {
+  RemovedSecretSchema.parse(await client.call(REMOVE_ROUTE, { params: { name: key } }));
+}
+
+/** Keeps a ferret's secret after the ferret ends. The owner's word about the entry; nothing is read. */
+export async function keepSecret(client: VaultClient, key: string): Promise<void> {
+  await client.call(KEEP_ROUTE, { params: { name: key } });
+}
+
+/**
+ * Sets a secret's limits: narrowing applies at once, a widening is held for the owner (the answer lists what waits).
+ * `key` is the STORED key (the machine's plain name, or `project:<id>:NAME` / `ferret:<id>:NAME`): limits belong to
+ * the one scoped secret a row shows, never to a wider same-named secret it hides.
+ */
 export async function putSecretLimits(
   client: VaultClient,
-  name: string,
+  key: string,
   body: PutSecretLimitsBody,
 ): Promise<SecretLimitsResult> {
   return SecretLimitsResultSchema.parse(
-    await client.call(LIMITS_ROUTE, { params: { name }, body: PutSecretLimitsBodySchema.parse(body) }),
+    await client.call(LIMITS_ROUTE, { params: { name: key }, body: PutSecretLimitsBodySchema.parse(body) }),
   );
-}
-
-export async function removeSecret(client: VaultClient, name: string): Promise<void> {
-  RemovedSecretSchema.parse(await client.call(REMOVE_ROUTE, { params: { name } }));
 }
 
 /**

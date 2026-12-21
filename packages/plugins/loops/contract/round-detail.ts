@@ -5,6 +5,7 @@ import { BreakerTripSchema, OWNER_CHOICES } from './round/breaker.ts';
 import { ShaSchema } from './round/judge.ts';
 import { RoundStateSchema, RoundTaskSchema, VerdictAtSchema } from './rounds.ts';
 import { RoundRunStateSchema } from './round-run.ts';
+import { STEP_BACK_DECISIONS } from './round/step-back.ts';
 import { WatchRowSchema } from './watch-wire.ts';
 
 const JudgeSchema = z.discriminatedUnion('outcome', [
@@ -43,6 +44,16 @@ export const RoundDetailSchema = z.strictObject({
       askId: z.string().nullable(),
     })
     .nullable(),
+  /** The run's one design review (step back after round 3), once its reviewer answered: what the card shows beside the rounds. */
+  stepBack: z
+    .strictObject({
+      afterRound: z.number().int().positive(),
+      decision: z.enum(STEP_BACK_DECISIONS),
+      invariant: z.string().min(1),
+      why: z.string().min(1),
+    })
+    .nullable()
+    .default(null),
   watch: WatchRowSchema.nullable(),
 });
 export type RoundDetail = z.infer<typeof RoundDetailSchema>;
