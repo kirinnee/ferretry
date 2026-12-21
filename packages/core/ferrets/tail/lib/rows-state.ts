@@ -78,14 +78,26 @@ export const savedSession = (session: string): string => (session.length <= SESS
 export const EMPTY_READER: ReaderState = { scan: {}, incident: 0 };
 const UNRECOGNISED: ReaderState = { scan: {}, incident: 0, unrecognised: true };
 
-/** The incident number of a string this reader refused, when the raw JSON still holds one that can be built on (a safe integer). */
+/** A number of a string this reader refused that can still be built on (a safe integer, below the maximum), or `undefined`. */
+const buildable = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value < Number.MAX_SAFE_INTEGER
+    ? value
+    : undefined;
+
+/**
+ * The incident number (and epoch) of a string this reader refused, when the raw JSON still holds ones that can be built on. An epoch
+ * the string names is carried even when its incident is not readable, so a number is never chosen at or below what is still there.
+ */
 function rawIncident(text: string): ReaderState {
   try {
     const raw: unknown = JSON.parse(text);
-    const i = typeof raw === 'object' && raw !== null ? (raw as { i?: unknown }).i : undefined;
-    return typeof i === 'number' && Number.isSafeInteger(i) && i >= 0 && i < Number.MAX_SAFE_INTEGER
-      ? { scan: {}, incident: i, unrecognised: true, incidentKnown: true }
-      : UNRECOGNISED;
+    const fields = typeof raw === 'object' && raw !== null ? (raw as { i?: unknown; e?: unknown }) : {};
+    const i = buildable(fields.i);
+    const e = buildable(fields.e);
+    const epoch = e === undefined || e === 0 ? {} : { epoch: e };
+    return i === undefined
+      ? { ...UNRECOGNISED, ...epoch }
+      : { scan: {}, incident: i, unrecognised: true, incidentKnown: true, ...epoch };
   } catch {
     return UNRECOGNISED;
   }
@@ -114,7 +126,9 @@ const later = (a: IncidentMark, b: IncidentMark): IncidentMark =>
  */
 export function nextIncident(held: ReaderState, high: IncidentMark, nowMs: number): IncidentMark {
   // A reader string with no mark of the runtime's is an earlier build's (5.0 keeps no compatibility): no number of it can be trusted, a
-  // repeated clock least of all. A NEW EPOCH, above every one this state could name and above the clock, so its gap id is its own.
+  // repeated clock least of all. A NEW EPOCH, above every one this state could name (the epoch the string still holds, readable or
+  // not, included: a second rotation after the mark was lost must not land on the first one's) and above the clock, so its gap id is
+  // its own.
   if (held.unmarked === true) {
     const named = Math.max(high.epoch, held.epoch ?? 0) + 1;
     const clock = Number.isSafeInteger(Math.trunc(nowMs)) ? Math.trunc(nowMs) : 0;

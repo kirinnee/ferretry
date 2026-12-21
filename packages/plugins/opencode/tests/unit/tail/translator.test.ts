@@ -305,3 +305,47 @@ describe('a part whose message row did not come', () => {
     expect(out.records.map(record => record.recordId)).toEqual(['c8:call', 'c8:result', 'c9:call', 'c9:result']);
   });
 });
+
+describe('a cursor stays within what the runtime keeps (round 7: the OpenCode shape that stalled)', () => {
+  // 400 characters each, every one JSON-escaped to six when saved: eight of them weigh far more than the runtime's 16 KiB cursor.
+  const heavy = (n: number): string => `${n}`.padEnd(400, '\u0001');
+  const LIMIT = 16 * 1024;
+
+  test('eight user rows and one part with 400-character keys: every row is delivered, the cursor fits, and the scan goes on', () => {
+    const rows: OpenCodeRow[] = [
+      ...Array.from({ length: 8 }, (_, n) => user(heavy(n), n + 1, `hello ${n}`)),
+      text(heavy(100), 0, 9, 'a part'),
+    ];
+    const out = translate(rows);
+    expect(out.cursor.length).toBeLessThanOrEqual(LIMIT);
+    expect(out.records.map(record => record.recordId).slice(0, 8)).toEqual(
+      Array.from({ length: 8 }, (_, n) => heavy(n)),
+    );
+    expect(out.gaps).toEqual([]);
+    // The position is never dropped: the next read goes on from the newest time.
+    expect(decodeCursor(out.cursor)?.mark).toBe(T + 9);
+  });
+
+  test('what was forgotten does not come back as news: the same rows read again write no second proof', () => {
+    const rows: OpenCodeRow[] = Array.from({ length: 8 }, (_, n) => user(heavy(n), n + 1, `hello ${n}`));
+    const first = translate(rows);
+    expect(first.proofs).toHaveLength(8);
+    const again = translate(rows, first.cursor);
+    expect(again.proofs).toEqual([]);
+    expect(again.cursor.length).toBeLessThanOrEqual(LIMIT);
+  });
+
+  test('open messages that cannot all be kept are ONE gap, and the cursor still fits', () => {
+    const rows: OpenCodeRow[] = Array.from({ length: 16 }, (_, n) => assistant(heavy(n), n + 1, n + 1));
+    const out = translate(rows);
+    expect(out.cursor.length).toBeLessThanOrEqual(LIMIT);
+    expect(out.gaps).toEqual([{ reason: 'too-large' }]);
+    expect(decodeCursor(out.cursor)?.open.length).toBeGreaterThan(0);
+  });
+
+  test('a cursor that fits is left whole (nothing is dropped, no gap)', () => {
+    const out = translate([user('u1', 1, 'a'), user('u2', 2, 'b')]);
+    expect(decodeCursor(out.cursor)?.done).toHaveLength(2);
+    expect(out.gaps).toEqual([]);
+  });
+});

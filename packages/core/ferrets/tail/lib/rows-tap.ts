@@ -111,6 +111,11 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
   let unreleased = false;
   /** A switch to another source is being made: nothing else reads, so no look overtakes the drain or the gap row. */
   let parked = false;
+  /**
+   * The skip whose gap row is already in the log (the position it started from and the one it goes to): the batch that follows it
+   * may be refused and come again, and the same skip is then NOT said a second time (a second row would be a second incident).
+   */
+  let skipSaid: string | undefined;
 
   /** The highest incident the runtime has taken for this source: 0, 0 before any. */
   const mark = (): IncidentMark => deps.runtime.incidents('protocol') ?? { epoch: 0, incident: 0 };
@@ -121,9 +126,17 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
    */
   const savedReader = (): ReaderState => {
     const text = deps.runtime.reader('protocol');
-    return text !== undefined && deps.runtime.incidents('protocol') === undefined
-      ? { scan: {}, incident: 0, unrecognised: true, unmarked: true }
-      : decodeReader(text);
+    if (text === undefined || deps.runtime.incidents('protocol') !== undefined) return decodeReader(text);
+    // The mark is gone, the string is not: whatever number and epoch it still names is something a new incident must be ABOVE (a
+    // second rotation at the same clock would otherwise land on the id of the first, which the log keeps as the only one).
+    const named = decodeReader(text);
+    return {
+      scan: {},
+      incident: named.incident,
+      ...(named.epoch === undefined ? {} : { epoch: named.epoch }),
+      unrecognised: true,
+      unmarked: true,
+    };
   };
 
   /**
@@ -236,9 +249,13 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
       session: savedSession(session),
     });
     const skipped = polled.value.skipped === true || fitted.shrunk;
-    if (skipped && !(await sayLost(held.open))) {
-      state = 'waiting';
-      return 'failed';
+    const skipKey = JSON.stringify([reader.scan, polled.value.scan, fitted.state.scan]);
+    if (skipped && skipSaid !== skipKey) {
+      if (!(await sayLost(held.open))) {
+        state = 'waiting';
+        return 'failed';
+      }
+      skipSaid = skipKey;
     }
     if (skipped) {
       // The gap row took the next incident number: the state saved with the rows keeps it, and the number never goes back.
@@ -271,6 +288,7 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
       return 'failed';
     }
     fresh = false;
+    skipSaid = undefined;
     readAt = version;
     readAtMs = deps.clock.nowMs();
     state = 'idle';

@@ -28,6 +28,7 @@ import {
   type RecordApp,
   RecordSentSchema,
   RecordSourceSchema,
+  TRANSLATOR_CURSOR_MAX,
   recordFieldsOf,
 } from '../../../contract/index.ts';
 import type { TailEntry, TailLogWriter } from '../tail-log/writer.ts';
@@ -41,7 +42,7 @@ export const BODY_KEEP_OVER = 64 * 1024;
 const KEEP_EDGE = 4 * 1024;
 const SOURCE_UNREADABLE_TEXT = 'the end of the earlier transcript could not be read';
 const offsetSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
-const cursorSchema = z.string().max(16 * 1024);
+const cursorSchema = z.string().max(TRANSLATOR_CURSOR_MAX);
 const checkpointSchema = z.object({
   version: z.literal(1),
   /** This ferret's own random salt for its tool call ids ({@link correlationOf}): no secret, and never a raw id. */
@@ -209,7 +210,7 @@ export interface TailRuntime<E> extends SendPort {
  * Every string a cursor check masks: the cursor, each quoted token in it and, in turn, each of those decoded (escaping a
  * secret in a cursor is not redaction). `undefined`: too long, too many, or not decodable, so it is unsafe whatever the masks say.
  */
-export function cursorStrings(cursor: string, maxLength = 16 * 1024): string[] | undefined {
+export function cursorStrings(cursor: string, maxLength = TRANSLATOR_CURSOR_MAX): string[] | undefined {
   if (!z.string().max(maxLength).safeParse(cursor).success) return undefined;
   const found: string[] = [];
   const pending = [cursor];
@@ -231,7 +232,7 @@ export function cursorStrings(cursor: string, maxLength = 16 * 1024): string[] |
 }
 
 /** Check decoded JSON strings too: escaping a secret in a cursor is not redaction. Never save a lossy masked cursor. */
-function safeCursor(masker: Masker, cursor: string, maxLength = 16 * 1024): boolean {
+function safeCursor(masker: Masker, cursor: string, maxLength = TRANSLATOR_CURSOR_MAX): boolean {
   return cursorStrings(cursor, maxLength)?.every(text => masker.mask(text) === text) ?? false;
 }
 

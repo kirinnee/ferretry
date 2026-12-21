@@ -93,3 +93,10 @@ export interface Translator<E = never> {
   readonly toolIds?: 'opaque';
   translate(input: TranslatorInput<E>): TranslatorOutput;
 }
+
+/**
+ * The most a translator's cursor may weigh, as the string it returns (UTF-16 units): the runtime refuses a longer one, and a refused
+ * ingest never advances, so a translator keeps its OWN cursor within this (dropping detail, never position) instead of leaving the
+ * refusal to a later poll. The one owner of the number: the runtime's checks and every translator read it from here.
+ */
+export const TRANSLATOR_CURSOR_MAX = 16 * 1024;

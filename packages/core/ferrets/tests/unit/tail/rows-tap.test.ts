@@ -1251,3 +1251,57 @@ describe('round 6: the serialized state is bounded, and a checkpoint with no mar
     expect(lostOf(r)[0]).toMatchObject({ epoch: 1, incident: 1 });
   });
 });
+
+describe('round 7: a number is never reused, and a refused batch never adds the same gap twice', () => {
+  const lostOf = (r: ReturnType<typeof rig>) => r.ingests.filter(ingest => ingest.lost !== undefined);
+  const heavy = '\u0001'.repeat(400);
+
+  test('BLOCKER 1: a rotation, then the high-water mark lost and a different unreadable target at the same clock: the second gap id is NOT the first', async () => {
+    const first = rig({ saved: encodeReader({ scan: {}, incident: 7 }), high: null });
+    first.tap.poke();
+    await first.tap.settled();
+    const rotated = lostOf(first)[0];
+    expect(rotated).toMatchObject({ epoch: 1, incident: 1 });
+    // The reader string the first rotation left is kept; ONLY the runtime's mark is gone; the clock did not move.
+    const second = rig({ saved: rotated?.reader, high: null, file: 'db2' });
+    second.first().state.failure = 'unreadable';
+    second.tap.poke();
+    await second.tap.settled();
+    const again = lostOf(second)[0];
+    expect(again).toBeDefined();
+    const above = (again?.epoch ?? 0) > 1 || ((again?.epoch ?? 0) === 1 && (again?.incident ?? 0) > 1);
+    expect(above).toBe(true);
+  });
+
+  test('BLOCKER 1: the same when the kept reader string is one this reader cannot read but still names its epoch and incident', async () => {
+    const second = rig({ saved: JSON.stringify({ v: 2, e: 5, i: 3 }), high: null });
+    second.first().state.failure = 'unreadable';
+    second.tap.poke();
+    await second.tap.settled();
+    const again = lostOf(second)[0];
+    expect((again?.epoch ?? 0) > 5).toBe(true);
+  });
+
+  test('BLOCKER 2: a batch the runtime refused is retried without a second gap row for the same skip, and the rows go in on the retry', async () => {
+    let calls = 0;
+    const r = rig({
+      saved: encodeReader({ scan: { messages: [5, 'm5'] }, incident: 0, db: 'obj:1', session: 'ses_a' }),
+      // The first ingest (the gap row) is taken; the rows' ingest is refused once; then everything is taken.
+      ingest: () => (++calls === 2 ? err({ kind: 'translator', message: 'the translator cursor is unsafe' }) : ok({})),
+    });
+    r.first().state.rows = [row('m6')];
+    r.first().state.scan = { messages: [10, heavy], parts: [10, heavy, 0] };
+    r.tap.poke();
+    await r.tap.settled();
+    expect(r.tap.state()).toBe('stuck');
+    expect(lostOf(r)).toHaveLength(1);
+    await r.advance(LOOK_MS);
+    // The retry took the rows and did not say the skip again.
+    expect(lostOf(r)).toHaveLength(1);
+    expect(
+      r.ingests.filter(ingest => ingest.lost === undefined && (ingest.events as unknown[]).length === 1),
+    ).toHaveLength(2);
+    expect(r.tap.state()).toBe('idle');
+    expect(decodeReader(r.ingests.at(-1)?.reader).unrecognised).toBeUndefined();
+  });
+});

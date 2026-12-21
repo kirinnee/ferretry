@@ -36,7 +36,13 @@ export interface RowsCursor {
 }
 
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
-const name = z.string().min(1).max(400);
+/**
+ * The longest id the cursor holds. A row key is at most 400 characters (the host's own bound), and what is remembered of it is longer
+ * than that: `m|<id>`, `p|<id>|<ordinal>`, `<id>:usage`, `<id>:<ordinal>`. So this is the bound of what the READER writes: an entry that
+ * would be longer is left out by {@link bounded} (never written), so a cursor is always one this decoder reads back.
+ */
+export const MAX_NAME = 1_024;
+const name = z.string().min(1).max(MAX_NAME);
 const cursorSchema = z.strictObject({
   v: z.literal(1),
   m: count,

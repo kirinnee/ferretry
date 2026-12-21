@@ -1,14 +1,25 @@
-import type {
-  RegisterOp,
-  SendProof,
-  Translator,
-  TranslatorOutput,
-  UnifiedRecord,
-  UsageValue,
+import {
+  TRANSLATOR_CURSOR_MAX,
+  type RegisterOp,
+  type SendProof,
+  type TailGap,
+  type Translator,
+  type TranslatorOutput,
+  type UnifiedRecord,
+  type UsageValue,
 } from '@ferretry/core-ferrets/contract';
 import { instantFromEpochMs } from '@ferretry/std';
 import { assistantOf, isIgnoredPart, partRecords, userRecords, type Assistant } from './entry.ts';
-import { decodeCursor, EMPTY_CURSOR, encodeCursor, MAX_DONE, MAX_OPEN, MAX_SEEN, type RowsCursor } from './cursor.ts';
+import {
+  decodeCursor,
+  EMPTY_CURSOR,
+  encodeCursor,
+  MAX_DONE,
+  MAX_NAME,
+  MAX_OPEN,
+  MAX_SEEN,
+  type RowsCursor,
+} from './cursor.ts';
 import type { MessageRow, OpenCodeRow, PartRow, SessionRow } from './rows.ts';
 
 const OPENCODE_HARNESS = 'opencode';
@@ -43,6 +54,41 @@ function turnOf(
   return over
     ? { state: 'idle', key: 'i', since: row.timeIdle as number }
     : { state: 'working', key: row.timeBusy, since: row.timeBusy };
+}
+
+/**
+ * The cursor within what the runtime keeps ({@link TRANSLATOR_CURSOR_MAX}), measured on the string that is returned. Ids can be long
+ * (400 characters each, and JSON escapes weigh up to six times that), so the lists, not a count, bound it. Detail goes in the order it
+ * costs least: the oldest record ids of `done` (their time is kept in `floor`, and a record id is idempotent in the log), then the
+ * oldest of `seen` (the rows of the newest millisecond come again and are written again under their own ids), and only last the oldest
+ * OPEN messages, which cannot be read again by key: that is the one loss, and `openLost` says how many so the caller says it once.
+ * The position (`mark`, the registers' times, the turn) is never dropped, so the scan always goes on.
+ */
+function bounded(cursor: RowsCursor): { readonly cursor: string; readonly openLost: number } {
+  // An id the decoder would refuse is never written: a cursor that cannot be read back restarts the reader from nothing, for ever.
+  const fits = (id: string): boolean => id.length <= MAX_NAME;
+  const readable = cursor.done.filter(([id]) => fits(id));
+  let held: RowsCursor = {
+    ...cursor,
+    seen: cursor.seen.filter(([id]) => fits(id)),
+    open: cursor.open.filter(fits),
+    done: readable,
+    floor: cursor.done.filter(([id]) => !fits(id)).reduce((top, [, at]) => Math.max(top, at), cursor.floor),
+  };
+  let openLost = cursor.open.length - held.open.length;
+  let text = encodeCursor(held);
+  while (text.length > TRANSLATOR_CURSOR_MAX) {
+    if (held.done.length > 0) {
+      const [[, at]] = held.done as [readonly [string, number]];
+      held = { ...held, done: held.done.slice(1), floor: Math.max(held.floor, at) };
+    } else if (held.seen.length > 0) held = { ...held, seen: held.seen.slice(1) };
+    else if (held.open.length > 0) {
+      held = { ...held, open: held.open.slice(1) };
+      openLost += 1;
+    } else break;
+    text = encodeCursor(held);
+  }
+  return { cursor: text, openLost };
 }
 
 function fromRows(rows: readonly OpenCodeRow[], cursor: string | undefined): TranslatorOutput {
@@ -189,24 +235,20 @@ function fromRows(rows: readonly OpenCodeRow[], cursor: string | undefined): Tra
     .slice(0, doneOrder.length - kept.length)
     .reduce((top, [, at]) => Math.max(top, at), held.floor);
 
-  return {
-    records,
-    registers,
-    proofs,
-    gaps: [],
-    cursor: encodeCursor({
-      mark,
-      seen: nextSeen,
-      open: nextOpen.slice(-MAX_OPEN),
-      done: kept,
-      floor,
-      usageAt,
-      sessionAt: newer === undefined ? held.sessionAt : newer.timeUpdated,
-      ...(turn === undefined ? {} : { turn }),
-      skipped,
-    }),
-    consumed: rows.length,
-  };
+  const fitted = bounded({
+    mark,
+    seen: nextSeen,
+    open: nextOpen.slice(-MAX_OPEN),
+    done: kept,
+    floor,
+    usageAt,
+    sessionAt: newer === undefined ? held.sessionAt : newer.timeUpdated,
+    ...(turn === undefined ? {} : { turn }),
+    skipped,
+  });
+  // An open message that had to be forgotten is a message whose end will not be seen: ONE gap, said with the batch that forgot it.
+  const gaps: readonly TailGap[] = fitted.openLost > 0 ? [{ reason: 'too-large' }] : [];
+  return { records, registers, proofs, gaps, cursor: fitted.cursor, consumed: rows.length };
 }
 
 /**
