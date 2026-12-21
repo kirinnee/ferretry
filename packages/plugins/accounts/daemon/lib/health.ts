@@ -116,7 +116,7 @@ export function narrowAccountHealth(
           };
           await slice();
         }
-        return { v: 1, accounts };
+        return { v: 1, accounts } satisfies AccountsHealth;
       }),
   });
 }

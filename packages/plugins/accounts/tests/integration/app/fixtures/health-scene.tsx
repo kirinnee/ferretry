@@ -21,6 +21,6 @@ const client = {
 document.documentElement.dataset.theme = 'studio-light';
 createRoot(document.getElementById('root')!).render(
   <main className="mx-auto max-w-[800px] p-4">
-    <AccountsSurface client={client} />
+    <AccountsSurface client={client as never} />
   </main>,
 );

@@ -206,6 +206,15 @@ describe('owner account health holder', () => {
     await expect(broken.read()).rejects.toThrow('could not be opened');
   });
 
+  it('yields during pair comparisons even below 200 accounts', async () => {
+    const w = await world();
+    for (let i = 0; i < 22; i++)
+      await w.directory.putAccount(`A${i}`, { label: 'Synthetic', password: `unique-fixture-${i}` });
+    await w.health.read();
+    expect(w.stats().comparisons).toBe(231);
+    expect(w.stats().yields).toBeGreaterThan(0);
+  });
+
   it('yields throughout a large account walk and comparisons', async () => {
     const w = await world();
     await w.directory.putAccount('A', { label: 'A', password: 'only-test-value' });
