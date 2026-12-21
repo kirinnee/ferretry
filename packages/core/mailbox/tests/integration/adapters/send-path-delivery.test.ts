@@ -413,6 +413,15 @@ describe('a burst that includes the owner’s own messages', () => {
     });
 
     should(request.parts?.map(part => part.senderReference)).eql(['session-3', '', 'session-3']);
+    // The turn holds the owner's words, so no ferret is its sender (a ferret's channel must never carry them) and it is the owner's.
+    should(request).not.have.property('senderSessionId');
+    should(request.origin).eql(PERSON_ORIGIN);
+  });
+
+  it('should leave an all-ferret burst as that ferret’s', () => {
+    const request = typedRequestOf({ sendId: 'f1', members: [ferret('f1', 'status?'), ferret('f2', 'done')] });
+
     should(request.senderSessionId).equal('session-3');
+    should(request.origin).eql({ kind: 'agent', ferret: 'session-3' });
   });
 });
