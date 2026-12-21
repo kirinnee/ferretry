@@ -3,7 +3,8 @@ import { ArchiveKeeps, FerretChanged, type FerretId } from '../../contract/index
 import { sessionArchiveRoutes } from '../lib/runtime/mounts/session-archive.ts';
 import { tryParseSessionId } from '../lib/session-id.ts';
 import { ferretRemover } from '../lib/registry/ferret-purge.ts';
-import { buildArchive, evictArchived } from '../modules/archive.ts';
+import { purgeUses } from '../lib/registry/purge-uses.ts';
+import { ARCHIVE_ANSWER_TIMEOUT_MS, buildArchive, evictArchived } from '../modules/archive.ts';
 import { ferretFileRemover, ferretUnfinished } from '../modules/purge.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
@@ -41,6 +42,12 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         roots: kernel.roots,
         state: kernel.state,
         receipts: async caller => await kernel.retention.unsettled(caller),
+        uses: purgeUses({
+          sources: () =>
+            hooks.contributions(ArchiveKeeps).flatMap(({ item }) => (item.kind === 'unfinished' ? [item] : [])),
+          after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
+          answerWaitMs: ARCHIVE_ANSWER_TIMEOUT_MS,
+        }),
       }),
       removeFiles: ferretFileRemover({
         state: kernel.state,

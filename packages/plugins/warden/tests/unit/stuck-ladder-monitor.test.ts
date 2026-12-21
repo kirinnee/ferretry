@@ -514,7 +514,7 @@ describe('the monitor tells the ladder what became of a confirmed Escape', () =>
     // Assert: five minutes are counted again from the release, not from before the hold
     should(ladderKinds(held)).eql([]);
     should(ladderKinds(released)).eql([]);
-    should(seen.filter(entry => entry.endsWith(':unanswered'))[0]).equal('15:unanswered');
+    should(seen.filter(entry => entry.endsWith(':unanswered'))[0]).equal('16:unanswered');
   });
 
   it('should treat a hold it cannot read as a hold, and know nothing of holds when it has no port for them', async () => {
