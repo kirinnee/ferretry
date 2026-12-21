@@ -20,8 +20,8 @@ set -euo pipefail
 #      named `train/...`, with exactly two parents and that PR's head as its second parent; H = its head SHA;
 #   d. the newest `Full CI` status on H is success, from github-actions[bot], and its description names tree T;
 #   e. the `Full CI` status points at a run of THIS repository of .github/workflows/ci.yaml, event pull_request, on head H,
-#      whose conclusion is success and whose source repository and train ref match the landed root. When its PR
-#      associations are present, they must also identify that root PR, head and base.
+#      whose conclusion is success and whose source repository and train ref match the landed root. Its PR
+#      associations must identify that root PR, head and base; missing associations cannot prove the event's identity.
 #
 # Inputs (GitHub's own names): GITHUB_EVENT_NAME GITHUB_REF GITHUB_SHA GITHUB_REPOSITORY GITHUB_SERVER_URL GITHUB_OUTPUT
 # GITHUB_STEP_SUMMARY, and GH_TOKEN for `gh`. Outputs: proved=true|false and proof=<run url>.
@@ -121,13 +121,13 @@ if [[ ${run_ok} != true ]]; then
   no "run ${run_id} is not a successful pull_request run of .github/workflows/ci.yaml on ${head} (${got})"
 fi
 # Like full-status.sh's shared-head recovery, require the run's own train ref and PR identity. GitHub can empty
-# pull_requests after merge (the historical train 15 run does this); head_branch and head_repository survive and
-# still bind that evidence to the same-repository train ref identified by the landed PR above.
+# pull_requests after merge (the historical train 15 run does this). The surviving repo, ref, SHA and tested tree
+# cannot establish the event's PR or base: a green run before a retarget can match them all. Fall through to the gate.
 identity_ok="$(jq -r --arg head "${head}" --arg head_ref "${head_ref}" --arg repo "${repo}" \
   --arg base "${base}" --argjson pr "${number}" '
   .head_branch == $head_ref and .head_repository.full_name == $repo
-  and (.pull_requests | type == "array" and (length == 0 or any(.[];
-    .number == $pr and .head.sha == $head and .head.ref == $head_ref and .base.ref == $base)))
+  and (.pull_requests | type == "array" and any(.[];
+    .number == $pr and .head.sha == $head and .head.ref == $head_ref and .base.ref == $base))
 ' <<<"${run}" 2>/dev/null)" || no "run ${run_id} identity could not be read"
 [[ ${identity_ok} == true ]] || no "run ${run_id} does not belong to landed train PR #${number} (${head_ref}) in ${repo}"
 say "- e. ${target} is a successful pull_request run of ci.yaml on ${head} for train PR #${number} (${head_ref}): ok"

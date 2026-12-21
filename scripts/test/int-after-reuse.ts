@@ -199,7 +199,11 @@ try {
     mutate(f => {
       f.pulls = [{ ...pull, merge_commit_sha: realSha, head: { ...pull.head, sha: realHead } }];
       f.statuses = [status({ description: `passed; tree ${realTree}` })];
-      f.run = { ...(f.run as object), head_sha: realHead, pull_requests: [] };
+      f.run = {
+        ...(f.run as object),
+        head_sha: realHead,
+        pull_requests: [{ number: pull.number, head: { sha: realHead, ref: pull.head.ref }, base: pull.base }],
+      };
       f.env = {
         GITHUB_SHA: realSha,
         FIXTURE_SHA: realSha,
@@ -500,8 +504,21 @@ try {
     }),
     /does not belong to landed train PR #7/,
   );
-  // GitHub clears pull_requests after landing (including the historical train 15 run). Its own repo and train ref remain.
-  assert.equal(decide(mutate(f => (f.run = { ...(f.run as object), pull_requests: [] }))).proved, 'true');
+  no(
+    'e same SHA/ref/tree shared by different PRs with empty run associations',
+    mutate(f => {
+      f.pulls = [pull, { ...pull, number: 8, merged_at: null }];
+      f.run = { ...(f.run as object), pull_requests: [] };
+    }),
+    /does not belong to landed train PR #7/,
+  );
+  // A pre-retarget run from another base can match repo, train ref, SHA and tested tree. When GitHub clears its
+  // associations after landing (as for train 15), none of those surviving fields proves the event's PR or base.
+  no(
+    'e pre-retarget proof with matching repo/ref/SHA/tree and empty associations',
+    mutate(f => (f.run = { ...(f.run as object), pull_requests: [] })),
+    /does not belong to landed train PR #7/,
+  );
   for (const [name, fields] of [
     ['different train after merge', { head_branch: 'train/another', pull_requests: [] }],
     ['missing train ref', { head_branch: null, pull_requests: [] }],
