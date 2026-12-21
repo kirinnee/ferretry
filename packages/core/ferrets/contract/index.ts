@@ -62,6 +62,12 @@ export * from './sessions-root.ts';
  */
 export { type FerretContext, FerretContextSchema, type FerretView, FerretViewSchema } from './view/ferret-view.ts';
 export {
+  OUTDATED_REASON_KINDS,
+  type OutdatedReason,
+  OutdatedReasonSchema,
+  type OutdatedReasonKind,
+} from './view/ferret-view.ts';
+export {
   compactionFreed,
   type FerretCompactionDone,
   type FerretCompactionRunning,

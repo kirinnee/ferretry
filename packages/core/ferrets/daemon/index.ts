@@ -37,7 +37,7 @@ import {
   FerretTokensFile,
   type HarnessKey,
   LimitsConfigFile,
-  FerretLaunchSectionsFiles,
+  FerretLaunchBasisFiles,
   LAUNCH_ROOTS_KEY,
   LaunchRoots,
   Logins,
@@ -118,8 +118,7 @@ import { FileLastSnapshotStore } from './adapters/session/snapshot/file-last-sna
 import { LastSnapshotCapture } from './lib/session/snapshot/capture.ts';
 import { LastSnapshotReading } from './lib/session/snapshot/read.ts';
 import { HarnessTranscript } from './adapters/session/live/harness-transcript.ts';
-import { applicableInstructions, outdatedSectionIds, sectionDigests } from './lib/ferrets/launch-sections.ts';
-import type { LaunchInstructionSectionId } from './lib/protocol/session.ts';
+import { outdatedReasons } from './lib/ferrets/launch-basis.ts';
 import { lifecycleStatus, withLifecycleStatus } from './lib/ferrets/session-document.ts';
 import features from './generated/features.ts';
 import { callerFerret, NOT_OWN_FERRET_CODE } from './features/caller.ts';
@@ -628,10 +627,11 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       boot: hostBootId(kernel.hostFacts, kernel.spawn),
       now: () => kernel.clock.now(),
     }),
-    launchSections: {
-      write: async (ferret, sections) => await kernel.state.write(FerretLaunchSectionsFiles, { sections }, ferret),
-      forget: async ferret => await kernel.state.remove(FerretLaunchSectionsFiles, ferret),
+    launchBasis: {
+      write: async (ferret, basis) => await kernel.state.write(FerretLaunchBasisFiles, basis, ferret),
+      forget: async ferret => await kernel.state.remove(FerretLaunchBasisFiles, ferret),
     },
+    harnessVersion: async key => await harnessVersionOf(key),
     ready,
     // Every start asks it (secure-browser.ts), so no caller of `FerretsApi.start` can skip a project's secure default.
     projectSecureBrowser: async folder => await projectSecureBrowser(folder),
@@ -1081,17 +1081,43 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   };
   const body = async (call: CallContext): Promise<unknown> => parseJson(await call.request.text());
 
-  // What a launch now would tell a RUNNING ferret, against what its own launch told it (U6): the same entries a launch
-  // narrows by role and harness, compared by fingerprint. Nothing recorded, a stopped ferret or a damaged record answers
-  // nothing: a restart is only ever taken on proof.
-  const outdatedFor = async (ferret: FerretId): Promise<readonly LaunchInstructionSectionId[]> => {
+  // The harness version installed now (`discover()`, which may start the tool to ask), kept for a minute per harness and
+  // read the same way at a launch and at every comparison, so one build of the CLI always says one string. A harness that
+  // cannot be read answers nothing, and nothing is never compared.
+  const versions = new Map<string, { readonly at: number; readonly version: string | undefined }>();
+  const harnessVersionOf = async (key: HarnessKey): Promise<string | undefined> => {
+    const held = versions.get(key);
+    if (held !== undefined && kernel.clock.nowMs() - held.at < 60_000) return held.version;
+    const found = await harnessOf(key)
+      ?.discover()
+      .catch(() => undefined);
+    const version = found?.found === true ? found.version.slice(0, 64) : undefined;
+    versions.set(key, { at: kernel.clock.nowMs(), version });
+    return version;
+  };
+  // Whether a RUNNING ferret needs a restart, and why (docs/launch-settings.md, "Restart only when it is needed"): only for
+  // what a restart alone applies. The harness it runs was upgraded, or a launch setting the person changed (runtime, login,
+  // model, or the harness's own settings, hooks and permission mode). The words of Ferretry's own instructions never mark
+  // a ferret. Nothing recorded, a stopped ferret or a read that fails answers nothing: a restart is only ever taken on proof.
+  const outdatedFor = async (ferret: FerretId): Promise<readonly OutdatedReason[]> => {
     const record = registry.get(ferret);
     if (record === undefined || record.state === 'stopped') return [];
-    const told = await kernel.state.read(FerretLaunchSectionsFiles, ferret);
-    if (!told.ok || told.value === undefined) return [];
-    return outdatedSectionIds(
-      told.value.sections,
-      sectionDigests(applicableInstructions(kernel.snapshot.current().instructions, record)),
+    const launched = await kernel.state.read(FerretLaunchBasisFiles, ferret);
+    if (!launched.ok || launched.value === undefined) return [];
+    const harness = harnessOf(record.harness);
+    const drift = await harness?.launchSettings?.(ferret).catch(() => undefined);
+    const model = registry.detailsOf(ferret)?.options?.model;
+    const version = await harnessVersionOf(record.harness);
+    return outdatedReasons(
+      launched.value,
+      {
+        ...(version === undefined ? {} : { harnessVersion: version }),
+        ...(record.runtime === undefined ? {} : { runtime: record.runtime }),
+        ...(record.login === undefined ? {} : { login: record.login }),
+        ...(model === undefined ? {} : { model }),
+      },
+      drift?.kind === 'drifted' ? drift.sections : [],
+      { harness: harness?.facts.displayName ?? record.harness },
     );
   };
   // The same answer as a MARK on the list and the view (today's `withOutdated`, 5 s): advice, never a restart decision.
@@ -1145,7 +1171,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     sessionGit,
     displayModelOf,
     ingestEvidenceOf,
-    outdated: { sections: outdatedFor, marks: outdatedMarks },
+    outdated: { reasons: outdatedFor, marks: outdatedMarks },
     linkChanged: ferret => fleetSync.changed(ferret),
     resolveFerret,
     reviveForWrite,

@@ -6,7 +6,8 @@ import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { secretReferencesIn, type ChildEnvironment, type VaultApi } from '@ferretry/core-vault/contract';
 import type { FencedPath, HookDecision, InstructionEntry } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
-import { applicableInstructions, sectionDigests } from './launch-sections.ts';
+import { applicableInstructions } from './launch-sections.ts';
+import type { LaunchBasis } from './launch-basis.ts';
 import { err, type Instant, ok, type Result } from '@ferretry/std';
 import { harnessFacts, openHarness } from './harness-facade.ts';
 import {
@@ -315,15 +316,17 @@ export interface FerretsPorts {
   launchEnvironment?: Pick<LaunchEnvironmentRecord, 'write'>;
   recordLaunchSecrets?(ferret: FerretId, names: readonly string[]): Promise<void>;
   /**
-   * Where a launch records the instruction sections it told the pane, by id and fingerprint, so a ferret whose words
-   * changed since can be told apart (`outdated`). Unbound, or a write that fails: none is kept and the ferret is never
-   * marked out of date — a failed write `forget`s the PREVIOUS launch's record, so a resumed ferret is never compared
-   * against what an earlier launch told it.
+   * Where a launch records what the CLI RAN ON (the harness version, runtime, login and model: `launch-basis.ts`), so a
+   * ferret that now needs a restart for one of them can be told apart (`outdated`). Unbound, or a write that fails: none is
+   * kept and the ferret is never marked — a failed write `forget`s the PREVIOUS launch's record, so a resumed ferret is
+   * never compared against what an earlier launch ran on.
    */
-  launchSections?: {
-    write(ferret: FerretId, sections: Readonly<Record<string, string>>): Promise<void>;
+  launchBasis?: {
+    write(ferret: FerretId, basis: LaunchBasis): Promise<void>;
     forget(ferret: FerretId): Promise<void>;
   };
+  /** The harness version installed now, or `undefined` when it cannot be read (a launch then records no version). */
+  harnessVersion?(harness: HarnessKey): Promise<string | undefined>;
   /** Where every start, stop and revive writes its cause FIRST, and "your stop sticks" is asked (unbound in a unit fixture only). */
   causes?: CauseLedger;
   /** `limits.yaml` as it is now (the kernel's config port), read fresh for every agent-control answer. */
@@ -2423,13 +2426,22 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
       pid: started.value.running.pid,
     });
     if (!held.ok) return err(held.error);
-    // What this launch told the ferret, kept for the out-of-date check; only once the harness really started.
+    // What this launch RAN ON, kept for the out-of-date check; only once the harness really started.
     // A write that fails leaves no record at all (never the previous launch's), so nothing is compared against it.
-    const told = this.ports.launchSections;
-    await told
-      ?.write(record.id, sectionDigests(spec.instructions))
-      .catch(async () => await told.forget(record.id))
-      .catch(() => undefined);
+    const basis = this.ports.launchBasis;
+    if (basis !== undefined) {
+      const version = await this.ports.harnessVersion?.(record.harness).catch(() => undefined);
+      const { model } = spec;
+      await basis
+        .write(record.id, {
+          ...(version === undefined ? {} : { harnessVersion: version }),
+          ...(record.runtime === undefined ? {} : { runtime: record.runtime }),
+          ...(record.login === undefined ? {} : { login: record.login }),
+          ...(model === undefined ? {} : { model }),
+        })
+        .catch(async () => await basis.forget(record.id))
+        .catch(() => undefined);
+    }
     // A new conversation in place of a missing one: the old conversation id and the transcript it pointed at are no
     // longer this ferret's, so neither is kept (a later resume would name the missing one again).
     const { harnessConversation: _missing, transcript: _gone, ...unbound } = record;
