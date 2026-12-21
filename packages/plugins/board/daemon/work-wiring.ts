@@ -87,7 +87,7 @@ export const boardTell =
 
 /** One page of what a carrier holds (the store never gives more than this), and how many pages are read before the answer is "busy". */
 const HELD_PAGE = 50;
-const MAX_HELD_PAGES = 400;
+const MAX_HELD_PAGES = 20;
 
 /** The most parents a topic lookup climbs: a task tree is never this deep, and a loop in `parent` ends the walk long before. */
 const MAX_TOPIC_DEPTH = 64;

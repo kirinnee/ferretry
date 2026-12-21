@@ -1320,6 +1320,14 @@ describe('4059 r1 GPT 1: a release and a hand-over share ONE observation of the 
     expect(stopsOf(world).map(call => call.named)).toEqual(['release']);
   });
 
+  test('a carrier that holds more than the pages the check reads cannot be shown idle: it is not released', async () => {
+    const world = released();
+    for (let id = 100; id < 1200; id += 1)
+      world.store.cards.set(`F${String(id)}`, child(`F${String(id)}`, { stage: 'built' }, { assignee: 'h-pre' }));
+    await ticks(world, 1);
+    expect(stopsOf(world)).toEqual([]);
+  });
+
   test('a board that keeps changing while the carrier is read is no answer: nothing is stopped, the intent stays open, and the release is made once it settles', async () => {
     const world = released();
     world.knobs.pageReads = true;
