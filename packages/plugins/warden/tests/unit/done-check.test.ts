@@ -5,11 +5,14 @@ import {
   DONE_IDLE_MS,
   DONE_REPLY_MS,
   DONE_REVIEW_REPLY_MS,
+  DONE_REVIEW_WITHIN_MS,
+  DONE_TICK_MS,
   DONE_STOP_ATTEMPTS,
   buildLeadReport,
   causeDetail,
   decideDone,
   decodeMemory,
+  doneStopDueMs,
   doneStopReason,
   doneVerdict,
   encodeMemory,
@@ -554,7 +557,7 @@ describe('decideDone: an episode', () => {
     should(decideDone(ferret(), episode(), NOW, MAY)).containDeep({ do: 'stop', episode: { phase: 'stopping' } });
   });
 
-  it('should ask a reviewer at five minutes idle and stop it five minutes after the question: within ten minutes of going idle', () => {
+  it('should ask a reviewer at five minutes idle and stop it one look short of ten minutes from idle, or five minutes after the question if that is sooner', () => {
     // Arrange: it went idle exactly five minutes ago
     const idleAt = NOW - DONE_IDLE_MS;
     const idle = reviewer({
@@ -567,16 +570,48 @@ describe('decideDone: an episode', () => {
     const asked = decideDone(idle, undefined, NOW, MAY);
     // The question is delivered at NOW: the episode is then waiting on its reply
     const episode = asked.do === 'ask' ? { ...asked.episode, phase: 'asked' as const } : undefined;
-    const justBefore = decideDone(idle, episode, NOW + DONE_REVIEW_REPLY_MS - 1, MAY);
-    const atTheEnd = decideDone(idle, episode, NOW + DONE_REVIEW_REPLY_MS, MAY);
+    const dueAt = idleAt + DONE_REVIEW_WITHIN_MS - DONE_TICK_MS;
+    const justBefore = decideDone(idle, episode, dueAt - 1, MAY);
+    const atTheEnd = decideDone(idle, episode, dueAt, MAY);
+    // Asked late (delivered at nine minutes idle): one look is still left to answer before the stop
+    const late = episode === undefined ? undefined : { ...episode, at: idleAt + 9 * 60_000 };
 
     // Assert
     should(asked.do).equal('ask');
     should(episode?.replyMs).equal(DONE_REVIEW_REPLY_MS);
     should(justBefore).eql({ do: 'none' });
     should(atTheEnd.do).equal('stop');
-    // Idle at the question + the reply window = ten minutes at the latest
-    should(DONE_IDLE_MS + DONE_REVIEW_REPLY_MS).equal(10 * 60_000);
+    should(late === undefined ? undefined : doneStopDueMs(late)).equal(idleAt + 9 * 60_000 + DONE_TICK_MS);
+    should(episode === undefined ? undefined : doneStopDueMs({ ...episode, idleAt: idleAt - 60 * 60_000 })).equal(
+      NOW + DONE_REVIEW_REPLY_MS,
+    );
+  });
+
+  it('should stop a reviewer within ten minutes of going idle at a one-minute tick, idle 0, 30 or 59 seconds after a tick', () => {
+    for (const offsetMs of [0, 30_000, 59_000]) {
+      // Arrange: ticks at NOW + k minutes; it goes idle offsetMs after the first
+      const idleAt = NOW + offsetMs;
+      const idle = reviewer({
+        idleSince: iso(idleAt),
+        launchStartMs: idleAt - 60 * 60_000,
+        reports: [sent('13: READY @d43ab89434', idleAt - 60_000)],
+      });
+
+      // Act: look at every tick, delivering the question at the tick that asks
+      let episode: DoneEpisode | undefined;
+      let stoppedAt: number | undefined;
+      for (let tick = 0; tick <= 20 && stoppedAt === undefined; tick++) {
+        const now = NOW + tick * DONE_TICK_MS;
+        const step = decideDone(idle, episode, now, MAY);
+        if (step.do === 'ask') episode = { ...step.episode, phase: 'asked', at: now };
+        if (step.do === 'stop') stoppedAt = now;
+      }
+
+      // Assert
+      should(episode).not.be.undefined();
+      should(stoppedAt).be.a.Number();
+      should((stoppedAt ?? Infinity) - idleAt).belowOrEqual(DONE_REVIEW_WITHIN_MS);
+    }
   });
 
   it('should wait out the ten minutes, and wait where the stop is not allowed', () => {

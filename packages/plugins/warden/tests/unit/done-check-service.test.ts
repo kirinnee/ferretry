@@ -5,7 +5,10 @@ import {
   DONE_MAX_ASKS_PER_LOOK,
   DONE_MAX_STOPS_PER_LOOK,
   DONE_REPLY_MS,
+  DONE_IDLE_MS,
   DONE_REVIEW_REPLY_MS,
+  DONE_REVIEW_WITHIN_MS,
+  DONE_TICK_MS,
   DONE_STOP_ATTEMPTS,
   WardenDoneCheck,
   type DoneCheckPorts,
@@ -222,21 +225,23 @@ describe('the done check: a ferret that finished and never said so', () => {
   it('should ask and stop a reviewer in Review with a document linked the same way: there is no direct stop', async () => {
     // Arrange
     const w = world();
+    // It went idle exactly five minutes before the first look
     w.state.facts.f1 = done('f1', {
       reviewer: true,
+      idleSince: isoFromMs(START - DONE_IDLE_MS),
       task: { id: 'T2', category: 'review', prs: [{ number: 40, state: 'open' }], docLinked: true, complete: true },
     });
 
     // Act
     await w.look();
     const stopsBeforeQuestion = w.stopCalls.length;
-    w.advance(DONE_REVIEW_REPLY_MS - 1);
+    w.advance(DONE_REVIEW_WITHIN_MS - DONE_TICK_MS - DONE_IDLE_MS - 1);
     await w.look();
     const stoppedBeforeTheWindow = w.stopped.length;
     w.advance(1);
     await w.look();
 
-    // Assert: case 6 is asked at five minutes idle and stopped five minutes after the question
+    // Assert: case 6 is asked at five minutes idle and stopped one look short of ten minutes from idle
     should(stopsBeforeQuestion).equal(0);
     should(stoppedBeforeTheWindow).equal(0);
     should(w.asked).have.length(1);
@@ -247,6 +252,32 @@ describe('the done check: a ferret that finished and never said so', () => {
         fact: 'its review of PR #40 is in: its task is in Review with a document linked',
       },
     });
+  });
+
+  it('should stop a reviewer within ten minutes of going idle however far into a minute it went idle', async () => {
+    // Arrange: the done check ticks once a minute (the instants START + k minutes); the reviewer goes idle 0, 30 and 59 s after one
+    for (const offsetMs of [0, 30_000, 59_000]) {
+      const idleAt = START + offsetMs;
+      const w = world();
+      w.state.facts.f1 = done('f1', {
+        reviewer: true,
+        idleSince: isoFromMs(idleAt),
+        task: { id: 'T2', category: 'review', prs: [{ number: 40, state: 'open' }], docLinked: true, complete: true },
+      });
+
+      // Act: tick until it is stopped
+      let stoppedAt: number | undefined;
+      for (let tick = 0; tick <= 20 && stoppedAt === undefined; tick++) {
+        w.state.now = START + tick * MIN;
+        await w.look();
+        if (w.stopped.length > 0) stoppedAt = w.state.now;
+      }
+
+      // Assert: asked once, and stopped no later than ten minutes after it went idle
+      should(w.asked).have.length(1);
+      should(stoppedAt).be.a.Number();
+      should((stoppedAt ?? Infinity) - idleAt).belowOrEqual(10 * MIN);
+    }
   });
 
   it('should stop a reviewer whose verdict originated in its launch however late it was delivered, even after it went idle', async () => {
