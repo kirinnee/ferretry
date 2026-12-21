@@ -177,9 +177,11 @@ it('counts a guest answer in encoded bytes, not UTF-16 units, and refuses a sour
   const { id } = await r.service.create({ name: 'Public' });
   await r.service.setVisibility(id, 'public');
   const registries = {
-    ...r.service,
     publicRegistry: r.service.publicRegistry.bind(r.service),
     publicManifestRevision: r.service.publicManifestRevision.bind(r.service),
+    publicVersionsRevision: r.service.publicVersionsRevision.bind(r.service),
+    publicVersions: r.service.publicVersions.bind(r.service),
+    publicItem: r.service.publicItem.bind(r.service),
     publicManifest: async () => ({ manifest: { revision: 1 }, padding: '€'.repeat(1_500_000) }) as never,
   };
   const manifest = publicGuestRoutes({ budget: new GuestBudget(), now: () => 0, registries })[0]!;
@@ -213,14 +215,16 @@ it('tells a guest to retry when the registry is too busy to compute its answer',
   const { id } = await r.service.create({ name: 'Public' });
   await r.service.setVisibility(id, 'public');
   const registries = {
-    ...r.service,
     publicRegistry: r.service.publicRegistry.bind(r.service),
     publicManifestRevision: r.service.publicManifestRevision.bind(r.service),
+    publicVersionsRevision: r.service.publicVersionsRevision.bind(r.service),
+    publicVersions: r.service.publicVersions.bind(r.service),
+    publicItem: r.service.publicItem.bind(r.service),
     publicManifest: async () => {
       throw new PublicReadBusy();
     },
   };
-  const manifest = publicGuestRoutes({ budget: new GuestBudget(), now: () => 0, registries: registries as never })[0]!;
+  const manifest = publicGuestRoutes({ budget: new GuestBudget(), now: () => 0, registries })[0]!;
   await expect(manifest.handle(guestContext(id, 's') as never)).rejects.toMatchObject({
     status: 503,
     code: 'guest_busy',
