@@ -711,3 +711,116 @@ describe('a close is settled only by the thread that holds the connection (N5)',
     expect(r.started).toHaveLength(0);
   });
 });
+
+describe('a close queued behind a stalled request stays bound to its original thread (N5, round 3)', () => {
+  /** Key 1 ("/a") read on the first thread; key 2 ("/b") is posted after it and stalls the thread for good. */
+  async function stalled() {
+    const r = rig({ hangs: new Set(['2']) });
+    const a = r.client.source('/a', descriptor);
+    const b = r.client.source('/b', descriptor);
+    const first = a.version();
+    await posted();
+    r.started[0]?.reply(answer(r.started[0].posted[0]?.id ?? 0, 1));
+    await first;
+    const stall = b.version();
+    await posted();
+    return { r, a, b, stall };
+  }
+  const closesOf = (r: ReturnType<typeof rig>) =>
+    r.started.map(thread => thread.posted.filter(entry => entry.op === 'close').length);
+
+  test('the close waits behind the stalled request; the stall ends the thread; the fresh thread’s ack never settles it, the old thread’s exit does', async () => {
+    const { r, a, stall } = await stalled();
+    let result: boolean | undefined;
+    const closing = a.close().then(released => {
+      result = released;
+      return released;
+    });
+    await tick();
+    expect(closesOf(r)).toEqual([1]);
+    // The stalled request misses its deadline: the thread is ended (it never exits in this rig) and the others start again.
+    r.advance(ROWS_DEADLINE_MS);
+    await stall;
+    await tick();
+    // The close is NOT posted again to a fresh thread: a thread that never had the connection could only say nothing about it.
+    expect(
+      closesOf(r)
+        .slice(1)
+        .every(count => count === 0),
+    ).toBe(true);
+    expect(result).toBeUndefined();
+    r.started[0]?.exit({ code: 0 });
+    expect(await closing).toBe(true);
+  });
+
+  test('a fake fresh thread that acks every close while the original never exits: the close says the connection was not released', async () => {
+    const { r, a, stall } = await stalled();
+    const closing = a.close();
+    await tick();
+    r.advance(ROWS_DEADLINE_MS);
+    await stall;
+    await tick();
+    // Whatever a replacement would answer, it is not heard for this close.
+    for (const thread of r.started.slice(1))
+      for (const entry of thread.posted) thread.reply({ id: entry.id, ok: true, value: null });
+    await tick();
+    r.advance(ROWS_DEADLINE_MS);
+    expect(await closing).toBe(false);
+  });
+});
+
+describe('the client forgets a thread it has seen end (N12, round 3)', () => {
+  test('an exit seen takes the thread out of every holder set, with nothing asked and nothing closed', async () => {
+    const r = rig();
+    const one = r.client.source('/one', descriptor);
+    const two = r.client.source('/two', descriptor);
+    const a = one.version();
+    const b = two.version();
+    await posted();
+    r.started[0]?.reply(answer(r.started[0].posted[0]?.id ?? 0, 1));
+    r.started[0]?.reply(answer(r.started[0].posted[1]?.id ?? 0, 1));
+    await Promise.all([a, b]);
+    expect(r.client.tracked()).toBe(2);
+    r.started[0]?.exit({ code: 1 });
+    expect(r.client.tracked()).toBe(0);
+  });
+
+  test('a close that was acknowledged leaves no empty entry behind', async () => {
+    const r = rig();
+    const source = r.client.source('/db', descriptor);
+    const asked = source.version();
+    await posted();
+    r.started[0]?.reply(answer(r.started[0].posted[0]?.id ?? 0, 1));
+    await asked;
+    const closing = source.close();
+    r.started[0]?.reply({ id: r.started[0].posted.at(-1)?.id ?? 0, ok: true, value: null });
+    expect(await closing).toBe(true);
+    expect(r.client.tracked()).toBe(0);
+  });
+
+  test('a replaced thread’s exit leaves the live thread as the only holder, and a close of it then leaves nothing', async () => {
+    const r = rig({ hangs: new Set(['2']) });
+    const a = r.client.source('/a', descriptor);
+    const b = r.client.source('/b', descriptor);
+    const first = a.version();
+    await posted();
+    r.started[0]?.reply(answer(r.started[0].posted[0]?.id ?? 0, 1));
+    await first;
+    const stall = b.version();
+    await posted();
+    r.advance(ROWS_DEADLINE_MS);
+    await stall;
+    await tick();
+    // A fresh thread reads for key 1 again: both threads may hold its connection.
+    const again = a.version();
+    await posted();
+    r.started[1]?.reply(answer(r.started[1].posted.at(-1)?.id ?? 0, 1));
+    await again;
+    r.started[0]?.exit({ code: 0 });
+    const closing = a.close();
+    await tick();
+    r.started[1]?.reply({ id: r.started[1].posted.at(-1)?.id ?? 0, ok: true, value: null });
+    expect(await closing).toBe(true);
+    expect(r.client.tracked()).toBe(0);
+  });
+});

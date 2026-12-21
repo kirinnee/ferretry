@@ -19,7 +19,9 @@
  *   - At most {@link MAX_IN_FLIGHT} requests wait at once; one more answers \`busy\` at once. A close has room of its own and no leave.
  *   - A CLOSE IS SETTLED ONLY BY THE THREAD THAT HOLDS THE CONNECTION: every thread a read of a source was posted to may hold one, so
  *     the close is acknowledged by that thread itself, or settled by that thread's exit being seen (a replaced thread is ended, and its
- *     files are let go only when it has ended). A fresh thread's ack says nothing about what the old one still owns. When neither
+ *     files are let go only when it has ended). A fresh thread's ack says nothing about what the old one still owns: so a close that was
+ *     queued behind a stalled request is BOUND to the thread it was posted to, is never posted again to a replacement when that thread
+ *     is ended, and answers nothing then; only the original's exit settles it. A thread whose exit is seen is forgotten. When neither
  *     happens inside one deadline the answer is `false`: the connection may still be held, and the detach is reported incomplete.
  *   - The thread starts with the FIRST request and ends with {@link RowsClient.stop}: a machine with no OpenCode ferret never starts one.
  *   - Each \`source\` has a key of its own, so closing one ferret's source lets go of its file and no other.
@@ -56,6 +58,8 @@ export interface RowsClient {
   source(file: string, descriptor: RowsDescriptor): RowsSource;
   /** Ends the thread; every waiting request answers `timeout`. */
   stop(): Promise<void>;
+  /** How many sources a thread may still hold a connection for (a leak check: it is empty when nothing is open). */
+  tracked(): number;
 }
 
 /** What is posted, before its id and key: a request without them. */
@@ -101,6 +105,8 @@ interface Waiting {
   cancel: () => void;
   /** The thread it was posted to; an answer from any other is stale. */
   thread: Thread | undefined;
+  /** A request that is only meaningful to ONE thread (a close: the connection is that thread's). It is never posted to another. */
+  readonly pinned: Thread | undefined;
   /** Where it stands in the thread's order once posted; `undefined` while its proof is still being made. */
   order: number | undefined;
 }
@@ -150,10 +156,17 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
         finish(reply.id, reply);
       }),
       handle.onExit(exit => {
-        // The exit of ANY thread is seen: that is when it has let go of the databases it opened.
+        // The exit of ANY thread is seen: that is when it has let go of the databases it opened, and it holds nothing from now on.
         started.ended = true;
         for (const off of started.off) off();
         started.off = [];
+        for (const [key, threads] of holders) {
+          threads.delete(started);
+          if (threads.size === 0) holders.delete(key);
+        }
+        // What was bound to it can never be answered by it now (a request posted again would have been moved at the restart).
+        for (const [id, entry] of [...waiting])
+          if (entry.thread === started && worker !== started) finish(id, undefined);
         started.end();
         if (worker !== started) return;
         worker = undefined;
@@ -182,7 +195,12 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
         // The WORKER's deadline starts when the request reaches the thread, never earlier: a slow proof is not a slow thread.
         entry.cancel();
         entry.cancel = deps.clock.after(milliseconds(ROWS_DEADLINE_MS), () => missed(id));
-        const thread = running();
+        // A close goes to the thread that holds the connection and to no other.
+        const thread = entry.pinned ?? running();
+        if (entry.pinned !== undefined && (entry.pinned.ended || entry.pinned !== worker)) {
+          finish(id, undefined);
+          return;
+        }
         const posted = { ...entry.build(proof), id, key: entry.key };
         thread.handle.post(posted);
         entry.thread = thread;
@@ -224,6 +242,11 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
     for (const [id, entry] of [...waiting]) {
       // Not posted yet (its proof is still being made): it never reached the thread, and its deadline stands.
       if (entry.order === undefined) continue;
+      // What is bound to the ended thread (a close) is not moved: the replacement never had that connection, so it cannot answer for it.
+      if (entry.pinned === old) {
+        finish(id, undefined);
+        continue;
+      }
       // The others were not slow, they waited behind one that was: they start again, with the proof first (the object it meant
       // when the first post was made may be another one now) and fresh deadlines.
       send(id, entry);
@@ -254,6 +277,7 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
     build: Waiting['build'],
     /** A close: it has room of its own and no leave, because a connection that stays open is one nobody will ever ask about. */
     urgent = false,
+    pinned?: Thread,
   ): Promise<RowsReply | undefined> => {
     if (stopped) return Promise.resolve(undefined);
     const hold = held.get(key);
@@ -268,6 +292,7 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
         build,
         resolve,
         thread: undefined,
+        pinned,
         order: undefined,
         cancel: () => undefined,
       };
@@ -336,7 +361,7 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
             // Only the thread that holds the connection settles it: its own ack, or its exit seen. The thread that replaced it never
             // had this connection, and its ack would say nothing about the database the old one still owns.
             if (!thread.ended && thread === worker) {
-              const reply = await call(key, undefined, () => ({ op: 'close' }), true);
+              const reply = await call(key, undefined, () => ({ op: 'close' }), true, thread);
               if (reply?.ok === true) {
                 holders.get(key)?.delete(thread);
                 continue;
@@ -345,10 +370,12 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
             if (await exited(thread)) holders.get(key)?.delete(thread);
             else released = false;
           }
+          if (holders.get(key)?.size === 0) holders.delete(key);
           return released;
         },
       };
     },
+    tracked: () => holders.size,
     stop: async () => {
       stopped = true;
       const old = worker;
