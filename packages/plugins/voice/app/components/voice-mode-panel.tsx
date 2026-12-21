@@ -170,8 +170,11 @@ export function VoiceModeSlot({
           client={{ call: client.call, socket: client.socket }}
           offer={state.offer}
           onDismiss={() => store.dismiss(ferretId)}
-          // Speech is ready: voice mode starts by itself (the person pressed Talk to get here).
-          onReady={() => store.start(ferretId, state.offer?.machine ?? state.machine)}
+          // Speech is ready: voice mode starts by itself (the person pressed Talk to get here), unless they have moved on.
+          onReady={() => {
+            if (state.offer?.stale?.() === true || call?.board.live() !== undefined) return;
+            store.start(ferretId, state.offer?.machine ?? state.machine);
+          }}
           sentence={state.notice}
         />
       ) : state.notice === null ? null : (

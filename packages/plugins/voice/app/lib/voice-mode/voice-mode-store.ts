@@ -34,7 +34,11 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
   const cutListeners = new Map<string, Set<() => void>>();
   const levels = new Map<string, number>();
   const listeners = new Set<() => void>();
+  /** Bumped by each claim and each started call: an older claim is no longer the latest. */
+  let latest = 0;
+  const stillLatest = (mine: number) => () => mine === latest;
   const set = (ferretId: string, next: VoiceModeState): void => {
+    if (next.active && states.get(ferretId)?.active !== true) latest += 1;
     const copy = new Map(states);
     if (next === OFF) copy.delete(ferretId);
     else copy.set(ferretId, next);
@@ -43,6 +47,7 @@ export function createVoiceModeStore(mint: () => string = newVoiceSession): Voic
   };
   return {
     get: ferretId => states.get(ferretId) ?? OFF,
+    claim: () => stillLatest(++latest),
     start: (ferretId, machine, player) =>
       set(ferretId, {
         active: true,

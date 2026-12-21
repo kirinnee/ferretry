@@ -39,6 +39,8 @@ export async function beginVoiceMode({ store, ferretId, client, createPlayer }: 
   // inside the tap: a browser lets sound start only from a gesture; a refused play is logged as a code, never its message
   unlockVoiceOutput(undefined, code => console.warn(`voice: sound output: ${code}`));
   const player = tryPlayer(createPlayer);
+  // The machine is asked before anything starts: a start that finishes after a newer press, or a newer call, starts nothing.
+  const current = store.claim();
   let taken = false;
   try {
     // A stopped ferret takes no message: say so, with Resume, instead of listening to nobody.
@@ -51,6 +53,7 @@ export async function beginVoiceMode({ store, ferretId, client, createPlayer }: 
     // D2: the machine has no speech, so Talk starts the install (an install already going is just followed).
     if (view.state !== 'ready' && view.state !== 'installing') view = await installVoiceEngine(api);
     if (view.state === 'ready') {
+      if (!current()) return;
       store.start(ferretId, view.machine, player);
       taken = true;
     } else {
@@ -59,7 +62,12 @@ export async function beginVoiceMode({ store, ferretId, client, createPlayer }: 
         view.state === 'installing'
           ? `Installing speech on ${view.machine}…`
           : (view.failure?.sentence ?? `Voice mode needs speech installed on ${view.machine}.`),
-        { machine: view.machine, sizeBytes: view.sizeBytes, installing: view.state === 'installing' },
+        {
+          machine: view.machine,
+          sizeBytes: view.sizeBytes,
+          installing: view.state === 'installing',
+          stale: () => !current(),
+        },
       );
     }
   } catch {

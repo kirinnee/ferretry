@@ -67,11 +67,14 @@ const rig = () => {
   let unfollowed = 0;
   let push: ((chat: ConversationAboveComposerProps) => void) | undefined;
   const socket: PluginSocket = { send: frame => void sent.push(frame), close: code => void closes.push(code) };
+  /** The machine's next answers about its speech, in order; after them it is ready. A promise holds its asker. */
+  const engine: Promise<string>[] = [];
   const client = {
-    call: async (route: string) =>
-      route === 'GET /v1/voice/engine'
-        ? { state: 'ready', machine: 'desk', label: 'Speech', sizeBytes: 1, doneBytes: 1, loaded: true }
-        : {},
+    call: async (route: string) => {
+      if (route !== 'GET /v1/voice/engine') return {};
+      const state = await (engine.shift() ?? 'ready');
+      return { state, machine: 'desk', label: 'Speech', sizeBytes: 1, doneBytes: 1, loaded: true };
+    },
     socket: (route: string, _params: unknown, given: PluginSocketListeners) => {
       expect(route).toBe(VOICE_STREAM_ROUTE);
       opened += 1;
@@ -141,6 +144,7 @@ const rig = () => {
     store: board.voiceMode,
     synth,
     reader,
+    engine,
     sent,
     closes,
     followed,
@@ -284,6 +288,41 @@ describe('a voice call goes on when the person opens another page', () => {
     await interact(() => r.store.start(B, 'desk'));
     expect(r.store.get(A).active).toBe(false);
     expect(r.board.live()?.ferretId).toBe(B);
+  });
+});
+
+describe('a start that finishes late', () => {
+  test('never ends the newer call: the latest press wins', async () => {
+    const r = rig();
+    let release: (state: string) => void = () => undefined;
+    r.engine.push(new Promise(resolve => (release = resolve)));
+    mounted = await mount(r.app(A));
+    await click('[data-voice-mode-start]');
+    await mounted.render(r.app(B));
+    await settle();
+    await click('[data-voice-mode-start]');
+    expect(r.store.get(B).active).toBe(true);
+    await interact(() => release('ready'));
+    await settle();
+    expect(r.store.get(B).active).toBe(true);
+    expect(r.store.get(A).active).toBe(false);
+  });
+
+  test('speech that finishes installing for an older press does not end the newer call', async () => {
+    const r = rig();
+    r.engine.push(Promise.resolve('installing'));
+    mounted = await mount(r.app(A));
+    await click('[data-voice-mode-start]');
+    expect(r.store.get(A).offer).toBeDefined();
+    await mounted.render(r.app(B));
+    await settle();
+    await click('[data-voice-mode-start]');
+    expect(r.store.get(B).active).toBe(true);
+    // Back on A: its notice reads the machine again, finds speech ready, and must not take the call from B.
+    await mounted.render(r.app(A));
+    await interact(() => new Promise(resolve => setTimeout(resolve, 1_300)));
+    expect(r.store.get(B).active).toBe(true);
+    expect(r.store.get(A).active).toBe(false);
   });
 });
 
