@@ -77,6 +77,7 @@ export function buildContext(deps: {
     if (timeline === undefined) return undefined;
     return {
       first: timeline.first,
+      transcripts: timeline.transcripts,
       moves: timeline.changes
         .map(change => ({ at: Date.parse(change.at), to: change.login ?? UNKNOWN_LOGIN }))
         .filter(move => Number.isFinite(move.at)),

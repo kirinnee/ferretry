@@ -86,6 +86,8 @@ export interface CallContribution {
 export interface LoginTimeline {
   readonly first: string | undefined;
   readonly moves: readonly { readonly at: number; readonly to: string }[];
+  /** How many conversations the ferret's launches name (absent: one); more than one means the current transcript is not all of it. */
+  readonly transcripts?: number;
 }
 
 /** The login a call is booked to when none is known (the history could not be read): its own bucket, never a guess. */
@@ -179,8 +181,8 @@ export interface FerretFold {
   accountingDoubt: string | undefined;
   incompleteUsage: boolean;
   /**
-   * The ferret's transcript was replaced (a fresh conversation in place) after this fold had counted calls from the old one,
-   * and the fold cannot carry them across: its figures are only the new transcript's, so they are a floor for the session.
+   * The ferret opened another conversation (its launch records name more than one), so this fold of its current transcript is
+   * only part of what the session spent: its figures are a floor. Set on every read from the launch records, never kept.
    */
   earlierNotCounted: boolean;
   sawOwnedUsage: boolean;

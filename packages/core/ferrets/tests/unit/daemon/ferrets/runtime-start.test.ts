@@ -19,6 +19,7 @@ import { FerretsService, type FerretsPorts } from '../../../../daemon/lib/ferret
 import { FerretRegistry } from '../../../../daemon/lib/registry/registry.ts';
 import { FerretTokenDirectory } from '../../../../daemon/lib/tokens/tokens.ts';
 import { NO_ASKS } from '../../../support/no-asks.ts';
+import { loginTimeline } from '../../../../daemon/lib/protocol/session-subtree.ts';
 
 /**
  * A start that NAMES a runtime launches with that runtime's harness and login. Ferrets asks Runtimes (`runtime.start`)
@@ -78,6 +79,7 @@ function fixture(
   const registry = new FerretRegistry([]);
   const harness = new FakeHarness('claude-code');
   const loginsAsked: string[] = [];
+  const launches: { at: string; login?: string; fresh: boolean }[] = [];
   const decided: { runtime?: string; login?: string; harness: string; model?: string }[] = [];
   let next = 0;
   const ports: FerretsPorts = {
@@ -109,6 +111,7 @@ function fixture(
     // Runtimes' `login` answer: a login switched off is refused (the budget is `start.decide`'s, above).
     loginStart: async login =>
       login === OFF ? { ok: false, sentence: `login ${OFF} is switched off (owner-off)` } : { ok: true },
+    launched: async (_ferret, launch) => void launches.push(launch),
     launchParts: () => [],
     sitrepSources: () => [],
     instructions: () => [],
@@ -132,6 +135,7 @@ function fixture(
   };
   return {
     registry,
+    launches,
     ports,
     harness,
     loginsAsked,
@@ -473,6 +477,13 @@ describe('a start by runtime launches with the runtime’s login', () => {
 
     expect(resumed.ok).toBe(true);
     expect(f.registry.get(id)?.login).toBe('new');
+    // The ordinary resume is a launch like any other: its record names the login it spent, so a reader can book the calls
+    // before it to \`old\` and the calls after it to \`new\`.
+    expect(f.launches.map(launch => launch.login)).toEqual(['old', 'new']);
+    expect(loginTimeline({ launches: f.launches }, 'new')).toMatchObject({
+      first: 'old',
+      changes: [{ login: 'new' }],
+    });
   });
 
   test('a resume of a record with no runtime is unchanged: its own stored login, no question asked', async () => {

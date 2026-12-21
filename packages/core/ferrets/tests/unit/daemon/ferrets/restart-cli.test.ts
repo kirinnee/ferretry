@@ -82,13 +82,17 @@ describe('Restart CLI on a 5.0 ferret', () => {
     await h.stop();
   });
 
-  test('a Restart records the login the ferret is on, on both sides of its entry (so it can never relabel a sign-in)', async () => {
+  test('a Restart records a launch on the login the ferret is on, resuming its conversation (so it can never relabel a sign-in)', async () => {
     const { h, id } = await boot();
 
     expect((await restart(h, id)).status).toBe(200);
 
-    const moves = (JSON.parse(h.state('ferrets').raw(FerretConfigFile, id) ?? '{}') as { moves?: unknown[] }).moves;
-    expect(moves).toMatchObject([{ from: RUNTIME, to: RUNTIME, fromLogin: 'fake-login', toLogin: 'fake-login' }]);
+    const launches = (JSON.parse(h.state('ferrets').raw(FerretConfigFile, id) ?? '{}') as { launches?: unknown[] })
+      .launches;
+    expect(launches).toMatchObject([
+      { login: 'fake-login', fresh: true },
+      { login: 'fake-login', fresh: false },
+    ]);
     await h.stop();
   });
 

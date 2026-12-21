@@ -68,8 +68,6 @@ export interface ServiceResumeOptions extends Omit<ResumeOptions, 'actor' | 'que
    * Called once everything that can refuse WITHOUT launching has passed (the target, the start gate, the launch's own
    * preconditions) and BEFORE the live pane is released or anything is written to the record: a move writes its own
    * documents here, so a refusal leaves them as they were, byte for byte. A throw refuses the resume with the pane unchanged.
-   * It is told the login the launch WILL spend (the one the same resolution a start uses just gave, which a repointed
-   * runtime can have changed), so what a move records of it is what the launch used and not what the record held before.
    */
-  readonly committed?: (launch: { readonly login: string | undefined }) => Promise<void>;
+  readonly committed?: () => Promise<void>;
 }

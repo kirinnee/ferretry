@@ -107,8 +107,8 @@ describe('GET /v1/usage/cost over the real index', () => {
   test('books a ferret that moved between two runtimes of ONE login to that one sign-in, by the ids Ferrets states', async () => {
     // Arrange: the timeline carries login ids only; the runtimes (rt-one, rt-two) are never named to Usage.
     const h = await boot({
-      lead: { first: 'login-shared', changes: [] },
-      helper: { first: 'login-shared', changes: [] },
+      lead: { first: 'login-shared', changes: [], transcripts: 1 },
+      helper: { first: 'login-shared', changes: [], transcripts: 1 },
     });
 
     // Act
@@ -123,8 +123,12 @@ describe('GET /v1/usage/cost over the real index', () => {
   test('books calls before and after a change of sign-in to the two logins, and one Ferrets cannot establish to the unknown row', async () => {
     // Arrange: both calls ran at 09:00:04, before the change at 09:10 on the lead; the helper's history says nothing.
     const h = await boot({
-      lead: { first: 'login-a', changes: [{ at: '2026-12-20T09:10:00.000Z' as never, login: 'login-b' }] },
-      helper: { first: undefined, changes: [] },
+      lead: {
+        first: 'login-a',
+        changes: [{ at: '2026-12-20T09:10:00.000Z' as never, login: 'login-b' }],
+        transcripts: 1,
+      },
+      helper: { first: undefined, changes: [], transcripts: 1 },
     });
 
     // Act
@@ -132,6 +136,26 @@ describe('GET /v1/usage/cost over the real index', () => {
 
     // Assert
     expect(cost.logins.map(row => row.id).sort()).toEqual(['(none)', 'login-a']);
+    await h.stop();
+  });
+
+  test('says a session is only partly read, cold, when Ferrets says the ferret opened another conversation', async () => {
+    // Arrange: the very first read of both sessions, after the fresh relaunch (no fold has ever held the earlier transcript).
+    const h = await boot({
+      lead: { first: 'login-a', changes: [], transcripts: 2 },
+      helper: { first: 'login-a', changes: [], transcripts: 1 },
+    });
+
+    // Act
+    const cost = await settled(h);
+
+    // Assert
+    expect(cost.coverage).toMatchObject({ sessions: 2, read: 2, partial: 1 });
+    expect(cost.coverage.why).toContain('partly read');
+    expect(cost.sessions.find(row => String(row.id) === 'lead')).toMatchObject({
+      status: 'partial',
+      note: expect.stringContaining('an earlier conversation of this ferret is not counted'),
+    });
     await h.stop();
   });
 });

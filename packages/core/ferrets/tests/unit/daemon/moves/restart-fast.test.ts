@@ -37,8 +37,8 @@ function restarted(documents: { readonly config: Record<string, unknown>; readon
     },
     restart: {
       record: () => ({ runtime: 'rt', harness: 'codex', handle: '%1' }),
-      relaunch: async (request: { committed: (launch: { login: string | undefined }) => Promise<void> }) => {
-        await request.committed({ login: undefined });
+      relaunch: async (request: { committed: () => Promise<void> }) => {
+        await request.committed();
         seen.fast = currentLaunchFast(SessionConfigSchema.parse(config), SessionStateSchema.parse(documents.state));
         return { disposition: 'revived' };
       },

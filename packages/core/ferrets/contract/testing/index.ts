@@ -1286,7 +1286,7 @@ export class FakeFerrets implements FerretsApi {
   async loginTimeline(ferret: FerretId): Promise<FerretLoginTimeline | undefined> {
     const summary = this.#ferrets.get(ferret);
     if (summary === undefined || this.#unreadable.has(ferret)) return undefined;
-    return this.#logins.get(ferret) ?? { first: summary.login, changes: [] };
+    return this.#logins.get(ferret) ?? { first: summary.login, changes: [], transcripts: 1 };
   }
   async turnUsage(ferret: FerretId, since?: Instant): Promise<readonly TurnUsage[] | undefined> {
     if (!this.#ferrets.has(ferret) || this.#unreadable.has(ferret)) return undefined;

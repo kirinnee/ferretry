@@ -18,13 +18,18 @@ export interface FerretLoginChange {
 }
 
 /**
- * WHICH SIGN-IN A FERRET SPENT, over time: the login it started on (`undefined`: not established) and each time it
- * changed to another, oldest first. LOGIN ids only (never a runtime name, which may share a login or differ from it), and
+ * WHICH SIGN-IN A FERRET SPENT, over time, read from the launches its session document records: the login it started on
+ * (`undefined`: not established) and each time it changed to another, oldest first. LOGIN ids only (never a runtime name, which may share a login or differ from it), and
  * an entry that stays on the same login is not a change. Ids and instants: no value, no path.
  */
 export interface FerretLoginTimeline {
   readonly first: string | undefined;
   readonly changes: readonly FerretLoginChange[];
+  /**
+   * How many separate conversations (transcripts) the launches name. More than one means the ferret's current transcript
+   * does not hold what it spent before a fresh conversation, so a reader of that transcript is reading only part of it.
+   */
+  readonly transcripts: number;
 }
 
 /**

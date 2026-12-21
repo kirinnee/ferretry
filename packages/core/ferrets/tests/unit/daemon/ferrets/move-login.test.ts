@@ -190,10 +190,7 @@ describe('moving a ferret onto another login of its harness', () => {
     expect(spec?.harnessConversation).toBe(conversation as string);
     expect(recordOf(h, id)).toMatchObject({ runtime: TWO, login: 'login-two', harnessConversation: conversation });
     expect(configOf(h, id)).toMatchObject({ agent: TWO, harness: 'claude', runtimeGeneration: 2 });
-    // The entry names the LOGIN each runtime spent (the runtimes are named differently from their logins): what Usage reads.
-    expect(configOf(h, id).moves).toMatchObject([
-      { from: MAIN, to: TWO, fromLogin: 'login-main', toLogin: 'login-two' },
-    ]);
+    expect(configOf(h, id).moves).toMatchObject([{ from: MAIN, to: TWO }]);
     await h.stop();
   });
 
@@ -254,22 +251,34 @@ describe('moving a ferret onto another login of its harness', () => {
     expect(harness.launched.at(-1)?.runtime).toBe(MAIN);
     expect(harness.launched.at(-1)?.harnessConversation).toBe(conversation as string);
     expect(configOf(h, id).moves).toMatchObject([
-      { from: MAIN, to: TWO, fromLogin: 'login-main', toLogin: 'login-two' },
-      { from: TWO, to: MAIN, fromLogin: 'login-two', toLogin: 'login-main' },
+      { from: MAIN, to: TWO },
+      { from: TWO, to: MAIN },
     ]);
     await h.stop();
   });
 });
 
-describe('the sign-in timeline a move leaves for the spend meter', () => {
-  test('two runtimes on one login are one sign-in: the move changes nothing, and a Restart onto itself never relabels it', async () => {
+describe('the launch records every launch leaves for the spend meter', () => {
+  const launchesOf = (h: TestHost, id: string) =>
+    (configOf(h, id).launches ?? []) as { at: string; login?: string; fresh: boolean }[];
+
+  test('a start records one launch: the login it spends, opening a new conversation', async () => {
+    const { h, id } = await boot();
+
+    expect(launchesOf(h, id)).toMatchObject([{ login: 'login-main', fresh: true }]);
+    expect(loginTimeline(configOf(h, id), 'login-main')).toEqual({ first: 'login-main', changes: [], transcripts: 1 });
+    await h.stop();
+  });
+
+  test('two runtimes on one login are one sign-in: a move and a Restart onto it change nothing', async () => {
     const { h, id } = await boot();
 
     expect((await move(h, id, { agent: 'claude-twin' })).status).toBe(200);
     atPrompt(h, id);
     expect((await move(h, id, { agent: 'claude-twin' })).status).toBe(200);
 
-    expect(loginTimeline(configOf(h, id), 'login-main')).toEqual({ first: 'login-main', changes: [] });
+    expect(launchesOf(h, id)).toMatchObject([{ fresh: true }, { fresh: false }, { fresh: false }]);
+    expect(loginTimeline(configOf(h, id), 'login-main')).toEqual({ first: 'login-main', changes: [], transcripts: 1 });
     await h.stop();
   });
 
@@ -283,21 +292,9 @@ describe('the sign-in timeline a move leaves for the spend meter', () => {
     }
 
     expect(harness.launched.at(-1)?.login).toBe('login-main-b');
-    expect(configOf(h, id).moves).toMatchObject([
-      { from: MAIN, to: MAIN, fromLogin: 'login-main', toLogin: 'login-main-b' },
-    ]);
     const timeline = loginTimeline(configOf(h, id), 'login-main-b');
     expect(timeline?.first).toBe('login-main');
     expect(timeline?.changes.map(change => change.login)).toEqual(['login-main-b']);
-    await h.stop();
-  });
-
-  test('a Restart on an unchanged account is no change of sign-in', async () => {
-    const { h, id } = await boot();
-
-    expect((await move(h, id, { agent: MAIN })).status).toBe(200);
-
-    expect(loginTimeline(configOf(h, id), 'login-main')).toEqual({ first: 'login-main', changes: [] });
     await h.stop();
   });
 
@@ -309,6 +306,16 @@ describe('the sign-in timeline a move leaves for the spend meter', () => {
     const timeline = loginTimeline(configOf(h, id), 'login-two');
     expect(timeline?.first).toBe('login-main');
     expect(timeline?.changes.map(change => change.login)).toEqual(['login-two']);
+    await h.stop();
+  });
+
+  test('a fresh conversation in place opens a second transcript, which the timeline says', async () => {
+    const { h, id } = await boot();
+
+    expect((await move(h, id, { agent: MAIN, conversation: 'fresh' })).status).toBe(200);
+
+    expect(launchesOf(h, id)).toMatchObject([{ fresh: true }, { fresh: true }]);
+    expect(loginTimeline(configOf(h, id), 'login-main')?.transcripts).toBe(2);
     await h.stop();
   });
 });

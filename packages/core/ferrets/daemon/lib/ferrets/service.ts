@@ -307,6 +307,16 @@ export interface FerretsPorts {
   /** Appends one event to the ferret's `history.jsonl` (today's journal event shape). */
   history?(ferret: FerretId, type: string, data: Readonly<Record<string, unknown>>): Promise<void>;
   /**
+   * Appends one durable, values-free record of a launch that started (when, the login it spends, whether it opened a new
+   * conversation) to the ferret's session document: what the spend meter reads to book a call to the sign-in in force at its
+   * own time and to say that an earlier conversation is not in a transcript. EVERY launch writes it (start, resume, restart,
+   * move, fresh conversation), here, so there is one place that does. A failure never undoes a launch.
+   */
+  launched?(
+    ferret: FerretId,
+    launch: { readonly at: Instant; readonly login?: string; readonly fresh: boolean },
+  ): Promise<void>;
+  /**
    * The real path of a ferret's folder through ITS fenced `work` root (`RootHandle.realPath`); `undefined` when it
    * cannot be resolved. Unbound, no work folder is answered.
    */
@@ -1652,7 +1662,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
             prepared = staged.value;
           }
         }
-        await options.committed?.({ login: retargeted.login });
+        await options.committed?.();
         // Everything that can refuse has passed: the cause is on disk before the live pane is released or the record written.
         const unwritten = await this.ports.causes?.begin(ferret, 'revive', reviver, reviveReason(options, replacing));
         if (unwritten !== undefined) return failed('refused', unwritten);
@@ -2145,6 +2155,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     extras: LaunchExtras = {},
   ): Promise<Result<FerretId, StartFailure>> {
     const { attached = [], carried, notInWardenTree, bound, fast, prepared, relocated } = extras;
+    const launchedAt = this.ports.now();
     const created = new Set<RunnerHandle>();
     let runner: Runner | undefined;
     let failure: StartFailure;
@@ -2176,6 +2187,16 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
       // A RESUME with no conversation to resume starts a new one just as a missing one does, and is said the same way: a
       // ferret that silently forgot everything (proof run 8, a converted Codex ferret) is the defect this names.
       if (kind === 'resume' && conversation === undefined) said.conversationUnknown = true;
+      // The one place every launch is recorded: a launch with no conversation to resume (or one the harness could not find)
+      // opened a NEW transcript.
+      if (result.ok)
+        await this.ports
+          .launched?.(record.id, {
+            at: launchedAt,
+            ...(record.login === undefined ? {} : { login: record.login }),
+            fresh: conversation === undefined || said.conversationNotFound !== undefined,
+          })
+          .catch(() => undefined);
       if (result.ok && said.conversationNotFound !== undefined)
         // A history that cannot be written never undoes a launch that started (this is inside the launch's cleanup).
         await this.ports

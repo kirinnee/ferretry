@@ -94,7 +94,7 @@ const paused = (
   stalled: true,
   note,
 });
-/** Why a session is partial after its transcript was replaced: the one sentence every reader prints. */
+/** Why a session is partial after the ferret opened another conversation: the one sentence every reader prints. */
 export const EARLIER_NOT_COUNTED =
   'Figures are a floor: an earlier conversation of this ferret is not counted (its transcript was replaced).';
 const capacityNote =
@@ -170,9 +170,11 @@ export class FoldReads {
     const exhausted = (): boolean => budget.bytes <= 0 || this.deps.nowMs() >= budget.deadline;
     let restarted = false;
     let progressed = false;
-    // The transcript a discarded fold had counted calls from: if the next page is another file, the ferret has a new one.
-    let discarded: { readonly file: string } | undefined;
+    // Ferrets' launch records say whether the ferret ever opened another conversation: its current transcript then does not
+    // hold what it spent before, and that is said whatever this cache held (cold, rebuilt, or a fresh recompute).
+    const replaced = (timeline?.transcripts ?? 1) > 1;
     for (;;) {
+      fold.earlierNotCounted = replaced;
       // Validate even paused/exhausted warm folds before serving any old figures.
       const probe = exhausted() || (backoff && !restarted) || fold.accountingOverflow;
       const page = await this.deps.events(ferret, {
@@ -186,7 +188,6 @@ export class FoldReads {
         this.forget(ferret);
         if (page.error.code === 'log_cursor_stale' && !restarted) {
           restarted = true;
-          if (fold.totals.calls > 0) discarded = { file: fold.file };
           fold = emptyFold();
           continue;
         }
@@ -200,7 +201,6 @@ export class FoldReads {
       ) {
         restarted = true;
         this.deps.store.remove?.(ferret);
-        if (fold.totals.calls > 0) discarded = { file: fold.file };
         fold = emptyFold();
         continue;
       }
@@ -231,7 +231,6 @@ export class FoldReads {
       budget.bytes -= moved;
       progressed ||= moved > 0;
       fold.offset = read.end;
-      if (discarded !== undefined && discarded.file !== read.file) fold.earlierNotCounted = true;
       fold.file = read.file;
       fold.checkpoint = read.checkpoint;
       fold.size = read.size;

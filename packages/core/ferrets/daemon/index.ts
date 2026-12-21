@@ -112,7 +112,7 @@ import { HistoryEventSource } from './modules/fleet-events.ts';
 import { folderLister } from './lib/ferrets/folder-listing.ts';
 import { callerIsAgent } from './lib/ferrets/launch-origin.ts';
 import { SessionConfigSchema, SessionStateSchema } from './lib/protocol/session.ts';
-import { displayModel, ingestEvidence, loginTimeline } from './lib/protocol/session-subtree.ts';
+import { displayModel, ingestEvidence, loginTimeline, withLaunch } from './lib/protocol/session-subtree.ts';
 import { livePaneLimits } from './lib/ferrets/pane-limits.ts';
 import { promptOf } from './lib/ferrets/prompt.ts';
 import { FileLastSnapshotStore } from './adapters/session/snapshot/file-last-snapshot-store.ts';
@@ -836,6 +836,9 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       registry.putWorking(ferret, undefined);
     },
     history: appendHistory,
+    launched: async (ferret, launch) => {
+      await sessionStore.updateConfig(ferret as unknown as SessionId, current => withLaunch(current, launch));
+    },
     limits: () => kernel.config.file(LimitsConfigFile),
     pinnedAt: async () => await agentPins.pinnedAt(),
     // `signal done` writes the summary (Packs' result and Clean up read it); a ferret that has not finished has none.

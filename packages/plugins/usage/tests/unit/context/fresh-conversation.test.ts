@@ -2,6 +2,9 @@
  * A FRESH CONVERSATION IN PLACE keeps the ferret's id but replaces its transcript, and the fold cannot carry the old one
  * across (it is read by cursor into ONE file). What the session spent before is then NOT in its figures, and it must say so:
  * the session reads as partial with the reason, never as a fully read session that quietly lost its earlier charges.
+ *
+ * The reason comes from Ferrets' durable launch records (how many conversations they name), not from what a disposable fold
+ * happens to remember, so it holds for a cold cache, after a daemon restart and for a recompute (`fresh`).
  */
 import { describe, expect, test } from 'bun:test';
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
@@ -36,12 +39,15 @@ class World {
     checkpoint: 'prefix-1',
     events: [usage(T0 / 1000 + 23 * 3_600, { messageId: 'a' }), usage(T0 / 1000 + 23 * 3_600 + 60, { messageId: 'b' })],
   };
-  readonly stored = new Map<string, FerretFold>();
+  /** How many conversations the ferret's launch records name. */
+  transcripts = 1;
+  stored = new Map<string, FerretFold>();
   readonly store: FoldStore = {
     read: async ferret => this.stored.get(ferret),
     write: async (ferret, fold) => void this.stored.set(ferret, JSON.parse(JSON.stringify(fold)) as FerretFold),
   };
   readonly reads = new FoldReads({
+    logins: async () => ({ first: 'login-a', moves: [], transcripts: this.transcripts }),
     events: async (_ferret, options) => {
       if (options.checkpoint !== undefined && options.checkpoint !== this.conversation.checkpoint)
         return err({ code: 'log_cursor_stale', message: 'another transcript' });
@@ -90,8 +96,9 @@ class World {
       mayRead: () => true,
     });
   }
-  /** The ferret starts a fresh conversation in place: the same id, another transcript with one call. */
+  /** The ferret starts a fresh conversation in place: the same id, another transcript with one call, and a launch record. */
   startFresh(): void {
+    this.transcripts = 2;
     this.conversation = {
       file: 'conversation-2',
       checkpoint: 'prefix-2',
@@ -102,7 +109,7 @@ class World {
 }
 
 describe('a fresh conversation in place after known spend', () => {
-  test('is a whole read before the transcript changes, and says it is incomplete after, with the reason', async () => {
+  test('is a whole read before the ferret opens another conversation, and says it is incomplete after, with the reason', async () => {
     // Arrange
     const w = new World();
     expect(await w.read()).toMatchObject({ status: 'read', calls: 2 });
@@ -117,6 +124,52 @@ describe('a fresh conversation in place after known spend', () => {
     expect(after && 'note' in after ? after.note : '').toContain(
       'an earlier conversation of this ferret is not counted',
     );
+  });
+
+  test('says so on a COLD read after the fresh relaunch: no fold ever held the earlier conversation', async () => {
+    // Arrange: the daemon first reads this session after the relaunch.
+    const w = new World();
+    w.startFresh();
+
+    // Act
+    const answer = await w.read();
+
+    // Assert
+    expect(answer).toMatchObject({ status: 'partial', calls: 1 });
+    expect(answer && 'note' in answer ? answer.note : '').toContain(
+      'an earlier conversation of this ferret is not counted',
+    );
+  });
+
+  test('says so after a daemon restart: the cache is gone, the launch records are not', async () => {
+    // Arrange: a whole read, then the daemon restarts (an empty cache and a new reader) after the fresh relaunch.
+    const w = new World();
+    await w.read();
+    w.startFresh();
+    w.stored = new Map();
+    const restarted = new World();
+    restarted.conversation = w.conversation;
+    restarted.transcripts = w.transcripts;
+    restarted.now = w.now;
+
+    // Act
+    const answer = await restarted.read();
+
+    // Assert
+    expect(answer).toMatchObject({ status: 'partial', calls: 1 });
+  });
+
+  test('says so on a recompute (fresh=1, the Context view) as well', async () => {
+    // Arrange
+    const w = new World();
+    w.startFresh();
+
+    // Act: a fresh read forgets the cache and reads the transcript again from the start.
+    const read = await w.reads.read(NAME, CATALOG, true, { bytes: 1_000, deadline: Number.MAX_SAFE_INTEGER });
+
+    // Assert
+    expect(read.status).toBe('partial');
+    expect(read.note).toContain('an earlier conversation of this ferret is not counted');
   });
 
   test('carries that into the session and the aggregate totals: partial coverage, a floor, and the sentence that says why', async () => {
@@ -136,17 +189,7 @@ describe('a fresh conversation in place after known spend', () => {
     expect(cost.sessions[0]?.note).toContain('an earlier conversation of this ferret is not counted');
   });
 
-  test('stays incomplete on later reads of the same new transcript (it is not forgotten once read)', async () => {
-    const w = new World();
-    await w.read();
-    w.startFresh();
-    await w.read();
-    w.now += 2 * HOUR;
-
-    expect(await w.read()).toMatchObject({ status: 'partial', calls: 1 });
-  });
-
-  test('a ferret whose transcript never changed is never marked', async () => {
+  test('a ferret whose launches name one conversation is never marked, however often it is read', async () => {
     const w = new World();
     await w.read();
     w.now += 2 * HOUR;
