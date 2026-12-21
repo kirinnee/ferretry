@@ -132,7 +132,7 @@ const layout = async (tab: Page) =>
       // The three readouts (model, thinking, speed) are all on screen, on one line.
       chipTexts: chips.map(chip => chip.textContent ?? ''),
       chipTops: chips.map(chip => Math.round(chip.getBoundingClientRect().top)),
-      quotaTop: quotaBox === undefined ? null : Math.round(quotaBox.top),
+      quotaCenter: quotaBox === undefined ? null : quotaBox.top + quotaBox.height / 2,
       lastChipRight: lastChip?.right ?? 0,
       quotaPresent: document.querySelector('.fy-composer-quota') !== null,
       micShadow: micEl === null ? '' : getComputedStyle(micEl).boxShadow,
@@ -174,7 +174,10 @@ for (const mode of ['light', 'dark'] as const)
             // THE STATUS LINE IS UNDER THE ROW, NEVER IN IT.
             expect(idle.rowContainsModel, 'the model chip is not inside the row').toBe(false);
             expect(model.top, 'the model chip is under the row').toBeGreaterThanOrEqual(row.bottom - 1);
-            expect(form.height, 'row plus ONE status line, not a block').toBeLessThan(row.height + 36);
+            if (size.phone) {
+              expect(model.height, 'the model owns a thumb-height target').toBeGreaterThanOrEqual(44);
+              expect(form.height, 'row plus one 44px status line and its 4px gap').toBeLessThanOrEqual(row.height + 48);
+            } else expect(form.height, 'row plus ONE status line, not a block').toBeLessThan(row.height + 36);
 
             // The bar carries the model, the THINKING level and the SPEED, one button each.
             expect(idle.chipTexts).toEqual(['claude-opus-5-5', 'high', 'Fast']);
@@ -182,8 +185,11 @@ for (const mode of ['light', 'dark'] as const)
             expect(new Set(idle.chipTops).size, 'the three readouts share one line').toBe(1);
 
             // ONE CALM LINE, at a phone too: the quota sits on the readouts' line, never wrapped under them.
-            if (idle.quotaTop !== null)
-              expect(Math.abs(idle.quotaTop - (idle.chipTops[0] ?? 0)), 'the quota shares the line').toBeLessThan(8);
+            if (idle.quotaCenter !== null)
+              expect(
+                Math.abs(idle.quotaCenter - (model.top + model.height / 2)),
+                'the quota shares the line',
+              ).toBeLessThan(8);
             expect(idle.lastChipRight, 'the readouts stay inside the window').toBeLessThanOrEqual(size.width);
 
             if (usage === 'unknown') {
