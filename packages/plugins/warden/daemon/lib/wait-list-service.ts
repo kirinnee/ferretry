@@ -140,6 +140,7 @@ export class WardenWaitList {
         const logged = `unled:${notice.step}`;
         if (entry.includes(logged)) continue;
         const message = await this.ports.mask(notice.message);
+        if ((await this.ports.offlineNow?.().catch(() => false)) === true) return;
         await this.save({ [notice.key]: [...entry, logged] });
         this.ports.unled(message);
         continue;
@@ -193,7 +194,7 @@ export class WardenWaitList {
       (plan.replay || again.members.every(member => plan.members.includes(member) || accounted(member)));
     if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
       this.memory = previous;
-      await this.ports.memory.write(previous);
+      await this.ports.memory.write(previous).catch(() => undefined);
       return;
     }
     const outcome = stands
@@ -201,7 +202,7 @@ export class WardenWaitList {
       : undefined;
     if (outcome === 'offline') {
       this.memory = previous;
-      await this.ports.memory.write(previous);
+      await this.ports.memory.write(previous).catch(() => undefined);
       return;
     }
     if (outcome === 'sent')

@@ -103,7 +103,7 @@ function rig(over: Partial<MechanicalPromptPorts> = {}) {
     screenState: async () => state,
     key: async (_id, key, matches, only) => {
       expect(only?.required).toBe(true);
-      expect(memory.f1).toEqual(['%1', 'trust-1']);
+      expect(memory.f1).toEqual(key === 'Down' ? ['%1', 'trust-1', 'Down'] : ['%1', 'trust-1']);
       before?.();
       if (only?.launch !== launch || !(await only!.confirm()) || !matches(frame(visible))) return false;
       keys.push(key);
@@ -289,7 +289,7 @@ for (const network of NETWORKS)
 test('an outage in the conditional key returns an unused mechanical claim', async () => {
   const f = rig();
   let down = false;
-  Object.assign(f.ports, { offlineNow: async () => down });
+  Object.assign(f.ports, { offlineNow: async () => down, offlineCached: () => down });
   f.before(() => {
     down = true;
   });
@@ -300,24 +300,92 @@ test('an outage in the conditional key returns an unused mechanical claim', asyn
 test('an outage between cursor movement and Enter presses no Enter', async () => {
   const f = rig();
   let down = false;
-  Object.assign(f.ports, { offlineNow: async () => down });
+  Object.assign(f.ports, { offlineNow: async () => down, offlineCached: () => down });
   f.before(() => {
     if (f.keys.length > 0) down = true;
   });
   await f.run.clear([watched()]);
   expect(f.keys).toEqual(['Down']);
-  expect(f.memory().f1).toEqual(['%1', 'trust-1']);
+  expect(f.memory().f1).toEqual(['%1', 'trust-1', 'Down']);
 });
 
 test('an unused mechanical claim restores the earlier receipt exactly', async () => {
   const f = rig();
   await f.ports.memory.write({ f1: ['old-launch', 'old-dialog'] });
   let down = false;
-  Object.assign(f.ports, { offlineNow: async () => down });
+  Object.assign(f.ports, { offlineNow: async () => down, offlineCached: () => down });
   f.before(() => {
     down = true;
   });
   await f.run.clear([watched()]);
   expect(f.keys).toEqual([]);
   expect(f.memory()).toEqual({ f1: ['old-launch', 'old-dialog'] });
+});
+
+test('r1-3 warms the provider verdict outside the mechanical key budget', async () => {
+  const f = rig();
+  let inKey = false;
+  let probes = 0;
+  Object.assign(f.ports, {
+    offlineNow: async () => {
+      if (inKey) probes++;
+      return false;
+    },
+  });
+  const key = f.ports.key;
+  const guardedKey: MechanicalPromptPorts['key'] = async (...args) => {
+    inKey = true;
+    try {
+      return await key(...args);
+    } finally {
+      inKey = false;
+    }
+  };
+  Object.assign(f.ports, { key: guardedKey });
+  await f.run.clear([watched()]);
+  expect(probes).toBe(0);
+  expect(f.keys).toEqual(['Down', 'Enter']);
+});
+test('r1-6 resumes Enter after Down completed and an outage held Enter on the same prompt', async () => {
+  const f = rig();
+  let down = false;
+  Object.assign(f.ports, { offlineNow: async () => down, offlineCached: () => down });
+  const key = f.ports.key;
+  const guardedKey: MechanicalPromptPorts['key'] = async (...args) => {
+    const sent = await key(...args);
+    if (args[1] === 'Down') down = true;
+    return sent;
+  };
+  Object.assign(f.ports, { key: guardedKey });
+  await f.run.clear([watched()]);
+  expect(f.keys).toEqual(['Down']);
+  down = false;
+  await f.run.clear([watched()]);
+  expect(f.keys).toEqual(['Down', 'Enter']);
+});
+
+test('r1-3 a six-second unknown probe cannot spend the two-second conditional key budget', async () => {
+  const f = rig();
+  let clock = 0;
+  Object.assign(f.ports, {
+    offlineNow: async () => {
+      clock += 6000;
+      return false;
+    },
+  });
+  const key = f.ports.key;
+  const guardedKey: MechanicalPromptPorts['key'] = async (id, pressed, matches, only) => {
+    const started = clock;
+    return await key(id, pressed, matches, {
+      ...only!,
+      confirm: async () => {
+        const confirmed = await only!.confirm();
+        return confirmed && clock - started < 2000;
+      },
+    });
+  };
+  Object.assign(f.ports, { key: guardedKey });
+  const result = await f.run.clear([watched()]);
+  expect(result.cleared).toBe(1);
+  expect(f.keys).toEqual(['Down', 'Enter']);
 });

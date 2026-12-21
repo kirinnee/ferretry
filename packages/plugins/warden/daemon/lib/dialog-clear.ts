@@ -75,6 +75,8 @@ const blocksAs = (rule: DialogRule, dialog: ClearableDialogWords, frame: ClearFr
 export interface DialogClearPorts {
   /** Fresh connectivity check at the act boundary; unknown preserves the existing behavior. */
   offlineNow?(): Promise<boolean>;
+  /** The fresh verdict warmed before the key lane; never performs I/O inside its confirmation budget. */
+  offlineCached?(): boolean;
   /** The rules in effect right now: the built-in ones the harness plugins provide and the ones the owner taught. */
   rules(): Promise<readonly DialogRule[]>;
   /**
@@ -252,8 +254,7 @@ export class WardenDialogClear {
               launch,
               confirm: async () => {
                 const allowed =
-                  stateAllows(await this.screenStateOf(sessionId)) === 'press' &&
-                  !((await this.ports.offlineNow?.().catch(() => false)) === true);
+                  stateAllows(await this.screenStateOf(sessionId)) === 'press' && this.ports.offlineCached?.() !== true;
                 if (!allowed) handedOver = true;
                 return allowed;
               },

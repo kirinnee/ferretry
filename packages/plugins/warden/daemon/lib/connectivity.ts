@@ -7,7 +7,7 @@
  * the last test if it is under {@link TEST_FRESH_MS} old, else ONE test shared by everyone asking at once, bounded at
  * {@link VERDICT_BOUND_MS}; whatever is still in the air when the answer is known is aborted.
  *
- * `offlineNow` is the ONLY thing an act asks, right before it acts. The outage ledger is HISTORY (the daily line's words
+ * An act warms `offlineNow` before it acts; conditional keys then read `offlineCached` without I/O inside their key budget. The outage ledger is HISTORY (the daily line's words
  * and the silence floor): it never allows or blocks an act. A test belongs to a GENERATION: once the test has been
  * answered, bounded or the feature disarmed, its generation is over and nothing it still holds can write.
  */
@@ -57,6 +57,13 @@ export class Connectivity {
   /** What an act asks right before it acts: is the internet DEFINITELY down? Anything else, unknown included, is no. */
   async offlineNow(): Promise<boolean> {
     return (await this.check()) === 'offline';
+  }
+
+  /** For a conditional key whose caller just warmed offlineNow: no probe may run within the key budget. */
+  offlineCached(): boolean {
+    return (
+      this.fresh !== undefined && this.ports.nowMs() - this.fresh.at < TEST_FRESH_MS && this.fresh.state === 'offline'
+    );
   }
 
   /** The verdict from a test at most 30 s old, else one test. */
@@ -165,6 +172,7 @@ export class Connectivity {
 export interface OutageGate {
   /** Both hosts definitely failing, by a test at most 30 s old. Anything else (one reply, a timeout, unclear, an unreadable store) is no. */
   offlineNow(): Promise<boolean>;
+  offlineCached?(): boolean;
   /** When the last outage ended (epoch ms), or nothing. */
   silenceFloor(): Promise<number | undefined>;
 }

@@ -250,3 +250,17 @@ describe('the ledger is history', () => {
     should(w.journal).eql(['warden.outage_not_stored']);
   });
 });
+
+it('the key-lane verdict reads only fresh cached evidence without starting a probe', async () => {
+  const w = world({ anthropic: 'failed', openai: 'failed' });
+  should(w.connectivity.offlineCached()).equal(false);
+  should(w.probed).eql([]);
+  await w.connectivity.offlineNow();
+  should(w.connectivity.offlineCached()).equal(true);
+  should(w.probed).eql(HOSTS);
+  w.advance(TEST_FRESH_MS);
+  should(w.connectivity.offlineCached()).equal(false);
+  should(w.probed).eql(HOSTS);
+  w.connectivity.retire();
+  should(w.connectivity.offlineCached()).equal(false);
+});

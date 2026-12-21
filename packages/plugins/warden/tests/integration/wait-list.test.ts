@@ -529,3 +529,45 @@ for (const network of NETWORKS)
       w.stop();
     }
   });
+
+it('r1-5 an outage discovered by the final recipient hold returns the claim without a failed-send journal', async () => {
+  const { default: feature } = await import('../../daemon/features/180-wait-list.feature.ts');
+  const k = fakeKernel({ start: START });
+  const w = boardWorld();
+  let down = false;
+  let holds = 0;
+  let sends = 0;
+  const serving = feature.register({
+    host: { board: () => w.board },
+    kernel: k.kernel,
+    fleetNow: async () => fleet,
+    boundedHold: async (read: Promise<string | undefined>) => await read,
+    ladderHeld: async () => {
+      if (++holds === 3) {
+        down = true;
+        return 'held';
+      }
+      return undefined;
+    },
+    currentConfig: async () => ({ enabled: true, mayActAlone: { nudge: true } }),
+    conversation: {
+      send: async () => {
+        sends++;
+        throw Error('unexpected send');
+      },
+    },
+    nowMs: () => k.kernel.clock.nowMs(),
+    late: { outage: { offlineNow: async () => down } },
+  } as never);
+  const armed = serving.arm!(() => false);
+  try {
+    await k.clock.advance(30_000);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(holds).toBe(3);
+    expect(sends).toBe(0);
+    expect(await new StateWaitList(k.kernel.state).read()).toEqual({});
+    expect(k.logged).toEqual([]);
+  } finally {
+    armed.stopTick?.();
+  }
+});

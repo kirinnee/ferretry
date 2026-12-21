@@ -105,3 +105,48 @@ it('unknown connectivity still reads and judges CI as before', async () => {
   await w.look();
   expect(w.sends()).toBe(1);
 });
+
+for (const kind of ['hung', 'base'] as const)
+  it('r1-4 commits the CI receipt when the teller commits just before an outage: ' + kind, async () => {
+    const w = world(kind);
+    let down = false;
+    let sends = 0;
+    Object.assign(w.ports, { offlineNow: async () => down });
+    const lead: CiWaitsPorts['lead'] = async () => {
+      sends++;
+      down = true;
+      return 'pending';
+    };
+    Object.assign(w.ports, { lead });
+    await w.look();
+    expect(sends).toBe(1);
+    expect(w.stored()).not.toEqual(w.before);
+    down = false;
+    await w.look();
+    expect(sends).toBe(1);
+  });
+
+for (const kind of ['queued', 'no-lead'] as const)
+  it('r1-4 commits a journal-only judgement before holding later work: ' + kind, async () => {
+    const w = world();
+    let down = false;
+    const events: string[] = [];
+    Object.assign(w.ports, { offlineNow: async () => down });
+    if (kind === 'queued')
+      w.ports.ciRuns = async () => ({
+        kind: 'read',
+        sha: 'a'.repeat(40),
+        checks: [check('integration', 'queued', { createdAt: at(0) }), clock(25 * MIN)],
+      });
+    else w.ports.fresh = async () => [session({ id: 'worker' })];
+    w.ports.journal.record = type => {
+      events.push(type);
+      down = true;
+    };
+    await w.look();
+    expect(events).toEqual([kind === 'queued' ? 'fleet.warden_ci_queued' : 'fleet.warden_ci_no_lead']);
+    expect(w.stored()).not.toEqual(w.before);
+    down = false;
+    await w.look();
+    expect(events).toHaveLength(1);
+  });

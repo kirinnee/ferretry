@@ -51,7 +51,7 @@ export interface RequestCoachPorts {
    * Type the word into the ferret now. `withdrawn`: it had to wait in the queue, and was taken back before it was typed. Throws when it
    * did not go.
    */
-  nudge(sessionId: string, message: string): Promise<'sent' | 'withdrawn'>;
+  nudge(sessionId: string, message: string): Promise<'sent' | 'withdrawn' | 'offline'>;
   memory: MachineMembersStore;
   record(type: string, data: Readonly<Record<string, unknown>>): void;
   nowMs(): number;
@@ -95,13 +95,13 @@ export class WardenRequestCoach {
       changed = true;
     };
     /** Writes the memory now. `false` when it could not be written: the caller then does nothing that must not repeat. */
-    const persist = async (): Promise<boolean> => {
+    const persist = async (silent = false): Promise<boolean> => {
       try {
         await ports.memory.write(memory);
         changed = false;
         return true;
       } catch (error) {
-        ports.record('fleet.warden_request_coach_unsaved', { reason: String(error).slice(0, 200) });
+        if (!silent) ports.record('fleet.warden_request_coach_unsaved', { reason: String(error).slice(0, 200) });
         return false;
       }
     };
@@ -133,6 +133,7 @@ export class WardenRequestCoach {
         ports.record('fleet.warden_request_coach_unread', { sessionId: id, reason: String(error).slice(0, 200) });
         continue;
       }
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) break;
       if (hold !== undefined) {
         ports.record('fleet.warden_request_coach_held', { sessionId: id, reason: hold.slice(0, 200) });
         continue;
@@ -148,14 +149,18 @@ export class WardenRequestCoach {
         continue;
       }
       /** Nothing was typed, so the claim is given back. If that cannot be written it stands, and the ferret is left quiet. */
-      const giveBack = async (reason: string): Promise<void> => {
-        ports.record('fleet.warden_request_coach_held', { sessionId: id, reason });
+      const giveBack = async (reason?: string): Promise<void> => {
+        if (reason !== undefined) ports.record('fleet.warden_request_coach_held', { sessionId: id, reason });
         if (earlier === undefined) delete memory[id];
         else memory[id] = earlier;
         changed = true;
-        await persist();
+        await persist(reason === undefined);
       };
       const now = await this.mayStill(id, turnKey);
+      if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
+        await giveBack();
+        return { coached, checked, failed };
+      }
       if (now === 'turn_over') {
         // It stopped, or began another turn: this question is past, and a stop stays stopped.
         ports.record('fleet.warden_request_coach_ended', { sessionId: id });
@@ -167,12 +172,13 @@ export class WardenRequestCoach {
         await giveBack('it may not be spoken to just now');
         continue;
       }
-      if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
-        await giveBack('internet offline');
-        break;
-      }
       try {
-        if ((await ports.nudge(id, coachMessage())) === 'withdrawn') {
+        const sent = await ports.nudge(id, coachMessage());
+        if (sent === 'offline') {
+          await giveBack();
+          return { coached, checked, failed };
+        }
+        if (sent === 'withdrawn') {
           this.withdrawnAt.set(id, ports.nowMs());
           await giveBack('it could not be typed at once');
           continue;

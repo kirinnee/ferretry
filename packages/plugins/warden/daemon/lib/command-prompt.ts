@@ -153,6 +153,8 @@ export interface CommandPromptInput {
 export interface CommandPromptPorts {
   /** Fresh connectivity check at the act boundary; unknown preserves the existing behavior. */
   offlineNow?(): Promise<boolean>;
+  /** The fresh verdict warmed before the key lane; never performs I/O inside its confirmation budget. */
+  offlineCached?(): boolean;
   readonly overrule?: {
     matching(sessionId: string, read: CommandPromptRead): Promise<string | undefined>;
     take(id: string, sessionId: string, read: CommandPromptRead): Promise<boolean>;
@@ -161,6 +163,8 @@ export interface CommandPromptPorts {
     generation(sessionId: string): number;
     /** The Yes of a spent allowance was typed. */
     pressed(id: string): Promise<void>;
+    /** Only an outage refusal before any key may return the exact unexpired allowance. */
+    restore?(id: string): Promise<void>;
   };
   /** The recorded prompt of a ferret, or `undefined` when it cannot be read. */
   read(sessionId: string): Promise<CommandPromptRead | undefined>;
@@ -783,7 +787,8 @@ export class WardenCommandPrompts {
               // The prompt and the hold are read again; for an owner Yes, once more after the allowance is durably spent.
               const checked = async (): Promise<CommandPromptRead | undefined> => {
                 const current = await this.ports.read(sessionId);
-                if ((await this.ports.offlineNow?.().catch(() => false)) === true) {
+                const held = stateAllows(await this.screenStateOf(sessionId)) !== 'press';
+                if (this.ports.offlineCached?.() === true) {
                   guarded = true;
                   return undefined;
                 }
@@ -794,7 +799,7 @@ export class WardenCommandPrompts {
                   current.detail === read.detail &&
                   withoutCountdown(current.question) === withoutCountdown(read.question) &&
                   (recordSaysYes(current) || !approve) &&
-                  stateAllows(await this.screenStateOf(sessionId)) === 'press'
+                  !held
                   ? current
                   : undefined;
               };
@@ -804,11 +809,17 @@ export class WardenCommandPrompts {
               if ((await this.ports.overrule?.take(overrule, sessionId, current)) !== true) return false;
               // After the spend: a fresh capture must still be the recorded prompt with its cursor, then the final hold.
               const after = await this.ports.frame(sessionId);
-              if (after === undefined || !ownerCommandPrompt(after, current)) return false;
-              return (await checked()) !== undefined;
+              const final = after === undefined || !ownerCommandPrompt(after, current) ? undefined : await checked();
+              if (final === undefined && this.ports.offlineCached?.() === true) {
+                guarded = true;
+                await this.ports.overrule?.restore?.(overrule);
+              }
+              return final !== undefined;
             },
           };
     if (overrule !== undefined && only === undefined) return 'stale';
+    // Warm any provider probe BEFORE Ferrets starts its two-second confirmation budget.
+    if ((await this.ports.offlineNow?.().catch(() => false)) === true) return 'stale';
     if (!(await this.ports.key(sessionId, approve ? 'Enter' : 'Escape', guard, only)))
       return guarded ? 'stale' : 'failed';
     if (overrule !== undefined) await this.ports.overrule?.pressed(overrule).catch(() => undefined);

@@ -1310,7 +1310,7 @@ it('skips a dialog key if connectivity fails during its frame read', async () =>
   should(h.memory()).eql({});
 });
 
-it('a guarded prompt hint is checked after acquiring the harness and never queued for later', async () => {
+it('a guarded prompt hint preserves immediate delivery and queue fallback', async () => {
   for (const allow of [false, true])
     for (const accepts of [false, true]) {
       const trace: string[] = [];
@@ -1337,7 +1337,13 @@ it('a guarded prompt hint is checked after acquiring the harness and never queue
       );
       pane.nudge('f1', 'try again');
       await new Promise(resolve => setImmediate(resolve));
-      should(trace).eql(allow ? ['harness', 'guard', 'deliver'] : ['harness', 'guard']);
+      should(trace).eql(
+        allow
+          ? accepts
+            ? ['harness', 'guard', 'deliver']
+            : ['harness', 'guard', 'deliver', 'guard', 'queue']
+          : ['harness', 'guard'],
+      );
     }
 });
 
@@ -1400,4 +1406,103 @@ it('connectivity is rechecked after the interactive hold read, before a dialog k
   await h.clear.clear([watched(screen, 'claude', 'interactive')]);
   expect(pane.state.pressed).toEqual([]);
   expect(h.memory()).toEqual({});
+});
+
+it('r1-3 probes outside the dialog conditional confirmation budget', async () => {
+  const screen = SCREENS[0]!;
+  const pane = fakePane(screen);
+  let inKey = false;
+  let probes = 0;
+  const h = stand(
+    {
+      ...pane.ports,
+      frame: async () => ({ ...(await pane.ports.frame())!, launch: 'L1' }),
+      key: async (id, key, _still, only) => {
+        inKey = true;
+        try {
+          if (!(await only!.confirm())) return false;
+          return await pane.ports.key(id, key);
+        } finally {
+          inKey = false;
+        }
+      },
+    },
+    BUILT_IN,
+    {
+      offlineNow: async () => {
+        if (inKey) probes++;
+        return false;
+      },
+      screenState: async () => 'idle',
+    },
+  );
+  await h.clear.clear([watched(screen)]);
+  expect(probes).toBe(0);
+  expect(pane.state.pressed).toEqual(['Escape']);
+});
+it('r1-7 keeps the automatic hint queued when online immediate delivery fails', async () => {
+  const trace: string[] = [];
+  const pane = ferretClearPane(
+    {
+      harness: async () =>
+        ({
+          deliver: async () => {
+            trace.push('deliver');
+            return { ok: false };
+          },
+          queue: async () => {
+            trace.push('queue');
+          },
+        }) as never,
+      prompt: async () => undefined,
+    },
+    async () => true,
+  );
+  pane.nudge('f1', 'try again');
+  await new Promise(resolve => setImmediate(resolve));
+  expect(trace).toEqual(['deliver', 'queue']);
+});
+
+it('the pane adapter binds captures and conditional keys to the current live launch', async () => {
+  const pressed: string[] = [];
+  let launch: string | undefined = 'L1';
+  let change = false;
+  let captureOk = true;
+  let confirm = true;
+  const seam = {
+    capture: async () => {
+      if (change) launch = 'L2';
+      return captureOk ? { ok: true, value: { visible: 'dialog', blocking: 'dialog' } } : { ok: false };
+    },
+    keyOnly: async (key: string, only: { confirm(): Promise<boolean> }) => {
+      if (!(await only.confirm())) return { ok: false };
+      pressed.push(key);
+      return { ok: true };
+    },
+  };
+  const pane = ferretClearPane({
+    harness: async () => ({ form: seam }) as never,
+    handle: async () => launch as never,
+    prompt: async () => undefined,
+  });
+  expect(await pane.frame('f1')).toEqual({ visible: 'dialog', blocking: 'dialog', launch: 'L1' });
+  expect(await pane.key('f1', 'Escape', () => true, { launch: 'L1', confirm: async () => confirm })).toBe(true);
+  confirm = false;
+  expect(await pane.key('f1', 'Escape', () => true, { launch: 'L1', confirm: async () => confirm })).toBe(false);
+  change = true;
+  expect(await pane.frame('f1')).toBeUndefined();
+  launch = undefined;
+  expect(await pane.frame('f1')).toBeUndefined();
+  launch = 'L1';
+  change = false;
+  captureOk = false;
+  expect(await pane.frame('f1')).toBeUndefined();
+  expect(pressed).toEqual(['Escape']);
+});
+it('the pane adapter refuses a required conditional key when the host has no keyOnly', async () => {
+  const pane = ferretClearPane({ harness: async () => ({ form: {} }) as never, prompt: async () => undefined });
+  expect(await pane.key('f1', 'Escape', () => true, { launch: 'L1', required: true, confirm: async () => true })).toBe(
+    false,
+  );
+  expect(await pane.key('f1', 'Escape', () => true, { launch: 'L1', confirm: async () => false })).toBe(false);
 });

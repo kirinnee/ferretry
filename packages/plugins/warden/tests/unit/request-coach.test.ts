@@ -401,3 +401,49 @@ it('gives a claim back without spending the coach attempt if the link fails duri
   await h.coach.look();
   should(h.world.sent).have.length(1);
 });
+
+for (const endTurn of [false, true])
+  it('r1-5 silently returns an unused coach claim before branching on recheck: ' + endTurn, async () => {
+    const h = stand();
+    let down = false;
+    Object.assign(h.ports, { offlineNow: async () => down });
+    h.world.afterWrite = () => {
+      down = true;
+      if (endTurn) h.world.fleet = [];
+    };
+    await h.coach.look();
+    should(h.world.memory).eql({});
+    should(h.world.events).eql([]);
+    should(h.world.sent).eql([]);
+  });
+
+it('r1-5 a final offline refusal is neither a failed send nor a held send', async () => {
+  const h = stand();
+  h.ports.nudge = async () => 'offline';
+  should(await h.coach.look()).eql({ coached: [], checked: [], failed: [] });
+  should(h.world.memory).eql({});
+  should(h.world.events).eql([]);
+});
+it('r1-5 a failed give-back during an outage stays silent', async () => {
+  const h = stand();
+  let down = false;
+  Object.assign(h.ports, { offlineNow: async () => down });
+  h.world.afterWrite = () => {
+    down = true;
+    h.world.refuseWrite = true;
+  };
+  await h.coach.look();
+  should(h.world.events).eql([]);
+  should(h.world.sent).eql([]);
+});
+
+it('r1-5 an explicit offline outcome keeps even a failed give-back silent', async () => {
+  const h = stand();
+  h.ports.nudge = async () => {
+    h.world.refuseWrite = true;
+    return 'offline';
+  };
+  await h.coach.look();
+  should(h.world.events).eql([]);
+  should(h.world.sent).eql([]);
+});

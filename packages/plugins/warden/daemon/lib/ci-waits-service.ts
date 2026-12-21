@@ -99,7 +99,7 @@ export class WardenCiWaits {
       const unread = new Set<string>();
       const failing: Failing[] = [];
       const remember = async (key: string): Promise<void> => {
-        if ((await this.ports.offlineNow?.().catch(() => false)) === true) return;
+        // A started judgement owns its receipt even if the link drops after the teller commits.
         told.add(key);
         memory = { ...memory, told: [...told] };
         await this.ports.memory.write(encodeCiMemory(memory));

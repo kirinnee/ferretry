@@ -85,12 +85,15 @@ export function ferretClearPane(
       const typed = await seam?.key(key).catch(() => undefined);
       return typed?.ok === true;
     },
-    // Automatic hints are guarded at delivery and never queued: a delayed hint could reach another turn or a person.
+    // Connectivity is checked after acquiring the harness, and again before a queued fallback.
     nudge: (sessionId, text) => {
       void (async () => {
         const harness = await ferrets.harness?.(sessionId as FerretId);
         if (mayNudge !== undefined && !(await mayNudge(sessionId))) return;
-        if ((await harness?.deliver({ text }))?.ok !== true && mayNudge === undefined) await harness?.queue(text);
+        if ((await harness?.deliver({ text }))?.ok !== true) {
+          if (mayNudge !== undefined && !(await mayNudge(sessionId))) return;
+          await harness?.queue(text);
+        }
       })().catch(() => undefined);
     },
   };

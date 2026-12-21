@@ -1,4 +1,3 @@
-import { hasOpenQuestion } from '../fleet.ts';
 import { MechanicalPrompts } from '../lib/mechanical-prompts.ts';
 import { trustedPromptFolder } from '../adapters/trusted-prompt-folder.ts';
 import { milliseconds } from '@ferretry/std';
@@ -32,7 +31,6 @@ function register({
   kernel,
   ferrets,
   conversation,
-  asks,
   nowMs,
   agenda,
   nowIso,
@@ -48,7 +46,6 @@ function register({
   | 'kernel'
   | 'ferrets'
   | 'conversation'
-  | 'asks'
   | 'nowMs'
   | 'agenda'
   | 'nowIso'
@@ -63,6 +60,7 @@ function register({
   // ── dialog watch: a ferret parked on a harness screen nothing pre-answered is told to the owner ONCE per episode ───
   // Not a flag and not a sweep step: a rule over the dialog Ferrets already recorded (`dialog-watch.ts`).
   // A screen a rule knows how to leave is left in the same look, before the owner is told of anything (`dialog-clear.ts`).
+  const offlineCached = () => late.outage?.offlineCached?.() === true;
   const offlineNow = async () => (await late.outage?.offlineNow().catch(() => false)) ?? false;
   const builtInRules = builtInDialogRules(host.dialogRules ?? (() => []), (type, data) => kernel.log.info(type, data));
   // A ferret the owner drives is pressed only while idle and unheld: the same reads the stuck ladder makes, plus a typing look.
@@ -76,17 +74,12 @@ function register({
     // No Browsers plugin: no page to hold. A plugin that cannot answer is an unread fact.
     pages: async id => (browsers() === undefined ? 0 : (await browsers()?.pagesOf(id as FerretId))?.length),
   });
-  const mayNudge = async (id: string): Promise<boolean> => {
-    const target = await ferrets.get(id as FerretId);
-    if (target?.mode !== 'auto' || target.state !== 'idle') return false;
-    if (await hasOpenQuestion(asks, id as FerretId)) return false;
-    if ((await screenStateOf(id)) !== 'idle') return false;
-    return !(await offlineNow());
-  };
+  const mayNudge = async (): Promise<boolean> => !(await offlineNow());
   const dialogRules = dialogRuleSource(kernel.config, builtInRules);
   const pane = ferretClearPane(ferrets, mayNudge);
   const mechanical = new MechanicalPrompts({
     offlineNow,
+    offlineCached,
     frame: pane.frame,
     key: pane.key,
     read: async id => await pane.words?.(id),
@@ -99,6 +92,7 @@ function register({
   const newDialogClear = (ref: string): WardenDialogClear =>
     new WardenDialogClear({
       offlineNow,
+      offlineCached,
       rules: dialogRules.rules,
       builtIn: dialogRules.isBuiltIn,
       screenState: screenStateOf,
@@ -126,6 +120,7 @@ function register({
   });
   const commandPrompts = new WardenCommandPrompts({
     offlineNow,
+    offlineCached,
     overrule: {
       matching: async (id, read) =>
         read.launch === undefined || read.command === undefined
@@ -141,6 +136,7 @@ function register({
       },
       generation: id => overrules.generation(id),
       pressed: async id => await overrules.pressed(id),
+      restore: async id => await overrules.restore(id),
     },
     ...ferretCommandPrompt(ferrets, conversation),
     screenState: screenStateOf,

@@ -2222,6 +2222,7 @@ it('offline in the conditional key spends no command attempt or owner allowance'
     },
     {
       offlineNow: async () => down,
+      offlineCached: () => down,
       overrule: {
         generation: () => 0,
         matching: async () => 'once',
@@ -2275,4 +2276,80 @@ it('keeps the first command key attempt when an outage holds the next prompt', a
   should(h.pressed).eql(['Enter']);
   should(h.memory().s1?.[2]).equal('1');
   should(h.memory().later).be.undefined();
+});
+
+it('r1-2 preserves the owner grant when the durable take discovers an outage', async () => {
+  let down = false;
+  let grant = true;
+  const h = stand(
+    { launch: 'L1' },
+    {
+      offlineNow: async () => down,
+      offlineCached: () => down,
+      overrule: {
+        generation: () => 0,
+        matching: async () => (grant ? 'once' : undefined),
+        take: async () => {
+          grant = false;
+          down = true;
+          return true;
+        },
+        restore: async () => {
+          grant = true;
+        },
+        remember: async () => undefined,
+        pressed: async () => undefined,
+      },
+    },
+  );
+  await h.prompts.handle([watched()]);
+  should(h.pressed).eql([]);
+  should(grant).equal(true);
+  should(h.memory()).eql({});
+});
+it('r1-2 checks connectivity after the final local-rule hold read', async () => {
+  let down = false;
+  let inKey = false;
+  const h = stand(
+    {
+      launch: 'L1',
+      beforeKey: () => {
+        inKey = true;
+      },
+    },
+    {
+      offlineNow: async () => down,
+      offlineCached: () => down,
+      screenState: async () => {
+        if (inKey) down = true;
+        return 'idle';
+      },
+    },
+  );
+  await h.prompts.handle([watched()]);
+  should(h.pressed).eql([]);
+});
+it('r1-3 never waits for provider probes inside command key confirmation', async () => {
+  let inKey = false;
+  let probes = 0;
+  const h = stand(
+    {
+      launch: 'L1',
+      beforeKey: () => {
+        inKey = true;
+      },
+    },
+    {
+      offlineNow: async () => {
+        if (inKey) probes++;
+        return false;
+      },
+      sleep: async () => {
+        inKey = false;
+      },
+    },
+  );
+  await h.prompts.handle([watched()]);
+  should(probes).equal(0);
+  should(h.pressed).eql(['Enter']);
 });
