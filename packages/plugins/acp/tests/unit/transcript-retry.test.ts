@@ -137,6 +137,40 @@ const idle = async (): Promise<void> => {
 };
 
 describe('one retry timer per file, and a gap that cannot be written is not forgotten', () => {
+  for (const fail of [false, true]) {
+    test(`loss arriving during a held gap write survives its ${fail ? 'failure' : 'success'}`, async () => {
+      const { state, written } = disk();
+      const entered = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      let gaps = 0;
+      const held = {
+        ...state,
+        append: async (_file: unknown, entry: AcpRecord) => {
+          if (entry.kind !== 'gap') throw new Error('poison');
+          if (gaps++ === 0) {
+            entered.resolve();
+            await release.promise;
+            if (fail) throw new Error('still full');
+          }
+          written.push(entry);
+        },
+      } as unknown as StatePort;
+      const clock = timers();
+      const files = new TranscriptFiles(held, plain, { after: clock.after, maxTries: 1, maxHeldBytes: 1 });
+      const pending = files.append('f', [said('first')]);
+      await entered.promise;
+      const added = files.append('f', [said('second')]);
+      release.resolve();
+      await Promise.all([pending, added]);
+      if (clock.live() > 0) clock.fire();
+      await idle();
+      const missing = written.reduce((sum, row) => sum + (row.kind === 'gap' ? row.missing : 0), 0);
+      expect(missing).toBe(2);
+      expect(clock.live()).toBe(0);
+      files.stop();
+    });
+  }
+
   test('an append queued during a held failing write joins that drain and waits for its retry', async () => {
     const { state } = disk();
     const entered = Promise.withResolvers<void>();

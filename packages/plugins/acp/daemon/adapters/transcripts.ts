@@ -193,6 +193,8 @@ export class TranscriptFiles {
         first.kind === 'gap' && held.gap !== undefined
           ? { ...first, missing: held.gap.missing, bytes: held.gap.bytes }
           : first;
+      // Loss arriving while this snapshot is being written belongs to the next gap, never to bytes already handed to the disk.
+      if (record.kind === 'gap') held.gap = { missing: 0, bytes: 0 };
       let failure: string | undefined;
       if (isSaid(first) && !this.#prepared.has(first)) {
         // The WHOLE message is masked first, and only then cut: a value that straddles the cut is masked, not left in two halves.
@@ -206,6 +208,10 @@ export class TranscriptFiles {
         failure = 'masks unavailable';
       } else failure = await this.#write(name, record);
       if (failure !== undefined) {
+        if (record.kind === 'gap' && held.gap !== undefined) {
+          held.gap.missing += record.missing;
+          held.gap.bytes += record.bytes;
+        }
         held.reason = failure;
         held.tries += 1;
         // The gap is never given up: it is what says what was lost, so it keeps its counts and the failure stays until it is written.
@@ -231,6 +237,7 @@ export class TranscriptFiles {
         }
         return;
       }
+      if (record.kind === 'gap' && (held.gap?.missing ?? 0) > 0) continue;
       held.records.shift();
       if (record.kind === 'gap') held.gap = undefined;
       else held.bytes -= sizeOf(record);
