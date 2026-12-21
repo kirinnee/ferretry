@@ -16,6 +16,7 @@ import {
 } from '../../../contract/routes/index.ts';
 import type { AuditSink } from '../local-ports.ts';
 import { SecureCopyError } from './errors.ts';
+import { hostOfOrigin, suggestedSecretName } from './suggested-names.ts';
 import type { SecureCopyService } from './service.ts';
 
 /**
@@ -183,19 +184,34 @@ export function secureCopyTools(deps: SecureCopyToolDeps): {
     const expires = call.expiresInSeconds === undefined ? {} : { expiresInSeconds: call.expiresInSeconds };
     let raise: InputRaise;
     let where: string;
+    let secretAudit: AuditDetail = {};
     if (call.to.kind === 'secret') {
       // The store is the owner's: a paste is the one way a ferret writes it, and the owner allows each one.
       if (!(await deps.mayControl(ferret, 'terminal')))
         throw new SecureCopyError('forbidden', agentControlRefusal('terminal'));
+      // The name is the ferret's if it gave one, else the table's for the site the DAEMON saw the copy on.
+      const origin = deps.copies.describe(ferret, name)?.from.origin;
+      const secretName = call.to.name ?? suggestedSecretName(origin);
+      if (secretName === undefined)
+        throw new SecureCopyError(
+          'bad_request',
+          'name the secret: there is no usual name for where this copy came from',
+        );
+      const scope = call.to.scope;
+      secretAudit = {
+        secret: secretName,
+        scope: scope ?? 'default',
+        ...(hostOfOrigin(origin) === undefined ? {} : { from: hostOfOrigin(origin) as string }),
+      };
       raise = {
-        target: { kind: 'secret', key: call.to.name },
+        target: { kind: 'secret', key: secretName, ...(scope === undefined ? {} : { scope }) },
         prompt: call.prompt,
         sensitivity: 'secret',
         submit: 'agent',
         source,
         ...expires,
       } as unknown as InputRaise;
-      where = `the secret ${call.to.name}`;
+      where = `the secret ${secretName} (${scope === undefined ? "the project's if the ferret has one, else the machine's" : scope})`;
     } else if (call.to.kind === 'terminal') {
       if (!(await deps.mayControl(ferret, 'terminal')))
         throw new SecureCopyError('forbidden', agentControlRefusal('terminal'));
@@ -237,7 +253,7 @@ export function secureCopyTools(deps: SecureCopyToolDeps): {
     }
     const raised = await deps.vault().raiseInput(ferret as never, raise);
     if (!raised.ok) {
-      await record('secure_paste', ferret, 'refused', { to: call.to.kind });
+      await record('secure_paste', ferret, 'refused', { to: call.to.kind, ...secretAudit });
       throw new SecureCopyError(/taken over/u.test(raised.error) ? 'taken_over' : 'conflict', raised.error);
     }
     const id: InputRequestId = raised.value;
@@ -247,7 +263,11 @@ export function secureCopyTools(deps: SecureCopyToolDeps): {
         .vault()
         .inputState(id)
         .catch(() => undefined)) === 'delivered';
-    await record('secure_paste', ferret, 'succeeded', { to: call.to.kind, by: delivered ? 'rule' : 'owner' });
+    await record('secure_paste', ferret, 'succeeded', {
+      to: call.to.kind,
+      by: delivered ? 'rule' : 'owner',
+      ...secretAudit,
+    });
     return {
       text: delivered
         ? `Pasted ${handle} into ${where} under a rule the owner approved in advance (${id}).`

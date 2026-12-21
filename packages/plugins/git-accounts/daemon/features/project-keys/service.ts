@@ -35,9 +35,7 @@ import {
 import { forgeFor } from '../../forges/index.ts';
 import type { AccountKit } from '../launch/environment.ts';
 import type { AccountLocks } from '../../lib/account-locks.ts';
-import { type AgentKey, agentKey } from '../ssh-keys/agent-key.ts';
-import type { AgentSupervisor } from '../ssh-keys/agents.ts';
-import { generateEd25519 } from '../ssh-keys/openssh.ts';
+import type { KeyAgents } from '../../lib/key-agents.ts';
 
 /** What the key features need from the account service: nothing that returns a token. */
 export interface KeyAccounts {
@@ -51,7 +49,7 @@ export interface ProjectKeyDeps {
   readonly state: StatePort;
   /** `keys.json`: the one sealed document of private keys (a GPG key's entry is `<account id>:gpg`). */
   readonly sealed: SealedDocumentHandle;
-  readonly agents: AgentSupervisor;
+  readonly agents: KeyAgents;
   readonly locks: AccountLocks;
   readonly accounts: KeyAccounts;
   /** The registered projects, or `undefined` when Projects cannot confirm any link. */
@@ -216,7 +214,7 @@ export class ProjectKeyService {
       await this.deps.locks.run(accountId, async () => {
         const file = await this.#file();
         if (file.keys.some(key => same(key, { projectId, accountId }))) return;
-        await this.deps.agents.release(agentKey(projectId, accountId));
+        await this.deps.agents.release(projectId, accountId);
         await this.deps.sealed.delete(name);
       });
     }
@@ -236,7 +234,7 @@ export class ProjectKeyService {
       const forge = forgeFor(account.provider);
       const machine = this.deps.machineName();
       const title = titleFor(machine, pair.projectName);
-      const made = generateEd25519(commentFor(machine));
+      const made = this.deps.agents.generateKey(commentFor(machine));
       const name = projectKeyName(pair.projectId, pair.accountId) as SealedName;
       const sealed: SealedKey = {
         privateKey: made.privateKey,
@@ -327,7 +325,7 @@ export class ProjectKeyService {
     const current = (await this.#file()).pending.find(each => sameDelete(each, entry));
     if (current === undefined) return;
     if (!current.localClosed) {
-      await this.deps.agents.release(agentKey(entry.projectId, entry.accountId));
+      await this.deps.agents.release(entry.projectId, entry.accountId);
       await this.deps.sealed.delete(projectKeyName(entry.projectId, entry.accountId) as SealedName);
       await this.#edit(file => ({
         ...file,
@@ -441,12 +439,11 @@ export class ProjectKeyService {
         throw unavailable();
       const found = await this.#recordOf(projectId, accountId);
       if (found === undefined) throw unavailable();
-      const agent = agentKey(projectId, accountId);
-      const socket = await this.#socket(agent, found);
+      const socket = await this.#socket(found);
       if (socket === undefined) throw unavailable();
       const kit = {
         socket,
-        publicKeyFile: await this.deps.agents.publicKeyFile(agent, found.publicKey),
+        publicKeyFile: await this.deps.agents.publicKeyFile(projectId, accountId, found.publicKey),
         knownHosts: await this.deps.agents.knownHostsFile(),
         auth: true,
         signing: found.signingKeyId !== undefined,
@@ -463,7 +460,7 @@ export class ProjectKeyService {
         return undefined;
       const record = await this.#recordOf(projectId, accountId);
       if (record === undefined) return undefined;
-      const socket = await this.#socket(agentKey(projectId, accountId), record);
+      const socket = await this.#socket(record);
       return (await this.#linked(projectId, accountId)) ? socket : undefined;
     });
   }
@@ -488,8 +485,8 @@ export class ProjectKeyService {
       });
   }
 
-  #socket(agent: AgentKey, record: GitProjectKey): Promise<string | undefined> {
-    return this.deps.agents.socketFor(agent, async () => {
+  #socket(record: GitProjectKey): Promise<string | undefined> {
+    return this.deps.agents.socketFor(record.projectId, record.accountId, async () => {
       const text = await this.deps.sealed.get(projectKeyName(record.projectId, record.accountId) as SealedName);
       if (text === undefined) return undefined;
       try {

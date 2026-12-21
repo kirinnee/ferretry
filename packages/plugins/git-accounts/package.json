@@ -23,6 +23,7 @@
     "@ferretry/core-gate": "workspace:*",
     "@ferretry/core-vault": "workspace:*",
     "@ferretry/kernel": "workspace:*",
+    "@ferretry/plugin-accounts": "workspace:*",
     "@ferretry/plugin-board": "workspace:*",
     "@ferretry/plugin-loops": "workspace:*",
     "@ferretry/plugin-projects": "workspace:*",

@@ -65,7 +65,7 @@ export const toText = (to: CopyRouteTo): string =>
   to.kind === 'terminal'
     ? `terminal:${to.program}`
     : to.kind === 'secret'
-      ? `secret:${to.name}`
+      ? `secret:${to.name}${to.scope === undefined ? '' : `@${to.scope}:${to.scopeId ?? ''}`}`
       : `browser:${to.origin}`;
 
 /** What `fy copy rules profile` changes, in the words `fy copy rules ls` prints it with. */

@@ -37,8 +37,6 @@ type AskControl =
 /** The cards an ask can carry that are answered by their own form, never by a generic answer. */
 const hasOwnForm = (item: AgendaItem): boolean =>
   item.input !== undefined ||
-  item.copyPlan !== undefined ||
-  item.taskPlan !== undefined ||
   item.twoFactorSeed !== undefined ||
   item.signInRuleSuggestion !== undefined ||
   item.phoneApproval !== undefined ||

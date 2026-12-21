@@ -58,7 +58,12 @@ export type ObserveResult =
        */
       readonly profileProgram?: ProfileProgram;
     }
-  | { readonly ok: false; readonly reason: 'target_gone' | 'unsupported' };
+  | {
+      readonly ok: false;
+      readonly reason: 'target_gone' | 'unsupported';
+      /** A fixed sentence the ferret is told when the target refuses it in words (a secret's scope it may not use). */
+      readonly sentence?: string;
+    };
 
 /**
  * What came of the one write. `target_gone` and `target_changed` mean NOTHING was written. `uncertain` means the
@@ -234,11 +239,20 @@ export interface InputAgendaPort {
    * restart reads it). A daemon edit, so the card buzzes as any raise does once it is the owner's to answer. Total.
    */
   note?(sessionId: string, id: AgendaId, card: Pick<InputCard, 'prompt' | 'chain'>, line: string): Promise<void>;
+  /**
+   * Puts a plain sentence for the OWNER on the agenda that belongs to no input card (Ferretry stopped asking for codes and
+   * the owner must take the page). `key` makes it once per act. Total: never rejects.
+   */
+  handOver?(sessionId: string, key: string, line: string): Promise<void>;
 }
 
 /** Tells the raising agent its request ended, in plain words with no value. Total: never rejects. */
 export interface InputAgentNotifier {
-  tell(sessionId: string, agendaId: AgendaId, message: string): Promise<void>;
+  /**
+   * `followUp` names a SECOND thing told about a card that was already told of (a rejected code's new card, the stop):
+   * each follow-up is its own message, so the one told when the card ended is never mistaken for it.
+   */
+  tell(sessionId: string, agendaId: AgendaId, message: string, followUp?: string): Promise<void>;
 }
 
 /** The session journal: ids and states only (`InputEvent`). `history` and `quarantines` are replayed on start. */
@@ -285,6 +299,10 @@ export interface InputStoreAuditEntry {
   readonly name: string;
   /** The name held a value before: the paste replaced it. */
   readonly replaced: boolean;
+  /** Where it was filed when that is not the machine (never a value), and the site the copy came from (a host, never a URL). */
+  readonly scope?: 'project' | 'ferret';
+  readonly scopeId?: string;
+  readonly from?: string;
   /** The write was cut off: the store may or may not hold the copy now. */
   readonly uncertain?: true;
 }

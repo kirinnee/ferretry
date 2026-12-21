@@ -60,10 +60,18 @@ export const titleWords = (request: InputRequest, agentName: string): string =>
     ? `${ASK_REFERENCE_SIGIL}${request.agendaItemId} · ${agentName} needs ${needsWords(request)}`
     : `${ASK_REFERENCE_SIGIL}${request.agendaItemId} · ${agentName} wants to paste a sealed value`;
 
+/** Where a secret applies, as the card says it: a machine save says "on this machine" too. */
+export const secretScopeWords = (facts: { readonly scope?: string; readonly scopeId?: string } | undefined): string =>
+  facts?.scope === 'project'
+    ? ` in project ${facts.scopeId ?? ''}`
+    : facts?.scope === 'ferret'
+      ? ' for this ferret only'
+      : ' on this machine';
+
 /** Where a value goes, as the owner writes it: `%terminal:dev`, `%browser:app`, or "the secret NAME". */
 export const targetRef = (request: InputRequest): string =>
   request.target.kind === 'secret'
-    ? `the secret ${request.target.key}`
+    ? `the secret ${request.target.key}${secretScopeWords(request.observed?.kind === 'secret' ? request.observed : undefined)}`
     : `%${request.target.kind === 'page' ? 'browser' : 'terminal'}:${request.target.key}`;
 
 const REOBSERVING = 'Ferretry is looking at the target again';
@@ -434,9 +442,9 @@ export const pasteField = (request: InputRequest): string | undefined => {
 export const replacesSecret = (request: InputRequest): boolean =>
   request.source !== undefined && request.observed?.kind === 'secret' && request.observed.exists;
 
-/** The approval's own words: replacing a secret says so. */
+/** The approval's own words: a secret is saved, or replaced (which says so); any other paste is allowed. */
 export const allowWords = (request: InputRequest): string =>
-  replacesSecret(request) ? 'Replace secret' : 'Allow paste';
+  replacesSecret(request) ? 'Replace secret' : request.target.kind === 'secret' ? 'Save secret' : 'Allow paste';
 
 /** The two ends of a paste card: where its copy came from, and what the daemon saw reading the destination. */
 export function pasteRoute(request: InputRequest): { readonly from: string; readonly to: string } | undefined {
@@ -453,7 +461,7 @@ export function pasteRoute(request: InputRequest): { readonly from: string; read
       : facts.kind === 'terminal'
         ? `${facts.foreground.comm} in %terminal:${request.target.key}`
         : facts.kind === 'secret'
-          ? `the secret ${facts.name}${facts.exists ? ' (replacing its value)' : ' (new)'}`
+          ? `the secret ${facts.name}${secretScopeWords(facts)}${facts.exists ? ' (replacing its value)' : ' (new)'}`
           : `a field on ${facts.origin}`;
   return { from, to };
 }
