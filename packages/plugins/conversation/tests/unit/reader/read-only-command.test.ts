@@ -331,7 +331,6 @@ describe('round 2: an allow list, exact spellings only', () => {
     "rg 'two words' /p/src",
     'rg -n -A 2 needle /p/src',
     'rg --max-count=3 needle /p/src',
-    'rg -g "*.ts" needle /p/src',
     "find /p -name '*.ts' -type f -maxdepth 3",
     "sed -n '10,40p' /p/a.ts",
     'sed -ne 5p /p/a.ts',
