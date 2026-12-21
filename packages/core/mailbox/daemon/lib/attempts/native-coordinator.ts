@@ -52,6 +52,7 @@ interface Cell {
   graph?: Promise<Graph>;
   running?: Promise<void>;
   timer?: Cancel;
+  hostDownSince?: number;
   wanted: boolean;
   stopped: boolean;
   warned: boolean;
@@ -294,7 +295,16 @@ export class NativeCoordinator implements TailRouting {
 
   private async graph(ferret: SessionId, cell: Cell): Promise<Graph> {
     if (this.stopped || cell.stopped) throw new Error('the native send coordinator is stopped');
-    if (cell.graph !== undefined) return await cell.graph;
+    if (cell.graph !== undefined) {
+      const held = cell.graph;
+      const prior = await held;
+      if (cell.graph !== held) return await this.graph(ferret, cell);
+      const view = this.deps.ferrets.tailView?.(ferret);
+      if (view === undefined || view === prior.view) return prior;
+      // A fully released detached window can be retired. A resumed source must be followed before another hand.
+      prior.session.dispose();
+      cell.graph = undefined;
+    }
     const made = this.buildGraph(ferret, cell);
     cell.graph = made;
     try {
@@ -418,7 +428,10 @@ export class NativeCoordinator implements TailRouting {
     if (graph !== undefined) {
       graph.session.changed();
       await this.repairMissing(ferret, graph, rows);
-      await graph.ownership.movePrepared(false);
+      if (graph.port.up()) cell.hostDownSince = undefined;
+      else cell.hostDownSince ??= this.deps.clock.nowMs();
+      const hostDown = cell.hostDownSince !== undefined && this.deps.clock.nowMs() - cell.hostDownSince >= 15_000;
+      await graph.ownership.movePrepared(hostDown);
       await graph.session.release();
       await graph.session.idle();
       rows = await this.deps.ledger.list(ferret);
