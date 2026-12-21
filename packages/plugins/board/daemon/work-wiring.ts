@@ -21,7 +21,13 @@ import type { ConversationMessages } from './adapters/messages.ts';
 import { UNIT_READ_STAGES } from './lib/work/units.ts';
 import { ScheduledFerrets } from './adapters/scheduled-ferrets.ts';
 import { UsageSpend } from './adapters/usage-spend.ts';
-import { type BoardService, type BoardStore, readAtOneRevision, type TaskObligations } from './lib/board/index.ts';
+import {
+  BoardUnavailableError,
+  type BoardService,
+  type BoardStore,
+  readAtOneRevision,
+  type TaskObligations,
+} from './lib/board/index.ts';
 import { openWorking } from './lib/board/working-index.ts';
 import { BoardIndex } from './lib/board/graph.ts';
 import { rosterHolds } from './lib/work/roster-holds.ts';
@@ -78,6 +84,10 @@ export const boardTell =
   async (ferret, message, key) => {
     await messages.send(ferret, message, `board-${key}`);
   };
+
+/** One page of what a carrier holds (the store never gives more than this), and how many pages are read before the answer is "busy". */
+const HELD_PAGE = 50;
+const MAX_HELD_PAGES = 20;
 
 /** The most parents a topic lookup climbs: a task tree is never this deep, and a loop in `parent` ends the walk long before. */
 const MAX_TOPIC_DEPTH = 64;
@@ -264,14 +274,45 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
     ...(dispatch.handOver === undefined ? {} : { handOver: dispatch.handOver }),
     told: dispatch.tell,
     focus: dispatch.focus,
-    // Whether a ferret holds nothing but finished steps, and no live round role: only then may an unreachable carrier be released.
-    idleEverywhere: async (ferret, except) => {
-      const held = await needs.store.ferretPage([ferret], { limit: 100 });
-      if (
-        held.cards.some(task => task.assignee === ferret && task.id !== except && isWorkTask(task) && !idleHolder(task))
-      )
-        return false;
-      return !(await readRoles(await liveRoster())).some(role => role.ferret === ferret);
+    // ONE observation of a carrier, for a hand-over and a release alike: the task and EVERY page of what the ferret holds are read at one stable
+    // board revision (a board that keeps changing is `churn`, never an answer), and its live round roles are read inside that same window, AFTER
+    // them, so a role a round runner published while the pages were read is seen and a card written after the last read is not missed.
+    carrier: async (ferret, except) => {
+      const roleHeld = async (): Promise<boolean> =>
+        (await readRoles(await liveRoster())).some(role => role.ferret === ferret);
+      let seen: { readonly task: Task | undefined; readonly busy: boolean };
+      try {
+        seen = await readAtOneRevision(
+          async () => await needs.store.version(),
+          async () => {
+            const task = await needs.store.get(except);
+            let after: TaskId | undefined;
+            for (let page = 0; page < MAX_HELD_PAGES; page += 1) {
+              const held = await needs.store.ferretPage([ferret], {
+                limit: HELD_PAGE,
+                ...(after === undefined ? {} : { after }),
+              });
+              if (
+                held.cards.some(
+                  card => card.assignee === ferret && card.id !== except && isWorkTask(card) && !idleHolder(card),
+                )
+              )
+                return { task, busy: true };
+              const last = held.cards.at(-1);
+              if (held.next === null || last === undefined) return { task, busy: await roleHeld() };
+              after = last.id;
+            }
+            // more than the bound: it cannot be shown to hold nothing, so it is held
+            return { task, busy: true };
+          },
+          'what the carrier holds',
+        );
+      } catch (error) {
+        if (error instanceof BoardUnavailableError) return { kind: 'churn' };
+        throw error;
+      }
+      if (seen.busy) return { kind: 'busy' };
+      return { kind: 'idle', task: seen.task };
     },
     assigned: async ferrets => new Set((await needs.store.workHeldBy(ferrets)).flatMap(task => task.assignee ?? [])),
     write: async (id, decide) => await needs.store.write(id, decide),
