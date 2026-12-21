@@ -1,4 +1,4 @@
-import { ApiError, type CallContext, errorResponse, jsonResponse } from '@ferretry/kernel/contract';
+import { ApiError, type CallContext, jsonResponse } from '@ferretry/kernel/contract';
 import { claimOwnerValue, type GateApi, ownerValueDevice, type OwnerValueTarget } from '@ferretry/core-gate/contract';
 import { scopedKey, RevealSecretRequestSchema, type SecretTarget } from '../../../contract/index.ts';
 import { parseBody } from '../api/body.ts';
@@ -48,10 +48,9 @@ export const secretRevealRoute = (gate: GateApi, holder: SecretOwnerReveal) => a
       late: () =>
         values.live(device)
           ? response
-          : {
-              ...errorResponse(403, 'This device was revoked.', 'owner_device_revoked'),
-              headers: new Map([['cache-control', 'no-store']]),
-            },
+          : jsonResponse({ error: 'This device was revoked.', code: 'owner_device_revoked' }, 403, {
+              'Cache-Control': 'no-store',
+            }),
     };
   } catch (error) {
     await values.record(device, target, 'refused');

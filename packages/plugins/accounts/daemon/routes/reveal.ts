@@ -1,6 +1,6 @@
 import type { AccountDirectory } from '../lib/accounts.ts';
 import { claimOwnerValue, type GateApi, ownerValueDevice, type OwnerValueTarget } from '@ferretry/core-gate/contract';
-import { ApiError, type CallContext, errorResponse, decodeParameter, jsonResponse } from '@ferretry/kernel/contract';
+import { ApiError, type CallContext, decodeParameter, jsonResponse } from '@ferretry/kernel/contract';
 import { AccountIdSchema } from '../../contract/routes/index.ts';
 import { RevealAccountRequestSchema } from '../../contract/routes/reveal.ts';
 import type { AccountReveal } from '../lib/account-reveal.ts';
@@ -39,10 +39,9 @@ export const accountRevealRoute =
         late: () =>
           values.live(device)
             ? response
-            : {
-                ...errorResponse(403, 'This device was revoked.', 'owner_device_revoked'),
-                headers: new Map([['cache-control', 'no-store']]),
-              },
+            : jsonResponse({ error: 'This device was revoked.', code: 'owner_device_revoked' }, 403, {
+                'Cache-Control': 'no-store',
+              }),
       };
     } catch (error) {
       await values.record(device, target, 'refused');

@@ -20,6 +20,10 @@ export function OwnerReveal({
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
+  const attachValue = useCallback((node: HTMLTextAreaElement | null) => {
+    if (box.current !== null && box.current !== node) box.current.value = '';
+    box.current = node;
+  }, []);
   const generation = useRef(0);
   const deadline = useRef(0);
   const clear = useCallback(() => {
@@ -108,7 +112,7 @@ export function OwnerReveal({
             </p>
           ) : null}
           <textarea
-            ref={box}
+            ref={attachValue}
             hidden={!visible}
             readOnly
             aria-label="Revealed value"
@@ -130,11 +134,16 @@ export function OwnerReveal({
                       clear();
                       return;
                     }
+                    const copiedGeneration = generation.current;
                     if (box.current !== null)
                       void navigator.clipboard
                         .writeText(box.current.value)
-                        .then(() => setCopied(true))
-                        .catch(() => setError('The clipboard is unavailable.'));
+                        .then(() => {
+                          if (generation.current === copiedGeneration) setCopied(true);
+                        })
+                        .catch(() => {
+                          if (generation.current === copiedGeneration) setError('The clipboard is unavailable.');
+                        });
                   }}
                 >
                   {copied ? 'Copied' : 'Copy'}

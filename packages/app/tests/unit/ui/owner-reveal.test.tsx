@@ -105,3 +105,33 @@ test('refusal is a plain sentence and can be retried only on another press', asy
   expect(reads).toBe(2);
   await mounted.unmount();
 });
+
+test('leaving the account clears even a detached revealed field node', async () => {
+  const mounted = await open(async () => 'synthetic-private-value');
+  await interact(() => button('Confirm').click());
+  const field = box();
+  await mounted.unmount();
+  expect(field.value).toBe('');
+});
+
+test('clipboard feedback from a hidden reveal cannot mark the next value as copied', async () => {
+  let delivered: () => void = () => {};
+  const pending = new Promise<void>(resolve => {
+    delivered = resolve;
+  });
+  const old = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => pending } });
+  restores.push(() => {
+    if (old === undefined) Reflect.deleteProperty(navigator, 'clipboard');
+    else Object.defineProperty(navigator, 'clipboard', old);
+  });
+  const mounted = await open(async () => 'synthetic-private-value');
+  await interact(() => button('Confirm').click());
+  await interact(() => button('Copy').click());
+  await interact(() => button('Hide').click());
+  await interact(() => button('Reveal').click());
+  await interact(() => button('Confirm').click());
+  await interact(() => delivered());
+  expect(button('Copy').textContent).toBe('Copy');
+  await mounted.unmount();
+});

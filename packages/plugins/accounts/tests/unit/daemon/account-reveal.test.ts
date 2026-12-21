@@ -174,6 +174,8 @@ test('the route requires a subject-bound proof; successful response is no-store,
   expect(response.late?.().status).toBe(200);
   values.revoke('phone');
   expect(response.late?.().status).toBe(403);
+  expect(response.late?.().headers.get('content-type')).toContain('application/json');
+  expect(response.late?.().headers.get('cache-control')).toBe('no-store');
   expect(records).toEqual([
     ['phone', { kind: 'account', account: 'WORK', field: 'password' }, 'refused'],
     ['phone', { kind: 'account', account: 'WORK', field: 'password' }, 'succeeded'],
