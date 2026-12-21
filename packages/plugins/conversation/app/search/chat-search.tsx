@@ -17,6 +17,7 @@ import {
   withMore,
   withResults,
 } from './chat-search-model.ts';
+import { searchPattern } from '../../contract/search-pattern.ts';
 import { isStaged, STAGED_MARKER_CLASS } from '../chat/transcript-staging.ts';
 import './chat-search.css';
 
@@ -66,10 +67,8 @@ const rowOfRecord = (root: HTMLElement, recordId: string, query: string): HTMLEl
     const content = row.closest('.fy-transcript-content');
     return content === null || !isStaged(row, content);
   });
-  const needle = query.toLowerCase();
-  return (
-    (needle === '' ? undefined : drawn.find(row => (row.textContent ?? '').toLowerCase().includes(needle))) ?? drawn[0]
-  );
+  const matcher = query === '' ? undefined : searchPattern(query);
+  return (matcher === undefined ? undefined : drawn.find(row => matcher.test(row.textContent ?? ''))) ?? drawn[0];
 };
 
 /**

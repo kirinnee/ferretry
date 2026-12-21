@@ -65,11 +65,13 @@ function Scene({
   onClose = () => undefined,
   otherRow = false,
   bubbles = false,
+  folded = false,
 }: {
   readonly search: ChatSearchPort;
   readonly onClose?: () => void;
   readonly otherRow?: boolean;
   readonly bubbles?: boolean;
+  readonly folded?: boolean;
 }) {
   const transcript = useRef<HTMLDivElement | null>(null);
   return (
@@ -88,6 +90,13 @@ function Scene({
               <>
                 <p data-transcript-records="r400">first peer says hello</p>
                 <p data-transcript-records="r400">second peer says needle here</p>
+              </>
+            ) : null}
+            {/* The daemon matches /οσ/i (no u flag): Σ folds to σ, so the SECOND bubble holds the words, not the first. */}
+            {folded ? (
+              <>
+                <p data-transcript-records="r500">first peer says hello</p>
+                <p data-transcript-records="r500">second peer says ΟΣ</p>
               </>
             ) : null}
           </div>
@@ -126,6 +135,13 @@ describe('the chat search bar', () => {
     await settle();
     await settle(40);
     expect(mounted.container.querySelector('[data-search-current]')?.textContent).toBe('second peer says needle here');
+  });
+  test('the bubble marked is the one the matcher of the daemon accepts: ΟΣ for οσ, the second bubble', async () => {
+    mounted = await mount(<Scene folded search={port(() => found([500]))} />);
+    await type(box(mounted), 'οσ');
+    await settle();
+    await settle(40);
+    expect(mounted.container.querySelector('[data-search-current]')?.textContent).toBe('second peer says ΟΣ');
   });
   test('asks once typing settles, starts at the newest match, reaches it and marks its row', async () => {
     const asked: Asked[] = [];

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { createTailLogReader } from '../../../../daemon/lib/tail-log/reader.ts';
+import { createTailLogReader, searchNeedle } from '../../../../daemon/lib/tail-log/reader.ts';
 import { createTailLogWriter } from '../../../../daemon/lib/tail-log/writer.ts';
 import { clock, entry, ferret, sqliteDouble } from './support.ts';
 
@@ -77,6 +77,29 @@ describe('the tail log reader: search', () => {
       // Accepted by the matcher => kept by the prefilter (it may keep more, never fewer).
       expect([stored, query, accepted ? kept : true]).toEqual([stored, query, true]);
     }
+  });
+
+  test('a mask in the query never reaches the prefilter: a row stored raw is found by the words as they are SHOWN', async () => {
+    // Stored raw; the secret was registered later, so the chat shows `before ******** after`. The raw body holds no `*`.
+    const { reader } = await logOf([{ text: 'before sk-live-77aa after' }, { text: 'unrelated' }]);
+    for (const shown of [
+      'before ******** after',
+      'before [secret:API_KEY] after',
+      'before [secret:API',
+      'before ****',
+    ]) {
+      const found = await reader.search(ferret('oak'), { text: shown, kinds: ALL, before: undefined });
+      if (!found.ok) throw new Error('refused');
+      expect([shown, ids(found.value.rows)]).toEqual([shown, ['r1']]);
+    }
+    // Only the unmasked parts narrow; a query that is only a mask narrows nothing.
+    expect(searchNeedle('before ******** after')).toBe('before ');
+    expect(searchNeedle('x ***** longer word')).toBe(' longer word');
+    expect(searchNeedle('[secret:API_KEY]')).toBeUndefined();
+    expect(searchNeedle('****')).toBeUndefined();
+    expect(searchNeedle('plain words')).toBe('plain words');
+    // The secret's own value still narrows by the raw text (the daemon's matcher refuses it once masked).
+    expect(searchNeedle('sk-live-77aa')).toBe('sk-live-77aa');
   });
 
   test('it is case-insensitive, both ways', async () => {

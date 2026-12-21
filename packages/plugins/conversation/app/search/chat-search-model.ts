@@ -8,6 +8,8 @@
  * hit loads the rows around its record id (`conversation-around?recordId=`), then scrolls to the row that stands for it.
  */
 
+import { searchPattern } from '../../contract/search-pattern.ts';
+
 /** Whose words are searched: everyone's, the owner's own, or the agent's. */
 export type ChatSearchWho = 'all' | 'me' | 'agent';
 
@@ -130,18 +132,8 @@ export const currentMatch = (state: ChatSearchState): ConversationSearchHit | un
 export const recordsOf = (attribute: string | undefined): readonly string[] =>
   (attribute ?? '').split(' ').filter(id => id !== '');
 
-/** Every place `query` occurs in `text`, case-insensitively, as `[start, end)` pairs. */
-export const occurrences = (text: string, query: string): readonly (readonly [number, number])[] => {
-  const needle = query.toLowerCase();
-  if (needle === '') return [];
-  const haystack = text.toLowerCase();
-  // Lower-casing can change a string's length; only a string it leaves the same length maps back.
-  if (haystack.length !== text.length) return [];
-  const found: (readonly [number, number])[] = [];
-  let at = haystack.indexOf(needle);
-  while (at >= 0) {
-    found.push([at, at + needle.length]);
-    at = haystack.indexOf(needle, at + needle.length);
-  }
-  return found;
-};
+/** Every place `query` occurs in `text`, by the SAME matcher the daemon decides a hit with (`searchPattern`), as `[start, end)` pairs. */
+export const occurrences = (text: string, query: string): readonly (readonly [number, number])[] =>
+  query === ''
+    ? []
+    : [...text.matchAll(searchPattern(query, 'g'))].map(found => [found.index, found.index + found[0].length] as const);

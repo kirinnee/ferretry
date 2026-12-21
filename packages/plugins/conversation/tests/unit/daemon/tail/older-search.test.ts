@@ -6,11 +6,11 @@ import { FakeMailbox } from '@ferretry/core-mailbox/contract/testing';
 import { device, fixedClock, owner, testHost } from '@ferretry/kernel/testing';
 import { CONVERSATION_STATE } from '../../../../contract/index.ts';
 import daemon from '../../../../daemon/index.ts';
+import { searchPattern } from '../../../../contract/search-pattern.ts';
 import {
   type OlderDeps,
   SEARCH_LOOKS,
   searchOf,
-  searchPattern,
   SNIPPET_CHARS,
   snippetOf,
   type StoredMasks,

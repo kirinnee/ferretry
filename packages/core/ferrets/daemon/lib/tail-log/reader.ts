@@ -87,18 +87,27 @@ export const SEARCH_BYTES = 8 * 1024 * 1024;
 export const SEARCH_HITS = 50;
 
 /**
+ * What the read-time redaction writes over a secret: a run of `*`, or a `[secret:NAME]` marker (an unfinished one at the end of the
+ * query too: it may be a marker still being typed). The stored body holds the raw value, so none of it can be searched for in SQL.
+ */
+const MASKS = /\*+|\[secret:[^\]\n]*(?:\]|$)/gu;
+
+/**
  * The text a row's body must hold for the row to MAY hold `text`: the body is JSON text, so the needle is the query lower-cased
  * and JSON-escaped. SQLite folds ASCII case only, so a query with other letters is narrowed by its longest run of 3 or more ASCII
- * characters, or by nothing. It can only keep too many rows, never drop a real hit: the caller's matcher folds an ASCII letter by
+ * characters, or by nothing; a mask in the query (`*` run, `[secret:NAME]`) ends a run the same way. It can only keep too many rows, never drop a real hit: the caller's matcher folds an ASCII letter by
  * its ASCII case only (the Conversation daemon's `searchPattern`: no Unicode fold of `k`/`s` to the Kelvin sign or long s), so a row
  * it accepts always holds the ASCII run as SQLite folds it. A caller that matched more than that would lose hits here.
  */
 // read-scoped: none — a pure narrowing of the query to a prefilter string; it reads no stored text
 export function searchNeedle(text: string): string | undefined {
+  // A mask in the query (a run of `*`, or a `[secret:NAME]` marker) is not in the stored body, which is raw: it ends a run like a letter
+  // beyond ASCII does, so the needle is only ever made of unmasked text. (`\u0080` stands for any breaker.)
+  const broken = text.replace(MASKS, '\u0080');
   // The runs of ASCII characters of the query, in order (a code unit above 127 ends one).
   const runs: string[] = [];
   let run = '';
-  for (const unit of text) {
+  for (const unit of broken) {
     if (unit.charCodeAt(0) <= 0x7f && unit.length === 1) run += unit;
     else {
       runs.push(run);
@@ -107,7 +116,7 @@ export function searchNeedle(text: string): string | undefined {
   }
   runs.push(run);
   const ascii = runs.length === 1;
-  const part = ascii ? text : runs.reduce((best, each) => (each.length > best.length ? each : best), '');
+  const part = ascii ? broken : runs.reduce((best, each) => (each.length > best.length ? each : best), '');
   if (part === '' || (!ascii && part.length < 3)) return undefined;
   return JSON.stringify(part.toLowerCase()).slice(1, -1);
 }

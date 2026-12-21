@@ -29,6 +29,7 @@ import type {
 } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
 import { quietVoiceText } from '../../../contract/voice-markers.ts';
+import { searchPattern } from '../../../contract/search-pattern.ts';
 import { maskedValue } from '../../seams/masked-body.ts';
 import { type ConversationRow, jsonBytes, ROW_MAX_BYTES, rowOf } from './rows.ts';
 
@@ -525,17 +526,6 @@ const KINDS_OF: Readonly<Record<SearchWho, readonly ('user' | 'assistant-text')[
  * snippet's edge never falls inside one, so a mask is shown whole or not at all.
  */
 const MARKER = /\[secret:[^\]\n]*\]|\*{4,512}/gu;
-
-const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
-
-/**
- * What decides a hit: the query as a case-insensitive substring test. Case is folded per UTF-16 code unit WITHOUT the `u` flag, so an
- * ASCII letter matches only its ASCII case (not the Kelvin sign or the long s that Unicode folding pairs with `k` and `s`): that is
- * exactly the fold SQLite's `lower()` gives the host's prefilter, which keeps the prefilter a pure narrowing of this test — it
- * can drop a row only if this test would have refused it too. Letters beyond ASCII (é/É, Σ/σ) fold as usual.
- */
-// read-scoped: none — builds a matcher from the query alone; it reads no stored text
-export const searchPattern = (query: string): RegExp => new RegExp(escapeRegExp(query), 'i');
 
 /** The runs of markers in `text`, as `[from, to)`: markers that touch (two secrets side by side) are ONE run, so no edge falls between them. */
 function markerRuns(text: string): readonly (readonly [number, number])[] {

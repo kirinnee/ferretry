@@ -117,7 +117,9 @@ describe('the chat search model', () => {
       [16, 22],
     ]);
     expect(occurrences('anything', '')).toEqual([]);
-    // A text whose lower-casing changes its length cannot be mapped back, so it is left unpainted.
-    expect(occurrences('İstanbul parser', 'parser')).toEqual([]);
+    // The daemon's matcher decides: a letter that folds only by Unicode rules (Kelvin sign for k) is not a match, Σ and σ are.
+    expect(occurrences('İstanbul parser', 'parser')).toEqual([[9, 15]]);
+    expect(occurrences('\u212Aernel kernel', 'kernel')).toEqual([[7, 13]]);
+    expect(occurrences('ΟΣ', 'οσ')).toEqual([[0, 2]]);
   });
 });
