@@ -78,7 +78,7 @@ describe('approvalInputOf: derived from the spec text', () => {
     expect(decisions('We need a queue.')).toEqual(['new']);
     expect(decisions('- keep sqlite [lead]\n\nand a queue')).toEqual(['lead', 'new']);
   });
-  test('a Bound is words that are not none: a list or labelled lines reading None is no bound', () => {
+  test('a Bound is bounded only in the strict Time: form: a list, prose or lines reading None are not', () => {
     const bound = (text: string) =>
       approvalInputOf(facts({ kind: 'find-out' }), `## Question\n\nq\n\n## Bound\n\n${text}\n`).boundStated;
     expect(bound('- None')).toBe(false);
@@ -86,20 +86,22 @@ describe('approvalInputOf: derived from the spec text', () => {
     expect(bound('time: none\nmoney: none\nrounds: none')).toBe(false);
     expect(bound('* **Time:** none')).toBe(false);
     expect(bound('1. unbounded')).toBe(false);
-    expect(bound('- time: none\n- rounds: 3')).toBe(true);
-    expect(bound('- 2 hours')).toBe(true);
-    expect(bound('Two rounds at most.')).toBe(true);
+    expect(bound('- time: none\n- rounds: 3')).toBe(false);
+    expect(bound('- 2 hours')).toBe(false);
+    expect(bound('Two rounds at most.')).toBe(false);
+    expect(bound('Time: 2 hours')).toBe(true);
     expect(specBound('## Bound\n\n- 2 hours\n')).toBe('- 2 hours');
     expect(specBound('## Goal\n\nx\n')).toBeUndefined();
     expect(boundStatedIn('## Goal\n\nx\n')).toBe(false);
   });
-  test('the bound is stated only for a find-out with words that are not none', () => {
+  test('the bound is stated only for a find-out with a Time: line', () => {
     const md = (bound: string) => `## Question\n\nq\n\n## Bound\n\n${bound}\n`;
     const input = (kind: 'find-out' | 'make', bound: string) => approvalInputOf(facts({ kind }), md(bound));
-    expect(input('find-out', '2 hours, 3 rounds').boundStated).toBe(true);
+    expect(input('find-out', 'Time: 2 hours\nMoney: none').boundStated).toBe(true);
+    expect(input('find-out', '2 hours, 3 rounds').boundStated).toBe(false);
     expect(input('find-out', 'None').boundStated).toBe(false);
     expect(input('find-out', '').boundStated).toBe(false);
-    expect(input('make', '2 hours').boundStated).toBe(false);
+    expect(input('make', 'Time: 2 hours').boundStated).toBe(false);
     expect(approvalInputOf(facts({ kind: 'find-out' }), '## Question\n\nq\n').boundStated).toBe(false);
   });
   test('the facts the service knows are carried, the caller adds nothing', () => {
@@ -188,56 +190,97 @@ describe('r6: a spec that does not say, asks (an unresolved undo, a new decision
     ).toBe('owner');
   });
 
-  test('a discovery bound must be a real limit: a time, a count, a cost or a named stopping event, not "until we know"', () => {
-    for (const vague of [
-      'Until we know the answer.',
-      'as needed',
-      'open-ended',
-      'Time: unknown',
-      'when done',
-      'whatever it takes',
-    ])
-      expect(boundStatedIn(`## Bound\n\n${vague}\n`)).toBe(false);
-    for (const real of [
-      '- time: two hours',
-      '- 3 attempts',
-      '- cost: $5',
-      'Until the report is written.',
-      '- stop once the owner says so',
-    ])
-      expect(boundStatedIn(`## Bound\n\n${real}\n`)).toBe(true);
-    expect(who({ kind: 'find-out' }, '## Goal\n\nx\n\n## Bound\n\nUntil we know the answer.\n')).toBe('lead');
-    expect(who({ kind: 'find-out' }, '## Goal\n\nx\n\n## Bound\n\nTwo hours of reading, no code.\n')).toBe('none');
-  });
-
-  test('E3\'f: an explicit duration is a bound however it is spelled, and a cap beside "until we know" still caps', () => {
-    for (const real of [
-      'Fifteen minutes of reading.',
-      'At most 5 minutes or until we know the answer, whichever comes first.',
-      'Up to two hours, then report.',
-      'Twenty-five rounds.',
-      'No more than 20 files.',
-    ])
-      expect(boundStatedIn(`## Bound\n\n${real}\n`)).toBe(true);
-    // with no cap word an explicit time beside a vague alternative is not a limit: either may end it
-    for (const vague of ['5 minutes or as long as needed', 'As long as needed', 'a few days, unknown'])
-      expect(boundStatedIn(`## Bound\n\n${vague}\n`)).toBe(false);
-    expect(who({ kind: 'find-out' }, '## Goal\n\nx\n\n## Bound\n\nFifteen minutes of reading.\n')).toBe('none');
-  });
-
   const bound = (text: string): string => `## Goal\n\nx\n\n## Bound\n\n${text}\n`;
+  const find = (text: string) => who({ kind: 'find-out' }, bound(text));
 
-  test("E3'f round 1: a cap the text takes back is no bound, and a firm cap beside an open alternative still is", () => {
-    const denied = 'We cannot finish within 5 minutes, so run as long as needed.';
-    expect(boundStatedIn(bound(denied))).toBe(false);
-    expect(who({ kind: 'find-out' }, bound(denied))).toBe('lead');
-    const firm = 'Fifteen minutes or until we know the answer, whichever comes first.';
-    expect(boundStatedIn(bound(firm))).toBe(true);
-    expect(who({ kind: 'find-out' }, bound(firm))).toBe('none');
+  test('the strict Bound form is bounded: Time alone, Time + Money: none, Time + Money: an amount', () => {
+    for (const strict of [
+      'Time: 20 minutes',
+      'Time: 1 hour',
+      'Time: 1.5 hours',
+      'Time: 20 minutes\nMoney: none',
+      'Time: 20 minutes\nMoney: 5 USD',
+      'Time: 2 hours\nMoney: $5',
+      'Money: none\nTime: 20 minutes',
+      // blank lines are allowed
+      '\nTime: 20 minutes\n\nMoney: none\n\n',
+    ])
+      expect([strict, boundStatedIn(bound(strict)), find(strict)]).toEqual([strict, true, 'none']);
   });
 
-  test("E3'f round 1: the negation table: denied, guessed, substep-only and ambiguous caps are unbounded", () => {
+  test('the accepted spellings: label case, spaces around the colon and the line, unit case; nothing else', () => {
+    for (const accepted of [
+      'time: 20 minutes',
+      'TIME: 20 MINUTES',
+      'Time:20 minutes',
+      'Time :  20 minutes',
+      '  Time: 20 minutes  ',
+      '\tTime:\t20\tminutes',
+      'Time: 20minutes',
+      'Time: 20 minutes\nmoney: NONE',
+      'Time: 20 minutes\nMONEY : 5 usd',
+      'Time: 20 minutes\nMoney: €5',
+    ])
+      expect([accepted, boundStatedIn(bound(accepted))]).toEqual([accepted, true]);
+    for (const refused of [
+      '- Time: 20 minutes',
+      '* Time: 20 minutes',
+      '1. Time: 20 minutes',
+      '**Time:** 20 minutes',
+      '`Time: 20 minutes`',
+      'Time = 20 minutes',
+      'Time - 20 minutes',
+      'Time: 20 min',
+      'Time: 20 mins',
+      'Time: 20 hrs',
+      'Time: 20 days',
+      'Time: 20 seconds',
+      'Time: 1,5 hours',
+      'Time: 1e3 minutes',
+      'Time: twenty minutes',
+      'Time: 0 minutes',
+      'Time: -5 minutes',
+      'Time: 20',
+      'Time: minutes',
+      'Time:',
+      'Time: 20 minutes.',
+      'Time: 20 minutes at most',
+      'Time: at most 20 minutes',
+      'Time: 20 minutes\nMoney: 5',
+      'Time: 20 minutes\nMoney: 5 dollars',
+      'Time: 20 minutes\nMoney: as needed',
+      'Time: 20 minutes\nMoney:',
+      'Time: 20 minutes\nRounds: 3',
+      'Money: none',
+      'Money: 5 USD',
+      '',
+    ])
+      expect([refused, boundStatedIn(bound(refused)), find(refused)]).toEqual([refused, false, 'lead']);
+  });
+
+  test('a section that is not nothing but labelled lines is not bounded: prose, a code block, a second line of a label', () => {
     for (const unbounded of [
+      'Time: 20 minutes\nTime: 30 minutes',
+      'Time: 20 minutes\nTime: unbounded',
+      'Time: 20 minutes\nTIME: 20 minutes',
+      'Time: 20 minutes\nMoney: none\nMoney: 5 USD',
+      'Time: 20 minutes\nMoney: none\nThen run as long as needed.',
+      'Time: 20 minutes\nunbounded',
+      'Time: 20 minutes\nno limit',
+      'As long as needed.\nTime: 20 minutes',
+      'Time: 20 minutes\n```\nMoney: none\n```',
+      '```\nTime: 20 minutes\n```',
+      '~~~\nTime: 20 minutes\n~~~',
+    ])
+      expect([unbounded, boundStatedIn(bound(unbounded)), find(unbounded)]).toEqual([unbounded, false, 'lead']);
+  });
+
+  test('every round 1 to 3 probe wording is NOT bounded, however the words are laid out', () => {
+    const sentences = ['Step one takes at most 5 minutes.', 'Then run as long as needed.'] as const;
+    const probes = [
+      // round 1
+      'We cannot finish within 5 minutes, so run as long as needed.',
+      'Fifteen minutes or until we know the answer, whichever comes first.',
       "We can't stop within 5 minutes.",
       'Not within 5 minutes.',
       'We never stop at 20 files.',
@@ -245,15 +288,8 @@ describe('r6: a spec that does not say, asks (an unresolved undo, a new decision
       'Maybe 5 minutes, may be extended.',
       'Five minutes unless it runs on.',
       'Perhaps two hours.',
-      'Step one takes at most 5 minutes. Then run as long as needed.',
       '5 minutes or until we know the answer.',
       'Up to 5 minutes. We might extend it.',
-    ])
-      expect([unbounded, boundStatedIn(bound(unbounded))]).toEqual([unbounded, false]);
-  });
-
-  test("E3'f round 1: the bounded table: caps said by denial, or beside an open alternative with a sooner-wins word", () => {
-    for (const bounded of [
       'Do not exceed 20 minutes.',
       'Must not run longer than two hours.',
       'We never go over 3 rounds.',
@@ -261,33 +297,74 @@ describe('r6: a spec that does not say, asks (an unresolved undo, a new decision
       '3 rounds or until we know, whichever is sooner.',
       'At most 5 minutes or until we know the answer, whichever comes first.',
       '- Time: at most 20 minutes\n- Money: none',
-    ])
-      expect([bounded, boundStatedIn(bound(bounded))]).toEqual([bounded, true]);
-  });
-
-  test("E3'f round 2: the whole Bound section is read, so where a line breaks never changes the answer", () => {
-    const sentences = ['Step one takes at most 5 minutes.', 'Then run as long as needed.'] as const;
-    for (const joiner of [' ', '\n', '\n\n'])
-      expect([joiner, boundStatedIn(bound(sentences.join(joiner)))]).toEqual([joiner, false]);
-    expect(who({ kind: 'find-out' }, bound(sentences.join('\n')))).toBe('lead');
-    expect(who({ kind: 'find-out' }, bound(sentences.join(' ')))).toBe('lead');
-    for (const open of [
+      // vague and plain prose
+      'Until we know the answer.',
+      'as needed',
+      'open-ended',
+      'when done',
+      'whatever it takes',
+      'Two hours of reading, no code.',
+      'Fifteen minutes of reading.',
+      'Up to two hours, then report.',
+      'Twenty-five rounds.',
+      '2 hours, 3 rounds',
+      '- 2 hours',
+      '- time: two hours',
+      '- 3 attempts',
+      '- cost: $5',
+      'Until the report is written.',
+      '- stop once the owner says so',
+      // round 2
+      ...['\n', ' ', '\n\n'].map(joiner => sentences.join(joiner)),
       'At most 5 minutes.\nOr longer if needed.',
       '- At most 5 minutes\n- or longer if needed',
       'Up to 2 hours,\nthen continue until we know the answer.',
-    ])
-      expect([open, boundStatedIn(bound(open))]).toEqual([open, false]);
-  });
-
-  test("E3'f round 2: separate dimensions stay separate, and a decimal point does not end a sentence", () => {
-    for (const bounded of [
-      'Time: 20 minutes\nMoney: none',
-      '- Time: 20 minutes\n- Money: none',
-      '- Time: at most 20 minutes\n- Money: as needed',
       'At most 1.5 hours or until we know the answer, whichever comes first.',
       'At most 1.5 hours or\nuntil we know the answer, whichever comes first.',
-    ])
-      expect([bounded, boundStatedIn(bound(bounded))]).toEqual([bounded, true]);
+      // round 3
+      'Step one takes at most 5 minutes, then run as long as needed.',
+      'Step one takes at most 5 minutes,\nthen run as long as needed.',
+      '- Step one takes at most 5 minutes.\n- Continue as long as needed.',
+      'Time: 20 minutes\nMoney: none\nThen run as long as needed.',
+      'Money: none\nTime: 20 minutes\nThen run as long as needed.',
+      'Time: 20 minutes\nTime: unbounded',
+    ];
+    for (const probe of probes)
+      expect([probe, boundStatedIn(bound(probe)), find(probe)]).toEqual([probe, false, 'lead']);
+  });
+
+  test('a section with no Time, or with "none" for the time, asks; a duplicate heading is one section and its lines add up', () => {
     expect(boundStatedIn(bound('Time: none\nMoney: none'))).toBe(false);
+    expect(
+      boundStatedIn('## Goal\n\nx\n\n## Bound\n\nTime: 5 minutes\n\n## Other\n\ny\n\n## Bound\n\nTime: 6 minutes\n'),
+    ).toBe(false);
+    expect(
+      boundStatedIn('## Goal\n\nx\n\n## Bound\n\nTime: 5 minutes\n\n## Other\n\ny\n\n## Bound\n\nMoney: none\n'),
+    ).toBe(true);
+    // a comment line is not a word: the template's own hint and a note in a comment leave the form strict
+    expect(boundStatedIn(bound('<!-- the most it may use -->\nTime: 5 minutes <!-- agreed -->\nMoney: none'))).toBe(
+      true,
+    );
+    expect(boundStatedIn(bound('Time: 5 minutes\r\nMoney: none\r\n'))).toBe(true);
+  });
+
+  test('the approval sentence tells the lead the section is not in the Time: … form', () => {
+    const lead = whoApproves(approvalInputOf(facts({ kind: 'find-out' }), bound('Fifteen minutes of reading.')));
+    expect(lead.reasons).toEqual([
+      { code: 'discovery-no-bound', text: expect.stringContaining('not in the Time: … form') },
+    ]);
+    expect(lead.reasons[0]?.text).toContain('so it asks you');
+    const none = whoApproves(approvalInputOf(facts({ kind: 'find-out' }), bound('Time: 15 minutes')));
+    expect(none.reasons).toMatchObject([{ code: 'discovery-in-bound' }]);
+  });
+
+  test('the template hint shows the strict form with one example', () => {
+    const template = specTemplate('find-out', 'minimal');
+    expect(template).toContain('Time: <number> <minutes|hours>');
+    expect(template).toContain('Example:\nTime: 20 minutes\nMoney: none');
+    // the untouched template is not a bound: its hint is a comment
+    expect(boundStatedIn(template)).toBe(false);
+    // and a ferret that fills the example in under the heading is bounded
+    expect(boundStatedIn(template.replace(/(## Bound\n\n<!--[\s\S]*?-->\n)/u, '$1Time: 20 minutes\n'))).toBe(true);
   });
 });
