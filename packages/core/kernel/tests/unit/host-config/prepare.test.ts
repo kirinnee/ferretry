@@ -90,12 +90,13 @@ test('a failed reload releases the start barrier under the unchanged effective v
     },
     unconfirmed: () => undefined,
   });
-  const read = h.fs.readText;
-  h.fs.readText = async () => {
+  const write = h.fs.writeAtomic;
+  h.fs.writeAtomic = async () => {
     throw new Error('disk failed');
   };
+  h.fs.seed(h.path('updates.yaml'), 'limit: 4\n');
   await h.files.reload().catch(() => undefined);
-  h.fs.readText = read;
+  h.fs.writeAtomic = write;
   expect(blocked).toBe(false);
   expect(h.files.port('updates').file(updatesDef)?.limit).toBe(5);
 });

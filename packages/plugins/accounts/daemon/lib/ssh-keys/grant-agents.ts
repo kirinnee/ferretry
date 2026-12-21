@@ -303,7 +303,7 @@ export class GrantAgents {
   }
 
   auditUnconfirmed(account: string): void {
-    for (const entry of this.#retiring) {
+    for (const entry of new Set([...this.#entries.values(), ...this.#retiring])) {
       if (entry.lease.account !== account || entry.child === undefined || entry.exitConfirmed) continue;
       void this.deps.audit({ kind: 'unconfirmed', ...names(entry.lease), pid: entry.child.pid }).catch(() => undefined);
     }

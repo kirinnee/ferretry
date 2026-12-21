@@ -300,7 +300,12 @@ describe.skipIf(!runnable)('a ferret’s ssh to a real server, with a key it can
       plan.program,
       plan.argv.map(word => (word === `IdentityAgent=${socket}` ? `IdentityAgent=${proxyPath}` : word)),
     );
-    await signing.promise;
+    await Promise.race([
+      signing.promise,
+      running.then(result => {
+        throw new Error(`SSH ended before a signature request: ${result.stderr}`);
+      }),
+    ]);
 
     const def = manifest.data.config[0];
     if (def?.shape !== 'file') throw new Error('accounts config must be a file');
