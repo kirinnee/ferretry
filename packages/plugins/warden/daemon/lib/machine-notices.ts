@@ -41,5 +41,10 @@ export interface MachineKeyedPort {
 
 export interface MachineAgendaPort {
   raiseOrUpdate(ref: string, request: MachineRaise, members?: readonly string[]): Promise<unknown>;
+  /**
+   * Where the notice under `ref` stands: open, or closed (`closedAtMs`: when the owner closed it, when that is known), or never
+   * raised (`open: false`, no time). THROWS when it cannot be read. Absent: the port cannot tell.
+   */
+  standing?(ref: string): Promise<{ readonly open: boolean; readonly closedAtMs?: number }>;
   resolve(ref: string, note?: string): Promise<unknown>;
 }

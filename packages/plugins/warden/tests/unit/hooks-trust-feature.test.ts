@@ -19,6 +19,8 @@ function world(screens: Record<string, Screen>, options: { enabled?: boolean } =
   const trace: string[] = [];
   const fail = { raise: false };
   const made: string[] = [];
+  const armedFns: (() => boolean)[] = [];
+  const standingSeen: string[][] = [];
   const clock = { now: Date.parse('2026-12-21T20:00:00.000Z') };
   let tick: (() => void) | undefined;
   let stops = 0;
@@ -50,10 +52,12 @@ function world(screens: Record<string, Screen>, options: { enabled?: boolean } =
     currentConfig: async () => ({ enabled }),
     nowMs: () => clock.now,
     late: {
-      newDialogClear: (ref: string) => {
+      newDialogClear: (ref: string, armedNow?: () => boolean) => {
         made.push(ref);
+        if (armedNow !== undefined) armedFns.push(armedNow);
         return {
-          clear: async (dialogs: readonly { sessionId: string }[]) => {
+          clear: async (dialogs: readonly { sessionId: string }[], standing?: readonly { sessionId: string }[]) => {
+            standingSeen.push((standing ?? []).map(each => each.sessionId));
             for (const each of dialogs) trace.push(`decline ${each.sessionId}`);
             return { toTell: [] };
           },
@@ -75,6 +79,8 @@ function world(screens: Record<string, Screen>, options: { enabled?: boolean } =
   return {
     trace,
     made,
+    armedFns,
+    standingSeen,
     clock,
     fail,
     screens,
@@ -190,5 +196,28 @@ describe('the hooks trust look', () => {
     (w.screens as Record<string, unknown>).broken = undefined;
     await w.look();
     should(w.trace.some(line => line.startsWith('warden: a hooks trust look failed'))).be.true();
+  });
+
+  it('should hand the clearer every screen that still stands, so one screen’s clear never discards another’s receipt', async () => {
+    const w = world({
+      auto1: { mode: 'auto', login: 'work' },
+      auto2: { mode: 'auto', login: 'work' },
+      mine: { mode: 'interactive', login: 'work' },
+    });
+    await w.look();
+    should(w.trace.filter(line => line.startsWith('decline'))).eql(['decline auto1', 'decline auto2']);
+    should(w.standingSeen).eql([
+      ['auto1', 'auto2', 'mine'],
+      ['auto1', 'auto2', 'mine'],
+    ]);
+  });
+
+  it('should give the clearer the feature’s own armed answer, to be asked right before every key', async () => {
+    const w = world({ auto1: { mode: 'auto', login: 'work' } });
+    await w.look();
+    should(w.armedFns).have.length(1);
+    should(w.armedFns[0]!()).be.true();
+    w.disarm();
+    should(w.armedFns[0]!()).be.false();
   });
 });
